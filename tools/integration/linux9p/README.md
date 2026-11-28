@@ -3643,7 +3643,9 @@ capability), but with **`"attributes": null`**.
   controlled provider and the logical planner use it.
 - `guestbridge.result` refuses (IO, before anything is protected) a READDIR
   outcome without directory attributes, or with another object's, instead
-  of encoding a page the guest must block on.
+  of encoding a page the guest must reject as malformed. The guest still
+  blocks the session, but only after its 30 s QUERY deadline, with -110: the
+  refused claim stays at stage PREPARING and QUERY answers INDETERMINATE.
 - The guest patches are unchanged.
 
 **Tests:**

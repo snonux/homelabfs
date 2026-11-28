@@ -291,7 +291,10 @@ keep the exporter `8cadae40…`.
   so the r26 sheet's T1 rules carry over. New for zp4: T1's retention
   inventory `listdir` is now expected to pass; any `malformed READDIR page`
   guest line is a finding (R26-1 again), and so is a host READDIR reply
-  refused with IO by `guestbridge.result` (it would show as a READDIR claim
-  error, not as a guest `-71`).
+  refused with IO by `guestbridge.result`. That refusal does not answer an
+  error: the claim stays RESERVED at stage PREPARING, QUERY answers
+  INDETERMINATE, and after its 30 s deadline the guest logs `blocked by QUERY
+  timeout on READDIR (-110)` (never a `-71`); the OBSERVE claim summary keeps
+  `Open` at 1 or more (corrected after the zq3-r27 fill review).
 - **Approval steps:** booting the kernel, checking SELinux enforcing, and
   mounting through it remain zq3 steps that need explicit approval.
