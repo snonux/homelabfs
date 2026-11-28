@@ -3676,6 +3676,16 @@ Not covered:
 
 - No harness runs the guest's `hfs_iterate` itself against a host-built
   page; the Go tests mirror its attribute checks.
+- The r27 candidate needs the daemon rebuilt, and the fdescfs window
+  artifacts rebuilt and repinned, since the window test binary
+  (`internal/controlledruntime`) links `fsservice` and `guestbridge`.
+- The guest patches are unchanged, but the r26 kernel (`899cc101…`) cannot
+  be reused as is: yp4 changed `tools/integration/artifacts/kernel.py`, and
+  `assemble.py` requires `digest(kernel.py)` to equal the kernel's recorded
+  `linux.inputs.recipe_sha256` (`kernel.py` re-verifies it too). The r27
+  candidate must rebuild the kernel with the current recipe; the vmlinux
+  should differ only where the recipe change reaches. The exporter is
+  unchanged and can be reused.
 
 **The refusal ends the claim (`1q4`).** A code trace showed the zp4 refusal
 gave the guest no answer: it came back from the protect callback
@@ -3711,16 +3721,6 @@ deadline. Modelled on the j64 `AdmissionRefusal` path:
   run sheet must describe the refusal as a TERMINAL READDIR claim with code
   IO and a failed guest `listdir`, not as a PREPARING claim and a -110
   block; the r27 filled plan still describes the pre-`1q4` behaviour.
-- The r27 candidate needs the daemon rebuilt, and the fdescfs window
-  artifacts rebuilt and repinned, since the window test binary
-  (`internal/controlledruntime`) links `fsservice` and `guestbridge`.
-- The guest patches are unchanged, but the r26 kernel (`899cc101…`) cannot
-  be reused as is: yp4 changed `tools/integration/artifacts/kernel.py`, and
-  `assemble.py` requires `digest(kernel.py)` to equal the kernel's recorded
-  `linux.inputs.recipe_sha256` (`kernel.py` re-verifies it too). The r27
-  candidate must rebuild the kernel with the current recipe; the vmlinux
-  should differ only where the recipe change reaches. The exporter is
-  unchanged and can be reused.
 
 ## An advance refused after a reinstall is requested again (`3q4`)
 
