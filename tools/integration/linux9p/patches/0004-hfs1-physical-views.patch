@@ -5063,7 +5063,7 @@ diff --git a/fs/9p/hfs_mmap.c b/fs/9p/hfs_mmap.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_mmap.c
-@@ -0,0 +1,2743 @@
+@@ -0,0 +1,2808 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Retained file mappings: physical stopped installation and reserved drains. */
 +#include <linux/mm.h>
@@ -7278,11 +7278,11 @@ new file mode 100644
 + * before the last acquisition, acks view->reopen_acks as read before its
 + * capture. no_advance (xf4): an acquisition of this call that requested an
 + * advance ended in -EXDEV (not a candidate, or its adoption failed) on a
-+ * view that was not reinstalled since its capture, so the call's later
++ * LIVE view that did not move since its capture, so the call's later
 + * acquisitions send today's request (no "advance") and a persistent refusal
 + * costs at most one extra round trip, never a loop of advance grants up to
-+ * the deadline. A refusal after a reinstall leaves it clear (3q4,
-+ * hfs_mmap_advance_refused).
++ * the deadline. A refusal after a reinstall (3q4) or on a view that left
++ * LIVE (5q4) leaves it clear (hfs_mmap_advance_refused).
 + */
 +struct hfs_mmap_attempts {
 +	unsigned long deadline;
@@ -7491,8 +7491,19 @@ new file mode 100644
 + * whose expected target a recall replaced while it was PENDING
 + * (internal/viewcontrol tickets.go: expectedMismatch, then BLOCKED for the
 + * old expectation on re-admission). An ACK between the read and the capture
-+ * only costs one spare re-check, within the ticket cap.
++ * only costs one spare re-check, within the ticket cap. The caller holds
++ * view->lock (5q4: hfs_mmap_refusal_cause reads the phase in the same
++ * section).
 + */
++static bool hfs_mmap_reinstalled_locked(struct hfs_view *view,
++					const struct hfs_observation *observation,
++					const struct hfs_mmap_attempts *attempts)
++{
++	return view->reopen_acks != attempts->acks ||
++	       view->revision != observation->stamp.revision ||
++	       !uuid_equal(&view->generation, &observation->stamp.generation);
++}
++
 +static bool hfs_mmap_reinstalled(struct hfs_view *view,
 +				 const struct hfs_observation *observation,
 +				 const struct hfs_mmap_attempts *attempts)
@@ -7501,9 +7512,7 @@ new file mode 100644
 +	bool moved;
 +
 +	spin_lock_irqsave(&view->lock, flags);
-+	moved = view->reopen_acks != attempts->acks ||
-+		view->revision != observation->stamp.revision ||
-+		!uuid_equal(&view->generation, &observation->stamp.generation);
++	moved = hfs_mmap_reinstalled_locked(view, observation, attempts);
 +	spin_unlock_irqrestore(&view->lock, flags);
 +	return moved;
 +}
@@ -7530,29 +7539,85 @@ new file mode 100644
 +	return 0;
 +}
 +
++/* 5q4: why the view refused an advance, as hfs_mmap_refusal_cause sees it. */
++enum hfs_mmap_refusal {
++	HFS_MMAP_REFUSAL_UNMOVED,	/* LIVE, nothing changed since the capture */
++	HFS_MMAP_REFUSAL_REINSTALLED,	/* a REOPENED ACK or a new stamp */
++	HFS_MMAP_REFUSAL_LEFT_LIVE,	/* not LIVE, same stamp (a STOP or fence) */
++};
++
++/* 5q4: read the move (hfs_mmap_reinstalled_locked) and the phase in ONE
++ * view->lock section. A new recall's STOP sets RECALLING without raising the
++ * revision, so until its first install only the phase shows the move (the
++ * capture needed LIVE); a fence also leaves LIVE. Review round 1: with two
++ * sections, a recall that installed and reopened between them would read as
++ * "no move" and then "LIVE", i.e. unmoved; every return to LIVE goes through
++ * hfs_view_reopen's revision++, so one section sees either the old revision
++ * out of LIVE or a new revision.
++ */
++static enum hfs_mmap_refusal hfs_mmap_refusal_cause(struct hfs_view *view,
++						    const struct hfs_observation *observation,
++						    const struct hfs_mmap_attempts *attempts)
++{
++	enum hfs_mmap_refusal cause = HFS_MMAP_REFUSAL_UNMOVED;
++	unsigned long flags;
++
++	spin_lock_irqsave(&view->lock, flags);
++	if (hfs_mmap_reinstalled_locked(view, observation, attempts))
++		cause = HFS_MMAP_REFUSAL_REINSTALLED;
++	else if (view->phase != HFS_VIEW_LIVE)
++		cause = HFS_MMAP_REFUSAL_LEFT_LIVE;
++	spin_unlock_irqrestore(&view->lock, flags);
++	return cause;
++}
++
 +/* xf4: an advance this call requested ended in -EXDEV with an unadopted
-+ * lease. 3q4 (zq3-r27 R27-2): when the view was reinstalled since the
-+ * capture (hfs_mmap_reinstalled: a REOPENED ACK or a new stamp), the refusal
-+ * belongs to that capture, typically a ticket left PENDING while a recall
-+ * ran and readmitted after it reinstalled the view: the grant's expected
-+ * target or revision is no longer the view's. The retry captures the
-+ * reinstalled view, so it requests advance again; before 3q4 it went
-+ * without, and when the cut had moved after the recall's install the host
-+ * paid an EXPECTED_TARGET recall for a view it could have advanced. Each
-+ * such retry needs another reinstall, i.e. another host recall, so this is
-+ * no loop of advance grants. Any other refusal (not a candidate, or the
-+ * adoption refused on a view that did not move) is persistent for this
-+ * call: attempts->no_advance makes the later acquisitions send today's
-+ * request, at most one extra round trip.
++ * lease. 3q4 (zq3-r27 R27-2): when the view moved since the capture (a
++ * REOPENED ACK or a new stamp), the refusal belongs to that capture,
++ * typically a ticket left PENDING while a recall ran and readmitted after
++ * it reinstalled the view: the grant's expected target or revision is no
++ * longer the view's. 5q4: the same holds when the view left LIVE since the
++ * capture at the same stamp (a new recall's STOP landed, nothing installed
++ * yet). Such an adoption is refused with -EXDEV either way: by
++ * hfs_view_transitions_bounded when view->transitions is busy (the STOP
++ * holds it while it joins tokens), or, when the mutex is free, by
++ * hfs_view_advance_switch's hfs_view_advance_allowed re-check (LIVE
++ * required). hfs_mmap_refusal_cause tells these cases apart in one locked
++ * section. The retry waits for LIVE and captures the moved view, so it
++ * requests advance again; before 3q4 (and 5q4 for the STOP case) it went
++ * without, and when the cut had moved after the recall's INSTALL_FINAL the
++ * host paid an EXPECTED_TARGET recall for a view it could have advanced.
++ *
++ * Bound: each such retry needs an event between its capture and its
++ * refusal: a STOP, a reinstall, a REOPENED ACK (also one that landed
++ * between the acks read and the capture) or a concurrent adoption on this
++ * session (hfs_view_advance_switch raises the revision; it needs a host
++ * advance grant) all come from the host, never from this call's retry. A
++ * fence can also be local (a failed transport, a cache invalidation, a
++ * revision overflow), but a fence is terminal: the retry's
++ * hfs_view_enter_until returns -ESTALE at once. Every retry also runs under
++ * the call's HFS_VIEW_ENTER_WAIT_MS deadline and its fatal-signal checks
++ * (hfs_mmap_moved, hfs_view_enter_until), so this is no unbounded loop of
++ * advance grants. Any other refusal (not a candidate, or the adoption
++ * refused on a LIVE view that did not move) is persistent for this call:
++ * attempts->no_advance makes the later acquisitions send today's request,
++ * at most one extra round trip.
 + */
 +static void hfs_mmap_advance_refused(struct hfs_view *view,
 +				     const struct hfs_observation *observation,
 +				     struct hfs_mmap_attempts *attempts)
 +{
-+	if (hfs_mmap_reinstalled(view, observation, attempts)) {
++	switch (hfs_mmap_refusal_cause(view, observation, attempts)) {
++	case HFS_MMAP_REFUSAL_REINSTALLED:
 +		pr_info_ratelimited("9p-hfs: session %pUb observation VIEW_ACQUIRE advance not adopted (view reinstalled since the capture); releasing that lease and acquiring again with advance\n",
 +				    &view->session->enrollment.session);
 +		return;
++	case HFS_MMAP_REFUSAL_LEFT_LIVE:
++		pr_info_ratelimited("9p-hfs: session %pUb observation VIEW_ACQUIRE advance not adopted (view left LIVE since the capture); releasing that lease and acquiring again with advance\n",
++				    &view->session->enrollment.session);
++		return;
++	case HFS_MMAP_REFUSAL_UNMOVED:
++		break;
 +	}
 +	attempts->no_advance = true;
 +	pr_info_ratelimited("9p-hfs: session %pUb observation VIEW_ACQUIRE advance not adopted (view moved or not a candidate); releasing that lease and acquiring without advance\n",
@@ -7568,8 +7633,8 @@ new file mode 100644
 + * target-bound state never sends it, tj4: merely registered inodes such as
 + * the mount root do not count). A refused advance, from the acquisition or the
 + * adoption, is -EXDEV with an unadopted lease and sets attempts->no_advance
-+ * unless the view was reinstalled since the capture (3q4,
-+ * hfs_mmap_advance_refused);
++ * unless the view was reinstalled (3q4) or left LIVE (5q4) since the
++ * capture (hfs_mmap_advance_refused);
 + * an adoption that waited past the deadline or for a fatal signal returns
 + * -ETIMEDOUT or -EINTR (hfs_view_advance), and the packet releases the
 + * unadopted lease.
