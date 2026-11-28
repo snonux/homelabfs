@@ -544,15 +544,19 @@ nothing.
   or lost-reply section; strictly increasing sequence; same runtime, cut and
   epoch (a stale or rotated cut refuses); one unfenced admission with the
   plan's boot ID, provider nonce and both sessions, unchanged domain phases;
-  each domain fence unchanged or, at `REOPENED` on both sides, risen by exactly
-  the recalls that completed with that domain as a participant between the two
-  OBSERVEs (zq3-r27 R27-1: in-case recalls raise it by design). Those are counted
-  from the retained OBSERVE's `controller.recalls` history (records absent from
-  the baseline's); the count must match the `total` difference, and a recall
-  in flight at the baseline, or one in between that did not complete or fenced
-  a participant, refuses. A fall, any other change, or a completed recall
-  without its rise refuses; the record's summary adds `admission_retained` and
-  `recalls_completed`;
+  each domain fence changed by exactly the recalls that completed with that
+  domain as a participant between the two OBSERVEs, always checked, also when
+  nothing moved (zq3-r27 R27-1: in-case recalls raise it by design); a moved
+  fence needs `REOPENED` on both sides. Both OBSERVEs must carry the
+  `controller.recalls` history (every admitted daemon has ce4). The recalls in
+  between are the retained history's last `total`-difference records, and the
+  record before them must be the baseline history's newest (none when the
+  baseline's `total` is 0); a record left out on either side (`omitted`,
+  eviction) breaks that and refuses. A recall in flight at the baseline, or one
+  in between that did not complete or fenced a participant, refuses. A fall,
+  any other change, or a completed recall without its rise refuses; no new
+  recall and no change accepts. The record's summary adds
+  `admission_retained` and `recalls_completed`;
   unchanged journal/owner/generation/configuration, provider ledger
   (UUID/device/inode), view-controller ledger and transport controller/FUSE
   session; a non-decreasing transport high-water and a strictly advanced

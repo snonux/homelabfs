@@ -62,8 +62,8 @@ EVIDENCE_VERSION = "homelabfs-controlled-evidence/2"  # /2: provider ledgers car
 # Optional additive /2 fields (nc4 transport.failure, ce4 controller.recalls,
 # the view controller recall history, with its optional 2h4 "blocked" reasons
 # and vj4 "self_admissions" count) are diagnostics this correlator ignores,
-# except that a case whose admitted domain fence moved needs the recall
-# history to explain the rise (check_domains, zq3-r27 R27-1).
+# except that a case's two OBSERVEs must carry the recall history, which must
+# explain every admitted domain fence change (check_domains, zq3-r27 R27-1).
 OBSERVE_FORMAT = "homelabfs-retained9p-host-observe/1"
 LOST_REPLY_VERSION = "homelabfs-retained9p-lost-reply-correlation/1"
 K04_VERSION = "homelabfs-retained9p-k04-after-loss/1"
@@ -241,7 +241,11 @@ def check_owners(first, second, plan, labels):
 
 
 def recall_history(evidence, label):
-    """The view controller's ce4 recall history, required once a fence moved."""
+    """The view controller's ce4 recall history, required in every case OBSERVE.
+
+    ce4 is in every daemon since r18 (086d7cde), and controller.py admits only
+    the r27 rebuild, so a case OBSERVE without it is not legitimate evidence.
+    """
     history = (evidence.get("controller") or {}).get("recalls")
     if (not isinstance(history, dict) or type(history.get("total")) is not int or
             not isinstance(history.get("recalls"), list) or
@@ -249,9 +253,34 @@ def recall_history(evidence, label):
                     isinstance(row.get("participants"), list) and
                     all(isinstance(session, str) for session in row["participants"])
                     for row in history["recalls"])):
-        raise Refused(label + " recall history missing or malformed; a domain fence change "
-                      "cannot be explained")
+        raise Refused(label + " recall history missing or malformed; domain fences "
+                      "cannot be checked")
     return history
+
+
+def new_recalls(first, second, labels):
+    """The records of the recalls started between two OBSERVEs, oldest first.
+
+    The ring appends in start order and Total counts every start, so the
+    recalls started in between are the later history's last (Total
+    difference) records. They count only when anchored: the record just
+    before them must be the earlier history's newest record, or, when the
+    earlier OBSERVE had seen no recall at all, nothing may precede them. A
+    record left out by Omitted or ring eviction, on either side (a fully
+    omitted earlier history included), breaks the anchor and refuses.
+    """
+    started = second["total"] - first["total"]
+    rows = second["recalls"]
+    if started < 0 or len(rows) < started:
+        raise Refused("recall history does not hold every recall between " + " and ".join(labels))
+    new, before = rows[len(rows) - started:], rows[:len(rows) - started]
+    if first["total"] == 0:
+        anchored = not before
+    else:
+        anchored = bool(first["recalls"]) and bool(before) and before[-1]["id"] == first["recalls"][-1]["id"]
+    if not anchored or {row["id"] for row in new} & {row["id"] for row in first["recalls"]}:
+        raise Refused("recall history does not hold every recall between " + " and ".join(labels))
+    return new
 
 
 def completed_recalls(one, two, sessions, labels):
@@ -260,20 +289,15 @@ def completed_recalls(one, two, sessions, labels):
     A completed recall advances the fence of exactly the domains that received
     its events (viewcontrol advanceFences: its participants) by one. The
     history is diagnostic memory of the same controller (same runtime, so a
-    restart, which empties it, is already refused), so the later OBSERVE's
-    records not in the earlier one are the recalls started in between; their
-    count must equal the Total difference or a record was left out (Omitted,
-    ring eviction) and nothing can be counted. A recall still OPEN at the
-    first OBSERVE, or one in between that did not complete or fenced a
-    participant, leaves the fence unexplained, so it refuses.
+    restart, which empties it, is already refused); new_recalls picks the
+    recalls started in between. A recall still OPEN at the first OBSERVE, or
+    one in between that did not complete or fenced a participant, leaves the
+    fences unexplained, so it refuses.
     """
     first, second = recall_history(one, labels[0]), recall_history(two, labels[1])
     if any(row.get("outcome") == "OPEN" for row in first["recalls"]):
-        raise Refused("recall in flight at " + labels[0] + "; a domain fence change cannot be explained")
-    earlier = {row["id"] for row in first["recalls"]}
-    new = [row for row in second["recalls"] if row["id"] not in earlier]
-    if len(new) != second["total"] - first["total"]:
-        raise Refused("recall history does not hold every recall between " + " and ".join(labels))
+        raise Refused("recall in flight at " + labels[0] + "; domain fences cannot be checked")
+    new = new_recalls(first, second, labels)
     counts = {session: 0 for session in sessions}
     for row in new:
         if row.get("outcome") != "COMPLETED" or row.get("fenced"):
@@ -285,22 +309,23 @@ def completed_recalls(one, two, sessions, labels):
 
 
 def check_domains(admission, later, one, two, labels):
-    """Same sessions and phases; a fence may only rise by its completed recalls.
+    """Same sessions and phases; each fence changes by exactly its completed recalls.
 
-    Unchanged phases and fences are accepted as they always were and return
-    {} (no recall history is needed). Otherwise (zq3-r27 R27-1: in-case
-    RELEASE and EXPECTED_TARGET recalls on m0 raised its fence 1 -> 5) every
+    Always checked against the recall history, also when nothing moved
+    (review of 2q4: an unchanged admission after completed recalls on a
+    domain is a stale admission observation). zq3-r27 R27-1: in-case RELEASE
+    and EXPECTED_TARGET recalls on m0 raised its fence 1 -> 5 by design. Every
     domain must keep its phase, a moved fence needs REOPENED at both ends (the
     phase a completed recall leaves), and each fence must have changed by
     exactly the number of completed recalls that had the domain as a
     participant between the two OBSERVEs: a fence that fell, rose further or
-    rose without a recall, and a recall that left no fence rise, refuse. Only
-    the change is compared, never the absolute fence value (r27: fence 1
-    after one bootstrap recall), and the revision is still not compared (r27:
-    4 -> 40 for four recalls, not a per-recall step).
+    rose without a recall, and a recall that left no fence rise, refuse; no
+    new recall and no change accepts. Only the change is compared, never the
+    absolute fence value (r27: fence 1 after one bootstrap recall), and the
+    revision is still not compared (r27: 4 -> 40 for four recalls, not a
+    per-recall step). Returns the per-session counts (0 for each plan session
+    without a recall).
     """
-    if admission == later:
-        return {}
     sessions = [row[0] for row in admission["domains"]]
     counts = completed_recalls(one, two, sessions, labels)
     for (session, phase, fence), (_, later_phase, later_fence) in zip(admission["domains"], later["domains"]):
