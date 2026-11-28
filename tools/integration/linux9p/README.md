@@ -3598,3 +3598,79 @@ Not covered:
   comments only; the candidate pins the patch source, so the kernel is
   rebuilt too, with no change in behaviour. The exporter is reused.
 
+## A READDIR page carries the directory's attributes (`zp4`)
+
+In zq3-r26 R26-1 ([run record](../../../docs/lab/results/20261128-zq3-r26/README.md#r26-1-new-the-retention-inventorys-listdir-fails-eacces-m0s-session-is-blocked-by-a-malformed-readdir-page)),
+T1 passed every probe step and every retention `lstat`. The inventory's
+`os.listdir` of the leaf, the first READDIR through an hfs mount in any zq3
+run, then failed EACCES. m0 logged `blocked by malformed READDIR page on
+READDIR (-71), exporter ERROR -`.
+
+**The cause, from the reply bytes.** The forwarder's retained forwarding
+log (`runtime/owner/forwarder/forwarding` in `credentials-owner-after.tar`)
+keeps claim #166's QUERY reply in full. Its Result was `code OK` with four
+well-formed entries (`group`, `group-tail`, `setgid` 02777, `sticky` 01777,
+sorted, each with the exact `attributes,capability,name` fields and a PATH
+capability), but with **`"attributes": null`**.
+
+- `hfs_iterate` (patch 0003, `hfs_file.c`) decodes the page's top-level
+  `attributes` as the listed directory's, through `hfs_attr_decode(...,
+  S_IFDIR, ...)`, before it looks at any entry. It needs them: their
+  revision becomes the cursor revision sent with the next page, and
+  `hfs_attr_install` refreshes the directory inode from them. A null token
+  fails `hfs_json_exact`, so the decode returns `-EPROTO`, and the
+  `malformed` label blocks the session (m64/oc4). Later calls get EACCES.
+- The host never set them. `fsservice`'s READDIR observation
+  (`observeView`, `internal/fsservice/observation.go`) filled the entries
+  and `DirectoryRevision` but left `Result.Attr` nil, and
+  `guestbridge.result` writes `attributes` only from `Result.Attr`. Every
+  host READDIR reply had `"attributes": null`. No earlier run listed a
+  directory, and no harness decoded a host-built page with the guest's
+  iterate checks: controlled_received's READDIR goes through the raw
+  `REQUEST` action, which checks only the closure.
+- The exporter only checks the READDIR args (`hfs9p.c`), so it passed the
+  reply unchanged (`exporter ERROR -`). `hfs_fdattr` changes only the
+  GETATTR/SETATTR args, and the READDIR was the root parent's, so neither
+  `hfs_fdattr` nor the 1024-group credentials play a part. The guest check
+  is right: the spec's Result has an `attributes` slot, and without it the
+  guest has no directory revision for the cursor.
+
+**The fix** (host only; the daemon must be rebuilt):
+
+- `observeView` sets `Result.Attr` to the listed directory's attributes from
+  the same cut (`DirectoryRevision` is already their revision). Both the
+  controlled provider and the logical planner use it.
+- `guestbridge.result` refuses (IO, before anything is protected) a READDIR
+  outcome without directory attributes, or with another object's, instead
+  of encoding a page the guest must block on.
+- The guest patches are unchanged.
+
+**Tests:**
+
+- **Red first:** `TestReaddirPageCarriesDirectoryAttributes`
+  (`internal/controlledvalidation`) seeds T1's four leaf names through real
+  planning, runs ROOT and READDIR through the real provider and checks the
+  stored page against the guest's attribute field set. Before the fix it
+  failed with `attributes null are not an object, the guest rejects the
+  page (-EPROTO)`.
+- `TestReaddirResultCarriesDirectoryAttributes` (`internal/guestbridge`)
+  checks the encoded page through the logical planner. With only the
+  observation fix removed, it fails `IO` (the new refusal).
+- **Negative:** `TestReaddirResultRefusesPageWithoutDirectoryAttributes`
+  hands `guestbridge.result` a READDIR outcome with null directory
+  attributes and one with a regular file's, and expects IO for both.
+- Other checks: a fresh `prepare.py` tree applies with fuzz zero, both
+  `build.py --module-objects` passes are warning-free, and
+  `tests/controlled`, `controlled_provider`, controlled_received `package`
+  and `--scenario both`, `requests`, `dirty` (with `host_codec.py`),
+  `capture`, `view` and `view --pressure` pass.
+
+Not covered:
+
+- No harness runs the guest's `hfs_iterate` itself against a host-built
+  page; the Go tests mirror its attribute checks.
+- The r27 candidate needs the daemon rebuilt, and the fdescfs window
+  artifacts rebuilt and repinned, since the window test binary
+  (`internal/controlledruntime`) links `fsservice` and `guestbridge`. The
+  kernel and the exporter are unchanged and can be reused.
+

@@ -122,6 +122,14 @@ func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawM
 				return nil, fsapi.IO
 			}
 			cap := a.cap("object")
+			// zp4 (R26-1): the guest decodes the page's top-level attributes
+			// as the listed directory's before it publishes any entry; a page
+			// without them (or describing another object) is one the guest
+			// must reject as malformed and block the session on. Refuse it
+			// here instead, as IO, before anything is protected.
+			if out.Result.Attr == nil || out.Result.Attr.Kind != fsapi.Directory || out.Result.Attr.Object != capObject(cap) {
+				return nil, fsapi.IO
+			}
 			s.mu.Lock()
 			parent := s.sessions[b.Context.Session].Grants[cap.Token]
 			var prefix []ancestor
