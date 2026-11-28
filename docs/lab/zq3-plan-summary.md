@@ -369,8 +369,24 @@ still active. The guest patches changed only in their comments. So on
 (`80cd01bb…`, daemon `024528a4…`) and a kernel rebuilt from the updated
 patches (kernel build ID `899cc101…`: only one stored line number differs
 from the r25 kernel, so its hashes changed too). bhyve (`8cadae40…`) is
-the same file as before. The new daemon must pass the f3 self-check again. It is the
-package now allowed to mount with `hfs_fdattr`.
+the same file as before.
+
+zq3-r26 ran that package on 2026-11-28. The new daemon passed the f3
+self-check, and the R25-1 problem was gone: every probe step and every
+check of the created files passed. Then the probe's final listing of a
+directory failed with "permission denied". It was the first time any run
+listed a directory through the new filesystem. The host had sent the
+listing without the directory's own attributes, which the guest needs and
+checks first, so the guest rejected the reply as malformed and stopped
+using that mount. zp4 changed the host to always send them, and to refuse
+to send a listing without them. The guest did not change. So on
+2026-11-28 the package was rebuilt for zq3-r27 with a new daemon
+(`63b9060b…`, daemon `3e7dc2a2…`). The kernel was rebuilt too, only because
+the build recipe changed (yp4: a timed-out build step now cleans up all its
+helper processes); it came out byte for byte the same as before (kernel
+build ID `899cc101…`). bhyve (`8cadae40…`) is the same file as before. The
+new daemon must pass the f3 self-check again. It is the package now
+allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

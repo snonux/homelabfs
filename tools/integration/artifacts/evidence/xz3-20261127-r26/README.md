@@ -1,5 +1,25 @@
 # xz3 r26 rebuild (2026-11-27): hp4 per-ticket VIEW_RETIRE rule
 
+**Superseded on 2026-11-28** by the [r27 rebuild](../xz3-20261128-r27/README.md)
+(`63b9060b…`, source `0795549`) for zq3-r27. zq3-r26 ran this candidate on
+2026-11-28, and T1 failed with
+[R26-1](../../../../../docs/lab/results/20261128-zq3-r26/README.md). The hp4
+daemon cleared R25-1: every T1 probe step and every retention `lstat`
+passed. Then the inventory's `listdir` of the leaf, the first READDIR
+through an hfs mount in any zq3 run, failed EACCES: this candidate's daemon
+`024528a4…` sent READDIR pages with `"attributes": null`, so the guest
+refused the page as malformed (-71) and blocked m0. zp4 sets the listed
+directory's attributes and refuses a page without them. So r27 rebuilt the
+daemon with the window artifacts, rebuilt the guest kernel only because
+yp4 changed `kernel.py` (its image came out byte-identical to this one),
+and reused this candidate's exporter `8cadae40…` byte for byte. The
+tooling now refuses this manifest as superseded, and `FD_ATTR` holds
+`63b9060b…` instead. This manifest still passes `package.py check` and
+`admit.py` under the `0795549` tooling, because a sealed container is
+checked against its own packaged recipes; only reassembling a package
+around this kernel would fail (`assemble.py` compares the current
+`kernel.py` digest with the kernel's recorded `recipe_sha256`).
+
 This candidate supersedes the [r25 rebuild](../xz3-20261127-r25/README.md)
 (`a3eac923…`, source `e9ae706`). zq3-r25 ran it on 2026-11-27.
 [R25-1](../../../../../docs/lab/results/20261127-zq3-r25/README.md) stopped
