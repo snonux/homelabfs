@@ -185,6 +185,17 @@ and `bzImage` differ from the r25 build, while `System.map`,
 byte-identical. hp4 also changed the daemon, so it was rebuilt at
 `9994339` (`024528a4…`, go1.27.4), which is the repository baseline, and
 only the exporter `8cadae40…` was reused (as in the r25 rebuild).
+The r27 rebuild for zq3-r27 (candidate `63b9060b…`,
+[evidence](evidence/xz3-20261128-r27/README.md)) kept that config and the
+patches; it rebuilt the kernel only because yp4 changed `kernel.py`, whose
+digest `build.json` records as `inputs.recipe_sha256` and `assemble.py`
+checks. Both builds at the same O path reproduced the r26 image byte for
+byte (`vmlinux`, `bzImage`, `System.map`, `Module.symvers` and the five
+modules, `abi.json` and `abi-negative.json`; build ID `899cc101…`); only
+`build.json` (the recipe hash and the run root in its paths) and
+`clean-repro.json` changed. zp4 changed the daemon, so it was rebuilt at
+`0795549` (`3e7dc2a2…`, go1.27.4), which is the repository baseline, and
+only the exporter `8cadae40…` was reused (as in the r26 rebuild).
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

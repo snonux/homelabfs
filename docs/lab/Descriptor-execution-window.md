@@ -255,17 +255,22 @@ cross-built daemon equalled the then candidate daemon `43414d7f…`. The
 helper `2202e6b5…` differed only in DWARF (the new out_dir). The r26
 rebuild for zq3-r26 (`80cd01bb…`, 2026-11-27) rebuilt them from `9994339`:
 hp4 changed both packages again (`GOOS=freebsd go list -test -deps
+./internal/controlledruntime` lists both), so the test binary became
+`b0d563df…` and the cross-built daemon equalled the then candidate daemon
+`024528a4…`. The helper `e47d07f2…` differed only in DWARF (the new
+out_dir). The r27 rebuild for zq3-r27 (`63b9060b…`, 2026-11-28) rebuilt them
+from `0795549`: zp4 changed `internal/fsservice` and `internal/guestbridge`,
+which the test binary links (`GOOS=freebsd go list -test -deps
 ./internal/controlledruntime` lists both), so the test binary is now
-`b0d563df…` and the cross-built daemon equals the new candidate daemon
-`024528a4…`. The helper `e47d07f2…` differs only in DWARF (the new
-out_dir); with `llvm-objcopy --strip-debug` it is still
-`7872b1b4…`.
+`0ca744a0…` and the cross-built daemon equals the new candidate daemon
+`3e7dc2a2…`. The helper `972428f0…` differs only in DWARF (the new
+out_dir); with `llvm-objcopy --strip-debug` it is still `7872b1b4…`.
 Nothing used
 SSH, the lab, a VM, a mount or a module. It grants no authority: the window is
 zq3 approval class A5 and still needs Paul's explicit yes at run time.
 
 **Rebuilt artifacts.** [`build-fdescfs-window-artifacts.sh`](../../tools/lab/build-fdescfs-window-artifacts.sh)
-exports the selected commit (now `9994339`) as a source archive and builds each artifact twice with
+exports the selected commit (now `0795549`) as a source archive and builds each artifact twice with
 fresh Go caches, using the pinned clang cross wrapper, the captured f3 sysroot
 (`c16fdc1c…`) and the candidate daemon's Go environment. Both builds were
 byte-identical. As a toolchain cross-check the same recipe reproduced the
@@ -274,9 +279,9 @@ ELF closure: [build record](zq3-fdescfs-window/build-record.json).
 
 | Artifact (staged under `/var/tmp/hfs-validation-xz3/zq3-r1/bin/`) | SHA256 | Bytes |
 |---|---|---|
-| `controlledruntime.test` (FreeBSD CGO test binary) | `b0d563df24e026bf8e678af70a91e9a3a396d8ca0d6155fe5b5a0b87f415e19e` | 15,378,240 |
-| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `e47d07f2cbc407e5e4e829ec22b2a5e2f9511c4ef04c6259c5ce067fbd962418` | 22,592 |
-| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `024528a4bd7fd57d896c4aa6e35f2b274c10782ad5affd569c5cdcdfc858d97c` | 11,939,448 |
+| `controlledruntime.test` (FreeBSD CGO test binary) | `0ca744a0585827e98b274f03f5ceaec767d66831da676be1a23354477ec147bc` | 15,379,040 |
+| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `972428f0db232652543e8e2b6fbfe02271cccf981e47211d504d6eadde3e8fcb` | 22,592 |
+| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `3e7dc2a2f4844aa55cd264a82a8c84f975c77314cd3f941f422379cd39217583` | 11,940,400 |
 | `fdescfs-window.py` (controller) | SHA256 of the repository file at the reviewed commit | |
 
 All three binaries load through `/libexec/ld-elf.so.1` and need base
