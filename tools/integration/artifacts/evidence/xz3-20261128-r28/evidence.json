@@ -1,0 +1,426 @@
+{
+  "candidate": {
+    "admission": {
+      "booted": false,
+      "container_verified": true,
+      "full_components_verified": true,
+      "installed": false,
+      "native_accepted": false,
+      "publication": null
+    },
+    "assembled_from": "the worker worktree at 64a9e58 (/home/paul/git/homelabfs/.claude/worktrees/agent-af52818101325c368; main after the 7q4 merge and its review commit, no edits before assembly). The daemon was rebuilt there, so the repository baseline is 64a9e58 and there is no inputs/repository-changes.patch. The daemon builder bindings name this worktree; the three native proof records are the second r21 f3 build's, byte for byte; every other binding is a hash",
+    "files": 194,
+    "independent_admit": {
+      "booted": false,
+      "container_verified": true,
+      "full_components_verified": true,
+      "installed": false,
+      "native_accepted": false,
+      "publication": null
+    },
+    "manifest_sha256": "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788",
+    "operator_public": "2f6d909c8bfa020c43dd460dcc03fd9d1fd78e03cdb61f51aa693f77de89a635",
+    "path": "/home/paul/tmp/claude/hfs-xz3-20261128-r28/package",
+    "repository_baseline": "64a9e5849072f1df8847744efc286d6c4d6cc900",
+    "repository_changes_patch_sha256": null,
+    "source_checkout": "64a9e5849072f1df8847744efc286d6c4d6cc900"
+  },
+  "controls": {
+    "all_refused": true,
+    "case_names": [
+      "external operator mismatch",
+      "external repository mismatch",
+      "old negotiated features",
+      "old source revision",
+      "different packaged Linux patch",
+      "different native owned source",
+      "wrong actual bundled source with consistent container hashes",
+      "daemon ELF labelled as full exporter",
+      "native helper ELF lacks production controllers",
+      "invented stock shared9p runtime",
+      "installed success claim",
+      "missing actual Go build version",
+      "real CGO_ENABLED=0 daemon with nocgo observer stub",
+      "record claims CGO0 build",
+      "nocgo stub in recorded source closure",
+      "renamed cgo process observer symbols",
+      "foreign dynamic loader",
+      "extra recorded DT_NEEDED",
+      "missing recorded DT_NEEDED",
+      "sysroot library hash differs from recorded closure",
+      "unlinked sysroot capture",
+      "unrecorded clang resource headers",
+      "unrecorded clang shared-library closure",
+      "foreign cgo compiler wrapper",
+      "installation authority claim",
+      "false forced rebuild witness"
+    ],
+    "cases": 26,
+    "cgo0_control_sha256": "480713c27e2d11cff95fc8049473630ae492f7c66b9b97256f27599d99f62c99",
+    "original_passed_after": true,
+    "restored_passed": true
+  },
+  "daemon": {
+    "builds": {
+      "clean_repro": {
+        "both_forced_rebuilds": true,
+        "equal": true,
+        "first_sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699",
+        "repository": "64a9e5849072f1df8847744efc286d6c4d6cc900",
+        "second_sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699",
+        "version": "homelabfs-daemon-clean-repro/1"
+      },
+      "first_output": "/home/paul/tmp/claude/hfs-xz3-20261128-r28/daemon-first",
+      "second_output": "/home/paul/tmp/claude/hfs-xz3-20261128-r28/daemon-repro",
+      "steps": [
+        [
+          "prepare",
+          "0",
+          "5"
+        ],
+        [
+          "build-first",
+          "0",
+          "91"
+        ],
+        [
+          "build-second",
+          "0",
+          "200"
+        ]
+      ],
+      "window_cross_check": {
+        "artifact": "hfs-controlled-runtime",
+        "candidate_manifest_sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699",
+        "equal": true,
+        "rebuilt_sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699"
+      }
+    },
+    "bytes": 11946232,
+    "changes": "1q4 and 7q4 host (internal/guestbridge/result.go and service.go, internal/controlledvalidation/execution.go): readdirEntries returns a typed, definite guestbridge.ResultRefusal (code IO) for missing or foreign directory attributes, an entry-count mismatch, names not strictly ascending or equal to the control name, and an entry object or attribute mismatch, all checked by checkReaddirPage on the whole page before the parent grant is read or any entry grant is issued; projectPlan declines it like its NoSpace projection, so the claim goes through PENDING to TERMINAL with code IO and QUERY answers the guest TERMINAL/IO within the same CALL; before, a refused READDIR page left the claim RESERVED at stage PREPARING, QUERY answered INDETERMINATE and the guest blocked after its 30 s deadline (-110); on top of the zp4 daemon 3e7dc2a2",
+    "gnu_build_id": "65e54c8f1de9757cf48c61b5b5c53daa6d96654a",
+    "module_cache": "seeded from the r27 daemon cache (go.mod/go.sum unchanged since 3081d31); nothing downloaded",
+    "native_qualification": "new bytes: not checked on f3 yet; the zq3-r28 Phase 4 step 1a (--check-process-observer under the bounded host guard) must qualify them (3e7dc2a2 passed it in zq3-r27, pid 38073)",
+    "repository": "64a9e5849072f1df8847744efc286d6c4d6cc900",
+    "reused": false,
+    "sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699",
+    "superseded_sha256": "3e7dc2a2f4844aa55cd264a82a8c84f975c77314cd3f941f422379cd39217583",
+    "toolchain": "go1.27.4-X:nodwarf5 (Fedora 45), pinned in daemon.py GO_RELEASE by 3081d31, as for 3e7dc2a2, 024528a4, 43414d7f, 43238fe9 and c7b89648"
+  },
+  "fd_attr": "in controller.FD_ATTR in place of 63b9060b: the kernel keeps s64 (patch 0003, unchanged), the exporter is the s64 one of 63b9060b, and the daemon keeps s64 host (1q4/7q4 touched only the READDIR result path)",
+  "init_helper": {
+    "kept": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80 from e0cca0c (built with go1.26.10)",
+    "reason": "built from its own pinned source e0cca0c, not from the candidate source, and not in the package, so this rebuild does not change it. cmd/homelabfs at 64a9e58 links internal/guestbridge and internal/controlledvalidation (GOOS=linux go list -deps ./cmd/homelabfs), which 1q4/7q4 changed, but the helper is staged only for node-init, volume-init and inspect (internal/runtimeprep README, run plan Phase 7), none of which serves a READDIR observation or projects a READDIR result; kept by the r27 precedent"
+  },
+  "kernel": {
+    "abi_negative_controls": [
+      "different-kernel-module-layout-crc",
+      "different-operator-config-identity",
+      "missing-kernel-module-layout-crc",
+      "stock-kernel-release"
+    ],
+    "artifacts": {
+      "linux/Module.symvers": "b68cf94aea6ab1f7f8599a1ba229951d4be1b1c4d8272dc4b9ce20f964828f17",
+      "linux/System.map": "dd24f0246e95a4f28b03f432769183c5c4a68b533f3ae283921d4bcced2cf7f2",
+      "linux/abi-negative.json": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+      "linux/abi.json": "5aa5e35ba41ccc6a13485a09aa1f9e4c5df5f43c15bdeba40bbf2b1875d1b06d",
+      "linux/build.json": "3ea49e88be944d996cd4eeb011c8b6317fcff485d1207a096d5a9a05e76e7452",
+      "linux/bzImage": "cc8ad9914f20e4c43b3e8010dfcda6f073c31a4b5fe2ad1c1820fd8320af129f",
+      "linux/clean-repro.json": "fef39a6b01708dd691816f6fbd5421a70bbb86c0f78a854d4fdef3e225146d04",
+      "linux/config": "692ed3fa048ec59704f554e3ddcea11b66e3f420e23489022b25387302fc1f6c",
+      "linux/kernel.release": "50bb45b1af138cf586adddcde600f85e256a19336c861654e6ce76c20eb034e3",
+      "linux/modules.builtin": "1f33442939e7faf978dc707cb69f99015328b39b3125cea6d6de25715f8bebf1",
+      "linux/modules.builtin.modinfo": "c53973bb5c4498e6fc6e61d0143353782a5628374b2b00624f422ed6f2236cf2",
+      "linux/modules.order": "f820618416411197b17fe7795d067e9687d905c487bffb207589bec3c173019a",
+      "linux/modules/drivers/net/net_failover.ko": "cc9755c71cc1d0776f5efd61198b1ebe99741cff877104879b8658db469f9143",
+      "linux/modules/drivers/net/virtio_net.ko": "39de7e933fa325b2c6b576004213f34bee04085191ea94e141a6c2aeeaf7fef1",
+      "linux/modules/drivers/thermal/intel/x86_pkg_temp_thermal.ko": "6b98068988086d3b1b5c7a1e3b71f5f0ac4378f2d907c0e3a8c50a22bcde53fa",
+      "linux/modules/fs/efivarfs/efivarfs.ko": "6dd0679c5a026189f4feef51fcdcf4d0542fbc9cba7f3e552cb8a0324e68974f",
+      "linux/modules/net/core/failover.ko": "b1aa98beb495be131c06a02775109cba97de2ecacae227c4932909166b88cf5a",
+      "linux/vmlinux": "ef427aba8ccaf9e1cf711b34b07b8cc227aa6db3d256be281616b5b580cae705"
+    },
+    "changed_from_63b9060b": [
+      "linux/System.map",
+      "linux/abi.json",
+      "linux/build.json",
+      "linux/bzImage",
+      "linux/clean-repro.json",
+      "linux/vmlinux"
+    ],
+    "changes": "3q4 and 5q4 (merges fa75dcb and 71d82c9, zq3-r27 R27-2) changed guest patch 0004 (fs/9p/hfs_mmap.c: hfs_mmap_advance_refused leaves no_advance clear when the view was reinstalled since the capture or is no longer LIVE, read in one view->lock section by hfs_mmap_refusal_cause, and logs \"advance not adopted (view reinstalled since the capture)\" or \"(view left LIVE since the capture); releasing that lease and acquiring again with advance\") and source.json (project_task 5q4, hfs_mmap.c and patch 0004 hashes). kernel.py, kernel.config and the other patches are unchanged since 0795549, so the kernel was rebuilt from a fresh prepared tree with the r27 recipe",
+    "clean_repro_equal_artifacts": 13,
+    "clean_repro_modules": 5,
+    "clean_repro_record_sha256": "fef39a6b01708dd691816f6fbd5421a70bbb86c0f78a854d4fdef3e225146d04",
+    "config_equals_63b9060b": true,
+    "gnu_build_id": "1817bbb3709dad44ef247f97ff9f7a862e1445da",
+    "initramfs": "none built or packaged; the recipe builds bzImage and modules",
+    "module_build_ids": {
+      "drivers/net/net_failover.ko": "3255e434a34a125cd9251bebddaaf6bdf98c68bb",
+      "drivers/net/virtio_net.ko": "072995182e1a95b83cf3ec794649ce05adf8a59d",
+      "drivers/thermal/intel/x86_pkg_temp_thermal.ko": "da295c7cb8ec345542f4ad350ebe6b4ab30ce306",
+      "fs/efivarfs/efivarfs.ko": "c7dca1ae388661db98a1b00f73a39cc2c2d88539",
+      "net/core/failover.ko": "3b9f54841993c81600f6794137822622987c4f9d"
+    },
+    "module_symvers": {
+      "added": [],
+      "changed_crc": [],
+      "imported_by_packaged_modules": [],
+      "removed": []
+    },
+    "note": "both builds used the same canonical O path (first tree moved to kernel-build-first before the repeat); abi.py collect ran on both packages before compare_kernel",
+    "release": "6.1.190-hfs-xz3",
+    "resolved_config_lsm": "lockdown,yama,integrity,selinux,bpf,landlock",
+    "source": {
+      "archive_path": "/home/paul/tmp/claude/c64-config/linux-pinned.tar.gz (link to the cached archive, not downloaded)",
+      "archive_sha256": "4f3c00db43ece26e00b83da8cee938e544ba89e10dc10aecc45209ab03554a17",
+      "kernel_config_fragment_sha256": "f2d2a203daa49dd454de90b932e04e17f1532a22b9184140da136ff97d468bc7",
+      "prepared": "/home/paul/tmp/claude/hfs-xz3-20261128-r28/linux-source",
+      "prepared_from_commit": "64a9e58 (main after the 7q4 merge)",
+      "source_inventory_sha256": "4edd22111209ce97b571c2caaf63f0d8340a95bcec30849684c4197fdc576b3b"
+    },
+    "source_suites": {
+      "commands": "the r28 task list: view and view --pressure with --sanitize; capture and requests; dirty with docs/spec/retained9p-fixtures/views.json; controlled (budget root suites/; its first run hit build.py's 60 s compile bound at host load about 25 and passed on the one allowed retry, suites.tsv row controlled-retry); build.py --module-objects (object-check) and controlled_provider against it with internal/controlledruntime/testdata/guest-artifacts.json, both with the run root as budget root; controlled_received --scenario both (host tree the worker worktree, so the 1q4/7q4 host code ran): 14 of 21 scenarios passed in the combined run (3697 s, host load 15-30 beside the kernel builds and go test -race); six failed on build.py's 120 s consumer compile bound and provider on a timed WAIT after backend EAGAIN; each of the seven was rerun once alone (suites.tsv rows cr-retry-*); run alongside the kernel builds at nice 10; transport, mount_hello, setattr, codec, cursor, policy, tag, root, huge, reclaim, controlled_crypto and mapped not run (3q4/5q4 touched only hfs_mmap.c's advance refusal, which view --pressure covers)",
+      "results": [
+        [
+          "view",
+          "0",
+          "26"
+        ],
+        [
+          "view-pressure",
+          "0",
+          "19"
+        ],
+        [
+          "capture",
+          "0",
+          "8"
+        ],
+        [
+          "requests",
+          "0",
+          "6"
+        ],
+        [
+          "dirty",
+          "0",
+          "6"
+        ],
+        [
+          "controlled",
+          "1",
+          "120"
+        ],
+        [
+          "object-check",
+          "0",
+          "760"
+        ],
+        [
+          "controlled-provider",
+          "0",
+          "125"
+        ],
+        [
+          "controlled-retry",
+          "0",
+          "110"
+        ],
+        [
+          "cr-both",
+          "1",
+          "3697"
+        ],
+        [
+          "cr-retry-provider",
+          "1",
+          "113"
+        ],
+        [
+          "cr-retry-passed-grant",
+          "0",
+          "45"
+        ],
+        [
+          "cr-retry-advance",
+          "0",
+          "79"
+        ],
+        [
+          "cr-retry-abandon",
+          "0",
+          "59"
+        ],
+        [
+          "cr-retry-package",
+          "0",
+          "493"
+        ],
+        [
+          "cr-retry-mixed",
+          "0",
+          "37"
+        ],
+        [
+          "cr-retry-effected",
+          "0",
+          "26"
+        ]
+      ],
+      "source": "/home/paul/tmp/claude/hfs-xz3-20261128-r28/linux-source",
+      "toolchain": "Fedora 45: go1.27.4 for the host go test -race stages, gcc 16.2.1 (fc45) for the guest harness"
+    },
+    "stage_seconds": [
+      [
+        "prepare",
+        "0",
+        "67"
+      ],
+      [
+        "first",
+        "configure",
+        "0",
+        "36"
+      ],
+      [
+        "first",
+        "vmlinux",
+        "1",
+        "1202"
+      ],
+      [
+        "first",
+        "vmlinux-r1",
+        "0",
+        "507"
+      ],
+      [
+        "first",
+        "image-modules-r1",
+        "0",
+        "70"
+      ],
+      [
+        "first",
+        "collect-r1",
+        "0",
+        "10"
+      ],
+      [
+        "repro",
+        "configure",
+        "0",
+        "18"
+      ],
+      [
+        "repro",
+        "vmlinux",
+        "1",
+        "1199"
+      ],
+      [
+        "repro",
+        "vmlinux-r1",
+        "0",
+        "380"
+      ],
+      [
+        "repro",
+        "image-modules-r1",
+        "0",
+        "72"
+      ],
+      [
+        "repro",
+        "collect-r1",
+        "0",
+        "14"
+      ],
+      [
+        "abi-collect both",
+        "0"
+      ],
+      [
+        "compare-repro (same O, after abi collect on both)",
+        "0"
+      ],
+      [
+        "abi-negative",
+        "0"
+      ]
+    ],
+    "superseded_gnu_build_id": "899cc101b367585991867498ab9601001f528e43",
+    "timeouts_and_resumes": "kernel.py bounds every make at 1190 s and, since yp4, kills and reaps the whole make process group on timeout. Stages with a nonzero exit: first vmlinux rc 1 1202 s; repro vmlinux rc 1 1199 s. All stages: first configure rc 0 36 s; first vmlinux rc 1 1202 s; first vmlinux-r1 rc 0 507 s; first image-modules-r1 rc 0 70 s; first collect-r1 rc 0 10 s; repro configure rc 0 18 s; repro vmlinux rc 1 1199 s; repro vmlinux-r1 rc 0 380 s; repro image-modules-r1 rc 0 72 s; repro collect-r1 rc 0 14 s. settle.log (make processes still using the O tree before each resume): 2026-11-28T21:18:26Z settle start | 2026-11-28T21:18:27Z settle waited 0 s | 2026-11-28T21:28:15Z settle start | 2026-11-28T21:28:15Z settle waited 0 s | 2026-11-28T21:48:34Z settle start | 2026-11-28T21:48:34Z settle waited 0 s",
+    "unchanged_from_63b9060b": [
+      "linux/Module.symvers",
+      "linux/abi-negative.json",
+      "linux/config",
+      "linux/kernel.release",
+      "linux/modules.builtin",
+      "linux/modules.builtin.modinfo",
+      "linux/modules.order",
+      "linux/modules/drivers/net/net_failover.ko",
+      "linux/modules/drivers/net/virtio_net.ko",
+      "linux/modules/drivers/thermal/intel/x86_pkg_temp_thermal.ko",
+      "linux/modules/fs/efivarfs/efivarfs.ko",
+      "linux/modules/net/core/failover.ko"
+    ]
+  },
+  "native_exporter": {
+    "exporter_sha256": "8cadae403dc3f0c7add38f16ec8fae1d00b17c1802f00411896e96fa083aa4d4",
+    "files": 88,
+    "guard_recipe_sha256": "34ddf37c98e4f634ada902fed708ec9dc3ec49baa3ec1f764017d0140d49b2ea",
+    "proof_records_sha256": {
+      "native-bundle-helper-transfer.json": "1f9352e688d0378d3c8705d1be98ef557a693be11f90ad86e567559ac76f07f1",
+      "native-clean-repro-evidence.json": "2a946efe056ed466fb85a6bb207ad02bfe65f416897f88e442b626719fa0556f",
+      "native-final-source-and-first-seal.json": "5826c16b0c4ccafe756dcfd40098839285d2039cfd5e489a8ea7b96ae9f3420a"
+    },
+    "rebuilt": false,
+    "records": "the second r21 f3 build's (tools/integration/artifacts/evidence/xz3-20261125-r21/native-build-records.json), copied byte for byte from its run root",
+    "why": "no owned lib9p input changed since 3081d31 (git diff 3081d31 64a9e58 -- tools/integration/lib9p is empty, and stage-package.py checked the packaged owned inputs against the repository) and native_guard.py is unchanged (34ddf37c)"
+  },
+  "not_claimed": [
+    "installed",
+    "booted",
+    "native acceptance",
+    "exporter execution",
+    "VM execution",
+    "SELinux enforcing on the booted guest",
+    "normal publication",
+    "f3 observer qualification of the new daemon",
+    "a working hfs1.4 mount on Rocky with this kernel (zq3)"
+  ],
+  "planned_run_day": "2026-11-28 (the 20261128 in the directory and evidence names; the run day is not fixed)",
+  "reason": "zq3-r27 ran 63b9060b on 2026-11-28: the zp4 daemon passed the f3 observer check and T1's whole guest probe passed, the inventory listdir included; then correlate.py refused the case because in-case recalls raised m0's domain fence (R27-1, a tooling fix: 2q4, correlate.py, not package content), and T1 paid one EXPECTED_TARGET recall because an advance refused across a reinstall was not requested again (R27-2, fixed in guest patch 0004 by 3q4 and 5q4); 1q4 and 7q4 made every READDIR page refusal end its claim TERMINAL/IO instead of leaving it PREPARING",
+  "recorded": "2026-11-28",
+  "reused": {
+    "checked_against_current_source": 27,
+    "daemon_files": 0,
+    "from_manifest": "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128",
+    "linux_files": 27,
+    "list": "reused-files.json",
+    "native_files": 88,
+    "previous_still_admits": "package.py check and a full admit.py of 63b9060b pass under the 64a9e58 tooling (receipts r27-container, r27-readmit): the sealed container checks its own packaged recipes; among the admission tools only tools/integration/artifacts/README.md changed since 0795549"
+  },
+  "runtimeprep_spec": "internal/runtimeprep/testdata/zq3-spec.json and tools/lab/directlaunch/argv.py keep the exporter 8cadae40; it is unchanged",
+  "superseded_candidate": {
+    "manifest_sha256": "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128",
+    "status": "refused as superseded; ran in zq3-r27, where T1's guest probe passed, the correlator refused the case (R27-1, tooling) and T1 paid one EXPECTED_TARGET recall (R27-2: the pre-3q4 kernel did not request an advance again after a reinstall); its zp4 daemon 3e7dc2a2 left a refused READDIR page PREPARING (pre-1q4)"
+  },
+  "task": "r28 rebuild: xz3 rebuild for zq3-r28 (1q4/7q4 CGO daemon with the window artifacts rebuilt at 64a9e58; guest kernel rebuilt for 3q4/5q4's patch 0004; the s64/hh4 native exporter reused byte for byte from 63b9060b)",
+  "toolchain": "Fedora 45, as for 63b9060b and f21450ec: binutils 2.47, gcc 16.2.1 (fc45 build) for the kernel; golang 1.27.4 (go1.27.4-X:nodwarf5) and clang 23 for the daemon, the window artifacts and the host go test -race stages",
+  "version": "homelabfs-xz3-evidence/2",
+  "window_artifacts": {
+    "artifacts": {
+      "controlledruntime.test": "899753f85d73e1c5a5fc4d3c9e43bd725bff5b03633286cef62ad114f214e18c",
+      "fdescfs-namespace": "3b77c39c80d3a34c3ed771253bc44cdba0cf932ed0e305328221d52d3b664514",
+      "hfs-controlled-runtime": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699"
+    },
+    "helper_stripped_sha256": "7872b1b44860615e3cf16d394bc9b72e3ba25e79cd9630d377be46988a1b7971",
+    "recipe_sha256": "2dbba0e73df89104a16d92e9f6e3b6dd38f1095229eef44743e66eff2b48e437",
+    "reused": false,
+    "source": "64a9e5849072f1df8847744efc286d6c4d6cc900",
+    "why": "the window test binary is internal/controlledruntime itself and links internal/guestbridge and internal/controlledvalidation (GOOS=freebsd go list -test -deps ./internal/controlledruntime), both changed by 1q4/7q4 (receipts/window-go-list-test-deps.txt in the run root), and the inspector is the daemon; both window builds were byte-identical and reproduced the candidate daemon. fdescfs-namespace.c and the toolchain are unchanged; the helper differs from the 0795549 build only in DWARF (the new out_dir as comp_dir): with llvm-objcopy --strip-debug it is the same 7872b1b4..."
+  },
+  "workstation_tools": "hfs-runtime-prep and the signer hfs-retained9p-operator are not package content but link internal/guestbridge and internal/controlledvalidation (go list -deps), which 1q4/7q4 changed; the zq3-r28 fill must rebuild both at its own commit (go1.27.4)"
+}

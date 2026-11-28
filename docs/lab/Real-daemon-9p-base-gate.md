@@ -81,9 +81,12 @@ zq3-r23 ([record](results/20261127-zq3-r23/README.md)) and zq3-r24
 zq3-r25 ([record](results/20261127-zq3-r25/README.md)). The daemon
 `024528a4…` (hp4, rebuilt for the r26 rebuild, candidate `80cd01bb…`)
 passed it in zq3-r26 ([record](results/20261128-zq3-r26/README.md)). The
-current daemon `3e7dc2a2…` (zp4, rebuilt for the r27 rebuild, candidate
-`63b9060b…`) has not been checked yet; zq3-r27 must check it, and every run
-repeats the check. f3-host descriptor execution still awaits the
+daemon `3e7dc2a2…` (zp4, rebuilt for the r27 rebuild, candidate
+`63b9060b…`) passed it in zq3-r27
+([record](results/20261128-zq3-r27/README.md)). The current daemon
+`6d8719af…` (1q4/7q4, rebuilt for the r28 rebuild, candidate
+`86bc0cb7…`) has not been checked yet; zq3-r28 must check it, and
+every run repeats the check. f3-host descriptor execution still awaits the
 approved zq3 fdescfs window. The old candidate remains unchanged.
 The local preparation controller refuses the quarantined exact manifest before
 any SSH. All old build proofs remain preserved, and no different digest alone
@@ -193,13 +196,26 @@ SSH credential is distinct from operator/host/guest Ed25519 receipt signers.
 
 ## Exact installation plan inputs
 
-The current xz3 candidate (r27 rebuild for zq3-r27, built 2026-11-28) is
-retained at `/home/paul/tmp/claude/hfs-xz3-20261128-r27/package`, manifest
-SHA256 `63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128`,
-assembled from source checkout and repository baseline `0795549` (the
+The current xz3 candidate (r28 rebuild for zq3-r28, built 2026-11-28) is
+retained at `/home/paul/tmp/claude/hfs-xz3-20261128-r28/package`, manifest
+SHA256 `86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788`,
+assembled from source checkout and repository baseline `64a9e58` (the
 daemon was rebuilt there; no `inputs/repository-changes.patch`); see its
-[evidence](../../tools/integration/artifacts/evidence/xz3-20261128-r27/README.md).
-zp4 (zq3-r26 R26-1) changed the daemon, rebuilt as the CGO daemon
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261128-r28/README.md).
+3q4 and 5q4 (zq3-r27 R27-2) changed guest patch 0004 (an advance refused
+after a reinstall, or while the view left LIVE, is requested again), so
+the kernel was rebuilt: `bzImage` `cc8ad991…`, `vmlinux` `ef427aba…`, GNU
+build ID `1817bbb3…`, `System.map` `dd24f024…`; `config` `692ed3fa…`,
+`Module.symvers` `b68cf94a…` and the five modules are byte-identical to
+`63b9060b…`, and two builds at the same O path were identical. 1q4 and 7q4
+changed the daemon, rebuilt as the CGO daemon `6d8719af…` (go1.27.4; every READDIR page
+refusal is a definite IO refusal, checked before any grant, that ends the
+claim TERMINAL/IO) with the window artifacts. The exporter `8cadae40…` is
+reused byte for byte from the r27 rebuild (`63b9060b…`, source and
+repository baseline `0795549`;
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261128-r27/README.md)),
+which zq3-r27 ran and which is now refused as superseded. In it zp4
+(zq3-r26 R26-1) changed the daemon, rebuilt as the CGO daemon
 `3e7dc2a2…` (go1.27.4; a READDIR result carries the listed directory's
 attributes, and `guestbridge` refuses a page without them) with the window
 artifacts. The guest patches did not change, but yp4 changed `kernel.py`,
@@ -207,11 +223,11 @@ whose digest the kernel package records, so the kernel was rebuilt with
 the current recipe; two builds at the same O path reproduced the r26 image
 byte for byte: `bzImage` `8515701f…`, `vmlinux` `cefad6e3…`, GNU build ID
 `899cc101…`, `System.map` `d1ec01e8…`, `config` `692ed3fa…`,
-`Module.symvers` `b68cf94a…` and the five modules. The exporter
-`8cadae40…` is reused byte for byte from the r26 rebuild (`80cd01bb…`,
+`Module.symvers` `b68cf94a…` and the five modules. Its exporter
+`8cadae40…` was reused byte for byte from the r26 rebuild (`80cd01bb…`,
 source and repository baseline `9994339`;
 [evidence](../../tools/integration/artifacts/evidence/xz3-20261127-r26/README.md)),
-which zq3-r26 ran and which is now refused as superseded. In it hp4
+which zq3-r26 ran and which is also refused as superseded. In it hp4
 (zq3-r25 R25-1) changed the daemon and only comments in the guest patches
 0003/0004, so both were rebuilt: the CGO daemon `024528a4…` (go1.27.4;
 `checkRetire` refuses only a range holding the GRANTED acquisition of a
@@ -533,7 +549,7 @@ footprints in the independent global preparation budget. Swap is telemetry.
 
 ## Staged critical-window proposal
 
-The concrete phased proposal for one disposable run with candidate `63b9060b…`,
+The concrete phased proposal for one disposable run with candidate `86bc0cb7…`,
 including the remaining implementation gaps and Paul's decisions, is
 [zq3-run-plan.md](zq3-run-plan.md) ([plain-language summary](zq3-plan-summary.md)).
 The guest probe now retains each successful payload until an authenticated

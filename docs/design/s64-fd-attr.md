@@ -7,12 +7,12 @@ no change. The guest kernel (patch 0003) and lib9p forwarder changes are
 implemented as specified below and compiled, with local harness tests
 (see "Guest and forwarder tests" at the end). They have not run in a guest
 or the lab. The lab tooling (bl4) sets `hfs_fdattr` only for a candidate
-listed in `controller.py` `FD_ATTR`, which holds the r27 rebuild
-`63b9060b…` (the zp4 daemon and the hp4 guest kernel rebuilt with yp4's
-kernel recipe, with the s64 exporter of the second r21 rebuild
-`f21450ec…`, the first candidate with all three s64 parts; it, the r22
-rebuild `2c85b230…`, the r23 rebuild `21c49a55…`, the r24 rebuild
-`c9500232…`, the r25 rebuild `a3eac923…` and the r26 rebuild `80cd01bb…`
+listed in `controller.py` `FD_ATTR`, which holds the r28 rebuild
+`86bc0cb7…` (the 1q4/7q4 daemon and the 3q4/5q4 guest kernel, with
+the s64 exporter of the second r21 rebuild `f21450ec…`, the first
+candidate with all three s64 parts; it, the r22 rebuild `2c85b230…`, the
+r23 rebuild `21c49a55…`, the r24 rebuild `c9500232…`, the r25 rebuild
+`a3eac923…`, the r26 rebuild `80cd01bb…` and the r27 rebuild `63b9060b…`
 are now superseded; see "Lab tooling" at the end).
 
 ## Problem

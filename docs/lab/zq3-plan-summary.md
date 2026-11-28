@@ -384,9 +384,26 @@ to send a listing without them. The guest did not change. So on
 (`63b9060b…`, daemon `3e7dc2a2…`). The kernel was rebuilt too, only because
 the build recipe changed (yp4: a timed-out build step now cleans up all its
 helper processes); it came out byte for byte the same as before (kernel
-build ID `899cc101…`). bhyve (`8cadae40…`) is the same file as before. The
-new daemon must pass the f3 self-check again. It is the package now
-allowed to mount with `hfs_fdattr`.
+build ID `899cc101…`). bhyve (`8cadae40…`) is the same file as before.
+
+zq3-r27 ran that package on 2026-11-28. The new daemon passed the f3
+self-check, and for the first time the whole guest probe of the first test
+passed, the directory listing included. Then the tool that compares the
+host's state before and after the test refused: it expected a counter
+(the domain fence) to stay the same, but recalls inside the test raise it
+by design. 2q4 changed that tool (`correlate.py`, not part of the
+package) to accept a rise that the completed recalls explain exactly. The
+run also showed one avoidable recall: the guest asked the host to move its
+view forward, the answer arrived after the view had been reinstalled, and
+the guest then stopped asking for that move. 3q4 and 5q4 changed the
+guest to ask again when the view moved (or left its live state) since it
+looked. Separately, 1q4 and 7q4 changed the host so that a directory
+listing it cannot send ends at once with an I/O error, instead of leaving
+the guest waiting 30 seconds. So on 2026-11-28 the package was rebuilt for
+zq3-r28 with a new kernel and a new daemon (`86bc0cb7…`, kernel build
+ID `1817bbb3…`, daemon `6d8719af…`). bhyve (`8cadae40…`) is the same
+file as before. The new daemon must pass the f3 self-check again. It is the
+package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

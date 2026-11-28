@@ -1,5 +1,24 @@
 # xz3 r27 rebuild (2026-11-28): zp4 READDIR directory attributes
 
+**Superseded on 2026-11-28** by the [r28 rebuild](../xz3-20261128-r28/README.md)
+(`86bc0cb7…`, source `64a9e58`) for zq3-r28. zq3-r27 ran this
+candidate on 2026-11-28
+([record](../../../../../docs/lab/results/20261128-zq3-r27/README.md)).
+The zp4 daemon `3e7dc2a2…` passed the f3 observer check, and T1's whole
+guest probe passed, the inventory `listdir` included. Then `correlate.py`
+refused the case because in-case recalls had raised m0's domain fence
+(R27-1, fixed in the tooling by 2q4, outside the package), and T1 paid one
+`EXPECTED_TARGET` recall because an advance refused across a reinstall was
+not requested again (R27-2). 3q4 and 5q4 fixed R27-2 in guest patch 0004,
+and 1q4 and 7q4 made every READDIR page refusal end the claim TERMINAL
+with code IO (this candidate leaves it RESERVED at stage PREPARING until
+the guest's 30 s QUERY deadline, as described below). So r28 rebuilt the
+kernel, the daemon and the window artifacts, and reused this candidate's
+exporter `8cadae40…` byte for byte. The tooling now refuses this manifest
+as superseded, and `FD_ATTR` holds `86bc0cb7…` instead. This manifest
+still passes `package.py check` and `admit.py` under the `64a9e58`
+tooling.
+
 This candidate supersedes the [r26 rebuild](../xz3-20261127-r26/README.md)
 (`80cd01bb…`, source `9994339`). zq3-r26 ran it on 2026-11-28.
 [R26-1](../../../../../docs/lab/results/20261128-zq3-r26/README.md) stopped
