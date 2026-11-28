@@ -3752,19 +3752,27 @@ are unchanged by this task.
 
 The `3q4` review found a narrower form of R27-2. A refusal can arrive after
 a new recall's STOP has landed and before anything is installed. STOP sets
-RECALLING without raising `view->revision`, and
-`hfs_view_transitions_bounded` refuses every adoption with `-EXDEV` while
-the phase is not LIVE. `hfs_mmap_reinstalled` (REOPENED ACK count, revision,
+RECALLING without raising `view->revision`, and an adoption on a view that
+is not LIVE is refused with `-EXDEV` either way: by
+`hfs_view_transitions_bounded` while `view->transitions` is busy (the STOP
+holds it while it joins tokens), or, once the mutex is free, by the
+`hfs_view_advance_allowed` re-check in `hfs_view_advance_switch` (LIVE
+required). `hfs_mmap_reinstalled` (REOPENED ACK count, revision,
 generation) therefore saw no move, and `no_advance` was set. The retry then
 waited for LIVE and captured the recall's final install without advance. If
 the cut had moved after INSTALL_FINAL, the host could again pay an
 `EXPECTED_TARGET` recall.
 
 **The fix** (patch 0004, `hfs_mmap.c`): `hfs_mmap_advance_refused` also
-leaves `no_advance` clear when the view is not LIVE at the refusal
-(`hfs_mmap_left_live`, read under `view->lock` as `hfs_mmap_reinstalled`
-reads its fields). The capture needed LIVE, so a view out of LIVE has moved
-since (a STOP or a fence). It logs `advance not adopted (view left LIVE
+leaves `no_advance` clear when the view is not LIVE at the refusal. The
+capture needed LIVE, so a view out of LIVE has moved since (a STOP or a
+fence). `hfs_mmap_refusal_cause` reads the 3q4 move check
+(`hfs_mmap_reinstalled_locked`) and the phase in one `view->lock` section
+(review round 1). With two sections, a recall could install and reopen
+between them, so the first would read "no move" and the second "LIVE", and
+the call would fall back to `no_advance`. Every return to LIVE goes through
+`hfs_view_reopen`'s revision++, so a single section sees either the old
+revision outside LIVE or a new revision. It logs `advance not adopted (view left LIVE
 since the capture); releasing that lease and acquiring again with advance`;
 the `3q4` reinstalled line and the unmoved line are unchanged.
 
@@ -3773,9 +3781,12 @@ another host recall specifically. Any of these between a retry's capture
 and its refusal counts as moved: a STOP or fence (the view left LIVE), a
 reinstall, a REOPENED ACK (also one that lands between the `reopen_acks`
 read and the capture), or a concurrent same-session adoption
-(`hfs_view_advance_switch` raises the revision). Each of these comes from a
-host event (a recall, an ACK, or another advance grant), never from the
-retry itself. Every retry also stays under the call's
+(`hfs_view_advance_switch` raises the revision). A STOP, a reinstall, an ACK
+and another advance grant all come from the host, never from the retry
+itself. A fence can also be local (a failed transport stopping the worker,
+an unexpected cache invalidation, a revision overflow), but a fence is
+terminal: the retry's `hfs_view_enter_until` returns `-ESTALE` at once, so
+the bound holds. Every retry also stays under the call's
 `HFS_VIEW_ENTER_WAIT_MS` (30 s) deadline and its fatal-signal checks
 (`hfs_mmap_moved`, `hfs_view_enter_until`). A refusal on a LIVE view that
 did not move still sets `no_advance`.
@@ -3796,7 +3807,13 @@ did not move still sets `no_advance`.
 
 Not covered: as for `3q4`, no harness models the host's mismatch recall. A
 fence also counts as "left LIVE", but its retry ends at once with `-ESTALE`
-in `hfs_view_enter_until`, so this changes nothing there. The daemon,
+in `hfs_view_enter_until`, so this changes nothing there. No test drives a
+recall between the move check and the phase read: since review round 1
+they share one locked section, so no such interleaving exists, and the
+single-threaded pressure model has no hook inside a spinlock section. The
+mutation checks cover both branches instead: with the left-LIVE branch
+removed, `retry_advance_refused_stopped` fails, and with it forced true,
+`retry_advance_refused_unmoved` fails. The daemon,
 exporter and window are unchanged; the next candidate needs the kernel
 rebuilt.
 
