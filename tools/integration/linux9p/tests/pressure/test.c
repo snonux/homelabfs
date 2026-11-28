@@ -1105,29 +1105,58 @@ static void retry_advance_adopted(struct hfs_view *view,int reserved)
  * granted after a recall. Another target reinstalled: the receipt gate
  * refuses it (-EXDEV, unadopted, no block). The same target reinstalled:
  * the receipt gate passes but hfs_view_advance refuses the moved stamp.
- * Either way the lease is never published, the call acquires again without
- * advance (no_advance) and then releases it.
+ * Either way the lease is never published and is released after the next
+ * acquisition. 3q4 (zq3-r27 R27-2): the refusal came from the reinstall
+ * since the capture, not from the view, so it does not set no_advance: the
+ * retry captures the reinstalled view, requests advance again and adopts
+ * the host's current cut (before 3q4 it went without advance, and when the
+ * cut had moved after the recall's install the host paid an EXPECTED_TARGET
+ * recall for it, as in zq3-r27).
  */
 static void retry_advance_refused(struct hfs_view *view,int reserved,enum retry_hook hook)
 {
  void *cookie;
+ struct hfs_observation *observation;
  advance_begin();
  assert(!retry_begin(hook,0,&cookie));retry_published(view,cookie);
- assert(acquire_calls==2 && acquire_advance[0]);
- assert(!granted[0]->advance && !granted[0]->published && ((struct hfs_observation *)cookie)->lease==granted[1]);
- assert(advance_verifies==(hook==HOOK_ADVANCE_SAME ? 2U : 1U));
+ observation=cookie;
+ assert(acquire_calls==2 && acquire_advance[0] && acquire_advance[1]);
+ assert(!granted[0]->advance && !granted[0]->published && observation->lease==granted[1]);
  assert(nr_queued==1 && queued[0]->lease==granted[0] && !test_session->blocked);
+ assert(view->target_hash[0]==3 && !granted[1]->advance && !granted[1]->unadopted);
  if(hook==HOOK_ADVANCE_CURRENT){
   // Current for the view: an ordinary verified lease, held because the
-  // observation's stamp predates the recall; the retry may advance again
-  // and gets its own expected target.
-  assert(!granted[0]->unadopted && acquire_advance[1] && view->target_hash[0]==3);
+  // observation's stamp predates the recall; the retry advances again
+  // and gets its own expected target (decode, then the retry's grant is
+  // already current: ordinary, no adoption).
+  assert(!granted[0]->unadopted && advance_verifies==1U);
   assert(strstr(warning_log,"view moved past the granted lease"));
  } else {
-  assert(granted[0]->unadopted && !acquire_advance[1]);
-  assert(view->target_hash[0]==(hook==HOOK_ADVANCE_REINSTALLED));
-  assert(strstr(warning_log,"advance not adopted (view moved or not a candidate); releasing that lease and acquiring without advance"));
+  // The refused advance, then the retry's candidate decode and adoption.
+  assert(granted[0]->unadopted);
+  assert(advance_verifies==(hook==HOOK_ADVANCE_SAME ? 2U : 1U)+2U);
+  assert(strstr(warning_log,"advance not adopted (view reinstalled since the capture); releasing that lease and acquiring again with advance"));
  }
+ run_cleanups();retry_end(cookie);advance_finish(view,reserved);
+}
+/* 3q4: a refusal on a view that did not move since the capture (here the
+ * native check refuses the candidate) still sets no_advance: the retry goes
+ * without advance, so a persistent refusal costs one extra round trip, never
+ * a loop of advance grants up to the deadline.
+ */
+static void retry_advance_refused_unmoved(struct hfs_view *view,int reserved)
+{
+ void *cookie;
+ u64 before=view->revision;
+ advance_begin();
+ advance_verify_err=-ESTALE;
+ assert(!retry_begin(HOOK_NONE,0,&cookie));retry_published(view,cookie);
+ assert(acquire_calls==2 && acquire_advance[0] && !acquire_advance[1]);
+ assert(granted[0]->unadopted && !granted[0]->published && ((struct hfs_observation *)cookie)->lease==granted[1]);
+ assert(view->revision==before && !view->target_hash[0] && advance_verifies==1U);
+ assert(nr_queued==1 && queued[0]->lease==granted[0] && !test_session->blocked);
+ assert(strstr(warning_log,"advance not adopted (view moved or not a candidate); releasing that lease and acquiring without advance"));
+ advance_verify_err=0;
  run_cleanups();retry_end(cookie);advance_finish(view,reserved);
 }
 /* A view with mmap pages, an mmapped inode, or a provider that cannot
@@ -1169,6 +1198,7 @@ static void retry_advance_checks(struct hfs_view *view,int reserved)
  retry_advance_refused(view,reserved,HOOK_ADVANCE_REINSTALLED);
  retry_advance_refused(view,reserved,HOOK_ADVANCE_SAME);
  retry_advance_refused(view,reserved,HOOK_ADVANCE_CURRENT);
+ retry_advance_refused_unmoved(view,reserved);
  retry_advance_never(view,reserved);
 }
 static void observation_retry_checks(struct hfs_session *session)
@@ -1821,5 +1851,5 @@ int main(void)
  view_worker_log_checks(&session);
  hfs_json_free(target_event);hfs_json_free(other_target_event);hfs_json_free(advance_json);hfs_json_free(advance_event);hfs_view_unregister_inode(&inode.inode);hfs_view_fence(session.view);assert(!hfs_view_free(&session));
  assert(!reservations && !module_refs);
- puts("PASS: actual128-clean pressure/129th admission,mkwrite release/stop/install/reopen,in-flight observation lease never released,background pass held (bounded) while observing,observation re-check retry (recall before/after grant re-acquires,no release recall,no self-recall loop,moved target,refusals,deadline,no leak,RETIRED_ID passed through,host BLOCKED retried only after retirement progress (held lease released first,at most 3 retries,ticket budget kept),progress by the cleanup worker during the pause or after a busy try,1h4 BLOCKED after a reinstall re-checked at once (2 tickets),busy retirement waited for not counted (5 busy rounds granted,never ending -EAGAIN at the deadline,capacity BLOCKED still needs progress,release count after the unlock,request-retirement holder wakes the waiter,wait slice bounds an unknown holder,a round that ran -EBUSY counted,stops checked after a wake),no progress/deadline -EAGAIN at once,BLOCKED retire re-sent after recall/next observation (rate-limited),attr re-stamp/re-issue,moved LOOKUP FORGET balanced,2f4 passed grant re-acquired),2f4 exchange: GRANTED before the fence raise re-queried after the REOPENED ACK,old revision re-queried at once,passed by a later recall -EXDEV,deadline/signal/block/transport stops hand the GRANTED out without a block,5f4 a block or failed transport wakes the settle wait (and enter/retire waits) at once instead of at the deadline,unadopted lease never bound or page-leased,unverified/never-current/DIRTY fail closed,xf4 advance (cacheless view requests and adopts in one acquisition,mapped/paged/unsupported view never requests,readmitted grant after a reinstall unadopted -EXDEV then no advance,current moved grant accepted but held,moved advance grant handed out without settle,unreadable expected target -EXDEV unadopted through hfs_lease_acquire_ex,moved target without advance still blocks,decode classification incl. replay after adoption and after a further move),source denial,short/error neverDRAINED; primitive VFS/PTE/source boundaries only");return 0;
+ puts("PASS: actual128-clean pressure/129th admission,mkwrite release/stop/install/reopen,in-flight observation lease never released,background pass held (bounded) while observing,observation re-check retry (recall before/after grant re-acquires,no release recall,no self-recall loop,moved target,refusals,deadline,no leak,RETIRED_ID passed through,host BLOCKED retried only after retirement progress (held lease released first,at most 3 retries,ticket budget kept),progress by the cleanup worker during the pause or after a busy try,1h4 BLOCKED after a reinstall re-checked at once (2 tickets),busy retirement waited for not counted (5 busy rounds granted,never ending -EAGAIN at the deadline,capacity BLOCKED still needs progress,release count after the unlock,request-retirement holder wakes the waiter,wait slice bounds an unknown holder,a round that ran -EBUSY counted,stops checked after a wake),no progress/deadline -EAGAIN at once,BLOCKED retire re-sent after recall/next observation (rate-limited),attr re-stamp/re-issue,moved LOOKUP FORGET balanced,2f4 passed grant re-acquired),2f4 exchange: GRANTED before the fence raise re-queried after the REOPENED ACK,old revision re-queried at once,passed by a later recall -EXDEV,deadline/signal/block/transport stops hand the GRANTED out without a block,5f4 a block or failed transport wakes the settle wait (and enter/retire waits) at once instead of at the deadline,unadopted lease never bound or page-leased,unverified/never-current/DIRTY fail closed,xf4 advance (cacheless view requests and adopts in one acquisition,mapped/paged/unsupported view never requests,readmitted grant after a reinstall unadopted -EXDEV then advance again and adopted (3q4),unmoved refusal then no advance,current moved grant accepted but held,moved advance grant handed out without settle,unreadable expected target -EXDEV unadopted through hfs_lease_acquire_ex,moved target without advance still blocks,decode classification incl. replay after adoption and after a further move),source denial,short/error neverDRAINED; primitive VFS/PTE/source boundaries only");return 0;
 }
