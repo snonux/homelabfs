@@ -59,3 +59,53 @@ func TestReaddirResultRefusesPageWithoutDirectoryAttributes(t *testing.T) {
 		}
 	}
 }
+
+// TestReaddirResultRefusesMalformedEntriesDefinitely is 7q4 at the wire
+// encoder: an entry-count mismatch, an out-of-order or control name, and an
+// entry object or attribute mismatch are definite IO ResultRefusals, and
+// readdirEntries checks the whole page before it issues any entry grant, so
+// a refusal leaves the session's grant table exactly as it was.
+func TestReaddirResultRefusesMalformedEntriesDefinitely(t *testing.T) {
+	f := newBridge(t)
+	f.hello(t)
+	cred := f.cred()
+	_, root := f.call(t, cred, "ROOT", map[string]any{})
+	cap := capabilityAt(t, root, 0)
+	args, err := json.Marshal(map[string]any{"object": cap, "after": "", "revision": 0, "limit": 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Binding{Context: f.c, Call: Call{Claim: Claim{Number: 99}, Credentials: cred, Intent: Intent{Opcode: "READDIR", Args: args}}}
+	dir := fsapi.Attr{Object: f.root, Kind: fsapi.Directory, UID: 1000, GID: 777, Mode: 0777, Nlink: 2, Revision: 1}
+	other := fsapi.ObjectID{Home: f.root.Home, Allocation: uid(98)}
+	page := func() Outcome {
+		return Outcome{
+			Result:          fsapi.Result{Code: fsapi.OK, Attr: &dir, Entries: []fsapi.DirEntry{{Name: "a", Object: f.file, Revision: 1, Kind: fsapi.Regular}, {Name: "b", Object: other, Revision: 1, Kind: fsapi.Regular}}},
+			Publication:     json.RawMessage("null"),
+			EntryAttributes: []fsapi.Attr{{Object: f.file, Kind: fsapi.Regular, Mode: 0644, Nlink: 1, Revision: 1}, {Object: other, Kind: fsapi.Regular, Mode: 0644, Nlink: 1, Revision: 1}},
+		}
+	}
+	grants := func() int {
+		f.s.mu.Lock()
+		defer f.s.mu.Unlock()
+		return len(f.s.sessions[f.c.Session].Grants)
+	}
+	for name, mutate := range map[string]func(*Outcome){
+		"count":     func(o *Outcome) { o.EntryAttributes = o.EntryAttributes[:1] },
+		"order":     func(o *Outcome) { o.Result.Entries[1].Name = "a" },
+		"control":   func(o *Outcome) { o.Result.Entries[1].Name = ControlName },
+		"object":    func(o *Outcome) { o.Result.Entries[1].Object = f.file },
+		"attribute": func(o *Outcome) { o.EntryAttributes[1].Revision = 0 },
+	} {
+		before := grants()
+		out := page()
+		mutate(&out)
+		_, err := f.s.result(t.Context(), b, out)
+		if code, ok := DefiniteResultRefusal(err); !ok || code != fsapi.IO {
+			t.Errorf("%s: %v is not a definite IO refusal", name, err)
+		}
+		if after := grants(); after != before {
+			t.Errorf("%s: refusal changed the grant table from %d to %d", name, before, after)
+		}
+	}
+}

@@ -231,8 +231,8 @@ func (p *Provider) runPreparer(owned context.Context, cut *fsservice.ControlledC
 //
 // A definite bridge refusal of the planned outcome (guestbridge.ResultRefusal,
 // task 1q4, such as zp4's READDIR page without the listed directory's
-// attributes) is declined the same way, with a failed plan carrying the
-// refusal's code. The claim is already PREPARING here, so without this the
+// attributes, or since 7q4 a page with malformed entries) is declined the
+// same way, with a failed plan carrying the refusal's code. The claim is already PREPARING here, so without this the
 // refusal returned uncertain with no plan protected: no path could end the
 // claim (noteRefusal, the a84 trace, hh4 ABANDON and QUERY's resume all skip
 // a prepared claim), QUERY answered INDETERMINATE until the guest's deadline
