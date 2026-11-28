@@ -289,6 +289,120 @@ class CaseCorrelationTests(CorrelatorBase):
         self.assertEqual(Path(record).stat().st_mode & 0o777, 0o600)
 
 
+# zq3-r27 T1 (R27-1): the admitted domains and recall histories of the real
+# baseline (seq 4) and retained (seq 5) OBSERVEs, trimmed to those sections
+# (no keys, boot IDs or ledger digests). Four COMPLETED in-case recalls on m0
+# raised its fence 1 -> 5; m1 stayed at fence 1. The file itself maps the
+# real session UUIDs to the fixture plan's session0/session1 and the recall
+# UUIDs to r27-recall-N.
+R27 = Path(__file__).with_name("testdata") / "r27" / "observe-domains.json"
+
+
+def r27_observed(label, sequence, applied):
+    part = json.loads(R27.read_text())[label]
+    value = observed(sequence, applied)
+    value["evidence"]["admissions"][0]["domains"] = part["domains"]
+    value["evidence"]["controller"]["recalls"] = part["recalls"]
+    return value
+
+
+class DomainFenceTests(CorrelatorBase):
+    """R27-1: a fence rise is accepted only when completed recalls explain it."""
+
+    def setUp(self):
+        super().setUp()
+        quiet(controller.probe, self.path, self.hash, self.output)
+        self.baseline, self.retained = r27_observed("baseline", 1, 1), r27_observed("retained", 2, 2)
+
+    def domains(self, value):
+        return value["evidence"]["admissions"][0]["domains"]
+
+    def recalls(self, value):
+        return value["evidence"]["controller"]["recalls"]
+
+    def test_r27_in_case_recalls_explain_the_fence_rise(self):
+        record = self.correlate_case("credentials", self.baseline, self.retained)
+        summary = record["host_observe"]["summary"]
+        self.assertEqual(summary["recalls_completed"], {"session0": 4, "session1": 0})
+        self.assertEqual(summary["admission_retained"]["domains"],
+                         [["session0", "REOPENED", 5], ["session1", "REOPENED", 1]])
+        self.assertEqual(self.release("credentials", record), 0)
+
+    def assert_refused(self, message):
+        with self.assertRaisesRegex(correlate.Refused, message):
+            self.correlate_case("credentials", self.baseline, self.retained)
+
+    def test_fence_rise_larger_than_completed_recalls_refuses(self):
+        self.domains(self.retained)[0]["fence"] = 6
+        self.assert_refused("fence of session0 changed by 5, not by the 4 recalls")
+
+    def test_fence_rise_on_domain_without_recalls_refuses(self):
+        self.domains(self.retained)[1]["fence"] = 2
+        self.assert_refused("fence of session1 changed by 1, not by the 0 recalls")
+
+    def test_completed_recall_without_fence_rise_refuses(self):
+        self.recalls(self.retained)["recalls"][-1]["participants"] = ["session0", "session1"]
+        self.assert_refused("fence of session1 changed by 0, not by the 1 recalls")
+
+    def test_completed_recalls_without_any_domain_change_refuse(self):
+        # Review round 1: unchanged admission plus four new COMPLETED recalls
+        # on m0 is a stale admission observation, not an unchanged state.
+        self.domains(self.retained)[0].update({"fence": 1, "revision": 4})
+        self.assert_refused("fence of session0 changed by 0, not by the 4 recalls")
+
+    def test_retained_history_omitting_only_older_records_still_counts(self):
+        history = self.recalls(self.retained)
+        history.update({"omitted": 1, "recalls": history["recalls"][1:]})
+        record = self.correlate_case("credentials", self.baseline, self.retained)
+        self.assertEqual(record["host_observe"]["summary"]["recalls_completed"], {"session0": 4, "session1": 0})
+
+    def test_retained_history_omitting_the_anchor_refuses(self):
+        history = self.recalls(self.retained)
+        history.update({"omitted": 2, "recalls": history["recalls"][2:]})
+        self.assert_refused("recall history does not hold every recall")
+
+    def test_fully_omitted_baseline_history_refuses(self):
+        self.recalls(self.baseline).update({"omitted": 2, "recalls": []})
+        self.assert_refused("recall history does not hold every recall")
+
+    def test_fence_decrease_refuses(self):
+        self.domains(self.baseline)[0]["fence"] = 6
+        self.assert_refused("fence of session0 went backwards")
+
+    def test_session_change_refuses(self):
+        self.domains(self.retained)[1]["session"] = "foreign"
+        self.assert_refused("domains differ from the plan sessions")
+
+    def test_phase_change_refuses(self):
+        self.domains(self.retained)[0]["phase"] = "INSTALLED_FINAL"
+        self.assert_refused("phase of session0 changed")
+
+    def test_fence_rise_outside_reopened_refuses(self):
+        for value in [self.baseline, self.retained]:
+            self.domains(value)[0]["phase"] = "LIVE"
+        self.assert_refused("fence of session0 changed outside REOPENED")
+
+    def test_recall_missing_from_history_refuses(self):
+        self.recalls(self.retained)["total"] += 1
+        self.assert_refused("recall history does not hold every recall")
+
+    def test_unfinished_or_fenced_recall_refuses(self):
+        for change in [{"outcome": "ABANDONED"}, {"outcome": "OPEN"},
+                       {"fenced": [{"session": "session0"}]}]:
+            with self.subTest(change=change):
+                self.retained = r27_observed("retained", 2, 2)
+                self.recalls(self.retained)["recalls"][-1].update(change)
+                self.assert_refused("did not complete unfenced")
+
+    def test_recall_open_at_baseline_refuses(self):
+        self.recalls(self.baseline)["recalls"][-1]["outcome"] = "OPEN"
+        self.assert_refused("recall in flight at baseline")
+
+    def test_missing_recall_history_refuses(self):
+        del self.retained["evidence"]["controller"]["recalls"]
+        self.assert_refused("recall history missing or malformed")
+
+
 class LostReplyCorrelationTests(CorrelatorBase):
     def setUp(self):
         super().setUp()

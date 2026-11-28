@@ -11,6 +11,8 @@ records; every record says acceptance:false.
   case        homelabfs-retained9p-host-correlation/1, the record controller.py
               `release` binds (T1-T5): an OBSERVE before and one after the case,
               same runtime/cut/epoch, plan boot/provider/sessions, unchanged
+              domain phases, domain fences unchanged or risen by exactly the
+              recalls completed on them in between (R27-1), unchanged
               journal/ledger/transport identities and an advanced applied position.
   lost-reply  homelabfs-retained9p-lost-reply-correlation/1 (T9): ARM binding
               and intent filter, the fired UNCERTAIN exposure and its dropped
@@ -59,7 +61,9 @@ Refused = controller.Refused
 EVIDENCE_VERSION = "homelabfs-controlled-evidence/2"  # /2: provider ledgers carry Claims (b84)
 # Optional additive /2 fields (nc4 transport.failure, ce4 controller.recalls,
 # the view controller recall history, with its optional 2h4 "blocked" reasons
-# and vj4 "self_admissions" count) are diagnostics this correlator ignores.
+# and vj4 "self_admissions" count) are diagnostics this correlator ignores,
+# except that a case's two OBSERVEs must carry the recall history, which must
+# explain every admitted domain fence change (check_domains, zq3-r27 R27-1).
 OBSERVE_FORMAT = "homelabfs-retained9p-host-observe/1"
 LOST_REPLY_VERSION = "homelabfs-retained9p-lost-reply-correlation/1"
 K04_VERSION = "homelabfs-retained9p-k04-after-loss/1"
@@ -236,13 +240,117 @@ def check_owners(first, second, plan, labels):
     return b
 
 
+def recall_history(evidence, label):
+    """The view controller's ce4 recall history, required in every case OBSERVE.
+
+    ce4 is in every daemon since r18 (086d7cde), and controller.py admits only
+    the r27 rebuild, so a case OBSERVE without it is not legitimate evidence.
+    """
+    history = (evidence.get("controller") or {}).get("recalls")
+    if (not isinstance(history, dict) or type(history.get("total")) is not int or
+            not isinstance(history.get("recalls"), list) or
+            not all(isinstance(row, dict) and isinstance(row.get("id"), str) and
+                    isinstance(row.get("participants"), list) and
+                    all(isinstance(session, str) for session in row["participants"])
+                    for row in history["recalls"])):
+        raise Refused(label + " recall history missing or malformed; domain fences "
+                      "cannot be checked")
+    return history
+
+
+def new_recalls(first, second, labels):
+    """The records of the recalls started between two OBSERVEs, oldest first.
+
+    The ring appends in start order and Total counts every start, so the
+    recalls started in between are the later history's last (Total
+    difference) records. They count only when anchored: the record just
+    before them must be the earlier history's newest record, or, when the
+    earlier OBSERVE had seen no recall at all, nothing may precede them. A
+    record left out by Omitted or ring eviction, on either side (a fully
+    omitted earlier history included), breaks the anchor and refuses.
+    """
+    started = second["total"] - first["total"]
+    rows = second["recalls"]
+    if started < 0 or len(rows) < started:
+        raise Refused("recall history does not hold every recall between " + " and ".join(labels))
+    new, before = rows[len(rows) - started:], rows[:len(rows) - started]
+    if first["total"] == 0:
+        anchored = not before
+    else:
+        anchored = bool(first["recalls"]) and bool(before) and before[-1]["id"] == first["recalls"][-1]["id"]
+    if not anchored or {row["id"] for row in new} & {row["id"] for row in first["recalls"]}:
+        raise Refused("recall history does not hold every recall between " + " and ".join(labels))
+    return new
+
+
+def completed_recalls(one, two, sessions, labels):
+    """Per session, the recalls that completed between two OBSERVEs.
+
+    A completed recall advances the fence of exactly the domains that received
+    its events (viewcontrol advanceFences: its participants) by one. The
+    history is diagnostic memory of the same controller (same runtime, so a
+    restart, which empties it, is already refused); new_recalls picks the
+    recalls started in between. A recall still OPEN at the first OBSERVE, or
+    one in between that did not complete or fenced a participant, leaves the
+    fences unexplained, so it refuses.
+    """
+    first, second = recall_history(one, labels[0]), recall_history(two, labels[1])
+    if any(row.get("outcome") == "OPEN" for row in first["recalls"]):
+        raise Refused("recall in flight at " + labels[0] + "; domain fences cannot be checked")
+    new = new_recalls(first, second, labels)
+    counts = {session: 0 for session in sessions}
+    for row in new:
+        if row.get("outcome") != "COMPLETED" or row.get("fenced"):
+            raise Refused("recall " + row["id"] + " between " + " and ".join(labels) +
+                          " did not complete unfenced")
+        for session in row["participants"]:
+            counts[session] = counts.get(session, 0) + 1
+    return counts
+
+
+def check_domains(admission, later, one, two, labels):
+    """Same sessions and phases; each fence changes by exactly its completed recalls.
+
+    Always checked against the recall history, also when nothing moved
+    (review of 2q4: an unchanged admission after completed recalls on a
+    domain is a stale admission observation). zq3-r27 R27-1: in-case RELEASE
+    and EXPECTED_TARGET recalls on m0 raised its fence 1 -> 5 by design. Every
+    domain must keep its phase, a moved fence needs REOPENED at both ends (the
+    phase a completed recall leaves), and each fence must have changed by
+    exactly the number of completed recalls that had the domain as a
+    participant between the two OBSERVEs: a fence that fell, rose further or
+    rose without a recall, and a recall that left no fence rise, refuse; no
+    new recall and no change accepts. Only the change is compared, never the
+    absolute fence value (r27: fence 1 after one bootstrap recall), and the
+    revision is still not compared (r27: 4 -> 40 for four recalls, not a
+    per-recall step). Returns the per-session counts (0 for each plan session
+    without a recall).
+    """
+    sessions = [row[0] for row in admission["domains"]]
+    counts = completed_recalls(one, two, sessions, labels)
+    for (session, phase, fence), (_, later_phase, later_fence) in zip(admission["domains"], later["domains"]):
+        if phase != later_phase:
+            raise Refused("admitted domain phase of " + str(session) + " changed between " + " and ".join(labels))
+        if type(fence) is not int or type(later_fence) is not int:
+            raise Refused("admitted domain fence of " + str(session) + " malformed")
+        if later_fence < fence:
+            raise Refused("admitted domain fence of " + str(session) + " went backwards")
+        if later_fence != fence and phase != "REOPENED":
+            raise Refused("admitted domain fence of " + str(session) + " changed outside REOPENED")
+        if later_fence - fence != counts.get(session, 0):
+            raise Refused("admitted domain fence of " + str(session) + " changed by " +
+                          str(later_fence - fence) + ", not by the " + str(counts.get(session, 0)) +
+                          " recalls completed on it between " + " and ".join(labels))
+    return counts
+
+
 def check_pair(first, second, plan, labels):
     """Two OBSERVEs of one unchanged runtime incarnation; returns a summary."""
     one, two = evidence_of(first, labels[0]), evidence_of(second, labels[1])
     check_same_binding(first, second, labels)
     admission = admission_of(one, plan, labels[0])
-    if admission != admission_of(two, plan, labels[1]):
-        raise Refused("admitted domain phase/fence changed between " + " and ".join(labels))
+    later = admission_of(two, plan, labels[1])  # Same plan boot/provider/sessions as the first.
+    recalls = check_domains(admission, later, one, two, labels)
     before, after = service_of(one, labels[0]), service_of(two, labels[1])
     check_service_identity(before, after, labels[1])
     owners = check_owners(one, two, plan, labels)
@@ -250,6 +358,7 @@ def check_pair(first, second, plan, labels):
             **{key: after[key] for key in SERVICE_IDENTITY},
             "applied_before": before["applied"], "applied_after": after["applied"],
             "advanced": advanced(before, after, labels[1]), "admission": admission,
+            "admission_retained": later, "recalls_completed": recalls,
             "providers": owners["providers"], "controller_ledger": owners["controller"],
             "transport": owners["transport"], "transport_high": owners["high"]}
 

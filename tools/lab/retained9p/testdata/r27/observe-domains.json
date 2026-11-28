@@ -1,0 +1,157 @@
+{
+ "baseline": {
+  "domains": [
+   {
+    "fence": 1,
+    "phase": "REOPENED",
+    "revision": 4,
+    "session": "session0"
+   },
+   {
+    "fence": 1,
+    "phase": "REOPENED",
+    "revision": 4,
+    "session": "session1"
+   }
+  ],
+  "recalls": {
+   "advances": 0,
+   "capacity": 64,
+   "omitted": 0,
+   "recalls": [
+    {
+     "domain": "session0",
+     "end_us": 5227688,
+     "id": "r27-recall-1",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session0"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:37.293617794Z"
+    },
+    {
+     "domain": "session1",
+     "end_us": 6223712,
+     "id": "r27-recall-2",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session1"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:43.918244255Z"
+    }
+   ],
+   "total": 2
+  },
+  "sequence": 4
+ },
+ "retained": {
+  "domains": [
+   {
+    "fence": 5,
+    "phase": "REOPENED",
+    "revision": 40,
+    "session": "session0"
+   },
+   {
+    "fence": 1,
+    "phase": "REOPENED",
+    "revision": 4,
+    "session": "session1"
+   }
+  ],
+  "recalls": {
+   "advances": 34,
+   "capacity": 64,
+   "omitted": 0,
+   "recalls": [
+    {
+     "domain": "session0",
+     "end_us": 5227688,
+     "id": "r27-recall-1",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session0"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:37.293617794Z"
+    },
+    {
+     "domain": "session1",
+     "end_us": 6223712,
+     "id": "r27-recall-2",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session1"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:43.918244255Z"
+    },
+    {
+     "domain": "session0",
+     "end_us": 8508616,
+     "id": "r27-recall-3",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session0"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:39:23.725553027Z"
+    },
+    {
+     "domain": "session0",
+     "end_us": 5125627,
+     "id": "r27-recall-4",
+     "kind": "EXPECTED_TARGET",
+     "opcode": "VIEW_ACQUIRE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session0"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:39:32.724462799Z"
+    },
+    {
+     "domain": "session0",
+     "end_us": 8588449,
+     "id": "r27-recall-5",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session0"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:39:39.580628566Z"
+    },
+    {
+     "domain": "session0",
+     "end_us": 7531685,
+     "id": "r27-recall-6",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "session0"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:40:46.293391902Z"
+    }
+   ],
+   "total": 6
+  },
+  "sequence": 5
+ },
+ "source": "zq3-r27 T1 credentials: admissions[0].domains and controller.recalls (phases, acks and blocked dropped) of obs-credentials-baseline.json (seq 4) and obs-credentials-retained.json (seq 5); m0/m1 session UUIDs mapped to session0/session1 and recall UUIDs to r27-recall-N (start order), as the fixture plan names them"
+}
