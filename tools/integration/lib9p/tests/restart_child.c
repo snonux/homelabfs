@@ -80,12 +80,17 @@ rpc(uint8_t method, uint64_t position, void *buffer, uint32_t length,
  * worker holds the backend mutex at that instant. Each bootstrap call site
  * (both hfs9p_add_session_tuple calls and hfs9p_connection_new) therefore
  * deterministically meets EAGAIN on its first attempt and the lock on its
- * second. The wait worker merely skips alternate scans. */
+ * second. The wait worker merely skips alternate scans.
+ * Plain-mode "contended" (argv[3], task 0q4) applies the same alternation
+ * while main's own INIT bootstrap (the session adds and connection setup
+ * below) runs, i.e. while NATIVE_BOOTSTRAP is set. */
 static bool CONTENDED;
 static unsigned RUNTIME_COUNT;
+static atomic_bool NATIVE_BOOTSTRAP;
 
 static bool
 bootstrap_settled(void) {
+   if (!RUNTIME_MODE) return (!atomic_load(&NATIVE_BOOTSTRAP));
    if (atomic_load(&PENDING_FAILED)) return (true);
    for (unsigned i = 0; i < RUNTIME_COUNT; i++)
       if (!atomic_load(&RUNTIME_PENDING[i]->connection)) return (false);
@@ -174,9 +179,12 @@ runtime_observe(Hfs9pSupervisor *s, uint8_t out[184]) {
 
 int
 main(int argc, char **argv) {
-   CONTENDED = argc >= 5 && !strcmp(argv[3], "runtime-contended");
+   bool native_contended = argc == 4 && !strcmp(argv[3], "contended");
+   CONTENDED = native_contended ||
+       (argc >= 5 && !strcmp(argv[3], "runtime-contended"));
    RUNTIME_MODE = argc >= 5 && (CONTENDED || !strcmp(argv[3], "runtime"));
-   assert(argc == 3 || RUNTIME_MODE);
+   assert(argc == 3 || native_contended || RUNTIME_MODE);
+   atomic_store(&NATIVE_BOOTSTRAP, !RUNTIME_MODE);
    if (RUNTIME_MODE) {char log[1024]; (void)snprintf(log,sizeof(log),"%s/runtime-child.stderr",argv[2]); int fd=open(log,O_CREAT|O_WRONLY|O_EXCL,0600); assert(fd>=0); assert(dup2(fd,2)==2);close(fd);}
    int command = connect_local(argv[1], 'C');
    native_socket = connect_local(argv[1], 'N');
@@ -209,10 +217,21 @@ main(int argc, char **argv) {
    int fd[3] = {100,101,102};
    Hfs9pVerifier verifier = {&OWNER,claim,_protect_cb,native_check,NULL,NULL,controller};
    assert(!_construct(&OWNER.backend, fd, &endpoint, verifier));
+   /* The backend's 4 ms wait worker runs from _construct on and takes the
+    * backend mutex for each scan; add_session_tuple and connection_new only
+    * trylock it and report EAGAIN, before changing anything, while the worker
+    * holds it. Under full-suite load a preempted worker made the first add
+    * fail and this INIT abort (task 0q4), so each call is repeated every 1 ms
+    * within the supervisor's per-call BACKEND_CONTENTION_MS bound, exactly as
+    * the real bootstrap does (_backend_contended). Any other error, or EAGAIN
+    * past the bound, still aborts the fixture. */
    for (uint32_t i = first; i < tokens[contexts].next; i = tokens[i].next) {
       assert(tokens[i].type == '{');
-      assert(!hfs9p_add_session_tuple(OWNER.backend, initial + tokens[i].start,
-          tokens[i].end - tokens[i].start, 4, 32767));
+      int64_t deadline = management_now() + BACKEND_CONTENTION_MS; int error;
+      do error = hfs9p_add_session_tuple(OWNER.backend,
+          initial + tokens[i].start, tokens[i].end - tokens[i].start, 4, 32767);
+      while (_backend_contended(error, deadline));
+      assert(!error);
    }
    free(tokens); free(initial); assert(!_recovery_socket());
    pthread_t recovery; assert(!pthread_create(&recovery, NULL, _recovery_cb, &OWNER));
@@ -220,9 +239,15 @@ main(int argc, char **argv) {
 runtime_loop:;
    Hfs9pConnection *connections[16] = {0};
    for (unsigned i = 0; !RUNTIME_MODE && i < OWNER.backend->session_count; i++) {
-      assert(!hfs9p_connection_new(OWNER.backend, OWNER.backend->sessions[i].id, &connections[i]));
+      /* Same bounded EAGAIN retry as the session adds above (task 0q4). */
+      int64_t deadline = management_now() + BACKEND_CONTENTION_MS; int error;
+      do error = hfs9p_connection_new(OWNER.backend,
+          OWNER.backend->sessions[i].id, &connections[i]);
+      while (_backend_contended(error, deadline));
+      assert(!error);
       atomic_store(&connections[i]->negotiated, true); /* OS guest-session setup primitive. */
    }
+   atomic_store(&NATIVE_BOOTSTRAP, false);
    for (;;) {
       uint8_t *p = packet(command, &op, &n);
       if (op == 'Q') {free(p); return (0);}
