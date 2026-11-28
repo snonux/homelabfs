@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/snonux/homelabfs/internal/fsservice"
 
@@ -180,29 +181,16 @@ func DefiniteResultRefusal(err error) (fsapi.Errno, bool) {
 }
 
 // readdirEntries encodes a READDIR page's entries, issuing one transient PATH
-// grant per entry under the listed directory's ancestry. It refuses (IO) a
-// page whose entry attributes, names or directory attributes are not the
-// ones the guest's hfs_iterate accepts, and Stale when the listed
-// directory's grant is gone. Only the missing or foreign directory
-// attributes refusal is a definite ResultRefusal (1q4); the other IO
-// refusals stay plain, uncertain errors.
+// grant per entry under the listed directory's ancestry. checkReaddirPage
+// first refuses (IO, definite) a page the guest's hfs_iterate would reject;
+// Stale is returned when the listed directory's grant is gone.
 func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, error) {
-	if len(out.EntryAttributes) != len(out.Result.Entries) {
-		return nil, fsapi.IO
-	}
 	cap := a.cap("object")
-	// zp4 (R26-1): the guest decodes the page's top-level attributes
-	// as the listed directory's before it publishes any entry; a page
-	// without them (or describing another object) is one the guest
-	// must reject as malformed and block the session on. Refuse it
-	// here instead, as IO, before anything is protected. 1q4: the
-	// refusal depends only on the planned outcome and the binding, so
-	// it is definite; the private provider protects it as a TERMINAL
-	// failed IO result and QUERY answers the guest an IO error, instead of
-	// leaving the claim PREPARING until the guest's 30 s deadline.
-	if out.Result.Attr == nil || out.Result.Attr.Kind != fsapi.Directory || out.Result.Attr.Object != capObject(cap) {
-		return nil, &ResultRefusal{Code: fsapi.IO, Reason: "READDIR page without the listed directory's attributes"}
+	if err := checkReaddirPage(out, capObject(cap)); err != nil {
+		return nil, err
 	}
+	// Stale stays a plain, uncertain error: it reads the session's grant
+	// table, which is mutable state rather than the planned outcome.
 	s.mu.Lock()
 	parent := s.sessions[b.Context.Session].Grants[cap.Token]
 	var prefix []ancestor
@@ -214,14 +202,12 @@ func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, er
 		return nil, fsapi.Stale
 	}
 	entries := []any{}
-	last := ""
 	for i, entry := range out.Result.Entries {
 		attr := out.EntryAttributes[i]
-		if entry.Name <= last || entry.Name == ControlName || entry.Object != attr.Object || attr.Validate() != nil {
-			return nil, fsapi.IO
-		}
-		last = entry.Name
 		path := append(append([]ancestor(nil), prefix...), ancestor{Parent: capObject(cap), Object: entry.Object, ObjectRevision: attr.Revision, EntryRevision: entry.Revision, Name: entry.Name})
+		// An issue error stays as it is: NoSpace has its own failed-plan
+		// projection, and the others (name/ancestry bounds, randomness,
+		// marshalling) are not among the checks 7q4 made definite.
 		g, e := s.issue(b, attr, "PATH", 63, 0, path)
 		if e != nil {
 			return nil, e
@@ -229,6 +215,53 @@ func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, er
 		entries = append(entries, map[string]any{"name": hex.EncodeToString([]byte(entry.Name)), "capability": g, "attributes": wireAttr(attr)})
 	}
 	return entries, nil
+}
+
+// checkReaddirPage refuses, as a definite IO ResultRefusal, a READDIR page
+// the guest's hfs_iterate must reject as malformed and block the session on:
+//   - an entry-attribute count that differs from the entry count;
+//   - top-level attributes missing or not the listed directory's (zp4,
+//     R26-1: the guest decodes them before any entry; definite since 1q4);
+//   - entry names not strictly ascending (this also rejects an empty first
+//     name) or equal to the control name;
+//   - an entry naming another object than its attributes, or attributes
+//     failing fsapi.Attr.Validate.
+//
+// 7q4: every check reads only the planned outcome and the listed object
+// named by the binding, so the same plan is refused again on every replay.
+// It checks the whole page before readdirEntries reads the parent grant or
+// issues any entry grant, so nothing is taken when it refuses, neither on
+// the staged session copy prepareValidationResult protects from nor on a
+// live session. (Before 7q4 the entry checks ran inside the issuing loop: a
+// refusal at entry i followed grants for entries 0..i-1 on the staged copy,
+// which prepareValidationResult discarded because result returned an error.)
+// The private provider then protects a TERMINAL failed IO plan and QUERY
+// answers the guest IO, instead of leaving the claim PREPARING until the
+// guest's 30 s deadline.
+func checkReaddirPage(out Outcome, dir fsapi.ObjectID) error {
+	refuse := func(reason string) error { return &ResultRefusal{Code: fsapi.IO, Reason: reason} }
+	if len(out.EntryAttributes) != len(out.Result.Entries) {
+		return refuse(fmt.Sprintf("READDIR page with %d entry attributes for %d entries", len(out.EntryAttributes), len(out.Result.Entries)))
+	}
+	if out.Result.Attr == nil || out.Result.Attr.Kind != fsapi.Directory || out.Result.Attr.Object != dir {
+		return refuse("READDIR page without the listed directory's attributes")
+	}
+	last := ""
+	for i, entry := range out.Result.Entries {
+		attr := out.EntryAttributes[i]
+		switch {
+		case entry.Name <= last:
+			return refuse(fmt.Sprintf("READDIR entry %d name not after the previous entry's", i))
+		case entry.Name == ControlName:
+			return refuse(fmt.Sprintf("READDIR entry %d uses the control name", i))
+		case entry.Object != attr.Object:
+			return refuse(fmt.Sprintf("READDIR entry %d object differs from its attributes' object", i))
+		case attr.Validate() != nil:
+			return refuse(fmt.Sprintf("READDIR entry %d attributes invalid", i))
+		}
+		last = entry.Name
+	}
+	return nil
 }
 func (s *Service) issue(b Binding, a fsapi.Attr, kind string, rights uint32, handle fsapi.OpenHandle, path []ancestor) (Capability, error) {
 	if len(path) > 256 {

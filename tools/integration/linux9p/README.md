@@ -3707,8 +3707,29 @@ deadline. Modelled on the j64 `AdmissionRefusal` path:
   route a preparer refusal takes). QUERY then answers the guest `TERMINAL`
   with code `IO` (an error answer to the `listdir`), within the same
   CALL, so no new wait is added; replay returns the same bytes.
-- The other `readdirEntries` IO refusals (entry count, names, entry
-  attributes) and every other protect error stay plain, uncertain errors.
+- Task `7q4` made the other `readdirEntries` IO refusals definite too:
+  entry-count mismatch, names not strictly ascending or equal to the
+  control name, and an entry object or entry attribute mismatch. They all
+  live in `checkReaddirPage`, each with a precise reason, and run on the
+  whole page before the parent grant is read or any entry grant is issued.
+  Before `7q4` the entry checks ran inside the issuing loop, so a refusal at
+  entry i followed grants for the earlier entries on the staged session
+  copy; `prepareValidationResult` discarded that copy because `result`
+  returned an error, so nothing leaked, but now nothing is issued at all.
+  The listed directory's missing grant (Stale) reads the mutable grant
+  table and stays uncertain, as does every `issue` error (NoSpace keeps its
+  own failed-plan projection) and every other protect error.
+- **Red first (`7q4`):** `TestReaddirEntryCountMismatchIsTerminal`,
+  `TestReaddirEntryOrderIsTerminal`, `TestReaddirControlNameIsTerminal`,
+  `TestReaddirEntryObjectMismatchIsTerminal` and
+  `TestReaddirEntryAttributeMismatchIsTerminal`
+  (`internal/controlledvalidation`) each rewrite the READDIR outcome at the
+  protect callback; before the fix each failed with `QUERY answered
+  INDETERMINATE/, want TERMINAL/IO`. At the wire encoder,
+  `TestReaddirResultRefusesMalformedEntriesDefinitely`
+  (`internal/guestbridge`) failed with `IO is not a definite IO refusal`
+  for all five kinds and showed a live session's grant table growing by one
+  on the order, control, object and attribute refusals.
 - **Red first:** `TestRefusedReaddirResultIsTerminal`
   (`internal/controlledvalidation`) interposes on the bridge's protect
   callback so a READDIR outcome loses its directory attributes. Before the
@@ -3721,7 +3742,10 @@ deadline. Modelled on the j64 `AdmissionRefusal` path:
   (`internal/guestbridge` and `internal/controlledvalidation` changed). Its
   run sheet must describe the refusal as a TERMINAL READDIR claim with code
   IO and a failed guest `listdir`, not as a PREPARING claim and a -110
-  block; the r27 filled plan still describes the pre-`1q4` behaviour.
+  block; the r27 filled plan still describes the pre-`1q4` behaviour. A
+  candidate after `7q4` must rebuild the daemon again (`internal/guestbridge`
+  changed); the run sheet need not change, since no lab outcome produces a
+  malformed READDIR entry.
 
 ## An advance refused after a reinstall is requested again (`3q4`)
 
