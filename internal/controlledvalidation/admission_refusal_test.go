@@ -37,11 +37,23 @@ type refusalRig struct {
 
 func newRefusalRig(t *testing.T) *refusalRig {
 	t.Helper()
+	return newRefusalRigExecution(t, nil)
+}
+
+// newRefusalRigExecution is newRefusalRig with the bridge's Execution built
+// by wrap from the fixture's provider (nil keeps the provider itself), so a
+// test can interpose on the bridge-to-provider seam (1q4).
+func newRefusalRigExecution(t *testing.T, wrap func(*Provider) guestbridge.Execution) *refusalRig {
+	t.Helper()
 	f := newFixture(t)
+	var execution guestbridge.Execution = f.provider
+	if wrap != nil {
+		execution = wrap(f.provider)
+	}
 	scope := f.pc.Authorization.Enrollment.Scope
 	native := guestbridge.Native{UID: 1000, GID: 1001, PID: 123, Unique: 1, Groups: []uint32{200}, Process: id(66).String(), Endpoint: f.pc.Authorization.Enrollment.Endpoint}
 	template := f.newBinding("ROOT", map[string]any{}, false)
-	config := guestbridge.Config{Validation: f.config.Validation, Endpoint: native.Endpoint, Native: &nativeFacts{native: native}, Attestor: credentialFacts{expected: template.Call.Credentials, scope: scope}, Claims: f.provider, Execution: f.provider, Views: noViews{}, Scopes: []guestbridge.Context{scope}}
+	config := guestbridge.Config{Validation: f.config.Validation, Endpoint: native.Endpoint, Native: &nativeFacts{native: native}, Attestor: credentialFacts{expected: template.Call.Credentials, scope: scope}, Claims: f.provider, Execution: execution, Views: noViews{}, Scopes: []guestbridge.Context{scope}}
 	bridge, err := guestbridge.New(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)

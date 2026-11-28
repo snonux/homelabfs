@@ -31,6 +31,7 @@ func TestReaddirResultCarriesDirectoryAttributes(t *testing.T) {
 // case: an outcome without the directory's attributes, or with another
 // object's, is refused (IO) instead of encoded as the "attributes":null page
 // zq3-r26 claim #166 sent, which the guest blocked on as malformed (-71).
+// Since 1q4 the refusal is a definite ResultRefusal.
 func TestReaddirResultRefusesPageWithoutDirectoryAttributes(t *testing.T) {
 	f := newBridge(t)
 	f.hello(t)
@@ -48,8 +49,13 @@ func TestReaddirResultRefusesPageWithoutDirectoryAttributes(t *testing.T) {
 	otherDirectory := fsapi.Attr{Object: fsapi.ObjectID{Home: f.root.Home, Allocation: uid(99)}, Kind: fsapi.Directory, UID: 1000, GID: 777, Mode: 0777, Nlink: 2, Revision: 1}
 	for name, attr := range map[string]*fsapi.Attr{"null": nil, "regular file": &file, "other directory": &otherDirectory} {
 		out := Outcome{Result: fsapi.Result{Code: fsapi.OK, Attr: attr}, Publication: json.RawMessage("null")}
-		if _, err := f.s.result(t.Context(), b, out); !errors.Is(err, fsapi.IO) {
+		_, err := f.s.result(t.Context(), b, out)
+		if !errors.Is(err, fsapi.IO) {
 			t.Fatalf("%s directory attributes: got %v, want IO", name, err)
+		}
+		// 1q4: definite, so the private provider ends the claim TERMINAL/IO.
+		if code, ok := DefiniteResultRefusal(err); !ok || code != fsapi.IO {
+			t.Fatalf("%s directory attributes: %v is not a definite IO refusal", name, err)
 		}
 	}
 }

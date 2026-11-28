@@ -3645,9 +3645,11 @@ capability), but with **`"attributes": null`**.
   controlled provider and the logical planner use it.
 - `guestbridge.result` refuses (IO, before anything is protected) a READDIR
   outcome without directory attributes, or with another object's, instead
-  of encoding a page the guest must reject as malformed. The guest still
-  blocks the session, but only after its 30 s QUERY deadline, with -110: the
-  refused claim stays at stage PREPARING and QUERY answers INDETERMINATE.
+  of encoding a page the guest must reject as malformed. Under zp4 alone the
+  guest still blocked the session, but only after its 30 s QUERY deadline,
+  with -110: the refused claim stayed at stage PREPARING with no plan, QUERY
+  answered INDETERMINATE, and the OBSERVE claim summary kept `Open` at 1 or
+  more for the rest of the run. Task `1q4` (below) makes it terminal.
 - The guest patches are unchanged.
 
 **Tests:**
@@ -3674,6 +3676,41 @@ Not covered:
 
 - No harness runs the guest's `hfs_iterate` itself against a host-built
   page; the Go tests mirror its attribute checks.
+
+**The refusal ends the claim (`1q4`).** A code trace showed the zp4 refusal
+gave the guest no answer: it came back from the protect callback
+(`prepareValidationResult`) inside `controlledvalidation`'s `projectPlan`,
+after `planAndProtect` had set the claim to PREPARING, so no plan was
+protected; `executeCall` still answered ADMITTED/OK; `noteRefusal`, the a84
+trace, hh4 ABANDON and QUERY's never-prepared resume all skip a prepared
+claim; and QUERY mapped the RESERVED claim to INDETERMINATE until the guest's
+deadline. Modelled on the j64 `AdmissionRefusal` path:
+
+- `readdirEntries` now returns a typed, definite `guestbridge.ResultRefusal`
+  (code IO, unwrapping to `fsapi.IO`) for the missing or foreign directory
+  attributes. It is a pure function of the planned outcome and binding, and
+  protect runs on a staged session copy, so nothing was taken for it.
+- `projectPlan` declines it like its NoSpace projection: it substitutes a
+  failed plan with the refusal's code, which `protectPlan` and
+  `applyAndRecord` take through PENDING to TERMINAL with no effect (the same
+  route a preparer refusal takes). QUERY then answers the guest `TERMINAL`
+  with code `IO` (an error answer to the `listdir`), within the same
+  CALL, so no new wait is added; replay returns the same bytes.
+- The other `readdirEntries` IO refusals (entry count, names, entry
+  attributes) and every other protect error stay plain, uncertain errors.
+- **Red first:** `TestRefusedReaddirResultIsTerminal`
+  (`internal/controlledvalidation`) interposes on the bridge's protect
+  callback so a READDIR outcome loses its directory attributes. Before the
+  fix: `claim summary Open=1 Pending=[{Number:2 Opcode:READDIR
+  Status:RESERVED Stage:PREPARING ...}]` and `QUERY answered INDETERMINATE/,
+  want TERMINAL/IO`. Negative: `TestReaddirWithDirectoryAttributesUnaffected`
+  (a valid READDIR and a CREATE end TERMINAL/OK) and
+  `TestResultRefusalClassification` (a bare IO stays uncertain).
+- A candidate after `1q4` must rebuild the daemon and the window artifacts
+  (`internal/guestbridge` and `internal/controlledvalidation` changed). Its
+  run sheet must describe the refusal as a TERMINAL READDIR claim with code
+  IO and a failed guest `listdir`, not as a PREPARING claim and a -110
+  block; the r27 filled plan still describes the pre-`1q4` behaviour.
 - The r27 candidate needs the daemon rebuilt, and the fdescfs window
   artifacts rebuilt and repinned, since the window test binary
   (`internal/controlledruntime`) links `fsservice` and `guestbridge`.
