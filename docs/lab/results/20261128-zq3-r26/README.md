@@ -152,6 +152,42 @@ Ruled out:
 - replay a READDIR of a directory with T1's payload (`group`, `group-tail`, `full-group-tail`, the `setgid` and `sticky` directories, the files in them) through the exporter `8cadae40…` and the r26 daemon in a guest test (controlled_received), with and without `hfs_fdattr`;
 - consider having guest.py log the inventory's steps, so a failure there names its call.
 
+### R26-1 cause (zp4, proven offline)
+
+The reply page was recorded after all. The forwarder's retained forwarding
+log (`runtime/owner/forwarder/forwarding` in `credentials-owner-after.tar`)
+holds claim #166's QUERY reply in full: `status TERMINAL`, `code OK`, four
+well-formed entries (`group` 0750 41001:42001, `group-tail` 0640
+41002:44022, `setgid` 02777 0:42002, `sticky` 01777 0:0; sorted, exact
+fields, PATH capabilities), and **`"attributes": null`**.
+
+- The guest's `hfs_iterate` decodes the page's top-level `attributes` as the
+  listed directory's (`hfs_attr_decode` with `S_IFDIR`) before any entry: it
+  takes their revision as the cursor revision and installs them on the
+  directory inode. A null fails the decode with `-EPROTO`, and the session
+  is blocked as a `malformed READDIR page`.
+- **The host was wrong, not the guest or the exporter.** The daemon's
+  READDIR observation (`internal/fsservice/observation.go`) never set the
+  directory's attributes, so every host READDIR page had them null. The
+  exporter checks only the READDIR args and passed the reply through.
+  `hfs_fdattr` and the 1024-group credentials play no part (the READDIR
+  args do not change under `hfs_fdattr`; the listed object was the T1 leaf
+  and the caller was guest.py's root-credentialed parent, not the
+  1024-group child).
+- `full-group-tail` is not in the leaf: the page lists exactly the four
+  names above.
+
+The fix and its tests are in the
+[linux9p README's zp4 section](../../../../tools/integration/linux9p/README.md#a-readdir-page-carries-the-directorys-attributes-zp4).
+The red-first test, `TestReaddirPageCarriesDirectoryAttributes`, reproduces
+claim #166's null attributes for T1's four names through the real
+provider. Host only: the r27 candidate needs the daemon rebuilt, and the
+fdescfs window artifacts rebuilt and repinned (the window test binary links
+the changed packages). The guest patches are unchanged, but the kernel must
+still be rebuilt with the current `kernel.py` recipe: yp4 changed it, and
+`assemble.py` refuses a kernel whose recorded `recipe_sha256` differs, so the
+r26 kernel `899cc101…` does not assemble as is. The exporter is unchanged.
+
 ## R26-2 (operator, minor): the T1 probe line moved to the background again
 
 The shell tool moved the T1 `probe` line to the background after 180 s, even though the line had a 330 s timeout (as in zq3-r25). Its result was read from the line's own output file through a bounded foreground `grep` loop. The completion notice arrived after that read, and no wait depended on it. The case-failure block's second owner snapshot was complete (`rc 0`, `tar -tf` ok), so R25-2's retry was not needed. Nothing on the hosts was affected. Record only.
@@ -206,7 +242,7 @@ The shell tool moved the T1 `probe` line to the background after 180 s, even tho
 
 ## Follow-up
 
-- **R26-1 (new):** with hp4, T1 passes every probe syscall and every retention `lstat`. Then the inventory's `listdir` of the leaf fails `EACCES`, because the guest refused m0's READDIR reply as a `malformed READDIR page` (`-71`, no exporter ERROR) and blocked the session. The host finished the claim and recorded nothing wrong. A follow-up task should find which side is wrong: the exporter's or daemon's READDIR page, or the guest's check. See the fix list under R26-1. This is the first hfs READDIR in a zq3 run; T4 and T11 will also list directories.
+- **R26-1 (new):** with hp4, T1 passes every probe syscall and every retention `lstat`. Then the inventory's `listdir` of the leaf fails `EACCES`, because the guest refused m0's READDIR reply as a `malformed READDIR page` (`-71`, no exporter ERROR) and blocked the session. The host finished the claim and recorded nothing wrong. This is the first hfs READDIR in a zq3 run; T4 and T11 will also list directories. **zp4 settled it** (see "R26-1 cause" above): the daemon's READDIR page carried `"attributes": null`, which the guest correctly refuses. zp4 fixes the host; r27 needs a rebuilt daemon and window, and a kernel rebuilt with the current (post-yp4) `kernel.py` recipe (guest patches unchanged); the exporter is reused.
 - **R26-2:** a tool-moved probe line; record only.
 - **Validated by this run:**
   - the hp4 daemon's process-observer qualification (first f3 run) and its launch;

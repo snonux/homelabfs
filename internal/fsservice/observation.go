@@ -75,6 +75,12 @@ func observeView(ctx context.Context, c fsapi.Command, p *plan, image storage.Im
 			return result, true, err
 		}
 		result.DirectoryRevision = o.Attr.Revision
+		// zp4 (R26-1): a page carries the listed directory's own attributes
+		// from the same cut. The hfs1 guest decodes them (kind DIRECTORY, the
+		// READDIR object's identity) before publishing any entry and takes
+		// their revision as its cursor revision; a page without them is a
+		// malformed READDIR page (-EPROTO) that blocks the session.
+		result.Attr = &o.Attr
 		for _, e := range entries {
 			if e.Target.Home != c.Mount && !foreign {
 				return result, true, fsapi.Unsupported
