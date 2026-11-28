@@ -144,11 +144,48 @@ func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawM
 	return marshal(r)
 }
 
+// ResultRefusal is a DEFINITE refusal of a planned outcome the bridge cannot
+// encode for the guest (task 1q4). result returns it, so the private
+// validation protect callback (prepareValidationResult) does too, only when
+// the refusal is a pure function of the planned outcome and binding: the
+// same plan at the same cut is refused again on every replay, and nothing
+// (no grant, no snapshot, no effect) was taken for it, because protect runs
+// on a staged copy of the session before the plan is protected.
+//
+// The private provider (controlledvalidation projectPlan) then protects a
+// failed plan carrying Code in place of the refused one, exactly like its
+// NoSpace projection, so the claim ends TERMINAL and QUERY answers the guest
+// with that error. Any other protect error stays uncertain: the claim stays
+// PREPARING with no plan and QUERY answers INDETERMINATE.
+type ResultRefusal struct {
+	Code   fsapi.Errno
+	Reason string
+}
+
+func (r *ResultRefusal) Error() string {
+	return "definite result refusal " + r.Code.Error() + ": " + r.Reason
+}
+
+// Unwrap keeps errors.Is(err, fsapi.IO) checks working.
+func (r *ResultRefusal) Unwrap() error { return r.Code }
+
+// DefiniteResultRefusal reports the code of a definite ResultRefusal in err's
+// chain. fsapi.OK is never a refusal and is ignored.
+func DefiniteResultRefusal(err error) (fsapi.Errno, bool) {
+	var refusal *ResultRefusal
+	if !errors.As(err, &refusal) || refusal.Code == fsapi.OK {
+		return 0, false
+	}
+	return refusal.Code, true
+}
+
 // readdirEntries encodes a READDIR page's entries, issuing one transient PATH
 // grant per entry under the listed directory's ancestry. It refuses (IO) a
 // page whose entry attributes, names or directory attributes are not the
 // ones the guest's hfs_iterate accepts, and Stale when the listed
-// directory's grant is gone.
+// directory's grant is gone. Only the missing or foreign directory
+// attributes refusal is a definite ResultRefusal (1q4); the other IO
+// refusals stay plain, uncertain errors.
 func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, error) {
 	if len(out.EntryAttributes) != len(out.Result.Entries) {
 		return nil, fsapi.IO
@@ -158,9 +195,13 @@ func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, er
 	// as the listed directory's before it publishes any entry; a page
 	// without them (or describing another object) is one the guest
 	// must reject as malformed and block the session on. Refuse it
-	// here instead, as IO, before anything is protected.
+	// here instead, as IO, before anything is protected. 1q4: the
+	// refusal depends only on the planned outcome and the binding, so
+	// it is definite; the private provider protects it as a TERMINAL
+	// failed IO result and QUERY answers the guest an IO error, instead of
+	// leaving the claim PREPARING until the guest's 30 s deadline.
 	if out.Result.Attr == nil || out.Result.Attr.Kind != fsapi.Directory || out.Result.Attr.Object != capObject(cap) {
-		return nil, fsapi.IO
+		return nil, &ResultRefusal{Code: fsapi.IO, Reason: "READDIR page without the listed directory's attributes"}
 	}
 	s.mu.Lock()
 	parent := s.sessions[b.Context.Session].Grants[cap.Token]

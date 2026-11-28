@@ -302,7 +302,11 @@ func (s *Service) executeCall(ctx context.Context, binding Binding, resume bool)
 	// admission refusal (controlledvalidation.AdmissionRefusal, task j64) is
 	// not synthesized here either: the private provider has already protected
 	// it as a TERMINAL failed result, with this snapshot, before returning
-	// without error and without calling prepare.
+	// without error and without calling prepare. Likewise a definite refusal
+	// of the planned outcome by protect (ResultRefusal, task 1q4, e.g. zp4's
+	// READDIR page without directory attributes) is protected by the
+	// provider as a TERMINAL failed plan with the refusal's code, so it
+	// reaches the private Resolve check below, not this uncertain branch.
 	if err != nil || !prepared.Load() {
 		return callPayload(binding.Call.Claim, "ADMITTED", "OK"), nil
 	}

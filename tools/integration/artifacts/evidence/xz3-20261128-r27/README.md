@@ -295,6 +295,12 @@ keep the exporter `8cadae40…`.
   error: the claim stays RESERVED at stage PREPARING, QUERY answers
   INDETERMINATE, and after its 30 s deadline the guest logs `blocked by QUERY
   timeout on READDIR (-110)` (never a `-71`); the OBSERVE claim summary keeps
-  `Open` at 1 or more (corrected after the zq3-r27 fill review).
+  `Open` at 1 or more (corrected after the zq3-r27 fill review). That is
+  the behaviour of this r27 candidate only: task `1q4` (after r27) protects
+  the refusal as a TERMINAL failed READDIR result with code IO, so QUERY
+  answers the guest an IO error, the guest's `listdir` fails without a
+  -110 block, and `Open` returns to 0. A later candidate needs the daemon
+  and window rebuilt, and its fill must describe the refusal that way (see
+  the [linux9p README](../../../linux9p/README.md) zp4 section).
 - **Approval steps:** booting the kernel, checking SELinux enforcing, and
   mounting through it remain zq3 steps that need explicit approval.

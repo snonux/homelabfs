@@ -54,7 +54,10 @@ type prepareFunc = func(guestbridge.Captured) (guestbridge.Prepared, error)
 //     definite refusal;
 //   - EXECUTION for a serialized-worker failure before preparation began,
 //     such as a permit Check that refused the cut. A failure from PREPARING
-//     on is skipped: the claim is no longer never-prepared.
+//     on is skipped: the claim is no longer never-prepared. A definite
+//     bridge refusal of the planned outcome (guestbridge.ResultRefusal, 1q4)
+//     is not such a failure: projectPlan protects it as a failed plan, so the
+//     claim ends TERMINAL like a preparer refusal.
 func (p *Provider) execute(ctx context.Context, b guestbridge.Binding, prepare prepareFunc, protect protectFunc, resume bool) (guestbridge.Outcome, error) {
 	if err := p.Check(ctx, b.Context); err != nil {
 		return guestbridge.Outcome{}, err
@@ -163,6 +166,8 @@ func (p *Provider) loadExact(b guestbridge.Binding, resume bool) (entry, error) 
 // planAndProtect marks the claim PREPARING, runs the preparer (a preparer
 // error becomes a failed plan with that code) and protects plan, planned
 // outcome, proposed result and bridge snapshot as PENDING before any effect.
+// A NoSpace or definite bridge refusal of the projection becomes a failed
+// plan the same way (projectPlan, 1q4).
 func (p *Provider) planAndProtect(owned context.Context, cut *fsservice.ControlledCut, b guestbridge.Binding, saved entry, prepare prepareFunc, protect protectFunc) (*fsservice.ControlledPlan, error) {
 	// A failed protection write must not make an already invoked
 	// preparer look like a never-planned admission refusal on QUERY.
@@ -223,6 +228,19 @@ func (p *Provider) runPreparer(owned context.Context, cut *fsservice.ControlledC
 // and every native effect, so it declines the actual planned result with a
 // NoSpace failed plan, not the caller's requested maximum READDIR count or
 // hypothetical ancestry.
+//
+// A definite bridge refusal of the planned outcome (guestbridge.ResultRefusal,
+// task 1q4, such as zp4's READDIR page without the listed directory's
+// attributes) is declined the same way, with a failed plan carrying the
+// refusal's code. The claim is already PREPARING here, so without this the
+// refusal returned uncertain with no plan protected: no path could end the
+// claim (noteRefusal, the a84 trace, hh4 ABANDON and QUERY's resume all skip
+// a prepared claim), QUERY answered INDETERMINATE until the guest's deadline
+// and OBSERVE counted the claim Open for good. The failed plan instead goes
+// through protectPlan and applyAndRecord like a preparer refusal: PENDING,
+// then TERMINAL with no effect, and QUERY answers the guest with the code.
+// Replay is safe: the refusal is a pure function of the plan, so recovery
+// finds the protected failed plan and never re-runs protect on the original.
 func (p *Provider) projectPlan(owned context.Context, cut *fsservice.ControlledCut, b guestbridge.Binding, plan *fsservice.ControlledPlan, protect protectFunc) (guestbridge.Outcome, json.RawMessage, json.RawMessage, *fsservice.ControlledPlan, error) {
 	predicted, err := plannedOutcome(owned, cut, *plan)
 	if err != nil {
@@ -232,8 +250,8 @@ func (p *Provider) projectPlan(owned context.Context, cut *fsservice.ControlledC
 		return predicted, nil, nil, plan, nil
 	}
 	proposed, bridge, err := protect(predicted)
-	if errors.Is(err, fsapi.NoSpace) {
-		plan = &fsservice.ControlledPlan{Operation: b.Operation, Result: fsapi.Result{Code: fsapi.NoSpace}}
+	if code, ok := declinedProjection(err); ok {
+		plan = &fsservice.ControlledPlan{Operation: b.Operation, Result: fsapi.Result{Code: code}}
 		predicted, err = plannedOutcome(owned, cut, *plan)
 		if err == nil {
 			proposed, bridge, err = protect(predicted)
@@ -246,6 +264,19 @@ func (p *Provider) projectPlan(owned context.Context, cut *fsservice.ControlledC
 		return predicted, nil, nil, nil, fsapi.Invalid
 	}
 	return predicted, proposed, bridge, plan, nil
+}
+
+// declinedProjection reports the failed-plan code projectPlan substitutes
+// for a refused projection: NoSpace (the bridge's bounded snapshot or grant
+// table cannot hold the planned result) or a definite
+// guestbridge.ResultRefusal (1q4). A failed plan's own projection encodes no
+// capabilities or entries, so its second protect call cannot be refused again
+// for either reason; if it fails anyway, projectPlan returns that error.
+func declinedProjection(err error) (fsapi.Errno, bool) {
+	if errors.Is(err, fsapi.NoSpace) {
+		return fsapi.NoSpace, true
+	}
+	return guestbridge.DefiniteResultRefusal(err)
 }
 
 // protectPlan records the plan as PENDING with its READDIR closure, snapshot
