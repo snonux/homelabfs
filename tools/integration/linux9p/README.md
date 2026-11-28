@@ -3715,7 +3715,9 @@ deadline. Modelled on the j64 `AdmissionRefusal` path:
   Before `7q4` the entry checks ran inside the issuing loop, so a refusal at
   entry i followed grants for the earlier entries on the staged session
   copy; `prepareValidationResult` discarded that copy because `result`
-  returned an error, so nothing leaked, but now nothing is issued at all.
+  returned an error, so nothing leaked there. On the live `finalizeResult`
+  path, though, those earlier entries' grants stayed in the session's grant
+  table (the guestbridge test showed it); now nothing is issued at all.
   The listed directory's missing grant (Stale) reads the mutable grant
   table and stays uncertain, as does every `issue` error (NoSpace keeps its
   own failed-plan projection) and every other protect error.

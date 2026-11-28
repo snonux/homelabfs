@@ -93,7 +93,7 @@ func TestReaddirResultRefusesMalformedEntriesDefinitely(t *testing.T) {
 	for name, mutate := range map[string]func(*Outcome){
 		"count":     func(o *Outcome) { o.EntryAttributes = o.EntryAttributes[:1] },
 		"order":     func(o *Outcome) { o.Result.Entries[1].Name = "a" },
-		"control":   func(o *Outcome) { o.Result.Entries[1].Name = ControlName },
+		"control":   func(o *Outcome) { o.Result.Entries[0].Name = ControlName }, // sorts first, so only the control-name check refuses
 		"object":    func(o *Outcome) { o.Result.Entries[1].Object = f.file },
 		"attribute": func(o *Outcome) { o.EntryAttributes[1].Revision = 0 },
 	} {
