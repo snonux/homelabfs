@@ -551,8 +551,8 @@ nothing.
   `controller.recalls` history (every admitted daemon has ce4). The recalls in
   between are the retained history's last `total`-difference records, and the
   record before them must be the baseline history's newest (none when the
-  baseline's `total` is 0); a record left out on either side (`omitted`,
-  eviction) breaks that and refuses. A recall in flight at the baseline, or one
+  baseline's `total` is 0); an omitted or evicted anchor or new record breaks
+  that and refuses (older records omitted only on the retained side are fine). A recall in flight at the baseline, or one
   in between that did not complete or fenced a participant, refuses. A fall,
   any other change, or a completed recall without its rise refuses; no new
   recall and no change accepts. The record's summary adds
