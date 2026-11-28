@@ -5063,7 +5063,7 @@ diff --git a/fs/9p/hfs_mmap.c b/fs/9p/hfs_mmap.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_mmap.c
-@@ -0,0 +1,2713 @@
+@@ -0,0 +1,2743 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Retained file mappings: physical stopped installation and reserved drains. */
 +#include <linux/mm.h>
@@ -7277,10 +7277,12 @@ new file mode 100644
 + * backoff_ms is the next pause; progress is view->retire_progress as read
 + * before the last acquisition, acks view->reopen_acks as read before its
 + * capture. no_advance (xf4): an acquisition of this call that requested an
-+ * advance ended in -EXDEV (not a candidate, or its adoption failed), so the
-+ * call's later acquisitions send today's request (no "advance") and a
-+ * persistent refusal costs at most one extra round trip, never a loop of
-+ * advance grants up to the deadline.
++ * advance ended in -EXDEV (not a candidate, or its adoption failed) on a
++ * view that was not reinstalled since its capture, so the call's later
++ * acquisitions send today's request (no "advance") and a persistent refusal
++ * costs at most one extra round trip, never a loop of advance grants up to
++ * the deadline. A refusal after a reinstall leaves it clear (3q4,
++ * hfs_mmap_advance_refused).
 + */
 +struct hfs_mmap_attempts {
 +	unsigned long deadline;
@@ -7528,6 +7530,35 @@ new file mode 100644
 +	return 0;
 +}
 +
++/* xf4: an advance this call requested ended in -EXDEV with an unadopted
++ * lease. 3q4 (zq3-r27 R27-2): when the view was reinstalled since the
++ * capture (hfs_mmap_reinstalled: a REOPENED ACK or a new stamp), the refusal
++ * belongs to that capture, typically a ticket left PENDING while a recall
++ * ran and readmitted after it reinstalled the view: the grant's expected
++ * target or revision is no longer the view's. The retry captures the
++ * reinstalled view, so it requests advance again; before 3q4 it went
++ * without, and when the cut had moved after the recall's install the host
++ * paid an EXPECTED_TARGET recall for a view it could have advanced. Each
++ * such retry needs another reinstall, i.e. another host recall, so this is
++ * no loop of advance grants. Any other refusal (not a candidate, or the
++ * adoption refused on a view that did not move) is persistent for this
++ * call: attempts->no_advance makes the later acquisitions send today's
++ * request, at most one extra round trip.
++ */
++static void hfs_mmap_advance_refused(struct hfs_view *view,
++				     const struct hfs_observation *observation,
++				     struct hfs_mmap_attempts *attempts)
++{
++	if (hfs_mmap_reinstalled(view, observation, attempts)) {
++		pr_info_ratelimited("9p-hfs: session %pUb observation VIEW_ACQUIRE advance not adopted (view reinstalled since the capture); releasing that lease and acquiring again with advance\n",
++				    &view->session->enrollment.session);
++		return;
++	}
++	attempts->no_advance = true;
++	pr_info_ratelimited("9p-hfs: session %pUb observation VIEW_ACQUIRE advance not adopted (view moved or not a candidate); releasing that lease and acquiring without advance\n",
++			    &view->session->enrollment.session);
++}
++
 +/* The DOMAIN lease of one captured observation (not a mutation). xf4: when
 + * the capture found the view cacheless (hfs_view_capture_ex), the provider
 + * can verify an advance and no earlier acquisition of this call refused one
@@ -7536,7 +7567,9 @@ new file mode 100644
 + * observation; a view with mmap pages, an mmapped inode or any other
 + * target-bound state never sends it, tj4: merely registered inodes such as
 + * the mount root do not count). A refused advance, from the acquisition or the
-+ * adoption, is -EXDEV with an unadopted lease and sets attempts->no_advance;
++ * adoption, is -EXDEV with an unadopted lease and sets attempts->no_advance
++ * unless the view was reinstalled since the capture (3q4,
++ * hfs_mmap_advance_refused);
 + * an adoption that waited past the deadline or for a fatal signal returns
 + * -ETIMEDOUT or -EINTR (hfs_view_advance), and the packet releases the
 + * unadopted lease.
@@ -7564,11 +7597,8 @@ new file mode 100644
 +	if (!err && observation->lease->advance)
 +		err = hfs_view_advance(view, observation->lease, &observation->stamp,
 +				       &observation->target, attempts->deadline);
-+	if (err == -EXDEV && advance) {
-+		attempts->no_advance = true;
-+		pr_info_ratelimited("9p-hfs: session %pUb observation VIEW_ACQUIRE advance not adopted (view moved or not a candidate); releasing that lease and acquiring without advance\n",
-+				    &view->session->enrollment.session);
-+	}
++	if (err == -EXDEV && advance)
++		hfs_mmap_advance_refused(view, observation, attempts);
 +	return err;
 +}
 +

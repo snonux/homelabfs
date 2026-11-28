@@ -2086,7 +2086,9 @@ and a mutation run of 13 guards killed every mutant):
 - `view --pressure` (actual `hfs_mmap.c` observation path, `hfs_view_exchange`
   and `hfs_lease_decode_target`): a cacheless view requests advance and
   adopts it in one acquisition (`retry_advance_adopted`); a readmitted grant
-  after a recall to another target is unadopted, `-EXDEV`, then no advance;
+  after a recall to another target is unadopted, `-EXDEV`, then no advance
+  (since `3q4`: the retry after such a reinstall requests advance again and
+  adopts; only a refusal on an unmoved view sets `no_advance`);
   after a recall to the same target the stamp check refuses it; after a
   recall to the granted cut it is a current ordinary lease, held
   (`retry_advance_refused`). A mapped view, a mapped cached page and an
@@ -3682,4 +3684,66 @@ Not covered:
   candidate must rebuild the kernel with the current recipe; the vmlinux
   should differ only where the recipe change reaches. The exporter is
   unchanged and can be reused.
+
+## An advance refused after a reinstall is requested again (`3q4`)
+
+In zq3-r27 R27-2 ([run record](../../../docs/lab/results/20261128-zq3-r27/README.md#r27-2-one-expected_target-recall-during-t1-xf4)),
+T1 paid one `EXPECTED_TARGET/VIEW_ACQUIRE` recall (5.1 s) although m0's
+view was cacheless. The sequence, from the recall history and m0's printk
+lines:
+
+1. An observation captured the LIVE view and sent `"advance": true` while
+   a `RELEASE/VIEW_RELEASE` recall of m0's domain ran. The host answered
+   PENDING (xf4 condition 2: no advance while a recall runs).
+2. The recall reinstalled the view (17:39:23.7-17:39:32.2Z). The cut moved
+   again after its INSTALL_FINAL, so the readmitted ticket was granted by
+   advance on a cut that was neither the request's expected target nor the
+   view's new one. The guest refused it (printk 189.413, `advance not
+   adopted`; `-EXDEV`, unadopted, released after the next acquisition).
+   That refusal is correct: the view no longer held the expected target at
+   the captured revision.
+3. `hfs_mmap_observe_lease` set `attempts->no_advance`, so the retry,
+   which captured the reinstalled view, went **without** advance. Its
+   expected target (the recall's install) was already stale, so the host
+   ran the mismatch recall (17:39:32.7Z, 5.1 s), answered BLOCKED for the
+   old expectation (`controller.recalls.blocked`: one `EXPECTED_MISMATCH`
+   at 17:39:37.9Z; printk 195.2, `BLOCKED for the target before a
+   reinstall`), and the 1h4 re-check got a grant.
+
+`no_advance` exists so that a persistent refusal costs one extra round
+trip, never a loop of advance grants. A refusal caused by a reinstall since
+the capture is not persistent: the next capture sees the new view, and the
+host would have advanced it (no recall running, the same DOMAIN scope that
+the recall it ran had, no PAGE/OBJECT lease). The host's own comment for
+this case (`internal/viewcontrol/advance.go`, "merely one wasted grant")
+assumed the retry would advance; the guest's one-shot rule made it pay the
+recall that xf4 exists to avoid.
+
+**The fix** (patch 0004, `hfs_mmap.c`): `hfs_mmap_advance_refused` leaves
+`no_advance` clear when `hfs_mmap_reinstalled` reports that the view moved
+since the capture (a REOPENED ACK or a new stamp), and logs `advance not
+adopted (view reinstalled since the capture); releasing that lease and
+acquiring again with advance`. Every other refusal sets `no_advance` with
+the old line. Each re-advance needs another reinstall, i.e. another host
+recall, so the retries stay bounded by the call's deadline as before.
+Nothing on the host changes.
+
+**Tests** (`view --pressure`):
+
+- **Red first:** `retry_advance_refused(HOOK_ADVANCE_REINSTALLED)` now
+  requires the retry to request advance and adopt the host's cut. Before
+  the fix it failed `acquire_calls==2 && acquire_advance[0] &&
+  acquire_advance[1]`. `HOOK_ADVANCE_SAME` (the same target reinstalled,
+  the adoption refuses the moved stamp) adopts on the retry too, and
+  `HOOK_ADVANCE_CURRENT` is unchanged.
+- **Negative:** `retry_advance_refused_unmoved`: a candidate the native
+  check refuses on a view that did not move still sets `no_advance`, so
+  the retry goes without advance and the old line is logged.
+- The series was regenerated with `export.py --task 3q4` (only 0004
+  changes). Other checks are listed in the commit.
+
+Not covered: no harness models the host's mismatch recall for the retry;
+the pressure model only records whether the retry asked for advance. The
+next candidate needs the kernel rebuilt; the daemon, exporter and window
+are unchanged by this task.
 
