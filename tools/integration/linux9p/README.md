@@ -3630,8 +3630,9 @@ capability), but with **`"attributes": null`**.
   `REQUEST` action, which checks only the closure.
 - The exporter only checks the READDIR args (`hfs9p.c`), so it passed the
   reply unchanged (`exporter ERROR -`). `hfs_fdattr` changes only the
-  GETATTR/SETATTR args, and the READDIR was the root parent's, so neither
-  `hfs_fdattr` nor the 1024-group credentials play a part. The guest check
+  GETATTR/SETATTR args. The listed object was the T1 leaf and the caller
+  was guest.py's root-credentialed parent, not the 1024-group child, so
+  neither `hfs_fdattr` nor the 1024-group credentials play a part. The guest check
   is right: the spec's Result has an `attributes` slot, and without it the
   guest has no directory revision for the cursor.
 
@@ -3671,6 +3672,12 @@ Not covered:
   page; the Go tests mirror its attribute checks.
 - The r27 candidate needs the daemon rebuilt, and the fdescfs window
   artifacts rebuilt and repinned, since the window test binary
-  (`internal/controlledruntime`) links `fsservice` and `guestbridge`. The
-  kernel and the exporter are unchanged and can be reused.
+  (`internal/controlledruntime`) links `fsservice` and `guestbridge`.
+- The guest patches are unchanged, but the r26 kernel (`899cc101…`) cannot
+  be reused as is: yp4 changed `tools/integration/artifacts/kernel.py`, and
+  `assemble.py` requires `digest(kernel.py)` to equal the kernel's recorded
+  `linux.inputs.recipe_sha256` (`kernel.py` re-verifies it too). The r27
+  candidate must rebuild the kernel with the current recipe; the vmlinux
+  should differ only where the recipe change reaches. The exporter is
+  unchanged and can be reused.
 

@@ -43,7 +43,10 @@ func TestReaddirResultRefusesPageWithoutDirectoryAttributes(t *testing.T) {
 	}
 	b := Binding{Context: f.c, Call: Call{Claim: Claim{Number: 99}, Credentials: cred, Intent: Intent{Opcode: "READDIR", Args: args}}}
 	file := fsapi.Attr{Object: f.file, Kind: fsapi.Regular, UID: 999, GID: 42, Mode: 0004, Size: 4, Nlink: 1, Revision: 1}
-	for name, attr := range map[string]*fsapi.Attr{"null": nil, "other object": &file} {
+	// A directory that is not the listed one: only the object-identity
+	// clause catches it, the kind check passes.
+	otherDirectory := fsapi.Attr{Object: fsapi.ObjectID{Home: f.root.Home, Allocation: uid(99)}, Kind: fsapi.Directory, UID: 1000, GID: 777, Mode: 0777, Nlink: 2, Revision: 1}
+	for name, attr := range map[string]*fsapi.Attr{"null": nil, "regular file": &file, "other directory": &otherDirectory} {
 		out := Outcome{Result: fsapi.Result{Code: fsapi.OK, Attr: attr}, Publication: json.RawMessage("null")}
 		if _, err := f.s.result(t.Context(), b, out); !errors.Is(err, fsapi.IO) {
 			t.Fatalf("%s directory attributes: got %v, want IO", name, err)

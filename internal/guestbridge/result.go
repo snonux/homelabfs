@@ -118,42 +118,9 @@ func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawM
 		}
 		r["capabilities"] = caps
 		if op == "READDIR" {
-			if len(out.EntryAttributes) != len(out.Result.Entries) {
-				return nil, fsapi.IO
-			}
-			cap := a.cap("object")
-			// zp4 (R26-1): the guest decodes the page's top-level attributes
-			// as the listed directory's before it publishes any entry; a page
-			// without them (or describing another object) is one the guest
-			// must reject as malformed and block the session on. Refuse it
-			// here instead, as IO, before anything is protected.
-			if out.Result.Attr == nil || out.Result.Attr.Kind != fsapi.Directory || out.Result.Attr.Object != capObject(cap) {
-				return nil, fsapi.IO
-			}
-			s.mu.Lock()
-			parent := s.sessions[b.Context.Session].Grants[cap.Token]
-			var prefix []ancestor
-			if parent != nil {
-				prefix = append(prefix, parent.Ancestors...)
-			}
-			s.mu.Unlock()
-			if parent == nil {
-				return nil, fsapi.Stale
-			}
-			entries := []any{}
-			last := ""
-			for i, entry := range out.Result.Entries {
-				attr := out.EntryAttributes[i]
-				if entry.Name <= last || entry.Name == ControlName || entry.Object != attr.Object || attr.Validate() != nil {
-					return nil, fsapi.IO
-				}
-				last = entry.Name
-				path := append(append([]ancestor(nil), prefix...), ancestor{Parent: capObject(cap), Object: entry.Object, ObjectRevision: attr.Revision, EntryRevision: entry.Revision, Name: entry.Name})
-				g, e := s.issue(b, attr, "PATH", 63, 0, path)
-				if e != nil {
-					return nil, e
-				}
-				entries = append(entries, map[string]any{"name": hex.EncodeToString([]byte(entry.Name)), "capability": g, "attributes": wireAttr(attr)})
+			entries, e := s.readdirEntries(b, a, out)
+			if e != nil {
+				return nil, e
 			}
 			r["entries"] = entries
 		}
@@ -175,6 +142,52 @@ func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawM
 	}
 	r["id"] = digest(raw)
 	return marshal(r)
+}
+
+// readdirEntries encodes a READDIR page's entries, issuing one transient PATH
+// grant per entry under the listed directory's ancestry. It refuses (IO) a
+// page whose entry attributes, names or directory attributes are not the
+// ones the guest's hfs_iterate accepts, and Stale when the listed
+// directory's grant is gone.
+func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, error) {
+	if len(out.EntryAttributes) != len(out.Result.Entries) {
+		return nil, fsapi.IO
+	}
+	cap := a.cap("object")
+	// zp4 (R26-1): the guest decodes the page's top-level attributes
+	// as the listed directory's before it publishes any entry; a page
+	// without them (or describing another object) is one the guest
+	// must reject as malformed and block the session on. Refuse it
+	// here instead, as IO, before anything is protected.
+	if out.Result.Attr == nil || out.Result.Attr.Kind != fsapi.Directory || out.Result.Attr.Object != capObject(cap) {
+		return nil, fsapi.IO
+	}
+	s.mu.Lock()
+	parent := s.sessions[b.Context.Session].Grants[cap.Token]
+	var prefix []ancestor
+	if parent != nil {
+		prefix = append(prefix, parent.Ancestors...)
+	}
+	s.mu.Unlock()
+	if parent == nil {
+		return nil, fsapi.Stale
+	}
+	entries := []any{}
+	last := ""
+	for i, entry := range out.Result.Entries {
+		attr := out.EntryAttributes[i]
+		if entry.Name <= last || entry.Name == ControlName || entry.Object != attr.Object || attr.Validate() != nil {
+			return nil, fsapi.IO
+		}
+		last = entry.Name
+		path := append(append([]ancestor(nil), prefix...), ancestor{Parent: capObject(cap), Object: entry.Object, ObjectRevision: attr.Revision, EntryRevision: entry.Revision, Name: entry.Name})
+		g, e := s.issue(b, attr, "PATH", 63, 0, path)
+		if e != nil {
+			return nil, e
+		}
+		entries = append(entries, map[string]any{"name": hex.EncodeToString([]byte(entry.Name)), "capability": g, "attributes": wireAttr(attr)})
+	}
+	return entries, nil
 }
 func (s *Service) issue(b Binding, a fsapi.Attr, kind string, rights uint32, handle fsapi.OpenHandle, path []ancestor) (Capability, error) {
 	if len(path) > 256 {
