@@ -543,7 +543,16 @@ nothing.
   Both must be `OBSERVED`, `complete`, `SERVING`, without publication, RESTART
   or lost-reply section; strictly increasing sequence; same runtime, cut and
   epoch (a stale or rotated cut refuses); one unfenced admission with the
-  plan's boot ID, provider nonce and both sessions, unchanged domain phase/fence;
+  plan's boot ID, provider nonce and both sessions, unchanged domain phases;
+  each domain fence unchanged or, at `REOPENED` on both sides, risen by exactly
+  the recalls that completed with that domain as a participant between the two
+  OBSERVEs (zq3-r27 R27-1: in-case recalls raise it by design). Those are counted
+  from the retained OBSERVE's `controller.recalls` history (records absent from
+  the baseline's); the count must match the `total` difference, and a recall
+  in flight at the baseline, or one in between that did not complete or fenced
+  a participant, refuses. A fall, any other change, or a completed recall
+  without its rise refuses; the record's summary adds `admission_retained` and
+  `recalls_completed`;
   unchanged journal/owner/generation/configuration, provider ledger
   (UUID/device/inode), view-controller ledger and transport controller/FUSE
   session; a non-decreasing transport high-water and a strictly advanced

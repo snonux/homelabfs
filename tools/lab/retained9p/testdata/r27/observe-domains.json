@@ -1,0 +1,157 @@
+{
+ "baseline": {
+  "domains": [
+   {
+    "fence": 1,
+    "phase": "REOPENED",
+    "revision": 4,
+    "session": "e13fba3f-07ae-448a-b061-d7a076816ec7"
+   },
+   {
+    "fence": 1,
+    "phase": "REOPENED",
+    "revision": 4,
+    "session": "b9616211-be0f-400a-9948-13de9974d3ed"
+   }
+  ],
+  "recalls": {
+   "advances": 0,
+   "capacity": 64,
+   "omitted": 0,
+   "recalls": [
+    {
+     "domain": "e13fba3f-07ae-448a-b061-d7a076816ec7",
+     "end_us": 5227688,
+     "id": "ee97df34-6f83-425e-97a0-1397a86b1876",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "e13fba3f-07ae-448a-b061-d7a076816ec7"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:37.293617794Z"
+    },
+    {
+     "domain": "b9616211-be0f-400a-9948-13de9974d3ed",
+     "end_us": 6223712,
+     "id": "99539693-f8a8-4272-ae08-1f4f082c2a04",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "b9616211-be0f-400a-9948-13de9974d3ed"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:43.918244255Z"
+    }
+   ],
+   "total": 2
+  },
+  "sequence": 4
+ },
+ "retained": {
+  "domains": [
+   {
+    "fence": 5,
+    "phase": "REOPENED",
+    "revision": 40,
+    "session": "e13fba3f-07ae-448a-b061-d7a076816ec7"
+   },
+   {
+    "fence": 1,
+    "phase": "REOPENED",
+    "revision": 4,
+    "session": "b9616211-be0f-400a-9948-13de9974d3ed"
+   }
+  ],
+  "recalls": {
+   "advances": 34,
+   "capacity": 64,
+   "omitted": 0,
+   "recalls": [
+    {
+     "domain": "e13fba3f-07ae-448a-b061-d7a076816ec7",
+     "end_us": 5227688,
+     "id": "ee97df34-6f83-425e-97a0-1397a86b1876",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "e13fba3f-07ae-448a-b061-d7a076816ec7"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:37.293617794Z"
+    },
+    {
+     "domain": "b9616211-be0f-400a-9948-13de9974d3ed",
+     "end_us": 6223712,
+     "id": "99539693-f8a8-4272-ae08-1f4f082c2a04",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "b9616211-be0f-400a-9948-13de9974d3ed"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:36:43.918244255Z"
+    },
+    {
+     "domain": "e13fba3f-07ae-448a-b061-d7a076816ec7",
+     "end_us": 8508616,
+     "id": "d7cf0f38-855b-4b1d-9544-f627db563c05",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "e13fba3f-07ae-448a-b061-d7a076816ec7"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:39:23.725553027Z"
+    },
+    {
+     "domain": "e13fba3f-07ae-448a-b061-d7a076816ec7",
+     "end_us": 5125627,
+     "id": "d2901add-28ef-429a-a2d8-85e07e07def3",
+     "kind": "EXPECTED_TARGET",
+     "opcode": "VIEW_ACQUIRE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "e13fba3f-07ae-448a-b061-d7a076816ec7"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:39:32.724462799Z"
+    },
+    {
+     "domain": "e13fba3f-07ae-448a-b061-d7a076816ec7",
+     "end_us": 8588449,
+     "id": "0e166457-a22a-422c-93bc-d639180e2153",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "e13fba3f-07ae-448a-b061-d7a076816ec7"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:39:39.580628566Z"
+    },
+    {
+     "domain": "e13fba3f-07ae-448a-b061-d7a076816ec7",
+     "end_us": 7531685,
+     "id": "fed98460-9de7-4941-8330-a70ca55e04f1",
+     "kind": "RELEASE",
+     "opcode": "VIEW_RELEASE",
+     "outcome": "COMPLETED",
+     "participants": [
+      "e13fba3f-07ae-448a-b061-d7a076816ec7"
+     ],
+     "scope": "DOMAIN",
+     "started_utc": "2026-11-28T17:40:46.293391902Z"
+    }
+   ],
+   "total": 6
+  },
+  "sequence": 5
+ },
+ "source": "zq3-r27 T1 credentials: admissions[0].domains and controller.recalls (phases, acks and blocked dropped) of obs-credentials-baseline.json (seq 4) and obs-credentials-retained.json (seq 5)"
+}
