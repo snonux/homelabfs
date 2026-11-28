@@ -2088,7 +2088,8 @@ and a mutation run of 13 guards killed every mutant):
   adopts it in one acquisition (`retry_advance_adopted`); a readmitted grant
   after a recall to another target is unadopted, `-EXDEV`, then no advance
   (since `3q4`: the retry after such a reinstall requests advance again and
-  adopts; only a refusal on an unmoved view sets `no_advance`);
+  adopts; since `5q4` also after a refusal on a view that left LIVE; only a
+  refusal on a LIVE, unmoved view sets `no_advance`);
   after a recall to the same target the stamp check refuses it; after a
   recall to the granted cut it is a current ordinary lease, held
   (`retry_advance_refused`). A mapped view, a mapped cached page and an
@@ -3724,9 +3725,9 @@ recall that xf4 exists to avoid.
 since the capture (a REOPENED ACK or a new stamp), and logs `advance not
 adopted (view reinstalled since the capture); releasing that lease and
 acquiring again with advance`. Every other refusal sets `no_advance` with
-the old line. Each re-advance needs another reinstall, i.e. another host
-recall, so the retries stay bounded by the call's deadline as before.
-Nothing on the host changes.
+the old line. (The original wording here, "each re-advance needs another
+reinstall, i.e. another host recall", was too strong; `5q4` below states
+the bound.) Nothing on the host changes.
 
 **Tests** (`view --pressure`):
 
@@ -3746,4 +3747,56 @@ Not covered: no harness models the host's mismatch recall for the retry;
 the pressure model only records whether the retry asked for advance. The
 next candidate needs the kernel rebuilt; the daemon, exporter and window
 are unchanged by this task.
+
+## An advance refused while a recall's STOP is in place is requested again (`5q4`)
+
+The `3q4` review found a narrower form of R27-2. A refusal can arrive after
+a new recall's STOP has landed and before anything is installed. STOP sets
+RECALLING without raising `view->revision`, and
+`hfs_view_transitions_bounded` refuses every adoption with `-EXDEV` while
+the phase is not LIVE. `hfs_mmap_reinstalled` (REOPENED ACK count, revision,
+generation) therefore saw no move, and `no_advance` was set. The retry then
+waited for LIVE and captured the recall's final install without advance. If
+the cut had moved after INSTALL_FINAL, the host could again pay an
+`EXPECTED_TARGET` recall.
+
+**The fix** (patch 0004, `hfs_mmap.c`): `hfs_mmap_advance_refused` also
+leaves `no_advance` clear when the view is not LIVE at the refusal
+(`hfs_mmap_left_live`, read under `view->lock` as `hfs_mmap_reinstalled`
+reads its fields). The capture needed LIVE, so a view out of LIVE has moved
+since (a STOP or a fence). It logs `advance not adopted (view left LIVE
+since the capture); releasing that lease and acquiring again with advance`;
+the `3q4` reinstalled line and the unmoved line are unchanged.
+
+**Bound** (this replaces the `3q4` wording): a re-advance does not need
+another host recall specifically. Any of these between a retry's capture
+and its refusal counts as moved: a STOP or fence (the view left LIVE), a
+reinstall, a REOPENED ACK (also one that lands between the `reopen_acks`
+read and the capture), or a concurrent same-session adoption
+(`hfs_view_advance_switch` raises the revision). Each of these comes from a
+host event (a recall, an ACK, or another advance grant), never from the
+retry itself. Every retry also stays under the call's
+`HFS_VIEW_ENTER_WAIT_MS` (30 s) deadline and its fatal-signal checks
+(`hfs_mmap_moved`, `hfs_view_enter_until`). A refusal on a LIVE view that
+did not move still sets `no_advance`.
+
+**Tests** (`view --pressure`):
+
+- **Red first:** `retry_advance_refused_stopped` (`HOOK_ADVANCE_STOPPED`:
+  only the STOP lands before the grant; the test checks that the view is out
+  of LIVE at an unchanged revision; the rest of the recall runs while the
+  retry waits for LIVE). Before the fix it failed `acquire_calls==2 &&
+  acquire_advance[0] && acquire_advance[1]`; now the retry requests advance
+  and adopts the host's cut.
+- **Negative:** `retry_advance_refused_unmoved` now also asserts that the
+  view stayed LIVE and that no "acquiring again with advance" line was
+  logged.
+- The series was regenerated with `export.py --task 5q4` (only 0004
+  changes).
+
+Not covered: as for `3q4`, no harness models the host's mismatch recall. A
+fence also counts as "left LIVE", but its retry ends at once with `-ESTALE`
+in `hfs_view_enter_until`, so this changes nothing there. The daemon,
+exporter and window are unchanged; the next candidate needs the kernel
+rebuilt.
 
