@@ -43,9 +43,17 @@ T1 also paid one `EXPECTED_TARGET` recall (R27-2; fixed in the guest by
   (Phase 10). **New block 2b lines (R27-3):** single simple commands;
 - **f3 left `fdescfs.ko` (id 44) and `fusefs.ko` (id 45) loaded:** Phase 1a
   unloads them. f3 swap is 0 used: **no Phase 0b**;
-- **memory:** at 15:31Z, 2 minutes after the reboot, free + inactive was
-  3.35 GiB, **below** the native guard's 3.5 GiB floor (Phase 4). Phase 1
-  now checks it before anything changes; see README for a later reading;
+- **memory (Phase 4's native guard, a separate rule from Phase 5/6's):**
+  free + inactive must be at least 917,504 pages (3.5 GiB). It was
+  39,804 pages short at 15:31Z and 28,950 short at 15:47Z; the
+  coordinator's read-only watch read 14,859 pages **above** it at 16:12Z
+  and 13,852 above at 16:17Z. `memgate` checks it in Phase 1 and right
+  before Phase 4's
+  first guarded step. **While it is short, the run cannot start**, and
+  nothing frees memory or lowers a floor to pass it. zq3-r25 to zq3-r27
+  had 488,673, 520,109 and 500,414 pages to spare at Phase 1. By Phase 5
+  free + inactive had fallen by 73,496, 51,191 and 93,602 pages, so
+  **a narrow pass in Phase 1 can still fail in Phase 4**;
 - **iormesh VMs:** all Stopped at the facts. The run starts only while
   every one is Stopped and `/dev/vmm` holds only `rocky`. This sheet never
   starts or stops one: if one runs at Phase 1 or Phase 5 step 1, stop the
@@ -72,8 +80,10 @@ then either. Then:
 - the newest dnf transaction still #70 and the pod runtime, kernel facts,
   Rocky PID/boot, UEFI vars and f3 boot unchanged: the sheet runs as filled
   (only the Phase 1 records are new);
-- a new transaction (#71 or later) that changed nothing pinned: refill
-  `sh/n1-gate.py`'s expected transaction and the sheet's N1 lines, then
+- **a new transaction (#71 or later): STOP before Phase 1a**, also if it
+  changed nothing pinned (`phase1` exits 3 and the gate says STOP). The
+  refresh below is finished and reviewed first; then a new Phase 0 and
+  a new Phase 1 follow. If nothing pinned changed, refill `sh/n1-gate.py`'s expected transaction and the sheet's N1 lines, then
   n1-gate.py's hpin in `session.sh`, and `session.sh`'s pin in the Phase 0
   `sha256sum` list and `pins.json` (hpin refuses a stale pin, so a missed
   step fails closed);
@@ -135,7 +145,7 @@ Generic failure rule (every phase): stop dependent work, collect evidence, never
 force anything (no `vm poweroff`, no `kill -9`, no forced unmount, no recursive
 delete through a mount), preserve failed resources, report. Values written
 `<…>` or held in a shell variable set by an earlier line are run-time fills
-(see [README](README.md#run-time-fills)); everything else is exact.
+(see [README](README.md#signing-and-run-time-fills)); everything else is exact.
 
 ## Rules that apply throughout
 
@@ -640,7 +650,7 @@ after READY, inside the new 5-minute budget, and passed (OBSERVE L+1 = 3;
   `hfs-zq3-r13` pattern; the child was then checked directly with
   `[h]fs-zq3-r14` and was already gone. From now on the step 6 line is run
   exactly as written in this sheet, with this run's pattern
-  `[h]fs-zq3-r16` (zq3-r15 followed this); a hand-written wait helper must name the current run ID (`zq3-r27`) and be
+  `[h]fs-zq3-r16` (zq3-r15 followed this); a hand-written wait helper must name the current run ID (`zq3-r28`) and be
   checked against the sheet before use, and a `child-gone` from a pattern
   that names another run counts for nothing.
 
@@ -1340,7 +1350,7 @@ was rebooted once since, at 15:29Z on 2026-11-29 (header).
   record before the new ones must be the baseline's newest. A recall in
   flight at the baseline, or one in between that did not complete or fenced
   a participant, refuses. **That includes a recall still OPEN at the
-  retained OBSERVE** (README, open questions). The absolute fence and the
+  retained OBSERVE**, which `retainwait` waits out first (below). The absolute fence and the
   revision are not compared. **Any correlator refusal still stops the
   matrix** with the payload retained.
 - **Baseline recall check (2q4 review):** `basewait CASE` (session.sh) runs
@@ -1348,12 +1358,24 @@ was rebooted once since, at 15:29Z on 2026-11-29 (header).
   correlator's own rule (`sh/p10-baseline.py`: a row of
   `evidence.controller.recalls.recalls` with `outcome` `OPEN`). With a
   recall in flight it waits 10 s in the foreground and takes a fresh
-  OBSERVE at the next sequence, at most twice. `controller.py` records no
+  OBSERVE at the next sequence, at most twice. A recall row without one
+  of the daemon's three outcomes (OPEN, COMPLETED, ABANDONED) is refused. `controller.py` records no
   baseline, and `correlate.py` binds only the one it is given, so a second
   baseline is valid. `BL` names the accepted one. Every retry moves the
   later sequences up by one; the failure OBSERVE takes its number from
-  `nextseq`. The at most 80 s fits the 90 s slack of the T1-T4 budget
-  row, whose seconds are unchanged.
+  `nextseq`. Its enforced limits add up to 163 s, which the T1-T4 budget
+  row now includes.
+- **OBSERVE limits and sequences (review round 1):** every OBSERVE runs
+  under 50 s plus 5 s to the kill. `tf3` records its sequence durably in
+  `obs-seq.log` before sending it, so a killed or hung call cannot have
+  its number reused. Gaps are allowed.
+- **Retained recall wait (review round 1):** `retainwait CASE` waits out
+  a recall that is still OPEN at the retained OBSERVE (Phase 10). It also
+  has 163 s in the budget, and `$RT` carries the result to the
+  correlator, the next case and T9.
+- **Memory and dnf stops (review round 1):** `memgate` (Phases 1 and 4)
+  and `p1ok` (Phase 1a) are executable. A changed dnf transaction stops
+  before Phase 1a.
 - **Block 2b (R27-3)** runs `ownersnap`, `ownercheck` and `ownerretry`
   (session.sh), each a single simple command. The behaviour is R25-2's: the
   `rc` and `tar -tf` check, the one read-only retry, and every truncated
@@ -1591,17 +1613,24 @@ day** (2026-11-29 22:55 UTC for a run on the fill day, 2026-11-29; a run
 on a later day first refreshes Phase 0 and Phase 1, header). If it does not, the
 upgrade can replace the kernel, python3.9, podman or crun:
 - Phase 1 records the stamp and the dnf history (`p1-upgrade.txt`,
-  `n1-gate.py phase1`). A newest transaction other than #70 means a dnf run
-  since the fill's facts: record `dnf history info <ID>`, and Phase 1's
-  pod-runtime NEVRA/SHA256 check (`p1-pod-runtime.txt`) and kernel facts
-  (boot ID, running and default kernel, `next_entry`, python3.9) decide, as
-  they do anyway;
-- any drift stops before Phase 1a and needs a refill (new facts, a new pod
-  template and possibly a new kernel plan), never an edit of a request.
+  `n1-gate.py phase1`). **Unless `dnf_unchanged` is exactly `true`, the
+  run stops before Phase 1a**, whatever else matches: `phase1` exits 3
+  for a newest transaction other than #70 and 2 for a malformed record,
+  `gate` refuses `false`, a missing or malformed field and a saved
+  `p1-upgrade.json` that differs from the record, and Phase 1a's
+  `kldunload` lines run only behind `p1ok`, which runs `gate`. Record
+  `dnf history info <ID>`;
+- a reviewed refresh comes next: a refill on any drift (new facts, a new
+  pod template and possibly a new kernel plan; never an edit of a
+  request), or the helper, hpin and pin update if nothing pinned changed.
+  Only then do a new Phase 0 and a new Phase 1 start.
 
 **Go/no-go gate before Phase 5.** Phase 5 step 0 runs `sh/n1-gate.py gate`
 locally, before anything stops Rocky. It computes in `Europe/Sofia`. R1's
-three rules are unchanged and zq3-r13 added the stamp rule. It stops the run if:
+three rules are unchanged, zq3-r13 added the stamp rule and zq3-r28 the
+transaction rule. It stops the run if:
+- the recorded `dnf_unchanged` is missing, malformed or not `true`, the
+  upgrade record is unusable, or the two disagree (above);
 - Phase 1 (`p1-rocky.txt`) ran before the last 00:55 Rocky-local upgrade;
 - it is less than 35 minutes after 00:55 Rocky-local (the upgrade may still
   run);
@@ -1620,10 +1649,12 @@ with the old Phase 1 (synthetic or real) STOP, the next day with a fresh
 Phase 1 and stamp GO, a stale stamp STOP, a fresh Phase 1 at 23:20Z
 (25 minutes after the upgrade) STOP and at 23:30Z (35 minutes after) GO,
 and 01:00Z (2 h after the upgrade) GO; `phase1` reports `dnf_unchanged`
-true for the #70 facts and false for #68, a #69 record and a synthetic
-#71; zq3-r27's own gate (which expects #69) reports it false for the real
-#70 facts (21 cases). `phase1` itself always exits 0: `dnf_unchanged` is
-its verdict.
+true (exit 0) for the #70 facts and false (exit 3) for #68, a #69 record
+and a synthetic #71, and `gate` says STOP for each of those three;
+zq3-r27's own gate (which expects #69) reports it false for the real #70
+facts. A missing, false, non-boolean, duplicated or malformed saved
+field, a saved record that differs, and missing files are refused too
+(README).
 The 35-minute rule tests the gate's own clock, not the Phase 1 time: the
 gate refuses a Phase 5 start sooner, so Phase 2 does not start before
 then either. If the run slips to a later day, nothing here is retyped:
@@ -1646,7 +1677,7 @@ source /home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`0157c80e…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`d9c3d7a9…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r27's (a summary, not runnable as written; bash only):
 
 ```text
@@ -1663,7 +1694,7 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py cd7f38c2… check… }   # before every stdin invocation of observer_key.py
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (b1073515…), the signer bin/hfs-retained9p-operator (86af6f6c…, rebuilt at 8ecb7d8 with go1.27.4) and the eighteen sh/* helpers… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (b1073515…), the signer bin/hfs-retained9p-operator (86af6f6c…, rebuilt at 8ecb7d8 with go1.27.4) and the twenty-one sh/* helpers… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r28-kernel-stage/rocky_kernel.py'
 KP='--plan /root/hfs-zq3-zq3-r28-kernel-stage/rocky-kernel-plan.json --plan-sha256 aa77b9199a9bd3a03986fe54c52d1ea2dca5aa54174708c0c5d47bc2c407d785 --state /root/hfs-zq3-zq3-r28-kernel-state'
@@ -1671,10 +1702,14 @@ NG="doas -n /usr/local/bin/python3.12 -B /var/tmp/hfs-20261129-zq3r28-fdq/native
 gbudget() { …Phases 9-10: sh/guard-budget.py over $D/bootstrap-run/journal.jsonl; `gbudget` prints the remaining guard seconds, `gbudget STEP` one JSON line with "decision" GO|STOP (exit 1 on STOP)… }
 sha()   { …SHA256 of one local file… }
 jf()    { …one field of a recorded JSON file: jf FILE KEY…… }
-tf3()   { …tf3 LABEL SEQUENCE F3-ARGS: one f3 call, its wall time appended to $E/obs-timing.tsv (984 measurement)… }
+tf3()   { …tf3 LABEL SEQUENCE F3-ARGS: one f3 call, its wall time appended to $E/obs-timing.tsv (984 measurement); an observe first records its sequence durably in $E/obs-seq.log (rc 4 and nothing sent if it is not above every recorded one), then runs under 50 s + 5 s (f3o)… }
 obs()   { …Phase 10: obs PREV NEW [LAST], the next OBSERVE through correlate.py command, p10-argv.py and one timed f3 call… }
-nextseq()  { …one above the highest OBSERVE sequence in $E/obs-timing.tsv (a lost reply counts)… }
-basewait() { …Phase 10: basewait CASE, the 2q4 baseline check with at most two fresh OBSERVEs, 10 s apart; sets BL (cleared first)… }
+nextseq()  { …one above the highest sequence in $E/obs-seq.log, recorded before each send, so a killed, hung or lost call counts… }
+freshobs() { …one OBSERVE at nextseq into a new file… }
+memgate()  { …Phases 1 and 4: memgate LABEL READINGS, the native guard's memory floors from bounded read-only readings… }
+p1ok()     { …Phase 1a: a passed memgate p1 and n1-gate.py's GO, or it stops… }
+retainwait() { …Phase 10: retainwait CASE, at most two fresh retained OBSERVEs while the newest recall is OPEN; sets RT (cleared first)… }
+basewait() { …Phase 10: basewait CASE, the 2q4 baseline check with at most two fresh OBSERVEs, 10 s apart; sets BL (BL and RT cleared first)… }
 ownersnap(), ownercheck(), ownerretry() { …Phase 10 block 2b (R25-2, R27-3)… }
 # ==== END Session-setup-workstation-bash block 2 ====
 ```
@@ -1683,7 +1718,7 @@ The guard's `--rocky-birth` is the UTC `lstart` (the guard runs `ps` with
 `TZ=UTC`). Run every phase in this one shell session: later phases reuse `K`,
 `KP`, `NG` and the variables set by earlier lines (`PM`, `F3_NOW`, `WP`, `W`,
 `EA`, `P`, `B`, `U`, **`L`**, `C`, `CTL`, `CR`, `OUT`, **`BL`** (set by
-`basewait`), `XP`, `ARM`, `RST`, `T0` and the guard PID `<GUARD_PID>`). When lines run one at a time through a
+`basewait`), **`RT`** (set by `retainwait`), `XP`, `ARM`, `RST`, `T0` and the guard PID `<GUARD_PID>`). When lines run one at a time through a
 wrapper (as in zq3-r7 to zq3-r13), append every `VAR=value` line's result to
 the run's `vars.env` immediately with shell quoting, because `C` and `W`
 contain spaces and `$`-references: `printf '%s=%q\n' L "$L" >> $D/vars.env`
@@ -1782,7 +1817,7 @@ Done on 2026-11-29 by the fill:
   rebuild moved to the new daemon and window artifacts, renamed);
 - the init helper (zq3-r1's reproduced `8c02b98f…`).
 
-Local tests passed at `8ecb7d8` (see [README](README.md#local-verification)).
+Local tests passed at `8ecb7d8` (see [README](README.md#checks)).
 **Run day:** the fill's facts are of 2026-11-29 15:31Z, after that day's
 nightly dnf run. A run on 2026-11-29 runs this block and then Phase 1 as
 written; a run on a later day runs this block and then Phase 1 (fresh
@@ -1807,7 +1842,7 @@ b04957ecde0af07a8c6932fd896aeb039d61bcb9ba42382d20a7126ce66f09dd  /home/paul/tmp
 aa77b9199a9bd3a03986fe54c52d1ea2dca5aa54174708c0c5d47bc2c407d785  /home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/kernel/rocky-kernel-plan.json
 e33bed128b328f031e62e43046237ddc724e3036ef1487b4421bd1a05e6aeef4  /home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/controller/batch-plan.TEMPLATE.json
 593e7309f930a12f9c47587f552a50227dcead6c6f41b5f3e4b92baa7c7f2691  /home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/fdescfs-pins/pins.json
-0157c80e85b562143b7d8bf25288b8a26524169f7cb1363699550c774342154c  /home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/session.sh
+d9c3d7a9532877d00a745a806ba9692cb0e5c8b223500d7479e1d26cd50fae8c  /home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/session.sh
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
@@ -1822,8 +1857,10 @@ revision. If a fill step is interrupted, a leftover `NEW.next` file makes
 reruns refuse with "File exists": inspect it, then remove it by hand before
 retrying.
 
-**Operator key (before Phase 8, ideally now):** on Paul's instruction Claude
-copies the operator signing key to
+**Operator key (before Phase 8):** Paul has a standing approval for the
+key copy, so the GO asks nothing about it. The orchestrator copies it only
+after this fill's review passes and Paul has given GO for r28, and only
+`sign_watch.py` uses it. It goes to
 `/home/paul/tmp/claude/hfs-xz3-20261128-r28/zq3-r28-fill/operator/operator-signing-key` (the
 empty `0700` directory exists): a copy (one link), owned by `paul`, mode
 `0600`, unencrypted Ed25519 PKCS#8 PEM or a 64-hex seed without newline,
@@ -1834,7 +1871,12 @@ regenerating the bundle (new sessions, new argv record).
 **PAUL: final GO** on this sheet and [pins](pins.json) (A1-A8, including
 the Phase 1a unload and T7 (A8); T5 is deferred; N1: the run starts and ends before
 Rocky's next nightly upgrade). Paul delegated both signatures (A7) to
-Claude through the watcher in Phase 8.
+Claude through the watcher in Phase 8. **The GO does not cover** another
+Rocky reboot beyond this sheet's own stop, start and U3 steps, freeing
+memory to pass the Phase 1/4 memory check, or lowering any memory limit.
+Phase 5 step 1b's reviewed drain (and its one Phase 6 repeat) stays
+allowed as its own step, for the Phase 6 bar only. It asks nothing about
+the operator key (above).
 
 ## Phase 0b: no swap clearing this run
 
@@ -1857,10 +1899,11 @@ hpin
 f3 doas -n /usr/local/bin/python3.12 -I -B - facts < $S/tools/lab/directlaunch/host.py > $E/p1-launch-facts.json
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["files"]; print([f[p]["sha256"] for p in ("/zroot/bhyve/rocky/rocky.conf", "/usr/local/lib/vm-bhyve/vm-run", "/usr/local/share/uefi-firmware/BHYVE_UEFI.fd", "/zroot/bhyve/rocky/uefi-vars.fd")], f["/usr/local/share/uefi-firmware/BHYVE_UEFI.fd"]["link"], d["bridge_members"], d["vmm"], d["interfaces"])' $E/p1-launch-facts.json
 f3 sh -s < $D/sh/p1-f3.sh > $E/p1-f3.txt
+memgate p1 8   # the native guard's memory floors, at most 8 readings 30 s apart (498 s at most, tool timeout >= 600 s); mem-ok required; mem-short or anything else: STOP, before Phase 1a
 rocky 'date -u; timedatectl; cat /proc/sys/kernel/random/boot_id; uname -r; grubby --default-kernel; grub2-editenv - list; getenforce; sha256sum /root/.ssh/authorized_keys /usr/bin/python3.9; df -B1 /boot /; ls /boot | grep -c hfs-xz3; ls -d /etc/homelabfs /root/hfs-zq3-zq3-r28-* /var/tmp/hfs-zq3-zq3-r28 2>&1; ls -l /.autorelabel 2>&1; grep -E "^SELINUX(TYPE)?=" /etc/selinux/config' > $E/p1-rocky.txt
 rocky 'echo "== stamp"; cat /var/lib/unattended-upgrade/last-daily; echo "== dnf-history"; dnf history list | head -n 3; echo "== timer"; systemctl list-timers --all --no-pager unattended-upgrade-rocky.timer | sed -n 2p' > $E/p1-upgrade.txt
-python3 -I -B $D/sh/n1-gate.py phase1 $E/p1-upgrade.txt | tee $E/p1-upgrade.json   # stamp = today (Europe/Sofia), dnf_unchanged: true (newest #70, the fill's facts)
-python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt | tee $E/p1-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # early go/no-go (review round 1): STOP stops here, before Phase 1a
+python3 -I -B $D/sh/n1-gate.py phase1 $E/p1-upgrade.txt | tee $E/p1-upgrade.json; echo rc=${PIPESTATUS[0]}   # rc=0 required: stamp = today (Europe/Sofia), dnf_unchanged: true (newest #70); rc=3 (a new transaction) or rc=2: STOP, before Phase 1a
+python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p1-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # early go/no-go (review round 1): GO and rc=0 required; STOP stops here, before Phase 1a
 rocky "sha256sum /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/share/containers/seccomp.json; rpm -qf --qf '%{NEVRA}\n' -- /usr/bin/podman /usr/bin/crun" > $E/p1-pod-runtime.txt
 python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])); w=open(sys.argv[2]).read().split(); h=dict(zip(w[1:8:2], w[0:8:2])); now=[h[p] for p in ("/usr/bin/podman", "/usr/bin/crun", "/usr/bin/conmon", "/usr/share/containers/seccomp.json")] + w[8:]; pin=[t["runtime_sha256"][n] for n in ("podman", "crun", "conmon", "seccomp")] + [t["runtime_nevra"][n] for n in ("podman", "crun")]; print("pod-runtime-unchanged:", now == pin)' $D/pod/pod-request.TEMPLATE.json $E/p1-pod-runtime.txt
 # ==== END Phase-1 block 1 ====
@@ -1885,14 +1928,18 @@ Continue only if all of these hold:
     Phase 0b this run). Swap in use here: stop before Phase 1a, with
     nothing changed, and ask Paul (Phase 6 requires swap unused, because
     `runtime-guard.py` admits no swap use);
-  - **memory (new):** in `p1-f3.txt`, `v_free_count` × 4096 is at least
-    1 GiB (262,144 pages) and `v_free_count` + `v_inactive_count` is at
-    least 3.5 GiB (917,504 pages): the native guard's floors in Phase 4.
-    At 15:31Z, 2 minutes after the reboot, the sum was 877,700 pages
-    (3.35 GiB), below the floor. If it is short, wait in bounded
-    foreground loops, then run the `p1-f3.sh` line again. Still short:
-    stop before Phase 1a, with nothing changed, and report; never free
-    memory to pass it;
+  - **memory: `memgate p1 8` ended with `mem-ok`** (`sh/mem-floor.py`:
+    `hw.pagesize` exactly 4096, free at least 262,144 pages (1 GiB), and
+    free + inactive at least 917,504 (3.5 GiB): the native guard's
+    Phase 4 floors). Each reading is one read-only call with a 25 s
+    limit and is kept in its own `mem-p1-N.txt`. A short one waits 30 s
+    and is read again, at most 8 readings in all. **`mem-short` means
+    the run cannot start now:** stop before Phase 1a, with nothing
+    changed. `mem-refused`, `mem-reading-failed` and `mem-exists` stop
+    too. Never free memory to pass it, never lower a floor, and never
+    repeat the readings in the same Phase 1. A later attempt is a new
+    Phase 1, started on the orchestrator's word, with a new label
+    (`memgate p1b 8`), so every reading is kept;
   - **`fdescfs.ko` and `fusefs.ko` are both in `kldstat`** (15:31Z: ids 44
     and 45, left by zq3-r27), `no-fuse-fdesc-mounts`, and `/dev/fd` is on
     devfs. Phase 1a unloads them;
@@ -1923,12 +1970,13 @@ Continue only if all of these hold:
   - **`p1-upgrade.json`**: `stamp` is today's local date (Europe/Sofia;
     `2026-11-29` for a run on that day: today's run has stamped) and
     `dnf_unchanged: true` (newest transaction #70 of 2026-11-29 00:55, as at
-    the fill's facts). `dnf_unchanged: false` means a dnf run since the
-    facts (likely on a later run day): record `rocky 'dnf history info
-    <ID>'` in the run log; the pod-runtime and kernel checks below then
-    decide. Any drift stops (refill; a kernel split needs Paul's
-    maintenance-reboot approval first); no drift still means refreshing
-    `n1-gate.py`'s expected transaction before Phase 5 (header). An older stamp means today's run has not happened yet: wait
+    the fill's facts), with `rc=0`. **Anything else stops here, before
+    Phase 1a**: `dnf_unchanged: false` (`rc=3`, a dnf run since the
+    facts), or no line at all (`rc=2`). Record `rocky 'dnf history info
+    <ID>'` in the run log. A reviewed refresh must be finished first (a
+    refill on any drift; a kernel split also needs Paul's new
+    maintenance-reboot approval), then a new Phase 0 and a new Phase 1
+    (header, N1). An older stamp means today's run has not happened yet: wait
     for it (the Phase 5 gate refuses that Phase 1 anyway) and redo Phase 1;
   - **`p1-nightly-gate.txt`: `nightly-gate: GO` and `rc=0`** (review round
     1: the Phase 5 gate run early, so a run that would span the upgrade
@@ -1976,8 +2024,8 @@ Right after Phase 1, before anything is staged. Each line on its own:
 ```bash
 # ==== BEGIN Phase-1a block 1 (run each line on its own) ====
 f3 'kldstat -v -n fusefs; kldstat -v -n fdescfs; mount -p | grep -E "fusefs|fdescfs" || echo no-fuse-fdesc-mounts' > $E/p1a-modules-before-unload.txt
-f3 "doas -n kldunload fusefs"      # normal unload; "Device busy" or any error: stop, never -f
-f3 "doas -n kldunload fdescfs"     # same
+p1ok && f3 "doas -n kldunload fusefs"      # p1ok: the Phase 1 memory check passed and n1-gate.py says GO (dnf_unchanged true); without its GO line nothing ran: stop. Normal unload; "Device busy" or any error: stop, never -f
+p1ok && f3 "doas -n kldunload fdescfs"     # same
 f3 'kldstat' > $E/p1a-modules-after-unload.txt   # neither fusefs.ko nor fdescfs.ko listed
 # ==== END Phase-1a block 1 ====
 ```
@@ -2150,14 +2198,26 @@ passed); the `F1-unchanged` line above is its recheck. Nothing to fill here.
 
 Step 1, negative before setup (B; a skip counts as unrun). No `--` before the
 command; a retry takes a new stage name and keeps the refused one. The o54
-host profile needs free ≥ 1 GiB and free + inactive ≥ 3.5 GiB (15:31Z, Rocky up 2 minutes: 3.07 GB
-free, 0.52 GB inactive, together 3.35 GiB, **short**; Phase 1 rechecks):
+host profile needs free ≥ 1 GiB and free + inactive ≥ 3.5 GiB. So the
+line first takes **one** reading with the same helper (`memgate p4 1`, 36 s
+at most; `mem-p4-1.txt`), and the guard runs only behind its `mem-ok`.
+**`mem-short` or any other end: stop here** (the stop path is below the
+block). Never read again here, free memory or lower a floor:
 
 ```bash
 # ==== BEGIN Phase-4 block 3 (run each line on its own) ====
-f3 "$NG --stage unsupported-before $R/bin/controlledruntime.test '-test.run=^TestDescriptorExecNativeUnsupported\$' -test.count=1 -test.timeout=60s -test.v" | tee $E/p4-unsupported-before.txt
+memgate p4 1 && f3 "$NG --stage unsupported-before $R/bin/controlledruntime.test '-test.run=^TestDescriptorExecNativeUnsupported\$' -test.count=1 -test.timeout=60s -test.v" | tee $E/p4-unsupported-before.txt
 # ==== END Phase-4 block 3 ====
 ```
+
+**Memory stop in step 1:** take step 1a's failure path below (stop before
+Phase 5, U2, record and report). It covers everything that exists by now:
+Rocky runs its stock kernel and `next_entry` is empty, so U2 removes the
+unselected test kernel (`rocky_kernel.py remove` needs only those, not a
+`select`). The observer directory, the pod rootfs and the staged trees on
+Rocky and f3 stay as evidence, as after every run. No window, observer
+key, guard check directory or `next_entry` exists yet, and both modules
+are absent since Phase 1a.
 
 Step 1a (B, **required**): process observer qualification of the exact
 daemon bytes. The r28 package carries the NEW daemon `6d8719af…`
@@ -2262,7 +2322,7 @@ stopped:
 
 ```bash
 # ==== BEGIN Phase-5 block 1 (run each line on its own) ====
-python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt | tee $E/p5-nightly-gate.txt; echo rc=${PIPESTATUS[0]}
+python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5-nightly-gate.txt; echo rc=${PIPESTATUS[0]}
 # ==== END Phase-5 block 1 ====
 ```
 
@@ -2272,7 +2332,8 @@ that upgrade, it is not later than 23:25 Rocky-local = 21:25 UTC (00:55
 minus 90 minutes, the budget from Phase 5 to the end of Phase 12; the
 latest GO is 21:25 UTC on the run day), and the Phase 1 stamp
 (`p1-upgrade.txt`) is the local date of the last 00:55 (that day's run had
-stamped). The gate only admits the start: from Phase 8 on, the in-run
+stamped), and Phase 1's recorded `dnf_unchanged` is `true` and still
+matches its record. The gate only admits the start: from Phase 8 on, the in-run
 cutoff applies (no new case or step after 22:15 UTC on the run day; Phase
 11 step 5's guest poweroff before 22:45 UTC; see the top of Phase 8), and
 so does the guard budget (Phase 10).
@@ -2359,8 +2420,25 @@ freed about 0.22 GB, Phase 6 margin 0.24 GB). At 15:31Z (Rocky up 2
 minutes, iom1-3 stopped) free was 3.07 GB, inactive 0.52 GB, active
 1.53 GB, wired 11.33 GB, ARC 9.90 GB (`c_min` 0.53 GB) and **no swap in
 use**. These are recorded facts only: the iormesh session runs
-its VMs on f3 at times, so Phase 5 measures afresh and decides. `active_based` counts ARC above `c_min` and Active as well, so the
-estimate should be similar to the earlier runs, and Phase 6 decides.
+its VMs on f3 at times, so Phase 5 measures afresh. **`active_based` was
+negative on this boot:** −0.26 GB against the Phase 6 bar at 15:31Z and
+−0.19 GB at 15:47Z (zq3-r25 to zq3-r27: +0.17, +0.18 and +0.10 GB). Both
+come from `p5-estimate.py`. The 15:47Z reading has no `c_min`, so the
+15:31Z value is used. Neither has laundry or Rocky's RSS, which
+`active_based` does not use (the RSS is only in `rss_based`).
+
+**What a negative estimate does here:** nothing stops. `p5-estimate.py`
+always exits 0 and prints `"short_of_bar": true` and
+`"drain_recommended": true`. So step 1b drains once. It records pages
+before and after, but nothing runs the estimate again or stops on it.
+Steps 2-3 then select the test kernel and stop Rocky. **Phase 6 is the
+only binding check of the bar, after Rocky has stopped.** As step 1b
+already drained, Phase 6 does not drain again. **If its bar fails, the
+recovery is U3**: the test kernel boots once under the normal config,
+then Rocky reboots to stock. zq3-r18 and zq3-r19 started at −1.25 and
+−1.28 GB, drained and passed Phase 6 by 0.26 and 0.37 GB, but after a
+swap clearing that this run does not do. This is separate from the
+Phase 1/4 memory check: passing that says nothing about this bar.
 
 Step 1b, drain the UMA caches (A1, from zq3-r2 R2-1), **only if**
 `p5-estimate.json` shows `"drain_recommended": true`, which means
@@ -2950,7 +3028,9 @@ A refused OBSERVE consumes nothing (the runtime refuses a sequence that is
 not above the last accepted one): if it says the sequence is stale, check
 `L` against `summary.json` and rerun the line once with the right value,
 writing to `$E/observe-p9-2.json` (not over `observe-p9.json`) and recording
-that `obs-timing.tsv` then has one extra row. A
+that `obs-timing.tsv` then has one extra row. The right value is above the
+stale one, which `obs-seq.log` already holds; `tf3` sends nothing (rc 4)
+for a number that is not. A
 lost reply may have consumed `L+1`: then the T1 baseline below uses `L+3`
 instead of `L+2` (record it), never `L+1` again.
 
@@ -3053,8 +3133,12 @@ journal's `launch` intent, a little before the real start, so it errs on the
 safe side). Each step starts only if `"decision": "GO"` (`rc=0`): now is no
 later than launch + 3600 s − (the step's worst-case seconds + a 300 s
 Phase 11 reserve). **be4:** the step seconds are the run plan's be4 worst
-cases (each controller dispatch up to 255 s, each lifecycle step 195 s,
-T7's run 315 s), not zq3-r14's 300 s per case. The reserve keeps time for what still needs the serving runtime
+cases (each lifecycle step 195 s, T7's run 315 s), not zq3-r14's 300 s
+per case. **T1-T4 (r28):** only enforced limits plus 90 s of slack.
+A dispatch is 255 s plus up to 4 s to end its ssh. An OBSERVE is 50 s
+plus 5 s to the kill: the daemon may use 5 + 30 + 5 s and ssh 5 s to
+connect. `basewait` and `retainwait` are each 3 × 11 + 2 × 10 + 2 × 55 =
+163 s. The reserve keeps time for what still needs the serving runtime
 after a step: the case-failure capture block (live owner snapshot,
 `runtime.stderr`, fence record) and Phase 11's `pgrep -U root` and one
 SIGTERM. `gbudget` alone prints the remaining guard seconds at any time.
@@ -3062,7 +3146,7 @@ SIGTERM. `gbudget` alone prints the remaining guard seconds at any time.
 | Step | Worst-case s (be4) | Latest start (launch +) | zq3-r14 budget |
 |---|---|---|---|
 | Phase 9 | 180 (no guest.py dispatch) | 3120 s (52:00) | 180 |
-| T1, T2, T3, T4 (each: probe 255 + release 255 + two OBSERVEs 60 + slack 90, of which `basewait` can take 80) | 660 | 2640 s (44:00) | 300 |
+| T1, T2, T3, T4 (each: baseline OBSERVE 55 + `basewait` 163 + probe 259 + retained OBSERVE 55 + `retainwait` 163 + release 259 + slack 90) | 1044 | 2256 s (37:36) | 300 |
 | T6 (lock probe overall 240 + SSH and operator 60) | 300 | 3000 s (50:00) | 180 |
 | T7 (`pod_fixture.py run`, `RUN_SECONDS` 315, plus setup) | 615 | 2685 s (44:45) | 420 |
 | T9 (with T10, so the pair stays together: three steps of 195 + ARM, OBSERVEs, RESTART, slack 405) | 990 | 2310 s (38:30) | 540 |
@@ -3073,13 +3157,16 @@ SIGTERM. `gbudget` alone prints the remaining guard seconds at any time.
 The launch time is in the journal (`gbudget phase9` prints it as
 `launch_utc`, with `guard_end_utc` and each step's `latest_start_utc`);
 write the launch time and the guard end into the run log at Phase 9.
-**The worst cases do not all fit** (Phase 9 180 + T1-T4 2640 + T6 300 + T7
-615 + T9 with T10 990 + reserve 300 = 5025 s > 3600 s); the be4 review
-kept the 3600 s guard and accepts early stops on slow runs. A healthy matrix
-fits easily (zq3-r14's T1 admission took about 17 s, zq3-r15's ran 23 s, zq3-r16's 16 s, zq3-r17's 31 s to its failure, zq3-r18's 7.3 s, zq3-r19's 8.1 s, zq3-r20's 7.6 s, zq3-r21's 8.6 s, zq3-r22's 10.0 s, zq3-r23's 8.1 s, zq3-r24's 8.3 s, zq3-r25's 7.3 s, zq3-r26's 6.6 s and zq3-r27's 8.9 s; each case is
-expected well under a minute of guest time): Phase 9 at about launch +
-2 min, T1-T4 by about + 20 min, T6, T7, T9 and T10 by about + 35 min, with
-about 1000 s to spare. **`STOP` (`rc=1`): do not start the step.** Record it and every
+**The worst cases do not all fit** (Phase 9 180 + T1-T4 4176 + T6 300 + T7
+615 + T9 with T10 990 + reserve 300 = 6561 s > 3600 s); the be4 review
+kept the 3600 s guard and accepts early stops on slow runs. Every step
+still ends at least 300 s before the guard's bound. A case started just
+before the 22:15 UTC cutoff ends by 22:32:24, before the 22:35 fallback,
+so the 22:35 and 22:45 steps and Phase 12 keep their times. **There is no measured timeline past T1's probe.** That probe took 183,
+180 and 194 s in zq3-r25 to zq3-r27 (the admission alone 7.3, 6.6 and
+8.9 s), and no case has been correlated or released in a real run. So
+whether the whole matrix fits is unknown, and `gbudget` alone decides
+what still starts. **`STOP` (`rc=1`): do not start the step.** Record it and every
 remaining step as unrun (guard budget), then go to Phase 11 through its
 guard-SIGTERM branch while the runtime still serves (a T9 that would start
 after 38:30 is unrun with T10 and T11; T8 then also runs only if its own
@@ -3105,8 +3192,12 @@ OBSERVE, directly for ARM and RESTART. Expected sequences if nothing is lost
 | T10 post-quiesce, RESTART | L+13, L+14 | 13, 14 |
 
 `obs` prints each reply's sequence; compare it with the table and record a
-difference. Each `basewait` retry takes one extra sequence and moves every
-later row of the table up by one. A refused or lost command is never resent with the same
+difference. Each `basewait` or `retainwait` retry takes one extra sequence
+and moves every later row of the table up by one. A number is also used
+up once `tf3` has recorded it, even if the call was never sent or was
+killed. Gaps are fine: the daemon only refuses a number that is not above
+the last accepted one, and neither `controller.py` nor `correlate.py`
+needs consecutive numbers. A refused or lost command is never resent with the same
 sequence (rules above).
 
 **T5 `mapped-pressure`: unrun (deferred).** The batch plan declares it in
@@ -3120,11 +3211,12 @@ re-plan pending)", never as passed. zq3 acceptance stays incomplete.
 **Per case (T1-T4).** Baseline OBSERVE right before the dispatch,
 **`basewait CASE`** (2q4: no recall in flight at the baseline), the case
 (`probe` for the first, `next` afterwards), the retained OBSERVE while its
-payload is in the guest, `correlate.py case`, then `release`. **Dispatch
-only after `baseline-ready`.** On any other `basewait` end
+payload is in the guest, **`retainwait CASE`** (below), `correlate.py
+case`, then `release`. **Dispatch only after `baseline-ready`, and
+correlate only after `retained-ready`.** On any other `basewait` end
 (`baseline-timeout`: a recall still in flight after two fresh OBSERVEs;
-`baseline-unusable`, `baseline-exists` or `baseline-observe-failed`) `BL`
-is empty: the case and the rest of the matrix are unrun, record the lines
+`baseline-unusable`, `observe-exists`, `observe-failed` or
+`observe-no-sequence`) `BL` is empty: the case and the rest of the matrix are unrun, record the lines
 as a finding and go to Phase 11 with the runtime serving. The correlator
 refuses unless both OBSERVEs are complete and SERVING on the same runtime,
 cut and epoch, the applied position advanced, and (from the second case on)
@@ -3135,6 +3227,36 @@ participant) between the two OBSERVEs, with `REOPENED` at both ends if it
 moved. A recall OPEN at the baseline, or one in between (one still OPEN at
 the retained OBSERVE included) that did not complete unfenced, refuses, and
 so does a history that does not hold every recall in between.
+**`retainwait CASE` (r28 review round 1)** waits out only that last case.
+`sh/p10-retained.py` judges the baseline and every retained OBSERVE so far
+with the correlator's own functions:
+- **it waits** only if exactly the newest recall is OPEN and unfenced and
+  every other new one is COMPLETED and unfenced. The OPEN recall's
+  participants are not judged on phase and fence yet; every other domain
+  is. It waits 10 s in the foreground and takes a fresh OBSERVE, at most
+  twice (`-retained-2`, `-retained-3`; all are kept, none overwritten);
+- **it stops on anything else**: an ABANDONED or fenced recall, an unknown
+  outcome, or missing or malformed evidence. It also stops if any
+  retained OBSERVE, the first included, fails a check that does not
+  depend on the OPEN recall, or undoes something an earlier one showed.
+  **The first must already show the applied position ahead of the
+  baseline**, so background activity during the wait can never stand in
+  for the case's own effect;
+- **`retained-ready` sets `RT`** to the last retained OBSERVE, and only
+  once no new recall is OPEN there. It accepts nothing: the unchanged,
+  full `correlate.py case` still judges `$BL` and `$RT`, and any refusal
+  still stops the matrix;
+- **any other end leaves `RT` empty:** no `correlate.py` and no `release`.
+  The payload stays in the guest, T1-T4 are incomplete, and the run goes
+  to Phase 11 with the runtime serving.
+
+`RT` is also the previous OBSERVE of the next case's baseline and of T9's
+`t9-pre-arm`, because its sequence is the last one accepted. `basewait`
+clears it once the next baseline has used it. **Record both journal
+positions** (the first and the last retained OBSERVE in
+`retainwait-CASE.jsonl`, with `applied_moved_during_wait`): a later
+OBSERVE also covers what ran in the background during the wait.
+
 Expect `probe`/`next` to end with the case `payload-retained-awaiting-correlation`
 and `release` with it `released` (each prints the controller state, which
 repeats `cases_planned` and `deferred`). A correlator refusal leaves the
@@ -3168,8 +3290,8 @@ python3 -I -B $D/sh/p10-admission.py $OUT/$CASE/stdout.log | tee $E/p10-admissio
 rocky 'dmesg | grep -E "hfs.*blocked|view control worker stopped|timed out behind a recall" || echo no-hfs-block' | tee $E/t-fail-guest-block.txt
 f3 "doas -n tar -c -f - --exclude control.sock -C $R runtime/owner" > $E/$CASE-owner-live.tar   # live owner snapshot first (holds transport.db)
 f3 "doas -n cat $R/guard/runtime.stderr" > $E/t-fail-runtime-stderr.txt
-N=$(nextseq); echo "$N"; printf '%s=%q\n' N "$N" >> $D/vars.env   # the failure OBSERVE sequence: one above the highest OBSERVE sequence sent so far (session.sh nextseq over obs-timing.tsv, which also holds basewait retries and lost replies); never edit it: after a refused sequence, run this line again for the next number
-tf3 observe $N "doas -n $C --operation observe --runtime $U --sequence $N" > $E/obs-$CASE-fail.json   # yf4 direct form, never the obs helper (correlate.py refuses after a failed case). A refused sequence is not consumed (set N one higher and retry once); a failing OBSERVE (runtime gone) is recorded, never retried
+N=$(nextseq); echo "$N"; printf '%s=%q\n' N "$N" >> $D/vars.env   # the failure OBSERVE sequence: one above the highest OBSERVE sequence sent so far (session.sh nextseq over obs-seq.log, which tf3 writes before each send, so retries and killed or lost calls count); never edit N: after a refused sequence, run this line again
+tf3 observe $N "doas -n $C --operation observe --runtime $U --sequence $N" > $E/obs-$CASE-fail.json   # yf4 direct form, never the obs helper (correlate.py refuses after a failed case). Only after a REFUSED reply: run the N line again, then this line once more with obs-$CASE-fail-2.json, a new file (never overwrite the first). A failed or killed OBSERVE (runtime gone, rc 124 or 137) is recorded, never retried
 python3 -I -B $D/sh/p11-fence.py $E/t-fail-runtime-stderr.txt $E/$CASE-owner-live.tar $(ls $E/observe-p9*.json $E/obs-*.json) | tee $E/t-fail-fence.json   # nc4 fence record: "fenced" false expected
 python3 -I -B $D/sh/recalls.py $E/recalls-t1.json $(ls -tr $E/observe-p9.json $E/obs-credentials-*.json 2>/dev/null) | tee $E/recalls-t1.txt   # ce4: recall timing after T1 (pass or fail); findings, never a gate   # only when CASE=credentials (T1); other cases: Phase 11 step 1b covers them
 # ==== END Phase-10 block 2 ====
@@ -3336,7 +3458,8 @@ tf3 observe $((L+2)) "doas -n $C --operation observe --runtime $U --sequence $((
 basewait credentials   # 2q4: no recall in flight at the baseline; run the next line only if this prints baseline-ready; anything else: the case is not dispatched (unrun), Phase 11; tool timeout >= 300 s
 $CTL probe --plan $D/controller/batch-plan.json --sha256 $B --output $OUT | tee $E/t1-probe.json  # tool timeout >= 300 s
 obs $BL obs-credentials-retained
-python3 -I -B $CR case --output $OUT --sha256 $B --case credentials --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/obs-credentials-retained.json --retained-sha256 $(sha $E/obs-credentials-retained.json) --record $E/corr-credentials.json
+retainwait credentials   # a recall still OPEN at the retained OBSERVE: wait, at most two fresh OBSERVEs; run the next line only if this prints retained-ready; anything else: no correlate.py, no release, the payload stays, Phase 11; tool timeout >= 300 s
+python3 -I -B $CR case --output $OUT --sha256 $B --case credentials --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/$RT.json --retained-sha256 $(sha $E/$RT.json) --record $E/corr-credentials.json
 $CTL release --output $OUT --sha256 $B --correlation $E/corr-credentials.json --correlation-sha256 $(sha $E/corr-credentials.json) | tee $E/t1-release.json  # tool timeout >= 300 s
 python3 -I -B $D/sh/recalls.py $E/recalls-t1.json $(ls -tr $E/observe-p9.json $E/obs-credentials-*.json 2>/dev/null) | tee $E/recalls-t1.txt   # ce4: recall timing, ONLY if T1 passed (after a failure the case-failure block runs this line, after its fresh OBSERVE); findings, never a gate
 # ==== END Phase-10 block 3 ====
@@ -3367,11 +3490,12 @@ T2, `sync`:
 ```bash
 # ==== BEGIN Phase-10 block 4 (run each line on its own) ====
 gbudget T2 | tee $E/t2-budget.json; echo rc=${PIPESTATUS[0]}   # guard budget: GO and rc=0 required; STOP: T2 and the rest unrun, Phase 11 (guard-SIGTERM branch)
-obs obs-credentials-retained obs-sync-baseline
+obs $RT obs-sync-baseline
 basewait sync   # 2q4: no recall in flight at the baseline; run the next line only if this prints baseline-ready; anything else: the case is not dispatched (unrun), Phase 11; tool timeout >= 300 s
 $CTL next --output $OUT --sha256 $B | tee $E/t2-next.json  # tool timeout >= 300 s
 obs $BL obs-sync-retained
-python3 -I -B $CR case --output $OUT --sha256 $B --case sync --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/obs-sync-retained.json --retained-sha256 $(sha $E/obs-sync-retained.json) --record $E/corr-sync.json
+retainwait sync   # a recall still OPEN at the retained OBSERVE: wait, at most two fresh OBSERVEs; run the next line only if this prints retained-ready; anything else: no correlate.py, no release, the payload stays, Phase 11; tool timeout >= 300 s
+python3 -I -B $CR case --output $OUT --sha256 $B --case sync --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/$RT.json --retained-sha256 $(sha $E/$RT.json) --record $E/corr-sync.json
 $CTL release --output $OUT --sha256 $B --correlation $E/corr-sync.json --correlation-sha256 $(sha $E/corr-sync.json) | tee $E/t2-release.json  # tool timeout >= 300 s
 # ==== END Phase-10 block 4 ====
 ```
@@ -3381,11 +3505,12 @@ T3, `metadata`:
 ```bash
 # ==== BEGIN Phase-10 block 5 (run each line on its own) ====
 gbudget T3 | tee $E/t3-budget.json; echo rc=${PIPESTATUS[0]}   # guard budget: GO and rc=0 required; STOP: T3 and the rest unrun, Phase 11 (guard-SIGTERM branch)
-obs obs-sync-retained obs-metadata-baseline
+obs $RT obs-metadata-baseline
 basewait metadata   # 2q4: no recall in flight at the baseline; run the next line only if this prints baseline-ready; anything else: the case is not dispatched (unrun), Phase 11; tool timeout >= 300 s
 $CTL next --output $OUT --sha256 $B | tee $E/t3-next.json  # tool timeout >= 300 s
 obs $BL obs-metadata-retained
-python3 -I -B $CR case --output $OUT --sha256 $B --case metadata --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/obs-metadata-retained.json --retained-sha256 $(sha $E/obs-metadata-retained.json) --record $E/corr-metadata.json
+retainwait metadata   # a recall still OPEN at the retained OBSERVE: wait, at most two fresh OBSERVEs; run the next line only if this prints retained-ready; anything else: no correlate.py, no release, the payload stays, Phase 11; tool timeout >= 300 s
+python3 -I -B $CR case --output $OUT --sha256 $B --case metadata --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/$RT.json --retained-sha256 $(sha $E/$RT.json) --record $E/corr-metadata.json
 $CTL release --output $OUT --sha256 $B --correlation $E/corr-metadata.json --correlation-sha256 $(sha $E/corr-metadata.json) | tee $E/t3-release.json  # tool timeout >= 300 s
 # ==== END Phase-10 block 5 ====
 ```
@@ -3408,11 +3533,12 @@ T4, `namespace`:
 ```bash
 # ==== BEGIN Phase-10 block 6 (run each line on its own) ====
 gbudget T4 | tee $E/t4-budget.json; echo rc=${PIPESTATUS[0]}   # guard budget: GO and rc=0 required; STOP: T4 and the rest unrun, Phase 11 (guard-SIGTERM branch)
-obs obs-metadata-retained obs-namespace-baseline
+obs $RT obs-namespace-baseline
 basewait namespace   # 2q4: no recall in flight at the baseline; run the next line only if this prints baseline-ready; anything else: the case is not dispatched (unrun), Phase 11; tool timeout >= 300 s
 $CTL next --output $OUT --sha256 $B | tee $E/t4-next.json  # tool timeout >= 300 s
 obs $BL obs-namespace-retained
-python3 -I -B $CR case --output $OUT --sha256 $B --case namespace --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/obs-namespace-retained.json --retained-sha256 $(sha $E/obs-namespace-retained.json) --record $E/corr-namespace.json
+retainwait namespace   # a recall still OPEN at the retained OBSERVE: wait, at most two fresh OBSERVEs; run the next line only if this prints retained-ready; anything else: no correlate.py, no release, the payload stays, Phase 11; tool timeout >= 300 s
+python3 -I -B $CR case --output $OUT --sha256 $B --case namespace --baseline $E/$BL.json --baseline-sha256 $(sha $E/$BL.json) --retained $E/$RT.json --retained-sha256 $(sha $E/$RT.json) --record $E/corr-namespace.json
 $CTL release --output $OUT --sha256 $B --correlation $E/corr-namespace.json --correlation-sha256 $(sha $E/corr-namespace.json) | tee $E/t4-release.json  # tool timeout >= 300 s
 $CTL status --output $OUT > $E/t4-status.json  # tool timeout >= 300 s
 jf $E/t4-status.json syscall_batch_success      # must print True (every PLANNED case released)
@@ -3482,7 +3608,7 @@ planned case released. Run the ARM and the CALL step back to back:
 ```bash
 # ==== BEGIN Phase-10 block 9 (run each line on its own) ====
 gbudget T9 | tee $E/t9-budget.json; echo rc=${PIPESTATUS[0]}   # guard budget: GO and rc=0 required; STOP: T9, T10 and T11 unrun (T8 by its own budget line), Phase 11 (guard-SIGTERM branch)
-obs obs-namespace-retained t9-pre-arm
+obs $RT t9-pre-arm
 python3 -I -B $CR command --operation arm-lost-reply --lost-intent MKDIR --output $OUT --sha256 $B --observe $E/t9-pre-arm.json --observe-sha256 $(sha $E/t9-pre-arm.json) --runtime-binary $R/bin/hfs-controlled-runtime --control $R/runtime/owner/control.sock > $E/cmd-t9-arm.json
 ARM=$(python3 -I -B $D/sh/p10-argv.py --operation arm-lost-reply $E/cmd-t9-arm.json); echo "$ARM"
 f3 "doas -n $ARM" > $E/t9-armed.json
@@ -3532,7 +3658,11 @@ first, as the ARM-refused path does, then Phase 11 through its guard-SIGTERM
 branch (execution notes). RESTARTED or FENCED are both recorded;
 FENCED (fencing, then runtime exit) is Paul's accepted behaviour and the
 expected outcome after T9 (the blocked guest never re-reads the dropped
-response). RESTARTED leaves the runtime serving: T11 unrun. The exporter
+response). **Whether T10 gets that far is uncertain:** T9 blocks m0 on
+purpose, and zq3-r26's blocked m0 still held 1 lease and 4 tickets. No
+run has shown whether hh4 ABANDON and dh4 clear them. If `Leases` or
+`Reservations` is not 0, the stop above applies: no RESTART, and T10 and
+T11 are unrun. RESTARTED leaves the runtime serving: T11 unrun. The exporter
 `8cadae40…` carries 564 (and e64, p64, w64), pc4, 9h4, s64 `_args` and the
 hh4 ABANDON forwarder, so a "busy" recovery reply or a lost REFUSED in T10
 is a new finding, not zq3-r7's known race. (zq3-r8 to zq3-r27 never
@@ -3939,7 +4069,9 @@ time, as in zq3-r27. The lines new or changed for zq3-r28:
 - <UTC> Phase 9: OBSERVE sequence L+1=.. pass|fail; claims Open per provider ..; mountinfo count ..; Enforcing ..; no-hfs-block ..; obs-timing.tsv lines .. (3 ssh-noop + 1 observe).
 - <UTC> 984 timing: ssh-noop median .. s; OBSERVE net median .. s, max .. s over .. samples (after T4: ..); net_max_below_984_bound true|false.
 - <UTC> o84 contention: slow OBSERVEs or long-open claims none|..
-- <UTC> Phase 1 memory: free .. pages, free + inactive .. pages (floors 262144 and 917504): ok|short (waits ..).
+- <UTC> Phase 1 stops: phase1 rc .. (dnf_unchanged ..), gate GO|STOP rc .., memgate p1 mem-ok (reading .., sum margin .. pages)|..; p1ok GO at each kldunload yes|no; memgate p4 1 mem-ok (margin ..)|..
+- <UTC> retainwait per case: credentials ready|.. (retries .., RT=.., applied first .. -> last .., moved during wait yes|no), sync .., metadata .., namespace ..; obs-seq.log gaps none|..
+- <UTC> Phase 5 estimate: active_based margin .. (negative: drained, then Phase 6 decides); Phase 6 margin .. or U3 ..
 - <UTC> basewait per case: credentials ready|.. (retries .., BL=..), sync .., metadata .., namespace ..
 - <UTC> correlator (2q4): per case accepted|refused ..; recalls_completed m0 .., m1 ..; fences baseline -> retained ..; any recall OPEN at a retained OBSERVE none|..
 - <UTC> 3q4/5q4: `view reinstalled since the capture` lines .., `view left LIVE since the capture` lines ..; EXPECTED_TARGET recalls none|.. (after one of those lines: R27-2 again)
@@ -4001,4 +4133,8 @@ exercises it, with a truncated retry renamed `.partial` too.
 
 **zq3-r27 review:** no review result is recorded in its sheet.
 
-**zq3-r28 review:** pending.
+**zq3-r28 review round 1 (2026-11-29):** executable dnf and memory stops
+(`phase1`/`gate`, `memgate`, `p1ok`), `retainwait` and `$RT`, bounded
+OBSERVEs with durable sequences, known recall outcomes only, the T1-T4
+budget from enforced limits, the negative Phase 5 estimate stated, and
+the GO limits. Its result is pending.

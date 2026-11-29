@@ -13,16 +13,21 @@ the workstation from `main` `8ecb7d8`. They follow the
 
 **No authority follows from these files.** Every class A step in the
 [run sheet](run-sheet.md) still needs Paul's explicit final GO, the Phase 1a
-unload and T7 (A8) included. Paul has not given GO for r28 or for copying
-the operator key. The private `operator/` directory is empty, and nothing in
+unload and T7 (A8) included. Paul has not given GO for r28. His standing
+approval covers the operator key copy, but only after the review and that
+GO. The private `operator/` directory is empty, and nothing in
 the fill read a key. **zq3 acceptance stays incomplete by design**, because
 T5 does not run.
 
-**Blocker at the facts (Q1): f3 memory is below the native guard's floor.**
+**f3 memory (Q1): narrow at the last reading, below the native guard's
+floor before that.**
 Phase 4's guard needs free + inactive of at least 3.5 GiB (917,504 pages).
 It was 877,700 pages (39,804 short) at 15:31:17Z and 888,554 pages (28,950
-short, about 113 MiB) at 15:47:51Z. Phase 1 now checks this before anything
-changes.
+short, about 113 MiB) at 15:47:51Z. The coordinator's read-only watch then
+read 14,859 pages above the floor at 16:12:37Z and 13,852 above at
+16:17:37Z. **While it is short, the run cannot start.** `memgate` checks it
+in Phase 1 and right before Phase 4's first guarded step. A narrow pass in
+Phase 1 can still fail in Phase 4 (Q1).
 
 **Run timing.** A run today, 2026-11-29, needs no refresh if **Phase 5
 starts by 21:25 UTC** and the run ends before the 22:55 UTC dnf run
@@ -93,23 +98,20 @@ or Rocky. The sheet runs it from `$S`, and `pins.json` names its hash
 4. **Baseline recall check: included.** `controller.py` records no baseline
    OBSERVE. `correlate.py` binds only the one it is given, refuses a row of
    `evidence.controller.recalls.recalls` with `outcome` `OPEN`, and needs
-   rising sequences. From the second case on it also needs the baseline to
-   follow the previous release, which a later OBSERVE still does. So a
-   second baseline for one case is allowed, and no tool was changed:
+   rising sequences, not consecutive ones. From the second case on it also
+   needs the baseline to follow the previous release, which a later OBSERVE
+   still does. So a second baseline for one case is allowed, and no tool was
+   changed:
    - `basewait CASE` (session.sh) is in T1-T4's BEGIN/END blocks, between
      the baseline and `probe`/`next`. `sh/p10-baseline.py` uses the
-     correlator's own checks;
+     correlator's own checks. It refuses a recall without one of the
+     daemon's three outcomes (OPEN, COMPLETED, ABANDONED;
+     `internal/viewcontrol/recall_history.go`);
    - a recall in flight means a 10 s foreground wait and a fresh OBSERVE at
      the next sequence, at most twice (zq3-r27's longest recall took 8.6 s).
      Nothing is overwritten. Any other result means the case is not
      dispatched, and the run goes to Phase 11;
-   - `BL` names the accepted baseline and is cleared first. Each retry moves
-     later sequences up by one, so the failure OBSERVE now takes its number
-     from `nextseq` (the timing log, lost replies included) instead of a
-     hand-edited `L+3`;
-   - at 30 s per OBSERVE (the budget table's figure) it takes at most 80 s,
-     within the T1-T4 row's 90 s slack; that 30 s is a planning figure, not
-     an enforced timeout. The guard budgets are unchanged.
+   - `BL` names the accepted baseline. `BL` and `RT` are cleared first.
 5. **Block 2b (R27-3).** Its lines are single simple commands
    (`ownersnap`, `ownercheck`, `ownerretry`) with R25-2's behaviour.
 6. **Kept:** gn4, 9n4, hp4 (any `view retire` errno other than 0 or -11 is a
@@ -117,9 +119,130 @@ or Rocky. The sheet runs it from `$S`, and `pins.json` names its hash
 7. **Past T1 (first real run).** T8's check named zq3-r10's m1 session
    (`df8e1015-…`); it now names this run's (`9cb9dc17-…`). T9's lost-reply
    check does not use the fence rule; T10 needs a quiesced controller, and
-   T11 binds no OBSERVE. Uncertain points are Q2 to Q4.
+   T11 binds no OBSERVE. Uncertain points are Q3 and Q4.
 
-Not asked for, but added: the Phase 1 memory check (Q1).
+## Review round 1 (2026-11-29)
+
+The candidate, pins and staging passed. Six findings blocked the fill:
+
+1. **Changed dnf transaction.** The reviewed `phase1` exited 0 on a new
+   transaction, and `gate` ignored it. `phase1` now exits 3 for one and 2
+   for a bad record. `gate` also takes the saved `p1-upgrade.json` and
+   refuses a missing, non-boolean, duplicated or `false` field, and any
+   difference from the record. Phase 1a's `kldunload` lines run only behind
+   `p1ok`, which needs `gate`'s GO and a passed memory check. A reviewed
+   refresh, then a new Phase 0 and Phase 1, come first.
+2. **Memory check.** `memgate` and `sh/mem-floor.py` replace the prose: page
+   size exactly 4096, free at least 262,144 pages and free + inactive at
+   least 917,504. Anything else fails closed. Phase 1 takes at most 8
+   readings, 30 s apart, each in its own new file (498 s at most: 25 s per
+   call and 11 s per check are enforced). Phase 4 takes one (36 s) right
+   before its first guarded step, and the guard runs only behind `mem-ok`.
+   If that one is short, step 1a's failure path applies. It covers what
+   exists by then: U2 (`rocky_kernel.py remove`) removes an unselected test
+   kernel, and the staged trees stay as evidence. **While memory is short,
+   the run cannot start.** Nothing may free memory or lower a floor to pass
+   it, and the GO says so.
+3. **Recall OPEN at the retained OBSERVE: included, with one extra rule.**
+   `retainwait CASE` runs between the first retained OBSERVE and
+   `correlate.py case`:
+   - **The evidence for the extra rule:** a later retained OBSERVE alone
+     could hide a real failure. The correlator compares only the baseline
+     and the OBSERVE it is given. If the case itself left no journal effect,
+     background activity during the wait can still move the position, and
+     the correlator accepts (a test shows this). So **the first retained
+     OBSERVE must already show the position ahead of the baseline**;
+   - every retained OBSERVE must pass each check that does not depend on the
+     OPEN recall, against the baseline and against the OBSERVE before it. So
+     a change that appears and goes away again stops the run. The checks are
+     the correlator's own functions (`sh/p10-retained.py`). Nothing may go
+     backwards, and a recall record may only go from OPEN to COMPLETED;
+   - it waits only if exactly the newest recall is OPEN and unfenced (the
+     daemon allows no other) and every other new one is COMPLETED and
+     unfenced. Only the OPEN recall's participants are not judged yet. It
+     takes at most two fresh OBSERVEs, 10 s apart, all kept;
+   - **pairing holds:** `RT` names the last retained OBSERVE. The unchanged
+     `correlate.py case` judges it in full, and any refusal still stops the
+     matrix. The next baseline and T9 start from `$RT`, so no sequence is
+     used twice. With fixed names, one more OBSERVE made T2 reuse a
+     sequence ("non-monotone sequence 6 (last 6)", reproduced);
+   - any other end leaves `RT` empty: no `correlate.py`, no `release`, the
+     payload stays, and the run goes to Phase 11. `retainwait-CASE.jsonl`
+     holds every digest, sequence and journal position, and whether the
+     position moved during the wait.
+4. **Run ID.** The zq3-r14 note's wait-helper line named `zq3-r27` as the
+   current run. No other old run ID is used as the current one in the sheet,
+   this README or the helpers.
+5. **Contradicted claims.** T1's probe took 183, 180 and 194 s in zq3-r25 to
+   zq3-r27, so "fits easily" and its timeline are gone. The Phase 5 estimate
+   is not "similar": see below.
+6. **OBSERVE limits and sequences.**
+   - Every OBSERVE is ended locally after 50 s plus 5 s to the kill. The
+     daemon may use 5 s to read the request, 30 s to observe and 5 s to
+     reply, and ssh 5 s to connect: 45 s. SSH keepalives do not end a hung
+     command.
+   - `tf3` records the sequence in `obs-seq.log` (`sh/p10-seq.py`, fsynced)
+     **before** sending, and sends nothing that is not above every recorded
+     one. `nextseq` reads that log, so a killed, hung or lost call cannot
+     have its number reused. Gaps are allowed: the daemon only refuses a
+     number at or below the last accepted one.
+
+**Time budget (enforced limits):** each wait is 3 checks of 11 s, 2 waits of
+10 s and 2 OBSERVEs of 55 s: 163 s. A dispatch is 255 s plus up to 4 s for
+its ssh to end (`controller.py`'s `bounded_child`): 259 s.
+
+| T1-T4, per case | s |
+|---|---|
+| Baseline OBSERVE | 55 |
+| `basewait` | 163 |
+| `probe` or `next` | 259 |
+| Retained OBSERVE | 55 |
+| `retainwait` | 163 |
+| `release` | 259 |
+| Slack (not enforced) | 90 |
+| **Total** | **1044** |
+
+- **Latest T1-T4 start:** 3600 − 1044 − 300 = **2256 s** (37:36) after the
+  launch. The review's 740 s, 2560 s and 5345 s assumed 80 s per wait, which
+  the limits do not give.
+- **Worst-case sum:** 180 + 4 × 1044 + 300 + 615 + 990 + 300 = **6561 s**,
+  above the 3600 s guard. A slow run stops early, as before.
+- **Restoring Rocky:** every budgeted step still ends at least 300 s before
+  the guard's bound. A case started just before the 22:15 UTC cutoff ends by
+  **22:32:24**, 156 s before the 22:35 fallback. So the 22:35 and 22:45
+  steps and Phase 12 keep their times. Phase 11's own lines are not all
+  under local limits, so this shows only that the new budget does not cut
+  into them.
+- **Still without a local limit:** ARM and RESTART (the client itself ends
+  after 100 s) and some SSH lines in Phases 4 to 12.
+
+**Phase 5 with a negative estimate (code and sheet).** It was −0.26 GB at
+15:31:17Z and −0.19 GB at 15:47:51Z, against +0.17, +0.18 and +0.10 GB in
+zq3-r25 to zq3-r27 (`p5-estimate.py` on the raw records). The 15:47Z reading
+has no `c_min`, so the 15:31Z value is used. Laundry and Rocky's RSS are in
+neither reading, and the `active_based` estimate does not use them.
+1. `p5-estimate.py` prints `short_of_bar: true` and `drain_recommended:
+   true`, and always exits 0.
+2. Step 1b drains once. It records pages before and after, but **nothing
+   estimates again**.
+3. **Nothing stops.** Steps 2-3 select the test kernel and stop Rocky.
+4. **Phase 6 is the only binding check of the bar, after Rocky has
+   stopped.** It does not drain again, because step 1b already did. **If it
+   fails, the recovery is U3** (one boot of the test kernel under the normal
+   config, then a reboot to stock).
+
+zq3-r18 and zq3-r19 started at −1.25 and −1.28 GB, drained and passed Phase
+6 by 0.26 and 0.37 GB, but after a swap clearing that this run does not do.
+The Phase 1/4 memory check is a separate rule and says nothing about this
+bar. This review changed no Phase 5 or 6 rule or limit.
+
+**GO text.** Paul has a standing approval for the operator key copy, so the
+GO does not ask about it. The orchestrator copies it only after the review
+passes and Paul gives GO for r28, and only `sign_watch.py` uses it. **r28
+still needs Paul's GO.** The GO excludes another Rocky reboot (beyond the
+sheet's own stop, start and U3), freeing memory to pass the Phase 1/4 check,
+and lowering any limit. Phase 5's reviewed drain stays allowed as its own
+step.
 
 ## Phase 1 facts (2026-11-29 15:31:17Z)
 
@@ -197,8 +320,9 @@ run. Phase 2 does not start before then either (23:30 UTC).
 | Lock-probe templates m0 / m1-T8 | `b85101e7…` / `4e58101a…` |
 | Window pins | `593e7309…` |
 | Staging tarballs f3 / Rocky | `b04957ec…` / `80ecfefa…` |
-| `session.sh` / watcher | `0157c80e…` / `b1073515…` |
-| `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `ee07290e…` / `6e42c25f…` / `8d2e20eb…` |
+| `session.sh` / watcher | `d9c3d7a9…` / `b1073515…` |
+| `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `b2bea383…` / `6e42c25f…` / `e32f2e9c…` |
+| `p10-retained.py` / `p10-seq.py` / `mem-floor.py` / `guard-budget.py` | `17f14c94…` / `847aa1ac…` / `541755ce…` / `8a5d9d05…` |
 
 The staging tarballs hold 17 f3 and 18 Rocky files (tar mtime
 `2026-11-29T00:00:00Z`, `0/0` owners, no parent entry). Against zq3-r27,
@@ -259,31 +383,67 @@ contacted a host, read-only.
 - **Window (synthetic fills):** zq3-r8's real facts with the r28 hashes
   fill. The r27 and older artifact hashes refuse, and so do facts with both
   modules loaded.
-- **N1 gate:** 21 cases. The real 15:31Z records give GO at 15:40Z and
+- **N1 gate:** 24 fixed-time checks. The real 15:31Z records give GO at 15:40Z and
   21:25Z and STOP at 21:26Z. **The #69 negatives:** r28's gate on a #69
   record, and zq3-r27's own gate (which expects #69) on the real #70 facts,
-  both report `dnf_unchanged: false`. `phase1` always exits 0 and that field
-  is its verdict, so these are not nonzero exits. #68 and a synthetic #71
-  are false too.
+  both report `dnf_unchanged: false`. r28's `phase1` exits 3 (r27's exits
+  0), as it does for #68 and a synthetic #71, and r28's `gate` says STOP
+  for all three.
 - **Helpers on zq3-r27's real records:** process observer (renamed with
   `6d8719af…` passes; with its own daemon, or unrenamed, it refuses), fence
   (`fenced: false`, twice), recalls (6; advances 34, self_admissions 11),
   READY and batch fill (refuse the r27 run), admission (8910.9 ms, no
   failure), `p5-recheck` (the old lstart refuses, the new one passes) and
   `p5-estimate` (byte for byte). The lock-probe templates and the `NG` line
-  pass their tools' own checks. Guard budget: 22 cases. The watcher signed
+  pass their tools' own checks. Guard budget: 22 cases, with T1's latest
+  start now 2256 s. The watcher signed
   only the two exact requests with a fake signer, and the real pin refused
   the fake one.
-- **Sheet dry run:** 95 lines, `HARNESS-DONE lines=95 L=2` (zq3-r27's 91
-  plus four `basewait` lines), with the real tools and stub hosts. The
+- **Sheet dry run:** 99 lines, `HARNESS-DONE lines=99 L=2` (zq3-r27's 91
+  plus four `basewait` and four `retainwait` lines), with the real tools and
+  stub hosts. The
   direct failure OBSERVE (the harness's own copy, at a fixed sequence) and
   38 helper cases passed. A READY run without `hfs_fdattr` rows refuses. The
   dry run never wrote the live `vars.env`.
-- **`basewait` dry run** (`dryrun/basewait.py`): 8 scenarios for each of the
+- **Recall scenarios** (`scratch/dry-scenarios.py`, private): the same 99
+  lines, T9 to T11 and T8 included, with the stub host keeping a recall
+  OPEN for 0, 1 or 2 retained OBSERVEs in every case, 1 baseline and 1
+  retained OBSERVE, and 2 of each. Each correlation binds the last retained
+  OBSERVE, T9 follows it, and the sequences only rise. With 3 OPEN
+  retained OBSERVEs, T1 stops at the timeout with no correlation, no
+  release, its payload retained and `RT` empty.
+- **Review tests** (`dryrun/review1.py`): 46 tests, all passing. They take
+  the Phase 1, 1a, 4, 5 and 10 lines from the sheet itself and cover #71 in
+  `phase1`, `gate` and `p1ok`; short, recovering, missing, malformed,
+  wrong-page-size, hung and killed memory readings, and free below 1 GiB
+  with a passing sum; the OBSERVE limit, hung and killed OBSERVEs, and the
+  sequence log; and `retainwait` with 0 to 2 retries, timeouts, abandoned,
+  fenced, missing and malformed recalls, 26 kinds of identity or state
+  change (each in the first OBSERVE, and in the second before a good
+  third), lost replies, a failed call with a valid reply, existing files, a
+  stale `RT`, and a full-correlator refusal after the wait.
+- **Red first:** 43 of the first 44 review tests fail on the reviewed
+  files, many only because a helper did not exist yet.
+  `scratch/red-first.py` (private) therefore shows ten old behaviours:
+  - with #71, `phase1` exits 0 and `gate` says GO;
+  - Phase 1a unloads with #71, and no Phase 1 or 4 line checks memory;
+  - an OPEN recall stops T1, and one more OBSERVE alone makes T2 reuse a
+    sequence;
+  - unknown and missing outcomes pass the baseline check;
+  - a hung OBSERVE has no limit, and a killed one's number is reused.
+- **Mutation tests** (`scratch/mutate.py`, private): 73 mutants of the
+  helpers, `session.sh`, the sheet lines and the budget. The first run
+  stopped at its time limit after 54 of 72; nine had survived, and each
+  got a direct test. A full rerun in batches then left one survivor (a
+  failed call with a valid reply), which got a test for both waits and
+  one more mutant. All 73 are now killed. The other 71 ran before that
+  last test change, which only added tests.
+- **`basewait` dry run** (`dryrun/basewait.py`): 11 scenarios for each of the
   four sheet lines, all as designed. No recall in flight: ready, with no f3
   call. One or two in flight, then none: ready with `-2` or `-3`. Three in
   flight: timeout, `rc 3`. A failed or empty OBSERVE, a missing recall
-  history or an existing retry file: `rc 2`. Every failure leaves `BL`
+  history, an unknown or missing outcome or an existing retry file:
+  `rc 2`. An old ABANDONED recall is valid. Every failure leaves `BL`
   empty, even after a stale one. The correlator's recall check refuses the
   in-flight baseline and accepts the fresh one.
 - **Block 2b dry run:** zq3-r27's four scenarios, with the same results. It
@@ -291,8 +451,11 @@ contacted a host, read-only.
 - **Suites** at `8ecb7d8`: retained9p 461, directlaunch 26, `tools/lab` 249
   (3 skipped), artifacts 50, and `go test -race` for
   `internal/runtimeprep` and the two tool packages (which have no tests).
-  `shellcheck` is clean for `build-stage.sh` and the `sh/` shell helpers;
-  `session.sh` passes `bash -n`.
+  `shellcheck` is clean for `build-stage.sh` and the `sh/` shell helpers.
+  `session.sh` has only SC2034 and SC2153 (names that the sheet's lines
+  use or set) and SC2086 (the intended splitting of `$O` and the host key
+  options). Seven SC2034/SC2086 findings were already in zq3-r27's file.
+  This fill adds the ones on `RT`, `CASE`, `f3m` and `f3o`.
 - **No full Go suite was run:** no Go code changed since `64a9e58`, and the
   candidate's evidence README has that suite, its `-race` timeout and its
   two `provider` harness failures.
@@ -314,20 +477,20 @@ exact pair that r28 runs. The synthetic dry run covers that pair.
 
 ## Findings and open questions
 
-- **Q1 f3 memory (blocks the run as of 15:47:51Z).** See the numbers above.
+- **Q1 f3 memory (narrow, above the floor at 16:17:37Z).** See the numbers
+  above. **Nothing here says what it is now.** zq3-r25 to zq3-r27 had
+  488,673, 520,109 and 500,414 pages to spare at Phase 1. By Phase 5, free +
+  inactive had fallen by 73,496, 51,191 and 93,602 pages (from their raw
+  records). With the 13,852 pages to spare at 16:17Z, the same fall would
+  go below the floor, so **Phase 4 may refuse even after Phase 1 passes**.
+  How much of that fall happens before Phase 4 is not recorded.
   The native guard (`native-test-guard.py`, host profile) would refuse Phase
   4's first guarded step, after staging but before Rocky stops. The sheet's
-  Phase 1 check stops earlier, before Phase 1a. It allows bounded waits and
-  fresh readings, but never freeing memory to pass. The reboot left less
-  inactive memory than at the r27 fill (1.73 GB there); whether it recovers
-  by itself is unknown. Lowering the floor or freeing memory is a decision
+  Phase 1 check stops earlier, before Phase 1a, and the Phase 4 reading
+  stops right before the guard, before Rocky stops. The reboot left less
+  inactive memory than at the r27 fill (1.73 GB there). Lowering the floor or freeing memory is a decision
   for Paul, not a fill or run-time step.
-- **Q2 a recall still OPEN at the retained OBSERVE.** The correlator also
-  refuses when a recall started after the baseline is still OPEN at the
-  **retained** OBSERVE. zq3-r27 had no such recall, but in-case recalls took
-  5 to 9 s, so it can happen. The brief asked only for a baseline check, and
-  any refusal stops the matrix, so the sheet adds no wait here. A reviewer
-  should decide whether to add one before the correlator runs.
+- **Q2 is settled** (review round 1, finding 3): `retainwait`.
 - **Q3 T10 after T9.** `correlate.py` allows RESTART only with
   view-controller `Leases` and `Reservations` 0, no recall and a matching
   ledger. T9 blocks m0 on purpose, and zq3-r26's blocked m0 session held
@@ -343,8 +506,9 @@ exact pair that r28 runs. The synthetic dry run covers that pair.
 - **Q5 the daemon `6d8719af…` and kernel `1817bbb3…` have never run on f3
   or Rocky.** Phase 4 step 1a must pass first. No harness runs the guest's
   `hfs_iterate` on a host-built page or models 3q4/5q4's recall.
-- **Q6 the guard budget.** The worst cases (5025 s) do not fit the 3600 s
-  guard, so a slow run stops early. `basewait` uses existing slack.
+- **Q6 the guard budget.** The worst cases (6561 s) do not fit the 3600 s
+  guard, so a slow run stops early. Whether a normal matrix fits is unknown:
+  nothing past T1's probe has ever been timed in a real run.
 - **Q7 T5 is deferred**, so the run cannot complete zq3 acceptance.
 - **Q8 iormesh VMs.** All were Stopped at the facts. The sheet never starts
   or stops one; if one runs, stop and coordinate.
