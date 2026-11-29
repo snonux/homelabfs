@@ -111,7 +111,8 @@ or Rocky. The sheet runs it from `$S`, and `pins.json` names its hash
      the next sequence, at most twice (zq3-r27's longest recall took 8.6 s).
      Nothing is overwritten. Any other result means the case is not
      dispatched, and the run goes to Phase 11;
-   - `BL` names the accepted baseline. `BL` and `RT` are cleared first.
+   - `BL` names the accepted baseline. The old pass, `BL` and `RT` are
+     cleared first (round 2 below).
 5. **Block 2b (R27-3).** Its lines are single simple commands
    (`ownersnap`, `ownercheck`, `ownerretry`) with R25-2's behaviour.
 6. **Kept:** gn4, 9n4, hp4 (any `view retire` errno other than 0 or -11 is a
@@ -135,8 +136,8 @@ The candidate, pins and staging passed. Six findings blocked the fill:
 2. **Memory check.** `memgate` and `sh/mem-floor.py` replace the prose: page
    size exactly 4096, free at least 262,144 pages and free + inactive at
    least 917,504. Anything else fails closed. Phase 1 takes at most 8
-   readings, 30 s apart, each in its own new file (498 s at most: 25 s per
-   call and 11 s per check are enforced). Phase 4 takes one (36 s) right
+   readings, 30 s apart, each in its own new file (520 s at most with round
+   2's pass: 25 s per call and 11 s per check are enforced). Phase 4 takes one (58 s) right
    before its first guarded step, and the guard runs only behind `mem-ok`.
    If that one is short, step 1a's failure path applies. It covers what
    exists by then: U2 (`rocky_kernel.py remove`) removes an unselected test
@@ -187,29 +188,32 @@ The candidate, pins and staging passed. Six findings blocked the fill:
      have its number reused. Gaps are allowed: the daemon only refuses a
      number at or below the last accepted one.
 
-**Time budget (enforced limits):** each wait is 3 checks of 11 s, 2 waits of
-10 s and 2 OBSERVEs of 55 s: 163 s. A dispatch is 255 s plus up to 4 s for
+**Time budget (enforced limits, updated in round 2):** `retainwait` is 3
+checks of 11 s, 2 waits of 10 s and 2 OBSERVEs of 55 s: 163 s. `basewait`
+is 11 s more for its pass (174 s), and `caseok` is 11 s. Other short local
+helpers, such as the sequence log's, use the slack, as in round 1. A dispatch is 255 s plus up to 4 s for
 its ssh to end (`controller.py`'s `bounded_child`): 259 s.
 
 | T1-T4, per case | s |
 |---|---|
 | Baseline OBSERVE | 55 |
-| `basewait` | 163 |
+| `basewait` | 174 |
+| `caseok` | 11 |
 | `probe` or `next` | 259 |
 | Retained OBSERVE | 55 |
 | `retainwait` | 163 |
 | `release` | 259 |
 | Slack (not enforced) | 90 |
-| **Total** | **1044** |
+| **Total** | **1066** |
 
-- **Latest T1-T4 start:** 3600 − 1044 − 300 = **2256 s** (37:36) after the
+- **Latest T1-T4 start:** 3600 − 1066 − 300 = **2234 s** (37:14) after the
   launch. The review's 740 s, 2560 s and 5345 s assumed 80 s per wait, which
   the limits do not give.
-- **Worst-case sum:** 180 + 4 × 1044 + 300 + 615 + 990 + 300 = **6561 s**,
+- **Worst-case sum:** 180 + 4 × 1066 + 300 + 615 + 990 + 300 = **6649 s**,
   above the 3600 s guard. A slow run stops early, as before.
 - **Restoring Rocky:** every budgeted step still ends at least 300 s before
   the guard's bound. A case started just before the 22:15 UTC cutoff ends by
-  **22:32:24**, 156 s before the 22:35 fallback. So the 22:35 and 22:45
+  **22:32:46**, 134 s before the 22:35 fallback. So the 22:35 and 22:45
   steps and Phase 12 keep their times. Phase 11's own lines are not all
   under local limits, so this shows only that the new budget does not cut
   into them.
@@ -241,8 +245,106 @@ GO does not ask about it. The orchestrator copies it only after the review
 passes and Paul gives GO for r28, and only `sign_watch.py` uses it. **r28
 still needs Paul's GO.** The GO excludes another Rocky reboot (beyond the
 sheet's own stop, start and U3), freeing memory to pass the Phase 1/4 check,
-and lowering any limit. Phase 5's reviewed drain stays allowed as its own
+and lowering any limit (round 2's wording). Phase 5's reviewed drain stays allowed as its own
 step.
+
+## Review round 2 (2026-11-29)
+
+Four findings blocked c2b7004. They share one fault: every sheet line runs
+in its own shell, so a failed check stopped its own line but not the later
+ones. Now a check removes its old pass file first and writes a new one
+last, and each protected line checks that file itself (`sh/gate-pass.py`).
+**These fixes have not been reviewed. r28 still needs Paul's GO.**
+
+1. **Dispatch (T1-T4).** Each `$CTL probe`/`$CTL next` line starts with
+   `caseok CASE &&`. `basewait` removes the old pass and clears `BL` and
+   `RT` before anything else. Its new pass holds the case, the accepted
+   baseline's name, its SHA256 and its sequence. `caseok` needs `BL`, the
+   unchanged file and the newest entry in `obs-seq.log` to match it, and
+   `p10-baseline.py` must pass again.
+2. **Phase 1 memory pass.** `p1begin` starts each attempt with a fresh ID
+   and removes both memory passes. `memgate` removes the old pass before
+   it checks its arguments, and each attempt can use it only once. `p1ok`
+   checks the attempt, the reading's hash and the times, and runs
+   `mem-floor.py` on the reading again. It refuses a time in the future
+   and a reading or pass older than **900 s**: about twice the estimates
+   for Phases 1 and 1a (5 + 2 min). Phase 1's files must be in the block's
+   order, so an earlier attempt's pass never counts, however recent it is.
+3. **Phase 4 memory pass.** `memgate p4` removes the old pass first, and
+   only `mem-ok` writes a new one, for this Phase 1 attempt. Later guards
+   and host changes start with `p4ok &&`, also when they are added by hand
+   for a retry or a `-resume`. It has no age limit: a resume may run until
+   its 55 min plan expires, and a limit could stop it half way, after
+   `setup`. The native guard also checks memory itself at each start.
+4. **Sequence log.** `seqinit` creates `obs-seq.log` once, in Phase 8, with
+   `L` as its first entry. It never replaces a log and refuses once
+   OBSERVE evidence exists. `intent` never creates a log, and a missing,
+   empty or damaged one stops an OBSERVE before anything is sent. Every
+   OBSERVE that the sheet sends (Phase 9, T1's baseline, `obs`, the waits
+   and the failure block) goes through it. The `usable` gate's own ones
+   come before it, and Phases 11 and 12 send none. The log covers OBSERVE
+   only, not ARM or RESTART. If the log **and** all OBSERVE evidence are
+   deleted, nothing local can notice.
+5. **Failed OBSERVE (included).** `obsfile` gives a reply its `.json` name
+   only after exit 0 and keeps any other as `.failed`. A used name is
+   never used again. So a failed call that returned a valid reply cannot
+   become a baseline.
+
+**Every Phase 4 command line** (the list in `dryrun/review2.py`; a test
+compares it with the sheet and, separately, finds what runs a guard or
+changes a host):
+
+| Block | Gated | Read-only on f3 or Rocky | Workstation only |
+|---|---|---|---|
+| 1 | none | hashes, `ldd`, `p4-libs.sh`, `stat`, window `facts`, ssh hash, `ps`/vmm/`kldstat` | `hpin`, append the library hashes |
+| 2 | none; **the window plan's write to `$R/records` comes before the memory check, so no pass exists yet** | the plan's hash | split the facts, `F3_NOW`, fill the plan, `WP` |
+| 3 | `unsupported-before` guard (directly behind `memgate p4 1 &&`) | none | none |
+| 4 | `process-observer` guard | its stdout and stderr | `p4-observer.py` |
+| 5 | window `setup`, `qualify` guard, `fusefs` load | directory `stat`, `absent`, `--check-descriptor-exec` (no child or runtime) | `W` |
+| 6 | `ssh-keygen`, public key to Rocky, `enrol` | print the public key | `EA` |
+
+The cleanup for a Phase 4 failure is in other blocks and needs no pass: U2,
+the window restore and the observer key removal on Rocky and f3.
+
+**Whole-sheet search.** No other instance was found in the code that these
+fixes touch, so nothing else was changed. But many other checks only print
+a result, and **a later line does not depend on it**. The command lines
+were read, and for each check or group of checks one or more later lines
+were run (`scratch/sweep-r2.py`, private). That is 34 runs, each in its own
+bash, without a network and with recording stand-ins. The listed checks
+were not made to fail; their results were simply missing. All 34 reached a
+command, but the stand-ins hide refusals by the real tools. Four of the 34
+are the last bullet's. The orchestrator decides on the others:
+- **Phase 5, the most serious:** the nightly gate's STOP, the rechecks, an
+  iormesh VM or a failed `select` do not stop the `select` or
+  `stop-rocky` line;
+- **Phase 1 to 3:** other Phase 1 facts (iormesh VM, swap, `/.autorelabel`,
+  kernel split, pod runtime) do not stop the unloads. `p1ok`'s refusal and
+  the `absent`, hash and pod digest checks do not stop staging, the kernel
+  install or the pod build;
+- **Phase 4:** a failed F1, host state or plan hash check, a failed
+  `unsupported-before` test or a failed step 1a (`p4-observer.py`) does
+  not stop the later writes, guards and `setup`. A failed `setup` or
+  `qualify` does not stop the `fusefs` load or the key lines;
+- **Phase 6 to 8:** a failed bar, swap or descriptor check does not stop
+  `host.py setup`. A failed setup does not stop `volume-init`, and Phase
+  7 failures, `hpin` or the key check do not stop the bootstrap line;
+- **Phase 9 and 10:** `gbudget`'s STOP and `p9-observe.py` do not stop the
+  OBSERVE or dispatch lines. Failed cases, the T7 request hash and an ARM
+  that is not `ARMED` do not stop the T6, T7, T9 and T10 lines. The
+  controller refuses lifecycle steps unless every planned case is
+  released, but it does not read `t9-armed.json`;
+- **Phase 11 and 12:** `gone=no`, a native mount that is still listed, a
+  set `next_entry`, an unfinished Phase 11 or a failed `check --expect
+  stock` do not stop the cleanup, poweroff, start or `remove` lines. From
+  the code only: `host.py cleanup --child-pid` refuses while that PID
+  exists;
+- **safe after a failed `retainwait`:** the real controller and correlator
+  ran on a copy of the dry run's timeout. `case`, `release`, T2's three
+  lines, T9's first OBSERVE, and the first T9 and T10 lifecycle steps
+  changed no controller file or state and made no call to the stub f3,
+  and the payload stayed retained (nothing else was compared). A refused ARM or RESTART command sends only an empty
+  `doas -n`.
 
 ## Phase 1 facts (2026-11-29 15:31:17Z)
 
@@ -320,9 +422,10 @@ run. Phase 2 does not start before then either (23:30 UTC).
 | Lock-probe templates m0 / m1-T8 | `b85101e7…` / `4e58101a…` |
 | Window pins | `593e7309…` |
 | Staging tarballs f3 / Rocky | `b04957ec…` / `80ecfefa…` |
-| `session.sh` / watcher | `d9c3d7a9…` / `b1073515…` |
+| `session.sh` / watcher | `b1dd5ba3…` / `b1073515…` |
 | `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `b2bea383…` / `6e42c25f…` / `e32f2e9c…` |
-| `p10-retained.py` / `p10-seq.py` / `mem-floor.py` / `guard-budget.py` | `17f14c94…` / `847aa1ac…` / `541755ce…` / `8a5d9d05…` |
+| `p10-retained.py` / `p10-seq.py` / `mem-floor.py` / `guard-budget.py` | `17f14c94…` / `c4c4d283…` / `541755ce…` / `4eddaae4…` |
+| `gate-pass.py` (new in round 2) | `58a88c91…` |
 
 The staging tarballs hold 17 f3 and 18 Rocky files (tar mtime
 `2026-11-29T00:00:00Z`, `0/0` owners, no parent entry). Against zq3-r27,
@@ -396,23 +499,65 @@ contacted a host, read-only.
   failure), `p5-recheck` (the old lstart refuses, the new one passes) and
   `p5-estimate` (byte for byte). The lock-probe templates and the `NG` line
   pass their tools' own checks. Guard budget: 22 cases, with T1's latest
-  start now 2256 s. The watcher signed
+  start now 2234 s. The watcher signed
   only the two exact requests with a fake signer, and the real pin refused
   the fake one.
-- **Sheet dry run:** 99 lines, `HARNESS-DONE lines=99 L=2` (zq3-r27's 91
-  plus four `basewait` and four `retainwait` lines), with the real tools and
+- **Sheet dry run:** 100 lines, `HARNESS-DONE lines=100 L=2` (zq3-r27's 91
+  plus four `basewait` and four `retainwait` lines and `seqinit`), with the real tools and
   stub hosts. The
   direct failure OBSERVE (the harness's own copy, at a fixed sequence) and
   38 helper cases passed. A READY run without `hfs_fdattr` rows refuses. The
   dry run never wrote the live `vars.env`.
-- **Recall scenarios** (`scratch/dry-scenarios.py`, private): the same 99
+- **Recall scenarios** (`scratch/dry-scenarios.py`, private): the same 100
   lines, T9 to T11 and T8 included, with the stub host keeping a recall
   OPEN for 0, 1 or 2 retained OBSERVEs in every case, 1 baseline and 1
   retained OBSERVE, and 2 of each. Each correlation binds the last retained
   OBSERVE, T9 follows it, and the sequences only rise. With 3 OPEN
   retained OBSERVEs, T1 stops at the timeout with no correlation, no
   release, its payload retained and `RT` empty.
-- **Review tests** (`dryrun/review1.py`): 46 tests, all passing. They take
+- **Round 2 tests** (`dryrun/review2.py`, with `r2base.py`): 43 tests, all
+  passing. After each failed check, every later protected line runs
+  alone, in its own bash, and does nothing. That covers timeouts, killed
+  and failed calls, wrong arguments, and skipped, old, junk, tampered
+  and other attempts' passes, for all four cases. They also test the log,
+  `seqinit`, failed OBSERVEs and the Phase 4 list. The four cleanup lines
+  run without a pass, and no Phase 11 or 12 line needs a pass or the log.
+- **Round 2 red first** (`scratch/red-first-r2.py`, private), on c2b7004's
+  exact lines, each in its own bash: 29 cases, and one control (the short
+  reading stops its own line). Dispatch ran after four kinds of failure
+  in all four cases (16). Both unloads ran with four bad memory passes
+  (4). Seven Phase 4 lines ran after `mem-short`, all three host-changing
+  key lines included (7). A deleted log let 4 be sent twice, and an
+  empty one let 9 be sent (2). **Out of order:** `gate-pass.py` and the
+  `p10-seq.py` change were drafted before this ran. It used only the
+  saved c2b7004 helpers, `session.sh` and sheet, never the drafts.
+- **Round 2 mutation tests** (`scratch/mutate.py`, private): 151 mutants,
+  all killed: round 1's 63 whose code still exists (ten had their code
+  replaced) and 88 new ones. Each counted batch also ran the unmodified
+  files, and both suites had to pass on them. Earlier rounds of the
+  same work:
+  - on a first version, four new mutants survived: two pass checks, the
+    case name and the log's number format. Each got a direct test. Two
+    duplicate checks and one duplicate return were removed. One batch
+    timed out without a result. All of those results were discarded;
+  - on the final code, one batch timed out and was rerun, and three
+    round 1 mutants survived: the waits' `|| return 2` after a failed
+    `freshobs` (two) and the limit on the number of readings. Each got
+    a direct test. The first rerun did not count, because its control
+    failed on a mistake in a new test. With that fixed, the control
+    passed and all three were killed. The other mutants ran before
+    these last tests were added; the tested code did not change.
+- **Test processes.** Round 1's killed-shell test could leave its fake
+  ssh running: `timeout` gives each command its own process group, and
+  the fake ignores TERM. Every bash test now has a limit and a kill
+  delay, marks its processes, and fails if one is left. The larger
+  checks ran under a bounded runner (`scratch/bounded.py`, private); the
+  r27 T1 check ran under `timeout -k`. The runner stops only processes
+  it started or marked. At first it did not reap the orphans it
+  adopted, which made three artifacts tests fail. With that fixed and
+  tested, all 50 pass.
+- **Review tests** (`dryrun/review1.py`, updated for round 2): 46 tests,
+  all passing. They take
   the Phase 1, 1a, 4, 5 and 10 lines from the sheet itself and cover #71 in
   `phase1`, `gate` and `p1ok`; short, recovering, missing, malformed,
   wrong-page-size, hung and killed memory readings, and free below 1 GiB
@@ -431,7 +576,7 @@ contacted a host, read-only.
     sequence;
   - unknown and missing outcomes pass the baseline check;
   - a hung OBSERVE has no limit, and a killed one's number is reused.
-- **Mutation tests** (`scratch/mutate.py`, private): 73 mutants of the
+- **Round 1 mutation tests** (replaced by round 2's run above): 73 mutants of the
   helpers, `session.sh`, the sheet lines and the budget. The first run
   stopped at its time limit after 54 of 72; nine had survived, and each
   got a direct test. A full rerun in batches then left one survivor (a
@@ -506,7 +651,7 @@ exact pair that r28 runs. The synthetic dry run covers that pair.
 - **Q5 the daemon `6d8719af…` and kernel `1817bbb3…` have never run on f3
   or Rocky.** Phase 4 step 1a must pass first. No harness runs the guest's
   `hfs_iterate` on a host-built page or models 3q4/5q4's recall.
-- **Q6 the guard budget.** The worst cases (6561 s) do not fit the 3600 s
+- **Q6 the guard budget.** The worst cases (6649 s) do not fit the 3600 s
   guard, so a slow run stops early. Whether a normal matrix fits is unknown:
   nothing past T1's probe has ever been timed in a real run.
 - **Q7 T5 is deferred**, so the run cannot complete zq3 acceptance.
