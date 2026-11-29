@@ -196,6 +196,15 @@ modules, `abi.json` and `abi-negative.json`; build ID `899cc101…`); only
 `clean-repro.json` changed. zp4 changed the daemon, so it was rebuilt at
 `0795549` (`3e7dc2a2…`, go1.27.4), which is the repository baseline, and
 only the exporter `8cadae40…` was reused (as in the r26 rebuild).
+The r28 rebuild for zq3-r28 (candidate `86bc0cb7…`,
+[evidence](evidence/xz3-20261128-r28/README.md)) kept that config and
+`kernel.py`; 3q4 and 5q4 changed patch 0004 (`hfs_mmap.c`), so the kernel
+was rebuilt from a fresh prepared tree: `vmlinux`, `bzImage`,
+`System.map` and `abi.json` changed (build ID `1817bbb3…`), while
+`config`, `Module.symvers`, the five modules and `abi-negative.json` came
+out byte-identical to the r27 build. 1q4 and 7q4 changed the daemon, so it was rebuilt at `64a9e58` (`6d8719af…`,
+go1.27.4), which is the repository baseline, and only the exporter
+`8cadae40…` was reused (as in the r27 rebuild).
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

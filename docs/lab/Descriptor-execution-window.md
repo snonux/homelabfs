@@ -261,16 +261,23 @@ hp4 changed both packages again (`GOOS=freebsd go list -test -deps
 out_dir). The r27 rebuild for zq3-r27 (`63b9060b…`, 2026-11-28) rebuilt them
 from `0795549`: zp4 changed `internal/fsservice` and `internal/guestbridge`,
 which the test binary links (`GOOS=freebsd go list -test -deps
-./internal/controlledruntime` lists both), so the test binary is now
-`0ca744a0…` and the cross-built daemon equals the new candidate daemon
-`3e7dc2a2…`. The helper `972428f0…` differs only in DWARF (the new
-out_dir); with `llvm-objcopy --strip-debug` it is still `7872b1b4…`.
+./internal/controlledruntime` lists both), so the test binary became
+`0ca744a0…` and the cross-built daemon equalled the then candidate daemon
+`3e7dc2a2…`. The helper `972428f0…` differed only in DWARF (the new
+out_dir). The r28 rebuild for zq3-r28 (`86bc0cb7…`, 2026-11-28) rebuilt
+them from `64a9e58`: 1q4 and 7q4 changed `internal/guestbridge` and
+`internal/controlledvalidation`, which the test binary links
+(`GOOS=freebsd go list -test -deps ./internal/controlledruntime` lists
+both), so the test binary is now `899753f8…` and the cross-built daemon
+equals the new candidate daemon `6d8719af…`. The helper `3b77c39c…`
+differs only in DWARF (the new out_dir); with `llvm-objcopy --strip-debug`
+it is still `7872b1b4…`.
 Nothing used
 SSH, the lab, a VM, a mount or a module. It grants no authority: the window is
 zq3 approval class A5 and still needs Paul's explicit yes at run time.
 
 **Rebuilt artifacts.** [`build-fdescfs-window-artifacts.sh`](../../tools/lab/build-fdescfs-window-artifacts.sh)
-exports the selected commit (now `0795549`) as a source archive and builds each artifact twice with
+exports the selected commit (now `64a9e58`) as a source archive and builds each artifact twice with
 fresh Go caches, using the pinned clang cross wrapper, the captured f3 sysroot
 (`c16fdc1c…`) and the candidate daemon's Go environment. Both builds were
 byte-identical. As a toolchain cross-check the same recipe reproduced the
@@ -279,9 +286,9 @@ ELF closure: [build record](zq3-fdescfs-window/build-record.json).
 
 | Artifact (staged under `/var/tmp/hfs-validation-xz3/zq3-r1/bin/`) | SHA256 | Bytes |
 |---|---|---|
-| `controlledruntime.test` (FreeBSD CGO test binary) | `0ca744a0585827e98b274f03f5ceaec767d66831da676be1a23354477ec147bc` | 15,379,040 |
-| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `972428f0db232652543e8e2b6fbfe02271cccf981e47211d504d6eadde3e8fcb` | 22,592 |
-| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `3e7dc2a2f4844aa55cd264a82a8c84f975c77314cd3f941f422379cd39217583` | 11,940,400 |
+| `controlledruntime.test` (FreeBSD CGO test binary) | `899753f85d73e1c5a5fc4d3c9e43bd725bff5b03633286cef62ad114f214e18c` | 15,384,704 |
+| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `3b77c39c80d3a34c3ed771253bc44cdba0cf932ed0e305328221d52d3b664514` | 22,592 |
+| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699` | 11,946,232 |
 | `fdescfs-window.py` (controller) | SHA256 of the repository file at the reviewed commit | |
 
 All three binaries load through `/libexec/ld-elf.so.1` and need base

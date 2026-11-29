@@ -1,13 +1,13 @@
 {
   "artifacts": {
     "controlledruntime.test": {
-      "bytes": 15379040,
+      "bytes": 15384704,
       "interpreter": "/libexec/ld-elf.so.1",
       "needed": [
         "libthr.so.3",
         "libc.so.7"
       ],
-      "sha256": "0ca744a0585827e98b274f03f5ceaec767d66831da676be1a23354477ec147bc"
+      "sha256": "899753f85d73e1c5a5fc4d3c9e43bd725bff5b03633286cef62ad114f214e18c"
     },
     "fdescfs-namespace": {
       "bytes": 22592,
@@ -15,16 +15,16 @@
       "needed": [
         "libc.so.7"
       ],
-      "sha256": "972428f0db232652543e8e2b6fbfe02271cccf981e47211d504d6eadde3e8fcb"
+      "sha256": "3b77c39c80d3a34c3ed771253bc44cdba0cf932ed0e305328221d52d3b664514"
     },
     "hfs-controlled-runtime": {
-      "bytes": 11940400,
+      "bytes": 11946232,
       "interpreter": "/libexec/ld-elf.so.1",
       "needed": [
         "libthr.so.3",
         "libc.so.7"
       ],
-      "sha256": "3e7dc2a2f4844aa55cd264a82a8c84f975c77314cd3f941f422379cd39217583"
+      "sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699"
     }
   },
   "captured_base_closure_sha256": {
@@ -34,17 +34,17 @@
     "/libexec/ld-elf.so.1": "305a0b7947a890c653e32a1ed9fc50c100416658dc422f2ca8de9ebcda9ddb6f"
   },
   "commands": [
-    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-1/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-1/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-1/tmp /usr/bin/go test -c -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/run-1/controlledruntime.test ./internal/controlledruntime",
-    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-1/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-1/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-1/tmp /usr/bin/go build -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/run-1/hfs-controlled-runtime ./cmd/hfs-controlled-runtime",
-    "env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc -std=c11 -Wall -Wextra -Werror -O1 -g tools/lab/fdescfs-namespace.c -o /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/run-1/fdescfs-namespace",
-    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-2/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-2/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-2/tmp /usr/bin/go test -c -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/run-2/controlledruntime.test ./internal/controlledruntime",
-    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-2/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-2/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/cache-2/tmp /usr/bin/go build -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/run-2/hfs-controlled-runtime ./cmd/hfs-controlled-runtime",
-    "env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc -std=c11 -Wall -Wextra -Werror -O1 -g tools/lab/fdescfs-namespace.c -o /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/run-2/fdescfs-namespace"
+    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-1/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-1/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-1/tmp /usr/bin/go test -c -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/run-1/controlledruntime.test ./internal/controlledruntime",
+    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-1/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-1/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-1/tmp /usr/bin/go build -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/run-1/hfs-controlled-runtime ./cmd/hfs-controlled-runtime",
+    "env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc -std=c11 -Wall -Wextra -Werror -O1 -g tools/lab/fdescfs-namespace.c -o /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/run-1/fdescfs-namespace",
+    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-2/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-2/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-2/tmp /usr/bin/go test -c -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/run-2/controlledruntime.test ./internal/controlledruntime",
+    "env -i HOME=/home/paul PATH=/usr/bin:/bin LC_ALL=C TZ=UTC GOOS=freebsd GOARCH=amd64 CGO_ENABLED=1 CC=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc CGO_CFLAGS=-O2\\ -g\\ -ffile-prefix-map=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root/=/ CGO_CPPFLAGS= CGO_LDFLAGS=-O2\\ -g GOFLAGS=-p=1\\ -mod=readonly GOMAXPROCS=2 GOGC=50 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOMODCACHE=/home/paul/go/pkg/mod GOCACHE=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-2/build GOTMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-2/tmp TMPDIR=/home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/cache-2/tmp /usr/bin/go build -a -trimpath -buildvcs=false -o /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/run-2/hfs-controlled-runtime ./cmd/hfs-controlled-runtime",
+    "env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC /home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc -std=c11 -Wall -Wextra -Werror -O1 -g tools/lab/fdescfs-namespace.c -o /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/run-2/fdescfs-namespace"
   ],
   "date": "2026-11-28",
   "go_version": "go version go1.27.4-X:nodwarf5 linux/amd64",
   "installed": false,
-  "invocation": "tools/lab/build-fdescfs-window-artifacts.sh /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build 07955493ca01fbcee01ffbafbb5f0c1fc3723558",
+  "invocation": "tools/lab/build-fdescfs-window-artifacts.sh /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build 64a9e5849072f1df8847744efc286d6c4d6cc900",
   "notes": [
     "The helper keeps the merged gate flags (-std=c11 -Wall -Wextra -Werror -O1 -g); its DWARF records the source directory, so a byte-identical rebuild uses the same out_dir.",
     "Go artifacts use -trimpath and the sysroot -ffile-prefix-map, so their bytes do not depend on out_dir.",
@@ -75,17 +75,18 @@
     "2026-11-27 r25 rebuild (zq3-r25, superseding c9500232 after R24-1): rebuilt from e9ae706 (gn4 changed internal/controlledruntime/facts.go and internal/viewcontrol/retirement.go; go list -test -deps ./internal/controlledruntime includes both packages) with the same Fedora 45 toolchain (go1.27.4, clang 23), so the qualification test and inspector bytes match the new candidate daemon 43414d7f. fdescfs-namespace.c is unchanged; the helper differs from the 21d8478 build only in DWARF (the new out_dir as comp_dir); with llvm-objcopy --strip-debug it is 7872b1b4..., as for the 21d8478 and 3081d31 builds.",
     "2026-11-27 r26 rebuild (zq3-r26, superseding a3eac923 after R25-1): rebuilt from 9994339 (hp4 changed internal/controlledruntime/facts.go and internal/viewcontrol/retirement.go; GOOS=freebsd go list -test -deps ./internal/controlledruntime includes both packages) with the same Fedora 45 toolchain (go1.27.4, clang 23), so the qualification test and inspector bytes match the new candidate daemon 024528a4. fdescfs-namespace.c is unchanged; the helper differs from the e9ae706 build only in DWARF (the new out_dir as comp_dir); with llvm-objcopy --strip-debug it is 7872b1b4..., as for the e9ae706, 21d8478 and 3081d31 builds.",
     "2026-11-28 r27 rebuild (zq3-r27, superseding 80cd01bb after R26-1): rebuilt from 0795549 (zp4 changed internal/fsservice/observation.go and internal/guestbridge/result.go; GOOS=freebsd go list -test -deps ./internal/controlledruntime includes both packages) with the same Fedora 45 toolchain (go1.27.4, clang 23), so the qualification test and inspector bytes match the new candidate daemon 3e7dc2a2. fdescfs-namespace.c is unchanged; the helper differs from the 9994339 build only in DWARF (the new out_dir as comp_dir); with llvm-objcopy --strip-debug it is 7872b1b4..., as for the 9994339, e9ae706, 21d8478 and 3081d31 builds.",
-    "recipe_sha256 is the script that ran this build (explicit COMMIT argument 0795549). Afterwards only its default CANDIDATE commit and header comment were updated to 0795549; the build steps are unchanged."
+    "2026-11-28 r28 rebuild (zq3-r28, superseding 63b9060b after zq3-r27): rebuilt from 64a9e58 (1q4 and 7q4 changed internal/guestbridge/result.go and service.go and internal/controlledvalidation/execution.go; GOOS=freebsd go list -test -deps ./internal/controlledruntime includes both packages) with the same Fedora 45 toolchain (go1.27.4, clang 23), so the qualification test and inspector bytes match the new candidate daemon 6d8719af. fdescfs-namespace.c is unchanged; the helper differs from the 0795549 build only in DWARF (the new out_dir as comp_dir); with llvm-objcopy --strip-debug it is 7872b1b4... (7872b1b4... for the 0795549, 9994339, e9ae706, 21d8478 and 3081d31 builds).",
+    "recipe_sha256 is the script that ran this build (explicit COMMIT argument 64a9e58). Afterwards only its default CANDIDATE commit and header comment were updated to 64a9e58; the build steps are unchanged."
   ],
   "recipe": "tools/lab/build-fdescfs-window-artifacts.sh",
-  "recipe_sha256": "e135caa3e933208e0a3a67c64bc2b4a83eab75751629570f0fa70af6249c6ab5",
+  "recipe_sha256": "2dbba0e73df89104a16d92e9f6e3b6dd38f1095229eef44743e66eff2b48e437",
   "reproducible": {
     "builds": 2,
     "byte_identical": true,
     "separate_fresh_go_caches": true
   },
-  "source_commit": "07955493ca01fbcee01ffbafbb5f0c1fc3723558",
-  "source_export": "git archive --format=tar SOURCE_COMMIT | tar -x -C /home/paul/tmp/claude/hfs-xz3-20261128-r27/window-build/src",
+  "source_commit": "64a9e5849072f1df8847744efc286d6c4d6cc900",
+  "source_export": "git archive --format=tar SOURCE_COMMIT | tar -x -C /home/paul/tmp/claude/hfs-xz3-20261128-r28/window-build/src",
   "source_file_sha256": {
     "tools/lab/fdescfs-namespace.c": "e59cde412a23ca898e0d95e2f850d08b3595a8a719bb28311c6d3680efe6af86"
   },
@@ -93,12 +94,12 @@
   "sysroot_capture_sha256": "c16fdc1cf25a9c36a959dc935df7e4d40a2dd094fd565677961a445091197de8",
   "sysroot_platform": "FreeBSD f3.lan.buetow.org 15.1-RELEASE-p2 releng/15.1-n283596-aadd58dddcbc GENERIC amd64 (captured 2026-11-05)",
   "target_executed": false,
-  "task": "v34 (zq3 gap G12), rebuilt for f44 from the d44 source, for the z54 daemon rebuild from a20aca1 for the c64+d64 rebuild from 060dea0, for the y64 rebuild from b869710 for the l84 (zq3-r9) rebuild from e92eaa1 and for the r84 (zq3-r10) rebuild from cc6beed and for the b94 (zq3-r11) rebuild from dfdcdd9 and for the 5a4 (zq3-r12) rebuild from 1b0a306 and for the xc4 (zq3-r13) rebuild from b7d107b and for the r15 (zq3-r15) rebuild from 2f34b60 and for the r17 (zq3-r17) rebuild from 3430758 and for the r18 (zq3-r18) rebuild from 633509e and for the r19 (zq3-r19) rebuild from e160370 and for the r20 (zq3-r20) rebuild from d71ae02 and for the r21 (zq3-r21) rebuild from 91b9ee1 and for the second r21 (zq3-r21) rebuild from 3081d31 and for the r23 (zq3-r23) rebuild from 21d8478 and for the r25 (zq3-r25) rebuild from e9ae706 and for the r26 (zq3-r26) rebuild from 9994339 and for the r27 (zq3-r27) rebuild from 0795549",
+  "task": "v34 (zq3 gap G12), rebuilt for f44 from the d44 source, for the z54 daemon rebuild from a20aca1 for the c64+d64 rebuild from 060dea0, for the y64 rebuild from b869710 for the l84 (zq3-r9) rebuild from e92eaa1 and for the r84 (zq3-r10) rebuild from cc6beed and for the b94 (zq3-r11) rebuild from dfdcdd9 and for the 5a4 (zq3-r12) rebuild from 1b0a306 and for the xc4 (zq3-r13) rebuild from b7d107b and for the r15 (zq3-r15) rebuild from 2f34b60 and for the r17 (zq3-r17) rebuild from 3430758 and for the r18 (zq3-r18) rebuild from 633509e and for the r19 (zq3-r19) rebuild from e160370 and for the r20 (zq3-r20) rebuild from d71ae02 and for the r21 (zq3-r21) rebuild from 91b9ee1 and for the second r21 (zq3-r21) rebuild from 3081d31 and for the r23 (zq3-r23) rebuild from 21d8478 and for the r25 (zq3-r25) rebuild from e9ae706 and for the r26 (zq3-r26) rebuild from 9994339 and for the r27 (zq3-r27) rebuild from 0795549 and for the r28 (zq3-r28) rebuild from 64a9e58",
   "toolchain_cross_check": {
     "artifact": "hfs-controlled-runtime",
-    "candidate_manifest_sha256": "3e7dc2a2f4844aa55cd264a82a8c84f975c77314cd3f941f422379cd39217583",
+    "candidate_manifest_sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699",
     "equal": true,
-    "rebuilt_sha256": "3e7dc2a2f4844aa55cd264a82a8c84f975c77314cd3f941f422379cd39217583"
+    "rebuilt_sha256": "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699"
   },
   "toolchain_sha256": {
     "/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/freebsd-cc": "ed9b79ddcabd4873e61d0e9a6a7950f1dae3fd9a0f62377f457ab8e794688f24",
