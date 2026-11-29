@@ -240,11 +240,13 @@ refusal path in `hfs_mmap.c`, which `view --pressure` covers.
   guestbridge behaviour 1q4/7q4 changed.
 
 The kernel was prepared, and the daemon and window built, from the worker
-worktree at `64a9e58`. The package was assembled there too. The tree was
-clean for both daemon builds. Pin, test and doc edits began after them,
-while the kernel and window builds still ran: the window build exports the
-commit with `git archive`, and no edit touched `kernel.py` or another
-kernel build input. The edits were set aside as a patch for the assembly,
+worktree at `64a9e58`. The package was assembled there too. The
+status receipt shows the tree clean when the daemon builds started. By the
+builder's account (no receipt gives the time), pin, test and doc edits began
+after both daemon builds, while the kernel and window builds still ran. The
+window build exports the commit with `git archive`, and no edit touched
+`kernel.py` or another kernel build input. Both window builds, from that
+clean export, reproduce the daemon. The edits were set aside as a patch for the assembly,
 so `assemble-status` is empty, and applied again afterwards.
 
 ## Admission and checks

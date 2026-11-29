@@ -8,7 +8,7 @@
       "native_accepted": false,
       "publication": null
     },
-    "assembled_from": "the worker worktree at 64a9e58 (/home/paul/git/homelabfs/.claude/worktrees/agent-af52818101325c368; main after the 7q4 merge and its review commit; clean for both daemon builds and, with the later pin, test and doc edits set aside as a patch, clean at assembly; no edit touched a kernel build input, and the window build uses git archive). The daemon was rebuilt there, so the repository baseline is 64a9e58 and there is no inputs/repository-changes.patch. The daemon builder bindings name this worktree; the three native proof records are the second r21 f3 build's, byte for byte; every other binding is a hash",
+    "assembled_from": "the worker worktree at 64a9e58 (/home/paul/git/homelabfs/.claude/worktrees/agent-af52818101325c368; main after the 7q4 merge and its review commit; clean when the daemon builds started (status receipt); by the builder's account, with no receipt for the time, pin, test and doc edits began after both daemon builds; with those edits set aside as a patch, clean at assembly; no edit touched a kernel build input, and the window build uses git archive). The daemon was rebuilt there, so the repository baseline is 64a9e58 and there is no inputs/repository-changes.patch. The daemon builder bindings name this worktree; the three native proof records are the second r21 f3 build's, byte for byte; every other binding is a hash",
     "files": 194,
     "independent_admit": {
       "booted": false,
