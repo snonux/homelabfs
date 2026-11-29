@@ -1,0 +1,35 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Transaction ID : 70
+Begin time     : Sun 29 Nov 2026 12:55:10 AM EET
+Packages Altered:
+    Install       kernel-5.14.0-741.28.1.el9_9.x86_64              @baseos
+    Install       kernel-core-5.14.0-741.28.1.el9_9.x86_64         @baseos
+    Install       kernel-modules-5.14.0-741.28.1.el9_9.x86_64      @baseos
+    Install       kernel-modules-core-5.14.0-741.28.1.el9_9.x86_64 @baseos
+    Install       kernel-devel-5.14.0-741.28.1.el9_9.x86_64        @appstream
+    Upgrade       kernel-tools-5.14.0-741.28.1.el9_9.x86_64        @baseos
+    Upgraded      kernel-tools-5.14.0-741.27.1.el9_9.x86_64        @@System
+    Upgrade       kernel-tools-libs-5.14.0-741.28.1.el9_9.x86_64   @baseos
+    Upgraded      kernel-tools-libs-5.14.0-741.27.1.el9_9.x86_64   @@System
+    Upgrade       kernel-headers-5.14.0-741.28.1.el9_9.x86_64      @appstream
+    Upgraded      kernel-headers-5.14.0-741.27.1.el9_9.x86_64      @@System
+    Reason Change kernel-5.14.0-741.24.1.el9_9.x86_64              @baseos
+    Removed       kernel-5.14.0-741.22.1.el9_9.x86_64              @@System
+    Reason Change kernel-core-5.14.0-741.24.1.el9_9.x86_64         @baseos
+    Removed       kernel-core-5.14.0-741.22.1.el9_9.x86_64         @@System
+    Reason Change kernel-devel-5.14.0-741.24.1.el9_9.x86_64        @appstream
+    Removed       kernel-devel-5.14.0-741.22.1.el9_9.x86_64        @@System
+    Reason Change kernel-modules-5.14.0-741.24.1.el9_9.x86_64      @baseos
+    Removed       kernel-modules-5.14.0-741.22.1.el9_9.x86_64      @@System
+    Reason Change kernel-modules-core-5.14.0-741.24.1.el9_9.x86_64 @baseos
+    Removed       kernel-modules-core-5.14.0-741.22.1.el9_9.x86_64 @@System
+== needs-restarting
+No core libraries or services have been updated since boot-up.
+Reboot should not be necessary.
+rc=0
+== systemd
+running
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+  0 23ba76315bdf48c68efc90815d4455ef Sun 2026-11-29 17:29:18 EET Sun 2026-11-29 17:31:24 EET
