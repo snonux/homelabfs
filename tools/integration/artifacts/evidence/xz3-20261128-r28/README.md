@@ -89,9 +89,8 @@ What the files hold:
   The first build tree was moved aside before the repeat. `abi.py collect`
   ran on both packages.
 - **Timeouts and resumes (yp4 exercised):** both `vmlinux` stages hit
-  `kernel.py`'s 1190 s `make` bound (first 1202 s, repro 1199 s, at host
-  load about 20-32 from other sessions, the daemon and window builds, the
-  guest suites and `go test -race`). Each time `kernel.py` returned only
+  `kernel.py`'s 1190 s `make` bound (first 1202 s, repro 1199 s, on a
+  loaded host; no load receipt covers the whole of either stage). Each time `kernel.py` returned only
   after the make process group was gone: the driver's settle step found no
   `make` process on the O tree (waited 0 s, both times; `settle.log`), and
   the single resume `r1` on the same O tree finished `vmlinux`
@@ -142,8 +141,9 @@ package and every receipt stay in the run root.
 
 ## Guest harnesses
 
-All ran against the fresh tree, alongside the kernel builds, at nice 10.
-Results are in `suites.tsv` in the run root:
+All ran against the fresh tree. The main series ran at nice 10 and started
+beside the kernel builds; the retries ran at nice 10 after them, beside
+`go test -race`. Results are in `suites.tsv` in the run root:
 - with `--sanitize`: `view` and `view --pressure` (the 3q4/5q4 red-first
   and negative cases `retry_advance_refused(HOOK_ADVANCE_REINSTALLED)`,
   `retry_advance_refused_stopped` and `retry_advance_refused_unmoved` are in
@@ -151,24 +151,49 @@ Results are in `suites.tsv` in the run root:
 - without it: `capture`, `requests`, and `dirty` (with
   `docs/spec/retained9p-fixtures/views.json`);
 - `controlled`: the first run hit `build.py`'s 60 s compile bound
-  (`subprocess.TimeoutExpired` on the ASan consumer, host load about 25);
-  the one allowed retry passed (110 s);
+  (`subprocess.TimeoutExpired` on the ASan consumer); the one allowed
+  retry passed (110 s);
 - `build.py --module-objects` (760 s under load) and `controlled_provider`
   against it, both with the run root as budget root: 73 PASS lines;
 - `controlled_received --scenario both` with the worker worktree as host
-  tree, so the 1q4/7q4 host code ran. In the combined run (3697 s, host
-  load 15-30 beside the kernel builds, other sessions and `go test -race`)
-  14 of 21 scenarios passed, `readdir` among them. Six (`passed-grant`,
-  `advance`, `abandon`, `package`, `mixed`, `effected`) failed on
-  `build.py`'s 120 s consumer compile bound (`subprocess.TimeoutExpired`),
-  and `provider` on a timed wait (`WAIT did not yield after actual backend
-  EAGAIN`). On the one allowed retry, each alone, the six passed. `provider`
-  failed again under load (`the nested release's EVENT missed the 1 s WAIT
-  window`, four attempts). A further diagnostic run at host load about 4
-  passed (`TestControlledReceivedActualProviderProducer`, 50 s). 1q4/7q4
-  touched only the READDIR result refusal path, so this is a load-bound
-  timed wait, recorded as a gap, not a candidate defect. Rows `cr-both`,
-  `cr-retry-*` and `cr-diag-provider` in `suites.tsv`.
+  tree, so the 1q4/7q4 host code ran. In the combined run (3697 s, beside
+  the kernel builds and `go test -race`) 14 of 21 scenarios passed,
+  `readdir` among them. Six (`passed-grant`, `advance`, `abandon`,
+  `package`, `mixed`, `effected`) failed on `build.py`'s 120 s consumer
+  compile bound (`subprocess.TimeoutExpired`), and `provider` failed an
+  assertion (below). On the one allowed retry, one scenario after another
+  beside `go test -race`, the six passed and `provider` failed again.
+  Rows `cr-both`, `cr-retry-*` and `cr-diag-provider` in `suites.tsv`.
+
+**`provider` failed twice, with two different assertions**
+(`TestControlledReceivedActualProviderProducer`):
+- **Combined run:** `WAIT did not yield after actual backend EAGAIN`
+  (`host_test.go.txt:468`). The check is `!nested || c.nativeAgain <=
+  before`; the log does not say which half failed. The
+  [r26 rebuild](../xz3-20261127-r26/README.md) recorded the same assertion
+  (its `evidence.json`, `source_suites.commands`), before 1q4, 3q4, 5q4
+  and 7q4.
+- **Retry:** three logged misses of the 1 s WAIT window, then `actual
+  multipoll EVENT receipt missing after 4 attempts`
+  (`host_test.go.txt:431`). No earlier record of this form was found in
+  the evidence directories or `docs/lab`.
+- **Diagnostic:** one more run passed (rc 0, 52 s). It was not a gate retry.
+  It ran without `nice`, beside the `controlledruntime` `-race` follow-up
+  run, so it was not alone (load 4.26/7.26/9.51 before it and
+  4.35/6.79/9.23 after, 1/5/15 minutes).
+- **Why the changed code is unlikely to be involved:** 1q4/7q4 changed
+  only the READDIR result refusal path. For 3q4/5q4, `build.py`'s control
+  list and source slices put none of the changed advance-refusal functions
+  into the consumer. In both retained failing builds those names appear
+  only in the copied `hfs_mmap.c`, which the compile command does not name
+  and `consumer.c` does not include.
+- **Cause:** host load is likely but not established. The combined run's
+  `provider` stage ended at 23:19:38 local, with no load receipt during it;
+  the nearest is 20.68/26.92/22.39 at 23:14:23
+  (`gates/go-test-race.uptime`). The retry series, which ran `provider`
+  first, started at 8.36/11.26/16.02 (`cr-retry.uptime`). The comment in
+  the private `cr-provider-diag.sh` that gives load 12-30 for both
+  failures is not supported by these receipts. This stays an open gap.
 
 Not run: `transport`, `mount_hello`, `setattr`, `codec`, `cursor`,
 `policy`, `tag`, `root`, `huge`, `reclaim`, `controlled_crypto` (needs
@@ -207,18 +232,20 @@ refusal path in `hfs_mmap.c`, which `view --pressure` covers.
 - **G3 init helper:** kept at `8c02b98f…` by the r27 precedent. It is built
   from its own pinned source `e0cca0c` (go1.26.10), not from the candidate
   source, and it is not in the package, so this rebuild does not change
-  it. `cmd/homelabfs` at `64a9e58` does link `internal/guestbridge` and
-  `internal/controlledvalidation` (`GOOS=linux go list -deps
-  ./cmd/homelabfs`), which 1q4/7q4 changed, but the helper is staged only
-  for node-init, volume-init and inspect, which serve no READDIR
-  observation and project no READDIR result, the only behaviour 1q4/7q4
-  changed.
+  it. `cmd/homelabfs` at `64a9e58` links `internal/guestbridge`, which
+  1q4/7q4 changed, but not `internal/controlledvalidation`
+  (`GOOS=linux go list -deps ./cmd/homelabfs`, the same with
+  `CGO_ENABLED=0`). The helper is staged only for node-init, volume-init
+  and inspect, which encode no guestbridge READDIR result, the only
+  guestbridge behaviour 1q4/7q4 changed.
 
 The kernel was prepared, and the daemon and window built, from the worker
-worktree at `64a9e58`. The package was assembled there too. There were no
-edits during the builds or the assembly (the pin edits were set aside as a
-patch for the assembly and applied again afterwards), and
-`assemble-status` is empty.
+worktree at `64a9e58`. The package was assembled there too. The tree was
+clean for both daemon builds. Pin, test and doc edits began after them,
+while the kernel and window builds still ran: the window build exports the
+commit with `git archive`, and no edit touched `kernel.py` or another
+kernel build input. The edits were set aside as a patch for the assembly,
+so `assemble-status` is empty, and applied again afterwards.
 
 ## Admission and checks
 
@@ -247,16 +274,17 @@ keep the exporter `8cadae40…`.
   notes already on main (`internal/guestbridge/dispatch.go:226`,
   `internal/journal/segment/cursor.go:147`).
 - **`go test -race -p 2 -timeout 60m ./...`:** ran once (private
-  `GOCACHE`, 6608 s), alongside both kernel builds, the guest suites and
-  other sessions at host load 9-32. 29 packages passed, and no data race
+  `GOCACHE`, 6608 s), alongside both kernel builds and the guest
+  suites (1-minute load 20.68 at its start and 9.09 at its end,
+  `go-test-race.uptime`). 29 packages passed, and no data race
   was reported. `internal/controlledruntime` hit the 60 min package
   timeout inside `TestZQ3T1CredentialsReplay` (40 min in that test, the
   `advance true, prompt cleanup` subtest running), as in r26; no other
   test in it failed before the timeout.
 - **Follow-up runs (the task's rule for that timeout):** `go test -race
   -timeout 60m -skip '^TestZQ3T1CredentialsReplay$'
-  ./internal/controlledruntime/` passed (1451 s in the package, at load
-  2-9; the 0q4 flake `TestBarrieredTerminalRejectsIncompleteManifest/old-pending-phase`
+  ./internal/controlledruntime/` passed (1451 s in the package, 1-minute
+  load 9.44 at its start and 2.41 at its end; the 0q4 flake `TestBarrieredTerminalRejectsIncompleteManifest/old-pending-phase`
   passed in it), and `TestZQ3T1CredentialsReplay` alone without `-race`
   passed (248 s; the `advance true` subtests measured 1m06s and 1m04s of
   T1's 4-minute budget, the modelled 22 s held). This rebuild changes no Go

@@ -8,7 +8,7 @@
       "native_accepted": false,
       "publication": null
     },
-    "assembled_from": "the worker worktree at 64a9e58 (/home/paul/git/homelabfs/.claude/worktrees/agent-af52818101325c368; main after the 7q4 merge and its review commit, no edits before assembly). The daemon was rebuilt there, so the repository baseline is 64a9e58 and there is no inputs/repository-changes.patch. The daemon builder bindings name this worktree; the three native proof records are the second r21 f3 build's, byte for byte; every other binding is a hash",
+    "assembled_from": "the worker worktree at 64a9e58 (/home/paul/git/homelabfs/.claude/worktrees/agent-af52818101325c368; main after the 7q4 merge and its review commit; clean for both daemon builds and, with the later pin, test and doc edits set aside as a patch, clean at assembly; no edit touched a kernel build input, and the window build uses git archive). The daemon was rebuilt there, so the repository baseline is 64a9e58 and there is no inputs/repository-changes.patch. The daemon builder bindings name this worktree; the three native proof records are the second r21 f3 build's, byte for byte; every other binding is a hash",
     "files": 194,
     "independent_admit": {
       "booted": false,
@@ -110,7 +110,7 @@
   "fd_attr": "in controller.FD_ATTR in place of 63b9060b: the kernel keeps s64 (patch 0003, unchanged), the exporter is the s64 one of 63b9060b, and the daemon keeps s64 host (1q4/7q4 touched only the READDIR result path)",
   "init_helper": {
     "kept": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80 from e0cca0c (built with go1.26.10)",
-    "reason": "built from its own pinned source e0cca0c, not from the candidate source, and not in the package, so this rebuild does not change it. cmd/homelabfs at 64a9e58 links internal/guestbridge and internal/controlledvalidation (GOOS=linux go list -deps ./cmd/homelabfs), which 1q4/7q4 changed, but the helper is staged only for node-init, volume-init and inspect (internal/runtimeprep README, run plan Phase 7), none of which serves a READDIR observation or projects a READDIR result; kept by the r27 precedent"
+    "reason": "built from its own pinned source e0cca0c, not from the candidate source, and not in the package, so this rebuild does not change it. cmd/homelabfs at 64a9e58 links internal/guestbridge, which 1q4/7q4 changed, but not internal/controlledvalidation (GOOS=linux go list -deps ./cmd/homelabfs, the same with CGO_ENABLED=0). The helper is staged only for node-init, volume-init and inspect (internal/runtimeprep README, run plan Phase 7), none of which encodes a guestbridge READDIR result, the only guestbridge behaviour 1q4/7q4 changed; kept by the r27 precedent"
   },
   "kernel": {
     "abi_negative_controls": [
@@ -179,7 +179,7 @@
       "source_inventory_sha256": "4edd22111209ce97b571c2caaf63f0d8340a95bcec30849684c4197fdc576b3b"
     },
     "source_suites": {
-      "commands": "the r28 task list: view and view --pressure with --sanitize; capture and requests; dirty with docs/spec/retained9p-fixtures/views.json; controlled (budget root suites/; its first run hit build.py's 60 s compile bound at host load about 25 and passed on the one allowed retry, suites.tsv row controlled-retry); build.py --module-objects (object-check) and controlled_provider against it with internal/controlledruntime/testdata/guest-artifacts.json, both with the run root as budget root; controlled_received --scenario both (host tree the worker worktree, so the 1q4/7q4 host code ran): 14 of 21 scenarios passed in the combined run (3697 s, host load 15-30 beside the kernel builds and go test -race); six failed on build.py's 120 s consumer compile bound and provider on a timed WAIT after backend EAGAIN; each of the seven was rerun once alone (suites.tsv rows cr-retry-*); run alongside the kernel builds at nice 10; transport, mount_hello, setattr, codec, cursor, policy, tag, root, huge, reclaim, controlled_crypto and mapped not run (3q4/5q4 touched only hfs_mmap.c's advance refusal, which view --pressure covers)",
+      "commands": "the r28 task list: view and view --pressure with --sanitize; capture and requests; dirty with docs/spec/retained9p-fixtures/views.json; controlled (budget root suites/; its first run hit build.py's 60 s compile bound and passed on the one allowed retry, suites.tsv row controlled-retry); build.py --module-objects (object-check) and controlled_provider against it with internal/controlledruntime/testdata/guest-artifacts.json, both with the run root as budget root; controlled_received --scenario both (host tree the worker worktree, so the 1q4/7q4 host code ran): 14 of 21 scenarios passed in the combined run (3697 s, beside the kernel builds and go test -race); six failed on build.py's 120 s consumer compile bound and provider failed 'WAIT did not yield after actual backend EAGAIN' (host_test.go.txt:468, !nested || c.nativeAgain <= before; the log does not say which half; r26 recorded the same assertion before 1q4/3q4/5q4/7q4); each of the seven was retried once, in sequence beside go test -race (suites.tsv rows cr-retry-*): the six passed, and provider failed again with a different assertion (three logged misses of the 1 s WAIT window, then 'actual multipoll EVENT receipt missing after 4 attempts'; no earlier record of it found); a further diagnostic run of provider, not a gate retry, passed (row cr-diag-provider, rc 0, 52 s, without nice, beside the controlledruntime -race follow-up). 1q4/7q4 changed only the READDIR result refusal path, and build.py's control list and source slices compile none of the 3q4/5q4 advance-refusal functions into the consumer. Load is a likely cause but not established: no load receipt during the first provider failure, and the retry series started at 8.36/11.26/16.02 (cr-retry.uptime), so the 12-30 in the private cr-provider-diag.sh comment is not supported; open gap. The main series ran at nice 10 and started beside the kernel builds, the retries ran at nice 10 after them; transport, mount_hello, setattr, codec, cursor, policy, tag, root, huge, reclaim, controlled_crypto and mapped not run (3q4/5q4 touched only hfs_mmap.c's advance refusal, which view --pressure covers)",
       "results": [
         [
           "view",
@@ -265,6 +265,11 @@
           "cr-retry-effected",
           "0",
           "26"
+        ],
+        [
+          "cr-diag-provider",
+          "0",
+          "52"
         ]
       ],
       "source": "/home/paul/tmp/claude/hfs-xz3-20261128-r28/linux-source",
