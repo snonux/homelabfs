@@ -92,7 +92,21 @@ func buildRestartChild(t *testing.T) string {
 	}
 	return binary
 }
+// startRestartChild starts the C stand-in in its plain (non-runtime) mode.
 func startRestartChild(t *testing.T, binary string) *restartChild {
+	t.Helper()
+	return startRestartChildMode(t, binary, "")
+}
+
+// nativeContendedMode is restart_child.c's plain-mode argv[3] that makes every
+// backend trylock fail on alternate attempts of each thread until the
+// plain-mode bootstrap (session adds and connection setup) is done, as when a
+// CPU-starved, preempted 4 ms wait worker holds the backend mutex (task 0q4).
+const nativeContendedMode = "contended"
+
+// startRestartChildMode starts the C stand-in with an optional plain-mode
+// argv[3] (empty or nativeContendedMode) and completes its INIT.
+func startRestartChildMode(t *testing.T, binary, mode string) *restartChild {
 	t.Helper()
 	root, err := os.MkdirTemp(os.Getenv("TMPDIR"), "restart-")
 	require(t, err)
@@ -123,7 +137,11 @@ func startRestartChild(t *testing.T, binary string) *restartChild {
 	})
 	executable, err := os.ReadFile(binary)
 	require(t, err)
-	require(t, supervisor.Start(t.Context(), Executable{Path: binary, SHA256: sha256.Sum256(executable), Args: []string{filepath.Join(root, "io"), ledger}}))
+	args := []string{filepath.Join(root, "io"), ledger}
+	if mode != "" {
+		args = append(args, mode)
+	}
+	require(t, supervisor.Start(t.Context(), Executable{Path: binary, SHA256: sha256.Sum256(executable), Args: args}))
 	driver := &restartChild{t: t, originals: map[uint64][]byte{}, writes: map[uint64]int{}, writeBodies: map[uint64][]byte{}}
 	for i := 0; i < 2; i++ {
 		require(t, listener.SetDeadline(time.Now().Add(answerBound)))
@@ -1028,6 +1046,18 @@ func TestBarrieredEndpointRefusesUnresolvedNativeWrite(t *testing.T) {
 		t.Fatal("uncertain barrier left native admission open")
 	}
 }
+// TestRestartChildBootstrapSurvivesBackendContention pins task 0q4: the
+// plain-mode C stand-in's INIT (each hfs9p_add_session_tuple, then each
+// hfs9p_connection_new) must wait out momentary backend-mutex contention
+// instead of aborting. In nativeContendedMode every such call meets EAGAIN on
+// its first attempt, which is what a preempted wait worker produced under
+// full-suite load (restart_child.c:214 assertion, EOF on the INIT result).
+// The INIT must still succeed and the fixture must still serve a HELLO.
+func TestRestartChildBootstrapSurvivesBackendContention(t *testing.T) {
+	d := startRestartChildMode(t, buildRestartChild(t), nativeContendedMode)
+	d.hello()
+}
+
 func TestBarrieredTerminalRejectsIncompleteManifest(t *testing.T) {
 	binary := buildRestartChild(t)
 	for _, fault := range []string{"missing-manifest-member", "missing-fence", "old-pending-phase", "class-charge"} {
