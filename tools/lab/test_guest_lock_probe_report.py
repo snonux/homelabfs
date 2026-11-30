@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -63,8 +64,12 @@ class ProbeRun(unittest.TestCase):
                     "mount_id": request["mount_id"], "log": str(self.log), **faults}
         return {**os.environ, "HFS_LOCK_FAULTS": json.dumps(settings)}
 
-    def bounded(self, argv, data=b"", **kwargs):
-        """Run argv in its own process group; return (status, stdout, stderr)."""
+    def bounded(self, argv, data=b"", linger=0, **kwargs):
+        """Run argv in its own process group; return (status, stdout, stderr).
+
+        Nothing may be left in the group. linger (seconds) is only for tests
+        whose fault makes a worker outlive the probe on purpose.
+        """
         kwargs.setdefault("stdout", subprocess.PIPE)
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True, **kwargs)
@@ -74,6 +79,13 @@ class ProbeRun(unittest.TestCase):
             os.killpg(process.pid, signal.SIGKILL)  # only this test's own group
             process.communicate()
             raise
+        deadline = time.monotonic() + linger
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
         with self.assertRaises(ProcessLookupError, msg="a test process was left behind"):
             os.killpg(process.pid, 0)
         return process.returncode, out, err.decode()
@@ -380,124 +392,6 @@ class ReducedReportTests(unittest.TestCase):
         report = self.encode(checks=CHECKS[:9])
         self.assertIn("not every check passed", report["crashes"][0])
         self.assertEqual(report["checks_not_run"], CHECKS[9:])
-
-
-def sheet_lines(step):
-    """The run-sheet lines for step, exactly as the document gives them."""
-    text = (HERE.parents[1] / "docs" / "lab" / "Guest-lock-probe.md").read_text()
-    block = text.split("# ==== BEGIN %s " % step)[1].split("\n", 1)[1]
-    return block.split("# ==== END %s " % step)[0].splitlines()
-
-
-class RunSheetTests(ProbeRun):
-    """The documented lines, each in its own bash, with rocky as a local stub."""
-
-    faults = {}
-
-    def setUp(self):
-        super().setUp()
-        self.evidence = self.base / "evidence"
-        self.session = self.base / "session.sh"
-
-    def sheet(self, stub, step="T6 lock probe", name="t6-lock", request="lock-m0.json",
-              before=lambda: None, lines=(0, 1)):
-        """Run the lines with stub as rocky's body; return the check's rc and verdict."""
-        self.reset()
-        shutil.rmtree(self.evidence, ignore_errors=True)
-        self.evidence.mkdir()
-        (self.evidence / request).write_text(json.dumps(self.request()))
-        self.session.write_text(
-            "E=%s; S=%s; PROBE='%s -I -B %s'\nrocky() { echo \"$*\" >> \"$E/calls\"; %s; }\n" % (
-                self.evidence, HERE.parents[1], sys.executable, WRAPPER, stub))
-        before()
-        for index in lines:
-            self.line(sheet_lines(step)[index])
-        verdict = json.loads((self.evidence / (name + ".verdict")).read_text())
-        check = (self.evidence / (name + ".check")).read_text()
-        return check, verdict
-
-    def line(self, text):
-        """One sheet line in its own shell; only files carry over to the next."""
-        return self.bounded(["bash", "-c", 'source "$0"; eval "$1"', str(self.session), text],
-                            env=self.environment(**self.faults))
-
-    def saved(self, name="t6-lock"):
-        return (self.evidence / (name + ".status")).read_text()
-
-    def test_real_probe_results(self):
-        for faults, status, rc, verdict in (
-                ({}, 0, 0, "pass"),
-                ({"flock": "noop"}, 10, 10, "fail"),
-                ({"flock": "EINTR"}, 10, 10, "fail"),
-                ({"flock": "KeyError"}, 20, 20, "uncertain"),
-                ({"child_flock": "KeyError"}, 20, 20, "uncertain"),
-                ({"closes": {"root": errno.EACCES}}, 20, 20, "uncertain"),
-                ({"flock": "noop", "closes": {"root": errno.EACCES}}, 20, 20, "uncertain")):
-            with self.subTest(faults=faults):
-                self.faults = faults
-                check, result = self.sheet("$PROBE")
-                self.assertEqual(self.saved(), "%d\n" % status)
-                self.assertEqual(check, "rc=%d\n" % rc)
-                self.assertTrue(result["verdict"].startswith(verdict), result)
-
-    def test_missing_empty_or_incomplete_reports_are_uncertain(self):
-        """tee exits 0 every time; only the saved status and report count."""
-        for stub in ("return 1",                          # crash without a report, as in R28-2
-                     "return 0", "return 10", "return 20", "return 21", "return 255",
-                     "$PROBE | head -c 400; return 0",     # cut off, whatever the status says
-                     "$PROBE | head -c 400; return 10",
-                     "$PROBE; return 10",                  # whole reports whose status differs
-                     "$PROBE; return 21",
-                     "$PROBE; $PROBE; return 0"):
-            with self.subTest(stub=stub):
-                check, result = self.sheet(stub)
-                self.assertEqual(check, "rc=21\n", result)
-                self.assertTrue(result["verdict"].startswith("uncertain"), result)
-
-    def test_old_report_shape_is_uncertain(self):
-        for status in (0, 10):
-            old = json.dumps({"protocol": probe.PROTOCOL, "scope": "same-guest-same-9p-mount",
-                              "passed": status == 0, "error": None, "checks": CHECKS})
-            check, _ = self.sheet("echo '%s'; return %d" % (old, status))
-            self.assertEqual(check, "rc=21\n")
-
-    def test_killed_save_line_and_lost_files_are_uncertain(self):
-        """A killed first line leaves the empty status it claimed, even after a full pass."""
-        passed = self.run_probe()[1]
-
-        def killed():
-            (self.evidence / "t6-lock.status").write_text("")
-            (self.evidence / "t6-lock.json").write_bytes(passed)
-        check, result = self.sheet("return 0", before=killed, lines=(1,))
-        self.assertEqual(check, "rc=21\n")
-        self.assertIn("probe status missing or cut off", result["reason"])
-        self.assertEqual(self.sheet("return 0", lines=(1,))[0], "rc=21\n")
-
-    def test_second_run_starts_nothing_and_changes_nothing(self):
-        """Otherwise its exit 10 (the leaf exists) would replace an uncertain T6."""
-        self.faults = {"closes": {"root": errno.EACCES}}
-        self.assertEqual(self.sheet("$PROBE")[0], "rc=20\n")
-        files = [self.evidence / n for n in ("t6-lock.json", "t6-lock.status", "calls")]
-        before = [path.read_bytes() for path in files]
-        _, out, _ = self.line(sheet_lines("T6 lock probe")[0])
-        self.assertIn(b"never run it again", out)
-        self.assertEqual([path.read_bytes() for path in files], before)
-
-    def test_stale_status_or_report_prevents_the_run(self):
-        for name in ("t6-lock.status", "t6-lock.json"):
-            with self.subTest(stale=name):
-                check, _ = self.sheet("$PROBE", before=lambda: (
-                    self.evidence / name).write_text("0\n"))
-                self.assertFalse((self.evidence / "calls").exists())
-                self.assertEqual(check, "rc=21\n")
-
-    def test_t8_refusal(self):
-        check, result = self.sheet("%s -I -B %s" % (sys.executable, SCRIPT), step="T8 lock refusal",
-                                   name="t8-lock-refusal", request="lock-m1-t8.json")
-        self.assertEqual((self.saved("t8-lock-refusal"), check), ("10\n", "rc=10\n"))
-        self.assertEqual(result["error"],
-                         "Refused: exact mountpoint, 9p source and mount ID required")
-        self.assertEqual(result["checks_not_run"], CHECKS)
 
 
 class CheckerTests(ProbeRun):

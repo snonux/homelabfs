@@ -832,17 +832,23 @@ Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while i
 
 T6 result (9r4, zq3-r28 R28-2): the next sheet copies the lines and the result
 table from [Guest-lock-probe](Guest-lock-probe.md#run-sheet-lines-9r4), for T6
-and for T8's refusal probe. They save the probe's own status, not `tee`'s, and
-check the whole report. Only an exact, valid exit-10 report is a fail that
-does not block T7. A crash, a failed close, or a missing or invalid report
-makes T6 **uncertain**: T7, T9-T11 and T8 are unrun, and the sheet goes to its
-existing failure rule and Phase 11. These checks advise the operator and do not
-stop a later command (lq4). The next fill must also:
+and for T8's refusal probe. Each line claims new files, saves the probe's own
+status and checks the whole report. Only the run that started the probe can
+give a verdict. A refused start is not one, and T6 is never rerun. Only an
+exact, valid exit-10 report is a fail that does not block T7. Every worker must
+have been reaped and no result lost. A crash, a failed close, or a missing,
+invalid or contradictory report makes T6 **uncertain**, as does an interrupted
+line: T7, T9-T11 and T8 are unrun, and the sheet goes to its existing failure
+rule and Phase 11. These checks advise the operator and do not stop a later
+command (lq4). The next fill must also:
 
 - pin and stage the changed `guest-lock-probe.py`, and pin
   `check-lock-report.py`, which runs on the workstation from the tools snapshot;
 - in the evidence and Phase 11 lists, keep `t6-lock.json` and
-  `t8-lock-refusal.json` and add their `.status`, `.verdict` and `.check` files;
+  `t8-lock-refusal.json` and add their `.status`, `.verdict` and `.check` files
+  and `.claim` directories. None of these may exist when the run starts;
+- keep every sheet line free of single quotes if the wrapper puts it inside
+  `bash -c '...'`, and put the T6 and T8 lines' whole output in the run log;
 - test its private `sh/p10-admission.py` on new reports: one JSON object with
   no final newline, new fields (an `errno` in each `close_errors` entry), or an
   empty file. It is not in this repository, so 9r4 could not test it.

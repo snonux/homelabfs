@@ -69,7 +69,7 @@ close is recorded, and the report is written after the last close.
 
 | Exit | `outcome` | Meaning |
 |---|---|---|
-| 0 | `passed` | every check passed, every close worked and every worker exited cleanly |
+| 0 | `passed` | every check passed, every close worked, every worker exited cleanly and no handled signal came before cleanup |
 | 10 | `failed` | unchanged: a check, the setup or the cleanup failed in an expected way (a refusal, an `OSError` such as `EINTR`, a deadline, or a signal the probe handles) |
 | 20 | `uncertain` | a probe or worker crash, a failed close, or a report that had to be cut down |
 | 21 | - | the report could not be written; there is one short line on stderr if that can be written |
@@ -79,7 +79,7 @@ worker close, and a report over 64 KiB could also exit 10. They now exit 20,
 so "an exit 10 does not block T7" cannot apply to them. A failed close of an
 inherited descriptor in a worker was ignored and could even pass. 20 and 21
 cannot be mistaken for a pass, for exit 10 or for Python's 1, 2 and 120. They
-also differ from the workers' 11 and 12, from 124 and up (`timeout`, shell)
+also differ from the workers' 11 to 13, from 124 and up (`timeout`, shell)
 and from ssh's 255.
 
 Every full report has the same fields, even when setup fails:
@@ -90,91 +90,157 @@ Every full report has the same fields, even when setup fails:
 - `close_errors` lists each failed close (descriptor, errno and text). Each
   close is tried once: Linux frees the number even when `close()` fails.
 - `checks` passed, `check_unfinished` (or null) started but did not pass, and
-  `checks_not_run` never started. Each check is in exactly one of the three.
+  `checks_not_run` never started. Each check is in exactly one of the three,
+  wherever a signal arrives.
+- `uncertain_children` lists workers that were not reaped. One may still be
+  using the mount.
+- `unanswered_workers` lists reaped workers that cleanup's TERM ended before
+  they were ready, or while a command had no final reply.
 - `transport_observed` is null if admission did not finish.
+
+**Workers.** A worker sends each failed close to the parent. If it then fails
+as expected, it also exits 13, so the failure still counts if the message is
+lost. An expected failure alone exits 11, and a crash exits 12. Any other end
+is a crash, except 0 and cleanup's own TERM. A message that is malformed or
+cut off is a crash too. The parent reads a reaped worker's messages to the end.
+If a worker cannot be constructed, the parent sends it EOF, but keeps its
+messages until the worker is reaped. A worker always ends in `os._exit`, so it
+can never write a second report. The parent registers each worker before the
+fork, so a failure just after it cannot lose the PID.
+
+**A worker ended by cleanup's TERM** may have hidden a close error or a crash.
+Its messages and the parent's own record decide:
+
+- It was ready and had answered every command: nothing is outstanding. Its
+  closes after ready happen only inside commands, so none is unknown. It can
+  be part of an ordinary exit 10.
+- It was not ready, or a command had no final reply: its result is lost. The
+  probe still exits 10, but the PID is in `unanswered_workers` and the checker
+  returns 20. This includes a worker that hangs until a deadline, and one
+  waiting for its lock when a signal comes or the blocking check fails.
 
 A report over the bound, or one that cannot be built, is replaced by a smaller
 one with a `report_problem`. It keeps the checks and the first errors, and
 exits 20. The report has no final newline: its last byte is the closing brace,
 so a report cut off anywhere is not valid JSON. The write is limited to 10 s;
-after that the probe exits 21.
+after that the probe exits 21. The limit also works if the caller blocked
+SIGALRM: only for this write, the probe discards any old alarm and unblocks it.
 
-The first SIGALRM, SIGTERM or SIGINT ends the run. Later ones cannot interrupt
-recording it, because that would lose the report. From cleanup on, TERM and
-INT are ignored. An ignored SIGINT stays ignored. Other signals keep their
-defaults and can end the probe without a report.
+**Signals.** SIGALRM, SIGTERM and SIGINT end the run. The first one is
+remembered, so the run cannot pass even if library code swallows its
+exception. After that, a later signal raises again only if the first
+exception is no longer being handled. So it cannot disturb how the first is
+recorded, and the overall alarm still works after a swallowed signal. Signals
+are deferred over the request's validation, because `os.path.realpath` ignores
+`OSError`. From cleanup on, all three are ignored. An ignored SIGINT stays
+ignored. Other signals keep their defaults and can end the probe without a
+report.
 
 **Not guaranteed:**
 
 - There is no report after SIGKILL or another fatal signal, or if Python cannot
   start or runs out of memory.
+- A signal before its handler is installed keeps its default action, so there
+  is usually no report. An exception in the probe's own startup, error
+  recording or report code can also leave none, as can SIGALRM from outside
+  while the report is written (a second one can give exit 1 instead of 21).
+  All of these are uncertain.
 - There is none while a system call, including a close, is stuck in the kernel.
   The report has to wait for the last close so that it can include its error.
 - The probe cannot see closes the kernel makes when a process exits, or errors
-  after a successful write (ssh, `tee`, or the disk behind them).
-- A worker's message is lost if the worker is killed, or if the parent has
-  already closed its socket. A worker that crashed still shows in its exit
-  status, but one that was still running when the cleanup ended is only listed
-  in `uncertain_children`.
+  after a successful write (ssh or the disk behind it).
+- If cleanup's TERM ends a worker after its last final reply, a crash in the few
+  steps before its next wait is lost. Those steps make no close, and nothing
+  else shows them, so this run can be an ordinary exit 10. It cannot pass.
+  The same holds if something else sends that worker TERM just before cleanup
+  does: the wait status cannot tell the two signals apart.
+- A worker that is not reaped may still do anything. It also keeps the probe's
+  stdout open, so `ssh` can stay open after the probe has exited, until that
+  worker ends.
 
 ## Run-sheet lines (9r4)
 
-The next run sheet must use these lines. Fill in `RUN_ID`; `session.sh` sets
-`E` (evidence), `S` (tools snapshot) and `rocky`. Each line runs in its own
-bash shell, so they pass results only through files. The probe line needs a
-tool timeout of at least 300 s.
+The next run sheet must use these lines, one for T6 and one for T8. Fill in
+`RUN_ID`; `session.sh` sets `E` (evidence), `S` (tools snapshot) and `rocky`.
+Give each line a tool timeout of at least 300 s. The sheet's wrapper puts the
+line inside `bash -c '...'`, so it must not contain a single quote.
 
 ```bash
-# ==== BEGIN T6 lock probe (run each line on its own) ====
-(set -C; if : > "$E/t6-lock.status" && : > "$E/t6-lock.json"; then rocky '/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py' < "$E/lock-m0.json" | tee "$E/t6-lock.json"; echo "${PIPESTATUS[0]}" >| "$E/t6-lock.status"; else echo 'T6 not started: its files exist; never run it again'; fi)
-python3 -I -B "$S/tools/lab/check-lock-report.py" "$E/t6-lock.json" "$E/t6-lock.status" | tee "$E/t6-lock.verdict"; echo "rc=${PIPESTATUS[0]}" | tee "$E/t6-lock.check"
+# ==== BEGIN T6 lock probe (run the line on its own) ====
+if n="$E/t6-lock" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py" < "$E/lock-m0.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; }; then cat "$n.verdict" "$n.check"; else echo "T6 UNCERTAIN: its results were not saved; never run it again"; fi; else echo "T6 NOT STARTED, no verdict: could not claim its files; never run it again"; fi
 # ==== END T6 lock probe ====
 ```
 
-- **The first line saves the probe's status, not `tee`'s.** `rocky` is ssh,
-  which returns the probe's status, or 255 if ssh itself fails or a signal
-  kills the probe. The line claims both files before it starts the probe. A
-  second run starts nothing and changes neither file, so a later exit 10 (the
-  leaf already exists) cannot replace an uncertain result. A line that was
-  killed leaves an empty status, which is invalid.
-- **The second line checks them** with
-  [`check-lock-report.py`](../../tools/lab/check-lock-report.py), which is
-  read-only. It wants the whole status, one complete JSON object with exactly
-  the expected fields, the same status in both files, and checks that add up.
+Each line claims its files, runs the probe, saves the probe's status and
+report, and runs
+[`check-lock-report.py`](../../tools/lab/check-lock-report.py), which is
+read-only. **Only the line that ran the probe can run the checker**, and only
+on the files that same line created.
 
-Read the **second** line's `rc`. The first line's own status means nothing.
+- **Claim:** `mkdir` of the `.claim` directory is the single, atomic step that
+  lets a line start. The four output files (`.json`, `.status`, `.verdict` and
+  `.check`) must not exist, even as links, and are then created without
+  overwriting anything. If any of this fails, nothing runs. A refused start
+  can leave its own new, empty files and claim, and these refuse later starts
+  too.
+- **Results:** `rocky` is ssh, which returns the probe's status, or 255 if ssh
+  fails or a signal kills the probe. No `tee` is involved, so no other status
+  can replace it. The report must be exactly the probe's output: the checker
+  rejects any extra byte, and ssh and the redirection add none.
+- **Interrupted:** the line's own shell runs every step. If that shell dies,
+  the status, verdict and check files stay empty, even if ssh lives on and
+  finishes the report. If only a shell outside it dies, it can still finish
+  and save a verdict. That verdict does not count, because nobody saw the line
+  print it. The claim stays in both cases, so no rerun can overlap it.
 
-| `rc` | T6 | Next |
+Put everything the line prints in the run log. **T6's verdict is the `rc=` that
+the first run printed, and `t6-lock.check` must hold exactly that line.** If
+the run log has none, or they differ, T6 is uncertain.
+
+| Printed | T6 | Next |
 |---|---|---|
-| 0 | pass | T7 |
-| 10 | fail: an exact, valid exit-10 report; record its `error` | the existing rule: it does not block T7 |
-| 20 | **uncertain:** a probe crash, a close error, a cut-down report, or an exit 10 with a worker not reaped | stop, see below |
-| 21 | **uncertain:** the report or status is missing, empty, cut off or invalid, or they disagree | stop, see below |
-| anything else, or none | **uncertain:** the check itself did not finish | stop, see below |
+| `rc=0` | pass | T7 |
+| `rc=10` | fail: an exact, valid exit-10 report; record its `error` | the existing rule: it does not block T7 |
+| `rc=20` | **uncertain:** a probe crash, a close error, a cut-down report, or an exit 10 with a worker that was not reaped or not answered | stop, see below |
+| `rc=21` | **uncertain:** the report or status is missing, empty, cut off, invalid or contradictory | stop, see below |
+| another `rc` | **uncertain:** the checker itself failed | stop, see below |
+| `T6 UNCERTAIN` | **uncertain:** the probe may have run, but its results were not saved | stop, see below |
+| `T6 NOT STARTED` | **not a verdict.** The first run's valid verdict, if there is one, still counts. Otherwise T6 is uncertain | if uncertain, stop, see below |
+| nothing, or the line was interrupted | **uncertain** | stop, see below |
 
-**Uncertain is not a failed result.** Do not run T6 again, and do not start
-T7, T9, T10, T11 or T8: record them as unrun. Use the sheet's existing
-generic failure rule (collect evidence, force nothing), then its existing
-Phase 11 cleanup, on the branch that matches the runtime's state. There is no
-extra recovery step.
+`rc=10` covers deadlines and handled signals only if the report is exact and
+valid, every worker that started was reaped, there was no crash or close
+error, and no result was lost.
+
+Files from an earlier or interrupted run are never a result. **Never run T6
+again, for any of these results**, and never delete or rename its files to get
+a new start. Do not run the checker by hand to get a verdict.
+
+**Uncertain is not a failed result.** Do not start T7, T9, T10, T11 or T8:
+record them as unrun. Use the sheet's existing generic failure rule (collect
+evidence, force nothing), then its existing Phase 11 cleanup, on the branch
+that matches the runtime's state. There is no extra recovery step.
 
 **These are checks for the operator. They do not stop a later command from
 being run.** Task lq4 covers enforcing that.
 
-T8 uses the same probe to prove a refusal, so save and check it the same way:
+T8 uses the same probe to prove a refusal, with the same rules and its own
+files:
 
 ```bash
-# ==== BEGIN T8 lock refusal (run each line on its own) ====
-(set -C; if : > "$E/t8-lock-refusal.status" && : > "$E/t8-lock-refusal.json"; then rocky '/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py' < "$E/lock-m1-t8.json" | tee "$E/t8-lock-refusal.json"; echo "${PIPESTATUS[0]}" >| "$E/t8-lock-refusal.status"; else echo 'T8 probe not started: its files exist; never run it again'; fi)
-python3 -I -B "$S/tools/lab/check-lock-report.py" "$E/t8-lock-refusal.json" "$E/t8-lock-refusal.status" | tee "$E/t8-lock-refusal.verdict"; echo "rc=${PIPESTATUS[0]}" | tee "$E/t8-lock-refusal.check"
+# ==== BEGIN T8 lock refusal (run the line on its own) ====
+if n="$E/t8-lock-refusal" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py" < "$E/lock-m1-t8.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; }; then cat "$n.verdict" "$n.check"; else echo "T8 probe UNCERTAIN: its results were not saved; never run it again"; fi; else echo "T8 probe NOT STARTED, no verdict: could not claim its files; never run it again"; fi
 # ==== END T8 lock refusal ====
 ```
 
-Run the first line only if T8's unmount printed `rc=0`, as before. For this
-part of T8, `rc=10` is needed, plus the exact `error` `Refused: exact
-mountpoint, 9p source and mount ID required` and all ten checks in
-`checks_not_run`. An `rc` of 20, 21, anything else or none makes T8
-uncertain, with the same stop rule. T8's other conditions do not change.
+Run it only if T8's unmount printed `rc=0`, as before. For this part of T8,
+the first run must print `rc=10`, and the saved verdict must have the exact
+`error` `Refused: exact mountpoint, 9p source and mount ID required` and all
+ten checks in `checks_not_run`. `t8-lock-refusal.check` must hold that `rc=10`.
+Any other result makes T8 uncertain, with the same stop and no-rerun rules, and
+a refused start keeps the first run's verdict in the same way. T8's other
+conditions do not change: m1 was mounted before, the unmount succeeded, and the
+directory is empty.
 
 ## Cases and bounds
 
@@ -226,10 +292,16 @@ timeout 45s python3 -B -m unittest discover -s tools/lab -p test_guest_lock_prob
 ```
 
 [`test_guest_lock_probe_report.py`](../../tools/lab/test_guest_lock_probe_report.py)
-runs the real script in subprocesses, with faults injected by the test-only
-`testdata/lock_probe_faults.py`. It also runs the run-sheet lines above exactly
-as written, except that `rocky` is a local stub. Run both files with
-`-p 'test_guest_lock_probe*.py'` and a limit of 300 s.
+and [`test_guest_lock_probe_faults.py`](../../tools/lab/test_guest_lock_probe_faults.py)
+run the real script in subprocesses, with faults injected by two test-only
+wrappers in `testdata/`.
+[`test_check_lock_report.py`](../../tools/lab/test_check_lock_report.py) checks
+the checker against real reports and changed copies of them.
+[`test_guest_lock_probe_sheet.py`](../../tools/lab/test_guest_lock_probe_sheet.py)
+runs the run-sheet lines above exactly as written, inside the zq3-r28 wrapper;
+only the paths change, and `rocky` is a local stub. Run
+`-p 'test_guest_lock_probe*.py'` and `-p test_check_lock_report.py`, each with
+a limit of 300 s.
 
 The first file's tests use actual OS locks and processes, plus negative controls for no-op
 locking, falsely unlocked GETLK, malformed/incomplete child protocol, nonzero exit,

@@ -32,9 +32,11 @@ REPORT_SECONDS = 10
 # passed, or a check or the setup failed as it can be expected to. 20 is a
 # crash, a failed close or a report that had to be cut down; 21 means that the
 # report could not be written. Both differ from Python's own 1, 2 and 120, the
-# workers' 11 and 12, timeout's and the shell's 124 and up, and ssh's 255.
+# workers' 11 to 13, timeout's and the shell's 124 and up, and ssh's 255.
 EXIT_PASSED, EXIT_FAILED, EXIT_UNCERTAIN, EXIT_UNREPORTED = 0, 10, 20, 21
-WORKER_FAILED, WORKER_CRASHED = 11, 12
+# A worker that failed as expected, crashed, or failed as expected after one of
+# its closes had failed. The last one survives a lost close-failed message.
+WORKER_FAILED, WORKER_CRASHED, WORKER_CLOSE_FAILED = 11, 12, 13
 
 # Every check, in the order it runs; a pass needs exactly this list.
 CHECKS = ("posix-conflict-disjoint-getlk", "posix-blocking-wakeup", "posix-close-any-fd",
@@ -54,6 +56,9 @@ EXPECTED = (Refused, OSError, KeyboardInterrupt)
 # Failed closes of this process, in order. It is a module global because
 # admission, the fixture, the workers and main all close descriptors.
 CLOSE_ERRORS = []
+
+# /proc files that are open now; main closes any that a signal left behind.
+PROC_FILES = []
 
 
 def close_once(close, name):
@@ -88,7 +93,8 @@ def close_owned(owned, name, close=lambda fd: os.close(fd)):
                 close_next()
     finally:
         # Deferring the signals can itself raise a pending one before any
-        # close. That was the run's only signal exception (raise_once).
+        # close. While that exception is handled here, no other signal raises
+        # (raise_signal), so none can be mistaken for a close error.
         while owned:
             close_next()
 
@@ -96,11 +102,16 @@ def close_owned(owned, name, close=lambda fd: os.close(fd)):
 @contextmanager
 def proc_text(path, encoding):
     """Open a /proc file, recording a failed close like any other."""
-    stream = open(path, encoding=encoding)
+    with child_bookkeeping():
+        PROC_FILES.append(open(path, encoding=encoding))
     try:
-        yield stream
+        yield PROC_FILES[-1]
     finally:
-        close_owned([stream], path, lambda each: each.close())
+        close_proc_files(path)
+
+
+def close_proc_files(name):
+    close_owned(PROC_FILES, name, lambda each: each.close())
 
 
 def describe(failure):
@@ -194,6 +205,16 @@ def fd_mount_id(fd):
 
 
 def validate_request(request):
+    """Validate with signals deferred.
+
+    os.path.realpath ignores OSError, so it would swallow the exception that
+    a SIGALRM or SIGTERM handler raises inside it.
+    """
+    with child_bookkeeping():
+        check_request(request)
+
+
+def check_request(request):
     if not isinstance(request, dict) or set(request) != {"protocol", "run_id", "mountpoint", "tag", "mount_id", "budgets"}:
         raise Refused("invalid request fields")
     if request["protocol"] != PROTOCOL or not isinstance(request["run_id"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", request["run_id"]):
@@ -256,17 +277,16 @@ def send_diagnostic(sock, event, **values):
 def close_inherited(sock, directory):
     """Close every inherited data/transport fd and report each failed close.
 
-    Fork does not grant contenders inherited open descriptions. The only EBADF
-    is the descriptor that listed the directory, which is already closed.
+    Fork does not grant contenders inherited open descriptions. The descriptor
+    that listed the directory is gone by now; it is skipped without asking the
+    tested mount anything, so any EBADF below is a real close error.
     """
-    CLOSE_ERRORS.clear()  # the parent reports its own
     keep = {0, 1, 2, sock.fileno(), directory}
     for entry in os.listdir("/proc/self/fd"):
-        if int(entry) not in keep:
+        if int(entry) not in keep and os.path.lexists("/proc/self/fd/" + entry):
             close_fd(int(entry), "inherited fd " + entry)
     for failed in CLOSE_ERRORS:
-        if failed["errno"] != errno.EBADF:
-            send_diagnostic(sock, "close-failed", **failed)
+        send_diagnostic(sock, "close-failed", **failed)
 
 
 def worker_commands(sock):
@@ -301,12 +321,11 @@ def worker(sock, directory, filename, family):
 
     def close(number, name):
         """A check's own close: report its failure as a close, then fail the check."""
-        try:
-            os.close(number)
-        except OSError as failure:
-            send_diagnostic(sock, "close-failed", descriptor=name, errno=failure.errno,
-                            error=str(failure))
-            raise
+        before = len(CLOSE_ERRORS)
+        close_fd(number, name)
+        for failed in CLOSE_ERRORS[before:]:
+            send_diagnostic(sock, "close-failed", **failed)
+            raise OSError(failed["errno"], failed["error"])
 
     send("ready")
     for command in worker_commands(sock):
@@ -346,17 +365,30 @@ def worker(sock, directory, filename, family):
             send("errno", errno=error.errno)
 
 
-def run_worker(sock, directory, filename, family):
+def run_worker(parent, sock, directory, filename, family, mask):
     """Run worker in the forked child and return its exit status.
 
-    The status alone tells the parent about a crash; the message adds the
-    reason when the parent can still receive it, and never waits for room.
+    The fork left the parent's signals blocked and its handlers installed. No
+    raising parent handler or inherited blocked TERM may survive into a child
+    whose cleanup we supervise. The status alone shows a crash or a failed
+    close; the message adds the reason and never waits for room. TERM is
+    deferred over both, so it can end the worker only before the failure is
+    caught, or while the worker works.
     """
     try:
+        CLOSE_ERRORS.clear()  # the parent reports its own
+        close_once(parent.close, "parent socket")
+        for signum in CHILD_SIGNALS:
+            signal.signal(signum, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
         worker(sock, directory, filename, family)
         return 0
     except BaseException as failure:
-        status = WORKER_FAILED if isinstance(failure, EXPECTED) else WORKER_CRASHED
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        status = WORKER_CRASHED
+        if isinstance(failure, EXPECTED):
+            status = WORKER_CLOSE_FAILED if CLOSE_ERRORS else WORKER_FAILED
         try:
             sock.setblocking(False)
             send_diagnostic(sock, "worker-failed", error=describe(failure)[:1000],
@@ -364,6 +396,26 @@ def run_worker(sock, directory, filename, family):
         except OSError:
             pass
         return status
+
+
+def leave_worker(parent_pid, status):
+    """End a forked child here; in the parent, do nothing."""
+    if os.getpid() != parent_pid:
+        os._exit(status)
+
+
+def worker_end(status, stopped):
+    """Classify a worker's raw wait status; stopped means we sent it TERM.
+
+    check-lock-report.py has its own copy, which the tests compare with this
+    one for every status.
+    """
+    if type(status) is not int:
+        return "crash"
+    if stopped and status == 15:
+        return "stopped"
+    return {0: "clean", WORKER_FAILED << 8: "failed",
+            WORKER_CLOSE_FAILED << 8: "close-failed"}.get(status, "crash")
 
 
 def waiter_record(raw, pid, expected_identity, family):
@@ -423,72 +475,122 @@ class Child:
     def __init__(self, fixture, filename, family):
         self.fixture = fixture
         self.buffer = b""
-        parent = child = None
-        self.reaped = False
-        self.pid = None
+        self.sock = self.peer = self.pid = self.status = None
+        self.reaped = self.stopped = False
+        # True while a TERM could hide this worker's result: before ready (it
+        # closes what it inherited) and while a command has no final reply.
+        self.unanswered = True
+        parent_pid, status = os.getpid(), WORKER_CRASHED
         try:
             with child_bookkeeping() as previous_mask:
-                parent, child = socket.socketpair()
-                self.sock = parent
-                self.pid = os.fork()
-                if self.pid == 0:
-                    parent.close()
-                    try:
-                        # No raising parent handler or inherited blocked TERM
-                        # may survive into a child whose cleanup we supervise.
-                        for signum in CHILD_SIGNALS:
-                            signal.signal(signum, signal.SIG_DFL)
-                        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
-                        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-                        status = run_worker(child, fixture.directory, filename, family)
-                    except BaseException:
-                        status = WORKER_CRASHED
-                    os._exit(status)
+                self.sock, self.peer = socket.socketpair()
+                # Registered first, so nothing after the fork can lose the PID.
                 fixture.children.append(self)
-                close_once(child.close, "worker socket")
+                try:
+                    self.pid = os.fork()
+                    if self.pid == 0:
+                        status = run_worker(self.sock, self.peer, fixture.directory,
+                                            filename, family, previous_mask)
+                finally:
+                    leave_worker(parent_pid, status)
+                self.close_peer()
             self.receive("ready")
         except BaseException:
-            # A successfully forked PID is already registered before handlers
-            # resume; Fixture.run retains it even when construction is interrupted.
-            # Closing a socket object again does nothing, so neither is retried.
-            close_owned([each for each in (child, parent) if each is not None],
-                        "worker socket pair", lambda each: each.close())
+            # Again, in case the call above failed: a worker must never get
+            # into its parent's cleanup or report.
+            leave_worker(parent_pid, WORKER_CRASHED)
+            self.disconnect()
             raise
 
+    def close_peer(self):
+        """Close the worker's end of the sockets here, once."""
+        if self.peer is not None:
+            peer, self.peer = self.peer, None
+            close_once(peer.close, "worker socket")
+
+    def disconnect(self):
+        """Give the worker EOF but keep what it still sends until it is reaped.
+
+        Closing the socket here, as before 9r4's review, could drop a
+        close-failed message. Cleanup calls release for what this misses.
+        """
+        with child_bookkeeping():
+            self.release()
+            if self.sock is not None:
+                try:
+                    self.sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass  # no peer is left; the drain still reads its messages
+
+    def release(self):
+        """Close what no worker needs: the peer, and all if none was forked."""
+        self.close_peer()
+        if self.pid is None and self.sock is not None:
+            sock, self.sock = self.sock, None
+            close_once(sock.close, "parent socket")
+
     def send(self, op, **values):
+        self.unanswered = True
         self.sock.sendall(json.dumps({"op": op, **values}).encode() + b"\n")
 
     def receive(self, expected):
-        event = self.next_event()
-        while self.diagnostic(event):
-            event = self.next_event()
+        """Return the next reply, recording any diagnostics before it.
+
+        Signals are deferred while bytes leave the socket or the buffer and
+        until they are recorded, so none can lose a message.
+        """
+        event = None
+        while event is None:
+            with child_bookkeeping():
+                event = self.next_reply(expected)
+            if event is None:
+                self.fill()
+        return event
+
+    def fill(self):
+        remaining = min(self.fixture.case_deadline, self.fixture.deadline) - time.monotonic()
+        if remaining <= 0 or not select.select([self.sock], [], [], max(0, remaining))[0]:
+            raise TimeoutError("child protocol deadline")
+        with child_bookkeeping():
+            data = self.sock.recv(4096)
+            self.buffer += data
+        if not data:
+            raise Refused("incomplete child protocol")
+        if len(self.buffer) > 4096:
+            raise Refused("oversized child response")
+
+    def next_reply(self, expected):
+        """Take buffered lines up to and including a reply, if there is one."""
+        event = None
+        while event is None and b"\n" in self.buffer:
+            line, self.buffer = self.buffer.split(b"\n", 1)
+            event = json.loads(line)
+            if self.diagnostic(event):
+                event = None
+        if event is None:
+            return None
         if event.get("pid") != self.pid or {k: event.get(k) for k in ("dev", "ino")} != self.fixture.file_identity or event.get("independent_open") is not True:
             raise Refused("child PID/inode/open evidence differs")
         self.fixture.events.append(event)
+        # entering-wait only announces a blocking lock; its reply comes later.
+        self.unanswered = event.get("event") == "entering-wait"
         if event.get("event") != expected:
             raise Refused("expected " + expected + ", received " + str(event))
         return event
 
-    def next_event(self):
-        deadline = self.fixture.case_deadline
-        while b"\n" not in self.buffer:
-            remaining = min(deadline, self.fixture.deadline) - time.monotonic()
-            if remaining <= 0 or not select.select([self.sock], [], [], max(0, remaining))[0]:
-                raise TimeoutError("child protocol deadline")
-            data = self.sock.recv(4096)
-            if not data:
-                raise Refused("incomplete child protocol")
-            self.buffer += data
-            if len(self.buffer) > 4096:
-                raise Refused("oversized child response")
-        line, self.buffer = self.buffer.split(b"\n", 1)
-        return json.loads(line)
-
     def diagnostic(self, event):
-        """Record a worker's close-failed or worker-failed; True if it was one."""
-        if (not isinstance(event, dict) or event.get("pid") != self.pid
-                or event.get("event") not in ("close-failed", "worker-failed")):
+        """Record a worker's close-failed or worker-failed; True if it was one.
+
+        A malformed one is a worker crash, because what it meant to say is lost.
+        """
+        if not isinstance(event, dict) or event.get("event") not in ("close-failed", "worker-failed"):
             return False
+        wanted = ({"descriptor": (str,), "errno": (int, type(None)), "error": (str,)}
+                  if event["event"] == "close-failed" else {"error": (str,), "crash": (bool,)})
+        if (event.get("pid") != self.pid or set(event) != {"event", "pid", *wanted}
+                or any(type(event[name]) not in types for name, types in wanted.items())):
+            self.protocol_crash(event)
+            return True
         self.fixture.events.append(event)
         if event["event"] == "close-failed":
             CLOSE_ERRORS.append({"descriptor": "worker %d %s" % (self.pid, event["descriptor"]),
@@ -497,22 +599,43 @@ class Child:
             self.fixture.failures.crashes.append("worker %d crash: %s" % (self.pid, event["error"]))
         return True
 
+    def protocol_crash(self, message):
+        self.fixture.failures.crashes.append(
+            "worker %s crash: bad message %s" % (self.pid, repr(message)[:200]))
+
     def drain(self):
-        """Keep the diagnostics the parent has not read, without waiting."""
+        """Keep the diagnostics the parent has not read; True if that was all.
+
+        This never waits. A reaped worker's end of the socket is closed, so all
+        it sent comes before EOF. ECONNRESET only says that the worker left
+        commands unread. Later replies are ignored: they leave unanswered set.
+        """
+        complete = False
         try:
-            while len(self.buffer) <= MAX_REPORT:
-                data = self.sock.recv(4096, socket.MSG_DONTWAIT)
-                if not data:
-                    break
+            while len(self.buffer) <= MAX_REPORT and not complete:
+                try:
+                    data = self.sock.recv(4096, socket.MSG_DONTWAIT)
+                except ConnectionResetError:
+                    continue
                 self.buffer += data
+                complete = not data
         except OSError:
-            pass  # nothing more to read, or the socket is already closed
+            pass  # nothing more to read yet
         *lines, self.buffer = self.buffer.split(b"\n")
         for line in lines:
-            try:
-                self.diagnostic(json.loads(line))
-            except ValueError:
-                pass  # must not stop the cleanup of the other workers
+            self.drain_line(line)
+        return complete and not self.buffer
+
+    def drain_line(self, line):
+        """Record one late line; a malformed one must not stop the cleanup."""
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            event = None
+        if not self.diagnostic(event) and not (
+                isinstance(event, dict) and event.get("pid") == self.pid
+                and isinstance(event.get("event"), str)):
+            self.protocol_crash(line)
 
     def command(self, op, expected, **values):
         self.send(op, **values)
@@ -523,9 +646,10 @@ class Child:
             with child_bookkeeping():
                 pid, status = os.waitpid(self.pid, os.WNOHANG)
                 if pid:
-                    self.reaped = True
+                    self.status, self.reaped = status, True
                     self.fixture.cleanup.append({"pid": pid, "status": status, "reaped": True})
-                    self.drain()
+                    if not self.drain():
+                        self.protocol_crash("messages cut off")
                     close_once(self.sock.close, "parent socket")
                     return status == 0
             if time.monotonic() >= deadline:
@@ -543,7 +667,13 @@ class Fixture:
     def __init__(self, root_fd, run_id, overall=30, case=3, scope="local-selftest", failures=None):
         self.root_fd, self.run_id, self.scope = root_fd, run_id, scope
         self.failures = failures or Failures()
-        self.unfinished = None  # the check that started but has not passed
+        # The last check that started. A single assignment starts a check and
+        # a single append passes it, so a signal cannot leave both half done;
+        # progress derives whether this one is unfinished.
+        self.unfinished = None
+        self.files, self.filename = [], None  # open lock files
+        self.cleanup_deadline = None
+        self.cleaned = False
         self.deadline = time.monotonic() + overall - 2
         self.case_seconds = case
         self.case_deadline = self.deadline
@@ -560,9 +690,8 @@ class Fixture:
         self.events.append({"case": name})
 
     def passed(self, check):
-        """Record a pass; only this makes a check count as passed."""
+        """Record a pass, once every condition of check has held."""
         self.checks.append(check)
-        self.unfinished = None
 
     def conflict(self, child):
         event = child.command("lock", "errno", mode="exclusive")
@@ -599,15 +728,16 @@ class Fixture:
 
         The fd is registered with raising handlers deferred (child_bookkeeping),
         so an alarm pending since the open still reaches the finally (R10-1).
+        Cleanup closes it if a signal comes before the finally can.
         """
-        owned = []
+        self.filename = filename
         try:
             with child_bookkeeping():
-                owned.append(os.open(filename, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                     0o600, dir_fd=self.directory))
-            yield owned[0]
+                self.files.append(os.open(filename, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                          0o600, dir_fd=self.directory))
+            yield self.files[0]
         finally:
-            close_owned(owned, filename)
+            close_owned(self.files, filename)
 
     def family(self, family):
         self.begin(family + "-setup")
@@ -683,31 +813,44 @@ class Fixture:
         self.passed("flock-shared-shared-exclusive-conflict")
 
     def _cleanup(self):
-        """TERM and reap every live child, then close the leaf; record failures."""
+        """TERM and reap every live child, then close the leaf; record failures.
+
+        main calls this again if something ended the first call early. The
+        second call does only what is left, under the first call's deadline.
+        """
         # The production work alarm has a two-second cleanup reservation.
         # Never let that same handler interrupt cleanup and discard PID inventory.
         if self.scope == "same-guest-same-9p-mount":
             settle_signals()
-        errors = self.failures.errors
-        cleanup_deadline = time.monotonic() + 1.5
+        if self.cleanup_deadline is None:
+            self.cleanup_deadline = time.monotonic() + 1.5
+        live = [child for child in self.children if child.pid is not None and not child.reaped]
+        for child in live:
+            if not child.stopped:
+                self._stop(child)
+        for child in live:
+            try:
+                if not child.reap(self.cleanup_deadline) and not child.reaped:
+                    child.drain()
+            except OSError as failure:
+                self.failures.errors.append("reap cleanup failed: " + str(failure))
         for child in self.children:
-            if not child.reaped:
-                try:
-                    os.kill(child.pid, signal.SIGTERM)
-                    self.cleanup.append({"pid": child.pid, "term_sent": True})
-                except ProcessLookupError:
-                    pass
-                except OSError as failure:
-                    errors.append("TERM cleanup failed: " + str(failure))
-        for child in self.children:
-            if not child.reaped:
-                try:
-                    if not child.reap(cleanup_deadline) and not child.reaped:
-                        child.drain()
-                except OSError as failure:
-                    errors.append("reap cleanup failed: " + str(failure))
+            child.release()
+        close_owned(self.files, self.filename)
         if self.directory is not None:
-            close_fd(self.directory, "directory")
+            directory, self.directory = self.directory, None
+            close_fd(directory, "directory")
+        self.cleaned = True
+
+    def _stop(self, child):
+        try:
+            os.kill(child.pid, signal.SIGTERM)
+            child.stopped = True
+            self.cleanup.append({"pid": child.pid, "term_sent": True})
+        except ProcessLookupError:
+            pass
+        except OSError as failure:
+            self.failures.errors.append("TERM cleanup failed: " + str(failure))
 
     def run(self):
         check_abi()
@@ -727,48 +870,68 @@ class Fixture:
         return build_report(self.scope, self.failures, self)
 
     def uncertain_children(self):
-        return [child.pid for child in self.children if not child.reaped]
+        return [child.pid for child in self.children if child.pid is not None and not child.reaped]
+
+    def ended(self, how):
+        """The reaped workers whose wait status means how (worker_end)."""
+        return [child for child in self.children
+                if child.reaped and worker_end(child.status, child.stopped) == how]
+
+    def unanswered_workers(self):
+        """Workers that our TERM ended while it could hide their result."""
+        return [child.pid for child in self.ended("stopped") if child.unanswered]
 
     def worker_crashes(self):
         """Workers that ended in a way neither they nor our TERM explain."""
-        termed = {item["pid"] for item in self.cleanup if item.get("term_sent")}
-        return ["worker %d crash: wait status %d" % (item["pid"], item["status"])
-                for item in self.cleanup if "status" in item
-                and item["status"] not in (0, WORKER_FAILED << 8)
-                and not (item["pid"] in termed and item["status"] == signal.SIGTERM)]
+        return ["worker %d crash: wait status %d" % (child.pid, child.status)
+                for child in self.ended("crash")]
+
+
+def all_close_errors(fixture):
+    """Every failed close, with those only a worker's exit status still shows."""
+    known = [failed["descriptor"] for failed in CLOSE_ERRORS]
+    return CLOSE_ERRORS + [
+        {"descriptor": "worker %d" % child.pid, "errno": None, "error": "failed close, message lost"}
+        for child in (fixture.ended("close-failed") if fixture else [])
+        if not any(name.startswith("worker %d " % child.pid) for name in known)]
 
 
 def progress(fixture):
     """Every check is passed, unfinished (at most one) or not run."""
     checks = list(fixture.checks) if fixture else []
-    unfinished = fixture.unfinished if fixture else None
+    started = fixture.unfinished if fixture else None
+    unfinished = started if started not in checks else None
     return {"checks": checks, "check_unfinished": unfinished,
             "checks_not_run": [c for c in CHECKS if c not in checks and c != unfinished],
             "uncertain_children": fixture.uncertain_children() if fixture else [],
+            "unanswered_workers": fixture.unanswered_workers() if fixture else [],
             "preserved_leaf": fixture.leaf if fixture and fixture.created_leaf else None}
 
 
 def build_report(scope, failures, fixture=None, observed=None):
     """Build the report from whatever the run got to, even without a fixture."""
     errors, crashes = list(failures.errors), list(failures.crashes)
-    state = progress(fixture)
+    state, closes = progress(fixture), all_close_errors(fixture)
     cleanup = fixture.cleanup if fixture else []
+    if SIGNALS["first"] and SIGNALS["first"] not in errors:
+        # Something swallowed its exception, or it came as the signals settled.
+        errors.append(SIGNALS["first"])
     if not errors and (state["uncertain_children"] or any(
             item.get("status", 0) != 0 or item.get("term_sent") for item in cleanup)):
         errors.append("child cleanup/nonzero exit failure")
     crashes += fixture.worker_crashes() if fixture else []
-    if not (errors or crashes or CLOSE_ERRORS) and state["checks"] != list(CHECKS):
+    if not (errors or crashes or closes) and state["checks"] != list(CHECKS):
         crashes.append("probe crash: no error, but not every check passed")
     if not errors:
-        errors += crashes[:1] or ["close failed: %(descriptor)s: %(error)s" % c for c in CLOSE_ERRORS[:1]]
-    if crashes or CLOSE_ERRORS:
+        errors += crashes[:1] or ["close failed: %(descriptor)s: %(error)s" % c for c in closes[:1]]
+    if crashes or closes:
         outcome, code = "uncertain", EXIT_UNCERTAIN
     else:
         outcome, code = ("failed", EXIT_FAILED) if errors else ("passed", EXIT_PASSED)
     return {"protocol": PROTOCOL, "scope": scope, "passed": code == EXIT_PASSED,
             "outcome": outcome, "exit_code": code,
             "error": errors[0] if errors else None, "errors": errors, "crashes": crashes,
-            "close_errors": list(CLOSE_ERRORS), **state,
+            "close_errors": closes, **state,
             "events": fixture.events if fixture else [], "child_cleanup": cleanup,
             "transport_observed": observed,
             "limits": {"files": 2, "payload_bytes": 0, "concurrent_children": 2,
@@ -796,11 +959,12 @@ def encode_report(scope, failures, fixture, observed):
     except Exception as failure:
         problem = "probe crash while building the report: " + describe(failure)
         errors, crashes = failures.errors, failures.crashes + [problem]
+    closes = all_close_errors(fixture)
     reduced = {"protocol": PROTOCOL, "scope": scope, "passed": False, "outcome": "uncertain",
                "exit_code": EXIT_UNCERTAIN, "report_problem": problem[:500],
                "error": (errors or [problem])[0][:500],
                "errors": [e[:500] for e in errors[:4]], "crashes": [c[:500] for c in crashes[-4:]],
-               "close_errors": CLOSE_ERRORS[:16], "close_error_count": len(CLOSE_ERRORS),
+               "close_errors": closes[:16], "close_error_count": len(closes),
                **progress(fixture)}
     return json.dumps(reduced, sort_keys=True).encode(), EXIT_UNCERTAIN
 
@@ -810,11 +974,15 @@ def write_report(encoded, code):
 
     os.write bypasses Python's buffer, so no failed flush can come later. The
     alarm bounds a reader that stopped. A close or delayed write-back error on
-    the far side of stdout cannot be seen here.
+    the far side of stdout cannot be seen here. The caller may have left
+    SIGALRM blocked, so it is unblocked for this write only. settle_signals
+    ignored it first, which discards an old pending one, so that cannot end
+    the write at once. No close is left for it to look like an error of.
     """
     try:
         signal.signal(signal.SIGALRM, raising(TimeoutError, "report write deadline"))
         signal.setitimer(signal.ITIMER_REAL, REPORT_SECONDS)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
         rest = memoryview(encoded)
         while rest:
             rest = rest[os.write(1, rest):]
@@ -836,33 +1004,50 @@ def raising(kind, message):
     return handler
 
 
-INTERRUPTED = {"done": False}
+# first: the first handled signal, as its error text. No run with one passes,
+# even if library code swallowed the exception. raised: the last exception a
+# handler raised. settled: set once cleanup starts, when none raises any more.
+SIGNALS = {"first": None, "raised": None, "settled": False}
 
 
-def raise_once(kind, message):
-    """A handler that raises only if no signal has ended the run yet.
+def raise_signal(kind, message):
+    """Make a handler that raises, but never over an earlier signal's exception.
 
-    The first signal ends the run. A second one could otherwise raise while the
-    first is being recorded and lose the report (9r4).
+    While that exception is being handled, the run is already ending, and a
+    second one could lose its record or the report. If something swallowed it,
+    the run is still working, so a later signal raises again. Otherwise the
+    overall alarm would be lost.
     """
     def handler(*_):
-        if not INTERRUPTED["done"]:
-            INTERRUPTED["done"] = True
-            raise kind(message)
+        failure = kind(message)
+        SIGNALS["first"] = SIGNALS["first"] or describe(failure)
+        if not SIGNALS["settled"] and not being_handled(SIGNALS["raised"]):
+            SIGNALS["raised"] = failure
+            raise failure
     return handler
 
 
-def settle_signals():
-    """Stop the alarm and ignore TERM and INT; the rest of the run is bounded.
+def being_handled(failure):
+    """Is failure, or one raised while handling it, handled by any frame?"""
+    current = sys.exc_info()[1]
+    while current is not None and current is not failure:
+        current = current.__context__
+    return current is not None
 
-    Only the signals this probe already handles are touched. SIGKILL cannot be
-    handled, and SIGHUP and the others keep their defaults: they end the probe
-    without a report. Python already ignores SIGPIPE, so a broken pipe is EPIPE.
+
+def settle_signals():
+    """Stop the alarm and ignore the signals; the rest of the run is bounded.
+
+    One that arrived just before this is still noted in SIGNALS["first"], but
+    it is too late to raise. Only the signals this probe already handles are
+    touched. SIGKILL cannot be handled, and SIGHUP and the others keep their
+    defaults: they end the probe without a report. Python already ignores
+    SIGPIPE, so a broken pipe is EPIPE.
     """
-    INTERRUPTED["done"] = True
+    SIGNALS["settled"] = True
     signal.setitimer(signal.ITIMER_REAL, 0)
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    for signum in CHILD_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
 
 
 def read_request():
@@ -884,11 +1069,11 @@ def execute(run, owned, failures):
     started = time.monotonic()
     if len(sys.argv) != 1:
         raise Refused("no CLI options; one bounded JSON request on stdin")
-    signal.signal(signal.SIGALRM, raise_once(TimeoutError, "entrypoint deadline"))
-    signal.signal(signal.SIGTERM, raise_once(InterruptedError, "entrypoint terminated"))
+    signal.signal(signal.SIGALRM, raise_signal(TimeoutError, "entrypoint deadline"))
+    signal.signal(signal.SIGTERM, raise_signal(InterruptedError, "entrypoint terminated"))
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
-        # Still KeyboardInterrupt, but only once; an ignored SIGINT stays ignored.
-        signal.signal(signal.SIGINT, raise_once(KeyboardInterrupt, "entrypoint interrupted"))
+        # Still KeyboardInterrupt, but remembered; an ignored SIGINT stays ignored.
+        signal.signal(signal.SIGINT, raise_signal(KeyboardInterrupt, "entrypoint interrupted"))
     signal.setitimer(signal.ITIMER_REAL, ENTRY_SECONDS)
     request = read_request()
     budget = request["budgets"]
@@ -904,6 +1089,15 @@ def execute(run, owned, failures):
     run["fixture"] = Fixture(fd, request["run_id"], remaining + 2, budget["case_seconds"],
                              run["scope"], failures)
     run["fixture"].run()
+
+
+def finish(run, owned):
+    """Finish an interrupted cleanup, then close what is still open."""
+    if run["fixture"] is not None and not run["fixture"].cleaned:
+        run["fixture"]._cleanup()
+    close_proc_files("/proc file")
+    while owned:
+        close_fd(owned.pop(), "root")
 
 
 def main():
@@ -925,8 +1119,10 @@ def main():
         # It carries the failure it interrupted as __context__.
         settle_signals()
         failures.record(failure)
-    while owned:
-        close_fd(owned.pop(), "root")
+    try:
+        finish(run, owned)
+    except Exception as failure:
+        failures.record(failure)
     encoded, code = encode_report(run["scope"], failures, run["fixture"], run["observed"])
     return write_report(encoded, code)
 
