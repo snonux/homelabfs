@@ -12,24 +12,69 @@ import (
 	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
+// result encodes a planned outcome for the guest, issuing the capabilities
+// it carries into the session's grant table. 8q4: on any error every grant
+// issued during the call is removed again, so a refusal leaves the table as
+// it found it. The private path (prepareValidationResult) already ran on a
+// staged session copy it discards on error; the live path (finalizeResult)
+// works on the live session, where the ROOT/LOOKUP/CREATE/READDIR grants
+// used to stay behind when a later check (capacity, CREATE's handle, the
+// next issue) refused.
+//
+// Rolling back, rather than moving every check before the first issue, is
+// the one mechanism that covers issue's own errors too (NoSpace at the
+// capability limit, NameTooLong ancestry, randomness), which cannot be known
+// before issuing, and it keeps covering any check added later. The
+// successful path is unchanged: encodeResult issues in the same order and
+// encodes the same capabilities and entries.
 func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawMessage, error) {
-	var e error
-	if s.config.Validation != nil {
-		if string(out.Publication) != "null" {
-			return nil, fsapi.Unavailable
-		}
-	} else {
-		publication, err := Canonical(out.Publication)
-		if err != nil || validatePublication(publication) != nil {
-			return nil, fsapi.Unavailable
-		}
-		pub := publication.(map[string]any)
-		if text(pub["authority_hash"]) != b.Context.AuthorityHash {
-			return nil, fsapi.Stale
-		}
-		if protectedMutation(b.Call.Intent.Opcode) && (pub["result_ref"] == nil || !uintRange(pub["serial"], 1, ^uint64(0))) {
-			return nil, fsapi.Unavailable
-		}
+	issued := &resultGrants{s: s, b: b}
+	raw, err := s.encodeResult(b, out, issued)
+	if err != nil {
+		issued.rollback()
+	}
+	return raw, err
+}
+
+// resultGrants issues the grants of one result call and remembers their
+// tokens so that call can roll them back when it refuses.
+type resultGrants struct {
+	s      *Service
+	b      Binding
+	tokens []string
+}
+
+func (g *resultGrants) issue(a fsapi.Attr, kind string, rights uint32, handle fsapi.OpenHandle, path []ancestor) (Capability, error) {
+	cap, err := g.s.issue(g.b, a, kind, rights, handle, path)
+	if err == nil {
+		g.tokens = append(g.tokens, cap.Token)
+	}
+	return cap, err
+}
+
+// rollback deletes the remembered grants outright instead of releasing them
+// to tombstones: their tokens were never returned to the guest, so no
+// identity was handed out that a nonreuse tombstone must keep, and deleting
+// only lowers the checkpoint footprint issue admitted.
+func (g *resultGrants) rollback() {
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	ss := g.s.sessions[g.b.Context.Session]
+	if ss == nil {
+		return
+	}
+	for _, token := range g.tokens {
+		delete(ss.Grants, token)
+	}
+	g.tokens = nil
+}
+
+// encodeResult is result's body; it issues every grant through issued. 8q4
+// split it into the helpers below (publication check, OK-result encoding,
+// ancestry, capabilities, capacity) without changing their order.
+func (s *Service) encodeResult(b Binding, out Outcome, issued *resultGrants) (json.RawMessage, error) {
+	if err := s.checkPublication(b, out); err != nil {
+		return nil, err
 	}
 	if !out.Result.Code.Valid() || out.Result.Count < 0 || len(out.Result.Data) > 65536 {
 		return nil, fsapi.IO
@@ -43,96 +88,9 @@ func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawM
 	}
 	r := map[string]any{"code": resultCode, "count": uint64(out.Result.Count), "data": hex.EncodeToString(out.Result.Data), "attributes": nil, "capabilities": []any{}, "entries": []any{}, "capacity": nil, "publication": json.RawMessage(out.Publication)}
 	if out.Result.Code == fsapi.OK && out.DelegatedError == nil {
-		op := b.Call.Intent.Opcode
-		var a arguments
-		if e = json.Unmarshal(b.Call.Intent.Args, &a); e != nil {
-			return nil, e
+		if err := s.encodeOK(b, out, r, issued); err != nil {
+			return nil, err
 		}
-		var ancestors []ancestor
-		if oneOf(op, "LOOKUP", "CREATE", "MKDIR", "SYMLINK") {
-			parent := a.cap("parent")
-			s.mu.Lock()
-			g := s.sessions[b.Context.Session].Grants[parent.Token]
-			if g != nil {
-				ancestors = append(ancestors, g.Ancestors...)
-			}
-			s.mu.Unlock()
-			if g == nil || out.Result.Attr == nil {
-				return nil, fsapi.IO
-			}
-			ancestors = append(ancestors, ancestor{Parent: capObject(parent), Object: out.Result.Attr.Object, ObjectRevision: out.Result.Attr.Revision, EntryRevision: out.EntryRevision, Name: a.raw("name")})
-		}
-		if oneOf(op, "OPEN", "GETATTR", "TRUNCATE", "SETATTR") {
-			cap := a.cap("object")
-			s.mu.Lock()
-			g := s.sessions[b.Context.Session].Grants[cap.Token]
-			if g != nil {
-				ancestors = append(ancestors, g.Ancestors...)
-			}
-			s.mu.Unlock()
-		}
-		caps := []any{}
-		if out.Result.Attr != nil {
-			if e = out.Result.Attr.Validate(); e != nil {
-				return nil, e
-			}
-			r["attributes"] = wireAttr(*out.Result.Attr)
-		}
-		if oneOf(op, "ROOT", "LOOKUP", "CREATE", "MKDIR", "SYMLINK") {
-			if out.Result.Attr == nil {
-				return nil, fsapi.IO
-			}
-			kind := "PATH"
-			if op == "ROOT" {
-				kind = "ROOT"
-			}
-			cap, e := s.issue(b, *out.Result.Attr, kind, 63, 0, ancestors)
-			if e != nil {
-				return nil, e
-			}
-			caps = append(caps, cap)
-			if op == "ROOT" {
-				domain, e := s.issue(b, *out.Result.Attr, "DOMAIN", 0, 0, nil)
-				if e != nil {
-					return nil, e
-				}
-				caps = append(caps, domain)
-			}
-		}
-		if op == "OPEN" || op == "CREATE" {
-			if out.Result.Attr == nil || out.Result.Handle == 0 {
-				return nil, fsapi.IO
-			}
-			rights := uint32(32)
-			flags := a.flags()
-			if flags.Access != fsapi.WriteOnly {
-				rights |= 1
-			}
-			if flags.Access != fsapi.ReadOnly {
-				rights |= 2
-			}
-			cap, e := s.issue(b, *out.Result.Attr, "DESCRIPTION", rights, out.Result.Handle, ancestors)
-			if e != nil {
-				return nil, e
-			}
-			caps = append(caps, cap)
-		}
-		r["capabilities"] = caps
-		if op == "READDIR" {
-			entries, e := s.readdirEntries(b, a, out)
-			if e != nil {
-				return nil, e
-			}
-			r["entries"] = entries
-		}
-		if out.Result.Capacity != nil {
-			c := out.Result.Capacity
-			if c.ObjectsFree > c.Objects || c.BytesFree > c.Bytes {
-				return nil, fsapi.IO
-			}
-			r["capacity"] = map[string]any{"objects": c.Objects, "objects_free": c.ObjectsFree, "bytes": c.Bytes, "bytes_free": c.BytesFree}
-		}
-		s.finishLifetime(b, a)
 	} else {
 		r["count"] = uint64(0)
 		r["data"] = ""
@@ -143,6 +101,177 @@ func (s *Service) result(ctx context.Context, b Binding, out Outcome) (json.RawM
 	}
 	r["id"] = digest(raw)
 	return marshal(r)
+}
+
+// checkPublication checks the outcome's publication: none under validation,
+// otherwise a valid one under the binding's authority, with a result
+// reference and serial for a protected mutation.
+func (s *Service) checkPublication(b Binding, out Outcome) error {
+	if s.config.Validation != nil {
+		if string(out.Publication) != "null" {
+			return fsapi.Unavailable
+		}
+		return nil
+	}
+	publication, err := Canonical(out.Publication)
+	if err != nil || validatePublication(publication) != nil {
+		return fsapi.Unavailable
+	}
+	pub := publication.(map[string]any)
+	if text(pub["authority_hash"]) != b.Context.AuthorityHash {
+		return fsapi.Stale
+	}
+	if protectedMutation(b.Call.Intent.Opcode) && (pub["result_ref"] == nil || !uintRange(pub["serial"], 1, ^uint64(0))) {
+		return fsapi.Unavailable
+	}
+	return nil
+}
+
+// encodeOK fills r for a successful outcome: attributes, capabilities (in
+// PATH/ROOT, DOMAIN, DESCRIPTION order), READDIR entries and capacity, then
+// ends the lifetimes the call releases. Every grant goes through issued.
+func (s *Service) encodeOK(b Binding, out Outcome, r map[string]any, issued *resultGrants) error {
+	op := b.Call.Intent.Opcode
+	var a arguments
+	if e := json.Unmarshal(b.Call.Intent.Args, &a); e != nil {
+		return e
+	}
+	ancestors, e := s.resultAncestors(b, a, out)
+	if e != nil {
+		return e
+	}
+	if out.Result.Attr != nil {
+		if e = out.Result.Attr.Validate(); e != nil {
+			return e
+		}
+		r["attributes"] = wireAttr(*out.Result.Attr)
+	}
+	caps, e := resultCapabilities(op, a, out, ancestors, issued)
+	if e != nil {
+		return e
+	}
+	r["capabilities"] = caps
+	if op == "READDIR" {
+		entries, e := s.readdirEntries(b, a, out, issued)
+		if e != nil {
+			return e
+		}
+		r["entries"] = entries
+	}
+	if out.Result.Capacity != nil {
+		if r["capacity"], e = wireCapacity(*out.Result.Capacity); e != nil {
+			return e
+		}
+	}
+	s.finishLifetime(b, a)
+	return nil
+}
+
+// resultAncestors returns the ancestry a new PATH or DESCRIPTION grant
+// inherits: the parent's plus the new entry for LOOKUP/CREATE/MKDIR/SYMLINK
+// (IO when the parent grant or the attributes are missing), the object's
+// for OPEN/GETATTR/TRUNCATE/SETATTR.
+func (s *Service) resultAncestors(b Binding, a arguments, out Outcome) ([]ancestor, error) {
+	op := b.Call.Intent.Opcode
+	var ancestors []ancestor
+	if oneOf(op, "LOOKUP", "CREATE", "MKDIR", "SYMLINK") {
+		parent := a.cap("parent")
+		s.mu.Lock()
+		g := s.sessions[b.Context.Session].Grants[parent.Token]
+		if g != nil {
+			ancestors = append(ancestors, g.Ancestors...)
+		}
+		s.mu.Unlock()
+		if g == nil || out.Result.Attr == nil {
+			return nil, fsapi.IO
+		}
+		ancestors = append(ancestors, ancestor{Parent: capObject(parent), Object: out.Result.Attr.Object, ObjectRevision: out.Result.Attr.Revision, EntryRevision: out.EntryRevision, Name: a.raw("name")})
+	}
+	if oneOf(op, "OPEN", "GETATTR", "TRUNCATE", "SETATTR") {
+		cap := a.cap("object")
+		s.mu.Lock()
+		g := s.sessions[b.Context.Session].Grants[cap.Token]
+		if g != nil {
+			ancestors = append(ancestors, g.Ancestors...)
+		}
+		s.mu.Unlock()
+	}
+	return ancestors, nil
+}
+
+// resultCapabilities issues the call's capabilities in wire order: PATH (or
+// ROOT then DOMAIN) for ROOT/LOOKUP/CREATE/MKDIR/SYMLINK, then DESCRIPTION
+// for OPEN/CREATE. CREATE's handle check runs after its PATH grant, which
+// result rolls back on refusal (8q4).
+func resultCapabilities(op string, a arguments, out Outcome, ancestors []ancestor, issued *resultGrants) ([]any, error) {
+	caps := []any{}
+	if oneOf(op, "ROOT", "LOOKUP", "CREATE", "MKDIR", "SYMLINK") {
+		path, err := pathCapabilities(op, out, ancestors, issued)
+		if err != nil {
+			return nil, err
+		}
+		caps = append(caps, path...)
+	}
+	if op == "OPEN" || op == "CREATE" {
+		cap, err := descriptionCapability(a, out, ancestors, issued)
+		if err != nil {
+			return nil, err
+		}
+		caps = append(caps, cap)
+	}
+	return caps, nil
+}
+
+// pathCapabilities issues the PATH grant, or for ROOT the ROOT and DOMAIN
+// grants.
+func pathCapabilities(op string, out Outcome, ancestors []ancestor, issued *resultGrants) ([]any, error) {
+	if out.Result.Attr == nil {
+		return nil, fsapi.IO
+	}
+	kind := "PATH"
+	if op == "ROOT" {
+		kind = "ROOT"
+	}
+	cap, e := issued.issue(*out.Result.Attr, kind, 63, 0, ancestors)
+	if e != nil {
+		return nil, e
+	}
+	caps := []any{cap}
+	if op == "ROOT" {
+		domain, e := issued.issue(*out.Result.Attr, "DOMAIN", 0, 0, nil)
+		if e != nil {
+			return nil, e
+		}
+		caps = append(caps, domain)
+	}
+	return caps, nil
+}
+
+// descriptionCapability issues the DESCRIPTION grant of an opened handle,
+// with read and write rights from the open flags' access mode.
+func descriptionCapability(a arguments, out Outcome, ancestors []ancestor, issued *resultGrants) (Capability, error) {
+	if out.Result.Attr == nil || out.Result.Handle == 0 {
+		return Capability{}, fsapi.IO
+	}
+	rights := uint32(32)
+	flags := a.flags()
+	if flags.Access != fsapi.WriteOnly {
+		rights |= 1
+	}
+	if flags.Access != fsapi.ReadOnly {
+		rights |= 2
+	}
+	return issued.issue(*out.Result.Attr, "DESCRIPTION", rights, out.Result.Handle, ancestors)
+}
+
+// wireCapacity encodes a capacity, refusing (IO) free counts above their
+// totals. It runs after the call's grants were issued; result rolls them
+// back on refusal (8q4).
+func wireCapacity(c fsapi.Capacity) (any, error) {
+	if c.ObjectsFree > c.Objects || c.BytesFree > c.Bytes {
+		return nil, fsapi.IO
+	}
+	return map[string]any{"objects": c.Objects, "objects_free": c.ObjectsFree, "bytes": c.Bytes, "bytes_free": c.BytesFree}, nil
 }
 
 // ResultRefusal is a DEFINITE refusal of a planned outcome the bridge cannot
@@ -183,8 +312,10 @@ func DefiniteResultRefusal(err error) (fsapi.Errno, bool) {
 // readdirEntries encodes a READDIR page's entries, issuing one transient PATH
 // grant per entry under the listed directory's ancestry. checkReaddirPage
 // first refuses (IO, definite) a page the guest's hfs_iterate would reject;
-// Stale is returned when the listed directory's grant is gone.
-func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, error) {
+// Stale is returned when the listed directory's grant is gone. Entry grants
+// go through issued, so an issue error at entry i lets result roll back the
+// grants of entries 0..i-1 (8q4).
+func (s *Service) readdirEntries(b Binding, a arguments, out Outcome, issued *resultGrants) ([]any, error) {
 	cap := a.cap("object")
 	if err := checkReaddirPage(out, capObject(cap)); err != nil {
 		return nil, err
@@ -207,8 +338,9 @@ func (s *Service) readdirEntries(b Binding, a arguments, out Outcome) ([]any, er
 		path := append(append([]ancestor(nil), prefix...), ancestor{Parent: capObject(cap), Object: entry.Object, ObjectRevision: attr.Revision, EntryRevision: entry.Revision, Name: entry.Name})
 		// An issue error stays as it is: NoSpace has its own failed-plan
 		// projection, and the others (name/ancestry bounds, randomness,
-		// marshalling) are not among the checks 7q4 made definite.
-		g, e := s.issue(b, attr, "PATH", 63, 0, path)
+		// marshalling) are not among the checks 7q4 made definite. result
+		// rolls back the entry grants already issued (8q4).
+		g, e := issued.issue(attr, "PATH", 63, 0, path)
 		if e != nil {
 			return nil, e
 		}
