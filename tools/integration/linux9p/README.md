@@ -2611,7 +2611,8 @@ rather than from a guest patch. The series is unchanged.
   The harness has no background retirement, so released tickets kept
   holding capacity. Up to three misses are now tolerated with the committed bound of
   four (six forced misses passed with the bound temporarily raised to eight). Session 1's
-  recall runs afterwards and involves session 1 only.
+  recall runs afterwards and involves session 1 only. The retries alone were
+  not enough: see `aq4` at the end of this file.
 - `run.py --scenario both` runs one stage per scenario (19 stages that
   together select every test once), each under its own Go timeout. The
   default timeout is now 600 s; `cleanup` and `exit-cleanup` keep 900 s.
@@ -3879,4 +3880,150 @@ removed, `retry_advance_refused_stopped` fails, and with it forced true,
 `retry_advance_refused_unmoved` fails. The daemon,
 exporter and window are unchanged; the next candidate needs the kernel
 rebuilt.
+
+## `provider`'s nested WAIT missed lib9p's 1 s window in two ways (`aq4`)
+
+`TestControlledReceivedActualProviderProducer` failed twice in the xz3 r28
+build (see that evidence README). Both failed fixtures were still in `/tmp`,
+so their own ledgers show the order of events: lib9p's ledger (saved before
+every native candidate is written), the transport ledger, the view
+controller's ledger and the last admission observation. Times come from
+lib9p's saved deadline and the files' write times, converted with the
+offset between the wall and monotonic clocks, read at 22:59 (+02:00) on
+2026-11-29. The saved deadlines and the write times agree, and the kernel
+log shows no suspend between the failures and that reading.
+
+| | Combined run: "WAIT did not yield after actual backend EAGAIN" | Retry, attempt 4: "receipt missing after 4 attempts" |
+|---|---|---|
+| WAIT | guest cell 11, only poll 0 | guest cell 65, polls 0 and 1 |
+| Release and recall | none, in any ledger page | release (guest cell 66) saved 0.39 s after the WAIT was armed, recall and its EVENT saved after 0.89 s |
+| Last native request | started at least 1.71 s after arming | started at least 1.21 s after arming |
+
+- **First failure:** poll 0's EMPTY answer was read only after the deadline,
+  so lib9p ended the WAIT without a continuation poll. `nested` was false:
+  no release ran, so there was no recall and no EVENT. The previous WAIT
+  (guest cell 10) also got only one poll in its whole second.
+- **Second failure:** the release nested in the WAIT made its EVENT durable
+  before the deadline, but returned only after it. No poll was sent
+  after poll 1 (sent before the release), so the WAIT ended with poll 1's
+  EMPTY. The host still held the EVENT. The log only shows that the first
+  three attempts missed the window; their orders are not recorded, but each
+  one's recall was then completed (the domain fence reached 4).
+- **Common cause:** in both, lib9p's fixed 1 s deadline passed while the
+  single-threaded consumer had not done its next step. The second has a
+  harness cause of its own. The consumer joins lib9p's poll worker, because
+  its native I/O would share the consumer's stdio. Then only the WAIT's own
+  FETCH polls, and that FETCH cannot run while a nested command does. A
+  real exporter's worker keeps polling. The ledgers do not show why these
+  steps were slow, so host load is likely but not proven. r26 logged the
+  first message too, but its order was not checked.
+
+**Neither failure lost an EVENT or wakeup, and no product code changes.** In
+the first, no EVENT existed; in the second, the host still held it. That
+says nothing about other runs; see the gap below. The kernel, daemon,
+exporter and window are unchanged.
+
+**Fix (harness only):**
+- `POLL_WORKER` makes the consumer run one pass of lib9p's worker loop, with
+  the real `_wait_step`, in each yield of a nested command. lib9p's clock,
+  1 s limit and poll spacing are unchanged. Only these nested WAITs use it.
+- A missed first yield now uses the existing four attempts. It is accepted
+  only if lib9p sent exactly one poll and the WAIT lasted its full window.
+- The two halves of the old check are now separate and logged for every
+  attempt: `Nested` (the release ran inside the WAIT) and `Again`. `Again`
+  counts only the EAGAINs on the WAIT's own recall reads; the old counter
+  also counted the nested release's reads. The passing attempt needs the
+  real multipoll EVENT and both proofs.
+- After every miss, the last attempt included, the next WAIT must return
+  the release's EVENT, or the test fails with "EVENT was lost". A miss
+  whose release never ran has no EVENT yet, so the lease is released after
+  that WAIT. The test also fails with "EVENT was lost" on any poll that
+  gets EMPTY although it was sent once the host had published its answer
+  to the nested release (`Late`, checked when each poll reaches the host),
+  even if a later poll gets the EVENT. An EMPTY before the window ends also fails at once.
+- Each attempt logs a timeline (when each native cell reached the host and
+  when its answer was first delivered) and the longest gap between consumer
+  messages. They do not affect the result.
+- This test cannot see one gap: a poll that wrongly gets EMPTY after the
+  host saved the recall but before it published the release's answer, if a
+  later poll or WAIT then gets the EVENT. A separate test covers it, see
+  below.
+
+**The gap between saving the recall and publishing the answer:** VIEW_RELEASE
+and VIEW_POLL share the host's one control worker, which takes a command
+from execution to publication without a switch.
+- Normally no poll runs in between at all. The release also holds the
+  controller's lock across both of its saves (the recall, then its reply),
+  so even a poll on another worker would get WouldBlock and be retried.
+- A poll can run after the saves and before publication only if the release
+  is refused in between and retried. `CheckResponse` and `ReceiptEvidence`
+  (which signs a mapped answer) can refuse it with WouldBlock when the
+  controller's lock is busy.
+- `TestTransportPollBeforeReleaseAnswerGetsEvent` (`internal/viewcontrol`)
+  forces the `CheckResponse` case with the real controller, durable
+  transport and worker, and no timing. The rig's facts double takes the
+  controller's lock, so the real `CheckResponse` refuses the release once;
+  the double then refuses its retries until the poll is answered. The recall is on disk and the release
+  unanswered when the poll runs; the poll must return exactly the saved
+  EVENT, and again after the release's PENDING. With a temporary change
+  that gave that first poll an EMPTY, the test failed; the change was
+  reverted.
+- Read in the code, not tested: the controller keeps the EVENT until the
+  guest has acknowledged that phase, answers any poll below its sequence
+  with it, and drops it early only when it fences the session (polls then
+  get an error). lib9p polls until the WAIT's window ends. The guest sends
+  a new WAIT 10 ms after an EMPTY and moves `after_sequence` only when it
+  takes an EVENT. So a single wrong EMPTY could only delay an EVENT until
+  the next poll or WAIT. Losing it or delaying it forever would need
+  wrong EMPTYs every time, or a wrong `after_sequence`, and no path to
+  either was found.
+- Not covered: the same gap with the mapped protocol (minor 4, which the
+  guest uses) and a `ReceiptEvidence` refusal. `TestMappedWaitRetryReusesProtectedBase`
+  (`internal/guestbridge`) covers that retry only for a poll, with a
+  substituted producer and view provider. Also not covered are the guest
+  side of the gap, and a host crash or restart in it (`Recovery` answers
+  polls with an error, never EMPTY).
+
+**Tests** (`--scenario wait-window`, also a stage of `both`): the forced
+orders delay when real answers are delivered, or check that the host has
+answered poll 1. No message is dropped or faked, and no load is added.
+- Red first, with the old checks and no worker pass, at load about 4:
+  `ActualWaitFirstYieldMissed` failed with the first message, and
+  `ActualWaitReleaseOverrun` with three misses and the second message. Their
+  ledgers have the same pattern as the r28 ones, with the same guest cells,
+  polls and recall state.
+- Negative cases: no nested release (four misses, each followed by a
+  release whose EVENT the next WAIT receives), no backend EAGAIN, no poll
+  worker (the second order misses four times and the next WAIT returns the
+  EVENT each time), and an EVENT that is never
+  delivered (the WAITs ask for a later sequence, so the real host answers
+  EMPTY), with and without the poll worker. Each fails within four
+  attempts. After the worker-off case, a WAIT with the right sequence still
+  gets the EVENT. `WaitOutcome` checks the decisions in a table, among them
+  an EVENT after a late EMPTY, which the real host cannot be made to show.
+
+**Runs** on the final files, at nice 10 with two jobs, beside other work on
+the laptop. Passing runs do not show that the misses are gone; the
+forced-order tests are the main evidence.
+- `provider` passed three times, one run at a time, each on its first
+  attempt (1-minute load 9.85, 7.07 and 5.45 at the start).
+- `both` passed all 22 stages with no limit hit, `provider` again on its
+  first attempt (load 4.45 at the start, 3.55 at the end). An earlier
+  version passed 22 stages too. One more full run was stopped for the
+  zq3-r28 window and does not count.
+- `internal/viewcontrol`: the new test passed five times in a row. The
+  package passed in 332 s, and once with `-race` in 2167 s.
+- `go vet` and golangci-lint found nothing in `internal/viewcontrol` or in
+  `internal/controlledruntime` with this test file. The `build.py` and
+  runner Python tests passed.
+
+**Still open:** a miss can still happen with the worker on. One `provider`
+run, made before the timeline existed (load about 4), passed after its first
+attempt missed the window: only polls 0 and 1 were sent, both before the
+release, and the WAIT took 1.94 s. The next WAIT received the EVENT. Why
+poll 2 was not sent in time is unknown, because a passing run deletes its
+fixture. No later unforced run missed, so the timeline, which was added
+afterwards, does not explain it; for a later miss it shows at least which
+answer was late or whether the consumer stalled. Four misses in a row would
+still fail the test.
 

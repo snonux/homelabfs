@@ -42,6 +42,9 @@ type primitiveFacts struct {
 	// claims are each session's provider, which borrowedCall reads the
 	// resumed claim's ledger entry from.
 	claims map[string]*controlledvalidation.Provider
+	// onAuthorize, when set (under mu), runs at the start of every Authorize
+	// without mu, so it may take the controller's lock (aq4, releaseGate).
+	onAuthorize func(op string) error
 }
 type providerPrimitive struct {
 	expected controlledvalidation.Enrollment
@@ -141,6 +144,14 @@ func (p *primitiveFacts) CheckEnrollment(_ context.Context, e Enrollment) error 
 	return nil
 }
 func (p *primitiveFacts) Authorize(ctx context.Context, s guestbridge.Context, op string, raw json.RawMessage) error {
+	p.mu.Lock()
+	hook := p.onAuthorize
+	p.mu.Unlock()
+	if hook != nil {
+		if err := hook(op); err != nil {
+			return err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.deny || p.scopes[s.Session] != s {

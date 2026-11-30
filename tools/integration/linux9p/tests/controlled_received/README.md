@@ -95,15 +95,45 @@ across actual internal polls until the real controller EVENT arrives.
 session 0's WAIT: since task 784 a clean DOMAIN READ release recalls only its
 own domain, so another session's release no longer gives session 0 an event.
 Session 1's lease is released afterwards and only session 1 acknowledges that
-recall. lib9p ends one WAIT after 1 s (`_wait_step`); when the nested release
-is too slow for that window under load the WAIT legitimately ends EMPTY, and
-the test finishes that recall, releases the lease, retires the view
-(`VIEW_RETIRE`) and acquires a fresh lease, then retries, at most four
-attempts in all. Without the retirement a released lease kept holding
-capacity and the fourth ACQUIRE failed with `-ENOSPC`. With it, and the bound temporarily
-raised to eight for the check, six forced misses in a row still ended in a
-verified EVENT (review 1). With the committed bound of four, up to three
-misses are tolerated; a fourth fails with "receipt missing after 4 attempts". `--scenario dirty` releases session 0's EXCLUSIVE_DIRTY lease
+recall. lib9p ends one WAIT after 1 s (`_wait_step`), so on a slow host the
+WAIT can legitimately end EMPTY. The test retries such a miss, at most four
+attempts in all, and a fourth miss fails with "receipt missing after 4
+attempts" (aq4):
+
+* If poll 0's answer came too late, lib9p sends no poll 1 and the nested
+  release never runs. The test then releases the lease after the WAIT.
+* After every miss, also the last one, the next WAIT must return the
+  release's EVENT; otherwise the test fails with "EVENT was lost". The test
+  then finishes that recall, releases the lease, retires the view
+  (`VIEW_RETIRE`) and acquires a fresh lease. Without the retirement a
+  released lease kept holding capacity and the fourth ACQUIRE failed with
+  `-ENOSPC`. With it, and the bound temporarily raised to eight for the
+  check, six forced misses in a row still ended in a verified EVENT (bh4
+  review 1).
+
+Any other outcome fails at once, for example an EMPTY before 1 s, or an EMPTY
+for a poll sent once the host had answered the release (`Late`). The passing attempt must
+have both the nested release (`Nested`) and a real backend EAGAIN on the
+WAIT's own recall reads (`Again`); every attempt logs both. Each attempt also
+logs a timeline that does not affect the result: when each native cell
+reached the host and when its answer was first delivered, plus the longest
+gap between consumer messages.
+
+`POLL_WORKER ID SESSION 0|1` turns lib9p's poll worker pass off or on. The
+consumer joins the real worker thread, because its native I/O would share
+the consumer's stdio. With it on, every yield of a nested command runs one
+pass of the worker's loop with the real `_wait_step`, so the WAIT keeps
+polling during the nested release, as with a real exporter. lib9p's clock,
+1 s limit and poll spacing are unchanged. Only these nested WAITs turn it on.
+
+`--scenario wait-window` (aq4) forces the event orders of two recorded
+`provider` failures, without load, by delaying when real answers are
+delivered: poll 0's answer until the window has passed, and the release's
+answer until the window has passed. Its negative cases each leave out the
+nested release, the backend EAGAIN, the poll worker or the EVENT, and must
+fail within the attempt limit. A table test covers the check's decisions.
+
+`--scenario dirty` releases session 0's EXCLUSIVE_DIRTY lease
 through the complete production `hfs_lease_release` (`RELEASE_DONE`); that
 recall stays all-domain, so both sessions still take part. Once the release
 ticket is admitted (`RELEASE_READY`) the recall, `CLOSE_PENDING` and the drain
@@ -422,11 +452,12 @@ request's pending ALLOCATE (an earmark for FORGET and PROCESS_EXIT), cleared
 by a thread after 30 ms: every production caller must wait and the host must
 still see exactly one CALL each. run.py gives `cleanup` and `exit-cleanup`
 a 900 s Go test timeout (two subtests of about 35-80 s each plus setup on a
-two-CPU race build); the other scenarios get 600 s (bh4: one test has taken
+two-CPU race build), and `wait-window` too (three consumer builds and many
+whole WAIT windows); the other scenarios get 600 s (bh4: one test has taken
 up to 85 s on a loaded host, and `dirty` runs two).
 
 `--scenario both` (bh4) runs every `TestControlledReceivedActual*` test once,
-as one stage per scenario (`provider`, `passed-grant`, `advance`,
+as one stage per scenario (`provider`, `wait-window`, `passed-grant`, `advance`,
 `corruption`, `dirty`, `interleaving`, `allocate`, `gap`, `abandon`,
 `package`, `mixed`, `effected`, `readdir`, the six `terminal-*` groups, `cleanup`,
 `exit-cleanup`), each with its own Go timeout and the runner's 1200 s stage

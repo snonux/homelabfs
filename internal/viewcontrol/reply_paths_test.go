@@ -9,6 +9,7 @@ import (
 
 	"github.com/snonux/homelabfs/internal/fsapi"
 	"github.com/snonux/homelabfs/internal/guestbridge"
+	bolt "go.etcd.io/bbolt"
 )
 
 // These tests drive VIEW_ACK/VIEW_POLL through the real durable endpoint
@@ -115,6 +116,128 @@ func TestTransportViewAckRepliesSpecStatus(t *testing.T) {
 	if _, err = r.transportAttempt(0, "VIEW_ACK", stopped); !errors.Is(err, fsapi.IO) {
 		t.Fatalf("poisoned VIEW_ACK %v, want error reply", err)
 	}
+}
+
+// releaseGate keeps a VIEW_RELEASE unanswered after the controller saved its
+// recall (aq4). One worker runs both VIEW_RELEASE and VIEW_POLL, from
+// execution to publication, so a poll can run in between only if the release
+// is refused after the save and retried. The gate makes the controller's own
+// CheckResponse refuse it: CheckResponse authorizes the request first, and
+// the gate takes the controller's lock there, so its TryLock fails. The
+// release's next attempt gives the lock back, and the gate refuses every
+// attempt until open is closed. Only that one worker uses held.
+type releaseGate struct {
+	controller *Controller
+	refused    chan struct{} // closed once the gate holds the lock in CheckResponse
+	open       chan struct{}
+	taken      bool
+	held       bool
+}
+
+func (g *releaseGate) authorize(op string) error {
+	if op != "VIEW_RELEASE" {
+		return nil
+	}
+	if g.held {
+		g.held = false
+		g.controller.mu.Unlock()
+	}
+	if !g.taken {
+		if !g.controller.mu.TryLock() {
+			return nil // ExchangeView checks authorization again under its lock
+		}
+		if g.controller.state.Recall == nil {
+			g.controller.mu.Unlock()
+			return nil
+		}
+		g.taken, g.held = true, true
+		close(g.refused)
+		return nil
+	}
+	select {
+	case <-g.open:
+		return nil
+	default:
+		return fsapi.WouldBlock
+	}
+}
+
+// send writes one control command of domain i, without a reclaim and
+// without reading its answer.
+func (r *rig) send(i int, op string, payload any) guestbridge.Command {
+	r.t.Helper()
+	r.cells[i]++
+	raw, err := canonical(payload)
+	must(r.t, err)
+	protocol := guestbridge.ViewProtocol()
+	command := guestbridge.Command{Cell: r.cells[i], Context: r.scopes[i], Protocol: &protocol, Op: op, Payload: raw}
+	r.transportWrite(i, command)
+	return command
+}
+
+// receive reads the payload of a command that send wrote.
+func (r *rig) receive(i int, command guestbridge.Command) json.RawMessage {
+	r.t.Helper()
+	var envelope struct{ Payload json.RawMessage }
+	must(r.t, json.Unmarshal(r.transportRead(i, command), &envelope))
+	return envelope.Payload
+}
+
+// savedEvent reads domain i's recall event from the controller's ledger file.
+func (r *rig) savedEvent(i int) json.RawMessage {
+	r.t.Helper()
+	var saved ledger
+	must(r.t, r.controller.db.View(func(tx *bolt.Tx) error {
+		return json.Unmarshal(tx.Bucket([]byte(version)).Get([]byte("state")), &saved)
+	}))
+	if saved.Recall == nil {
+		r.t.Fatal("no recall in the saved ledger")
+	}
+	return saved.Recall.Events[r.scopes[i].Session]
+}
+
+// TestTransportPollBeforeReleaseAnswerGetsEvent (aq4) runs a poll after the
+// controller saved a release's recall and before the release is answered
+// (releaseGate). The poll must return exactly the saved EVENT: an EMPTY
+// there would be a lost or late wakeup. No timing is involved.
+func TestTransportPollBeforeReleaseAnswerGetsEvent(t *testing.T) {
+	r := newRig(t)
+	r.useDurableTransport()
+	_, granted := r.acquire(0, guestbridge.ViewAccess{Kind: "DOMAIN"}, "READ")
+	gate := &releaseGate{controller: r.controller, refused: make(chan struct{}), open: make(chan struct{})}
+	r.facts.mu.Lock()
+	r.facts.onAuthorize = gate.authorize
+	r.facts.mu.Unlock()
+	release := r.send(0, "VIEW_RELEASE", map[string]any{"request": r.controlTicket(0), "lease": granted.Lease})
+	select {
+	case <-gate.refused:
+	case <-time.After(answerBound):
+		t.Fatal("the release never reached CheckResponse with its recall saved")
+	}
+	saved := r.savedEvent(0)
+	pollOnce := func(when string) {
+		t.Helper()
+		poll := r.send(0, "VIEW_POLL", map[string]any{"domain": r.domains[0], "after_sequence": 0})
+		var reply struct {
+			Status string
+			Event  json.RawMessage
+		}
+		must(t, json.Unmarshal(r.receive(0, poll), &reply))
+		if reply.Status != "EVENT" || !equal(reply.Event, saved) {
+			t.Fatalf("poll %s: %s %s, want the saved EVENT %s", when, reply.Status, reply.Event, saved)
+		}
+	}
+	pollOnce("before the release's answer")
+	_, err := r.transport[0].Read(t.Context(), r.natives[0], r.natives[0].Endpoint.ResultNode, release.Cell*guestbridge.CellStride, guestbridge.HeaderBytes)
+	if !errors.Is(err, fsapi.WouldBlock) {
+		t.Fatalf("release read %v, want it still unanswered", err)
+	}
+	close(gate.open)
+	if reply := r.receive(0, release); status(reply) != "PENDING" {
+		t.Fatalf("release %s, want PENDING", reply)
+	}
+	// The EVENT stays until the guest acknowledges it.
+	pollOnce("after the release's answer")
 }
 
 func TestTransportViewPollControllerUnavailableIsErrorReply(t *testing.T) {

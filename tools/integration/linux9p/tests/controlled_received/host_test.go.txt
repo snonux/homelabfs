@@ -46,6 +46,37 @@ type receivedCarrier struct {
 	nativeAgain         int
 	nativeErrors        int  // definitive native read errors answered ERROR (bh4)
 	passReadErrors      bool // answer a native read's fsapi.IO with ERROR (bh4)
+
+	// aq4: when each native cell first reached the host and its answer was
+	// first delivered (waitTimeline), the longest gap between two messages
+	// from the consumer, and the real backend EAGAINs on recall reads, so on
+	// a WAIT's own polls.
+	written, delivered map[uint64]time.Time
+	lastMessage        time.Time
+	longestGap         time.Duration
+	recallAgain        int
+
+	// aq4: what noteLate tracks during one nested WAIT (nestedWait): the
+	// release's native cell, and the polls sent once the host answered it.
+	nestedWait  bool
+	releaseCell uint64
+	latePolls   int
+
+	// aq4: hooks of the forced-order and negative tests; zero everywhere
+	// else. They change only when a real answer is delivered, when the
+	// nested release starts, or which sequence a WAIT asks for: no request or
+	// response is dropped, changed or fabricated. holdRead answers a read
+	// AGAIN (not counted as a backend EAGAIN), and forceWait sets it for one
+	// nested WAIT. beforeRelease runs just before the nested release. With
+	// awaitRecall, recall reads wait for the real answer instead of getting
+	// EAGAIN. waitAfter is the after_sequence that wait sends. noPollWorker
+	// leaves the consumer's POLL_WORKER off.
+	noPollWorker  bool
+	holdRead      func(recall bool, cell uint64) bool
+	forceWait     func(base uint64) func(recall bool, cell uint64) bool
+	beforeRelease func(base uint64)
+	awaitRecall   bool
+	waitAfter     uint64
 }
 
 type receivedDiagnostics struct {
@@ -89,7 +120,7 @@ func startReceivedCarrierBudget(t *testing.T, r *sourceRig, backendOnly bool, bu
 	if _, err := os.Stat(consumer); err != nil {
 		t.Fatalf("missing actual C6 consumer: %v", err)
 	}
-	c := &receivedCarrier{t: t, rig: r, backendOnly: backendOnly, commands: map[uint64]guestbridge.Command{}, originals: map[string][]byte{}, responses: map[uint64][]byte{}}
+	c := &receivedCarrier{t: t, rig: r, backendOnly: backendOnly, commands: map[uint64]guestbridge.Command{}, originals: map[string][]byte{}, responses: map[uint64][]byte{}, written: map[uint64]time.Time{}, delivered: map[uint64]time.Time{}}
 	c.cmd = exec.CommandContext(t.Context(), consumer)
 	ledger := r.temporary()
 	require(t, os.Chmod(ledger, 0700))
@@ -140,6 +171,9 @@ func (c *receivedCarrier) number(s string) uint64 {
 func (c *receivedCarrier) readUntil(id uint64, startup bool) (int, []byte) {
 	c.t.Helper()
 	for c.reader.Scan() {
+		now := time.Now()
+		c.longestGap = max(c.longestGap, now.Sub(c.lastMessage))
+		c.lastMessage = now
 		fields := strings.Fields(c.reader.Text())
 		if len(fields) == 1 && fields[0] == "READY" && startup {
 			return 0, nil
@@ -236,6 +270,10 @@ func (c *receivedCarrier) nativeWrite(fields []string) {
 		c.t.Fatal("actual native retry changed immutable request bytes")
 	}
 	c.commands[frame.Cell] = command
+	if _, ok := c.written[frame.Cell]; !ok {
+		c.written[frame.Cell] = time.Now()
+		c.noteLate(frame.Cell, command)
+	}
 	n, err := c.rig.mappingTransport.Write(c.t.Context(), c.rig.native, c.rig.native.Endpoint.CommandNode, offset, raw)
 	if err != nil {
 		c.write("ERROR")
@@ -261,9 +299,19 @@ func (c *receivedCarrier) nativeRead(fields []string) {
 	} else if fields[1] != "11" {
 		c.t.Fatal("unknown native fd")
 	}
+	if c.holdRead != nil && c.holdRead(fields[1] == "12", offset/guestbridge.CellStride) {
+		c.write("AGAIN")
+		return
+	}
+	if c.awaitRecall && fields[1] == "12" {
+		c.awaitAnswer(offset / guestbridge.CellStride)
+	}
 	raw, err := c.rig.mappingTransport.Read(c.t.Context(), c.rig.native, node, offset, uint32(count))
 	if errors.Is(err, fsapi.WouldBlock) {
 		c.nativeAgain++
+		if fields[1] == "12" {
+			c.recallAgain++
+		}
 		c.write("AGAIN")
 		return
 	}
@@ -277,6 +325,9 @@ func (c *receivedCarrier) nativeRead(fields []string) {
 		return
 	}
 	require(c.t, err)
+	if cell := offset / guestbridge.CellStride; c.delivered[cell].IsZero() {
+		c.delivered[cell] = time.Now()
+	}
 	if offset%guestbridge.CellStride == guestbridge.HeaderBytes {
 		c.responses[offset/guestbridge.CellStride] = bytes.Clone(raw)
 	}
@@ -396,14 +447,75 @@ func receivedRecallPhases(c *receivedCarrier, session int, domain guestbridge.Ca
 // receivedMultipollAttempts bounds receivedMultipollEvent's retries.
 const receivedMultipollAttempts = 4
 
-// receivedMultipollEvent proves that session 0's WAIT retains the exact
+// receivedMultipollEvent is receivedTryMultipollEvent for tests that need
+// its proof: any error fails the test.
+func receivedMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) {
+	t.Helper()
+	if err := receivedTryMultipollEvent(t, c, domain); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// receivedTryMultipollEvent proves that session 0's WAIT retains the exact
 // prior EMPTY Ack across actual internal polls until the recall EVENT of a
 // release nested in that WAIT arrives. lib9p bounds one WAIT to 1 s
-// (hfs9p.c _wait_step); under -race, ASan and a loaded host the nested
-// release alone has taken 0.3-0.7 s, so the event can miss that window and
-// the WAIT legitimately ends EMPTY (bh4). Such an attempt finishes its
-// recall, releases the lease, retires the view and takes a fresh lease, then
-// tries again. Only the multipoll EVENT itself is verified, never an EMPTY.
+// (hfs9p.c _wait_step). Under -race, ASan and a slow host that window can
+// pass first, and the WAIT then legitimately ends EMPTY (bh4, aq4). Such a
+// miss is retried, at most receivedMultipollAttempts attempts in all.
+//
+// How a retry is kept from hiding a lost EVENT (aq4):
+//   - A miss without a nested release (the first yield came too late) sent no
+//     release, so no recall and no EVENT existed. The lease is then released
+//     after the WAIT.
+//   - After every miss, also on the last attempt, the next WAIT must receive
+//     that release's EVENT (receivedMissedEvent).
+//   - judge refuses everything else, such as an EMPTY before the window ended
+//     or an EMPTY for a poll sent once the host had answered the release.
+//
+// This test cannot see one case: a poll sent after the host saved the recall
+// but before it published the release's answer, if it wrongly got EMPTY and
+// a later poll or the next WAIT got the EVENT. viewcontrol's
+// TestTransportPollBeforeReleaseAnswerGetsEvent forces that case.
+//
+// Only the multipoll EVENT itself is verified, never an EMPTY, and the
+// passing attempt must have the nested release and a real backend EAGAIN.
+func receivedTryMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) error {
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		empty := c.wait(domain)
+		if receivedWaitStatus(t, empty) != "EMPTY" {
+			return fmt.Errorf("initial actual WAIT must expire EMPTY: %s", empty)
+		}
+		event, outcome := receivedNestedReleaseWait(t, c, domain)
+		done, err := outcome.judge()
+		if err != nil {
+			return err
+		}
+		if done {
+			t.Logf("attempt %d: %+v", attempt, outcome)
+			verifyReceivedWait(t, c, 0, empty, event)
+			return nil
+		}
+		t.Logf("attempt %d missed the 1 s WAIT window: %+v", attempt, outcome)
+		if !outcome.Nested {
+			if reply := receivedWaitStatus(t, c.action("RELEASE_START", 0, "", 0)); reply != "PENDING" {
+				return fmt.Errorf("release after the missed first yield did not start a recall: %s", reply)
+			}
+		}
+		if err := receivedMissedEvent(t, c, domain); err != nil {
+			return err
+		}
+		if attempt == receivedMultipollAttempts {
+			return fmt.Errorf("actual multipoll EVENT receipt missing after %d attempts, last %+v: %s", attempt, outcome, event)
+		}
+	}
+}
+
+// receivedMissedEvent takes over the recall of the release of a missed
+// attempt, nested or sent after the WAIT. The host keeps the EVENT until session 0
+// acknowledges it and answers every poll below its sequence with it, so the
+// next WAIT's first poll must return it: an EMPTY means the EVENT was lost.
+// Then the recall is finished and the lease replaced for the next attempt.
 //
 // VIEW_RETIRE is required: a released lease's tickets still hold mount
 // capacity until the view retirement retires them (observed behaviour; the
@@ -413,61 +525,390 @@ const receivedMultipollAttempts = 4
 // review 1). With it, and the bound temporarily raised to eight for the
 // check, six forced misses in a row (a 1.2 s sleep before the nested
 // release) still ended in a verified EVENT on the seventh attempt. The
-// committed bound is four attempts, so up to three misses are tolerated; it only caps how long a host too loaded
-// for the 1 s window is retried.
-func receivedMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) {
+// committed bound of four attempts only caps how long a host too slow for the
+// 1 s window is retried.
+func receivedMissedEvent(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) error {
 	t.Helper()
-	for attempt := 1; ; attempt++ {
-		empty := c.run(0, true, "VIEW_WAIT", map[string]any{"domain": domain, "after_sequence": 0})
-		if receivedWaitStatus(t, empty) != "EMPTY" {
-			t.Fatalf("initial actual WAIT must expire EMPTY: %s", empty)
-		}
-		event := receivedNestedReleaseWait(t, c, domain)
-		if receivedWaitStatus(t, event) == "EVENT" {
-			verifyReceivedWait(t, c, 0, empty, event)
-			return
-		}
-		if attempt == receivedMultipollAttempts {
-			t.Fatalf("actual multipoll EVENT receipt missing after %d attempts: %s", attempt, event)
-		}
-		t.Logf("attempt %d: the nested release's EVENT missed the 1 s WAIT window; finishing that recall and retrying", attempt)
-		receivedRecallPhases(c, 0, domain, true)
-		c.action("RELEASE_DONE", 0, "", 0)
-		c.action("VIEW_RETIRE", 0, "", 0)
-		c.action("ACQUIRE", 0, "", 0)
+	event := c.wait(domain)
+	if receivedWaitStatus(t, event) != "EVENT" {
+		return fmt.Errorf("the release's EVENT was lost: the next WAIT returned %s", event)
 	}
+	receivedReplaceLease(c, domain)
+	return nil
+}
+
+// receivedReplaceLease finishes the recall of session 0's release, whose STOPPED event was already received, and takes a fresh lease.
+func receivedReplaceLease(c *receivedCarrier, domain guestbridge.Capability) {
+	c.t.Helper()
+	receivedRecallPhases(c, 0, domain, false)
+	c.action("RELEASE_DONE", 0, "", 0)
+	c.action("VIEW_RETIRE", 0, "", 0)
+	c.action("ACQUIRE", 0, "", 0)
+}
+
+// wait runs one WAIT of session 0. waitAfter is 0 outside the lost-EVENT
+// negatives.
+func (c *receivedCarrier) wait(domain guestbridge.Capability) []byte {
+	c.t.Helper()
+	return c.run(0, true, "VIEW_WAIT", map[string]any{"domain": domain, "after_sequence": c.waitAfter})
+}
+
+// noteLate records the nested release's cell and counts the WAIT's polls
+// that are sent once the host has answered it (receivedWaitOutcome.Late).
+func (c *receivedCarrier) noteLate(cell uint64, command guestbridge.Command) {
+	c.t.Helper()
+	switch {
+	case !c.nestedWait:
+	case command.Op == "VIEW_RELEASE":
+		c.releaseCell = cell
+	case command.Delegation.GuestOp == "VIEW_WAIT" && c.releaseCell != 0:
+		if c.answered(c.rig.native.Endpoint.ResultNode, c.releaseCell) {
+			c.latePolls++
+		}
+	}
+}
+
+// receivedWaitOutcome is what one nested WAIT showed. Nested and Again are
+// the two proofs a passing attempt needs. The old check combined them, so a
+// failure did not say which one was missing, and its EAGAIN counter also
+// counted the nested release's reads (aq4).
+type receivedWaitOutcome struct {
+	Status  string
+	Nested  bool          // the release ran in one of the WAIT's yields
+	Reply   string        // the nested release's status
+	Again   int           // real backend EAGAINs on the WAIT's own recall reads
+	Polls   int           // native polls the WAIT sent
+	Late    int           // of those, polls sent once the host had answered the release
+	Elapsed time.Duration // from just before the WAIT was sent
+}
+
+// judge reports whether the WAIT delivered the proven multipoll EVENT (true)
+// or missed lib9p's window (false, retryable). An error is final: a proof is
+// missing, or an EMPTY that the window does not explain.
+//
+// Late is the lost-wakeup check. The host saves the recall with its EVENT
+// before it answers the release PENDING (viewcontrol beginRecall), and
+// contention makes a poll wait (WouldBlock), never EMPTY. So a poll sent
+// once that answer is published must get the EVENT. Every poll but a WAIT's
+// last was answered EMPTY, so with an EVENT only one late poll is allowed,
+// and with an EMPTY none.
+func (o receivedWaitOutcome) judge() (bool, error) {
+	switch {
+	case o.Nested && o.Reply != "PENDING":
+		return false, fmt.Errorf("nested release did not start a recall: %+v", o)
+	case o.Late > 1 || o.Late == 1 && o.Status == "EMPTY":
+		return false, fmt.Errorf("EVENT was lost: a poll sent once the host had answered the nested release got EMPTY: %+v", o)
+	case o.Status == "EVENT" && (!o.Nested || o.Again == 0):
+		return false, fmt.Errorf("WAIT returned an EVENT without its proof (nested=%t, backend EAGAIN=%d): %+v", o.Nested, o.Again, o)
+	case o.Status == "EVENT":
+		return true, nil
+	case o.Status != "EMPTY":
+		return false, fmt.Errorf("unexpected WAIT status: %+v", o)
+	case o.Elapsed < receivedWaitWindow-time.Millisecond: // lib9p counts whole milliseconds
+		return false, fmt.Errorf("WAIT ended EMPTY before its 1 s window: %+v", o)
+	case !o.Nested && o.Polls != 1:
+		return false, fmt.Errorf("WAIT sent a continuation poll but never yielded: %+v", o)
+	}
+	return false, nil
 }
 
 // receivedNestedReleaseWait runs session 0's WAIT and, at its first
 // scheduling yield after a continuation poll was sent (the reclaim poll was
 // answered EMPTY), releases session 0's lease through the actual control
-// path. It returns the WAIT's response.
-func receivedNestedReleaseWait(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) []byte {
+// path. POLL_WORKER keeps lib9p's real poll step running while that release
+// waits for its reply, as a real exporter's worker does. Without it no poll
+// could be sent during the release, so a release that outlasted the window
+// left no poll that could see its EVENT (aq4). It returns the WAIT's response and outcome.
+func receivedNestedReleaseWait(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) ([]byte, receivedWaitOutcome) {
 	t.Helper()
-	before := c.nativeAgain
-	waitBase := uint64(0)
+	base := uint64(0)
 	for cell := range c.commands {
-		waitBase = max(waitBase, cell)
+		base = max(base, cell)
 	}
-	nested := false
+	var outcome receivedWaitOutcome
+	again := c.recallAgain
 	c.yields = func(_ uint64) {
-		for cell, command := range c.commands {
-			if cell > waitBase && command.Context == c.rig.scope && command.Delegation.GuestOp == "VIEW_WAIT" && command.Delegation.PollIndex >= 1 {
-				nested = true
-				break
-			}
+		if len(c.waitLegs(base)) < 2 {
+			return
 		}
-		if nested {
-			c.yields = nil
-			c.action("RELEASE_START", 0, "", 0)
+		c.yields = nil
+		if c.beforeRelease != nil {
+			c.beforeRelease(base)
+		}
+		outcome.Nested = true
+		outcome.Reply = receivedWaitStatus(t, c.action("RELEASE_START", 0, "", 0))
+	}
+	if !c.noPollWorker {
+		c.action("POLL_WORKER", 0, "1", 0)
+	}
+	if c.forceWait != nil {
+		c.holdRead = c.forceWait(base)
+	}
+	c.nestedWait, c.releaseCell, c.latePolls = true, 0, 0
+	start := time.Now()
+	c.lastMessage, c.longestGap = start, 0
+	event := c.wait(domain)
+	outcome.Elapsed = time.Since(start)
+	t.Log(c.waitTimeline(base, start))
+	c.yields, c.holdRead, c.nestedWait = nil, nil, false
+	if !c.noPollWorker {
+		c.action("POLL_WORKER", 0, "0", 0)
+	}
+	outcome.Status = receivedWaitStatus(t, event)
+	outcome.Again = c.recallAgain - again
+	outcome.Polls, outcome.Late = len(c.waitLegs(base)), c.latePolls
+	return event, outcome
+}
+
+// receivedWaitWindow is lib9p's fixed bound on one VIEW_WAIT (hfs9p.c:
+// e->deadline = _now() + 1000). It only measures; nothing sets the bound.
+const receivedWaitWindow = time.Second
+
+// waitLegs lists, in order, session 0's native polls of a VIEW_WAIT sent
+// after native cell base.
+func (c *receivedCarrier) waitLegs(base uint64) []uint64 {
+	var legs []uint64
+	for cell, command := range c.commands {
+		if cell > base && command.Context == c.rig.scope && command.Delegation.GuestOp == "VIEW_WAIT" {
+			legs = append(legs, cell)
 		}
 	}
-	event := c.run(0, true, "VIEW_WAIT", map[string]any{"domain": domain, "after_sequence": 0})
-	c.yields = nil
-	if !nested || c.nativeAgain <= before {
-		t.Fatal("WAIT did not yield after actual backend EAGAIN")
+	slices.Sort(legs)
+	return legs
+}
+
+// waitTimeline lists, for the log only, every native cell sent after base:
+// when it reached the host and when its answer was first delivered, in
+// milliseconds from start ("never" if it was not), and the longest gap
+// between consumer messages. A late delivery points at the host and a long
+// gap at the consumer; both also include the time the harness itself took.
+func (c *receivedCarrier) waitTimeline(base uint64, start time.Time) string {
+	var cells []uint64
+	for cell := range c.commands {
+		if cell > base {
+			cells = append(cells, cell)
+		}
 	}
-	return event
+	slices.Sort(cells)
+	var line strings.Builder
+	fmt.Fprintf(&line, "timeline (longest consumer gap %d ms):", c.longestGap.Milliseconds())
+	for _, cell := range cells {
+		delivered := "never"
+		if at := c.delivered[cell]; !at.IsZero() {
+			delivered = fmt.Sprintf("%d", at.Sub(start).Milliseconds())
+		}
+		command := c.commands[cell]
+		fmt.Fprintf(&line, " %s/%d sent %d delivered %s;", command.Op, command.Delegation.PollIndex, c.written[cell].Sub(start).Milliseconds(), delivered)
+	}
+	return line.String()
+}
+
+// windowPassed reports whether lib9p's deadline for the WAIT sent after base
+// has passed. lib9p sets the deadline before it writes poll 0, so one window
+// after that write reached the host the deadline is over, whatever the load.
+func (c *receivedCarrier) windowPassed(base uint64) bool {
+	legs := c.waitLegs(base)
+	return len(legs) > 0 && time.Since(c.written[legs[0]]) >= receivedWaitWindow
+}
+
+// forceLateFirst forces the event order of aq4's first failure in the first
+// `misses` nested WAITs. That run's own ledgers show it: poll 0 answered
+// EMPTY, its answer read only after the deadline, no poll 1, no release and
+// no recall. Holding the delivery of poll 0's real answer makes it so.
+func (c *receivedCarrier) forceLateFirst(misses int) {
+	c.forceWait = func(base uint64) func(bool, uint64) bool {
+		if misses--; misses < 0 {
+			return nil
+		}
+		return func(recall bool, cell uint64) bool {
+			return recall && cell > base && !c.windowPassed(base)
+		}
+	}
+}
+
+// forceLateRelease forces the event order of aq4's second failure in every
+// nested WAIT. That run's own ledgers show it: poll 1 sent and answered
+// EMPTY before the recall, its answer not yet read, then the release nested
+// in the WAIT, which made the recall EVENT durable but returned only after
+// the WAIT's deadline. Holding the delivery of the release's real answer
+// until the window has passed makes it so; the release itself runs.
+func (c *receivedCarrier) forceLateRelease() {
+	c.beforeRelease = func(base uint64) {
+		legs := c.waitLegs(base)
+		c.awaitAnswer(legs[len(legs)-1])
+	}
+	c.forceWait = func(base uint64) func(bool, uint64) bool {
+		return func(recall bool, cell uint64) bool {
+			return !recall && cell > base && c.commands[cell].Op == "VIEW_RELEASE" && !c.windowPassed(base)
+		}
+	}
+}
+
+// answered reports whether the host has answered a native cell on node. It
+// reads only the answer's header, which lib9p reads again itself. Any error
+// but WouldBlock counts as answered: the cell is no longer waiting, and a
+// refused answer still fails lib9p's own read.
+func (c *receivedCarrier) answered(node, cell uint64) bool {
+	_, err := c.rig.mappingTransport.Read(c.t.Context(), c.rig.native, node, cell*guestbridge.CellStride, guestbridge.HeaderBytes)
+	return !errors.Is(err, fsapi.WouldBlock)
+}
+
+// awaitAnswer waits, at most 5 s, until the host has answered a native poll.
+func (c *receivedCarrier) awaitAnswer(cell uint64) {
+	c.t.Helper()
+	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(time.Millisecond) {
+		if c.answered(c.rig.native.Endpoint.RecallNode, cell) {
+			return
+		}
+	}
+	c.t.Fatalf("native poll %d not answered within 5 s", cell)
+}
+
+// TestControlledReceivedActualWaitFirstYieldMissed (aq4) forces the order of
+// the first failure (forceLateFirst) once: lib9p ends that WAIT EMPTY at its
+// deadline without a continuation poll, so nothing is released in it. The
+// next attempt must still receive the real multipoll EVENT.
+func TestControlledReceivedActualWaitFirstYieldMissed(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	domains := receivedProviderSetup(t, c)
+	c.forceLateFirst(1)
+	receivedMultipollEvent(t, c, domains[0])
+	receivedRecallPhases(c, 0, domains[0], false)
+	c.close()
+}
+
+// TestControlledReceivedActualWaitReleaseOverrun (aq4) forces the order of
+// the second failure (forceLateRelease) in every attempt: each nested
+// release returns only after the WAIT's deadline. The real EVENT must still
+// arrive in that WAIT, from a poll sent while the release was running.
+func TestControlledReceivedActualWaitReleaseOverrun(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	domains := receivedProviderSetup(t, c)
+	c.forceLateRelease()
+	receivedMultipollEvent(t, c, domains[0])
+	receivedRecallPhases(c, 0, domains[0], false)
+	c.close()
+}
+
+// TestControlledReceivedActualWaitNegatives (aq4) leaves out one proof of
+// receivedTryMultipollEvent at a time; each must fail within the attempt
+// limit. The lost-EVENT cases run last, because the last one's recall stays
+// open.
+func TestControlledReceivedActualWaitNegatives(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	domain := receivedProviderSetup(t, c)[0]
+	exhausted := fmt.Sprintf("missing after %d attempts", receivedMultipollAttempts)
+
+	// The nested release never runs: every attempt misses its first yield.
+	// Only the release after each WAIT is sent, and the next WAIT, also
+	// after the last attempt, receives its EVENT.
+	before := c.releases()
+	c.forceLateFirst(receivedMultipollAttempts)
+	receivedMultipollFails(t, c, domain, "no nested release", exhausted, "Nested:false", "Polls:1")
+	if sent := c.releases() - before; sent < receivedMultipollAttempts {
+		t.Fatalf("%d releases after %d missed first yields", sent, receivedMultipollAttempts)
+	}
+
+	// The WAIT never sees a backend EAGAIN: its reads wait for the host's
+	// real answer. The EVENT is real and the release ran, but that is not
+	// enough. The release's own reads must not count.
+	c.forceWait, c.awaitRecall = nil, true
+	receivedMultipollFails(t, c, domain, "no backend EAGAIN", "without its proof", "nested=true", "backend EAGAIN=0")
+	c.awaitRecall = false
+	receivedReplaceLease(c, domain)
+
+	// The EVENT never arrives in the WAIT: without the poll worker, the
+	// second failure's order misses the window in every attempt. After each
+	// miss, the last one included, the next WAIT receives the EVENT; if it
+	// did not, the error would be "EVENT was lost" instead.
+	c.noPollWorker = true
+	c.forceLateRelease()
+	receivedMultipollFails(t, c, domain, "no poll worker", exhausted, "Nested:true", "Polls:2")
+
+	// The EVENT is never delivered: the WAITs ask for a later sequence, as a
+	// guest would that wrongly took it as received, so the real host answers
+	// EMPTY. Still without the poll worker, the attempt is a window miss
+	// that a retry must not hide: the next WAIT has no EVENT either. With
+	// the right sequence, the host still has the EVENT.
+	c.waitAfter = 1 << 40
+	receivedMultipollFails(t, c, domain, "lost EVENT, next WAIT", "EVENT was lost: the next WAIT")
+	c.waitAfter = 0
+	require(t, receivedMissedEvent(t, c, domain))
+
+	// With the poll worker, a poll sent during the held release gets EMPTY
+	// as well. Usually the host has answered the release by then, and judge
+	// refuses the attempt itself. If that answer takes longer than the
+	// window, the next WAIT fails instead.
+	c.noPollWorker, c.waitAfter = false, 1<<40
+	receivedMultipollFails(t, c, domain, "lost EVENT, poll", "EVENT was lost")
+	c.close()
+}
+
+// receivedMultipollFails requires receivedTryMultipollEvent to fail with an
+// error that contains every one of want.
+func receivedMultipollFails(t *testing.T, c *receivedCarrier, domain guestbridge.Capability, name string, want ...string) {
+	t.Helper()
+	start := time.Now()
+	err := receivedTryMultipollEvent(t, c, domain)
+	if err == nil {
+		t.Fatalf("%s: passed without its proof", name)
+	}
+	for _, text := range want {
+		if !strings.Contains(err.Error(), text) {
+			t.Fatalf("%s: error lacks %q: %v", name, text, err)
+		}
+	}
+	t.Logf("%s refused after %s: %.300s", name, time.Since(start).Round(time.Millisecond), err)
+}
+
+// releases counts the VIEW_RELEASE commands sent so far.
+func (c *receivedCarrier) releases() (n int) {
+	for _, command := range c.commands {
+		if command.Op == "VIEW_RELEASE" {
+			n++
+		}
+	}
+	return n
+}
+
+// TestControlledReceivedWaitOutcome (aq4) covers judge's decisions, among
+// them a late EMPTY before an EVENT, which a real host cannot be made to show.
+func TestControlledReceivedWaitOutcome(t *testing.T) {
+	pass := receivedWaitOutcome{Status: "EVENT", Nested: true, Reply: "PENDING", Again: 1, Polls: 3, Elapsed: time.Millisecond}
+	miss := receivedWaitOutcome{Status: "EMPTY", Nested: true, Reply: "PENDING", Again: 1, Polls: 2, Elapsed: receivedWaitWindow}
+	first := receivedWaitOutcome{Status: "EMPTY", Polls: 1, Elapsed: receivedWaitWindow}
+	with := func(o receivedWaitOutcome, change func(*receivedWaitOutcome)) receivedWaitOutcome {
+		change(&o)
+		return o
+	}
+	for _, tc := range []struct {
+		name    string
+		outcome receivedWaitOutcome
+		done    bool
+		err     string
+	}{
+		{"proven EVENT", pass, true, ""},
+		{"release missed the window", miss, false, ""},
+		{"first yield missed the window", first, false, ""},
+		{"EVENT without a nested release", with(pass, func(o *receivedWaitOutcome) { o.Nested, o.Reply = false, "" }), false, "nested=false, backend EAGAIN=1"},
+		{"EVENT without a backend EAGAIN", with(pass, func(o *receivedWaitOutcome) { o.Again = 0 }), false, "nested=true, backend EAGAIN=0"},
+		{"EVENT from a late poll", with(pass, func(o *receivedWaitOutcome) { o.Late = 1 }), true, ""},
+		{"EMPTY for a late poll", with(miss, func(o *receivedWaitOutcome) { o.Polls, o.Late = 3, 1 }), false, "EVENT was lost"},
+		{"EVENT only after a late poll got EMPTY", with(pass, func(o *receivedWaitOutcome) { o.Polls, o.Late = 4, 2 }), false, "EVENT was lost"},
+		{"EMPTY before the window", with(miss, func(o *receivedWaitOutcome) { o.Elapsed /= 2 }), false, "before its 1 s window"},
+		{"first yield EMPTY before the window", with(first, func(o *receivedWaitOutcome) { o.Elapsed /= 2 }), false, "before its 1 s window"},
+		{"continuation without a yield", with(first, func(o *receivedWaitOutcome) { o.Polls = 2 }), false, "never yielded"},
+		{"release without a recall", with(pass, func(o *receivedWaitOutcome) { o.Reply = "RELEASED" }), false, "did not start a recall"},
+		{"unknown status", with(pass, func(o *receivedWaitOutcome) { o.Status = "BLOCKED" }), false, "unexpected WAIT status"},
+	} {
+		done, err := tc.outcome.judge()
+		if done != tc.done || (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%s: done=%t err=%v, want done=%t err %q", tc.name, done, err, tc.done, tc.err)
+		}
+	}
 }
 
 func receivedWaitStatus(t *testing.T, response []byte) string {
