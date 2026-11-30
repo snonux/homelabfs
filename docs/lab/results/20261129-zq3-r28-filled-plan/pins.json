@@ -204,7 +204,7 @@
   "pins_sha256": "593e7309f930a12f9c47587f552a50227dcead6c6f41b5f3e4b92baa7c7f2691",
   "synthetic_fill": [
    "== modules absent, r28 artifacts",
-   "72b2743a61e66b2445bd151056670de38b76ae7cb092493196ace6b05e339276",
+   "01a4b2cfea586975fbd1d904986f9fba1789a1a3e34abffe490b38a960432e8e",
    "== modules absent, r27 artifact hashes",
    "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r28/bin/hfs-controlled-runtime",
    "== modules absent, r26 artifact hashes",
@@ -237,7 +237,7 @@
   "dryrun/ownersnap.py": "86ea444e5b34f31d23fbee2d8826d800cb1edb51f170bb3f2d2a40c0ed50e851",
   "dryrun/r2base.py": "5dae4041aae9621de4e1cffb1364dd0322d567c58eccbd36a514b1e570838c1c",
   "dryrun/review1.py": "b4e4e11b3d08e7928e5fd4bd3596a9c63aa34bfd1485b47e1b0d32984c4be386",
-  "dryrun/review2.py": "c23a76259f7053e0926ba5f09836722e480fc284f09b22f52b5c37167b89ed88",
+  "dryrun/review2.py": "64373b36b9388967efff3b7aa45e086db2d3452e04e88509f2d2305c7be221e6",
   "dryrun/rockystub.py": "533616a4feb3816e18493939efe65fb1d73fee596af46002c60793a75beab9f0",
   "make-pins.py": "c85c63aa7e5da45f69759237acdb983e02b8f479d6236a65191272ec0f61eafc",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",

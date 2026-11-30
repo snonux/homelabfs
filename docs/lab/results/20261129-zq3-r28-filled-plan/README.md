@@ -29,11 +29,11 @@ read 14,859 pages above the floor at 16:12:37Z and 13,852 above at
 in Phase 1 and right before Phase 4's first guarded step. A narrow pass in
 Phase 1 can still fail in Phase 4 (Q1).
 
-**Run timing.** A run today, 2026-11-29, needs no refresh if **Phase 5
-starts by 21:25 UTC** and the run ends before the 22:55 UTC dnf run
-(cutoffs: no new case or step after 22:15 UTC, fallback 22:35 UTC, guest
-poweroff before 22:45 UTC). The review and Paul's GO come first. Any later
-day needs the [run-day refresh](#run-day-refresh-a-later-run-day-only).
+**Run timing.** r28 did not run on 2026-11-29. Every run follows the
+[run-day order](#run-day-refresh). **Phase 5 starts by 21:25 UTC** on the
+run day, and the run ends before the next 22:55 UTC dnf run (cutoffs: no
+new case or step after 22:15 UTC, fallback 22:35 UTC, guest poweroff
+before 22:45 UTC). These fixed times assume winter time.
 
 ## The kernel split and the approved reboot
 
@@ -131,8 +131,8 @@ The candidate, pins and staging passed. Six findings blocked the fill:
    for a bad record. `gate` also takes the saved `p1-upgrade.json` and
    refuses a missing, non-boolean, duplicated or `false` field, and any
    difference from the record. Phase 1a's `kldunload` lines run only behind
-   `p1ok`, which needs `gate`'s GO and a passed memory check. A reviewed
-   refresh, then a new Phase 0 and Phase 1, come first.
+   `p1ok`, which needs `gate`'s GO and a passed memory check. After a stop, the
+   run starts again at step 1 of the [run-day order](#run-day-refresh).
 2. **Memory check.** `memgate` and `sh/mem-floor.py` replace the prose: page
    size exactly 4096, free at least 262,144 pages and free + inactive at
    least 917,504. Anything else fails closed. Phase 1 takes at most 8
@@ -254,7 +254,7 @@ Four findings blocked c2b7004. They share one fault: every sheet line runs
 in its own shell, so a failed check stopped its own line but not the later
 ones. Now a check removes its old pass file first and writes a new one
 last, and each protected line checks that file itself (`sh/gate-pass.py`).
-**These fixes have not been reviewed. r28 still needs Paul's GO.**
+**Round 3 passed these four fixes. r28 still needs Paul's GO.**
 
 1. **Dispatch (T1-T4).** Each `$CTL probe`/`$CTL next` line starts with
    `caseok CASE &&`. `basewait` removes the old pass and clears `BL` and
@@ -269,7 +269,8 @@ last, and each protected line checks that file itself (`sh/gate-pass.py`).
    `mem-floor.py` on the reading again. It refuses a time in the future
    and a reading or pass older than **900 s**: about twice the estimates
    for Phases 1 and 1a (5 + 2 min). Phase 1's files must be in the block's
-   order, so an earlier attempt's pass never counts, however recent it is.
+   order. An old pass stops counting only after `p1begin` starts a new
+   attempt.
 3. **Phase 4 memory pass.** `memgate p4` removes the old pass first, and
    only `mem-ok` writes a new one, for this Phase 1 attempt. Later guards
    and host changes start with `p4ok &&`, also when they are added by hand
@@ -314,7 +315,8 @@ were run (`scratch/sweep-r2.py`, private). That is 34 runs, each in its own
 bash, without a network and with recording stand-ins. The listed checks
 were not made to fail; their results were simply missing. All 34 reached a
 command, but the stand-ins hide refusals by the real tools. Four of the 34
-are the last bullet's. The orchestrator decides on the others:
+are the last bullet's. **lq4 tracks the others.** Round 3 added operator
+checks for some of them, but these still block nothing automatically:
 - **Phase 5, the most serious:** the nightly gate's STOP, the rechecks, an
   iormesh VM or a failed `select` do not stop the `select` or
   `stop-rocky` line;
@@ -345,6 +347,67 @@ are the last bullet's. The orchestrator decides on the others:
   changed no controller file or state and made no call to the stub f3,
   and the payload stayed retained (nothing else was compared). A refused ARM or RESTART command sends only an empty
   `doas -n`.
+
+## Review round 3
+
+Round 2's four fixes passed. Three wrong instructions blocked the fill.
+**This round changed only sheet and README text, operator checks and
+tests.** Every `sh/` helper, `session.sh`, limit, tool, fact, plan and
+tarball is unchanged. **These changes have not been reviewed, and r28
+still needs Paul's GO.**
+
+1. **`select` and `stop-rocky`.** `| tee` makes a failed `select` line exit
+   0, and the failure rule came after `stop-rocky`. Now the stop rules and
+   Checklist A come before `select`. Checklist B and its failure steps come
+   between `select` and `stop-rocky`. Saved results count only by their
+   contents. Repeated checks and failure steps save under new names. "Failure in step 1" does not apply
+   after `select`, because it assumes an empty `next_entry`. If a stop was
+   or may have been sent and Rocky is not clearly stopped, the run stops
+   for inspection, because U1 and U2 must not run during a shutdown.
+2. **T9.** Only an exact `ARMED` from `jf $E/t9-armed.json status` lets CALL
+   run. Anything else stops the rest of T9, T10 and T11. A clear `REFUSED`
+   runs T8 and then Phase 11; an unclear result goes straight to Phase 11.
+   **Timing (read from the code, not measured):** no timer runs between ARM
+   and CALL, and the correlator sets no time limit between them. The real
+   limits are the guard's and the controller's 3600 s and the 22:15 UTC
+   cutoff. `guest.py` asks for the ARM "immediately before" CALL, but
+   nothing enforces it. A longer gap still has a cost: another MKDIR on m0
+   could fire the fixture first, and other journal activity could change
+   the classification. So CALL runs at once after `ARMED`.
+3. **Run-day order.** This README and the sheet now have the same one
+   ([below](#run-day-refresh)).
+
+**Small fixes:** an `EXISTS` line stops the run before extraction, and an
+old pass stops counting only after `p1begin`. `unsupported-before` needs
+`"error": null`, `"exit": 0` and a passed test. **The guard's line cannot
+show whether the test was skipped:** a skipped test also exits 0, and
+zq3-r27's run log records only `exit 0`. Only the guard's `stdout` file on
+f3 can show it. The sheet names that file but has no command line for it,
+because this round added no new host command.
+
+**These are operator checks.** A separate later line is still not blocked
+automatically: after a failed `select` or a refused ARM, `stop-rocky` or
+CALL would still run. A test shows this, and lq4 tracks it.
+
+**Checks:** red first, on 254e09c with stand-ins and no network:
+- the `select` line exits 0 although `select` exits 1, and `stop-rocky`
+  still runs (the rule stands below it);
+- CALL still runs after a refused, empty or missing ARM reply;
+- the README and the sheet give different run-day orders.
+
+The private tests (`scratch/review3-tests.py`, 15) check the order of the
+rules, look for old conflicting wording, and require each new host
+command to be in the 254e09c sheet already. They run the new `jf` lines on
+good, failed, empty, missing, malformed and wrong-value files, and on
+zq3-r27's real ones. Two drafting mistakes were fixed before any of these
+tests ran: a path after `select` that assumed an empty `next_entry`, and
+two different restart steps.
+
+**Discarded run:** one run of the recall scenarios overlapped the laptop's
+sleep (2026-11-29 21:08:09Z to 2026-11-30 07:28:06Z). It passed but does
+not count. Its log is kept, no process was left, and the rerun with the
+same limit passed. The other checks of the new sheet also ran again after
+the sleep, on its final text. Red first had finished before the sleep.
 
 ## Phase 1 facts (2026-11-29 15:31:17Z)
 
@@ -379,27 +442,49 @@ the stderr files, the f3 ssh line and the pre-reboot facts stay private.
   kernel ones, and removed 741.22.1. The pod runtime hashes and NEVRAs equal
   zq3-r27's, so the pod pins did not move.
 
-## Run-day refresh (a later run day only)
+## Run-day refresh
 
-After that day's 22:55 UTC nightly run has stamped, before any class A step:
-1. The sheet's Phase 0 block, and `git diff --stat 8ecb7d8 <main>` over the
-   tools (empty, or tests and docs only).
-2. Fresh read-only Phase 1 facts, compared with the 15:31:17Z ones:
-   - the running kernel must equal the grub default, both stock. **A split
-     stops the run again:** Paul must approve another reboot, which means a
-     refill;
-   - a new transaction (#71 or later) that changed nothing pinned: update
-     `n1-gate.py`'s expected transaction and the sheet's N1 lines, then its
-     hpin in `session.sh`, then `session.sh`'s hash in the Phase 0 list and
-     `pins.json`. hpin refuses a stale pin;
-   - a changed pod runtime, a Rocky restart, changed UEFI vars or an f3
-     reboot: refill;
-   - every iormesh VM Stopped, `/dev/vmm` = `rocky`, swap 0, and the Phase
-     1 memory floors met.
-3. Paul's final GO; the operator key is copied only then.
+r28 did not run on 2026-11-29. **Every run follows this one order**, the
+same as in the [run sheet](run-sheet.md):
+1. **That day's dnf stamp:** the nightly run (22:55 UTC the evening
+   before) has stamped the run day's local date.
+2. **Phase 0.** Also `git diff --stat 8ecb7d8 <main>` over the tools: it
+   must be empty, or show tests and docs only.
+3. **Read-only facts, for comparison only,** against the 15:31:17Z ones.
+   Save them outside `$E`. They are never Phase 1 records, so no `p1begin`
+   and no `memgate`.
+4. **Any update or new fill that a difference needs, then its review**
+   (below). With no difference, there is nothing to do here.
+5. **Phase 0 again.**
+6. **Paul's GO.** The operator key is copied only after it.
+7. **A new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
+   difference found here stops the run; start again at step 1.
+
+What a difference means:
+- **dnf #71 or later:** stop for a reviewed update, even if nothing pinned
+  changed. In that case, update `n1-gate.py`'s expected transaction and the
+  sheet's N1 lines, then its hpin in `session.sh`, then `session.sh`'s hash
+  in the Phase 0 list and `pins.json`. hpin refuses a stale pin.
+- **The running kernel differs from the grub default (the kernel split):**
+  Paul must approve a reboot. Then come a new fill and its review.
+- **A Rocky restart, an f3 reboot or changed UEFI vars:** a new fill and
+  its review. Changed UEFI vars also need a new argv record.
+- **A changed pod runtime or f3 `ssh`:** update the affected template or
+  plan and its pins, then get it reviewed.
+- **Changed tools or workstation `ssh`:** follow the sheet's plan-revision
+  or refill rule, then get it reviewed.
+- **iormesh VMs, swap or modules:** the sheet's stops apply unchanged, and
+  Phase 1's memory floors must be met.
+
+A second Phase 1 needs `p1begin` and a new label. Never reuse passes, `EA`,
+window plans, boot entry IDs or readings from an earlier attempt. An old
+pass stops counting only after `p1begin` starts a new attempt.
 
 The N1 gate refuses a Phase 5 start sooner than 35 minutes after the nightly
-run. Phase 2 does not start before then either (23:30 UTC).
+run. Phase 2 does not start before then either (23:30 UTC). **The sheet's
+fixed UTC cutoffs assume winter time (EET, UTC+2).** In summer time they
+would be an hour too late: Phase 1's EET check stops the run, and the sheet
+needs a reviewed update.
 
 ## Inputs
 
@@ -502,13 +587,14 @@ contacted a host, read-only.
   start now 2234 s. The watcher signed
   only the two exact requests with a fake signer, and the real pin refused
   the fake one.
-- **Sheet dry run:** 100 lines, `HARNESS-DONE lines=100 L=2` (zq3-r27's 91
-  plus four `basewait` and four `retainwait` lines and `seqinit`), with the real tools and
+- **Sheet dry run:** 101 lines, `HARNESS-DONE lines=101 L=2` (zq3-r27's 91
+  plus four `basewait` and four `retainwait` lines, `seqinit` and the ARM
+  check), with the real tools and
   stub hosts. The
   direct failure OBSERVE (the harness's own copy, at a fixed sequence) and
   38 helper cases passed. A READY run without `hfs_fdattr` rows refuses. The
   dry run never wrote the live `vars.env`.
-- **Recall scenarios** (`scratch/dry-scenarios.py`, private): the same 100
+- **Recall scenarios** (`scratch/dry-scenarios.py`, private): the same 101
   lines, T9 to T11 and T8 included, with the stub host keeping a recall
   OPEN for 0, 1 or 2 retained OBSERVEs in every case, 1 baseline and 1
   retained OBSERVE, and 2 of each. Each correlation binds the last retained

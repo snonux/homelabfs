@@ -67,33 +67,58 @@ T1 also paid one `EXPECTED_TARGET` recall (R27-2; fixed in the guest by
 
 **Run timing.** The facts are of 2026-11-29 15:31:17Z, after that day's
 nightly dnf run stamped `2026-11-29` (00:58:54 EET; #70 is the newest
-transaction). **The run may happen today, 2026-11-29, without a refresh**,
-provided Phase 5 starts no later than **21:25 UTC** and the run ends before
-**tonight's 22:55 UTC dnf run** (cutoffs: no new case or step after 22:15
-UTC, the fallback at 22:35 UTC, the guest poweroff before 22:45 UTC).
-Phase 0's recheck and the run's own Phase 1 still come first. **On any
-later day, a run-day refresh comes first:** after that day's nightly dnf
-run has stamped (22:55 UTC the evening before), redo Phase 0's recheck and
-take fresh read-only Phase 1 facts. The N1 gate refuses a Phase 5 start
-sooner than 35 minutes after that dnf run; do not start Phase 2 before
-then either. Then:
-- the newest dnf transaction still #70 and the pod runtime, kernel facts,
-  Rocky PID/boot, UEFI vars and f3 boot unchanged: the sheet runs as filled
-  (only the Phase 1 records are new);
-- **a new transaction (#71 or later): STOP before Phase 1a**, also if it
-  changed nothing pinned (`phase1` exits 3 and the gate says STOP). The
-  refresh below is finished and reviewed first; then a new Phase 0 and
-  a new Phase 1 follow. If nothing pinned changed, refill `sh/n1-gate.py`'s expected transaction and the sheet's N1 lines, then
+transaction). r28 did not run on 2026-11-29. **Every run follows this one order**,
+the same as in the [README](README.md#run-day-refresh):
+1. **That day's dnf stamp:** the nightly run (22:55 UTC the evening
+   before) has stamped the run day's local date.
+2. **Phase 0.**
+3. **Read-only facts, for comparison only,** against the 15:31:17Z ones.
+   Save them outside `$E`. They are never Phase 1 records, so no `p1begin`
+   and no `memgate`.
+4. **Any update or new fill that a difference needs, then its review**
+   (rules below). With no difference, there is nothing to do here.
+5. **Phase 0 again.**
+6. **Paul's GO.** The operator key is copied only after it.
+7. **A new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
+   difference found here stops the run; start again at step 1.
+
+**A second Phase 1 needs `p1begin` and a new label** (`memgate p1b 8`).
+Never reuse passes, `EA`, window plans, boot entry IDs or readings from an
+earlier attempt. An old pass stops counting only after `p1begin` starts a
+new attempt.
+
+Phase 5 starts no later than **21:25 UTC** and the run ends before the
+next **22:55 UTC dnf run** (cutoffs: no new case or step after 22:15
+UTC, the fallback at 22:35 UTC, the guest poweroff before 22:45 UTC). The
+N1 gate refuses a Phase 5 start sooner than 35 minutes after the dnf run;
+do not start Phase 2 before then either. **The fixed UTC times in this
+sheet assume winter time (EET, UTC+2).** In summer time (EEST, UTC+3) they
+would be an hour too late, so Phase 1's EET check stops the run, and the
+sheet needs a reviewed update. What a difference means:
+- none (the newest dnf transaction is still #70, and the pod runtime,
+  kernel facts, Rocky PID/boot, UEFI vars, f3 boot and f3 `ssh` are
+  unchanged): the sheet runs as filled, with new Phase 1 records;
+- **a new transaction (#71 or later): STOP before Phase 1a for a reviewed
+  update**, also if it changed nothing pinned (`phase1` exits 3 and the
+  gate says STOP). If nothing pinned changed, refill `sh/n1-gate.py`'s expected transaction and the sheet's N1 lines, then
   n1-gate.py's hpin in `session.sh`, and `session.sh`'s pin in the Phase 0
   `sha256sum` list and `pins.json` (hpin refuses a stale pin, so a missed
   step fails closed);
-- **a new stock kernel made the grub default while Rocky still runs
-  `741.28.1` (the N1 kernel split): STOP.** Paul must approve another
-  Rocky maintenance reboot first, and the reboot means a refill (stock
-  default in the kernel plan, UEFI vars, argv record, bundle and sessions,
-  Rocky PID/lstart in `NG` and the Phase 5 helpers);
-- a changed pod runtime: refill the pod template (and its pins);
-- any Rocky restart (new PID, boot ID or UEFI vars) or f3 reboot: refill;
+- **the running kernel differs from the grub default (the N1 kernel
+  split): STOP.** Paul must approve a Rocky maintenance reboot. After it
+  comes a new fill (stock default in the kernel plan, UEFI vars, argv
+  record, bundle and sessions, Rocky PID/lstart in `NG` and the Phase 5
+  helpers) and its review;
+- **any Rocky restart (new PID or boot ID), f3 reboot or changed UEFI
+  vars: a new fill and its review.** Changed UEFI vars also need a new
+  argv record;
+- **a changed pod runtime or f3 `ssh`:** update the affected template or
+  plan (the pod template, or F1 in the bootstrap plan) and its pins, then
+  get it reviewed;
+- **changed tools or workstation `ssh`:** follow this sheet's rules (a
+  plan revision for tools, Phase 0; a refill for `ssh`, execution notes),
+  then get it reviewed;
+- **swap or modules:** the stops in Phase 1 apply unchanged;
 - **every iormesh VM Stopped and `/dev/vmm` = `rocky`**: if one runs, the
   run waits and the orchestrator coordinates; the sheet never touches them.
 
@@ -105,7 +130,7 @@ start after that day's run has stamped and finish before the next one
 Phase 5 start 21:25 UTC on the run day; the gate computes the dates from
 its own clock). Phase 1 rechecks the stamp, the dnf history (newest
 transaction **#70** at the fill), the pod-runtime NEVRAs and SHA256s and
-the kernel facts, and any drift means a refill (above).
+the kernel facts, and any difference stops the run (rules above).
 
 **The guard's 3600 s bound runs from the Phase 8 launch** (zq3-r13's
 lesson: an operator pause of about 55 minutes after READY left no time for
@@ -1382,6 +1407,9 @@ was rebooted once since, at 15:29Z on 2026-11-29 (header).
   the OBSERVE log that `seqinit` creates once. Each check removes its
   old pass first. `obsfile` gives a reply its `.json` name only after
   exit 0 and keeps any other as `.failed`.
+- **Operator checks (review round 3):** Checklists A and B around
+  `select` (Phase 5) and the ARM check (T9) come before the lines they
+  protect, but cannot block a separate later line (lq4).
 - **Block 2b (R27-3)** runs `ownersnap`, `ownercheck` and `ownerretry`
   (session.sh), each a single simple command. The behaviour is R25-2's: the
   `rc` and `tar -tf` check, the one read-only retry, and every truncated
@@ -1608,15 +1636,12 @@ stamp and only logged the deferred reboot (the zq3-r24 fill's facts
 showed the same at 02:35:57 EET, 10 minutes after zq3-r23's Phase 12
 start). Expect the same after this run's Phase 12.
 
-**No run-day refresh for a run on the fill day.** The facts were taken
-after 2026-11-29's nightly run had stamped, so a run on 2026-11-29 uses
-them as filled (its own Phase 1 still runs). A run on a later day first
-refreshes Phase 0 and Phase 1 after that day's nightly run (header).
+**Run-day order.** r28 did not run on its fill day, so every run follows
+the header's order, from that day's dnf stamp to a new Phase 1.
 
 **The run must start after that day's run has stamped and finish before
 the next one**, 00:55 EET on the next local day = **22:55 UTC on the run
-day** (2026-11-29 22:55 UTC for a run on the fill day, 2026-11-29; a run
-on a later day first refreshes Phase 0 and Phase 1, header). If it does not, the
+day**. If it does not, the
 upgrade can replace the kernel, python3.9, podman or crun:
 - Phase 1 records the stamp and the dnf history (`p1-upgrade.txt`,
   `n1-gate.py phase1`). **Unless `dnf_unchanged` is exactly `true`, the
@@ -1626,10 +1651,10 @@ upgrade can replace the kernel, python3.9, podman or crun:
   `p1-upgrade.json` that differs from the record, and Phase 1a's
   `kldunload` lines run only behind `p1ok`, which runs `gate`. Record
   `dnf history info <ID>`;
-- a reviewed refresh comes next: a refill on any drift (new facts, a new
-  pod template and possibly a new kernel plan; never an edit of a
-  request), or the helper, hpin and pin update if nothing pinned changed.
-  Only then do a new Phase 0 and a new Phase 1 start.
+- the run starts again at step 1 of the header's order. Its step 4 makes
+  the new fill or update for each difference (never an edit of a request),
+  or the helper, hpin and pin update if nothing pinned changed, and gets
+  it reviewed. Only then do steps 5 to 7 follow.
 
 **Go/no-go gate before Phase 5.** Phase 5 step 0 runs `sh/n1-gate.py gate`
 locally, before anything stops Rocky. It computes in `Europe/Sofia`. R1's
@@ -1642,7 +1667,7 @@ transaction rule. It stops the run if:
   run);
 - it is later than 23:25 Rocky-local = **21:25 UTC** (00:55 minus the 90
   minutes Phases 5-12 may take), so the **latest Phase 5 start is 21:25 UTC
-  on the run day** (2026-11-29 for a run that day);
+  on the run day**;
 - the Phase 1 stamp is not the local date of the last 00:55 (that day's
   run had not stamped at Phase 1, so it may still be pending; added in
   zq3-r13).
@@ -1666,10 +1691,11 @@ gate refuses a Phase 5 start sooner, so Phase 2 does not start before
 then either. If the run slips to a later day, nothing here is retyped:
 the gate computes the last and next 00:55 local and 23:25 local from its
 own clock and the in-run Phase 1 files, and the in-run cutoff times below
-(22:15, 22:35 and 22:45 UTC) apply on that run day. On `STOP` nothing is
-selected and Rocky still runs: the
+(22:15, 22:35 and 22:45 UTC) apply on that run day. On `STOP` before
+`select`, nothing is selected and Rocky still runs: the
 run aborts cleanly (observer key removed on Rocky and f3, U2, window
-restored) and is rescheduled with fresh Phase 1 facts.
+restored) and is rescheduled from step 1 of the header's order. After
+`select`, Phase 5's Checklist B failure steps apply.
 
 `pod_fixture.py` itself refuses at `check_runtime` if podman or crun changed
 between Phase 1 and T7 (SHA256 or `runtime_nevra` differs): then T7 is
@@ -1830,12 +1856,10 @@ Done on 2026-11-29 by the fill:
 
 Local tests passed at `8ecb7d8` (see [README](README.md#checks)).
 **Run day:** the fill's facts are of 2026-11-29 15:31Z, after that day's
-nightly dnf run. A run on 2026-11-29 runs this block and then Phase 1 as
-written; a run on a later day runs this block and then Phase 1 (fresh
-facts) after that day's nightly dnf run has stamped (00:55 EET), before
-anything else. The header lists what a difference means (a kernel split
-stops for Paul's maintenance-reboot approval and a refill; any iormesh VM
-still running waits). Re-verify immediately before Phase 1:
+nightly dnf run. This block runs **twice** in the header's order: as
+step 2, once that day's dnf run has stamped (00:55 EET), and as step 5,
+after any update or new fill and its review. Paul's GO and then a new
+Phase 1 follow the second one. The header lists what a difference means:
 
 ```bash
 # ==== BEGIN Phase-0 block 1 (run each line on its own) ====
@@ -1879,7 +1903,8 @@ matching public key `2f6d909c…`. The bundle's request template records
 exactly this path; nothing in the fill reads it. A different path means
 regenerating the bundle (new sessions, new argv record).
 
-**PAUL: final GO** on this sheet and [pins](pins.json) (A1-A8, including
+**PAUL: final GO** (step 6 of the header's order, after the second Phase
+0 and before the new Phase 1) on this sheet and [pins](pins.json) (A1-A8, including
 the Phase 1a unload and T7 (A8); T5 is deferred; N1: the run starts and ends before
 Rocky's next nightly upgrade). Paul delegated both signatures (A7) to
 Claude through the watcher in Phase 8. **The GO does not cover** another
@@ -1899,10 +1924,11 @@ nothing changed, and Paul decides (Phase 6 requires swap unused, because
 
 ## Phase 1: re-verify the Phase 1 facts (B, about 5 min)
 
-The 2026-11-29 15:31Z facts ([facts/](facts/)) are the baseline. On a
-later run day this block is the fresh-facts refresh (header): it runs
-after that day's nightly dnf run has stamped. Every check below compares
-against the fill's facts. Immediately before Phase 1a:
+The 2026-11-29 15:31Z facts ([facts/](facts/)) are the baseline
+unless a reviewed new fill replaced them. This is step 7 of the header's
+order: a **new** Phase 1 after Paul's GO, never the comparison facts of
+step 3. Every check below compares against the fill's facts. Phase 1a
+follows straight away:
 
 ```bash
 # ==== BEGIN Phase-1 block 1 (run each line on its own) ====
@@ -1961,8 +1987,8 @@ Continue only if all of these hold:
     reading again, and refuses a time in the future. The reading may
     be at most **900 s** old, about twice the estimates for Phase 1
     (5 min) and 1a (2 min). Phase 1's files must also be in the
-    block's order, so a pass from an earlier attempt never counts,
-    however recent it is. A refusal between the two `kldunload` lines
+    block's order. **An old pass stops counting only after `p1begin`
+    starts a new attempt**, so `p1begin` comes first. A refusal between the two `kldunload` lines
     stops like a refused unload;
   - **`fdescfs.ko` and `fusefs.ko` are both in `kldstat`** (15:31Z: ids 44
     and 45, left by zq3-r27), `no-fuse-fdesc-mounts`, and `/dev/fd` is on
@@ -1991,17 +2017,16 @@ Continue only if all of these hold:
     `System clock synchronized: yes`, so its daily `dnf -y upgrade` runs
     at 00:55 EET = 22:55 UTC (N1, R1). Another time zone stops here: the
     Phase 5 nightly gate computes in `Europe/Sofia`;
-  - **`p1-upgrade.json`**: `stamp` is today's local date (Europe/Sofia;
-    `2026-11-29` for a run on that day: today's run has stamped) and
+  - **`p1-upgrade.json`**: `stamp` is the run day's local date
+    (Europe/Sofia: that day's run has stamped) and
     `dnf_unchanged: true` (newest transaction #70 of 2026-11-29 00:55, as at
     the fill's facts), with `rc=0`. **Anything else stops here, before
     Phase 1a**: `dnf_unchanged: false` (`rc=3`, a dnf run since the
     facts), or no line at all (`rc=2`). Record `rocky 'dnf history info
-    <ID>'` in the run log. A reviewed refresh must be finished first (a
-    refill on any drift; a kernel split also needs Paul's new
-    maintenance-reboot approval), then a new Phase 0 and a new Phase 1
-    (header, N1). An older stamp means today's run has not happened yet: wait
-    for it (the Phase 5 gate refuses that Phase 1 anyway) and redo Phase 1;
+    <ID>'` in the run log, then start again at step 1 of the header's order
+    (a kernel split also needs Paul's new maintenance-reboot approval). An
+    older stamp means today's run has not happened yet: wait for it (the
+    Phase 5 gate refuses that Phase 1 anyway), then start again at step 1;
   - **`p1-nightly-gate.txt`: `nightly-gate: GO` and `rc=0`** (review round
     1: the Phase 5 gate run early, so a run that would span the upgrade
     stops before Phase 1a changes anything). `STOP` stops here with nothing
@@ -2013,7 +2038,8 @@ Continue only if all of these hold:
     (`podman-6:5.8.5-5.el9_9.x86_64`), crun `659867c7…`
     (`crun-1.29.1-1.el9.x86_64`), conmon `1ac2a8db…` and seccomp.json
     `7dd44119…` equal the pod template's pins (N1). `False` stops here: a
-    nightly upgrade replaced them, and T7 would refuse; refill;
+    nightly upgrade replaced them, and T7 would refuse; update the pod
+    template and its pins, then get it reviewed (header);
   - no `hfs-xz3` file in `/boot` (zq3-r27's U2 removed its test kernel), and
     `/etc/homelabfs` and every r28 path are absent. The r1 to r27 leftovers
     (`/root/hfs-zq3-zq3-r{1..27}-*` and `/var/tmp/hfs-zq3-zq3-r{1..27}`) stay
@@ -2036,8 +2062,8 @@ happened since 15:31Z. **A fusefs or fdescfs mount, or a module state other
 than both loaded: stop** (a plan revision decides). Any other difference also
 stops and revises the plan. A changed vars hash means a new argv record.
 Another f3 boot or Rocky restart means a new boot time, PID and lstart for
-`NG`, `p5-recheck.py` and the sheet: **stop and refill** (fresh Phase 1
-facts, new pins), never continue with this sheet. An f3 boot would also
+`NG`, `p5-recheck.py` and the sheet: **stop for a new fill and its
+review** (header), never continue with this sheet. An f3 boot would also
 unload both modules, which changes D1 and Phase 1a; that is part of the
 refill, not a reason to skip Phase 1a here.
 
@@ -2099,7 +2125,8 @@ argv has no slirp device). Failure: preserve, stop.
 
 ## Phase 3: Rocky staging, kernel install, observer stage, pod rootfs (A3, A8; about 12 min)
 
-One command per line:
+One command per line. **The first line must print nothing. Any `EXISTS`
+line stops the run before the extraction line:** nothing more is staged.
 
 ```bash
 # ==== BEGIN Phase-3 block 1 (run each line on its own) ====
@@ -2221,7 +2248,21 @@ fact (`fill_plan.py bootstrap`, plan `e5ab2aae…`, `bootstrap.py check`
 passed); the `F1-unchanged` line above is its recheck. Nothing to fill here.
 
 Step 1, negative before setup (B; a skip counts as unrun). No `--` before the
-command; a retry takes a new stage name and keeps the refused one. The o54
+command; a retry takes a new stage name and keeps the refused one.
+
+**Pass rule (review round 3).** `unsupported-before` passes only if both
+hold:
+- `p4-unsupported-before.txt` has `"error": null` and `"exit": 0`;
+- **the test passed instead of being skipped.** The guard's line cannot
+  show that, because a skipped test also exits 0. The guard's own `stdout`
+  file for this stage can
+  (`/var/tmp/hfs-20261129-zq3r28-fdq/checks/unsupported-before/stdout` on
+  f3; a retry has its own directory). It must hold `--- PASS:
+  TestDescriptorExecNativeUnsupported` and no `--- SKIP`. Read it
+  read-only, as step 1a reads its `stdout`, before block 4.
+
+Anything else, or a file that cannot be read, stops Phase 4: take step
+1a's failure path. The o54
 host profile needs free ≥ 1 GiB and free + inactive ≥ 3.5 GiB. So the
 line first takes **one** reading with the same helper (`memgate p4 1`, 58 s
 at most; `mem-p4-1.txt`), and the guard runs only behind its `mem-ok`.
@@ -2382,8 +2423,8 @@ is selected yet. Each on its own line: remove the observer key on Rocky
 $E/p5-abort-observer-remove.json`), then on f3 with Phase 11 step 9's plain
 literal line; U2 (`rocky "$K remove $KP"`); restore the window (Phase 11
 step 10, the `$W restore` line and the `restoration-summary.json` line).
-Record the gate output and the abort in the run log; a new attempt needs
-fresh Phase 1 facts after the upgrade (and a refill on any drift).
+Record the gate output and the abort in the run log. A new attempt
+starts at step 1 of the header's order.
 
 Step 1, pre-stop rechecks (B, g54, zq3-r1 R5). In zq3-r1 an external f3
 power-off during a pause restarted Rocky and dropped the window, and select
@@ -2477,6 +2518,17 @@ then Rocky reboots to stock. zq3-r18 and zq3-r19 started at −1.25 and
 swap clearing that this run does not do. This is separate from the
 Phase 1/4 memory check: passing that says nothing about this bar.
 
+**Drain decision.** Read it before step 1b:
+
+```bash
+# ==== BEGIN Phase-5 block 3a (local; run each line on its own) ====
+jf $E/p5-estimate.json drain_recommended   # True: run block 4 once; False: do not run block 4; record either in the run log; anything else: stop
+# ==== END Phase-5 block 3a ====
+```
+
+It must print exactly `True` or `False`. Any error or other output means
+the value is missing: the run stops, with the step 1 failure path below.
+
 Step 1b, drain the UMA caches (A1, from zq3-r2 R2-1), **only if**
 `p5-estimate.json` shows `"drain_recommended": true`, which means
 `active_based` is short of the Phase 6 bar or within 1 GiB of it. Record the
@@ -2521,19 +2573,177 @@ plan, Phase 5):
   and stop; U2, then restore the window (Phase 11 step 10, the `$W restore`
   line) only if `facts` still shows the owned FSID.
 
-Steps 2-3, select and stop:
+**Optional GO condition, not part of this sheet:** if Paul's GO asks for a
+second Phase 5 estimate, it goes **here**, after block 4 (or after the
+recorded "not needed") and before `select`. Otherwise nothing runs here.
+
+Steps 2-3, select and stop (review round 3).
+
+**`tee` hides exit codes.** A line that ends in `| tee FILE` exits 0 even
+when its command fails, so **a failed `select` line exits 0**. Judge a
+saved result only by its contents; an empty, missing, incomplete or
+malformed one fails. An `rc=` counts only where the line prints
+`${PIPESTATUS[0]}`, or `$?` with no pipe. Nothing blocks a separate later
+line automatically: **these are operator checks, and task lq4 tracks
+that.** Write each result in the run log before the next line.
+
+**Stop rules:**
+- run `select` only after everything in Checklist A holds, and **never
+  run it again in the same run**;
+- **run `stop-rocky` only after every check in Checklist B passes**, even
+  though `select` prints a `next_action` that says to stop Rocky
+  immediately.
+
+**Checklist A, before `select`:**
+- every check from Phases 0 to 4 passed, as the run log shows. That
+  includes `unsupported-before` (passed, not skipped: the Phase 4 step 1
+  rule) and step 1a (`p4-process-observer-check.json` with `"pass": true`);
+- `p5-nightly-gate.txt` says `nightly-gate: GO`, **and** its line printed
+  `rc=0`;
+- `p5-recheck.json` is one JSON object in which all six fields are `true`:
+  `boottime_equal`, `facts_boot_equal`, `rocky_lstart_equal`,
+  `descriptor_equals_owned`, `owned_supported_fdescfs` and `pass`;
+- `p5-iom-swap.txt` has both tables. `rocky` is `Running (54016)`, every
+  other VM is `Stopped`, and each swap device shows `Used` 0;
+- `p5-vmm.txt` holds exactly one line, `rocky`;
+- block 3a printed `True` and block 4 ran once, or it printed `False` and
+  the run log says that no drain was needed.
+
+**Right before `select`**, repeat the gate, the rechecks and the VM checks
+into new files:
 
 ```bash
-# ==== BEGIN Phase-5 block 5 (run each line on its own) ====
-rocky "$K select $KP" | tee $E/p5-select.json        # next_entry = <BLS_ENTRY_ID>; on any failure it runs U1 itself
-$S/tools/lab/vms.sh --approved-action stop-rocky      # clean vm stop, waits up to 120 s, never forces
-f3 'doas -n vm list; ps -ax | grep "[b]hyve: rocky" || echo no-rocky-process; test -e /dev/vmm && doas -n ls /dev/vmm || echo no-vmm; ifconfig -l' > $E/p5-stopped.txt
+# ==== BEGIN Phase-5 block 5 (Checklist A, repeated; run each line on its own) ====
+python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5a-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # nightly-gate: GO and rc=0
+f3 'sysctl -n kern.boottime' > $E/p5a-boottime.txt
+f3 'env TZ=UTC ps -p 54016 -o lstart=' > $E/p5a-rocky-lstart.txt
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5a-facts.json
+f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r28/owned.json > $E/p5a-owned.json
+python3 -I -B $D/sh/p5-recheck.py $E/p5a-boottime.txt $E/p5a-rocky-lstart.txt $E/p5a-facts.json $E/p5a-owned.json | tee $E/p5a-recheck.json   # all six fields true
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5a-iom-swap.txt   # rocky Running (54016), every other VM Stopped, swap used 0
+f3 'doas -n ls /dev/vmm' | tee $E/p5a-vmm.txt   # exactly rocky
 # ==== END Phase-5 block 5 ====
 ```
 
-Failure in step 2, or if step 3 refuses before stopping anything:
-`rocky "$K cancel $KP"` (U1), then U2. Failure after the stop: `next_entry`
-is still set, recovery is U3 (below).
+Each result must pass by the same rules as above. If anything then delays
+`select`, repeat the whole block with new names (`p5a2-…`).
+
+**If A fails, do not run `select`.** Use the failure path of the check or
+phase that failed. For Phase 5, that is step 0's `STOP` path (nightly
+gate) or "Failure in step 1" (everything else). After Phase 4 step 5, the
+observer key is also removed on Rocky and f3 (execution notes).
+
+```bash
+# ==== BEGIN Phase-5 block 6 (select, once; only after Checklist A) ====
+rocky "$K select $KP" | tee $E/p5-select.json        # exits 0 even if select fails (tee): go on to Checklist B, never straight to stop-rocky
+# ==== END Phase-5 block 6 ====
+```
+
+**Checklist B, after `select` and right before `stop-rocky`:**
+
+```bash
+# ==== BEGIN Phase-5 block 7 (Checklist B; run each line on its own) ====
+jf $E/p5-select.json step                     # exactly: select
+jf $E/p5-select.json state next_entry         # exactly the same as the next line, and not empty
+jf $E/p3-kernel-install.json entry_id         # this run's test kernel entry
+jf $E/p5-select.json state default_kernel     # exactly: /boot/vmlinuz-5.14.0-741.28.1.el9_9.x86_64
+jf $E/p5-select.json state saved_entry        # exactly the stock entry after saved_entry= in p3-kernel-check.txt, and not empty
+python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5b-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # nightly-gate: GO and rc=0
+f3 'env TZ=UTC ps -p 54016 -o lstart=' > $E/p5b-rocky-lstart.txt   # exactly: Sun Nov 29 15:29:10 2026
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5b-iom-swap.txt   # rocky Running (54016), every other VM Stopped, swap used 0
+f3 'doas -n ls /dev/vmm' | tee $E/p5b-vmm.txt   # exactly rocky
+# ==== END Phase-5 block 7 ====
+```
+
+Every line must give exactly what its comment says. A `jf` error fails B.
+The last four follow Checklist A's rules, and `p5b-rocky-lstart.txt` must
+hold exactly that start time. **If there is a pause** before `stop-rocky`,
+repeat those four with new names (`p5b2-…`).
+
+**If any check in B fails, do not run `stop-rocky`:**
+1. **If Rocky, f3 or the window changed unexpectedly, stop and inspect
+   before anything else.** `next_entry` may still be set: record that. If
+   Rocky has already stopped, the path for that state is U3, under its own
+   conditions (Recovery). **"Failure in step 1" never applies after
+   `select`:** it assumes an empty `next_entry`. After an f3 reboot, Rocky
+   may have started the test kernel by itself; U1 and U2 never run on it.
+2. **Otherwise, and only while Rocky runs its stock kernel, run U1.** The
+   line before U1 must show `"release": "5.14.0-741.28.1.el9_9.x86_64"`;
+   its `"ok"` may be `false` only because `next_entry` is set. After U1
+   (`rc=0`), `p5x-after-u1.txt` must show:
+   - `"ok": true` and `"problems": []`;
+   - an empty `next_entry`, in the JSON and in the GRUB list (or no
+     `next_entry` line there);
+   - `default_kernel` and the last `grubby` line exactly
+     `/boot/vmlinuz-5.14.0-741.28.1.el9_9.x86_64`;
+   - `saved_entry` equal to the stock entry in `p3-kernel-check.txt`, in
+     the JSON and in the GRUB list.
+
+   **Anything else: stop and inspect. Do not run U2.**
+3. **Remove the observer key**, from Rocky with `EA`
+   (`"restored_pre_run": true`), then from f3 (only `rocky-known_hosts`
+   left).
+4. **Run U2.** Its output must be one JSON object with `"step": "remove"`.
+5. **Read window `facts` into a new file. Restore the window only if both
+   `mount_id` lines print the same non-empty value: this run's FSID.** Then
+   the summary must have `"mount_restored": true`. With any other FSID, or
+   none, run no restore line: keep everything and stop.
+6. **Check Rocky's key file:** `authorized_keys` is back to
+   `e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855`.
+   Record `vm list`. The orchestrator then tells the iormesh session.
+
+A line that does not pass stops these steps there. Keep everything and
+report:
+
+```bash
+# ==== BEGIN Phase-5 block 8 (ONLY if Checklist B failed and step 1 above does not apply; run each line on its own) ====
+# 2. U1, only on the stock kernel
+rocky "$K check --expect stock $KP; grub2-editenv - list; grubby --default-kernel; ls -Z /boot/*hfs-xz3*" > $E/p5x-before-u1.txt
+rocky "$K cancel $KP" > $E/p5x-cancel.json; echo rc=$?   # U1, only if the line above shows the stock release; rc=0 required
+rocky "$K check --expect stock $KP; grub2-editenv - list; grubby --default-kernel; ls -Z /boot/*hfs-xz3*" > $E/p5x-after-u1.txt   # every step 2 check must pass, or no line below runs
+# 3. observer key: Rocky first, then f3 (the literal line of Phase 11 step 9)
+okpin && rocky "/usr/bin/python3.9 -I -B - remove --run-id zq3-r28 --expect-sha256 $EA" < $S/tools/lab/retained9p/observer_key.py | tee $E/p5x-observer-remove.json   # "restored_pre_run": true
+f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r28/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r28/observer/id_ed25519.pub"
+f3 "doas -n ls -la $R/observer"   # only rocky-known_hosts left
+# 4. U2
+rocky "$K remove $KP" | tee $E/p5x-kernel-remove.json   # "step": "remove"
+# 5. window
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5x-facts.json
+jf $E/p5x-facts.json descriptor mount_id
+jf $E/p5-owned.json mount_id
+f3 "doas -n /usr/local/bin/python3.12 -I -B $W restore" | tee $E/p5x-window-restore.txt   # only if the two lines above print the same non-empty FSID
+f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r28/restoration-summary.json" | tee $E/p5x-restoration-summary.json   # "mount_restored": true
+# 6. key file and VMs
+rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m" > $E/p5x-rocky-check.txt
+f3 'doas -n vm list' | tee $E/p5x-iom.txt
+# ==== END Phase-5 block 8 ====
+```
+
+**Stop Rocky, only after every check in B passes:**
+
+```bash
+# ==== BEGIN Phase-5 block 9 (stop; only after every check in block 7 passed) ====
+$S/tools/lab/vms.sh --approved-action stop-rocky      # clean vm stop, waits up to 120 s, never forces
+f3 'doas -n vm list; ps -ax | grep "[b]hyve: rocky" || echo no-rocky-process; test -e /dev/vmm && doas -n ls /dev/vmm || echo no-vmm; ifconfig -l' > $E/p5-stopped.txt
+# ==== END Phase-5 block 9 ====
+```
+
+`stop-rocky` passed only if it exited 0 (its line has no `tee`) and the
+last line shows `rocky` as `Stopped`, `no-rocky-process` and `no-vmm`.
+Then Phase 6 follows.
+
+**If `stop-rocky` fails or its result is unclear, check Rocky's state
+first** with block 9's last line (a repeat takes a new name). Never force
+a stop or run `stop-rocky` again:
+- **Rocky is stopped** (`Stopped`, `no-rocky-process` and `no-vmm`):
+  `next_entry` is still set, and recovery is U3 under its own conditions
+  (below);
+- **`stop-rocky` clearly failed before sending a stop**, and Rocky still
+  runs its stock kernel with the pinned PID and start time: the Checklist
+  B failure steps above;
+- **anything else**, such as a stop that was or may have been sent while
+  Rocky is not clearly stopped: stop and inspect. U1 and U2 must not run
+  while Rocky may be shutting down.
 
 ## Phase 6: post-stop admission (B, 1 min)
 
@@ -2619,8 +2829,8 @@ required baseline (the empty mount point before the runtime starts).
 ## Phase 8: runtime launch and bootstrap (A3, A4, A7; at most 120 s to READY plus about 100 s for `usable`, about 7 min with prep)
 
 **In-run cutoff (zq3-r13 review round 1).** No new case or lifecycle step
-(T1-T11, T8 included) starts after **22:15 UTC on the run day** (2026-11-29
-for a run that day; 00:55 EET minus 40 minutes). At 22:15 UTC go straight to Phase 11 (the
+(T1-T11, T8 included) starts after **22:15 UTC on the run day** (the
+next 00:55 EET minus 40 minutes). At 22:15 UTC go straight to Phase 11 (the
 guard-SIGTERM branch while the runtime serves), so that Phase 11 step 5's
 guest poweroff is done **before 22:45 UTC**: Rocky's daily `dnf upgrade` at
 22:55 UTC must never run against Rocky's disk while the test guest boots it
@@ -3658,7 +3868,31 @@ at least 420 s** (be4: `RUN_SECONDS` 315).
 T9, v24 lost reply with the d44 MKDIR filter (the daemon `6d8719af…`
 keeps it). It runs after the four released cases: the controller's lifecycle
 steps need `syscall_batch_success`, which with the deferral means every
-planned case released. Run the ARM and the CALL step back to back:
+planned case released.
+
+**ARM check (review round 3).** After the ARM line,
+`jf $E/t9-armed.json status` must print exactly `ARMED`. Then run CALL at
+once, with nothing else in between. On **any other result**, do not run
+CALL or any later T9, T10 or T11 step:
+- **clearly refused** (it prints exactly `REFUSED`): a refused ARM took no
+  effect but may have consumed its sequence. Record T9 failed and T10/T11
+  unrun (their expected outcomes depend on T9), run T8, then Phase 11 with
+  the runtime serving;
+- **unclear** (an error, an empty, missing or malformed file, or any other
+  status): the fixture may be armed. Never send the ARM again. Record T9
+  uncertain and T10, T11 and T8 unrun, and go straight to Phase 11 with
+  the runtime serving.
+
+This is an operator check: nothing blocks a separate CALL line (lq4).
+**Timing:** no timer runs between ARM and CALL. The fixture stays armed
+until its MKDIR filter matches, a restart expires it or the runtime ends,
+and the correlator sets no time limit between them. The `guest.py` note
+asks for the ARM "immediately before" CALL, but no code enforces it. The
+real limits are the guard's 3600 s from launch (`gbudget T9` keeps 405 s
+of slack), the controller's 3600 s from `probe`, and the 22:15 UTC cutoff
+for a new step. A longer gap still has a cost:
+another MKDIR on m0 could fire the fixture first, and other journal
+activity could change the classification. `jf` only reads a local file:
 
 ```bash
 # ==== BEGIN Phase-10 block 9 (run each line on its own) ====
@@ -3667,6 +3901,7 @@ obs $RT t9-pre-arm
 python3 -I -B $CR command --operation arm-lost-reply --lost-intent MKDIR --output $OUT --sha256 $B --observe $E/t9-pre-arm.json --observe-sha256 $(sha $E/t9-pre-arm.json) --runtime-binary $R/bin/hfs-controlled-runtime --control $R/runtime/owner/control.sock > $E/cmd-t9-arm.json
 ARM=$(python3 -I -B $D/sh/p10-argv.py --operation arm-lost-reply $E/cmd-t9-arm.json); echo "$ARM"
 f3 "doas -n $ARM" > $E/t9-armed.json
+jf $E/t9-armed.json status    # exactly ARMED: run CALL at once; anything else: no CALL and no later T9, T10 or T11 line (rule above)
 $CTL lifecycle --output $OUT --sha256 $B --step lost-reply-call | tee $E/t9-call.json  # tool timeout >= 300 s
 obs t9-pre-arm t9-post-call t9-armed
 $CTL lifecycle --output $OUT --sha256 $B --step lost-reply-reread | tee $E/t9-reread.json  # tool timeout >= 300 s
@@ -3674,10 +3909,7 @@ python3 -I -B $CR lost-reply --output $OUT --sha256 $B --before $E/t9-pre-arm.js
 # ==== END Phase-10 block 9 ====
 ```
 
-`t9-armed.json` must say `"status":"ARMED"` before the CALL step runs. A
-`REFUSED` ARM took no effect but may have consumed its sequence: record T9
-failed and T10/T11 unrun (their expected outcomes depend on T9), run T8, then
-Phase 11 with the runtime serving. The record's `classification` is expected to be
+The record's `classification` is expected to be
 `dropped-reply-effect-committed-and-visible` (`armed_intent` and
 `dropped_opcode` MKDIR, the mkdir fails in m0, m1 sees the directory, m0
 blocked with `EHOSTDOWN`; since oc4 its block line also carries `exporter
@@ -4126,6 +4358,9 @@ time, as in zq3-r27. The lines new or changed for zq3-r28:
 - <UTC> o84 contention: slow OBSERVEs or long-open claims none|..
 - <UTC> Phase 1 stops: phase1 rc .. (dnf_unchanged ..), gate GO|STOP rc .., memgate p1 mem-ok (reading .., sum margin .. pages)|..; p1begin attempt ID ..; p1ok GO at each kldunload yes|no; p4ok refusals none|..; memgate p4 1 mem-ok (margin ..)|..
 - <UTC> retainwait per case: credentials ready|.. (retries .., RT=.., applied first .. -> last .., moved during wait yes|no), sync .., metadata .., namespace ..; caseok refusals none|..; seqinit start ..; obs-seq.log gaps none|..; *.failed OBSERVEs none|..
+- <UTC> Phase 4 unsupported-before: error null, exit 0, PASS (not SKIP) in its stdout yes|no.
+- <UTC> Phase 5: drain_recommended True (drained once)|False (not needed); Checklist A pass|fail (..), repeated pass|fail; select output ..; Checklist B pass|fail (..); repeats after a pause ..; B failure steps ..|none.
+- <UTC> T9 ARM status ARMED|REFUSED|unclear; CALL run|not run.
 - <UTC> Phase 5 estimate: active_based margin .. (negative: drained, then Phase 6 decides); Phase 6 margin .. or U3 ..
 - <UTC> basewait per case: credentials ready|.. (retries .., BL=..), sync .., metadata .., namespace ..
 - <UTC> correlator (2q4): per case accepted|refused ..; recalls_completed m0 .., m1 ..; fences baseline -> retained ..; any recall OPEN at a retained OBSERVE none|..
@@ -4197,5 +4432,10 @@ the GO limits.
 **zq3-r28 review round 2 (2026-11-29):** blocked on four findings, all
 the same fault: a failed check stopped its own line but not later
 ones. Fixed with passes that later lines check (`p1ok`, `p4ok`,
-`caseok`) and an OBSERVE log that is created only once. These fixes
-have not been reviewed.
+`caseok`) and an OBSERVE log that is created only once. Round 3 passed
+these four fixes.
+
+**zq3-r28 review round 3:** blocked on three wrong instructions (the
+failed-`select` rule, T9's ARM and CALL rules, and the run-day order).
+Text, Checklists A and B and one ARM check changed; no helper, limit,
+tool, fact or plan did. These changes have not been reviewed.
