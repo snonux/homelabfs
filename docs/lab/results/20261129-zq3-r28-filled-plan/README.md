@@ -353,7 +353,7 @@ checks for some of them, but these still block nothing automatically:
 Round 2's four fixes passed. Three wrong instructions blocked the fill.
 **This round changed only sheet and README text, operator checks and
 tests.** Every `sh/` helper, `session.sh`, limit, tool, fact, plan and
-tarball is unchanged. **These changes have not been reviewed, and r28
+tarball is unchanged. **Review round 4 (2026-11-30, a0c911f) passed these changes. r28
 still needs Paul's GO.** The `unsupported-before` command came later
 (next section).
 
@@ -414,7 +414,7 @@ the sleep, on its final text. Red first had finished before the sleep.
 
 The orchestrator approved **one new read-only f3 command**. No other
 command changed. The helpers, `session.sh`, limits, tools, facts, plans
-and tarballs are unchanged too. **Not reviewed yet; r28 still needs Paul's
+and tarballs are unchanged too. **Review round 4 passed it; r28 still needs Paul's
 GO.**
 
 - **The line** is the second one in Phase 4 block 3, right after the guard.

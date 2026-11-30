@@ -4484,4 +4484,5 @@ tool, fact or plan did.
 
 **After round 3 (approved by the orchestrator):** one read-only f3
 command and its local check for `unsupported-before` (Phase 4 block 3).
-Neither round 3's changes nor this one have been reviewed.
+**Review round 4 (2026-11-30):** PASS at a0c911f, covering round 3's changes
+and this one. This is not a GO; r28 still needs Paul's GO.
