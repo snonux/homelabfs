@@ -2253,16 +2253,53 @@ command; a retry takes a new stage name and keeps the refused one.
 **Pass rule (review round 3).** `unsupported-before` passes only if both
 hold:
 - `p4-unsupported-before.txt` has `"error": null` and `"exit": 0`;
-- **the test passed instead of being skipped.** The guard's line cannot
-  show that, because a skipped test also exits 0. The guard's own `stdout`
-  file for this stage can
-  (`/var/tmp/hfs-20261129-zq3r28-fdq/checks/unsupported-before/stdout` on
-  f3; a retry has its own directory). It must hold `--- PASS:
-  TestDescriptorExecNativeUnsupported` and no `--- SKIP`. Read it
-  read-only, as step 1a reads its `stdout`, before block 4.
+- **the test passed instead of being skipped.** Block 3's second line must
+  print the saved file's size, then exactly `native-unsupported-test: PASS`
+  and `rc=0`. Run it right after the guard line, before block 4.
 
-Anything else, or a file that cannot be read, stops Phase 4: take step
-1a's failure path. The o54
+The guard's line alone cannot show a pass: a skipped test, a wrong test
+name, a duplicate pass and an early exit 0 also exit 0. So the second line
+reads the guard's own `stdout` file for this stage (a root-only directory,
+so `doas`). It reads only that file, and checks the copy that it just
+saved. The whole file must be exactly these three lines, with a newline
+after each. Only the time may differ: seconds, with two decimals.
+1. `=== RUN   TestDescriptorExecNativeUnsupported` (three spaces)
+2. `--- PASS: TestDescriptorExecNativeUnsupported (0.02s)`
+3. `PASS`
+
+What else that line can print:
+- **`rc=1` alone:** the saved file already exists. Nothing was read, and
+  an old file is never checked;
+- **an SSH or `cat` error and another `rc`, or `rc=1` after a `cat`
+  error:** the file is missing or cannot be read, or the read failed.
+  Nothing was checked, even if the saved part looks complete;
+- **`0` as the size, then `native-unsupported-test: STOP`:** the file is
+  empty;
+- **another size, then `STOP`:** a skip, a failure, a missing, wrong,
+  duplicate or conflicting result, or a cut-off or malformed file.
+
+**Anything but a pass on both points stops Phase 4:** take step 1a's
+failure path. Keep the stage directory and the saved files; never delete
+or overwrite one. Do not read a second time, because a failed read keeps
+its file and uses up the name. Nothing blocks a separate later line
+automatically (lq4).
+
+**Repeats.** The guard creates each stage directory once, so a stage name
+is never reused:
+- **a guard retry** (only where this sheet allows one) runs as `p4ok &&`,
+  never with `memgate` again. Both lines use `unsupported-before-2`
+  wherever they say `unsupported-before`, so every remote and saved name
+  is new. Both points of the rule apply to the new files only;
+- **a `-resume` belongs to the same attempt.** It needs this attempt's own
+  pass and never repeats this step: after `setup`, the test would be
+  skipped;
+- **a new Phase 1 attempt never uses an earlier result.** If the r28
+  guard root already exists, Phases 1 and 2 stop the attempt;
+- **if a repeat cannot have a new stage name,** stop Phase 4 and take step
+  1a's failure path. Another try needs a new fill and its review, with a
+  new run ID and guard root.
+
+The o54
 host profile needs free ≥ 1 GiB and free + inactive ≥ 3.5 GiB. So the
 line first takes **one** reading with the same helper (`memgate p4 1`, 58 s
 at most; `mem-p4-1.txt`), and the guard runs only behind its `mem-ok`.
@@ -2283,6 +2320,7 @@ native guard also checks memory at each start:
 ```bash
 # ==== BEGIN Phase-4 block 3 (run each line on its own) ====
 memgate p4 1 && f3 "$NG --stage unsupported-before $R/bin/controlledruntime.test '-test.run=^TestDescriptorExecNativeUnsupported\$' -test.count=1 -test.timeout=60s -test.v" | tee $E/p4-unsupported-before.txt
+test ! -e $E/p4-unsupported-before.stdout && f3 "doas -n cat /var/tmp/hfs-20261129-zq3r28-fdq/checks/unsupported-before/stdout" > $E/p4-unsupported-before.stdout && wc -c $E/p4-unsupported-before.stdout && gawk 'BEGIN { RS = "^$" } { ok = /^=== RUN   TestDescriptorExecNativeUnsupported\n--- PASS: TestDescriptorExecNativeUnsupported \([0-9]+\.[0-9][0-9]s\)\nPASS\n$/ } END { print "native-unsupported-test:", (ok ? "PASS" : "STOP"); exit !ok }' $E/p4-unsupported-before.stdout; echo rc=$?   # read-only; native-unsupported-test: PASS and rc=0 required, or stop Phase 4
 # ==== END Phase-4 block 3 ====
 ```
 
@@ -2595,9 +2633,13 @@ that.** Write each result in the run log before the next line.
   immediately.
 
 **Checklist A, before `select`:**
+- **`unsupported-before` passed, not skipped:** the guard's file has
+  `"error": null` and `"exit": 0`. The run log shows that this attempt's
+  block 3 read printed `native-unsupported-test: PASS` and `rc=0`, and
+  its saved `p4-unsupported-before.stdout` still holds exactly the three
+  lines in the Phase 4 rule (a retry has its own two files);
 - every check from Phases 0 to 4 passed, as the run log shows. That
-  includes `unsupported-before` (passed, not skipped: the Phase 4 step 1
-  rule) and step 1a (`p4-process-observer-check.json` with `"pass": true`);
+  includes both points of `unsupported-before`'s rule, and step 1a (`p4-process-observer-check.json` with `"pass": true`);
 - `p5-nightly-gate.txt` says `nightly-gate: GO`, **and** its line printed
   `rc=0`;
 - `p5-recheck.json` is one JSON object in which all six fields are `true`:
@@ -4358,7 +4400,7 @@ time, as in zq3-r27. The lines new or changed for zq3-r28:
 - <UTC> o84 contention: slow OBSERVEs or long-open claims none|..
 - <UTC> Phase 1 stops: phase1 rc .. (dnf_unchanged ..), gate GO|STOP rc .., memgate p1 mem-ok (reading .., sum margin .. pages)|..; p1begin attempt ID ..; p1ok GO at each kldunload yes|no; p4ok refusals none|..; memgate p4 1 mem-ok (margin ..)|..
 - <UTC> retainwait per case: credentials ready|.. (retries .., RT=.., applied first .. -> last .., moved during wait yes|no), sync .., metadata .., namespace ..; caseok refusals none|..; seqinit start ..; obs-seq.log gaps none|..; *.failed OBSERVEs none|..
-- <UTC> Phase 4 unsupported-before: error null, exit 0, PASS (not SKIP) in its stdout yes|no.
+- <UTC> Phase 4 unsupported-before: stage name ..; error null yes|no, exit 0 yes|no; size .., native-unsupported-test PASS|STOP|none, rc ..
 - <UTC> Phase 5: drain_recommended True (drained once)|False (not needed); Checklist A pass|fail (..), repeated pass|fail; select output ..; Checklist B pass|fail (..); repeats after a pause ..; B failure steps ..|none.
 - <UTC> T9 ARM status ARMED|REFUSED|unclear; CALL run|not run.
 - <UTC> Phase 5 estimate: active_based margin .. (negative: drained, then Phase 6 decides); Phase 6 margin .. or U3 ..
@@ -4438,4 +4480,8 @@ these four fixes.
 **zq3-r28 review round 3:** blocked on three wrong instructions (the
 failed-`select` rule, T9's ARM and CALL rules, and the run-day order).
 Text, Checklists A and B and one ARM check changed; no helper, limit,
-tool, fact or plan did. These changes have not been reviewed.
+tool, fact or plan did.
+
+**After round 3 (approved by the orchestrator):** one read-only f3
+command and its local check for `unsupported-before` (Phase 4 block 3).
+Neither round 3's changes nor this one have been reviewed.

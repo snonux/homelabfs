@@ -299,7 +299,7 @@ changes a host):
 |---|---|---|---|
 | 1 | none | hashes, `ldd`, `p4-libs.sh`, `stat`, window `facts`, ssh hash, `ps`/vmm/`kldstat` | `hpin`, append the library hashes |
 | 2 | none; **the window plan's write to `$R/records` comes before the memory check, so no pass exists yet** | the plan's hash | split the facts, `F3_NOW`, fill the plan, `WP` |
-| 3 | `unsupported-before` guard (directly behind `memgate p4 1 &&`) | none | none |
+| 3 | `unsupported-before` guard (directly behind `memgate p4 1 &&`) | the test's `stdout`, checked on the same line | none |
 | 4 | `process-observer` guard | its stdout and stderr | `p4-observer.py` |
 | 5 | window `setup`, `qualify` guard, `fusefs` load | directory `stat`, `absent`, `--check-descriptor-exec` (no child or runtime) | `W` |
 | 6 | `ssh-keygen`, public key to Rocky, `enrol` | print the public key | `EA` |
@@ -354,7 +354,8 @@ Round 2's four fixes passed. Three wrong instructions blocked the fill.
 **This round changed only sheet and README text, operator checks and
 tests.** Every `sh/` helper, `session.sh`, limit, tool, fact, plan and
 tarball is unchanged. **These changes have not been reviewed, and r28
-still needs Paul's GO.**
+still needs Paul's GO.** The `unsupported-before` command came later
+(next section).
 
 1. **`select` and `stop-rocky`.** `| tee` makes a failed `select` line exit
    0, and the failure rule came after `stop-rocky`. Now the stop rules and
@@ -382,8 +383,8 @@ old pass stops counting only after `p1begin`. `unsupported-before` needs
 `"error": null`, `"exit": 0` and a passed test. **The guard's line cannot
 show whether the test was skipped:** a skipped test also exits 0, and
 zq3-r27's run log records only `exit 0`. Only the guard's `stdout` file on
-f3 can show it. The sheet names that file but has no command line for it,
-because this round added no new host command.
+f3 can show it. This round added no new host command, so it only named
+that file. The next section adds the command.
 
 **These are operator checks.** A separate later line is still not blocked
 automatically: after a failed `select` or a refused ARM, `stop-rocky` or
@@ -408,6 +409,51 @@ sleep (2026-11-29 21:08:09Z to 2026-11-30 07:28:06Z). It passed but does
 not count. Its log is kept, no process was left, and the rerun with the
 same limit passed. The other checks of the new sheet also ran again after
 the sleep, on its final text. Red first had finished before the sleep.
+
+## After review round 3: the `unsupported-before` check
+
+The orchestrator approved **one new read-only f3 command**. No other
+command changed. The helpers, `session.sh`, limits, tools, facts, plans
+and tarballs are unchanged too. **Not reviewed yet; r28 still needs Paul's
+GO.**
+
+- **The line** is the second one in Phase 4 block 3, right after the guard.
+  It reads only this stage's `stdout` file, with step 1a's `f3 "doas -n
+  cat …"` form. The guard makes the stage directory root-only (`0700`).
+  Unlike step 1a's line, whose plain `>` would overwrite an older file, it
+  needs a saved file that does not exist yet. It has no pipe (step 1a's
+  read has none either), so a failed read cannot be hidden. The read and
+  the check share one line, so the check only sees a file that this line
+  just read in full.
+- **A pass** is the size, then exactly `native-unsupported-test: PASS` and
+  `rc=0`, together with the guard's `"error": null` and `"exit": 0`. The
+  saved file must be exactly the three expected lines; only the time may
+  differ. Anything else stops Phase 4. Checklist A uses the saved result.
+- **Where the format comes from:** a real FreeBSD run of this test alone,
+  under the native guard, with the sheet's flags except for a 45 s timeout
+  (`20261105-w24-descriptor/summary.json`). No saved run shows a skip of
+  this test alone, or a failure or cut-off output of it. Those shapes come
+  from the runner of the staged binary's Go version (go1.27.4), with the
+  sheet's flags and a stand-in test of the same name (a 1 s timeout for
+  the timeout case, and changed flags for the wrong-name, other-test and
+  duplicate cases). Its pass has the same shape as the real one. Real
+  skips and passes in larger runs agree line by line.
+- **Red first on 3b42ef5:** for a skipped test, the real guard code
+  reports `error` null and `exit` 0, and no command line read the test's
+  output. A wrong test name, a duplicate pass and an early exit 0 also
+  exit 0.
+- **Tests** (`scratch/review4-tests.py`, private): 12 pass. The exact line
+  runs in its own bash on real and go1.27.4 outputs; skipped, failed,
+  missing, wrong, duplicate, conflicting, reordered, empty, cut-off and
+  malformed output; missing and unreadable files; failed SSH calls (one
+  with a complete-looking copy); old and existing files; and a retry. The
+  Phase 4 list has the line as read-only, before the next guard. Of 33
+  changes that each break one part, 32 are caught, and the control
+  passes. The other one, `>>` instead of `>`, changes nothing, because
+  the saved file cannot exist at that point. One change (a `FAIL` result
+  before a final `PASS`) first had no test; it has one now.
+- **It is an operator check.** A test shows that after `STOP`, the next
+  guard line still runs when someone runs it (lq4).
 
 ## Phase 1 facts (2026-11-29 15:31:17Z)
 
