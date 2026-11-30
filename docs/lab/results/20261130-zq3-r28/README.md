@@ -1,4 +1,4 @@
-# zq3-r28: T1 to T4 pass, are correlated and released for the first time; T6's lock probe then runs m0's guest ordinary lane out of slots and m0 blocks (2026-11-30)
+# zq3-r28: T1 to T4 pass, are correlated and released for the first time; during T6 a charge on m0's guest ordinary lane fails at 501 of 512 slots and m0 blocks (2026-11-30)
 
 Run sheet: [filled plan](../20261129-zq3-r28-filled-plan/run-sheet.md)
 (main `44fdfc1`, review round 4 passed at `a0c911f`; tools snapshot `8ecb7d8`).
@@ -153,7 +153,7 @@ providers showed `Open 0` each time. At OBSERVE 12, the host had retired all
 
 ## Findings
 
-### R28-1: m0 blocked in T6 when the guest's ordinary lane ran out of slots
+### R28-1: m0 blocked in T6 after an ordinary-lane charge failed at 501 of 512 slots
 
 **Facts:**
 - The guest logged 18 `retired under charge pressure` lines, all for m0 on
