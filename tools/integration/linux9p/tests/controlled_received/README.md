@@ -224,6 +224,21 @@ C7 adds these test-only commands, all invoking the maintained production helpers
   then `charge still failed after the retry: error -28`). With only B's own
   tickets left, the next control `PACKAGE_TICKET` is refused ENOSPC with no
   native bytes.
+* 8r4 (zq3-r28 R28-1): `--scenario slots` (`slot_command` in `consumer.c`)
+  holds T6's owners through the production functions, with r28's guest
+  budget (512 slots per lane):
+  - `TOKEN N` holds the last reply's PATH grant as a lookup does (the
+    dentry's parse and the inode's forget record); `DENTRY_DROP N` frees
+    the first, `FORGET_TOKEN N` runs `hfs_forget_work` on the second.
+  - `OPENED N` holds a description, `CLOSE N` runs `hfs_release`. A refusal
+    must keep the description and block the session.
+  - `FILL N`/`UNFILL` hold plain one-slot credits; `LANE` reports the
+    ordinary slots, Received slots and bytes; `CLOSE_CASES` checks the
+    ledger for packages closed with 0 to 16 live children.
+
+  `ClosedPackageSlots` (both feature sets) and `LockProbeSlots` (features
+  32767) use them; see `8r4` in the integration README. The stage has a
+  900 s Go timeout.
 * `CLOSE_PENDING` invokes actual provider STOP/retain while dirty pins, results
   and cookies remain. It asserts refusal preserves every owner; subsequent
   funded controls must use the typed closing path. It is no native unmount.

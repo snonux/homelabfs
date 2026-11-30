@@ -146,6 +146,11 @@ struct fixture_session {
  struct hfs_json *latest,*ordinary_result,*domain_alias;
  struct hfs_cap *root,*description,*created_path;
  struct hfs_description *cleanup_description;struct hfs_forget *cleanup_forget;
+ /* 8r4: T6's owners (slot_command): per issued PATH token the inode's forget
+  * record and the dentry's grant, open descriptions, and plain one-slot
+  * ordinary credits (view families and tickets stand-ins). */
+ struct hfs_forget *tokens[32];struct hfs_cap *dentries[32];struct hfs_description *opens[16];
+ void *filler[512];unsigned nr_filler;
  struct hfs_lease *lease;
  /* xf4: ADVANCE's adopted lease and its expected target; ADVANCE_RELEASE
   * moves a released one to the old pair for ADVANCE_STALE. */
@@ -698,6 +703,96 @@ static void package_pressure(struct hfs_session *session,u64 leave,void **pressu
 static u64 package_ticket_leave(struct hfs_session *session) {
  return (hfs_controlled_consumed(session)?1ULL:4ULL)*1024*1024+sizeof(struct hfs_view_family)+16384+2*sizeof(struct hfs_controlled_credit)+(1ULL<<20);
 }
+/* 8r4: the process whose issuer snapshot hfs_capture returns must be the one
+ * the fixture's grants were issued to (as CLEANUP_OWNERS does). */
+static struct hfs_cred *slot_issuer(struct fixture_session *f) {
+ struct hfs_cred *issuer=NULL;
+ if(list_empty(&f->session->processes)){primitive_process_uuid=f->credential.process;primitive_process_uuid_pending=true;}
+ assert(!hfs_capture(f->session,&init_user_ns,&issuer));
+ return issuer;
+}
+/* 8r4: hold the last reply's PATH grant as hfs_lookup, hfs_create and
+ * hfs_namespace_install do: one parse for the dentry's d_fsdata and one for
+ * the inode's forget record, both children of that request's package. */
+static void slot_token(struct fixture_session *f,unsigned n) {
+ assert(n<ARRAY_SIZE(f->tokens)&&!f->tokens[n]&&!f->dentries[n]&&f->ordinary_result);
+ struct hfs_forget *forget=kzalloc(sizeof(*forget),GFP_KERNEL);assert(forget);
+ assert(!hfs_reply_cap(f->session,f->ordinary_result,"PATH",&f->dentries[n]));
+ assert(!hfs_reply_cap(f->session,f->ordinary_result,"PATH",&forget->cap));
+ forget->session=f->session;forget->count=1;forget->issuer=slot_issuer(f);
+ list_add_tail(&forget->list,&f->session->forgets);f->tokens[n]=forget;
+ hfs_result_adopt(f->session,f->ordinary_result);
+}
+/* 8r4: hold the last reply's DESCRIPTION grant as hfs_open does. */
+static void slot_opened(struct fixture_session *f,unsigned n) {
+ assert(n<ARRAY_SIZE(f->opens)&&!f->opens[n]&&f->ordinary_result);
+ assert(!hfs_description_prepare(f->session,false,&f->opens[n]));
+ assert(!hfs_reply_cap(f->session,f->ordinary_result,"DESCRIPTION",&f->opens[n]->cap));
+ f->opens[n]->issuer=slot_issuer(f);
+ hfs_result_adopt(f->session,f->ordinary_result);
+}
+/* 8r4: the actual final fput (hfs_release). A refusal must keep the exact
+ * description and block the session. */
+static int slot_close(struct fixture_session *f,unsigned n) {
+ assert(n<ARRAY_SIZE(f->opens)&&f->opens[n]);
+ struct inode inode={.i_sb=&f->super};struct file file={.inode=&inode,.private_data=f->opens[n]};
+ int err=hfs_release(&inode,&file);
+ if(err)assert(f->session->blocked&&file.private_data==f->opens[n]);
+ else{assert(!file.private_data);f->opens[n]=NULL;}
+ return err;
+}
+/* 8r4: one ordinary package closed with plain and received children alive,
+ * checked against the ledger. A definite close keeps the parent and one
+ * credit per child, Received slots only for Received children or once the
+ * plain slots run out; an uncertain one keeps all 16. It admits no new
+ * child, and the last child's release returns everything exactly once. */
+static void slot_close_case(struct hfs_session *session,u32 plain,u32 received,bool uncertain) {
+ u32 slots=hfs_controlled_nr_credits,owned=hfs_controlled_nr_received,total=plain+received,spare=HFS_COMPLETION_SLOTS-HFS_COMPLETION_RECEIVED;
+ u64 bytes=hfs_controlled_ordinary_used;struct hfs_completion *completion=NULL;void *children[HFS_COMPLETION_SLOTS],*late=NULL;
+ assert(!hfs_completion_new(session,false,false,HFS_BODY_MAX,&completion));
+ for(u32 i=0;i<total;i++)assert(!hfs_completion_reserve(completion,1,i>=plain,&children[i]));
+ if(uncertain)hfs_completion_uncertain(completion);
+ hfs_completion_close(completion);
+ if(total){
+  u32 kept=uncertain?HFS_COMPLETION_SLOTS:total,kept_received=uncertain?HFS_COMPLETION_RECEIVED:received+(plain>spare?plain-spare:0);
+  assert(hfs_controlled_nr_credits==slots+1+kept&&hfs_controlled_nr_received==owned+kept_received);
+  assert(hfs_completion_reserve(completion,1,false,&late)==-ESTALE&&!late);
+ }
+ for(u32 i=0;i<total;i++){
+  if(i<plain)hfs_controlled_unreserve(session,children[i]);
+  else hfs_controlled_received_release(session,children[i]);
+ }
+ assert(hfs_controlled_nr_credits==slots&&hfs_controlled_nr_received==owned&&hfs_controlled_ordinary_used==bytes);
+}
+static void slot_close_cases(struct hfs_session *session) {
+ static const struct {u32 plain,received;bool uncertain;} cases[]={
+  {0,0,false},{1,0,false},{2,1,false},{0,3,false},{13,0,false},{14,1,false},{16,0,false},{13,3,false},{0,0,true},{2,1,true},{16,0,true},
+ };
+ for(unsigned i=0;i<ARRAY_SIZE(cases);i++)slot_close_case(session,cases[i].plain,cases[i].received,cases[i].uncertain);
+}
+/* 8r4 (zq3-r28 R28-1): T6's owners and the ordinary lane. Returns false for
+ * any other operation. */
+static bool slot_command(struct fixture_session *f,const char *operation,unsigned id,const char *tail) {
+ unsigned n=(unsigned)strtoul(tail,NULL,10);int err=0;
+ if(!strcmp(operation,"TOKEN"))slot_token(f,n);
+ else if(!strcmp(operation,"OPENED"))slot_opened(f,n);
+ else if(!strcmp(operation,"CLOSE"))err=slot_close(f,n);
+ else if(!strcmp(operation,"CLOSE_CASES"))slot_close_cases(f->session);
+ else if(!strcmp(operation,"FORGET_TOKEN")){
+  struct hfs_forget *forget=n<ARRAY_SIZE(f->tokens)?f->tokens[n]:NULL;assert(forget);
+  f->tokens[n]=NULL;hfs_forget_work(&forget->work);assert(!f->session->blocked);
+ }else if(!strcmp(operation,"DENTRY_DROP")){
+  assert(n<ARRAY_SIZE(f->dentries)&&f->dentries[n]);hfs_cap_free(f->dentries[n]);f->dentries[n]=NULL;
+ }else if(!strcmp(operation,"FILL")){
+  while(n--){assert(f->nr_filler<ARRAY_SIZE(f->filler));assert(!hfs_controlled_reserve(f->session,1,false,&f->filler[f->nr_filler++]));}
+ }else if(!strcmp(operation,"UNFILL")){
+  while(f->nr_filler)hfs_controlled_unreserve(f->session,f->filler[--f->nr_filler]);
+ }else if(!strcmp(operation,"LANE")){
+  char lane[128];int length=snprintf(lane,sizeof(lane),"{\"slots\":%u,\"received\":%u,\"bytes\":%llu}",hfs_controlled_nr_credits-hfs_controlled_nr_control_credits,hfs_controlled_nr_received-hfs_controlled_nr_control_received,hfs_controlled_ordinary_used);
+  done(id,0,lane,length);return true;
+ }else return false;
+ done(id,err,NULL,0);return true;
+}
 static void command(char *line) {
  char operation[32];unsigned id,index;int consumed=0;
  assert(sscanf(line,"%31s %u %u %n",operation,&id,&index,&consumed)>=3&&index<(getenv("HFS_C6_BACKEND_ONLY")?carrier->session_count:hfs_controlled_registry->nr_mounts));
@@ -1158,6 +1253,7 @@ static void command(char *line) {
   list_add_tail(&f->cleanup_forget->list,&f->session->forgets);
   hfs_result_adopt(f->session,f->ordinary_result);done(id,0,NULL,0);return;
  }
+ if(slot_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CALLERS_UNFUNDED")){
   fflush(NULL);
   for(unsigned op=0;op<4;op++){

@@ -288,7 +288,11 @@ credentials/groups or Source receipt and fit context+claim+1024, including the
 complete mapped/native envelope. Other QUERY/view data retain their full profile.
 
 A definite parent reap may return unused completion capacity, while descendants
-keep their actual package and slot charges through independent references. An
+keep their actual package and slot charges through independent references. That
+capacity is the unused bytes and (`8r4`) every reservation and Received slot that
+no live child uses: a closed package keeps its parent slot and one slot per
+child, with Received slots only for Received children unless the plain slots run
+out. Each slot returns exactly once; a closed package admits no new child. An
 uncertain candidate preserves the complete package conservatively. Mandatory
 completion draws existing ownership; optional extra copies may ordinary-refuse.
 No failure resets counters. Saved ALLOCATE candidates also retain their immutable

@@ -186,6 +186,28 @@ Both the shared symptom and the link are only leads: r28's record shows
 **slots** nearly full with plenty of bytes left, unlike R21-1, where the byte
 budget was full. A root cause needs its own analysis.
 
+**Follow-up (2026-11-30, task 8r4, from the saved ledgers, the code and a
+harness replay; the facts above are unchanged):**
+- **Proved cause of the slot pressure:** one ordinary call needs 18 slots,
+  so it fails from 495 used; nothing reserves 11 slots. A retired request's
+  package kept all 17 of its slots while any capability from its reply was
+  held. The host grants saved about 45 s after the block came from 22
+  replies, 15 on m0 and 7 on m1. With one package per reply (from the
+  code), that is 374 slots. T1 and T3 left six of the m1 grants (102
+  slots), so earlier cases helped.
+- **Likely:** the other 4 packages are the dentries of T1 to T4's removed
+  leaves. The first call that failed was the flock holder's fstat after its
+  reopen: it held a cookie, and the last host claim was that OPEN. The log
+  names neither. The call's failure made the probe clean up, and one of
+  those releases then could not get its 18 slots. A replay with these
+  leftovers reaches exactly 500 slots and the same -28 block.
+- **Fix:** 8r4 makes a closed package return its unused slots. In the
+  replay, that cuts the peak from 500 to 160 slots, and the fstat and the
+  release succeed. **Cleanup calls still have no reserved capacity.** That
+  needs Paul's decision, so a full lane can still block a mount.
+- Details, gaps and what stays unknown:
+  [8r4 in the integration README](../../../../tools/integration/linux9p/README.md#a-closed-completion-package-returns-its-unused-slots-8r4).
+
 ### R28-2: the T6 probe crashed and lost its result
 
 **Facts:** `guest-lock-probe.py` closes its root descriptor in `main`'s

@@ -2640,6 +2640,277 @@ func TestControlledReceivedActualHeldLeaseRetirement(t *testing.T) {
 	c.close()
 }
 
+// slotRig (8r4, zq3-r28 R28-1) drives the guest owners T6 held, with r28's
+// own guest budget: 1024 reservations, so 512 ordinary slots, shared by both
+// sessions. Every request runs through the actual hfs_call and host and is
+// retired at once, so only the grants its reply carried stay charged.
+type slotRig struct {
+	t            *testing.T
+	c            *receivedCarrier
+	root         [2]guestbridge.Capability
+	token, opens [2]int
+}
+
+type slotLane struct {
+	Slots, Received int
+	Bytes           uint64
+}
+
+func newSlotRig(t *testing.T, protocol guestbridge.Protocol) *slotRig {
+	r := newSourceRigDomainsUnstarted(t, protocol, 2, receivedInitialIDMap)
+	c := startReceivedCarrierBudget(t, r, false, GuestArtifactBudget{OrdinaryBytes: 512 << 20, ControlBytes: 512 << 20, Reservations: 1024, Cookies: 64, Received: 256})
+	s := &slotRig{t: t, c: c}
+	for session := range 2 {
+		caps := s.request(session, "ROOT", map[string]any{})
+		s.root[session] = caps["ROOT"]
+		c.action("ADOPT_ROOT_PREPARE", session, "", 0)
+		s.settle(session)
+	}
+	return s
+}
+
+// request returns the reply's grants by kind.
+func (s *slotRig) request(session int, op string, args any) map[string]guestbridge.Capability {
+	s.t.Helper()
+	raw := s.c.action("REQUEST", session, op+" "+hex.EncodeToString(mustRuntimeJSON(s.t, args)), 0)
+	var reply struct {
+		Payload struct {
+			Status string
+			Result struct {
+				Code         string
+				Capabilities []guestbridge.Capability
+			}
+		}
+	}
+	require(s.t, json.Unmarshal(raw, &reply))
+	if reply.Payload.Status != "TERMINAL" || reply.Payload.Result.Code != "OK" {
+		s.t.Fatalf("%s: %s", op, raw)
+	}
+	caps := map[string]guestbridge.Capability{}
+	for _, cap := range reply.Payload.Result.Capabilities {
+		caps[cap.Kind] = cap
+	}
+	return caps
+}
+
+func (s *slotRig) settle(session int) {
+	s.t.Helper()
+	s.c.action("REPLIES_DROP", session, "", 0)
+	s.c.action("RETIRE", session, "", 0)
+}
+
+func (s *slotRig) lane() slotLane {
+	s.t.Helper()
+	var lane slotLane
+	require(s.t, json.Unmarshal(s.c.action("LANE", 0, "", 0), &lane))
+	return lane
+}
+
+// path runs LOOKUP or MKDIR and holds its PATH grant as a dentry and an
+// inode do. It returns the grant and its token number.
+func (s *slotRig) path(session int, op string, parent guestbridge.Capability, name string) (guestbridge.Capability, int) {
+	s.t.Helper()
+	args := map[string]any{"name": hex.EncodeToString([]byte(name)), "parent": parent}
+	if op == "MKDIR" {
+		args["mode"], args["umask"] = 0700, 0
+	}
+	cap := s.request(session, op, args)["PATH"]
+	return cap, s.hold(session)
+}
+
+func (s *slotRig) hold(session int) int {
+	s.t.Helper()
+	n := s.token[session]
+	s.token[session]++
+	s.c.action("TOKEN", session, strconv.Itoa(n), 0)
+	s.settle(session)
+	return n
+}
+
+func slotFlags(access string, create bool) map[string]any {
+	return map[string]any{"access": access, "append": false, "create": create, "exclusive": create, "sync": "ORDINARY", "truncate": false}
+}
+
+func (s *slotRig) open(session int, object guestbridge.Capability, access string) int {
+	s.t.Helper()
+	s.request(session, "OPEN", map[string]any{"flags": slotFlags(access, false), "object": object})
+	n := s.opens[session]
+	s.opens[session]++
+	s.c.action("OPENED", session, strconv.Itoa(n), 0)
+	s.settle(session)
+	return n
+}
+
+// create is the parent's O_CREAT|O_EXCL open of a lock file: one reply
+// carries its PATH and DESCRIPTION grants.
+func (s *slotRig) create(session int, parent guestbridge.Capability, name string) (path guestbridge.Capability, open int) {
+	s.t.Helper()
+	path = s.request(session, "CREATE", map[string]any{"parent": parent, "name": hex.EncodeToString([]byte(name)), "mode": 0600, "umask": 0, "flags": slotFlags("READWRITE", true)})["PATH"]
+	open = s.opens[session]
+	s.opens[session]++
+	s.c.action("OPENED", session, strconv.Itoa(open), 0)
+	s.hold(session)
+	return path, open
+}
+
+// reopen is a child's open by name: every walk is a new LOOKUP and the
+// inode keeps its token while any reference to the inode lives.
+func (s *slotRig) reopen(session int, parent guestbridge.Capability, name string) int {
+	s.t.Helper()
+	path, _ := s.path(session, "LOOKUP", parent, name)
+	return s.open(session, path, "READWRITE")
+}
+
+func (s *slotRig) close(session, open, want int) {
+	s.t.Helper()
+	s.c.action("CLOSE", session, strconv.Itoa(open), want)
+	if want == 0 {
+		s.settle(session)
+	}
+}
+
+// t6 issues the grants and releases of guest-lock-probe.py's calls up to
+// the flock holder's reopen, in order (its lock calls are VFS-local: no
+// RPC), and returns that holder's reopened description. At that point
+// (r28's last claim, 783, is that OPEN) r28's ledger had exactly these m0
+// grants: root DESCRIPTION, leaf PATH and DESCRIPTION, 4 posix.lock PATH, 5
+// flock.lock PATH and 3 DESCRIPTION. The probe's next call is an fstat.
+func (s *slotRig) t6() int {
+	s.open(0, s.root[0], "READ")
+	leaf, _ := s.path(0, "MKDIR", s.root[0], "leaf")
+	s.open(0, leaf, "READ")
+	_, parent := s.create(0, leaf, "posix.lock")
+	contender := s.reopen(0, leaf, "posix.lock")
+	holder := s.reopen(0, leaf, "posix.lock")
+	s.close(0, s.reopen(0, leaf, "posix.lock"), 0) // close-other
+	for _, open := range []int{holder, contender, parent} {
+		s.close(0, open, 0)
+	}
+	s.create(0, leaf, "flock.lock")
+	s.reopen(0, leaf, "flock.lock") // contender
+	holder = s.reopen(0, leaf, "flock.lock")
+	s.close(0, s.reopen(0, leaf, "flock.lock"), 0) // close-other
+	s.close(0, holder, 0)                          // close-final
+	return s.reopen(0, leaf, "flock.lock")
+}
+
+// leftovers adds what r28's evidence shows before T6: 4 dentry grants whose
+// inodes are gone (T1-T4's removed leaves, inferred from the slot count), 6
+// PATH grants on the other mount, and plain one-slot credits for the 35
+// ordinary view families (half of the 70 in the controller ledger). T6's own
+// processes made some of those families; all are charged before it here.
+func (s *slotRig) leftovers() {
+	for i := range 4 {
+		name := fmt.Sprintf("case%d", i+1)
+		_, token := s.path(0, "MKDIR", s.root[0], name)
+		s.request(0, "RMDIR", map[string]any{"name": hex.EncodeToString([]byte(name)), "parent": s.root[0]})
+		s.settle(0)
+		s.c.action("FORGET_TOKEN", 0, strconv.Itoa(token), 0)
+		s.settle(0)
+	}
+	s.path(1, "MKDIR", s.root[1], "peer")
+	for range 5 {
+		s.path(1, "LOOKUP", s.root[1], "peer")
+	}
+	s.c.action("FILL", 0, "35", 0)
+}
+
+// 8r4 (zq3-r28 R28-1): a completion package charges 17 slots (its parent
+// and 16 preowned children). hfs_retire closes a retired request's package
+// but a grant from its reply keeps it alive; the close returned its unused
+// bytes and kept all 17 slots. r28's 500 used slots fit 26 such packages
+// (442 slots; 22 of them are in its grant ledgers) with 35 of 512 MiB used.
+// A call that needed 18 more failed, and so did the DESCRIPTION_RELEASE
+// that followed, which blocked m0.
+//
+// A closed package must keep only its parent and the children its grants
+// still use, and no more Received slots than they use.
+func TestControlledReceivedActualClosedPackageSlots(t *testing.T) {
+	for _, protocol := range []guestbridge.Protocol{guestbridge.MappedProtocol(), guestbridge.TerminalProtocol()} {
+		t.Run(fmt.Sprint(protocol.Features), func(t *testing.T) {
+			s := newSlotRig(t, protocol)
+			// The close itself, per kind and number of live children.
+			s.c.action("CLOSE_CASES", 0, "", 0)
+			s.path(0, "MKDIR", s.root[0], "dir")
+			before := s.lane()
+			_, token := s.path(0, "LOOKUP", s.root[0], "dir")
+			held := s.lane()
+			t.Logf("one held LOOKUP grant: %+v, then %+v", before, held)
+			// Parent, the reply's Received owner and the two grant copies.
+			if slots, received := held.Slots-before.Slots, held.Received-before.Received; slots != 4 || received != 1 {
+				t.Fatalf("a retired LOOKUP's held grant keeps %d slots and %d Received slots, want 4 and 1", slots, received)
+			}
+			// Releasing both copies returns the whole package, exactly once.
+			s.c.action("DENTRY_DROP", 0, strconv.Itoa(token), 0)
+			s.c.action("FORGET_TOKEN", 0, strconv.Itoa(token), 0)
+			s.settle(0)
+			if after := s.lane(); after != before {
+				t.Fatalf("released grant left the lane at %+v, want %+v", after, before)
+			}
+			// Open/close/forget cycles return to the same baseline each time.
+			for cycle := range 6 {
+				path, token := s.path(0, "LOOKUP", s.root[0], "dir")
+				s.close(0, s.open(0, path, "READ"), 0)
+				s.c.action("DENTRY_DROP", 0, strconv.Itoa(token), 0)
+				s.c.action("FORGET_TOKEN", 0, strconv.Itoa(token), 0)
+				s.settle(0)
+				if after := s.lane(); after != before {
+					t.Fatalf("cycle %d left the lane at %+v, want %+v", cycle, after, before)
+				}
+			}
+			// A really full lane (one slot short of a request's 18) still
+			// refuses at once: no claim, native bytes, charge or block.
+			s.c.action("FILL", 0, strconv.Itoa(512-17-before.Slots), 0)
+			full, commands := s.lane(), len(s.c.commands)
+			s.c.action("REQUEST", 0, "GETATTR "+hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"object": s.root[0]})), -28)
+			if after := s.lane(); after != full || len(s.c.commands) != commands {
+				t.Fatalf("refused request changed the lane %+v to %+v or sent native bytes", full, after)
+			}
+			s.c.action("UNFILL", 0, "", 0)
+			s.request(0, "GETATTR", map[string]any{"object": s.root[0]})
+			s.settle(0)
+			if after := s.lane(); after != before {
+				t.Fatalf("lane after the refusal %+v, want %+v", after, before)
+			}
+			s.c.close()
+		})
+	}
+}
+
+// 8r4 (zq3-r28 R28-1): T6's grant sequence up to the holder's reopen, from a
+// clean start and after r28's leftovers, then each next call on its own: the
+// fstat (GETATTR) and the final release. With the leftovers the unfixed
+// guest is at r28's 500 slots; the fstat fails -28, and the release fails
+// -28 and blocks the session (slot_close asserts it), as m0 did. Not
+// modelled: the admissibility cookie (r28's 501st slot), observation leases,
+// separate processes and their credentials, and the dcache itself.
+func TestControlledReceivedActualLockProbeSlots(t *testing.T) {
+	for _, test := range []struct{ leftovers, fstat bool }{{false, true}, {true, true}, {true, false}} {
+		t.Run(fmt.Sprintf("leftovers=%t/fstat=%t", test.leftovers, test.fstat), func(t *testing.T) {
+			s := newSlotRig(t, guestbridge.TerminalProtocol())
+			if test.leftovers {
+				s.leftovers()
+			}
+			before := s.lane()
+			holder := s.t6()
+			if test.leftovers {
+				// The reopen's unretired acquisition ticket (1 + 17):
+				// r28's 36,852,877 used bytes and one controller ledger
+				// copy (High 11, Floor 10) show one at that point.
+				s.c.action("FILL", 0, "18", 0)
+			}
+			t.Logf("leftovers=%t: before T6 %+v, after the holder's reopen %+v", test.leftovers, before, s.lane())
+			if test.fstat {
+				s.request(0, "GETATTR", map[string]any{"object": s.root[0]})
+				s.settle(0)
+			}
+			s.close(0, holder, 0)
+			t.Logf("leftovers=%t: after the holder's release %+v", test.leftovers, s.lane())
+			s.c.close()
+		})
+	}
+}
+
 // x84 review (zq3-r10 R10-1): at process exit PROCESS_EXIT normally reaches
 // the host first; the exiting process's own DESCRIPTION_RELEASE and a FORGET
 // queued later (hfs_evict_inode) then carry the credentials of an exited
