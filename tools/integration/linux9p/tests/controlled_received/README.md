@@ -238,7 +238,11 @@ C7 adds these test-only commands, all invoking the maintained production helpers
     (`slot_peak_note` in `primitive_after_mutex_unlock`).
   - `CLOSE_CASES` checks the ledger for packages closed with 0 to 16 live
     children, each slot credit detached and freed exactly once (counted in
-    `primitive_free`), and two forced interleavings: a close inside a
+    `primitive_free`), no stale second release of any of them (review 2:
+    `build.py`'s test-only `release_miss_hook` makes the copied
+    `hfs_controlled_unreserve` and `hfs_controlled_received_release` call
+    `primitive_release_miss` when they find no matching credit for a
+    non-NULL pointer), and two forced interleavings: a close inside a
     reserve's first provider unlock, and a reserve inside the close's
     unlock (`slot_hook`, a one-shot hook after this thread's Nth provider
     unlock).

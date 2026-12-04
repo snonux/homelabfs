@@ -4000,9 +4000,21 @@ all with r28's guest budget (1024 reservations, 256 Received):
     `kept` slot entries are left, each still on the ledger, and every
     detached one is off it. Each of the 16 original credits is freed exactly
     once by the end, counted through the consumer's `primitive_free`. ASan's
-    quarantine keeps a freed address from being reused during the case. A
-    stale second release changes no counter unless that address was reused,
-    so the totals alone could not catch it;
+    quarantine keeps a freed address from being reused during the case;
+  - (review 2) no stale second release. Round 1's checks above could not see
+    one: once a credit is off the ledger, releasing it again finds nothing,
+    so no counter and no free count moves. In the kernel, SLUB may already
+    have reused the address for a new credit of the same session, which the
+    stale release would then free. The harness's `build.py` copies
+    `hfs_controlled.c` with a test-only rewrite (`release_miss_hook`): when
+    `hfs_controlled_unreserve` or `hfs_controlled_received_release` finds no
+    matching credit for a non-NULL pointer, it calls `primitive_release_miss`.
+    Every credit leaves the ledger through `hfs_controlled_unreserve` (the
+    only `list_del` on the credit list); `hfs_controlled_received_release`
+    calls it, and the other `kfree` calls free records never on the ledger or
+    no credit at all. `slot_close_case` fails if any credit it watches has a
+    miss, during the close or when the children go. Other tests' releases
+    are not counted. The production files are unchanged;
   - (review 1) the two lock windows, forced with a one-shot hook after the
     Nth provider unlock (`slot_hook`): a close inside a reserve's first
     unlock (the reserve fails -ESTALE, the lane holds parent + 1 meanwhile
@@ -4054,6 +4066,18 @@ all with r28's guest budget (1024 reservations, 256 Received):
   - With only `hfs_completion.inc` back at c3b8193 (its hash checked), the
     close cases fail on the kept count, and `LockProbeSlots` fails on its
     peaks and, with the leftovers, on both -28s.
+- **Review round 2** found that `extra_release` (`hfs_completion_release_slots`
+  called twice at the end of the close) passed: the second release found
+  each credit already off the ledger and changed nothing visible. With the
+  test-only `release_miss_hook`, it and a variant that reserves a new credit
+  of the same session before the stale release (`stale_after_reserve`) both
+  fail `!slot_misses[i]`, with both feature sets. The earlier mutations
+  still fail for their own reasons: `twice` and a `wrong_credit` that
+  releases a neighbouring slot's credit also hit the miss check;
+  `detached_not_freed` fails the free count; `closed_late` and
+  `late_child_2nd` fail their interleavings; and with `hfs_completion.inc` back
+  at c3b8193 the kept count fails. The real code passes. The production
+  files, the patch and `source.json` are unchanged.
 
 **Not modelled:** the probe's separate processes and credential sets, its
 dcache, `hfs_flush`'s DESCRIPTION_CLOSE, observation leases and cookies

@@ -175,6 +175,14 @@ static void *retry_snapshot_watch;static unsigned retry_snapshot_frees;
  * address from coming back during the case, so a count never mixes two
  * credits. */
 static void *slot_watch[HFS_COMPLETION_SLOTS];static unsigned slot_frees[HFS_COMPLETION_SLOTS];
+/* 8r4 review 2: releases of a watched credit that found no matching credit
+ * on the ledger (build.py's release_miss_hook in the copied
+ * hfs_controlled.c). Only watched credits count, so other tests' releases
+ * are never flagged; for the watched ones any miss fails the case. */
+static unsigned slot_misses[HFS_COMPLETION_SLOTS];
+void primitive_release_miss(void *credit) {
+ for(unsigned i=0;i<HFS_COMPLETION_SLOTS;i++)if(credit==slot_watch[i])slot_misses[i]++;
+}
 void primitive_free(void *pointer) {
  if(pointer&&pointer==retry_snapshot_watch)retry_snapshot_frees++;
  for(unsigned i=0;pointer&&i<HFS_COMPLETION_SLOTS;i++)if(pointer==slot_watch[i])slot_frees[i]++;
@@ -769,11 +777,16 @@ static int slot_close(struct fixture_session *f,unsigned n) {
  * child, and the last child's release returns everything exactly once.
  *
  * review 1: "exactly once" is checked on each slot credit itself, not only
- * on the totals. A stale second release of a credit already off the ledger
- * changes no counter (unreserve finds nothing), unless its address came back
- * for another credit. So the close must leave exactly `kept` entries, each
- * still on the ledger, and every detached credit off it; and each of the 16
- * original credits must be freed exactly once by the end. */
+ * on the totals: the close must leave exactly `kept` entries, each still on
+ * the ledger, and every detached credit off it; and each of the 16 original
+ * credits must be freed exactly once by the end.
+ *
+ * review 2: that alone misses a stale second release. Once a credit is off
+ * the ledger, releasing it again finds nothing, so no counter or free count
+ * moves (in the kernel the address may by then be a new credit, which it
+ * would free). The test-only release_miss_hook reports such a release
+ * (primitive_release_miss), and no watched credit may have one: not during
+ * the close, and not when the children go. */
 static bool slot_listed(void *credit) {
  struct hfs_controlled_credit *candidate;bool found=false;
  mutex_lock(&hfs_controlled_lock);
@@ -787,8 +800,9 @@ static void slot_close_case(struct hfs_session *session,u32 plain,u32 received,b
  assert(!hfs_completion_new(session,false,false,HFS_BODY_MAX,&completion));
  for(u32 i=0;i<total;i++)assert(!hfs_completion_reserve(completion,1,i>=plain,&children[i]));
  if(uncertain)hfs_completion_uncertain(completion);
- for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){assert(completion->slots[i]);slot_watch[i]=completion->slots[i];slot_frees[i]=0;}
+ for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){assert(completion->slots[i]);slot_watch[i]=completion->slots[i];slot_frees[i]=slot_misses[i]=0;}
  hfs_completion_close(completion);
+ for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++)assert(!slot_misses[i]);
  if(total){
   u32 kept=uncertain?HFS_COMPLETION_SLOTS:total,kept_received=uncertain?HFS_COMPLETION_RECEIVED:received+(plain>spare?plain-spare:0),left=0;
   assert(hfs_controlled_nr_credits==slots+1+kept&&hfs_controlled_nr_received==owned+kept_received);
@@ -803,7 +817,7 @@ static void slot_close_case(struct hfs_session *session,u32 plain,u32 received,b
   if(i<plain)hfs_controlled_unreserve(session,children[i]);
   else hfs_controlled_received_release(session,children[i]);
  }
- for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){assert(slot_frees[i]==1);slot_watch[i]=NULL;}
+ for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){assert(slot_frees[i]==1&&!slot_misses[i]);slot_watch[i]=NULL;}
  assert(hfs_controlled_nr_credits==slots&&hfs_controlled_nr_received==owned&&hfs_controlled_ordinary_used==bytes);
 }
 /* review 1: the two windows hfs_completion_close shares with
