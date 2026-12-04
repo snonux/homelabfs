@@ -22,7 +22,10 @@ p.add_argument('--budget-root',type=Path,required=True)
 p.add_argument('--host-tree',type=Path,required=True)
 p.add_argument('--final-focus',action='store_true')
 p.add_argument('--receipt-tests',action='store_true')
-p.add_argument('--scenario',choices=['cleanup','exit-cleanup','window','blocked-retire','unclear-cleanup','provider','corruption','dirty','gap','mixed','effected','readdir','interleaving','allocate','terminal','terminal-clean','terminal-smoke','terminal-handoff','terminal-dirty','terminal-owners','terminal-backend','terminal-kernel80','terminal-exhaustion','passed-grant','advance','abandon','package','slots','both'],default='provider')
+p.add_argument('--scenario',choices=['cleanup','exit-cleanup','window','blocked-retire','unclear-cleanup','et4','provider','corruption','dirty','gap','mixed','effected','readdir','interleaving','allocate','terminal','terminal-clean','terminal-smoke','terminal-handoff','terminal-dirty','terminal-owners','terminal-backend','terminal-kernel80','terminal-exhaustion','passed-grant','advance','abandon','package','slots','both'],default='provider')
+# kt4 round 2: a narrower Go -run pattern within one scenario (its timeout
+# stays the scenario's), for mutation runs that target the killing test.
+p.add_argument('--run',help='Go -run pattern replacing the scenario\'s')
 
 a=p.parse_args()
 here=Path(__file__).resolve().parent
@@ -128,7 +131,7 @@ inputs=[here.parent/'common/runner_process.py',here/'build.py',here/'consumer.c'
 frozen_binding={str(path):digest(path) for path in inputs if path.is_file()}
 (out/'source-binding.json').write_text(json.dumps(frozen_binding,indent=2)+'\n')
 env.update(HFS_C6_BUILD=str(here/'build.py'),HFS_C6_SOURCE=str(source),GOFLAGS='-p=1 -overlay='+str(overlay))
-patterns={'cleanup':'^TestControlledReceivedActualCleanupByteFunding$','exit-cleanup':'^TestControlledReceivedActualExitThenCleanup$','window':'^TestControlledReceivedActualClaimWindow$','blocked-retire':'^TestControlledReceivedActualBlockedRetirementCleanup$','unclear-cleanup':'^TestControlledReceivedActualUnclearCleanup$','provider':'^TestControlledReceivedActualProviderProducer$','corruption':'^TestControlledReceivedActualSourceCorruption$','passed-grant':'^TestControlledReceivedActualPassedGrant$','advance':'^TestControlledReceivedActualViewAdvance$','abandon':'^TestControlledReceivedActualAbandon$','package':'^TestControlledReceivedActual(PackageRetirement|TicketPackageRetirement|BusyRetirementRetry|ControlLaneRetirement|HeldLeaseRetirement)$','slots':'^TestControlledReceivedActual(ClosedPackageSlots|LockProbeSlots)$','dirty':'^TestControlledReceivedActual(FundedDirty|RetainedResultPressure)$','gap':'^TestControlledReceivedActual(ProtectedGapQuery|GapLostReplies)$','mixed':'^TestControlledReceivedActualMixedIssuerFloors$','effected':'^TestControlledReceivedActualEffectedGapRefusal$','readdir':'^TestControlledReceivedActualClosingReaddir$','interleaving':'^TestControlledReceivedActual(RetirementInterleaving|LateBorrowRetirement)$','allocate':'^TestControlledReceivedActualAllocateRetryProfile$','terminal':'^TestControlledReceivedActualTerminal','terminal-handoff':'^TestControlledReceivedActualTerminalHandoffIdempotent$','terminal-smoke':'^TestControlledReceivedActualTerminalClean$','terminal-clean':'^TestControlledReceivedActualTerminal(Clean|DomainAlias|ExactRetry)$','terminal-dirty':'^TestControlledReceivedActualTerminalDirtyActor$','terminal-owners':'^TestControlledReceivedActualTerminal(ReservationOwner|HandoffIdempotent)$','terminal-backend':'^TestControlledReceivedActualTerminalBackend80$','terminal-kernel80':'^TestControlledReceivedActualTerminalKernel80$','terminal-exhaustion':'^TestControlledReceivedActualTerminalPermanentExhaustion$'}
+patterns={'cleanup':'^TestControlledReceivedActualCleanupByteFunding$','exit-cleanup':'^TestControlledReceivedActualExitThenCleanup$','window':'^TestControlledReceivedActualClaimWindow$','blocked-retire':'^TestControlledReceivedActualBlockedRetirementCleanup$','unclear-cleanup':'^TestControlledReceivedActualUnclearCleanup$','et4':'^TestControlledReceivedActualEt4','provider':'^TestControlledReceivedActualProviderProducer$','corruption':'^TestControlledReceivedActualSourceCorruption$','passed-grant':'^TestControlledReceivedActualPassedGrant$','advance':'^TestControlledReceivedActualViewAdvance$','abandon':'^TestControlledReceivedActualAbandon$','package':'^TestControlledReceivedActual(PackageRetirement|TicketPackageRetirement|BusyRetirementRetry|ControlLaneRetirement|HeldLeaseRetirement)$','slots':'^TestControlledReceivedActual(ClosedPackageSlots|LockProbeSlots|LockProbeProcesses)$','dirty':'^TestControlledReceivedActual(FundedDirty|RetainedResultPressure)$','gap':'^TestControlledReceivedActual(ProtectedGapQuery|GapLostReplies)$','mixed':'^TestControlledReceivedActualMixedIssuerFloors$','effected':'^TestControlledReceivedActualEffectedGapRefusal$','readdir':'^TestControlledReceivedActualClosingReaddir$','interleaving':'^TestControlledReceivedActual(RetirementInterleaving|LateBorrowRetirement)$','allocate':'^TestControlledReceivedActualAllocateRetryProfile$','terminal':'^TestControlledReceivedActualTerminal','terminal-handoff':'^TestControlledReceivedActualTerminalHandoffIdempotent$','terminal-smoke':'^TestControlledReceivedActualTerminalClean$','terminal-clean':'^TestControlledReceivedActualTerminal(Clean|DomainAlias|ExactRetry)$','terminal-dirty':'^TestControlledReceivedActualTerminalDirtyActor$','terminal-owners':'^TestControlledReceivedActualTerminal(ReservationOwner|HandoffIdempotent)$','terminal-backend':'^TestControlledReceivedActualTerminalBackend80$','terminal-kernel80':'^TestControlledReceivedActualTerminalKernel80$','terminal-exhaustion':'^TestControlledReceivedActualTerminalPermanentExhaustion$'}
 # 'both' (bh4) used to be one go test of ^TestControlledReceivedActual under
 # -timeout=180s. Every test builds its own consumer (the operator key is
 # compiled in), so a test takes 25-85 s and that run timed out after three or
@@ -140,13 +143,16 @@ both=['provider','passed-grant','advance','corruption','dirty','interleaving','a
       'terminal-clean','terminal-dirty','terminal-owners','terminal-backend','terminal-kernel80','terminal-exhaustion','cleanup','exit-cleanup',
       # et4 (kt4): the claim window (T12), a stalled retirement (T3) and an
       # unclear prepaid cleanup (T5).
-      'window','blocked-retire','unclear-cleanup']
+      'window','blocked-retire','unclear-cleanup',
+      # et4 review (kt4 round 2): T4, T6, T7, T9, the put sites P1 to P5
+      # and M34, and the interleavings (TestControlledReceivedActualEt4*).
+      'et4']
 # Go timeouts per stage: a single test has taken up to 85 s on a loaded
 # laptop and 'dirty' runs two, so 180 s was too tight; 600 s stays well
 # inside the 1200 s stage bound.
-def go_timeout(scenario):return {'cleanup':'900s','exit-cleanup':'900s','slots':'900s','window':'900s','blocked-retire':'900s'}.get(scenario,'600s')
+def go_timeout(scenario):return {'cleanup':'900s','exit-cleanup':'900s','slots':'900s','window':'900s','blocked-retire':'900s','et4':'1200s'}.get(scenario,'600s')
 def host_stage(name,scenario,keep_going=False):
-    return run(name,['go','test','-race','-overlay',str(overlay),'-p','1','-run',patterns[scenario],'-count=1','-timeout='+go_timeout(scenario),'-v','./internal/controlledruntime'],keep_going)
+    return run(name,['go','test','-race','-overlay',str(overlay),'-p','1','-run',a.run or patterns[scenario],'-count=1','-timeout='+go_timeout(scenario),'-v','./internal/controlledruntime'],keep_going)
 if a.receipt_tests:
     run('view-floor-policy',['go','test','-p','1','-run','^Test(MappedViewFloorBinding|ProtectedGapQueryEncoding)$','-count=1','./internal/guestbridge'])
     run('release-query-continuation',['go','test','-race','-p','1','-run','^TestPhysicalReleaseQueryContinuation$','-count=1','./internal/viewcontrol'])

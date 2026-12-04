@@ -164,6 +164,17 @@ def main():
         definitions.append(function(read('fs/9p/hfs_file.c'), name))
     definitions.append(function(read('fs/9p/hfs_inode.c'), 'hfs_forget_work'))
     (out/'session.inc').write_text('\n'.join(definitions))
+    # et4 (kt4): the actual LOOKUP grant path and inode lifetime, for the
+    # put sites P1 to P5 and hfs_free_inode's RCU rule (M34). The VFS
+    # primitives they call (iget5_locked, hfs_begin, hfs_attr_install, ...)
+    # are fixtures in et4_test.inc, which includes this file.
+    inode = read('fs/9p/hfs_inode.c')
+    seed_start = inode.index('struct hfs_inode_seed {')
+    inode_names = ['hfs_object_ino', 'hfs_test_inode', 'hfs_set_inode', 'hfs_inode_link_forget',
+                   'hfs_inode_get_fail', 'hfs_inode_get', 'hfs_free_inode', 'hfs_evict_inode',
+                   'hfs_lookup_once']
+    (out/'inode.inc').write_text(inode[seed_start:inode.index('\n};', seed_start) + 4] +
+                                 '\n'.join(function(inode, name) for name in inode_names))
     # w54: the actual fill_super/kill_sb pair for the failed-bind regression.
     (out/'super.inc').write_text(function(session, 'hfs_fill_super') +
                                  function(session, 'v9fs_hfs_kill_super'))

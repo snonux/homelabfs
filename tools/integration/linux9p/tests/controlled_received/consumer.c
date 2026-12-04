@@ -78,19 +78,25 @@ bool queue_delayed_work(struct workqueue_struct *queue,struct delayed_work *work
  /* The test advances one explicitly selected timer/queue boundary at a time. */
  (void)delay;return queue_work(queue,&work->work);
 }
+static struct work_struct *primitive_running_work;
 bool cancel_delayed_work_sync(struct delayed_work *delayed) {
- struct work_struct *work=&delayed->work;assert(!work->running);
+ struct work_struct *work=&delayed->work;assert(primitive_running_work!=work);
  if(!work->queued)return false;
  struct workqueue_struct *queue=work->queue;unsigned i;
  for(i=0;i<queue->count;i++)if(queue->pending[i]==work)break;
  assert(i<queue->count);memmove(queue->pending+i,queue->pending+i+1,(queue->count-i-1)*sizeof(queue->pending[0]));
  queue->count--;work->queued=false;work->queue=NULL;return true;
 }
+/* et4 (kt4 round 2): as a kernel worker, the step never touches the work
+ * after its function returns, since the function may free it (FORGET's
+ * hfs_forget_work frees its record); the running work is noted here, not
+ * in the work. */
 static bool primitive_step_queue(struct workqueue_struct *queue) {
  if(!queue||!queue->count)return false;
- struct work_struct *work=queue->pending[0];assert(work->queued&&work->queue==queue&&!work->running);
+ struct work_struct *work=queue->pending[0];assert(work->queued&&work->queue==queue&&primitive_running_work!=work);
  memmove(queue->pending,queue->pending+1,(--queue->count)*sizeof(queue->pending[0]));
- work->queued=false;work->queue=NULL;work->running=true;work->function(work);work->running=false;return true;
+ work->queued=false;work->queue=NULL;
+ struct work_struct *outer=primitive_running_work;primitive_running_work=work;work->function(work);primitive_running_work=outer;return true;
 }
 void flush_workqueue(struct workqueue_struct *queue) {
  unsigned steps=0;while(primitive_step_queue(queue))assert(++steps<=128);
@@ -249,7 +255,15 @@ static int busy_retire_err;
 static void *busy_retire_round(void *arg) {
  busy_retire_self=true;busy_retire_err=hfs_retire(arg);return NULL;
 }
+/* et4 (kt4): compat.h's WARN_ON_ONCE and RCU-callback flag. */
+bool primitive_in_rcu,primitive_warn_expected;
+unsigned primitive_warns;
+void primitive_warn(const char *what) {
+ if(primitive_warn_expected){primitive_warns++;fprintf(stderr,"expected WARN %s\n",what);return;}
+ fprintf(stderr,"unexpected WARN %s\n",what);abort();
+}
 void primitive_mutex_lock(struct mutex *lock) {
+ assert(!primitive_in_rcu); /* et4 (M34): never a mutex in an RCU callback */
  bool target=busy_retire_session&&lock==&busy_retire_session->retirement;
  if(target&&!busy_retire_self&&atomic_load(&busy_retire_state)==1){
   atomic_store(&busy_retire_state,2);
@@ -270,6 +284,19 @@ static bool clock_split;
 static char fault_operation[32];
 static unsigned fault_mode;
 static bool fault_reply;
+/* et4 (kt4): the op of the last exchange this consumer sent (the sleep
+ * hook's guard); et4_query_again answers every QUERY's first FETCH with one
+ * local AGAIN (the nested races and T4's chain); et4_rewrite_mode (T7's
+ * REPLY_CAP) replaces the next QUERY reply's body: "pad" pads it with
+ * spaces to et4_rewrite_size bytes, "data" gives a TERMINAL result a
+ * non-empty data field and its matching id. */
+static char et4_last_send[32];
+static bool et4_track_sends,et4_query_again;
+static char et4_rewrite_mode[8];
+static u32 et4_rewrite_size;
+static u64 et4_rewrite_cell;
+static unsigned et4_rewrites;
+static bool et4_rewrite(unsigned index,u64 cell,void *reply,u32 *reply_len,u32 capacity);
 static size_t fault_scratch, pending_scratch;
 /* 964 busy fixed tag: BUSY_TAG arms local -EBUSY results from the idle wait
  * of one client's control tag 65533; native_exchanges proves none was sent. */
@@ -295,8 +322,12 @@ static bool again_take(const char *operation) {
 }
 /* x84: observes allocations without failing them (x84_test.inc). */
 static void (*x84_allocation_hook)(size_t);
+/* et4 (kt4): a second observer for et4_test.inc (allocation sizes during a
+ * call, and a one-shot nested call forced at one allocation). */
+static void (*et4_allocation_hook)(size_t);
 bool primitive_allocation_size_failure(size_t length) {
  if(x84_allocation_hook)x84_allocation_hook(length);
+ if(et4_allocation_hook)et4_allocation_hook(length);
  if(fault_scratch&&length==fault_scratch){fault_scratch=0;return true;}return false;
 }
 static char *read_line(void) { char *line=NULL;size_t cap=0;ssize_t n=getline(&line,&cap,stdin);assert(n>0);if(line[n-1]=='\n')line[n-1]=0;return line; }
@@ -341,6 +372,22 @@ static int primitive_rpc_exchange(struct p9_client *client,u16 tag,u8 op,u8 chan
    char operation[32];assert(hfs_json_string(original,hfs_json_field(original,0,"op"),operation,sizeof(operation))>=0);hfs_json_free(original);
    if(!strcmp(operation,fault_operation)){unsigned mode=fault_mode;fault_mode=0;if(mode==1)return -EIO;if(mode==2)fault_reply=true;else pending_scratch=!strcmp(operation,"RETIRE")?HFS_BODY_MAX:HFS_VIEW_BODY_MAX;}
   }
+  if(et4_track_sends||et4_query_again||et4_rewrite_mode[0]){
+   /* et4: note the op; arm T4's QUERY AGAIN and T7's reply rewrite. Only
+    * while an et4 case asks for it: the parse allocates, and other cases
+    * count allocations (hfs_test_alloc_fail). */
+   const void *body=NULL;u32 total=0,body_len=0;u8 hash[32];struct hfs_json *original=NULL;
+   et4_last_send[0]=0;
+   if(!hfs_frame_decode_version(4,request,request_len,1,&(*fixtures[index].session).enrollment.session,cell,chunk,&total,hash,&body,&body_len)&&
+      !chunk&&total==body_len&&!hfs_json_parse(body,body_len,&original)){
+    if(hfs_json_string(original,hfs_json_field(original,0,"op"),et4_last_send,sizeof(et4_last_send))<0)et4_last_send[0]=0;
+    hfs_json_free(original);
+   }
+   if(!strcmp(et4_last_send,"QUERY")){
+    if(et4_query_again){again_armed=true;again_cell=cell;again_remaining=1;}
+    if(et4_rewrite_mode[0])et4_rewrite_cell=cell;
+   }
+  }
   if(again_ops_left&&!again_armed){
    const void *body=NULL;u32 total=0,body_len=0;u8 hash[32];struct hfs_json *original=NULL;char operation[32];
    assert(!hfs_frame_decode_version(4,request,request_len,1,&(*fixtures[index].session).enrollment.session,cell,chunk,&total,hash,&body,&body_len));
@@ -352,6 +399,7 @@ static int primitive_rpc_exchange(struct p9_client *client,u16 tag,u8 op,u8 chan
   err=_send(carrier,index,tag,request,request_len);if(err){fprintf(stderr,"actual native SEND error %d tag%u cell%llu\n",err,tag,cell);return -err;}assert(*reply_len>=1);*(u8 *)reply=1;*reply_len=1;return 0;}
  assert(op==2&&*reply_len>1);
  if(again_armed&&cell==again_cell){if(again_remaining){again_remaining--;again_injected++;*(u8 *)reply=2;*reply_len=1;return 0;}again_armed=false;}
+ u32 et4_capacity=*reply_len-1;
  size_t length=0;err=_fetch(carrier,index,cell,chunk,channel,(u8 *)reply+1,*reply_len-1,&length);
  if(err==EAGAIN){*(u8 *)reply=2;*reply_len=1;return 0;}
  /* bh4: a FETCH of a cell the host will never answer (EIO, z54) is the
@@ -360,7 +408,9 @@ static int primitive_rpc_exchange(struct p9_client *client,u16 tag,u8 op,u8 chan
   * deliberately: other FETCH errors (ESTALE, EACCES, ...) keep returning the
   * errno directly, as before bh4. */
  if(err==EIO){*(u8 *)reply=4;_put((u8 *)reply+1,_error_reason(err),2);*reply_len=3;return 0;}
- if(err){fprintf(stderr,"actual native FETCH error %d cell%llu channel%u revoked%d pending%d\n",err,cell,channel,carrier->revoked,carrier->pending);return -err;}if(fault_reply){fault_reply=false;return -EIO;}if(pending_scratch){fault_scratch=pending_scratch;pending_scratch=0;}*(u8 *)reply=3;*reply_len=length+1;return 0;
+ if(err){fprintf(stderr,"actual native FETCH error %d cell%llu channel%u revoked%d pending%d\n",err,cell,channel,carrier->revoked,carrier->pending);return -err;}if(fault_reply){fault_reply=false;return -EIO;}if(pending_scratch){fault_scratch=pending_scratch;pending_scratch=0;}*(u8 *)reply=3;*reply_len=length+1;
+ if(et4_rewrite_mode[0]&&cell==et4_rewrite_cell&&!chunk)et4_rewrite(index,cell,reply,reply_len,et4_capacity);
+ return 0;
 }
 /* Actual net9p exchange body, with the native RPC/tag allocator substituted.
  * P9_NOTAG is a request for an allocated ordinary tag, never a wire tag.
@@ -413,7 +463,13 @@ static void nested_command(char *line) {
  command(line);current_command=saved;
  if(clock_split)__atomic_store_n(&primitive_nested_milliseconds,offset+(primitive_monotonic_milliseconds()-start),__ATOMIC_RELAXED);
 }
+/* et4 (kt4): et4_sleep_hook runs a nested call in the sleeping one's QUERY
+ * poll (et4_test.inc, T4/T9 and the interleavings): only while the last
+ * exchange this thread sent was a QUERY, so the sleeper's allocation fence
+ * is already clear. */
+static void (*et4_sleep_hook)(void);
 void primitive_sleep(unsigned long lower,unsigned long upper) {
+ if(et4_sleep_hook&&!strcmp(et4_last_send,"QUERY")){void (*hook)(void)=et4_sleep_hook;et4_sleep_hook=NULL;hook();}
  (void)upper;printf("Y %u\n",current_command);fflush(stdout);
  for(;;){char *line=read_line();if(!strcmp(line,"CONTINUE")){free(line);break;}nested_command(line);free(line);}
  usleep(lower);

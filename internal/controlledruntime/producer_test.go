@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,6 +106,12 @@ func newSourceRigDomainsUnstarted(t *testing.T, protocol guestbridge.Protocol, c
 // claim-window test (T12, the controlled_received harness) sets zq3's
 // Providers for its own rig and restores the zero value when it ends.
 var sourceRigProviderLimits ProviderLimits
+
+// sourceRigRejectCredentials makes the rigs' credential attestor refuse its
+// next n checks with fsapi.Permission (et4's T6, the controlled_received
+// harness: a DESCRIPTION_CLOSE CALL answered REJECTED). It is atomic because
+// the bridge may check credentials off the test goroutine.
+var sourceRigRejectCredentials atomic.Int32
 
 func newSourceRigDomainsBootstrap(t *testing.T, protocol guestbridge.Protocol, count int, idmap string, hello bool, additional ...guestbridge.Credentials) *sourceRig {
 	t.Helper()
@@ -688,6 +695,9 @@ func newGuestCredentialsSetPrimitive(scopes []guestbridge.Context, captures []gu
 }
 
 func (g guestCredentialsSetPrimitive) Verify(_ context.Context, scope guestbridge.Context, c guestbridge.Credentials) error {
+	if sourceRigRejectCredentials.Load() > 0 && sourceRigRejectCredentials.Add(-1) >= 0 {
+		return fsapi.Permission
+	}
 	for _, enrolled := range g.scopes {
 		if scope == enrolled {
 			if sameJSON(c, g.credentials) {

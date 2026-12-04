@@ -102,9 +102,9 @@ static unsigned primitive_anon_kills;
 static void kill_anon_super(struct super_block *sb) { (void)sb;primitive_anon_kills++; }
 static void tracepoint_synchronize_unregister(void) {}
 static struct dentry *d_make_root(struct inode *root) { (void)root;abort(); }
-struct inode *hfs_inode_get(struct super_block *sb,struct hfs_json *result,const char *kind,const struct hfs_cred *issuer,struct hfs_cleanup_unit **unit) {
- (void)sb;(void)result;(void)kind;(void)issuer;(void)unit;abort();
-}
+/* hfs_inode_get is the actual one (et4_test.inc includes build.py's
+ * inode.inc); a failed bind never reaches it. */
+struct inode *hfs_inode_get(struct super_block *sb,struct hfs_json *result,const char *kind,const struct hfs_cred *issuer,struct hfs_cleanup_unit **unit);
 int hfs_mmap_bootstrap(struct hfs_session *session,const struct hfs_cred *cred) { (void)session;(void)cred;abort(); }
 #include "super.inc"
 

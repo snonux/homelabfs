@@ -46,6 +46,9 @@ type receivedCarrier struct {
 	nativeAgain         int
 	nativeErrors        int  // definitive native read errors answered ERROR (bh4)
 	passReadErrors      bool // answer a native read's fsapi.IO with ERROR (bh4)
+	// beforeCommand (et4, T6) sees each decoded guest command before the
+	// host does.
+	beforeCommand func(guestbridge.Command)
 }
 
 type receivedDiagnostics struct {
@@ -245,6 +248,9 @@ func (c *receivedCarrier) nativeWrite(fields []string) {
 		c.t.Fatal("actual native retry changed immutable request bytes")
 	}
 	c.commands[frame.Cell] = command
+	if c.beforeCommand != nil {
+		c.beforeCommand(command)
+	}
 	n, err := c.rig.mappingTransport.Write(c.t.Context(), c.rig.native, c.rig.native.Endpoint.CommandNode, offset, raw)
 	if err != nil {
 		c.write("ERROR")
@@ -3334,4 +3340,405 @@ func TestControlledReceivedActualExitThenCleanup(t *testing.T) {
 			c.close()
 		})
 	}
+}
+
+// et4Fixture adopts session's ROOT (ADOPT_ROOT_PREPARE: no view, so the
+// CREATE needs no lease) and CREATEs the file name (hex) under it, then CLEANUP_OWNERS: a
+// description with its CLOSE and RELEASE units, a FORGET record with its
+// unit, and the process with its PROCESS_EXIT unit. Everything else is
+// retired. It returns the file's LOOKUP and the root's GETATTR args (hex).
+func et4Fixture(t *testing.T, c *receivedCarrier, session int, name string) (lookup, getattr string) {
+	t.Helper()
+	request := func(op string, args any) []byte {
+		return c.action("REQUEST", session, op+" "+hex.EncodeToString(mustRuntimeJSON(t, args)), 0)
+	}
+	root := receivedResult(t, request("ROOT", map[string]any{}))
+	c.action("ADOPT_ROOT_PREPARE", session, "", 0)
+	request("CREATE", map[string]any{"parent": root[0], "name": name, "mode": 0660, "umask": 0, "flags": slotFlags("READWRITE", true)})
+	c.action("CLEANUP_OWNERS", session, "", 0)
+	c.action("REPLIES_DROP", session, "", 0)
+	receivedRetireAll(t, c, session)
+	return hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"name": name, "parent": root[0]})),
+		hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"object": root[0]}))
+}
+
+// et4Calls counts the guest's CALLs by opcode on cells after since.
+func et4Calls(t *testing.T, c *receivedCarrier, since uint64) map[string]int {
+	t.Helper()
+	seen := map[string]int{}
+	for cell, command := range c.commands {
+		if cell <= since || command.Op != "CALL" {
+			continue
+		}
+		var call guestbridge.Call
+		require(t, json.Unmarshal(command.Payload, &call))
+		seen[call.Intent.Opcode]++
+	}
+	return seen
+}
+
+// et4LastCell is the highest cell the guest has sent so far.
+func et4LastCell(c *receivedCarrier) uint64 {
+	last := uint64(0)
+	for cell := range c.commands {
+		last = max(last, cell)
+	}
+	return last
+}
+
+// TestControlledReceivedActualEt4InodeSites covers et4's put sites P1 to P5
+// and hfs_free_inode's RCU rule (M34) on the actual hfs_lookup_once and inode
+// lifetime code (build.py's inode.inc), the real host answering each LOOKUP:
+// a NotFound and a refused LOOKUP put their unit (P1), an hfs_object_ino
+// refusal leaves it to the caller (P2), a failed iget5_locked puts it in
+// hfs_inode_get (P3), a refused new inode's eviction (P5) and an existing
+// inode's refused seed (P4) put it, the last iput queues the FORGET with it
+// and the worker runs on it, and hfs_free_inode only WARNs about a leaked
+// one. The last case (in a child) is the teardown interleaving: a queued
+// FORGET on a closing session keeps its unit for hfs_session_free (P9).
+func TestControlledReceivedActualEt4InodeSites(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	name := hex.EncodeToString([]byte("inode"))
+	et4Fixture(t, c, 0, name)
+	c.action("INODE_SITES", 0, name, 0)
+	c.close()
+}
+
+// TestControlledReceivedActualEt4ReplyCap is et4's T7 (D8, M11), end to end
+// through the actual transport: the cleanup FORGET's QUERY reply is
+// rewritten in the native exchange. A 12,289-byte body (one over
+// HFS_CLEANUP_BODY_MAX) fails EPROTO in hfs_transport_chunk before any
+// buffer of that size is allocated; a 12,288-byte body passes the cap (the
+// body buffer is allocated; the space padding then fails the canonical
+// parse); and a TERMINAL result whose data field is not empty, with its id
+// recomputed so that hfs_result_validate accepts it, fails the closed-shape
+// check (hfs_result_closed). Each failure is a protocol error of the
+// cleanup, so the session blocks, as any EPROTO does.
+func TestControlledReceivedActualEt4ReplyCap(t *testing.T) {
+	for _, test := range []struct{ name, tail string }{{"over", "pad 12289"}, {"at", "pad 12288"}, {"open-result", "data"}} {
+		t.Run(test.name, func(t *testing.T) {
+			r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+			c := startReceivedCarrier(t, r)
+			et4Fixture(t, c, 0, hex.EncodeToString([]byte("replycap")))
+			var got struct {
+				Err, Rewrites, Allocations int
+				Blocked, Armed             bool
+			}
+			require(t, json.Unmarshal(c.action("REPLY_CAP", 0, test.tail, 0), &got))
+			t.Logf("%s: %+v", test.tail, got)
+			if got.Rewrites != 1 || got.Armed || got.Err == 0 || !got.Blocked {
+				t.Fatalf("%s: %+v, want one rewritten reply refused with a block", test.tail, got)
+			}
+			if test.name == "over" && got.Allocations != 0 {
+				t.Fatalf("an oversized cleanup reply was allocated %d times", got.Allocations)
+			}
+			if test.name == "at" && got.Allocations == 0 {
+				t.Fatal("a cleanup reply of exactly HFS_CLEANUP_BODY_MAX was refused before allocation")
+			}
+			c.close()
+		})
+	}
+}
+
+// et4Gap is GAP_WATCH's reply.
+type et4Gap struct {
+	Err           int
+	Small, Large  int
+	PoolPeakSlots uint32 `json:"pool_peak_slots"`
+	PoolPeakUsed  uint64 `json:"pool_peak_used"`
+	PoolIdle      bool   `json:"pool_idle"`
+}
+
+// et4GapRetire runs one GAP_WATCH round and then retires the rest; the
+// gap's request is retired and the overflow pool idle and open afterwards.
+func et4GapRetire(t *testing.T, c *receivedCarrier, base receivedUnitStat, units uint32) et4Gap {
+	t.Helper()
+	var gap et4Gap
+	require(t, json.Unmarshal(c.action("GAP_WATCH", 0, "", 0), &gap))
+	receivedRetireAll(t, c, 0)
+	end := receivedUnitStats(t, c, 0)
+	t.Logf("gap retirement %+v; base %+v end %+v", gap, base, end)
+	if gap.Err != 0 || !gap.PoolIdle || end.Requests != base.Requests || end.PoolSlots != 0 || end.PoolUsed != 0 || end.WindowUnits != units {
+		t.Fatalf("gap not resolved exactly: %+v base %+v end %+v", gap, base, end)
+	}
+	gaps := 0
+	for _, command := range c.commands {
+		if command.Op == "GAP_RESOLVE" {
+			gaps++
+		}
+	}
+	if gaps == 0 {
+		t.Fatal("no GAP_RESOLVE sent")
+	}
+	return gap
+}
+
+// TestControlledReceivedActualEt4RejectedCloseGap is et4's T6: the host
+// answers a prepaid DESCRIPTION_CLOSE's CALL REJECTED (its credential check
+// refuses once, beforeCommand), so close(2) fails without blocking the
+// session and the claim is a gap. RETIRE resolves it through the cleanup
+// package and the overflow pool with the cleanup gap scratch: two
+// HFS_CLEANUP_PAYLOAD_MAX buffers (the expected original and the
+// GAP_RESOLVE payload) and no HFS_BODY_MAX one beyond retirement's own
+// (M18). The pool is idle again afterwards, and the description still
+// releases on its own RELEASE unit.
+func TestControlledReceivedActualEt4RejectedCloseGap(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	et4Fixture(t, c, 0, hex.EncodeToString([]byte("rejected")))
+	base := receivedUnitStats(t, c, 0)
+	t.Cleanup(func() { sourceRigRejectCredentials.Store(0) })
+	c.beforeCommand = func(command guestbridge.Command) {
+		if command.Op != "CALL" {
+			return
+		}
+		var call guestbridge.Call
+		if json.Unmarshal(command.Payload, &call) == nil && call.Intent.Opcode == "DESCRIPTION_CLOSE" {
+			sourceRigRejectCredentials.Store(1)
+			c.beforeCommand = nil
+		}
+	}
+	code, _ := c.attempt("CLEANUP_CALLER", 0, "DESCRIPTION_CLOSE")
+	after := receivedUnitStats(t, c, 0)
+	if code == 0 || after.Blocked || after.Requests != base.Requests+1 || after.WindowUnits != base.WindowUnits-1 {
+		t.Fatalf("rejected close: code %d, before %+v after %+v, want an error with the unit in the gap request and no block", code, base, after)
+	}
+	gap := et4GapRetire(t, c, base, base.WindowUnits-1)
+	if gap.Small != et4GapSmall || gap.Large != et4GapLarge {
+		t.Fatalf("gap scratch: %d buffers of HFS_CLEANUP_PAYLOAD_MAX and %d of HFS_BODY_MAX, want %d and %d", gap.Small, gap.Large, et4GapSmall, et4GapLarge)
+	}
+	c.action("CLEANUP_CALLER", 0, "DESCRIPTION_RELEASE", 0)
+	c.close()
+}
+
+// et4GapSmall and et4GapLarge are the allocations of exactly
+// HFS_CLEANUP_PAYLOAD_MAX and HFS_BODY_MAX bytes during the RETIRE round
+// that resolves one cleanup gap (GAP_WATCH): the gap's expected original
+// and GAP_RESOLVE payload are cleanup-sized; retirement's own payload and
+// the result validation's scratch are HFS_BODY_MAX. With M18 the expected
+// original is HFS_BODY_MAX too.
+const (
+	et4GapSmall = 2
+	et4GapLarge = 3
+)
+
+// TestControlledReceivedActualEt4AbandonedCleanupGap is T6's ABANDONED
+// variant as the code stands: a prepaid FORGET's CALL never reaches the host
+// (FAULT CALL 1), so the claim is never prepared and the session blocks.
+// The design expected hh4's abandon pass to ABANDON that claim and RETIRE to
+// resolve the gap through the overflow pool. It cannot: every cleanup is a
+// control request (hfs_call_cleanup), and hfs_abandon_eligible skips control
+// requests, in the live pass and in kill_sb's final pass alike. So the
+// stranded cleanup claim is never ABANDONed; it keeps its unit in the
+// request (one unit fewer, one request more, as T5's uncertain cleanup) and
+// the overflow pool stays idle. This pins that behaviour; whether cleanups
+// should become abandon-eligible is an open design question (kt4 round 2).
+func TestControlledReceivedActualEt4AbandonedCleanupGap(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	et4Fixture(t, c, 0, hex.EncodeToString([]byte("abandoned")))
+	c.action("ABANDON_ARM", 0, "", 0)
+	base := receivedUnitStats(t, c, 0)
+	c.action("FAULT", 0, "CALL 1", 0)
+	c.action("CLEANUP_CALLER", 0, "FORGET", -112)
+	if _, requests, unknown := receivedState(t, c, 0); requests != int(base.Requests)+1 || unknown != 1 {
+		t.Fatalf("stranded cleanup claim: %d requests, %d unknown", requests, unknown)
+	}
+	c.action("ABANDON_PASS", 0, "", 0)
+	if payloads, _ := receivedAbandons(t, c, 0); len(payloads) != 0 {
+		t.Fatalf("a control (cleanup) request was ABANDONed: %s", payloads)
+	}
+	c.attempt("RETIRE", 0, "") // retires what it can; the stranded claim stays
+	stranded := receivedUnitStats(t, c, 0)
+	if !stranded.Blocked || stranded.WindowUnits != base.WindowUnits-1 || stranded.Requests != base.Requests+1 || stranded.PoolSlots != 0 || stranded.PoolUsed != 0 {
+		t.Fatalf("stranded cleanup: base %+v now %+v", base, stranded)
+	}
+	c.close()
+}
+
+// TestControlledReceivedActualEt4Races covers two et4 interleavings forced in
+// a cleanup's QUERY poll: a second hfs_flush of the same description (a
+// dup'd fd) finds the CLOSE unit taken and makes a fresh cleanup charge,
+// exactly one unit moves, and the overflow pool stays idle and open (M12);
+// and T9 (ExitRace): the process's PROCESS_EXIT and the description's final
+// RELEASE run at once, both on their units, without a block. The host sees
+// two DESCRIPTION_CLOSE CALLs and one each of PROCESS_EXIT and
+// DESCRIPTION_RELEASE.
+func TestControlledReceivedActualEt4Races(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	et4Fixture(t, c, 0, hex.EncodeToString([]byte("races")))
+	since := et4LastCell(c)
+	c.action("FLUSH_RACE", 0, "", 0)
+	c.action("EXIT_RACE", 0, "", 0)
+	seen := et4Calls(t, c, since)
+	if seen["DESCRIPTION_CLOSE"] != 2 || seen["PROCESS_EXIT"] != 1 || seen["DESCRIPTION_RELEASE"] != 1 {
+		t.Fatalf("CALLs %v", seen)
+	}
+	c.close()
+}
+
+// TestControlledReceivedActualEt4WindowRaces covers two window
+// interleavings, with zq3's Providers: two grants racing for the window's
+// last two slots (the second retires its session once and fails ENOSPC with
+// nothing charged), and a window retry's hfs_retire meeting a concurrent
+// retirement round on the same session (they serialize on the retirement
+// mutex; the call fails ENOSPC with no claim).
+func TestControlledReceivedActualEt4WindowRaces(t *testing.T) {
+	sourceRigProviderLimits = zq3Providers
+	t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	lookup, getattr := et4Fixture(t, c, 0, hex.EncodeToString([]byte("windowrace")))
+	base := receivedUnitStats(t, c, 0)
+	c.action("WINDOW_RACE", 0, "0 "+lookup, 0)
+	c.action("RELEASE_TOKEN", 0, "0", 0)
+	receivedRetireAll(t, c, 0)
+	c.action("WINDOW_BUSY", 0, getattr, 0)
+	receivedRetireAll(t, c, 0)
+	if end := receivedUnitStats(t, c, 0); end.WindowUnits != base.WindowUnits || end.Requests != base.Requests || end.Blocked {
+		t.Fatalf("window races did not return exactly: base %+v end %+v", base, end)
+	}
+	c.close()
+}
+
+// TestControlledReceivedActualEt4PressureRaces covers the interleaving "a
+// pressure round on mount A while B's cleanup runs, and while B's grant
+// charges a unit": session 0's hfs_retire_shared round runs inside session
+// 1's prepaid FORGET (in its QUERY poll) and inside session 1's next grant's
+// unit allocation. Both succeed on their units, with no block.
+func TestControlledReceivedActualEt4PressureRaces(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	et4Fixture(t, c, 0, hex.EncodeToString([]byte("mounta")))
+	lookup, _ := et4Fixture(t, c, 1, hex.EncodeToString([]byte("mountb")))
+	c.action("GRANT_TOKEN", 1, "0 "+lookup, 0)
+	receivedRetireAll(t, c, 1)
+	raw := c.action("PRESSURE_RACE", 1, "0 "+lookup, 0)
+	t.Logf("pressure race: %s", raw)
+	c.action("RELEASE_TOKEN", 1, "1", 0)
+	receivedRetireAll(t, c, 1)
+	if end := receivedUnitStats(t, c, 1); end.Blocked {
+		t.Fatalf("session 1 blocked: %+v", end)
+	}
+	c.close()
+}
+
+// TestControlledReceivedActualEt4ManyAtOnce is et4's T4 with zq3's
+// Providers: one mount fills to its unit cap (8 held PATH tokens with 8 open
+// descriptions on them, the process, then LOOKUP grants until the window
+// refuses at 47 units), and then every cleanup runs: in chains of 4, each
+// starting in the previous one's QUERY poll so a chain is in flight together
+// (one chain of all 47 would run the outermost QUERY past its 30 s deadline
+// in this single-threaded model), the chains back to back with no
+// retirement between them. Every cleanup succeeds on its unit with no
+// block, the window never passes 48 and the host sees one CALL per cleanup.
+// Recorded: the nesting depth, the peak of nr_requests (plus the bridge
+// snapshot owner, the host's unretired claims), and the longest call.
+func TestControlledReceivedActualEt4ManyAtOnce(t *testing.T) {
+	sourceRigProviderLimits = zq3Providers
+	t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	lookup, _ := et4Fixture(t, c, 0, hex.EncodeToString([]byte("many")))
+	c.action("CLEANUP_CALLER", 0, "DESCRIPTION_RELEASE", 0)
+	c.action("CLEANUP_CALLER", 0, "FORGET", 0)
+	receivedRetireAll(t, c, 0)
+	raw, err := hex.DecodeString(lookup)
+	require(t, err)
+	s := &slotRig{t: t, c: c}
+	for range 8 {
+		path := s.request(0, "LOOKUP", json.RawMessage(raw))["PATH"]
+		s.hold(0)
+		s.open(0, path, "READWRITE")
+	}
+	receivedRetireAll(t, c, 0)
+	granted := 0
+	for ; ; granted++ {
+		code, _ := c.attempt("GRANT_TOKEN", 0, fmt.Sprintf("%d %s", granted, lookup))
+		if code == -28 {
+			break
+		}
+		if code != 0 {
+			t.Fatalf("GRANT_TOKEN %d = %d", granted, code)
+		}
+		receivedRetireAll(t, c, 0)
+	}
+	full := receivedUnitStats(t, c, 0)
+	if full.WindowUnits != 47 {
+		t.Fatalf("filled window holds %d units, want 47: %+v", full.WindowUnits, full)
+	}
+	since := et4LastCell(c)
+	var many struct {
+		Jobs, Units, Failed int
+		PeakDepth           int `json:"peak_depth"`
+		PeakSum             int `json:"peak_sum"`
+		PeakRequests        int `json:"peak_requests"`
+		LongestMilliseconds int `json:"longest_ms"`
+		Blocked             bool
+	}
+	start := time.Now()
+	require(t, json.Unmarshal(c.action("MANY_AT_ONCE", 0, "", 0), &many))
+	t.Logf("T4: %d grants after 8 tokens, 8 descriptions and the process; %+v in %s; host unretired claims peaked at %d (nr_requests + the bridge snapshot owner)",
+		granted, many, time.Since(start).Round(time.Millisecond), many.PeakRequests+1)
+	jobs := 8 + granted + 8 + 1
+	if many.Jobs != jobs || many.Failed != 0 || many.Blocked || many.PeakSum > 48 || many.PeakDepth != min(4, jobs) || many.PeakRequests < jobs {
+		t.Fatalf("T4: %+v, want %d jobs in chains of 4, all in flight unretired, none failed", many, jobs)
+	}
+	seen := et4Calls(t, c, since)
+	if seen["FORGET"] != 8+granted || seen["DESCRIPTION_RELEASE"] != 8 || seen["PROCESS_EXIT"] != 1 || len(seen) != 3 {
+		t.Fatalf("T4 CALLs %v", seen)
+	}
+	receivedRetireAll(t, c, 0)
+	if end := receivedUnitStats(t, c, 0); end.WindowUnits != 0 || end.Requests != 0 || end.PoolSlots != 0 || end.Blocked {
+		t.Fatalf("T4 end %+v", end)
+	}
+	c.close()
+}
+
+// TestControlledReceivedActualLockProbeProcesses is et4's T11: 8r4's T6
+// replay at r28's budget with r28's leftovers and real token counts (4 on
+// posix.lock, 5 on flock.lock and the leaf on m0, 6 on m1, the 4 dentry
+// tokens; slotRig.t6 and leftovers) and the reopen's ticket, then 12 live
+// processes in all (each with its PROCESS_EXIT unit). The fstat and the
+// final release still succeed, with at least 4 of the 512 slots spare at
+// the peak. More processes are then added until a capture is refused: the
+// refusal is a clean grant-time ENOSPC (nothing charged, no block). The
+// count that fit is logged.
+func TestControlledReceivedActualLockProbeProcesses(t *testing.T) {
+	s := newSlotRig(t, guestbridge.TerminalProtocol())
+	s.leftovers()
+	before := s.lane()
+	s.peak = slotPeak{before.Slots, before.Received}
+	holder := s.t6()
+	s.c.action("FILL", 0, "18", 0)
+	var added struct{ Added, Err int }
+	require(t, json.Unmarshal(s.c.action("PROCESS_ADD", 0, "11", 0), &added))
+	if added.Added != 11 {
+		t.Fatalf("12 processes did not fit: %+v", added)
+	}
+	fstat := s.attempt("REQUEST", 0, "GETATTR "+hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"object": s.root[0]})))
+	if fstat == 0 {
+		s.settle(0)
+	}
+	release := s.attempt("CLOSE", 0, strconv.Itoa(holder))
+	if release == 0 {
+		s.settle(0)
+	}
+	after := s.lane()
+	if fstat != 0 || release != 0 {
+		t.Fatalf("12 processes: fstat %d, release %d, want 0 and 0:\n%s", fstat, release, s.c.diagnostics.String())
+	}
+	if spare := 512 - s.peak.Slots; spare < 4 {
+		t.Fatalf("12 processes: peak %+v leaves %d slots spare, want at least 4", s.peak, spare)
+	}
+	var more struct{ Added, Err int }
+	require(t, json.Unmarshal(s.c.action("PROCESS_ADD", 0, "64", 0), &more))
+	if more.Err != -28 {
+		t.Fatalf("the refused capture: %+v, want -28", more)
+	}
+	t.Logf("T11: 12 processes peak %+v (%d slots spare), lane after %+v; %d more processes fit before a clean ENOSPC (%d in all)",
+		s.peak, 512-s.peak.Slots, after, more.Added, 12+more.Added)
+	s.c.close()
 }
