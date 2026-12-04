@@ -402,6 +402,7 @@ static int p9_client_hfs_tag_idle(struct p9_client *client,u16 tag) {
 }
 #include "client_exchange.inc"
 static void command(char *line);
+static unsigned nested_depth; /* commands running in a yield (aq4) */
 /* Runs one host command nested in the current request's scheduling yield.
  * Under CLOCK_SPLIT (ml4, compat.h) its whole real service time, including
  * anything nested deeper, is then added to the offset as it stood before
@@ -410,10 +411,36 @@ static void command(char *line);
 static void nested_command(char *line) {
  unsigned saved=current_command;
  unsigned long offset=__atomic_load_n(&primitive_nested_milliseconds,__ATOMIC_RELAXED),start=primitive_monotonic_milliseconds();
- command(line);current_command=saved;
+ nested_depth++;command(line);nested_depth--;current_command=saved;
  if(clock_split)__atomic_store_n(&primitive_nested_milliseconds,offset+(primitive_monotonic_milliseconds()-start),__ATOMIC_RELAXED);
 }
+/* aq4: one pass of lib9p's poll worker (_wait_worker_cb's loop body, with the
+ * real _wait_step), run on this thread in a nested command's yields while
+ * POLL_WORKER is on. main() joins the real worker because its pread/pwrite
+ * would share this thread's stdio IPC. Without it only the WAIT's own FETCH
+ * polls, and that FETCH cannot run while a nested command does: a nested
+ * release that outlasted the WAIT's 1 s left it no poll that could see the
+ * release's EVENT. A real exporter's worker keeps polling meanwhile. lib9p's
+ * clock, 1 s deadline and poll spacing are unchanged. Each pass prints a
+ * one-way "P" line for the host's timeline; nothing waits for an answer.
+ *
+ * Unlike production, passes run only at a nested command's yields (about
+ * every 10 ms plus message time) and on the thread that also sends FETCH.
+ * The real worker is its own thread, runs about every 4 ms whether or not a
+ * command is nested, and competes for the lock. This cannot show thread
+ * races or lock contention. */
+static bool poll_worker;
+static void poll_worker_pass(void) {
+ if(!poll_worker||!nested_depth||pthread_mutex_trylock(&carrier->mutex))return;
+ for(unsigned i=0;i<HFS9P_ENTRIES;i++){
+  Hfs9pEntry *e=&carrier->entries[i];
+  if(!carrier->recovery_paused&&e->guest&&e->complete&&e->wait&&!e->final)(void)_wait_step(carrier,e);
+ }
+ pthread_mutex_unlock(&carrier->mutex);
+ printf("P %u\n",current_command);fflush(stdout);
+}
 void primitive_sleep(unsigned long lower,unsigned long upper) {
+ poll_worker_pass();
  (void)upper;printf("Y %u\n",current_command);fflush(stdout);
  for(;;){char *line=read_line();if(!strcmp(line,"CONTINUE")){free(line);break;}nested_command(line);free(line);}
  usleep(lower);
@@ -999,6 +1026,11 @@ static void command(char *line) {
  }
  if(!strcmp(operation,"CLOCK_SPLIT_END")){
   assert(clock_split);clock_split=false;__atomic_store_n(&primitive_nested_milliseconds,0,__ATOMIC_RELAXED);done(id,0,NULL,0);return;
+ }
+ /* aq4: turns the poll worker passes on (1) or off (0), see poll_worker_pass. */
+ if(!strcmp(operation,"POLL_WORKER")){
+  unsigned on;assert(!nested_depth&&sscanf(line+consumed,"%u",&on)==1&&on<=1&&poll_worker==!on);
+  poll_worker=on;done(id,0,NULL,0);return;
  }
  if(!strcmp(operation,"REPLAY_CONTROL")){
   unsigned reserved;char op[32];int used=0;assert(sscanf(line+consumed,"%u %31s %n",&reserved,op,&used)==2&&reserved<=1);
