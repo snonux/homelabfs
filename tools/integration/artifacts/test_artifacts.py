@@ -455,8 +455,8 @@ def uvarint(value):
 
 def buildinfo_blob(settings, version=GO_VERSION):
     """Go debug/buildinfo layout: 32-byte header, inline version and modinfo."""
-    text = 'path\tgithub.com/snonux/homelabfs/cmd/hfs-controlled-runtime\n'
-    text += 'mod\tgithub.com/snonux/homelabfs\t(devel)\t\n'
+    text = 'path\tgit.buetow.org/homelabfs/cmd/hfs-controlled-runtime\n'
+    text += 'mod\tgit.buetow.org/homelabfs\t(devel)\t\n'
     text += ''.join('build\t' + key + '=' + value + '\n' for key, value in settings.items())
     modinfo = b'\x30' * 16 + text.encode() + b'\xf9' * 16
     header = b'\xff Go buildinf:' + bytes([8, 2]) + b'\0' * 16

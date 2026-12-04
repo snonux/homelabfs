@@ -830,7 +830,7 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T3 | metadata: rename, hardlink, truncate, open-unlinked, cross-domain freshness; with `fd_attr` (bl4, s64) also the peer rename: an fd kept open on m0 while m1 renames its file, then `stat(old name)` through m0 must be ENOENT (never the old file's attributes) and `fstat(fd)` the same file (`peer-renamed` stays as payload) | case `metadata` + correlation + `release`, `next` |
 | T4 | foreign user namespace refusal (boundary only) | case `namespace` + correlation + `release`, then `next` only if T5 is planned (with T5 deferred, T4's release completes the batch and `next` refuses: no remaining case) |
 | T5 | `cache=mmap`: full 4 MiB mapped canary, cross-domain hash | **deferred (q64)**: the canary's view lifetimes exceed the 4 GiB budget and running it would block both sessions for T6-T11, so the batch plan declares `mapped-pressure` in `deferred` (z64) and runs T1-T4 only; recorded as deferred, never as a pass. Once q64 is fixed: case `mapped-pressure` + correlation + `release` |
-| T6 | locks within one guest mount | `tools/lab/guest-lock-probe.py` on `m0` (POSIX/flock conflicts, blocking waits, GETLK, close/exit cleanup) |
+| T6 | locks within one guest mount | `tools/lab/guest-lock-probe.py` on `m0` (POSIX/flock conflicts, blocking waits, GETLK, close/exit cleanup), run and checked with the [9r4 lines](Guest-lock-probe.md#run-sheet-lines-9r4); see "T6 result" below |
 | T6b | locks across clients | same probe across `m0`/`m1`: **recorded as unsupported** per the accepted lock scope, never as a pass |
 | T7 | ordinary pod namespace profile: separate mount/PID/net/UTS/IPC namespaces in `init_user_ns`, numeric IDs/full groups, SELinux enforcing, two workloads bind-sharing `m0` | under A8, after T6: `pod_fixture.py run --request ABS` (rootfs built earlier with `build`, see G9); pass = `t7_pass: true`, which also removes the two exited containers and the pod payload normally; any failure or `uncertain` preserves both. The SELinux access of `container_t` to the 9p label is only known now: a denial is a T7 failure, never relabelled or disabled |
 | T9 | v24 lost reply | OBSERVE; `correlate.py command --operation arm-lost-reply` prints the ARM argv (m0's session, current cut/epoch); root runs it; `lifecycle --step lost-reply-call` (one mkdir in m0); OBSERVE; `lifecycle --step lost-reply-reread` (m1 then m0, no second mkdir); `correlate.py lost-reply` records the exposure (UNCERTAIN expected), source effect since arming and a classification decided by the unarmed m1 (expected: `dropped-before-mutation` with m0 blocked, `EHOSTDOWN`; with a d44-rebuilt runtime and `--lost-intent MKDIR`: `dropped-reply-effect-committed-and-visible`, see below), never a pass |
@@ -839,6 +839,30 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T8 | K04 guest side: no writes to an empty fallback | **runs last, after T11** (orchestrator decision: T9 before T8; T11 needs m1 mounted): normal `umount m1`; a probe naming `m1` must refuse at admission ("exact mountpoint not present once") before any open; the empty directory stays empty. Needs no live runtime; if the unmount refuses or hangs after host loss, T8 is unrun and Phase 11 handles the mount |
 
 Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while it is deferred, q64).
+
+T6 result (9r4, zq3-r28 R28-2): the next sheet copies the lines and the result
+table from [Guest-lock-probe](Guest-lock-probe.md#run-sheet-lines-9r4), for T6
+and for T8's refusal probe. Each line claims new files, saves the probe's own
+status and checks the whole report. Only the run that started the probe can
+give a verdict. A refused start is not one, and T6 is never rerun. Only an
+exact, valid exit-10 report is a fail that does not block T7. Every worker must
+have been reaped and no result lost; a worker that was waiting for its lock
+has answered (Paul's decision in review round 2). A crash, a failed close, or a missing,
+invalid or contradictory report makes T6 **uncertain**, as does an interrupted
+line: T7, T9-T11 and T8 are unrun, and the sheet goes to its existing failure
+rule and Phase 11. These checks advise the operator and do not stop a later
+command (lq4). The next fill must also:
+
+- pin and stage the changed `guest-lock-probe.py`, and pin
+  `check-lock-report.py`, which runs on the workstation from the tools snapshot;
+- in the evidence and Phase 11 lists, keep `t6-lock.json` and
+  `t8-lock-refusal.json` and add their `.status`, `.verdict` and `.check` files
+  and `.claim` directories. None of these may exist when the run starts;
+- keep every sheet line free of single quotes if the wrapper puts it inside
+  `bash -c '...'`, and put the T6 and T8 lines' whole output in the run log;
+- test its private `sh/p10-admission.py` on new reports: one JSON object with
+  no final newline, new fields (an `errno` in each `close_errors` entry), or an
+  empty file. It is not in this repository, so 9r4 could not test it.
 
 Mid-release failure (T1-T5): the guest consumes the retention record before
 its first unlink. If an unlink or the deadline then fails, part of the payload
