@@ -8,10 +8,10 @@ import (
 	"math"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // RuntimeBudget separates the host envelope from the unchanged guest ceiling.

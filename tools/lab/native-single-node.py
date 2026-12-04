@@ -111,7 +111,7 @@ def file_info(path, name, binary=False, inspect=False):
         metadata = subprocess.run(["go", "version", "-m", str(path)], check=True,
                                   capture_output=True, text=True, timeout=10).stdout
         fields = [line.strip().split("\t") for line in metadata.splitlines()[1:]]
-        for pair in (["path", f"github.com/snonux/homelabfs/cmd/{name}"],
+        for pair in (["path", f"git.buetow.org/homelabfs/cmd/{name}"],
                      ["build", "GOOS=freebsd"], ["build", "GOARCH=amd64"],
                      ["build", "CGO_ENABLED=0"]):
             if pair not in fields:

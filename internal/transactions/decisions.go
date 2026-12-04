@@ -1,8 +1,8 @@
 package transactions
 
 import (
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 func (l *ledger) validateDecision(e segment.Entry, p record.Decision) error {

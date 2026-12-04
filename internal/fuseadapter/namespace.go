@@ -3,8 +3,8 @@
 package fuseadapter
 
 import (
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
 // Lookup acquires exactly one service lookup reference for a successful entry.

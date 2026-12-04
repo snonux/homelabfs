@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledvalidation"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/controlledvalidation"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // TestBelowFloorSourcesRefusalIsTerminal replays zq3-r7 R7-2 end to end:

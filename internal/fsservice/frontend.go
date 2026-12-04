@@ -3,7 +3,7 @@ package fsservice
 import (
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // FrontendInfo is immutable admission metadata, not serving-authority evidence.

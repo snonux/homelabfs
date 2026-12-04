@@ -2,7 +2,7 @@ package guestbridge
 
 import (
 	"encoding/json"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"strconv"
 )
 

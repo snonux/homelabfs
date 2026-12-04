@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/behavior"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/behavior"
-	"github.com/snonux/homelabfs/internal/fsapi"
 	"golang.org/x/sys/unix"
 )
 

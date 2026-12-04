@@ -1,3 +1,3 @@
-ok  	github.com/snonux/homelabfs/internal/controlledvalidation	7.546s
-ok  	github.com/snonux/homelabfs/internal/fsservice	55.517s
-ok  	github.com/snonux/homelabfs/internal/guestbridge	2.153s
+ok  	git.buetow.org/homelabfs/internal/controlledvalidation	7.546s
+ok  	git.buetow.org/homelabfs/internal/fsservice	55.517s
+ok  	git.buetow.org/homelabfs/internal/guestbridge	2.153s

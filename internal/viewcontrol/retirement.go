@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // ErrRetirementHeld is what Facts.CheckPhysical returns for a VIEW_RETIRE

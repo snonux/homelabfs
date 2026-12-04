@@ -7,8 +7,8 @@ import (
 	"syscall"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
 // FreeBSD 15.1 fuse_internal_setattr folds dirty cached timestamps into a

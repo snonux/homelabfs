@@ -7,11 +7,11 @@ import (
 	"errors"
 	"math"
 
-	"github.com/snonux/homelabfs/internal/apply"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/logicalview"
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/apply"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // LogicalConfig supplies owner RAM planning and observation, independently of

@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 
-PACKAGE = "github.com/snonux/homelabfs/internal/daemoncli"
+PACKAGE = "git.buetow.org/homelabfs/internal/daemoncli"
 TEST = "TestLinuxBehaviorCLIIntegration"
 
 

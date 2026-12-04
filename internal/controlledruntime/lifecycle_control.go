@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 	"golang.org/x/sys/unix"
 )
 

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 func (s *Service) execute(ctx context.Context, cred fsapi.Cred, c fsapi.Command) (fsapi.Result, error) {

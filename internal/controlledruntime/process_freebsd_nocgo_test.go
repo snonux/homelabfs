@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestUnsupportedObserverStartCreatesNoChild(t *testing.T) {

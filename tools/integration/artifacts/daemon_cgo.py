@@ -41,7 +41,7 @@ INTERPRETER = '/libexec/ld-elf.so.1'
 CAPTURE_VERSION = 'homelabfs-freebsd-cgo-sysroot/1'
 # FreeBSD rtld's standard search path is /lib:/usr/lib.
 LIBRARY_DIRECTORIES = ('lib', 'usr/lib')
-CONTROLLED_RUNTIME = 'github.com/snonux/homelabfs/internal/controlledruntime'
+CONTROLLED_RUNTIME = 'git.buetow.org/homelabfs/internal/controlledruntime'
 CGO_SOURCE = 'process_freebsd.go'
 CGO_HEADER = 'process_freebsd.h'
 NOCGO_SOURCE = 'process_freebsd_nocgo.go'
@@ -218,7 +218,7 @@ def check_cgo(observed, go_version):
         raise ValueError('CGO-enabled FreeBSD daemon required; CGO0 cannot observe native processes')
     if (settings.get('GOOS'), settings.get('GOARCH'), settings.get('-trimpath'), settings.get('-buildmode')) != ('freebsd', 'amd64', 'true', 'exe'):
         raise ValueError('daemon Go build settings mismatch')
-    if observed['buildinfo']['go_version'] != go_version or observed['buildinfo']['path'] != 'github.com/snonux/homelabfs/cmd/hfs-controlled-runtime':
+    if observed['buildinfo']['go_version'] != go_version or observed['buildinfo']['path'] != 'git.buetow.org/homelabfs/cmd/hfs-controlled-runtime':
         raise ValueError('daemon Go build information mismatch')
     symbols = observed['symbols']
     if 'x_cgo_init' not in symbols or not any(GO_OBSERVER.match(name) for name in symbols) or not any(C_OBSERVER.match(name) for name in symbols):

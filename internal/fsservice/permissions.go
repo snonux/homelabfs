@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // UnixPermissions implements the version-one traditional Unix policy. View is

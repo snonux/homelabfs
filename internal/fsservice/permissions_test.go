@@ -6,10 +6,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/apply"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/apply"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 func unixFixture(t *testing.T) *fixture {

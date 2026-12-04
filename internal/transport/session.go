@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, class Class, dial bool) error {

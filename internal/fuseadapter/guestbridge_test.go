@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
 )
 
 type privateNative struct{ native guestbridge.Native }

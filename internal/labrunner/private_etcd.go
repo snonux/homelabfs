@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // PrivateEtcdClientPort and PrivateEtcdPeerPort are reserved exclusively inside

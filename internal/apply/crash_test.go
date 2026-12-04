@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"io"
 	"io/fs"
 	"math/rand/v2"
@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/storage"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 type crashFS struct {

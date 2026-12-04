@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestControlledParticipantsIdentityAndRevocation(t *testing.T) {

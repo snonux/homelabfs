@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/fsservice"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // result encodes a planned outcome for the guest, issuing the capabilities

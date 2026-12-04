@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/admin"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // These tests exercise local resource ownership with an injected unmount

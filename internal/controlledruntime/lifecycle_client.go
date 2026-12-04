@@ -12,8 +12,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // lifecycleClient holds the explicit client-mode flags. Every binding value is

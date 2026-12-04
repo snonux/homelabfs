@@ -3,7 +3,7 @@ package viewcontrol
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	"testing"
 )
 

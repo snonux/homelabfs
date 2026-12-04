@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 func TestPrivateControlNamespaceReservationAndExistingConflict(t *testing.T) {

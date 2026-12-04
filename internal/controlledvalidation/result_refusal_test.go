@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // attrlessReaddir is the provider behind a bridge whose protect callback

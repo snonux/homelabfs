@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Liveness of recall participants after 0a4 review round 1: a participant

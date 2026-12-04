@@ -9,8 +9,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 func scanDir(ctx context.Context, f Filesystem, p string, limit int) ([]vfs.Entry, error) {

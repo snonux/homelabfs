@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Review round 2 of task 784: the scoped barrier still covers its own

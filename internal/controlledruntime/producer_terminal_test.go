@@ -8,11 +8,11 @@ import (
 	"errors"
 	"sync/atomic"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"os"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // This verifies host ownership composition with the existing explicitly

@@ -4,7 +4,7 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Releases that must still recall after task je4 (observation_release.go):

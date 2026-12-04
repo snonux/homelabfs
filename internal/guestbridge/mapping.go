@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // MappingMaxBytes is the fixed per-cell scalar/hash allowance. It is charged

@@ -61,5 +61,5 @@
     --- FAIL: TestControlledProductionGuestBackendHost/legacy0-control (0.09s)
     --- FAIL: TestControlledProductionGuestBackendHost/legacy1-control (0.10s)
 FAIL
-FAIL	github.com/snonux/homelabfs/internal/controlledvalidation	0.441s
+FAIL	git.buetow.org/homelabfs/internal/controlledvalidation	0.441s
 FAIL

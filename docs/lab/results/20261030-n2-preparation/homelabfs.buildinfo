@@ -1,6 +1,6 @@
 /home/paul/tmp/codex/hfs-native-planning-20261029/yq3/native-binaries-20261030-n2-r4/homelabfs: go1.26.8-X:nodwarf5
-	path	github.com/snonux/homelabfs/cmd/homelabfs
-	mod	github.com/snonux/homelabfs	v0.0.0-20261030060650-127ecc9cc612	
+	path	git.buetow.org/homelabfs/cmd/homelabfs
+	mod	git.buetow.org/homelabfs	v0.0.0-20261030060650-127ecc9cc612	
 	dep	github.com/hanwen/go-fuse/v2	v2.9.0	h1:0AOGUkHtbOVeyGLr0tXupiid1Vg7QB7M6YUcdmVdC58=
 	dep	golang.org/x/sys	v0.49.0	h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 	build	-buildmode=exe

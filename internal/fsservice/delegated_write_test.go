@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestDelegatedWriteCapturedEnd(t *testing.T) {

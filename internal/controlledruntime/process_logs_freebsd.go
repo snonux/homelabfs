@@ -5,7 +5,7 @@ package controlledruntime
 import (
 	"os"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"golang.org/x/sys/unix"
 )
 

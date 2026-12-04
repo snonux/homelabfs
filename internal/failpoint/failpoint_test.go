@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/failpoint"
 )
 
 const waitLimit = 3 * time.Second

@@ -8,8 +8,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Entry owns one complete immutable frame and its decoded representation.

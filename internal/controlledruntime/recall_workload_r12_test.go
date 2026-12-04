@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // zq3-r12 R12-1 replay in the recall workload model (task qc4).

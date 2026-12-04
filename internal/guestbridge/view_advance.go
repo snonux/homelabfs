@@ -3,7 +3,7 @@ package guestbridge
 import (
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Guest-requested view advance (task xf4 step A, docs/design/xf4-view-advance.md).

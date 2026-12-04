@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type concurrentEvent struct {

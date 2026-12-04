@@ -1,4 +1,4 @@
-module github.com/snonux/homelabfs
+module git.buetow.org/homelabfs
 
 go 1.26.0
 

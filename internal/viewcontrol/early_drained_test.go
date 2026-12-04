@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // TestEarlyDrainedIsBlockedNotStale is zq3-r11's R11-1 (task y94). The guest

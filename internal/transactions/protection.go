@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 func (e *Engine) protect(ctx context.Context, entry segment.Entry) error {

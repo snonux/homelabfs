@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
 func TestReadJSONSizeLimit(t *testing.T) {

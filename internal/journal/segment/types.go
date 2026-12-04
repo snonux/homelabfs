@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 const sealBytes = 228

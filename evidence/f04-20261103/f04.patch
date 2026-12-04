@@ -263,8 +263,8 @@ index 0000000..4c1e3b3
 +	"sync"
 +	"testing"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/guestbridge"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -542,8 +542,8 @@ index 0000000..92ee753
 +	"context"
 +	"encoding/json"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/guestbridge"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -877,10 +877,10 @@ index 0000000..df46dad
 +	"encoding/json"
 +	"errors"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/fsservice"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
-+	"github.com/snonux/homelabfs/internal/storage"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsservice"
++	"git.buetow.org/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/storage"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -1180,10 +1180,10 @@ index 0000000..cfeb232
 +	"encoding/json"
 +	"reflect"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/fsservice"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
-+	"github.com/snonux/homelabfs/internal/journal/record"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsservice"
++	"git.buetow.org/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/journal/record"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -1463,9 +1463,9 @@ index 0000000..f634498
 +	"syscall"
 +	"time"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/fsservice"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsservice"
++	"git.buetow.org/homelabfs/internal/guestbridge"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -1765,13 +1765,13 @@ index 0000000..2ec1658
 +	"sync"
 +	"testing"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/fsservice"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
-+	"github.com/snonux/homelabfs/internal/journal/record"
-+	"github.com/snonux/homelabfs/internal/journal/segment"
-+	"github.com/snonux/homelabfs/internal/storage"
-+	"github.com/snonux/homelabfs/internal/vfs"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsservice"
++	"git.buetow.org/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/journal/record"
++	"git.buetow.org/homelabfs/internal/journal/segment"
++	"git.buetow.org/homelabfs/internal/storage"
++	"git.buetow.org/homelabfs/internal/vfs"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -2522,8 +2522,8 @@ index 0000000..3856813
 +	"context"
 +	"encoding/json"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/guestbridge"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -2597,11 +2597,11 @@ index 0000000..5e26da7
 +	"io"
 +	"slices"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/journal/record"
-+	"github.com/snonux/homelabfs/internal/journal/segment"
-+	"github.com/snonux/homelabfs/internal/storage"
-+	"github.com/snonux/homelabfs/internal/vfs"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/journal/record"
++	"git.buetow.org/homelabfs/internal/journal/segment"
++	"git.buetow.org/homelabfs/internal/storage"
++	"git.buetow.org/homelabfs/internal/vfs"
 +)
 +
 +// ControlledCut is sealed to the local service's serialized worker. Its methods
@@ -3125,7 +3125,7 @@ index 0000000..579fd6c
 +	"errors"
 +	"testing"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsapi"
 +)
 +
 +func TestControlledServiceExcludesReusedIdentities(t *testing.T) {
@@ -3171,8 +3171,8 @@ index 0000000..81cb69f
 +	"context"
 +	"encoding/json"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/fsservice"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsservice"
 +)
 +
 +// ValidationEnrollment binds the private profile to both authenticated endpoints.

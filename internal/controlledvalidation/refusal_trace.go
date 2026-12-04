@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	bolt "go.etcd.io/bbolt"
 )
 

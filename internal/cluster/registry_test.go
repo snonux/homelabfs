@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type fixedLoader struct {

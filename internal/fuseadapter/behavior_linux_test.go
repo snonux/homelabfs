@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/behavior"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/behavior"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestPortableBehaviorHelper(t *testing.T) {

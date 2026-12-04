@@ -3,7 +3,7 @@ package viewcontrol
 import (
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // admissionReplay replays guest.py's credentials admission on both mounts

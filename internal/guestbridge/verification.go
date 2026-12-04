@@ -3,7 +3,7 @@ package guestbridge
 import (
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // VerificationReceipt is a structurally decoded controlled-v1 receipt. Neither

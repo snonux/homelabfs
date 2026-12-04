@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fuseadapter"
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 	"golang.org/x/sys/unix"
 )
 

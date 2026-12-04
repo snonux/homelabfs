@@ -11,7 +11,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Cursor is a reusable verified view of one stream for a long-lived reader

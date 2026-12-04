@@ -2,7 +2,7 @@ package fsservice
 
 import (
 	"context"
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/storage"
 	"io"
 	"path"
 	"reflect"
@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/apply"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/apply"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // ControlledRestart retains exact already admitted backing descriptors and

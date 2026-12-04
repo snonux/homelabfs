@@ -73,20 +73,20 @@
     "repository": "cc6beedd74c18df7eefbbcc189934035b8267e91",
     "sha256": "34a5360bcb43ff7516062c096ab247b122febe6653d9510277730e968cae5230",
     "source_closure_added_since_l84": [
-      "github.com/snonux/homelabfs/internal/controlledvalidation/query_continuation.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/lease_holders.go"
+      "git.buetow.org/homelabfs/internal/controlledvalidation/query_continuation.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/lease_holders.go"
     ],
     "source_closure_changed_since_l84": [
-      "github.com/snonux/homelabfs/internal/controlledruntime/attestor.go",
-      "github.com/snonux/homelabfs/internal/controlledruntime/facts.go",
-      "github.com/snonux/homelabfs/internal/controlledruntime/guest_observer.go",
-      "github.com/snonux/homelabfs/internal/controlledvalidation/execution.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/controller.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/tickets.go"
+      "git.buetow.org/homelabfs/internal/controlledruntime/attestor.go",
+      "git.buetow.org/homelabfs/internal/controlledruntime/facts.go",
+      "git.buetow.org/homelabfs/internal/controlledruntime/guest_observer.go",
+      "git.buetow.org/homelabfs/internal/controlledvalidation/execution.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/controller.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/tickets.go"
     ],
     "source_closure_files": 1295,
     "source_closure_removed_since_l84": [
-      "github.com/snonux/homelabfs/internal/controlledvalidation/cleanup_continuation.go"
+      "git.buetow.org/homelabfs/internal/controlledvalidation/cleanup_continuation.go"
     ],
     "steps": [
       [

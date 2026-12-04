@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 func TestLogicalFourMiBProfileRAMPlanningAndRecoveryBeforeBacking(t *testing.T) {

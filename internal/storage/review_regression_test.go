@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestReclaimFormerlyPopulatedDirectory(t *testing.T) {

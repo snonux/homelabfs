@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type attrWire struct {

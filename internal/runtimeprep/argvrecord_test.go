@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
 )
 
 // argvPy is the G4 record generator this package must agree with.

@@ -19,8 +19,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Transport save failure injection for the zq3-r12 replay

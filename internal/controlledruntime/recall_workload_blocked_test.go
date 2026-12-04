@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // TestZQ3BlockedDomainFencedPeerReopens is the recall workload model's

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // seedT1Directory recreates zq3 T1's leaf contents (zp4, R26-1) through real

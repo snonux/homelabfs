@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 func (r *sourceRig) mappedExecute(op string, value any) (json.RawMessage, *guestbridge.VerificationReceiptV2, []byte, []byte, error) {

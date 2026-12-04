@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"sync/atomic"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // QUERY continuation (task 614, generalised to every opcode by task o84).

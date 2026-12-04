@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func adminFixture(t *testing.T, hooks bool) (Config, string, *localService, *adminService) {

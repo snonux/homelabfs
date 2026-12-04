@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 // EtcdCollection reports the implemented guest-local observations. Member

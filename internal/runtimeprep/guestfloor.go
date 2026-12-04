@@ -5,7 +5,7 @@ package runtimeprep
 import (
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
 )
 
 // Guest slot floor (w54, zq3-r3 R3-1). zq3-r3 provisioned Guest.reservations

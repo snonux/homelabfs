@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Ledger owns one exclusively locked local journal. Every accepted transition is

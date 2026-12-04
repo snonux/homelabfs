@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal"
-	"github.com/snonux/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal"
+	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
 func main() {

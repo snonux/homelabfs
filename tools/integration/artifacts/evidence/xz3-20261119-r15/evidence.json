@@ -73,14 +73,14 @@
     "repository": "2f34b60b346aa597134b27ddf9ee29c266a17954",
     "sha256": "8668e5f085e4d53126ac382dd435339e15c8b7a5085d36d953f4432d9c7eb7cf",
     "source_closure_added_since_xc4": [
-      "github.com/snonux/homelabfs/internal/viewcontrol/read_open.go"
+      "git.buetow.org/homelabfs/internal/viewcontrol/read_open.go"
     ],
     "source_closure_changed_since_xc4": [
-      "github.com/snonux/homelabfs/internal/fsservice/controlled.go",
-      "github.com/snonux/homelabfs/internal/fsservice/execute.go",
-      "github.com/snonux/homelabfs/internal/fsservice/types.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/admission.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/recall_scope.go"
+      "git.buetow.org/homelabfs/internal/fsservice/controlled.go",
+      "git.buetow.org/homelabfs/internal/fsservice/execute.go",
+      "git.buetow.org/homelabfs/internal/fsservice/types.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/admission.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/recall_scope.go"
     ],
     "source_closure_files": 1298,
     "source_closure_removed_since_xc4": [],

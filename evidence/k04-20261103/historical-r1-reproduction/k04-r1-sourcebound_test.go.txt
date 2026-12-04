@@ -1,5 +1,5 @@
 package viewcontrol
-import("testing";"encoding/json";"errors";"github.com/snonux/homelabfs/internal/fsapi";"github.com/snonux/homelabfs/internal/guestbridge")
+import("testing";"encoding/json";"errors";"git.buetow.org/homelabfs/internal/fsapi";"git.buetow.org/homelabfs/internal/guestbridge")
 func TestReviewSourceGrowth(t *testing.T){
 r:=newRig(t)
 _,d:=r.create(0,"growth",false)

@@ -2,7 +2,7 @@
 // representation validation only; it does not establish commitment or authority.
 package record
 
-import "github.com/snonux/homelabfs/internal/fsapi"
+import "git.buetow.org/homelabfs/internal/fsapi"
 
 // UUID is a nonzero semantic identity.
 type UUID = fsapi.UUID

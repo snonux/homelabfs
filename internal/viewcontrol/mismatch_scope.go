@@ -1,8 +1,8 @@
 package viewcontrol
 
 import (
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Scoped expected-target recalls (task e84, after zq3-r14..r17; widened by

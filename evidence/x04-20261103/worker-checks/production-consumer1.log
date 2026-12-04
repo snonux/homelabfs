@@ -1,4 +1,4 @@
 === RUN   TestReaddirCleanupProductionConsumerRealHost
 --- PASS: TestReaddirCleanupProductionConsumerRealHost (34.75s)
 PASS
-ok  	github.com/snonux/homelabfs/internal/controlledvalidation	34.755s
+ok  	git.buetow.org/homelabfs/internal/controlledvalidation	34.755s

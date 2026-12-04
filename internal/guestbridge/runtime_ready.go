@@ -6,7 +6,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 	"reflect"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // runtimeHelloWitness is minted only on the live funded endpoint worker after

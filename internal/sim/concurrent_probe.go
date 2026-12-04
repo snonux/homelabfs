@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // ConcurrentFields names exactly the metadata captured by one external syscall.

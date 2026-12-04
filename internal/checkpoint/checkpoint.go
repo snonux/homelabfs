@@ -12,11 +12,11 @@ import (
 	"io/fs"
 	"path"
 
-	"github.com/snonux/homelabfs/internal/apply"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/apply"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Boundary names a synchronous crash hook; hooks cannot reenter or mutate files.

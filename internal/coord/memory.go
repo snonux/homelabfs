@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Memory is a linearizable simulator with controllable faults, not durable storage.

@@ -3,7 +3,7 @@ package transactions
 import (
 	"sort"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // SortReferences orders exact references using the journal's full stream key.

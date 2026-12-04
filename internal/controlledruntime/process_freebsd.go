@@ -12,7 +12,7 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func observeProcess(pid int) (processIdentity, error) {

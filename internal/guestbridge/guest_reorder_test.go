@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // guestWait is a poll-index-0 VIEW_WAIT original for guest cell guest at

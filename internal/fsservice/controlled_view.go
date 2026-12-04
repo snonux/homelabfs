@@ -6,10 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/storage"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // ControlledViewSource owns an exact sealed applied state and durable journal

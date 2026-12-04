@@ -3,7 +3,7 @@ package viewcontrol
 import (
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Shared lease holders (task q84, follow-up of p84 and zq3-r9 R9-1).

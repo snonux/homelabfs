@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 const receivedInitialIDMap = "063ee717c983abc52c8cdeaeaee32c62ecb93c8fc88e6f887313db9a6c471f98"

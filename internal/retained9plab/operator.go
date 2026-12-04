@@ -19,9 +19,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/controlledvalidation"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledvalidation"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 	"golang.org/x/sys/unix"
 )
 

@@ -5,7 +5,7 @@ package controlledruntime
 import (
 	"encoding/hex"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Guest VFS shapes of the T1 replay (recall_workload_t1_test.go), the same

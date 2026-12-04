@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // CommandObservation binds actual authenticated callback provenance to one

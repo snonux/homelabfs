@@ -438,7 +438,7 @@ class NativeSourceBundleTests(unittest.TestCase):
 
 
 CGO_SYMBOLS = ('x_cgo_init', '_cgo_2c83f6d6b052_Cfunc_hfs_process',
-               'github.com/snonux/homelabfs/internal/controlledruntime._Cfunc_hfs_process.abi0')
+               'git.buetow.org/homelabfs/internal/controlledruntime._Cfunc_hfs_process.abi0')
 # The Fedora 45 toolchain the daemon is pinned to (daemon.GO_RELEASE).
 GO_VERSION = 'go1.27.4-X:nodwarf5'
 CGO_SETTINGS = {'-buildmode': 'exe', '-compiler': 'gc', '-trimpath': 'true',

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type transactionObjectEvidence struct {

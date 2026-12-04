@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/retained9plab"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/retained9plab"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // bootstrapFixtureDir is the committed export of TestExportBootstrapFixture,

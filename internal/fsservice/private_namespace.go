@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // CheckPrivateControlNamespace is read-only constructor preflight for synthetic

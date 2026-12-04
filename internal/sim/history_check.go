@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // FileState is the independent namespace/data and stable Unix metadata view.

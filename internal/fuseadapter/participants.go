@@ -12,7 +12,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Participants authenticates only this fixed-credential process and trusted

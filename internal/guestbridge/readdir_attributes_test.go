@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // TestReaddirResultCarriesDirectoryAttributes pins zp4 (R26-1) at the wire

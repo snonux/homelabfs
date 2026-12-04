@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestFilesystemCommandOwnsAllMutableArguments(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/cluster"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type allow struct{}

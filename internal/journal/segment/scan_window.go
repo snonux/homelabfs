@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 const scanWindowBytes = 64 << 10

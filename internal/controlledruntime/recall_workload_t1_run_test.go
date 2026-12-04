@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/guestviewmodel"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/guestviewmodel"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // Admission, exit, report and the test of the T1 replay

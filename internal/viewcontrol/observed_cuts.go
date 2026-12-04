@@ -1,8 +1,8 @@
 package viewcontrol
 
 import (
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Observable digests of recent cuts (task e84, mismatch_scope.go).

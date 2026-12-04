@@ -11,5 +11,5 @@
     producer_test.go:123: retained failed C6 fixture resources: /tmp/hfs04kernel-s9_tp5c4/hfs-c6-3616143197
 --- FAIL: TestControlledReceivedActualTerminalKernel80 (70.42s)
 FAIL
-FAIL	github.com/snonux/homelabfs/internal/controlledruntime	70.431s
+FAIL	git.buetow.org/homelabfs/internal/controlledruntime	70.431s
 FAIL

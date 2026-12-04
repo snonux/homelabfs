@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Negatives of the advance conditions (task xf4, advance.go). Each breaks

@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/daemoncli"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/daemoncli"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 const exampleVM = "e10b6225-44d0-11f1-882a-e8ff1ed7f3d7"

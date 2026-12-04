@@ -1,6 +1,6 @@
 package viewcontrol
 
-import "github.com/snonux/homelabfs/internal/guestbridge"
+import "git.buetow.org/homelabfs/internal/guestbridge"
 
 // Own observation leases do not conflict with their own CALLs (task vj4,
 // xf4 follow-up F; design docs/design/vj4-self-conflict.md).

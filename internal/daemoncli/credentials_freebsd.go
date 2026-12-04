@@ -6,8 +6,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fuseadapter"
 )
 
 func (c selfCredentials) verifyCaller(caller fuseadapter.Caller) error {

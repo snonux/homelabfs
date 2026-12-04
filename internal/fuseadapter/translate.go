@@ -7,8 +7,8 @@ import (
 	"errors"
 	"syscall"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
 func status(code fsapi.Errno) fuse.Status {

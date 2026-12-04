@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Snapshot owns a clean catalog and independent complete regular-file payloads,

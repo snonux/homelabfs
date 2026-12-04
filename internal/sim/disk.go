@@ -6,8 +6,8 @@ import (
 	"io/fs"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/storage"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 type diskBudget struct {

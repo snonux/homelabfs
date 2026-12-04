@@ -11,9 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
 )
 
 // nativeRequestBytes is the fixed read/write cap advertised through go-fuse's

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // A non-retryable Execute failure leaves its cell "blocked" without a reply.

@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"github.com/klauspost/compress/zstd"
-	"github.com/snonux/homelabfs/internal/admin"
 )
 
 // EtcdEnrollment records positive ownership of one private cluster directory.

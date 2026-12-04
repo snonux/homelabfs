@@ -25,11 +25,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/journal/segment"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 	"golang.org/x/sys/unix"
 )
 
@@ -92,6 +92,7 @@ func buildRestartChild(t *testing.T) string {
 	}
 	return binary
 }
+
 // startRestartChild starts the C stand-in in its plain (non-runtime) mode.
 func startRestartChild(t *testing.T, binary string) *restartChild {
 	t.Helper()
@@ -1046,6 +1047,7 @@ func TestBarrieredEndpointRefusesUnresolvedNativeWrite(t *testing.T) {
 		t.Fatal("uncertain barrier left native admission open")
 	}
 }
+
 // TestRestartChildBootstrapSurvivesBackendContention pins task 0q4: the
 // plain-mode C stand-in's INIT (each hfs9p_add_session_tuple, then each
 // hfs9p_connection_new) must wait out momentary backend-mutex contention

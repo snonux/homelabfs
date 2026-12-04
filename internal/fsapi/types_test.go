@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func uuid(n byte) fsapi.UUID { return fsapi.UUID{0: n, 15: n} }

@@ -72,15 +72,15 @@
     "repository": "a20aca192911e380f3863897e1e6774b1fc46e0e",
     "sha256": "39c92d016f17b4c480c3c3bfac266f284123413ea4d95697b935d80bdf98a521",
     "source_closure_added_since_y54": [
-      "github.com/snonux/homelabfs/internal/viewcontrol/ack_reply.go"
+      "git.buetow.org/homelabfs/internal/viewcontrol/ack_reply.go"
     ],
     "source_closure_changed_since_y54": [
-      "github.com/snonux/homelabfs/internal/controlledruntime/facts.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/endpoint.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/transport_ledger.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/admission.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/controller.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/recall.go"
+      "git.buetow.org/homelabfs/internal/controlledruntime/facts.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/endpoint.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/transport_ledger.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/admission.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/controller.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/recall.go"
     ],
     "source_closure_files": 1282,
     "steps": [

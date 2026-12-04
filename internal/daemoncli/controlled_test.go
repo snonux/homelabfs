@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/fsservice"
 )
 
 func TestOpenControlledRealVolumeLifecycle(t *testing.T) {

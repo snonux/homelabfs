@@ -15,4 +15,4 @@
     --- PASS: TestControlledProductionGuestBackendHost/gap=false (0.09s)
     --- PASS: TestControlledProductionGuestBackendHost/gap=true (0.08s)
 PASS
-ok  	github.com/snonux/homelabfs/internal/controlledvalidation	0.171s
+ok  	git.buetow.org/homelabfs/internal/controlledvalidation	0.171s

@@ -36,8 +36,8 @@ index 0000000..ba9ecce
 +	"fmt"
 +	"testing"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
-+	"github.com/snonux/homelabfs/internal/guestbridge"
++	"git.buetow.org/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/guestbridge"
 +	bolt "go.etcd.io/bbolt"
 +)
 +
@@ -415,7 +415,7 @@ index 579fd6c..56a444b 100644
  	"testing"
 +	"time"
  
- 	"github.com/snonux/homelabfs/internal/fsapi"
+ 	"git.buetow.org/homelabfs/internal/fsapi"
  )
 @@ -39,3 +41,126 @@ func TestControlledServiceExcludesReusedIdentities(t *testing.T) {
  		t.Fatal(err)
@@ -653,9 +653,9 @@ index e3560a9..3fd8f82 100644
  	"encoding/json"
  	"errors"
 +
- 	"github.com/snonux/homelabfs/internal/fsservice"
+ 	"git.buetow.org/homelabfs/internal/fsservice"
  
- 	"github.com/snonux/homelabfs/internal/fsapi"
+ 	"git.buetow.org/homelabfs/internal/fsapi"
 @@ -216,8 +217,15 @@ func (s *Service) finishLifetime(b Binding, a arguments) {
  	switch b.Call.Intent.Opcode {
  	case "DESCRIPTION_RELEASE":

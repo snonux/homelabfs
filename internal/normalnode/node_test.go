@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/cluster"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 type loader struct{ cfg cluster.Config }

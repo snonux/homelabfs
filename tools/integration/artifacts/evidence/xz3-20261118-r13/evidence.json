@@ -73,18 +73,18 @@
     "repository": "b7d107b073a017280b107168042ad6372c59dbbe",
     "sha256": "c959b708f93876a5a4c620f33e64587bc0235dc4cf994de2154eb26710c4bc9b",
     "source_closure_added_since_5a4": [
-      "github.com/snonux/homelabfs/internal/guestbridge/failure.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/service_execute.go"
+      "git.buetow.org/homelabfs/internal/guestbridge/failure.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/service_execute.go"
     ],
     "source_closure_changed_since_5a4": [
-      "github.com/snonux/homelabfs/internal/controlledruntime/lifecycle_evidence.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/endpoint.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/mapping.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/restore.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/service.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/terminal.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/transport_ledger.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/worker.go"
+      "git.buetow.org/homelabfs/internal/controlledruntime/lifecycle_evidence.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/endpoint.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/mapping.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/restore.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/service.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/terminal.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/transport_ledger.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/worker.go"
     ],
     "source_closure_files": 1297,
     "source_closure_removed_since_5a4": [],

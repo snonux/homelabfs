@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 // ServingBinding records the explicitly approved runtime-readiness-v1 binding.

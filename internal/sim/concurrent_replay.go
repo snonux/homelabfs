@@ -3,7 +3,7 @@ package sim
 import (
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // ConcurrentPlan is deterministic workload INPUT, never an executor or expected

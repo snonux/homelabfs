@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // TestControllerEvidenceRecallHistoryRoundTrip: the ce4 recall history is an

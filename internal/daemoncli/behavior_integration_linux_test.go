@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/behavior"
+	"git.buetow.org/homelabfs/internal/behavior"
 	"golang.org/x/sys/unix"
 )
 
