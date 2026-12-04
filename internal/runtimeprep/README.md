@@ -150,9 +150,11 @@ Retirement now recycles retired claims (`internal/controlledvalidation`
 README), so the provider budgets bound the unretired window, and it prunes
 the bridge's released grant tombstones, so `CapabilityIdentities` bounds live
 grants plus tombstones awaiting retirement. `CredentialRevisions` (one row
-per guest process and credential revision) and the provider's `processes`
-bucket (one row per process that closes or exits, bounded by `Claims`) stay
-lifetime counts.
+per guest process and credential revision) stays a lifetime count per
+session. Since jt4 the provider's `processes` bucket (one row per process
+that closes or exits, bounded by `Claims`) drops a process's row when its
+PROCESS_EXIT completes, and the bridge drops that process's `CloseSequences`
+rows at the same point, so both count processes that have not exited yet.
 
 `TestZQ3RunWorkloadFitsLifetimeBounds` (`internal/viewcontrol`) drives one
 zq3 run's CALLs at this spec's exact values and requires each bound to hold
@@ -166,7 +168,7 @@ window (the guest retires only when its own reserve fails):
 | unretired claims: `RetainedBytes / ClaimCreditBytes`, `SourceBytes / SourceCreditBytes` | 24 + the kept snapshot owner = 25 | 65 MiB / 1.25 MiB = 6.5 MiB / 128 KiB = 52 |
 | `ClaimCreditBytes` (one entry: plan, result, outcome, 2 bridge snapshot copies) | 610 KiB (a 64 KiB cross-domain READ) | 1.25 MiB |
 | `SourceCreditBytes` (one mutation encoding) | 5.4 KiB measured; a full 64 KiB WRITE is about 69 KiB | 128 KiB |
-| `Claims` (unretired entries and the lifetime `processes` bucket) | 42 processes | 128 |
+| `Claims` (unretired entries and the `processes` bucket of processes not yet exited, jt4) | 42 processes | 128 |
 | `CapabilityIdentities` (grant rows; each READDIR reserves 256) | 24 rows + 256 | 1024 |
 | `Capabilities` (live grants; each READDIR reserves 256) | 22 live + 256 | 640 |
 | `CredentialRevisions` (lifetime; the terminal tuple keeps 1) | 42 | 128 |

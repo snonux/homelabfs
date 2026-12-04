@@ -44,13 +44,20 @@ func newBridgeHarness(t *testing.T) *bridgeHarness {
 }
 func newBridgeHarnessLimits(t *testing.T, identities int) *bridgeHarness {
 	t.Helper()
+	return newBridgeHarnessRevisions(t, identities, 0)
+}
+
+// newBridgeHarnessRevisions also sets the bridge's MaxCredentialRevisions,
+// which bounds a session's credentials and its CloseSequences (0: default).
+func newBridgeHarnessRevisions(t *testing.T, identities, revisions int) *bridgeHarness {
+	t.Helper()
 	f := newFixture(t)
 	scope := f.pc.Authorization.Enrollment.Scope
 	n := guestbridge.Native{UID: 1000, GID: 1001, PID: 123, Unique: 1, Groups: []uint32{200}, Process: id(66).String(), Endpoint: f.pc.Authorization.Enrollment.Endpoint}
 	root := f.newBinding("ROOT", map[string]any{}, false)
 	other := root.Call.Credentials
 	other.Process = id(67).String()
-	s, err := guestbridge.New(t.Context(), guestbridge.Config{Validation: f.config.Validation, Endpoint: n.Endpoint, Native: &nativeFacts{native: n}, Attestor: credentialSet{scope: scope, allowed: map[string]guestbridge.Credentials{root.Call.Credentials.Process: root.Call.Credentials, other.Process: other}}, Claims: f.provider, Execution: f.provider, Views: noViews{}, Scopes: []guestbridge.Context{scope}, MaxCapabilities: 5, MaxCapabilityIdentities: identities})
+	s, err := guestbridge.New(t.Context(), guestbridge.Config{Validation: f.config.Validation, Endpoint: n.Endpoint, Native: &nativeFacts{native: n}, Attestor: credentialSet{scope: scope, allowed: map[string]guestbridge.Credentials{root.Call.Credentials.Process: root.Call.Credentials, other.Process: other}}, Claims: f.provider, Execution: f.provider, Views: noViews{}, Scopes: []guestbridge.Context{scope}, MaxCapabilities: 5, MaxCapabilityIdentities: identities, MaxCredentialRevisions: revisions})
 	if err != nil {
 		t.Fatal(err)
 	}

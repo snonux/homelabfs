@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsservice"
 
@@ -473,7 +474,26 @@ func (s *Service) finishLifetime(b Binding, a arguments) {
 			ss.CloseSequences[a.cap("description").Token+":"+a.text("process")] = a.number("close_sequence")
 		}
 	case "PROCESS_EXIT":
-		ss.Exited[a.text("process")] = a.number("exit_sequence")
+		process := a.text("process")
+		ss.Exited[process] = a.number("exit_sequence")
+		dropExitedCloses(ss.CloseSequences, process)
+	}
+}
+
+// dropExitedCloses removes the close sequences of process, whose PROCESS_EXIT
+// just completed (task jt4). Every later DESCRIPTION_CLOSE of that process is
+// refused STALE by its Exited marker, which is kept for the session
+// (admitCredentials; protocol spec: after PROCESS_EXIT, DESCRIPTION_CLOSE
+// "remains refused"), before its close sequence is read. So the entries
+// guard nothing any more, and dropping them here keeps CloseSequences bounded
+// by the (description, process) pairs of processes that have not exited.
+// It runs where Exited is set, so the protected snapshot and the bridge row
+// always agree, and a replay of the exit drops nothing more.
+func dropExitedCloses(closes map[string]uint64, process string) {
+	for key := range closes {
+		if _, closer, _ := strings.Cut(key, ":"); closer == process {
+			delete(closes, key)
+		}
 	}
 }
 func capNeeds(in Intent) int {
