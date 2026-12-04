@@ -432,6 +432,28 @@ socket.socket.close = close
         self.assertEqual([c["errno"] for c in report["close_errors"]], [5] * 4)
         self.assertEqual(len(self.log.read_text().splitlines()), 4, "each close tried once")
 
+    def test_failed_fork_is_an_ordinary_failure(self):
+        """A worker that was never forked has no PID; cleanup must skip it.
+
+        Review round 2's mutant 14 sent it TERM anyway, which turned this exit
+        10 into a crash (20).
+        """
+        for number in (1, 2, 3, 4):
+            with self.subTest(fork=number):
+                run = self.fault_run('''
+real_fork, forks = os.fork, []
+def fork():
+    forks.append(1)
+    if len(forks) == %d:
+        raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+    return real_fork()
+os.fork = fork
+''' % number)
+                report = json.loads(run[1])
+                self.assertEqual(self.outcome(run)[:2], (10, 10), self.outcome(run))
+                self.assertEqual((report["crashes"], report["uncertain_children"]), ([], []))
+                self.assertTrue(report["error"].startswith("BlockingIOError: [Errno 11]"))
+
     def test_crash_in_the_last_guard_still_ends_the_worker(self):
         """A second guard catches a failure of the one right after the fork."""
         run = self.fault_run(fire={

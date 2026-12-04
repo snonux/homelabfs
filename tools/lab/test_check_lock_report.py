@@ -309,9 +309,11 @@ os.open = failing
         """The failed run stopped in the first flock check, after four passes."""
         report, status = self.real(NOOP)
         self.assertEqual((len(report["checks"]), report["check_unfinished"]), (4, CHECKS[4]))
-        # Cut just before the reply that did not fit, as a protocol deadline would.
-        deadline = {"error": "TimeoutError: child protocol deadline",
-                    "errors": ["TimeoutError: child protocol deadline"],
+        # Cut just before the reply that did not fit, as a signal before the
+        # send would. (A protocol deadline there would leave the stopped
+        # contender unanswered, so the probe would list it.)
+        deadline = {"error": "InterruptedError: entrypoint terminated",
+                    "errors": ["InterruptedError: entrypoint terminated"],
                     "events": report["events"][:-1]}
 
         def progress(passed, unfinished, **change):
@@ -320,8 +322,11 @@ os.open = failing
                     "check_unfinished": CHECKS[passed] if unfinished else None, **change}
         self.assertEqual(self.check(report, status), 10)
         self.assertEqual(self.check(progress(4, True, **deadline), status), 10)
+        # (4, False) is a real stop for a signal: after begin, before the
+        # unfinished check is set.
+        self.assertEqual(self.check(progress(4, False, **deadline), status), 10)
         for passed, unfinished in ((0, False), (3, True), (6, False), (10, False), (5, True),
-                                   (5, False), (4, False)):
+                                   (5, False)):
             self.invalid((passed, unfinished), progress(passed, unfinished, **deadline), status)
         self.invalid("a check's reply error without an unfinished check", progress(5, False), status)
 

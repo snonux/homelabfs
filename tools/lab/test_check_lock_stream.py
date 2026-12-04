@@ -133,6 +133,25 @@ fcntl.lockf = lockf
             ("Refused: expected must-remain-blocked, received ",
              "TimeoutError: no kernel entered-wait evidence")), report["error"])
 
+    def test_slow_reply_after_the_wait_is_ordinary(self):
+        """The contender got its lock after the release but replies late.
+
+        Its entering-wait already answered (Paul's rule), so the deadline at
+        the reply after the wait is an ordinary exit 10, not an unanswered one.
+        """
+        report = self.accepted("slow after its blocking lock", '''
+real_lockf, slept = fcntl.lockf, []
+def lockf(fd, operation, *args):
+    result = real_lockf(fd, operation, *args)
+    if who() == "W" and not operation & (fcntl.LOCK_NB | fcntl.LOCK_UN) and not slept:
+        slept.append(1)
+        time.sleep(5)
+    return result
+fcntl.lockf = lockf
+''', case=2)
+        self.assertEqual((report["error"], report["unanswered_workers"]),
+                         ("TimeoutError: child protocol deadline", []))
+
     def test_posix_contender_fails_after_the_holder_exits(self):
         """The holder exited cleanly; the contender is stopped by cleanup."""
         report = self.accepted("posix contender's eighth lockf", '''
@@ -351,7 +370,7 @@ class ErrorClassTests(CheckerRun):
             "a reply": ["BrokenPipeError: [Errno 1] x", "Refused: incomplete child protocol"],
             "the kernel wait": ["TimeoutError: no kernel entered-wait evidence", "PermissionError: [Errno 1] x"],
             "the release": ["Refused: wait completed before release", "PermissionError: [Errno 1] x"],
-            "the flock setup": ["Refused: child did not exit cleanly", "ChildProcessError: [Errno 1] x",
+            "the flock setup": ["ChildProcessError: [Errno 1] x",
                                 "TimeoutError: overall fixture deadline"],
             "a case": ["TimeoutError: overall fixture deadline"],
         }
@@ -372,6 +391,13 @@ class ErrorClassTests(CheckerRun):
                     self.assertEqual(self.check(self.errors(cut, error), status), 10)
             for error in refused[label]:
                 self.rejects((label, error), self.errors(cut, error), status)
+        # A failed exit needs the exiting worker's failure (the posix contender here).
+        cut = self.errors(self.cut(report, steps["the flock setup"]), "Refused: child did not exit cleanly")
+        contender = [e["pid"] for e in report["events"] if e.get("event") == "ready"][0]
+        failed = {**cut, "child_cleanup": [{**e, "status": 11 << 8} if e["pid"] == contender else e
+                                           for e in cut["child_cleanup"]]}
+        self.assertEqual(self.check(failed, status), 10)
+        self.rejects("a failed exit with a clean worker", cut, status)
 
 
 class RealFailureForgeryTests(CheckerRun):
@@ -409,6 +435,53 @@ fcntl.lockf = lockf
                          (10, None, 10))
         self.rejects("a worker", {**report, "child_cleanup": [
             {"pid": 12345, "reaped": True, "status": 0}]}, b"10\n")
+
+
+def holder_on(op, action):
+    """The first worker to receive op runs action first; for these ops, a holder."""
+    return '''
+real_loads, seen = json.loads, []
+def loads(data, *args, **kwargs):
+    value = real_loads(data, *args, **kwargs)
+    if who() == "W" and isinstance(value, dict) and value.get("op") == %r and not seen:
+        seen.append(1)
+        %s
+    return value
+json.loads = loads
+''' % (op, action)
+
+
+class AnswerForgeryTests(CheckerRun):
+    """Review round 3: a stopped worker that owed a reply, and an exit that never failed."""
+
+    def test_stopped_worker_that_owed_a_reply_is_unanswered(self):
+        for op in ("close-other", "exit", "reopen"):
+            with self.subTest(op=op):
+                report, status = self.real(holder_on(op, "time.sleep(5)"), case=2)
+                self.assertEqual(len(report["unanswered_workers"]), 1, report["errors"])
+                self.assertEqual((status, self.check(report, status)), (b"10\n", 20))
+                self.rejects(("forged as answered", op), {**report, "unanswered_workers": []}, status)
+
+    def test_failed_exit_shows_its_failure(self):
+        report, status = self.real(holder_on("exit", "os._exit(11)"))
+        self.assertEqual(report["error"], "Refused: child did not exit cleanly")
+        self.assertEqual((status, self.check(report, status)), (b"10\n", 10))
+        holder = [e["pid"] for e in report["events"] if e.get("event") == "ready"][1]
+        for label, change in (("a clean status", lambda e: {**e, "status": 0}),
+                              ("a crash status", lambda e: {**e, "status": 12 << 8})):
+            forged = {**report, "child_cleanup": [change(e) if e["pid"] == holder and "status" in e
+                                                  else e for e in report["child_cleanup"]]}
+            self.rejects(label, forged, status)
+        stopped = {**report, "child_cleanup": [{"pid": holder, "term_sent": True}] + [
+            {**e, "status": 15} if e["pid"] == holder else e for e in report["child_cleanup"]]}
+        self.rejects("stopped", stopped, status)
+
+    def test_signal_after_a_send_leaves_the_worker_unanswered(self):
+        """Signals before a send stay ordinary (RealExit10Tests); after one, not."""
+        report, status = self.real(holder_on("close-other", "os.kill(PARENT, signal.SIGTERM)"))
+        self.assertEqual((report["error"], self.check(report, status)),
+                         ("InterruptedError: entrypoint terminated", 20))
+        self.assertEqual(len(report["unanswered_workers"]), 1)
 
 
 class InputFileTests(CheckerRun):

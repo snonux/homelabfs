@@ -395,6 +395,8 @@ def check_stream(report, workers):
     require(any(cut_fits(report, cut, misfit) for cut in cuts),
             "the checks and errors do not fit where the events stop")
     check_workers(workers, roles, position, misfit)
+    if misfit is None and not report["passed"]:
+        check_answered(report, workers, roles, next_event_step(position))
     return roles
 
 
@@ -487,6 +489,34 @@ def cut_fits(report, cut, misfit):
         expected = "must-remain-blocked" if step[0] == "wait" else step[1]
         return error.startswith("Refused: expected %s, received " % expected)
     return error in SIGNAL_ERRORS or any(ERRORS[op](error) for op in STREAM[cut][3])
+
+
+def check_answered(report, workers, roles, step_index):
+    """Require the worker that a failed step was about to hear from to fit the error.
+
+    Review round 3. Child.receive raises PROTOCOL_ERRORS only after Child.send
+    set unanswered (for ready: after the fork, before any reply). If cleanup's
+    TERM then stopped that worker, the probe lists it in unanswered_workers,
+    and classify returned 20 before this. The reply after a wait is the
+    exception: entering-wait already answered (Paul's decision). Signals stay
+    allowed: one can come before the send. Child.exit raises "child did not
+    exit cleanly" only after waitpid gave a status other than 0, or after its
+    deadline; then cleanup's TERM stops the worker, which is unanswered too.
+    So an accepted exit 10 needs a worker that failed in the expected way.
+    """
+    kind, name, role, ops = STREAM[step_index]
+    error = report["errors"][0]
+    if kind == "reply" and "R" not in ops and error in PROTOCOL_ERRORS:
+        if name == "ready":
+            pid = next(iter(set(workers) - set(roles.values())), None)
+        else:
+            pid = roles.get(role)
+        require(pid is None or worker_end(workers[pid]["status"], workers[pid]["stopped"])
+                != "stopped", "a stopped worker owed a reply but is not unanswered")
+    if "X" in ops and error == "Refused: child did not exit cleanly":
+        pid = roles.get(next(r for r, i in EXITS.items() if i == step_index))
+        require(pid is not None and worker_end(workers[pid]["status"], workers[pid]["stopped"])
+                == "failed", "the exit that failed shows no failure")
 
 
 def check_workers(workers, roles, position, misfit):

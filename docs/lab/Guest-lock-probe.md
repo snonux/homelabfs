@@ -154,7 +154,10 @@ wrong value from the worker the probe was reading. Its first error must be
 one the probe's code at the cut can raise, or a signal, and the passed checks
 and the unfinished check must be those of the cut. A waiting worker that does
 not fit, for example one with a later reply, no `entering-wait` or a crash
-status, is rejected. The checker reads only regular files, so a FIFO or a
+status, is rejected. So is a worker that the failed step was about to hear
+from (a protocol error at a reply) but that cleanup's TERM stopped without
+being in `unanswered_workers`, and a failed exit whose worker shows no
+failure. The checker reads only regular files, so a FIFO or a
 device cannot block or flood it.
 
 **Not guaranteed:**
@@ -212,6 +215,10 @@ on the files that same line created.
   from a regular file that is not a link. It prints `rc=0` or `rc=10` only
   with the checker's own complete verdict line that says `pass` or `fail`.
   An empty, cut-off or disagreeing verdict prints `UNCERTAIN` instead.
+- **Private evidence:** keep the evidence directory private. If someone
+  replaces `.verdict` with a FIFO after the claim, the checker's write to it
+  waits until the tool timeout. The line then prints nothing, so the step
+  stays uncertain, but it costs that time.
 - **Interrupted:** the line's own shell runs every step. If that shell dies,
   the status, verdict and check files stay empty, even if ssh lives on and
   finishes the report. If only a shell outside it dies, it can still finish
