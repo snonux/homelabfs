@@ -18,6 +18,10 @@ For exit 0 and 10 the events must follow STREAM, the probe's own order (9r4
 review round 2). A pass is all of it. A failure is a cut of it, plus at most
 one final reply that does not fit, and its first error must be one that the
 probe's code at that cut can raise.
+
+The limit: these rules catch a buggy, stale or damaged probe report, not a
+deliberate forgery. A forger can always write a signal as the first error,
+since a real signal can arrive before any send, and the checker cannot tell.
 """
 import json
 import os
@@ -503,6 +507,8 @@ def check_answered(report, workers, roles, step_index):
     exit cleanly" only after waitpid gave a status other than 0, or after its
     deadline; then cleanup's TERM stops the worker, which is unanswered too.
     So an accepted exit 10 needs a worker that failed in the expected way.
+    The owing worker cannot have ended cleanly either (review round 4): a
+    worker exits 0 only on EOF or after exit, never while it owes a reply.
     """
     kind, name, role, ops = STREAM[step_index]
     error = report["errors"][0]
@@ -512,7 +518,7 @@ def check_answered(report, workers, roles, step_index):
         else:
             pid = roles.get(role)
         require(pid is None or worker_end(workers[pid]["status"], workers[pid]["stopped"])
-                != "stopped", "a stopped worker owed a reply but is not unanswered")
+                not in ("stopped", "clean"), "a worker that owed a reply cannot have ended so")
     if "X" in ops and error == "Refused: child did not exit cleanly":
         pid = roles.get(next(r for r, i in EXITS.items() if i == step_index))
         require(pid is not None and worker_end(workers[pid]["status"], workers[pid]["stopped"])
@@ -529,6 +535,13 @@ def check_workers(workers, roles, position, misfit):
     step = STREAM[next_event_step(position)]
     require(not unseen or (len(unseen) == 1 and misfit is None and step[1] == "ready"
                            and step[2] not in roles), "a worker that the events do not show")
+    # Fixture._cleanup sends TERM to every worker that no Child.exit reaped,
+    # even one that already ended on its own (review round 4).
+    for role, pid in roles.items():
+        require(EXITS[role] <= next_event_step(position) or workers[pid]["stopped"],
+                "cleanup sends TERM to every worker that no exit reaped")
+    for pid in unseen:
+        require(workers[pid]["stopped"], "cleanup sends TERM to every worker that no exit reaped")
     for role, pid in roles.items():
         if position > EXITS[role] or (misfit and position == EXITS[role]):
             require(workers[pid] == {"stopped": False, "status": 0},

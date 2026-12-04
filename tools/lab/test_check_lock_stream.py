@@ -347,10 +347,22 @@ class ErrorClassTests(CheckerRun):
         passes = [s[1] for s in stream[:step] if s[0] == "pass"]
         starts = [s[1] for s in stream[:step] if s[0] == "start"]
         unfinished = starts[-1] if starts and starts[-1] not in passes else None
-        pids = {e["pid"] for e in kept if "pid" in e}
+        readies = [e["pid"] for e in kept if e.get("event") == "ready"]
+        # Workers that no exit reaped before the cut got cleanup's TERM.
+        live = [pid for role, pid in enumerate(readies) if checker.EXITS[role] > step]
+        cleanup = [{"pid": pid, "term_sent": True} for pid in live] + [
+            {**e, "status": 15} if e["pid"] in live else e
+            for e in report["child_cleanup"] if e["pid"] in readies and "status" in e]
         return {**report, "events": kept, "checks": passes, "check_unfinished": unfinished,
                 "checks_not_run": [c for c in CHECKS if c not in passes and c != unfinished],
-                "child_cleanup": [e for e in report["child_cleanup"] if e["pid"] in pids]}
+                "child_cleanup": cleanup}
+
+    def owing_failed(self, report, role):
+        """The worker of role failed on its own (11) and still got cleanup's TERM."""
+        pid = [e["pid"] for e in report["events"] if e.get("event") == "ready"][role]
+        return {**report, "child_cleanup": [{**e, "status": 11 << 8} if e["pid"] == pid
+                                            and "status" in e else e
+                                            for e in report["child_cleanup"]]}
 
     def errors(self, report, error):
         return {**report, "error": error, "errors": [error]}
@@ -388,7 +400,11 @@ class ErrorClassTests(CheckerRun):
             cut = self.cut(report, step)
             for error in allowed[label] + ["InterruptedError: entrypoint terminated"]:
                 with self.subTest(at=label, error=error):
-                    self.assertEqual(self.check(self.errors(cut, error), status), 10)
+                    forged = self.errors(cut, error)
+                    if error in checker.PROTOCOL_ERRORS and label == "a reply":
+                        # The contender owed this reply, so it ended on its own.
+                        forged = self.owing_failed(forged, 0)
+                    self.assertEqual(self.check(forged, status), 10)
             for error in refused[label]:
                 self.rejects((label, error), self.errors(cut, error), status)
         # A failed exit needs the exiting worker's failure (the posix contender here).
@@ -472,9 +488,70 @@ class AnswerForgeryTests(CheckerRun):
             forged = {**report, "child_cleanup": [change(e) if e["pid"] == holder and "status" in e
                                                   else e for e in report["child_cleanup"]]}
             self.rejects(label, forged, status)
+        self.assertEqual(self.check(self.ended(report, holder, 11 << 8, False), status), 10)
         stopped = {**report, "child_cleanup": [{"pid": holder, "term_sent": True}] + [
             {**e, "status": 15} if e["pid"] == holder else e for e in report["child_cleanup"]]}
         self.rejects("stopped", stopped, status)
+
+    @staticmethod
+    def ended(report, pid, status, term):
+        """report with pid's end changed to status, with or without our TERM."""
+        cleanup = [e for e in report["child_cleanup"] if not (e["pid"] == pid and "term_sent" in e)]
+        cleanup = [{**e, "status": status} if e["pid"] == pid else e for e in cleanup]
+        return {**report, "child_cleanup": ([{"pid": pid, "term_sent": True}] if term else []) + cleanup}
+
+    def test_owing_worker_cannot_have_ended_another_way(self):
+        """Review round 4: cleanup TERMs every live worker; 0 means EOF or exit."""
+        report, status = self.real(holder_on("close-other", "time.sleep(5)"), case=2)
+        holder = report["unanswered_workers"][0]
+        forged = {**report, "unanswered_workers": []}
+        for label, raw, term in (("status 0, no TERM", 0, False), ("status 0, TERM", 0, True),
+                                 ("status 11, no TERM", 11 << 8, False)):
+            self.rejects(label, self.ended(forged, holder, raw, term), status)
+        # The worker failed while its TERM was deferred: a real shape.
+        self.assertEqual(self.check(self.ended(forged, holder, 11 << 8, True), status), 10)
+        # Review round 4's mutation 23: every protocol error counts, not only the deadline.
+        for error in ("Refused: incomplete child protocol", "Refused: oversized child response",
+                      "Refused: child PID/inode/open evidence differs"):
+            self.rejects(error, {**forged, "error": error, "errors": [error]}, status)
+
+    def test_live_workers_were_all_stopped(self):
+        """Every worker that no exit reaped got cleanup's TERM, the unseen one too."""
+        report, status = self.real(NOOP)
+        self.assertEqual(self.check(report, status), 10)
+        for entry in report["child_cleanup"]:
+            if "term_sent" in entry:
+                # Status 11 without TERM: a worker that failed on its own. Cleanup
+                # would still have sent it TERM, since no exit reaped it.
+                self.rejects(("no TERM", entry["pid"]),
+                             self.ended(report, entry["pid"], 11 << 8, False), status)
+
+    def test_one_worker_per_role(self):
+        """A holder with its contender's PID, both still live, is no real run."""
+        report, status = self.real(SIGNAL_AT_LOCK % "SIGTERM")
+        self.assertEqual(self.check(report, status), 10)
+        contender, holder = [e["pid"] for e in report["events"] if e.get("event") == "ready"][:2]
+        reused = {**report,
+                  "events": [{**e, "pid": contender} if e.get("pid") == holder else e
+                             for e in report["events"]],
+                  "child_cleanup": [e for e in report["child_cleanup"] if e["pid"] != holder]}
+        self.rejects("the holder reuses the contender's PID", reused, status)
+
+    def test_at_most_one_worker_before_its_ready(self):
+        """Only the worker forked for the next ready can lack one."""
+        report, status = self.real('''
+real_open_fd = os.open
+def failing(path, *args, **kwargs):
+    if who() == "W" and path == "posix.lock":
+        raise OSError(errno.EIO, "Input/output error")
+    return real_open_fd(path, *args, **kwargs)
+os.open = failing
+''')
+        self.assertEqual(self.check(report, status), 10)
+        extra = 4194000
+        second = {**report, "child_cleanup": [{"pid": extra, "term_sent": True}]
+                  + report["child_cleanup"] + [{"pid": extra, "reaped": True, "status": 11 << 8}]}
+        self.rejects("a second worker without a ready", second, status)
 
     def test_signal_after_a_send_leaves_the_worker_unanswered(self):
         """Signals before a send stay ordinary (RealExit10Tests); after one, not."""

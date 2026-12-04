@@ -155,9 +155,14 @@ one the probe's code at the cut can raise, or a signal, and the passed checks
 and the unfinished check must be those of the cut. A waiting worker that does
 not fit, for example one with a later reply, no `entering-wait` or a crash
 status, is rejected. So is a worker that the failed step was about to hear
-from (a protocol error at a reply) but that cleanup's TERM stopped without
-being in `unanswered_workers`, and a failed exit whose worker shows no
-failure. The checker reads only regular files, so a FIFO or a
+from (a protocol error at a reply) but that cleanup's TERM stopped, or that
+ended cleanly, without being in `unanswered_workers`, and a failed exit whose
+worker shows no failure. Every worker that no exit reaped must show
+cleanup's TERM. **The limit:** these rules catch a buggy, stale or damaged
+report, not a deliberate forgery. A forger can always write a signal as the
+first error, because a real signal can arrive before any send, and nothing
+in the report can tell the two apart. Keep the evidence private and the
+probe pinned. The checker reads only regular files, so a FIFO or a
 device cannot block or flood it.
 
 **Not guaranteed:**
