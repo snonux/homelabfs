@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,17 +126,48 @@ func TestTransportViewAckRepliesSpecStatus(t *testing.T) {
 // CheckResponse refuse it: CheckResponse authorizes the request first, and
 // the gate takes the controller's lock there, so its TryLock fails. The
 // release's next attempt gives the lock back, and the gate refuses every
-// attempt until open is closed. Only that one worker uses held.
+// attempt until open is closed.
+//
+// A test can fail before that next attempt, or after the transport stopped
+// its worker, with the lock still held. stop, its cleanup, gives it back, so
+// that Controller.Close cannot hang.
 type releaseGate struct {
 	controller *Controller
 	refused    chan struct{} // closed once the gate holds the lock in CheckResponse
 	open       chan struct{}
+	mu         sync.Mutex // guards the rest, also against stop
 	taken      bool
-	held       bool
+	held       bool // the gate holds controller.mu
+	stopped    bool
+}
+
+// newReleaseGate installs a gate in r's facts. Its cleanup runs before the
+// ones that r and its transports registered earlier.
+func newReleaseGate(r *rig) *releaseGate {
+	g := &releaseGate{controller: r.controller, refused: make(chan struct{}), open: make(chan struct{})}
+	r.t.Cleanup(g.stop)
+	r.facts.mu.Lock()
+	r.facts.onAuthorize = g.authorize
+	r.facts.mu.Unlock()
+	return g
+}
+
+// stop gives back the controller's lock if the gate holds it, and makes the
+// gate allow everything from then on.
+func (g *releaseGate) stop() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stopped = true
+	if g.held {
+		g.held = false
+		g.controller.mu.Unlock()
+	}
 }
 
 func (g *releaseGate) authorize(op string) error {
-	if op != "VIEW_RELEASE" {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if op != "VIEW_RELEASE" || g.stopped {
 		return nil
 	}
 	if g.held {
@@ -204,10 +236,7 @@ func TestTransportPollBeforeReleaseAnswerGetsEvent(t *testing.T) {
 	r := newRig(t)
 	r.useDurableTransport()
 	_, granted := r.acquire(0, guestbridge.ViewAccess{Kind: "DOMAIN"}, "READ")
-	gate := &releaseGate{controller: r.controller, refused: make(chan struct{}), open: make(chan struct{})}
-	r.facts.mu.Lock()
-	r.facts.onAuthorize = gate.authorize
-	r.facts.mu.Unlock()
+	gate := newReleaseGate(r)
 	release := r.send(0, "VIEW_RELEASE", map[string]any{"request": r.controlTicket(0), "lease": granted.Lease})
 	select {
 	case <-gate.refused:
@@ -238,6 +267,34 @@ func TestTransportPollBeforeReleaseAnswerGetsEvent(t *testing.T) {
 	}
 	// The EVENT stays until the guest acknowledges it.
 	pollOnce("after the release's answer")
+}
+
+// TestReleaseGateStopLetsControllerClose (aq4 review 1) covers a test that
+// fails while releaseGate holds the controller's lock: without the gate's
+// cleanup, Controller.Close waited for that lock until the go test timeout.
+// There is no transport here, so no retry can give the lock back first.
+func TestReleaseGateStopLetsControllerClose(t *testing.T) {
+	r := newRig(t)
+	_, granted := r.acquire(0, guestbridge.ViewAccess{Kind: "DOMAIN"}, "READ")
+	gate := newReleaseGate(r)
+	_, err := r.execute(0, "VIEW_RELEASE", map[string]any{"request": r.controlTicket(0), "lease": granted.Lease})
+	if !errors.Is(err, fsapi.WouldBlock) {
+		t.Fatalf("release %v, want CheckResponse's refusal", err)
+	}
+	if r.controller.mu.TryLock() {
+		r.controller.mu.Unlock()
+		t.Fatal("the gate does not hold the controller's lock")
+	}
+	gate.stop()
+	closed := make(chan error, 1)
+	go func() { closed <- r.controller.Close() }()
+	select {
+	case err := <-closed:
+		must(t, err)
+	case <-time.After(5 * time.Second):
+		r.controller.mu.Unlock() // let this Close and the rig's own finish
+		t.Fatal("Controller.Close still waits for the lock that the gate held")
+	}
 }
 
 func TestTransportViewPollControllerUnavailableIsErrorReply(t *testing.T) {

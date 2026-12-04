@@ -102,36 +102,74 @@ attempts" (aq4):
 
 * If poll 0's answer came too late, lib9p sends no poll 1 and the nested
   release never runs. The test then releases the lease after the WAIT.
-* After every miss, also the last one, the next WAIT must return the
-  release's EVENT; otherwise the test fails with "EVENT was lost". The test
-  then finishes that recall, releases the lease, retires the view
-  (`VIEW_RETIRE`) and acquires a fresh lease. Without the retirement a
-  released lease kept holding capacity and the fourth ACQUIRE failed with
+* After every miss, also the last one, the next WAIT must get exactly the
+  release's EVENT from its only poll. Otherwise the test fails with "EVENT
+  was lost", "EVENT was delayed" (a second poll, so the first got a wrong
+  EMPTY) or "wrong EVENT" (another recall, phase, sequence or domain than
+  the controller's history). The release was already answered `PENDING`, so
+  its EVENT is saved, and contention makes the host run the same poll again
+  instead of answering it EMPTY. The test then finishes that recall,
+  releases the lease, retires the view (`VIEW_RETIRE`) and acquires a fresh
+  lease. Without the retirement a released lease kept holding capacity and the fourth ACQUIRE failed with
   `-ENOSPC`. With it, and the bound temporarily raised to eight for the
   check, six forced misses in a row still ended in a verified EVENT (bh4
   review 1).
 
 Any other outcome fails at once, for example an EMPTY before 1 s, or an EMPTY
-for a poll sent once the host had answered the release (`Late`). The passing attempt must
-have both the nested release (`Nested`) and a real backend EAGAIN on the
-WAIT's own recall reads (`Again`); every attempt logs both. Each attempt also
-logs a timeline that does not affect the result: when each native cell
-reached the host and when its answer was first delivered, plus the longest
-gap between consumer messages.
+for a poll sent once the host had published its answer to the release
+(`Late`). `Late` goes by when a poll is sent, not when it runs. So a wrong
+EMPTY stays unseen for any poll sent before that answer, whenever the poll
+runs, if a later poll or WAIT gets the EVENT. The wrong EMPTY can also use
+up the 1 s window and look like a miss. The passing attempt must have both
+the nested release (`Nested`) and a real backend EAGAIN on the WAIT's own
+recall reads (`Again`); every attempt logs both. A miss that the test did
+not force keeps the fixture under `/tmp`, even if the test passes.
+
+Each attempt also logs a timeline, which no check uses: when each native
+cell reached the host, when its answer's header and body had been read, the
+first 32 poll worker passes and their number (the consumer's one-way `P ID`
+lines, which nothing answers), and the longest gap between consumer
+messages. The times include the harness's own work and scheduling, so they
+cannot always tell a slow host from a slow harness.
 
 `POLL_WORKER ID SESSION 0|1` turns lib9p's poll worker pass off or on. The
 consumer joins the real worker thread, because its native I/O would share
 the consumer's stdio. With it on, every yield of a nested command runs one
 pass of the worker's loop with the real `_wait_step`, so the WAIT keeps
 polling during the nested release, as with a real exporter. lib9p's clock,
-1 s limit and poll spacing are unchanged. Only these nested WAITs turn it on.
+1 s limit and poll spacing are unchanged. Only these nested WAITs turn it
+on. It differs from a real exporter:
 
-`--scenario wait-window` (aq4) forces the event orders of two recorded
-`provider` failures, without load, by delaying when real answers are
-delivered: poll 0's answer until the window has passed, and the release's
-answer until the window has passed. Its negative cases each leave out the
-nested release, the backend EAGAIN, the poll worker or the EVENT, and must
-fail within the attempt limit. A table test covers the check's decisions.
+* Passes run only at a nested command's yields, about every 10 ms plus the
+  time for the messages. The real worker runs about every 4 ms, also when
+  no command is nested.
+* The pass and the WAIT's FETCH share one thread. The real worker has its
+  own and competes for lib9p's lock. The harness cannot test thread races
+  or lock contention.
+
+`--scenario wait-window` (aq4) forces three event orders without load. Two
+match what the ledgers show of two recorded `provider` failures, by delaying
+when real answers are delivered: poll 0's answer until the window has
+passed, and the release's answer until the window has passed (with poll 1
+answered before the release, which the ledgers do not show). In the third
+(`ActualWaitQueuedPoll`), a poll is accepted while the real release is
+paused, so it waits behind it on the host's one control worker and runs just
+after the release's answer is published. The pause is in the controller's
+existing failure hook, after the recall and the reply are saved. The test
+checks the order from the controller's and transport's own stages (the
+queued poll may start more than once, because the host retries a refused
+attempt of the same cell), and that
+the poll's answer is exactly the EVENT read from the paused ledger. The
+consumer, controller, transport, queue and worker are real; the pause, the
+in-process transport calls and the substituted OS are not.
+
+The negative cases each leave out the nested release, the backend EAGAIN,
+the poll worker or the EVENT, and must fail within the attempt limit. For
+the last one, each poll after the release waits until the host has
+published the release's answer, so it must fail with exactly the `Late`
+error. The real host cannot be made to answer a late poll EMPTY and then
+give the same WAIT its EVENT. Table tests cover that decision, the
+next-WAIT rule and the exact-EVENT check.
 
 `--scenario dirty` releases session 0's EXCLUSIVE_DIRTY lease
 through the complete production `hfs_lease_release` (`RELEASE_DONE`); that
@@ -452,7 +490,7 @@ request's pending ALLOCATE (an earmark for FORGET and PROCESS_EXIT), cleared
 by a thread after 30 ms: every production caller must wait and the host must
 still see exactly one CALL each. run.py gives `cleanup` and `exit-cleanup`
 a 900 s Go test timeout (two subtests of about 35-80 s each plus setup on a
-two-CPU race build), and `wait-window` too (three consumer builds and many
+two-CPU race build), and `wait-window` too (four consumer builds and many
 whole WAIT windows); the other scenarios get 600 s (bh4: one test has taken
 up to 85 s on a loaded host, and `dirty` runs two).
 

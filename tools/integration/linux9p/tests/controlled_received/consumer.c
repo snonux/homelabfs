@@ -387,7 +387,14 @@ static void nested_command(char *line) {
  * polls, and that FETCH cannot run while a nested command does: a nested
  * release that outlasted the WAIT's 1 s left it no poll that could see the
  * release's EVENT. A real exporter's worker keeps polling meanwhile. lib9p's
- * clock, 1 s deadline and poll spacing are unchanged. */
+ * clock, 1 s deadline and poll spacing are unchanged. Each pass prints a
+ * one-way "P" line for the host's timeline; nothing waits for an answer.
+ *
+ * Unlike production, passes run only at a nested command's yields (about
+ * every 10 ms plus message time) and on the thread that also sends FETCH.
+ * The real worker is its own thread, runs about every 4 ms whether or not a
+ * command is nested, and competes for the lock. This cannot show thread
+ * races or lock contention. */
 static bool poll_worker;
 static void poll_worker_pass(void) {
  if(!poll_worker||!nested_depth||pthread_mutex_trylock(&carrier->mutex))return;
@@ -396,6 +403,7 @@ static void poll_worker_pass(void) {
   if(!carrier->recovery_paused&&e->guest&&e->complete&&e->wait&&!e->final)(void)_wait_step(carrier,e);
  }
  pthread_mutex_unlock(&carrier->mutex);
+ printf("P %u\n",current_command);fflush(stdout);
 }
 void primitive_sleep(unsigned long lower,unsigned long upper) {
  poll_worker_pass();

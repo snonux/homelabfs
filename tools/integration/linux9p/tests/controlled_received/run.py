@@ -140,7 +140,7 @@ both=['provider','wait-window','passed-grant','advance','corruption','dirty','in
       'terminal-clean','terminal-dirty','terminal-owners','terminal-backend','terminal-kernel80','terminal-exhaustion','cleanup','exit-cleanup']
 # Go timeouts per stage: a single test has taken up to 85 s on a loaded
 # laptop and 'dirty' runs two, so 180 s was too tight; 600 s stays well
-# inside the 1200 s stage bound. 'wait-window' (aq4) builds three consumers
+# inside the 1200 s stage bound. 'wait-window' (aq4) builds four consumers
 # and waits out many whole WAIT windows, so it gets 900 s like the cleanups.
 def go_timeout(scenario):return {'cleanup':'900s','exit-cleanup':'900s','wait-window':'900s'}.get(scenario,'600s')
 def host_stage(name,scenario,keep_going=False):

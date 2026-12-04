@@ -25,6 +25,8 @@ import (
 	"github.com/snonux/homelabfs/internal/fsapi"
 	"github.com/snonux/homelabfs/internal/guestbridge"
 	"github.com/snonux/homelabfs/internal/journal/segment"
+	"github.com/snonux/homelabfs/internal/viewcontrol"
+	bolt "go.etcd.io/bbolt"
 )
 
 const receivedInitialIDMap = "063ee717c983abc52c8cdeaeaee32c62ecb93c8fc88e6f887313db9a6c471f98"
@@ -47,37 +49,55 @@ type receivedCarrier struct {
 	nativeErrors        int  // definitive native read errors answered ERROR (bh4)
 	passReadErrors      bool // answer a native read's fsapi.IO with ERROR (bh4)
 
-	// aq4: when each native cell first reached the host and its answer was
-	// first delivered (waitTimeline), the longest gap between two messages
-	// from the consumer, and the real backend EAGAINs on recall reads, so on
-	// a WAIT's own polls.
-	written, delivered map[uint64]time.Time
-	lastMessage        time.Time
-	longestGap         time.Duration
-	recallAgain        int
+	// aq4, for the log only (waitTimeline): when each native cell first
+	// reached the host, when its answer's first bytes and its last new body
+	// bytes were handed to lib9p, the longest gap between two messages from
+	// the consumer, and the consumer's poll worker passes.
+	written, delivered, bodyRead map[uint64]time.Time
+	lastMessage                  time.Time
+	longestGap                   time.Duration
+	workerPasses                 []time.Time // the first receivedTimelinePasses
+	workerPassCount              int
+
+	// aq4: the real backend EAGAINs on recall reads, so on a WAIT's own polls.
+	recallAgain int
 
 	// aq4: what noteLate tracks during one nested WAIT (nestedWait): the
 	// release's native cell, and the polls sent once the host answered it.
+	// lateCells names the same polls for the checks of the late-poll test.
 	nestedWait  bool
 	releaseCell uint64
 	latePolls   int
+	lateCells   []uint64
+
+	// aq4: the misses a test forces. Any other miss keeps the fixture.
+	forcedMisses int
 
 	// aq4: hooks of the forced-order and negative tests; zero everywhere
 	// else. They change only when a real answer is delivered, when the
 	// nested release starts, or which sequence a WAIT asks for: no request or
 	// response is dropped, changed or fabricated. holdRead answers a read
 	// AGAIN (not counted as a backend EAGAIN), and forceWait sets it for one
-	// nested WAIT. beforeRelease runs just before the nested release. With
-	// awaitRecall, recall reads wait for the real answer instead of getting
-	// EAGAIN. waitAfter is the after_sequence that wait sends. noPollWorker
-	// leaves the consumer's POLL_WORKER off.
+	// nested WAIT. beforeRelease runs just before the nested release.
+	// beforePoll and acceptedPoll run around the first host write of each of
+	// the nested WAIT's polls sent after that release, before noteLate and
+	// after the host accepted the poll. With awaitRecall, recall reads wait
+	// for the real answer instead of getting EAGAIN. waitAfter is the
+	// after_sequence that wait sends. noPollWorker leaves the consumer's
+	// POLL_WORKER off.
 	noPollWorker  bool
 	holdRead      func(recall bool, cell uint64) bool
 	forceWait     func(base uint64) func(recall bool, cell uint64) bool
 	beforeRelease func(base uint64)
+	beforePoll    func(cell uint64)
+	acceptedPoll  func(cell uint64)
 	awaitRecall   bool
 	waitAfter     uint64
 }
+
+// receivedTimelinePasses bounds how many poll worker passes waitTimeline
+// lists; it counts all of them.
+const receivedTimelinePasses = 32
 
 type receivedDiagnostics struct {
 	mu     sync.Mutex
@@ -120,7 +140,7 @@ func startReceivedCarrierBudget(t *testing.T, r *sourceRig, backendOnly bool, bu
 	if _, err := os.Stat(consumer); err != nil {
 		t.Fatalf("missing actual C6 consumer: %v", err)
 	}
-	c := &receivedCarrier{t: t, rig: r, backendOnly: backendOnly, commands: map[uint64]guestbridge.Command{}, originals: map[string][]byte{}, responses: map[uint64][]byte{}, written: map[uint64]time.Time{}, delivered: map[uint64]time.Time{}}
+	c := &receivedCarrier{t: t, rig: r, backendOnly: backendOnly, commands: map[uint64]guestbridge.Command{}, originals: map[string][]byte{}, responses: map[uint64][]byte{}, written: map[uint64]time.Time{}, delivered: map[uint64]time.Time{}, bodyRead: map[uint64]time.Time{}}
 	c.cmd = exec.CommandContext(t.Context(), consumer)
 	ledger := r.temporary()
 	require(t, os.Chmod(ledger, 0700))
@@ -182,6 +202,11 @@ func (c *receivedCarrier) readUntil(id uint64, startup bool) (int, []byte) {
 			c.t.Fatalf("invalid C6 IPC %q", c.reader.Text())
 		}
 		switch fields[0] {
+		case "P": // one poll worker pass (aq4), for waitTimeline only
+			if len(c.workerPasses) < receivedTimelinePasses {
+				c.workerPasses = append(c.workerPasses, now)
+			}
+			c.workerPassCount++
 		case "L":
 			c.t.Log(strings.Join(fields[1:], " "))
 		case "S":
@@ -270,7 +295,12 @@ func (c *receivedCarrier) nativeWrite(fields []string) {
 		c.t.Fatal("actual native retry changed immutable request bytes")
 	}
 	c.commands[frame.Cell] = command
-	if _, ok := c.written[frame.Cell]; !ok {
+	first := c.written[frame.Cell].IsZero()
+	afterRelease := first && c.nestedWait && c.releaseCell != 0 && d.GuestOp == "VIEW_WAIT"
+	if afterRelease && c.beforePoll != nil {
+		c.beforePoll(frame.Cell)
+	}
+	if first {
 		c.written[frame.Cell] = time.Now()
 		c.noteLate(frame.Cell, command)
 	}
@@ -278,6 +308,9 @@ func (c *receivedCarrier) nativeWrite(fields []string) {
 	if err != nil {
 		c.write("ERROR")
 	} else {
+		if afterRelease && c.acceptedPoll != nil {
+			c.acceptedPoll(frame.Cell)
+		}
 		c.write(fmt.Sprintf("OK %d", n))
 	}
 }
@@ -325,9 +358,7 @@ func (c *receivedCarrier) nativeRead(fields []string) {
 		return
 	}
 	require(c.t, err)
-	if cell := offset / guestbridge.CellStride; c.delivered[cell].IsZero() {
-		c.delivered[cell] = time.Now()
-	}
+	c.noteDelivered(offset)
 	if offset%guestbridge.CellStride == guestbridge.HeaderBytes {
 		c.responses[offset/guestbridge.CellStride] = bytes.Clone(raw)
 	}
@@ -467,15 +498,20 @@ func receivedMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbridge
 //   - A miss without a nested release (the first yield came too late) sent no
 //     release, so no recall and no EVENT existed. The lease is then released
 //     after the WAIT.
-//   - After every miss, also on the last attempt, the next WAIT must receive
-//     that release's EVENT (receivedMissedEvent).
+//   - After every miss, also on the last attempt, the next WAIT's first poll
+//     must get exactly that release's EVENT (receivedMissedEvent).
 //   - judge refuses everything else, such as an EMPTY before the window ended
-//     or an EMPTY for a poll sent once the host had answered the release.
+//     or an EMPTY for a poll sent once the host had published its answer to
+//     the release.
 //
-// This test cannot see one case: a poll sent after the host saved the recall
-// but before it published the release's answer, if it wrongly got EMPTY and
-// a later poll or the next WAIT got the EVENT. viewcontrol's
-// TestTransportPollBeforeReleaseAnswerGetsEvent forces that case.
+// It cannot see one case: a wrong EMPTY for any nested-WAIT poll sent before
+// that answer was published, whenever the poll runs, if a later poll or the
+// next WAIT gets the EVENT. Such a poll can also run before the recall, when
+// EMPTY is right, so numbering alone cannot tell them apart. Two tests force
+// one such order each: TestControlledReceivedActualWaitQueuedPoll (the poll
+// waits behind the release and runs after its answer) and viewcontrol's
+// TestTransportPollBeforeReleaseAnswerGetsEvent (it runs between the
+// release's save and its answer).
 //
 // Only the multipoll EVENT itself is verified, never an EMPTY, and the
 // passing attempt must have the nested release and a real backend EAGAIN.
@@ -494,9 +530,10 @@ func receivedTryMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbri
 		if done {
 			t.Logf("attempt %d: %+v", attempt, outcome)
 			verifyReceivedWait(t, c, 0, empty, event)
-			return nil
+			return c.checkEvent(domain, event)
 		}
 		t.Logf("attempt %d missed the 1 s WAIT window: %+v", attempt, outcome)
+		c.noteMiss()
 		if !outcome.Nested {
 			if reply := receivedWaitStatus(t, c.action("RELEASE_START", 0, "", 0)); reply != "PENDING" {
 				return fmt.Errorf("release after the missed first yield did not start a recall: %s", reply)
@@ -512,9 +549,14 @@ func receivedTryMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbri
 }
 
 // receivedMissedEvent takes over the recall of the release of a missed
-// attempt, nested or sent after the WAIT. The host keeps the EVENT until session 0
-// acknowledges it and answers every poll below its sequence with it, so the
-// next WAIT's first poll must return it: an EMPTY means the EVENT was lost.
+// attempt, nested or sent after the WAIT. Both callers have its PENDING reply
+// (judge, or the release after a missed first yield), and the host saves the
+// recall and its EVENT before that reply (viewcontrol beginRecall). It keeps
+// the EVENT until session 0 acknowledges it and answers every poll below its
+// sequence with it. Contention makes the host run the same native poll again
+// (WouldBlock, then runJob's retry ring), never answer it EMPTY. So the next
+// WAIT must get exactly this EVENT from its only poll: an EMPTY WAIT lost it,
+// and a second poll means that the first one got a wrong EMPTY.
 // Then the recall is finished and the lease replaced for the next attempt.
 //
 // VIEW_RETIRE is required: a released lease's tickets still hold mount
@@ -529,15 +571,98 @@ func receivedTryMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbri
 // 1 s window is retried.
 func receivedMissedEvent(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) error {
 	t.Helper()
+	base := c.lastCell()
 	event := c.wait(domain)
-	if receivedWaitStatus(t, event) != "EVENT" {
-		return fmt.Errorf("the release's EVENT was lost: the next WAIT returned %s", event)
+	if err := judgeNextWait(receivedWaitStatus(t, event), len(c.waitLegs(base))); err != nil {
+		return fmt.Errorf("%w: %s", err, event)
+	}
+	if err := c.checkEvent(domain, event); err != nil {
+		return err
 	}
 	receivedReplaceLease(c, domain)
 	return nil
 }
 
-// receivedReplaceLease finishes the recall of session 0's release, whose STOPPED event was already received, and takes a fresh lease.
+// judgeNextWait is receivedMissedEvent's rule: the WAIT after a miss must
+// get the EVENT from its only poll.
+func judgeNextWait(status string, polls int) error {
+	switch {
+	case status != "EVENT":
+		return errors.New("the release's EVENT was lost: the next WAIT returned no EVENT")
+	case polls != 1:
+		return fmt.Errorf("the release's EVENT was delayed: the next WAIT needed %d polls, so its first got a wrong EMPTY", polls)
+	}
+	return nil
+}
+
+// lastCell is the highest native cell sent so far.
+func (c *receivedCarrier) lastCell() (last uint64) {
+	for cell := range c.commands {
+		last = max(last, cell)
+	}
+	return last
+}
+
+// checkEvent requires response, a WAIT's or a poll's, to carry exactly the
+// first event of session 0's newest release, going by the controller's own
+// recall history (wrongEvent). Call it with no worker paused: it takes the
+// controller's lock.
+func (c *receivedCarrier) checkEvent(domain guestbridge.Capability, response []byte) error {
+	c.t.Helper()
+	history, err := c.rig.controller.History(c.t.Context())
+	require(c.t, err)
+	return wrongEvent(history, c.rig.scope.Session, domain, response)
+}
+
+// wrongEvent returns an error unless response carries the RECALL event of
+// the newest recall, which a release of session must have started. The
+// event's sequence must follow the highest one that session acknowledged.
+func wrongEvent(history viewcontrol.RecallHistory, session string, domain guestbridge.Capability, response []byte) error {
+	var reply struct {
+		Payload struct {
+			Status string
+			Event  *struct {
+				Sequence      uint64
+				Recall, Phase string
+				Domain        guestbridge.Capability
+			}
+		}
+	}
+	if err := json.Unmarshal(response, &reply); err != nil {
+		return err
+	}
+	if len(history.Recalls) == 0 || reply.Payload.Status != "EVENT" || reply.Payload.Event == nil {
+		return fmt.Errorf("no recall or no EVENT to check: %s", response)
+	}
+	event, sequence := reply.Payload.Event, uint64(1)
+	newest := history.Recalls[len(history.Recalls)-1]
+	for _, recall := range history.Recalls {
+		for _, ack := range recall.Acks {
+			if ack.Domain == session {
+				sequence = max(sequence, ack.Sequence+1)
+			}
+		}
+	}
+	if newest.Opcode != "VIEW_RELEASE" || newest.Domain != session || event.Recall != newest.ID || event.Phase != "RECALL" || event.Sequence != sequence || !sameJSON(event.Domain, domain) {
+		return fmt.Errorf("wrong EVENT: want recall %s phase RECALL sequence %d of session %s (%s by %s): %s", newest.ID, sequence, session, newest.Opcode, newest.Domain, response)
+	}
+	return nil
+}
+
+// noteMiss keeps the rig's state after a miss that the test did not force,
+// even if the test passes, so that its ledgers can be examined.
+func (c *receivedCarrier) noteMiss() {
+	c.t.Helper()
+	if c.forcedMisses > 0 {
+		c.forcedMisses--
+		return
+	}
+	c.t.Log("this miss was not forced: the fixture is kept even if the test passes")
+	*c.rig.keepFixture = true
+}
+
+// receivedReplaceLease finishes the recall of session 0's release, whose
+// STOPPED event was already received, and takes a fresh lease.
 func receivedReplaceLease(c *receivedCarrier, domain guestbridge.Capability) {
 	c.t.Helper()
 	receivedRecallPhases(c, 0, domain, false)
@@ -554,7 +679,10 @@ func (c *receivedCarrier) wait(domain guestbridge.Capability) []byte {
 }
 
 // noteLate records the nested release's cell and counts the WAIT's polls
-// that are sent once the host has answered it (receivedWaitOutcome.Late).
+// that are sent once the host has published its answer to the release
+// (receivedWaitOutcome.Late). It goes by when a poll is sent, not when it
+// runs: a poll sent earlier can wait behind the release and run afterwards.
+// TestControlledReceivedActualWaitQueuedPoll forces that order.
 func (c *receivedCarrier) noteLate(cell uint64, command guestbridge.Command) {
 	c.t.Helper()
 	switch {
@@ -564,6 +692,7 @@ func (c *receivedCarrier) noteLate(cell uint64, command guestbridge.Command) {
 	case command.Delegation.GuestOp == "VIEW_WAIT" && c.releaseCell != 0:
 		if c.answered(c.rig.native.Endpoint.ResultNode, c.releaseCell) {
 			c.latePolls++
+			c.lateCells = append(c.lateCells, cell)
 		}
 	}
 }
@@ -586,12 +715,13 @@ type receivedWaitOutcome struct {
 // or missed lib9p's window (false, retryable). An error is final: a proof is
 // missing, or an EMPTY that the window does not explain.
 //
-// Late is the lost-wakeup check. The host saves the recall with its EVENT
-// before it answers the release PENDING (viewcontrol beginRecall), and
-// contention makes a poll wait (WouldBlock), never EMPTY. So a poll sent
-// once that answer is published must get the EVENT. Every poll but a WAIT's
-// last was answered EMPTY, so with an EVENT only one late poll is allowed,
-// and with an EMPTY none.
+// Late checks only polls sent once the host had published its answer to the
+// release. The host saves the recall with its EVENT before it answers the
+// release PENDING (viewcontrol beginRecall), and contention makes a poll
+// wait (WouldBlock), never EMPTY, so such a poll must get the EVENT. Every
+// poll but a WAIT's last was answered EMPTY, so with an EVENT only one late
+// poll is allowed, and with an EMPTY none. A poll sent earlier is never
+// late, whenever it runs (see receivedTryMultipollEvent for that blind spot).
 func (o receivedWaitOutcome) judge() (bool, error) {
 	switch {
 	case o.Nested && o.Reply != "PENDING":
@@ -621,10 +751,7 @@ func (o receivedWaitOutcome) judge() (bool, error) {
 // left no poll that could see its EVENT (aq4). It returns the WAIT's response and outcome.
 func receivedNestedReleaseWait(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) ([]byte, receivedWaitOutcome) {
 	t.Helper()
-	base := uint64(0)
-	for cell := range c.commands {
-		base = max(base, cell)
-	}
+	base := c.lastCell()
 	var outcome receivedWaitOutcome
 	again := c.recallAgain
 	c.yields = func(_ uint64) {
@@ -644,9 +771,10 @@ func receivedNestedReleaseWait(t *testing.T, c *receivedCarrier, domain guestbri
 	if c.forceWait != nil {
 		c.holdRead = c.forceWait(base)
 	}
-	c.nestedWait, c.releaseCell, c.latePolls = true, 0, 0
+	c.nestedWait, c.releaseCell, c.latePolls, c.lateCells = true, 0, 0, nil
 	start := time.Now()
 	c.lastMessage, c.longestGap = start, 0
+	c.workerPasses, c.workerPassCount = nil, 0
 	event := c.wait(domain)
 	outcome.Elapsed = time.Since(start)
 	t.Log(c.waitTimeline(base, start))
@@ -677,11 +805,28 @@ func (c *receivedCarrier) waitLegs(base uint64) []uint64 {
 	return legs
 }
 
-// waitTimeline lists, for the log only, every native cell sent after base:
-// when it reached the host and when its answer was first delivered, in
-// milliseconds from start ("never" if it was not), and the longest gap
-// between consumer messages. A late delivery points at the host and a long
-// gap at the consumer; both also include the time the harness itself took.
+// noteDelivered records, for the log only, when an answer's first bytes and
+// its last body bytes were read from the host for lib9p.
+func (c *receivedCarrier) noteDelivered(offset uint64) {
+	cell, at := offset/guestbridge.CellStride, time.Now()
+	if c.delivered[cell].IsZero() {
+		c.delivered[cell] = at
+	}
+	if offset%guestbridge.CellStride%(guestbridge.HeaderBytes+guestbridge.ChunkBytes) == guestbridge.HeaderBytes {
+		c.bodyRead[cell] = at
+	}
+}
+
+// waitTimeline lists, for the log only, in milliseconds from start ("never"
+// if it did not happen), every native cell sent after base: when it reached
+// the host and when its answer's header and body had been read. Then come
+// the poll worker passes (at most receivedTimelinePasses, and their number)
+// and the longest gap between consumer messages. No check uses any of it.
+//
+// The times are the harness's own: they include its work and scheduling, and
+// an answer's read time also includes lib9p's wait until it asks. So the
+// line can show which step was late, but not always whether the host or the
+// harness made it late.
 func (c *receivedCarrier) waitTimeline(base uint64, start time.Time) string {
 	var cells []uint64
 	for cell := range c.commands {
@@ -690,15 +835,21 @@ func (c *receivedCarrier) waitTimeline(base uint64, start time.Time) string {
 		}
 	}
 	slices.Sort(cells)
+	since := func(at time.Time) string {
+		if at.IsZero() {
+			return "never"
+		}
+		return strconv.FormatInt(at.Sub(start).Milliseconds(), 10)
+	}
 	var line strings.Builder
 	fmt.Fprintf(&line, "timeline (longest consumer gap %d ms):", c.longestGap.Milliseconds())
 	for _, cell := range cells {
-		delivered := "never"
-		if at := c.delivered[cell]; !at.IsZero() {
-			delivered = fmt.Sprintf("%d", at.Sub(start).Milliseconds())
-		}
 		command := c.commands[cell]
-		fmt.Fprintf(&line, " %s/%d sent %d delivered %s;", command.Op, command.Delegation.PollIndex, c.written[cell].Sub(start).Milliseconds(), delivered)
+		fmt.Fprintf(&line, " %s/%d sent %s header %s body %s;", command.Op, command.Delegation.PollIndex, since(c.written[cell]), since(c.delivered[cell]), since(c.bodyRead[cell]))
+	}
+	fmt.Fprintf(&line, " %d worker passes:", c.workerPassCount)
+	for _, at := range c.workerPasses {
+		line.WriteString(" " + since(at))
 	}
 	return line.String()
 }
@@ -716,6 +867,7 @@ func (c *receivedCarrier) windowPassed(base uint64) bool {
 // EMPTY, its answer read only after the deadline, no poll 1, no release and
 // no recall. Holding the delivery of poll 0's real answer makes it so.
 func (c *receivedCarrier) forceLateFirst(misses int) {
+	c.forcedMisses = misses
 	c.forceWait = func(base uint64) func(bool, uint64) bool {
 		if misses--; misses < 0 {
 			return nil
@@ -726,12 +878,15 @@ func (c *receivedCarrier) forceLateFirst(misses int) {
 	}
 }
 
-// forceLateRelease forces the event order of aq4's second failure in every
-// nested WAIT. That run's own ledgers show it: poll 1 sent and answered
-// EMPTY before the recall, its answer not yet read, then the release nested
-// in the WAIT, which made the recall EVENT durable but returned only after
-// the WAIT's deadline. Holding the delivery of the release's real answer
-// until the window has passed makes it so; the release itself runs.
+// forceLateRelease forces, in every nested WAIT, one order that fits what
+// the ledgers of aq4's second failure show for its fourth attempt: poll 1
+// sent and its answer not yet read when the nested release was sent; no
+// later poll; the recall and its EVENT saved before the WAIT's deadline; the
+// release's answer delivered only after it. The ledgers do not show when
+// poll 1 ran. Answering it before the release, as here, is likely from the
+// queue order, but a retry can change that order, so a wrong EMPTY for that
+// poll 1 is not ruled out. Holding the delivery of the release's real answer
+// until the window has passed makes it late; the release itself runs.
 func (c *receivedCarrier) forceLateRelease() {
 	c.beforeRelease = func(base uint64) {
 		legs := c.waitLegs(base)
@@ -756,12 +911,315 @@ func (c *receivedCarrier) answered(node, cell uint64) bool {
 // awaitAnswer waits, at most 5 s, until the host has answered a native poll.
 func (c *receivedCarrier) awaitAnswer(cell uint64) {
 	c.t.Helper()
+	c.awaitAnswered(c.rig.native.Endpoint.RecallNode, cell)
+}
+
+// awaitAnswered waits, at most 5 s, until the host has answered a native
+// cell on node.
+func (c *receivedCarrier) awaitAnswered(node, cell uint64) {
+	c.t.Helper()
 	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(time.Millisecond) {
-		if c.answered(c.rig.native.Endpoint.RecallNode, cell) {
+		if c.answered(node, cell) {
 			return
 		}
 	}
-	c.t.Fatalf("native poll %d not answered within 5 s", cell)
+	c.t.Fatalf("native cell %d not answered within 5 s", cell)
+}
+
+// receivedGateWait bounds every wait of receivedGate, on both sides. It only
+// ever fails a test.
+const receivedGateWait = 5 * time.Second
+
+// receivedQueuedOrder is what the real controller and transport report, in
+// order, once the gate is armed, when one poll waits behind the release:
+// the release is admitted, captures its source, saves its recall and then
+// its PENDING reply, and pauses; the poll is accepted; the release resumes
+// and its answer is protected and published; only then does the poll start
+// ("mapping-admission" is each worker attempt's start and "response" a
+// published answer). receivedQueuedOrderTail follows.
+var receivedQueuedOrder = []string{
+	"mapping-admission", "view-capture", "state-protected", "state-protected",
+	"paused", "poll accepted", "resumed", "mapping-base", "response",
+}
+
+// receivedQueuedOrderTail is the queued poll's own end: its base and its
+// published answer. Before it, the poll may start more than once: the host
+// retries a refused (WouldBlock) attempt of the same cell, and nothing else
+// is queued.
+var receivedQueuedOrderTail = []string{"mapping-base", "response"}
+
+// queuedOrderRetries returns how many times the queued poll started more
+// than once, or -1 when order is not receivedQueuedOrder, then one or more
+// starts, then receivedQueuedOrderTail.
+func queuedOrderRetries(order []string) int {
+	head := len(receivedQueuedOrder)
+	if len(order) < head+1+len(receivedQueuedOrderTail) || !slices.Equal(order[:head], receivedQueuedOrder) {
+		return -1
+	}
+	starts := 0
+	for head+starts < len(order) && order[head+starts] == "mapping-admission" {
+		starts++
+	}
+	rest := order[head+starts:]
+	if starts == 0 || len(rest) < len(receivedQueuedOrderTail) || !slices.Equal(rest[:len(receivedQueuedOrderTail)], receivedQueuedOrderTail) {
+		return -1
+	}
+	return starts - 1
+}
+
+// receivedGate pauses the nested release on its real control worker, in the
+// controller's own failure hook (nil in production) after its second save:
+// the recall and the reply are saved, the controller's lock is held and no
+// answer is published. VIEW_RELEASE and VIEW_POLL share that one worker, so
+// a poll accepted meanwhile must wait in its real queue. The gate also
+// records the stages in order, which the test compares with
+// receivedQueuedOrder. It injects no error and no reply.
+type receivedGate struct {
+	mu     sync.Mutex
+	armed  bool
+	saves  int
+	order  []string
+	paused chan struct{}
+	open   chan struct{}
+	opened bool
+}
+
+// arm starts recording one release; its worker must be idle.
+func (g *receivedGate) arm() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.armed, g.saves, g.order, g.opened = true, 0, nil, false
+	g.paused, g.open = make(chan struct{}), make(chan struct{})
+}
+
+// resume lets a paused release go on, once, and disables the pause. It is
+// also the test's cleanup, so that closing the controller cannot hang.
+func (g *receivedGate) resume() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.armed && !g.opened {
+		g.opened = true
+		close(g.open)
+	}
+}
+
+// stop ends the recording and returns it.
+func (g *receivedGate) stop() []string {
+	g.resume()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.armed = false
+	return slices.Clone(g.order)
+}
+
+func (g *receivedGate) note(entry string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.armed {
+		g.order = append(g.order, entry)
+	}
+}
+
+// stage is the rig's failure hook (see newSourceRigDomainsBootstrapFailpoint):
+// index -1 is the controller, -2 the transport. It runs on the worker. It
+// also runs on the exporter's goroutine for other transport stages, which it
+// ignores, and it never returns an error.
+func (g *receivedGate) stage(index int, stage string) error {
+	name, transport := strings.CutPrefix(stage, "protected-")
+	transport = transport && index == -2 && slices.Contains([]string{"mapping-admission", "mapping-base", "response"}, name)
+	if !transport {
+		name = stage
+		if index != -1 {
+			return nil
+		}
+	}
+	g.mu.Lock()
+	if !g.armed {
+		g.mu.Unlock()
+		return nil
+	}
+	g.order = append(g.order, name)
+	if index == -1 && stage == "state-protected" {
+		g.saves++
+	}
+	pause := index == -1 && stage == "state-protected" && g.saves == 2 && !g.opened
+	if pause {
+		g.order = append(g.order, "paused")
+		close(g.paused)
+	}
+	open := g.open
+	g.mu.Unlock()
+	if pause {
+		select {
+		case <-open:
+			g.note("resumed")
+		case <-time.After(receivedGateWait):
+			g.note("pause timed out")
+		}
+	}
+	return nil
+}
+
+// waitPaused reports whether the release paused, waiting at most
+// receivedGateWait for it.
+func (g *receivedGate) waitPaused() bool {
+	g.mu.Lock()
+	paused := g.paused
+	g.mu.Unlock()
+	select {
+	case <-paused:
+		return true
+	case <-time.After(receivedGateWait):
+		return false
+	}
+}
+
+// savedEvent reads session 0's event of the running recall from a copy of
+// the controller's ledger file. The controller must not be saving, for
+// example because its worker is paused.
+func (c *receivedCarrier) savedEvent() json.RawMessage {
+	c.t.Helper()
+	dir := c.rig.temporary()
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(dir), "*", "viewcontrol-v1.db"))
+	require(c.t, err)
+	if len(files) != 1 {
+		c.t.Fatalf("want one controller ledger, found %v", files)
+	}
+	raw, err := os.ReadFile(files[0])
+	require(c.t, err)
+	copied := filepath.Join(dir, "copied-viewcontrol.db")
+	require(c.t, os.WriteFile(copied, raw, 0600))
+	db, err := bolt.Open(copied, 0600, &bolt.Options{ReadOnly: true, Timeout: time.Second})
+	require(c.t, err)
+	defer func() { require(c.t, db.Close()) }()
+	var saved struct {
+		Recall *struct{ Events map[string]json.RawMessage }
+	}
+	require(c.t, db.View(func(tx *bolt.Tx) error {
+		return json.Unmarshal(tx.Bucket([]byte(viewcontrol.EnrollmentVersion)).Get([]byte("state")), &saved)
+	}))
+	if saved.Recall == nil || len(saved.Recall.Events[c.rig.scope.Session]) == 0 {
+		c.t.Fatal("the paused release has not saved its recall and session 0's event")
+	}
+	return saved.Recall.Events[c.rig.scope.Session]
+}
+
+// receivedQueuedPoll runs one nested WAIT whose first poll after the release
+// is accepted while the release is paused (receivedGate), and returns that
+// poll's cell and the EVENT saved before it was sent, or cell 0 if lib9p
+// sent no such poll before the WAIT's deadline.
+func receivedQueuedPoll(t *testing.T, c *receivedCarrier, g *receivedGate, domain guestbridge.Capability) (uint64, json.RawMessage, receivedWaitOutcome) {
+	t.Helper()
+	var queued uint64
+	var saved json.RawMessage
+	unanswered := func(when string) {
+		if c.answered(c.rig.native.Endpoint.ResultNode, c.releaseCell) {
+			t.Fatalf("the release was answered %s the poll was accepted", when)
+		}
+	}
+	c.beforeRelease = func(base uint64) {
+		legs := c.waitLegs(base)
+		c.awaitAnswer(legs[len(legs)-1]) // the worker is idle
+		g.arm()
+	}
+	c.beforePoll = func(cell uint64) {
+		if queued != 0 {
+			return
+		}
+		if !g.waitPaused() {
+			t.Fatalf("the release did not pause after its second save: %v", g.stop())
+		}
+		unanswered("before")
+		queued, saved = cell, c.savedEvent()
+	}
+	c.acceptedPoll = func(cell uint64) {
+		if cell == queued {
+			unanswered("by the time")
+			g.note("poll accepted")
+			g.resume()
+		}
+	}
+	_, outcome := receivedNestedReleaseWait(t, c, domain)
+	c.beforeRelease, c.beforePoll, c.acceptedPoll = nil, nil, nil
+	return queued, saved, outcome
+}
+
+// checkQueuedPoll checks one receivedQueuedPoll. The order proves that the
+// queued poll was sent before and ran after the release's published answer:
+// the release and the poll are the only commands sent from the pause on, in
+// consecutive cells, so after "paused" the first answer is the release's and
+// the next job is the poll.
+func (c *receivedCarrier) checkQueuedPoll(order []string, queued uint64, saved json.RawMessage, domain guestbridge.Capability, outcome receivedWaitOutcome) error {
+	c.t.Helper()
+	release, poll := c.commands[c.releaseCell], c.commands[queued]
+	if release.Op != "VIEW_RELEASE" || release.Context != c.rig.scope || queued != c.releaseCell+1 || poll.Op != "VIEW_POLL" || poll.Context != c.rig.scope || poll.Delegation.GuestOp != "VIEW_WAIT" || outcome.Reply != "PENDING" {
+		return fmt.Errorf("wrong release or poll: release %d %s, poll %d %s, %+v", c.releaseCell, release.Op, queued, poll.Op, outcome)
+	}
+	retries := queuedOrderRetries(order)
+	if retries < 0 {
+		return fmt.Errorf("the order was not forced: got %v, want %v, the queued poll's start (repeated if retried), then %v", order, receivedQueuedOrder, receivedQueuedOrderTail)
+	}
+	c.t.Logf("the queued poll was retried %d times before its answer", retries)
+	var reply struct {
+		Payload struct {
+			Status string
+			Event  json.RawMessage
+		}
+	}
+	require(c.t, json.Unmarshal(c.responses[queued], &reply))
+	if reply.Payload.Status != "EVENT" {
+		return fmt.Errorf("a poll sent before and run after the release's published answer got %s, want its EVENT", reply.Payload.Status)
+	}
+	if !sameJSON(reply.Payload.Event, saved) {
+		return fmt.Errorf("the queued poll got EVENT %s, want the saved %s", reply.Payload.Event, saved)
+	}
+	if done, err := outcome.judge(); err != nil || !done {
+		return fmt.Errorf("the WAIT did not deliver the EVENT: %t %v %+v", done, err, outcome)
+	}
+	return c.checkEvent(domain, c.responses[queued])
+}
+
+// TestControlledReceivedActualWaitQueuedPoll (aq4) forces the order that
+// Late cannot see: a poll accepted before the host publishes the release's
+// answer waits on the same worker and runs just after that. It must get
+// exactly the EVENT that the paused release had saved. The consumer, the
+// controller, its ledger, the transport, its queue and its worker are the
+// real ones; receivedGate only pauses the worker. A nested WAIT that ends
+// before lib9p sends the poll is a miss, within the usual four attempts.
+func TestControlledReceivedActualWaitQueuedPoll(t *testing.T) {
+	g := &receivedGate{}
+	r := newSourceRigDomainsBootstrapFailpoint(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap, false, g.stage)
+	t.Cleanup(g.resume) // runs before the controller and transport close
+	c := startReceivedCarrier(t, r)
+	domain := receivedProviderSetup(t, c)[0]
+	for attempt := 1; ; attempt++ {
+		empty := c.wait(domain)
+		if receivedWaitStatus(t, empty) != "EMPTY" {
+			t.Fatalf("initial actual WAIT must expire EMPTY: %s", empty)
+		}
+		queued, saved, outcome := receivedQueuedPoll(t, c, g, domain)
+		order := g.stop()
+		t.Logf("attempt %d: poll %d after release %d: %v %+v", attempt, queued, c.releaseCell, order, outcome)
+		if queued != 0 {
+			require(t, c.checkQueuedPoll(order, queued, saved, domain, outcome))
+			break
+		}
+		if done, err := outcome.judge(); err != nil || done {
+			t.Fatalf("no queued poll: %t %v %+v", done, err, outcome)
+		}
+		c.noteMiss()
+		if !outcome.Nested {
+			if reply := receivedWaitStatus(t, c.action("RELEASE_START", 0, "", 0)); reply != "PENDING" {
+				t.Fatalf("release after the missed first yield did not start a recall: %s", reply)
+			}
+		}
+		require(t, receivedMissedEvent(t, c, domain))
+		if attempt == receivedMultipollAttempts {
+			t.Fatalf("lib9p sent no poll behind the paused release in %d attempts", attempt)
+		}
+	}
+	receivedRecallPhases(c, 0, domain, false)
+	c.close()
 }
 
 // TestControlledReceivedActualWaitFirstYieldMissed (aq4) forces the order of
@@ -800,16 +1258,17 @@ func TestControlledReceivedActualWaitNegatives(t *testing.T) {
 	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
 	c := startReceivedCarrier(t, r)
 	domain := receivedProviderSetup(t, c)[0]
-	exhausted := fmt.Sprintf("missing after %d attempts", receivedMultipollAttempts)
+	const exhausted = "missing after 4 attempts" // fixed: the limit must stay 4
 
 	// The nested release never runs: every attempt misses its first yield.
 	// Only the release after each WAIT is sent, and the next WAIT, also
 	// after the last attempt, receives its EVENT.
 	before := c.releases()
-	c.forceLateFirst(receivedMultipollAttempts)
+	c.forceLateFirst(1 << 10)
 	receivedMultipollFails(t, c, domain, "no nested release", exhausted, "Nested:false", "Polls:1")
-	if sent := c.releases() - before; sent < receivedMultipollAttempts {
-		t.Fatalf("%d releases after %d missed first yields", sent, receivedMultipollAttempts)
+	c.forcedMisses = 0
+	if sent := c.releases() - before; sent < 4 {
+		t.Fatalf("%d releases after four missed first yields", sent)
 	}
 
 	// The WAIT never sees a backend EAGAIN: its reads wait for the host's
@@ -824,7 +1283,7 @@ func TestControlledReceivedActualWaitNegatives(t *testing.T) {
 	// second failure's order misses the window in every attempt. After each
 	// miss, the last one included, the next WAIT receives the EVENT; if it
 	// did not, the error would be "EVENT was lost" instead.
-	c.noPollWorker = true
+	c.noPollWorker, c.forcedMisses = true, receivedMultipollAttempts
 	c.forceLateRelease()
 	receivedMultipollFails(t, c, domain, "no poll worker", exhausted, "Nested:true", "Polls:2")
 
@@ -833,18 +1292,88 @@ func TestControlledReceivedActualWaitNegatives(t *testing.T) {
 	// EMPTY. Still without the poll worker, the attempt is a window miss
 	// that a retry must not hide: the next WAIT has no EVENT either. With
 	// the right sequence, the host still has the EVENT.
-	c.waitAfter = 1 << 40
+	c.waitAfter, c.forcedMisses = 1<<40, 1
 	receivedMultipollFails(t, c, domain, "lost EVENT, next WAIT", "EVENT was lost: the next WAIT")
 	c.waitAfter = 0
 	require(t, receivedMissedEvent(t, c, domain))
 
-	// With the poll worker, a poll sent during the held release gets EMPTY
-	// as well. Usually the host has answered the release by then, and judge
-	// refuses the attempt itself. If that answer takes longer than the
-	// window, the next WAIT fails instead.
-	c.noPollWorker, c.waitAfter = false, 1<<40
-	receivedMultipollFails(t, c, domain, "lost EVENT, poll", "EVENT was lost")
+	// With the poll worker, a late poll gets EMPTY as well.
+	c.noPollWorker = false
+	receivedLatePollFails(t, c, domain)
 	c.close()
+}
+
+// receivedLatePollFails proves judge's Late rule on the real host. Every
+// poll after the nested release is held until the host has published that
+// release's answer, so noteLate must count it, and asks for a later
+// sequence, so the real host answers it EMPTY. The attempt must fail with
+// exactly the Late error, not another lost-EVENT error. An attempt in which
+// lib9p sent no such poll before the WAIT's deadline proves nothing. It is
+// repeated, at most receivedMultipollAttempts attempts in all, after the
+// host has shown that it still has the EVENT.
+//
+// This cannot force a late EMPTY followed by its EVENT in the same WAIT. All
+// polls of a WAIT send the same after_sequence, so the host would have to
+// issue session 0's next event meanwhile. That needs the guest's STOPPED
+// ACK, for which the guest must already have the first EVENT. Only judge's
+// table covers it.
+func receivedLatePollFails(t *testing.T, c *receivedCarrier, domain guestbridge.Capability) {
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		polls := 0
+		c.waitAfter, c.forcedMisses = 1<<40, 1
+		c.beforePoll = func(uint64) {
+			polls++
+			c.awaitAnswered(c.rig.native.Endpoint.ResultNode, c.releaseCell)
+		}
+		err := receivedTryMultipollEvent(t, c, domain)
+		c.beforePoll, c.waitAfter = nil, 0
+		if polls > 0 {
+			if err == nil || !strings.Contains(err.Error(), "a poll sent once the host had answered the nested release got EMPTY") {
+				t.Fatalf("late poll: want the Late error after %d late polls, got %v", polls, err)
+			}
+			require(t, c.checkLatePolls(polls))
+			t.Logf("late poll refused in attempt %d: %.300s", attempt, err)
+			return
+		}
+		if err == nil || !strings.Contains(err.Error(), "EVENT was lost: the next WAIT") {
+			t.Fatalf("no late poll: unexpected result %v", err)
+		}
+		if attempt == receivedMultipollAttempts {
+			t.Fatalf("lib9p sent no poll after the release's answer in %d attempts", attempt)
+		}
+		require(t, receivedMissedEvent(t, c, domain))
+	}
+}
+
+// checkLatePolls checks that the late polls are exactly the polls that this
+// WAIT sent after its release, that each was answered EMPTY, and that the
+// answer they waited for is that release's own PENDING.
+func (c *receivedCarrier) checkLatePolls(polls int) error {
+	c.t.Helper()
+	status := func(cell uint64) (uint64, string) {
+		var reply struct {
+			Cell    uint64
+			Payload struct{ Status string }
+		}
+		require(c.t, json.Unmarshal(c.responses[cell], &reply))
+		return reply.Cell, reply.Payload.Status
+	}
+	release, last := c.commands[c.releaseCell], c.commands[c.releaseCell-1]
+	if cell, answer := status(c.releaseCell); release.Op != "VIEW_RELEASE" || release.Context != c.rig.scope || cell != c.releaseCell || answer != "PENDING" {
+		return fmt.Errorf("wrong release %d: %s of %s answered %d %s", c.releaseCell, release.Op, release.Context.Session, cell, answer)
+	}
+	if last.Delegation.GuestOp != "VIEW_WAIT" || polls == 0 || len(c.lateCells) != polls {
+		return fmt.Errorf("%d late polls, want %d after release %d and a WAIT's poll", len(c.lateCells), polls, c.releaseCell)
+	}
+	for i, cell := range c.lateCells {
+		poll := c.commands[cell]
+		answered, answer := status(cell)
+		if cell <= c.releaseCell || poll.Op != "VIEW_POLL" || poll.Context != c.rig.scope || poll.Delegation.GuestCell != last.Delegation.GuestCell || poll.Delegation.PollIndex != last.Delegation.PollIndex+uint64(i)+1 || answered != cell || answer != "EMPTY" {
+			return fmt.Errorf("wrong late poll %d: %s %+v answered %d %s", cell, poll.Op, poll.Delegation, answered, answer)
+		}
+	}
+	return nil
 }
 
 // receivedMultipollFails requires receivedTryMultipollEvent to fail with an
@@ -878,8 +1407,9 @@ func (c *receivedCarrier) releases() (n int) {
 // them a late EMPTY before an EVENT, which a real host cannot be made to show.
 func TestControlledReceivedWaitOutcome(t *testing.T) {
 	pass := receivedWaitOutcome{Status: "EVENT", Nested: true, Reply: "PENDING", Again: 1, Polls: 3, Elapsed: time.Millisecond}
-	miss := receivedWaitOutcome{Status: "EMPTY", Nested: true, Reply: "PENDING", Again: 1, Polls: 2, Elapsed: receivedWaitWindow}
-	first := receivedWaitOutcome{Status: "EMPTY", Polls: 1, Elapsed: receivedWaitWindow}
+	// The 1 s window is literal here, so a changed receivedWaitWindow fails.
+	miss := receivedWaitOutcome{Status: "EMPTY", Nested: true, Reply: "PENDING", Again: 1, Polls: 2, Elapsed: time.Second}
+	first := receivedWaitOutcome{Status: "EMPTY", Polls: 1, Elapsed: time.Second}
 	with := func(o receivedWaitOutcome, change func(*receivedWaitOutcome)) receivedWaitOutcome {
 		change(&o)
 		return o
@@ -898,6 +1428,7 @@ func TestControlledReceivedWaitOutcome(t *testing.T) {
 		{"EVENT from a late poll", with(pass, func(o *receivedWaitOutcome) { o.Late = 1 }), true, ""},
 		{"EMPTY for a late poll", with(miss, func(o *receivedWaitOutcome) { o.Polls, o.Late = 3, 1 }), false, "EVENT was lost"},
 		{"EVENT only after a late poll got EMPTY", with(pass, func(o *receivedWaitOutcome) { o.Polls, o.Late = 4, 2 }), false, "EVENT was lost"},
+		{"EMPTY just before the window", with(miss, func(o *receivedWaitOutcome) { o.Elapsed = 998 * time.Millisecond }), false, "before its 1 s window"},
 		{"EMPTY before the window", with(miss, func(o *receivedWaitOutcome) { o.Elapsed /= 2 }), false, "before its 1 s window"},
 		{"first yield EMPTY before the window", with(first, func(o *receivedWaitOutcome) { o.Elapsed /= 2 }), false, "before its 1 s window"},
 		{"continuation without a yield", with(first, func(o *receivedWaitOutcome) { o.Polls = 2 }), false, "never yielded"},
@@ -907,6 +1438,88 @@ func TestControlledReceivedWaitOutcome(t *testing.T) {
 		done, err := tc.outcome.judge()
 		if done != tc.done || (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
 			t.Errorf("%s: done=%t err=%v, want done=%t err %q", tc.name, done, err, tc.done, tc.err)
+		}
+	}
+}
+
+// TestControlledReceivedWaitOutcomeNextWait (aq4) covers judgeNextWait and
+// wrongEvent, whose errors a correct host never causes.
+func TestControlledReceivedWaitOutcomeNextWait(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		polls  int
+		err    string
+	}{
+		{"EVENT", 1, ""},
+		{"EVENT", 0, "needed 0 polls"},
+		{"EVENT", 2, "needed 2 polls"},
+		{"EVENT", 16, "needed 16 polls"},
+		{"EMPTY", 1, "EVENT was lost"},
+		{"EMPTY", 5, "EVENT was lost"},
+	} {
+		if err := judgeNextWait(tc.status, tc.polls); (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%s after %d polls: %v, want %q", tc.status, tc.polls, err, tc.err)
+		}
+	}
+	domain := guestbridge.Capability{Token: "domain", Kind: "DOMAIN"}
+	history := viewcontrol.RecallHistory{Recalls: []viewcontrol.RecallRecord{
+		{ID: "old", Opcode: "VIEW_RELEASE", Domain: "session", Acks: []viewcontrol.RecallAck{{Domain: "session", Phase: "REOPENED", Sequence: 4}, {Domain: "other", Phase: "REOPENED", Sequence: 9}}},
+		{ID: "new", Opcode: "VIEW_RELEASE", Domain: "session"},
+	}}
+	event := func(recall, phase string, sequence uint64, owner guestbridge.Capability) []byte {
+		return mustRuntimeJSON(t, map[string]any{"payload": map[string]any{"status": "EVENT", "event": map[string]any{"recall": recall, "phase": phase, "sequence": sequence, "domain": owner}}})
+	}
+	other := guestbridge.Capability{Token: "other", Kind: "DOMAIN"}
+	acquire := history
+	acquire.Recalls = []viewcontrol.RecallRecord{history.Recalls[0], {ID: "new", Opcode: "VIEW_ACQUIRE", Domain: "session"}}
+	foreign := history
+	foreign.Recalls = []viewcontrol.RecallRecord{history.Recalls[0], {ID: "new", Opcode: "VIEW_RELEASE", Domain: "other"}}
+	for _, tc := range []struct {
+		name     string
+		history  viewcontrol.RecallHistory
+		response []byte
+		ok       bool
+	}{
+		{"exact", history, event("new", "RECALL", 5, domain), true},
+		{"earlier recall", history, event("old", "RECALL", 5, domain), false},
+		{"duplicate sequence", history, event("new", "RECALL", 4, domain), false},
+		{"skipped sequence", history, event("new", "RECALL", 6, domain), false},
+		{"later phase", history, event("new", "INSTALL_DRAIN", 5, domain), false},
+		{"other session's domain", history, event("new", "RECALL", 5, other), false},
+		{"recall of another command", acquire, event("new", "RECALL", 5, domain), false},
+		{"another session's release", foreign, event("new", "RECALL", 5, domain), false},
+		{"no recall", viewcontrol.RecallHistory{}, event("new", "RECALL", 1, domain), false},
+		{"EMPTY", history, []byte(`{"payload":{"event":null,"status":"EMPTY"}}`), false},
+	} {
+		if err := wrongEvent(tc.history, "session", domain, tc.response); (err == nil) != tc.ok {
+			t.Errorf("%s: %v, want ok=%t", tc.name, err, tc.ok)
+		}
+	}
+}
+
+// TestControlledReceivedWaitOutcomeQueuedOrder (aq4) covers the order check
+// of TestControlledReceivedActualWaitQueuedPoll.
+func TestControlledReceivedWaitOutcomeQueuedOrder(t *testing.T) {
+	head := []string{"mapping-admission", "view-capture", "state-protected", "state-protected", "paused", "poll accepted", "resumed", "mapping-base", "response"}
+	join := func(parts ...[]string) []string { return slices.Concat(parts...) }
+	start, tail := []string{"mapping-admission"}, []string{"mapping-base", "response"}
+	for _, tc := range []struct {
+		name  string
+		order []string
+		want  int
+	}{
+		{"forced", join(head, start, tail), 0},
+		{"forced, later events", join(head, start, tail, start), 0},
+		{"poll retried twice", join(head, start, start, start, tail), 2},
+		{"poll ran before the release's answer", join(head[:7], start, head[7:], tail), -1},
+		{"release not paused", join(head[:4], head[5:], start, tail), -1},
+		{"poll accepted after the release went on", join(head[:5], head[6:7], head[5:6], head[7:], start, tail), -1},
+		{"no poll", head, -1},
+		{"poll without an answer", join(head, start), -1},
+		{"one save only", join(head[:3], head[4:], start, tail), -1},
+	} {
+		if got := queuedOrderRetries(tc.order); got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }
