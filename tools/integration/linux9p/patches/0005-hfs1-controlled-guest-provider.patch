@@ -252,7 +252,7 @@ diff --git a/fs/9p/hfs_controlled.c b/fs/9p/hfs_controlled.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled.c
-@@ -0,0 +1,1426 @@
+@@ -0,0 +1,1434 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Registered controlled-only provider and finite retained ownership. */
 +#include "hfs_controlled.h"
@@ -578,7 +578,8 @@ new file mode 100644
 +}
 +
 +/* Binds the sb and creates the preowned progress lanes (control, retirement
-+ * and, for features 32767, terminal). A failure leaves every lane NULL and
++ * and, for features 32767, terminal) and (et4) the ordinary cleanup overflow
++ * pool. A failure leaves every lane and the pool NULL and
 + * returns all of their credits; mount_nodev then still calls kill_sb, so the
 + * close path must accept that partial state (zq3-r3 R3-1). mount->claimed and
 + * mount->session deliberately stay set: the accepted HELLO already consumed a
@@ -610,7 +611,14 @@ new file mode 100644
 +							  &session->retirement_completion);
 +		if (!err && session->enrollment.protocol_features == HFS_TERMINAL_FEATURES)
 +			err = hfs_completion_terminal_new(session, &session->terminal_completion);
++		/* et4: the per-mount cleanup overflow pool (hfs_completion_overflow_new),
++		 * on the ordinary lane, before any cleanup unit can exist.
++		 */
++		if (!err)
++			err = hfs_completion_overflow_new(session, &session->cleanup_overflow);
 +		if (err) {
++			hfs_completion_close(session->terminal_completion);
++			session->terminal_completion = NULL;
 +			hfs_completion_close(session->retirement_completion);
 +			session->retirement_completion = NULL;
 +			hfs_completion_close(session->control_completion);
@@ -1683,7 +1691,7 @@ diff --git a/fs/9p/hfs_controlled.h b/fs/9p/hfs_controlled.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,143 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_CONTROLLED_H
 +#define FS_9P_HFS_CONTROLLED_H
@@ -1702,6 +1710,42 @@ new file mode 100644
 +	u32 slots, slot_limit;
 +};
 +
++/* et4 (zq3-r28 R28-1): the cleanup profile. Every request with one of the
++ * four cleanup opcodes (DESCRIPTION_CLOSE, DESCRIPTION_RELEASE, FORGET,
++ * PROCESS_EXIT) on a controlled session uses it, prepaid or not. Its reply is
++ * closed (no capability, data, entries or attributes), so a QUERY TERMINAL is
++ * at most context + claim cap + 1,265 result + fixed fields = 9,699 bytes;
++ * the payload {claim, credentials, intent} is at most 28,848 bytes.
++ *
++ *   PAYLOAD_MAX    the payload buffer and gap scratch (>= 28,848)
++ *   COMMAND_MAX    payload + HFS_CONTEXT_MAX + 1,024, the envelope bound
++ *   BODY_MAX       HFS_CONTEXT_MAX + 4,096 + 4,096 >= 9,699, the reply cap
++ *   REQUEST_BYTES  the request record and its buffers (74,752 after kmalloc
++ *                  rounding), instead of the ordinary 4 MiB
++ *   SLOTS          the package's own child slot limit (struct
++ *                  hfs_completion.slot_limit)
++ *   RECEIVED       Received children at once: ALLOCATE's receipt R1 until it
++ *                  is freed, beside the CALL or QUERY owner
++ *
++ * One unit (struct hfs_cleanup_unit) is a request record plus one such
++ * package: 7 slots, 2 Received and 3,085,789 bytes on the ordinary lane
++ * (docs/design/et4-cleanup-reserves.md, 3.3 and appendix A).
++ */
++#define HFS_CLEANUP_PAYLOAD_MAX 32768U
++#define HFS_CLEANUP_COMMAND_MAX 37888U
++#define HFS_CLEANUP_BODY_MAX 12288U
++#define HFS_CLEANUP_REQUEST_BYTES 131072ULL
++#define HFS_CLEANUP_SLOTS 5U
++#define HFS_CLEANUP_RECEIVED 2U
++/* et4 (G11): a controlled session never holds more than this many numbered,
++ * unretired requests plus unused cleanup units. Every unit keeps one slot,
++ * so a prepaid cleanup always finds room in the host's claim window. The host
++ * keeps one claim more than the guest counts (its bridge snapshot owner), so
++ * runtimeprep (guestfloor.go, guestClaimWindow) refuses a domain window below
++ * HFS_CLAIM_WINDOW + 1 = 49. Compiled in, not a signed provision field (D11a).
++ */
++#define HFS_CLAIM_WINDOW 48U
++
 +#ifdef CONFIG_9P_FS_HOMELABFS_CONTROLLED
 +int hfs_controlled_lane_usage(struct hfs_session *session, bool control,
 +			      struct hfs_lane_usage *usage);
@@ -1713,6 +1757,12 @@ new file mode 100644
 +void hfs_controlled_session_released(struct hfs_session *session);
 +int hfs_completion_new(struct hfs_session *session, bool control, bool view, u32 body,
 +	struct hfs_completion **out);
++/* et4: a cleanup-profile package (HFS_CLEANUP_*), and the per-mount overflow
++ * pool that such packages borrow from beyond their normal path.
++ */
++int hfs_completion_new_cleanup(struct hfs_session *session, struct hfs_completion **out);
++int hfs_completion_overflow_new(struct hfs_session *session, struct hfs_completion **out);
++u32 hfs_completion_command(struct hfs_completion *completion);
 +struct hfs_completion *hfs_completion_get(struct hfs_completion *completion);
 +int hfs_completion_progress_new(struct hfs_session *session, bool retirement,
 +	struct hfs_completion **out);
@@ -1760,6 +1810,12 @@ new file mode 100644
 +static inline void hfs_controlled_session_released(struct hfs_session *session) { }
 +static inline int hfs_completion_new(struct hfs_session *session, bool control, bool view, u32 body,
 +	struct hfs_completion **out) { *out = NULL; return 0; }
++static inline int hfs_completion_new_cleanup(struct hfs_session *session,
++	struct hfs_completion **out) { *out = NULL; return 0; }
++/* et4: without the controlled provider no session is controlled, so none
++ * charges cleanup units or keeps a claim window.
++ */
++static inline bool hfs_controlled_owns(struct hfs_session *session) { return false; }
 +static inline int hfs_completion_reserve(struct hfs_completion *completion, u64 bytes, bool received, void **credit) { return -EOPNOTSUPP; }
 +static inline void hfs_completion_put(struct hfs_completion *completion) { }
 +static inline void hfs_completion_close(struct hfs_completion *completion) { }
@@ -1783,7 +1839,7 @@ diff --git a/fs/9p/hfs_controlled_lifetime.inc b/fs/9p/hfs_controlled_lifetime.i
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled_lifetime.inc
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,653 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Included by the owned provider. Local absence never substitutes for a floor.
 + */
@@ -1960,6 +2016,12 @@ new file mode 100644
 +	struct hfs_buf expected = {};
 +	void *scratch_credit;
 +	struct hfs_json *query = NULL;
++	/* et4: a cleanup request's original is at most HFS_CLEANUP_PAYLOAD_MAX,
++	 * so its scratch is 64 KiB instead of 2 MiB; the gap row then needs at
++	 * most one child, one Received slot and 715,098 bytes beyond its unit,
++	 * which the overflow pool provides (hfs_completion_reserve).
++	 */
++	u32 scratch = request->cleanup ? HFS_CLEANUP_PAYLOAD_MAX : HFS_BODY_MAX;
 +	int body, claim, err;
 +	u8 proof[32];
 +	u32 length = 32;
@@ -1969,11 +2031,11 @@ new file mode 100644
 +		return -EBUSY;
 +	/* The expected original and nested hfs_request_resolve_gap payload
 +   * coexist; fund both before either allocation, including direct retries. */
-+	err = hfs_completion_reserve(request->completion, 2ULL * HFS_BODY_MAX, false,
++	err = hfs_completion_reserve(request->completion, 2ULL * scratch, false,
 +				     &scratch_credit);
 +	if (err)
 +		return err;
-+	err = hfs_buf_init(&expected, HFS_BODY_MAX);
++	err = hfs_buf_init(&expected, scratch);
 +	if (err)
 +		goto unreserve;
 +	if (!request->gap_response)
@@ -2159,17 +2221,28 @@ new file mode 100644
 +	if (err || !mount->retained || !mount->stopping || !session->retained ||
 +	    !session->closing || mount->cookies || !terminal ||
 +	    !hfs_completion_idle(session->control_completion) ||
-+	    !hfs_completion_idle(session->retirement_completion))
++	    !hfs_completion_idle(session->retirement_completion) ||
++	    !hfs_completion_idle(session->cleanup_overflow))
 +		goto provider_busy;
 +	list_for_each_entry(credit, &hfs_controlled_credits, list) {
 +		if (credit->session != session)
 +			continue;
++		/* et4: the idle overflow pool, and the unused PROCESS_EXIT unit of a
++		 * process that never exited (closing refuses its PROCESS_EXIT, so
++		 * the unit returns only at hfs_session_free), are known owners like
++		 * the process record's own reservation. Requests, descriptions and
++		 * forget records (the other unit owners) are empty here.
++		 */
 +		known = hfs_completion_owns_credit(session->control_completion, credit) ||
 +			hfs_completion_owns_credit(session->retirement_completion, credit) ||
 +			hfs_completion_owns_credit(terminal, credit) ||
++			hfs_completion_owns_credit(session->cleanup_overflow, credit) ||
 +			credit == session->terminal_storage || credit == received;
 +		list_for_each_entry(process, &session->processes, list)
-+			if (credit == process->reservation)
++			if (credit == process->reservation ||
++			    (process->exit_unit &&
++			     (credit == process->exit_unit->reservation ||
++			      hfs_completion_owns_credit(process->exit_unit->completion, credit))))
 +				known = true;
 +		list_for_each_entry(family, &session->view_families, list)
 +			if (credit == family->reservation)
@@ -2424,7 +2497,7 @@ diff --git a/fs/9p/hfs_completion.inc b/fs/9p/hfs_completion.inc
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_completion.inc
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,617 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Preowned completion capacity, independently retained by actual descendants. */
 +#define HFS_COMPLETION_SLOTS 16U
@@ -2438,25 +2511,41 @@ new file mode 100644
 +_Static_assert(HFS_FLOOR_PACKAGE == 1U + HFS_COMPLETION_SLOTS, "floor package");
 +_Static_assert(HFS_FLOOR_PACKAGE_RECEIVED == HFS_COMPLETION_RECEIVED, "floor received");
 +_Static_assert(HFS_FLOOR_EVENT_RECEIVED == HFS_MMAP_EVENTS_MAX + 3U, "floor event lane");
++/* et4: a cleanup unit is its request record, the package parent and the
++ * package's own slot_limit children; the pool is one ordinary package.
++ */
++_Static_assert(HFS_CLEANUP_RECEIVED <= HFS_CLEANUP_SLOTS &&
++	       HFS_CLEANUP_SLOTS <= HFS_COMPLETION_SLOTS, "cleanup slot limit");
++_Static_assert(HFS_FLOOR_UNIT == 2U + HFS_CLEANUP_SLOTS, "floor unit");
++_Static_assert(HFS_FLOOR_UNIT_RECEIVED == HFS_CLEANUP_RECEIVED, "floor unit received");
++_Static_assert(HFS_FLOOR_OVERFLOW >= HFS_FLOOR_PACKAGE, "floor overflow pool");
++/* slot_limit (et4, 3.5): the package owns exactly slot_limit child slot
++ * credits, slots[0..slot_limit), the first received_limit of them Received.
++ * Positions at or above slot_limit are always NULL and are never read.
++ * command: the largest command a carrier of this package may build (0: the
++ * operation's own HFS_BODY_MAX or HFS_VIEW_BODY_MAX). cleanup: a cleanup-
++ * profile package, whose suballocations retry on the session's overflow pool
++ * (session->cleanup_overflow) when the package itself is full.
++ */
 +struct hfs_completion {
 + struct kref refs;
 + struct hfs_session *session;
 + void *reservation;
 + void *slots[HFS_COMPLETION_SLOTS];
 + u64 capacity, used;
-+ u32 nr_slots, nr_received, body, received_limit, lane;
-+ bool control, closed, uncertain;
++ u32 nr_slots, nr_received, body, received_limit, slot_limit, lane, command;
++ bool control, closed, uncertain, cleanup;
 +};
 +
 +/* Return the slot credits in slots (NULL: none), without the provider lock.
 + * Entry i is a Received slot below received_limit, as hfs_completion_create
-+ * reserved it.
++ * reserved it. Only the package's own slot_limit positions can hold one.
 + */
 +static void hfs_completion_release_slots(struct hfs_completion *completion, void **slots)
 +{
 + u32 i;
 +
-+ for (i = 0; i < HFS_COMPLETION_SLOTS; i++) {
++ for (i = 0; i < completion->slot_limit; i++) {
 +  if (!slots[i])
 +   continue;
 +  if (i < completion->received_limit)
@@ -2497,12 +2586,15 @@ new file mode 100644
 + * and releases them after it. One credit stays for every child: a Received
 + * child keeps a Received slot, a plain child a plain slot while there is
 + * one, else another Received slot (nr_slots may exceed the plain slots).
++ * et4: the walk covers only the package's slot_limit positions, so a 5-slot
++ * cleanup package never spends its keep budget on positions it never had
++ * (which would release the credits of live children instead).
 + */
 +static void hfs_completion_take_unused(struct hfs_completion *completion, void **unused)
 +{
 + u32 received = completion->nr_received, keep = completion->nr_slots, i;
 +
-+ for (i = HFS_COMPLETION_SLOTS; i-- > 0;) {
++ for (i = completion->slot_limit; i-- > 0;) {
 +  if (i < completion->received_limit ? keep : keep > received) {
 +   keep--;
 +   continue;
@@ -2632,8 +2724,14 @@ new file mode 100644
 + return bytes + HFS_COMPLETION_SLOTS * sizeof(struct hfs_controlled_credit);
 +}
 +
++/* et4 (3.5): create reserves exactly slot_limit child slot credits, the
++ * first received_limit of them Received (1 <= slot_limit <= 16 and
++ * received_limit <= slot_limit). Every caller before et4 passes
++ * HFS_COMPLETION_SLOTS and is unchanged.
++ */
 +static int hfs_completion_create(struct hfs_session *session, bool control,
-+ u64 capacity, u32 body, u32 received_limit, u32 lane, struct hfs_completion **out)
++ u64 capacity, u32 body, u32 received_limit, u32 slot_limit, u32 lane,
++ struct hfs_completion **out)
 +{
 + struct hfs_completion *completion;
 + void *reservation;
@@ -2643,6 +2741,8 @@ new file mode 100644
 + *out = NULL;
 + if (!hfs_controlled_owns(session))
 +  return 0;
++ if (!slot_limit || slot_limit > HFS_COMPLETION_SLOTS || received_limit > slot_limit)
++  return -EINVAL;
 + err = hfs_controlled_reserve(session, capacity + sizeof(*completion), control, &reservation);
 + if (err)
 +  return err;
@@ -2656,10 +2756,11 @@ new file mode 100644
 + completion->capacity = capacity;
 + completion->body = body;
 + completion->received_limit = received_limit;
++ completion->slot_limit = slot_limit;
 + completion->lane = lane;
 + completion->control = control;
 + kref_init(&completion->refs);
-+ for (i = 0; i < HFS_COMPLETION_SLOTS; i++) {
++ for (i = 0; i < completion->slot_limit; i++) {
 +  if (i < completion->received_limit)
 +   err = hfs_controlled_received_reserve(session, 1, control, &completion->slots[i]);
 +  else
@@ -2677,7 +2778,58 @@ new file mode 100644
 + struct hfs_completion **out)
 +{
 + return hfs_completion_create(session, control, hfs_completion_capacity(view, body),
-+  body, HFS_COMPLETION_RECEIVED, 0, out);
++  body, HFS_COMPLETION_RECEIVED, HFS_COMPLETION_SLOTS, 0, out);
++}
++
++/* et4 (3.3): the cleanup profile's normal path, phase by phase (children
++ * live at once in brackets): ALLOCATE [R1, carrier]; CALL [R1, carrier, R2];
++ * QUERY poll [R1, carrier, owner]; a QUERY retry beside one retained
++ * uncertain carrier [R1, two carriers, R3]; final [R1, R3, the result copy,
++ * the caller's borrow copy, one retained uncertain carrier]. So five
++ * children, two of them Received, and at most R1 + R3 + two copies + two
++ * carriers of bytes. R1 and R2 are ALLOCATE/CALL owners of a command of at
++ * most HFS_CLEANUP_COMMAND_MAX and a closed reply of context + claim + 1024;
++ * R3 is the QUERY owner of a small command and a reply of at most
++ * HFS_CLEANUP_BODY_MAX. Gap resolution (REJECTED or ABANDONED) needs one
++ * child, one Received slot and at most 715,098 bytes more; it borrows them
++ * from the overflow pool (hfs_completion_reserve).
++ */
++static u64 hfs_completion_cleanup_capacity(void)
++{
++ u32 small = HFS_CONTEXT_MAX + 4096 + HFS_COMMAND_FIXED_MAX;
++ u64 allocation = hfs_received_capacity(HFS_CLEANUP_COMMAND_MAX, small);
++ u64 owner = hfs_received_capacity(small, HFS_CLEANUP_BODY_MAX);
++ u64 copy = hfs_received_copy_capacity(HFS_CLEANUP_BODY_MAX);
++ u64 carrier = hfs_completion_carrier(HFS_CLEANUP_COMMAND_MAX, HFS_CLEANUP_BODY_MAX);
++
++ return allocation + owner + 2ULL * copy + 2ULL * carrier +
++  HFS_CLEANUP_SLOTS * sizeof(struct hfs_controlled_credit);
++}
++
++int hfs_completion_new_cleanup(struct hfs_session *session, struct hfs_completion **out)
++{
++ int err = hfs_completion_create(session, false, hfs_completion_cleanup_capacity(),
++  HFS_CLEANUP_BODY_MAX, HFS_CLEANUP_RECEIVED, HFS_CLEANUP_SLOTS, 0, out);
++
++ if (!err && *out) {
++  (*out)->command = HFS_CLEANUP_COMMAND_MAX;
++  (*out)->cleanup = true;
++ }
++ return err;
++}
++
++/* et4 (6, D2): the per-mount overflow pool, one ordinary package (17 slots,
++ * 3 Received, 32,364,753 bytes) created at bind_super and closed only at
++ * hfs_session_free. It is never a request and holds no claim-window slot.
++ * Cleanup packages borrow single children from it beyond their normal path:
++ * gap resolution, a second uncertain exchange and hfs_received_copy's
++ * fallback. Each borrowed credit records the pool as its completion, so its
++ * release returns to the pool.
++ */
++int hfs_completion_overflow_new(struct hfs_session *session, struct hfs_completion **out)
++{
++ return hfs_completion_create(session, false, hfs_completion_capacity(false, HFS_BODY_MAX),
++  HFS_BODY_MAX, HFS_COMPLETION_RECEIVED, HFS_COMPLETION_SLOTS, 0, out);
 +}
 +
 +/* Source bounds: mmap.pending[3]+last_event survive until process/ACK returns;
@@ -2715,7 +2867,7 @@ new file mode 100644
 + }
 + bytes += HFS_COMPLETION_SLOTS * sizeof(struct hfs_controlled_credit);
 + return hfs_completion_create(session, true, bytes, HFS_BODY_MAX, limit,
-+  retirement ? 2 : 1, out);
++  HFS_COMPLETION_SLOTS, retirement ? 2 : 1, out);
 +}
 +
 +int hfs_completion_terminal_new(struct hfs_session *session,
@@ -2729,7 +2881,8 @@ new file mode 100644
 +  sizeof(struct pid) + sizeof(struct user_namespace) +
 +  HFS_COMPLETION_SLOTS * sizeof(struct hfs_controlled_credit);
 +
-+ return hfs_completion_create(session, true, bytes, HFS_BODY_MAX, 1, 3, out);
++ return hfs_completion_create(session, true, bytes, HFS_BODY_MAX, 1, HFS_COMPLETION_SLOTS,
++  3, out);
 +}
 +
 +/* Actual preowned parents retain independent references until terminal proof.
@@ -2750,7 +2903,7 @@ new file mode 100644
 +  return false;
 + if (credit == completion->reservation)
 +  return true;
-+ for (i = 0; i < HFS_COMPLETION_SLOTS; i++)
++ for (i = 0; i < completion->slot_limit; i++)
 +  if (credit == completion->slots[i])
 +   return true;
 + return false;
@@ -2783,7 +2936,11 @@ new file mode 100644
 + hfs_completion_put(completion);
 +}
 +
-+int hfs_completion_reserve(struct hfs_completion *completion, u64 bytes,
++/* One child of completion: bytes plus its credit record, one of the
++ * package's slot_limit child slots and, if received, one of its Received
++ * slots; -ENOSPC when any of them is used up.
++ */
++static int hfs_completion_reserve_own(struct hfs_completion *completion, u64 bytes,
 + bool received, void **out)
 +{
 + struct hfs_controlled_credit *credit;
@@ -2801,7 +2958,7 @@ new file mode 100644
 + mutex_lock(&hfs_controlled_lock);
 + err = completion->closed ? -ESTALE :
 +  hfs_controlled_cleanup_live(hfs_controlled_mount(completion->session));
-+ if (!err && (completion->nr_slots == HFS_COMPLETION_SLOTS ||
++ if (!err && (completion->nr_slots == completion->slot_limit ||
 +     (received && completion->nr_received == completion->received_limit) ||
 +     total > completion->capacity - completion->used))
 +  err = -ENOSPC;
@@ -2843,6 +3000,31 @@ new file mode 100644
 + }
 + *out = credit;
 + return 0;
++}
++
++/* et4 (G8): a full cleanup package (-ENOSPC) borrows the child from the
++ * session's overflow pool instead. That happens only beyond the cleanup
++ * profile's normal path (gap resolution, a second uncertain exchange,
++ * hfs_received_copy's fallback); if the pool is full as well, the caller
++ * gets -ENOSPC.
++ */
++int hfs_completion_reserve(struct hfs_completion *completion, u64 bytes,
++ bool received, void **out)
++{
++ struct hfs_completion *pool;
++ int err = hfs_completion_reserve_own(completion, bytes, received, out);
++
++ if (err != -ENOSPC || !completion->cleanup)
++  return err;
++ pool = READ_ONCE(completion->session->cleanup_overflow);
++ if (!pool || pool == completion)
++  return err;
++ return hfs_completion_reserve_own(pool, bytes, received, out);
++}
++
++u32 hfs_completion_command(struct hfs_completion *completion)
++{
++ return completion->command;
 +}
 +
 +bool hfs_completion_control(struct hfs_completion *completion)
@@ -2937,7 +3119,7 @@ diff --git a/fs/9p/hfs_controlled_artifacts.c b/fs/9p/hfs_controlled_artifacts.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled_artifacts.c
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,687 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Transactional signed local provisioning and complete boot-owned inventory. */
 +#include "hfs_controlled_internal.h"
@@ -3319,7 +3501,8 @@ new file mode 100644
 +
 +/* Refuse a slot budget below the documented mount floor (see
 + * hfs_controlled_internal.h) before any mount can consume an enrollment.
-+ * At most 64 mounts of at most 95 credits each: no overflow.
++ * At most 64 mounts of at most 128 credits each (et4: the ordinary floor):
++ * no overflow.
 + */
 +static int hfs_controlled_slot_floor(const struct hfs_controlled_registry *registry)
 +{
@@ -3628,7 +3811,7 @@ diff --git a/fs/9p/hfs_controlled_internal.h b/fs/9p/hfs_controlled_internal.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled_internal.h
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,172 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_CONTROLLED_INTERNAL_H
 +#define FS_9P_HFS_CONTROLLED_INTERNAL_H
@@ -3721,6 +3904,8 @@ new file mode 100644
 + *
 + *   package = one hfs_completion: parent + HFS_COMPLETION_SLOTS children = 17
 + *   owner   = request/ticket reservation + its completion package     = 18
++ *   unit    = et4 cleanup unit: 128 KiB request record + a cleanup
++ *             package (parent + HFS_CLEANUP_SLOTS children)            =  7
 + *
 + * Control credits per mount:
 + *   progress lanes (bind_super): control, retirement [, terminal] 2|3 x 17
@@ -3734,15 +3919,25 @@ new file mode 100644
 + *   ROOT request owner                                               18
 + *   discovery lease: acquire ticket owner + acquisition family       19
 + *   first operation: cookie, acquire ticket owner + family, request  38
-+ *   = 75
++ *   et4 cleanup overflow pool (bind_super), counted as a full owner;
++ *   the pool itself is one 17-credit package, one credit is margin   18
++ *   et4 units: PROCESS_EXIT of the mount process and of the first
++ *   operation's process, and a worst-case first CREATE's token unit
++ *   and two description units (the floor cannot know the operation)
++ *   5 x 7                                                            35
++ *   = 128
 + * Received slots per mount (reserved with each package):
 + *   control: event lane 6 (HFS_MMAP_EVENTS_MAX + 3), retirement 2
 + *   [, terminal 1], two release ticket packages 2 x 3 = 14 or 15
-+ *   ordinary: ROOT, two acquire ticket and one request package 4 x 3 = 12
++ *   ordinary: ROOT, two acquire ticket and one request package 4 x 3,
++ *   the overflow pool 3, the five units 5 x 2 = 25
++ * The same mount's claim window (HFS_CLAIM_WINDOW, hfs_controlled.h) then
++ * holds ROOT, the first operation and the five units: 7 of 48.
 + *
 + * Floor: reservations / 2 >= max(sum control, sum ordinary) and
-+ * received / 2 >= max(sum control received, sum ordinary received). The zq3
-+ * lab's two features 32767 mounts need reservations >= 380, received >= 60.
++ * received / 2 >= max(sum control received, sum ordinary received). Since
++ * et4 the ordinary partition is the larger: the zq3 lab's two features 32767
++ * mounts need reservations >= 512, received >= 100.
 + * Not covered, by design: more concurrent operations, open descriptions,
 + * mapped pages/dirty packages and discovery retries (each retry adds one
 + * 18 + 18 ticket pair until the bootstrap cleanup retires it). Runtime
@@ -3753,11 +3948,17 @@ new file mode 100644
 +#define HFS_FLOOR_PACKAGE_RECEIVED 3U
 +#define HFS_FLOOR_EVENT_RECEIVED 6U
 +#define HFS_FLOOR_OWNER (1U + HFS_FLOOR_PACKAGE)
++#define HFS_FLOOR_UNIT 7U
++#define HFS_FLOOR_UNIT_RECEIVED 2U
++#define HFS_FLOOR_UNITS 5U
++#define HFS_FLOOR_OVERFLOW HFS_FLOOR_OWNER
 +#define HFS_FLOOR_CONTROL_BASE (4U + (HFS_FLOOR_OWNER + 1U) + (3U + HFS_FLOOR_OWNER))
-+#define HFS_FLOOR_ORDINARY (HFS_FLOOR_OWNER + (HFS_FLOOR_OWNER + 1U) + (2U + 2U * HFS_FLOOR_OWNER))
++#define HFS_FLOOR_ORDINARY (HFS_FLOOR_OWNER + (HFS_FLOOR_OWNER + 1U) + (2U + 2U * HFS_FLOOR_OWNER) + \
++	HFS_FLOOR_OVERFLOW + HFS_FLOOR_UNITS * HFS_FLOOR_UNIT)
 +#define HFS_FLOOR_CONTROL_RECEIVED_BASE (HFS_FLOOR_EVENT_RECEIVED + 2U + \
 +	2U * HFS_FLOOR_PACKAGE_RECEIVED)
-+#define HFS_FLOOR_ORDINARY_RECEIVED (4U * HFS_FLOOR_PACKAGE_RECEIVED)
++#define HFS_FLOOR_ORDINARY_RECEIVED (4U * HFS_FLOOR_PACKAGE_RECEIVED + HFS_FLOOR_PACKAGE_RECEIVED + \
++	HFS_FLOOR_UNITS * HFS_FLOOR_UNIT_RECEIVED)
 +
 +struct hfs_controlled_registry {
 +	struct hfs_json *provision;

@@ -111,6 +111,8 @@ extern void primitive_after_mutex_unlock(struct mutex *);
 /* hfs_mmap_fail also marks hfs_session_block's bit (1a4). */
 #define set_bit(n,p) ((void)__atomic_fetch_or((p),1UL<<(n),__ATOMIC_SEQ_CST))
 #define WARN_ON_ONCE(p) ((p)?(fprintf(stderr,"unexpected WARN %s\n",#p),abort(),1):0)
+/* et4: hfs_call_unit's missing-unit WARN (G10) fails the run like any WARN. */
+#define WARN_ONCE(p,...) ((p)?(fprintf(stderr,"unexpected WARN " __VA_ARGS__),abort(),1):0)
 #define EXPORT_SYMBOL_GPL(name)
 #define __init
 #define late_initcall(name)

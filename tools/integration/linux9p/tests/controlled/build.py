@@ -34,17 +34,23 @@ def structure(name):
     start = header.index('struct '+name+' {')
     return header[start:header.index('\n};',start)+3]
 # hfs_terminal_ack sizes the session's terminal_cells array (1h4/terminal).
+# et4: hfs_cleanup_unit, which hfs_call's prepaid cleanup path moves.
 parts = [structure(n) for n in ['hfs_enrollment','hfs_provider','hfs_cap','hfs_cred',
                                'hfs_cell','hfs_candidate','hfs_request','hfs_allocation_waiter',
-                               'hfs_terminal_ack','hfs_session']]
+                               'hfs_terminal_ack','hfs_cleanup_unit','hfs_session']]
 
 for filename, name in [('hfs_view.h', 'hfs_cache_page'), ('hfs_view.h', 'hfs_dirty'), ('hfs_lease.h', 'hfs_lease')]:
     raw=(src/'fs/9p'/filename).read_text()
     start=raw.index('struct '+name+' {')
     parts.append(raw[start:raw.index('\n};',start)+3])
 # hh4: hfs_session_abandon's batch and payload bounds, from hfs.h.
-for macro in ('HFS_ABANDON_MAX', 'HFS_ABANDON_PAYLOAD'):
+# et4: hfs_call's internal window refusal.
+for macro in ('HFS_ABANDON_MAX', 'HFS_ABANDON_PAYLOAD', 'HFS_EWINDOW'):
     parts.append(re.search(r'^#define ' + macro + ' .*$', header, re.M).group(0))
+# et4: the unit charge and put are called before their definitions.
+for name in ('int hfs_cleanup_reserve_new(', 'void hfs_cleanup_reserve_put('):
+    start = header.index(name)
+    parts.append(header[start:header.index(';', start) + 1])
 (out/'types.inc').write_text('\n'.join(parts)+'\n')
 if a.old_exporter:
     exporter = (repo/'tools/integration/lib9p/src/hfs9p.c').read_text()

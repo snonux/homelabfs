@@ -398,15 +398,28 @@ not installed-kernel identity-exhaustion or native memory measurements.
 
 `--scenario cleanup` runs task814's real C cleanup byte-funding regression for
 both admitted minor4 tuples (features16383 and32767), using the unchanged
-256MiB ordinary/control budgets and full1MiB response packages. Actual
-`hfs_call` requests and the extracted, unchanged `hfs_flush`, `hfs_release`,
-`hfs_forget_work` and `hfs_process_exit_work` callers must progress when control
-bytes are full, while ordinary exhaustion refuses before claim/cell/native
-send and retains failed callers' owners. Disposable fork copies isolate those
-permanent blocked-on-error states; they do not restore live failed sessions.
-Each normal cleanup retains its local control request slot while its request,
-completion and private Received descendants charge ordinary bytes. Closing
-provider ingress still refuses fresh normal cleanup even with `control=true`.
+256MiB ordinary/control budgets. Actual `hfs_call` cleanup requests without a
+unit (CLEANUP_REQUEST) charge the cleanup profile fresh (a 128 KiB request and
+a 5-slot package with a 12 KiB reply cap, and the ALLOCATE receipt freed once
+validated): they progress when control bytes are full and ordinary
+exhaustion refuses them before claim/cell/native send. Since et4 (kt4) the
+extracted production callers `hfs_flush`, `hfs_release`, `hfs_forget_work` and
+`hfs_process_exit_work` run on the units their objects prepaid
+(CALLERS_PREPAID, which replaced task 814's CALLERS_UNFUNDED): with the
+ordinary lane full of slots, of Received slots, of bytes, then of all three
+(one kind per caller) and the session's retirement stalled behind an
+unadopted ROOT, each caller succeeds without a block, without a fresh lane
+charge and without touching the overflow pool, and its unit's window slot
+moves into its request. The description's second close (D12, T8) has no unit:
+it fails ENOSPC with nothing numbered and no block. After the stall ends and
+RETIRE runs, all four units have returned (UNIT_STATS). The refusal moved to
+the grant: an OPEN, CREATE or LOOKUP whose units do not fit is refused with
+ENOSPC before anything is numbered (`et4_test.inc`, below). Each cleanup
+retains its local control request slot while its request, completion and
+private Received descendants charge ordinary bytes. Closing provider ingress
+still refuses a fresh cleanup even with `control=true`, and a prepaid one is
+refused on a closing or blocked session before numbering, its unit staying
+with its object.
 Profile checks retain legacy0..3 and unknown-tuple classification, with no new
 protocol admission. Exact snapshot retry revalidates the retained response,
 keeps the canonical snapshot stable for held borrowers and returns all duplicate
@@ -443,13 +456,91 @@ callers blocked the session on it. `x84_test.inc` runs in every scenario
   capture, also for a non-last exiting thread, and 0 for the last thread,
   with no claim, cell or close sequence used and the session unblocked.
 
-`--scenario cleanup` additionally starts each `CLEANUP_CALLER` with another
-request's pending ALLOCATE (an earmark for FORGET and PROCESS_EXIT), cleared
-by a thread after 30 ms: every production caller must wait and the host must
-still see exactly one CALL each. run.py gives `cleanup` and `exit-cleanup`
+`--scenario cleanup` additionally starts each caller in CALLERS_PREPAID (and
+`exit-cleanup` each `CLEANUP_CALLER`) with another request's pending ALLOCATE
+(an earmark for FORGET and PROCESS_EXIT), cleared by a thread after 30 ms:
+every production caller must wait and the host must still see exactly one
+CALL each. Since et4 the x84 fixtures' descriptions carry their RELEASE unit:
+a retry and an uncertain or failed allocation leave it on the description
+(the failures are before numbering) and the window unchanged. run.py gives `cleanup` and `exit-cleanup`
 a 900 s Go test timeout (two subtests of about 35-80 s each plus setup on a
 two-CPU race build); the other scenarios get 600 s (bh4: one test has taken
 up to 85 s on a loaded host, and `dirty` runs two).
+
+## Prepaid cleanup units and the claim window (`et4`, kt4)
+
+zq3-r28 R28-1: a cleanup took a fresh full ordinary request (18 slots, 3
+Received, 36.6 MB) when it ran, so on a full lane a release, FORGET or
+PROCESS_EXIT was refused and blocked the mount. Under et4
+([design](../../../../../docs/design/et4-cleanup-reserves.md)) every object
+prepays its cleanup when it is granted, and every session keeps at most 48
+unretired claims plus unused units. `et4_test.inc` runs in every scenario
+(first fixture session, before READY, in a disposable child):
+
+* one unit charges exactly 7 slots, 2 Received slots and the kernel formula's
+  bytes (3,085,797 with this struct layout), and its put frees each of its 7
+  credits and its package exactly once (the 8r4 free and release-miss watch,
+  so the check does not depend on address reuse);
+* T13: a 5-slot, 2-Received cleanup package closed with 0 to 5 live
+  children in every Received/plain mix, definite and uncertain, keeps
+  exactly the parent and one credit per live child of the right kind,
+  returns the rest once, refuses a sixth child of its own with -ENOSPC and no
+  counter change, and lends that sixth child from the overflow pool instead;
+* the admission matrix: a prepaid cleanup is refused before numbering on a
+  closing (-ESTALE) or blocked (-EHOSTDOWN) session and needs no window slot;
+  every other numbering on a full window gets the internal -HFS_EWINDOW;
+* T2: a grant's units (one, two or a CREATE's three, all or none) are refused
+  -ENOSPC by a lane full of slots, Received slots or bytes and by a full
+  window, with nothing charged, numbered or sent;
+* put sites P1, P6, P7, P8 and P11: a refused grant, a discarded description
+  (both units, or the unused CLOSE unit), a capture refused after its
+  candidate charged its unit, and a flush refused before numbering (the CLOSE
+  unit goes back to the description).
+
+The `capture` harness checks P8 under an 8-thread new-process race, and the
+`view --pressure` harness P4 and P5 (`hfs_inode_get_fail` and
+`hfs_evict_inode`). P2 and P3 sit in `hfs_inode_get` itself, which no harness
+compiles.
+
+`--scenario window` (`TestControlledReceivedActualClaimWindow`, T12) uses the
+real `controlledvalidation` provider with zq3's Providers (a window of 52)
+and the default 8,192-reservation budget. While retirement works, LOOKUP
+grants (GRANT_TOKEN, `hfs_lookup_once`'s charge order) run until the window
+refuses one: 46 tokens plus the process's unit, 47 units. Then retirement is
+stalled behind an unadopted ROOT (STALL: no `hfs_retire` can free anything,
+as with a BLOCKED RETIRE), every token's FORGET still succeeds on its unit,
+further grants and an ordinary GETATTR fail with a local ENOSPC, and the host
+never answers NoSpace. After UNSTALL and RETIRE the window, the lane and the
+pool are back to their exact baseline. `UNIT_STATS` asserts `nr_requests +
+window_units <= 48` after every step. The ordinary variant fills the window
+with 40 tokens' units first (signed budgets cap ordinary plus control bytes
+at 1 GiB, and an unretired GETATTR holds 36.6 MB, so GETATTRs alone could
+never reach 48) and then checks that the GETATTR that would pass 48 fails
+locally.
+
+`--scenario blocked-retire` (`TestControlledReceivedActualBlockedRetirementCleanup`,
+T3) runs at r28's guest budget (1,024 reservations, 256 Received, 512 MiB):
+with retirement stalled, grants fill the lane until one is refused; every
+granted token is then released one after another, each FORGET succeeding on
+its unit with the lane full, and after the stall ends every unit returns
+exactly.
+
+`--scenario unclear-cleanup` (`TestControlledReceivedActualUnclearCleanup`,
+T5) fails a prepaid FORGET's QUERY exchange (FAULT QUERY 1): the session
+blocks, the unit has already moved into the uncertain request (one more
+request, one unit fewer, no fresh charge) and the forget record holds none.
+An exact retry of that claim is not driven (REQUEST_CONTINUE validates a ROOT
+result). `et4_test.inc` also checks the guest's half of T7: a cleanup result
+that is not closed (data, count, attributes, capacity, a capability or an
+entry) fails `hfs_result_closed` (D8); an oversized reply from a test host is
+not driven here.
+
+Since et4 the harness's default guest budget has 512 MiB of ordinary bytes
+(was 256): each mount's overflow pool and cleanup units no longer left room
+for `dirty`'s second lease. Not covered here: T4 (many at once), T6 (a
+REJECTED close's gap through the pool), T9 (exit race), T11 (6 to 12 live
+processes) and most of the design's interleavings; P2 and P3 (in
+`hfs_inode_get`) and M34 (`hfs_free_inode`) are not compiled by any harness.
 
 `--scenario both` (bh4) runs every `TestControlledReceivedActual*` test once,
 as one stage per scenario (`provider`, `passed-grant`, `advance`,

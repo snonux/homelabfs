@@ -134,12 +134,19 @@ def main():
                 'hfs_abandon_eligible', 'hfs_abandon_collect_locked', 'hfs_abandon_outcome',
                 'hfs_abandon_check', 'hfs_abandon_exchange', 'hfs_abandon_apply',
                 'hfs_session_abandon', 'hfs_session_abandon_work',
-                'hfs_request_result_borrow', 'hfs_request_run',
+                # et4: hfs_request_run's closed-result check (D8).
+                'hfs_request_result_borrow', 'hfs_result_closed', 'hfs_request_run',
+                # et4: the claim window (G11), before its first user.
+                'hfs_cleanup_prepaid_session', 'hfs_window_room_locked', 'hfs_window_full',
                 'hfs_request_earmark', 'hfs_request_cancel_earmark', 'hfs_request_earmark_admitted',
                 'hfs_request_bind_drain', 'hfs_request_drain', 'hfs_cleanup_opcode', 'hfs_call_control_bytes',
                 'hfs_call_admit_locked', 'hfs_call_dequeue', 'hfs_call_woken', 'hfs_call_sleep',
-                'hfs_call_admit', 'hfs_call_request_free', 'hfs_call_reserve',
-                'hfs_call_prepare', 'hfs_call_number_locked', 'hfs_call_once', 'hfs_call', 'hfs_retirement_cut_new', 'hfs_retirement_cut_free', 'hfs_retire',
+                'hfs_call_admit', 'hfs_call_request_free', 'hfs_charge', 'hfs_call_reserve',
+                # et4: unit charge and put, and the cleanup call.
+                'hfs_cleanup_window_take', 'hfs_cleanup_window_drop',
+                'hfs_cleanup_reserve_new', 'hfs_cleanup_reserve_put',
+                'hfs_call_prepare', 'hfs_call_number_locked', 'hfs_call_once', 'hfs_call_unit', 'hfs_call',
+                'hfs_call_cleanup', 'hfs_retirement_cut_new', 'hfs_retirement_cut_free', 'hfs_retire',
                 # km4: hfs_retire_shared's counted retire and its log line;
                 # 9n4: the retirement generation its callers read.
                 # gn4: its advance (also from hfs_view_retire), the lane

@@ -57,8 +57,17 @@ func startReceivedCarrier(t *testing.T, r *sourceRig) *receivedCarrier {
 	return startReceivedCarrierMode(t, r, false)
 }
 func startReceivedCarrierMode(t *testing.T, r *sourceRig, backendOnly bool) *receivedCarrier {
-	return startReceivedCarrierBudget(t, r, backendOnly, GuestArtifactBudget{OrdinaryBytes: 256 << 20, ControlBytes: 256 << 20, Reservations: 8192, Cookies: 4096, Received: 4096})
+	return startReceivedCarrierBudget(t, r, backendOnly, receivedDefaultBudget)
 }
+
+// receivedDefaultBudget is the harness's default guest budget. et4 (kt4):
+// the ordinary bytes rose from 256 to 512 MiB, since each mount now also
+// charges a 32.4 MB overflow pool at bind and 3.1 MB per cleanup unit, and
+// two mounts' ordinary floor is 342 MiB (runtimeprep); at 256 MiB the dirty
+// scenario's second lease could no longer charge its ticket. Signed budgets
+// cap ordinary plus control bytes at 1 GiB.
+var receivedDefaultBudget = GuestArtifactBudget{OrdinaryBytes: 512 << 20, ControlBytes: 256 << 20, Reservations: 8192, Cookies: 4096, Received: 4096}
+
 func startReceivedCarrierBudget(t *testing.T, r *sourceRig, backendOnly bool, budget GuestArtifactBudget) *receivedCarrier {
 	t.Helper()
 	// Both paths are explicit: a materialized test must fail on absent inputs.
@@ -297,6 +306,16 @@ func (c *receivedCarrier) action(verb string, session int, tail string, want int
 		c.t.Fatalf("C6 %s session%d %s = %d want%d body=%s diagnostics=%s", verb, session, tail, code, want, raw, c.diagnostics.String())
 	}
 	return raw
+}
+
+// attempt is action without an expected code: et4's window tests accept a
+// grant's success or its local ENOSPC and check the state either way.
+func (c *receivedCarrier) attempt(verb string, session int, tail string) (int, []byte) {
+	c.t.Helper()
+	c.nextID++
+	id := c.nextID
+	c.write(strings.TrimSpace(fmt.Sprintf("%s %d %d %s", verb, id, session, tail)))
+	return c.readUntil(id, false)
 }
 func (c *receivedCarrier) run(session int, reserved bool, op string, payload any) []byte {
 	c.t.Helper()
@@ -2220,20 +2239,30 @@ func TestControlledReceivedActualCleanupByteFunding(t *testing.T) {
 				c.action("RETIRE", 0, "", 0)
 			}
 			c.action("BYTE_UNPRESSURE", 0, "control", 0)
+			// et4 (T1, T8): the production callers on session 1 hold
+			// prepaid units, so a full ordinary lane (slots, Received,
+			// bytes, then all three, one kind per caller) no longer
+			// refuses them. Session 1's retirement is stalled behind an
+			// unadopted ROOT, so no retirement can return lane capacity
+			// to the second close's fresh charge (T8, which must fail).
 			setup(1, true)
-			c.action("BYTE_PRESSURE", 0, "ordinary", 0)
-			before = len(c.commands)
-			c.action("CALLERS_UNFUNDED", 1, "", 0)
-			if len(c.commands) != before {
-				t.Fatal("unfunded production caller emitted native bytes")
+			unit := receivedUnitCharge(t, c, 1)
+			if unit.Slots != 7 || unit.Received != 2 {
+				t.Fatalf("cleanup unit charge %+v, want 7 slots and 2 Received", unit)
 			}
-			c.action("BYTE_UNPRESSURE", 0, "ordinary", 0)
-			c.action("BYTE_PRESSURE", 0, "control", 0)
-			for _, item := range operations {
-				c.action("CLEANUP_CALLER", 1, item.op, 0)
-				c.action("RETIRE", 1, "", 0)
+			t.Logf("cleanup unit charge %+v (design: 3,085,789 bytes)", unit)
+			start := receivedUnitStats(t, c, 1)
+			c.action("STALL", 1, "", 0)
+			c.action("CALLERS_PREPAID", 1, "", 0)
+			c.action("UNSTALL", 1, "", 0)
+			c.action("RETIRE", 1, "", 0)
+			end := receivedUnitStats(t, c, 1)
+			// Four units used and returned with their retired requests.
+			if end.WindowUnits != start.WindowUnits-4 || end.Requests > start.Requests || end.Blocked ||
+				end.Slots > start.Slots-4*unit.Slots || end.Received > start.Received-4*unit.Received || end.Bytes > start.Bytes-4*unit.Bytes ||
+				end.PoolSlots != 0 || end.PoolUsed != 0 {
+				t.Fatalf("prepaid cleanup did not return its units: start %+v end %+v", start, end)
 			}
-			c.action("BYTE_UNPRESSURE", 0, "control", 0)
 			seen := map[string]int{}
 			for _, command := range c.commands {
 				if command.Context != r.scope || command.Op != "CALL" {
@@ -2258,6 +2287,47 @@ func TestControlledReceivedActualCleanupByteFunding(t *testing.T) {
 			c.close()
 		})
 	}
+}
+
+// receivedUnitStat is et4's UNIT_STATS answer for one session: its unused
+// cleanup units and unretired requests (their sum is the claim window's use,
+// at most 48), the ordinary lane's slots, Received slots and bytes, and the
+// overflow pool's borrowed children and bytes.
+type receivedUnitStat struct {
+	WindowUnits  uint32 `json:"window_units"`
+	Requests     uint32 `json:"requests"`
+	Slots        uint32 `json:"slots"`
+	Received     uint32 `json:"received"`
+	Bytes        uint64 `json:"bytes"`
+	PoolSlots    uint32 `json:"pool_slots"`
+	PoolReceived uint32 `json:"pool_received"`
+	PoolUsed     uint64 `json:"pool_used"`
+	Blocked      bool   `json:"blocked"`
+}
+
+func receivedUnitStats(t *testing.T, c *receivedCarrier, session int) receivedUnitStat {
+	t.Helper()
+	var stat receivedUnitStat
+	require(t, json.Unmarshal(c.action("UNIT_STATS", session, "", 0), &stat))
+	if stat.WindowUnits+stat.Requests > 48 {
+		t.Fatalf("claim window exceeded: %+v", stat)
+	}
+	return stat
+}
+
+// receivedUnitCost is one cleanup unit's ordinary-lane charge (UNIT_CHARGE).
+type receivedUnitCost struct {
+	Slots, Received uint32
+	Bytes           uint64
+}
+
+// receivedUnitCharge charges one cleanup unit on session, checks its exact
+// return, and reports what it charged.
+func receivedUnitCharge(t *testing.T, c *receivedCarrier, session int) receivedUnitCost {
+	t.Helper()
+	var charge receivedUnitCost
+	require(t, json.Unmarshal(c.action("UNIT_CHARGE", session, "", 0), &charge))
+	return charge
 }
 
 // packageRig is the 6m4 fixture: session 1 holds its own ROOT grant but no
@@ -2862,9 +2932,11 @@ func TestControlledReceivedActualClosedPackageSlots(t *testing.T) {
 			_, token := s.path(0, "LOOKUP", s.root[0], "dir")
 			held := s.lane()
 			t.Logf("one held LOOKUP grant: %+v, then %+v", before, held)
-			// Parent, the reply's Received owner and the two grant copies.
-			if slots, received := held.Slots-before.Slots, held.Received-before.Received; slots != 4 || received != 1 {
-				t.Fatalf("a retired LOOKUP's held grant keeps %d slots and %d Received slots, want 4 and 1", slots, received)
+			// Parent, the reply's Received owner and the two grant copies
+			// (4 slots, 1 Received), and (et4) the token's FORGET unit
+			// (7 slots, 2 Received).
+			if slots, received := held.Slots-before.Slots, held.Received-before.Received; slots != 11 || received != 3 {
+				t.Fatalf("a retired LOOKUP's held grant keeps %d slots and %d Received slots, want 11 and 3", slots, received)
 			}
 			// Releasing both copies returns the whole package, exactly once.
 			s.c.action("DENTRY_DROP", 0, strconv.Itoa(token), 0)
@@ -2917,11 +2989,18 @@ func TestControlledReceivedActualClosedPackageSlots(t *testing.T) {
 // The peak is the highest use at any provider unlock from before T6 to after
 // the last call (slotPeak): each call holds its request's 18 slots and 3
 // Received slots while it runs. The fixed guest's peaks are asserted.
+//
+// et4 (kt4): every held token now also holds its FORGET unit, every open
+// description its CLOSE and RELEASE units and the process its PROCESS_EXIT
+// unit (7 slots and 2 Received slots each), so the peaks rose from 8r4's
+// {85, 19} and {178, 29}. They stay within r28's 512 slots and 128 Received,
+// and the fstat and the release still succeed. This replay still models one
+// process only (et4's T11, with 6 to 12 live processes, is not here).
 func TestControlledReceivedActualLockProbeSlots(t *testing.T) {
 	for _, test := range []struct {
 		leftovers, fstat bool
 		peak             slotPeak
-	}{{false, true, slotPeak{85, 19}}, {true, true, slotPeak{178, 29}}, {true, false, slotPeak{178, 29}}} {
+	}{{false, true, slotPeak{277, 70}}, {true, true, slotPeak{408, 92}}, {true, false, slotPeak{394, 92}}} {
 		t.Run(fmt.Sprintf("leftovers=%t/fstat=%t", test.leftovers, test.fstat), func(t *testing.T) {
 			s := newSlotRig(t, guestbridge.TerminalProtocol())
 			if test.leftovers {
@@ -2961,11 +3040,253 @@ func TestControlledReceivedActualLockProbeSlots(t *testing.T) {
 	}
 }
 
+// receivedWindowFixture adopts session 0's ROOT and CREATEs one file whose
+// LOOKUP every et4 grant repeats (each LOOKUP is its own PATH grant with its
+// own FORGET), and returns that LOOKUP's and a GETATTR's args (hex).
+func receivedWindowFixture(t *testing.T, c *receivedCarrier) (lookup, getattr string) {
+	t.Helper()
+	request := func(op string, args any) []byte {
+		return c.action("REQUEST", 0, op+" "+hex.EncodeToString(mustRuntimeJSON(t, args)), 0)
+	}
+	root := receivedResult(t, request("ROOT", map[string]any{}))
+	c.action("ADOPT_ROOT_PREPARE", 0, "", 0)
+	name := "77696e646f77" // "window"
+	request("CREATE", map[string]any{"parent": root[0], "name": name, "mode": 0660, "umask": 0, "flags": map[string]any{"access": "READWRITE", "append": false, "create": true, "exclusive": true, "sync": "ORDINARY", "truncate": false}})
+	c.action("ADOPT_DESCRIPTION", 0, "CREATE", 0)
+	c.action("REPLIES_DROP", 0, "", 0)
+	receivedRetireAll(t, c, 0)
+	return hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"name": name, "parent": root[0]})),
+		hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"object": root[0]}))
+}
+
+// receivedRetireAll retires session's retirable prefix until nothing is left
+// (-EAGAIN) or a stalled prefix stops it.
+func receivedRetireAll(t *testing.T, c *receivedCarrier, session int) {
+	t.Helper()
+	for range 8 {
+		code, _ := c.attempt("RETIRE", session, "")
+		if code == -11 {
+			return
+		}
+		if code != 0 {
+			t.Fatalf("RETIRE = %d", code)
+		}
+	}
+	t.Fatal("RETIRE did not settle")
+}
+
+// zq3Providers are zq3-spec.json's per-domain host limits: 52 unretired
+// allocated claims per domain (retained and source credit bind).
+var zq3Providers = ProviderLimits{Claims: 128, RetainedBytes: 68157440, SourceBytes: 6815744, ClaimCreditBytes: 1310720, SourceCreditBytes: 131072}
+
+// TestControlledReceivedActualClaimWindow is et4's T12 (G11, M14-M17): the
+// real controlledvalidation provider with zq3's Providers (a window of 52)
+// and the harness's default 8,192-reservation budget, so the lane never
+// binds before the window. After every step nr_requests + window_units <=
+// 48 (receivedUnitStats), and the host never answers NoSpace: every prepaid
+// cleanup succeeds and the session never blocks.
+//
+// The objects are granted while retirement works (their LOOKUPs retire),
+// then retirement is stalled behind an unadopted ROOT at the head of the
+// unretired prefix: no hfs_retire can free anything, which for the guest is
+// the same as a RETIRE answered BLOCKED (4.5). That ROOT is the step's first
+// ordinary call, so the window is full from there on.
+//
+// The ordinary variant stalls retirement first and sends GETATTRs: the call
+// that would pass 48 fails locally with ENOSPC (before et4 the host refused
+// the ALLOCATE past its 52 and the allocation fence stuck).
+func TestControlledReceivedActualClaimWindow(t *testing.T) {
+	for _, variant := range []string{"cleanup", "ordinary"} {
+		t.Run(variant, func(t *testing.T) {
+			sourceRigProviderLimits = zq3Providers
+			t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+			r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+			// Signed guest budgets hold at most 1 GiB of ordinary plus
+			// control bytes, and an unretired ordinary request holds
+			// 36.6 MB, so ordinary GETATTRs alone could never fill 48
+			// claims. The ordinary variant therefore fills most of the
+			// window with 3 MB units first (40 grants, retirement
+			// working) and uses 768 MiB of ordinary bytes for its
+			// GETATTRs behind them.
+			budget := receivedDefaultBudget
+			if variant == "ordinary" {
+				budget.OrdinaryBytes = 768 << 20
+			}
+			c := startReceivedCarrierBudget(t, r, false, budget)
+			lookup, getattr := receivedWindowFixture(t, c)
+			base := receivedUnitStats(t, c, 0)
+			if variant == "ordinary" {
+				const tokens = 40
+				for i := range tokens {
+					c.action("GRANT_TOKEN", 0, fmt.Sprintf("%d %s", i, lookup), 0)
+					receivedRetireAll(t, c, 0)
+				}
+				c.action("STALL", 0, "", 0)
+				held := receivedUnitStats(t, c, 0)
+				admitted := 0
+				for ; ; admitted++ {
+					code, _ := c.attempt("WINDOW_GETATTR", 0, getattr)
+					stat := receivedUnitStats(t, c, 0)
+					if stat.Blocked || admitted > 60 {
+						t.Fatalf("ordinary window: blocked or unbounded after %d: %+v", admitted, stat)
+					}
+					if code == -28 {
+						if stat.Requests+stat.WindowUnits != 48 {
+							t.Fatalf("ordinary call refused below the window: %+v", stat)
+						}
+						t.Logf("ordinary window: %d GETATTRs admitted behind the stall and %d units, then ENOSPC at %+v", admitted, held.WindowUnits, stat)
+						break
+					}
+					if code != 0 {
+						t.Fatalf("GETATTR = %d", code)
+					}
+				}
+				if int(held.Requests+held.WindowUnits)+admitted != 48 {
+					t.Fatalf("ordinary window admitted %d after %+v", admitted, held)
+				}
+				c.action("WINDOW_GETATTR", 0, getattr, -28)
+				c.action("UNSTALL", 0, "", 0)
+				receivedRetireAll(t, c, 0)
+				for i := range tokens {
+					c.action("RELEASE_TOKEN", 0, strconv.Itoa(i), 0)
+					receivedRetireAll(t, c, 0)
+				}
+				if end := receivedUnitStats(t, c, 0); end.Requests != 0 || end.WindowUnits != base.WindowUnits || end.Blocked {
+					t.Fatalf("ordinary window did not settle: base %+v end %+v", base, end)
+				}
+				c.close()
+				return
+			}
+			// Step 1: grant until the window refuses, retirement working.
+			granted := 0
+			for ; granted < 61; granted++ {
+				code, _ := c.attempt("GRANT_TOKEN", 0, fmt.Sprintf("%d %s", granted, lookup))
+				if stat := receivedUnitStats(t, c, 0); stat.Blocked {
+					t.Fatalf("grant %d blocked the session: %+v", granted, stat)
+				}
+				if code == -28 {
+					break
+				}
+				if code != 0 {
+					t.Fatalf("grant %d = %d", granted, code)
+				}
+				receivedRetireAll(t, c, 0)
+			}
+			if stat := receivedUnitStats(t, c, 0); stat.Requests != 0 || stat.WindowUnits != 47 {
+				t.Fatalf("step 1 stopped at %d grants with %+v, want 47 units and no request", granted, stat)
+			}
+			// Step 2: stall retirement.
+			c.action("STALL", 0, "", 0)
+			// Step 3: every granted object's cleanup succeeds on its unit;
+			// the grants that were refused have nothing to release, and a
+			// new grant is refused locally.
+			for i := range granted {
+				c.action("RELEASE_TOKEN", 0, strconv.Itoa(i), 0)
+				receivedUnitStats(t, c, 0)
+			}
+			for i := granted; i < 61; i++ {
+				c.action("GRANT_TOKEN", 0, fmt.Sprintf("%d %s", i, lookup), -28)
+			}
+			// Step 4: the window is full; an ordinary call fails locally.
+			c.action("WINDOW_GETATTR", 0, getattr, -28)
+			if stat := receivedUnitStats(t, c, 0); stat.Requests+stat.WindowUnits != 48 || stat.Blocked {
+				t.Fatalf("step 4 window %+v", stat)
+			}
+			// Step 5: unstall; every count returns.
+			c.action("UNSTALL", 0, "", 0)
+			receivedRetireAll(t, c, 0)
+			end := receivedUnitStats(t, c, 0)
+			if end.Requests != 0 || end.WindowUnits != base.WindowUnits || end.Blocked || end.PoolSlots != 0 ||
+				end.Slots != base.Slots || end.Received != base.Received || end.Bytes != base.Bytes {
+				t.Fatalf("claim window did not return exactly: base %+v end %+v", base, end)
+			}
+			t.Logf("claim window: %d grants, then every prepaid cleanup ran with the window full", granted)
+			c.close()
+		})
+	}
+}
+
+// TestControlledReceivedActualBlockedRetirementCleanup is et4's T3 at r28's
+// guest budget (1,024 reservations, 256 Received, 512 MiB per lane): with
+// retirement stalled, grants fill the lane (each grant's own LOOKUP stays
+// unretired) until one is refused with ENOSPC; then every granted object is
+// released one after another and each cleanup succeeds on its unit, without
+// a block. After the stall ends every unit returns, exactly.
+func TestControlledReceivedActualBlockedRetirementCleanup(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrierBudget(t, r, false, GuestArtifactBudget{OrdinaryBytes: 512 << 20, ControlBytes: 512 << 20, Reservations: 1024, Cookies: 4096, Received: 256})
+	lookup, _ := receivedWindowFixture(t, c)
+	base := receivedUnitStats(t, c, 0)
+	c.action("STALL", 0, "", 0)
+	granted := 0
+	for ; granted < 64; granted++ {
+		code, _ := c.attempt("GRANT_TOKEN", 0, fmt.Sprintf("%d %s", granted, lookup))
+		if code == -28 {
+			break
+		}
+		if code != 0 {
+			t.Fatalf("grant %d = %d", granted, code)
+		}
+	}
+	full := receivedUnitStats(t, c, 0)
+	if granted == 0 || granted == 64 || full.Blocked {
+		t.Fatalf("lane never refused a grant: %d grants, %+v", granted, full)
+	}
+	for i := range granted {
+		c.action("RELEASE_TOKEN", 0, strconv.Itoa(i), 0)
+		if stat := receivedUnitStats(t, c, 0); stat.Blocked {
+			t.Fatalf("cleanup %d blocked: %+v", i, stat)
+		}
+	}
+	c.action("GRANT_TOKEN", 0, fmt.Sprintf("%d %s", granted, lookup), -28)
+	c.action("UNSTALL", 0, "", 0)
+	receivedRetireAll(t, c, 0)
+	end := receivedUnitStats(t, c, 0)
+	if end.Requests != 0 || end.WindowUnits != base.WindowUnits || end.Blocked || end.PoolSlots != 0 ||
+		end.Slots != base.Slots || end.Received != base.Received || end.Bytes != base.Bytes {
+		t.Fatalf("blocked retirement did not return exactly: base %+v end %+v", base, end)
+	}
+	t.Logf("blocked retirement: %d grants filled the lane at %+v; every cleanup ran", granted, full)
+	c.close()
+}
+
+// TestControlledReceivedActualUnclearCleanup is et4's T5, as far as the
+// harness reaches: a prepaid FORGET whose QUERY exchange fails (FAULT QUERY
+// 1, a transport -EIO) is uncertain, so the session blocks, and its unit has
+// already moved into the request: nr_requests + 1 and window_units - 1, with
+// nothing charged fresh. The forget record then holds no unit, so neither a
+// put site nor a later cleanup can return it twice; it returns with the
+// request (retirement or hfs_session_free). An exact retry of the uncertain
+// claim is not driven here (REQUEST_CONTINUE validates a ROOT result).
+func TestControlledReceivedActualUnclearCleanup(t *testing.T) {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	request := func(op string, args any) []byte {
+		return c.action("REQUEST", 0, op+" "+hex.EncodeToString(mustRuntimeJSON(t, args)), 0)
+	}
+	root := receivedResult(t, request("ROOT", map[string]any{}))
+	c.action("ADOPT_ROOT_PREPARE", 0, "", 0)
+	request("CREATE", map[string]any{"parent": root[0], "name": "756e636c656172", "mode": 0660, "umask": 0, "flags": map[string]any{"access": "READWRITE", "append": false, "create": true, "exclusive": true, "sync": "ORDINARY", "truncate": false}})
+	c.action("CLEANUP_OWNERS", 0, "", 0)
+	c.action("REPLIES_DROP", 0, "", 0)
+	receivedRetireAll(t, c, 0)
+	before := receivedUnitStats(t, c, 0)
+	c.action("FAULT", 0, "QUERY 1", 0)
+	c.action("CLEANUP_CALLER", 0, "FORGET", -112)
+	after := receivedUnitStats(t, c, 0)
+	if !after.Blocked || after.Requests != before.Requests+1 || after.WindowUnits != before.WindowUnits-1 ||
+		after.Slots > before.Slots || after.Received > before.Received || after.Bytes > before.Bytes {
+		t.Fatalf("unclear prepaid FORGET: before %+v after %+v, want blocked with the unit moved into the request and no fresh charge", before, after)
+	}
+	c.close()
+}
+
 // x84 review (zq3-r10 R10-1): at process exit PROCESS_EXIT normally reaches
 // the host first; the exiting process's own DESCRIPTION_RELEASE and a FORGET
 // queued later (hfs_evict_inode) then carry the credentials of an exited
 // process. Both must still succeed through the unchanged production callers,
-// without blocking the session.
+// without blocking the session. Since et4 each runs on its prepaid unit
+// (CLEANUP_CALLER checks no fresh lane charge and the unit's move).
 //
 // REQUIRES host task 194 (ALLOCATE accepts an exited issuer for cleanup
 // intents). Without it the release's ALLOCATE is refused Stale by

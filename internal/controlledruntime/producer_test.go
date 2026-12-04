@@ -100,6 +100,12 @@ func newSourceRigDomainsUnstarted(t *testing.T, protocol guestbridge.Protocol, c
 	return newSourceRigDomainsBootstrap(t, protocol, count, idmap, false)
 }
 
+// sourceRigProviderLimits are the per-domain controlledvalidation limits of
+// the next rig built; the zero value keeps the provider's own defaults. et4's
+// claim-window test (T12, the controlled_received harness) sets zq3's
+// Providers for its own rig and restores the zero value when it ends.
+var sourceRigProviderLimits ProviderLimits
+
 func newSourceRigDomainsBootstrap(t *testing.T, protocol guestbridge.Protocol, count int, idmap string, hello bool, additional ...guestbridge.Credentials) *sourceRig {
 	t.Helper()
 	return newSourceRigDomainsBootstrapFailpoint(t, protocol, count, idmap, hello, nil, additional...)
@@ -250,7 +256,8 @@ func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Proto
 		if failpoint != nil {
 			hook = func(stage string) error { return failpoint(i, stage) }
 		}
-		provider, err := controlledvalidation.New(t.Context(), controlledvalidation.Config{Directory: private(), Initialize: true, Service: r.service, Operator: operator.Public().(ed25519.PublicKey), Authorization: controlledvalidation.Authorization{Enrollment: domain, OperatorSignature: ed25519.Sign(operator, raw), HostSignature: ed25519.Sign(peer.key, raw), GuestSignature: ed25519.Sign(guest, raw)}, Facts: r.facts, Failpoint: hook})
+		limits := sourceRigProviderLimits
+		provider, err := controlledvalidation.New(t.Context(), controlledvalidation.Config{Directory: private(), Initialize: true, Service: r.service, Operator: operator.Public().(ed25519.PublicKey), Authorization: controlledvalidation.Authorization{Enrollment: domain, OperatorSignature: ed25519.Sign(operator, raw), HostSignature: ed25519.Sign(peer.key, raw), GuestSignature: ed25519.Sign(guest, raw)}, Facts: r.facts, Failpoint: hook, MaxClaims: limits.Claims, MaxRetainedBytes: limits.RetainedBytes, MaxSourceBytes: limits.SourceBytes, ClaimCreditBytes: limits.ClaimCreditBytes, SourceCreditBytes: limits.SourceCreditBytes})
 		require(t, err)
 		t.Cleanup(func() { _ = provider.Close() })
 		return provider

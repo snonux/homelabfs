@@ -813,6 +813,16 @@ f3): [`tools/lab/directlaunch`](../../tools/lab/directlaunch/README.md).
 Stop dependent steps on the first failure. Results are pass, fail,
 unsupported, unrun or uncertain; a partial result never completes zq3.
 
+Guest charge lines (et4, decision D14): with the et4 guest (prepaid cleanup
+units and a 48-claim window per mount), a grant (`open`, `creat`, a path walk,
+`mkdir`, `symlink`, a new process's first operation) that cannot charge its
+cleanup units fails with ENOSPC and logs `charge still failed after the retry`
+or `claim window full: <n> requests + <u> units of 48`. Such a line at a grant
+is expected only right after a case that fills the lane or the window on
+purpose, and the sheet names that case. Anywhere else either line stays a
+finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
+`process-exit failure` block line, filled case or not.
+
 | Step | Gate (Deployment-tests) | How |
 |---|---|---|
 | T1 | UID/GID incl. full 1024-entry groups, setgid/umask create, sticky, special bits, cross-domain metadata | `check-retained9p.sh probe` (case `credentials`), then host correlation (`correlate.py case` from an OBSERVE taken right before the dispatch and one while the payload is retained), then `release`, then `next` |

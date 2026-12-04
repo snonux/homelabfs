@@ -112,7 +112,7 @@ diff --git a/fs/9p/hfs.h b/fs/9p/hfs.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs.h
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,663 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_H
 +#define FS_9P_HFS_H
@@ -151,6 +151,12 @@ new file mode 100644
 + * userspace; distinct from a host NotFound (-ENOENT).
 + */
 +#define HFS_ENODESC 601
++/* et4: kernel-internal "the session's claim window (HFS_CLAIM_WINDOW) has no
++ * free slot" from hfs_call's admission. hfs_call runs one own-session
++ * hfs_retire and retries once, then returns -ENOSPC; never returned to
++ * userspace.
++ */
++#define HFS_EWINDOW 602
 +/* kill_sb's bounded wait for a view to settle before the stop (z84). */
 +#define HFS_UNMOUNT_SETTLE_MS 2000U
 +/* session->block_reported bit of hfs_mmap_fail's once-per-session line (1a4). */
@@ -281,6 +287,23 @@ new file mode 100644
 +	u32 groups[HFS_GROUPS_MAX];
 +};
 +
++/* et4 (zq3-r28 R28-1): one prepaid cleanup, charged before the grant that
++ * needs it is numbered (hfs_cleanup_reserve_new): a HFS_CLEANUP_REQUEST_BYTES
++ * request record (reservation) and a cleanup-profile package (completion)
++ * on the ordinary lane, plus one slot of the session's claim window
++ * (session->window_units). Exactly one owner holds it at a time: the
++ * charging caller, the object (forget record, description, process record)
++ * or, once its cleanup is numbered, that cleanup request, which takes over
++ * reservation and completion (hfs_call_number_locked). Ownership moves under
++ * session->lock and the old pointer is cleared there. An unused unit returns
++ * through hfs_cleanup_reserve_put, never under a spinlock or in RCU context.
++ */
++struct hfs_cleanup_unit {
++	struct hfs_session *session;
++	void *reservation;
++	struct hfs_completion *completion;
++};
++
 +struct hfs_process {
 +	struct list_head list;
 +	struct pid *pid;
@@ -291,6 +314,11 @@ new file mode 100644
 +	struct hfs_session *session;
 +	struct hfs_cred *last;
 +	void *reservation;
++	/* et4: PROCESS_EXIT's unit, charged by hfs_capture_owned before the
++	 * record is published; then read and moved only under session->lock.
++	 * NULL for a terminal capture (D10) and on non-controlled sessions.
++	 */
++	struct hfs_cleanup_unit *exit_unit;
 +};
 +
 +struct hfs_cell {
@@ -353,6 +381,10 @@ new file mode 100644
 +	 */
 +	u32 exchanges;
 +	bool earmarked;
++	/* et4: one of the four cleanup opcodes, so the cleanup profile
++	 * (HFS_CLEANUP_*): its payload, gap scratch and package are small.
++	 */
++	bool cleanup;
 +	bool view_stamped;
 +	bool cache_observation;
 +	struct hfs_view_stamp view_stamp;
@@ -410,6 +442,10 @@ new file mode 100644
 +	bool terminal_verified;
 +	struct hfs_completion *control_completion;
 +	struct hfs_completion *retirement_completion;
++	/* et4: the per-mount cleanup overflow pool (hfs_controlled_bind_super;
++	 * closed at hfs_session_free). NULL without the controlled provider.
++	 */
++	struct hfs_completion *cleanup_overflow;
 +	struct hfs_view *view;
 +	struct hfs_retirement_cut *retirement_cut;
 +	u16 bridge_minor;
@@ -463,6 +499,14 @@ new file mode 100644
 +	u64 next_release;
 +	u32 nr_processes;
 +	u32 nr_requests;
++	/* et4 (G11): unused cleanup units of this session, under lock. On a
++	 * controlled session nr_requests + window_units never exceeds
++	 * HFS_CLAIM_WINDOW: a unit charge or a numbering that is not a
++	 * prepaid cleanup needs free slots, a prepaid cleanup's numbering moves
++	 * one unit into nr_requests, a put subtracts and hfs_retire lowers
++	 * nr_requests.
++	 */
++	u32 window_units;
 +	u32 nr_control_requests;
 +	u32 nr_descriptions;
 +	u32 nr_objects;
@@ -533,6 +577,10 @@ new file mode 100644
 +	struct hfs_cap *cap;
 +	struct hfs_cred *issuer;
 +	u64 count;
++	/* et4: the FORGET's unit, moved here by hfs_inode_get; NULL for ROOT
++	 * (count 0), legacy sessions and once the FORGET is numbered.
++	 */
++	struct hfs_cleanup_unit *unit;
 +};
 +
 +struct hfs_object_number {
@@ -571,6 +619,11 @@ new file mode 100644
 +	struct mutex lock;
 +	struct hfs_dir_cursor *cursor;
 +	void *reservation;
++	/* et4: the first DESCRIPTION_CLOSE's unit and DESCRIPTION_RELEASE's
++	 * unit, charged by hfs_description_prepare; under session->lock.
++	 */
++	struct hfs_cleanup_unit *close_unit;
++	struct hfs_cleanup_unit *release_unit;
 +	u64 revision;
 +	u8 after[255];
 +	u32 after_len;
@@ -618,6 +671,17 @@ new file mode 100644
 +int hfs_call(struct hfs_session *session, const char *opcode,
 +	     const struct hfs_buf *args, const struct hfs_cred *cred,
 +	     bool control, struct hfs_json **out);
++/* et4: a cleanup call (control) that uses the object's unit at *slot as its
++ * request charge: taken only when the request is numbered, so any failure
++ * before numbering leaves it in *slot. slot NULL: no unit by design (a later
++ * DESCRIPTION_CLOSE, D12); the call then charges the cleanup profile fresh.
++ */
++int hfs_call_cleanup(struct hfs_session *session, const char *opcode,
++		     const struct hfs_buf *args, const struct hfs_cred *cred,
++		     struct hfs_cleanup_unit **slot, struct hfs_json **out);
++int hfs_cleanup_reserve_new(struct hfs_session *session, u32 count,
++			    struct hfs_cleanup_unit **units);
++void hfs_cleanup_reserve_put(struct hfs_cleanup_unit *unit);
 +int hfs_control(struct hfs_session *session, const char *operation,
 +		const struct hfs_buf *payload, bool reserved,
 +		struct hfs_json **out);
@@ -675,7 +739,8 @@ new file mode 100644
 +int hfs_uuid(const struct hfs_json *json, int token, uuid_t *id);
 +int hfs_attr_install(struct inode *inode, const struct hfs_json *json, int token);
 +struct inode *hfs_inode_get(struct super_block *sb, struct hfs_json *result,
-+			   const char *kind, const struct hfs_cred *issuer);
++			   const char *kind, const struct hfs_cred *issuer,
++			   struct hfs_cleanup_unit **unit);
 +int hfs_reply_cap(struct hfs_session *session, const struct hfs_json *result,
 +		  const char *kind, struct hfs_cap **out);
 +void hfs_args_object(struct hfs_buf *args, const struct hfs_cap *cap);
@@ -715,7 +780,7 @@ diff --git a/fs/9p/hfs_session.c b/fs/9p/hfs_session.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_session.c
-@@ -0,0 +1,4280 @@
+@@ -0,0 +1,4602 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Owned retained-9p guest session, request and credential lifetimes. */
 +#include "hfs.h"
@@ -795,8 +860,12 @@ new file mode 100644
 +	if (!err) {
 +		hfs_buf_printf(&args, "{\"exit_sequence\":1,\"process\":\"%pUb\"}",
 +			       &process->id);
-+		err = hfs_call(session, "PROCESS_EXIT", &args, process->last,
-+			       true, &result);
++		/* et4: prepaid by the process's unit (hfs_capture_owned). A
++		 * refusal before numbering leaves it on the record, which
++		 * hfs_session_free puts (P9).
++		 */
++		err = hfs_call_cleanup(session, "PROCESS_EXIT", &args, process->last,
++				       &process->exit_unit, &result);
 +	}
 +	if (err)
 +		hfs_session_block(session, "process-exit failure", "PROCESS_EXIT", err);
@@ -1062,6 +1131,14 @@ new file mode 100644
 +					HFS_GROUPS_MAX * sizeof(kgid_t) + sizeof(struct pid) +
 +					sizeof(struct user_namespace),
 +				true, &candidate->reservation);
++		/* et4 (G1): the first capture of a process charges its
++		 * PROCESS_EXIT unit before the record can be published (outside
++		 * processes_lock). A full lane or window refuses the capture, and
++		 * with it the operation, with ENOSPC. A terminal capture (closing,
++		 * D10) charges none: closing refuses PROCESS_EXIT anyway.
++		 */
++		if (!err && !terminal)
++			err = hfs_cleanup_reserve_new(session, 1, &candidate->exit_unit);
 +		if (err)
 +			goto fail;
 +		candidate->pid = get_pid(task_tgid(current));
@@ -1109,9 +1186,13 @@ new file mode 100644
 +	err = 0;
 +unlock:
 +	spin_unlock_irqrestore(&session->processes_lock, flags);
-+	/* Native reference release and credit providers never run under spin. */
++	/* Native reference release and credit providers never run under spin.
++	 * et4 (P8): a candidate that lost the race (or was refused) puts its
++	 * own unused unit here, after processes_lock.
++	 */
 +	hfs_cred_free(displaced);
 +	if (candidate) {
++		hfs_cleanup_reserve_put(candidate->exit_unit);
 +		if (candidate->reservation)
 +			session->provider->unreserve(session, candidate->reservation);
 +		put_pid(candidate->pid);
@@ -1126,6 +1207,7 @@ new file mode 100644
 +	put_cred(cred);
 +	kfree(snapshot);
 +	if (candidate) {
++		hfs_cleanup_reserve_put(candidate->exit_unit);
 +		if (candidate->reservation)
 +			session->provider->unreserve(session, candidate->reservation);
 +		put_pid(candidate->pid);
@@ -1676,6 +1758,10 @@ new file mode 100644
 +	u64 command_bound = 0;
 +	u32 retained_body = response.max_body;
 +#endif
++	/* The command arena: the operation's own cap, or (et4) the smaller cap
++	 * of the package the exchange draws from (hfs_completion_command).
++	 */
++	u32 command_cap = hfs_view_command(operation) ? HFS_VIEW_BODY_MAX : HFS_BODY_MAX;
 +	struct hfs_buf command;
 +	struct hfs_json *json = NULL;
 +	struct hfs_cell *slot = NULL;
@@ -1775,12 +1861,16 @@ new file mode 100644
 +     * before this temporary package is returned. Small request metadata
 +     * and caller payloads remain in their preowned request/ticket package.
 +     */
-+		u64 command_cap = hfs_view_command(operation) ? HFS_VIEW_BODY_MAX : HFS_BODY_MAX;
 +		u64 response_cap, bytes;
 +
 +		completion = hfs_completion_find(session, operation, payload);
 +		if (completion && hfs_completion_body(completion) < response.max_body)
 +			response.max_body = hfs_completion_body(completion);
++		if (completion && hfs_completion_command(completion) &&
++		    hfs_completion_command(completion) < command_cap) {
++			command_cap = hfs_completion_command(completion);
++			command_bound = min_t(u64, command_bound, command_cap);
++		}
 +		retained_body =
 +			hfs_completion_retained_body(completion, operation, response.max_body);
 +		response_cap = response.max_body;
@@ -1845,8 +1935,7 @@ new file mode 100644
 +	candidate->response = response;
 +	candidate->session = session;
 +	candidate->reservation = carrier_credit;
-+	err = hfs_buf_init(&command,
-+			   hfs_view_command(operation) ? HFS_VIEW_BODY_MAX : HFS_BODY_MAX);
++	err = hfs_buf_init(&command, command_cap);
 +	if (err) {
 +		kfree(candidate);
 +		if (carrier_credit)
@@ -2342,8 +2431,16 @@ new file mode 100644
 +	}
 +	mutex_lock(&session->lock);
 +	request->allocated = true;
-+	request->allocation_receipt = reply;
-+	reply = NULL;
++	/* et4 (D4): nothing in the guest reads the receipt after this check
++	 * (it is only freed with the request), and an ALLOCATE retry replays
++	 * the saved uncertain candidate, not this reply. A cleanup request
++	 * frees it now (below, with reply), which returns its Received owner R1
++	 * to the request's small package before the CALL.
++	 */
++	if (!request->cleanup) {
++		request->allocation_receipt = reply;
++		reply = NULL;
++	}
 +	session->allocation_pending = NULL;
 +	mutex_unlock(&session->lock);
 +out:
@@ -2381,7 +2478,8 @@ new file mode 100644
 +	    request->terminal || request->users || request->held ||
 +	    (request->abandoning && !request->gap))
 +		return -EINVAL;
-+	err = hfs_buf_init(&payload, HFS_BODY_MAX);
++	/* et4: a cleanup original fits the cleanup profile's payload cap. */
++	err = hfs_buf_init(&payload, request->cleanup ? HFS_CLEANUP_PAYLOAD_MAX : HFS_BODY_MAX);
 +	if (!err)
 +		err = hfs_request_payload(request, &payload);
 +	if (!err)
@@ -2656,6 +2754,24 @@ new file mode 100644
 +	return err;
 +}
 +
++/* et4 (D8): a cleanup result has the closed shape the host's encodeResult
++ * gives the four cleanup opcodes (only Position and Generation set):
++ * attributes and capacity null, count 0, data "", capabilities and entries
++ * []. The cleanup profile's reply cap (HFS_CLEANUP_BODY_MAX) relies on it;
++ * anything else is a protocol error.
++ */
++static bool hfs_result_closed(const struct hfs_json *result)
++{
++	u64 count;
++
++	return !hfs_field_u64(result, 0, "count", &count) && !count &&
++	       hfs_json_is(result, hfs_json_field(result, 0, "attributes"), "null") &&
++	       hfs_json_is(result, hfs_json_field(result, 0, "capacity"), "null") &&
++	       hfs_json_is(result, hfs_json_field(result, 0, "capabilities"), "[]") &&
++	       hfs_json_is(result, hfs_json_field(result, 0, "entries"), "[]") &&
++	       hfs_json_is(result, hfs_json_field(result, 0, "data"), "\"\"");
++}
++
 +static int hfs_request_run(struct hfs_session *session, struct hfs_request *request,
 +			   const char *opcode, struct hfs_buf *payload, struct hfs_json **out)
 +{
@@ -2786,6 +2902,8 @@ new file mode 100644
 +	err = hfs_copy_token(received, hfs_json_field(received, token, "result"), &result);
 +	if (!err)
 +		err = hfs_result_validate(session, result, opcode, &request->credentials);
++	if (!err && request->cleanup && !hfs_result_closed(result))
++		err = -EPROTO;
 +	if (err)
 +		goto retained;
 +	/* Existing canonical snapshots remain immutable while callers hold the
@@ -2825,6 +2943,39 @@ new file mode 100644
 +	return err;
 +}
 +
++/* et4: the sessions whose cleanups are prepaid and whose numberings keep the
++ * claim window (G11): the controlled provider's, in the two admitted
++ * controlled tuples, whose cleanup calls use the ordinary lane
++ * (hfs_call_control_bytes), where the units are charged.
++ */
++static bool hfs_cleanup_prepaid_session(struct hfs_session *session)
++{
++	return hfs_controlled_owns(session) && session->bridge_minor == 4 &&
++	       (session->enrollment.protocol_features == HFS_MAPPED_FEATURES ||
++		session->enrollment.protocol_features == HFS_TERMINAL_FEATURES);
++}
++
++/* et4 (G11): caller holds session->lock. Room for want more claim-window
++ * slots: numbered unretired requests plus unused units stay within
++ * HFS_CLAIM_WINDOW. Sessions that do not prepay cleanups keep no window.
++ */
++static bool hfs_window_room_locked(struct hfs_session *session, u32 want)
++{
++	return !hfs_cleanup_prepaid_session(session) ||
++	       (u64)session->nr_requests + session->window_units + want <= HFS_CLAIM_WINDOW;
++}
++
++/* et4 (7.3): a grant, call or earmark refused because the claim window is
++ * full of unretired requests and unused units. Rate-limited; takes no lock,
++ * so it is safe in fault context.
++ */
++static void hfs_window_full(struct hfs_session *session, const char *what)
++{
++	pr_info_ratelimited("9p-hfs: session %pUb claim window full: %u requests + %u units of %u; %s fails with ENOSPC\n",
++			    &session->enrollment.session, READ_ONCE(session->nr_requests),
++			    READ_ONCE(session->window_units), HFS_CLAIM_WINDOW, what);
++}
++
 +/* The ordinary number/credentials/resources are durable obligations before a
 + * writable PTE. The future byte hash is deliberately absent until freeze.
 + */
@@ -2832,6 +2983,7 @@ new file mode 100644
 +			struct hfs_view_ticket *ticket, struct hfs_request **out)
 +{
 +	struct hfs_request *request;
++	bool window_full;
 +	int err;
 +
 +	*out = NULL;
@@ -2877,8 +3029,18 @@ new file mode 100644
 +		      hfs_request_admit(session->blocked, true,
 +					session->nr_requests - session->nr_control_requests,
 +					session->nr_control_requests, session->next_claim);
++	/* et4 (G11): an earmark is numbered too, so it needs a claim-window
++	 * slot. A full window refuses it at once with -ENOSPC, never -EAGAIN
++	 * (the faulting caller would spin on -EAGAIN while RETIRE stays
++	 * BLOCKED), and runs no hfs_retire here in fault context.
++	 */
++	window_full = !err && !hfs_window_room_locked(session, 1);
++	if (window_full)
++		err = -ENOSPC;
 +	if (err) {
 +		mutex_unlock(&session->lock);
++		if (window_full)
++			hfs_window_full(session, "the dirty earmark");
 +		goto free;
 +	}
 +	request->control = true;
@@ -3131,15 +3293,24 @@ new file mode 100644
 +
 +/* Caller holds session->lock. *wait reports a fence worth waiting for. A
 + * caller behind the queue head also waits: only the head may number.
++ *
++ * et4: a prepaid cleanup (its unit becomes the request) is refused before
++ * numbering on a closing (-ESTALE) or blocked (-EHOSTDOWN) session, where its
++ * ALLOCATE could never be sent: the unit then stays with its object (4.4).
++ * Its numbering moves the unit's window slot into nr_requests, so it needs
++ * no free slot. Every other numbering needs one (-HFS_EWINDOW otherwise).
 + */
 +static int hfs_call_admit_locked(struct hfs_session *session, bool control, bool cleanup,
-+				 struct hfs_allocation_waiter *waiter, bool *wait)
++				 bool prepaid, struct hfs_allocation_waiter *waiter, bool *wait)
 +{
 +	const struct hfs_request *pending = session->allocation_pending;
 +	bool behind = !list_empty(&session->allocation_waiters) &&
 +		      session->allocation_waiters.next != &waiter->list;
++	int err;
 +
 +	*wait = false;
++	if (prepaid && (session->closing || session->blocked))
++		return session->closing ? -ESTALE : -EHOSTDOWN;
 +	if (pending) {
 +		*wait = !session->allocation_uncertain && !pending->allocation_failed &&
 +			!session->closing && (cleanup || !pending->earmarked);
@@ -3149,9 +3320,12 @@ new file mode 100644
 +		*wait = !session->closing;
 +		return -EAGAIN;
 +	}
-+	return hfs_request_admit(session->blocked, control,
-+				 session->nr_requests - session->nr_control_requests,
-+				 session->nr_control_requests, session->next_claim);
++	err = hfs_request_admit(session->blocked, control,
++				session->nr_requests - session->nr_control_requests,
++				session->nr_control_requests, session->next_claim);
++	if (!err && !prepaid && !hfs_window_room_locked(session, 1))
++		err = -HFS_EWINDOW;
++	return err;
 +}
 +
 +/* Leave the waiter queue (if queued) and let the next head re-check. */
@@ -3200,7 +3374,8 @@ new file mode 100644
 + * the head until hfs_call_once numbers or gives up.
 + */
 +static int hfs_call_admit(struct hfs_session *session, bool control, bool cleanup,
-+			  struct hfs_allocation_waiter *waiter, unsigned long deadline)
++			  bool prepaid, struct hfs_allocation_waiter *waiter,
++			  unsigned long deadline)
 +{
 +	unsigned long epoch;
 +	bool wait;
@@ -3208,7 +3383,7 @@ new file mode 100644
 +
 +	for (;;) {
 +		mutex_lock(&session->lock);
-+		err = hfs_call_admit_locked(session, control, cleanup, waiter, &wait);
++		err = hfs_call_admit_locked(session, control, cleanup, prepaid, waiter, &wait);
 +		if (!err || !wait || !time_before(jiffies, deadline)) {
 +			mutex_unlock(&session->lock);
 +			if (err)
@@ -3266,25 +3441,32 @@ new file mode 100644
 + *
 + * gn4 (zq3-r24 R24-1): a retry that fails again is logged
 + * (hfs_retire_shared_failed); r24's retry failed ENOSPC with no line.
++ *
++ * et4: a cleanup charge (a request with a cleanup opcode, or a unit) uses
++ * the cleanup profile on a controlled session: a HFS_CLEANUP_REQUEST_BYTES
++ * record and a cleanup package (hfs_completion_new_cleanup), about 1/12 of
++ * an ordinary request.
 + */
-+static int hfs_call_reserve(struct hfs_session *session, struct hfs_request *request,
-+			    bool resource_control)
++static int hfs_charge(struct hfs_session *session, bool cleanup, bool resource_control,
++		      void **reservation, struct hfs_completion **completion)
 +{
-+	u64 bytes = (hfs_controlled_consumed(session) ? 4ULL : 16ULL) * 1024 * 1024;
++	bool consumed = hfs_controlled_consumed(session);
++	u64 bytes = cleanup && consumed ? HFS_CLEANUP_REQUEST_BYTES :
++		    (consumed ? 4ULL : 16ULL) * 1024 * 1024;
 +	unsigned int since = hfs_retire_generation();
 +	bool retired = false;
 +	int err;
 +
-+	request->session = session;
 +	for (;;) {
-+		err = session->provider->reserve(session, bytes, resource_control,
-+						 &request->reservation);
++		err = session->provider->reserve(session, bytes, resource_control, reservation);
 +		if (!err) {
-+			err = hfs_completion_new(session, resource_control, false, HFS_BODY_MAX,
-+						 &request->completion);
++			err = cleanup && consumed ?
++				hfs_completion_new_cleanup(session, completion) :
++				hfs_completion_new(session, resource_control, false, HFS_BODY_MAX,
++						   completion);
 +			if (err) {
-+				session->provider->unreserve(session, request->reservation);
-+				request->reservation = NULL;
++				session->provider->unreserve(session, *reservation);
++				*reservation = NULL;
 +			}
 +		}
 +		if (retired && err)
@@ -3296,6 +3478,119 @@ new file mode 100644
 +	}
 +}
 +
++static int hfs_call_reserve(struct hfs_session *session, struct hfs_request *request,
++			    bool resource_control)
++{
++	request->session = session;
++	return hfs_charge(session, request->cleanup, resource_control, &request->reservation,
++			  &request->completion);
++}
++
++/* et4 (G11, 4.5): take count claim-window slots for count units of one
++ * grant. The +1 leaves room for the grant's own request; it is advisory,
++ * since that request numbers later under its own check (a race that fills
++ * the window in between refuses the grant, whose units then go back through
++ * hfs_cleanup_reserve_put). On a shortfall, one own-session hfs_retire runs
++ * with no lock held (the retirement mutex first, a bounded wait for the
++ * holder's exchange), then the check is repeated once.
++ */
++static int hfs_cleanup_window_take(struct hfs_session *session, u32 count)
++{
++	bool retired = false;
++
++	for (;;) {
++		mutex_lock(&session->lock);
++		if (hfs_window_room_locked(session, count + 1)) {
++			session->window_units += count;
++			mutex_unlock(&session->lock);
++			return 0;
++		}
++		mutex_unlock(&session->lock);
++		if (retired) {
++			hfs_window_full(session, "the grant");
++			return -ENOSPC;
++		}
++		retired = true;
++		hfs_retire(session);
++	}
++}
++
++/* Return count window slots taken by hfs_cleanup_window_take whose units
++ * were never charged.
++ */
++static void hfs_cleanup_window_drop(struct hfs_session *session, u32 count)
++{
++	mutex_lock(&session->lock);
++	if (!WARN_ON_ONCE(session->window_units < count))
++		session->window_units -= count;
++	mutex_unlock(&session->lock);
++}
++
++/* et4 (G1): charge count units (at most 3: CREATE's token and two
++ * description units) for one grant, all or none, before the grant is
++ * numbered: claim-window slots first, then each unit's lane charge with the
++ * usual one hfs_retire_shared retry (hfs_charge). On a session that does not
++ * prepay cleanups every units[i] is NULL and nothing is charged. A refusal
++ * is -ENOSPC (or -ENOMEM) and leaves nothing charged.
++ */
++int hfs_cleanup_reserve_new(struct hfs_session *session, u32 count,
++			    struct hfs_cleanup_unit **units)
++{
++	u32 i, j;
++	int err = 0;
++
++	for (i = 0; i < count; i++)
++		units[i] = NULL;
++	if (!hfs_cleanup_prepaid_session(session))
++		return 0;
++	err = hfs_cleanup_window_take(session, count);
++	if (err)
++		return err;
++	for (i = 0; i < count; i++) {
++		struct hfs_cleanup_unit *unit = kzalloc(sizeof(*unit), GFP_KERNEL);
++
++		if (!unit) {
++			err = -ENOMEM;
++			break;
++		}
++		unit->session = session;
++		err = hfs_charge(session, true, false, &unit->reservation, &unit->completion);
++		if (err) {
++			kfree(unit);
++			break;
++		}
++		units[i] = unit;
++	}
++	if (!err)
++		return 0;
++	/* The charged units return their own window slot; the rest here. */
++	for (j = 0; j < i; j++) {
++		hfs_cleanup_reserve_put(units[j]);
++		units[j] = NULL;
++	}
++	hfs_cleanup_window_drop(session, count - i);
++	return err;
++}
++EXPORT_SYMBOL_GPL(hfs_cleanup_reserve_new);
++
++/* et4 (G7): return one unused unit (NULL: nothing) to the lane and the
++ * window, at the put sites P1 to P10. Takes session->lock and the provider
++ * lock, so never under a spinlock or in RCU context (hfs_free_inode).
++ */
++void hfs_cleanup_reserve_put(struct hfs_cleanup_unit *unit)
++{
++	struct hfs_session *session;
++
++	if (!unit)
++		return;
++	session = unit->session;
++	hfs_cleanup_window_drop(session, 1);
++	hfs_completion_close(unit->completion);
++	session->provider->unreserve(session, unit->reservation);
++	kfree(unit);
++}
++EXPORT_SYMBOL_GPL(hfs_cleanup_reserve_put);
++
 +/* Fill a reserved and packaged request; nothing is numbered or published yet. */
 +static int hfs_call_prepare(struct hfs_session *session, const char *opcode,
 +			    const struct hfs_buf *args, const struct hfs_cred *cred, bool control,
@@ -3303,11 +3598,12 @@ new file mode 100644
 +{
 +	int err;
 +
++	/* et4: a cleanup payload is at most 28,848 bytes (the cleanup profile). */
 +	if (hfs_buf_init(&request->claim, 4096) ||
 +	    hfs_buf_init(&request->intent, args->len + 64) ||
 +	    hfs_buf_init(&request->credentials, 16384) ||
 +	    hfs_buf_init(&request->original_context, HFS_CONTEXT_MAX) ||
-+	    hfs_buf_init(payload, HFS_BODY_MAX))
++	    hfs_buf_init(payload, request->cleanup ? HFS_CLEANUP_PAYLOAD_MAX : HFS_BODY_MAX))
 +		return -ENOMEM;
 +	hfs_buf_literal(&request->intent, "{\"args\":");
 +	hfs_buf_add(&request->intent, args->data, args->len);
@@ -3338,10 +3634,25 @@ new file mode 100644
 +	return 0;
 +}
 +
-+/* Caller holds session->lock and admitted the request: number and publish it. */
++/* Caller holds session->lock and admitted the request: number and publish it.
++ *
++ * et4: unit is the prepaid cleanup's unit, which the caller already took
++ * out of its object's slot in the same critical section (G2). Its record
++ * charge and package become the request's own, and its claim-window slot
++ * becomes the request's (window_units - 1, nr_requests + 1), so the sum G11
++ * bounds is unchanged. It returns with the request, at hfs_retire or
++ * hfs_session_free.
++ */
 +static void hfs_call_number_locked(struct hfs_session *session, struct hfs_request *request,
-+				   bool control, const u8 digest[32])
++				   bool control, const u8 digest[32],
++				   struct hfs_cleanup_unit *unit)
 +{
++	if (unit) {
++		request->reservation = unit->reservation;
++		request->completion = unit->completion;
++		if (!WARN_ON_ONCE(!session->window_units))
++			session->window_units--;
++	}
 +	request->control = control;
 +	if (session->bridge_minor >= 2)
 +		session->allocation_pending = request;
@@ -3372,12 +3683,19 @@ new file mode 100644
 + * and view stamp are dropped rather than held across the wait: a held
 + * stamp would go stale and the credit may be what the fence owner's
 + * exchange needs.
++ *
++ * et4: a prepaid cleanup charges nothing here. It takes its unit out of
++ * *slot only in the critical section that numbers the request, so every
++ * failure before numbering (an x84 retry included) leaves the unit with its
++ * object: unlike a fresh reservation, it is of no use to anyone else.
 + */
 +static int hfs_call_once(struct hfs_session *session, const char *opcode,
 +			 const struct hfs_buf *args, const struct hfs_cred *cred, bool control,
-+			 bool cleanup, struct hfs_allocation_waiter *waiter, bool *retry,
++			 bool cleanup, bool prepaid, struct hfs_cleanup_unit **slot,
++			 struct hfs_allocation_waiter *waiter, bool *retry,
 +			 struct hfs_json **out)
 +{
++	struct hfs_cleanup_unit *unit = NULL;
 +	struct hfs_request *request;
 +	struct hfs_buf payload = {};
 +	u8 digest[32];
@@ -3389,22 +3707,35 @@ new file mode 100644
 +		err = -ENOMEM;
 +		goto leave;
 +	}
-+	err = hfs_call_reserve(session, request, hfs_call_control_bytes(session, opcode, control));
-+	if (err) {
-+		kfree(request);
-+		goto leave;
++	request->cleanup = cleanup;
++	request->session = session;
++	if (!prepaid) {
++		err = hfs_call_reserve(session, request,
++				       hfs_call_control_bytes(session, opcode, control));
++		if (err) {
++			kfree(request);
++			goto leave;
++		}
 +	}
 +	err = hfs_call_prepare(session, opcode, args, cred, control, request, &payload, digest);
 +	if (err)
 +		goto free;
 +	mutex_lock(&session->lock);
-+	err = hfs_call_admit_locked(session, control, cleanup, waiter, retry);
++	err = hfs_call_admit_locked(session, control, cleanup, prepaid, waiter, retry);
++	if (!err && prepaid) {
++		unit = *slot;
++		*slot = NULL;
++		/* G2: only this call may take the object's unit. */
++		if (WARN_ON_ONCE(!unit))
++			err = -ESTALE;
++	}
 +	if (err) {
 +		mutex_unlock(&session->lock);
 +		goto free;
 +	}
-+	hfs_call_number_locked(session, request, control, digest);
++	hfs_call_number_locked(session, request, control, digest, unit);
 +	mutex_unlock(&session->lock);
++	kfree(unit); /* its charges now belong to the request */
 +	hfs_call_dequeue(session, waiter);
 +	err = hfs_request_run(session, request, opcode, &payload, out);
 +	hfs_buf_free(&payload);
@@ -3418,13 +3749,28 @@ new file mode 100644
 +	return err;
 +}
 +
-+int hfs_call(struct hfs_session *session, const char *opcode, const struct hfs_buf *args,
-+	     const struct hfs_cred *cred, bool control, struct hfs_json **out)
++/* hfs_call, or with slot (et4) a cleanup that uses its object's unit.
++ *
++ * A mandatory cleanup (slot given) that finds no unit on a session that
++ * prepays cleanups logs a WARN (G10) and falls back to a fresh cleanup-
++ * profile charge; a closing session refuses it anyway. With slot NULL the
++ * call has no unit by design and charges fresh silently: a later
++ * DESCRIPTION_CLOSE of a dup'd or forked description (D12), the legacy
++ * READDIR FORGETs and every session without the controlled provider.
++ *
++ * Every numbering but a prepaid cleanup's needs a free claim-window slot.
++ * Without one (-HFS_EWINDOW) the caller retires its own session once and
++ * retries; if the window is still full, the call fails with -ENOSPC before
++ * numbering: no claim, no cell, no native bytes.
++ */
++static int hfs_call_unit(struct hfs_session *session, const char *opcode,
++			 const struct hfs_buf *args, const struct hfs_cred *cred, bool control,
++			 struct hfs_cleanup_unit **slot, struct hfs_json **out)
 +{
 +	unsigned long deadline = jiffies + msecs_to_jiffies(HFS_ALLOCATION_WAIT_MS);
 +	bool cleanup = hfs_cleanup_opcode(opcode);
 +	struct hfs_allocation_waiter waiter;
-+	bool retry;
++	bool retry, prepaid = false, closing = false, window_retired = false;
 +	int err;
 +
 +	*out = NULL;
@@ -3434,18 +3780,49 @@ new file mode 100644
 +		return -EOPNOTSUPP;
 +	if (!cred || args->error)
 +		return args->error ?: -EINVAL;
++	if (slot) {
++		mutex_lock(&session->lock);
++		prepaid = *slot;
++		closing = session->closing;
++		mutex_unlock(&session->lock);
++		WARN_ONCE(!prepaid && !closing && hfs_cleanup_prepaid_session(session),
++			  "9p-hfs: session %pUb %s has no cleanup unit; charging it fresh\n",
++			  &session->enrollment.session, opcode);
++	}
 +	INIT_LIST_HEAD(&waiter.list);
 +	for (;;) {
-+		err = hfs_call_admit(session, control, cleanup, &waiter, deadline);
-+		if (err)
++		err = hfs_call_admit(session, control, cleanup, prepaid, &waiter, deadline);
++		if (!err) {
++			err = hfs_call_once(session, opcode, args, cred, control, cleanup, prepaid,
++					    slot, &waiter, &retry, out);
++			if (retry)
++				continue;
++		}
++		if (err != -HFS_EWINDOW)
 +			return err;
-+		err = hfs_call_once(session, opcode, args, cred, control, cleanup, &waiter,
-+				    &retry, out);
-+		if (!retry)
-+			return err;
++		if (window_retired) {
++			hfs_window_full(session, opcode);
++			return -ENOSPC;
++		}
++		window_retired = true;
++		hfs_retire(session);
 +	}
 +}
++
++int hfs_call(struct hfs_session *session, const char *opcode, const struct hfs_buf *args,
++	     const struct hfs_cred *cred, bool control, struct hfs_json **out)
++{
++	return hfs_call_unit(session, opcode, args, cred, control, NULL, out);
++}
 +EXPORT_SYMBOL_GPL(hfs_call);
++
++int hfs_call_cleanup(struct hfs_session *session, const char *opcode,
++		     const struct hfs_buf *args, const struct hfs_cred *cred,
++		     struct hfs_cleanup_unit **slot, struct hfs_json **out)
++{
++	return hfs_call_unit(session, opcode, args, cred, true, slot, out);
++}
++EXPORT_SYMBOL_GPL(hfs_call_cleanup);
 +
 +int hfs_args_init(struct hfs_buf *args)
 +{
@@ -4017,9 +4394,15 @@ new file mode 100644
 +		destroy_workqueue(session->control);
 +	if (session->client)
 +		p9_client_destroy(session->client);
++	/* et4 (P9, P10): every unit still on a process record, description or
++	 * forget record returns here; used units return with their requests.
++	 * The overflow pool closes last, after every borrower (a request's
++	 * suballocation) has gone.
++	 */
 +	list_for_each_entry_safe(process, next_process, &session->processes, list) {
 +		hfs_cred_free(process->last);
 +		put_pid(process->pid);
++		hfs_cleanup_reserve_put(process->exit_unit);
 +		session->provider->unreserve(session, process->reservation);
 +		kfree(process);
 +	}
@@ -4046,8 +4429,11 @@ new file mode 100644
 +	list_for_each_entry_safe(forget, next_forget, &session->forgets, list) {
 +		hfs_cap_free(forget->cap);
 +		hfs_cred_free(forget->issuer);
++		hfs_cleanup_reserve_put(forget->unit);
 +		kfree(forget);
 +	}
++	hfs_completion_close(session->cleanup_overflow);
++	session->cleanup_overflow = NULL;
 +	list_for_each_entry_safe(object, next_object, &session->object_numbers, list)
 +		kfree(object);
 +	hfs_view_tickets_destroy(session);
@@ -4099,7 +4485,8 @@ new file mode 100644
 +		if (err)
 +			goto out;
 +	}
-+	root = hfs_inode_get(sb, result, "ROOT", cred);
++	/* et4: ROOT's forget count is 0 (no FORGET is ever sent): no unit. */
++	root = hfs_inode_get(sb, result, "ROOT", cred, NULL);
 +	if (IS_ERR(root)) {
 +		err = PTR_ERR(root);
 +		goto out;
@@ -5000,7 +5387,7 @@ diff --git a/fs/9p/hfs_inode.c b/fs/9p/hfs_inode.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_inode.c
-@@ -0,0 +1,1708 @@
+@@ -0,0 +1,1769 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Authoritative retained-9p attributes and namespace VFS operations. */
 +#include <linux/magic.h>
@@ -5296,12 +5683,20 @@ new file mode 100644
 +	if (!keep) {
 +		hfs_cap_free(seed->cap);
 +		hfs_cred_free(seed->issuer);
++		hfs_cleanup_reserve_put(seed->forget->unit); /* et4: P4 */
 +		kfree(seed->forget);
 +	}
 +}
 +
++/* et4: *unit is the grant's FORGET unit (NULL for ROOT and on sessions that
++ * do not prepay cleanups). It moves into the new forget record as soon as
++ * that record exists; from then on the record owns it (linked to the inode,
++ * put at P3, P4 or in hfs_evict_inode at P5) and *unit is NULL. An earlier
++ * failure leaves it with the caller (P2).
++ */
 +struct inode *hfs_inode_get(struct super_block *sb, struct hfs_json *result,
-+			    const char *kind, const struct hfs_cred *issuer)
++			    const char *kind, const struct hfs_cred *issuer,
++			    struct hfs_cleanup_unit **unit)
 +{
 +	struct hfs_session *session = sb->s_fs_info;
 +	struct hfs_inode_seed seed;
@@ -5335,10 +5730,15 @@ new file mode 100644
 +	seed.forget->cap = cap;
 +	seed.forget->issuer = seed.issuer;
 +	seed.forget->count = strcmp(kind, "ROOT") ? 1 : 0;
++	if (unit) {
++		seed.forget->unit = *unit;
++		*unit = NULL;
++	}
 +	hash =
 +	    full_name_hash(NULL, cap->allocation.b, sizeof(cap->allocation.b));
 +	inode = iget5_locked(sb, hash, hfs_test_inode, hfs_set_inode, &seed);
 +	if (!inode) {
++		hfs_cleanup_reserve_put(seed.forget->unit); /* et4: P3 */
 +		kfree(seed.forget);
 +		hfs_cred_free(seed.issuer);
 +		hfs_cap_free(cap);
@@ -5388,9 +5788,14 @@ new file mode 100644
 +	return &inode->inode;
 +}
 +
++/* .free_inode runs as an RCU callback: it must not take a mutex, so it never
++ * puts a cleanup unit (et4, M34). hfs_evict_inode moved every unit off the
++ * inode's forget chain; one still here is a leak and only WARNs.
++ */
 +static void hfs_free_inode(struct inode *inode)
 +{
 +	if (HFS_I(inode)->forget) {
++		WARN_ON_ONCE(HFS_I(inode)->forget->unit);
 +		hfs_cred_free(HFS_I(inode)->forget->issuer);
 +		hfs_cap_free(HFS_I(inode)->forget->cap);
 +		kfree(HFS_I(inode)->forget);
@@ -5411,7 +5816,12 @@ new file mode 100644
 +		hfs_buf_printf(&args, "{\"count\":%llu,\"object\":", forget->count);
 +		hfs_cap_write(&args, forget->cap);
 +		hfs_buf_literal(&args, "}");
-+		err = hfs_call(session, "FORGET", &args, forget->issuer, true, &result);
++		/* et4: prepaid by the record's unit (hfs_inode_get). A refusal
++		 * before numbering leaves it on the record, which stays listed
++		 * and is put at hfs_session_free (P9).
++		 */
++		err = hfs_call_cleanup(session, "FORGET", &args, forget->issuer, &forget->unit,
++				       &result);
 +	}
 +	hfs_json_free(result);
 +	hfs_buf_free(&args);
@@ -5424,6 +5834,7 @@ new file mode 100644
 +	mutex_unlock(&session->lock);
 +	hfs_cap_free(forget->cap);
 +	hfs_cred_free(forget->issuer);
++	hfs_cleanup_reserve_put(forget->unit); /* NULL: the FORGET used it */
 +	kfree(forget);
 +}
 +
@@ -5449,6 +5860,12 @@ new file mode 100644
 +			}
 +			hfs_cred_free(forget->issuer);
 +			hfs_cap_free(forget->cap);
++			/* et4 (P5): a record that sends no FORGET returns its
++			 * unit here, in process context (never in
++			 * hfs_free_inode). A queued one carries it to the work.
++			 */
++			hfs_cleanup_reserve_put(forget->unit);
++			forget->unit = NULL;
 +			kfree(forget);
 +		} else {
 +			INIT_WORK(&forget->work, hfs_forget_work);
@@ -5560,6 +5977,7 @@ new file mode 100644
 +static int hfs_lookup_once(struct inode *dir, struct dentry *dentry,
 +			   struct hfs_cap **capp, struct inode **inodep)
 +{
++	struct hfs_cleanup_unit *unit = NULL;
 +	struct hfs_cred *cred;
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
@@ -5571,7 +5989,13 @@ new file mode 100644
 +	err = hfs_begin(dir, false, &cred, &cookie);
 +	if (err)
 +		return err;
-+	err = hfs_args_init(&args);
++	/* et4 (G1): the PATH token's FORGET unit, before LOOKUP is numbered.
++	 * Every issue charges its own (an ie4 re-issue included); a full lane
++	 * or claim window refuses the lookup with ENOSPC, sending nothing.
++	 */
++	err = hfs_cleanup_reserve_new(HFS_S(dir), 1, &unit);
++	if (!err)
++		err = hfs_args_init(&args);
 +	if (!err) {
 +		hfs_buf_literal(&args, "{\"name\":");
 +		hfs_buf_hex(&args, dentry->d_name.name, dentry->d_name.len);
@@ -5579,26 +6003,30 @@ new file mode 100644
 +		hfs_dcap_write(&args, dentry->d_parent);
 +		hfs_buf_literal(&args, "}");
 +		err = hfs_call(HFS_S(dir), "LOOKUP", &args, cred, false, &result);
++		hfs_buf_free(&args);
 +	}
 +	if (err == -ENOENT)
 +		err = 0;
 +	else if (!err) {
 +		err = hfs_reply_cap(HFS_S(dir), result, "PATH", &cap);
 +		if (!err) {
-+			inode = hfs_inode_get(dir->i_sb, result, "PATH", cred);
++			inode = hfs_inode_get(dir->i_sb, result, "PATH", cred, &unit);
 +			if (IS_ERR(inode)) {
 +				err = PTR_ERR(inode);
 +				inode = NULL;
 +			}
 +		}
 +	}
++	/* et4 (P1, P2): a refused, failed or NotFound LOOKUP, or an early
++	 * hfs_inode_get failure, leaves the unit here.
++	 */
++	hfs_cleanup_reserve_put(unit);
 +	/* ie4: a moved LOOKUP's count is owned by its forget record
 +	 * (hfs_inode_get_fail), so its result is adopted as well.
 +	 */
 +	if ((!err && inode) || err == -HFS_ETARGET_MOVED)
 +		hfs_result_adopt(HFS_S(dir), result);
 +	hfs_json_free(result);
-+	hfs_buf_free(&args);
 +	hfs_end(dir, cred, cookie);
 +	if (err) {
 +		hfs_cap_free(cap);
@@ -5725,8 +6153,8 @@ new file mode 100644
 + */
 +static int hfs_create_inode(struct inode *dir, struct hfs_json *result,
 +			    struct hfs_description *description,
-+			    struct hfs_cred *cred, struct hfs_cap **capp,
-+			    struct inode **inodep)
++			    struct hfs_cred *cred, struct hfs_cleanup_unit **unit,
++			    struct hfs_cap **capp, struct inode **inodep)
 +{
 +	struct inode *inode;
 +	int err = hfs_description_publish(HFS_S(dir), result, description);
@@ -5735,7 +6163,7 @@ new file mode 100644
 +		err = hfs_reply_cap(HFS_S(dir), result, "PATH", capp);
 +	if (err)
 +		return err;
-+	inode = hfs_inode_get(dir->i_sb, result, "PATH", cred);
++	inode = hfs_inode_get(dir->i_sb, result, "PATH", cred, unit);
 +	if (IS_ERR(inode))
 +		return PTR_ERR(inode);
 +	if (!S_ISREG(inode->i_mode) ||
@@ -5755,11 +6183,11 @@ new file mode 100644
 +static int hfs_create_install(struct inode *dir, struct dentry *dentry,
 +			      struct file *file, struct hfs_json *result,
 +			      struct hfs_description **description,
-+			      struct hfs_cred **cred)
++			      struct hfs_cred **cred, struct hfs_cleanup_unit **unit)
 +{
 +	struct hfs_cap *cap = NULL;
 +	struct inode *inode;
-+	int err = hfs_create_inode(dir, result, *description, *cred, &cap, &inode);
++	int err = hfs_create_inode(dir, result, *description, *cred, unit, &cap, &inode);
 +
 +	if (err) {
 +		hfs_cap_free(cap);
@@ -5785,6 +6213,7 @@ new file mode 100644
 +static int hfs_create(struct inode *dir, struct dentry *dentry,
 +		      struct file *file, unsigned int flags, umode_t mode)
 +{
++	struct hfs_cleanup_unit *unit = NULL;
 +	struct hfs_cred *cred;
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
@@ -5794,7 +6223,12 @@ new file mode 100644
 +
 +	if (err)
 +		return err;
++	/* et4 (G1): the description's two units (hfs_description_prepare) and
++	 * the PATH token's unit, all charged before CREATE is numbered.
++	 */
 +	err = hfs_description_prepare(HFS_S(dir), false, &description);
++	if (!err)
++		err = hfs_cleanup_reserve_new(HFS_S(dir), 1, &unit);
 +	if (!err)
 +		err = hfs_create_args(&args, dentry, flags, mode);
 +	if (err)
@@ -5802,13 +6236,18 @@ new file mode 100644
 +	err = hfs_call(HFS_S(dir), "CREATE", &args, cred, false, &result);
 +	hfs_buf_free(&args);
 +	if (err == -EEXIST && !(flags & O_EXCL)) {
++		/* The relookup and open charge their own units. */
 +		hfs_json_free(result);
 +		result = NULL;
 +		err = hfs_create_exists(dir, dentry, file);
 +	} else if (!err) {
-+		err = hfs_create_install(dir, dentry, file, result, &description, &cred);
++		err = hfs_create_install(dir, dentry, file, result, &description, &cred, &unit);
 +	}
 +out:
++	/* et4 (P1, P6): an unused token unit and a description that did not
++	 * reach the file (its two units with it).
++	 */
++	hfs_cleanup_reserve_put(unit);
 +	hfs_description_discard(HFS_S(dir), description);
 +	hfs_json_free(result);
 +	hfs_leave(dir, cookie);
@@ -5870,7 +6309,8 @@ new file mode 100644
 +/* Install a committed MKDIR (type S_IFDIR) or SYMLINK (S_IFLNK) result. */
 +static int hfs_namespace_install(struct inode *dir, struct dentry *dentry,
 +				 const char *opcode, umode_t type,
-+				 struct hfs_json *result, struct hfs_cred *cred)
++				 struct hfs_json *result, struct hfs_cred *cred,
++				 struct hfs_cleanup_unit **unit)
 +{
 +	struct hfs_cap *cap = NULL;
 +	struct inode *inode;
@@ -5878,7 +6318,7 @@ new file mode 100644
 +
 +	if (err)
 +		return err;
-+	inode = hfs_inode_get(dir->i_sb, result, "PATH", cred);
++	inode = hfs_inode_get(dir->i_sb, result, "PATH", cred, unit);
 +	if (IS_ERR(inode)) {
 +		hfs_cap_free(cap);
 +		return PTR_ERR(inode);
@@ -5898,6 +6338,7 @@ new file mode 100644
 +static int hfs_namespace(struct inode *dir, struct dentry *dentry,
 +			 const char *opcode, umode_t mode, const char *target)
 +{
++	struct hfs_cleanup_unit *unit = NULL;
 +	struct hfs_cred *cred;
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
@@ -5908,15 +6349,22 @@ new file mode 100644
 +
 +	if (err)
 +		return err;
-+	err = hfs_namespace_args(&args, dentry, mkdir, mode, symlink ? target : NULL);
++	/* et4 (G1): MKDIR and SYMLINK grant a PATH token: charge its unit
++	 * before the call is numbered. UNLINK and RMDIR grant nothing.
++	 */
++	if (mkdir || symlink)
++		err = hfs_cleanup_reserve_new(HFS_S(dir), 1, &unit);
++	if (!err)
++		err = hfs_namespace_args(&args, dentry, mkdir, mode, symlink ? target : NULL);
 +	if (err)
 +		goto out;
 +	err = hfs_call(HFS_S(dir), opcode, &args, cred, false, &result);
 +	hfs_buf_free(&args);
 +	if (!err && (mkdir || symlink))
 +		err = hfs_namespace_install(dir, dentry, opcode,
-+					    mkdir ? S_IFDIR : S_IFLNK, result, cred);
++					    mkdir ? S_IFDIR : S_IFLNK, result, cred, &unit);
 +out:
++	hfs_cleanup_reserve_put(unit); /* et4: P1, P2 */
 +	hfs_json_free(result);
 +	hfs_end(dir, cred, cookie);
 +	return err;
@@ -6713,7 +7161,7 @@ diff --git a/fs/9p/hfs_file.c b/fs/9p/hfs_file.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_file.c
-@@ -0,0 +1,665 @@
+@@ -0,0 +1,713 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Description-bound retained-9p I/O. Advisory locks stay in this kernel mount. */
 +#include <linux/file.h>
@@ -6727,9 +7175,15 @@ new file mode 100644
 +#include <linux/sched/signal.h>
 +#include "hfs.h"
 +
++/* et4 (G1): a description is prepared before its OPEN or CREATE is numbered,
++ * and charges both of its cleanup units then: the first DESCRIPTION_CLOSE's
++ * and DESCRIPTION_RELEASE's. A full lane or claim window refuses the open
++ * with ENOSPC before anything is sent.
++ */
 +int hfs_description_prepare(struct hfs_session *session, bool directory,
 +			    struct hfs_description **out)
 +{
++	struct hfs_cleanup_unit *units[2];
 +	struct hfs_description *description;
 +	u64 bytes = sizeof(*description) + sizeof(struct hfs_cred);
 +	int err;
@@ -6746,6 +7200,11 @@ new file mode 100644
 +					 &description->reservation);
 +	if (err)
 +		goto free;
++	err = hfs_cleanup_reserve_new(session, 2, units);
++	if (err)
++		goto unreserve;
++	description->close_unit = units[0];
++	description->release_unit = units[1];
 +	if (directory) {
 +		description->cursor = kvzalloc(sizeof(*description->cursor), GFP_KERNEL);
 +		if (!description->cursor) {
@@ -6767,6 +7226,8 @@ new file mode 100644
 +	*out = description;
 +	return 0;
 +unreserve:
++	hfs_cleanup_reserve_put(description->close_unit);
++	hfs_cleanup_reserve_put(description->release_unit);
 +	kvfree(description->cursor);
 +	session->provider->unreserve(session, description->reservation);
 +free:
@@ -6774,9 +7235,16 @@ new file mode 100644
 +	return err;
 +}
 +
++/* et4 (P6, P7, P9): a discarded description returns the units it still
++ * holds: both after a failed open or create, the unused CLOSE unit after a
++ * release (the last exiting thread skips hfs_flush), and both at
++ * hfs_session_free for one whose release failed.
++ */
 +void hfs_description_discard(struct hfs_session *session,
 +			     struct hfs_description *description)
 +{
++	struct hfs_cleanup_unit *close_unit, *release_unit;
++
 +	if (!description)
 +		return;
 +	mutex_lock(&session->lock);
@@ -6784,7 +7252,12 @@ new file mode 100644
 +		list_del(&description->list);
 +		session->nr_descriptions--;
 +	}
++	close_unit = description->close_unit;
++	release_unit = description->release_unit;
++	description->close_unit = description->release_unit = NULL;
 +	mutex_unlock(&session->lock);
++	hfs_cleanup_reserve_put(close_unit);
++	hfs_cleanup_reserve_put(release_unit);
 +	hfs_cap_free(description->cap);
 +	hfs_cred_free(description->issuer);
 +	kvfree(description->cursor);
@@ -7042,6 +7515,7 @@ new file mode 100644
 +	struct inode *inode = file_inode(file);
 +	struct hfs_session *session = HFS_S(inode);
 +	struct hfs_description *description = file->private_data;
++	struct hfs_cleanup_unit *unit;
 +	struct hfs_cred *cred;
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
@@ -7063,17 +7537,36 @@ new file mode 100644
 +	err = hfs_capture(session, &init_user_ns, &cred);
 +	if (err)
 +		return err;
++	/* et4 (5.2, D12): the description has one CLOSE unit, for its first
++	 * close. This flush takes it into unit under session->lock (G2), so a
++	 * concurrent flush of a dup'd or forked fd sees NULL and charges the
++	 * cleanup profile fresh (no WARN; a full lane or window then fails only
++	 * close(2) with ENOSPC, no block).
++	 */
 +	mutex_lock(&session->lock);
 +	sequence = session->next_close++;
 +	if (!sequence || !session->next_close)
 +		hfs_session_mark_blocked(session);
++	unit = description->close_unit;
++	description->close_unit = NULL;
 +	mutex_unlock(&session->lock);
 +	err = hfs_args_init(&args);
 +	if (!err) {
 +		hfs_buf_printf(&args, "{\"close_sequence\":%llu,\"description\":", sequence);
 +		hfs_cap_write(&args, description->cap);
 +		hfs_buf_printf(&args, ",\"process\":\"%pUb\"}", &cred->process);
-+		err = hfs_call(session, "DESCRIPTION_CLOSE", &args, cred, true, &result);
++		err = hfs_call_cleanup(session, "DESCRIPTION_CLOSE", &args, cred,
++				       unit ? &unit : NULL, &result);
++	}
++	/* P11: a close refused before numbering gives the unit back (only one
++	 * CLOSE unit exists, so the slot is still NULL); once numbered, the
++	 * request owns it and unit is NULL.
++	 */
++	if (unit) {
++		mutex_lock(&session->lock);
++		WARN_ON_ONCE(description->close_unit);
++		description->close_unit = unit;
++		mutex_unlock(&session->lock);
 +	}
 +	hfs_json_free(result);
 +	hfs_buf_free(&args);
@@ -7102,9 +7595,12 @@ new file mode 100644
 +		hfs_buf_literal(&args, "{\"description\":");
 +		hfs_cap_write(&args, description->cap);
 +		hfs_buf_printf(&args, ",\"release_sequence\":%llu}", sequence);
-+		/* Final fput may run on a worker. Only its issued snapshot is valid. */
-+		err = hfs_call(session, "DESCRIPTION_RELEASE", &args,
-+			       description->issuer, true, &result);
++		/* Final fput may run on a worker. Only its issued snapshot is valid.
++		 * et4: prepaid by the description's RELEASE unit; one refused
++		 * before numbering stays with the retained description (P9).
++		 */
++		err = hfs_call_cleanup(session, "DESCRIPTION_RELEASE", &args,
++				       description->issuer, &description->release_unit, &result);
 +	}
 +	hfs_json_free(result);
 +	hfs_buf_free(&args);

@@ -140,8 +140,9 @@ The unchanged reviewed214 example artifact signs only1MiB of control budget and
 therefore refuses this implementation's staging base. Tests preserve its bytes
 and hash as an insufficient-budget negative and derive a separately signed16MiB
 positive, preserving every original enrollment byte and original signature.
-That positive also raises its 32 reservations/received to 1024/256, above the
-mount slot floor of its four mounts.
+That positive also raises its 32 reservations/received to 2048/512, above the
+mount slot floor of its four mounts (since et4 that floor is 1024/200; the
+earlier 1024/256 would have sat exactly on it, D15).
 
 ### Mount slot floor (`w54`)
 
@@ -151,9 +152,17 @@ ENOSPC before ROOT. After installing the groups, provisioning therefore also
 refuses, with ENOSPC, any budget whose `floor(reservations/2)` or
 `floor(received/2)` cannot hold the credits that stay charged while every local
 mount is bound, bootstrapped and serving one first operation. Per mount this is
-95 (features32767) or 78 (16383) control and 75 ordinary credits, and 15 or 14
-control and 12 ordinary Received slots. Two32767 mounts need reservations ≥380
-and received ≥60. The derivation is in `hfs_controlled_internal.h` and the
+95 (features32767) or 78 (16383) control and 128 ordinary credits, and 15 or 14
+control and 25 ordinary Received slots. The ordinary floor (et4) is the earlier
+75 credits and 12 Received slots, plus the per-mount cleanup overflow pool
+(counted as a full 18-credit, 3-Received owner; the pool is its 17-credit
+package) and five 7-credit, 2-Received cleanup units: PROCESS_EXIT for the
+mount process and for the first operation's process, and a worst-case first
+CREATE's token and two description units. The same mount's claim window then
+holds 7 of its 48 slots (ROOT, the first operation and the five units). Two
+32767 mounts need reservations ≥512 and received ≥100; `runtimeprep` also
+requires 171 MiB of ordinary bytes per mount. The derivation is in
+`hfs_controlled_internal.h` and the
 [guest integration README](../../tools/integration/linux9p/README.md#failed-bind_super-close-and-slot-floor-w54).
 Bytes are not part of this floor; they remain checked at reserve time.
 
@@ -250,16 +259,50 @@ earmarked drain and genuine control families remain funded controls. A caller
 reserved flag cannot select the resource class. The independent cleanup identity
 gate allows exact existing owners to consume preowned ordinary capacity while
 closing or globally saturated, without reopening ordinary Source/target ingress.
+Since `et4` that preowned capacity is concrete for the four cleanup opcodes: the
+unit their object prepaid at grant time (below), so a saturated lane, a blocked
+or delayed RETIRE and a full claim window refuse new grants, never a cleanup.
 
 `hfs_completion.inc` computes simultaneous-phase bounds from actual response,
 token, candidate and private Received/copy sizes. Ordinary phases cover retained
 ALLOCATE/QUERY, required snapshot/caller copies and uncertain carriers; GAP adds
-retained complete GAP/QUERY and its two scratch buffers. View phases cover initial,
+retained complete GAP/QUERY and its two scratch buffers (a cleanup's scratch is
+sized to the cleanup payload cap, below). View phases cover initial,
 current and query owners plus required copies. Admission precharges16 reservation
 slots and3 Received slots for each request/ticket package. Controlled originals
 use4MiB request and1MiB ticket buffer allowances in addition to the computed
 completion package; older profiles retain their16/4MiB allowances. Signed budgets
 are unchanged: insufficient complete capacity refuses before original exposure.
+
+Cleanup profile (`et4`, [design](../design/et4-cleanup-reserves.md)). The four
+cleanup opcodes (DESCRIPTION_CLOSE, DESCRIPTION_RELEASE, FORGET, PROCESS_EXIT)
+use a smaller profile, prepaid or not: a128KiB request allowance (payload cap
+32KiB, command cap payload + context +1024) and a package with its own limit of
+5 slots, 2 of them Received, and a reply cap of context + claim cap +4096 bytes
+(12KiB). Every package now carries a slot limit: it reserves exactly that many
+slot credits and admits no child beyond them, and a definite close walks only
+its own positions. The object that needs the cleanup prepays it when it is
+granted: before a LOOKUP, CREATE, MKDIR or SYMLINK is numbered for its PATH
+token (one unit), before an OPEN or CREATE for its DESCRIPTION (two: the first
+close and the release) and at a process's first capture (one: its
+PROCESS_EXIT). A unit is a request allowance plus a cleanup package (7 slots,
+2 Received, 3MiB) and one slot of the session's claim window; a full lane or
+window refuses the grant with ENOSPC before anything is sent. The cleanup then
+takes its object's unit as its whole request charge, so a full lane cannot
+refuse it. Only a description's first close is prepaid (no callback sees `dup`
+or `fork`); a later close charges the cleanup profile fresh and only that
+`close(2)` can fail. A cleanup ALLOCATE's never-read receipt is freed once
+validated. Rules G1 to G11 of the design hold: prepay, one owner, dedicated,
+no fresh charge at cleanup time, the unit covers the normal path, no
+recursion, returned exactly once, overflow only beyond the normal path,
+conserved lane, one claim per object and the conserved claim window.
+
+Each mount also preowns an ordinary cleanup overflow pool, one ordinary
+package created at superblock binding and closed at session free. A cleanup
+package whose own slot, Received slot or bytes run out (gap resolution, a
+second uncertain exchange, a Received copy) borrows that one child from the
+pool; the borrowed credit returns to the pool. The pool is never a request and
+holds no claim-window slot.
 
 Each actual session separately preowns an event lane and retirement lane at
 superblock binding, before any non-HELLO ingress. The event lane reserves6 Received
@@ -285,7 +328,12 @@ unsigned-receipt verifier limit,8KiB domain/target bounds,4KiB context and fixed
 closed-envelope fields; carrier/raw wire profiles retain their existing limits.
 Closed ALLOCATE/CALL/GAP and earmarked empty-data DRAIN replies carry no full
 credentials/groups or Source receipt and fit context+claim+1024, including the
-complete mapped/native envelope. Other QUERY/view data retain their full profile.
+complete mapped/native envelope. Other QUERY/view data retain their full profile,
+except (`et4`) the four cleanup opcodes' QUERY replies: their result is closed
+(attributes and capacity null, count 0, data empty, no capabilities or entries;
+the guest refuses any other shape) and the whole reply is at most context +
+claim cap + 4096 bytes. A cleanup's GAP scratch is two cleanup payload caps
+(64KiB) instead of two full bodies.
 
 A definite parent reap may return unused completion capacity, while descendants
 keep their actual package and slot charges through independent references. That

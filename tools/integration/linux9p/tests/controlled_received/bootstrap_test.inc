@@ -102,8 +102,8 @@ static unsigned primitive_anon_kills;
 static void kill_anon_super(struct super_block *sb) { (void)sb;primitive_anon_kills++; }
 static void tracepoint_synchronize_unregister(void) {}
 static struct dentry *d_make_root(struct inode *root) { (void)root;abort(); }
-struct inode *hfs_inode_get(struct super_block *sb,struct hfs_json *result,const char *kind,const struct hfs_cred *issuer) {
- (void)sb;(void)result;(void)kind;(void)issuer;abort();
+struct inode *hfs_inode_get(struct super_block *sb,struct hfs_json *result,const char *kind,const struct hfs_cred *issuer,struct hfs_cleanup_unit **unit) {
+ (void)sb;(void)result;(void)kind;(void)issuer;(void)unit;abort();
 }
 int hfs_mmap_bootstrap(struct hfs_session *session,const struct hfs_cred *cred) { (void)session;(void)cred;abort(); }
 #include "super.inc"
@@ -131,6 +131,7 @@ static void failed_bind_kill_sb(struct fixture_session *fixture) {
  struct super_block sb={.s_dev=2000,.s_user_ns=&init_user_ns};
  assert(hfs_fill_super(&sb,session,0)==-ENOSPC);
  assert(!session->control_completion&&!session->retirement_completion&&!session->terminal_completion);
+ assert(!session->cleanup_overflow); /* et4: the pool goes with the lanes */
  /* Every lane credit returned; the consumed identity stays claimed. */
  assert(hfs_controlled_nr_credits==credits&&hfs_controlled_nr_control_credits==control);
  assert(hfs_controlled_nr_received==received&&hfs_controlled_control_used==used);
@@ -146,16 +147,18 @@ static void failed_bind_kill_sb(struct fixture_session *fixture) {
 }
 
 /* Independent oracle of the documented mount floor: per mount 95 (32767) or
- * 78 (16383) control and 75 ordinary credits; 15 or 14 control and 12
- * ordinary Received slots. Provisioning must refuse anything below twice the
- * larger partition and accept exactly that. */
+ * 78 (16383) control and, since et4 (T10), 128 ordinary credits (75 plus
+ * the 18-credit overflow pool allowance and five 7-credit cleanup units);
+ * 15 or 14 control and 25 ordinary Received slots (12 + 3 + 5 x 2).
+ * Provisioning must refuse anything below twice the larger partition and
+ * accept exactly that. */
 static void provision_slot_floor(struct fixture_session *fixture) {
  struct hfs_controlled_registry *registry=hfs_controlled_registry;
  u32 control=0,ordinary=0,control_received=0,ordinary_received=0;
  (void)fixture;
  for(u32 i=0;i<registry->nr_mounts;i++){
   bool terminal=registry->mounts[i]->enrollment.protocol_features==HFS_TERMINAL_FEATURES;
-  control+=terminal?95:78;control_received+=terminal?15:14;ordinary+=75;ordinary_received+=12;
+  control+=terminal?95:78;control_received+=terminal?15:14;ordinary+=128;ordinary_received+=25;
  }
  u32 reservations=2*(control>ordinary?control:ordinary);
  u32 received=2*(control_received>ordinary_received?control_received:ordinary_received);

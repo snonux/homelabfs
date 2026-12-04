@@ -45,6 +45,14 @@ acknowledgement loss, exact retry returns the same protected identity. Changed
 credentials/intent/scope/claim refuse. ALLOCATE uses ordinary cells/workers, so
 it cannot consume the reserved STOP/drain lane.
 
+The guest never holds more than 48 numbered, unretired claims per session,
+counting each unused prepaid cleanup unit as one (`et4`, `HFS_CLAIM_WINDOW`).
+The host keeps at most one claim more than the guest counts, the session's
+bridge snapshot owner, which a RETIRE does not recycle although the guest has
+freed its request. So each domain's host window (`Claims`, and the retained and
+source credit divided by the per-claim credit) must be at least 49;
+`runtimeprep` refuses a spec below that.
+
 After PROCESS_EXIT, ALLOCATE accepts the issuer's already retained exact
 original credential snapshot only for the cleanup shapes CALL accepts from an
 exited issuer (protocol spec, FORGET/DESCRIPTION_RELEASE): FORGET `count=1` of

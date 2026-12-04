@@ -273,12 +273,16 @@ func specRefusals() map[string]func(*Spec) {
 		"runtime bootstrap": func(s *Spec) { s.BootstrapSeconds = 121 },
 		"runtime host":      func(s *Spec) { s.Budget.HostBytes = 2 << 30 },
 		"guest slot floor":  func(s *Spec) { s.Budget.Guest.Reservations = 32 }, // zq3-r3
-		"guest floor - 1":   func(s *Spec) { s.Budget.Guest.Reservations = 379 },
-		"guest received":    func(s *Spec) { s.Budget.Guest.Received = 59 },
+		"guest floor - 1":   func(s *Spec) { s.Budget.Guest.Reservations = 511 },
+		"guest received":    func(s *Spec) { s.Budget.Guest.Received = 99 },
 		"guest control":     func(s *Spec) { s.Budget.Guest.ControlBytes = 128 << 20 }, // zq3-r3
-		"guest ordinary":    func(s *Spec) { s.Budget.Guest.OrdinaryBytes = 128 << 20 },
-		"runtime guest":     func(s *Spec) { s.Budget.Guest.Cookies = 0 },
-		"runtime views":     func(s *Spec) { s.Views.Tickets = 0 },
+		"guest ordinary":    func(s *Spec) { s.Budget.Guest.OrdinaryBytes = 342<<20 - 1 },
+		// et4: the host must hold the guest's 48-claim window plus its
+		// bridge snapshot owner.
+		"claim window 48":  func(s *Spec) { s.Providers.Claims = 48 },
+		"credit window 48": func(s *Spec) { s.Providers.RetainedBytes = 48 * s.Providers.ClaimCreditBytes },
+		"runtime guest":    func(s *Spec) { s.Budget.Guest.Cookies = 0 },
+		"runtime views":    func(s *Spec) { s.Views.Tickets = 0 },
 		// i64: below MinSources every non-read op got NoSpace at run time.
 		"sources zq3-r7":    func(s *Spec) { s.Views.Sources = 2 },
 		"sources floor - 1": func(s *Spec) { s.Views.Sources = viewcontrol.MinSources(sessionCount) - 1 },

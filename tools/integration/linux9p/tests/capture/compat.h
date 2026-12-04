@@ -95,4 +95,26 @@ static unsigned int hfs_retire_generation(void) { return 0; }
 static int hfs_retire_shared(struct hfs_session *session, bool control, unsigned int since) { (void)session;(void)control;(void)since;return -EAGAIN; }
 /* gn4: the failed-retry line; no retry runs here (nothing retires). */
 static void hfs_retire_shared_failed(struct hfs_session *session, bool control, int err) { (void)session;(void)control;(void)err; }
+/* et4: hfs_capture_owned charges a new process's PROCESS_EXIT unit before
+ * the record is published and puts a losing or refused candidate's unit
+ * after processes_lock (P8). These counted fixtures stand in for the unit
+ * charge and put (hfs_session.c): never under the spinlock, and every unit
+ * charged is either on a published record or returned (test_units). */
+struct hfs_cleanup_unit { u64 serial; };
+static atomic_int test_units, test_unit_charges;
+static _Atomic bool test_deny_unit;
+static int hfs_cleanup_reserve_new(struct hfs_session *s, u32 count, struct hfs_cleanup_unit **units)
+{
+ (void)s;assert(!spin_depth);
+ for(u32 i=0;i<count;i++)units[i]=NULL;
+ if(atomic_load(&test_deny_unit))return -ENOSPC;
+ for(u32 i=0;i<count;i++){units[i]=malloc(sizeof(*units[i]));assert(units[i]);units[i]->serial=(u64)atomic_fetch_add(&test_unit_charges,1);atomic_fetch_add(&test_units,1);}
+ return 0;
+}
+static void hfs_cleanup_reserve_put(struct hfs_cleanup_unit *unit)
+{
+ assert(!spin_depth);
+ if(!unit)return;
+ free(unit);assert(atomic_fetch_sub(&test_units,1)>0);
+}
 #endif

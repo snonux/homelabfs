@@ -36,7 +36,7 @@ static void clean(struct hfs_session *s)
  struct hfs_process *p,*next;
  hfs_view_tickets_destroy(s);
  list_for_each_entry_safe(p,next,&s->processes,list) {
-  list_del(&p->list);hfs_cred_free(p->last);put_pid(p->pid);unreserve(s,p->reservation);free(p);
+  list_del(&p->list);hfs_cred_free(p->last);put_pid(p->pid);hfs_cleanup_reserve_put(p->exit_unit);unreserve(s,p->reservation);free(p);
  }
 }
 static void init(struct hfs_session *s)
@@ -129,6 +129,8 @@ int main(void)
  for(int i=0;i<8;i++) {args[i]=(struct concurrent){&s,&pid,&base,0,NULL};assert(!pthread_create(&threads[i],NULL,thread,&args[i]));}
  for(int i=0;i<8;i++) {assert(!pthread_join(threads[i],NULL));assert(args[i].revision==1);}
  assert(s.nr_processes==1 && atomic_load(&credits)==1);
+ /* et4 (P8): every losing candidate returned its unit; the record keeps one. */
+ assert(atomic_load(&test_units)==1&&hfs_process_find(&s,&pid)->exit_unit);
  args[0]=(struct concurrent){&s,&pid,&base,0,NULL};args[1]=(struct concurrent){&s,&pid,&other,0,NULL};
  for(int i=0;i<2;i++)assert(!pthread_create(&threads[i],NULL,thread_once,&args[i]));
  for(int i=0;i<2;i++)assert(!pthread_join(threads[i],NULL));
@@ -140,6 +142,15 @@ int main(void)
  init(&s);test_current=&task;task.cred=task.real=&base;atomic_store(&deny_credit,1);
  assert(hfs_capture(&s,&init_user_ns,&out)==-ENOSPC && !out && !s.nr_processes);atomic_store(&deny_credit,0);
  assert(!atomic_load(&credits) && atomic_load(&base.refs)==1 && atomic_load(&pid.refs)==1);
+ /* et4 (G1): a new process whose PROCESS_EXIT unit does not fit is refused
+  * with ENOSPC, nothing published and its record credit returned. */
+ atomic_store(&test_deny_unit,true);
+ assert(hfs_capture(&s,&init_user_ns,&out)==-ENOSPC && !out && !s.nr_processes);atomic_store(&test_deny_unit,false);
+ assert(!atomic_load(&credits) && !atomic_load(&test_units) && atomic_load(&pid.refs)==1);
+ /* A process already recorded needs no unit for its later captures. */
+ out=capture(&s,&base);hfs_cred_free(out);atomic_store(&test_deny_unit,true);
+ out=capture(&s,&base);hfs_cred_free(out);atomic_store(&test_deny_unit,false);
+ assert(atomic_load(&test_units)==1);clean(&s);assert(!atomic_load(&test_units)&&!atomic_load(&credits));
  puts("PASS: actual stable capture4100 repeats+ticket families, numeric/group/namespace/idmap changes, A-B-A, immutable historical grants, concurrent captures, credits/refs/errors; no running-kernel identity proof");
  return 0;
 }
