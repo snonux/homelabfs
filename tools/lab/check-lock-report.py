@@ -13,9 +13,16 @@ advice to the operator and blocks no later command (lq4).
 The names and rules below repeat the probe's on purpose: the checker must not
 accept whatever a changed probe happens to write, so it imports nothing from
 it. The tests compare the two, and use real reports.
+
+For exit 0 and 10 the events must follow STREAM, the probe's own order (9r4
+review round 2). A pass is all of it. A failure is a cut of it, plus at most
+one final reply that does not fit, and its first error must be one that the
+probe's code at that cut can raise.
 """
 import json
+import os
 import re
+import stat
 import sys
 
 MAX_REPORT = 65536
@@ -23,13 +30,130 @@ CHECKS = ["posix-conflict-disjoint-getlk", "posix-blocking-wakeup", "posix-close
           "posix-exit-cleanup", "flock-conflict", "flock-blocking-wakeup",
           "flock-dup-and-unrelated-close-retain", "flock-final-description-close",
           "flock-exit-cleanup", "flock-shared-shared-exclusive-conflict"]
-# Each case in order: the fewest and most checks that can have passed, and the
-# fewest and most workers that can have started, while it is the last case.
-CASES = [("posix-setup", 0, 0, 0, 2), ("posix-nonblocking", 0, 1, 2, 2),
-         ("posix-blocking", 1, 2, 2, 2), ("posix-lifetime", 2, 4, 2, 2),
-         ("flock-setup", 4, 4, 2, 4), ("flock-nonblocking", 4, 5, 4, 4),
-         ("flock-blocking", 5, 6, 4, 4), ("flock-lifetime", 6, 9, 4, 4),
-         ("flock-shared", 9, 10, 4, 4)]
+# The two families, in order: (family, contender role, holder role).
+FAMILIES = (("posix", 0, 1), ("flock", 2, 3))
+CONFLICT_ERRNOS = (11, 13)  # EAGAIN or EACCES, as Fixture.conflict accepts
+F_WRLCK = 1  # Linux x86_64, as the probe's check_abi requires
+
+
+def build_stream():
+    """Every step of a passing run, in the order guest-lock-probe.py makes them.
+
+    Each step is (kind, name, role, ops). kind is case, reply, wait, start,
+    pass or end. role numbers the workers: contender then holder of posix,
+    then of flock. ops are the error classes (ERRORS) of the code that runs
+    just before the step: Fixture.run, family, nonblocking_and_blocking,
+    wait_then_release, lifetime, flock_shared and Child.exit.
+    """
+    steps = []
+
+    def add(kind, name=None, role=None, ops=""):
+        steps.append((kind, name, role, ops))
+    for family, c, h in FAMILIES:
+        posix = family == "posix"
+        conflict, blocking, first, second, cleanup = (CHECKS[:4] + [None] if posix else CHECKS[4:9])[:5]
+        add("case", family + "-setup", ops="AD" if posix else "XD")
+        add("reply", "ready", c, "FKP")
+        add("reply", "ready", h, "KP")
+        add("case", family + "-nonblocking", ops="D")
+        add("start", conflict)
+        add("reply", "errno", c, "LP")
+        if posix:
+            for name in ("acquired", "unlocked", "getlk"):
+                add("reply", name, c, "P")
+        add("pass", conflict)
+        add("case", family + "-blocking", ops="D")
+        add("start", blocking)
+        add("reply", "entering-wait", c, "P")
+        add("wait", None, c, "W")
+        add("reply", "acquired", c, "RLP")
+        add("reply", "unlocked", c, "P")
+        add("pass", blocking)
+        add("case", family + "-lifetime", ops="D")
+        add("start", first)
+        add("reply", "acquired", h, "P")
+        if posix:
+            for role, name in ((h, "closed-other"), (c, "acquired"), (c, "unlocked")):
+                add("reply", name, role, "P")
+            add("pass", first)
+            add("start", second)
+            add("reply", "acquired", h, "P")
+            cleanup = second
+        else:
+            for role, name in ((h, "duplicated"), (h, "closed-original"), (c, "errno"),
+                               (h, "closed-other"), (c, "errno")):
+                add("reply", name, role, "P")
+            add("pass", first)
+            add("start", second)
+            for role, name in ((h, "closed-final"), (c, "acquired"), (c, "unlocked")):
+                add("reply", name, role, "P")
+            add("pass", second)
+            add("start", cleanup)
+            add("reply", "reopened", h, "P")
+            add("reply", "acquired", h, "P")
+        add("reply", "acquired", c, "XP")  # after the holder's exit
+        add("reply", "unlocked", c, "P")
+        add("pass", cleanup)
+    add("case", "flock-shared", ops="D")
+    add("start", CHECKS[9])
+    add("reply", "acquired", 2, "LP")  # after the parent's shared lock
+    add("reply", "errno", 2, "P")
+    add("reply", "unlocked", 2, "P")
+    add("pass", CHECKS[9], ops="L")  # after the parent's unlock
+    add("end", ops="X")  # the contender's exit
+    return steps
+
+
+STREAM = build_stream()
+# Child.exit reaps a worker in the code before each X step: the posix holder,
+# the posix contender, the flock holder, then the flock contender.
+EXITS = dict(zip((1, 0, 3, 2), [i for i, step in enumerate(STREAM) if "X" in step[3]]))
+SIGNAL_ERRORS = {"TimeoutError: entrypoint deadline", "InterruptedError: entrypoint terminated",
+                 "KeyboardInterrupt: entrypoint interrupted"}
+OS_ERRORS = {"OSError", "BlockingIOError", "ChildProcessError", "ConnectionError",
+             "BrokenPipeError", "ConnectionAbortedError", "ConnectionRefusedError",
+             "ConnectionResetError", "FileExistsError", "FileNotFoundError", "InterruptedError",
+             "IsADirectoryError", "NotADirectoryError", "PermissionError", "ProcessLookupError",
+             "TimeoutError"}
+# What send, recv and select on the worker socket can raise.
+SOCKET_ERRORS = {"OSError", "BrokenPipeError", "ConnectionError", "ConnectionAbortedError",
+                 "ConnectionRefusedError", "ConnectionResetError", "InterruptedError"}
+PROTOCOL_ERRORS = {"TimeoutError: child protocol deadline", "Refused: incomplete child protocol",
+                   "Refused: oversized child response",
+                   "Refused: child PID/inode/open evidence differs"}
+WAIT_ERRORS = {"Refused: kernel lock evidence exceeds bound",
+               "Refused: unexpected kernel waiter type/range/PID",
+               "Refused: kernel waiter inode differs",
+               "TimeoutError: no kernel entered-wait evidence"}
+VALUE_ERRORS = {"errno": "Refused: unexpected conflict errno",
+                "getlk": "Refused: GETLK failed conflicting type/range/PID oracle"}
+
+
+def raised(error, names):
+    """Is error a failed system call's, of one of these classes?
+
+    Those always read "[Errno N] ...". The probe's own TimeoutError and
+    InterruptedError texts do not, so they cannot pass for one.
+    """
+    name, _, text = error.partition(": ")
+    return name in names and re.match(r"\[Errno [0-9]+\] ", text) is not None
+
+
+# The errors each kind of code can raise, by the letters STREAM uses.
+ERRORS = {
+    "A": lambda e: e in ("TimeoutError: admission exhausted approved overall budget",
+                         "Refused: unsupported Linux x86_64 native struct flock ABI")
+    or raised(e, OS_ERRORS),  # check_abi, the leaf's mkdir and open
+    "D": lambda e: e == "TimeoutError: overall fixture deadline",  # begin
+    "F": lambda e: raised(e, OS_ERRORS),  # the lock file's open and fstat
+    "K": lambda e: raised(e, OS_ERRORS),  # socketpair and fork
+    "L": lambda e: raised(e, OS_ERRORS),  # the parent's own lock calls
+    "P": lambda e: e in PROTOCOL_ERRORS or raised(e, SOCKET_ERRORS),  # one command and reply
+    "W": lambda e: e in WAIT_ERRORS or e in PROTOCOL_ERRORS or raised(e, OS_ERRORS),
+    "R": lambda e: e == "Refused: wait completed before release",
+    "X": lambda e: e == "Refused: child did not exit cleanly"
+    or raised(e, SOCKET_ERRORS | {"ChildProcessError"}),  # send exit, then waitpid
+}
 KEYS = {"protocol", "scope", "passed", "outcome", "exit_code", "error", "errors", "crashes",
         "close_errors", "checks", "check_unfinished", "checks_not_run", "events",
         "child_cleanup", "uncertain_children", "unanswered_workers", "preserved_leaf",
@@ -63,8 +187,22 @@ def require(condition, reason):
 
 
 def read(path, limit):
-    with open(path, "rb") as stream:
-        data = stream.read(limit + 1)
+    """Read a regular file only: a FIFO or device could block or never end.
+
+    The type is checked before the open. If the path changes in between, the
+    open still cannot wait for a writer, and the read stays bounded.
+    """
+    require(stat.S_ISREG(os.stat(path).st_mode), "not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        data = b""
+        while len(data) <= limit:
+            chunk = os.read(fd, limit + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
     require(len(data) <= limit, "over %d bytes" % limit)
     return data
 
@@ -159,16 +297,21 @@ def check_evidence(report):
     require(isinstance(report["limits"], dict) and report["limits"] == LIMITS
             and all(type(v) is int for v in report["limits"].values()), "wrong limits")
     workers = check_cleanup(report["child_cleanup"])
-    cases, ready, waits = check_events(report["events"], workers)
-    check_progress(report, cases, workers, ready)
-    check_setup(report, cases)
+    check_events(report["events"], workers)
+    check_setup(report)
+    if report["transport_observed"] is None:
+        # Admission did not finish, so there is no fixture: nothing ran.
+        require(report["events"] == [] and workers == {} and report["checks"] == []
+                and report["check_unfinished"] is None, "work without admission")
+        return
+    roles = check_stream(report, workers)
     if report["passed"]:
         require(len(workers) == 4 and all(w == {"stopped": False, "status": 0}
-                                          for w in workers.values()) and waits == 2,
-                "a pass needs four clean workers and two kernel waits")
+                                          for w in workers.values()),
+                "a pass needs four clean workers")
     for pid, worker in workers.items():
-        require(worker_end(worker["status"], worker["stopped"]) != "stopped" or pid in ready,
-                "a worker was stopped before it was ready")
+        require(worker_end(worker["status"], worker["stopped"]) != "stopped"
+                or pid in roles.values(), "a worker was stopped before it was ready")
 
 
 def check_cleanup(entries):
@@ -194,16 +337,14 @@ def check_cleanup(entries):
 
 
 def check_events(events, workers):
-    """Check each event's shape; return the cases, ready PIDs and wait count."""
+    """Check each event's shape; worker-failed must fit its worker's status."""
     require(isinstance(events, list), "events is not a list")
-    cases, ready, waits = [], [], 0
     for event in events:
         require(isinstance(event, dict), "an event is not an object")
         if set(event) == {"case"}:
-            cases.append(event["case"])
+            require(isinstance(event["case"], str), "bad case")
         elif set(event) == {"kernel_wait"}:
             require(isinstance(event["kernel_wait"], str), "bad kernel_wait")
-            waits += 1
         else:
             require(is_int(event.get("pid"), 1) and event["pid"] in workers,
                     "an event from an unknown worker")
@@ -214,11 +355,6 @@ def check_events(events, workers):
                         "a worker failure that does not fit")
             else:
                 check_reply(event)
-                if event["event"] == "ready":
-                    ready.append(event["pid"])
-    require(cases == [case[0] for case in CASES[:len(cases)]], "the cases are out of order")
-    require(len(set(ready)) == len(ready), "a worker was ready twice")
-    return cases, ready, waits
 
 
 def check_reply(event):
@@ -237,23 +373,139 @@ def check_reply(event):
                 and all(type(v) is int for v in result.values()), "bad getlk result")
 
 
-def check_progress(report, cases, workers, ready):
-    """Require checks and workers that the last case that began allows."""
-    _, least, most, fewest, limit = CASES[len(cases) - 1] if cases else ("", 0, 0, 0, 0)
-    passed = len(report["checks"])
-    require(least <= passed <= most, "the cases do not fit the passed checks")
-    require(report["check_unfinished"] is None or passed < most,
-            "the cases do not fit the unfinished check")
-    require(fewest <= len(workers) <= limit, "the cases do not fit the workers")
-    # Past setup, every worker has been ready.
-    require(fewest <= len(ready) <= len(workers), "the cases do not fit the ready workers")
-    if not report["passed"] and report["errors"][0].startswith("Refused: expected "):
-        require(report["check_unfinished"] is not None
-                or report["errors"][0].startswith("Refused: expected ready"),
-                "a check's wrong reply without an unfinished check")
+def check_stream(report, workers):
+    """Match the events to STREAM; return the workers by role.
+
+    The run stopped at a cut: the steps before it ran, and the first error
+    came from the code just before the step at the cut, or from a signal.
+    Start and pass markers after the last event may or may not have run.
+    """
+    events = [e for e in report["events"] if e.get("event") != "worker-failed"]
+    roles, identity, position, misfit = {}, {}, 0, None
+    for number, event in enumerate(events):
+        position = next_event_step(position)
+        fit = step_fits(STREAM[position], event, roles, identity, workers)
+        require(fit == "match" or (fit in ("name", "value") and number == len(events) - 1),
+                "the events do not follow the probe's order")
+        if fit != "match":
+            misfit = (fit, STREAM[position])
+            break
+        position += 1
+    cuts = [position] if misfit else range(position, next_event_step(position) + 1)
+    require(any(cut_fits(report, cut, misfit) for cut in cuts),
+            "the checks and errors do not fit where the events stop")
+    check_workers(workers, roles, position, misfit)
+    return roles
 
 
-def check_setup(report, cases):
+def next_event_step(position):
+    """The first step from position on that is not a start or pass marker."""
+    while STREAM[position][0] in ("start", "pass"):
+        position += 1
+    return position
+
+
+def step_fits(step, event, roles, identity, workers):
+    """match, or how the event does not fit this step: name, value or None."""
+    kind, name, role, _ = step
+    if kind == "case":
+        return "match" if event == {"case": name} else None
+    if kind == "end":
+        return None
+    family = role // 2
+    if kind == "wait" and "kernel_wait" in event:
+        return "match" if kernel_wait_fits(event, roles.get(role), identity.get(family),
+                                           family) else None
+    if "pid" not in event:
+        return None
+    if kind == "wait":
+        # Fixture.wait_then_release reads a reply that nobody sends.
+        expected, name = roles.get(role), "must-remain-blocked"
+    elif name == "ready":
+        expected = event["pid"] if event["pid"] not in roles.values() else None
+    else:
+        expected = roles.get(role)
+    # Child.next_reply refuses another PID or inode before it records the reply.
+    mine = (event["dev"], event["ino"])
+    if (event["pid"] != expected or identity.get(family, mine) != mine
+            or identity.get(1 - family) == mine):
+        return None
+    roles[role], identity[family] = event["pid"], mine
+    if event["event"] != name:
+        return "name"
+    if name == "errno" and event["errno"] not in CONFLICT_ERRNOS:
+        return "value"
+    if name == "getlk" and not getlk_fits(event["result"], workers):
+        return "value"
+    return "match"
+
+
+def getlk_fits(result, workers):
+    """The parent's own write lock on bytes 0-7, as nonblocking_and_blocking demands."""
+    return (result == {"type": F_WRLCK, "whence": 0, "start": 0, "length": 8, "pid": result["pid"]}
+            and result["pid"] > 0 and result["pid"] not in workers)
+
+
+def makedev(major, minor):
+    """os.makedev for Linux."""
+    return ((major & 0xfff) << 8) | ((major & ~0xfff) << 32) | (minor & 0xff) | ((minor & ~0xff) << 12)
+
+
+def kernel_wait_fits(event, pid, identity, family):
+    """One /proc/locks line of this contender waiting, as waiter_record accepts it."""
+    fields = event["kernel_wait"].split()
+    if pid is None or identity is None or "->" not in fields:
+        return False
+    index = fields.index("->")
+    if len(fields) < index + 8:
+        return False
+    inode = fields[index + 5].split(":")
+    try:
+        found = (makedev(int(inode[0], 16), int(inode[1], 16)), int(inode[2]))
+    except (ValueError, IndexError):
+        return False
+    return (len(inode) == 3 and found == identity and fields[index + 4] == str(pid)
+            and fields[index + 1] in ({"POSIX"} if family == 0 else {"FLOCK", "POSIX"})
+            and fields[index + 2:index + 4] == ["ADVISORY", "WRITE"]
+            and fields[index + 6:index + 8] == ["0", "7" if family == 0 else "EOF"])
+
+
+def cut_fits(report, cut, misfit):
+    """Do the checks, the unfinished check and the first error fit a stop at cut?"""
+    passes = [step[1] for step in STREAM[:cut] if step[0] == "pass"]
+    starts = [step[1] for step in STREAM[:cut] if step[0] == "start"]
+    unfinished = starts[-1] if starts and starts[-1] not in passes else None
+    if report["checks"] != passes or report["check_unfinished"] != unfinished:
+        return False
+    if report["passed"]:
+        return misfit is None  # all ten checks: only the very end has them
+    error = report["errors"][0]
+    if misfit is not None:
+        fit, step = misfit
+        if fit == "value":
+            return error == VALUE_ERRORS[step[1]]
+        expected = "must-remain-blocked" if step[0] == "wait" else step[1]
+        return error.startswith("Refused: expected %s, received " % expected)
+    return error in SIGNAL_ERRORS or any(ERRORS[op](error) for op in STREAM[cut][3])
+
+
+def check_workers(workers, roles, position, misfit):
+    """Every worker has a role, except one forked worker whose ready is next.
+
+    A worker that Child.exit reaped before the events went on exited cleanly:
+    its exit step matched, or a reply that did not fit came in its place.
+    """
+    unseen = set(workers) - set(roles.values())
+    step = STREAM[next_event_step(position)]
+    require(not unseen or (len(unseen) == 1 and misfit is None and step[1] == "ready"
+                           and step[2] not in roles), "a worker that the events do not show")
+    for role, pid in roles.items():
+        if position > EXITS[role] or (misfit and position == EXITS[role]):
+            require(workers[pid] == {"stopped": False, "status": 0},
+                    "a worker that exited did not exit cleanly")
+
+
+def check_setup(report):
     """Require a transport and leaf that fit how far the run got."""
     transport, leaf = report["transport_observed"], report["preserved_leaf"]
     if transport is not None:
@@ -268,7 +520,7 @@ def check_setup(report, cases):
                              and re.fullmatch(r"hfs-lock-[A-Za-z0-9][A-Za-z0-9_-]{0,47}", leaf)),
             "bad preserved_leaf")
     require(transport is not None or leaf is None, "a leaf without a transport")
-    require(not cases or leaf is not None, "cases without a leaf")
+    require(leaf is not None or not report["events"], "events without a leaf")
 
 
 def main():

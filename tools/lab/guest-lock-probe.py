@@ -478,7 +478,9 @@ class Child:
         self.sock = self.peer = self.pid = self.status = None
         self.reaped = self.stopped = False
         # True while a TERM could hide this worker's result: before ready (it
-        # closes what it inherited) and while a command has no final reply.
+        # closes what it inherited) and while a command has no reply. Since
+        # review round 2 (Paul's decision), entering-wait counts as the reply:
+        # a worker waiting for its lock makes no close and has answered.
         self.unanswered = True
         parent_pid, status = os.getpid(), WORKER_CRASHED
         try:
@@ -572,8 +574,7 @@ class Child:
         if event.get("pid") != self.pid or {k: event.get(k) for k in ("dev", "ino")} != self.fixture.file_identity or event.get("independent_open") is not True:
             raise Refused("child PID/inode/open evidence differs")
         self.fixture.events.append(event)
-        # entering-wait only announces a blocking lock; its reply comes later.
-        self.unanswered = event.get("event") == "entering-wait"
+        self.unanswered = False
         if event.get("event") != expected:
             raise Refused("expected " + expected + ", received " + str(event))
         return event
@@ -878,7 +879,11 @@ class Fixture:
                 if child.reaped and worker_end(child.status, child.stopped) == how]
 
     def unanswered_workers(self):
-        """Workers that our TERM ended while it could hide their result."""
+        """Workers that our TERM ended before ready or inside a command.
+
+        A worker that was waiting for its lock (its last reply entering-wait)
+        is not one of them: it has answered and makes no close.
+        """
         return [child.pid for child in self.ended("stopped") if child.unanswered]
 
     def worker_crashes(self):

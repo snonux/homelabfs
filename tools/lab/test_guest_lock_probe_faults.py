@@ -344,9 +344,9 @@ fcntl.lockf = lockf
             with self.subTest(signal=signum):
                 run = self.fault_run(self.SWALLOW % (signum, True))
                 self.assertIn("swallowed", self.log.read_text())
-                # Only 20 for the checker: the alarm comes while a worker
-                # waits for its lock, so its reply is lost.
-                self.assertEqual(self.outcome(run)[:2], (10, 20), self.outcome(run))
+                # The alarm comes while a worker waits for its lock. Since
+                # review round 2 (Paul's decision), that worker has answered.
+                self.assertEqual(self.outcome(run)[:2], (10, 10), self.outcome(run))
                 self.assertIn("TimeoutError: entrypoint deadline", json.loads(run[1])["errors"])
                 self.assertLess(len(json.loads(run[1])["checks"]), len(CHECKS))
 

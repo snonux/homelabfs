@@ -95,7 +95,7 @@ Every full report has the same fields, even when setup fails:
 - `uncertain_children` lists workers that were not reaped. One may still be
   using the mount.
 - `unanswered_workers` lists reaped workers that cleanup's TERM ended before
-  they were ready, or while a command had no final reply.
+  they were ready, or while a command had no reply. `entering-wait` is a reply.
 - `transport_observed` is null if admission did not finish.
 
 **Workers.** A worker sends each failed close to the parent. If it then fails
@@ -114,10 +114,14 @@ Its messages and the parent's own record decide:
 - It was ready and had answered every command: nothing is outstanding. Its
   closes after ready happen only inside commands, so none is unknown. It can
   be part of an ordinary exit 10.
-- It was not ready, or a command had no final reply: its result is lost. The
-  probe still exits 10, but the PID is in `unanswered_workers` and the checker
-  returns 20. This includes a worker that hangs until a deadline, and one
-  waiting for its lock when a signal comes or the blocking check fails.
+- It was waiting for its lock: its last reply is `entering-wait`. Since review
+  round 2 this counts as answered (Paul's decision): a blocked lock makes no
+  close. So a signal, a deadline or missing kernel wait evidence during the
+  blocking check is an ordinary exit 10, as before 9r4.
+- It was not ready, or a command had no reply: its result is lost. The probe
+  still exits 10, but the PID is in `unanswered_workers` and the checker
+  returns 20. This includes a worker that hangs in any other command until a
+  deadline.
 
 A report over the bound, or one that cannot be built, is replaced by a smaller
 one with a `report_problem`. It keeps the checks and the first errors, and
@@ -135,6 +139,23 @@ are deferred over the request's validation, because `os.path.realpath` ignores
 `OSError`. From cleanup on, all three are ignored. An ignored SIGINT stays
 ignored. Other signals keep their defaults and can end the probe without a
 report.
+
+**The checker's event rules (review round 2).** For exit 0 and 10, the
+events must follow the probe's own order, written out as `STREAM` in
+[`check-lock-report.py`](../../tools/lab/check-lock-report.py) from the code of
+`Fixture`, `Child` and `wait_then_release`. Workers are named by their role
+(contender and holder of each family), not by PID. A pass is the whole order:
+every reply with the right worker, the conflict errno 11 or 13, the exact
+GETLK result (a write lock on bytes 0-7 held by a PID that is no worker), one
+inode per family, two different families, and each family's `/proc/locks`
+waiter line for its contender and inode. An exit-10 report is a cut of that
+order, plus at most one final reply that does not fit: a wrong reply or a
+wrong value from the worker the probe was reading. Its first error must be
+one the probe's code at the cut can raise, or a signal, and the passed checks
+and the unfinished check must be those of the cut. A waiting worker that does
+not fit, for example one with a later reply, no `entering-wait` or a crash
+status, is rejected. The checker reads only regular files, so a FIFO or a
+device cannot block or flood it.
 
 **Not guaranteed:**
 
@@ -167,7 +188,7 @@ line inside `bash -c '...'`, so it must not contain a single quote.
 
 ```bash
 # ==== BEGIN T6 lock probe (run the line on its own) ====
-if n="$E/t6-lock" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py" < "$E/lock-m0.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; }; then cat "$n.verdict" "$n.check"; else echo "T6 UNCERTAIN: its results were not saved; never run it again"; fi; else echo "T6 NOT STARTED, no verdict: could not claim its files; never run it again"; fi
+if n="$E/t6-lock" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py" < "$E/lock-m0.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; } && [ -f "$n.verdict" ] && [ ! -L "$n.verdict" ] && v=$(head -c 16384 "$n.verdict") && case $rc in 0) [[ $v == "{"*"\"verdict\": \"pass\"}" ]];; 10) [[ $v == "{"*"\"verdict\": \"fail\"}" ]];; *) true;; esac; then printf "%s\nrc=%s\n" "$v" "$rc"; else echo "T6 UNCERTAIN: its results were not saved or do not agree; never run it again"; fi; else echo "T6 NOT STARTED, no verdict: could not claim its files; never run it again"; fi
 # ==== END T6 lock probe ====
 ```
 
@@ -187,6 +208,10 @@ on the files that same line created.
   fails or a signal kills the probe. No `tee` is involved, so no other status
   can replace it. The report must be exactly the probe's output: the checker
   rejects any extra byte, and ssh and the redirection add none.
+- **Display:** the line prints at most 16 KiB of the saved verdict, and only
+  from a regular file that is not a link. It prints `rc=0` or `rc=10` only
+  with the checker's own complete verdict line that says `pass` or `fail`.
+  An empty, cut-off or disagreeing verdict prints `UNCERTAIN` instead.
 - **Interrupted:** the line's own shell runs every step. If that shell dies,
   the status, verdict and check files stay empty, even if ssh lives on and
   finishes the report. If only a shell outside it dies, it can still finish
@@ -201,16 +226,19 @@ the run log has none, or they differ, T6 is uncertain.
 |---|---|---|
 | `rc=0` | pass | T7 |
 | `rc=10` | fail: an exact, valid exit-10 report; record its `error` | the existing rule: it does not block T7 |
-| `rc=20` | **uncertain:** a probe crash, a close error, a cut-down report, or an exit 10 with a worker that was not reaped or not answered | stop, see below |
-| `rc=21` | **uncertain:** the report or status is missing, empty, cut off, invalid or contradictory | stop, see below |
+| `rc=20` | **uncertain:** a probe crash, a close error, a cut-down report, or an exit 10 with a worker that was not reaped or did not answer a command | stop, see below |
+| `rc=21` | **uncertain:** the report or status is missing, empty, cut off, invalid or contradictory, or its events are not a run the probe can make | stop, see below |
 | another `rc` | **uncertain:** the checker itself failed | stop, see below |
-| `T6 UNCERTAIN` | **uncertain:** the probe may have run, but its results were not saved | stop, see below |
+| `T6 UNCERTAIN` | **uncertain:** the probe may have run, but its results were not saved, or the saved verdict does not agree with `rc` | stop, see below |
 | `T6 NOT STARTED` | **not a verdict.** The first run's valid verdict, if there is one, still counts. Otherwise T6 is uncertain | if uncertain, stop, see below |
 | nothing, or the line was interrupted | **uncertain** | stop, see below |
 
 `rc=10` covers deadlines and handled signals only if the report is exact and
 valid, every worker that started was reaped, there was no crash or close
-error, and no result was lost.
+error, and no result was lost. A worker that cleanup's TERM ended while it
+waited for its lock has answered (Paul's decision in review round 2), so a run
+that ends that way, after a deadline, a handled signal or missing kernel wait
+evidence, is an ordinary `rc=10`, and T7 can run, as before 9r4.
 
 Files from an earlier or interrupted run are never a result. **Never run T6
 again, for any of these results**, and never delete or rename its files to get
@@ -229,7 +257,7 @@ files:
 
 ```bash
 # ==== BEGIN T8 lock refusal (run the line on its own) ====
-if n="$E/t8-lock-refusal" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py" < "$E/lock-m1-t8.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; }; then cat "$n.verdict" "$n.check"; else echo "T8 probe UNCERTAIN: its results were not saved; never run it again"; fi; else echo "T8 probe NOT STARTED, no verdict: could not claim its files; never run it again"; fi
+if n="$E/t8-lock-refusal" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-RUN_ID-tools/guest-lock-probe.py" < "$E/lock-m1-t8.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; } && [ -f "$n.verdict" ] && [ ! -L "$n.verdict" ] && v=$(head -c 16384 "$n.verdict") && case $rc in 0) [[ $v == "{"*"\"verdict\": \"pass\"}" ]];; 10) [[ $v == "{"*"\"verdict\": \"fail\"}" ]];; *) true;; esac; then printf "%s\nrc=%s\n" "$v" "$rc"; else echo "T8 probe UNCERTAIN: its results were not saved or do not agree; never run it again"; fi; else echo "T8 probe NOT STARTED, no verdict: could not claim its files; never run it again"; fi
 # ==== END T8 lock refusal ====
 ```
 

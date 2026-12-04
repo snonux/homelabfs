@@ -836,7 +836,8 @@ and for T8's refusal probe. Each line claims new files, saves the probe's own
 status and checks the whole report. Only the run that started the probe can
 give a verdict. A refused start is not one, and T6 is never rerun. Only an
 exact, valid exit-10 report is a fail that does not block T7. Every worker must
-have been reaped and no result lost. A crash, a failed close, or a missing,
+have been reaped and no result lost; a worker that was waiting for its lock
+has answered (Paul's decision in review round 2). A crash, a failed close, or a missing,
 invalid or contradictory report makes T6 **uncertain**, as does an interrupted
 line: T7, T9-T11 and T8 are unrun, and the sheet goes to its existing failure
 rule and Phase 11. These checks advise the operator and do not stop a later

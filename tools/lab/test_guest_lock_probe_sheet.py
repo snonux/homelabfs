@@ -242,6 +242,62 @@ class CompletedRunTests(SheetRun):
                     self.prepare(step, "cat %s" % self.payload, checkout=checkout)
                     self.assertIn("rc=%d\n" % rc, self.start())
 
+    def fake_checker(self, body):
+        checkout = self.base / "checkout"
+        (checkout / "tools" / "lab").mkdir(parents=True, exist_ok=True)
+        (checkout / "tools" / "lab" / "check-lock-report.py").write_text(body + "\n")
+        return checkout
+
+    def test_rc_counts_only_with_its_own_verdict(self):
+        """An empty or disagreeing verdict never shows rc=0 or rc=10."""
+        self.payload.write_bytes(self.real_report())
+        for label, body in (
+                ("silent pass", "pass"),
+                ("silent fail", "raise SystemExit(10)"),
+                ("fail verdict, rc 0", "print('{\"verdict\": \"fail\"}')"),
+                ("pass verdict, rc 10", "print('{\"verdict\": \"pass\"}'); raise SystemExit(10)"),
+                ("cut-off pass verdict", "import sys; sys.stdout.write('{\"verdict\": \"pa')")):
+            for step in STEPS:
+                with self.subTest(step=step, checker=label):
+                    self.prepare(step, "cat %s" % self.payload, checkout=self.fake_checker(body))
+                    output = self.start()
+                    self.assert_uncertain(output)
+                    self.assertIn("UNCERTAIN", output)
+
+    def test_checker_output_is_shown_bounded_and_only_from_a_plain_file(self):
+        self.payload.write_bytes(self.real_report())
+        good = self.base / "good-verdict"
+        good.write_text('{"verdict": "pass"}\n')
+        for label, body in (
+                ("huge verdict", "import sys; sys.stdout.write('{' + ' ' * 1000000 + "
+                                 "'\"verdict\": \"pass\"}')"),
+                ("verdict made a FIFO", "import os, sys; os.unlink(sys.argv[1]); os.mkfifo(sys.argv[1])"),
+                ("verdict made a link to a pass", "import os, sys; os.unlink(sys.argv[1]); "
+                                                  "os.symlink(%r, sys.argv[1])" % str(good))):
+            for step in STEPS:
+                with self.subTest(step=step, checker=label):
+                    checkout = self.fake_checker(body.replace("sys.argv[1]", "VERDICT"))
+                    script = checkout / "tools" / "lab" / "check-lock-report.py"
+                    script.write_text("import sys\nVERDICT = sys.argv[1][:-4] + 'verdict'\n"
+                                      + script.read_text())
+                    self.prepare(step, "cat %s" % self.payload, checkout=checkout)
+                    output = self.start()
+                    self.assertLess(len(output), 20000)
+                    self.assert_uncertain(output)
+
+    def test_verdict_replaced_after_the_claim_is_never_read_unbounded(self):
+        """A device or link in place of a saved file is not displayed or counted."""
+        self.payload.write_bytes(self.real_report())
+        for target in ("/dev/zero", "/dev/urandom"):
+            for step in STEPS:
+                with self.subTest(step=step, target=target):
+                    verdict = '"$E/%s.verdict"' % STEPS[step][0]
+                    self.prepare(step, "rm %s; ln -s %s %s; cat %s" % (
+                        verdict, target, verdict, self.payload))
+                    output = self.start()
+                    self.assertLess(len(output), 4096)
+                    self.assert_uncertain(output)
+
     def test_failed_tee_or_display_never_changes_the_saved_verdict(self):
         """The line saves files itself; tee and cat decide nothing."""
         self.payload.write_bytes(self.real_report(flock="noop"))

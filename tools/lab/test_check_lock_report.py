@@ -309,15 +309,19 @@ os.open = failing
         """The failed run stopped in the first flock check, after four passes."""
         report, status = self.real(NOOP)
         self.assertEqual((len(report["checks"]), report["check_unfinished"]), (4, CHECKS[4]))
-        deadline = {"error": "TimeoutError: x", "errors": ["TimeoutError: x"]}
+        # Cut just before the reply that did not fit, as a protocol deadline would.
+        deadline = {"error": "TimeoutError: child protocol deadline",
+                    "errors": ["TimeoutError: child protocol deadline"],
+                    "events": report["events"][:-1]}
 
         def progress(passed, unfinished, **change):
             rest = CHECKS[passed + (1 if unfinished else 0):]
             return {**report, "checks": CHECKS[:passed], "checks_not_run": rest,
                     "check_unfinished": CHECKS[passed] if unfinished else None, **change}
+        self.assertEqual(self.check(report, status), 10)
         self.assertEqual(self.check(progress(4, True, **deadline), status), 10)
-        self.assertEqual(self.check(progress(5, False, **deadline), status), 10)
-        for passed, unfinished in ((0, False), (3, True), (6, False), (10, False), (5, True)):
+        for passed, unfinished in ((0, False), (3, True), (6, False), (10, False), (5, True),
+                                   (5, False), (4, False)):
             self.invalid((passed, unfinished), progress(passed, unfinished, **deadline), status)
         self.invalid("a check's reply error without an unfinished check", progress(5, False), status)
 
@@ -384,7 +388,7 @@ class StatusRuleTests(CheckerRun):
         self.assertNotIn("guest_lock_probe", source)
         self.assertEqual([line for line in source.splitlines()
                           if line.startswith(("import ", "from "))],
-                         ["import json", "import re", "import sys"])
+                         ["import json", "import os", "import re", "import stat", "import sys"])
         counts = {}
         for status in list(range(-2, 0x10001)) + [1 << 20]:
             for stopped in (False, True):
