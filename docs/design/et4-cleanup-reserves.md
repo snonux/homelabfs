@@ -1,4 +1,4 @@
-# et4: cleanup can never be refused for lack of capacity (design)
+# et4: cleanup can never be refused for lack of capacity on the guest lane or the host claim window (design)
 
 Status: **design only, for Paul's approval.** Nothing here is implemented.
 No product code, test, patch or pin changes with this document. No r29 runs
@@ -118,8 +118,8 @@ charges measured earlier **to the byte**:
   - the Received-copy fallback.
 
   A healthy cleanup never needs it (section 6).
-- **The guarantee holds through a BLOCKED or delayed retirement**, on both
-  sides. Every live object still holds its own unused unit and its window
+- **The guarantee holds through a BLOCKED or delayed retirement**, on the
+  guest lane and the host claim window. Every live object still holds its own unused unit and its window
   slot. What retirement delays is the *next grant*, which then fails with a
   clear ENOSPC.
 - **The capacity cost is real** (section 7). On r28's budget (512 ordinary
@@ -645,9 +645,9 @@ outside it:
   retry draws from the overflow pool. If the pool is empty, that exchange
   fails with ENOSPC on an already blocked session.
 
-### 4.4 What still makes a cleanup fail (not capacity)
+### 4.4 What still makes a cleanup fail (outside the guest lane and the host claim window)
 
-None of these is a capacity refusal. Each leaves the object with its
+None of the causes in the first table is a capacity refusal. Each leaves the object with its
 capability, and the mount blocks as it does today (a refused
 DESCRIPTION_CLOSE only fails `close(2)`).
 
@@ -1072,7 +1072,7 @@ Every new refusal is a **grant-time or call-time ENOSPC**. Each one:
 |---|---|
 | `open` or `creat` | the lane or the window cannot take 2 description units (+1 token unit for CREATE) |
 | any path walk (LOOKUP), `mkdir`, `symlink` | they cannot take 1 unit |
-| any ordinary call | the window is full of unretirable requests and units (new, 4.5). Today the host refuses that ALLOCATE `NoSpace` and the mount is stuck at the fence instead |
+| any ordinary call | the window is full of unretirable requests and units (new, 4.5). Today, above r28's budget, the host refuses that ALLOCATE `NoSpace` and the mount is stuck at the fence instead |
 | a new process's first operation on the mount | it cannot take its PROCESS_EXIT unit. If that first operation is `close(2)` of an inherited fd, close returns ENOSPC |
 | a second `close(2)` of a dup'd description | a full lane or window refuses it, as today; still no block |
 | `mount` | the bind cannot take the per-mount reserve, or the provision is below the new floor, or runtimeprep finds the host window below 49. It fails clearly at bind or provision time |
@@ -1271,34 +1271,63 @@ A Go test should pin the host side: for each of the four opcodes,
 - **T12 `ClaimWindow`** (new, blocking 1). The host is the real
   `controlledvalidation` provider with zq3's Providers limits: `Claims` 128,
   RetainedBytes 68,157,440, ClaimCreditBytes 1,310,720, SourceBytes
-  6,815,744 and SourceCreditBytes 131,072. Every RETIRE answers BLOCKED.
-  **After every step the test asserts `nr_requests + window_units ≤ 48`
-  directly,** so M14 always fails.
-  1. Grant objects on one mount until the window refuses. Grants succeed
-     until `nr_requests + window_units` reaches 48; every later grant gets
-     ENOSPC with no claim.
-  2. Run 55 to 61 cleanup attempts. Only the objects granted in step 1 hold
+  6,815,744 and SourceCreditBytes 131,072.
+  - **Why the objects are granted before RETIRE is blocked (review round 3).**
+    While retirement is BLOCKED, each grant's own request (a LOOKUP, for
+    example) stays unretired. It holds 18 slots, 3 Received and a window slot
+    on top of the token's unit, so one token costs about 25 slots,
+    5 Received and 2 window slots. At r28's budget the lane then refuses after
+    about 16 tokens (about 33 window slots), before the window fills. Even at
+    8,192 step 1 reaches only about 23 objects, because each takes 2 window
+    slots. So T12 grants while retirement works, and only then makes every
+    RETIRE answer BLOCKED.
+  - **Why all of T12 runs at the harness default budget of 8,192
+    reservations.**
+    - The red-first case needs more units on one mount than the host window
+      takes. At r28's budget the lane caps one mount at about 51 process
+      units (Received binds), and 51 cleanup claims plus the bridge snapshot
+      owner exactly fill the host's 52. So revision 1 could not go red there.
+    - At 8,192 the lane never binds first, so the test isolates the window.
+    - The window does fit r28's budget ([C]): 47 process units on one mount,
+      on the clean T6 baseline (85 slots, 19 Received [M]) and both reserves,
+      take 85 + 36 + 47 × 7 = 450 slots and 19 + 6 + 47 × 2 = 119 Received,
+      within 512 and 128. T3 and T11 cover r28's budget.
+  - **After every step the test asserts `nr_requests + window_units ≤ 48`
+    directly,** so M14 always fails.
+  1. With retirement working, grant objects on one mount until the window
+     refuses. Their own requests retire, so `nr_requests` falls back to about
+     0, and `window_units` stops at 47: the unit check's advisory +1 leaves
+     room for the grant's own request. Every later grant gets ENOSPC with no
+     claim.
+  2. Switch every RETIRE to BLOCKED.
+  3. Run 55 to 61 cleanup attempts. Only the objects granted in step 1 hold
      a unit, at most 47. Each of those cleanups succeeds, and the host never
-     answers `NoSpace`. The remaining attempts have no prepaid unit (their
-     grants were refused), so they are expected to get ENOSPC locally, with no
-     claim and no block.
-  3. Unblock: every count returns, on the guest and on the host (claims,
+     answers `NoSpace`. Each one moves a unit into `nr_requests`, so the sum
+     stays at 47. The remaining attempts have no prepaid unit (their grants
+     were refused), so they are expected to get ENOSPC locally, with no claim
+     and no block.
+  4. With RETIRE still BLOCKED, send ordinary GETATTRs. The first one is
+     still admitted: 47 + 0 + 1 = 48 before the cleanups, or with all 47
+     units moved into `nr_requests`, 47 + 1 = 48. The second gets the
+     window's local ENOSPC, with no claim.
+  5. Unblock: every count returns, on the guest and on the host (claims,
      retained credit and source credit). The host may still hold one more
      claim, the bridge snapshot owner (4.5).
-  - **Red first** on revision 1's design (no G11): the 53rd cleanup's
-    ALLOCATE gets `NoSpace` and the mount blocks.
-  - **An ordinary-only variant, run at the harness default budget of 8,192
-    reservations.** At r28's budget it can neither go red nor reach the
-    window: an unretired ordinary request holds 18 slots and 3 Received, so
+  - **Red first** on revision 1's design (no G11). Step 1 grants 55 to 61
+    objects, because nothing stops it at 47. In step 3, the cleanup whose
+    ALLOCATE would take the host past 52 gets `NoSpace`, and the mount
+    blocks. That is the 52nd cleanup when the bridge snapshot owner is held,
+    since a grant's result writes bridge state.
+  - **An ordinary-only variant, also at 8,192.** It cannot run at r28's
+    budget: an unretired ordinary request holds 18 slots and 3 Received, so
     the lane refuses at about the 26th to 28th call. Reaching 52 ordinary
     claims needs about 936 ordinary slots, a budget of at least about 1,872
     reservations.
-    - At 8,192: 53 GETATTRs with RETIRE BLOCKED. Today the host refuses the
-      53rd ALLOCATE, and the fence sticks with `-EAGAIN` (red).
+    - Block RETIRE, then send GETATTRs. Today the host refuses the ALLOCATE
+      that would take it past 52 (counting the owner), and the fence sticks
+      with `-EAGAIN` (red).
     - With G11, the call that would make `nr_requests + window_units` pass 48
       gets a local ENOSPC.
-  - **Equivalent at r28's budget:** fill the window with units first. Then
-    one ordinary GETATTR must get the window's local ENOSPC.
 - **T13 `CleanupPackageSlots`** (new, blocking 2). A 5-slot, 2-Received
   package:
   1. Close it with 1 to 5 live children, in every Received/plain mix (r = 0
@@ -1435,7 +1464,7 @@ retire threads and fork children.
 | **D13 (new)** | Must at4 land before r29? | **Yes.** On et4 alone r28's T6 state leaves 46 slots and 21 Received: about 2 ordinary requests, 4 tokens or 5 processes. r28 already had 9 repeat-lookup tokens on two lock files, and 13 live processes would not fit. at4's per-inode bound gives back about 77 slots and 21 Received ([A]). bt4 is not needed for r29: dentry leftovers cost only 8r4's 4 slots and no unit |
 | **D14 (new)** | Run sheets: a grant-time `charge still failed after the retry` line (or the window line) is expected after a deliberate fill, and stays a finding otherwise (7.3) | **Yes**, for et4's fill cases only. That is a change to the sheets' "always a finding" rule, so it is Paul's call |
 | **D15 (new)** | The admission spec's four-mount positive fixture would sit exactly on the new floor (1,024). Raise it to 2,048/512 (re-signing that test-only fixture), or keep 1,024/256 and state that it sits exactly at the floor | **Raise it.** A fixture at the exact floor breaks with the next floor change |
-| **D16 (new)** | The host's process lock-owner tokens (128 per domain, never recycled) and close sequences (128 per session) are outside et4 (4.4) | **A separate task**, before any run with more than about 100 distinct processes closing or exiting on one domain. r29 records the `processes` count |
+| **D16 (new)** | The host's process lock-owner tokens (128 per domain, never recycled) and close sequences (128 per session) are outside et4 (4.4) | **A separate task, jt4**, before any run with more than about 100 distinct processes closing or exiting on one domain. r29 records the `processes` count |
 
 ## Appendix A: formulas and struct sizes
 
