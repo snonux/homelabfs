@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 type queryCapture struct {

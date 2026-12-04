@@ -312,6 +312,71 @@ class PackageTests(unittest.TestCase):
                 package.validate_metadata(value)
 
 
+class OwnedInputPinTests(unittest.TestCase):
+    """Every lib9p owned-inputs.json pin must match the current source file.
+
+    The manifest tracks the current reviewed lib9p sources and test inputs,
+    not a frozen older revision. Nothing else compares its hashes with the
+    files: assemble.py only includes the manifest in a git diff, and
+    lib9p/verify.sh, native-verify.sh and prepare.py never read it. An
+    intended edit to a pinned file must refresh its pin in the same change.
+    """
+    # The same lib9p directory assemble.py uses (HERE.parent / 'lib9p').
+    MANIFEST = Path(__file__).resolve().parent.parent / 'lib9p/owned-inputs.json'
+
+    @staticmethod
+    def problems(manifest):
+        # Keys are relative to the manifest's own directory, not the cwd.
+        found = []
+        for name, expected in package.read_json(manifest)['sha256'].items():
+            path = manifest.parent / name
+            if not path.is_file():
+                found.append('missing: ' + name)
+                continue
+            actual = package.digest(path)[1]
+            if actual != expected:
+                found.append('mismatch: %s: pinned %s, file %s' % (name, expected, actual))
+        return found
+
+    def copied_manifest(self):
+        """Copy every pinned file into a temporary tree, pinned as copied.
+
+        Pinning the copies keeps the negative tests independent of whether
+        the repository's own pins currently match.
+        """
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        manifest = Path(temporary.name) / 'tools/integration/lib9p/owned-inputs.json'
+        manifest.parent.mkdir(parents=True)
+        value = package.read_json(self.MANIFEST)
+        for name in value['sha256']:
+            target = Path(os.path.normpath(manifest.parent / name))
+            self.assertTrue(target.is_relative_to(temporary.name), name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.MANIFEST.parent / name, target)
+            value['sha256'][name] = package.digest(target)[1]
+        manifest.write_text(json.dumps(value))
+        self.assertEqual(self.problems(manifest), [])
+        return manifest, value
+
+    def test_every_pin_matches_its_file(self):
+        self.assertTrue(package.read_json(self.MANIFEST)['sha256'])
+        self.assertEqual(self.problems(self.MANIFEST), [])
+
+    def test_wrong_hash_is_reported(self):
+        manifest, value = self.copied_manifest()
+        name = '../linux9p/tests/controlled/consumer.c'
+        actual, value['sha256'][name] = value['sha256'][name], '0' * 64
+        manifest.write_text(json.dumps(value))
+        self.assertEqual(self.problems(manifest), [
+            'mismatch: %s: pinned %s, file %s' % (name, '0' * 64, actual)])
+
+    def test_missing_file_is_reported(self):
+        manifest, _ = self.copied_manifest()
+        (manifest.parent / 'verify.sh').unlink()
+        self.assertEqual(self.problems(manifest), ['missing: verify.sh'])
+
+
 class ELFTests(unittest.TestCase):
     def fixture(self, note, osabi=0):
         # One real ELF64 PT_NOTE table, with bounded encoded GNU/Go note bytes.
@@ -373,7 +438,7 @@ class NativeSourceBundleTests(unittest.TestCase):
 
 
 CGO_SYMBOLS = ('x_cgo_init', '_cgo_2c83f6d6b052_Cfunc_hfs_process',
-               'github.com/snonux/homelabfs/internal/controlledruntime._Cfunc_hfs_process.abi0')
+               'git.buetow.org/homelabfs/internal/controlledruntime._Cfunc_hfs_process.abi0')
 # The Fedora 45 toolchain the daemon is pinned to (daemon.GO_RELEASE).
 GO_VERSION = 'go1.27.4-X:nodwarf5'
 CGO_SETTINGS = {'-buildmode': 'exe', '-compiler': 'gc', '-trimpath': 'true',

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestLockRangeValidationAndConflictReplyOwnership(t *testing.T) {

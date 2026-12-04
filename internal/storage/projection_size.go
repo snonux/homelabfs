@@ -4,7 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type imageCounter struct {

@@ -3,8 +3,8 @@ package sim
 import (
 	"context"
 	"errors"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/transport"
 	"reflect"
 	"testing"
 	"time"

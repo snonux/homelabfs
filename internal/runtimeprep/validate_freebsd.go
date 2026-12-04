@@ -6,8 +6,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // validateRuntimeConfig refuses on FreeBSD: there controlledruntime.Run would

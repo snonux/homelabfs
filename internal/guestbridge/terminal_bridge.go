@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // TerminalBridgeStore is the existing protected lifetime owner selected in the

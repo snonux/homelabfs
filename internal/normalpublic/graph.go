@@ -3,7 +3,7 @@ package normalpublic
 import (
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 type sourcePosition struct {

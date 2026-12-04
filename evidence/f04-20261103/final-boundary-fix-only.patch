@@ -123,7 +123,7 @@ index ba9ecce..6a7e7fe 100644
 +	"sync/atomic"
  	"testing"
  
- 	"github.com/snonux/homelabfs/internal/fsapi"
+ 	"git.buetow.org/homelabfs/internal/fsapi"
 @@ -13,6 +14,21 @@ import (
  	bolt "go.etcd.io/bbolt"
  )

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 // SupervisorConfig enrolls a foreground child in a private run control directory.

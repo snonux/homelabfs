@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // The guest's per-mount cleanup worker in the recall workload model

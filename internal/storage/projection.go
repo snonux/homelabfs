@@ -10,7 +10,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Project computes an independently owned logical afterimage without touching

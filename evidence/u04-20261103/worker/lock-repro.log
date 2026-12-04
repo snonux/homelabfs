@@ -331,5 +331,5 @@
         transport_ledger_test.go:307: preserved=/home/paul/tmp/codex/hfs-u04-20261103-jf4pucqm/failed-lock-roots/lock-606771946 renameErr=<nil>
         transport_ledger_test.go:307: timeout
 FAIL
-FAIL	github.com/snonux/homelabfs/internal/guestbridge	23.445s
+FAIL	git.buetow.org/homelabfs/internal/guestbridge	23.445s
 FAIL

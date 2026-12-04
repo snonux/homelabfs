@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // cursorLog accumulates what a Cursor caller sees: reset forgets everything.

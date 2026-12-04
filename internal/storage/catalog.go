@@ -14,7 +14,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Apply installs one trusted committed primitive. Duplicate slots must contain

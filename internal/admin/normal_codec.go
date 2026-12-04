@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // NormalObservation is a representation-only v3 status object. Frontier is a

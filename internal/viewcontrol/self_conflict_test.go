@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Own observation leases and own CALLs (task vj4, self_conflict.go): the

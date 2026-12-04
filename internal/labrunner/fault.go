@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 // Fault is an exact, plan-bound native test action, never fencing authority.

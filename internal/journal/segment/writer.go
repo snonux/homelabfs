@@ -8,7 +8,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // NewWriter recovers an exclusively owned stream, then opens or creates its

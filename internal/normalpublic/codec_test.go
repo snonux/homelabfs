@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 func rewrite(t testing.TB, g Graph, index int, mutate func(*Frame)) Graph {

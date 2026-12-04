@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Task 194 (found while fixing lab run zq3-r10's R10-1): the guest's final

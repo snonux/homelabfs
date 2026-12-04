@@ -2424,7 +2424,7 @@ diff --git a/fs/9p/hfs_completion.inc b/fs/9p/hfs_completion.inc
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_completion.inc
-@@ -0,0 +1,465 @@
+@@ -0,0 +1,508 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Preowned completion capacity, independently retained by actual descendants. */
 +#define HFS_COMPLETION_SLOTS 16U
@@ -2448,19 +2448,32 @@ new file mode 100644
 + bool control, closed, uncertain;
 +};
 +
++/* Return the slot credits in slots (NULL: none), without the provider lock.
++ * Entry i is a Received slot below received_limit, as hfs_completion_create
++ * reserved it.
++ */
++static void hfs_completion_release_slots(struct hfs_completion *completion, void **slots)
++{
++ u32 i;
++
++ for (i = 0; i < HFS_COMPLETION_SLOTS; i++) {
++  if (!slots[i])
++   continue;
++  if (i < completion->received_limit)
++   hfs_controlled_received_release(completion->session, slots[i]);
++  else
++   hfs_controlled_unreserve(completion->session, slots[i]);
++ }
++}
++
 +static void hfs_completion_destroy(struct kref *refs)
 +{
 + struct hfs_completion *completion = container_of(refs, struct hfs_completion, refs);
 + struct hfs_session *session = completion->session;
 + void *reservation = completion->reservation;
-+ u32 i;
 +
 + WARN_ON_ONCE(completion->used || completion->nr_slots || completion->nr_received);
-+ for (i = 0; i < HFS_COMPLETION_SLOTS; i++)
-+  if (i < completion->received_limit)
-+   hfs_controlled_received_release(session, completion->slots[i]);
-+  else
-+   hfs_controlled_unreserve(session, completion->slots[i]);
++ hfs_completion_release_slots(completion, completion->slots);
 + kfree(completion);
 + hfs_controlled_unreserve(session, reservation);
 +}
@@ -2478,13 +2491,40 @@ new file mode 100644
 +  kref_put(&completion->refs, hfs_completion_destroy);
 +}
 +
-+/* A definite parent reap releases only unused capacity. Still-held child
++/* 8r4 (zq3-r28 R28-1): move the slot credits no child uses to unused, each
++ * exactly once (the entry becomes NULL). A closed package admits no new
++ * child, so these can never be used again. Caller holds the provider lock
++ * and releases them after it. One credit stays for every child: a Received
++ * child keeps a Received slot, a plain child a plain slot while there is
++ * one, else another Received slot (nr_slots may exceed the plain slots).
++ */
++static void hfs_completion_take_unused(struct hfs_completion *completion, void **unused)
++{
++ u32 received = completion->nr_received, keep = completion->nr_slots, i;
++
++ for (i = HFS_COMPLETION_SLOTS; i-- > 0;) {
++  if (i < completion->received_limit ? keep : keep > received) {
++   keep--;
++   continue;
++  }
++  unused[i] = completion->slots[i];
++  completion->slots[i] = NULL;
++ }
++}
++
++/* A definite parent reap releases only unused capacity: the unused bytes and
++ * (8r4) the slot and Received-slot credits no child uses. Still-held child
 + * packages and their slot reservations remain independently referenced. An
 + * uncertain carrier keeps its complete reserved retry headroom conservatively.
++ *
++ * Before 8r4 a closed package kept all 16 child slots until its last child
++ * went, so one live capability (an inode's, dentry's or description's)
++ * pinned 17 ordinary slots and 3 Received slots after its request retired.
 + */
 +void hfs_completion_close(struct hfs_completion *completion)
 +{
 + struct hfs_controlled_credit *credit;
++ void *slots[HFS_COMPLETION_SLOTS] = {};
 + u64 unused;
 +
 + if (!completion)
@@ -2499,9 +2539,12 @@ new file mode 100644
 +   hfs_controlled_control_used -= unused;
 +  else
 +   hfs_controlled_ordinary_used -= unused;
++  hfs_completion_take_unused(completion, slots);
 + }
 + completion->closed = true;
 + mutex_unlock(&hfs_controlled_lock);
++ /* The caller's reference still holds the package (session, limits). */
++ hfs_completion_release_slots(completion, slots);
 + hfs_completion_put(completion);
 +}
 +

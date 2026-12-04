@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestCompletionConcurrentPublish(t *testing.T) {

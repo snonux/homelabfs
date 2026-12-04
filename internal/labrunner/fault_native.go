@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/snonux/homelabfs/internal"
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 // FaultEnrollment is written by the reviewed approved setup driver, inside the

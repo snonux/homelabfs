@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal/daemoncli"
+	"git.buetow.org/homelabfs/internal/daemoncli"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Checks of a retired fence (task fh4) shared by the controller and the

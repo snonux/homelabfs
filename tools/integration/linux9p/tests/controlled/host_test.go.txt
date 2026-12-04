@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // The subprocess contains actual guest request/control/frame code and lib9p.

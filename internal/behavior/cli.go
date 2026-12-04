@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	build "github.com/snonux/homelabfs/internal"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	build "git.buetow.org/homelabfs/internal"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // CLI runs the portable binary interface; it never creates mounts or controls infrastructure.

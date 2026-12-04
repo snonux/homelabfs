@@ -74,8 +74,8 @@
     "sha256": "bf86d805732cc79a94f8d5023729396d48343d9dd7102be43598ee8992be232c",
     "source_closure_added_since_r84": [],
     "source_closure_changed_since_r84": [
-      "github.com/snonux/homelabfs/internal/guestbridge/controlled_protocol.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/service.go"
+      "git.buetow.org/homelabfs/internal/guestbridge/controlled_protocol.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/service.go"
     ],
     "source_closure_files": 1295,
     "source_closure_removed_since_r84": [],

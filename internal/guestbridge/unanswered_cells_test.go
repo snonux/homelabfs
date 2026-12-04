@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Final makes an otherwise retryable class definitive for its cell while the

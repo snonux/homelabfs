@@ -1,6 +1,6 @@
 package fsservice
 
-import "github.com/snonux/homelabfs/internal/fsapi"
+import "git.buetow.org/homelabfs/internal/fsapi"
 
 // Status is an immutable local observation. Positions retain full journal
 // identities; backing slots are separate redo counters. It confers no authority.

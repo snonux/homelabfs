@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledvalidation"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledvalidation"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 func artifactKey(n byte) ed25519.PrivateKey {

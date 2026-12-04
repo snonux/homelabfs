@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
 )
 
 // ArgvRecordVersion is the G4 record written by tools/lab/directlaunch/argv.py.

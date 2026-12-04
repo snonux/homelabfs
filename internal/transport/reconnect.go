@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Backoff bounds retries. Attempts includes the first immediate attempt. The

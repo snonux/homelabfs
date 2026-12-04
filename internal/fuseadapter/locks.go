@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
 // GetLk queries the shared service domain, including hard-link aliases.

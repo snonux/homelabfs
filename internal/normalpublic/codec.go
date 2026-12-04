@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Negotiate accepts precisely this representation. It enables no serving profile.

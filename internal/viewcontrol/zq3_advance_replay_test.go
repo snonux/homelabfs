@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/guestviewmodel"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestviewmodel"
 )
 
 // advanceReplay replays the T1 (guest.py credentials()) case body of

@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/cluster"
-	"github.com/snonux/homelabfs/internal/failpoint"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/storage"
-	"github.com/snonux/homelabfs/internal/transport"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Factory constructs actual core services against this lifetime's guarded roots.

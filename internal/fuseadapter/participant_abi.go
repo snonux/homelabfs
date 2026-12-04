@@ -6,7 +6,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // decodeFreeBSDParticipant accepts only the 15.1 amd64 kinfo_proc ABI. Offsets

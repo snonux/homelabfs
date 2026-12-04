@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // IntentKind selects the oracle's deliberately small regular-file workload.

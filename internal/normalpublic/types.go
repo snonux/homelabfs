@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 const (

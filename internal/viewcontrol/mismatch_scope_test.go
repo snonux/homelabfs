@@ -7,8 +7,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Scoped expected-target recalls (tasks e84 and wf4, mismatch_scope.go). A

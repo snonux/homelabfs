@@ -9,5 +9,5 @@
 --- FAIL: TestConcurrentDuplicateExecutesOnce (0.00s)
     provider_test.go:426: INVALID
 FAIL
-FAIL	github.com/snonux/homelabfs/internal/controlledvalidation	0.013s
+FAIL	git.buetow.org/homelabfs/internal/controlledvalidation	0.013s
 FAIL

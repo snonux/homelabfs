@@ -5,8 +5,8 @@ package controlledruntime
 import (
 	"context"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fuseadapter"
 )
 
 func mountNative(context.Context, string, *fuseadapter.Shell) (*nativeMount, error) {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledvalidation"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledvalidation"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // maxEnrolledDomains is assembly's domain bound (one provider per domain).

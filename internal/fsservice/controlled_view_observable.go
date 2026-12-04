@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // ObservableDigest returns a digest of the client-observable state of the

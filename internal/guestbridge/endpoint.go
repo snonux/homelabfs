@@ -10,8 +10,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // CellReservation retains one pre-reserved endpoint transport credit.

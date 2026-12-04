@@ -14,8 +14,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/coord"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // EtcdIdentity holds private test material. Never serialize it into logs or

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // stallingViews answers every view exchange EMPTY except a VIEW_POLL that

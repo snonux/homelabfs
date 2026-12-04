@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // ScenarioFault selects a named controlled local-service boundary. Network

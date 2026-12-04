@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
 )
 
 func main() {

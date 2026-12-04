@@ -6,11 +6,11 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/logicalview"
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 func TestLogicalBoundedVersionsPinsClaimsAndRecoveryReserve(t *testing.T) {

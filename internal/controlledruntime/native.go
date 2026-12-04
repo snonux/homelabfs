@@ -9,10 +9,10 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fuseadapter"
-	"github.com/snonux/homelabfs/internal/guestbridge"
 )
 
 type descriptorIdentity struct {

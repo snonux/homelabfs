@@ -5,8 +5,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Filesystem combines persistence and no-follow discovery on the same root.

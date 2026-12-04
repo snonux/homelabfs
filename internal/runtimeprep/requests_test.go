@@ -13,15 +13,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/controlledvalidation"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
-	"github.com/snonux/homelabfs/internal/retained9plab"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledvalidation"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/retained9plab"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // requestFixture is one generated bundle plus a proposal shaped like the one

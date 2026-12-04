@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/cluster"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Validate verifies default-deny policy shape; it does not establish authority.

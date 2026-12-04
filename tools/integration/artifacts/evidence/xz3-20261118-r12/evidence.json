@@ -74,8 +74,8 @@
     "sha256": "e0981a0a1c8d64fb6e017481444f1a8f6d8316dbb094fc788fd4d124e7b1e006",
     "source_closure_added_since_b94": [],
     "source_closure_changed_since_b94": [
-      "github.com/snonux/homelabfs/internal/viewcontrol/ack_reply.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/recall.go"
+      "git.buetow.org/homelabfs/internal/viewcontrol/ack_reply.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/recall.go"
     ],
     "source_closure_files": 1295,
     "source_closure_removed_since_b94": [],

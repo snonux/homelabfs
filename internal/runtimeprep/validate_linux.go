@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // linuxRefusal is the exact error text controlledruntime.Run returns on Linux

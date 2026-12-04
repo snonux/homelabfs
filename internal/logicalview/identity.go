@@ -2,7 +2,7 @@ package logicalview
 
 import (
 	"context"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // ReserveIdentity permanently reserves one immutable operation identity and,

@@ -3,4 +3,4 @@
     c6_actual_received_test.go:1098: rpc returned error-5 method2 cell2
 --- PASS: TestControlledReceivedActualAllocateRetryProfile (34.15s)
 PASS
-ok  	github.com/snonux/homelabfs/internal/controlledruntime	35.166s
+ok  	git.buetow.org/homelabfs/internal/controlledruntime	35.166s

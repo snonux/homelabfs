@@ -6,8 +6,8 @@ import (
 	"context"
 	"math"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
 // Create returns distinct kernel lookup and open-description references.

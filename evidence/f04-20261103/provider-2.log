@@ -9,5 +9,5 @@
 --- FAIL: TestConcurrentDuplicateExecutesOnce (0.00s)
     provider_test.go:425: invalid writer options
 FAIL
-FAIL	github.com/snonux/homelabfs/internal/controlledvalidation	0.003s
+FAIL	git.buetow.org/homelabfs/internal/controlledvalidation	0.003s
 FAIL

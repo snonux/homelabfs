@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/snonux/homelabfs/internal/runtimeprep"
+	"git.buetow.org/homelabfs/internal/runtimeprep"
 )
 
 func main() {

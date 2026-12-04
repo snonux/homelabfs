@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admission"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	bolt "go.etcd.io/bbolt"
 	"golang.org/x/sys/unix"
 )

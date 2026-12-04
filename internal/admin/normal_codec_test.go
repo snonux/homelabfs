@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 func TestNormalStatusCannotClaimPublicationOrLoseOriginIdentity(t *testing.T) {

@@ -20,9 +20,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 const (

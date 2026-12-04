@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 func TestPrivateEtcdOwnedProcessRole(t *testing.T) {

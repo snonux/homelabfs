@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func TestProjectionMatchesBackingWithoutChangingBaseline(t *testing.T) {

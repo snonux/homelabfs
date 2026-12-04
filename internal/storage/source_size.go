@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // FutureWrite reserves one possible write receipt and complete sparse payload

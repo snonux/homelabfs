@@ -3,7 +3,7 @@ package viewcontrol
 import (
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Read-only OPEN conflicts like a read (task z94, zq3-r11 R11-1, zq3-r14

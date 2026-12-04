@@ -7,9 +7,9 @@ import (
 	"path"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/segment"
-	"github.com/snonux/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 func TestBarrieredAppliedReopenActualCleanFiles(t *testing.T) {

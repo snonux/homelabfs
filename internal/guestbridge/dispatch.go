@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type arguments map[string]json.RawMessage

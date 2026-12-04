@@ -3,9 +3,9 @@ package sim
 import (
 	"context"
 	"errors"
-	"github.com/snonux/homelabfs/internal/failpoint"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/transport"
 	"runtime"
 	"testing"
 	"time"

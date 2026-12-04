@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/guestviewmodel"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestviewmodel"
 )
 
 // T1 credentials replay in the recall workload model (tasks 094 and 2a4).

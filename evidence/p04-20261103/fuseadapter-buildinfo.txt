@@ -1,7 +1,7 @@
 go version -m output (trailing whitespace removed):
 /home/paul/tmp/codex/hfs-p04-20261103-sjwvcdmj/root-gates/fuseadapter-freebsd.test: go1.26.10-X:nodwarf5
-	path	github.com/snonux/homelabfs/internal/fuseadapter.test
-	mod	github.com/snonux/homelabfs	(devel)
+	path	git.buetow.org/homelabfs/internal/fuseadapter.test
+	mod	git.buetow.org/homelabfs	(devel)
 	build	-buildmode=exe
 	build	-compiler=gc
 	build	CGO_ENABLED=1

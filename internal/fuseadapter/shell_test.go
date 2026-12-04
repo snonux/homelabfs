@@ -6,8 +6,8 @@ import (
 	"context"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/guestbridge"
 )
 
 func TestUnboundShellRefusesPrivateWorkloadAndReadiness(t *testing.T) {

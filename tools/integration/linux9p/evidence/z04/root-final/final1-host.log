@@ -43,4 +43,4 @@
     --- PASS: TestControlledProductionGuestBackendHost/legacy0-control (0.08s)
     --- PASS: TestControlledProductionGuestBackendHost/legacy1-control (0.09s)
 PASS
-ok  	github.com/snonux/homelabfs/internal/controlledvalidation	0.516s
+ok  	git.buetow.org/homelabfs/internal/controlledvalidation	0.516s

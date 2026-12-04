@@ -3,7 +3,7 @@ package viewcontrol
 import (
 	"context"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Recall scope (task 784, zq3-r8 R8-1).

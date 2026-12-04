@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 func owner(f *fixture, n uint64) fsapi.LockOwner {

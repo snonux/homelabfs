@@ -14,7 +14,7 @@ import (
 	"path"
 	"reflect"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 type reservation struct {

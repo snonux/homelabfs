@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledruntime"
+	"git.buetow.org/homelabfs/internal/controlledruntime"
 )
 
 // TestGuestFloorDerivation pins the per-mount units to the kernel derivation

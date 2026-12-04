@@ -77,5 +77,5 @@ if [[ "$identity" == root ]]; then
 fi
 "${command[@]}" 2>&1 \
     | tee "$reports/test.log" \
-    | go tool test2json -p github.com/snonux/homelabfs/internal/fuseadapter \
+    | go tool test2json -p git.buetow.org/homelabfs/internal/fuseadapter \
     | tee "$reports/test-events.jsonl"

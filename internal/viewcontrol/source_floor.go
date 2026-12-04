@@ -3,7 +3,7 @@ package viewcontrol
 import (
 	"fmt"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Source-cut accounting (task i64, after zq3-r7 R7-2).

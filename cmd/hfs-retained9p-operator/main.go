@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/snonux/homelabfs/internal/retained9plab"
+	"git.buetow.org/homelabfs/internal/retained9plab"
 )
 
 func main() {

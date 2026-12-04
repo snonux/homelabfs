@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // TestBarrieredEndpointRestartAfterPrunedRetire (o64 review): a RETIRE that

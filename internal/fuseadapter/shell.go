@@ -7,9 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
 )
 
 // Shell is an unpublished raw frontend. Before Bind every request is refused;

@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // PrivateEtcdCLI provides offline review/PKI generation and explicitly approved

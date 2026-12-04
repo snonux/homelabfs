@@ -1,8 +1,8 @@
 package viewcontrol
 
 import (
-	"github.com/snonux/homelabfs/internal/fsservice"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // Guest-requested view advance (task xf4 step A, after zq3-r18 R18-1 and

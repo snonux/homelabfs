@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/snonux/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/fsservice"
 )
 
 // ControlledService retains the existing exclusive volume lock and all backing

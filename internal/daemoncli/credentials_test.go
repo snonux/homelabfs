@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/fuseadapter"
 )
 
 func TestSelfCredentialsRejectForeignOrInconsistentCallers(t *testing.T) {

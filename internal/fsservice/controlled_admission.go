@@ -3,7 +3,7 @@ package fsservice
 import (
 	"context"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // ControlledAdmission governs native observations and mutations in the explicit

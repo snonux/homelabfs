@@ -72,18 +72,18 @@
     "repository": "060dea03bb6fffad2353dfa70461dd860e5b1db4",
     "sha256": "9b7eed8dc9b98f4a61af000bb17b5008672a7083075e206951fc96b53577088b",
     "source_closure_added_since_z54": [
-      "github.com/snonux/homelabfs/internal/viewcontrol/fence.go"
+      "git.buetow.org/homelabfs/internal/viewcontrol/fence.go"
     ],
     "source_closure_changed_since_z54": [
-      "github.com/snonux/homelabfs/internal/controlledruntime/facts.go",
-      "github.com/snonux/homelabfs/internal/controlledruntime/restart.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/endpoint.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/mapping.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/restore.go",
-      "github.com/snonux/homelabfs/internal/guestbridge/transport_ledger.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/controller.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/recall.go",
-      "github.com/snonux/homelabfs/internal/viewcontrol/tickets.go"
+      "git.buetow.org/homelabfs/internal/controlledruntime/facts.go",
+      "git.buetow.org/homelabfs/internal/controlledruntime/restart.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/endpoint.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/mapping.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/restore.go",
+      "git.buetow.org/homelabfs/internal/guestbridge/transport_ledger.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/controller.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/recall.go",
+      "git.buetow.org/homelabfs/internal/viewcontrol/tickets.go"
     ],
     "source_closure_files": 1283,
     "source_closure_removed_since_z54": [],

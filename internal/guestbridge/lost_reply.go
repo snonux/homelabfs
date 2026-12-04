@@ -3,7 +3,7 @@ package guestbridge
 import (
 	"encoding/json"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Lost-reply fixture states. ARMED waits for the next matching exposure;

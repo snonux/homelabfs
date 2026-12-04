@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // TestZQ3LeaseCyclesRecycleViewIdentities is the q64/f84 workload: at the

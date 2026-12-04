@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/fuseadapter"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // answerBound is how long a test waits for an asynchronous outcome it

@@ -1,6 +1,6 @@
 /home/paul/tmp/codex/hfs-014-20261103-2he1eqgi/root-gates/controlledruntime-freebsd.test: go1.26.10-X:nodwarf5
-	path	github.com/snonux/homelabfs/internal/controlledruntime.test
-	mod	github.com/snonux/homelabfs	(devel)
+	path	git.buetow.org/homelabfs/internal/controlledruntime.test
+	mod	git.buetow.org/homelabfs	(devel)
 	build	-buildmode=exe
 	build	-compiler=gc
 	build	CGO_ENABLED=1

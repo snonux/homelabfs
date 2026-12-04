@@ -3,8 +3,8 @@ package fsservice
 import (
 	"context"
 	"errors"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
 	"io"
 	"slices"
 )

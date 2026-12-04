@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // testProofs deliberately supplies fixture-only external assertions. It is not

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // Link faults apply to packets beneath a reliable ordered byte stream. Lost

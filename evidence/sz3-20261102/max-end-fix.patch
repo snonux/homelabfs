@@ -77,7 +77,7 @@
 +	"errors"
  	"math"
  
- 	"github.com/snonux/homelabfs/internal/apply"
+ 	"git.buetow.org/homelabfs/internal/apply"
 @@ -43,6 +44,10 @@
  	Result    fsapi.Result
  }
@@ -290,8 +290,8 @@
  	"context"
 +	"encoding/json"
  
- 	"github.com/snonux/homelabfs/internal/fsapi"
- 	"github.com/snonux/homelabfs/internal/fsservice"
+ 	"git.buetow.org/homelabfs/internal/fsapi"
+ 	"git.buetow.org/homelabfs/internal/fsservice"
 @@ -42,7 +43,17 @@
  	cred := guestCred(b.Call.Credentials)
  	switch command.Operation {
@@ -329,9 +329,9 @@
  	"encoding/hex"
  	"encoding/json"
 +	"errors"
-+	"github.com/snonux/homelabfs/internal/fsservice"
++	"git.buetow.org/homelabfs/internal/fsservice"
  
- 	"github.com/snonux/homelabfs/internal/fsapi"
+ 	"git.buetow.org/homelabfs/internal/fsapi"
  )
 @@ -30,8 +32,15 @@
  	if !out.Result.Code.Valid() || out.Result.Count < 0 || len(out.Result.Data) > 65536 {
@@ -415,7 +415,7 @@
 +	"errors"
 +	"testing"
 +
-+	"github.com/snonux/homelabfs/internal/fsapi"
++	"git.buetow.org/homelabfs/internal/fsapi"
 +)
 +
 +func TestDelegatedWriteCapturedEnd(t *testing.T) {

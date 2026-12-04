@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // Clock supplies owner timestamps and virtual deadline notifications. It starts

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/controlledvalidation"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/controlledvalidation"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // zq3 workload model (task o64). zq3-r6 and r7 failed on lifetime budget

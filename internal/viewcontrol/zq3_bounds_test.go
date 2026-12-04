@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // zq3SpecBounds reads the REAL Views bounds of the committed zq3 run spec, so

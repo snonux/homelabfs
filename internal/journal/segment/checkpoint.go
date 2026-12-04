@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // VerifyCheckpointSource verifies surviving source bytes against an immutable

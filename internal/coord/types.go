@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/snonux/homelabfs/internal/cluster"
-	"github.com/snonux/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Capability selects one externally authenticated etcd principal's privileges.

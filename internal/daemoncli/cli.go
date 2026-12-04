@@ -8,8 +8,8 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/snonux/homelabfs/internal"
-	"github.com/snonux/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal"
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 // Run parses a complete invocation and runs foreground until ctx is canceled.

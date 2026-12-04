@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/snonux/homelabfs/internal/guestbridge"
-	"github.com/snonux/homelabfs/internal/viewcontrol"
+	"git.buetow.org/homelabfs/internal/guestbridge"
+	"git.buetow.org/homelabfs/internal/viewcontrol"
 )
 
 // TestRuntimeAssemblyOlderReleaseBesideNewerLease replays the serialized-

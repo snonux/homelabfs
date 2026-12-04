@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // sourceSeal is created only while the service worker captures actual applied

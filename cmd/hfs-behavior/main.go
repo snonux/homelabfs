@@ -5,7 +5,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/snonux/homelabfs/internal/behavior"
+	"git.buetow.org/homelabfs/internal/behavior"
 )
 
 func main() { os.Exit(behavior.CLI(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }

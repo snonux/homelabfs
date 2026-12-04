@@ -5,8 +5,8 @@ package fuseadapter
 import (
 	"math"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"github.com/snonux/homelabfs/internal/fsapi"
 )
 
 // SetAttr applies size and native timestamps in one service mutation. Combined

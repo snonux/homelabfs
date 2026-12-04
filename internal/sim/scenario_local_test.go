@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/homelabfs/internal/failpoint"
-	"github.com/snonux/homelabfs/internal/fsapi"
-	"github.com/snonux/homelabfs/internal/journal/record"
-	"github.com/snonux/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 // localHistoryDriver deliberately uses the existing actual local service probe.
