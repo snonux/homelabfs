@@ -59,8 +59,10 @@ import (
 // "/owner"), whose BridgeState is the protected bridge snapshot that
 // READDIR_CLEANUP rewrites and Restore returns. It is recycled by a later
 // Retire once another claim owns the snapshot. Principals, retirement
-// receipts, the operations/allocations UUID sets and the processes bucket
-// are kept: they are small and keep their non-reuse guarantees.
+// receipts and the operations/allocations UUID sets are kept: they are
+// small and keep their non-reuse guarantees. The processes bucket is not
+// tied to retirement: an entry goes when its process's PROCESS_EXIT
+// completes (process_owner.go, task jt4).
 
 // earmarkCreditBucket records the credits an unbound earmark reserved
 // (EarmarkNumber), so recycling returns exactly what was reserved. A closed
