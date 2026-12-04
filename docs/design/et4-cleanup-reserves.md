@@ -4,8 +4,33 @@ Status: **design only, for Paul's approval.** Nothing here is implemented.
 No product code, test, patch or pin changes with this document. No r29 runs
 until this design is implemented and reviewed (Paul, 2026-12-04).
 
-**Revision 2.** Review round 1 blocked revision 1 (`e8f2da1`). This version
-makes these changes:
+**Scope of the guarantee.** "Never refused for lack of capacity" covers the
+guest's lane (slots, Received, bytes) and the host's claim window (claim
+identities, retained and source credit). It does **not** cover two other host
+tables that a cleanup can fill: the per-domain process lock-owner tokens and
+the per-session close sequences (4.4). Those are tracked as a separate task,
+outside et4.
+
+**Revision 3.** Review round 2 blocked revision 2 (`1c9e14e`) with three doc
+findings. Revision 3 makes these changes:
+
+- **The host can hold one claim more than the guest counts.** Its bridge
+  snapshot owner keeps one retired claim's credit, so the host's count is at
+  most `nr_requests + 1`. runtimeprep now requires a host window of at least
+  **49**, and fallback (b) is recomputed (4.5).
+- **T12's ordinary-only variant is fixed.** At r28's budget it could neither
+  go red nor reach the window. It now runs at the harness default budget, and
+  T12 asserts the window invariant directly.
+- **Two more host limits are listed** in 4.4 and 8.3, as outside et4:
+  process lock-owner tokens and `CloseSequences`.
+- **Non-blocking fixes.** 8r4 has merged; the gap row now covers the DECLINED
+  QUERY; a refused earmark returns `-ENOSPC`; T12's cleanups past the window
+  are expected to fail; 4.2 points to a new process's first close; the "+1"
+  is advisory; and two settled-sounding items are now decisions for Paul (D14,
+  D15).
+
+**Revision 2.** Review round 1 blocked revision 1 (`e8f2da1`). Revision 2
+made these changes:
 
 - **Host claim window.** It adds the host's per-domain claim window, which
   revision 1 missed (4.5), and the guest-side window rule G11.
@@ -20,9 +45,10 @@ makes these changes:
 
 It follows zq3-r28 R28-1
 ([run record](../lab/results/20261130-zq3-r28/README.md#r28-1-m0-blocked-in-t6-after-an-ordinary-lane-charge-failed-at-501-of-512-slots))
-and task 8r4. 8r4's partial fix (`1ff0e7f`, branch
-`worktree-agent-abdb669484e2d5d77`, still in review) makes a closed completion
-package return its unused slots. It does not reserve anything for cleanup.
+and task 8r4. 8r4's partial fix has merged into main as `936f72f`; its patch
+is byte-identical to `1ff0e7f`, which this design was sized against. It makes
+a closed completion package return its unused slots. It does not reserve
+anything for cleanup.
 Paul chose the mix on 2026-12-04:
 
 - one full ordinary reserve per mount;
@@ -78,7 +104,13 @@ charges measured earlier **to the byte**:
     slot in a per-session window of **48**. A full window first runs
     `hfs_retire` on the session's own retirement lane, then refuses the
     *grant* or ordinary call. In addition, `runtimeprep` refuses a spec whose
-    host window is below 48. zq3's Providers stay as they are.
+    host window is below **49**: the host keeps one retired claim more than
+    the guest counts (its bridge snapshot owner). zq3's 52 passes, so its
+    Providers stay as they are.
+- **Other host limits stay outside et4.** Process lock-owner tokens (128 per
+  domain in zq3, never recycled) can block a mount at the 129th distinct
+  process that closes or exits. Close sequences (128 per session) can fail a
+  `close(2)`. Both are listed in 4.4 and tracked separately.
 - **The per-mount reserve** (18 slots, 3 Received, 34.9 MiB) becomes an
   overflow pool for paths beyond the normal cleanup:
   - gap resolution after REJECTED or ABANDONED;
@@ -317,14 +349,17 @@ are live at once:
 | QUERY retry beside one retained uncertain carrier | R1, old carrier, new carrier, R3 | 4 | 2 | 2,535,830 |
 | final | R1, R3, result copy, borrow copy, one retained uncertain carrier | 5 | 2 | 2,497,512 |
 | CALL REJECTED | R1, R2 (refusal), temporary copy | 3 | 2 | < 2.1 M |
-| *gap resolution (REJECTED or ABANDONED), with the scratch buffers shrunk* | *R1, R2 if present, scratch, GAP carrier, R4, proof copy* | *6* | *3* | *≤ 3,669,282* |
+| *gap resolution (REJECTED or ABANDONED), with the scratch buffers shrunk: the GAP_RESOLVE exchange* | *R1, R2 if present, scratch, GAP carrier, R4, proof copy* | *6* | *3* | *≤ 3,669,282* |
+| *after the GAP, the DECLINED QUERY* | *R1, scratch, R4, proof copy, QUERY carrier, QUERY owner* | *6* | *3* | *3,317,026* |
 
 **The package's capacity** is the largest normal phase plus one carrier:
 R1 + R3 + 2 copies + 2 carriers + 5 credit records = **2,954,184 bytes**. It
 covers every normal phase above.
 
-**The gap row does not fit** by one child, one Received and at most 715,098
-bytes. It draws that remainder from the per-mount overflow pool (section 6).
+**The two gap rows do not fit** by one child, one Received and at most
+715,098 bytes. The DECLINED QUERY row stays within that bound: 3,317,026 ≤
+3,669,282. The gap path draws the remainder from the per-mount overflow pool
+(section 6).
 
 **The unit's charge** ([C]):
 
@@ -531,10 +566,16 @@ The tests and mutations are T13 and M20 to M23 in section 9.
     into `nr_requests`, so the sum does not change. A put subtracts.
   - Every other numbering (ordinary, earmark, or a cleanup without a unit)
     needs one free window slot.
-  - Since `nr_requests` counts every numbered, unretired request and the host
-    counts only allocated ones, **the host's count of unretired credited
-    claims for the domain never passes 48**. `runtimeprep` guarantees that the
-    host allows at least that many.
+  - `nr_requests` counts every numbered, unretired request; the host counts
+    only allocated ones. **But the host keeps one claim more** ([C]). On a
+    RETIRE, `recycleRetired` (`recycle.go:77-85`) skips the session's bridge
+    snapshot owner. That claim keeps its entry and its credit, although the
+    guest has already freed its request (`hfs_session.c:3933`, the only place
+    `nr_requests` goes down). Every claim that writes bridge state becomes the
+    owner (`ledger.go:218`), so there is at most one such claim per session.
+  - **So the host's count of unretired credited claims for the domain never
+    passes 48 + 1 = 49.** `runtimeprep` guarantees that the host allows at
+    least 49.
 
 ### 4.2 Why capacity cannot refuse a cleanup
 
@@ -547,8 +588,18 @@ So `hfs_call` for a mandatory cleanup cannot meet:
 - an ENOSPC from a package suballocation, on the normal path;
 - a guest window refusal.
 
-By G11, and the `runtimeprep` check, its ALLOCATE cannot meet the host's
-`NoSpace` for claim identities or for retained or source credit.
+By G11, and the `runtimeprep` check (a host window of at least 49), its
+ALLOCATE cannot meet the host's `NoSpace` for claim identities or for retained
+or source credit.
+
+This covers the *mandatory* cleanup's own charges only. Two other things are
+outside it:
+
+- **A new process's first close.** When `hfs_flush` runs in a process with no
+  record yet, `hfs_capture` charges that process's PROCESS_EXIT unit, and a
+  full lane or window refuses it. Only `close(2)` fails (7.3).
+- **Two host tables outside et4:** process lock-owner tokens and close
+  sequences (4.4).
 
 ### 4.3 The cases named in the brief
 
@@ -612,7 +663,19 @@ DESCRIPTION_CLOSE only fails `close(2)`).
 | protocol error, including a reply above the cap | `hfs_transport_chunk`, the parse | `-EPROTO` | after |
 | no free transport cell (64 ordinary, 16 reserved) | `hfs_control_request` | `-EAGAIN` | after |
 | kernel allocation failure: charges bound requests, not residency (admission spec) | kzalloc and kvmalloc sites | `-ENOMEM` | either |
-| host claim window: `NoSpace` at ALLOCATE | `controlledvalidation/claims.go` | today it leaves the allocation fence held, and later calls get `-EAGAIN` (x84) | after; **excluded by G11** together with the `runtimeprep` check |
+| host claim window: `NoSpace` at ALLOCATE | `controlledvalidation/claims.go` | today it leaves the allocation fence held, and later calls get `-EAGAIN` (x84) | after; **excluded by G11** together with the `runtimeprep` check (≥ 49) |
+
+**Host capacity limits outside et4 ([C]).** Two host tables can refuse a
+cleanup for lack of space. et4 does not bound them, and **the design claims no
+guarantee for them**. They are tracked as a separate task.
+
+| Table | Where | Limit (zq3) | Recycled? | What it causes |
+|---|---|---|---|---|
+| process lock-owner tokens: `processes` bucket, one stable token per process that sends a DESCRIPTION_CLOSE or PROCESS_EXIT | `processLockOwner`, `controlledvalidation/execution.go:447-460` | `MaxClaims`, 128 per domain | **never**: a lifetime count (controlledvalidation README) | the 129th distinct process to close or exit on a domain gets `NoSpace`. Its PROCESS_EXIT fails, and **the mount blocks**. Its DESCRIPTION_CLOSE only fails `close(2)` |
+| `CloseSequences`: one entry per (description, process) pair that closed | `guestbridge/dispatch.go:395-397` | `CredentialRevisions`, 128 per session | only when the description's DESCRIPTION_RELEASE retires | a first close by a new (description, process) pair gets `NoSpace`, so `close(2)` fails. No block |
+
+r29's evidence records the `processes` count per domain (9.5), so a run can
+see how close it comes to 128.
 
 **Where the unit ends up after a refusal:**
 
@@ -678,7 +741,18 @@ unbound earmarks. Its set is a subset of the guest's:
 - an abandoned claim keeps its guest request until retirement, while its host
   credit is already zero.
 
-So `nr_requests` is a safe upper bound for the host's credited claims.
+**There is one exception: the bridge snapshot owner (review round 2).**
+
+- On a RETIRE, `recycleRetired` (`recycle.go:77-85`) recycles every number up
+  to the floor *except* the session's bridge snapshot owner. That claim keeps
+  its entry and its retained and source credit.
+- The guest frees the request anyway: `hfs_retire` removes everything up to
+  the floor (`hfs_session.c:3933`, the only place `nr_requests` goes down).
+- The owner moves to each later claim that writes bridge state
+  (`ledger.go:218`), so at most one such claim exists per session.
+
+So the host's credited claims for the domain are at most **`nr_requests + 1`**.
+That +1 is why the host window must be at least 49, not 48.
 
 **How the guest knows the window.** It has two possible sources:
 
@@ -693,37 +767,45 @@ So `nr_requests` is a safe upper bound for the host's credited claims.
 | | (a) Retire trigger only (the reviewer's option a) | (b) Provisioning only | **(c) Window prepay + runtimeprep check (recommended)** |
 |---|---|---|---|
 | Guest change | before numbering a prepaid cleanup, if `nr_requests ≥ W − margin`, run `hfs_retire` on its own session. That uses the retirement lane, so it needs no lane charge | none | G11: a per-session window of W = 48 counted with units. Every non-prepaid numbering, and every unit charge, checks it and runs `hfs_retire` once on a shortfall |
-| Host or provisioning change | a check that the host window is at least W | a `runtimeprep` check that the host window is at least the guest's maximum unretired claims per domain, which the lane allows: 61 cleanups + 17 earmarks = **78** (85 with D4). zq3's Providers must rise to RetainedBytes ≥ 102,236,160 (97.5 MiB, 111,411,200 with D4), SourceBytes ≥ 10,223,616 (11,141,120 with D4), Claims 128 | the same check with W = 48. zq3's 52 passes, so **no Providers change** |
+| Host or provisioning change | a check that the host window is at least W + 1 | a `runtimeprep` check that the host window is at least the guest's maximum unretired claims per domain plus the owner: 61 cleanups + 17 earmarks + 1 = **79** (86 with D4). zq3's Providers must rise to RetainedBytes ≥ 103,546,880 (98.75 MiB; 112,721,920 with D4) and SourceBytes ≥ 10,354,688 (11,272,192 with D4), with Claims 128 | the same check with W + 1 = **49**. zq3's 52 passes, so **no Providers change** |
 | If retirement is BLOCKED, stuck behind an unretirable prefix (a held dirty earmark, an unadopted or uncertain request) or delayed | the trigger frees nothing. Once `nr_requests` reaches the window, a cleanup's ALLOCATE gets `NoSpace` and the mount blocks. **No guarantee** in exactly Paul's case | cannot happen: the guest lane cannot hold more unretired requests than the host allows | prepaid cleanups still fit by G11. Grants and ordinary calls get a clean ENOSPC after one `hfs_retire` attempt |
 | Cost | lowest guest code. More RETIRE rounds near the window | no guest code. Host retained credit about +50% per domain (logical accounting, plus the host ledger's on-disk and page-cache share [A]). Ties the host spec to the guest lane arithmetic: a bigger guest budget (D6) or a cheaper unit (D5) silently needs a bigger host window, unless runtimeprep recomputes it | a counter and checks in the guest's exactly-once machinery. A per-mount object cap of 47 units, which the lane (about 34 tokens for both mounts) reaches first today. More own-session RETIRE rounds |
-| Also fixes | – | – | today's latent case: an ordinary ALLOCATE refused `NoSpace` that leaves the fence held and every later call failing `-EAGAIN`. That becomes a local ENOSPC before numbering |
-| Remaining risk | the whole BLOCKED case | the mirror in runtimeprep is wrong or stale | a stuck retirement prefix turns a mount's new grants into ENOSPC until it clears, with cleanups unaffected. Earmark refusals in the mmap fault path need their errno mapped (open implementation detail) |
+| Also fixes | – | – | **only at budgets above r28's:** an ordinary ALLOCATE refused `NoSpace` that leaves the fence held and every later call failing `-EAGAIN` becomes a local ENOSPC before numbering. At r28's budget the lane refuses first (about the 26th to 28th unretired ordinary request, at 18 slots and 3 Received each). Filling 52 ordinary claims needs about 52 × 18 = 936 ordinary slots, a budget of at least about 1,872 reservations |
+| Remaining risk | the whole BLOCKED case | the mirror in runtimeprep is wrong or stale | a stuck retirement prefix turns a mount's new grants into ENOSPC until it clears, with cleanups unaffected. A refused mmap dirty earmark must return **`-ENOSPC`, never `-EAGAIN`**: the faulting caller retries `-EAGAIN` itself and would spin while RETIRE is BLOCKED. The earmark refusal is plain, with no `hfs_retire` in fault context |
 
 **Recommendation: (c), the window prepay, plus (b)'s consistency check with
-W = 48.**
+W + 1 = 49.**
 
-- The guest constant is `HFS_CLAIM_WINDOW = 48`. That leaves a margin of 4
-  below zq3's 52 ([A]: robustness against future host identity rules. G11's
-  count is already a safe upper bound).
+- The guest constant is `HFS_CLAIM_WINDOW = 48`. zq3's 52 leaves a margin of 4
+  above it:
+  - **1 of the 4 is required:** the bridge snapshot owner ([C]);
+  - **the other 3 are spare** ([A]: robustness against future host identity
+    rules).
 - `runtimeprep generate` refuses a spec with `min(Claims, RetainedBytes /
-  ClaimCreditBytes, SourceBytes / SourceCreditBytes) < 48` per domain.
+  ClaimCreditBytes, SourceBytes / SourceCreditBytes) < HFS_CLAIM_WINDOW + 1`
+  (49) per domain.
 - zq3's Providers do not change.
 - **(b) alone is a reasonable fallback** if Paul prefers no new guest counter,
-  at the cost of raising zq3's Providers to about 98 MiB retained credit per
+  at the cost of raising zq3's Providers to about 99 MiB retained credit per
   domain and keeping the runtimeprep mirror in step.
 
 **Mechanics of (c) ([C], proposed):**
 
 - `session->window_units` is protected by `session->lock`.
 - **Charging k units** for one grant: under `session->lock`, require
-  `nr_requests + window_units + k + 1 ≤ W`. The +1 is the grant's own request.
-  Then add k. On a shortfall, drop the lock, run `hfs_retire(session)` once
+  `nr_requests + window_units + k + 1 ≤ W`. The +1 is the grant's own request,
+  and it is **advisory**. The grant numbers later, under its own check. If a
+  race fills the window in between, the grant is refused and its units go
+  back through put site P1, so G11 never breaks. Then add k. On a shortfall, drop the lock, run `hfs_retire(session)` once
   (retirement mutex, retirement lane, a bounded wait for the holder's
   exchange), recheck, and otherwise refuse with ENOSPC.
 - **Every other numbering** (`hfs_call_number_locked`, earmark admission):
   require `nr_requests + window_units + 1 ≤ W` in the same critical section
-  that numbers. On a shortfall, release the lock and take the x84-style retry
-  once after `hfs_retire`, then refuse with ENOSPC.
+  that numbers.
+  - For `hfs_call`: on a shortfall, release the lock and take the x84-style
+    retry once after `hfs_retire`, then refuse with ENOSPC.
+  - For a dirty earmark: refuse at once with `-ENOSPC`, with no `hfs_retire`
+    in fault context and never `-EAGAIN`.
 - **A prepaid cleanup's numbering** moves one unit (`window_units − 1`,
   `nr_requests + 1`). It needs no check.
 - **A put** subtracts one from `window_units`, under `session->lock`.
@@ -993,12 +1075,12 @@ Every new refusal is a **grant-time or call-time ENOSPC**. Each one:
 | any ordinary call | the window is full of unretirable requests and units (new, 4.5). Today the host refuses that ALLOCATE `NoSpace` and the mount is stuck at the fence instead |
 | a new process's first operation on the mount | it cannot take its PROCESS_EXIT unit. If that first operation is `close(2)` of an inherited fd, close returns ENOSPC |
 | a second `close(2)` of a dup'd description | a full lane or window refuses it, as today; still no block |
-| `mount` | the bind cannot take the per-mount reserve, or the provision is below the new floor, or runtimeprep finds the host window below 48. It fails clearly at bind or provision time |
+| `mount` | the bind cannot take the per-mount reserve, or the provision is below the new floor, or runtimeprep finds the host window below 49. It fails clearly at bind or provision time |
 
-**The run sheets' rule changes.** They call any `charge still failed after
-the retry` line a finding. Under et4 such a line at a grant is expected only
-under a deliberate fill; in a normal case it is still a finding. The same
-holds for the window line.
+**Proposed run-sheet change (decision D14, not settled).** The run sheets
+call any `charge still failed after the retry` line a finding. The proposal:
+under et4, such a line at a *grant* is expected after a deliberate fill. In a
+normal case it stays a finding, and so does the window line.
 
 ### 7.4 The growth tasks at4 to ct4
 
@@ -1030,7 +1112,7 @@ holds for the window line.
   of its four mounts" would sit **exactly** on the new floor: 4 × 2 × 128 =
   1,024 reservations. Received is 200, below 256. Raise that test-only
   positive to 2,048/512, which changes its separately signed fixture, or
-  state that it sits exactly at the floor. The first is recommended.
+  state that it sits exactly at the floor. Which to do is decision D15.
 - **The same file, C7:**
   - "Admission precharges16 reservation slots and3 Received slots for each
     request/ticket package. Controlled originals use4MiB request …" gains a
@@ -1044,8 +1126,9 @@ holds for the window line.
   - The cleanup identity gate is made concrete: rules G1 to G11, the
     per-mount overflow pool, and the per-package slot limit.
 - **`docs/spec/Retained-9p-controlled.md`:** one sentence. The guest never
-  holds more than 48 unretired numbered claims per session, and the host's
-  per-domain window must be at least that (checked by `runtimeprep`).
+  holds more than 48 unretired numbered claims per session. The host keeps at
+  most one more, the bridge snapshot owner, so its per-domain window must be
+  at least 49 (checked by `runtimeprep`).
 - **`docs/spec/Retained-9p-protocol.md`: no wire change.** Optionally, one
   sentence that the host's results for these four opcodes have the closed
   shape, because the guest will check it (D8).
@@ -1068,7 +1151,8 @@ holds for the window line.
   to the cleanup constants.
 - **`internal/runtimeprep/guestfloor.go`:**
   - the ordinary floor constants: 128 slots, 25 Received, 171 MiB;
-  - `guestClaimWindow = 48`, checked against each Providers window.
+  - `guestClaimWindow = 48`. Each Providers window must be at least
+    `guestClaimWindow + 1` = 49.
 
 ### 8.2 Tests that change
 
@@ -1080,7 +1164,7 @@ holds for the window line.
 | `TestControlledReceivedActualExitThenCleanup` | passes with fresh charges | passes with prepaid units; also assert no fresh charge |
 | 614 terminal tests (`TerminalDirtyActor`, `TerminalClean` and others) | count slots and bytes per mount | add the per-mount reserve and units to any exact count; behaviour is unchanged |
 | 8r4's `ClosedPackageSlots` and its 11 close cases, `LockProbeSlots` | 16-slot packages only; one held LOOKUP 4 slots and 1 Received; peak 160 slots with leftovers | unchanged for 16-slot packages, plus the 5-slot cases (T13). 11 slots and 3 Received per held token; the new peak recorded |
-| `provision-slot-floor` (startup), runtimeprep `guestfloor_test.go`, the admission spec's four-mount positive | floor 380 and 60; 121 MiB ordinary; 1,024/256 | 512 and 100; 171 MiB; the four-mount positive at 2,048/512. Oracle: floor − 1 refused, floor accepted. A new window case: a Providers window of 47 is refused, 48 accepted, and zq3's 52 accepted |
+| `provision-slot-floor` (startup), runtimeprep `guestfloor_test.go`, the admission spec's four-mount positive | floor 380 and 60; 121 MiB ordinary; 1,024/256 | 512 and 100; 171 MiB; the four-mount positive at 2,048/512. Oracle: floor − 1 refused, floor accepted. A new window case: a Providers window of 48 is refused, 49 accepted (`HFS_CLAIM_WINDOW` + 1, for the bridge snapshot owner), and zq3's 52 accepted |
 | shims (`requests`, `controlled`, `capture`, `view --pressure`) | none | compat bodies for `hfs_cleanup_reserve_new/put`, `hfs_call_cleanup` and the window counter |
 
 ### 8.3 What the host and daemon accept ([C], checked)
@@ -1095,7 +1179,20 @@ exited-issuer rule of task 194) and 614's QUERY continuation
 
 - the reply cap of 12,288 bytes, against the host's maximum of 9,699;
 - the closed result shape (D8);
-- at most 48 unretired claims per domain, against zq3's 52.
+- at most 48 unretired claims per domain from the guest, plus the host's
+  bridge snapshot owner: 49, against zq3's 52.
+
+**Two host tables are not bounded by et4** (4.4):
+
+- the process lock-owner tokens, `MaxClaims` 128 per domain, never
+  recycled. The 129th distinct process to close or exit gets `NoSpace`, and
+  its PROCESS_EXIT blocks the mount;
+- `CloseSequences`, `CredentialRevisions` 128 per session, pruned only when
+  the description's release retires. A first close past the limit fails only
+  `close(2)`.
+
+et4 does not change them, and claims no guarantee for them. They are a
+separate task (D16).
 
 **Host grant limits are untouched.** zq3 allows `Capabilities` 640 live grants
 and `CapabilityIdentities` 1,024 per session. The guest's lane and window cap
@@ -1163,7 +1260,7 @@ A Go test should pin the host side: for each of the four opcodes,
   uses the unit. The second gives -ENOSPC with no block and no WARN.
 - **T9 `ExitRace`** (x84 and task 194). The exit work and the final RELEASE run
   at once. Both are prepaid, and both pass.
-- **T10 floor and window oracles** (guest and runtimeprep).
+- **T10 floor and window oracles** (guest and runtimeprep). The window oracle: a Providers window of 48 is refused, 49 accepted, and zq3's 52 accepted.
 - **T11 the T6 replay at r28's scale.** Run 8r4's `LockProbeSlots` with
   r28's leftovers and its **real token counts**: 4 tokens on `posix.lock`,
   5 on `flock.lock` and 1 leaf on m0; 6 on m1; and the 4 dentry tokens. Then
@@ -1175,17 +1272,33 @@ A Go test should pin the host side: for each of the four opcodes,
   `controlledvalidation` provider with zq3's Providers limits: `Claims` 128,
   RetainedBytes 68,157,440, ClaimCreditBytes 1,310,720, SourceBytes
   6,815,744 and SourceCreditBytes 131,072. Every RETIRE answers BLOCKED.
-  1. Grant objects on one mount until the window refuses. Exactly
-     48 − `nr_requests` units are granted; the rest get ENOSPC.
-  2. Run 55 to 61 cleanup attempts. Every prepaid one succeeds, and the host
-     never answers `NoSpace`.
+  **After every step the test asserts `nr_requests + window_units ≤ 48`
+  directly,** so M14 always fails.
+  1. Grant objects on one mount until the window refuses. Grants succeed
+     until `nr_requests + window_units` reaches 48; every later grant gets
+     ENOSPC with no claim.
+  2. Run 55 to 61 cleanup attempts. Only the objects granted in step 1 hold
+     a unit, at most 47. Each of those cleanups succeeds, and the host never
+     answers `NoSpace`. The remaining attempts have no prepaid unit (their
+     grants were refused), so they are expected to get ENOSPC locally, with no
+     claim and no block.
   3. Unblock: every count returns, on the guest and on the host (claims,
-     retained credit and source credit).
+     retained credit and source credit). The host may still hold one more
+     claim, the bridge snapshot owner (4.5).
   - **Red first** on revision 1's design (no G11): the 53rd cleanup's
     ALLOCATE gets `NoSpace` and the mount blocks.
-  - **An ordinary-only variant:** 53 GETATTRs with RETIRE BLOCKED. Today the
-    host refuses and the fence sticks with `-EAGAIN`. With G11 the 49th call
-    gets a local ENOSPC.
+  - **An ordinary-only variant, run at the harness default budget of 8,192
+    reservations.** At r28's budget it can neither go red nor reach the
+    window: an unretired ordinary request holds 18 slots and 3 Received, so
+    the lane refuses at about the 26th to 28th call. Reaching 52 ordinary
+    claims needs about 936 ordinary slots, a budget of at least about 1,872
+    reservations.
+    - At 8,192: 53 GETATTRs with RETIRE BLOCKED. Today the host refuses the
+      53rd ALLOCATE, and the fence sticks with `-EAGAIN` (red).
+    - With G11, the call that would make `nr_requests + window_units` pass 48
+      gets a local ENOSPC.
+  - **Equivalent at r28's budget:** fill the window with units first. Then
+    one ordinary GETATTR must get the window's local ENOSPC.
 - **T13 `CleanupPackageSlots`** (new, blocking 2). A 5-slot, 2-Received
   package:
   1. Close it with 1 to 5 live children, in every Received/plain mix (r = 0
@@ -1235,7 +1348,7 @@ retire threads and fork children.
 | M14 | ordinary numbering skips the window check | T12 ordinary variant |
 | M15 | a prepaid cleanup also counts a window slot | spurious ENOSPC in T3 |
 | M16 | a put does not subtract from `window_units` | the window shrinks; T10, T12 |
-| M17 | `HFS_CLAIM_WINDOW` = 53 | T12, and runtimeprep refuses zq3 |
+| M17 | `HFS_CLAIM_WINDOW` = 52, or runtimeprep checking `≥ HFS_CLAIM_WINDOW` without the +1 | T12, and T10 (a window of 48 accepted) |
 | M18 | the gap scratch stays `2 × HFS_BODY_MAX` | T6 overflows the pool |
 | M19 | the WARN fires for a non-first close | T8 |
 | M20 | `take_unused` walks 16 positions | T13: credits of live children released |
@@ -1275,7 +1388,10 @@ retire threads and fork children.
   - unretired claims (`claims` bucket count, `identityCount`);
   - retained and source credit in use, against 68,157,440 and 6,815,744;
   - the principal floor and the recycled floor;
-  - any `NoSpace` from `allocate`, which must be 0.
+  - any `NoSpace` from `allocate`, which must be 0;
+  - the `processes` bucket count (process lock-owner tokens), against
+    `MaxClaims` 128. It is never recycled, so record its growth per case (4.4);
+  - the `CloseSequences` size per session, against `CredentialRevisions` 128.
 - **Every grant-time or window ENOSPC,** with its opcode. Any such line
   outside a deliberate fill is a finding.
 - **Zero block lines before T9.** In particular: no `DESCRIPTION_RELEASE
@@ -1297,7 +1413,7 @@ retire threads and fork children.
 | **C**: keep today's rule, with 8r4's fix | none | **no**: a full lane still blocks a mount at cleanup |
 | **Mix, full-lifecycle unit** (gap row prepaid, no pool) | 10, 3, 4.09 MB per unit | yes on the lane, but r28's T6 state with its leftovers does not fit (538/512 slots) |
 | **Mix, lean unit + overflow pool, without a window** (revision 1) | 7, 2, 3.09 MB per unit + 18, 3, 34.9 MiB per mount | the lane, yes; **the host claim window, no** (4.5) |
-| **Mix, lean unit + overflow pool + window prepay (c)** (this revision) | the same + a 48-claim window per mount | **yes**, for every capacity refusal on the guest lane and the host window. r28's T6 state fits with up to 12 live processes |
+| **Mix, lean unit + overflow pool + window prepay (c)** (this revision) | the same + a 48-claim window per mount, and a host window of at least 49 | **yes**, for every capacity refusal on the guest lane and the host claim window. **Not** for the process lock-owner and close-sequence tables (4.4). r28's T6 state fits with up to 12 live processes |
 
 ### 10.2 Decisions for Paul
 
@@ -1309,14 +1425,17 @@ retire threads and fork children.
 | D4 | Free the never-read ALLOCATE receipt right after it is validated, for cleanup requests | **Yes, after a spec check.** The guest only stores and frees it. 1 Received and about 1 MB less per unit (7, 1, 2.07 MB). It helps only where Received binds: open files 12 → 13 and tokens 34 → 35 on the clean baseline, nothing with leftovers. Lower value than revision 1 claimed |
 | D5 | Fold the request record into the package (−1 slot per unit) | **Not now.** `hfs_completion_find` matches on `request->reservation`, so the gain is small for the code it touches |
 | D6 | Raise the lab's provisioned guest budgets | **Not for r29.** Land at4 instead (D13). Raising would also raise the host window that option (b) would need |
-| D7 | Order of work | **Merge 8r4's partial fix first**, because et4's sizing assumes it. Then et4. at4 before r29 (D13). bt4 and ct4 keep their priority |
+| D7 | Order of work | **8r4's partial fix has merged** (`936f72f`), as et4's sizing assumes. Next et4, then at4 before r29 (D13). bt4 and ct4 keep their priority. The process lock-owner and close-sequence limits (4.4) are a separate task |
 | D8 | The guest checks the closed cleanup result shape, plus a host Go test pins it | **Yes.** No wire change and no daemon change |
 | D9 | The x84 fence deadline for prepaid cleanups | **Keep 30 s.** Measure it in T4 and r29 |
 | D10 | Process records from kill_sb's terminal capture | **No unit.** Closing refuses PROCESS_EXIT anyway |
-| **D11 (new)** | How to keep the host claim window | **(c): the guest window prepay with `HFS_CLAIM_WINDOW` = 48 as a guest constant, plus a runtimeprep check that every domain's host window is at least 48.** No zq3 Providers change. Fallback: (b), raising zq3 Providers to about 98 MiB retained and 10 MiB source credit per domain. Not (a): it fails exactly when retirement is BLOCKED |
+| **D11 (new)** | How to keep the host claim window | **(c): the guest window prepay with `HFS_CLAIM_WINDOW` = 48 as a guest constant, plus a runtimeprep check that every domain's host window is at least 49** (48 + 1 for the bridge snapshot owner; of zq3's margin of 4, that 1 is required and 3 are spare). No zq3 Providers change. Fallback: (b), raising zq3 Providers to 103,546,880 bytes (98.75 MiB) of retained credit and 10,354,688 bytes of source credit per domain (79 claims; 86 with D4). Not (a): it fails exactly when retirement is BLOCKED |
 | **D11a (new)** | Where the window comes from | **A constant mirrored in runtimeprep** (like the slot floor). A signed provision field is cleaner, but changes the provision schema. Revisit if lab specs vary |
 | **D12 (new)** | "First close only": only a description's first DESCRIPTION_CLOSE is prepaid, because the filesystem gets no callback at `dup` or `fork` | **Accept it.** A later close can still get ENOSPC on a full lane or window, but only `close(2)` fails. The guest sends no lock RPCs, so the host holds nothing a close must release. Re-arming the unit when a close retires helps only while retirement works, so it is not proposed |
 | **D13 (new)** | Must at4 land before r29? | **Yes.** On et4 alone r28's T6 state leaves 46 slots and 21 Received: about 2 ordinary requests, 4 tokens or 5 processes. r28 already had 9 repeat-lookup tokens on two lock files, and 13 live processes would not fit. at4's per-inode bound gives back about 77 slots and 21 Received ([A]). bt4 is not needed for r29: dentry leftovers cost only 8r4's 4 slots and no unit |
+| **D14 (new)** | Run sheets: a grant-time `charge still failed after the retry` line (or the window line) is expected after a deliberate fill, and stays a finding otherwise (7.3) | **Yes**, for et4's fill cases only. That is a change to the sheets' "always a finding" rule, so it is Paul's call |
+| **D15 (new)** | The admission spec's four-mount positive fixture would sit exactly on the new floor (1,024). Raise it to 2,048/512 (re-signing that test-only fixture), or keep 1,024/256 and state that it sits exactly at the floor | **Raise it.** A fixture at the exact floor breaks with the next floor change |
+| **D16 (new)** | The host's process lock-owner tokens (128 per domain, never recycled) and close sequences (128 per session) are outside et4 (4.4) | **A separate task**, before any run with more than about 100 distinct processes closing or exiting on one domain. r29 records the `processes` count |
 
 ## Appendix A: formulas and struct sizes
 
@@ -1381,8 +1500,12 @@ min(128, 68,157,440 / 1,310,720, 6,815,744 / 131,072) = min(128, 52, 52) = 52
 ordinary:  min((512 - 36) / 7, (128 - 6) / 2) = 61     (68 with D4)
 earmarks:  min((512 - 190) / 18, (128 - 30) / 3) = 17
 total:     78 (85 with D4) per domain at worst
++ 1        the bridge snapshot owner the host keeps (4.5)
+window:    79 (86 with D4)
 ```
 
-That needs 78 × 1,310,720 = 102,236,160 bytes of retained credit and 78 ×
-131,072 = 10,223,616 bytes of source credit (111,411,200 and 11,141,120
+That needs 79 × 1,310,720 = 103,546,880 bytes of retained credit and 79 ×
+131,072 = 10,354,688 bytes of source credit (112,721,920 and 11,272,192
 with D4).
+
+**Option (c)'s host window check:** `HFS_CLAIM_WINDOW + 1 = 49 ≤ 52` for zq3.
