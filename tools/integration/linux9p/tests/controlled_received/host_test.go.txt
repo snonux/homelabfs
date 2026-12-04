@@ -2649,12 +2649,19 @@ type slotRig struct {
 	c            *receivedCarrier
 	root         [2]guestbridge.Capability
 	token, opens [2]int
+	// peak (review 1) is the highest ordinary slot and Received use any
+	// LANE reported since the test last set it.
+	peak slotPeak
 }
 
 type slotLane struct {
 	Slots, Received int
 	Bytes           uint64
 }
+
+// slotPeak is the highest use the consumer saw at any provider unlock
+// (slot_peak_note), so it includes each in-flight request's 18 slots.
+type slotPeak struct{ Slots, Received int }
 
 func newSlotRig(t *testing.T, protocol guestbridge.Protocol) *slotRig {
 	r := newSourceRigDomainsUnstarted(t, protocol, 2, receivedInitialIDMap)
@@ -2699,11 +2706,30 @@ func (s *slotRig) settle(session int) {
 	s.c.action("RETIRE", session, "", 0)
 }
 
+// lane returns the current ordinary lane use and folds the highest use
+// since the previous LANE into s.peak.
 func (s *slotRig) lane() slotLane {
 	s.t.Helper()
-	var lane slotLane
-	require(s.t, json.Unmarshal(s.c.action("LANE", 0, "", 0), &lane))
-	return lane
+	var reading struct {
+		slotLane
+		PeakSlots    int `json:"peak_slots"`
+		PeakReceived int `json:"peak_received"`
+	}
+	require(s.t, json.Unmarshal(s.c.action("LANE", 0, "", 0), &reading))
+	s.peak.Slots = max(s.peak.Slots, reading.PeakSlots)
+	s.peak.Received = max(s.peak.Received, reading.PeakReceived)
+	return reading.slotLane
+}
+
+// attempt sends one command and returns its code without failing the test,
+// so a refused call's lane can still be read.
+func (s *slotRig) attempt(verb string, session int, tail string) int {
+	s.t.Helper()
+	s.c.nextID++
+	id := s.c.nextID
+	s.c.write(strings.TrimSpace(fmt.Sprintf("%s %d %d %s", verb, id, session, tail)))
+	code, _ := s.c.readUntil(id, false)
+	return code
 }
 
 // path runs LOOKUP or MKDIR and holds its PATH grant as a dentry and an
@@ -2882,30 +2908,54 @@ func TestControlledReceivedActualClosedPackageSlots(t *testing.T) {
 // fstat (GETATTR) and the final release. With the leftovers the unfixed
 // guest is at r28's 500 slots; the fstat fails -28, and the release fails
 // -28 and blocks the session (slot_close asserts it), as m0 did. Not
-// modelled: the admissibility cookie (r28's 501st slot), observation leases,
-// separate processes and their credentials, and the dcache itself.
+// modelled: the admissibility cookie (r28's 501st slot), hfs_flush's
+// DESCRIPTION_CLOSE, observation leases, separate processes and their
+// credentials, and the dcache itself. So the peaks below are this replay's,
+// not a prediction for a real T6 run.
+//
+// review 1: the lane after the reopen (everything retired) is not the peak.
+// The peak is the highest use at any provider unlock from before T6 to after
+// the last call (slotPeak): each call holds its request's 18 slots and 3
+// Received slots while it runs. The fixed guest's peaks are asserted.
 func TestControlledReceivedActualLockProbeSlots(t *testing.T) {
-	for _, test := range []struct{ leftovers, fstat bool }{{false, true}, {true, true}, {true, false}} {
+	for _, test := range []struct {
+		leftovers, fstat bool
+		peak             slotPeak
+	}{{false, true, slotPeak{85, 19}}, {true, true, slotPeak{178, 29}}, {true, false, slotPeak{178, 29}}} {
 		t.Run(fmt.Sprintf("leftovers=%t/fstat=%t", test.leftovers, test.fstat), func(t *testing.T) {
 			s := newSlotRig(t, guestbridge.TerminalProtocol())
 			if test.leftovers {
 				s.leftovers()
 			}
 			before := s.lane()
+			s.peak = slotPeak{before.Slots, before.Received}
 			holder := s.t6()
 			if test.leftovers {
-				// The reopen's unretired acquisition ticket (1 + 17):
-				// r28's 36,852,877 used bytes and one controller ledger
-				// copy (High 11, Floor 10) show one at that point.
+				// The reopen's unretired acquisition ticket (1 + 17), likely
+				// in r28: its 36,852,877 used bytes fit one, and an older
+				// controller ledger copy has a family at High 11, Floor 10
+				// (the last copy has it retired). Nothing links either to
+				// the failure.
 				s.c.action("FILL", 0, "18", 0)
 			}
-			t.Logf("leftovers=%t: before T6 %+v, after the holder's reopen %+v", test.leftovers, before, s.lane())
+			t.Logf("leftovers=%t: before T6 %+v, after the holder's reopen (all retired) %+v", test.leftovers, before, s.lane())
+			fstat, release := 0, 0
 			if test.fstat {
-				s.request(0, "GETATTR", map[string]any{"object": s.root[0]})
+				if fstat = s.attempt("REQUEST", 0, "GETATTR "+hex.EncodeToString(mustRuntimeJSON(t, map[string]any{"object": s.root[0]}))); fstat == 0 {
+					s.settle(0)
+				}
+			}
+			if release = s.attempt("CLOSE", 0, strconv.Itoa(holder)); release == 0 {
 				s.settle(0)
 			}
-			s.close(0, holder, 0)
-			t.Logf("leftovers=%t: after the holder's release %+v", test.leftovers, s.lane())
+			after := s.lane()
+			t.Logf("leftovers=%t: after the holder's release %+v; peak from before T6 %+v (fstat %d, release %d)", test.leftovers, after, s.peak, fstat, release)
+			if fstat != 0 || release != 0 {
+				t.Fatalf("fstat = %d, release = %d, want 0 and 0:\n%s", fstat, release, s.c.diagnostics.String())
+			}
+			if s.peak != test.peak {
+				t.Fatalf("peak %+v, want %+v", s.peak, test.peak)
+			}
 			s.c.close()
 		})
 	}

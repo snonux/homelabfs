@@ -170,8 +170,14 @@ struct fixture_session {
 static void *hello_parse, *hello_data, *hello_tokens, *hello_candidate;
 static unsigned hello_freed;
 static void *retry_snapshot_watch;static unsigned retry_snapshot_frees;
+/* 8r4 review 1: the slot credits one slot_close_case package held before its
+ * close, and how often each was freed. ASan's quarantine keeps a freed
+ * address from coming back during the case, so a count never mixes two
+ * credits. */
+static void *slot_watch[HFS_COMPLETION_SLOTS];static unsigned slot_frees[HFS_COMPLETION_SLOTS];
 void primitive_free(void *pointer) {
  if(pointer&&pointer==retry_snapshot_watch)retry_snapshot_frees++;
+ for(unsigned i=0;pointer&&i<HFS_COMPLETION_SLOTS;i++)if(pointer==slot_watch[i])slot_frees[i]++;
  if(pointer&&hello_candidate){
   if(pointer==hello_tokens)hello_freed|=1;
   if(pointer==hello_data)hello_freed|=2;
@@ -191,7 +197,22 @@ static u64 late_borrow_floor;
 static struct fixture_session *post_handoff_fault;
 static struct hfs_controlled_mount *post_handoff_saved;
 static unsigned post_fault_puts,post_fault_clients;
+/* 8r4 review 1: the highest ordinary slot and Received use seen at any
+ * provider unlock since the last LANE (each charge and return ends with one),
+ * and a one-shot hook that runs after this thread's Nth provider unlock, to
+ * force an interleaving into the window an unlock opens. */
+static struct {u32 slots,received;} slot_peak;
+static __thread unsigned slot_hook_count;static __thread void (*slot_hook)(void);
+static void slot_peak_note(void) {
+ u32 slots=hfs_controlled_nr_credits-hfs_controlled_nr_control_credits,received=hfs_controlled_nr_received-hfs_controlled_nr_control_received;
+ if(slots>slot_peak.slots)slot_peak.slots=slots;
+ if(received>slot_peak.received)slot_peak.received=received;
+}
 void primitive_after_mutex_unlock(struct mutex *lock) {
+ if(lock==&hfs_controlled_lock){
+  slot_peak_note();
+  if(slot_hook_count&&!--slot_hook_count){void (*hook)(void)=slot_hook;slot_hook=NULL;hook();}
+ }
  if(lock==&hfs_controlled_lock&&post_handoff_fault&&post_handoff_fault->session->terminal_verified){
   post_handoff_saved=post_handoff_fault->session->terminal_mount;assert(post_handoff_saved);
   post_fault_puts=module_put_count;post_fault_clients=client_destroy_count;
@@ -745,30 +766,92 @@ static int slot_close(struct fixture_session *f,unsigned n) {
  * checked against the ledger. A definite close keeps the parent and one
  * credit per child, Received slots only for Received children or once the
  * plain slots run out; an uncertain one keeps all 16. It admits no new
- * child, and the last child's release returns everything exactly once. */
+ * child, and the last child's release returns everything exactly once.
+ *
+ * review 1: "exactly once" is checked on each slot credit itself, not only
+ * on the totals. A stale second release of a credit already off the ledger
+ * changes no counter (unreserve finds nothing), unless its address came back
+ * for another credit. So the close must leave exactly `kept` entries, each
+ * still on the ledger, and every detached credit off it; and each of the 16
+ * original credits must be freed exactly once by the end. */
+static bool slot_listed(void *credit) {
+ struct hfs_controlled_credit *candidate;bool found=false;
+ mutex_lock(&hfs_controlled_lock);
+ list_for_each_entry(candidate,&hfs_controlled_credits,list)if(candidate==credit){found=true;break;}
+ mutex_unlock(&hfs_controlled_lock);
+ return found;
+}
 static void slot_close_case(struct hfs_session *session,u32 plain,u32 received,bool uncertain) {
  u32 slots=hfs_controlled_nr_credits,owned=hfs_controlled_nr_received,total=plain+received,spare=HFS_COMPLETION_SLOTS-HFS_COMPLETION_RECEIVED;
  u64 bytes=hfs_controlled_ordinary_used;struct hfs_completion *completion=NULL;void *children[HFS_COMPLETION_SLOTS],*late=NULL;
  assert(!hfs_completion_new(session,false,false,HFS_BODY_MAX,&completion));
  for(u32 i=0;i<total;i++)assert(!hfs_completion_reserve(completion,1,i>=plain,&children[i]));
  if(uncertain)hfs_completion_uncertain(completion);
+ for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){assert(completion->slots[i]);slot_watch[i]=completion->slots[i];slot_frees[i]=0;}
  hfs_completion_close(completion);
  if(total){
-  u32 kept=uncertain?HFS_COMPLETION_SLOTS:total,kept_received=uncertain?HFS_COMPLETION_RECEIVED:received+(plain>spare?plain-spare:0);
+  u32 kept=uncertain?HFS_COMPLETION_SLOTS:total,kept_received=uncertain?HFS_COMPLETION_RECEIVED:received+(plain>spare?plain-spare:0),left=0;
   assert(hfs_controlled_nr_credits==slots+1+kept&&hfs_controlled_nr_received==owned+kept_received);
+  for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){
+   if(completion->slots[i]){left++;assert(completion->slots[i]==slot_watch[i]&&slot_listed(slot_watch[i])&&!slot_frees[i]);}
+   else assert(!slot_listed(slot_watch[i])&&slot_frees[i]==1);
+  }
+  assert(left==kept);
   assert(hfs_completion_reserve(completion,1,false,&late)==-ESTALE&&!late);
  }
  for(u32 i=0;i<total;i++){
   if(i<plain)hfs_controlled_unreserve(session,children[i]);
   else hfs_controlled_received_release(session,children[i]);
  }
+ for(u32 i=0;i<HFS_COMPLETION_SLOTS;i++){assert(slot_frees[i]==1);slot_watch[i]=NULL;}
  assert(hfs_controlled_nr_credits==slots&&hfs_controlled_nr_received==owned&&hfs_controlled_ordinary_used==bytes);
+}
+/* review 1: the two windows hfs_completion_close shares with
+ * hfs_completion_reserve, forced through slot_hook.
+ * (a) A close inside a reserve's first unlock (after the reserve counted its
+ *     child, before it allocated the credit record): the close keeps that
+ *     child's slot (parent + 1 in the lane meanwhile), the reserve's second
+ *     section sees `closed` and fails -ESTALE, and its undo returns all.
+ * (b) A reserve inside the close's unlock (slots already detached): it must
+ *     see `closed` and fail -ESTALE, or its child would have no slot. */
+static struct hfs_completion *slot_race;static int slot_race_err;
+static struct {u32 slots,received;} slot_race_seen;
+static void slot_race_close(void) {
+ hfs_completion_close(slot_race);
+ slot_race_seen.slots=hfs_controlled_nr_credits;slot_race_seen.received=hfs_controlled_nr_received;
+}
+static void slot_race_reserve(void) {
+ void *late=NULL;
+ slot_race_err=hfs_completion_reserve(slot_race,1,false,&late);
+ assert(slot_race_err==-ESTALE&&!late);
+}
+static void slot_close_races(struct hfs_session *session) {
+ u32 slots=hfs_controlled_nr_credits,owned=hfs_controlled_nr_received;u64 bytes=hfs_controlled_ordinary_used;
+ for(int received=0;received<2;received++){
+  void *credit=NULL;
+  assert(!hfs_completion_new(session,false,false,HFS_BODY_MAX,&slot_race));
+  slot_hook=slot_race_close;slot_hook_count=1;
+  assert(hfs_completion_reserve(slot_race,1,received,&credit)==-ESTALE&&!credit);
+  assert(!slot_hook_count&&!slot_hook);
+  assert(slot_race_seen.slots==slots+2&&slot_race_seen.received==owned+(u32)received);
+  assert(hfs_controlled_nr_credits==slots&&hfs_controlled_nr_received==owned&&hfs_controlled_ordinary_used==bytes);
+ }
+ void *child=NULL;
+ assert(!hfs_completion_new(session,false,false,HFS_BODY_MAX,&slot_race));
+ assert(!hfs_completion_reserve(slot_race,1,false,&child));
+ slot_race_err=1;slot_hook=slot_race_reserve;slot_hook_count=1;
+ hfs_completion_close(slot_race);
+ assert(!slot_hook_count&&!slot_hook&&slot_race_err==-ESTALE);
+ hfs_controlled_unreserve(session,child);
+ assert(hfs_controlled_nr_credits==slots&&hfs_controlled_nr_received==owned&&hfs_controlled_ordinary_used==bytes);
+ slot_race=NULL;
 }
 static void slot_close_cases(struct hfs_session *session) {
  static const struct {u32 plain,received;bool uncertain;} cases[]={
   {0,0,false},{1,0,false},{2,1,false},{0,3,false},{13,0,false},{14,1,false},{16,0,false},{13,3,false},{0,0,true},{2,1,true},{16,0,true},
  };
  for(unsigned i=0;i<ARRAY_SIZE(cases);i++)slot_close_case(session,cases[i].plain,cases[i].received,cases[i].uncertain);
+ slot_close_races(session);
 }
 /* 8r4 (zq3-r28 R28-1): T6's owners and the ordinary lane. Returns false for
  * any other operation. */
@@ -788,7 +871,11 @@ static bool slot_command(struct fixture_session *f,const char *operation,unsigne
  }else if(!strcmp(operation,"UNFILL")){
   while(f->nr_filler)hfs_controlled_unreserve(f->session,f->filler[--f->nr_filler]);
  }else if(!strcmp(operation,"LANE")){
-  char lane[128];int length=snprintf(lane,sizeof(lane),"{\"slots\":%u,\"received\":%u,\"bytes\":%llu}",hfs_controlled_nr_credits-hfs_controlled_nr_control_credits,hfs_controlled_nr_received-hfs_controlled_nr_control_received,hfs_controlled_ordinary_used);
+  /* review 1: also the highest use at any provider unlock since the last
+   * LANE (slot_peak_note), which then restarts from the current use. */
+  char lane[192];slot_peak_note();
+  int length=snprintf(lane,sizeof(lane),"{\"slots\":%u,\"received\":%u,\"bytes\":%llu,\"peak_slots\":%u,\"peak_received\":%u}",hfs_controlled_nr_credits-hfs_controlled_nr_control_credits,hfs_controlled_nr_received-hfs_controlled_nr_control_received,hfs_controlled_ordinary_used,slot_peak.slots,slot_peak.received);
+  slot_peak.slots=slot_peak.received=0;slot_peak_note();
   done(id,0,lane,length);return true;
  }else return false;
  done(id,err,NULL,0);return true;

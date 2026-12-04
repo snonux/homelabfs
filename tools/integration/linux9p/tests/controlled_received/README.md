@@ -232,13 +232,20 @@ C7 adds these test-only commands, all invoking the maintained production helpers
     the first, `FORGET_TOKEN N` runs `hfs_forget_work` on the second.
   - `OPENED N` holds a description, `CLOSE N` runs `hfs_release`. A refusal
     must keep the description and block the session.
-  - `FILL N`/`UNFILL` hold plain one-slot credits; `LANE` reports the
-    ordinary slots, Received slots and bytes; `CLOSE_CASES` checks the
-    ledger for packages closed with 0 to 16 live children.
+  - `FILL N`/`UNFILL` hold plain one-slot credits. `LANE` reports the
+    ordinary slots, Received slots and bytes, and (review 1) the highest
+    slot and Received use at any provider unlock since the previous `LANE`
+    (`slot_peak_note` in `primitive_after_mutex_unlock`).
+  - `CLOSE_CASES` checks the ledger for packages closed with 0 to 16 live
+    children, each slot credit detached and freed exactly once (counted in
+    `primitive_free`), and two forced interleavings: a close inside a
+    reserve's first provider unlock, and a reserve inside the close's
+    unlock (`slot_hook`, a one-shot hook after this thread's Nth provider
+    unlock).
 
   `ClosedPackageSlots` (both feature sets) and `LockProbeSlots` (features
-  32767) use them; see `8r4` in the integration README. The stage has a
-  900 s Go timeout.
+  32767, asserting its peaks) use them; see `8r4` in the integration README.
+  The stage has a 900 s Go timeout.
 * `CLOSE_PENDING` invokes actual provider STOP/retain while dirty pins, results
   and cookies remain. It asserts refusal preserves every owner; subsequent
   funded controls must use the typed closing path. It is no native unmount.

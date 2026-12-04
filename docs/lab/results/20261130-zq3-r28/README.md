@@ -200,11 +200,17 @@ harness replay; the facts above are unchanged):**
   reopen: it held a cookie, and the last host claim was that OPEN. The log
   names neither. The call's failure made the probe clean up, and one of
   those releases then could not get its 18 slots. A replay with these
-  leftovers reaches exactly 500 slots and the same -28 block.
+  leftovers is at exactly 500 slots after the reopen and shows the same -28
+  block.
 - **Fix:** 8r4 makes a closed package return its unused slots. In the
-  replay, that cuts the peak from 500 to 160 slots, and the fstat and the
-  release succeed. **Cleanup calls still have no reserved capacity.** That
-  needs Paul's decision, so a full lane can still block a mount.
+  replay, use after the reopen (all requests retired) drops from 500 to 160
+  slots, and the fstat and the release succeed. The replay's peak, counting
+  each call's 18 in-flight slots, drops from the full 512 slots / 81
+  Received (the refused charge) to 178 / 29; from a clean start, from 296 /
+  51 to 85 / 19. The replay leaves out the dcache, the cookie, `hfs_flush`'s
+  DESCRIPTION_CLOSE, leases and separate processes, so these numbers do not
+  predict a real T6 run. **Cleanup calls still have no reserved capacity.**
+  That needs Paul's decision, so a full lane can still block a mount.
 - Details, gaps and what stays unknown:
   [8r4 in the integration README](../../../../tools/integration/linux9p/README.md#a-closed-completion-package-returns-its-unused-slots-8r4).
 
