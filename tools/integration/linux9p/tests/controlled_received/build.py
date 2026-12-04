@@ -29,6 +29,40 @@ def function(source, name):
     raise ValueError('unbalanced definition: ' + name)
 
 
+def rewrite(text, old, new):
+    """Replace one exact anchor in a copied source; refuse if it is not there
+    exactly once, so a changed production file cannot drop the test hook."""
+    if text.count(old) != 1:
+        raise ValueError('rewrite anchor not found exactly once: ' + old.splitlines()[0])
+    return text.replace(old, new)
+
+
+def release_miss_hook(text):
+    """8r4 review 2: test-only. Report a release that finds no matching credit.
+
+    Every credit leaves the provider ledger through hfs_controlled_unreserve
+    (the only list_del on hfs_controlled_credits);
+    hfs_controlled_received_release clears its Received mark and calls it.
+    The other kfree() calls free records that were never on the ledger or
+    are not credits (reserve and completion-reserve undo, cookies, Received
+    links), and their credits go through unreserve. A stale second release
+    of a credit already off the ledger therefore changes no counter: only
+    this hook (primitive_release_miss in consumer.c) can see it. In the
+    kernel the address may already belong to a new credit, which the stale
+    release would then free. NULL is ignored: the fault paths release NULL.
+    """
+    text = rewrite(text, 'static LIST_HEAD(hfs_controlled_credits);',
+                   'void primitive_release_miss(void *credit);\n'
+                   'static LIST_HEAD(hfs_controlled_credits);')
+    text = rewrite(text, '\tmutex_unlock(&hfs_controlled_lock);\n\tkfree(release);\n}',
+                   '\tmutex_unlock(&hfs_controlled_lock);\n'
+                   '\tif (!release && reservation)\n\t\tprimitive_release_miss(reservation);\n'
+                   '\tkfree(release);\n}')
+    return rewrite(text, '\tif (found)\n\t\thfs_controlled_unreserve(session, credit);\n}',
+                   '\tif (found)\n\t\thfs_controlled_unreserve(session, credit);\n'
+                   '\telse if (credit)\n\t\tprimitive_release_miss(credit);\n}')
+
+
 def portable(text):
     return '\n'.join(line for line in text.splitlines()
                      if not line.startswith(('#include <linux/', '#include <net/')))+'\n'
@@ -54,7 +88,10 @@ def main():
         return data.decode()
     for path in sorted((source/'fs/9p').glob('hfs*')):
         if path.is_file() and path.suffix in ('.h', '.inc', '.c'):
-            (out/path.name).write_text(portable(read(str(path.relative_to(source)))))
+            text = portable(read(str(path.relative_to(source))))
+            if path.name == 'hfs_controlled.c':
+                text = release_miss_hook(text)
+            (out/path.name).write_text(text)
     codec = (here.parent/'codec/compat.h').read_text().replace(
         'typedef uint64_t u64;', 'typedef unsigned long long u64;')
     codec = codec.replace('static inline bool hfs_test_allocation_fail(void)', 'extern bool primitive_allocation_size_failure(size_t);\nstatic inline bool hfs_test_allocation_fail(void)').replace('return ++hfs_test_alloc_call == hfs_test_alloc_fail;', 'return ++hfs_test_alloc_call == hfs_test_alloc_fail || primitive_allocation_size_failure(hfs_test_last_allocation_size);')

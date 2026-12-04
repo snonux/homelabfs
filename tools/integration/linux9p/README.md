@@ -3880,3 +3880,237 @@ removed, `retry_advance_refused_stopped` fails, and with it forced true,
 exporter and window are unchanged; the next candidate needs the kernel
 rebuilt.
 
+## A closed completion package returns its unused slots (`8r4`)
+
+In zq3-r28 R28-1 ([run record](../../../docs/lab/results/20261130-zq3-r28/README.md#r28-1-m0-blocked-in-t6-after-an-ordinary-lane-charge-failed-at-501-of-512-slots)),
+an ordinary charge failed during T6 at 501 of 512 slots, with about 35 of 512
+MiB used. A DESCRIPTION_RELEASE then failed -28 and blocked m0. This section fixes
+the main slot cost. **It does not reserve cleanup capacity before a grant.**
+That question is open (see the end).
+
+**Why 501, not 512 (proved from the code):** no 11 slots are reserved.
+- A completion package is charged as 17 credits: its parent and
+  `HFS_COMPLETION_SLOTS` (16) children. A request adds its own reservation:
+  18 in all. A view ticket adds its reservation and a family credit: 19 (review
+  1). A family record, description, cookie or cached page is 1. An attempt
+  that cannot get all its credits gives back the ones it got.
+- So any request fails from 495 used slots up (501 + 18 = 519 > 512), a view
+  ticket from 494, and the line logs the usage after that attempt was undone.
+- Most changes between the first 12 lines are within a slot or two of a
+  multiple of 17 (34, 35, 16, 17, 18, 35). At 1184.048 s, 501 became 500 and exactly 80 bytes were returned: one
+  admissibility cookie (32 bytes plus its 48-byte credit). Only operations
+  that go through `hfs_begin` take a cookie; cleanup calls never do.
+
+**What held the slots.** The ledger files in `t6-owner-live.tar` (saved about
+45 s after the block) were copied and their JSON read from the pages, not
+through bbolt, so an older page copy cannot be ruled out by structure. The
+m0 copy used has all the grants up to the flock reopen. `t6-owner-after.tar`
+was listed but not read. The ledgers count grants and families, not guest
+slots; the guest numbers below are derived from them.
+
+| 500 slots after the first failure | Slots | Status |
+|---|---|---|
+| m0: 15 packages, from its 17 live grants (ROOT and DOMAIN in one reply; root, leaf and 3 `flock.lock` descriptions; 4 `posix.lock`, 5 `flock.lock` and 1 leaf PATH; one CREATE reply carried a PATH and a DESCRIPTION) | 255 | ledger proved; one package per reply from the code |
+| m1: 7 packages, from its 8 live grants (ROOT/DOMAIN; 3 PATH in T1's tree and 3 in T3's) | 119 | same |
+| 4 more packages (442 = 26 x 17, less the 22 above) | 68 | **likely** the dentries of the leaf directories T1 to T4 removed |
+| view families: 35 ordinary, half of the controller's 70 | 35 | 70 proved; the half is from the code (one family per lane) |
+| m0's 5 descriptions | 5 | proved |
+| one unretired acquisition ticket | 18 | likely: 36,852,877 used bytes less one ticket's 26,786,357 leaves 10,066,520. The replay's 7.15 MB plus two directory cursors (2.29 MB) and 35 families (0.58 MB) is within 50 KB of that. An older controller ledger copy has a family at High 11, Floor 10; review 1 read it as transaction 3372, and the last one, 3373, has it retired (Floor 11). Nothing links either copy to the failure |
+
+- **Host claims are not guest slots.** All 783 m0 claims were retired, but
+  each package lives as long as any capability parsed from its reply.
+- **T1 to T4 helped (proved for m1).** m1 held 6 grants from T1 and T3, whose
+  names were already gone; they alone held 102 slots. The 4 m0 packages are
+  inferred. Each case removed one leaf with `rmdir` and never looked its name
+  up again (`guest.py release`). `d_delete` then keeps a negative dentry, and
+  `d_fsdata` still holds its capability (`hfs_d_release` frees it only with
+  the dentry). No log names those dentries. Most of the 35 families are from
+  T1 to T4's processes; the ledger does not date them.
+- **T6 added the rest.** `hfs_d_revalidate` keeps no dentry, so every walk is
+  a new LOOKUP. While the inode is in use, it keeps one PATH token (a forget
+  record and a dentry capability) per LOOKUP. The spec requires that. The
+  probe's lock calls are VFS-local, with no RPC. Its opens added 4
+  `posix.lock` and 5 `flock.lock` tokens (one CREATE each, the rest LOOKUPs).
+  `posix.lock` kept its 4 after its last close because the unused dentry
+  stays cached.
+- **Why retirement freed little.** In the 12 rounds before the failure, 8
+  retried after their own round (or m1's, in the first) freed something, and
+  4 after a concurrent round (9n4). No failure line follows the first 11
+  rounds. The 12th retry still needed 18 slots at 501. Before this fix, a
+  LOOKUP, OPEN, CREATE or MKDIR whose capability was still held gave back
+  only its 1-slot reservation. Its 17-slot package stayed. A round with `own
+  retire -11` found nothing retirable (or got BLOCKED) when it ran; a freed
+  count beside it is another round's. `view retire -11` means no family
+  floor advanced: nothing was retirable, or the host answered BLOCKED. The
+  log does not say which. The last six rounds freed nothing. The derived
+  holders are live capabilities, families, descriptions and one ticket, none
+  of which `hfs_retire` can free. Retirement takes blocking mutexes, so -11
+  is never lock contention. Nothing shows a leaked object, but the logs
+  cannot rule one out or name what stopped a given round.
+- **What failed first.** The last host claim, 783, is the flock holder's
+  reopen OPEN. The probe's next call is an fstat (GETATTR), and the 80 bytes
+  show the first failing call held a cookie. So it was **likely** that
+  fstat. The log does not name it. The probe then failed and cleaned up, and
+  the release that blocked m0 was one of that cleanup's calls.
+
+**Cause:** `hfs_retire` closes a retired request's package. The admission
+spec lets the close return unused capacity and has descendants keep their
+*actual* charges. `hfs_completion_close` returned the unused bytes but kept
+all 16 child slots, with their 3 Received slots, until the last child went.
+One held capability therefore kept 17 ordinary slots and 3 Received slots.
+R21-1 ran out of bytes, not slots, so this is not shown to explain it.
+
+**The fix** (patch 0005, `hfs_completion.inc`):
+- A definite close also returns every slot credit that no child uses. It
+  keeps one credit per live child, and its own parent credit. A Received
+  child keeps a Received slot. A plain child keeps a plain slot, or a
+  Received slot once the 13 plain ones are used. An uncertain package keeps
+  all 16, as it keeps its bytes.
+- **Locking and exactly once:** the credits are detached (their entry
+  becomes NULL) under `hfs_controlled_lock`, in the same section that sets
+  `closed`. They are released after the unlock, while the caller's reference
+  still holds the package. A closed package refuses new children
+  (`-ESTALE`). A reservation that passed its first check before the close is
+  already counted, so its slot stays; its second section then sees `closed`
+  and undoes it. `hfs_completion_destroy` releases only the remaining
+  entries. There is no new wait or lock order. Review round 1 added tests
+  for each of these (below).
+- A held LOOKUP or MKDIR now keeps 4 slots and 1 Received slot, not 17 and
+  3. No limit, budget or package size changes.
+- A child released after the close does not return its slot at once: the
+  package keeps it until its last child goes (as before for bytes).
+- **Received can now run out before slots** (found by review 1). A closed
+  package keeps one Received slot for each Received child, and each new
+  request needs 3 Received slots besides its 18. Packages with 1 Received and
+  1 plain child each are refused at 380 of 512 slots with 126 of 128
+  Received in use. The charge-pressure line reports only slots and bytes, so
+  such a refusal shows neither short. It is still a bounded `-ENOSPC`
+  refusal with nothing charged.
+
+**Tests** (controlled_received `--scenario slots`, a new stage of `both`),
+all with r28's guest budget (1024 reservations, 256 Received):
+- **Red first:** `ClosedPackageSlots` (both feature sets) failed with `a
+  retired LOOKUP's held grant keeps 17 slots and 3 Received slots, want 4
+  and 1`. It also checks:
+  - releasing both copies, and six lookup/open/close/forget cycles, each
+    return to the exact baseline (slots, Received and bytes);
+  - the ledger for 11 close cases (no, plain, Received and more plain
+    children than plain slots, and uncertain packages);
+  - (review 1) per credit, not only in totals: after the close exactly
+    `kept` slot entries are left, each still on the ledger, and every
+    detached one is off it. Each of the 16 original credits is freed exactly
+    once by the end, counted through the consumer's `primitive_free`. ASan's
+    quarantine keeps a freed address from being reused during the case;
+  - (review 2) no stale second release. Round 1's checks above could not see
+    one: once a credit is off the ledger, releasing it again finds nothing,
+    so no counter and no free count moves. In the kernel, SLUB may already
+    have reused the address for a new credit of the same session, which the
+    stale release would then free. The harness's `build.py` copies
+    `hfs_controlled.c` with a test-only rewrite (`release_miss_hook`): when
+    `hfs_controlled_unreserve` or `hfs_controlled_received_release` finds no
+    matching credit for a non-NULL pointer, it calls `primitive_release_miss`.
+    Every credit leaves the ledger through `hfs_controlled_unreserve` (the
+    only `list_del` on the credit list); `hfs_controlled_received_release`
+    calls it, and the other `kfree` calls free records never on the ledger or
+    no credit at all. `slot_close_case` fails if any credit it watches has a
+    miss, during the close or when the children go. Other tests' releases
+    are not counted. The production files are unchanged;
+  - (review 1) the two lock windows, forced with a one-shot hook after the
+    Nth provider unlock (`slot_hook`): a close inside a reserve's first
+    unlock (the reserve fails -ESTALE, the lane holds parent + 1 meanwhile
+    and returns to its baseline), and a reserve inside the close's unlock
+    (-ESTALE);
+  - a genuinely full lane (one slot short) refuses a request with -28: no
+    native bytes, no charge, no block. It works again once the slots return.
+- **Red first:** `LockProbeSlots` repeats T6's grant and release calls up to
+  the holder's reopen. With the r28 leftovers (the 4 dentry grants, m1's 6
+  PATH grants, 35 family credits and, after the reopen, one 18-slot ticket),
+  the unfixed guest is at **exactly 500 slots after the reopen**. The fstat
+  (GETATTR) fails -28, and so does the final release, which logs `blocked
+  by DESCRIPTION_RELEASE failure on DESCRIPTION_RELEASE (-28)`. With the fix
+  both calls succeed.
+  - A first version held the ticket from the start. It failed earlier, at
+    the flock close-other with 501 slots. That run was not counted as r28's
+    failure; the ledger shows r28 had passed that point.
+- **Lane use, after the reopen and at its peak** (review 1). Round 1 reported
+  only the first two columns. Those are lane readings after the holder's
+  reopen, once every request has retired; they are not peaks. The peak is
+  the highest ordinary slot and Received use at any provider unlock, from
+  before T6 to after the last call. `LANE` reports it (`slot_peak_note`), and
+  the test asserts the fixed guest's peaks. Each call in flight adds its
+  request's 18 slots and 3 Received slots.
+
+  | Replay | After the reopen, unfixed → fixed | Peak, unfixed → fixed (slots / Received) |
+  |---|---|---|
+  | Clean start | 277 → 67 | 296 / 51 → **85 / 19** |
+  | r28 leftovers | 500 → 160 | 512 / 81 (the refused charge) → **178 / 29** |
+
+  These are the replay's numbers. It leaves out the dcache, the cookie,
+  `hfs_flush`'s DESCRIPTION_CLOSE, leases and separate processes, so they
+  **do not predict a real T6 run**.
+- **Mutations:** slot trimming without the Received preference, on
+  uncertain packages, or keeping no slot or too few for live children, each
+  fails `CLOSE_CASES`.
+- **Review round 1** found three mutations that passed round 1's tests. Each
+  now fails `CLOSE_CASES` for its own reason, with both feature sets:
+  - `twice` (a detached entry not set to NULL, so `destroy` releases it
+    again): `completion->slots[i]==slot_watch[i]&&slot_listed(...)` fails
+    for a credit that is already off the ledger. Round 1's ASan catch
+    depended on its address being reused, and the reviewer's run passed.
+  - `closed_late` (`closed` set in a later lock section than the detach): the
+    reserve inside the close's unlock window succeeds (`slot_race_err ==
+    -ESTALE` fails). Its child would have had no slot.
+  - `late_child_2nd` (the reserve's second section no longer checks
+    `closed`): the reserve around which the close ran succeeds (`== -ESTALE`
+    fails).
+  - With only `hfs_completion.inc` back at c3b8193 (its hash checked), the
+    close cases fail on the kept count, and `LockProbeSlots` fails on its
+    peaks and, with the leftovers, on both -28s.
+- **Review round 2** found that `extra_release` (`hfs_completion_release_slots`
+  called twice at the end of the close) passed: the second release found
+  each credit already off the ledger and changed nothing visible. With the
+  test-only `release_miss_hook`, it and a variant that reserves a new credit
+  of the same session before the stale release (`stale_after_reserve`) both
+  fail `!slot_misses[i]`, with both feature sets. The earlier mutations
+  still fail for their own reasons: `twice` and a `wrong_credit` that
+  releases a neighbouring slot's credit also hit the miss check;
+  `detached_not_freed` fails the free count; `closed_late` and
+  `late_child_2nd` fail their interleavings; and with `hfs_completion.inc` back
+  at c3b8193 the kept count fails. The real code passes. The production
+  files, the patch and `source.json` are unchanged.
+
+**Not modelled:** the probe's separate processes and credential sets, its
+dcache, `hfs_flush`'s DESCRIPTION_CLOSE, observation leases and cookies
+(r28's 501st slot), and the m1 release timing. The family and ticket slots are plain one-slot credits. The
+controlled_received harness does not run `hfs_lookup`, `hfs_open` or
+`d_delete`; `TOKEN`, `OPENED` and `DENTRY_DROP` hold the same objects. The
+4-dentry part of the leftovers is inferred, as above.
+
+**Other growth this fix does not end** (found while tracing; not changed):
+- **Cleanup still needs fresh ordinary capacity.** In both controlled
+  tuples, DESCRIPTION_RELEASE, DESCRIPTION_CLOSE, FORGET and PROCESS_EXIT
+  each need 18 free ordinary slots and about 35 MiB when they run.
+  No grant pays for its own cleanup first, unlike gn4's view releases. On a
+  full lane, a refused release, FORGET or PROCESS_EXIT blocks the session.
+  Its description, grant or process record stays, and later host calls get
+  EACCES or EHOSTDOWN. A refused DESCRIPTION_CLOSE only returns ENOSPC to
+  `close(2)`. After r28's block, no lock or lease was left: the probe's locks
+  are VFS-local, and `__fput` removes them before it calls `->release`. The
+  host had 0 leases, reservations and tickets at OBSERVE 12, but still held
+  m0's 17 grants, including 5 descriptions. 614 and x84 document this contract, and `CleanupByteFunding` requires a refusal
+  with no native bytes. The same full package for each grant would allow at
+  most 14 such grants on both mounts (512 MiB / about 35 MiB), and r28 had
+  21. This needs a decision, so this change leaves it alone.
+- **Every LOOKUP of an inode in use adds a token** that lasts until the
+  inode goes (required by the protocol spec). It now costs 4 slots, not
+  17, but still has no limit. A long-open file that is repeatedly
+  looked up can still fill the lane, at 4 slots per lookup.
+- **Cached and negative dentries** keep their capabilities until memory
+  pressure, or until their name is looked up again.
+- **View families** (1 ordinary and 1 control slot per credential set,
+  including the process) are freed only at session teardown. They never
+  return under pressure, and the 4096-family limit is far above 512 slots.
+
+The next candidate needs the guest kernel rebuilt (0005). The daemon, the
+exporter and the window are unchanged by 8r4.
+
