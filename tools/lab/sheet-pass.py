@@ -40,10 +40,11 @@ KINDs (all local; none contacts a host):
   rc FILE                      FILE is exactly "0\\n" (a saved exit status)
   vms FILE PID                 `vm list; swapinfo -k`: rocky is
                                "Running (PID)", every other VM "Stopped",
-                               every swap row has Used 0
+                               at least one swap row, each with Used 0
   stopped FILE                 Phase 5's stop check: every VM Stopped, then
                                no-rocky-process, no-vmm and one ifconfig line
-  idle FILE                    Phase 6's admission: swap Used 0, every VM
+  idle FILE                    Phase 6's admission: at least one swap row,
+                               each Used 0, every VM
                                Stopped, no-vmm, and the fdescfs /dev/fd mount
   no-modules FILE NAME...      a kldstat table without these modules
   rocky-pin FILE LSTART        Phase 4: LSTART, "rocky", then such a kldstat
@@ -208,8 +209,14 @@ def vm_rows(lines):
 
 
 def swap_rows(lines):
-    """Check a swapinfo table: its header, then rows with Used 0."""
+    """Check a swapinfo table: its header, then at least one row, each with Used 0.
+
+    A table with no device row is refused: after `swapoff -a` succeeded and
+    `swapon -a` failed, f3 has no swap at all, and that is not "swap unused"
+    (zq3-r29 fill review round 1).
+    """
     need(lines and tuple(lines[0].split()) == SWAP_HEADER, "no swapinfo header")
+    need(len(lines) > 1, "no swap device in the swapinfo table")
     for line in lines[1:]:
         words = line.split()
         need(len(words) == 5 and words[2].isdigit(), "malformed swapinfo row %r" % line)

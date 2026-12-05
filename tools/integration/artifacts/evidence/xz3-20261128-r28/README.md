@@ -1,5 +1,16 @@
 # xz3 r28 rebuild (2026-11-28): 3q4/5q4 advance retry, 1q4/7q4 TERMINAL/IO READDIR refusal
 
+**Superseded on 2026-12-05** by the [r29 rebuild](../xz3-20261205-r29/README.md)
+(`f4669d5f…`, source `3564a52`) for zq3-r29. zq3-r28 ran this candidate
+on 2026-11-30 ([record](../../../../../docs/lab/results/20261130-zq3-r28/README.md)).
+The daemon `6d8719af…` passed the f3 observer check, and T1 to T4 passed,
+were correlated and released. During T6 a charge on m0's guest ordinary
+lane failed at 501 of 512 slots and m0 blocked (R28-1; 8r4, kt4/et4 and
+at4 in the guest, jt4 in the daemon). After the guard's stop m1 blocked
+with exporter ERROR 2 instead of 5 (R28-5; br4 in the exporter). So r29
+rebuilt all three parts. The tooling now refuses this manifest as
+superseded, and `FD_ATTR` holds `f4669d5f…` instead.
+
 This candidate supersedes the [r27 rebuild](../xz3-20261128-r27/README.md)
 (`63b9060b…`, source `0795549`). zq3-r27 ran it on 2026-11-28
 ([record](../../../../../docs/lab/results/20261128-zq3-r27/README.md)). The

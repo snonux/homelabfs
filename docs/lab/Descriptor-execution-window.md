@@ -271,13 +271,20 @@ them from `64a9e58`: 1q4 and 7q4 changed `internal/guestbridge` and
 both), so the test binary is now `899753f8…` and the cross-built daemon
 equals the new candidate daemon `6d8719af…`. The helper `3b77c39c…`
 differs only in DWARF (the new out_dir); with `llvm-objcopy --strip-debug`
-it is still `7872b1b4…`.
+it is still `7872b1b4…`. The r29 rebuild for zq3-r29 (`f4669d5f…`,
+2026-12-05) rebuilt them from `3564a52`: jt4, kt4 and the Go module path
+move changed packages the test binary links, so the test binary is now
+`7489e8f2…` and the cross-built daemon equals the new candidate daemon
+`1ff46ea3…`. The helper `6be45a09…` differs only in DWARF; stripped it
+is still `7872b1b4…`. The recipe then exited 1 at its last record step,
+hashing the gone `sysroot.tar.gz` (task 3u4); both builds were complete
+and equal before that line, and the sysroot capture is still `c16fdc1c…`.
 Nothing used
 SSH, the lab, a VM, a mount or a module. It grants no authority: the window is
 zq3 approval class A5 and still needs Paul's explicit yes at run time.
 
 **Rebuilt artifacts.** [`build-fdescfs-window-artifacts.sh`](../../tools/lab/build-fdescfs-window-artifacts.sh)
-exports the selected commit (now `64a9e58`) as a source archive and builds each artifact twice with
+exports the selected commit (now `3564a52`) as a source archive and builds each artifact twice with
 fresh Go caches, using the pinned clang cross wrapper, the captured f3 sysroot
 (`c16fdc1c…`) and the candidate daemon's Go environment. Both builds were
 byte-identical. As a toolchain cross-check the same recipe reproduced the
@@ -286,9 +293,9 @@ ELF closure: [build record](zq3-fdescfs-window/build-record.json).
 
 | Artifact (staged under `/var/tmp/hfs-validation-xz3/zq3-r1/bin/`) | SHA256 | Bytes |
 |---|---|---|
-| `controlledruntime.test` (FreeBSD CGO test binary) | `899753f85d73e1c5a5fc4d3c9e43bd725bff5b03633286cef62ad114f214e18c` | 15,384,704 |
-| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `3b77c39c80d3a34c3ed771253bc44cdba0cf932ed0e305328221d52d3b664514` | 22,592 |
-| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699` | 11,946,232 |
+| `controlledruntime.test` (FreeBSD CGO test binary) | `7489e8f2f29816a3e10950d7cb86e58a7014cf7829a4b82a917372ceb301b3bb` | 15,378,304 |
+| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `6be45a0921941033b0e4cdf7290b25a6caf09169c9488d4dc7c96d32bb64789e` | 22,592 |
+| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `1ff46ea34772b8c683f3e74ef966a63c7fcf365cc44a2ee15eef675e77c7a47b` | 11,943,264 |
 | `fdescfs-window.py` (controller) | SHA256 of the repository file at the reviewed commit | |
 
 All three binaries load through `/libexec/ld-elf.so.1` and need base
@@ -338,7 +345,7 @@ workstation's, so the filler checks it against both and refuses a skew above
 300 s. Review the printed hash, then run `setup`, `qualify` and `restore` with exactly that plan
 and hash. `qualify` runs under the bounded native guard's host profile
 (512 MiB aggregate RSS, one CPU, Rocky pinned, because Rocky still runs during
-Phase 4; at least 1 GiB free and 3.5 GiB free plus inactive pages, o54), staged together with its `runner_process.py` in a fresh 0700 root
+Phase 4; at least 1 GiB free and 3.5 GiB free plus inactive pages plus reclaimable ZFS ARC, `size - c_min`; o54, au4), staged together with its `runner_process.py` in a fresh 0700 root
 as `native-test-drive.py` does. The guard imports that sibling module, so it
 runs with `-B` but without `-I` (which would drop the script directory from
 the import path); the controller below keeps `-I -B`:

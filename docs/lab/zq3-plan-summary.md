@@ -402,8 +402,19 @@ listing it cannot send ends at once with an I/O error, instead of leaving
 the guest waiting 30 seconds. So on 2026-11-28 the package was rebuilt for
 zq3-r28 with a new kernel and a new daemon (`86bc0cb7…`, kernel build
 ID `1817bbb3…`, daemon `6d8719af…`). bhyve (`8cadae40…`) is the same
-file as before. The new daemon must pass the f3 self-check again. It is the
-package now allowed to mount with `hfs_fdattr`.
+file as before. That daemon passed the f3 self-check in zq3-r28.
+
+zq3-r28 (2026-11-30) got T1 to T4 through for the first time. Then, in
+T6, a reservation on one mount's ordinary lane failed with 501 of 512
+slots in use and the mount blocked (R28-1); after the guard stopped the
+run, the exporter answered with the wrong error (R28-5). 8r4, kt4/et4 and
+at4 changed the guest so that finished packages give their slots back and
+every grant pays for its own cleanup in advance; jt4 lets the host reuse
+a finished process's lock state; br4 makes the exporter answer
+"unavailable". So on 2026-12-05 all three parts were rebuilt for zq3-r29
+(`f4669d5f…`, kernel build ID `162a8334…`, daemon `1ff46ea3…`, bhyve
+`4be8a0b9…`, built on f3). The new daemon and bhyve must pass the f3
+self-check. It is the package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

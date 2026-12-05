@@ -205,6 +205,17 @@ was rebuilt from a fresh prepared tree: `vmlinux`, `bzImage`,
 out byte-identical to the r27 build. 1q4 and 7q4 changed the daemon, so it was rebuilt at `64a9e58` (`6d8719af…`,
 go1.27.4), which is the repository baseline, and only the exporter
 `8cadae40…` was reused (as in the r27 rebuild).
+The r29 rebuild for zq3-r29 (candidate `f4669d5f…`,
+[evidence](evidence/xz3-20261205-r29/README.md)) kept that config and
+`kernel.py`; 8r4, kt4/et4 and at4 changed patches 0002, 0003 and 0005,
+so the kernel was rebuilt from a fresh prepared tree: `vmlinux`,
+`bzImage`, `System.map`, `Module.symvers` (new `hfs_*` exports) and
+`abi.json` changed (build ID `162a8334…`), while `config` and the five
+modules came out byte-identical to the r28 build. jt4, kt4 and the
+module path move changed the daemon, rebuilt at `3564a52` (`1ff46ea3…`,
+go1.27.4), which is the repository baseline. br4 changed the owned
+`hfs9p.c`/`hfs9p.h`, so the exporter was rebuilt on f3 (`4be8a0b9…`)
+under 4u4's guard; nothing was reused but 25 Linux inputs.
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

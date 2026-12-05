@@ -55,18 +55,22 @@ BASELINE = {
                 "-s", FBUF_DEVICE],
     "console": ["-l", "com1,/dev/nmdm-rocky.1A"],
 }
-# Candidate exporter (second xz3 r21 rebuild for zq3-r21, 2026-11-24):
-# rebuilt natively on f3 from the s64 and hh4 lib9p sources (`_args` routes
-# GETATTR/SETATTR through the open DESCRIPTION for hfs_fdattr; the ABANDON
-# forwarder returns a blocked session's never-prepared claims) and
-# reproduced in a second clean build. The first r21 build 368a021d...
+# Candidate exporter (xz3 r29 rebuild for zq3-r29, 2026-12-05): rebuilt
+# natively on f3 under the 4u4 guard for br4 (an inner endpoint refusal is
+# answered ERROR UNAVAILABLE, so a refused check after the guard stops shows
+# as exporter ERROR 5; zq3-r28 R28-5) and reproduced in a second clean
+# build. The second r21 build 8cadae40..., which every candidate from
+# f21450ec... through r28 86bc0cb7... carried, lacks br4; it added the s64
+# and hh4 lib9p sources (`_args` routes GETATTR/SETATTR through the open
+# DESCRIPTION for hfs_fdattr; the ABANDON forwarder returns a blocked
+# session's never-prepared claims). The first r21 build 368a021d...
 # (9h4: the controlled C bootstrap waits out EAGAIN backend contention),
 # carried only by the never-run 1428d4db..., lacks s64 and hh4; the xd4
 # build 2fd7e32f... (pc4), which every candidate from xd4 3a7131dd...
 # through r20 b37bcb06... carried, lacks 9h4 too; the y64 build
 # ef8f17de... before it lacks pc4, and 36423b6d... before that lacks
 # 564/e64/p64/w64 too.
-EXPORTER_SHA256 = "8cadae403dc3f0c7add38f16ec8fae1d00b17c1802f00411896e96fa083aa4d4"
+EXPORTER_SHA256 = "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e"
 STAGING_PARENT = "/var/tmp/hfs-validation-xz3"
 GUEST_MEMORY = "6G"
 SHARES = ("hfs0", "hfs1")

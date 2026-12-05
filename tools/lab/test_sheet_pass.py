@@ -99,6 +99,19 @@ class Tool(unittest.TestCase):
         self.refuses("vms", self.put("v", ""), "54016")
         self.refuses("vms", self.put("v", VMS), "x")
 
+    def test_swap_table_needs_a_device(self):
+        """zq3-r29 fill review 1: a failed `swapon -a` after `swapoff -a` leaves f3
+        with no swap device, and `swapinfo -k` prints only its header. That is
+        not "swap unused": vms and idle refuse a table without a device row."""
+        header_only = VMS.split("/dev/ada0p3")[0]
+        self.refuses("vms", self.put("v", header_only), "54016", why="no swap device")
+        vm = VMS.split("Device")[0].replace("Running (54016)", "Stopped")
+        mount = "fdescfs\t\t\t/dev/fd\t\t\tfdescfs\trw\t\t0 0\n"
+        self.refuses("idle", self.put("i", "Device" + header_only.split("Device")[1] + vm + "no-vmm\n" + mount),
+                     why="no swap device")
+        two = VMS + "/dev/ada1p3       1048576        0  1048576     0%\n"
+        self.holds("vms", self.put("v", two), "54016")
+
     def test_stopped_and_idle(self):
         vm = VMS.split("Device")[0].replace("Running (54016)", "Stopped")
         swap = "Device" + VMS.split("Device")[1]

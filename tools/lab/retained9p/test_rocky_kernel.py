@@ -36,13 +36,13 @@ def module(name):
 rk = module("rocky_kernel")
 REPOSITORY = Path(__file__).resolve().parents[3]
 PROBE = REPOSITORY / "internal/controlledruntime/probe/installed.py"
-# The admitted xz3 r28 rebuild for zq3-r28 (manifest 86bc0cb7..., built
-# 2026-11-28). Its kernel was rebuilt for 3q4/5q4's patch 0004 (Fedora 45
-# binutils); its rebuilt modules are byte-identical to the 63b9060b,
-# 80cd01bb, a3eac923, c9500232, 21c49a55, 2c85b230, f21450ec, 1428d4db,
-# r20, r19, r18, r17, r16, xd4, xc4, 5a4, b94, r84 and y64 ones and to the
-# w54 bytes of 89c928d5.
-REAL_PACKAGE = Path("/home/paul/tmp/claude/hfs-xz3-20261128-r28/package")
+# The admitted xz3 r29 rebuild for zq3-r29 (manifest f4669d5f..., built
+# 2026-12-05). Its kernel was rebuilt for 8r4, kt4/et4 and at4 (patches
+# 0002, 0003 and 0005; Fedora 45 binutils); its rebuilt modules are
+# byte-identical to the 86bc0cb7, 63b9060b, 80cd01bb, a3eac923, c9500232,
+# 21c49a55, 2c85b230, f21450ec, 1428d4db, r20, r19, r18, r17, r16, xd4, xc4,
+# 5a4, b94, r84 and y64 ones and to the w54 bytes of 89c928d5.
+REAL_PACKAGE = Path("/home/paul/tmp/claude/hfs-xz3-20261205-r29/package")
 RELEASE = "6.1.190-hfs-xz3"
 STOCK = "5.14.0-687.66.1.el9_8.x86_64"
 MID = "b26c0ac534534d7fb81b3e0698558bc3"
@@ -467,13 +467,14 @@ class PlanTests(Rig):
     @unittest.skipUnless((REAL_PACKAGE / "manifest.json").exists(), "candidate package absent")
     def test_real_candidate_package_plan(self):
         """Read-only: the pinned xz3 package yields the build IDs readelf reports."""
-        sha = "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788"
+        sha = "f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5"
         with mock.patch.object(rk, "ADMITTED", {sha}):
             plan = json.loads(rk.build_plan(REAL_PACKAGE, sha, "zq3-r1",
                                             "/boot/vmlinuz-" + STOCK, 64 << 20))
         self.assertEqual(plan["kernel_release"], RELEASE)
-        # The r28 rebuild (3q4/5q4 changed hfs_mmap.c in patch 0004) gave
-        # vmlinux a new build ID (1817bbb3; before it 63b9060b's and
+        # The r29 rebuild (8r4, kt4/et4 and at4 changed patches 0002, 0003
+        # and 0005) gave vmlinux a new build ID (162a8334; before it
+        # 86bc0cb7's 1817bbb3 for 3q4/5q4's patch 0004, 63b9060b's and
         # 80cd01bb's 899cc101, where the r27 rebuild had reproduced the r26
         # vmlinux byte for byte and the r26 rebuild's hp4 comment-only patches
         # had moved one __bug_table line number; a3eac923's 8c70915f, c9500232's 8ce8bd6e, 21c49a55's 2435216f, 2c85b230's c34dc6fb, f21450ec's bd4fa753, 1428d4db's f9518177,
@@ -481,9 +482,9 @@ class PlanTests(Rig):
         # daemon-only rebuild; 5a4's 8c1de1ed, reused by xc4; b94's
         # c4e08f6f; r84's d73c85da; y64's 870bb9d1, reused by l84; c64's was
         # 2ce818d9, 964's a470c7a8, w54's 806cfbb2); the modules are
-        # byte-identical to the 63b9060b, 80cd01bb, a3eac923, c9500232, 21c49a55, 2c85b230, f21450ec, 1428d4db, r20, r19, r18, r17, r16, xd4, xc4, 5a4, b94, r84, y64, c64, 964, z54,
+        # byte-identical to the 86bc0cb7, 63b9060b, 80cd01bb, a3eac923, c9500232, 21c49a55, 2c85b230, f21450ec, 1428d4db, r20, r19, r18, r17, r16, xd4, xc4, 5a4, b94, r84, y64, c64, 964, z54,
         # w54, r54 and f44 packages, so virtio_net keeps its build ID.
-        self.assertEqual(plan["kernel"]["build_id"], "1817bbb3709dad44ef247f97ff9f7a862e1445da")
+        self.assertEqual(plan["kernel"]["build_id"], "162a8334cedb7948c506f156f4517ba53569a299")
         self.assertEqual(plan["modules"]["virtio_net"]["build_id"],
                          "072995182e1a95b83cf3ec794649ce05adf8a59d")
         self.assertEqual(len(plan["modules"]), 5)

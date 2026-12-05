@@ -13,11 +13,20 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r28 rebuild for
-zq3-r28 (built 2026-11-28), manifest `86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788`
-(source and repository baseline `64a9e58`; see its
-[evidence](../../integration/artifacts/evidence/xz3-20261128-r28/README.md)).
-3q4 and 5q4 (zq3-r27 R27-2) changed guest patch 0004 (an advance refused
+**The controller pins exactly one candidate:** the xz3 r29 rebuild for
+zq3-r29 (built 2026-12-05), manifest `f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5`
+(source and repository baseline `3564a52`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261205-r29/README.md)).
+All three parts were rebuilt. 8r4, kt4/et4 and at4 (zq3-r28 R28-1)
+changed guest patches 0002, 0003 and 0005 (a closed completion package
+returns its unused slots, every grant prepays its cleanup units, a walk
+dentry's PATH token is forgotten when it dies), so the kernel was rebuilt
+(build ID `162a8334…`). jt4, kt4 and the module path move rebuilt the
+daemon (`1ff46ea3…`, go1.27.4: a process's lock owner and close
+sequences are recycled at an OK `PROCESS_EXIT`). br4 (R28-5) rebuilt the
+exporter on f3 (`4be8a0b9…`: an inner endpoint refusal is answered
+`UNAVAILABLE`). The r28 rebuild (`86bc0cb7…`, source `64a9e58`, now
+superseded) ran in zq3-r28. In it 3q4 and 5q4 (zq3-r27 R27-2) changed guest patch 0004 (an advance refused
 after a reinstall, or while the view left LIVE, is requested again), so
 the kernel was rebuilt (build ID `1817bbb3…`). 1q4 and 7q4 rebuilt the
 daemon (`6d8719af…`, go1.27.4: every READDIR page refusal is a definite IO
@@ -58,7 +67,7 @@ rebuilt (build ID `c34dc6fb…`, Fedora 45 binutils): it added 6m4 (call and vie
 ENOSPC, retire every session of the provider before one retry; zq3-r21
 R21-1) to the kernel of the second r21 rebuild (`f21450ec…`, now
 superseded), and reused its daemon `c7b89648…` (go1.27.4) and exporter
-`8cadae40…` byte for byte. The r28 rebuild is also the one
+`8cadae40…` byte for byte. The r29 rebuild is also the one
 `FD_ATTR` candidate (see [`hfs_fdattr`](#hfs_fdattr-mounts-bl4-s64)). The
 `f21450ec…` kernel (build ID `bd4fa753…`, c64 recipe, so SELinux is an active LSM) adds s64
 (GETATTR/SETATTR through the open description behind `hfs_fdattr`), hh4

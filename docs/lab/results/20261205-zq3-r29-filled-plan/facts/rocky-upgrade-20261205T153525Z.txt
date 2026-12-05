@@ -1,0 +1,27 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== timedatectl
+               Local time: Sat 2026-12-05 17:35:30 EET
+           Universal time: Sat 2026-12-05 15:35:30 UTC
+                 RTC time: Sat 2026-12-05 15:35:30
+                Time zone: Europe/Sofia (EET, +0200)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+== timer
+Sat 2026-12-05 17:55:00 EET 19min left    Sat 2026-12-05 17:29:12 EET 6min ago     unattended-upgrade-rocky.timer unattended-upgrade-rocky.service
+== stamp
+-rw-------. 1 root root 11 2026-12-05 00:55:07.159074458 +0200 /var/lib/unattended-upgrade/last-daily
+2026-12-05
+== last-upgrade-journal
+Dec 05 17:29:12 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 05 17:29:12 rocky unattended-upgrade-rocky[5378]: [2026-12-05T17:29:12] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 05 17:29:12 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 05 17:29:12 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+== dnf-history
+ID     | Command line             | Date and time    | Action(s)      | Altered
+-------------------------------------------------------------------------------
+    75 | -y upgrade --disablerepo | 2026-12-05 00:55 | Upgrade        |    1   
+    74 | -y upgrade               | 2026-12-04 00:55 | C, E, I, U     |   18   
+    73 | -y upgrade --disablerepo | 2026-12-03 00:55 | Upgrade        |   29   

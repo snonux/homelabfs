@@ -83,9 +83,12 @@ zq3-r25 ([record](results/20261127-zq3-r25/README.md)). The daemon
 passed it in zq3-r26 ([record](results/20261128-zq3-r26/README.md)). The
 daemon `3e7dc2a2…` (zp4, rebuilt for the r27 rebuild, candidate
 `63b9060b…`) passed it in zq3-r27
-([record](results/20261128-zq3-r27/README.md)). The current daemon
+([record](results/20261128-zq3-r27/README.md)). The daemon
 `6d8719af…` (1q4/7q4, rebuilt for the r28 rebuild, candidate
-`86bc0cb7…`) has not been checked yet; zq3-r28 must check it, and
+`86bc0cb7…`) passed it in zq3-r28 (pid 42362,
+[record](results/20261130-zq3-r28/README.md)). The current daemon
+`1ff46ea3…` (jt4/kt4, rebuilt for the r29 rebuild, candidate
+`f4669d5f…`) has not been checked yet; zq3-r29 must check it, and
 every run repeats the check. f3-host descriptor execution still awaits the
 approved zq3 fdescfs window. The old candidate remains unchanged.
 The local preparation controller refuses the quarantined exact manifest before
@@ -196,12 +199,22 @@ SSH credential is distinct from operator/host/guest Ed25519 receipt signers.
 
 ## Exact installation plan inputs
 
-The current xz3 candidate (r28 rebuild for zq3-r28, built 2026-11-28) is
-retained at `/home/paul/tmp/claude/hfs-xz3-20261128-r28/package`, manifest
-SHA256 `86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788`,
-assembled from source checkout and repository baseline `64a9e58` (the
-daemon was rebuilt there; no `inputs/repository-changes.patch`); see its
-[evidence](../../tools/integration/artifacts/evidence/xz3-20261128-r28/README.md).
+The current xz3 candidate (r29 rebuild for zq3-r29, built 2026-12-05) is
+retained at `/home/paul/tmp/claude/hfs-xz3-20261205-r29/package`, manifest
+SHA256 `f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5`,
+assembled from source checkout and repository baseline `3564a52` (no
+`inputs/repository-changes.patch`); see its
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261205-r29/README.md).
+All three parts were rebuilt: the guest kernel for 8r4, kt4/et4 and at4
+(patches 0002, 0003, 0005; `bzImage` `c3148d83…`, `vmlinux` `4ffe2453…`,
+GNU build ID `162a8334…`, `System.map` `4a12b997…`, `Module.symvers`
+`3e0cd91f…`; `config` `692ed3fa…` and the five modules are byte-identical
+to `86bc0cb7…`; two builds at the same O path were identical), the CGO
+daemon `1ff46ea3…` for jt4, kt4 and the module path move (go1.27.4) with
+the window artifacts, and the exporter `4be8a0b9…` on f3 for br4 (an
+inner endpoint refusal is answered `UNAVAILABLE`). The previous r28
+rebuild (`86bc0cb7…`, baseline `64a9e58`, ran in zq3-r28, now superseded;
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261128-r28/README.md)):
 3q4 and 5q4 (zq3-r27 R27-2) changed guest patch 0004 (an advance refused
 after a reinstall, or while the view left LIVE, is requested again), so
 the kernel was rebuilt: `bzImage` `cc8ad991…`, `vmlinux` `ef427aba…`, GNU
@@ -549,7 +562,7 @@ footprints in the independent global preparation budget. Swap is telemetry.
 
 ## Staged critical-window proposal
 
-The concrete phased proposal for one disposable run with candidate `86bc0cb7…`,
+The concrete phased proposal for one disposable run with candidate `f4669d5f…`,
 including the remaining implementation gaps and Paul's decisions, is
 [zq3-run-plan.md](zq3-run-plan.md) ([plain-language summary](zq3-plan-summary.md)).
 The guest probe now retains each successful payload until an authenticated

@@ -77,7 +77,9 @@ def host_invariant(rocky_pid, birth, config_hash):
     # RSS, so a run admitted at 1 GiB free should not force reclaim. The 3.5 GiB
     # free+inactive floor is a sanity check on overall headroom; inactive
     # pages may still hold dirty or idle guest memory, so they are not counted
-    # as freely reclaimable.
+    # as freely reclaimable. au4 (2026-12-05): the sanity floor also counts
+    # reclaimable ZFS ARC (size - c_min), as 4u4's native_guard.py does; the
+    # hard free floor never does.
     return free_pages(1 * GIB, reclaimable_floor=3 * GIB + 512 * MIB)
 
 
@@ -91,24 +93,59 @@ def guest_invariant(hostname):
     return free_pages(512 * MIB)
 
 
-def free_pages(floor, reclaimable_floor=None):
-    """Check the free-page floor and, if given, the free+inactive floor.
+PAGE_OIDS = ('hw.pagesize', 'vm.stats.vm.v_free_count', 'vm.stats.vm.v_inactive_count')
+ARC_OIDS = ('kstat.zfs.misc.arcstats.size', 'kstat.zfs.misc.arcstats.c_min')
 
-    The first floor counts only free pages and is the real safety margin. The
-    optional second floor adds inactive pages as a headroom sanity check; it
-    does not assume they can be reclaimed without cost.
+
+def parse_memory_sysctls(raw):
+    """Strict name=value parse of one `sysctl -i -e` call (see free_pages).
+
+    The same rule as tools/integration/artifacts/native_guard.py (4u4): every
+    page OID appears exactly once, the two ARC OIDs appear both or neither
+    (ZFS not loaded), and every value is a plain ASCII decimal integer.
     """
-    values = subprocess.check_output(['/sbin/sysctl', '-n', 'hw.pagesize',
-        'vm.stats.vm.v_free_count', 'vm.stats.vm.v_inactive_count'],
-        text=True, timeout=5).split()
-    page, free, inactive = map(int, values)
+    values = {}
+    for line in raw.splitlines():
+        name, separator, value = line.partition('=')
+        if (not separator or name not in PAGE_OIDS + ARC_OIDS or name in values
+                or not (value.isascii() and value.isdigit())):
+            raise ValueError('native memory observation shape')
+        values[name] = int(value)
+    if any(name not in values for name in PAGE_OIDS):
+        raise ValueError('native memory observation shape')
+    if sum(name in values for name in ARC_OIDS) == 1:
+        raise ValueError('native ARC observation incomplete')
+    return values
+
+
+def free_pages(floor, reclaimable_floor=None):
+    """Check the free-page floor and, if given, the reclaimable floor.
+
+    The first floor counts only free pages and is the real safety margin (it
+    protects Rocky on f3). The optional second floor is a headroom sanity
+    check over free + inactive pages plus reclaimable ZFS ARC, max(0, size -
+    c_min) (au4, the 4u4 rule): FreeBSD shrinks the ARC to c_min under memory
+    pressure, and on f3 the ARC holds most of the memory (zq3-r29's facts were
+    244,146 pages short on free + inactive alone with 10.35 GB of ARC). All
+    values come from one `sysctl -i -e` call; -i leaves unknown OIDs out, so
+    a host without ZFS counts 0 ARC.
+    """
+    raw = subprocess.check_output(['/sbin/sysctl', '-i', '-e', *PAGE_OIDS, *ARC_OIDS],
+                                  text=True, timeout=5)
+    values = parse_memory_sysctls(raw)
+    page, free, inactive = (values[name] for name in PAGE_OIDS)
+    arc_size, arc_c_min = (values.get(name) for name in ARC_OIDS)
+    arc = 0 if arc_size is None else max(0, arc_size - arc_c_min)
     if page != 4096 or free * page < floor:
         raise ValueError('current physical free-page reserve below floor')
-    if reclaimable_floor is not None and (free + inactive) * page < reclaimable_floor:
-        raise ValueError('current free+inactive reserve below floor')
+    counted = (free + inactive) * page + arc
+    if reclaimable_floor is not None and counted < reclaimable_floor:
+        raise ValueError('current free+inactive+ARC reclaimable reserve below floor')
     return {'page_size': page, 'free_pages': free, 'inactive_pages': inactive,
             'physical_free_bytes': page * free,
-            'free_plus_inactive_bytes': page * (free + inactive)}
+            'free_plus_inactive_bytes': page * (free + inactive),
+            'arc_size': arc_size, 'arc_c_min': arc_c_min, 'reclaimable_arc_bytes': arc,
+            'counted_reclaimable_bytes': counted}
 
 
 def allocated(root):
