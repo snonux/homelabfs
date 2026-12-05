@@ -1,7 +1,6 @@
 package guestbridge
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 
@@ -63,7 +62,9 @@ func (s *Service) restoreValidation(ctx context.Context, scope Context) error {
 	ss := s.sessions[scope.Session]
 	// Exact terminal results remain queryable in a new generation, while old
 	// capabilities and descriptions cannot become live grants in that generation.
-	// Credential conflicts and exited process incarnations remain protected.
+	// Credential conflicts and exited process incarnations remain protected;
+	// the rows of an exited process the snapshot recycled (rt4,
+	// credential_recycle.go) are not merged back.
 
 	if len(snapshot.Grants) > s.config.MaxCapabilityIdentities || liveGrants(snapshot.Grants) > s.config.MaxCapabilities || len(snapshot.Credentials) > s.config.MaxCredentialRevisions {
 		return fsapi.NoSpace
@@ -73,14 +74,8 @@ func (s *Service) restoreValidation(ctx context.Context, scope Context) error {
 			return fsapi.Stale
 		}
 	}
-	for key, value := range ss.Credentials {
-		if old, ok := snapshot.Credentials[key]; ok && !bytes.Equal(old, value) {
-			return fsapi.Stale
-		}
-		if snapshot.Credentials == nil {
-			snapshot.Credentials = make(map[string][]byte)
-		}
-		snapshot.Credentials[key] = bytes.Clone(value)
+	if snapshot.Credentials, err = mergeCredentials(snapshot.Credentials, snapshot.Exited, ss.Credentials); err != nil {
+		return err
 	}
 	if len(snapshot.Credentials) > s.config.MaxCredentialRevisions {
 		return fsapi.NoSpace

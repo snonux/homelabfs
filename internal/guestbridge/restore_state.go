@@ -120,15 +120,34 @@ func (s *Service) checkpointFootprint(ss *session) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	exitBytes, err := json.Marshal(ss.Exited)
+	exits, err := exitReserve(ss.Exited, processes)
 	if err != nil {
 		return 0, err
 	}
-	reserve := max(0, 128*closeRows-(len(closeBytes)-2)) + max(0, 64*(len(processes)+1)-(len(exitBytes)-2)) + growth + 32768
+	reserve := max(0, 128*closeRows-(len(closeBytes)-2)) + exits + growth + 32768
 	if ss.Terminal == nil {
 		reserve += 2048
 	}
 	return len(raw) + reserve, nil
+}
+
+// exitReserve is the space still reserved for the Exited markers of the
+// admitted processes (plus the terminal observer): 64 bytes each, less the
+// markers already written. A recycled process (rt4) has a marker but no
+// credential row; its marker is already counted in the session's own bytes
+// and must not eat the reserve of the processes yet to exit.
+func exitReserve(exited map[string]uint64, processes map[string]bool) (int, error) {
+	admitted := make(map[string]uint64, len(processes))
+	for process, sequence := range exited {
+		if processes[process] {
+			admitted[process] = sequence
+		}
+	}
+	written, err := json.Marshal(admitted)
+	if err != nil {
+		return 0, err
+	}
+	return max(0, 64*(len(processes)+1)-(len(written)-2)), nil
 }
 
 // checkpointAdmissionLocked is called before publishing newly admitted state.

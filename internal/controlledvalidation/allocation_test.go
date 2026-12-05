@@ -91,6 +91,13 @@ func newAllocationHarness(t *testing.T) *allocationHarness {
 }
 func newAllocationHarnessProtocol(t *testing.T, protocol guestbridge.Protocol) *allocationHarness {
 	t.Helper()
+	return newAllocationHarnessConfig(t, protocol, nil)
+}
+
+// newAllocationHarnessConfig lets edit change the bridge config (attestor,
+// limits) before the bridge is built; nil keeps the defaults.
+func newAllocationHarnessConfig(t *testing.T, protocol guestbridge.Protocol, edit func(*guestbridge.Config)) *allocationHarness {
+	t.Helper()
 	f := newFixture(t)
 	mustAllocation(t, f.provider.Close())
 	f.provider = nil
@@ -107,6 +114,9 @@ func newAllocationHarnessProtocol(t *testing.T, protocol guestbridge.Protocol) *
 	call.Claim.OriginalHash = hash(raw)
 	native := guestbridge.Native{UID: 1000, GID: 1001, PID: 123, Unique: 1, Groups: []uint32{200}, Process: id(66).String(), Endpoint: f.pc.Authorization.Enrollment.Endpoint}
 	config := guestbridge.Config{Protocol: &protocol, Validation: f.config.Validation, Endpoint: native.Endpoint, Native: &nativeFacts{native: native}, Attestor: allocationCredentialFacts{original: credentialFacts{expected: call.Credentials, scope: scope}, alternate: alternateAllocationCredentials(call.Credentials)}, Claims: f.provider, Execution: f.provider, Views: noViews{}, ViewProtocol: allocationViews{scope: scope, calls: new(int), protocol: &protocol}, Scopes: []guestbridge.Context{scope}}
+	if edit != nil {
+		edit(&config)
+	}
 	bridge, err := guestbridge.New(t.Context(), config)
 	mustAllocation(t, err)
 	h := &allocationHarness{f: f, bridge: bridge, config: config, native: native, original: call}
