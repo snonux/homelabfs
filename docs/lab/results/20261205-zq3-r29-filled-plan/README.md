@@ -114,26 +114,16 @@ $E/f3-evidence-2.tar …)`.
 - **TODO-R29(1u4):** when 1u4 merges, the session's `evtar`/`evcheck`/
   `evretry` are replaced by its text and the snapshot moves to the new main.
 
-## Open question for Paul: the Phase 3 pod digest
+## Phase 3 pod digest: zq3-r28's rule kept (hard stop declined)
 
-**Should a pod manifest digest other than the predicted one be a hard
-stop?** Not decided here; the draft keeps zq3-r28's behaviour.
-
-- **Now** (sheet, Phase 3 block 1): `PM=$(jf $E/p3-pod-manifest.json
-  manifest_sha256); echo "$PM"` with the comment "expect `34a71569…`;
-  explain any other digest before build", then lq4's `pneed p3-hash &&
-  rocky "… pod_fixture.py build --run-id zq3-r29 --expect-manifest-sha256
-  $PM"`. The prose after the block says a different digest "is not a
-  failure but must be explained … before `build`". lq4 left it as an
-  operator check because a gate changes the operator's task
-  ([Run-sheet passes](../../Run-sheet-passes.md#lines-left-as-operator-checks)).
-- **As a hard stop** it would be three edits in that block: write `PM` to
-  a new file (`…; echo "$PM" > $E/p3-pm.txt`), add `pgrant p3-pod-digest
-  lines $E/p3-pm.txt 34a71569f126ebeaa838a26788e75e1144b4d927228a4c9461940eb1fb2f46c4`,
-  and prefix the build line with `pneed p3-hash p3-pod-digest &&`. The
-  prose would change from "explain, then build" to "stop: no build, `PM=skip`
-  and T7 unrun, or a new fill with a new prediction". The cost: a harmless
-  rootfs change after a dnf run would cost T7 for that run.
+The coordinator relayed the decision (2026-12-05): **keep zq3-r28's
+behaviour.** Phase 3 block 1 prints `PM`; a digest other than the predicted
+`34a71569…` is not a failure, but the operator explains it before `build`,
+which needs only lq4's `p3-hash` pass. A gate on the digest (a `pgrant
+p3-pod-digest` line that `build` would need) was considered and declined;
+the sheet has no such line. It stays an operator check, as
+[Run-sheet passes](../../Run-sheet-passes.md#lines-left-as-operator-checks)
+lists it.
 
 ## Checks so far
 
@@ -146,7 +136,24 @@ stop?** Not decided here; the draft keeps zq3-r28's behaviour.
 - **Generator:** all 58 lq4 entries and the br4 entries matched exactly one
   line; the 9r4 lines replaced zq3-r28's T6 and T8 lines; every hand edit
   matched once.
-- **Not run:** zq3-r28's private text tests (15 + 12). They test the
-  finished r28 sheet (one of them asserts that a failed check does *not*
-  block a later line, which lq4 reverses), so they need porting against a
-  finished r29 sheet, not this draft.
+- **zq3-r28's text tests, ported to this draft** (private
+  `scratch/text3-tests.py` and `text4-tests.py`; no network, 2G scope; the
+  draft `session.sh`, zq3-r28's `sh/` helpers and the real
+  `sheet-pass.py`; the committed zq3-r28 sheet as the "old" sheet):
+  - round 3: **13 OK, 2 skipped**. The skipped two check the run-day
+    section of the README and header, which only a finished fill has. The
+    order, line and diff tests now accept lq4's `pneed`/`p5ok` prefixes and
+    its `pgrant`/`p5pass` lines; every other Phase 5 line is still
+    zq3-r28's. zq3-r28's last test ("a failed check does not block a
+    separate line") is **reversed**: with no pass in the attempt, `select`,
+    `stop-rocky` and T9's CALL make no host call, while the same lines
+    without their prefix do.
+  - round 4: **12 OK**; mutation check **32 of 33 killed**. The survivor,
+    `>` to `>>` in the read, is equivalent: the line's own `test ! -e` runs
+    first, so the file never exists at the redirect. The last test is
+    reversed too: a `STOP` read leaves `p4-unsupported-test` ungranted, and
+    the `process-observer` guard's `pneed` refuses (rc 1); a pass grants
+    both (rc 0).
+  - Three sentences from zq3-r28 that said "nothing blocks a separate
+    later line" (Phase 4 read, Phase 5 `tee` rule, T9 ARM) now describe
+    the lq4 passes that do block it.

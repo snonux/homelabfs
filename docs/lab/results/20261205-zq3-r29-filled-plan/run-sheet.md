@@ -1692,7 +1692,7 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`dc2d76b3…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`977c501d…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r27's (a summary, not runnable as written; bash only):
 
 ```text
@@ -1863,7 +1863,7 @@ TODO-R29(pin stage/rocky-stage.tar)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/
 TODO-R29(pin kernel/rocky-kernel-plan.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
 TODO-R29(pin controller/batch-plan.TEMPLATE.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 TODO-R29(pin fdescfs-pins/pins.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-dc2d76b3df52bc27dfcebb34aab345ef432a0ebcd0a1b77de56be2b296c34fac  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+977c501dc25c21e73e9550dc9b5156ebfb6744280b32457f7f86030fb2c75dcd  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
@@ -2276,8 +2276,10 @@ What else that line can print:
 **Anything but a pass on both points stops Phase 4:** take step 1a's
 failure path. Keep the stage directory and the saved files; never delete
 or overwrite one. Do not read a second time, because a failed read keeps
-its file and uses up the name. Nothing blocks a separate later line
-automatically (lq4).
+its file and uses up the name. **Since lq4 the later lines check this
+themselves:** the two `pgrant` lines after the read grant
+`p4-unsupported-run` and `p4-unsupported-test` only for a pass, and the
+`process-observer` guard and `select` need both.
 
 **Repeats.** The guard creates each stage directory once, so a stage name
 is never reused:
@@ -2624,9 +2626,12 @@ Steps 2-3, select and stop (review round 3).
 when its command fails, so **a failed `select` line exits 0**. Judge a
 saved result only by its contents; an empty, missing, incomplete or
 malformed one fails. An `rc=` counts only where the line prints
-`${PIPESTATUS[0]}`, or `$?` with no pipe. Nothing blocks a separate later
-line automatically: **these are operator checks, and task lq4 tracks
-that.** Write each result in the run log before the next line.
+`${PIPESTATUS[0]}`, or `$?` with no pipe. **Since lq4 a failed check also
+stops the later host change by itself:** the drain needs `p5ok drain`,
+`select` needs `p5ok select` (Checklist A's passes) and `stop-rocky`
+needs `p5ok stop` (Checklist B's); each runs at most once. The checklists
+stay operator checks as well. Write each result in the run log before the
+next line.
 
 **Stop rules:**
 - run `select` only after everything in Checklist A holds, and **never
@@ -3971,7 +3976,8 @@ CALL or any later T9, T10 or T11 step:
   uncertain and T10, T11 and T8 unrun, and go straight to Phase 11 with
   the runtime serving.
 
-This is an operator check: nothing blocks a separate CALL line (lq4).
+Since lq4, `pgrant t9-armed` grants its pass only for exactly `ARMED`, and
+the CALL, the reread and T10's quiesce need it (`pneed t9-armed`).
 **Timing:** no timer runs between ARM and CALL. The fixture stays armed
 until its MKDIR filter matches, a restart expires it or the runtime ends,
 and the correlator sets no time limit between them. The `guest.py` note
