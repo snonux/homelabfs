@@ -136,6 +136,7 @@ rec() {{ printf '%s\n' "$*" >> "$CALLS"; }}
 f3() {{ rec "f3 $*"; cat > /dev/null; printf '%s' "${{F3_OUT-}}"; return "${{F3_RC:-0}}"; }}
 rocky() {{ rec "rocky $*"; cat > /dev/null; printf '%s' "${{ROCKY_OUT-}}"; return "${{ROCKY_RC:-0}}"; }}
 obsfile() {{ rec "obsfile $*"; }}
+obs() {{ rec "obs $*"; }}
 hpin() {{ [[ ${{HPIN_RC:-0}} == 0 ]] || echo "hpin: a pin differs (stand-in): STOP"; return "${{HPIN_RC:-0}}"; }}
 okpin() {{ return 0; }}
 p4ok() {{ return 0; }}
@@ -148,7 +149,10 @@ value = json.load(open(sys.argv[1]))
 for key in sys.argv[2:]:
     value = value[int(key)] if isinstance(value, list) else value[key]
 print(value)' "$@"; }}
-gbudget() {{ if [[ ${{GBUDGET:-GO}} == GO ]]; then echo '{{"decision": "GO"}}'; else echo '{{"decision": "STOP"}}'; return 1; fi; }}
+gbudget() {{
+    case ${{1:-}} in phase9|T1|T2|T3|T4|T6|T7|T9|T10|T8) ;; *) echo "gbudget: unknown step ${{1:-}}" >&2; return 2 ;; esac
+    if [[ ${{GBUDGET:-GO}} == GO ]]; then echo '{{"decision": "GO"}}'; else echo '{{"decision": "STOP"}}'; return 1; fi
+}}
 K=K; KP=KP; NG=NG; W=W; P=plan; B=0; L=3; U=runtime-1; C=ctl; OUT=$D/ctrl-run; CTL="rec ctl"; CR=cr; ARM=arm; RST=rst
 WP=2b27af4c842c64b7a6255d7bcf65e51b90b11d5be9a3946ffa174e5c6b3ee21f
 """
@@ -278,6 +282,9 @@ class Phase5(SheetLines):
         self.write("p4-unsupported-before.txt", GUARD)
         self.write("p4-unsupported-before.stdout", GOTEST)
         self.write("p4-process-observer-check.json", {"pass": True, "stderr_empty": True})
+        self.write("p4-window-setup.rc", "0\n")
+        self.write("p4-window-qualify.txt", GUARD)
+        self.write("p4-check-descriptor-exec.txt", DESCRIPTOR)
         for prefix in ("p5", "p5a"):
             for name in ("boottime.txt", "rocky-lstart.txt", "facts.json", "owned.json"):
                 self.write("%s-%s" % (prefix, name), "x\n")
@@ -297,10 +304,25 @@ class Phase5(SheetLines):
         self.select = sheet_line("Phase-5 block 6", "$K select $KP")
         self.stop = sheet_line("Phase-5 block 9", "--approved-action stop-rocky")
 
+    PHASE4 = (("Phase-4 block 3", "pgrant p4-unsupported-run"), ("Phase-4 block 3", "pgrant p4-unsupported-test"),
+              ("Phase-4 block 4", "pgrant p4-observer"), ("Phase-4 block 5", "pgrant p4-setup"),
+              ("Phase-4 block 5", "pgrant p4-qualify"), ("Phase-4 block 5", "pgrant p4-descriptor"))
+
     def phase4_passes(self):
-        self.grant(new_line("Phase-4 block 3", "pgrant p4-unsupported-run"),
-                   new_line("Phase-4 block 3", "pgrant p4-unsupported-test"),
-                   new_line("Phase-4 block 4", "pgrant p4-observer"))
+        self.grant(*[new_line(*g) for g in self.PHASE4])
+
+    def test_select_needs_every_phase4_pass(self):
+        """Checklist A: setup, qualify and the descriptor check too, not only step 1 and 1a."""
+        for name, text in (("p4-window-setup.rc", "1\n"), ("p4-window-qualify.txt", dict(GUARD, exit=1)),
+                           ("p4-check-descriptor-exec.txt", dict(DESCRIPTOR, supported=False))):
+            with self.subTest(name=name):
+                self.setUp()
+                self.write(name, text)
+                for g in self.PHASE4:
+                    self.run_line(new_line(*g))
+                self.grant(new_line("Phase-5 block 2", "p5pass 1 p5"), new_line("Phase-5 block 5", "pgrant p5-drain"),
+                           new_line("Phase-5 block 5", "p5pass A p5a"))
+                self.assert_refused(self.select)
 
     def checklist_a(self, **env):
         self.phase4_passes()
@@ -612,36 +634,59 @@ class OtherPhases(SheetLines):
                   [refused_setup, ("volume not initialised", {"p7-volume-init.json": {"status": "refused"}}, {}),
                    ("helper pins differ", {}, {"HPIN_RC": "1"})])
 
+    def mid_step(self, later, word, files, grants):
+        """A line inside a started step runs on a budget STOP: only the step's start checks it (zq3-r28's rule)."""
+        with self.subTest(case="mid-step line, budget now STOP"):
+            self.new_attempt()
+            self.lay_out(files)
+            self.grant(*[new_line(*g) for g in grants])
+            self.assert_runs(sheet_line(*later), word, GBUDGET="STOP")
+            self.assertNotIn("budgetok", sheet_line(*later))
+
     def test_phase9_and_t1_to_t4(self):
         stop = ("guard budget STOP", {}, {"GBUDGET": "STOP"})
         self.gate(("Phase-9 block 1", "obsfile observe-p9"), "observe-p9", {}, [], [stop])
         failed = ("p9-observe.py failed", {"p9-observe-check.json": {"pass": False, "error": "x"}}, {})
-        for text, word in (("obsfile obs-credentials-baseline", "baseline"), ("caseok credentials &&", "probe")):
-            self.gate(("Phase-10 block 3", text), word, {"p9-observe-check.json": {"pass": True}},
-                      [("Phase-9 block 1", "pgrant p9-observe")], [stop, failed])
+        observed, grants = {"p9-observe-check.json": {"pass": True}}, [("Phase-9 block 1", "pgrant p9-observe")]
+        self.gate(("Phase-10 block 3", "obsfile obs-credentials-baseline"), "baseline", observed, grants, [stop, failed])
+        self.gate(("Phase-10 block 3", "caseok credentials &&"), "probe", observed, grants, [failed])
+        self.mid_step(("Phase-10 block 3", "caseok credentials &&"), "probe", observed, grants)
         for block, case in (("Phase-10 block 4", "sync"), ("Phase-10 block 5", "metadata"), ("Phase-10 block 6", "namespace")):
-            self.gate((block, "caseok %s &&" % case), "ctl next", {}, [], [stop])
+            self.gate((block, "obs $RT obs-%s-baseline" % case), "obs-%s-baseline" % case, {}, [], [stop])
+            self.mid_step((block, "caseok %s &&" % case), "ctl next", {}, [])
 
     def test_t6_t7(self):
         stop = ("guard budget STOP", {}, {"GBUDGET": "STOP"})
         self.gate(("T6 lock probe", "if n=", "9r4"), "guest-lock-probe", {"lock-m0.json": {}}, [], [stop])
         self.gate(("Phase-10 block 8", "cat > %s" % REQUEST), "request.json", {"pod-request.json": {}}, [], [stop])
         good = {"pod-request.json": {}, "t7-request.sha256sum": "%s  %s\n" % (hashlib.sha256(b"{}\n").hexdigest(), REQUEST)}
-        self.gate(("Phase-10 block 8", "pod_fixture.py run"), "run --request", good,
-                  [("Phase-10 block 8", "pgrant t7-request")],
-                  [stop, ("request differs", {"t7-request.sha256sum": "%s  %s\n" % ("0" * 64, REQUEST)}, {}),
+        grants = [("Phase-10 block 8", "pgrant t7-request")]
+        self.gate(("Phase-10 block 8", "pod_fixture.py run"), "run --request", good, grants,
+                  [("request differs", {"t7-request.sha256sum": "%s  %s\n" % ("0" * 64, REQUEST)}, {}),
                    ("request not read", {"t7-request.sha256sum": ""}, {})])
+        self.mid_step(("Phase-10 block 8", "pod_fixture.py run"), "run --request", good, grants)
 
     def test_t9_t10(self):
         stop = ("guard budget STOP", {}, {"GBUDGET": "STOP"})
-        self.gate(("Phase-10 block 9", 'f3 "doas -n $ARM"'), "doas -n arm", {}, [], [stop])
+        self.gate(("Phase-10 block 9", "obs $RT t9-pre-arm"), "t9-pre-arm", {}, [], [stop])
+        self.mid_step(("Phase-10 block 9", 'f3 "doas -n $ARM"'), "doas -n arm", {}, [])
         armed = {"t9-armed.json": {"status": "ARMED"}}
         not_armed = [("refused ARM", {"t9-armed.json": {"status": "REFUSED", "error": "x"}}, {}),
                      ("empty ARM reply", {"t9-armed.json": ""}, {}), ("no ARM reply", {"t9-armed.json": None}, {})]
         grants = [("Phase-10 block 9", "pgrant t9-armed")]
         for text, word in (("--step lost-reply-call", "lost-reply-call"), ("--step lost-reply-reread", "reread")):
             self.gate(("Phase-10 block 9", text), word, armed, grants, not_armed)
+            self.mid_step(("Phase-10 block 9", text), word, armed, grants)
         self.gate(("Phase-10 block 10", "--step quiesce"), "quiesce", armed, grants, not_armed + [stop])
+
+    def test_budget_gates_name_a_known_step(self):
+        """Each budgetok names one of gbudget's steps; the stand-in refuses any other (and none)."""
+        if RED:
+            self.skipTest("LQ4_RED=1 uses the unedited sheet")
+        steps = [line.split("budgetok ")[1].split()[0] for lines in EDITED.values() for line in lines if "budgetok " in line]
+        self.assertEqual(sorted(steps), sorted(["phase9", "T1", "T2", "T3", "T4", "T6", "T7", "T9", "T10"]))
+        self.assertIn("STOP", self.run_line("budgetok && echo ran"))
+        self.assertNotIn("ran", self.run_line("budgetok && echo ran"))
 
     def test_every_edit_matches_one_line_and_no_cleanup_line_is_gated(self):
         if RED:
@@ -657,6 +702,7 @@ class OtherPhases(SheetLines):
 GO_AT_R28 = "2026-11-30T08:33:00+00:00"   # zq3-r28's Checklist A time: its nightly gate said GO
 REAL_EVIDENCE = ("p1-rocky.txt", "p1-upgrade.txt", "p1-upgrade.json", "p3-kernel-install.json", "p3-kernel-check.txt",
                  "p4-unsupported-before.txt", "p4-unsupported-before.stdout", "p4-process-observer-check.json",
+                 "p4-window-qualify.txt", "p4-check-descriptor-exec.txt",
                  "p5-boottime.txt", "p5-rocky-lstart.txt", "p5-facts.json", "p5-owned.json", "p5-recheck.json",
                  "p5-iom-swap.txt", "p5-vmm.txt", "p5-estimate.json", "p5-uma-before.txt", "p5-uma-reclaim.txt",
                  "p5-uma-after.txt", "p5a-boottime.txt", "p5a-rocky-lstart.txt", "p5a-facts.json", "p5a-owned.json",
@@ -683,13 +729,15 @@ class RealFill(SheetLines):
         os.replace(self.d / "sh/real-p5-recheck.py", self.d / "sh/p5-recheck.py")
         for name in REAL_EVIDENCE:
             self.write(name, read_capped(FILL / "evidence" / name))
+        self.write("p4-window-setup.rc", "0\n")   # zq3-r28's setup line used tee; rcsave would have saved its exit 0
         self.select = sheet_line("Phase-5 block 6", "$K select $KP")
         self.stop = sheet_line("Phase-5 block 9", "--approved-action stop-rocky")
 
     def checklist_a(self, **env):
         self.grant(new_line("Phase-4 block 3", "pgrant p4-unsupported-run"),
                    new_line("Phase-4 block 3", "pgrant p4-unsupported-test"),
-                   new_line("Phase-4 block 4", "pgrant p4-observer"),
+                   new_line("Phase-4 block 4", "pgrant p4-observer"), new_line("Phase-4 block 5", "pgrant p4-setup"),
+                   new_line("Phase-4 block 5", "pgrant p4-qualify"), new_line("Phase-4 block 5", "pgrant p4-descriptor"),
                    new_line("Phase-5 block 2", "p5pass 1 p5"), new_line("Phase-5 block 5", "pgrant p5-drain"),
                    new_line("Phase-5 block 5", "p5pass A p5a"), **env)
 

@@ -100,7 +100,8 @@ p5ok() {
     case ${1:-} in
         drain) gateok && pneed p5-1-recheck p5-1-vms p5-1-vmm &&
             sp check "$E" fields "$E/p5-estimate.json" drain_recommended=true && sp once-attempt "$E" drain ;;
-        select) gateok && pneed p4-unsupported-run p4-unsupported-test p4-observer p5-drain p5-a-recheck p5-a-vms p5-a-vmm &&
+        select) gateok && pneed p4-unsupported-run p4-unsupported-test p4-observer p4-setup p4-qualify p4-descriptor \
+                p5-drain p5-a-recheck p5-a-vms p5-a-vmm &&
             sp once "$E" select ;;
         stop) gateok && pneed p5-b-select p5-b-lstart p5-b-vms p5-b-vmm && sp once "$E" stop-rocky ;;
         *) false ;;
@@ -124,8 +125,8 @@ p5ok() {
 
 ## Edits to the zq3-r28 sheet
 
-Each entry names a sheet block and a text that occurs in exactly one of its
-lines. `prefix` puts text in front of that line, `replace` and `with`
+There are 58 entries. Each names a sheet block and a text that occurs in
+exactly one of its lines. `prefix` puts text in front of that line, `replace` and `with`
 change one exact part of it (once), and `after` and `before` add whole lines
 next to it, in order. The test applies them to the zq3-r28 sheet and fails
 if any entry does not match exactly one line. A `9r4:` block is one of the
@@ -295,15 +296,15 @@ match: Phase-10 block 3: obsfile obs-credentials-baseline
 prefix: budgetok T1 && pneed p9-observe &&
 
 match: Phase-10 block 3: caseok credentials &&
-prefix: budgetok T1 && pneed p9-observe &&
+prefix: pneed p9-observe &&
 
-match: Phase-10 block 4: caseok sync &&
+match: Phase-10 block 4: obs $RT obs-sync-baseline
 prefix: budgetok T2 &&
 
-match: Phase-10 block 5: caseok metadata &&
+match: Phase-10 block 5: obs $RT obs-metadata-baseline
 prefix: budgetok T3 &&
 
-match: Phase-10 block 6: caseok namespace &&
+match: Phase-10 block 6: obs $RT obs-namespace-baseline
 prefix: budgetok T4 &&
 
 match: 9r4: T6 lock probe: if n=
@@ -320,9 +321,9 @@ match: Phase-10 block 8: sha $E/pod-request.json
 after: pgrant t7-request lines $E/t7-request.sha256sum "$(sha $E/pod-request.json)  /root/hfs-zq3-zq3-r28-pod/request.json"
 
 match: Phase-10 block 8: pod_fixture.py run
-prefix: budgetok T7 && pneed t7-request &&
+prefix: pneed t7-request &&
 
-match: Phase-10 block 9: f3 "doas -n $ARM"
+match: Phase-10 block 9: obs $RT t9-pre-arm
 prefix: budgetok T9 &&
 
 match: Phase-10 block 9: jf $E/t9-armed.json status
@@ -352,7 +353,7 @@ the space after it in the line.
 | `p4-f1`, `p4-rocky-pin`, `p4-plan` | f3's ssh hash equals the fact; Rocky's start time, `/dev/vmm` exactly `rocky`, no fusefs or fdescfs; the plan's `sha256 -r` line | the plan write; the `unsupported-before` guard; `setup` (`p4-plan`) |
 | `p4-unsupported-run`, `p4-unsupported-test` | the guard's `"error": null`, `"exit": 0`; exactly one passed run of the test | the `process-observer` guard; `select` |
 | `p4-observer` | `p4-process-observer-check.json` `"pass": true` | `setup`; `select` |
-| `p4-window-absent`, `p4-setup`, `p4-qualify`, `p4-descriptor` | `absent`; `setup` exit 0 (`rcsave`); qualify's `"error": null`, `"exit": 0`; fdescfs, supported | `setup`; `qualify`; the fusefs load; the three observer key lines |
+| `p4-window-absent`, `p4-setup`, `p4-qualify`, `p4-descriptor` | `absent`; `setup` exit 0 (`rcsave`); qualify's `"error": null`, `"exit": 0`; fdescfs, supported | `setup`; `qualify`; the fusefs load; the three observer key lines; `select` (the last three) |
 | `p5-1-*`, `p5-a-*` | fresh nightly-gate `GO`; `p5-recheck.py` again and all six fields `true`; `rocky` `Running (RPID)`, every other VM `Stopped`, swap `Used` 0; `/dev/vmm` exactly `rocky` | the drain (`1`); `select` (`A`) |
 | `p5-drain` | `drain_recommended` `true` with all three drain files, or `false` with none | `select` |
 | `p5-b-*` | fresh `GO`; `select`'s `step`, `next_entry` = the installed entry, `default_kernel` = `STOCK`, `saved_entry` = the stock entry; Rocky's start time; VMs, swap and `/dev/vmm` as above | `stop-rocky` |
@@ -361,6 +362,10 @@ the space after it in the line.
 | `p9-observe` | `p9-observe-check.json` `"pass": true` | T1's baseline OBSERVE and dispatch |
 | `t7-request` | Rocky's `sha256sum` of the request equals the local file's | T7's `pod_fixture.py run` |
 | `t9-armed` | `t9-armed.json` `"status": "ARMED"` | T9's CALL and reread; T10's quiesce |
+
+The Phase 4 passes that `select` needs are Checklist A's "every check from
+Phases 0 to 4 passed" where a file shows it: `unsupported-before`, step 1a,
+`setup`, `qualify` and the descriptor check.
 
 A repeat or retry that the sheet allows (`p5a2-…`, `p6-bar-2.json`,
 `unsupported-before-2`, a `-resume`) saves under its new name, and its own
@@ -378,9 +383,26 @@ run. **Checklists A and B stay as they are.** The operator still reads
 every result and writes it in the run log; the passes stop a line that
 would run anyway.
 
-The `budgetok STEP` gates read the guard budget again on the line that
-starts a step. They never shorten a step that has started: release,
-correlation, OBSERVE and cleanup lines have none.
+**The guard budget is checked once per step, when the step starts, as in
+zq3-r28.** `budgetok STEP` sits only on the step's first host line after
+its `gbudget STEP` line: Phase 9's first OBSERVE (after the three local
+`ssh-noop` timings), each case's baseline OBSERVE (T1-T4), the T6 probe,
+T7's request upload, T9's first OBSERVE and T10's quiesce. `guard-budget.py`
+charges the whole step again from the current time, so a later line of a
+started step (T1's dispatch, T7's pod run, T9's ARM and CALL, any release,
+correlation, OBSERVE or cleanup line) never runs it. A STOP there would
+shorten a step that the sheet's own rule had admitted.
+
+**`p5-b-*` has no age limit.** A pause between Checklist B and
+`stop-rocky` is still the operator's check: Checklist B's rule repeats its
+four lines as `p5b2-…` (then `p5pass B p5b2`). `p5ok stop` re-runs the
+nightly gate on its own line.
+
+**Where an `absent` check writes now.** Phase 2's check writes `absent` (or
+nothing, if a path exists) to `p2-absent.txt`, and Phase 4's window check
+to `p4-window-absent.txt`. Phase 3's Rocky loop writes one `EXISTS <path>`
+line per existing path, then `checked`, to `p3-absent.txt` instead of the
+terminal: read that file for the paths. Only exactly `checked` passes.
 
 ## Lines left as operator checks
 
@@ -396,14 +418,22 @@ From the zq3-r28 sweep (34 later lines, review round 2):
   the operator's task; it needs Paul's decision. `build` now needs
   `p3-hash`.
 - **Phase 8's operator key check.** It reads only the key's metadata; the
-  bootstrap line now needs `hpin` and the Phase 7 passes.
+  bootstrap line now needs `hpin` and the Phase 7 passes. Without a usable
+  key the signer and `sign_watch.py` fail closed: the request stays
+  unsigned and the driver times out before READY.
 - **T1-T4 failures before T6 and T7, and T9's own verdict before T10.** There
   is no single record of a case's result yet. `caseok`, the budget gates,
   `t9-armed`, and the controller's own refusal of lifecycle steps until
   every planned case is released (shown by the real controller in the
   zq3-r28 sweep) remain.
-- **The four lines after a failed `retainwait`.** The real controller and
-  correlator refused each of them in the zq3-r28 sweep, and changed nothing.
+- **The five lines after a failed `retainwait`** (`correlate.py case`,
+  `release`, and T2's baseline OBSERVE, `basewait` and dispatch). The real
+  controller and correlator refused each of them in the zq3-r28 sweep
+  (`sweep-r2-real.py`), and changed no controller file or state.
+- **`f3 "doas -n $ARM"` and `f3 "doas -n $RST"` after `correlate.py
+  command` refused.** Then `p10-argv.py` prints nothing, `ARM` or `RST` is
+  empty, and the line sends a bare `doas -n`, which runs no command. The
+  CALL after a refused ARM needs `t9-armed`.
 - **Phases 11 and 12** (`gone=no` before `host.py cleanup`, a listed native
   mount before `restore`, a set `next_entry` before `poweroff`, an
   unfinished Phase 11 before `start-rocky`, a failed `check --expect stock`

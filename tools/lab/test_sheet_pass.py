@@ -200,6 +200,17 @@ class Tool(unittest.TestCase):
         self.assertEqual(self.tool("drop", str(self.e), "p2-absent", "never-granted")[0], 0)
         self.assertEqual(self.tool("need", str(self.e), "p2-absent")[0], 2)
 
+    def test_need_compares_the_bytes_not_only_the_kind(self):
+        """Reformatted JSON still holds every field, but its bytes differ from the grant's: refused."""
+        path = self.put("f", '{"pass": true, "exit": 0}\n')
+        self.assertEqual(self.tool("grant", str(self.e), "p4-x", "fields", path, "pass=true", "exit=0")[0], 0)
+        self.assertEqual(self.tool("need", str(self.e), "p4-x")[0], 0)
+        self.put("f", '{\n "exit": 0,\n "pass": true\n}\n')
+        self.holds("fields", path, "pass=true", "exit=0")
+        rc, out = self.tool("need", str(self.e), "p4-x")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("its files changed", out)
+
     def test_pass_belongs_to_its_attempt(self):
         path = self.put("a", "absent\n")
         self.assertEqual(self.tool("grant", str(self.e), "p2-absent", "lines", path, "absent")[0], 0)
