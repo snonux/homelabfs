@@ -443,13 +443,155 @@ From the zq3-r28 sweep (34 later lines, review round 2):
   `hfs-zq3-*` vmm context or process exists
   ([test_vms_sh.py](../../tools/lab/test_vms_sh.py)).
 
+## Phase 11 evidence archives (br4)
+
+zq3-r28's step 1 copy `f3-evidence.tar` printed `tar: (null)` and exited 1
+(R28-6), but `tar -tf` listed it cleanly. It lacks the end-of-archive
+blocks and stops exactly at a 10240-byte record boundary, right after
+`runtime/owner/provider-1/controlled-validation-v1.db`. Compared with the
+T6 owner snapshot taken two minutes before, it is missing
+`runtime/owner/forwarder/` (`forwarding`, `forwarding.lock`, `issued`),
+`runtime/owner/provider-0/controlled-validation-v1.db` and all of
+`launch/`, not only `launch/`.
+
+**Why.** The exporter (the bhyve child, still running at step 1, since the
+guest powers off at step 5) replaces its forwarder ledger atomically: it
+writes `forwarder/forwarding.next`, then renames it over `forwarding`
+(`hfs9p_ledger_protect`). bsdtar read the directory, wrote a member's
+header and then could not open the file to copy its data, because the
+rename had moved it. libarchive reports that failure without a message
+(`(null)`), and bsdtar exits at once, without writing its last partial
+record or the end-of-archive blocks. Every path after that point is lost,
+and `launch` came last. The same race most likely explains R25-2: that owner snapshot
+also stopped within one record of `forwarder/`. bsdtar 3.8.9 shows exactly this on
+the workstation: a loop that replaces `forwarding` through
+`forwarding.next` while bsdtar archives the directory gave `bsdtar:
+(null)`, rc 1, and an archive cut at a record boundary in 3 to 6 of 300
+tries. (A file that only shrinks or grows is padded or cut without an
+error, and a file that cannot be opened at all fails with a message.)
+
+**The next sheet's step 1** copies each archive once with a bound,
+checks it, and allows exactly one read-only retry under a new name:
+
+- `evtar NAME ARG…` runs `doas -n tar -c -f - ARG…` on f3 through `f3a`
+  (300 s, then 10 s to the kill) into the new files `NAME.tar`,
+  `NAME.stderr`, `NAME.rc` and `NAME.args`. It refuses a name used before,
+  so nothing is ever overwritten.
+- `evcheck NAME TOP…` runs [`archive-check.py`](../../tools/lab/archive-check.py):
+  rc 0, empty stderr, every member readable to its end, the end-of-archive
+  blocks after the last member, and at least one member under each TOP.
+  A complete copy prints `NAME-complete`. An incomplete one is renamed
+  `NAME.incomplete.partial` (link, then unlink; never over an existing
+  file), so no later `*.tar` line reads it, and prints
+  `NAME-incomplete-renamed`. Its report stays in `NAME.check.json`.
+- `evretry NAME` runs only after that rename: one more `evtar NAME-2` with
+  the arguments saved in `NAME.args`, so the same read-only command. It
+  prints `no-retry-needed` when `NAME.tar` is complete, and
+  `retry-already-taken` (rc 1) if `NAME-2` exists. A `-2` name is never
+  retried. An incomplete `NAME-2` is renamed like the first; record it,
+  never retry again. The staging directories stay on f3 for a later
+  approved read.
+- `launch` now comes first in the copy, so the volatile `runtime/owner`
+  tree is last. The owner snapshots of Phase 10 also hold that tree.
+
+These lines are evidence only: whatever they print, the cleanup continues
+with step 1a, in order. Like the other Phase 11 lines, none needs a pass.
+Step 1a reads whichever complete copy exists (`ls` drops a missing name).
+
+```bash
+# ==== BEGIN Evidence archive session functions (br4; add to session.sh) ====
+f3a() { timeout -k 10 300 /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@" </dev/null; }
+evtar() {
+    local name=${1:-} rc
+    [[ $name =~ ^[a-z0-9][a-z0-9-]*$ && $# -ge 2 ]] || { echo "evtar: usage: evtar NAME TAR-ARGUMENT..."; return 2; }
+    shift
+    if ! (set -C; : > "$E/$name.rc" && : > "$E/$name.stderr" && : > "$E/$name.tar" && echo "$*" > "$E/$name.args") 2> /dev/null; then
+        echo "evtar: STOP: $name was used before; nothing copied"; return 2
+    fi
+    f3a "doas -n tar -c -f - $*" >> "$E/$name.tar" 2>> "$E/$name.stderr"
+    rc=$?
+    echo "$rc" >| "$E/$name.rc"
+    head -c 4096 "$E/$name.stderr"
+    echo "$name rc=$rc"
+}
+evcheck() {
+    local name=${1:-} rc
+    [[ $name =~ ^[a-z0-9][a-z0-9-]*$ && $# -ge 2 ]] || { echo "evcheck: usage: evcheck NAME TOP..."; return 2; }
+    shift
+    if [[ ! -e $E/$name.rc ]]; then echo "$name: not-taken"; return 0; fi
+    if [[ -e $E/$name.check.json || ! -e $E/$name.tar ]]; then echo "evcheck: STOP: $name was checked before"; return 2; fi
+    (set -C; ck "$S/tools/lab/archive-check.py" "$E/$name.tar" "$E/$name.rc" "$E/$name.stderr" "$@" > "$E/$name.check.json")
+    rc=$?
+    head -c 4096 "$E/$name.check.json"
+    if [[ $rc == 0 ]]; then
+        echo "$name-complete"
+    elif [[ $rc == 1 ]] && ln -- "$E/$name.tar" "$E/$name.incomplete.partial" && rm -- "$E/$name.tar"; then
+        echo "$name-incomplete-renamed"
+    else
+        echo "evcheck: STOP: $name not checked (rc $rc) or not renamed; kept as it is"; return 2
+    fi
+}
+evretry() {
+    local name=${1:-} args
+    [[ $name =~ ^[a-z0-9][a-z0-9-]*$ && $name != *-2 && $# -eq 1 ]] || { echo "evretry: usage: evretry NAME (never a -2 name)"; return 2; }
+    if [[ -e $E/$name.tar ]]; then echo no-retry-needed; return 0; fi
+    [[ -e $E/$name.incomplete.partial ]] || { echo "evretry: STOP: $name was not found incomplete"; return 2; }
+    if [[ -e $E/$name-2.rc ]]; then echo retry-already-taken; return 1; fi
+    read -r -a args < "$E/$name.args" && [[ ${#args[@]} -gt 0 ]] || { echo "evretry: STOP: no saved arguments for $name"; return 2; }
+    evtar "$name-2" "${args[@]}"
+}
+# ==== END Evidence archive session functions ====
+```
+
+The edits to the zq3-r28 Phase 11 block 3, in the format above:
+
+```text
+# ==== BEGIN br4 sheet edits (text: not a command, never run) ====
+match: Phase-11 block 3: > $E/f3-evidence.tar
+replace: f3 "doas -n tar -c -f - --exclude control.sock -C $R guard records runtime/owner launch" > $E/f3-evidence.tar
+with: evtar f3-evidence --exclude control.sock -C $R launch guard records runtime/owner
+after: evcheck f3-evidence launch guard records runtime/owner
+after: evretry f3-evidence
+after: evcheck f3-evidence-2 launch guard records runtime/owner
+
+match: Phase-11 block 3: > $E/f3-window-evidence.tar
+replace: f3 "doas -n tar -c -f - -C /var/tmp/hfs-fdescfs-windows zq3-r28" > $E/f3-window-evidence.tar
+with: evtar f3-window-evidence -C /var/tmp/hfs-fdescfs-windows zq3-r28
+after: evcheck f3-window-evidence zq3-r28
+after: evretry f3-window-evidence
+after: evcheck f3-window-evidence-2 zq3-r28
+after: ls $E | grep -E '^f3-(window-)?evidence'
+
+match: Phase-11 block 3: p11-fence.py $E/p11-runtime-stderr.txt $E/f3-evidence.tar
+replace: $E/f3-evidence.tar $(ls
+with: $(ls $E/f3-evidence.tar $E/f3-evidence-2.tar
+# ==== END br4 sheet edits ====
+```
+
+The run log records each `evtar` rc, each `evcheck` result (and its
+`problems` when incomplete) and whether the retry ran.
+
 ## Local verification
 
 ```bash
 systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
   timeout -k 30 600 nice -n 10 \
   python3 -B -m unittest discover -s tools/lab -p 'test_sheet_pass*.py' -v
+systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
+  timeout -k 30 600 nice -n 10 \
+  python3 -B -m unittest discover -s tools/lab -p 'test_evidence_archive.py' -v
 ```
+
+[`test_evidence_archive.py`](../../tools/lab/test_evidence_archive.py)
+builds archives with the real `bsdtar` (and GNU `tar`) from local
+fixtures. It checks `archive-check.py` on a complete copy, a copy cut at a
+member header as in zq3-r28 (which `tar -tf` still lists), one cut
+inside a member as in R25-2, a failed rc, stderr output and a missing
+TOP. It then runs the edited step 1 lines, each in its own bash, with an
+`ssh` stand-in that runs the real tar locally (and refuses any command
+other than `doas -n tar -c -f - …`) and can cut its output the same way.
+With `BR4_RED=1` it runs the unedited zq3-r28 lines instead: the cut copy
+then stays `f3-evidence.tar`, and a second run overwrites it.
 
 [`test_sheet_pass.py`](../../tools/lab/test_sheet_pass.py) checks each
 KIND on good, failed, missing, linked, oversized, changed and older files.

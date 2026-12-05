@@ -607,6 +607,25 @@ and checks ERROR 5 on that FETCH and the next one.
 
 A native rebuild must pick this source up before any lab run can show it.
 
+**The check inside the exchange (`br4`, zq3-r28 R28-5).** Each native read
+and write repeats the endpoint check and the begin hook (`_native_begin`).
+If the host runtime stops between the exchange's own check and that one,
+the supervisor's control request is refused (`_request`: EACCES) or the
+endpoint no longer verifies (ESTALE). Those errnos used to reach
+`_error_reason` as they were, so a host outage answered SCOPE (2) or
+RETIRED_CELL (4). In zq3-r28, after the guard's SIGTERM, m1 logged
+`blocked by uncertain control result on VIEW_WAIT (-71), exporter ERROR 2`
+instead of the usual `(-112), exporter ERROR 5` (the guest maps every reason
+other than 4 and 5 to `-EPROTO`). `_native_begin` now returns EHOSTDOWN for
+any refusal, so the exchange answers UNAVAILABLE. The failed check still
+revokes the endpoint or fences the supervisor; nothing else changes.
+Which call sees the stop first is a race: usually the VIEW_WAIT worker
+(`_wait_worker_cb`, every 4 ms), whose error is dropped and whose
+revocation makes the next exchange's own check fail. `inner_check_tests`
+in `backend_test.c` refuses the second `verify_cb` call of a FETCH and of
+a SEND, and the begin hook of a FETCH, and checks ERROR 5 each time.
+A native rebuild must pick this source up before any lab run can show it.
+
 ## Described GETATTR and SETATTR (`s64`)
 
 GETATTR and SETATTR may carry the open file's DESCRIPTION, so fstat,

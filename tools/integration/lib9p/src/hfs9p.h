@@ -111,7 +111,9 @@ int hfs9p_add_session_protocol(Hfs9p *, const uint8_t *, size_t, uint16_t);
  * Returns errno on malformed/authentication refusal, with *reply_length=0.
  * A well-formed exchange always gets a reply: a failed endpoint check after
  * parsing (host runtime gone, revoked endpoint) is ERROR UNAVAILABLE, never
- * an empty completion the Linux guest would drop (zq3-r13 R13-1).
+ * an empty completion the Linux guest would drop (zq3-r13 R13-1). That holds
+ * for the check before each native read or write inside the exchange too
+ * (br4, zq3-r28 R28-5: it answered SCOPE when the runtime stopped between).
  * Allocator contention returns a wire AGAIN for FETCH or ERROR/CAPACITY for
  * SEND; consumers retry the identical packet at any chunk without advancing.
  * Exact Tversion selection is connection-local and does not take that lock. */

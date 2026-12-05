@@ -1768,9 +1768,34 @@ _fail_back(Hfs9p *h, Hfs9pEntry *e, int error) {
    return (protection ? protection : error);
 }
 
+/* The endpoint check and the begin hook before one native read or write.
+ * On success the caller owns the I/O section and must call end_io_cb.
+ *
+ * Any refusal here is EHOSTDOWN (br4, zq3-r28 R28-5). hfs9p_exchange runs
+ * the same check first and answers ERROR UNAVAILABLE when it fails, but the
+ * host runtime can stop between that check and this one: its control reply
+ * then refuses (the supervisor's _request returns EACCES) or the endpoint
+ * no longer verifies (ESTALE). Returned as such, the exchange answered SCOPE
+ * (2) or RETIRED_CELL (4) for a host outage, and the guest logged
+ * `uncertain control result on VIEW_WAIT (-71), exporter ERROR 2` instead
+ * of `(-112), exporter ERROR 5`. The failed check still revokes the
+ * endpoint (_verify) or fences the supervisor (its begin hook) as before.
+ * A refusal returned here comes before any native byte moved: a write's
+ * pwrite refusal is classified separately (*refusal in _native_write). */
+static int
+_native_begin(Hfs9p *h) {
+   if (_verify(h))
+      return (EHOSTDOWN);
+   if (h->verifier.begin_io_cb &&
+       h->verifier.begin_io_cb(h->verifier.arg, &h->endpoint, h->fd))
+      return (EHOSTDOWN);
+   return (0);
+}
+
 /* One positional native chunk write between the paired I/O hooks. The return
- * value is a verify or hook refusal from before pwrite. *refusal is 0 after a
- * complete write, else the native errno (EIO for a short write). */
+ * value is _native_begin's EHOSTDOWN, a refusal from before pwrite.
+ * *refusal is 0 after a complete write, else the native errno (EIO for a
+ * short write). */
 static int
 _native_write(Hfs9p *h, Hfs9pEntry *e, uint32_t offset, int *refusal) {
    uint32_t length = e->native_total - offset;
@@ -1779,12 +1804,8 @@ _native_write(Hfs9p *h, Hfs9pEntry *e, uint32_t offset, int *refusal) {
    *refusal = 0;
    _make_frame(h->scratch, e, offset, false);
    memcpy(h->scratch + 32, h->sessions[e->session].id, 16);
-   int error = _verify(h);
+   int error = _native_begin(h);
    if (error)
-      return (error);
-   if (h->verifier.begin_io_cb &&
-       (error = h->verifier.begin_io_cb(h->verifier.arg,
-       &h->endpoint, h->fd)))
       return (error);
    ssize_t written = pwrite(h->fd[0], h->scratch, HFS9P_HEADER + length,
        (off_t)(e->native_cell * HFS9P_STRIDE +
@@ -1992,12 +2013,8 @@ _native_read(Hfs9p *h, unsigned fd, uint8_t *bytes, size_t length,
       size_t n = length - done;
       if (n > HFS9P_CHUNK)
          n = HFS9P_CHUNK;
-      int error = _verify(h);
+      int error = _native_begin(h);
       if (error)
-         return (error);
-      if (h->verifier.begin_io_cb &&
-          (error = h->verifier.begin_io_cb(h->verifier.arg,
-          &h->endpoint, h->fd)))
          return (error);
       ssize_t got = pread(h->fd[fd], bytes + done, n, (off_t)(offset + done));
       int native_errno = errno;
@@ -3012,7 +3029,8 @@ _fetch(Hfs9p *h, unsigned session, uint64_t cell, uint32_t chunk, unsigned chann
  * host outage from a malformed exchange and reported -EPROTO (zq3-r12
  * R12-1). A write refused EHOSTDOWN stays pinned (_forward_pin) and FETCH
  * then gets AGAIN; a read refused EHOSTDOWN (_response, _wait_step) reaches
- * here. */
+ * here. So does a failed endpoint check before a native read or write
+ * inside the exchange (_native_begin, br4). */
 static uint16_t
 _error_reason(int error) {
    switch (error) {
