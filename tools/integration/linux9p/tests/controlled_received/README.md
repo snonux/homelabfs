@@ -611,8 +611,8 @@ rest of the design's tests (section 9) end to end with the real host:
 * `Et4AbandonedCleanupGap` (T6's variant): a cleanup claim whose CALL never
   reached the host is not ABANDONed. Every cleanup is a control request and
   `hfs_abandon_eligible` skips control requests, so it stays retained with
-  its unit and the session blocked. The test pins this; the design expected
-  an ABANDON.
+  its unit and the session blocked. The test pins this fail-closed
+  retention, which Paul chose on 2026-12-05 (design T6, amended).
 * `Et4Races`: flush vs flush on the CLOSE unit (exactly one takes it; the
   other charges fresh; the pool stays idle and open) and T9 (PROCESS_EXIT
   and the final RELEASE at once, both prepaid, no block).

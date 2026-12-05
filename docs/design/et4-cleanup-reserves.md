@@ -1263,7 +1263,15 @@ A Go test should pin the host side: for each of the four opcodes,
   - `close(2)` errors and the session does not block.
   - RETIRE resolves the gap through the overflow pool with the 64 KiB scratch.
     The pool is idle again after retirement.
-  - The variant ABANDONs a never-prepared cleanup claim on a blocked session.
+  - The variant strands a never-prepared cleanup claim on a blocked session.
+    Cleanups run as control requests, and hh4's `hfs_abandon_eligible` skips
+    control requests, so the claim is **not** ABANDONed. It keeps its request
+    and unit, and the mount stays blocked until retirement or session free
+    (fail closed, as 5.2 rules for an unclear cleanup reply). The test pins
+    that retention: the unit stays in the request and the overflow pool stays
+    idle. Paul chose this over
+    making cleanups abandon-eligible on 2026-12-05 (kt4 review 1). ABANDONED
+    gaps in 3.3 and 6 still arise from ordinary claims.
 - **T7 `CleanupReplyCap`.** A test host sends a cleanup QUERY body of 12,289
   bytes: EPROTO before any allocation. 12,288 bytes are accepted. A
   non-empty `data` field gives EPROTO (D8).

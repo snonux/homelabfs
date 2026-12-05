@@ -4594,8 +4594,8 @@ const (
 // requests, in the live pass and in kill_sb's final pass alike. So the
 // stranded cleanup claim is never ABANDONed; it keeps its unit in the
 // request (one unit fewer, one request more, as T5's uncertain cleanup) and
-// the overflow pool stays idle. This pins that behaviour; whether cleanups
-// should become abandon-eligible is an open design question (kt4 round 2).
+// the overflow pool stays idle. This pins that behaviour, which Paul chose
+// on 2026-12-05 over making cleanups abandon-eligible (design T6, amended).
 func TestControlledReceivedActualEt4AbandonedCleanupGap(t *testing.T) {
 	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
 	c := startReceivedCarrier(t, r)
