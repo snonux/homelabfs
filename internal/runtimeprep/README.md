@@ -150,8 +150,13 @@ Retirement now recycles retired claims (`internal/controlledvalidation`
 README), so the provider budgets bound the unretired window, and it prunes
 the bridge's released grant tombstones, so `CapabilityIdentities` bounds live
 grants plus tombstones awaiting retirement. `CredentialRevisions` (one row
-per guest process and credential revision) stays a lifetime count per
-session. Since jt4 the provider's `processes` bucket (one row per process
+per guest process and credential revision) counts, since rt4, the processes
+that have not exited plus exited ones that still have an unretired claim or
+earmark or a live grant bound to their credentials: the RETIRE that ends the
+last such use drops the process's rows (`guestbridge/credential_recycle.go`).
+The bridge's `Exited` markers are never dropped (the spec keeps the exited
+marker), so they grow by one small entry (about 60 bytes) per exited process,
+bounded only by the bridge's 8 MiB session-row budget. Since jt4 the provider's `processes` bucket (one row per process
 that closes or exits, bounded by `Claims`) drops a process's row when its
 PROCESS_EXIT completes, and the bridge drops that process's `CloseSequences`
 rows at the same point, so both count processes that have not exited yet.
@@ -171,7 +176,7 @@ window (the guest retires only when its own reserve fails):
 | `Claims` (unretired entries and the `processes` bucket of processes not yet exited, jt4) | 42 processes | 128 |
 | `CapabilityIdentities` (grant rows; each READDIR reserves 256) | 24 rows + 256 | 1024 |
 | `Capabilities` (live grants; each READDIR reserves 256) | 22 live + 256 | 640 |
-| `CredentialRevisions` (lifetime; the terminal tuple keeps 1) | 42 | 128 |
+| `CredentialRevisions` (processes not yet recycled, rt4; the terminal tuple keeps 1) | 42 | 128 |
 
 The guest kernel always sends READDIR with `"limit":256`, and the bridge
 reserves the limit against both grant bounds for the call, so the old 64 /

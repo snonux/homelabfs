@@ -482,7 +482,8 @@ func (s *Service) finishLifetime(b Binding, a arguments) {
 
 // dropExitedCloses removes the close sequences of process, whose PROCESS_EXIT
 // just completed (task jt4). Every later DESCRIPTION_CLOSE of that process is
-// refused STALE by its Exited marker, which is kept for the session
+// refused STALE by its Exited marker, which is kept for the session (its
+// credential rows go later, at retirement: PruneExitedCredentials, rt4)
 // (admitCredentials; protocol spec: after PROCESS_EXIT, DESCRIPTION_CLOSE
 // "remains refused"), before its close sequence is read. So the entries
 // guard nothing any more, and dropping them here keeps CloseSequences bounded

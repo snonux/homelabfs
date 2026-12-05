@@ -39,8 +39,9 @@ import (
 //     (PruneRetiredSession) before comparing them.
 //
 // The close sequences of a pruned description go with it: a CLOSE naming it
-// is refused at resolve before its sequence is read. Credentials and exited
-// processes are kept (they are bounded by MaxCredentialRevisions).
+// is refused at resolve before its sequence is read. The credential rows of
+// an exited process are dropped by the same retirement once nothing can use
+// them (PruneExitedCredentials, task rt4); the Exited markers are kept.
 
 // PruneRetiredGrants removes from snapshot every released grant whose Owner
 // belongs to retired's principal at or below retired.Number, and the close

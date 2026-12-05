@@ -78,6 +78,13 @@ func (p *Provider) CheckRestoredBridge(ctx context.Context, scope guestbridge.Co
 // sequences. A missing, extra or changed live grant, or a live grant marked
 // released on one side only, survives the prune on at least one side and so
 // still compares Stale.
+//
+// Credentials (rt4) may likewise differ only by the rows of exited processes
+// that the snapshot recycled (it holds their Exited marker but no row): a
+// row saved before the recycling Retire's bridge persist still holds them.
+// guestbridge.RecycledCredentials drops exactly those from the row; Exited
+// itself still compares exactly, so a missing, extra or changed row of any
+// other process still compares Stale.
 func (p *Provider) checkRestoredSnapshot(tx *bolt.Tx, controller fsapi.UUID, saved []byte, complete map[string]json.RawMessage, raw json.RawMessage) error {
 	var snapshot map[string]json.RawMessage
 	if json.Unmarshal(saved, &snapshot) != nil {
@@ -87,8 +94,14 @@ func (p *Provider) checkRestoredSnapshot(tx *bolt.Tx, controller fsapi.UUID, sav
 	if json.Unmarshal(snapshot["Controller"], &savedController) != nil || savedController != controller {
 		return fsapi.Stale
 	}
-	for _, key := range []string{"Context", "Generation", "Credentials", "Exited"} {
+	for _, key := range []string{"Context", "Generation", "Exited"} {
 		if !sameDecodedJSON(snapshot[key], complete[key]) {
+			return fsapi.Stale
+		}
+	}
+	if !sameDecodedJSON(snapshot["Credentials"], complete["Credentials"]) {
+		credentials, err := guestbridge.RecycledCredentials(raw, saved)
+		if err != nil || !sameDecodedJSON(snapshot["Credentials"], credentials) {
 			return fsapi.Stale
 		}
 	}

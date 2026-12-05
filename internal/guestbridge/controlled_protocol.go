@@ -159,7 +159,7 @@ func (s *Service) retireControlled(ctx context.Context, c Command) (json.RawMess
 	if json.Unmarshal(c.Payload, &request) != nil {
 		return nil, fsapi.Invalid
 	}
-	if err := s.credentials(ctx, c.Context, request.Credentials, true); err != nil {
+	if err := s.retirementCredentials(ctx, c.Context, request.Credentials); err != nil {
 		return nil, err
 	}
 	return allocator.RetireOriginal(ctx, c.Context, c.Payload)

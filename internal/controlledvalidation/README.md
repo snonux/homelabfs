@@ -68,6 +68,14 @@ the next new process. `MaxClaims` bounds the processes that have closed or
 started to exit and not yet exited; a process that never sends PROCESS_EXIT
 keeps its entry.
 
+The same Retire transaction also drops the bridge snapshot's credential rows
+of exited processes that nothing can use any more: no unretired claim or
+earmark carries their credentials and no live grant is bound to them (task
+rt4, `process_credentials.go`; rule and spec basis in
+`guestbridge/credential_recycle.go`). Their `Exited` markers stay.
+`checkRestoredSnapshot` accepts a bridge row saved before that prune by
+dropping, from the row only, the rows of processes the snapshot recycled.
+
 A blocked guest session can give its stranded claims back with ABANDON (task
 hh4, `abandon.go`, [design](../../docs/design/hh4-abandon.md)). In one
 transaction under the execution mutex, each listed claim that is provably

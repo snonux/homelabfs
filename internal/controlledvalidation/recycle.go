@@ -62,7 +62,9 @@ import (
 // receipts and the operations/allocations UUID sets are kept: they are
 // small and keep their non-reuse guarantees. The processes bucket is not
 // tied to retirement: an entry goes when its process's PROCESS_EXIT
-// completes (process_owner.go, task jt4).
+// completes (process_owner.go, task jt4). The snapshot's credential rows of
+// an exited process go at the retirement that ends their last use
+// (process_credentials.go, task rt4).
 
 // earmarkCreditBucket records the credits an unbound earmark reserved
 // (EarmarkNumber), so recycling returns exactly what was reserved. A closed
@@ -154,9 +156,11 @@ func (p *Provider) releaseCredit(tx *bolt.Tx, name string, amount uint64) error 
 
 // pruneRetiredSnapshot drops the bridge snapshot's grant tombstones that the
 // retired claims released (guestbridge.PruneRetiredGrants gives the rule and
-// why it is replay-safe), rewriting the owner entry and the protected
-// snapshot together as CleanupReaddir does. Pruning only reclaims space: if
-// the owner does not match the protected snapshot, it is skipped.
+// why it is replay-safe) and the credential rows of exited processes that
+// nothing can use any more (rt4, process_credentials.go), rewriting the owner
+// entry and the protected snapshot together as CleanupReaddir does. Pruning
+// only reclaims space: if the owner does not match the protected snapshot,
+// or the snapshot does not decode, it is skipped.
 func (p *Provider) pruneRetiredSnapshot(tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, floor uint64) error {
 	bridge := p.bucket(tx, "bridge")
 	snapshot := bridge.Get([]byte(scope.Session))
@@ -169,10 +173,9 @@ func (p *Provider) pruneRetiredSnapshot(tx *bolt.Tx, scope guestbridge.Context, 
 	if ownerRaw == nil || json.Unmarshal(ownerRaw, &owner) != nil || owner.Status != "TERMINAL" || !bytes.Equal(owner.BridgeState, snapshot) {
 		return nil
 	}
-	retired := guestbridge.ClaimNumber{Realm: claim.Realm, Subject: claim.Subject, Anchor: claim.Anchor, Nonce: claim.Nonce, Number: floor}
-	updated, pruned, err := guestbridge.PruneRetiredGrants(scope, snapshot, retired)
-	if err != nil || pruned == 0 {
-		return nil
+	updated, pruned, err := p.pruneSnapshot(tx, scope, claim, floor, snapshot)
+	if err != nil || !pruned {
+		return err
 	}
 	owner.BridgeState = updated
 	if owner.SnapshotVersion, err = bridge.NextSequence(); err != nil {

@@ -686,6 +686,20 @@ sends PROCESS_EXIT keeps its rows, and `CloseSequences` can still fill with
 pairs of live processes (for example 13 live processes on 10 live
 descriptions); that refusal still fails only `close(2)`.
 
+**Update (rt4).** The bridge's `CredentialRevisions` table (one row per
+process and credential revision, 128 per session) was a lifetime count, so
+about the 128th distinct process revision of a session got `NoSpace` at
+credential admission. The RETIRE that retires an exited process's last
+claim now drops its rows, once no unretired claim or earmark carries its
+credentials and no live grant is bound to them (the specs' only uses of an
+exited issuer's retained credentials: exited cleanup, GAP_RESOLVE, RETIRE,
+DRAIN_WRITE, a RESERVED continuation). The provider does it in the Retire
+transaction (`controlledvalidation/process_credentials.go`), the bridge
+reloads the snapshot, and the restore check accepts a row saved before the
+prune (`guestbridge/credential_recycle.go`). The `Exited` markers stay for
+the session, as the protocol spec requires, bounded only by the 8 MiB
+session-row budget at about 60 bytes per exited process.
+
 r29's evidence records the `processes` count per domain (9.5), so a run can
 see how close it comes to 128.
 
