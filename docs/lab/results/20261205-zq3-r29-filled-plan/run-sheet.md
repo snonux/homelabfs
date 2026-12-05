@@ -57,20 +57,27 @@ its repository baseline):
   removes the test kernel;
 - **f3 left `fdescfs.ko` (id 45) and `fusefs.ko` (id 46) loaded** after
   zq3-r28 (facts: ids 45 and 46, `Refs 1` each): Phase 1a unloads them;
-- **memory (Phase 4's native guard, a separate rule from Phase 5/6's):**
-  free + inactive must be at least 917,504 pages (3.5 GiB) and free at
-  least 262,144 pages (1 GiB). `memgate` checks it in Phase 1 and right
-  before Phase 4's first guarded step. **While it is short, the run cannot
-  start**, and nothing frees memory or lowers a floor to pass it.
-  **Facts margin: short.** free 636,123 pages (floor 262,144: met), free
-  + inactive 673,358 pages, **244,146 pages (about 0.93 GiB) below the
-  917,504 floor**, with the ARC at 10.35 GB. 4u4's reclaimable-ARC rule
-  is in the exporter build guard only (`native_guard.py`), not in
-  `native-test-guard.py` or `memgate`, so **as of the facts the run
-  cannot start** (README, open items);
-- **f3 swap: 19,272 KiB used at the facts.** Phase 1 stops on any swap
-  in use, and this sheet has no Phase 0b (swap clearing needs Paul's
-  approval; README, open items);
+- **memory (Phase 4's native guard, a separate rule from Phase 5/6's;
+  au4, Paul's decision of 2026-12-05):** free must be at least 262,144
+  pages (1 GiB; this floor protects Rocky and never counts the ARC), and
+  free + inactive + reclaimable ZFS ARC (`arcstats.size − c_min`, never
+  negative; 4u4's rule) at least 917,504 pages (3.5 GiB). `memgate` checks
+  both in Phase 1 and right before Phase 4's first guarded step, from one
+  `sysctl -i -e` reading, and `native-test-guard.py` (`e709b00`) applies
+  the same rule. **While it is short, the run cannot start**, and nothing
+  frees memory or lowers a floor to pass it. **Facts margin:** free
+  636,123 pages (floor 262,144: met); free + inactive 673,358 pages plus
+  2,399,073 pages of reclaimable ARC (10.35 GB, `c_min` 0.53 GB) =
+  3,072,431, **2,154,927 pages above the 917,504 floor** (without the ARC
+  it was 244,146 short);
+- **f3 swap: 19,272 KiB used at the facts. Phase 0b (A, Paul's decision of
+  2026-12-05) cycles it once** inside the GO window, right before Phase 1:
+  `doas -n swapoff -a && doas -n swapon -a`, behind a pre-check pass
+  (Rocky running as PID 21505, every other VM Stopped, free plus
+  reclaimable ARC covering the swap in use plus 1 GiB; facts: 12.43 GB
+  against 1.09 GB) and followed by a post-check (`swapinfo -k` all Used 0,
+  rc saved). If swapoff fails, STOP: no retry, nothing forced. Phase 1's
+  zero-swap rule is unchanged;
 - **python3.9 on Rocky is new** (`592ccc3a…`; zq3-r28: `729ac37f…`):
   Phases 1, 3 and 4 pin it, and the pod rootfs digest is not predicted
   (Phase 3);
@@ -182,8 +189,8 @@ declares the deferral and runs the other four cases. zq3 acceptance
 therefore stays incomplete by design.
 **This sheet grants no authority.**
 Class **A** steps are critical and run only after Paul's explicit final GO on
-this filled plan (A1-A8 of the run plan, including the Phase 1a unload;
-there is no Phase 0b swap clearing this run).
+this filled plan (A1-A8 of the run plan, including the Phase 1a unload, and Phase 0b's
+one swap cycle, Paul's decision of 2026-12-05).
 Class **B** steps are routine bounded verification under the 2026-11-02
 standing approval, but only inside an approved A window. `PAUL` marks a point
 where Paul himself must act. Durations are estimates.
@@ -1446,12 +1453,14 @@ Phase 11 (guard SIGTERM 08:56:27Z) and Phase 12 were clean: both unmounts
   `authorized_keys` `e08542dc…`, f3 `ssh` `6a9e5573…`, `rocky.conf`
   `c101adf1…` and the f3 boot (1794574308) unchanged since zq3-r28; UEFI
   vars `43edae46…`; f3 modules fdescfs 45 and fusefs 46; every VM but
-  `rocky` Stopped; **f3 memory short of the native guard floor by
-  244,146 pages and swap 19,272 KiB used** (open items).
-- **4u4 (merged, `3564a52`):** `native_guard.py` (the exporter build guard)
-  counts free plus reclaimable ARC against its 3.5 GiB floor. It does not
-  change `native-test-guard.py`, `mem-floor.py` or any floor in this
-  sheet.
+  `rocky` Stopped; f3 memory 244,146 pages short of the native guard's
+  3.5 GiB floor on free + inactive alone, 2,154,927 above it with
+  reclaimable ARC (au4); swap 19,272 KiB used (Phase 0b).
+- **4u4 (merged, `3564a52`) and au4 (`e709b00`, Paul's decision):**
+  `native_guard.py` (the exporter build guard) counts free plus
+  reclaimable ARC against its 3.5 GiB floor; au4 adds reclaimable ARC to
+  `native-test-guard.py`'s and `mem-floor.py`'s 3.5 GiB free + inactive
+  sanity floor. The 1 GiB free floor is unchanged in both.
 - **Run ID `zq3-r29`**, native guard root
   `/var/tmp/hfs-20261205-zq3r29-fdq`, private fill
   `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill`.
@@ -1725,13 +1734,13 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`0187ec51…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`acf04124…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r28's (a summary, not runnable as written; bash only):
 
 ```text
 # ==== BEGIN Session-setup-workstation-bash block 2 (text: not a command, never run) ====
 D=/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill   # private 0700 fill dir
-S=$D/snapshot                                # git archive of f015868 (docs internal tools)
+S=$D/snapshot                                # git archive of e709b00 (docs internal tools; au4 on the pin commit f015868)
 R=/var/tmp/hfs-validation-xz3/zq3-r29        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r28)
 G=/var/tmp/hfs-zq3-zq3-r29                   # Rocky run directory (m0, m1)
 E=$D/evidence; umask 077; mkdir -p "$E"
@@ -1742,7 +1751,7 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py cd7f38c2… check… }   # before every stdin invocation of observer_key.py
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (abab04ca…), the signer bin/hfs-retained9p-operator (74885bb3…, rebuilt at f015868 with go1.27.4) and the twenty-two sh/* helpers… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (abab04ca…), the signer bin/hfs-retained9p-operator (74885bb3…, rebuilt at f015868 with go1.27.4) and the twenty-three sh/* helpers (p0b-swap.py new)… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-kernel-stage/rocky_kernel.py'
 KP='--plan /root/hfs-zq3-zq3-r29-kernel-stage/rocky-kernel-plan.json --plan-sha256 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff --state /root/hfs-zq3-zq3-r29-kernel-state'
@@ -1895,19 +1904,20 @@ python3 -I -B $S/tools/lab/retained9p/bootstrap.py check --plan $D/bootstrap/boo
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.SYNTHETIC-shapecheck.json   # cases_planned: the four, deferred: mapped-pressure
 sha256sum /usr/bin/ssh                                   # d4c70b09… (Fedora 45; the batch template and the bootstrap plan pin it)
 hpin && okpin && sha256sum -c <<'EOF'
-86b402df80f950dd0ab0d3887befd95003b9d328ee072535e0676ba4689ff967  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/f3-stage.tar
+d7788c7a7babe81be6ac8a1884bc6f492101ed825610abb1412f34fcc20e3b46  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/f3-stage.tar
 13b5b1530ba5d8910e8c4a19754aee1f8970df902c7efd01e3b1fbb768aff554  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/rocky-stage.tar
 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
 847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 d484a131bda5b25f4cbd951920a1ab06739ca1944a4294964b01b74785f219e5  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-0187ec512eb39fe6d1a938b1247acf971b10c6e9a7a42c9df68072492a0777e4  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+acf0412447e68ecc99af887e9003ab5924147a17aa4e1d7ec394effba66bcd53  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
 ```
 
-The tools snapshot `$S` is `f015868`, the main HEAD at fill time; no refresh
-is planned. If main moves before the run, `git diff --stat f015868 $FINAL --
+The tools snapshot `$S` is `e709b00` (au4's `native-test-guard.py` on the
+pin commit `f015868`, with `main` `bcee7f2`'s ar4 doc and test); no refresh
+is planned. If main moves before the run, `git diff --stat e709b00 $FINAL --
 tools/ internal/controlledruntime/probe docs/lab/f3-host-known_hosts
 docs/lab/rocky-known_hosts docs/lab/zq3-fdescfs-window` must be empty (or
 touch only tests and docs); otherwise the changed pins make this a plan
@@ -1937,13 +1947,56 @@ Phase 5 step 1b's reviewed drain (and its one Phase 6 repeat) stays
 allowed as its own step, for the Phase 6 bar only. It asks nothing about
 the operator key (above).
 
-## Phase 0b: no swap clearing this run
+## Phase 0b: cycle f3's swap once (A, Paul's decision of 2026-12-05; about 2 min)
 
-f3 swap is 0 used at the 2026-12-05 15:35Z facts, so zq3-r19's Phase 0b
-(`swapoff -a` / `swapon -a`) does not run. Phase 1 checks the `swapinfo`
-line: **0 used** continues; any swap in use stops before Phase 1a, with
-nothing changed, and Paul decides (Phase 6 requires swap unused, because
-`runtime-guard.py` admits no swap use).
+**f3 swap was 19,272 KiB used at the 2026-12-05 15:35Z facts**
+(`/dev/ada0p3`, 1% of 2,097,152 KiB; zq3-r28's facts showed 0), and Phase
+1 stops on any swap in use. Paul decided (2026-12-05, via the coordinator)
+that this run cycles swap once, as zq3-r19's Phase 0b did. **It is class A:
+it runs only inside the GO window, after Paul's GO for r29, right before
+Phase 1.** Without that GO nothing here runs. Each line on its own:
+
+```bash
+# ==== BEGIN Phase-0b block 1 (run each line on its own) ====
+hpin
+p1begin   # an attempt for this block's passes only; Phase 1 starts its own; p1-attempt-started required
+f3 'doas -n vm list; swapinfo -k; sysctl -i -e hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min' > $E/p0b-pre.txt; echo rc=$?   # rc=0 required
+python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 21505 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
+pgrant p0b-pre fields $E/p0b-pre.json pass=true
+pneed p0b-pre && sp once "$E" swap-cycle && rcsave p0b-swap f3 'doas -n swapoff -a && doas -n swapon -a'   # A; tool timeout >= 600 s; rc=0 required; anything else: STOP (no retry: the once marker refuses a second run)
+pgrant p0b-swap-rc rc $E/p0b-swap.rc
+f3 'swapinfo -k' > $E/p0b-post.txt; echo rc=$?
+python3 -I -B $D/sh/p0b-swap.py post $E/p0b-post.txt | tee $E/p0b-post.json; echo rc=${PIPESTATUS[0]}   # rc=0: every swap row Used 0
+pgrant p0b-post fields $E/p0b-post.json pass=true
+# ==== END Phase-0b block 1 ====
+```
+
+- **Pre-check (`sh/p0b-swap.py pre`, hpin-pinned):** `rocky` is
+  `Running (21505)` and every other VM `Stopped` (iom1-3 and the hfs-test
+  guests included); the `swapinfo -k` table parses; the memory reading
+  parses with `mem-floor.py`'s strict rule; and free bytes plus
+  reclaimable ZFS ARC (`size − c_min`, never negative) cover the swap in
+  use **plus 1 GiB** (the native guard's hard free floor), so paging it
+  back in never squeezes Rocky. Inactive pages are not counted here. At
+  the facts: 2.61 GB free + 9.83 GB reclaimable ARC = 12.43 GB against
+  19,272 KiB + 1 GiB = 1.09 GB.
+- **The cycle** runs only behind `pneed p0b-pre` and the run-wide once
+  marker `once-swap-cycle`, through `rcsave`, which keeps its output and
+  exit status (`p0b-swap.txt`, `p0b-swap.rc`). `swapon -a` runs only after
+  a successful `swapoff -a` (`&&`). **If swapoff fails, STOP:** no retry,
+  nothing forced; record the output and ask Paul. swap stays as `swapoff`
+  left it, and Phase 1's swap stop then applies.
+- **Post-check:** `p0b-swap.rc` is exactly `0` (`p0b-swap-rc`), and
+  `swapinfo -k` lists at least one device, every row with Used 0
+  (`p0b-post`). Anything else: STOP before Phase 1.
+- **Side effect (zq3-r18, zq3-r19):** the paged-in memory lands in
+  laundry, so Phase 5's `active_based` estimate may read short; the UMA
+  drain (step 1b) and the Phase 6 bar decide, as before.
+
+Phase 1 then starts a new attempt (`p1begin`), so these passes are not
+reused there. **Phase 1's zero-swap rule is unchanged**: its `swapinfo`
+line must show 0 used, or the run stops before Phase 1a. Phase 6 still
+requires swap unused, because `runtime-guard.py` admits no swap use.
 
 ## Phase 1: re-verify the Phase 1 facts (B, about 5 min)
 
@@ -1985,15 +2038,16 @@ Continue only if all of these hold:
     (nothing has changed yet) and coordinate with the iormesh session
     through Paul or the orchestrator: the window is scheduled while they are
     stopped. This sheet never stops or starts one;
-  - swap: the `swapinfo` line shows **0 used** (15:35Z facts: **19,272
-    KiB used**, so this stop applies unless swap is 0 by then; no Phase 0b
-    in this sheet). Swap in use here: stop before Phase 1a, with
+  - swap: the `swapinfo` line shows **0 used** (15:35Z facts: 19,272 KiB
+    used; Phase 0b's cycle comes first). Swap in use here: stop before Phase 1a, with
     nothing changed, and ask Paul (Phase 6 requires swap unused, because
     `runtime-guard.py` admits no swap use);
   - **memory: `memgate p1 8` ended with `mem-ok`** (`sh/mem-floor.py`:
-    `hw.pagesize` exactly 4096, free at least 262,144 pages (1 GiB), and
-    free + inactive at least 917,504 (3.5 GiB): the native guard's
-    Phase 4 floors). Each reading is one read-only call with a 25 s
+    one `sysctl -i -e` reading, strictly parsed; `hw.pagesize` exactly
+    4096, free at least 262,144 pages (1 GiB; never counting the ARC),
+    and free + inactive + reclaimable ZFS ARC (`size − c_min`, au4) at
+    least 917,504 (3.5 GiB): the native guard's Phase 4
+    floors). Each reading is one read-only call with a 25 s
     limit and is kept in its own `mem-p1-N.txt`. A short one waits 30 s
     and is read again, at most 8 readings in all. **`mem-short` means
     the run cannot start now:** stop before Phase 1a, with nothing
@@ -2149,7 +2203,7 @@ qualifies it), the NEW native exporter bhyve `4be8a0b9…` (br4's
 (holds host receipt keys; its `Exporter.SHA256` is `4be8a0b9…`, and Phase
 8's `host-preflight` re-hashes this staged copy against the bootstrap
 plan's `prep.config_sha256`, ol4) and the Rocky pin file; the native guard
-(`576d802a…`, unchanged) and `runner_process.py` go to
+(`ab646cf9…`, au4: its 3.5 GiB sanity floor counts reclaimable ZFS ARC) and `runner_process.py` go to
 `/var/tmp/hfs-20261205-zq3r29-fdq`. `bhyve-slirp-helper` is not staged (the
 argv has no slirp device). Failure: preserve, stop.
 
@@ -2339,7 +2393,8 @@ is never reused:
   new run ID and guard root.
 
 The o54
-host profile needs free ≥ 1 GiB and free + inactive ≥ 3.5 GiB. So the
+host profile needs free ≥ 1 GiB and free + inactive + reclaimable ARC
+≥ 3.5 GiB (au4). So the
 line first takes **one** reading with the same helper (`memgate p4 1`, 58 s
 at most; `mem-p4-1.txt`), and the guard runs only behind its `mem-ok`.
 **`mem-short` or any other end: stop here** (the stop path is below the
@@ -2522,7 +2577,7 @@ f3 'env TZ=UTC ps -p 21505 -o lstart=' > $E/p5-rocky-lstart.txt  # expect: Sat D
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5-facts.json
 f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/owned.json > $E/p5-owned.json
 python3 -I -B $D/sh/p5-recheck.py $E/p5-boottime.txt $E/p5-rocky-lstart.txt $E/p5-facts.json $E/p5-owned.json | tee $E/p5-recheck.json
-f3 'doas -n vm list; swapinfo -k' | tee $E/p5-iom-swap.txt     # r29: every VM but rocky (iom1-3, any iormesh k3s VM) must show Stopped; swap 0 used (no Phase 0b this run; Phase 6 decides)
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5-iom-swap.txt     # r29: every VM but rocky (iom1-3, any iormesh k3s VM) must show Stopped; swap 0 used (Phase 0b cycled it before Phase 1; Phase 6 decides)
 f3 'doas -n ls /dev/vmm' | tee $E/p5-vmm.txt     # r29: must list exactly rocky (catches a VM vm-bhyve does not manage)
 p5pass 1 p5
 # ==== END Phase-5 block 2 ====
@@ -2599,8 +2654,9 @@ only binding check of the bar, after Rocky has stopped.** As step 1b
 already drained, Phase 6 does not drain again. **If its bar fails, the
 recovery is U3**: the test kernel boots once under the normal config,
 then Rocky reboots to stock. zq3-r18 and zq3-r19 started at −1.25 and
-−1.28 GB, drained and passed Phase 6 by 0.26 and 0.37 GB, but after a
-swap clearing that this run does not do. This is separate from the
+−1.28 GB, drained and passed Phase 6 by 0.26 and 0.37 GB, after a swap
+clearing like this run's Phase 0b (theirs paged back 0.9 GB, this one
+19,272 KiB at the facts). This is separate from the
 Phase 1/4 memory check: passing that says nothing about this bar.
 
 **Drain decision.** Read it before step 1b:
@@ -2868,8 +2924,8 @@ The bar (g54) is the enforced guard ceilings plus a 3 GiB host reserve:
 
 Required: reclaimable = (free + inactive) × 4096 + (ARC − `arcstats.c_min`) ≥
 14,763,950,080 (`p6-bar.json` `"pass": true`); **swap unused** (the
-`swapinfo` line in `p6-admission.txt` shows 0 used; r29: swap was 0 at the
-facts, no Phase 0b, see below); all VMs stopped (iom1,
+`swapinfo` line in `p6-admission.txt` shows 0 used; r29: Phase 0b cycled
+swap once before Phase 1, see below); all VMs stopped (iom1,
 iom2 and iom3 included)
 and `no-vmm`; `/dev/fd` still the owned fdescfs mount
 (`descriptor-equals-owned: True`). For reference, zq3-r3 measured
@@ -2892,8 +2948,8 @@ with swap in use would end at the first sample. If the swapped pages were
 Rocky's bhyve, stopping Rocky freed them and the line shows 0. If swap is
 still in use here: do not launch. Restore the window (Phase 11 step 10),
 remove the observer key (Phase 11 step 9's literal line on f3; on Rocky after
-U3), then U3, and ask Paul: this sheet clears no swap (no Phase 0b this
-run, and never here).
+U3), then U3, and ask Paul: Phase 0b's one cycle is used up, and this
+sheet never clears swap here.
 
 `c_min` is the effective ARC floor that `runtime-guard.py` also subtracts
 (about 527 MB on f3); `vfs.zfs.arc_min` 0 only means "default floor".
@@ -4560,7 +4616,8 @@ time, as in zq3-r28. The lines new or changed for zq3-r29:
 - <UTC> 1h4/4h4/vf4/2f4/ie4/re4 check: guest log lines (local retirement mutex busy / BLOCKED re-check / advance adopted / advance released unadopted -EXDEV / not-yet-current grant waited for the fence and re-queried / passed grant released / view moved / acquiring again / host BLOCKED / released-and-retried acquire / retirement re-send / retry exhausted / re-issued GETATTR or LOOKUP / any WARNING or BUG) none|..; ENOSPC, EAGAIN, ESTALE, EKEYREJECTED, ETIMEDOUT or EOPNOTSUPP from a probe syscall none|.. (failing syscall named by guest.py: ..); T1 m0 and m1 root-admitted yes|no; T1 fchown passed yes|no (R18-1 check); T4 link(2) passed yes|no (vf4 d_drop check); T1 access child below the 0700 root passed yes|no (R20-1/sj4 check); T1 create/fchmod of group-tail passed yes|no and guest `blocked by … (-28)` lines none|.. (R21-1/6m4 check); guest `blocked by uncertain control result on VIEW_RETIRE` lines none|.. (R22-1/km4 check); `retired under charge pressure` lines none|.. (per line: session, own retire errno and freed .., others freed .., lane .. used .. of .. bytes, .. of .. slots, outcome retrying|a concurrent round freed requests (9n4, expected)|nothing freed (finding)); T1 1024-group access child read group-tail yes|no, child syscall/errno on failure .. (R23-1/9n4 check); gn4: per round line view retire errno ..; `charge still failed after the retry` lines none|.. (lane, usage; finding); view controller Leases/Tickets at the T1 baseline .. and after T1 (or at the failure OBSERVE) .. (R24-1/gn4 check); hp4: control-lane `view retire -11` followed by `charge still failed after the retry` in T1 none|.. (R25-1 again, finding); `view retire` errno other than 0 or -11 none|.. (finding, with its round line); T3 hfs_fdattr peer rename: stat(old name) ENOENT and fstat same file yes|no (s64)
 - <UTC> ce4 recalls (recalls.py): after T1 total .., advances .. (3h4), self_admissions .. (vj4), by_trigger .. (scopes ALL ../DOMAIN ..; longest phase .. us, longest ACK wait .. us); Phase 11 total .., advances ..; history_found true|false.
 - <UTC> iormesh VMs (iom1-3, any k3s test VM): all Stopped at Phase 1 yes|no, Phase 5 step 1 yes|no, Phase 12 yes|no (never started or stopped by the run); iormesh session told at ..Z.
-- <UTC> swap (no Phase 0b this run): Phase 1 .. KiB used (must be 0, else stop and ask Paul), Phase 5 .. KiB, Phase 6 .. KiB (must be 0 to launch).
+- <UTC> Phase 0b: pre p0b-pre.json pass ..|STOP (swap .. KiB, available .. bytes, needed ..); cycle rc .. (p0b-swap.rc); post Used 0 yes|no; passes p0b-pre, p0b-swap-rc, p0b-post granted yes|no.
+- <UTC> swap (Phase 0b cycled it once): Phase 1 .. KiB used (must be 0, else stop and ask Paul), Phase 5 .. KiB, Phase 6 .. KiB (must be 0 to launch).
 - <UTC> Case failure (if any): CASE=.., failing syscall (yf4 name) .. errno ..; fresh OBSERVE sequence N=.. (nextseq) status ..; ENOSPC/EOPNOTSUPP/EAGAIN/ESTALE/EKEYREJECTED/ETIMEDOUT none|..; guest WARNING/BUG lines none|..; block 2b: owner-after rc .., complete|truncated-renamed; retry -2 none|rc .. complete|truncated-renamed (R25-2: every truncated file renamed .partial yes|n/a)
 - <UTC> READDIR check (T1 inventory listdir and every later READDIR): passed|failed ..; guest `malformed READDIR page` line none|.. (R26-1 again); host-refused READDIR (a terminal READDIR claim with code IO, the guest's listdir failing at once, Open back to 0) none|.. (finding); m0/m1 last claim number/opcode/status ..
 - <UTC> Tool timeouts used: $CTL lines >= 300 s, T6/T8 lock probe >= 300 s, T7 pod_fixture run >= 420 s: yes|no.

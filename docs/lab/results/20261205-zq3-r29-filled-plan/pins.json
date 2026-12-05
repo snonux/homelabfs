@@ -229,15 +229,16 @@
  },
  "fill_helpers": {
   "bin/sign_watch.py": "abab04cab3d0f9e29556ff6c8a197850c8c3f6111d86fa7fc4530f3987e1b652",
-  "build-stage.sh": "4c6db0cb2e74d93abed07398d798eabcd2853a69d2a3cbee5dae015873ea4c26",
+  "build-stage.sh": "c59459b54a54b253aeaf5e601bbeb766b0700df0955ad55b7118703aeac63b92",
   "derive-templates.py": "bafdfb5a6c198365275de098343fc8507606486372f7e03094f2d22ca84e5e0b",
-  "make-pins.py": "501c62ac83b71a663deac6815df985069fdb80f11a6267e9faf98b72505d49f0",
+  "make-pins.py": "9e6994b096bf538459a86e7786195b08040d7e0b001df7a0c7ae49df44833551",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
-  "session.sh": "0187ec512eb39fe6d1a938b1247acf971b10c6e9a7a42c9df68072492a0777e4",
+  "session.sh": "acf0412447e68ecc99af887e9003ab5924147a17aa4e1d7ec394effba66bcd53",
   "sh/gate-pass.py": "46abc136b9570b24167e620b0570532b435bbed75cbe23300fa2008e60b8d29a",
   "sh/guard-budget.py": "d9dedd81dc4d20049c068deb9f9ba339945516de1945023544a1593228083b6c",
-  "sh/mem-floor.py": "36d543e3e54b6355adb1d0cf6b0fb0a3aa0be17bcafbe1302746b2106f4e7093",
+  "sh/mem-floor.py": "dd6640091cafa3b01f3104c563cd4aa0902dc799b0551deef622e190a2ddb08a",
   "sh/n1-gate.py": "18534871cb827a322de55fb0b4c14f859f5db3bf2191161b495930d1db9efb51",
+  "sh/p0b-swap.py": "9517f6f04c8785ad5679f0d5d680f0a69c904c194f1b37429083e5adef144e68",
   "sh/p1-f3.sh": "7295f5c8004eee5312893e6335316619dfe9f36f9b97468fd6b34816e4df6cea",
   "sh/p10-admission.py": "b642510791c53bb3fb4f87b1b1e47a6a1450a1e2d4bba4d0ba5dee31837fe1d3",
   "sh/p10-argv.py": "5790bd850be9058df92587a9366cdba8c59e991eff4b18d99245a1425c05a2f7",
@@ -292,11 +293,12 @@
  "native_guard": {
   "local_reserved_bytes": 4294967296,
   "max_seconds": 60,
+  "memory_rule": "au4 (e709b00, Paul's decision of 2026-12-05): free >= 1 GiB (never counting the ARC; it protects Rocky), and free + inactive + max(0, arcstats.size - c_min) >= 3.5 GiB, all from one strictly parsed sysctl -i -e call (4u4's rule in native_guard.py)",
   "rocky_birth_utc": "Sat Dec  5 15:18:59 2026",
   "rocky_config_sha256": "c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581",
   "rocky_pid": 21505,
   "root": "/var/tmp/hfs-20261205-zq3r29-fdq",
-  "script_sha256": "576d802a55bae8185821c521b5fc6d36b3c778dd70ec91bb747401c3c9199ed4",
+  "script_sha256": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
   "stages": [
    "unsupported-before",
    "process-observer (required: the NEW daemon 1ff46ea3 has not been checked on f3; zq3-r28's check of 6d8719af does not carry over)",
@@ -321,12 +323,30 @@
    "daemon_sha256": "1ff46ea34772b8c683f3e74ef966a63c7fcf365cc44a2ee15eef675e77c7a47b"
   }
  },
+ "phase0b_swap_cycle": {
+  "checks_sha256": "9517f6f04c8785ad5679f0d5d680f0a69c904c194f1b37429083e5adef144e68",
+  "class": "A (inside the GO window, right before Phase 1)",
+  "command": "f3 'doas -n swapoff -a && doas -n swapon -a' (through rcsave p0b-swap, once per run)",
+  "facts_available_bytes": 12432164224,
+  "facts_needed_bytes": 1093476352,
+  "facts_swap_used_kib": 19272,
+  "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; Phase 1's zero-swap stop then applies",
+  "passes": [
+   "p0b-pre (rocky Running (21505), every other VM Stopped, free + reclaimable ARC >= swap in use + 1 GiB)",
+   "p0b-swap-rc (the saved rc is 0)",
+   "p0b-post (swapinfo -k: every row Used 0)"
+  ]
+ },
  "phase1_facts": {
   "collected_utc": "20261205T153525Z (read-only, pinned host keys: f3 Phase 1 batch, host.py facts, net/modules, f3 ssh; Rocky Phase 1 batch, grub, pod runtime, upgrade, uptime, the newest dnf transaction (#75, `dnf history info last`) with needs-restarting and systemd state; taken after the fill day's nightly dnf; Rocky runs the incarnation started 15:18:59Z on the stock 741.29.1; the private earlier facts of 14:46:50Z are a record only, no input uses them)",
   "f3_arc_bytes": 10354099328,
   "f3_arc_c_min_bytes": 527494912,
   "f3_kern_boottime": "{ sec = 1794574308, usec = 469376 } Fri Nov 13 14:51:48 2026 (unchanged since zq3-r8)",
   "f3_mem_guard_floor": {
+   "counted_pages": {
+    "20261205T153525Z": 3072431
+   },
+   "floor_met": true,
    "floor_pages": 917504,
    "free_floor_met": true,
    "free_floor_pages": 262144,
@@ -334,8 +354,12 @@
    "free_plus_inactive_pages": {
     "20261205T153525Z": 673358
    },
-   "rule": "native-test-guard.py refuses below 1 GiB free or 3.5 GiB free + inactive (host profile, Phase 4); memgate checks both before Phase 1a and right before Phase 4's first guarded step; while it is short the run cannot start",
-   "short_by_pages": {
+   "margin_pages": {
+    "20261205T153525Z": 2154927
+   },
+   "reclaimable_arc_pages": 2399073,
+   "rule": "au4: native-test-guard.py refuses below 1 GiB free (ARC never counted) or below 3.5 GiB of free + inactive + reclaimable ARC (host profile, Phase 4); memgate checks both, from one sysctl -i -e reading, before Phase 1a and right before Phase 4's first guarded step; while it is short the run cannot start",
+   "short_by_pages_without_arc": {
     "20261205T153525Z": 244146
    }
   },
@@ -351,7 +375,7 @@
   "f3_modules_loaded": "fdescfs.ko (id 45) and fusefs.ko (id 46), left by zq3-r28; Phase 1a unloads both",
   "f3_network": "10.20.0.133 on vm-public (members tap0, re0)",
   "f3_staging": "the r29 staging, window and guard-root paths are absent",
-  "f3_swap": "19,272 of 2,097,152 KiB used at the facts: Phase 1 stops before Phase 1a while any swap is in use; clearing it (zq3-r19's Phase 0b) needs Paul's approval (open item)",
+  "f3_swap": "19,272 of 2,097,152 KiB used at the facts; Phase 0b (A, Paul's decision of 2026-12-05) cycles it once before Phase 1 (swapoff -a && swapon -a behind sh/p0b-swap.py's pre-check pass, then its post-check); Phase 1 still stops before Phase 1a while any swap is in use",
   "f3_vms": "rocky Running (21505); every other VM Stopped; /dev/vmm holds only rocky (iormesh released)",
   "f3_zroot": "ONLINE, 340G free",
   "files_sha256": {
@@ -415,7 +439,7 @@
   "version": "homelabfs-retained9p-pod/2",
   "workload_sha256": "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0"
  },
- "repo_commit": "f0158682c590a456faa73b919c7489b08cf75b84",
+ "repo_commit": "e709b004d36ae8cea09d17865cfaf06649948ec8",
  "rocky_kernel_plan": {
   "default_rule": "install adds a non-default BLS entry (never --make-default); select sets only the one-shot next_entry; the Phase 8 boot consumes it; Phase 12 boots the stock default 741.29.1 and checks it; U2 removes the test kernel",
   "files_vs_r28_plan": "bzImage and System.map differ (with the kernel build ID); config, modules.* and the five modules are equal; also run_id, manifest_sha256 and the stock default",
@@ -512,7 +536,7 @@
  },
  "staged_files": {
   "f3": {
-   "/var/tmp/hfs-20261205-zq3r29-fdq/native-test-guard.py": "576d802a55bae8185821c521b5fc6d36b3c778dd70ec91bb747401c3c9199ed4",
+   "/var/tmp/hfs-20261205-zq3r29-fdq/native-test-guard.py": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
    "/var/tmp/hfs-20261205-zq3r29-fdq/runner_process.py": "91310cb7aac7c58e7a16271e69cd88c0443fa3be84d7843b2dd2b9a577ca4c10",
    "/var/tmp/hfs-validation-xz3/zq3-r29/bin/argv.py": "361999e41906e72421aa1f311e2295769bab9d2897bda794cb9d017a424d992e",
    "/var/tmp/hfs-validation-xz3/zq3-r29/bin/bhyve": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e",
@@ -531,7 +555,7 @@
    "/var/tmp/hfs-validation-xz3/zq3-r29/runtime/runtime-config.json": "7b904ca488e626d66eb9fa512c0ce0363d0958095af351c3214f4a8aae41c9e2"
   },
   "f3_tar_recipe": "tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=2026-12-05T00:00:00Z --format=gnu -C /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/f3 -cf /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/f3-stage.tar hfs-20261205-zq3r29-fdq hfs-validation-xz3/zq3-r29",
-  "f3_tar_sha256": "86b402df80f950dd0ab0d3887befd95003b9d328ee072535e0676ba4689ff967",
+  "f3_tar_sha256": "d7788c7a7babe81be6ac8a1884bc6f492101ed825610abb1412f34fcc20e3b46",
   "rocky": {
    "/root/hfs-zq3-zq3-r29-incoming/installed.py": "c824b183288fb7b1c9e550aad785c147446748d1a6aa39ded613cc621dfcc321",
    "/root/hfs-zq3-zq3-r29-incoming/observer.py": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
@@ -586,7 +610,7 @@
    "guest.py": "e436ae72b75746485e22e1c7c78a4740ef7d6c7f11f8c98a29f187d39e41a88f",
    "host.py": "738e1ca55a460bf6dfb596a3e60c90a5ceef3ec4d4f5c908f94ceb3ca8a929ec",
    "host_snapshot.py": "b29ffed26f3c4cb26f71b914de799de86df9cc244d74b7e0eb15f248b3e8cce8",
-   "native-test-guard.py": "576d802a55bae8185821c521b5fc6d36b3c778dd70ec91bb747401c3c9199ed4",
+   "native-test-guard.py": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
    "observer.py": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
    "observer_key.py": "cd7f38c2660701129f1133194cfea881471480623d7dac843ee443e9688d920e",
    "pod_fixture.py": "7c1e545ff8689aa54c20da8d7309e1720498a788d437e2b465d6cceeb75f1e40",
@@ -596,7 +620,7 @@
    "vms.sh": "136c8c0b364b7eed99b954bb231456ec3b10e032870260c91c9921eb003de6eb"
   },
   "prep_source_vs_candidate": "git diff 3564a52 f015868 changes no .go file, go.mod or go.sum: the prep and signer link the jt4/kt4-changed packages at the daemon's own source",
-  "snapshot": "/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/snapshot (git archive of f015868, the pin commit on main 3564a52: docs internal tools)",
+  "snapshot": "/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/snapshot (git archive of e709b00: au4's native-test-guard.py on the pin commit f015868, with main bcee7f2's ar4 doc and test; docs internal tools)",
   "workstation_ssh": {
    "package": "openssh-clients-10.6p1-1.fc45 (unchanged since zq3-r21)",
    "path": "/usr/bin/ssh",

@@ -8,9 +8,10 @@
 
 These are the run inputs for `zq3-r29`, the twenty-ninth attempt of zq3:
 Phases 0 and 1 of the [run plan](../../zq3-run-plan.md) only, made on the
-workstation from the pin commit `f015868` (on `main` `3564a52`). **The
-candidate's baseline is `3564a52`**. The fill branch also merges `main`
-`bcee7f2` (ar4: one doc and one viewcontrol test), but nothing later.
+workstation from the pin commit `f015868` (on `main` `3564a52`); the tools
+snapshot is `e709b00` (au4 on top). **The candidate's baseline is
+`3564a52`**. The fill branch also merges `main` `bcee7f2` (ar4: one doc
+and one viewcontrol test), but nothing later.
 `main` `7aa4538` (rt4) changes host Go (`guestbridge`,
 `controlledvalidation`), so the daemon built from it would differ. It is
 not in this fill, and it does not block r29: the run uses 42 of 128
@@ -26,18 +27,44 @@ that GO. The private `operator/` directory is empty, and nothing in the fill
 read a key. **zq3 acceptance stays incomplete by design**, because T5 does
 not run.
 
-**As of the facts the run cannot start.** Two Phase 1 stops apply to the
-15:35:25Z facts, and neither is the fill's to clear
-([open items](#findings-and-open-questions)):
-- **f3 memory is short.** Phase 4's native guard needs free + inactive of
-  at least 917,504 pages (3.5 GiB). The facts had 673,358 (free 636,123,
-  inactive 37,235): **244,146 pages (about 0.93 GiB) short**. The ARC held
-  10.35 GB. 4u4 lets the exporter *build* guard (`native_guard.py`) count
-  reclaimable ARC, but the run's guard (`native-test-guard.py`) and the
-  sheet's `memgate` still count free + inactive only.
-- **f3 swap is in use:** 19,272 KiB at the facts (zq3-r28's: 0). Phase 1
-  stops on any swap in use, and this sheet has no Phase 0b; clearing swap
-  needs Paul's approval and a reviewed sheet update.
+**Paul decided both fill blockers (2026-12-05, via the coordinator):**
+- **au4: the native guard's 3.5 GiB sanity floor counts reclaimable ZFS
+  ARC** (`e709b00`), with 4u4's rule from `native_guard.py`:
+  - the counted value is free + inactive + max(0, `arcstats.size` −
+    `c_min`), from one strictly parsed `sysctl -i -e` call;
+  - missing ARC counts 0, and a partial ARC pair is refused;
+  - **the hard 1 GiB free floor is unchanged and never counts ARC**: it
+    protects Rocky.
+
+  `native-test-guard.py` (`ab646cf9…`) and the fill's `memgate` helper
+  `sh/mem-floor.py` (`dd664009…`) apply it. At the facts: free 636,123
+  pages (1 GiB floor met) and free + inactive 673,358 pages. That was
+  244,146 short alone, but **with 2,399,073 pages of reclaimable ARC it
+  is 3,072,431, 2,154,927 pages above the 917,504 floor**.
+- **Phase 0b: one swap cycle on f3**, class A, right before Phase 1
+  inside the GO window: `doas -n swapoff -a && doas -n swapon -a`. f3 had
+  19,272 KiB of swap in use at the facts, and Phase 1 stops on any. It
+  runs in the lq4 pass style:
+  - a pre-check pass (`p0b-pre`, `sh/p0b-swap.py` `9517f6f0…`): Rocky
+    `Running (21505)`, every other VM `Stopped`, and free bytes plus
+    reclaimable ARC covering the swap in use plus 1 GiB (facts: 12.43 GB
+    against 1.09 GB);
+  - the cycle itself, only behind `pneed p0b-pre` and a once-per-run
+    marker, through `rcsave` (output and rc kept);
+  - a post-check: the saved rc is `0` (`p0b-swap-rc`), and `swapinfo -k`
+    shows every row with Used 0 (`p0b-post`).
+
+  **If swapoff fails: STOP**, with no retry and nothing forced. Phase 1's
+  zero-swap rule is unchanged.
+
+**GO conditions** (what Paul's GO for r29 covers, besides the earlier class
+A steps):
+- Phase 0b's one swap cycle;
+- the run under au4's guard rule;
+- T7 (A8);
+- the Phase 1a unload.
+
+Stopping Rocky's tmpfiles-clean timer is not part of it (ar4, below).
 
 **Run timing.** Every run follows the [run-day order](#run-day-refresh).
 **Phase 5 starts by 21:25 UTC** on the run day, and the run ends before the
@@ -74,6 +101,12 @@ assume winter time.
   ([Run-sheet passes](../../Run-sheet-passes.md)). zq3-r28's Phase 3 pod
   digest rule is kept: a digest other than the prediction is explained
   before `build`, with no gate on it.
+- **au4 (`e709b00`, on this branch) and Phase 0b** (Paul's decisions of
+  2026-12-05; details at the top). The sheet's memory texts (header,
+  Phase 1 `memgate`, Phase 4) count reclaimable ARC. Phase 0b replaces
+  the old "no swap clearing" section. The Phase 1, Phase 5 and Phase 6
+  swap texts point at it. The tools snapshot is now `e709b00`, so the f3
+  staging tarball carries the new guard.
 - **ar4 (`main` `bcee7f2`, merged into this branch; docs and one
   viewcontrol test only, the candidate is unchanged):** zq3-r28's R28-3
   and R28-4 recalls are expected host behaviour. The sheet takes
@@ -107,10 +140,11 @@ reboot) are kept privately as a record; no input uses them.
   VM Stopped; `/dev/vmm` holds only `rocky` (iormesh released);
 - `fdescfs.ko` 45 and `fusefs.ko` 46 loaded (left by zq3-r28), no
   fuse/fdesc mount: **Phase 1a runs**;
-- **swap 19,272 of 2,097,152 KiB used** (open item);
+- **swap 19,272 of 2,097,152 KiB used** (Phase 0b cycles it);
 - memory: free 636,123 pages, inactive 37,235, active 380,081, wired
   2,967,863; ARC 10,354,099,328 bytes (`c_min` 527,494,912). Free +
-  inactive is **244,146 pages below** the 917,504 floor; free is above the
+  inactive alone is 244,146 pages below the 917,504 floor; with the
+  reclaimable ARC (au4) it is **2,154,927 pages above**; free is above the
   262,144 floor;
 - the r29 staging, window and guard-root paths are absent; zroot ONLINE,
   340G free; f3 `/usr/bin/ssh` `6a9e5573…`, unchanged;
@@ -139,7 +173,7 @@ reboot) are kept privately as a record; no input uses them.
 [run sheet](run-sheet.md):
 1. **That day's dnf stamp:** the nightly run (22:55 UTC the evening
    before) has stamped the run day's local date.
-2. **Phase 0.** Also `git diff --stat f015868 <main>` over the tools: it
+2. **Phase 0.** Also `git diff --stat e709b00 <main>` over the tools: it
    must be empty, or show tests and docs only.
 3. **Read-only facts, for comparison only,** against the 15:35:25Z ones.
    Save them outside `$E`. They are never Phase 1 records, so no `p1begin`
@@ -166,8 +200,8 @@ What a difference means:
 - **Changed tools or workstation `ssh`:** follow the sheet's plan-revision
   or refill rule, then get it reviewed.
 - **iormesh VMs, swap or modules:** the sheet's stops apply unchanged, and
-  Phase 1's memory floors must be met. As of the facts, the swap stop and
-  the memory floor both apply.
+  Phase 1's memory floors (au4) must be met. Phase 0b's cycle runs once
+  per run; if swap is in use again at Phase 1, the run stops there.
 
 A second Phase 1 needs `p1begin` and a new label. Never reuse passes, `EA`,
 window plans, boot entry IDs or readings from an earlier attempt. An old
@@ -200,15 +234,19 @@ needs a reviewed update.
 | Pod template | `636b7196…` (runtime pins equal zq3-r28's) |
 | Lock-probe templates m0 / m1-T8 | `0dde5150…` / `7e145157…` (`guest-lock-probe.py` `5c594ab9…`) |
 | Window pins | `d484a131…` |
-| Staging tarballs f3 / Rocky | `86b402df…` / `13b5b153…` |
-| `session.sh` / watcher | `0187ec51…` / `abab04ca…` |
+| Tools snapshot `$S` | `git archive e709b00` (au4; `repo_commit` in pins) |
+| `native-test-guard.py` (au4) | `ab646cf9…` (zq3-r28: `576d802a…`) |
+| Staging tarballs f3 / Rocky | `d7788c7a…` / `13b5b153…` |
+| `session.sh` / watcher | `acf04124…` / `abab04ca…` |
+| `p0b-swap.py` (Phase 0b checks, new) | `9517f6f0…` |
 | `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `18534871…` / `64f71832…` / `7eb951d3…` |
-| `p10-retained.py` / `p10-seq.py` / `mem-floor.py` / `guard-budget.py` / `gate-pass.py` | `ae19f8ec…` / `15b4afc2…` / `36d543e3…` / `d9dedd81…` / `46abc136…` |
+| `p10-retained.py` / `p10-seq.py` / `mem-floor.py` (au4) / `guard-budget.py` / `gate-pass.py` | `ae19f8ec…` / `15b4afc2…` / `dd664009…` / `d9dedd81…` / `46abc136…` |
 
 The staging tarballs hold the same file set as zq3-r28's, renamed to
 zq3-r29 (35 extracted hashes matched). Against zq3-r28, these changed:
 - **f3:** the daemon, the two window artifacts, **the exporter**,
-  `argv.py`, the argv record, volume-init and the runtime config;
+  `argv.py`, **au4's `native-test-guard.py`**, the argv record,
+  volume-init and the runtime config;
 - **Rocky:** bzImage, System.map, the kernel plan, `rocky_kernel.py` and
   9r4's `guest-lock-probe.py`.
 
@@ -271,6 +309,35 @@ All ran on the workstation, with no host contact.
   this README; the run-date test is ported to the fill day 2026-12-05 and
   refuses any later date, and the rule list names `#76 or later`), round
   4 **12 OK**, also after the ar4 edits.
+- **au4, red first** (task au4 annotated): the new `MemoryFloorTests` in
+  `tools/lab/test_native_test_drive.py` (11 tests) gave 18 failures and
+  3 errors on the old guard. They cover a pass with ARC, a refusal when
+  short, `c_min` above `size`, missing ARC, malformed and partial
+  readings, and the 1 GiB floor still refusing with a 64 GiB ARC. On
+  `e709b00`: 55 OK with the guest_capture, guest_modes and single_node
+  modules.
+- **`mem-floor.py`** (`scratch/mem-floor-tests.py`, private, 9 tests):
+  red first on the old helper gave 4 failures and 5 errors. Now 9 OK.
+  They cover the same cases, plus `gate-pass.py`'s shared check and
+  `memgate`'s one `sysctl -i -e` command.
+- **Phase 0b** (`scratch/p0b-swap-tests.py`, private, 11 tests): the
+  helper's pre and post checks (facts pass; another VM running, memory
+  short, malformed tables, swap still used refuse). The sheet's own
+  block lines also run in bash, with a stub `f3` and the real
+  `sheet-pass.py`:
+  - the good path grants all three passes, with one swapoff;
+  - a second cycle is refused by the once marker;
+  - a failed pre-check never cycles;
+  - a failed swapoff grants nothing after it;
+  - a pass from another attempt is refused.
+
+  `hpin` pins the helper. Phase 0b comes before Phase 1, and the code
+  holds exactly one `swapoff` and one `swapon`. 11 OK.
+- **After au4 and Phase 0b** (2G scopes): `test_sheet_pass.py`,
+  `test_sheet_pass_lines.py`, `test_evidence_archive.py` and
+  `test_native_test_drive.py` **100 OK**; the whole `tools/lab` suite
+  **475 OK** (3 skipped); the ported text tests 15 and 12 OK, `evpick` 11
+  OK, the N1 gate and guard-budget checks as expected.
 - **Repository suites at `f015868`** (after the pins, red first recorded):
   retained9p 461 OK, directlaunch 26 OK, artifacts 62 OK, `tools/lab`
   469 OK (3 skipped), `go test ./internal/runtimeprep` ok.
@@ -322,16 +389,17 @@ All ran on the workstation, with no host contact.
 
 ## Findings and open questions
 
-- **Q1 f3 memory (short at the facts, needs Paul).** 244,146 pages below
-  the native guard's 917,504-page floor. **While it is short, the run
-  cannot start**: `memgate` stops it in Phase 1, before Phase 1a. The ARC
-  (10.35 GB) holds most of the memory. 4u4 counts reclaimable ARC only in
-  the exporter build guard; whether `native-test-guard.py` and `memgate`
-  should do the same, or f3 should get an ARC limit, is Paul's decision
-  and a reviewed change, not a fill step.
-- **Q2 f3 swap (19,272 KiB used, needs Paul).** Phase 1 stops on it. zq3-r19
-  ran a Phase 0b (`swapoff -a` / `swapon -a`); this sheet has none, so
-  clearing swap needs Paul's approval and a reviewed sheet update.
+- **Q1 f3 memory: decided (au4).** Without the ARC, f3 was 244,146 pages
+  below the native guard's 917,504-page floor; with reclaimable ARC it is
+  2,154,927 above. The ARC can shrink to `c_min` only if FreeBSD reclaims
+  it under pressure. The run's guard samples memory at each stage start,
+  and `memgate` reads it again in Phase 1 and right before Phase 4.
+  Neither has been seen on f3 under this rule yet. The 1 GiB free floor
+  is unchanged.
+- **Q2 f3 swap: decided (Phase 0b).** One cycle, behind its pre-check
+  pass. It is class A, part of the GO. If swapoff fails, the run stops,
+  and Paul decides again. As zq3-r18/r19 showed, the paged-in memory lands
+  in laundry. At 19,272 KiB that is small against those runs' 0.9 GB.
 - **Q3 the Phase 3 pod digest is not predicted.** `pod_workload.py` and
   `pod_fixture.py` are unchanged, but `/usr/bin/python3.9` is in the pod
   rootfs and changed (`729ac37f…` -> `592ccc3a…`, dnf #71 to #75), so
