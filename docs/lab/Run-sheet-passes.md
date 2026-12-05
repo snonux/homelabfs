@@ -354,10 +354,10 @@ the space after it in the line.
 | `p4-unsupported-run`, `p4-unsupported-test` | the guard's `"error": null`, `"exit": 0`; exactly one passed run of the test | the `process-observer` guard; `select` |
 | `p4-observer` | `p4-process-observer-check.json` `"pass": true` | `setup`; `select` |
 | `p4-window-absent`, `p4-setup`, `p4-qualify`, `p4-descriptor` | `absent`; `setup` exit 0 (`rcsave`); qualify's `"error": null`, `"exit": 0`; fdescfs, supported | `setup`; `qualify`; the fusefs load; the three observer key lines; `select` (the last three) |
-| `p5-1-*`, `p5-a-*` | fresh nightly-gate `GO`; `p5-recheck.py` again and all six fields `true`; `rocky` `Running (RPID)`, every other VM `Stopped`, swap `Used` 0; `/dev/vmm` exactly `rocky` | the drain (`1`); `select` (`A`) |
+| `p5-1-*`, `p5-a-*` | fresh nightly-gate `GO`; `p5-recheck.py` again and all six fields `true`; `rocky` `Running (RPID)`, every other VM `Stopped`, at least one swap device, each `Used` 0; `/dev/vmm` exactly `rocky` | the drain (`1`); `select` (`A`) |
 | `p5-drain` | `drain_recommended` `true` with all three drain files, or `false` with none | `select` |
 | `p5-b-*` | fresh `GO`; `select`'s `step`, `next_entry` = the installed entry, `default_kernel` = `STOCK`, `saved_entry` = the stock entry; Rocky's start time; VMs, swap and `/dev/vmm` as above | `stop-rocky` |
-| `p5-stopped`, `p6-idle`, `p6-bar`, `p6-descriptor` | every VM `Stopped`, `no-rocky-process`, `no-vmm`; swap 0, `no-vmm`, one fdescfs `/dev/fd`; `"pass": true`; descriptor = owned | `host.py setup` |
+| `p5-stopped`, `p6-idle`, `p6-bar`, `p6-descriptor` | every VM `Stopped`, `no-rocky-process`, `no-vmm`; at least one swap device, each `Used` 0, `no-vmm`, one fdescfs `/dev/fd`; `"pass": true`; descriptor = owned | `host.py setup` |
 | `p7-setup`, `p7-volume` | `vmm_absent_before` and `nmdm_absent_before` `true`; `"status": "initialised"` | `volume-init` (`p7-setup`); the bootstrap launch (both, with `hpin`) |
 | `p9-observe` | `p9-observe-check.json` `"pass": true` | T1's baseline OBSERVE and dispatch |
 | `t7-request` | Rocky's `sha256sum` of the request equals the local file's | T7's `pod_fixture.py run` |
