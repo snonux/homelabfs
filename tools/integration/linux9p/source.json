@@ -69,15 +69,15 @@
     "drivers/char/random.c": "27c47ba7886b54b5b6a021c165238de0d5d5f9ea29d22888e3d4cca48f4edfe8",
     "fs/9p/Kconfig": "b775679a976451178fb663b2c9b70cbd040bea8be6b061a69b930a67a77087d3",
     "fs/9p/Makefile": "8e952a6cc9a66bbcc3bd9c39a49f3b5c5a1bae8f71a5345ba31b080e8f5c605f",
-    "fs/9p/hfs.h": "ba65784d7a82ceb3e60a8d502c8d98171c8899746f23d38ea4d3fa06ed5e6a77",
+    "fs/9p/hfs.h": "ea9a580301038431087fa430f300a7f0b596ed74094383045f64d1be0bfc6254",
     "fs/9p/hfs_admission.c": "a608e6c8f9bf3b3b36eccfac65ae967e2d72972a88488ed9728d34441b80151f",
     "fs/9p/hfs_admission.h": "52365264648d9b2087bafb036b3495f0523a0778533322398405c802da13df7c",
-    "fs/9p/hfs_completion.inc": "51af1cf2adf2ddab9e4604b89ef6577a352dd5b28a00ff69fa272cb4dee4b9fa",
-    "fs/9p/hfs_controlled.c": "5e90ee4ee8c0fd062a823f8b930645e871490bc49efeeb9f411f2971a8b98c39",
-    "fs/9p/hfs_controlled.h": "965aaa3e093a8396ef3a49dcb4bb0e5ff4420136fe4af2da6b7f6068a48002c4",
-    "fs/9p/hfs_controlled_artifacts.c": "0442d53994626fe776b59304608b3d39a2f049d3bdf2ffe37b9da34f263ec149",
-    "fs/9p/hfs_controlled_internal.h": "af9505f7b577069c9ef81c598b80ced65b6a454d29471243bd8c43247a33bbf1",
-    "fs/9p/hfs_controlled_lifetime.inc": "3d92e423fd12906b54b8b18609ee770930ebed806fb98c28ce3c1b3fc45f0e2c",
+    "fs/9p/hfs_completion.inc": "090aebc376ea011a6e9264c798e6dc14fa39e179e82d45434a01a33fbd956364",
+    "fs/9p/hfs_controlled.c": "fb4d7dacaada4d8f4eccba7ea228c7222e41cdc064446a0fe5090cd54d5659e7",
+    "fs/9p/hfs_controlled.h": "1038c0b78be74fd7e16eb123e8e26bf9e7059687de730d4610ace2b9d7fa571c",
+    "fs/9p/hfs_controlled_artifacts.c": "ce223703920e8a7e5741d4ca2ac696e2e25fd270d996b235f997c7300c326668",
+    "fs/9p/hfs_controlled_internal.h": "295963e4f57201bc46309a4816aeb847453baca5e64fbf3742d960a8b6a3786b",
+    "fs/9p/hfs_controlled_lifetime.inc": "1d8278b83d91070de6f1698b76cb4621648ac0e466361293e5b8bc5777894d44",
     "fs/9p/hfs_crypto.h": "ea8d21f49cd50de1299202d91c6b6d818ca0aae3ab6e5d36c114e3479cf0d42c",
     "fs/9p/hfs_crypto/kernel_include/stddef.h": "1ac26964d7dd28ce67ff44eca865fa343e426956e6902d611c1d702548935781",
     "fs/9p/hfs_crypto/kernel_include/stdint.h": "a0f7ef7106a3d415ad028af4ecf3ff78e6ab7d71252685129cb53f14b232e28a",
@@ -94,8 +94,8 @@
     "fs/9p/hfs_cursor.h": "40876ee1daceaa1b4b18e36781903f5ca1700b60843536d3ebf5a4b56c199871",
     "fs/9p/hfs_enrollment.c": "6110fe207398e5e80cab9431cc377b61c3ffb5fa5f06aebb179828790e8487b0",
     "fs/9p/hfs_enrollment.h": "1865efde72a6c06f4e020b41b8473f8c80e16a6bf1c2e6eb7cf3b18224983889",
-    "fs/9p/hfs_file.c": "55921e6942485356dcdf0d6534ca4eff141a8f820ef6e99bee05845e577efd2e",
-    "fs/9p/hfs_inode.c": "6621fe88ae58f17f0b06d8022c5d09edebc7f8874508a0f5e248edc6ca5f6c5c",
+    "fs/9p/hfs_file.c": "f3a103496650f8304025c9abd7d6cae1142b9a5d38ea77fd16354fcc22ea28ce",
+    "fs/9p/hfs_inode.c": "d03d95a5a60b00dccbacca4958e88cef5713eb531e5ef60530870a2e260e56ff",
     "fs/9p/hfs_lease.c": "71abcfd0fb077f924d5210678ddb865ef195bce7fa37fc9eb115ded2221ce521",
     "fs/9p/hfs_lease.h": "583d0e97132fa9c3a66073e9b66832b650b8a631c89bc3e19f8826415ed6d271",
     "fs/9p/hfs_mmap.c": "eda8663fac32636e621df65cea06f1ba7d77bcbf40c2fab07d8d90c5a4142c1e",
@@ -105,7 +105,7 @@
     "fs/9p/hfs_protocol.h": "37fede9544bc08cc048b24989f4150bbc062e2105197a628fae849070c272d8f",
     "fs/9p/hfs_received.h": "79fb93d92153a23b3d649836319a018aa235a07d68006b708deede6a2d07ce59",
     "fs/9p/hfs_received.inc": "483f588e92988c1a1f68a46e17c0c5d68bd3f0d25a288fbd416a71aabe523530",
-    "fs/9p/hfs_session.c": "9972cd6260e65b0815df2686ffd67fbd35509e66a013dc2bf3148c6e85b99df8",
+    "fs/9p/hfs_session.c": "cd02646e6c27f100753ba3cac192132ee1ed6cf0ee8978bc9191a7c5bede8cc1",
     "fs/9p/hfs_view.c": "30d31cb7840f1606820b46b0f2305cf816c80a4baf94db8ccf8baa9e452eff00",
     "fs/9p/hfs_view.h": "79d7c22e1f0bc13185bbbd1f2499c1382b91082b2a8e7d11284f48f3ecd1b78c",
     "fs/9p/vfs_super.c": "dd56d86dc97e5eeeaead54e4b065eb830da277ec4a887088a83226e3641d031f",
@@ -135,9 +135,9 @@
       "sha256": "a506f2897ef6ea0e340369feaeefa48f08c2b251a3ba1936743aff06dadb749a"
     },
     {
-      "bytes": 265366,
+      "bytes": 286813,
       "file": "0003-hfs1-guest-vfs.patch",
-      "sha256": "040efdc53708e84abcee910514b43d4221ba34dac6236cea60278d8d49740cb3"
+      "sha256": "3e107e5e0598cf939932421e0d0e3106930f3d553f5dafdc6dc10a855aa1e3a0"
     },
     {
       "bytes": 292359,
@@ -145,12 +145,12 @@
       "sha256": "c79ea0f47fa4f07790b67022def0774c35edd47ed643ec10d1d409e43fe8482c"
     },
     {
-      "bytes": 358450,
+      "bytes": 370343,
       "file": "0005-hfs1-controlled-guest-provider.patch",
-      "sha256": "c650455cd7aa37b0395fe3a1fdcf708cd815997f13d4ed4af9fbf91a3c474d67"
+      "sha256": "430e7cfdd19882ff9ed16a403b723de137f44831fd9ae342df88f8f6781a3841"
     }
   ],
-  "project_task": "8r4",
+  "project_task": "kt4",
   "source_kind": "upstream Linux reference",
   "tag": "v6.1.190",
   "tag_object": "9ad12a4c0c7a36f365c13ea17d88499618440a7b",

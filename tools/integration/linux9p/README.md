@@ -535,13 +535,17 @@ plus its package) is 18:
 | ROOT request | | 18 |
 | discovery lease: ticket owner + family | 19 (release) | 19 (acquire) |
 | first `hfs_begin_cap` from a new process | 21: identity, observation cleanup, release ticket owner, family | 38: cookie, acquire ticket owner, family, request owner |
-| total | 95 (32767) or 78 (16383) | 75 |
+| et4 cleanup overflow pool (bind_super), counted as a full owner | | 18 |
+| et4 cleanup units: 2 PROCESS_EXIT, a worst-case CREATE's token and 2 description units | | 5 × 7 = 35 |
+| total | 95 (32767) or 78 (16383) | 128 |
 
-Received slots per mount are 15 (or 14) control and 12 ordinary: event lane 6,
-retirement 2, terminal 1 and 3 per ticket or request package. Both partition
+Received slots per mount are 15 (or 14) control and 25 ordinary: event lane 6,
+retirement 2, terminal 1 and 3 per ticket or request package; since et4 also 3
+for the overflow pool and 2 per cleanup unit (12 + 3 + 5 × 2). Both partition
 counters are global, so `reservations / 2` must cover the larger summed
-partition, and `received / 2` likewise. The lab's two 32767 mounts therefore
-need **reservations ≥ 2 × 2 × 95 = 380** and **received ≥ 2 × 2 × 15 = 60**.
+partition, and `received / 2` likewise. Since et4 the ordinary partition is the
+larger, so the lab's two 32767 mounts need **reservations ≥ 2 × 2 × 128 = 512**
+and **received ≥ 2 × 2 × 25 = 100** (before et4: 380 and 60).
 The HELLO carrier is freed before bind_super and does not add to the peak.
 More concurrent operations, open descriptions, mapped pages and discovery
 retries (18 + 18 per retry until the bootstrap cleanup retires them) are not
@@ -553,8 +557,10 @@ sizes and remain checked at reserve time. The actual accounting in the
 `controlled_received` harness charged 80,962,137 control bytes per 32767
 bind_super, 36,559,105 ordinary bytes per request owner and 26,802,997 bytes
 per lease ticket owner in each partition. That is about 132 MiB control and
-121 MiB ordinary per mount, plus a 9 MiB control base for two mounts. zq3-r3's
-128 MiB control budget could not even bind both mounts.
+121 MiB ordinary per mount, plus a 9 MiB control base for two mounts; et4 adds
+the pool (counted as one request owner) and five 3,085,789-byte units, 171 MiB
+ordinary per mount. zq3-r3's 128 MiB control budget could not even bind both
+mounts.
 `hfs-runtime-prep generate` refuses specs below both floors
 ([`internal/runtimeprep/guestfloor.go`](../../../internal/runtimeprep/guestfloor.go)).
 
@@ -667,8 +673,9 @@ replies. Physical/claim/view obligations must finish before acceptance; no
 fresh ordinary CALL is admitted after closing.
 
 The32767 cleanup admission slots for DESCRIPTION_RELEASE and FORGET retain
-control scheduling while spending ordinary bytes for their full normal response
-profiles. An already admitted, never-planned original cleanup may resume through
+control scheduling while spending ordinary bytes; since et4 that is the cleanup
+profile (a 128 KiB request and a 5-slot package), prepaid by the object at grant
+time, not a full normal response profile. An already admitted, never-planned original cleanup may resume through
 its authenticated QUERY using an expiring provider-owned continuation; full
 original credentials, binding, scope and live native identity remain checked.
 Other operations and old tuples receive no such exception. Completed consumed
@@ -973,8 +980,10 @@ blocked its session without the release ever reaching the host.
 `hfs_call` was split into `hfs_call_admit[_locked]`, `hfs_call_sleep`,
 `hfs_call_dequeue`, `hfs_call_reserve`, `hfs_call_prepare`,
 `hfs_call_number_locked` and `hfs_call_once`; the request setup itself is
-unchanged. The CALLERS_UNFUNDED/ENOSPC behaviour is unchanged: reservation
-failures are not fence waits. Waiting widens a pre-existing race:
+unchanged. Reservation failures are not fence waits. (Since et4 a prepaid
+cleanup reserves nothing at call time: a full lane refuses its object's grant
+instead, CALLERS_UNFUNDED became CALLERS_PREPAID, and an x84 retry keeps the
+unit, which is of no use to the fence owner.) Waiting widens a pre-existing race:
 `hfs_flush` takes its `close_sequence` before `hfs_call`, so two concurrent
 closes of one description can reach the host out of sequence order.
 
@@ -4357,7 +4366,8 @@ controlled_received harness does not run `hfs_lookup`, `hfs_open` or
 4-dentry part of the leftovers is inferred, as above.
 
 **Other growth this fix does not end** (found while tracing; not changed):
-- **Cleanup still needs fresh ordinary capacity.** In both controlled
+- **Cleanup still needs fresh ordinary capacity** (resolved by et4, below:
+  each object now prepays a 7-slot cleanup unit at grant time). In both controlled
   tuples, DESCRIPTION_RELEASE, DESCRIPTION_CLOSE, FORGET and PROCESS_EXIT
   each need 18 free ordinary slots and about 35 MiB when they run.
   No grant pays for its own cleanup first, unlike gn4's view releases. On a
@@ -4383,4 +4393,84 @@ controlled_received harness does not run `hfs_lookup`, `hfs_open` or
 
 The next candidate needs the guest kernel rebuilt (0005). The daemon, the
 exporter and the window are unchanged by 8r4.
+
+## Prepaid cleanup units and the claim window (`et4`)
+
+zq3-r28 R28-1, after 8r4: a cleanup call (DESCRIPTION_CLOSE,
+DESCRIPTION_RELEASE, FORGET, PROCESS_EXIT) took a fresh full ordinary request
+when it ran, 18 slots, 3 Received slots and 36.6 MB. On a full lane the
+charge was refused, and a refused release, FORGET or PROCESS_EXIT blocked the
+mount. kt4 implements the approved design
+[et4](../../../docs/design/et4-cleanup-reserves.md) (Paul, 2026-12-04, D1 to
+D16 as recommended). Only patches 0003 and 0005 change; the daemon, the
+exporter, the window and the wire are unchanged.
+
+- **The cleanup profile.** Every request with a cleanup opcode uses a
+  128 KiB request record and a cleanup package (`hfs_completion_new_cleanup`):
+  its own limit of 5 child slots, 2 of them Received, a 12 KiB reply cap and
+  a 37,888-byte command cap (`HFS_CLEANUP_*`, `hfs_controlled.h`). The
+  payload buffer and the gap scratch shrink to 32 KiB. A cleanup's result
+  must have the closed shape (`hfs_result_closed`, D8), and its ALLOCATE
+  receipt, which nothing reads, is freed once validated (D4).
+- **The per-package slot limit.** `struct hfs_completion.slot_limit`:
+  create reserves exactly that many credits, reserve refuses at it, and the
+  close (8r4's `take_unused`) and the release walk only those positions.
+  Every pre-et4 package passes 16 and is unchanged.
+- **Prepaid units (G1).** A unit (`struct hfs_cleanup_unit`) is one request
+  record plus one cleanup package: 7 slots, 2 Received slots and 3,085,797
+  bytes (the design's 3,085,789 with the old 192-byte package struct), plus one
+  claim-window slot. It is charged before the grant is numbered: a LOOKUP,
+  CREATE, MKDIR or SYMLINK charges its PATH token's FORGET unit, an OPEN or
+  CREATE the description's CLOSE and RELEASE units
+  (`hfs_description_prepare`), a process's first capture its PROCESS_EXIT unit.
+  A full lane or window refuses the grant with ENOSPC, sending nothing. The
+  cleanup takes its object's unit as its whole request charge, only when it
+  is numbered (`hfs_call_cleanup`), so any failure before numbering leaves the
+  unit with its object; an x84 retry keeps it. Only a description's first
+  close is prepaid (D12): a later close charges the profile fresh and can fail
+  only `close(2)`. A cleanup on a closing or blocked session is refused before
+  numbering.
+- **Put sites (G7).** An unused unit returns at P1 (refused grant), P2 and P3
+  (`hfs_inode_get`), P4 (`hfs_inode_get_fail`), P5 (`hfs_evict_inode`, never
+  `hfs_free_inode`, which only WARNs), P6 and P7 (`hfs_description_discard`),
+  P8 (a capture's losing candidate), P9 and P10 (`hfs_session_free`), and P11
+  (a flush refused before numbering gives it back). A used unit returns with
+  its request at `hfs_retire` or `hfs_session_free`.
+- **The claim window (G11, D11).** `nr_requests + window_units` never
+  exceeds `HFS_CLAIM_WINDOW` (48) on a controlled session. A unit charge
+  needs room for its units plus its grant's own request, every other
+  numbering one slot (an ordinary call retires its own session once and then
+  fails ENOSPC; a dirty earmark fails ENOSPC at once, never EAGAIN and with no
+  `hfs_retire` in fault context), and a prepaid cleanup's numbering moves its
+  unit's slot. The host keeps one claim more (its bridge snapshot owner), so
+  `hfs-runtime-prep` refuses a domain window below 49; zq3's is 52.
+- **The overflow pool (D1, D2).** `hfs_controlled_bind_super` creates one
+  ordinary package per mount (`session->cleanup_overflow`, 17 slots and
+  3 Received). A cleanup package that is full borrows one child from it
+  (gap resolution, a second uncertain exchange, a Received copy). It is never
+  a request, holds no window slot and closes at `hfs_session_free`.
+- **The floor.** Per mount 128 ordinary slots and 25 ordinary Received slots
+  (w54 table above); two terminal mounts need reservations ≥ 512 and received
+  ≥ 100, and `runtimeprep` 171 MiB of ordinary bytes per mount. The
+  admission spec's four-mount positive was raised to 2048/512 (D15).
+- **Terminal close.** The terminal inventory accepts the idle overflow pool
+  and the unused PROCESS_EXIT unit of a process that never exited as known
+  owners (closing refuses its PROCESS_EXIT; the unit returns at
+  `hfs_session_free`).
+
+Tests: controlled_received's `et4_test.inc` (unit charge, T13, closed
+results for D8, admission matrix, T2, put sites), `--scenario cleanup` (T1,
+T8), `--scenario window` (T12, real `controlledvalidation` with zq3's
+Providers), `--scenario blocked-retire` (T3) and `--scenario
+unclear-cleanup` (T5, the unit inside the uncertain request); `capture` (P8
+race); `view --pressure` (P4, P5); `provision-slot-floor` and runtimeprep
+(T10). The harness's default ordinary budget rose from 256 to 512 MiB: two
+mounts' pools and units no longer fit 256 MiB beside the dirty scenario's
+two leases. See the
+[harness README](tests/controlled_received/README.md#prepaid-cleanup-units-and-the-claim-window-et4-kt4)
+for what each checks and what is not covered.
+
+The next candidate needs the guest kernel (0003, 0005) and `hfs-runtime-prep`
+rebuilt; the daemon, the exporter and the window are unchanged unless the
+window's generation reruns `runtimeprep`.
 

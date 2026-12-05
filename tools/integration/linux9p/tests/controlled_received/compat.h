@@ -29,7 +29,7 @@ struct list_head { struct list_head *next, *prev; };
 struct kref { atomic_int refcount; };
 typedef struct { int unused; } wait_queue_head_t;
 struct workqueue_struct;
-struct work_struct { void (*function)(struct work_struct *); bool queued; bool running; struct workqueue_struct *queue; };
+struct work_struct { void (*function)(struct work_struct *); bool queued; struct workqueue_struct *queue; };
 struct delayed_work { struct work_struct work; };
 struct workqueue_struct { struct work_struct *pending[32]; unsigned count; };
 #define INIT_WORK(work,fn) (*(work)=(struct work_struct){.function=(fn)})
@@ -56,7 +56,9 @@ extern struct task_struct primitive_current_task;
 #define PF_KTHREAD 1U
 #define task_tgid(task) ((task)->pid)
 static inline struct pid *get_pid(struct pid *pid) { pid->refs++;return pid; }
-static inline void put_pid(struct pid *pid) { assert(pid->refs>0);pid->refs--; }
+/* As the kernel's, put_pid(NULL) is a no-op (hfs_capture_owned's fail path
+ * after a refused PROCESS_EXIT unit, before the candidate has a pid). */
+static inline void put_pid(struct pid *pid) { if(!pid)return;assert(pid->refs>0);pid->refs--; }
 struct cred;
 struct device;
 struct user_namespace;
@@ -66,12 +68,18 @@ struct dentry;
 struct super_block { void *s_fs_info; dev_t s_dev; struct user_namespace *s_user_ns;
  unsigned long s_magic; const struct super_operations *s_op; long long s_maxbytes;
  unsigned long s_blocksize; unsigned char s_blocksize_bits; u32 s_time_gran; struct dentry *s_root; };
-struct inode { struct address_space *i_mapping; struct super_block *i_sb; int refs; unsigned short i_mode; };
-struct file { struct inode *inode; void *private_data; };
-struct vm_area_struct { struct file *vm_file; };
 /* nrpages: wj4, hfs_view_unmark_idle_locked keeps a mark while it is not 0
  * (always 0 here: the fixture has no page cache). */
 struct address_space { bool exiting; const struct address_space_operations *a_ops; unsigned long nrpages; };
+/* et4 (kt4): i_state..i_data are the fields the actual hfs_inode_get,
+ * hfs_inode_get_fail and hfs_evict_inode use (inode.inc, et4_test.inc). */
+struct inode_operations;
+struct file_operations;
+struct inode { struct address_space *i_mapping; struct super_block *i_sb; int refs; unsigned short i_mode;
+ unsigned long i_state; spinlock_t i_lock; unsigned long i_ino; const struct inode_operations *i_op;
+ const struct file_operations *i_fop; struct address_space i_data; };
+struct file { struct inode *inode; void *private_data; };
+struct vm_area_struct { struct file *vm_file; };
 struct page { bool locked,compound,anon,marker,uptodate,mapped,writeback,pinned,dirty; void *private; int refs;u8 data[4096]; };
 struct folio { struct page page; struct address_space *mapping; };
 struct device { unsigned references; bool registered; const char *name; };
@@ -110,7 +118,16 @@ extern void primitive_after_mutex_unlock(struct mutex *);
 #define test_and_set_bit(n,p) ((__atomic_fetch_or((p),1UL<<(n),__ATOMIC_SEQ_CST)>>(n))&1UL)
 /* hfs_mmap_fail also marks hfs_session_block's bit (1a4). */
 #define set_bit(n,p) ((void)__atomic_fetch_or((p),1UL<<(n),__ATOMIC_SEQ_CST))
-#define WARN_ON_ONCE(p) ((p)?(fprintf(stderr,"unexpected WARN %s\n",#p),abort(),1):0)
+/* Any WARN fails the run (primitive_warn aborts), except where a test sets
+ * primitive_warn_expected to count one it requires (et4: hfs_free_inode's
+ * leaked-unit WARN, M34). */
+extern void primitive_warn(const char *);
+#define WARN_ON_ONCE(p) ((p)?(primitive_warn(#p),1):0)
+/* et4 (M34): set while a test runs an RCU callback (hfs_free_inode); no
+ * mutex may be taken then (primitive_mutex_lock asserts it). */
+extern bool primitive_in_rcu;
+/* et4: hfs_call_unit's missing-unit WARN (G10) fails the run like any WARN. */
+#define WARN_ONCE(p,...) ((p)?(fprintf(stderr,"unexpected WARN " __VA_ARGS__),abort(),1):0)
 #define EXPORT_SYMBOL_GPL(name)
 #define __init
 #define late_initcall(name)

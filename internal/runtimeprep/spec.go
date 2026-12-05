@@ -89,7 +89,7 @@ type PinnedExecutable struct {
 }
 
 // validateSpec checks generator-owned invariants, including the guest slot
-// and byte floors (guestfloor.go). Runtime-owned config rules are checked separately by
+// and byte floors and the host claim window (guestfloor.go). Runtime-owned config rules are checked separately by
 // the actual runtime validation (see validate_*.go).
 func validateSpec(s Spec) (ed25519.PublicKey, error) {
 	if s.Version != SpecVersion || !runIDPattern.MatchString(s.RunID) {
@@ -123,6 +123,12 @@ func validateSpec(s Spec) (ed25519.PublicKey, error) {
 	// it, and a too-small byte budget only at mount (zq3-r3 failed there).
 	// Refuse both here first.
 	if err := checkGuestFloor(s.Budget.Guest, sessionCount); err != nil {
+		return nil, err
+	}
+	// et4: the runtime accepts any Providers window of at least one claim,
+	// but below the guest's claim window plus one a prepaid cleanup could
+	// meet the host's NoSpace and block the mount.
+	if err := checkClaimWindow(s.Providers); err != nil {
 		return nil, err
 	}
 	return ed25519.PublicKey(operator), nil

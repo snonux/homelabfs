@@ -163,6 +163,10 @@ static __attribute__((format(printf, 1, 2))) void fixture_warn(const char *forma
    warnings++;
 }
 #define pr_warn fixture_warn
+/* et4: the claim-window line and the missing-unit WARN (G10), which no
+ * session here can reach (none prepays cleanups). */
+#define pr_info_ratelimited fixture_warn
+#define WARN_ONCE(x, ...) ((x) ? (fixture_warn(__VA_ARGS__), assert(!(x)), 1) : 0)
 static u8 allocation_frame[HFS_HEADER_SIZE + HFS_CHUNK_MAX];
 static u32 allocation_frame_len;
 static void usleep_range(unsigned int a, unsigned int b) {
@@ -252,13 +256,10 @@ static void hfs_session_block(struct hfs_session *session, const char *reason,
    WRITE_ONCE(session->blocked, true);
    hfs_session_stop_wake(session);
 }
-/* No fixture session uses the controlled-local provider (the real test is
- * session->provider == &hfs_controlled_provider); hfs_controlled.h declares
- * this only for CONFIG_9P_FS_HOMELABFS_CONTROLLED builds. */
-static bool hfs_controlled_owns(struct hfs_session *session) {
-   (void)session;
-   return false;
-}
+/* No fixture session uses the controlled-local provider: since et4,
+ * hfs_controlled.h's stub hfs_controlled_owns (false without
+ * CONFIG_9P_FS_HOMELABFS_CONTROLLED) says so, so no session here charges
+ * cleanup units or keeps a claim window. */
 static void hfs_mmap_progress(struct hfs_session *s) {
    (void)s;
 }

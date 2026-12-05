@@ -90,6 +90,12 @@ static void hfs_evict_inode(struct inode *inode);
 static void hfs_forget_work(struct work_struct *work);
 static bool test_queue_forget(struct work_struct *work);
 #define iget_failed(i) hfs_evict_inode(i)
+/* et4: the FORGET unit a forget record holds. hfs_inode_get_fail (P4) and
+ * hfs_evict_inode (P5) put an unused one; a queued FORGET carries it to the
+ * worker. The put is a counted fixture (the real one takes session->lock). */
+struct hfs_cleanup_unit { unsigned int serial; };
+static unsigned int unit_puts;
+static void hfs_cleanup_reserve_put(struct hfs_cleanup_unit *unit) { if(unit){unit_puts++;free(unit);} }
 #define INIT_WORK(w,f) ((void)(w),(void)(f))
 #define queue_work(q,w) ((void)(q),test_queue_forget(w))
 #define clear_inode(i) ((void)(i))

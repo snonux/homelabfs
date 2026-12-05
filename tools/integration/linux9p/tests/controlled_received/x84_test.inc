@@ -63,36 +63,36 @@ static void x84_decision_matrix(void) {
  assert(!hfs_cleanup_opcode("ROOT")&&!hfs_cleanup_opcode("GETATTR")&&!hfs_cleanup_opcode("DRAIN_WRITE"));
  /* No fence: the unchanged request admission. */
  mutex_lock(&s.lock);
- assert(!hfs_call_admit_locked(&s,false,false,&me,&wait)&&!wait);
- s.blocked=true;assert(hfs_call_admit_locked(&s,false,false,&me,&wait)==-EHOSTDOWN&&!wait);
- assert(!hfs_call_admit_locked(&s,true,true,&me,&wait)&&!wait);s.blocked=false;
+ assert(!hfs_call_admit_locked(&s,false,false,false,&me,&wait)&&!wait);
+ s.blocked=true;assert(hfs_call_admit_locked(&s,false,false,false,&me,&wait)==-EHOSTDOWN&&!wait);
+ assert(!hfs_call_admit_locked(&s,true,true,false,&me,&wait)&&!wait);s.blocked=false;
  /* An ordinary owner mid-ALLOCATE: every caller waits. */
  s.allocation_pending=&owner;
- assert(hfs_call_admit_locked(&s,false,false,&me,&wait)==-EAGAIN&&wait);
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&wait);
+ assert(hfs_call_admit_locked(&s,false,false,false,&me,&wait)==-EAGAIN&&wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&wait);
  /* An earmark: only cleanup waits; ordinary callers may hold VFS locks. */
  owner.earmarked=true;
- assert(hfs_call_admit_locked(&s,false,false,&me,&wait)==-EAGAIN&&!wait);
- assert(hfs_call_admit_locked(&s,true,false,&me,&wait)==-EAGAIN&&!wait);
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&wait);
+ assert(hfs_call_admit_locked(&s,false,false,false,&me,&wait)==-EAGAIN&&!wait);
+ assert(hfs_call_admit_locked(&s,true,false,false,&me,&wait)==-EAGAIN&&!wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&wait);
  owner.earmarked=false;
  /* Uncertain, failed or closing: nothing clears the fence, refuse at once. */
  s.allocation_uncertain=true;
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&!wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&!wait);
  s.allocation_uncertain=false;owner.allocation_failed=true;
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&!wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&!wait);
  owner.allocation_failed=false;s.closing=true;
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&!wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&!wait);
  s.closing=false;s.allocation_pending=NULL;
  /* FIFO: with the fence free only the queue head may number; the others
   * (queued or new, ordinary or cleanup) wait behind it. */
  list_add_tail(&head.list,&s.allocation_waiters);
- assert(hfs_call_admit_locked(&s,false,false,&me,&wait)==-EAGAIN&&wait);
+ assert(hfs_call_admit_locked(&s,false,false,false,&me,&wait)==-EAGAIN&&wait);
  list_add_tail(&me.list,&s.allocation_waiters);
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&wait);
- assert(!hfs_call_admit_locked(&s,true,true,&head,&wait)&&!wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&wait);
+ assert(!hfs_call_admit_locked(&s,true,true,false,&head,&wait)&&!wait);
  s.closing=true;
- assert(hfs_call_admit_locked(&s,true,true,&me,&wait)==-EAGAIN&&!wait);
+ assert(hfs_call_admit_locked(&s,true,true,false,&me,&wait)==-EAGAIN&&!wait);
  mutex_unlock(&s.lock);
  assert(!pthread_mutex_destroy(&s.lock.native));
 }
@@ -103,7 +103,7 @@ static void x84_bounded_wait(void) {
  /* Waits until the owner clears, then admits as queue head. */
  unsigned long start=jiffies;
  x84_clear_start(&c,&s,&owner,40,false);
- assert(!hfs_call_admit(&s,true,true,&me,start+msecs_to_jiffies(HFS_ALLOCATION_WAIT_MS)));
+ assert(!hfs_call_admit(&s,true,true,false,&me,start+msecs_to_jiffies(HFS_ALLOCATION_WAIT_MS)));
  assert(atomic_load(&c.cleared)&&jiffies-start>=40);
  x84_clear_join(&c);
  assert(s.allocation_waiters.next==&me.list);
@@ -111,11 +111,11 @@ static void x84_bounded_wait(void) {
  /* At the deadline the old -EAGAIN comes back, the fence stays and the
   * waiter has left the queue. */
  s.allocation_pending=&owner;
- assert(hfs_call_admit(&s,true,true,&me,jiffies)==-EAGAIN&&s.allocation_pending==&owner);
+ assert(hfs_call_admit(&s,true,true,false,&me,jiffies)==-EAGAIN&&s.allocation_pending==&owner);
  assert(list_empty(&s.allocation_waiters));
  /* A truly uncertain allocation refuses without waiting. */
  s.allocation_uncertain=true;start=jiffies;
- assert(hfs_call_admit(&s,true,true,&me,start+msecs_to_jiffies(HFS_ALLOCATION_WAIT_MS))==-EAGAIN);
+ assert(hfs_call_admit(&s,true,true,false,&me,start+msecs_to_jiffies(HFS_ALLOCATION_WAIT_MS))==-EAGAIN);
  assert(jiffies-start<1000&&list_empty(&s.allocation_waiters));
  assert(!pthread_mutex_destroy(&s.lock.native));
 }
@@ -142,7 +142,7 @@ static void x84_failed_allocation(void) {
  struct x84_failing_owner o={&s,&owner,40,0};
  unsigned long start=jiffies;
  assert(!pthread_create(&thread,NULL,x84_fail_allocate,&o));
- assert(hfs_call_admit(&s,true,true,&me,start+msecs_to_jiffies(5000))==-EAGAIN);
+ assert(hfs_call_admit(&s,true,true,false,&me,start+msecs_to_jiffies(5000))==-EAGAIN);
  assert(!pthread_join(thread,NULL));
  assert(o.err&&owner.allocation_failed&&!owner.allocating&&s.allocation_pending==&owner);
  assert(jiffies-start<2000&&list_empty(&s.allocation_waiters));
@@ -151,23 +151,30 @@ static void x84_failed_allocation(void) {
 }
 
 /* A description the unchanged hfs_release can encode: any cap JSON will do,
- * the release ends locally before the host would judge it. */
+ * the release ends locally before the host would judge it. et4: it carries
+ * its prepaid RELEASE unit, as hfs_description_prepare charges it, so the
+ * release takes the prepaid path. */
 static struct hfs_description *x84_description(struct fixture_session *f) {
  struct hfs_description *d=calloc(1,sizeof(*d));struct hfs_cap *cap=calloc(1,sizeof(*cap));
  struct hfs_cred *issuer=calloc(1,sizeof(*issuer));assert(d&&cap&&issuer);
  const char *json="{\"kind\":\"DESCRIPTION\"}";
  assert(!hfs_json_parse(json,strlen(json),&cap->json));
  *issuer=f->credential;INIT_LIST_HEAD(&d->list);d->cap=cap;d->issuer=issuer;
+ assert(!hfs_cleanup_reserve_new(f->session,1,&d->release_unit)&&d->release_unit);
  return d;
 }
 
 /* Before x84: -EAGAIN at once and a blocked session. Now hfs_release waits
  * for the concurrent owner and reaches its own numbering, where the injected
- * allocation failure stops it without any claim, cell or native byte. */
+ * allocation failure stops it without any claim, cell or native byte.
+ * et4: the failure (the request record's allocation) is before numbering,
+ * so the prepaid unit stays with the description and the window is
+ * unchanged; it is returned with the description later. */
 static void x84_release_waits(struct fixture_session *f) {
  struct hfs_session *s=f->session;struct hfs_request owner={.session=s};struct x84_clearer c;
  struct inode inode={.i_sb=&f->super};struct file file={.inode=&inode,.private_data=x84_description(f)};
- u64 claim=s->next_claim,cell=s->next_cell;unsigned long start=jiffies;
+ struct hfs_description *d=file.private_data;struct hfs_cleanup_unit *unit=d->release_unit;
+ u64 claim=s->next_claim,cell=s->next_cell;u32 units=s->window_units;unsigned long start=jiffies;
  x84_clear_start(&c,s,&owner,50,true);
  int err=hfs_release(&inode,&file);
  assert(atomic_load(&c.cleared)&&jiffies-start>=50);
@@ -175,6 +182,7 @@ static void x84_release_waits(struct fixture_session *f) {
  assert(err==-ENOMEM&&s->blocked&&file.private_data);
  assert(s->next_claim==claim&&s->next_cell==cell&&!s->allocation_pending);
  assert(list_empty(&s->allocation_waiters));
+ assert(d->release_unit==unit&&s->window_units==units);
 }
 
 /* A foreign fence set between hfs_call's two admission checks (injected in
@@ -187,16 +195,20 @@ static struct hfs_request x84_inject_owner;
 static struct hfs_session *x84_inject_session;
 static unsigned x84_inject_fired;
 static void x84_inject_fence(size_t length) {
- if(length!=HFS_BODY_MAX||x84_inject_fired)return;
+ /* et4: a cleanup request's payload buffer is the cleanup profile's. */
+ if(length!=HFS_CLEANUP_PAYLOAD_MAX||x84_inject_fired)return;
  x84_inject_fired++;
  x84_inject_owner.session=x84_inject_session;
  x84_inject_session->allocation_pending=&x84_inject_owner; /* the caller holds no lock here */
  x84_clear_thread(&x84_inject_clearer,x84_inject_session,40,true);
 }
+/* et4: the retry keeps the unit (it is of no use to the fence owner), and
+ * no fresh lane charge is taken or dropped on the way. */
 static void x84_release_retries(struct fixture_session *f) {
  struct hfs_session *s=f->session;
  struct inode inode={.i_sb=&f->super};struct file file={.inode=&inode,.private_data=x84_description(f)};
- u64 claim=s->next_claim,cell=s->next_cell;
+ struct hfs_description *d=file.private_data;struct hfs_cleanup_unit *unit=d->release_unit;
+ u64 claim=s->next_claim,cell=s->next_cell,bytes=hfs_controlled_ordinary_used;u32 units=s->window_units,credits=hfs_controlled_nr_credits;
  x84_inject_session=s;x84_allocation_hook=x84_inject_fence;
  int err=hfs_release(&inode,&file);
  x84_allocation_hook=NULL;
@@ -204,6 +216,8 @@ static void x84_release_retries(struct fixture_session *f) {
  x84_clear_join(&x84_inject_clearer);
  assert(err==-ENOMEM&&s->next_claim==claim&&s->next_cell==cell&&!s->allocation_pending);
  assert(list_empty(&s->allocation_waiters));
+ assert(d->release_unit==unit&&s->window_units==units);
+ assert(hfs_controlled_nr_credits==credits&&hfs_controlled_ordinary_used==bytes);
 }
 
 /* A still-uncertain allocation keeps the old refusal: immediate -EAGAIN and
@@ -211,12 +225,14 @@ static void x84_release_retries(struct fixture_session *f) {
 static void x84_release_uncertain(struct fixture_session *f) {
  struct hfs_session *s=f->session;struct hfs_request owner={.session=s};
  struct inode inode={.i_sb=&f->super};struct file file={.inode=&inode,.private_data=x84_description(f)};
- u64 claim=s->next_claim,cell=s->next_cell;
+ struct hfs_description *d=file.private_data;struct hfs_cleanup_unit *unit=d->release_unit;
+ u64 claim=s->next_claim,cell=s->next_cell;u32 units=s->window_units;
  s->allocation_pending=&owner;s->allocation_uncertain=true;
  unsigned long start=jiffies;
  assert(hfs_release(&inode,&file)==-EAGAIN&&jiffies-start<1000);
  assert(s->blocked&&file.private_data&&s->allocation_pending==&owner);
  assert(s->next_claim==claim&&s->next_cell==cell);
+ assert(d->release_unit==unit&&s->window_units==units); /* et4: kept before numbering */
 }
 
 /* Task 194 asks whether the guest can send DESCRIPTION_CLOSE for a process

@@ -369,10 +369,12 @@ subprocess.run([str(out/'installer-test'), str(out/'fixture.json'), 'budget-refu
                check=True, timeout=120)
 funded_input = copy.deepcopy(original_fixture)
 funded_input['provision']['payload']['budget']['control_bytes'] = 16 << 20
-# Its 32 reservations/received are also below the w54 slot floor (four
-# mounts need at most 760/120); fund those too.
-funded_input['provision']['payload']['budget']['reservations'] = 1024
-funded_input['provision']['payload']['budget']['received'] = 256
+# Its 32 reservations/received are also below the w54 slot floor; fund those
+# too. et4 (D15): four mounts now need 4 x 2 x 128 = 1024 reservations and
+# 4 x 2 x 25 = 200 received, so the old 1024/256 would sit exactly on the
+# floor and break with its next change; 2048/512 keeps a margin.
+funded_input['provision']['payload']['budget']['reservations'] = 2048
+funded_input['provision']['payload']['budget']['received'] = 512
 enrollments = [json.loads(bytes.fromhex(group['enrollment_bytes']))
                for group in original_fixture['provision']['payload']['groups']]
 funded_fixture = FixtureSigner().fixture(funded_input, enrollments)

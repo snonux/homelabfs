@@ -1022,21 +1022,24 @@ static bool test_queue_forget(struct work_struct *work)
  assert(nr_forgets_queued<ARRAY_SIZE(forgets_queued));
  forgets_queued[nr_forgets_queued++]=container_of(work,struct hfs_forget,work);return true;
 }
+/* et4: every seed holds its FORGET unit, as hfs_inode_get moves it there. */
 static struct hfs_inode_seed forget_seed(struct hfs_cap *cap)
 {
  struct hfs_forget *forget=calloc(1,sizeof(*forget));
  assert(forget);INIT_LIST_HEAD(&forget->list);forget->cap=cap;forget->count=1;
  forget->issuer=(struct hfs_cred *)(void *)cap; // an opaque non-NULL issuer
+ forget->unit=calloc(1,sizeof(*forget->unit));assert(forget->unit);
  return (struct hfs_inode_seed){.forget=forget,.cap=cap,.issuer=forget->issuer};
 }
-/* The queued FORGETs ran: each drops its record, balancing one lookup. */
+/* The queued FORGETs ran: each drops its record, balancing one lookup, and
+ * (et4) uses the unit the record carried to the worker. */
 static void forgets_sent(unsigned int expected)
 {
  assert(nr_forgets_queued==expected);
  for(unsigned int i=0;i<nr_forgets_queued;i++) {
   struct hfs_forget *forget=forgets_queued[i];
-  assert(forget->count==1 && forget->session==test_session && !forget->next);
-  list_del(&forget->list);free(forget);
+  assert(forget->count==1 && forget->session==test_session && !forget->next && forget->unit);
+  list_del(&forget->list);free(forget->unit);free(forget);
  }
  nr_forgets_queued=0;assert(list_empty(&test_session->forgets));
 }
@@ -1049,11 +1052,12 @@ static void retry_lookup_forget(void)
  // eviction sends its FORGET at once; nothing is freed unsent.
  seed=forget_seed(&cap);node.forget=seed.forget;node.inode.i_state=I_NEW;
  hfs_inode_get_fail(&node.inode,&seed,session,-HFS_ETARGET_MOVED);
- assert(!cap_frees && !cred_frees && !node.forget);forgets_sent(1);
- // Any other failure of a new inode drops the unlinked seed without FORGET.
+ assert(!cap_frees && !cred_frees && !node.forget && !unit_puts);forgets_sent(1);
+ // Any other failure of a new inode drops the unlinked seed without FORGET;
+ // et4 (P5): its eviction returns the unused unit.
  seed=forget_seed(&cap);node.forget=seed.forget;
  hfs_inode_get_fail(&node.inode,&seed,session,-ESTALE);
- assert(cap_frees==1 && cred_frees==1 && !nr_forgets_queued);
+ assert(cap_frees==1 && cred_frees==1 && !nr_forgets_queued && unit_puts==1);
  // An existing inode keeps the moved LOOKUP's record with its own; its
  // eviction sends both FORGETs: two lookups, two FORGETs.
  struct hfs_inode_seed first=forget_seed(&cap);
@@ -1062,12 +1066,19 @@ static void retry_lookup_forget(void)
  seed=forget_seed(&cap);
  hfs_inode_get_fail(&node.inode,&seed,session,-HFS_ETARGET_MOVED);
  assert(node.inode.refs==1 && node.forget==seed.forget && seed.forget->next==first.forget);
- assert(cap_frees==1 && !nr_forgets_queued);
+ assert(cap_frees==1 && !nr_forgets_queued && unit_puts==1);
  hfs_evict_inode(&node.inode);forgets_sent(2);
- // An existing inode's other failure frees the seed it never linked.
+ // An existing inode's other failure frees the seed it never linked;
+ // et4 (P4): with its unit.
  seed=forget_seed(&cap);node.inode.refs=1;
  hfs_inode_get_fail(&node.inode,&seed,session,-ESTALE);
- assert(!node.inode.refs && cap_frees==2 && cred_frees==2 && !nr_forgets_queued);
+ assert(!node.inode.refs && cap_frees==2 && cred_frees==2 && !nr_forgets_queued && unit_puts==2);
+ // et4 (P5): a ROOT record (count 0) sends no FORGET and holds no unit; an
+ // unlinked record evicted with count 0 returns its unit.
+ seed=forget_seed(&cap);seed.forget->count=0;node.forget=seed.forget;node.inode.i_state=0;
+ hfs_inode_link_forget(&node.inode,seed.forget,session);
+ hfs_evict_inode(&node.inode);
+ assert(!nr_forgets_queued && unit_puts==3 && cap_frees==3 && list_empty(&session->forgets));
 }
 /* hfs_reissue: only -HFS_ETARGET_MOVED is re-issued, until the deadline, a
  * failed transport or a fatal signal.

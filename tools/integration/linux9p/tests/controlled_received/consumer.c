@@ -78,19 +78,25 @@ bool queue_delayed_work(struct workqueue_struct *queue,struct delayed_work *work
  /* The test advances one explicitly selected timer/queue boundary at a time. */
  (void)delay;return queue_work(queue,&work->work);
 }
+static struct work_struct *primitive_running_work;
 bool cancel_delayed_work_sync(struct delayed_work *delayed) {
- struct work_struct *work=&delayed->work;assert(!work->running);
+ struct work_struct *work=&delayed->work;assert(primitive_running_work!=work);
  if(!work->queued)return false;
  struct workqueue_struct *queue=work->queue;unsigned i;
  for(i=0;i<queue->count;i++)if(queue->pending[i]==work)break;
  assert(i<queue->count);memmove(queue->pending+i,queue->pending+i+1,(queue->count-i-1)*sizeof(queue->pending[0]));
  queue->count--;work->queued=false;work->queue=NULL;return true;
 }
+/* et4 (kt4 round 2): as a kernel worker, the step never touches the work
+ * after its function returns, since the function may free it (FORGET's
+ * hfs_forget_work frees its record); the running work is noted here, not
+ * in the work. */
 static bool primitive_step_queue(struct workqueue_struct *queue) {
  if(!queue||!queue->count)return false;
- struct work_struct *work=queue->pending[0];assert(work->queued&&work->queue==queue&&!work->running);
+ struct work_struct *work=queue->pending[0];assert(work->queued&&work->queue==queue&&primitive_running_work!=work);
  memmove(queue->pending,queue->pending+1,(--queue->count)*sizeof(queue->pending[0]));
- work->queued=false;work->queue=NULL;work->running=true;work->function(work);work->running=false;return true;
+ work->queued=false;work->queue=NULL;
+ struct work_struct *outer=primitive_running_work;primitive_running_work=work;work->function(work);primitive_running_work=outer;return true;
 }
 void flush_workqueue(struct workqueue_struct *queue) {
  unsigned steps=0;while(primitive_step_queue(queue))assert(++steps<=128);
@@ -249,7 +255,15 @@ static int busy_retire_err;
 static void *busy_retire_round(void *arg) {
  busy_retire_self=true;busy_retire_err=hfs_retire(arg);return NULL;
 }
+/* et4 (kt4): compat.h's WARN_ON_ONCE and RCU-callback flag. */
+bool primitive_in_rcu,primitive_warn_expected;
+unsigned primitive_warns;
+void primitive_warn(const char *what) {
+ if(primitive_warn_expected){primitive_warns++;fprintf(stderr,"expected WARN %s\n",what);return;}
+ fprintf(stderr,"unexpected WARN %s\n",what);abort();
+}
 void primitive_mutex_lock(struct mutex *lock) {
+ assert(!primitive_in_rcu); /* et4 (M34): never a mutex in an RCU callback */
  bool target=busy_retire_session&&lock==&busy_retire_session->retirement;
  if(target&&!busy_retire_self&&atomic_load(&busy_retire_state)==1){
   atomic_store(&busy_retire_state,2);
@@ -270,6 +284,19 @@ static bool clock_split;
 static char fault_operation[32];
 static unsigned fault_mode;
 static bool fault_reply;
+/* et4 (kt4): the op of the last exchange this consumer sent (the sleep
+ * hook's guard); et4_query_again answers every QUERY's first FETCH with one
+ * local AGAIN (the nested races and T4's chain); et4_rewrite_mode (T7's
+ * REPLY_CAP) replaces the next QUERY reply's body: "pad" pads it with
+ * spaces to et4_rewrite_size bytes, "data" gives a TERMINAL result a
+ * non-empty data field and its matching id. */
+static char et4_last_send[32];
+static bool et4_track_sends,et4_query_again;
+static char et4_rewrite_mode[8];
+static u32 et4_rewrite_size;
+static u64 et4_rewrite_cell;
+static unsigned et4_rewrites;
+static bool et4_rewrite(unsigned index,u64 cell,void *reply,u32 *reply_len,u32 capacity);
 static size_t fault_scratch, pending_scratch;
 /* 964 busy fixed tag: BUSY_TAG arms local -EBUSY results from the idle wait
  * of one client's control tag 65533; native_exchanges proves none was sent. */
@@ -295,8 +322,12 @@ static bool again_take(const char *operation) {
 }
 /* x84: observes allocations without failing them (x84_test.inc). */
 static void (*x84_allocation_hook)(size_t);
+/* et4 (kt4): a second observer for et4_test.inc (allocation sizes during a
+ * call, and a one-shot nested call forced at one allocation). */
+static void (*et4_allocation_hook)(size_t);
 bool primitive_allocation_size_failure(size_t length) {
  if(x84_allocation_hook)x84_allocation_hook(length);
+ if(et4_allocation_hook)et4_allocation_hook(length);
  if(fault_scratch&&length==fault_scratch){fault_scratch=0;return true;}return false;
 }
 static char *read_line(void) { char *line=NULL;size_t cap=0;ssize_t n=getline(&line,&cap,stdin);assert(n>0);if(line[n-1]=='\n')line[n-1]=0;return line; }
@@ -341,6 +372,22 @@ static int primitive_rpc_exchange(struct p9_client *client,u16 tag,u8 op,u8 chan
    char operation[32];assert(hfs_json_string(original,hfs_json_field(original,0,"op"),operation,sizeof(operation))>=0);hfs_json_free(original);
    if(!strcmp(operation,fault_operation)){unsigned mode=fault_mode;fault_mode=0;if(mode==1)return -EIO;if(mode==2)fault_reply=true;else pending_scratch=!strcmp(operation,"RETIRE")?HFS_BODY_MAX:HFS_VIEW_BODY_MAX;}
   }
+  if(et4_track_sends||et4_query_again||et4_rewrite_mode[0]){
+   /* et4: note the op; arm T4's QUERY AGAIN and T7's reply rewrite. Only
+    * while an et4 case asks for it: the parse allocates, and other cases
+    * count allocations (hfs_test_alloc_fail). */
+   const void *body=NULL;u32 total=0,body_len=0;u8 hash[32];struct hfs_json *original=NULL;
+   et4_last_send[0]=0;
+   if(!hfs_frame_decode_version(4,request,request_len,1,&(*fixtures[index].session).enrollment.session,cell,chunk,&total,hash,&body,&body_len)&&
+      !chunk&&total==body_len&&!hfs_json_parse(body,body_len,&original)){
+    if(hfs_json_string(original,hfs_json_field(original,0,"op"),et4_last_send,sizeof(et4_last_send))<0)et4_last_send[0]=0;
+    hfs_json_free(original);
+   }
+   if(!strcmp(et4_last_send,"QUERY")){
+    if(et4_query_again){again_armed=true;again_cell=cell;again_remaining=1;}
+    if(et4_rewrite_mode[0])et4_rewrite_cell=cell;
+   }
+  }
   if(again_ops_left&&!again_armed){
    const void *body=NULL;u32 total=0,body_len=0;u8 hash[32];struct hfs_json *original=NULL;char operation[32];
    assert(!hfs_frame_decode_version(4,request,request_len,1,&(*fixtures[index].session).enrollment.session,cell,chunk,&total,hash,&body,&body_len));
@@ -352,6 +399,7 @@ static int primitive_rpc_exchange(struct p9_client *client,u16 tag,u8 op,u8 chan
   err=_send(carrier,index,tag,request,request_len);if(err){fprintf(stderr,"actual native SEND error %d tag%u cell%llu\n",err,tag,cell);return -err;}assert(*reply_len>=1);*(u8 *)reply=1;*reply_len=1;return 0;}
  assert(op==2&&*reply_len>1);
  if(again_armed&&cell==again_cell){if(again_remaining){again_remaining--;again_injected++;*(u8 *)reply=2;*reply_len=1;return 0;}again_armed=false;}
+ u32 et4_capacity=*reply_len-1;
  size_t length=0;err=_fetch(carrier,index,cell,chunk,channel,(u8 *)reply+1,*reply_len-1,&length);
  if(err==EAGAIN){*(u8 *)reply=2;*reply_len=1;return 0;}
  /* bh4: a FETCH of a cell the host will never answer (EIO, z54) is the
@@ -360,7 +408,9 @@ static int primitive_rpc_exchange(struct p9_client *client,u16 tag,u8 op,u8 chan
   * deliberately: other FETCH errors (ESTALE, EACCES, ...) keep returning the
   * errno directly, as before bh4. */
  if(err==EIO){*(u8 *)reply=4;_put((u8 *)reply+1,_error_reason(err),2);*reply_len=3;return 0;}
- if(err){fprintf(stderr,"actual native FETCH error %d cell%llu channel%u revoked%d pending%d\n",err,cell,channel,carrier->revoked,carrier->pending);return -err;}if(fault_reply){fault_reply=false;return -EIO;}if(pending_scratch){fault_scratch=pending_scratch;pending_scratch=0;}*(u8 *)reply=3;*reply_len=length+1;return 0;
+ if(err){fprintf(stderr,"actual native FETCH error %d cell%llu channel%u revoked%d pending%d\n",err,cell,channel,carrier->revoked,carrier->pending);return -err;}if(fault_reply){fault_reply=false;return -EIO;}if(pending_scratch){fault_scratch=pending_scratch;pending_scratch=0;}*(u8 *)reply=3;*reply_len=length+1;
+ if(et4_rewrite_mode[0]&&cell==et4_rewrite_cell&&!chunk)et4_rewrite(index,cell,reply,reply_len,et4_capacity);
+ return 0;
 }
 /* Actual net9p exchange body, with the native RPC/tag allocator substituted.
  * P9_NOTAG is a request for an allocated ordinary tag, never a wire tag.
@@ -414,6 +464,11 @@ static void nested_command(char *line) {
  nested_depth++;command(line);nested_depth--;current_command=saved;
  if(clock_split)__atomic_store_n(&primitive_nested_milliseconds,offset+(primitive_monotonic_milliseconds()-start),__ATOMIC_RELAXED);
 }
+/* et4 (kt4): et4_sleep_hook runs a nested call in the sleeping one's QUERY
+ * poll (et4_test.inc, T4/T9 and the interleavings): only while the last
+ * exchange this thread sent was a QUERY, so the sleeper's allocation fence
+ * is already clear. */
+static void (*et4_sleep_hook)(void);
 /* aq4: one pass of lib9p's poll worker (_wait_worker_cb's loop body, with the
  * real _wait_step), run on this thread in a nested command's yields while
  * POLL_WORKER is on. main() joins the real worker because its pread/pwrite
@@ -441,6 +496,7 @@ static void poll_worker_pass(void) {
 }
 void primitive_sleep(unsigned long lower,unsigned long upper) {
  poll_worker_pass();
+ if(et4_sleep_hook&&!strcmp(et4_last_send,"QUERY")){void (*hook)(void)=et4_sleep_hook;et4_sleep_hook=NULL;hook();}
  (void)upper;printf("Y %u\n",current_command);fflush(stdout);
  for(;;){char *line=read_line();if(!strcmp(line,"CONTINUE")){free(line);break;}nested_command(line);free(line);}
  usleep(lower);
@@ -477,6 +533,8 @@ static void fixture_set_current(struct fixture_session *f) {
  primitive_current_cred=primitive_real_cred=&f->native_cred;
 }
 #include "x84_test.inc"
+/* et4: et4_test.inc, after slot_command (it reuses the 8r4 watch). */
+static void et4_regressions(struct fixture_session *f);
 static void session_init(unsigned i) {
  struct fixture_session *f=&fixtures[i];
  f->session=calloc(1,sizeof(*f->session));f->client=calloc(1,sizeof(*f->client));assert(f->session&&f->client);
@@ -514,14 +572,16 @@ static void session_init(unsigned i) {
  hello_parse=hello_data=hello_tokens=hello_candidate=NULL;
  w54_regressions(f,!i);
  f->super=(struct super_block){.s_fs_info=s,.s_dev=1000+i,.s_user_ns=&init_user_ns};
- /* Floor unit: bind_super charges exactly its 2|3 progress lane packages. */
+ /* Floor unit: bind_super charges exactly its 2|3 progress lane packages
+  * and (et4) the ordinary cleanup overflow pool, one 17-credit package. */
  bool terminal=s->enrollment.protocol_features==HFS_TERMINAL_FEATURES;
  struct floor_mark lanes=floor_mark(s);
  assert(!hfs_controlled_bind_super(s,&f->super));
  {
   struct floor_mark bound=floor_mark(s);
-  assert(bound.control-lanes.control==(terminal?3U:2U)*(1U+HFS_COMPLETION_SLOTS)&&bound.ordinary==lanes.ordinary);
-  assert(bound.control_received-lanes.control_received==HFS_MMAP_EVENTS_MAX+3U+2U+terminal&&bound.ordinary_received==lanes.ordinary_received);
+  assert(bound.control-lanes.control==(terminal?3U:2U)*(1U+HFS_COMPLETION_SLOTS)&&bound.ordinary-lanes.ordinary==1U+HFS_COMPLETION_SLOTS);
+  assert(bound.control_received-lanes.control_received==HFS_MMAP_EVENTS_MAX+3U+2U+terminal&&bound.ordinary_received-lanes.ordinary_received==HFS_COMPLETION_RECEIVED);
+  assert(s->cleanup_overflow&&hfs_completion_idle(s->cleanup_overflow)&&!s->cleanup_overflow->control&&s->cleanup_overflow->slot_limit==HFS_COMPLETION_SLOTS);
  }
  {
   struct hfs_session profile={0};const char *ops[]={"DESCRIPTION_CLOSE","DESCRIPTION_RELEASE","FORGET","PROCESS_EXIT"};
@@ -533,6 +593,7 @@ static void session_init(unsigned i) {
   }
  }
  if(!i)x84_admission_regression(f);
+ if(!i)et4_regressions(f);
  accounting_regression(s);
  uuid_t user_namespace;u8 map[32];assert(!s->provider->map(s,&f->native_cred,&init_user_ns,&user_namespace,map));
  assert(uuid_equal(&user_namespace,&f->credential.user_namespace)&&!memcmp(map,f->credential.idmap_hash,32));
@@ -769,10 +830,14 @@ static struct hfs_cred *slot_issuer(struct fixture_session *f) {
 }
 /* 8r4: hold the last reply's PATH grant as hfs_lookup, hfs_create and
  * hfs_namespace_install do: one parse for the dentry's d_fsdata and one for
- * the inode's forget record, both children of that request's package. */
+ * the inode's forget record, both children of that request's package.
+ * et4: the forget record also holds the FORGET's prepaid unit, as
+ * hfs_inode_get moves it there (charged here after the reply, which the
+ * lane accounting does not distinguish from before the LOOKUP). */
 static void slot_token(struct fixture_session *f,unsigned n) {
  assert(n<ARRAY_SIZE(f->tokens)&&!f->tokens[n]&&!f->dentries[n]&&f->ordinary_result);
  struct hfs_forget *forget=kzalloc(sizeof(*forget),GFP_KERNEL);assert(forget);
+ assert(!hfs_cleanup_reserve_new(f->session,1,&forget->unit)&&forget->unit);
  assert(!hfs_reply_cap(f->session,f->ordinary_result,"PATH",&f->dentries[n]));
  assert(!hfs_reply_cap(f->session,f->ordinary_result,"PATH",&forget->cap));
  forget->session=f->session;forget->count=1;forget->issuer=slot_issuer(f);
@@ -921,6 +986,7 @@ static bool slot_command(struct fixture_session *f,const char *operation,unsigne
  }else return false;
  done(id,err,NULL,0);return true;
 }
+#include "et4_test.inc"
 static void command(char *line) {
  char operation[32];unsigned id,index;int consumed=0;
  assert(sscanf(line,"%31s %u %u %n",operation,&id,&index,&consumed)>=3&&index<(getenv("HFS_C6_BACKEND_ONLY")?carrier->session_count:hfs_controlled_registry->nr_mounts));
@@ -1381,32 +1447,29 @@ static void command(char *line) {
   assert(!hfs_capture(f->session,&init_user_ns,&f->cleanup_description->issuer));
   f->cleanup_forget=kzalloc(sizeof(*f->cleanup_forget),GFP_KERNEL);assert(f->cleanup_forget);
   f->cleanup_forget->session=f->session;f->cleanup_forget->count=1;
+  /* et4: the FORGET's unit, as hfs_inode_get moves it into the record; the
+   * description charged its two in hfs_description_prepare and the process
+   * its PROCESS_EXIT unit at its first hfs_capture. */
+  assert(!hfs_cleanup_reserve_new(f->session,1,&f->cleanup_forget->unit)&&f->cleanup_forget->unit);
+  assert(f->cleanup_description->close_unit&&f->cleanup_description->release_unit);
   assert(!hfs_reply_cap(f->session,f->ordinary_result,"PATH",&f->cleanup_forget->cap));
   assert(!hfs_capture(f->session,&init_user_ns,&f->cleanup_forget->issuer));
   list_add_tail(&f->cleanup_forget->list,&f->session->forgets);
   hfs_result_adopt(f->session,f->ordinary_result);done(id,0,NULL,0);return;
  }
  if(slot_command(f,operation,id,line+consumed))return;
- if(!strcmp(operation,"CALLERS_UNFUNDED")){
-  fflush(NULL);
-  for(unsigned op=0;op<4;op++){
-   pid_t child=fork();assert(child>=0);
-   if(!child){
-    struct hfs_session *s=f->session;u64 claim=s->next_claim,cell=s->next_cell,ordinary=hfs_controlled_ordinary_used,control=hfs_controlled_control_used;u32 requests=s->nr_requests;
-    struct inode inode={.i_sb=&f->super};struct file file={.inode=&inode,.private_data=f->cleanup_description};
-    if(op==0)assert(hfs_flush(&file,NULL)==-ENOSPC);
-    else if(op==1){assert(hfs_release(&inode,&file)==-ENOSPC&&s->blocked&&file.private_data==f->cleanup_description);}
-    else if(op==2){hfs_forget_work(&f->cleanup_forget->work);assert(s->blocked&&f->cleanup_forget->cap&&f->cleanup_forget->issuer&&!list_empty(&s->forgets));}
-    else {struct hfs_process *process=hfs_process_find(s,&f->pid);assert(process&&process->last);struct hfs_cred *issuer=process->last;hfs_process_exit_work(&process->exit_work);assert(s->blocked&&process->last==issuer&&uuid_equal(&process->id,&f->credential.process));}
-    assert(s->next_claim==claim&&s->next_cell==cell&&s->nr_requests==requests&&ordinary==hfs_controlled_ordinary_used&&control==hfs_controlled_control_used);
-    _exit(0);
-   }
-   int status;assert(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0);
-  }
-  done(id,0,NULL,0);return;
- }
+ /* et4: CALLERS_UNFUNDED (task 814: every production cleanup caller refused
+  * -28 and blocked under ordinary pressure) became CALLERS_PREPAID in
+  * et4_test.inc, with the other et4 verbs. */
+ if(et4_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CLEANUP_CALLER")){
   struct hfs_session *s=f->session;int err=0;u64 control=hfs_controlled_control_used;
+  /* et4: the caller runs on its object's prepaid unit: no fresh ordinary
+   * charge, and the unit's window slot moves into the request. A successful
+   * release also discards the description, whose CLOSE unit returns too if
+   * no close used it (P7). */
+  struct et4_lane lane=et4_lane();u32 units=s->window_units,requests=s->nr_requests;
+  u32 returned=!strcmp(line+consumed,"DESCRIPTION_RELEASE")&&f->cleanup_description&&f->cleanup_description->close_unit;
   /* x84: each production cleanup caller first meets another request's
    * pending ALLOCATE (an earmark for the worker opcodes) and must wait for
    * it to clear instead of failing; the host still sees one CALL each. */
@@ -1425,6 +1488,7 @@ static void command(char *line) {
    else {assert(!strcmp(line+consumed,"DESCRIPTION_RELEASE"));err=hfs_release(&inode,&file);if(!err){assert(!file.private_data);f->cleanup_description=NULL;}}
   }
   assert(atomic_load(&x84.cleared));x84_clear_join(&x84);
+  if(!err){struct et4_lane after=et4_lane();assert(after.slots<=lane.slots&&after.received<=lane.received&&after.bytes<=lane.bytes&&s->window_units==units-1-returned&&s->nr_requests==requests+1);}
   assert(control==hfs_controlled_control_used);done(id,err,NULL,0);return;
  }
  if(!strcmp(operation,"BYTE_PRESSURE")||!strcmp(operation,"BYTE_UNPRESSURE")){
@@ -1518,7 +1582,10 @@ static void command(char *line) {
    struct hfs_request *request=result->owner;struct hfs_controlled_credit *credit=request->reservation;
    assert(session->nr_control_requests==control_requests+1);
    assert(request->control&&!request->earmarked&&!request->view_stamped&&request->users&&credit&&!credit->control);
-   assert(!hfs_completion_control(request->completion)&&hfs_completion_body(request->completion)==HFS_BODY_MAX);
+   /* et4: a cleanup opcode uses the cleanup profile even without a unit. */
+   assert(request->cleanup&&!request->completion->control&&request->completion->cleanup&&request->completion->slot_limit==HFS_CLEANUP_SLOTS);
+   assert(!hfs_completion_control(request->completion)&&hfs_completion_body(request->completion)==HFS_CLEANUP_BODY_MAX);
+   assert(hfs_completion_command(request->completion)==HFS_CLEANUP_COMMAND_MAX&&!request->allocation_receipt); /* D4 */
    u32 offset,length;struct hfs_kernel_received *owner=hfs_received_get(result,&offset,&length);assert(owner&&!owner->control&&owner->completion==request->completion);hfs_received_put(owner);
    struct hfs_json *again=NULL;assert(!hfs_request_result_borrow(request,&again));assert(again->len==result->len&&!memcmp(again->data,result->data,result->len));
    u64 retry_cell=session->next_cell,retry_claim=session->next_claim;

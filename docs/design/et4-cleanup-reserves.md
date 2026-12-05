@@ -113,7 +113,8 @@ charges measured earlier **to the byte**:
   `close(2)`. Both are listed in 4.4 and tracked separately.
 - **The per-mount reserve** (18 slots, 3 Received, 34.9 MiB) becomes an
   overflow pool for paths beyond the normal cleanup:
-  - gap resolution after REJECTED or ABANDONED;
+  - gap resolution after a REJECTED cleanup, when the cleanup's own package
+    cannot hold it (as built, it can: see T6 and section 6);
   - a second uncertain retry;
   - the Received-copy fallback.
 
@@ -349,7 +350,7 @@ are live at once:
 | QUERY retry beside one retained uncertain carrier | R1, old carrier, new carrier, R3 | 4 | 2 | 2,535,830 |
 | final | R1, R3, result copy, borrow copy, one retained uncertain carrier | 5 | 2 | 2,497,512 |
 | CALL REJECTED | R1, R2 (refusal), temporary copy | 3 | 2 | < 2.1 M |
-| *gap resolution (REJECTED or ABANDONED), with the scratch buffers shrunk: the GAP_RESOLVE exchange* | *R1, R2 if present, scratch, GAP carrier, R4, proof copy* | *6* | *3* | *≤ 3,669,282* |
+| *gap resolution (REJECTED; a cleanup is never ABANDONed, see T6), with the scratch buffers shrunk: the GAP_RESOLVE exchange* | *R1, R2 if present, scratch, GAP carrier, R4, proof copy* | *6* | *3* | *≤ 3,669,282* |
 | *after the GAP, the DECLINED QUERY* | *R1, scratch, R4, proof copy, QUERY carrier, QUERY owner* | *6* | *3* | *3,317,026* |
 
 **The package's capacity** is the largest normal phase plus one carrier:
@@ -946,9 +947,15 @@ Each site gets a leak mutation (M24 to M33).
 **With a unit on every object, it has no part in the normal path** (G4, G5).
 Its remaining jobs, all beyond the normal path:
 
-1. **Gap resolution** after a REJECTED cleanup or an hh4 ABANDONED claim.
-   - This matters most for a REJECTED DESCRIPTION_CLOSE, which does not block
-     the session.
+1. **Gap resolution** after a REJECTED cleanup, as a backstop only.
+   - **As built (kt4, 2026-12-05):** a REJECTED cleanup's gap stays inside its
+     own package, using the unit's second Received slot, so the pool is not
+     used (peak 0; `Et4RejectedCloseGap` pins it). With one Received slot per
+     unit the gap would borrow one pool child (441,252 bytes measured).
+   - **No ABANDONED gap reaches the pool.** Cleanups are never ABANDONed (T6,
+     Paul 2026-12-05), and an ordinary claim's ABANDONED gap never reaches a
+     cleanup package or the pool: `hfs_completion_reserve` returns before the
+     pool for a non-cleanup completion.
    - The extra need is one child, one Received slot and at most 715,098 bytes,
      with the scratch buffers shrunk (3.3).
    - `hfs_retire` resolves gaps one by one, under the retirement mutex, so a
@@ -1261,9 +1268,17 @@ A Go test should pin the host side: for each of the four opcodes,
 - **T6 `RejectedCloseGap`, and an ABANDONED variant.** The host REJECTS a
   DESCRIPTION_CLOSE.
   - `close(2)` errors and the session does not block.
-  - RETIRE resolves the gap through the overflow pool with the 64 KiB scratch.
-    The pool is idle again after retirement.
-  - The variant ABANDONs a never-prepared cleanup claim on a blocked session.
+  - RETIRE resolves the gap with the 64 KiB scratch. As built, it fits in the
+    cleanup's own package (second Received slot), so the overflow pool stays
+    idle throughout (peak 0, pinned). The pool is only a backstop (section 6).
+  - The variant strands a never-prepared cleanup claim on a blocked session.
+    Cleanups run as control requests, and hh4's `hfs_abandon_eligible` skips
+    control requests, so the claim is **not** ABANDONed. It keeps its request
+    and unit, and the mount stays blocked until retirement or session free
+    (fail closed, as 5.2 rules for an unclear cleanup reply). The test pins
+    that retention: the unit stays in the request and the overflow pool stays
+    idle. Paul chose this over making cleanups abandon-eligible on
+    2026-12-05 (kt4 review 1).
 - **T7 `CleanupReplyCap`.** A test host sends a cleanup QUERY body of 12,289
   bytes: EPROTO before any allocation. 12,288 bytes are accepted. A
   non-empty `data` field gives EPROTO (D8).
