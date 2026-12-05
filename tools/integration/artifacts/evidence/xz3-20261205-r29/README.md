@@ -108,11 +108,24 @@ the same 3.5 GiB floor. The records are in
 ## Gaps
 
 - **3u4:** the window recipe's toolchain line (above).
-- **Not run at commit time:** the guest suites (view, capture, requests,
-  dirty, controlled, `--module-objects`, controlled_provider,
-  controlled_received `--scenario both`), the Python/Go gates and
-  `go test -race`. The suites are running under the harness lock; their
-  results belong in the fill.
+- **Guest suites (run after the first commit, harness lock, 6G scopes,
+  from `3564a52`):**
+  - **Passed first time:** view, view `--pressure`, capture, requests,
+    dirty, controlled, `build.py --module-objects` and controlled_provider.
+  - **controlled_received `--scenario both` did not finish (rc 1, 685 s).**
+    The host stages share the laptop with another agent's `go test -race`
+    (load 17 to 22).
+    - The `provider` stage passed.
+    - In `wait-window`, `TestControlledReceivedActualWaitQueuedPoll`
+      passed. `…WaitFirstYieldMissed` and `…WaitReleaseOverrun` failed:
+      every attempt missed the 1 s WAIT window, and the multipoll EVENT
+      receipt was missing after 4 attempts. These are timing tests, the
+      same class r28 saw fail under load.
+    - Then `run.py`'s own memory floor (MemAvailable below 8 GiB) stopped
+      the next stage, so `passed-grant`, `advance` and the rest did not run.
+  - The failed fixtures are kept under `/tmp/hfs04kernel-stfofrc7/`. A
+    rerun belongs at low load, under the lock.
+- **Not run:** the Python/Go gates and `go test -race`.
 - **Not done in this commit:** the repository pins that admit this
   candidate (retained9p `controller.py`/`rocky_kernel.py` ADMITTED and
   FD_ATTR, the window `pins.json`, `build-record.json` and recipe default
