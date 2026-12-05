@@ -14,10 +14,16 @@
 #include <stdatomic.h>
 static atomic_uint io_begins, io_ends;
 static _Thread_local bool io_active;
+/* Nonzero (br4): the I/O hook refuses with this errno before the native
+ * read or write, as the supervisor's begin hook does once the host runtime
+ * stops answering its endpoint check. */
+static int begin_io_errno;
 
 static int
 begin_io_cb(void *arg, const Hfs9pEndpoint *e, const int fd[3]) {
    (void)arg; (void)e; (void)fd;
+   if (begin_io_errno)
+      return (begin_io_errno);
    assert(!io_active); io_active = true;
    atomic_fetch_add(&io_begins, 1);
    return (0);
@@ -53,6 +59,11 @@ static bool lose_receipt;
 static bool wrong_flags;
 static bool eof;
 static bool deny;
+/* Nonzero (br4): verify_cb refuses from this call count on, so a check
+ * inside an exchange can fail after the exchange's own check passed. */
+static unsigned deny_from;
+/* The ERROR reason of send_body's last reply, 0 for any other reply. */
+static unsigned send_reason;
 static bool fail_protect;
 static bool pending_read;
 /* Nonzero (pc4): every native read fails with this errno, as a FUSE read of
@@ -110,7 +121,7 @@ verify_cb(void *arg, const Hfs9pEndpoint *endpoint, const int fd[3]) {
    (void)endpoint;
    (void)fd;
    verifies++;
-   return (deny ? EACCES : 0);
+   return (deny || (deny_from && verifies >= deny_from) ? EACCES : 0);
 }
 
 static int
@@ -397,6 +408,8 @@ reset_fixtures(void) {
    memset(fixtures, 0, sizeof(fixtures));
    writes = protects = verifies = poll_count = event_after = 0;
    lose_receipt = wrong_flags = eof = deny = fail_protect = false;
+   deny_from = send_reason = 0;
+   begin_io_errno = 0;
    pending_read = false;
    read_errno = 0;
    fixture_read_limit = 7;
@@ -482,6 +495,7 @@ send_body(Hfs9pConnection *c, const char *body, uint64_t cell) {
       assert(!exchange_retry(c, request, 21 + HFS9P_HEADER + amount,
           response, sizeof(response), &n));
       status = response[7];
+      send_reason = status == 4 && n == 10 ? (unsigned)_get(response + 8, 2) : 0;
    }
    return (status);
 }
@@ -910,6 +924,49 @@ unavailable_tests(void) {
    assert(fetch_error_reason(c, 1, 2) == HFS9P_ERROR_UNAVAILABLE);
    deny = false;
    assert(h->revoked && fetch_error_reason(c, 1, 2) == HFS9P_ERROR_UNAVAILABLE);
+   hfs9p_connection_delete(c);
+   shutdown_endpoint(h);
+   reset_fixtures();
+}
+
+/* br4 (zq3-r28 R28-5): the host runtime can stop between the exchange's own
+ * endpoint check and the check before its native read or write. The
+ * supervisor's check then fails EACCES (the runtime's control reply refuses
+ * while it shuts down). That inner failure is the same host outage, so it
+ * is ERROR UNAVAILABLE too, never SCOPE (2), which the guest logged as
+ * `uncertain control result (-71), exporter ERROR 2`. */
+static void
+inner_check_tests(void) {
+   /* A FETCH: its own check passes, the result read's check refuses. */
+   Hfs9p *h = new_endpoint();
+   Hfs9pConnection *c = connection(h, golden_hello);
+   assert(send_body(c, golden_hello, 1) == 1);
+   deny_from = verifies + 2;
+   assert(fetch_error_reason(c, 1, 2) == HFS9P_ERROR_UNAVAILABLE);
+   assert(verifies == deny_from); /* The exchange's check passed, the read's refused. */
+   assert(h->revoked && fetch_error_reason(c, 1, 2) == HFS9P_ERROR_UNAVAILABLE);
+   hfs9p_connection_delete(c);
+   shutdown_endpoint(h);
+   reset_fixtures();
+   /* The same read when only the I/O hook refuses. Nothing is revoked, so
+    * the FETCH gets its frame once the hook works again. */
+   h = new_endpoint();
+   c = connection(h, golden_hello);
+   assert(send_body(c, golden_hello, 1) == 1);
+   begin_io_errno = EACCES;
+   assert(fetch_error_reason(c, 1, 2) == HFS9P_ERROR_UNAVAILABLE);
+   begin_io_errno = 0;
+   assert(fetch(c, 1, 2) == 3);
+   hfs9p_connection_delete(c);
+   shutdown_endpoint(h);
+   reset_fixtures();
+   /* A SEND: its own check passes, the native write's check refuses. */
+   h = new_endpoint();
+   c = connection(h, golden_hello);
+   deny_from = verifies + 2;
+   assert(send_body(c, golden_hello, 1) == 4 &&
+       send_reason == HFS9P_ERROR_UNAVAILABLE);
+   assert(verifies == deny_from && h->revoked);
    hfs9p_connection_delete(c);
    shutdown_endpoint(h);
    reset_fixtures();
@@ -2536,6 +2593,7 @@ main(int argc, char **argv) {
    wait_tests();
    capacity_tests();
    unavailable_tests();
+   inner_check_tests();
    protected_retry_test(argv[1]);
    deadline_tests();
    session_tests();
