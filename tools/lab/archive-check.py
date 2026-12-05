@@ -22,7 +22,9 @@ Each file must be a regular file, never a link; TAR is read up to 1 GiB,
 RC and STDERR up to 64 KiB. Nothing is written and no host is contacted.
 
 Prints one JSON object (`complete`, `problems`, `members`, `tops`, ...).
-Exit 0 complete, 1 incomplete, 2 usage or an unreadable input file.
+Exit 0 complete, 1 incomplete (the check finished and found problems),
+2 usage, an unreadable input file or any internal error (1u4: never 1,
+so the caller never renames a copy it could not check).
 """
 import json
 import os
@@ -131,12 +133,20 @@ def main(argv):
         print("usage: archive-check.py TAR RC STDERR TOP... (each TOP a relative path)", file=sys.stderr)
         return 2
     tops = [top.rstrip("/") for top in argv[4:]]
+    # The report is written (and flushed) inside the try, so a failed write
+    # is a STOP too, not Python's exit 1 or 120.
     try:
         report = check(argv[1], argv[2], argv[3], tops)
+        print(json.dumps(report, sort_keys=True), flush=True)
     except (Usage, OSError) as error:
         print("archive-check: cannot check: %s" % error, file=sys.stderr)
         return 2
-    print(json.dumps(report, sort_keys=True))
+    except Exception as error:  # pylint: disable=broad-except
+        # 1u4: Python exits 1 on an uncaught exception, and evcheck reads 1
+        # as "incomplete" and renames the copy. Only a finished check may
+        # say incomplete; an internal error is a STOP like an unreadable input.
+        print("archive-check: STOP: internal error: %s: %s" % (type(error).__name__, error), file=sys.stderr)
+        return 2
     return 0 if report["complete"] else 1
 
 

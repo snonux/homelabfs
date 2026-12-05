@@ -484,9 +484,17 @@ checks it, and allows exactly one read-only retry under a new name:
   `NAME.incomplete.partial` (link, then unlink; never over an existing
   file), so no later `*.tar` line reads it, and prints
   `NAME-incomplete-renamed`. Its report stays in `NAME.check.json`.
+  Any other checker result (rc 2: an input over its size limit or
+  unreadable, the `ck` timeout, or an internal error, which the checker
+  also reports as 2) is a STOP that leaves `NAME.tar` as it is, unchecked.
 - `evretry NAME` runs only after that rename: one more `evtar NAME-2` with
   the arguments saved in `NAME.args`, so the same read-only command. It
-  prints `no-retry-needed` when `NAME.tar` is complete, and
+  prints `no-retry-needed` only when `NAME.check.json` (a regular file)
+  records `"complete": true`. If `NAME.tar` exists without that record
+  (the check STOPPED, never ran, or found it incomplete but could not
+  rename it), it STOPs (rc 2) without a retry instead of calling that copy
+  fine: the run log records that STOP, and step 1a's result from that
+  copy counts as unchecked. It prints
   `retry-already-taken` (rc 1) if `NAME-2` exists. A `-2` name is never
   retried. An incomplete `NAME-2` is renamed like the first; record it,
   never retry again. The staging directories stay on f3 for a later
@@ -496,7 +504,9 @@ checks it, and allows exactly one read-only retry under a new name:
 
 These lines are evidence only: whatever they print, the cleanup continues
 with step 1a, in order. Like the other Phase 11 lines, none needs a pass.
-Step 1a reads whichever complete copy exists (`ls` drops a missing name).
+Step 1a reads whichever `.tar` copy exists (`ls` drops a missing name):
+a complete one, or, after an `evcheck` or `evretry` STOP, the unchecked
+first copy, whose fence result the run log then marks as unchecked.
 
 ```bash
 # ==== BEGIN Evidence archive session functions (br4; add to session.sh) ====
@@ -534,7 +544,13 @@ evcheck() {
 evretry() {
     local name=${1:-} args
     [[ $name =~ ^[a-z0-9][a-z0-9-]*$ && $name != *-2 && $# -eq 1 ]] || { echo "evretry: usage: evretry NAME (never a -2 name)"; return 2; }
-    if [[ -e $E/$name.tar ]]; then echo no-retry-needed; return 0; fi
+    if [[ -e $E/$name.tar ]]; then
+        if [[ -f $E/$name.check.json && ! -L $E/$name.check.json ]] &&
+            timeout -k 1 10 python3 -I -B -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["complete"] is not True)' "$E/$name.check.json" 2> /dev/null; then
+            echo no-retry-needed; return 0
+        fi
+        echo "evretry: STOP: $name.tar is not recorded complete in $name.check.json; not retried"; return 2
+    fi
     [[ -e $E/$name.incomplete.partial ]] || { echo "evretry: STOP: $name was not found incomplete"; return 2; }
     if [[ -e $E/$name-2.rc ]]; then echo retry-already-taken; return 1; fi
     read -r -a args < "$E/$name.args" && [[ ${#args[@]} -gt 0 ]] || { echo "evretry: STOP: no saved arguments for $name"; return 2; }
@@ -569,7 +585,8 @@ with: $(ls $E/f3-evidence.tar $E/f3-evidence-2.tar
 ```
 
 The run log records each `evtar` rc, each `evcheck` result (and its
-`problems` when incomplete) and whether the retry ran.
+`problems` when incomplete), each `evretry` result (`no-retry-needed`,
+the retry's rc, `retry-already-taken` or a STOP) and whether the retry ran.
 
 ## Local verification
 
@@ -586,10 +603,12 @@ systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
 builds archives with the real `bsdtar` (and GNU `tar`) from local
 fixtures. It checks `archive-check.py` on a complete copy, a copy cut at a
 member header as in zq3-r28 (which `tar -tf` still lists), one cut
-inside a member as in R25-2, a failed rc, stderr output and a missing
-TOP. It then runs the edited step 1 lines, each in its own bash, with an
+inside a member as in R25-2, a failed rc, stderr output, a missing
+TOP and an internal error (exit 2, never 1). It then runs the edited step 1 lines, each in its own bash, with an
 `ssh` stand-in that runs the real tar locally (and refuses any command
 other than `doas -n tar -c -f - …`) and can cut its output the same way.
+The retry line must STOP, without a retry, when `NAME.tar` exists but
+its check STOPPED, never ran, or found it incomplete without the rename.
 With `BR4_RED=1` it runs the unedited zq3-r28 lines instead: the cut copy
 then stays `f3-evidence.tar`, and a second run overwrites it.
 

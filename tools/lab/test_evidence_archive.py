@@ -170,6 +170,31 @@ class ArchiveCheck(unittest.TestCase):
         self.assertEqual(check(path, tops=["/abs"])[0], 2)
         self.assertEqual(check(path, tops=["../up"])[0], 2)
 
+    def test_unexpected_error_stops_with_2(self):
+        """1u4: an internal error is a STOP (2), never "incomplete" (1), so
+        evcheck never renames a copy that was not actually checked."""
+        path = self.archive(tar_bytes(TARS[0], self.root, TOPS))
+        rc_path, err_path = self.base / "rc-file", self.base / "err-file"
+        rc_path.write_bytes(b"0\n")
+        err_path.write_bytes(b"")
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", BOOM, str(TOOL), str(path), str(rc_path),
+                                 str(err_path)] + TOPS, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("internal boom", result.stderr)
+
+
+# archive-check.py's main with read_members raising an unexpected error.
+BOOM = r'''import importlib.util, sys
+spec = importlib.util.spec_from_file_location("archive_check", sys.argv[1])
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+def boom(*args):
+    raise RuntimeError("internal boom")
+tool.read_members = boom
+sys.exit(tool.main(sys.argv[1:]))
+'''
+
 
 STAND_IN = r'''#!/usr/bin/env python3
 import io, os, shlex, subprocess, sys, tarfile, time
@@ -359,6 +384,36 @@ class SheetLines(unittest.TestCase):
         output = self.step1("cut-quiet,ok")
         self.assert_no_incomplete_tar(output)
         self.assertTrue((self.e / "f3-evidence.incomplete.partial").exists(), output)
+
+    def test_retry_line_stops_on_an_unchecked_tar(self):
+        """1u4: NAME.tar exists, but no check recorded it complete: evcheck
+        STOPPED (rc 2: here an unreadable 70 KiB stderr), or never ran, or
+        recorded it incomplete and could not rename it. The retry line STOPs:
+        no no-retry-needed, no second copy, nothing changed."""
+        if RED:
+            self.skipTest("the retry line is new")
+        for case in ("checker-stopped", "never-checked", "incomplete-not-renamed"):
+            with self.subTest(case=case):
+                shutil.rmtree(self.e)
+                self.e.mkdir()
+                self.calls.unlink(missing_ok=True)
+                Path(str(self.calls) + ".count").unlink(missing_ok=True)
+                output = self.run_line(STEP1[0], "ok")
+                if case == "checker-stopped":
+                    with open(self.e / "f3-evidence.stderr", "ab") as stream:
+                        stream.write(b"x" * 70000)
+                    output += self.run_line(STEP1[1])
+                    self.assertIn("evcheck: STOP", output)
+                elif case == "incomplete-not-renamed":
+                    (self.e / "f3-evidence.check.json").write_text('{"complete": false, "problems": ["x"]}\n')
+                self.assertTrue((self.e / "f3-evidence.tar").exists(), output)
+                before = self.evidence()
+                again = self.run_line(STEP1[2] + "; echo evretry-rc=$?", "ok")
+                self.assertNotIn("no-retry-needed", again, output)
+                self.assertIn("evretry: STOP", again)
+                self.assertIn("evretry-rc=2", again)
+                self.assertEqual(self.evidence(), before)
+                self.assertEqual(len(self.remote_calls()), 1)
 
     def test_a_hung_copy_is_bounded(self):
         output = self.step1("hang,ok")
