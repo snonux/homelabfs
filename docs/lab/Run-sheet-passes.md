@@ -484,9 +484,10 @@ checks it, and allows exactly one read-only retry under a new name:
   `NAME.incomplete.partial` (link, then unlink; never over an existing
   file), so no later `*.tar` line reads it, and prints
   `NAME-incomplete-renamed`. Its report stays in `NAME.check.json`.
-  Any other checker result (rc 2: an input over its size limit or
-  unreadable, the `ck` timeout, or an internal error, which the checker
-  also reports as 2) is a STOP that leaves `NAME.tar` as it is, unchecked.
+  Any other checker result is a STOP that leaves `NAME.tar` as it is,
+  unchecked: rc 2 for an input over its size limit or unreadable, or an
+  internal error, which the checker also reports as 2; or the `ck`
+  timeout's own rc (124, or 137 after the kill), which the STOP line prints.
 - `evretry NAME` runs only after that rename: one more `evtar NAME-2` with
   the arguments saved in `NAME.args`, so the same read-only command. It
   prints `no-retry-needed` only when `NAME.check.json` (a regular file)
@@ -505,8 +506,9 @@ checks it, and allows exactly one read-only retry under a new name:
 These lines are evidence only: whatever they print, the cleanup continues
 with step 1a, in order. Like the other Phase 11 lines, none needs a pass.
 Step 1a reads whichever `.tar` copy exists (`ls` drops a missing name):
-a complete one, or, after an `evcheck` or `evretry` STOP, the unchecked
-first copy, whose fence result the run log then marks as unchecked.
+a complete one, or, after an `evcheck` or `evretry` STOP, an unchecked
+copy (the first, or `-2` when `evcheck NAME-2` STOPPED), whose fence
+result the run log then marks as unchecked.
 
 ```bash
 # ==== BEGIN Evidence archive session functions (br4; add to session.sh) ====
