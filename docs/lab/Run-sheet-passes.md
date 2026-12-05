@@ -626,3 +626,96 @@ private zq3-r28 fill is present, the real `n1-gate.py` and `p5-recheck.py`
 refuse in their own way (zq3-r28's facts are too old for a `GO` today).
 With `LQ4_RED=1` the same tests run the unedited zq3-r28 lines: each later
 line then runs after the failed check.
+
+## Recalls in cases and releases (ar4)
+
+zq3-r28 recorded two recalls as findings: R28-3 in T3 and R28-4 in T3's
+release. Both come from existing host rules, and neither is a code defect.
+Times below are guest dmesg seconds. In r28, guest time was about UTC minus
+08:35:24.7. The host's BLOCKED at 08:47:44.648Z is the m1 line at
+739.95 s. T3's `next` line started at 08:46:49Z, and its first probe event
+is at 684.9 s.
+
+**R28-3: `EXPECTED_TARGET/VIEW_ACQUIRE`, ALL, requested by m1.**
+- It started at about 731.5 s, during T3's `stat-cross-domain` (m1 stats
+  `linked`, 731.05 to 745.57 s in `ctrl-run/metadata/stdout.log`), right
+  after m0's rename, hardlink and truncate.
+- The host scopes an expected-target recall to ALL only when
+  `mismatchRecallScope` refuses (`internal/viewcontrol/mismatch_scope.go`).
+  That means an open reservation, or a peer lease that is untargeted or on
+  an observably different cut. This is xf4's condition 4, so the host
+  could not grant an advance whatever the guest sent. It ran the recall,
+  then answered BLOCKED for m1's old view (`blocked.expected_mismatch` 1).
+- The guest's only line was 1h4's `VIEW_ACQUIRE BLOCKED for the target
+  before a reinstall; acquiring again at once`. The `advance not adopted`
+  lines come only after a granted advance, so their absence is expected.
+- Likely cause: vj4's documented side effect on peers
+  (`self_conflict.go`). m0's own observation lease, whose release is still
+  queued, stays active on the pre-truncate cut after m0's self-admitted
+  mutation. `TestAdvancePeerSelfAdmittedLeaseFallsBack` reproduces it. Once
+  m0's release has arrived, the same m1 observation is advanced without
+  a recall. The ledger from that moment was not saved, so which peer state
+  it was is not proven.
+
+**R28-4: `CALL_CONFLICT/UNLINK`, ALL, requested by m0.**
+- It started at about 908.7 s, during the release's second unlink
+  (`linked`, 895.30 to 916.60 s in
+  `ctrl-run/metadata/release/stdout.log`).
+- A CALL_CONFLICT recall is always ALL. Since vj4, m0's own observation
+  leases cannot cause one. That leaves an m1 lease, an open reservation,
+  or an own PAGE, OBJECT or untargeted lease, and the release makes none
+  of the last three.
+- m1 logged `attribute re-check failed (recall completed at the same
+  target); re-stamped` at 916.16 s, just after the recall ended (about
+  916.1 s). So an m1 GETATTR or LOOKUP was in flight across it.
+- The release touches m1 only at admission and in `run_directory`'s fstat,
+  both before 855 s. The likely source is outside the probe. Rocky 9's
+  `systemd-tmpfiles-clean.timer` (`OnBootSec=15min`) runs
+  `systemd-tmpfiles --clean`. It stats every entry under `/var/tmp`,
+  including the m0 and m1 mount points, before it skips other filesystems.
+  900 to 960 s after boot matches 908 s. This is not proven, because the
+  guest journal was not saved.
+- vj4 did not change how a peer lease conflicts with a mutation
+  (`TestPeerObservationStillRecalls`). So once such a peer observation
+  exists, the recall is expected.
+
+**Rules for the next sheet** (cases and releases alike). They replace the
+zq3-r28 sheet's "any other `EXPECTED_TARGET` recall is still a finding
+against xf4" sentence (3q4/5q4 bullet) and its "A CALL_CONFLICT recall is
+a finding against vj4; an EXPECTED_TARGET recall, or `advances` 0 or null
+(…), one against xf4 (tj4/wj4)" sentence (ce4 paragraph). `advances` 0 or
+null stays a finding against xf4.
+- **`EXPECTED_TARGET`**, in this order:
+  1. after an `advance not adopted (view reinstalled since the capture)`
+     or `(view left LIVE since the capture)` line of the same session, it
+     is R27-2 again, a finding against 3q4/5q4;
+  2. otherwise with scope `ALL`, it is expected (xf4 condition 4: the
+     host could not advance). Record the step it fell in, by matching
+     the guest time of that session's 1h4 `BLOCKED for the target before
+     a reinstall` line with the case's `stdout.log` `monotonic_ns`;
+  3. otherwise (scope `DOMAIN`), it is a finding against xf4 (tj4/wj4).
+     A DOMAIN fallback can be legitimate (the guest's own PAGE/OBJECT
+     lease, an incompatible target, lineage capacity, no Advance field),
+     but the sheet cannot tell those apart, so it is reported for a look.
+- **`CALL_CONFLICT`** is expected when the other session logs an
+  `attribute re-check failed` line, or 4h4's `observation re-check failed
+  (view moved past the granted lease)` line, between the recall's start
+  and 1 s after its end. Acquisition is closed during an `ALL` recall, so
+  either line shows a peer lease granted before the recall and still in
+  flight, and vj4 still conflicts with it. 1h4's `observation re-check
+  failed (VIEW_ACQUIRE BLOCKED for the target before a reinstall)` does
+  NOT qualify: it can come from a ticket that held no lease. Record an
+  expected one as a peer conflict with its likely source: a cross-domain
+  step, or something outside the probe such as the tmpfiles timer.
+  Without a qualifying line it is a finding against vj4. A peer
+  observation that ended before the STOP logs nothing, so this rule can
+  only over-report.
+
+**Evidence line** for Phase 11, after step 4b (`p11-guest-dmesg.txt`):
+
+```text
+rockyt "journalctl -b -o short-monotonic --no-pager -u systemd-tmpfiles-clean.service" > $E/p11-guest-tmpfiles.txt 2>&1; echo rc=$?   # ar4: evidence only; a run near guest 900-960 s is a peer observation from outside the probe
+```
+
+Stopping that timer in the test boot would remove the outside observation,
+but it changes Rocky's runtime state, so that is Paul's decision.
