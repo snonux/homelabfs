@@ -1,35 +1,32 @@
-# zq3-r29 run sheet (filled 2026-12-05, DRAFT)
+# zq3-r29 run sheet (filled 2026-12-05)
 
 [Summary](README.md) · [Pins](pins.json) · [Run plan](../../zq3-run-plan.md) ·
 [Phase 1 facts](facts/) · [zq3-r28 record](../20261130-zq3-r28/README.md) ·
 [zq3-r28 sheet](../20261129-zq3-r28-filled-plan/run-sheet.md) ·
 [Run-sheet passes](../../Run-sheet-passes.md)
 
-**DRAFT: not runnable.** Every `TODO-R29(...)` marker below is a value that
-needs the r29 candidate or the r29 facts. The candidate is not built yet
-(see the [README](README.md#blocked)). This sheet must not be reviewed or
-run while any marker is left.
-
 Ordered commands for run `zq3-r29`, the twenty-ninth attempt of zq3, with
-the values filled on 2026-12-05 from `main` `a6f9af8`. In zq3-r28 T1 to T4
+the values filled on 2026-12-05 from the pin commit `f015868` (on `main`
+`3564a52`). In zq3-r28 T1 to T4
 passed, were accepted by the full correlator and were released for the
 first time. During T6 a charge on m0's guest ordinary lane failed at 501 of
 512 slots and m0 blocked (R28-1); the lock probe then crashed and lost its
 report (R28-2); the main f3 evidence archive was cut short (R28-6). This
-run's candidate is **the r29 rebuild `TODO-R29(candidate manifest)`** (from
-`a6f9af8`, also its repository baseline):
+run's candidate is **the r29 rebuild `f4669d5f…`** (from `3564a52`, also
+its repository baseline):
 - **the guest kernel, new bytes** (8r4, kt4/et4, at4: patches 0002, 0003
-  and 0005): `6.1.190-hfs-xz3`, bzImage `TODO-R29(bzImage)`, GNU build ID
-  `TODO-R29(build ID)`;
-- **the CGO daemon, new bytes** `TODO-R29(daemon)` (8r4's host part, jt4's
+  and 0005): `6.1.190-hfs-xz3`, bzImage `c3148d83…`, GNU build ID
+  `162a8334…`;
+- **the CGO daemon, new bytes** `1ff46ea3…` (8r4's host part, jt4's
   lock-owner and close-sequence recycling, kt4's host checks, the module
   path move). It has **not been checked on f3: Phase 4 step 1a must
   qualify it**;
 - **the window artifacts, rebuilt with it:** `controlledruntime.test`
-  `TODO-R29(window test)`, `fdescfs-namespace` `TODO-R29(window helper)`,
+  `7489e8f2…`, `fdescfs-namespace` `6be45a09…`,
   inspector = the daemon;
-- **the native exporter, new bytes** `TODO-R29(exporter)` (br4: an inner
-  endpoint refusal is answered `UNAVAILABLE`);
+- **the native exporter, new bytes** `4be8a0b9…` (br4: an inner
+  endpoint refusal is answered `UNAVAILABLE`; built on f3 under 4u4's
+  guard). It has never run: Phase 8 is its first launch;
 - **`hfs_fdattr` stays enabled**; every mountinfo row must show the option
   once, right after `cache=mmap`;
 - **et4 cleanup reserves (kt4):** every grant prepays its cleanup units
@@ -52,19 +49,31 @@ run's candidate is **the r29 rebuild `TODO-R29(candidate manifest)`** (from
 - **Phase 11 archives (br4):** `evtar`, `evcheck` and `evretry` copy each
   evidence archive once with a bound, check it to its end and allow one
   read-only retry under a new name;
-- **Rocky runs the stock `TODO-R29(stock kernel)`** = grub default =
-  `saved_entry`, `next_entry` empty (facts `TODO-R29(facts stamp)`). **The
+- **Rocky runs the stock `5.14.0-741.29.1.el9_9`** = grub default =
+  `saved_entry`, `next_entry` empty (facts `20261205T153525Z`; PID
+  21505, started 2026-12-05 15:18:59Z). **The
   custom kernel never becomes Rocky's default:** Phase 5 sets only the
   one-shot `next_entry`, Phase 12 boots and checks the stock kernel, and U2
   removes the test kernel;
 - **f3 left `fdescfs.ko` (id 45) and `fusefs.ko` (id 46) loaded** after
-  zq3-r28 (facts: `TODO-R29(module ids)`): Phase 1a unloads them;
+  zq3-r28 (facts: ids 45 and 46, `Refs 1` each): Phase 1a unloads them;
 - **memory (Phase 4's native guard, a separate rule from Phase 5/6's):**
   free + inactive must be at least 917,504 pages (3.5 GiB) and free at
   least 262,144 pages (1 GiB). `memgate` checks it in Phase 1 and right
   before Phase 4's first guarded step. **While it is short, the run cannot
   start**, and nothing frees memory or lowers a floor to pass it.
-  Facts margin: `TODO-R29(memory margin)`;
+  **Facts margin: short.** free 636,123 pages (floor 262,144: met), free
+  + inactive 673,358 pages, **244,146 pages (about 0.93 GiB) below the
+  917,504 floor**, with the ARC at 10.35 GB. 4u4's reclaimable-ARC rule
+  is in the exporter build guard only (`native_guard.py`), not in
+  `native-test-guard.py` or `memgate`, so **as of the facts the run
+  cannot start** (README, open items);
+- **f3 swap: 19,272 KiB used at the facts.** Phase 1 stops on any swap
+  in use, and this sheet has no Phase 0b (swap clearing needs Paul's
+  approval; README, open items);
+- **python3.9 on Rocky is new** (`592ccc3a…`; zq3-r28: `729ac37f…`):
+  Phases 1, 3 and 4 pin it, and the pod rootfs digest is not predicted
+  (Phase 3);
 - **iormesh and other VMs:** the run starts only while every VM other than
   `rocky` is Stopped and `/dev/vmm` holds only `rocky`. This sheet never
   starts or stops one: if one runs at Phase 1 or Phase 5 step 1, stop the
@@ -76,7 +85,7 @@ run's candidate is **the r29 rebuild `TODO-R29(candidate manifest)`** (from
   finding**; `charge still failed after the retry` always one), R25-1
   again, and the R25-2 owner-snapshot retry.
 
-**Run timing.** The facts are of `TODO-R29(facts stamp)`. **Every run
+**Run timing.** The facts are of 2026-12-05 15:35:25Z (`20261205T153525Z`). **Every run
 follows this one order**, the same as in the
 [README](README.md#run-day-refresh):
 1. **That day's dnf stamp:** the nightly run (22:55 UTC the evening
@@ -105,10 +114,10 @@ do not start Phase 2 before then either. **The fixed UTC times in this
 sheet assume winter time (EET, UTC+2).** In summer time (EEST, UTC+3) they
 would be an hour too late, so Phase 1's EET check stops the run, and the
 sheet needs a reviewed update. What a difference means:
-- none (the newest dnf transaction is still `TODO-R29(dnf number)`, and the
+- none (the newest dnf transaction is still `#75`, and the
   pod runtime, kernel facts, Rocky PID/boot, UEFI vars, f3 boot and f3
   `ssh` are unchanged): the sheet runs as filled, with new Phase 1 records;
-- **a new transaction: STOP before Phase 1a for a reviewed update**, also
+- **a new transaction (#76 or later): STOP before Phase 1a for a reviewed update**, also
   if it changed nothing pinned (`phase1` exits 3 and the gate says STOP).
   If nothing pinned changed, refill `sh/n1-gate.py`'s expected transaction
   and the sheet's N1 lines, then n1-gate.py's hpin in `session.sh`, and
@@ -141,7 +150,7 @@ start after that day's run has stamped and finish before the next one
 (**22:55 UTC on the run day**); the gate before Phase 5 enforces it (latest
 Phase 5 start 21:25 UTC on the run day; the gate computes the dates from
 its own clock). Phase 1 rechecks the stamp, the dnf history (newest
-transaction **`TODO-R29(dnf number)`** at the fill), the pod-runtime NEVRAs
+transaction **`#75`** at the fill), the pod-runtime NEVRAs
 and SHA256s and the kernel facts, and any difference stops the run (rules
 above).
 
@@ -1356,7 +1365,12 @@ launch (mounts 391 and 408, L = 2) and Phase 9 74 s after READY. Then:
   the `| tee` line's exit 0 said nothing. 9r4: the probe always tries to
   write its report, and `check-lock-report.py` decides.
 - **R28-3/R28-4:** one `EXPECTED_TARGET` recall in T3 (not R27-2) and one
-  `CALL_CONFLICT/UNLINK` recall in T3's release: findings, recorded.
+  `CALL_CONFLICT/UNLINK` recall in T3's release, recorded as findings. ar4
+  found both to be expected host behaviour (xf4 condition 4; a peer
+  observation, likely Rocky's `systemd-tmpfiles-clean.timer` at guest 900
+  to 960 s); its rules are in Phase 10 and the tmpfiles journal is a new
+  Phase 11 evidence line. Stopping that timer in the test boot was not
+  adopted (it changes Rocky's runtime state; Paul's decision).
 - **R28-5:** after the guard's SIGTERM m1 blocked with `-71, exporter
   ERROR 2` instead of `-112, exporter ERROR 5`. br4: the exporter answers
   `UNAVAILABLE` for an inner endpoint refusal.
@@ -1370,7 +1384,7 @@ Phase 11 (guard SIGTERM 08:56:27Z) and Phase 12 were clean: both unmounts
 
 ## New for zq3-r29
 
-- **Candidate `TODO-R29(candidate manifest)`** (package
+- **Candidate `f4669d5f…`** (package
   `/home/paul/tmp/claude/hfs-xz3-20261205-r29/package`,
   [evidence](../../../../tools/integration/artifacts/evidence/xz3-20261205-r29/README.md)):
   - **guest kernel:** 8r4 (a closed completion package returns its unused
@@ -1425,7 +1439,19 @@ Phase 11 (guard SIGTERM 08:56:27Z) and Phase 12 were clean: both unmounts
   control 280 MiB) or a host claim window below 49. The committed spec
   (1024, 256, 512 MiB, 512 MiB; window 52) passes unchanged, so no limit,
   estimate or memory floor in this sheet changes.
-- **Facts (`TODO-R29(facts stamp)`, read-only):** `TODO-R29(facts summary)`.
+- **Facts (`20261205T153525Z`, read-only):** Rocky PID 21505 (started
+  2026-12-05 15:18:59Z, boot `285b372e-…`) on the stock 741.29.1 = grub
+  default = `saved_entry`; dnf newest #75 (perl-HTTP-Date; #74 installed
+  741.29.1); stamp 2026-12-05; python3.9 `592ccc3a…` (new); pod runtime,
+  `authorized_keys` `e08542dc…`, f3 `ssh` `6a9e5573…`, `rocky.conf`
+  `c101adf1…` and the f3 boot (1794574308) unchanged since zq3-r28; UEFI
+  vars `43edae46…`; f3 modules fdescfs 45 and fusefs 46; every VM but
+  `rocky` Stopped; **f3 memory short of the native guard floor by
+  244,146 pages and swap 19,272 KiB used** (open items).
+- **4u4 (merged, `3564a52`):** `native_guard.py` (the exporter build guard)
+  counts free plus reclaimable ARC against its 3.5 GiB floor. It does not
+  change `native-test-guard.py`, `mem-floor.py` or any floor in this
+  sheet.
 - **Run ID `zq3-r29`**, native guard root
   `/var/tmp/hfs-20261205-zq3r29-fdq`, private fill
   `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill`.
@@ -1602,23 +1628,24 @@ rocky requires explicit maintenance approval"). The test guest that boots
 Rocky's disk also starts the timer (`OnBootSec=10min`), but the stamp
 already holds today's local date, so it only logs the deferred reboot.
 
-The fill's facts (TODO-R29(date: fill 2026-12-05 or a facts date) TODO-R29(facts-time) = 17:31:17 EET,
-`rocky-upgrade-TODO-R29(facts-stamp).txt`): stamp `TODO-R29(date: fill 2026-12-05 or a facts date)`, written
-00:58:54 EET (the 2026-11-28 22:55 UTC nightly run); the newest dnf
-transaction is **#70** (TODO-R29(date: fill 2026-12-05 or a facts date) 00:55, 18 packages,
-`rocky-dnf70-TODO-R29(facts-stamp).txt`). It installed **the stock kernel
-`5.14.0-TODO-R29(stock-kernel).el9_9`** as the grub default (with its modules, devel,
-headers and tools packages) and removed 741.22.1; nothing else changed.
-Rocky kept running 741.27.1 until the approved maintenance reboot
-(TODO-R29(date: fill 2026-12-05 or a facts date) 15:29Z). Since then Rocky runs `5.14.0-TODO-R29(stock-kernel).el9_9` = grub
-default = `saved_entry` = the kernel plan's stock default, and
-`needs-restarting -r` is clean.
+The fill's facts (2026-12-05 15:35:25Z = 17:35:25 EET,
+`rocky-upgrade-20261205T153525Z.txt`): stamp `2026-12-05`, written
+00:55:07 EET (the 2026-12-04 22:55 UTC nightly run); the newest dnf
+transaction is **#75** (2026-12-05 00:55, 1 package, perl-HTTP-Date,
+`rocky-dnflast-20261205T153525Z.txt`). **#74** (2026-12-04 00:55, 18
+packages) installed **the stock kernel `5.14.0-741.29.1.el9_9`** as the
+grub default, and #73 (2026-12-03, 29 packages) came before it. Rocky runs
+`5.14.0-741.29.1.el9_9` = grub default = `saved_entry` = the kernel plan's
+stock default since its start at 2026-12-05 15:18:59Z (PID 21505, boot
+`285b372e-…`), and `needs-restarting -r` is clean.
 The hourly ticks log "reboot deferred: standalone rocky requires explicit
-maintenance approval" whenever a reboot is pending, as every tick does.
-python3.9 is `729ac37f…`; podman (`8d94a8fb…`,
+maintenance approval" (the facts show one at 17:29 EET); nothing reboots.
+**python3.9 changed since zq3-r28:** it is now `592ccc3a…` (zq3-r28's
+facts: `729ac37f…`), so Phases 1, 3 and 4 pin the new hash and the pod
+rootfs digest is no longer predicted (Phase 3). podman (`8d94a8fb…`,
 `podman-6:5.8.5-5.el9_9.x86_64`, from dnf #67 of 2026-11-25), crun, conmon
-and seccomp.json hash as at the zq3-r21 to zq3-r27 fills, so the pod
-template's pins equal zq3-r27's. The NEVRAs are pins too (e94). The journal also
+and seccomp.json hash as at the zq3-r21 to zq3-r28 fills, so the pod
+template's pins equal zq3-r28's. The NEVRAs are pins too (e94). The journal also
 shows one run at 10:35 EET, 11 minutes after zq3-r13's Phase 12 started
 Rocky (10:24:51 EET): the timer's `OnBootSec` tick, which found today's
 stamp and only logged the deferred reboot (the zq3-r24 fill's facts
@@ -1635,7 +1662,7 @@ upgrade can replace the kernel, python3.9, podman or crun:
 - Phase 1 records the stamp and the dnf history (`p1-upgrade.txt`,
   `n1-gate.py phase1`). **Unless `dnf_unchanged` is exactly `true`, the
   run stops before Phase 1a**, whatever else matches: `phase1` exits 3
-  for a newest transaction other than #70 and 2 for a malformed record,
+  for a newest transaction other than #75 and 2 for a malformed record,
   `gate` refuses `false`, a missing or malformed field and a saved
   `p1-upgrade.json` that differs from the record, and Phase 1a's
   `kldunload` lines run only behind `p1ok`, which runs `gate`. Record
@@ -1662,17 +1689,17 @@ transaction rule. It stops the run if:
   zq3-r13).
 
 The fill tested the exact helper at fixed times (`--now`, which the run
-never passes), on the fill day TODO-R29(date: fill 2026-12-05 or a facts date): 12:30Z GO, the real TODO-R29(facts-time)
+never passes), on the fill day 2026-12-05: 12:30Z GO, the real 15:35Z
 Phase 1 and upgrade records GO at 15:40Z and 21:25Z and STOP at 21:26Z,
 21:20Z GO, 21:25Z GO, 21:30Z STOP, 22:56Z STOP, 23:10Z STOP, the next day
 with the old Phase 1 (synthetic or real) STOP, the next day with a fresh
 Phase 1 and stamp GO, a stale stamp STOP, a fresh Phase 1 at 23:20Z
 (25 minutes after the upgrade) STOP and at 23:30Z (35 minutes after) GO,
 and 01:00Z (2 h after the upgrade) GO; `phase1` reports `dnf_unchanged`
-true (exit 0) for the #70 facts and false (exit 3) for #68, a #69 record
-and a synthetic #71, and `gate` says STOP for each of those three;
-zq3-r27's own gate (which expects #69) reports it false for the real #70
-facts. A missing, false, non-boolean, duplicated or malformed saved
+true (exit 0) for the #75 facts and false (exit 3) for a #70 record
+(zq3-r28's expectation), the #74 kernel record and a synthetic #76, and
+`gate` says STOP for each of those three; zq3-r28's own gate (which
+expects #70) reports it false for the real #75 facts. A missing, false, non-boolean, duplicated or malformed saved
 field, a saved record that differs, and missing files are refused too
 (README).
 The 35-minute rule tests the gate's own clock, not the Phase 1 time: the
@@ -1698,14 +1725,14 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`f539a344…`, [pins](pins.json) `fill_helpers`) defines, adapted
-from zq3-r27's (a summary, not runnable as written; bash only):
+`session.sh` (`0187ec51…`, [pins](pins.json) `fill_helpers`) defines, adapted
+from zq3-r28's (a summary, not runnable as written; bash only):
 
 ```text
 # ==== BEGIN Session-setup-workstation-bash block 2 (text: not a command, never run) ====
 D=/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill   # private 0700 fill dir
-S=$D/snapshot                                # git archive of a6f9af8 (docs internal tools)
-R=/var/tmp/hfs-validation-xz3/zq3-r29        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r27)
+S=$D/snapshot                                # git archive of f015868 (docs internal tools)
+R=/var/tmp/hfs-validation-xz3/zq3-r29        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r28)
 G=/var/tmp/hfs-zq3-zq3-r29                   # Rocky run directory (m0, m1)
 E=$D/evidence; umask 077; mkdir -p "$E"
 O='-F /dev/null -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oGlobalKnownHostsFile=/dev/null -oUpdateHostKeys=no -oControlMaster=no -oControlPath=none -oConnectTimeout=5 -oServerAliveInterval=15 -oServerAliveCountMax=8 -oClearAllForwardings=yes -oForwardAgent=no'
@@ -1715,11 +1742,11 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py cd7f38c2… check… }   # before every stdin invocation of observer_key.py
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (TODO-R29(pin bin/sign_watch.py)…), the signer bin/hfs-retained9p-operator (TODO-R29(pin bin/hfs-retained9p-operator)…, rebuilt at a6f9af8 with go1.27.4) and the twenty-two sh/* helpers… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (abab04ca…), the signer bin/hfs-retained9p-operator (74885bb3…, rebuilt at f015868 with go1.27.4) and the twenty-two sh/* helpers… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-kernel-stage/rocky_kernel.py'
-KP='--plan /root/hfs-zq3-zq3-r29-kernel-stage/rocky-kernel-plan.json --plan-sha256 TODO-R29(pin kernel/rocky-kernel-plan.json) --state /root/hfs-zq3-zq3-r29-kernel-state'
-NG="doas -n /usr/local/bin/python3.12 -B /var/tmp/hfs-20261205-zq3r29-fdq/native-test-guard.py --root /var/tmp/hfs-20261205-zq3r29-fdq --local-reserved-bytes 4294967296 --profile host --rocky-pid TODO-R29(rocky-pid) --rocky-birth 'TODO-R29(rocky-lstart)' --rocky-config-sha256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 --max-seconds 60"
+KP='--plan /root/hfs-zq3-zq3-r29-kernel-stage/rocky-kernel-plan.json --plan-sha256 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff --state /root/hfs-zq3-zq3-r29-kernel-state'
+NG="doas -n /usr/local/bin/python3.12 -B /var/tmp/hfs-20261205-zq3r29-fdq/native-test-guard.py --root /var/tmp/hfs-20261205-zq3r29-fdq --local-reserved-bytes 4294967296 --profile host --rocky-pid 21505 --rocky-birth 'Sat Dec  5 15:18:59 2026' --rocky-config-sha256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 --max-seconds 60"
 gbudget() { …Phases 9-10: sh/guard-budget.py over $D/bootstrap-run/journal.jsonl; `gbudget` prints the remaining guard seconds, `gbudget STEP` one JSON line with "decision" GO|STOP (exit 1 on STOP)… }
 sha()   { …SHA256 of one local file… }
 jf()    { …one field of a recorded JSON file: jf FILE KEY…… }
@@ -1784,8 +1811,8 @@ bash -c 'source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.
 
 ## D1: f3 module state (decided: D1-a, Phase 1a)
 
-The TODO-R29(facts-time) facts show `fdescfs.ko` (id 44) and `fusefs.ko` (id 45) loaded on
-f3, left by zq3-r27 (its Phase 4 loaded them, its window restore kept them,
+The 15:35Z facts show `fdescfs.ko` (id 45) and `fusefs.ko` (id 46) loaded on
+f3, left by zq3-r28 (its Phase 4 loaded them, its window restore kept them,
 and f3 has not rebooted since Paul's deliberate 2026-11-13 reboot), with no
 fuse or fdesc mount and `/dev/fd` on devfs. The window plan filler
 `fdescfs-window-plan.py` requires both absent (`fdescfs_module: absent`,
@@ -1793,8 +1820,11 @@ fuse or fdesc mount and `/dev/fd` on devfs. The window plan filler
 
 The fill checked this locally with the r29 pins:
 - zq3-r8's real Phase 4 facts (modules absent after the reboot, paths renamed
-  to zq3-r29, the three artifact hashes the r29 ones: the NEW 1q4/7q4
-  daemon, helper and test binary built from `a6f9af8`) **fill**;
+  to zq3-r29, the three artifact hashes the r29 ones: the NEW jt4/kt4
+  daemon, helper and test binary built from `3564a52`) **fill**;
+- the same facts with zq3-r28's artifact hashes (`6d8719af…`,
+  `3b77c39c…`, `899753f8…`) **refuse** (`pinned artifact differs or
+  missing`);
 - the same facts with zq3-r27's artifact hashes (`3e7dc2a2…`,
   `972428f0…`, `0ca744a0…`) **refuse** (`pinned artifact differs or
   missing`);
@@ -1822,32 +1852,33 @@ step 4, and both stay loaded after this run.
 
 ## Phase 0: local preparation (B, done; rerun about 5 min)
 
-Done on TODO-R29(date: fill 2026-12-05 or a facts date) by the fill:
-- `hfs-runtime-prep` and the signer rebuilt at `a6f9af8` with go1.27.4
+Done on 2026-12-05 by the fill:
+- `hfs-runtime-prep` and the signer rebuilt at `f015868` with go1.27.4
   (two identical builds each, see the [README](README.md));
-- the bundle (the committed spec, unchanged: `ControlTickets` 24, pinning
-  the exporter `TODO-R29(pin package/freebsd/bhyve)…`; new sessions);
-- the argv record (from the TODO-R29(facts-time) launch facts, UEFI vars `TODO-R29(uefi-vars)…`,
-  exporter `TODO-R29(pin package/freebsd/bhyve)…`);
-- the kernel plan (r29 candidate `TODO-R29(pin package/manifest.json)…`: kernel `TODO-R29(kernel-build-id)…`;
-  stock default `TODO-R29(stock-kernel).el9_9`);
+- the bundle (the committed spec, changed only in its exporter pin, now
+  the br4 exporter `4be8a0b9…`; `ControlTickets` 24; new sessions);
+- the argv record (from the 15:35Z launch facts, UEFI vars `43edae46…`,
+  exporter `4be8a0b9…`);
+- the kernel plan (r29 candidate `f4669d5f…`: kernel `162a8334…`;
+  stock default `741.29.1.el9_9`);
 - the templates (T5 still deferred, r9 reason; be4 request `seconds` 240,
   plan `seconds` 255, lock-probe budgets 150/240; **`fd_attr` on in the
   batch template and the bootstrap plan**; the workstation ssh
   `d4c70b09…`; the e94 pod template `/2` with the runtime pins refilled
-  from the facts (equal to zq3-r27's) and pl4's `pod_fixture.py` pin) and the filled bootstrap
+  from the facts (equal to zq3-r28's) and pl4's `pod_fixture.py` pin) and the filled bootstrap
   plan (F1);
 - the staging trees and tarballs (the new daemon, window artifacts,
   bzImage and System.map, `rocky_kernel.py`, kernel plan,
   argv record, volume-init and
-  runtime config; the reused exporter; the be4 guest tools; pl4's
+  runtime config; the new br4 exporter and `argv.py` with its pin; 9r4's
+  `guest-lock-probe.py` and the other be4 guest tools; pl4's
   `pod_fixture.py`);
-- the r29 window pins (the committed pins at `a6f9af8`, which the r29
+- the r29 window pins (the committed pins at `f015868`, which the r29
   rebuild moved to the new daemon and window artifacts, renamed);
 - the init helper (zq3-r1's reproduced `8c02b98f…`).
 
-Local tests passed at `a6f9af8` (see [README](README.md#checks)).
-**Run day:** the fill's facts are of TODO-R29(date: fill 2026-12-05 or a facts date) TODO-R29(facts-time), after that day's
+Local tests passed at `f015868` (see [README](README.md#checks)).
+**Run day:** the fill's facts are of 2026-12-05 15:35Z, after that day's
 nightly dnf run. This block runs **twice** in the header's order: as
 step 2, once that day's dnf run has stamped (00:55 EET), and as step 5,
 after any update or new fill and its review. Paul's GO and then a new
@@ -1856,27 +1887,27 @@ Phase 1 follow the second one. The header lists what a difference means:
 ```bash
 # ==== BEGIN Phase-0 block 1 (run each line on its own) ====
 cd $S/tools/lab/directlaunch && python3 -I -B argv.py verify --record $D/argv/bhyve-argv.json \
-  --record-sha256 TODO-R29(pin argv/bhyve-argv.json) --runtime-config $D/bundle/runtime-config.json
+  --record-sha256 0600ba9cdb5a396103077e4515ebcf01230984d27e1d2974e73be1128e28119e --runtime-config $D/bundle/runtime-config.json
 $D/bin/hfs-runtime-prep check-argv --bundle $D/bundle --record $D/argv/bhyve-argv.json \
-  --record-sha256 TODO-R29(pin argv/bhyve-argv.json)
+  --record-sha256 0600ba9cdb5a396103077e4515ebcf01230984d27e1d2974e73be1128e28119e
 python3 -I -B $S/tools/lab/retained9p/bootstrap.py check --plan $D/bootstrap/bootstrap-plan.json \
-  --plan-sha256 TODO-R29(pin bootstrap/bootstrap-plan.json)
+  --plan-sha256 26436f2ea0184f60f75b4dafd94e45c28618e3540ea7fc6aaea7bc5bb0506341
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.SYNTHETIC-shapecheck.json   # cases_planned: the four, deferred: mapped-pressure
 sha256sum /usr/bin/ssh                                   # d4c70b09… (Fedora 45; the batch template and the bootstrap plan pin it)
 hpin && okpin && sha256sum -c <<'EOF'
-TODO-R29(pin stage/f3-stage.tar)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/f3-stage.tar
-TODO-R29(pin stage/rocky-stage.tar)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/rocky-stage.tar
-TODO-R29(pin kernel/rocky-kernel-plan.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
-TODO-R29(pin controller/batch-plan.TEMPLATE.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
-TODO-R29(pin fdescfs-pins/pins.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-f539a344758a1511a38011fe24922b001f5cf54864369ac290b4d62890c68aa8  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+86b402df80f950dd0ab0d3887befd95003b9d328ee072535e0676ba4689ff967  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/f3-stage.tar
+13b5b1530ba5d8910e8c4a19754aee1f8970df902c7efd01e3b1fbb768aff554  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/stage/rocky-stage.tar
+81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
+847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
+d484a131bda5b25f4cbd951920a1ab06739ca1944a4294964b01b74785f219e5  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
+0187ec512eb39fe6d1a938b1247acf971b10c6e9a7a42c9df68072492a0777e4  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
 ```
 
-The tools snapshot `$S` is `a6f9af8`, the main HEAD at fill time; no refresh
-is planned. If main moves before the run, `git diff --stat a6f9af8 $FINAL --
+The tools snapshot `$S` is `f015868`, the main HEAD at fill time; no refresh
+is planned. If main moves before the run, `git diff --stat f015868 $FINAL --
 tools/ internal/controlledruntime/probe docs/lab/f3-host-known_hosts
 docs/lab/rocky-known_hosts docs/lab/zq3-fdescfs-window` must be empty (or
 touch only tests and docs); otherwise the changed pins make this a plan
@@ -1908,7 +1939,7 @@ the operator key (above).
 
 ## Phase 0b: no swap clearing this run
 
-f3 swap is 0 used at the TODO-R29(date: fill 2026-12-05 or a facts date) TODO-R29(facts-time) facts, so zq3-r19's Phase 0b
+f3 swap is 0 used at the 2026-12-05 15:35Z facts, so zq3-r19's Phase 0b
 (`swapoff -a` / `swapon -a`) does not run. Phase 1 checks the `swapinfo`
 line: **0 used** continues; any swap in use stops before Phase 1a, with
 nothing changed, and Paul decides (Phase 6 requires swap unused, because
@@ -1916,7 +1947,7 @@ nothing changed, and Paul decides (Phase 6 requires swap unused, because
 
 ## Phase 1: re-verify the Phase 1 facts (B, about 5 min)
 
-The TODO-R29(date: fill 2026-12-05 or a facts date) TODO-R29(facts-time) facts ([facts/](facts/)) are the baseline
+The 2026-12-05 15:35Z facts ([facts/](facts/)) are the baseline
 unless a reviewed new fill replaced them. This is step 7 of the header's
 order: a **new** Phase 1 after Paul's GO, never the comparison facts of
 step 3. Every check below compares against the fill's facts. Phase 1a
@@ -1932,7 +1963,7 @@ f3 sh -s < $D/sh/p1-f3.sh > $E/p1-f3.txt
 memgate p1 8   # the native guard's memory floors, at most 8 readings 30 s apart (520 s at most, tool timeout >= 600 s); mem-ok required; mem-short or anything else: STOP, before Phase 1a
 rocky 'date -u; timedatectl; cat /proc/sys/kernel/random/boot_id; uname -r; grubby --default-kernel; grub2-editenv - list; getenforce; sha256sum /root/.ssh/authorized_keys /usr/bin/python3.9; df -B1 /boot /; ls /boot | grep -c hfs-xz3; ls -d /etc/homelabfs /root/hfs-zq3-zq3-r29-* /var/tmp/hfs-zq3-zq3-r29 2>&1; ls -l /.autorelabel 2>&1; grep -E "^SELINUX(TYPE)?=" /etc/selinux/config' > $E/p1-rocky.txt
 rocky 'echo "== stamp"; cat /var/lib/unattended-upgrade/last-daily; echo "== dnf-history"; dnf history list | head -n 3; echo "== timer"; systemctl list-timers --all --no-pager unattended-upgrade-rocky.timer | sed -n 2p' > $E/p1-upgrade.txt
-python3 -I -B $D/sh/n1-gate.py phase1 $E/p1-upgrade.txt | tee $E/p1-upgrade.json; echo rc=${PIPESTATUS[0]}   # rc=0 required: stamp = today (Europe/Sofia), dnf_unchanged: true (newest #70); rc=3 (a new transaction) or rc=2: STOP, before Phase 1a
+python3 -I -B $D/sh/n1-gate.py phase1 $E/p1-upgrade.txt | tee $E/p1-upgrade.json; echo rc=${PIPESTATUS[0]}   # rc=0 required: stamp = today (Europe/Sofia), dnf_unchanged: true (newest #75); rc=3 (a new transaction) or rc=2: STOP, before Phase 1a
 python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p1-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # early go/no-go (review round 1): GO and rc=0 required; STOP stops here, before Phase 1a
 rocky "sha256sum /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/share/containers/seccomp.json; rpm -qf --qf '%{NEVRA}\n' -- /usr/bin/podman /usr/bin/crun" > $E/p1-pod-runtime.txt
 python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])); w=open(sys.argv[2]).read().split(); h=dict(zip(w[1:8:2], w[0:8:2])); now=[h[p] for p in ("/usr/bin/podman", "/usr/bin/crun", "/usr/bin/conmon", "/usr/share/containers/seccomp.json")] + w[8:]; pin=[t["runtime_sha256"][n] for n in ("podman", "crun", "conmon", "seccomp")] + [t["runtime_nevra"][n] for n in ("podman", "crun")]; print("pod-runtime-unchanged:", now == pin)' $D/pod/pod-request.TEMPLATE.json $E/p1-pod-runtime.txt
@@ -1945,7 +1976,7 @@ Continue only if all of these hold:
   - kern.boottime is `{ sec = 1794574308, usec = 469376 } Fri Nov 13
     14:51:48 2026` (f3 prints local time, UTC+2: 12:51:48 UTC; unchanged
     since zq3-r8);
-  - Rocky's bhyve PID is `TODO-R29(rocky-pid)` with UTC lstart `TODO-R29(rocky-lstart)`;
+  - Rocky's bhyve PID is `21505` with UTC lstart `Sat Dec  5 15:18:59 2026`;
   - freebsd/hfs-test0..2 **and every iormesh VM** (iom1, iom2, iom3 and
     the iormesh k3s test VM if `vm list` shows one) are Stopped and
     `/dev/vmm` = `rocky` (all Stopped at the fill's facts; the iormesh
@@ -1954,8 +1985,9 @@ Continue only if all of these hold:
     (nothing has changed yet) and coordinate with the iormesh session
     through Paul or the orchestrator: the window is scheduled while they are
     stopped. This sheet never stops or starts one;
-  - swap: the `swapinfo` line shows **0 used** (TODO-R29(facts-time) facts: 0 used; no
-    Phase 0b this run). Swap in use here: stop before Phase 1a, with
+  - swap: the `swapinfo` line shows **0 used** (15:35Z facts: **19,272
+    KiB used**, so this stop applies unless swap is 0 by then; no Phase 0b
+    in this sheet). Swap in use here: stop before Phase 1a, with
     nothing changed, and ask Paul (Phase 6 requires swap unused, because
     `runtime-guard.py` admits no swap use);
   - **memory: `memgate p1 8` ended with `mem-ok`** (`sh/mem-floor.py`:
@@ -1982,8 +2014,8 @@ Continue only if all of these hold:
     block's order. **An old pass stops counting only after `p1begin`
     starts a new attempt**, so `p1begin` comes first. A refusal between the two `kldunload` lines
     stops like a refused unload;
-  - **`fdescfs.ko` and `fusefs.ko` are both in `kldstat`** (TODO-R29(facts-time): ids 44
-    and 45, left by zq3-r27), `no-fuse-fdesc-mounts`, and `/dev/fd` is on
+  - **`fdescfs.ko` and `fusefs.ko` are both in `kldstat`** (15:35Z: ids 45
+    and 46, left by zq3-r28), `no-fuse-fdesc-mounts`, and `/dev/fd` is on
     devfs. Phase 1a unloads them;
   - `/var/tmp/hfs-validation-xz3` and `/var/tmp/hfs-fdescfs-windows` are both
     `drwx------ root wheel`, and all three r29 paths are `absent`;
@@ -1993,14 +2025,14 @@ Continue only if all of these hold:
     `from="10.20.0.133"` would no longer match f3's source address;
   - the PoC share is present and f3 `/usr/bin/ssh` is `6a9e5573…`.
 - **Launch facts:** `rocky.conf` `c101adf1…`, vm-run `43753bc8…`, firmware
-  `6b48e967…` (link `../edk2-bhyve/BHYVE_UEFI.fd`), **vars `TODO-R29(uefi-vars)…`**,
+  `6b48e967…` (link `../edk2-bhyve/BHYVE_UEFI.fd`), **vars `43edae46…`**,
   bridge members `re0 tap0` (no `tap100`).
 - **Rocky:**
-  - boot ID `TODO-R29(rocky-boot-id)`;
+  - boot ID `285b372e-778a-49f4-837f-756a3ece3955`;
   - **the running kernel equals the grub default**, and both equal the
-    kernel plan's stock default `5.14.0-TODO-R29(stock-kernel).el9_9.x86_64`
+    kernel plan's stock default `5.14.0-741.29.1.el9_9.x86_64`
     (`grubby --default-kernel` prints
-    `/boot/vmlinuz-5.14.0-TODO-R29(stock-kernel).el9_9.x86_64`, `saved_entry` names the
+    `/boot/vmlinuz-5.14.0-741.29.1.el9_9.x86_64`, `saved_entry` names the
     same kernel), `next_entry=` empty (N1; zq3-r11's S1 showed how a
     nightly upgrade without a reboot splits them). A mismatch, or a boot ID
     other than the one above (for example after the nightly 00:55 `dnf -y
@@ -2011,7 +2043,7 @@ Continue only if all of these hold:
     Phase 5 nightly gate computes in `Europe/Sofia`;
   - **`p1-upgrade.json`**: `stamp` is the run day's local date
     (Europe/Sofia: that day's run has stamped) and
-    `dnf_unchanged: true` (newest transaction #70 of TODO-R29(date: fill 2026-12-05 or a facts date) 00:55, as at
+    `dnf_unchanged: true` (newest transaction #75 of 2026-12-05 00:55, as at
     the fill's facts), with `rc=0`. **Anything else stops here, before
     Phase 1a**: `dnf_unchanged: false` (`rc=3`, a dnf run since the
     facts), or no line at all (`rc=2`). Record `rocky 'dnf history info
@@ -2025,32 +2057,33 @@ Continue only if all of these hold:
     changed on any host; Phase 5 step 0 still runs the gate again;
   - `Enforcing`, and `/etc/selinux/config` has `SELINUX=enforcing`;
   - **`/.autorelabel` absent** (`ls` reports "No such file or directory");
-  - `authorized_keys` `e08542dc…` and python3.9 `729ac37f…`;
+  - `authorized_keys` `e08542dc…` and python3.9 `592ccc3a…`;
   - **`pod-runtime-unchanged: True`**: podman `8d94a8fb…`
     (`podman-6:5.8.5-5.el9_9.x86_64`), crun `659867c7…`
     (`crun-1.29.1-1.el9.x86_64`), conmon `1ac2a8db…` and seccomp.json
     `7dd44119…` equal the pod template's pins (N1). `False` stops here: a
     nightly upgrade replaced them, and T7 would refuse; update the pod
     template and its pins, then get it reviewed (header);
-  - no `hfs-xz3` file in `/boot` (zq3-r27's U2 removed its test kernel), and
-    `/etc/homelabfs` and every r29 path are absent. The r1 to r27 leftovers
-    (`/root/hfs-zq3-zq3-r{1..27}-*` and `/var/tmp/hfs-zq3-zq3-r{1..27}`) stay
+  - no `hfs-xz3` file in `/boot` (zq3-r28's U2 removed its test kernel), and
+    `/etc/homelabfs` and every r29 path are absent. The r1 to r28 leftovers
+    (`/root/hfs-zq3-zq3-r{1..28}-*` and `/var/tmp/hfs-zq3-zq3-r{1..28}`) stay
     as evidence.
 
 `boot_indeterminate=7` is expected. It stayed at 7 through every Rocky start
 since zq3-r7, so it is not a start counter. The interface order in the
-launch facts may differ (TODO-R29(facts-time): `re0 lo0 vm-public pflog0 vm-hfslab tap0
+launch facts may differ (15:35Z: `re0 lo0 vm-public pflog0 vm-hfslab tap0
 wg0`); only the set and the bridge members count. The f3 run directories now
-include zq3-r27's (`/var/tmp/hfs-20261128-zq3r27-fdq` and the
-zq3-r27 window and staging directories), the xd4 native build root
-`/var/tmp/hfs-xz3-20261119-r14-r1` and the r21 native build root
-`/var/tmp/hfs-xz3-20261125-r21-r1` (the r29 exporter is r21's; evidence;
-leave them).
+include zq3-r28's (`/var/tmp/hfs-20261129-zq3r28-fdq` and the
+zq3-r28 window and staging directories), the xd4 native build root
+`/var/tmp/hfs-xz3-20261119-r14-r1`, the r21 native build root
+`/var/tmp/hfs-xz3-20261125-r21-r1` and the r29 native build roots
+`/var/tmp/hfs-xz3-20261205-r29-r1` to `-r3` (the r29 exporter is r3's;
+r1 and r2 were refused by the guard; evidence; leave them).
 
 **`/.autorelabel` present: stop** before Phase 1a, with nothing changed. The
 test kernel's boot under the exporter would find it, relabel and reboot the
 guest in the middle of Phase 8. Report it: it means a boot without SELinux
-happened since TODO-R29(facts-time). **A fusefs or fdescfs mount, or a module state other
+happened since 15:35Z. **A fusefs or fdescfs mount, or a module state other
 than both loaded: stop** (a plan revision decides). Any other difference also
 stops and revises the plan. A changed vars hash means a new argv record.
 Another f3 boot or Rocky restart means a new boot time, PID and lstart for
@@ -2059,7 +2092,7 @@ review** (header), never continue with this sheet. An f3 boot would also
 unload both modules, which changes D1 and Phase 1a; that is part of the
 refill, not a reason to skip Phase 1a here.
 
-## Phase 1a: unload the modules zq3-r27 left loaded (A5, D1-a, about 2 min)
+## Phase 1a: unload the modules zq3-r28 left loaded (A5, D1-a, about 2 min)
 
 Right after Phase 1, before anything is staged. Each line on its own:
 
@@ -2073,10 +2106,10 @@ pgrant p1a-unloaded no-modules $E/p1a-modules-after-unload.txt fusefs.ko fdescfs
 # ==== END Phase-1a block 1 ====
 ```
 
-Expect `Refs 1` for both files (`fusefs.ko` id 45, `fdescfs.ko` id 44) and
+Expect `Refs 1` for both files (`fusefs.ko` id 46, `fdescfs.ko` id 45) and
 `no-fuse-fdesc-mounts` before the unload. After it, `kldstat` matches
-zq3-r27's `p1a-modules-after-unload.txt` (`kernel`, `if_bridge.ko`, `vmm.ko`,
-`nmdm.ko`, …), as after the zq3-r3 to zq3-r7 and zq3-r9 to zq3-r27 D1-a. Record both outputs in the run log. A
+zq3-r28's `p1a-modules-after-unload.txt` (`kernel`, `if_bridge.ko`, `vmm.ko`,
+`nmdm.ko`, …), as after the zq3-r3 to zq3-r7 and zq3-r9 to zq3-r28 D1-a. Record both outputs in the run log. A
 refused unload stops here: nothing is staged, Rocky runs, nothing else
 changed (report; a plan revision decides). Then Phase 4 loads `fdescfs` in
 `setup` and `fusefs` in step 4.
@@ -2084,7 +2117,7 @@ changed (report; a plan revision decides). Then Phase 4 loads `fdescfs` in
 ## Phase 2: stage on f3 (A2, about 3 min)
 
 The parent `/var/tmp/hfs-validation-xz3` already exists (it holds zq3-r1 to
-zq3-r27), so this checks it instead of requiring it absent. `paul` cannot look
+zq3-r28), so this checks it instead of requiring it absent. `paul` cannot look
 inside a root `0700` directory, so absence is tested through `doas`. The
 tarball has no entry for the parent, so extraction never rewrites its mode or
 owner.
@@ -2104,15 +2137,16 @@ f3 doas -n stat -f "'%Sp %Su %Sg %N'" /var/tmp/hfs-validation-xz3 $R $R/bin $R/r
 ```
 
 Expect empty diffs and every directory `drwx------ root wheel`. Stages the
-NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (go1.27.4, 1q4/7q4, from `a6f9af8`; Phase 4 step 1a
-qualifies it), the native exporter bhyve `TODO-R29(pin package/freebsd/bhyve)…` (s64 `_args` and the
-hh4 ABANDON forwarder on top of 9h4; ran in zq3-r21 to zq3-r27; reused),
+NEW daemon `1ff46ea3…` (go1.27.4, jt4/kt4, from `3564a52`; Phase 4 step 1a
+qualifies it), the NEW native exporter bhyve `4be8a0b9…` (br4's
+`UNAVAILABLE` answer on top of s64 `_args`, the hh4 ABANDON forwarder and
+9h4; built on f3 for r29, never run yet),
 `controlledruntime.test` (`7489e8f2…`) and `fdescfs-namespace`
-(`6be45a09…`, both rebuilt with the daemon from `a6f9af8`), the G3 `homelabfs` helper (`0500`), the controllers and
-`host.py`/`argv.py` (`940d4787…`, exporter pin `TODO-R29(pin package/freebsd/bhyve)…`)/`host_snapshot.py`/
+(`6be45a09…`, both rebuilt with the daemon from `3564a52`), the G3 `homelabfs` helper (`0500`), the controllers and
+`host.py`/`argv.py` (`361999e4…`, exporter pin `4be8a0b9…`)/`host_snapshot.py`/
 `runtime-volume-init.py` and `runtime-guard.py` (`fece96b3…`, unchanged)
 (`0400`), the argv record, the volume-init plan, the private runtime config
-(holds host receipt keys; its `Exporter.SHA256` is `TODO-R29(pin package/freebsd/bhyve)…`, and Phase
+(holds host receipt keys; its `Exporter.SHA256` is `4be8a0b9…`, and Phase
 8's `host-preflight` re-hashes this staged copy against the bootstrap
 plan's `prep.config_sha256`, ol4) and the Rocky pin file; the native guard
 (`576d802a…`, unchanged) and `runner_process.py` go to
@@ -2133,40 +2167,42 @@ rocky "sha256sum $(tr '\n' ' ' < $D/stage/rocky-paths.txt)" > $E/p3-rocky.sha256
 pgrant p3-hash same $E/p3-rocky.sha256sum $D/stage/rocky-expected.sha256sum
 pneed p3-hash && rocky "$K install $KP --stage /root/hfs-zq3-zq3-r29-kernel-stage" | tee $E/p3-kernel-install.json
 rocky "$K check --expect stock $KP; grub2-editenv - list; grubby --default-kernel; ls -Z /boot/*hfs-xz3*" > $E/p3-kernel-check.txt
-pneed p3-hash && okpin && rocky '/usr/bin/python3.9 -I -B - stage --run-id zq3-r29 --observer /root/hfs-zq3-zq3-r29-incoming/observer.py --observer-sha256 2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa --probe /root/hfs-zq3-zq3-r29-incoming/installed.py --python /usr/bin/python3.9 --python-sha256 729ac37ffbf7f0ded4b08a9d49e95145c8e46717bf485f76a3675b27255054a8' < $S/tools/lab/retained9p/observer_key.py | tee $E/p3-observer-stage.json
+pneed p3-hash && okpin && rocky '/usr/bin/python3.9 -I -B - stage --run-id zq3-r29 --observer /root/hfs-zq3-zq3-r29-incoming/observer.py --observer-sha256 2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa --probe /root/hfs-zq3-zq3-r29-incoming/installed.py --python /usr/bin/python3.9 --python-sha256 592ccc3a378ce04d8213829a102c5f9de195eb7e3457fa9329813e23849ed541' < $S/tools/lab/retained9p/observer_key.py | tee $E/p3-observer-stage.json
 rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-pod/pod_fixture.py manifest' > $E/p3-pod-manifest.json
-PM=$(jf $E/p3-pod-manifest.json manifest_sha256); echo "$PM"   # review: expect 34a71569… (zq3-r15's to zq3-r27's real digest; dnf #68 to #70 changed no pod file; explain any other digest before build), then:
+PM=$(jf $E/p3-pod-manifest.json manifest_sha256); echo "$PM"   # review: NOT predicted (python3.9 is new, 592ccc3a; zq3-r15 to zq3-r28 got 34a71569…): explain the digest against zq3-r28's entries before build, then:
 pneed p3-hash && rocky "TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-pod/pod_fixture.py build --run-id zq3-r29 --expect-manifest-sha256 $PM" | tee $E/p3-pod-build.json
 # ==== END Phase-3 block 1 ====
 ```
 
 (Rocky's shell is bash, so `VAR=value` prefixes are fine there.) Expect:
 install reports one new BLS entry (`<BLS_ENTRY_ID>`) for the r29
-kernel (bzImage `TODO-R29(pin package/linux/bzImage)…`, build ID `TODO-R29(kernel-build-id)…`, new bytes for
-3q4/5q4; System.map `TODO-R29(pin package/linux/System.map)…`; config `692ed3fa…` unchanged, SELinux
+kernel (bzImage `c3148d83…`, build ID `162a8334…`, new bytes for
+8r4, kt4/et4 and at4; System.map `4a12b997…`; config `692ed3fa…` unchanged, SELinux
 still in `CONFIG_LSM`;
-release `6.1.190-hfs-xz3` and the five modules as in zq3-r13 to zq3-r27,
+release `6.1.190-hfs-xz3` and the five modules as in zq3-r13 to zq3-r28,
 whose BLS entry was
 `b26c0ac534534d7fb81b3e0698558bc3-6.1.190-hfs-xz3`; the same release gives
 the same entry ID), default still the
-plan's stock kernel `5.14.0-TODO-R29(stock-kernel).el9_9.x86_64` (N1), `saved_entry`
+plan's stock kernel `5.14.0-741.29.1.el9_9.x86_64` (N1), `saved_entry`
 unchanged, `next_entry` empty (`install` never uses `--make-default`: the
 custom kernel never becomes Rocky's default);
 observer stage writes `$G/observer.py` and `$G/installed-probe.py` (`0400`)
 and creates `$G/m0`, `$G/m1`. zq3-r12 to zq3-r14 got `523485cc…` (82
 entries); be4's `pod_workload.py` (`c714370f`, 23,325 bytes) changed it,
-and zq3-r15 to zq3-r27 got the predicted
+and zq3-r15 to zq3-r28 got the predicted
 **`34a71569f126ebeaa838a26788e75e1144b4d927228a4c9461940eb1fb2f46c4`**.
 pl4 changed `pod_fixture.py` (`7c1e545f…`: the closure skips the exact
 `/etc/ld.so.cache` mapping, and a merged-usr `/X` alias row attests a
 `/usr/X` path only where no `/usr` row exists); its commits pin that
 Rocky's closure gives the same table and manifest. `pod_workload.py` and
-`pod_fixture.py` are unchanged and dnf #68 to #70 changed no pod file (at
-the fill's facts; Phase 1 rechecks it),
-so expect that digest again. The rootfs is otherwise built from
-Rocky's own installed files. If `PM` equals the prediction, record it and
-run `build`; any other digest is not a failure but must be explained
-(compare the entries with zq3-r27's `p3-pod-manifest.json`) before
+`pod_fixture.py` are unchanged, **but `/usr/bin/python3.9` is in the
+rootfs (the closure's interpreter) and changed since zq3-r28**
+(`729ac37f…` -> `592ccc3a…`, dnf #71 to #75), so **this fill predicts no
+digest**: computing it needs Rocky, and the fill had no host contact.
+The rootfs is otherwise built from Rocky's own installed files. A digest
+other than `34a71569…` is expected and is not a failure, but must be
+explained (compare the entries with zq3-r28's `p3-pod-manifest.json`:
+only python3.9 and files its update replaced may differ) before
 `build`; record it. `PM` feeds the pod request in Phase 8. If Paul declines A8, skip
 both pod lines and use `PM=skip` (T7 unrun).
 
@@ -2178,7 +2214,7 @@ moved those pins into the request: the pod template
 (`homelabfs-retained9p-pod/2`)
 pins `runtime_nevra` `podman-6:5.8.5-5.el9_9.x86_64` (dnf #67) and
 `crun-1.29.1-1.el9.x86_64` and the four `runtime_sha256` values, all from
-the TODO-R29(facts-time) facts, and `check_runtime` requires `rpm -qf` and the hashes
+the 15:35:25Z facts, and `check_runtime` requires `rpm -qf` and the hashes
 to match them exactly. So both pod lines above run (A8), and `PM` is the
 reviewed manifest digest, persisted in `vars.env`. `PM=skip` only if Paul
 declines A8 (T7 then unrun). Failure: stop before Phase 5 and run U2
@@ -2205,8 +2241,8 @@ cat $E/p4-python-libs.sha256 >> $E/p4-host.sha256
 f3 "stat -f '%Sp %Su %Sg %N' /usr/local/bin/python3.12 /usr/local/bin /usr/local /usr /" > $E/p4-python-stat.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime; date -u +%s" > $E/p4-facts-and-now.txt
 f3 'sha256 -r /usr/bin/ssh' > $E/p4-f3-ssh.sha256r
-pgrant p4-f1 same $E/p4-f3-ssh.sha256r $D/facts/f3-usr-bin-ssh-TODO-R29(facts-stamp).sha256
-f3 'env TZ=UTC ps -p TODO-R29(rocky-pid) -o lstart=; doas -n ls /dev/vmm; kldstat' > $E/p4-rocky-pin.txt
+pgrant p4-f1 same $E/p4-f3-ssh.sha256r $D/facts/f3-usr-bin-ssh-20261205T153525Z.sha256
+f3 'env TZ=UTC ps -p 21505 -o lstart=; doas -n ls /dev/vmm; kldstat' > $E/p4-rocky-pin.txt
 pgrant p4-rocky-pin rocky-pin $E/p4-rocky-pin.txt "$RLSTART"
 # ==== END Phase-4 block 1 ====
 ```
@@ -2218,12 +2254,12 @@ zq3-r1 to zq3-r13; zq3-r8 to zq3-r13 recorded `libpython3.12.so.1.0`
 `6fc7b9b0…` after the 2026-11-10 package update, and the window plan takes live hashes, so any
 other library or a changed hash is a fact change to review),
 `F1-unchanged` (otherwise stop: the filled bootstrap plan pins `6a9e5573…`,
-and refilling F1 is a plan revision), and `TODO-R29(rocky-lstart)` with
+and refilling F1 is a plan revision), and `Sat Dec  5 15:18:59 2026` with
 `/dev/vmm` = `rocky` and neither module in `kldstat`.
 
 Split the facts and fill the window plan on the workstation (B) with the r29
-window pins (`TODO-R29(pin fdescfs-pins/pins.json)…`: the committed pins at `a6f9af8`, with `zq3-r1` →
-`zq3-r29`; daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`, helper `6be45a09…`, test `7489e8f2…`), then
+window pins (`d484a131…`: the committed pins at `f015868`, with `zq3-r1` →
+`zq3-r29`; daemon `1ff46ea3…`, helper `6be45a09…`, test `7489e8f2…`), then
 review the printed SHA256. A refusal here (for example `fdescfs module
 present`) means a module was loaded after Phase 1a: stop, nothing on f3 has
 changed since except the Phase 1a unload.
@@ -2244,8 +2280,8 @@ pgrant p4-plan lines $E/p4-plan.sha256r "$WP $R/records/fdescfs-plan.json"
 # ==== END Phase-4 block 2 ====
 ```
 
-F1 (bootstrap `observer.ssh_sha256`) was filled at fill time from the TODO-R29(facts-time)
-fact (`fill_plan.py bootstrap`, plan `TODO-R29(pin bootstrap/bootstrap-plan.json)…`, `bootstrap.py check`
+F1 (bootstrap `observer.ssh_sha256`) was filled at fill time from the 15:35Z
+fact (`fill_plan.py bootstrap`, plan `26436f2e…`, `bootstrap.py check`
 passed); the `F1-unchanged` line above is its recheck. Nothing to fill here.
 
 Step 1, negative before setup (B; a skip counts as unrun). No `--` before the
@@ -2339,11 +2375,11 @@ key, guard check directory or `next_entry` exists yet, and both modules
 are absent since Phase 1a.
 
 Step 1a (B, **required**): process observer qualification of the exact
-daemon bytes. The r29 package carries the NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`
-(go1.27.4, 1q4/7q4, from `a6f9af8`), not yet checked on f3, so zq3-r27's
-check of `3e7dc2a2…` (pid 38073) does **not** carry over: the new bytes
+daemon bytes. The r29 package carries the NEW daemon `1ff46ea3…`
+(go1.27.4, jt4/kt4, from `3564a52`), not yet checked on f3, so zq3-r28's
+check of `6d8719af…` (pid 42362) does **not** carry over: the new bytes
 need `--check-process-observer` on this run's staged copy under the
-bounded host guard (the run plan's daemon row; xz3-20261128-r28 README).
+bounded host guard (the run plan's daemon row; xz3-20261205-r29 README).
 These lines must pass before anything else changes on the host.
 
 The staged daemon runs its read-only qualification once:
@@ -2370,15 +2406,15 @@ Pass criteria (`p4-observer.py`, `"pass": true`, exit 0):
   --check-process-observer`, with `error` null and child exit 0;
 - stderr is empty;
 - stdout is one `homelabfs-process-observer/1` record with `platform`
-  `freebsd/amd64`, `executable` the staged path, **`sha256` `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`** and
+  `freebsd/amd64`, `executable` the staged path, **`sha256` `1ff46ea3…`** and
   `publication` null;
 - `uid` 0 and `gid` 0 (the gid among `groups`), a positive `pid`, an
   `incarnation` `freebsd:<pid>:…` and a positive `text_vnode`.
 
-zq3-r5 to zq3-r27 passed exactly these criteria as root (uid/gid 0,
-groups `[0, 0, 5]`; zq3-r27 for `3e7dc2a2…`, pid 38073). zq3-r27's
-real records, renamed to zq3-r29 and with `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` substituted,
-**pass** this check; renamed with their own daemon `3e7dc2a2…` they
+zq3-r5 to zq3-r28 passed exactly these criteria as root (uid/gid 0,
+groups `[0, 0, 5]`; zq3-r28 for `6d8719af…`, pid 42362). zq3-r28's
+real records, renamed to zq3-r29 and with `1ff46ea3…` substituted,
+**pass** this check; renamed with their own daemon `6d8719af…` they
 fail on the `sha256` only, and unrenamed on the staged path too.
 
 **Failure: stop before Phase 5**, so Rocky is never stopped. Nothing is
@@ -2431,7 +2467,7 @@ Step 5 (A6), run-only observer key:
 p4ok && pneed p4-setup p4-qualify p4-descriptor && f3 "doas -n test ! -e $R/observer/id_ed25519 && doas -n ssh-keygen -q -t ed25519 -N '' -C hfs-zq3-zq3-r29-observer -f $R/observer/id_ed25519"
 f3 doas -n cat $R/observer/id_ed25519.pub > $E/observer-id_ed25519.pub
 p4ok && pneed p4-setup p4-qualify p4-descriptor && rocky '(umask 077; cat > /root/hfs-zq3-zq3-r29-incoming/id_ed25519.pub)' < $E/observer-id_ed25519.pub
-p4ok && pneed p4-setup p4-qualify p4-descriptor && okpin && rocky '/usr/bin/python3.9 -I -B - enrol --run-id zq3-r29 --public-key /root/hfs-zq3-zq3-r29-incoming/id_ed25519.pub --observer-sha256 2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa --python /usr/bin/python3.9 --python-sha256 729ac37ffbf7f0ded4b08a9d49e95145c8e46717bf485f76a3675b27255054a8 --expect-sha256 e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855' < $S/tools/lab/retained9p/observer_key.py | tee $E/p4-observer-enrol.json
+p4ok && pneed p4-setup p4-qualify p4-descriptor && okpin && rocky '/usr/bin/python3.9 -I -B - enrol --run-id zq3-r29 --public-key /root/hfs-zq3-zq3-r29-incoming/id_ed25519.pub --observer-sha256 2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa --python /usr/bin/python3.9 --python-sha256 592ccc3a378ce04d8213829a102c5f9de195eb7e3457fa9329813e23849ed541 --expect-sha256 e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855' < $S/tools/lab/retained9p/observer_key.py | tee $E/p4-observer-enrol.json
 EA=$(jf $E/p4-observer-enrol.json after_sha256); echo "$EA"   # authorized_keys after enrolment; needed in Phase 11
 # ==== END Phase-4 block 6 ====
 ```
@@ -2482,7 +2518,7 @@ and stop then ran on the new instance. These compare with the Phase 1 facts:
 # ==== BEGIN Phase-5 block 2 (run each line on its own) ====
 hpin
 f3 'sysctl -n kern.boottime' > $E/p5-boottime.txt              # expect: { sec = 1794574308, usec = 469376 } Fri Nov 13 14:51:48 2026
-f3 'env TZ=UTC ps -p TODO-R29(rocky-pid) -o lstart=' > $E/p5-rocky-lstart.txt  # expect: TODO-R29(rocky-lstart)
+f3 'env TZ=UTC ps -p 21505 -o lstart=' > $E/p5-rocky-lstart.txt  # expect: Sat Dec  5 15:18:59 2026
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5-facts.json
 f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/owned.json > $E/p5-owned.json
 python3 -I -B $D/sh/p5-recheck.py $E/p5-boottime.txt $E/p5-rocky-lstart.txt $E/p5-facts.json $E/p5-owned.json | tee $E/p5-recheck.json
@@ -2509,7 +2545,7 @@ Step 1a, memory pre-estimate (B) and the disk-level reference:
 ```bash
 # ==== BEGIN Phase-5 block 3 (run each line on its own) ====
 f3 'doas -n vm list; swapinfo; zfs list -t snapshot -o name,guid -s creation zroot/bhyve/rocky | tail -1' > $E/p5-prestop.txt
-f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p TODO-R29(rocky-pid) -o rss=' > $E/p5-mem.txt
+f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p 21505 -o rss=' > $E/p5-mem.txt
 python3 -I -B $D/sh/p5-estimate.py $E/p5-mem.txt | tee $E/p5-estimate.json
 # ==== END Phase-5 block 3 ====
 ```
@@ -2543,15 +2579,15 @@ margin 0.26 GB; zq3-r24: margin +0.17 GB, step 1b freed about 0.16 GB,
 Phase 6 margin 0.26 GB; zq3-r25: margin +0.17 GB, step 1b freed about
 0.16 GB, Phase 6 margin 0.25 GB; zq3-r26: margin +0.18 GB, step 1b freed
 about 0.14 GB, Phase 6 margin 0.25 GB; zq3-r27: margin +0.10 GB, step 1b
-freed about 0.22 GB, Phase 6 margin 0.24 GB). At TODO-R29(facts-time) (Rocky up 2
+freed about 0.22 GB, Phase 6 margin 0.24 GB). At 15:35Z (Rocky up 2
 minutes, iom1-3 stopped) free was 3.07 GB, inactive 0.52 GB, active
 1.53 GB, wired 11.33 GB, ARC 9.90 GB (`c_min` 0.53 GB) and **no swap in
 use**. These are recorded facts only: the iormesh session runs
 its VMs on f3 at times, so Phase 5 measures afresh. **`active_based` was
-negative on this boot:** −0.26 GB against the Phase 6 bar at TODO-R29(facts-time) and
+negative on this boot:** −0.26 GB against the Phase 6 bar at 15:35Z and
 −0.19 GB at 15:47Z (zq3-r25 to zq3-r27: +0.17, +0.18 and +0.10 GB). Both
 come from `p5-estimate.py`. The 15:47Z reading has no `c_min`, so the
-TODO-R29(facts-time) value is used. Neither has laundry or Rocky's RSS, which
+15:35Z value is used. Neither has laundry or Rocky's RSS, which
 `active_based` does not use (the RSS is only in `rss_based`).
 
 **What a negative estimate does here:** nothing stops. `p5-estimate.py`
@@ -2659,7 +2695,7 @@ next line.
 - `p5-recheck.json` is one JSON object in which all six fields are `true`:
   `boottime_equal`, `facts_boot_equal`, `rocky_lstart_equal`,
   `descriptor_equals_owned`, `owned_supported_fdescfs` and `pass`;
-- `p5-iom-swap.txt` has both tables. `rocky` is `Running (TODO-R29(rocky-pid))`, every
+- `p5-iom-swap.txt` has both tables. `rocky` is `Running (21505)`, every
   other VM is `Stopped`, and each swap device shows `Used` 0;
 - `p5-vmm.txt` holds exactly one line, `rocky`;
 - block 3a printed `True` and block 4 ran once, or it printed `False` and
@@ -2673,11 +2709,11 @@ into new files:
 pgrant p5-drain drain $E/p5-estimate.json $E/p5-uma-before.txt $E/p5-uma-reclaim.txt $E/p5-uma-after.txt
 python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5a-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # nightly-gate: GO and rc=0
 f3 'sysctl -n kern.boottime' > $E/p5a-boottime.txt
-f3 'env TZ=UTC ps -p TODO-R29(rocky-pid) -o lstart=' > $E/p5a-rocky-lstart.txt
+f3 'env TZ=UTC ps -p 21505 -o lstart=' > $E/p5a-rocky-lstart.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5a-facts.json
 f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/owned.json > $E/p5a-owned.json
 python3 -I -B $D/sh/p5-recheck.py $E/p5a-boottime.txt $E/p5a-rocky-lstart.txt $E/p5a-facts.json $E/p5a-owned.json | tee $E/p5a-recheck.json   # all six fields true
-f3 'doas -n vm list; swapinfo -k' | tee $E/p5a-iom-swap.txt   # rocky Running (TODO-R29(rocky-pid)), every other VM Stopped, swap used 0
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5a-iom-swap.txt   # rocky Running (21505), every other VM Stopped, swap used 0
 f3 'doas -n ls /dev/vmm' | tee $E/p5a-vmm.txt   # exactly rocky
 p5pass A p5a
 # ==== END Phase-5 block 5 ====
@@ -2704,11 +2740,11 @@ p5ok select && rocky "$K select $KP" | tee $E/p5-select.json        # exits 0 ev
 jf $E/p5-select.json step                     # exactly: select
 jf $E/p5-select.json state next_entry         # exactly the same as the next line, and not empty
 jf $E/p3-kernel-install.json entry_id         # this run's test kernel entry
-jf $E/p5-select.json state default_kernel     # exactly: /boot/vmlinuz-5.14.0-TODO-R29(stock-kernel).el9_9.x86_64
+jf $E/p5-select.json state default_kernel     # exactly: /boot/vmlinuz-5.14.0-741.29.1.el9_9.x86_64
 jf $E/p5-select.json state saved_entry        # exactly the stock entry after saved_entry= in p3-kernel-check.txt, and not empty
 python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5b-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # nightly-gate: GO and rc=0
-f3 'env TZ=UTC ps -p TODO-R29(rocky-pid) -o lstart=' > $E/p5b-rocky-lstart.txt   # exactly: TODO-R29(rocky-lstart)
-f3 'doas -n vm list; swapinfo -k' | tee $E/p5b-iom-swap.txt   # rocky Running (TODO-R29(rocky-pid)), every other VM Stopped, swap used 0
+f3 'env TZ=UTC ps -p 21505 -o lstart=' > $E/p5b-rocky-lstart.txt   # exactly: Sat Dec  5 15:18:59 2026
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5b-iom-swap.txt   # rocky Running (21505), every other VM Stopped, swap used 0
 f3 'doas -n ls /dev/vmm' | tee $E/p5b-vmm.txt   # exactly rocky
 p5pass B p5b
 # ==== END Phase-5 block 7 ====
@@ -2727,14 +2763,14 @@ repeat those four with new names (`p5b2-…`).
    `select`:** it assumes an empty `next_entry`. After an f3 reboot, Rocky
    may have started the test kernel by itself; U1 and U2 never run on it.
 2. **Otherwise, and only while Rocky runs its stock kernel, run U1.** The
-   line before U1 must show `"release": "5.14.0-TODO-R29(stock-kernel).el9_9.x86_64"`;
+   line before U1 must show `"release": "5.14.0-741.29.1.el9_9.x86_64"`;
    its `"ok"` may be `false` only because `next_entry` is set. After U1
    (`rc=0`), `p5x-after-u1.txt` must show:
    - `"ok": true` and `"problems": []`;
    - an empty `next_entry`, in the JSON and in the GRUB list (or no
      `next_entry` line there);
    - `default_kernel` and the last `grubby` line exactly
-     `/boot/vmlinuz-5.14.0-TODO-R29(stock-kernel).el9_9.x86_64`;
+     `/boot/vmlinuz-5.14.0-741.29.1.el9_9.x86_64`;
    - `saved_entry` equal to the stock entry in `p3-kernel-check.txt`, in
      the JSON and in the GRUB list.
 
@@ -2873,18 +2909,18 @@ f3; on Rocky after U3), then U3.
 
 ```bash
 # ==== BEGIN Phase-7 block 1 (run each line on its own) ====
-pneed p5-stopped p6-idle p6-bar p6-descriptor && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py setup --record $R/records/bhyve-argv.json --record-sha256 TODO-R29(pin argv/bhyve-argv.json)" | tee $E/p7-host-setup.json
+pneed p5-stopped p6-idle p6-bar p6-descriptor && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py setup --record $R/records/bhyve-argv.json --record-sha256 0600ba9cdb5a396103077e4515ebcf01230984d27e1d2974e73be1128e28119e" | tee $E/p7-host-setup.json
 pgrant p7-setup fields $E/p7-host-setup.json vmm_absent_before=true nmdm_absent_before=true
-pneed p7-setup && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/runtime-volume-init.py --plan $R/records/volume-init.json --plan-sha256 TODO-R29(pin bundle/volume-init.json) --record $R/records/volume-init-result.json" | tee $E/p7-volume-init.json
+pneed p7-setup && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/runtime-volume-init.py --plan $R/records/volume-init.json --plan-sha256 5fb60a4a6bdafe831f6c85a636bd971cdadbd83dcbfd11c1689e8bd70fb7f7bd --record $R/records/volume-init-result.json" | tee $E/p7-volume-init.json
 pgrant p7-volume fields $E/p7-volume-init.json status='"initialised"'
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host_snapshot.py --run-id zq3-r29 --path $R/runtime/mnt --label baseline" > $E/k04-baseline.json
 # ==== END Phase-7 block 1 ====
 ```
 
 If `host.py setup` refuses only because the UEFI vars hash drifted from
-`TODO-R29(uefi-vars)…` (any Rocky boot since TODO-R29(facts-time) changes it; it was `7c270026…`
-at the zq3-r27 fill, and Rocky's last start was the approved maintenance
-reboot at TODO-R29(date: fill 2026-12-05 or a facts date) 15:29:10 UTC): stop;
+`43edae46…` (any Rocky boot since 15:35Z changes it; it was `234b6c57…`
+at the zq3-r28 fill, and Rocky's last start was at 2026-12-05 15:18:59
+UTC): stop;
 regenerating the argv record from fresh facts (same sessions,
 same args) is a plan revision for review, never an on-the-spot edit. Failure
 with no child started: `host.py cleanup --record … --record-sha256 …
@@ -2905,20 +2941,21 @@ removal) and step 5 at once, record the skipped evidence steps (4a, 4b) in
 the run log, and continue with step 6.
 
 Signing is delegated to Claude (A7, Paul's decision). The driver's stdout goes
-through the watcher `bin/sign_watch.py` (`TODO-R29(pin bin/sign_watch.py)…`), which is zq3-r27's
-watcher (it signed both requests in zq3-r12 to zq3-r27) with `D`, the
+through the watcher `bin/sign_watch.py` (`abab04ca…`), which is zq3-r28's
+watcher (it signed both requests in zq3-r12 to zq3-r28) with `D`, the
 comments and the signer pin changed. It copies every
 line through. For an `operator_action` line it runs the signer only if:
 - the printed command is exactly one of the two commands below;
 - the request file's SHA256 equals the printed `request_sha256`;
-- the signer still hashes to `TODO-R29(pin bin/hfs-retained9p-operator)…`;
+- the signer still hashes to `74885bb3…`;
 - that action has not run before (each runs at most once).
 
 Anything else is logged as `"watcher": "refused"` and left unsigned, so the
 driver times out (fails closed). The signer pin lives in two places, `hpin`
 (`session.sh`) and the watcher's `SIGNER_SHA256`. The signer is rebuilt at
-`a6f9af8` with go1.27.4; it links the 1q4/7q4-changed packages and its VCS
-stamp changed, so zq3-r27's `43e6bf99…` no longer matches.
+`f015868` with go1.27.4; it links the jt4/kt4-changed packages and the
+moved module path, and its VCS stamp changed, so zq3-r28's `86af6f6c…` no
+longer matches.
 Prepare:
 
 ```bash
@@ -2942,7 +2979,7 @@ then go straight to block 2a:
 ```bash
 # ==== BEGIN Phase-8 block 2 (run each line on its own) ====
 pneed p7-setup p7-volume && hpin && python3 -I -B $S/tools/lab/retained9p/bootstrap.py run --plan $P \
-  --plan-sha256 TODO-R29(pin bootstrap/bootstrap-plan.json) --output $D/bootstrap-run \
+  --plan-sha256 26436f2ea0184f60f75b4dafd94e45c28618e3540ea7fc6aaea7bc5bb0506341 --output $D/bootstrap-run \
   | python3 -I -B $D/bin/sign_watch.py | tee $E/p8-bootstrap.jsonl
 # ==== END Phase-8 block 2 ====
 ```
@@ -2965,26 +3002,26 @@ cat $D/bootstrap-run/summary.json   # outcome ready: the after-READY lines at on
 # ==== END Phase-8 block 2a ====
 ```
 
-The plan is re-derived from zq3-r27's (the template that ran through
-READY, `usable` and T1's dispatch). It pins:
+The plan is re-derived from zq3-r28's (the template that ran through
+READY, `usable` and T1 to T4). It pins:
 - `runtime-guard.py` `fece96b3…` (unchanged);
-- the NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (go1.27.4, 1q4/7q4, from `a6f9af8`; `runtime.sha256`, also the guard's
+- the NEW daemon `1ff46ea3…` (go1.27.4, jt4/kt4, from `3564a52`; `runtime.sha256`, also the guard's
   `--runtime-sha256` below; Phase 4 step 1a qualifies it; the `usable` gate's
   `host-observe` runs it in client mode);
-- the r29 kernel plan `TODO-R29(pin kernel/rocky-kernel-plan.json)…` (kernel `TODO-R29(kernel-build-id)…`, stock default
-  `TODO-R29(stock-kernel)`) and `rocky_kernel.py` `7b9a02f3…`;
+- the r29 kernel plan `81c35844…` (kernel `162a8334…`, stock default
+  `741.29.1`) and `rocky_kernel.py` `451e908d…`;
 - `bootstrap_remote.py` `5155ff08…` (`remote_sha256`; the b84 `guest-stat`
   and `host-observe` actions, and since bl4 the `--fd-attr` mount option
   with its mountinfo rule);
-- `hfs-runtime-prep` `TODO-R29(pin bin/hfs-runtime-prep)…` (rebuilt at `a6f9af8` with go1.27.4; it
-  links the 1q4/7q4-changed `guestbridge` and `controlledvalidation`). It
+- `hfs-runtime-prep` `77339eed…` (rebuilt at `f015868` with go1.27.4; it
+  links the jt4/kt4-changed packages and the moved module path). It
   fills the enrollment and bind requests with the r29 bundle's guest
   budget, which is unchanged (reservations 1024, received 256, 512/512 MiB);
-- **`hfs_fdattr` (bl4/nl4, as in zq3-r21 to zq3-r27):** `fd_attr_candidate_sha256` `TODO-R29(pin package/manifest.json)…`
+- **`hfs_fdattr` (bl4/nl4, as in zq3-r21 to zq3-r28):** `fd_attr_candidate_sha256` `f4669d5f…`
   (the `controller.FD_ATTR` entry), `fd_attr_candidate_manifest` (the
   package's `manifest.json`, read under that digest: its daemon must be
   `runtime.sha256` and its `freebsd/bhyve` the workstation runtime config's
-  `Exporter.SHA256` `TODO-R29(pin package/freebsd/bhyve)…`) and `fd_attr_kernel_plan` (this fill's
+  `Exporter.SHA256` `4be8a0b9…`) and `fd_attr_kernel_plan` (this fill's
   workstation copy of the kernel plan, read under `kernel.plan_sha256`, its
   `manifest_sha256` that same candidate). `load_plan` checks all three
   before any contact; `host-preflight` re-hashes the staged f3
@@ -2998,7 +3035,7 @@ fd_attr checks and the ol4 config re-hash).
 The driver launches, under the outer guard, exactly:
 
 ```
-/usr/local/bin/doas -n /usr/local/bin/python3.12 -I -B /var/tmp/hfs-validation-xz3/zq3-r29/bin/runtime-guard.py --run-dir /var/tmp/hfs-validation-xz3/zq3-r29/guard --runtime-sha256 TODO-R29(pin package/freebsd/hfs-controlled-runtime) --vm-name hfs-zq3-r29 --disk-root /var/tmp/hfs-validation-xz3/zq3-r29 --disk-root /var/tmp/hfs-fdescfs-windows/zq3-r29 --skip-path /var/tmp/hfs-validation-xz3/zq3-r29/runtime/mnt -- /var/tmp/hfs-validation-xz3/zq3-r29/bin/hfs-controlled-runtime --config /var/tmp/hfs-validation-xz3/zq3-r29/runtime/runtime-config.json --disposable-validation
+/usr/local/bin/doas -n /usr/local/bin/python3.12 -I -B /var/tmp/hfs-validation-xz3/zq3-r29/bin/runtime-guard.py --run-dir /var/tmp/hfs-validation-xz3/zq3-r29/guard --runtime-sha256 1ff46ea34772b8c683f3e74ef966a63c7fcf365cc44a2ee15eef675e77c7a47b --vm-name hfs-zq3-r29 --disk-root /var/tmp/hfs-validation-xz3/zq3-r29 --disk-root /var/tmp/hfs-fdescfs-windows/zq3-r29 --skip-path /var/tmp/hfs-validation-xz3/zq3-r29/runtime/mnt -- /var/tmp/hfs-validation-xz3/zq3-r29/bin/hfs-controlled-runtime --config /var/tmp/hfs-validation-xz3/zq3-r29/runtime/runtime-config.json --disposable-validation
 ```
 
 The guard runs with its defaults, which are the plan ceilings:
@@ -3052,20 +3089,22 @@ starts at L+1. The `lstat`s write nothing into the mounts, but each adds
 GETATTR and PROCESS_EXIT claims to the provider ledgers before T1.
 `summary.json` says `ready` only if `usable` passed too.
 
-What zq3-r27 got and what r29 changes:
-- zq3-r27 reached READY with both mounts (mountinfo 391 and 408, the g64
+What zq3-r28 got and what r29 changes:
+- zq3-r28 reached READY with both mounts (mountinfo 391 and 408, the g64
   tuple with `hfs_fdattr` once, right after `cache=mmap`), both signatures
-  by the watcher and the `usable` gate (L = 2); the exporter `TODO-R29(pin package/freebsd/bhyve)…`
+  by the watcher and the `usable` gate (L = 2); the exporter `8cadae40…`
   launched cleanly and `exporter.stderr` stayed empty.
-- r29 changes the daemon and the kernel. The daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (1q4/7q4)
-  makes every READDIR page refusal a definite TERMINAL/IO in the same CALL;
-  zp4's directory attributes, hp4's per-ticket VIEW_RETIRE rule and
-  everything else in it stay. The kernel `TODO-R29(kernel-build-id)…` (3q4/5q4) keeps
-  advance for the retry after an advance refused because the view was
-  reinstalled or left LIVE, and logs the two new lines. Every other guest
+- r29 changes all three parts. The daemon `1ff46ea3…` (jt4/kt4)
+  recycles a process's lock owner and close sequences at an OK
+  `PROCESS_EXIT`; 1q4/7q4's TERMINAL/IO READDIR refusal, zp4's directory
+  attributes, hp4's per-ticket VIEW_RETIRE rule and everything else in it
+  stay. The kernel `162a8334…` (8r4, kt4/et4, at4) returns a closed
+  package's unused slots, prepays every grant's cleanup units and
+  forgets a dead walk dentry's PATH token; 3q4/5q4's advance retry and
+  its two lines stay. Every other guest
   rule and line stays (gn4, 9n4, km4, 6m4, s64, hh4, dh4, 5f4, kn1, wj4,
   tj4, 1h4, 4h4, vf4, 2f4, re4, ie4, and the `malformed READDIR page`
-  block label). The exporter `TODO-R29(pin package/freebsd/bhyve)…` is zq3-r27's bytes. Both mounts carry
+  block label). The exporter `4be8a0b9…` is new (br4). Both mounts carry
   `hfs_fdattr`. The `usable` gate's observations may be
   served by advances (the OBSERVE's
   `controller.recalls.advances` counts them); a guest `WARNING`/`BUG` line
@@ -3077,10 +3116,10 @@ What zq3-r27 got and what r29 changes:
   every hfs 9p reply wait ends after 30 s (`ETIMEDOUT`), and the exporter
   answers ERROR 5 UNAVAILABLE when its host transport or endpoint check
   fails instead of sending no reply.
-- **The exporter `TODO-R29(pin package/freebsd/bhyve)…` runs for the eighth time** (zq3-r21 to
-  zq3-r27 launched it cleanly with an empty `exporter.stderr`; its
-  predecessor `2fd7e32f…` ran cleanly in zq3-r14 to zq3-r20). A launch or admission refusal, an exporter exit,
-  or any line in `guard/exporter.stderr` is a finding against s64, hh4 or
+- **The exporter `4be8a0b9…` runs for the first time** (br4; its
+  predecessor `8cadae40…` ran cleanly in zq3-r21 to zq3-r28, and
+  `2fd7e32f…` in zq3-r14 to zq3-r20). A launch or admission refusal, an exporter exit,
+  or any line in `guard/exporter.stderr` is a finding against br4, s64, hh4 or
   9h4 (collect it with the failure evidence below); 9h4's controlled C
   bootstrap now waits out backend-mutex contention (`EAGAIN`, up to 10 s
   per call) instead of fencing itself.
@@ -3130,8 +3169,8 @@ What zq3-r27 got and what r29 changes:
   meets a view stuck in a recall fails `ETIMEDOUT` after 30 s (1a4), so a
   slower or failed gate is possible: the deadline above still bounds it,
   and a gate near its deadline is a finding to record;
-- `guard/exporter.stderr` stays empty and the exporter keeps running (as
-  in zq3-r21 to zq3-r27, and its predecessor in zq3-r14 to zq3-r20).
+- `guard/exporter.stderr` stays empty and the exporter keeps running (its
+  predecessors did in zq3-r14 to zq3-r28; this exporter is new, br4).
 
 The driver never reads the key.
 
@@ -3246,8 +3285,8 @@ deferral passes through unchanged. One line each:
 ```bash
 # ==== BEGIN Phase-8 block 4 (run each line on its own) ====
 python3 -I -B $S/tools/lab/retained9p/fill_plan.py batch --template $D/controller/batch-plan.TEMPLATE.json \
-  --template-sha256 TODO-R29(pin controller/batch-plan.TEMPLATE.json) \
-  --bootstrap-run $D/bootstrap-run --bootstrap-plan-sha256 TODO-R29(pin bootstrap/bootstrap-plan.json) \
+  --template-sha256 847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952 \
+  --bootstrap-run $D/bootstrap-run --bootstrap-plan-sha256 26436f2ea0184f60f75b4dafd94e45c28618e3540ea7fc6aaea7bc5bb0506341 \
   --output $D/controller/batch-plan.json | tee $E/p8-batch-fill.json
 B=$(jf $E/p8-batch-fill.json sha256); echo "$B"
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.json | tee $E/p8-batch-check.json   # plan_sha256 must equal $B
@@ -3743,9 +3782,20 @@ Record as findings, never retry:
   `observation VIEW_ACQUIRE advance not adopted (view reinstalled since the capture); releasing that lease and acquiring again with advance`
   and
   `observation VIEW_ACQUIRE advance not adopted (view left LIVE since the capture); releasing that lease and acquiring again with advance`.
-  **An `EXPECTED_TARGET` recall after one of them is R27-2 again** (record
-  the line, the recall and `controller.recalls.blocked`);
-  `recalls.py` gives each recall's trigger, scope and phase durations;
+  `recalls.py` gives each recall's trigger, scope and phase durations.
+  **An `EXPECTED_TARGET` recall** (ar4; cases and releases alike), in
+  this order:
+  1. after an `advance not adopted (view reinstalled since the capture)`
+     or `(view left LIVE since the capture)` line of the same session, it
+     is **R27-2 again**, a finding against 3q4/5q4 (record the line, the
+     recall and `controller.recalls.blocked`);
+  2. otherwise with scope `ALL`, it is **expected** (xf4 condition 4: the
+     host could not advance). Record the step it fell in, by matching the
+     guest time of that session's 1h4 `BLOCKED for the target before a
+     reinstall` line with the case's `stdout.log` `monotonic_ns`;
+  3. otherwise (scope `DOMAIN`), it is a finding against xf4 (tj4/wj4),
+     reported for a look (a DOMAIN fallback can be legitimate, but the
+     sheet cannot tell);
 - the failing syscall: yf4's `guest.py` names it in the failure record
   (`p10-admission.py`'s `failure`, the case's `stdout.log`); write it into
   the run log with its errno (an `EOPNOTSUPP` is R18-1 again, a finding
@@ -3821,10 +3871,18 @@ wait in the run log next to T1's admission timing. The model replay
 (`TestZQ3T1CredentialsReplay`, vj4 with advance) has 0 CALL_CONFLICT, 0
 EXPECTED_TARGET and at most 2 RELEASE (DOMAIN) recalls, 7-10 self
 admissions and 35-37 advances (T1 modelled 22 s, measured about 1.5 min).
-A CALL_CONFLICT recall is a finding against vj4; an EXPECTED_TARGET recall,
-or `advances` 0 or null (zq3-r20 read 0; zq3-r21 read 8 advances, 8 self
-admissions and only the 2 RELEASE recalls, zq3-r22 7 and 6, zq3-r23 9 and 9, zq3-r24 9 and 10, zq3-r25 30 and 14 with 4 RELEASE recalls over a 183 s T1, zq3-r26 33 and 4 with 4 RELEASE recalls over a 180 s T1, zq3-r27 34 and 11 with 5 RELEASE recalls and one EXPECTED_TARGET recall (R27-2) over a 194 s T1), one against
-xf4 (tj4/wj4).
+An EXPECTED_TARGET recall follows ar4's ordered rules (Phase 10, the
+advance-retry bullet). **A CALL_CONFLICT recall is expected** when the
+other session logs an `attribute re-check failed` line, or 4h4's
+`observation re-check failed (view moved past the granted lease)` line,
+between the recall's start and 1 s after its end: record it as a peer
+conflict with its likely source (a cross-domain step, or something outside
+the probe such as Rocky's tmpfiles timer). 1h4's `observation re-check
+failed (VIEW_ACQUIRE BLOCKED for the target before a reinstall)` does
+**not** qualify. Without a qualifying line it is a finding against vj4
+(this rule can only over-report). `advances` 0 or null stays a finding
+against xf4 (tj4/wj4) (zq3-r20 read 0; zq3-r21 read 8 advances, 8 self
+admissions and only the 2 RELEASE recalls, zq3-r22 7 and 6, zq3-r23 9 and 9, zq3-r24 9 and 10, zq3-r25 30 and 14 with 4 RELEASE recalls over a 183 s T1, zq3-r26 33 and 4 with 4 RELEASE recalls over a 180 s T1, zq3-r27 34 and 11 with 5 RELEASE recalls and one EXPECTED_TARGET recall (R27-2) over a 194 s T1).
 `history_found: false` is a finding (pre-ce4 bytes or no OBSERVE), never a
 stop.
 
@@ -3964,7 +4022,7 @@ skipped it, zq3-r12 stopped in Phase 8, zq3-r13's matrix went unrun and
 zq3-r14 to zq3-r27 stopped at T1. **Tool timeout for the `pod_fixture.py run` line:
 at least 420 s** (be4: `RUN_SECONDS` 315).
 
-T9, v24 lost reply with the d44 MKDIR filter (the daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`
+T9, v24 lost reply with the d44 MKDIR filter (the daemon `1ff46ea3…`
 keeps it). It runs after the four released cases: the controller's lifecycle
 steps need `syscall_batch_success`, which with the deferral means every
 planned case released.
@@ -4051,9 +4109,9 @@ purpose, and zq3-r26's blocked m0 still held 1 lease and 4 tickets. No
 run has shown whether hh4 ABANDON and dh4 clear them. If `Leases` or
 `Reservations` is not 0, the stop above applies: no RESTART, and T10 and
 T11 are unrun. RESTARTED leaves the runtime serving: T11 unrun. The exporter
-`TODO-R29(pin package/freebsd/bhyve)…` carries 564 (and e64, p64, w64), pc4, 9h4, s64 `_args` and the
-hh4 ABANDON forwarder, so a "busy" recovery reply or a lost REFUSED in T10
-is a new finding, not zq3-r7's known race. (zq3-r8 to zq3-r27 never
+`4be8a0b9…` carries 564 (and e64, p64, w64), pc4, 9h4, s64 `_args`, the
+hh4 ABANDON forwarder and br4's `UNAVAILABLE` answer, so a "busy" recovery reply or a lost REFUSED in T10
+is a new finding, not zq3-r7's known race. (zq3-r8 to zq3-r28 never
 reached T10, so this exporter path is still unexercised on f3.) After a FENCED T10 the runtime exits and the exporter
 answers every later guest exchange with ERROR 5 UNAVAILABLE (pc4): guest
 lines with `(-112), exporter ERROR 5` after the RESTART are the expected
@@ -4147,7 +4205,7 @@ Record the printed `seconds` either way.
 `t8-block-before.txt`. In zq3-r10 T8's unmount added `session … blocked by
 failed provider stop on STOP (-16)` for m1. With z84 the unmount should add
 **no** line (it may take up to about 2 s longer for the settle). A new
-`failed provider stop` line for m1's session (`TODO-R29(session hfs1)-…`) is a finding
+`failed provider stop` line for m1's session (`1286d616-…`) is a finding
 against z84, and a new `view control worker stopped` or `timed out behind a
 recall` line one against 1a4/y94; neither changes T8's own result. If T10
 was FENCED, m1's session may already carry a block line from T10/T11 (on
@@ -4254,13 +4312,14 @@ rocky "grub2-editenv - list"                     # next_entry empty; if set: roc
 rockyt "ausearch -m AVC,USER_AVC,SELINUX_ERR -ts boot -i; dmesg | grep -i -e avc: -e selinux" > $E/p11-guest-avc.txt 2>&1; echo rc=$?
 # 4b. full guest kernel log (evidence only: keeps the m64 `9p-hfs: session … blocked` lines)
 rockyt "dmesg" > $E/p11-guest-dmesg.txt 2>&1; echo rc=$?
+rockyt "journalctl -b -o short-monotonic --no-pager -u systemd-tmpfiles-clean.service" > $E/p11-guest-tmpfiles.txt 2>&1; echo rc=$?   # ar4: evidence only; a run near guest 900-960 s is a peer observation from outside the probe
 # 5. guest poweroff
 rocky 'systemctl poweroff'
 # 6. wait for the child: this one bounded loop (pattern [h]fs-zq3-r29, never another run's; zq3-r14 slip) checks every 10 s, at most 90 times (15 min), matching the EXACT line child-gone with grep -x (zq3-r18 slip); tool timeout >= 1200 s; h64: the vmm context stays until step 7
 gone=no; for i in $(seq 90); do if f3 'ps -ax -ww | grep "[h]fs-zq3-r29" || echo child-gone' | grep -qx child-gone; then gone=yes; break; fi; sleep 10; done; echo "child-wait gone=$gone tries=$i $(date -u +%H:%M:%SZ)"   # gone=yes required; gone=no: stop, no forced power-off
 # 7. host cleanup (tap, VM context, vars copy): run exactly ONE of the next two lines; the --child-pid line is the normal case
-f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 TODO-R29(pin argv/bhyve-argv.json) --child-pid $XP" | tee $E/p11-host-cleanup.json   # NORMAL: when step 0 set XP to a PID
-f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 TODO-R29(pin argv/bhyve-argv.json) --no-child" | tee $E/p11-host-cleanup.json   # ONLY if the exporter is None (step 0 printed None and XP is unset); never as a first try (zq3-r18 slip)
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 0600ba9cdb5a396103077e4515ebcf01230984d27e1d2974e73be1128e28119e --child-pid $XP" | tee $E/p11-host-cleanup.json   # NORMAL: when step 0 set XP to a PID
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 0600ba9cdb5a396103077e4515ebcf01230984d27e1d2974e73be1128e28119e --no-child" | tee $E/p11-host-cleanup.json   # ONLY if the exporter is None (step 0 printed None and XP is unset); never as a first try (zq3-r18 slip)
 # 8. native FUSE mount: check, then unmount if listed
 f3 "mount -p | grep $R/runtime/mnt || echo no-native-mount" | tee $E/p11-native-check.txt
 f3 "doas -n umount $R/runtime/mnt"               # only if step 8's check listed it; busy or error: stop and preserve
@@ -4362,7 +4421,7 @@ leftover mount first (zq3-r2's cause was the skipped step 8).
 f3 'ls -ld /var/tmp/homelabfs-9p-poc/share'           # R6: vm-bhyve's normal start needs it
 $S/tools/lab/vms.sh --approved-action start-rocky    # only after Phase 11 verified next_entry empty and the child gone
 rockywait 36                                         # in bash that sourced session.sh (the wrapper is fine), never a bare bash -c; tool timeout >= 900 s (up to about 720 s); prints rocky-ssh-up try N HH:MM:SSZ
-rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m"   # check --expect stock: running = grub default = 5.14.0-TODO-R29(stock-kernel).el9_9 (never 6.1.190-hfs-xz3); authorized_keys must be e08542dc…
+rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m"   # check --expect stock: running = grub default = 5.14.0-741.29.1.el9_9 (never 6.1.190-hfs-xz3); authorized_keys must be e08542dc…
 rocky 'ls -l /.autorelabel 2>&1; cat /proc/sys/kernel/random/boot_id; journalctl --list-boots --no-pager | tail -n 4' | tee $E/p12-relabel.txt
 f3 'doas -n tail -n 30 /zroot/bhyve/rocky/vm-bhyve.log' > $E/p12-vm-bhyve-log.txt
 f3 'env TZ=UTC ps -ax -o pid= -o lstart= -o command= | grep "[b]hyve: rocky"' | tee $E/p12-rocky-pid.txt
@@ -4412,9 +4471,9 @@ two (zq3-r1's U3: 16 s). With one, it answers after about 5 more minutes:
 on `rocky-ssh-timeout` run `rockywait 36` once more; if Rocky still does not
 answer, stop and inspect (vm-bhyve log, `vm list`), never force. Run the
 `check` line only once SSH answers. Record the new PID, lstart and boot ID
-for the next fill. The stock boot is `TODO-R29(stock-kernel).el9_9`, Rocky's grub
+for the next fill. The stock boot is `741.29.1.el9_9`, Rocky's grub
 default and `saved_entry` (an ordinary stock boot, as zq3-r27's Phase 12
-start was): **the restored kernel must be the stock `5.14.0-TODO-R29(stock-kernel).el9_9`, and
+start was): **the restored kernel must be the stock `5.14.0-741.29.1.el9_9`, and
 the custom `6.1.190-hfs-xz3` never becomes Rocky's default** (it is only
 ever the one-shot `next_entry`, consumed by the Phase 8 boot and verified
 empty in Phase 11; U2 then removes it). Expect Rocky's upgrade timer to tick about 10 minutes
@@ -4464,17 +4523,17 @@ them), so a later run in the same f3 boot meets D1 again.
 ## Run log template
 
 `$E/RUN-LOG.md` (private) gets one line per phase or decision, with the UTC
-time, as in zq3-r27. The lines new or changed for zq3-r29:
+time, as in zq3-r28. The lines new or changed for zq3-r29:
 
 ```text
 # ==== BEGIN Run-log-template block 1 (text: not a command, never run) ====
 - <UTC> Session: every line in bash through the wrapper (session.sh + vars.env); zsh never used: yes|no.
 - <UTC> N1: Rocky clock Europe/Sofia (timedatectl, R1): yes|no; stamp .. and dnf newest #.. (p1-upgrade.json, dnf_unchanged True|False); Phase 5 nightly-gate GO|STOP at ..Z; Phase 1 pod runtime (p1-pod-runtime.txt) unchanged: True|False; kernel facts unchanged: yes|no.
-- <UTC> Phase 1 passed: ... fusefs.ko (id ..) and fdescfs.ko (id ..) loaded, no fuse/fdesc mount, inet 10.20.0.133 on vm-public, vars .., swap 0 used yes|no, Rocky PID TODO-R29(rocky-pid) running .. = default .. (TODO-R29(stock-kernel))
+- <UTC> Phase 1 passed: ... fusefs.ko (id ..) and fdescfs.ko (id ..) loaded, no fuse/fdesc mount, inet 10.20.0.133 on vm-public, vars .., swap 0 used yes|no, Rocky PID 21505 running .. = default .. (741.29.1)
 - <UTC> Phase 1a: before-unload Refs 1/1, no-fuse-fdesc-mounts; kldunload fusefs rc .., kldunload fdescfs rc ..; after-unload kldstat lists neither.
-- <UTC> Phase 3: kernel install BLS .. for build ID TODO-R29(kernel-build-id) (bzImage TODO-R29(pin package/linux/bzImage)); pod manifest PM=.. (expected 34a71569 as in zq3-r15 to zq3-r27; any other digest explained ..); pod build ..
-- <UTC> Phase 4 step 1a process observer (the NEW 1q4/7q4 go1.27.4 daemon): PASS|FAIL for TODO-R29(pin package/freebsd/hfs-controlled-runtime) (uid/gid .., groups .., pid ..).
-- <UTC> Phase 8: launch ..Z (journal launch intent); exporter TODO-R29(pin package/freebsd/bhyve) (eighth run): exporter.stderr empty|..; mount-0 ok|.., mount-1 ok|.., hfs_fdattr once right after cache=mmap on both rows yes|no; transport fence (p8-fence.json / runtime.stderr): none|Site .. Cells .. Class .. Error ..; READY .. s after launch; usable ok|failed: first .., baseline .., final .., claims .., observe_sequence_last L=..; usable_note: none|..; guest block / worker-stopped / ETIMEDOUT lines (with errno and exporter ERROR n): none|..
+- <UTC> Phase 3: kernel install BLS .. for build ID 162a8334 (bzImage c3148d83); pod manifest PM=.. (not predicted: python3.9 is new; zq3-r15 to zq3-r28 got 34a71569; explained ..); pod build ..
+- <UTC> Phase 4 step 1a process observer (the NEW jt4/kt4 go1.27.4 daemon): PASS|FAIL for 1ff46ea3 (uid/gid .., groups .., pid ..).
+- <UTC> Phase 8: launch ..Z (journal launch intent); exporter 4be8a0b9 (first run, br4): exporter.stderr empty|..; mount-0 ok|.., mount-1 ok|.., hfs_fdattr once right after cache=mmap on both rows yes|no; transport fence (p8-fence.json / runtime.stderr): none|Site .. Cells .. Class .. Error ..; READY .. s after launch; usable ok|failed: first .., baseline .., final .., claims .., observe_sequence_last L=..; usable_note: none|..; guest block / worker-stopped / ETIMEDOUT lines (with errno and exporter ERROR n): none|..
 - <UTC> Phase 8 block 2a: driver started in the background at ..Z; ready-wait rc .. at ..Z (p8-ready-seen.txt); summary-wait rc ..; outcome ..; no task notification waited for: yes|no (R22-2 check).
 - <UTC> Waits: every wait (N1 earliest GO, READY/summary, guard-gone, child-gone, rockywait) a bounded foreground loop; no Monitor, timer or notification wakeup armed: yes|no (R23-2 check).
 - <UTC> Phase 8 after READY: B=.., U=.., L=.., PM=.. (appended to vars.env); minutes since READY ..
@@ -4494,7 +4553,7 @@ time, as in zq3-r27. The lines new or changed for zq3-r29:
 - <UTC> Phase 5 estimate: active_based margin .. (negative: drained, then Phase 6 decides); Phase 6 margin .. or U3 ..
 - <UTC> basewait per case: credentials ready|.. (retries .., BL=..), sync .., metadata .., namespace ..
 - <UTC> correlator (2q4): per case accepted|refused ..; recalls_completed m0 .., m1 ..; fences baseline -> retained ..; any recall OPEN at a retained OBSERVE none|..
-- <UTC> 3q4/5q4: `view reinstalled since the capture` lines .., `view left LIVE since the capture` lines ..; EXPECTED_TARGET recalls none|.. (after one of those lines: R27-2 again)
+- <UTC> 3q4/5q4: `view reinstalled since the capture` lines .., `view left LIVE since the capture` lines ..; EXPECTED_TARGET recalls none|.. each R27-2 (after one of those lines)|ALL expected (step ..)|DOMAIN finding; CALL_CONFLICT recalls none|.. each peer conflict (qualifying line .., source ..)|finding; p11-guest-tmpfiles.txt runs at guest .. s|none (ar4)
 - <UTC> T1..T4: sequences (L+2, L+3) .. (L+8, L+9) as expected|differences ..; syscall_batch_success ..
 - <UTC> admission steps (p10-admission.py): credentials .. ms (largest gap .. at ..), sync .., metadata .., namespace ..; deadline_hit none|..; etimedout none|..; dispatch error/uncertain none|..
 - <UTC> z94 check: recalls during each case's admission (fence/domain-sequence steps between baseline and retained OBSERVE, owner snapshots): credentials ..|none, sync .., metadata .., namespace ..; open-root gap ..
@@ -4517,7 +4576,7 @@ time, as in zq3-r27. The lines new or changed for zq3-r29:
 # ==== END Run-log-template block 1 ====
 ```
 
-**zq3-r15 review round 1 (2026-11-19), kept:** tool-timeout comments on every $CTL, lock-probe (>= 300 s) and T7 pod run (>= 420 s) line; the D1 module ids (now 44/45, from the TODO-R29(facts-time) facts); the facts time in EET.
+**zq3-r15 review round 1 (2026-11-19), kept:** tool-timeout comments on every $CTL, lock-probe (>= 300 s) and T7 pod run (>= 420 s) line; the D1 module ids (now 44/45, from the 15:35Z facts); the facts time in EET.
 
 **zq3-r16 review round 1 (2026-11-20), kept:** the zq3-r14 note's boot ID (`b4d9ee31`), the git-diff scope wording, a tool-timeout comment on `$CTL status`.
 
@@ -4553,13 +4612,13 @@ exercises it, with a truncated retry renamed `.partial` too.
 
 **zq3-r27 review:** no review result is recorded in its sheet.
 
-**zq3-r29 review round 1 (TODO-R29(date: fill 2026-12-05 or a facts date)):** executable dnf and memory stops
+**zq3-r29 review round 1 (2026-12-05):** executable dnf and memory stops
 (`phase1`/`gate`, `memgate`, `p1ok`), `retainwait` and `$RT`, bounded
 OBSERVEs with durable sequences, known recall outcomes only, the T1-T4
 budget from enforced limits, the negative Phase 5 estimate stated, and
 the GO limits.
 
-**zq3-r29 review round 2 (TODO-R29(date: fill 2026-12-05 or a facts date)):** blocked on four findings, all
+**zq3-r29 review round 2 (2026-12-05):** blocked on four findings, all
 the same fault: a failed check stopped its own line but not later
 ones. Fixed with passes that later lines check (`p1ok`, `p4ok`,
 `caseok`) and an OBSERVE log that is created only once. Round 3 passed

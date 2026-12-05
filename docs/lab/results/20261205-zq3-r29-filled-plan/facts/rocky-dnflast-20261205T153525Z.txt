@@ -1,0 +1,16 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Transaction ID : 75
+Begin time     : Sat 05 Dec 2026 12:55:04 AM EET
+Packages Altered:
+    Upgrade  perl-HTTP-Date-6.05-7.el9_9.1.noarch @appstream
+    Upgraded perl-HTTP-Date-6.05-7.el9.noarch     @@System
+== needs-restarting
+No core libraries or services have been updated since boot-up.
+Reboot should not be necessary.
+rc=0
+== systemd
+running
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+  0 285b372e778a49f4837f756a3ece3955 Sat 2026-12-05 17:19:07 EET Sat 2026-12-05 17:35:32 EET

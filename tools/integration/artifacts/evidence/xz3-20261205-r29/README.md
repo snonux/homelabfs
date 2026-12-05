@@ -112,8 +112,8 @@ the same 3.5 GiB floor. The records are in
   from `3564a52`):**
   - **Passed first time:** view, view `--pressure`, capture, requests,
     dirty, controlled, `build.py --module-objects` and controlled_provider.
-  - **controlled_received `--scenario both` did not finish (rc 1, 685 s).**
-    The host stages share the laptop with another agent's `go test -race`
+  - **controlled_received `--scenario both`, first run: did not finish (rc 1, 685 s).**
+    The host stages shared the laptop with another agent's `go test -race`
     (load 17 to 22).
     - The `provider` stage passed.
     - In `wait-window`, `TestControlledReceivedActualWaitQueuedPoll`
@@ -123,12 +123,26 @@ the same 3.5 GiB floor. The records are in
       same class r28 saw fail under load.
     - Then `run.py`'s own memory floor (MemAvailable below 8 GiB) stopped
       the next stage, so `passed-grant`, `advance` and the rest did not run.
-  - The failed fixtures are kept under `/tmp/hfs04kernel-stfofrc7/`. A
-    rerun belongs at low load, under the lock.
-- **Not run:** the Python/Go gates and `go test -race`.
-- **Not done in this commit:** the repository pins that admit this
-  candidate (retained9p `controller.py`/`rocky_kernel.py` ADMITTED and
-  FD_ATTR, the window `pins.json`, `build-record.json` and recipe default
-  CANDIDATE, and their tests), and the run-plan rows.
+  - The failed fixtures are kept under `/tmp/hfs04kernel-stfofrc7/`.
+  - **The one rerun passed (rc 0, 4477 s).** It ran in a quiet window:
+    it started at 17:50:28Z at load 4.77, with MemAvailable 25.3 GiB and
+    no other `go test` or guest harness. It used the same command and
+    tree (`3564a52`), a new output directory, the harness lock and a 6G
+    scope. All 28 host stages returned `ok`:
+    - `provider` and `wait-window` (WaitFirstYieldMissed 59.5 s and
+      WaitReleaseOverrun 69.6 s both passed);
+    - `passed-grant`, `advance` and the later stages, through `et4` and
+      `path-tokens` (at4: 130 of 130 held-open stats, 20 and 63 tokens
+      each forgotten).
+
+    The load at its end (19:05Z) was 10.9. So the first run's two WAIT
+    misses came from the load: the timing tests passed in the quiet
+    window, and the stages the first run never reached passed too.
+- **Repository pins:** `f015868` admits this candidate (retained9p
+  `controller.py`/`rocky_kernel.py` `ADMITTED` and `FD_ATTR`, `argv.py`'s
+  exporter pin, the window `pins.json`, `build-record.json` and the recipe
+  default `CANDIDATE`, their tests, and the run-plan rows). The gates run
+  on the fill are listed in the
+  [zq3-r29 fill](../../../../../docs/lab/results/20261205-zq3-r29-filled-plan/README.md#checks).
 - **Not yet run anywhere:** the exporter `4be8a0b9…` and the daemon
   `1ff46ea3…` have never run. The kernel has never booted.

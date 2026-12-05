@@ -1,268 +1,358 @@
-# zq3-r29 run inputs (2026-12-05, DRAFT)
+# zq3-r29 filled run inputs (2026-12-05)
 
-[Run sheet (draft)](run-sheet.md) · [Run plan](../../zq3-run-plan.md) ·
-[Run-sheet passes](../../Run-sheet-passes.md) ·
+[Run sheet](run-sheet.md) · [Pins](pins.json) · [Phase 1 facts](facts/) ·
+[Run plan](../../zq3-run-plan.md) · [Run-sheet passes](../../Run-sheet-passes.md) ·
 [zq3-r28 fill](../20261129-zq3-r28-filled-plan/README.md) ·
-[zq3-r28 record](../20261130-zq3-r28/README.md)
+[zq3-r28 record](../20261130-zq3-r28/README.md) ·
+[r29 candidate](../../../../tools/integration/artifacts/evidence/xz3-20261205-r29/README.md)
 
-**This is a draft, not a fill.** The sheet carries every procedural change
-since zq3-r28, but **142 `TODO-R29(...)` markers** stand where a value needs
-the finished r29 candidate (pins, kernel plan, bundle, argv record) or a
-decision on the facts below. There are no `pins.json`, plans or staging
-tarballs yet. Nothing here may be reviewed as a fill or run. **No authority
-follows from these files**; r29 needs a finished fill, its review and
-Paul's GO.
+These are the run inputs for `zq3-r29`, the twenty-ninth attempt of zq3:
+Phases 0 and 1 of the [run plan](../../zq3-run-plan.md) only, made on the
+workstation from the pin commit `f015868` (on `main` `3564a52`). **The
+candidate's baseline is `3564a52`**. The fill branch also merges `main`
+`bcee7f2` (ar4: one doc and one viewcontrol test), but nothing later.
+`main` `7aa4538` (rt4) changes host Go (`guestbridge`,
+`controlledvalidation`), so the daemon built from it would differ. It is
+not in this fill, and it does not block r29: the run uses 42 of 128
+credential rows. They follow
+the [zq3-r28 fill](../20261129-zq3-r28-filled-plan/README.md) and its
+[record](../20261130-zq3-r28/README.md).
 
-**Build commit: `main` `a6f9af8`** (1u4 merged). The branch is rebased on
-it; the clean build worktree, the daemon and window builds, the private
-tool snapshot (`$S`) and `session.sh` all come from `a6f9af8`. The guest
-kernel was built from `66841e5`; `66841e5..a6f9af8` touches only
-`docs/lab/Run-sheet-passes.md`, `tools/lab/archive-check.py` and its test,
-none of them a kernel input, and the kernel package records no commit.
-The sheet is generated from zq3-r28's by the private `make-sheet29.py`
-(fill `scratch/sheet/`), with the r28 method: exact block edits first,
-then hand edits that must each match once, then the r28 to r29
-substitutions. Every hash of a zq3-r28 fill or package file becomes
-`TODO-R29(pin <file>)` until the r29 file exists.
+**No authority follows from these files.** Every class A step in the
+[run sheet](run-sheet.md) still needs Paul's explicit final GO, the Phase 1a
+unload and T7 (A8) included. **There is no GO for r29.** Paul's standing
+approval covers the operator key copy, but only after the fill review and
+that GO. The private `operator/` directory is empty, and nothing in the fill
+read a key. **zq3 acceptance stays incomplete by design**, because T5 does
+not run.
 
-## Status (2026-12-05, after the r3 exporter build)
+**As of the facts the run cannot start.** Two Phase 1 stops apply to the
+15:35:25Z facts, and neither is the fill's to clear
+([open items](#findings-and-open-questions)):
+- **f3 memory is short.** Phase 4's native guard needs free + inactive of
+  at least 917,504 pages (3.5 GiB). The facts had 673,358 (free 636,123,
+  inactive 37,235): **244,146 pages (about 0.93 GiB) short**. The ARC held
+  10.35 GB. 4u4 lets the exporter *build* guard (`native_guard.py`) count
+  reclaimable ARC, but the run's guard (`native-test-guard.py`) and the
+  sheet's `memgate` still count free + inactive only.
+- **f3 swap is in use:** 19,272 KiB at the facts (zq3-r28's: 0). Phase 1
+  stops on any swap in use, and this sheet has no Phase 0b; clearing swap
+  needs Paul's approval and a reviewed sheet update.
 
-- **Candidate `f4669d5f…`** was assembled from main `3564a52` (4u4
-  merged; the branch is rebased on it) and admitted. See
-  [its evidence](../../../../tools/integration/artifacts/evidence/xz3-20261205-r29/README.md).
-  The exporter build under 4u4's guard passed in f3 root r3. f3 work
-  ended at 15:35Z.
-- **Facts `20261205T153525Z`** (read-only; `vm list` showed only rocky):
-  - Rocky runs `5.14.0-741.29.1.el9_9`, which is also the default and
-    `saved_entry`; `next_entry` is empty, and no reboot is needed. So
-    **`STOCK` is 741.29.1**.
-  - The newest dnf transaction is #75.
-  - Rocky PID 21505, started `Sat Dec  5 15:18:59 2026`.
+**Run timing.** Every run follows the [run-day order](#run-day-refresh).
+**Phase 5 starts by 21:25 UTC** on the run day, and the run ends before the
+next 22:55 UTC dnf run (cutoffs: no new case or step after 22:15 UTC,
+fallback 22:35 UTC, guest poweroff before 22:45 UTC). These fixed times
+assume winter time.
 
-  The earlier facts `20261205T144650Z` (kernel split) were moved aside.
-- **Still open, not in these commits:**
-  - writing the facts and pins into the sheet;
-  - the repository pins that admit `f4669d5f`;
-  - the bundle, argv record, kernel plan, window plan and staging;
-  - the guest suites and gates, which are running under the harness lock.
-
-  The placeholder count below is still the draft's.
-
-## Earlier blockers (history)
-
-1. **Native exporter: the guard refused for lack of free memory on f3.**
-   br4 changed the owned `hfs9p.c` and `hfs9p.h`, so the exporter must be
-   rebuilt (recipes unchanged, `native_guard.py` `34ddf37c…`). Paul
-   approved one guarded build (2026-12-05, via the coordinator). It ran
-   the second r21 build's scripts with root
-   `/var/tmp/hfs-xz3-20261205-r29-r1`, pinned to Rocky PID 53863 (start
-   `Mon Nov 30 08:58:23 2026`, `rocky.conf` `c101adf1…`); `vm list`
-   showed only `rocky` running. `stage` passed (18 files). The first
-   guarded stage, `source-copy-cached`, was **refused by the guard before
-   it started anything**: `current physical free-page reserve
-   below3GiB+512MiB`. f3 had 386,693 free pages (1.47 GiB) and 666,633
-   inactive (2.54 GiB); the guard counts only free pages and needs
-   3.5 GiB. At the second r21 build it saw 1,557,584 (5.9 GiB). Nothing
-   was retried, and nothing was done to free memory (that would change
-   f3). The root stays on f3 as evidence (staged inputs and the guard's
-   `checks/`). **A decision is needed**: wait until f3 has 3.5 GiB free
-   pages, or a change to the guard or the host, which is not this task's.
-   Without the exporter there is no candidate package, so no kernel plan,
-   bundle, argv record, bootstrap plan, staging trees or pins.
-
-   **The one retry (r2, 15:19Z, after Rocky's maintenance reboot) was
-   refused too.** Paul decided on one retry, with a new root
-   (`/var/tmp/hfs-xz3-20261205-r29-r2`; r1 is kept). `vm list` showed only
-   `rocky` (PID 21505, start `Sat Dec  5 15:18:59 2026`, `rocky.conf`
-   `c101adf1…`, unchanged after). Free pages before were 1,158,949
-   (4.42 GiB). The guard admitted `source-copy-cached` this time, but
-   copying the 366 MB source archive into the root used up free pages fast.
-   The guard's samples were 4.41, 4.41, 4.15, 3.91 and 3.52 GiB at 0.02 to
-   1.0 s, and it stopped the stage at 1.7 s (exit -15, `current physical
-   free-page reserve below3GiB+512MiB`). Afterwards f3 had 829,781 free
-   pages (3.17 GiB), 36,179 inactive, and ZFS ARC at 9.76 GB. The ARC
-   grows into free pages as files are written, so even right after a reboot
-   this guard cannot get through a build's I/O on this host. Neither
-   attempt was retried, and nothing was done to free memory. A decision is
-   needed, for example on the guard's free-page rule (counting reclaimable
-   ARC) or on an ARC limit on f3. Neither is this task's to change.
-2. **Rocky has a kernel split (facts 20261205T144650Z).** Rocky runs
-   `5.14.0-741.28.1.el9_9` (booted 2026-11-30), but the grub default and
-   `saved_entry` are now `5.14.0-741.29.1.el9_9`: dnf #74 (2026-12-04)
-   installed it, `needs-restarting -r` says a reboot is needed, and the
-   nightly job defers the reboot ("requires explicit maintenance
-   approval"). The newest transaction is #75 (2026-12-05 00:55 EET, one
-   package). The sheet's run-day order treats a kernel split as a
-   difference that needs a decision before Phase 1 (Checklist B compares
-   `default_kernel` with `STOCK`), and a Rocky reboot is class A. **Resolved
-   at 15:18:58Z:** with Paul's approval the coordinator ran one maintenance
-   reboot (records in the private `reboot-20261205/`). Rocky now runs
-   `741.29.1` (PID 21505), which is also the default and `saved_entry`.
-   `STOCK` becomes `741.29.1` with the next facts, which wait until the
-   exporter is decided.
-3. **The window recipe's toolchain record.**
-   `build-fdescfs-window-artifacts.sh` hashes
-   `sysroot-capture/sysroot.tar.gz` (`eff7cf7b…`) into `toolchain.sha256`
-   and exits 1 because that tarball is gone. It is not a build input, and
-   it cannot be made again byte for byte. Every artifact was built, twice,
-   before that line (below). The window build record either drops that
-   line or names `capture.json` `c16fdc1c…` instead; that needs a small
-   recipe change and its review.
 ## What changed since zq3-r28
 
-- **8r4** (`1ff0e7f`): a closed completion package returns its unused
-  slots (guest, R28-1).
-- **9r4** (`b5383cd` and reviews): the lock probe always tries to write its
-  report (R28-2), and `check-lock-report.py` decides. The sheet's T6 and T8
-  lines are now [9r4's](../../Guest-lock-probe.md#run-sheet-lines-9r4),
-  with their result tables; T6 is never rerun, and uncertain stops T7-T11
-  and T8.
-- **aq4**: the provider WAIT keeps polling during its nested release (a
-  harness fix; the r28 evidence's open `provider` gap).
-- **jt4**: the host recycles a process's lock owner and close sequences at
-  an OK `PROCESS_EXIT` (daemon).
-- **kt4/et4**: prepaid cleanup units (7 slots, 2 Received, 3,085,797
-  bytes), a per-mount overflow pool, a 48-claim guest window, a host window
-  of at least 49, and per-mount floors of 128 slots, 25 Received and
-  171 MiB ordinary bytes (two mounts: 512, 100, 342 MiB; control 280 MiB).
-  Fail-closed retention (Paul). **The committed runtime spec is above every
-  new floor** (`reservations` 1024, `received` 256, 512 MiB each; host
-  window min(128, 68,157,440 / 1,310,720, 6,815,744 / 131,072) = 52), so
-  `hfs-runtime-prep` accepts it unchanged. The sheet's limits, estimates
-  and memory floors (`memgate`, Phase 5/6) are f3 host memory and guard
-  budgets, which et4 does not change, so none moves. New in the sheet: the
-  run plan's et4 charge-line rule (no case fills the lane or window on
-  purpose, so `charge still failed after the retry` and `claim window
-  full` are findings anywhere), the `DESCRIPTION_RELEASE`/`FORGET`/
-  `process-exit failure` block lines, and the per-case claim and
-  `processes` counts in the run log.
-- **at4**: bounded guest PATH tokens (patches 0002 and 0003).
-- **br4**: the exporter answers `UNAVAILABLE` for an inner refusal; Phase
-  11 step 1 uses `evtar`, `evcheck` and `evretry` (`launch` first).
-- **1u4** (`a6f9af8`): `evretry` trusts only a recorded complete check;
-  `archive-check.py` internal errors exit 2 (see below).
-- **lq4**: all 58 sheet edits of
-  [Run-sheet passes](../../Run-sheet-passes.md) applied, each to exactly one
-  line (the generator stops otherwise), and the pass session functions
-  added to the private `session.sh`.
-- **The module path moved** to `git.buetow.org/homelabfs` (`daemon_cgo.py`
-  checks it); this changes the daemon's build info.
-- **Run ID `zq3-r29`**, guard root `/var/tmp/hfs-20261205-zq3r29-fdq`,
+- **Run ID** `zq3-r29`, guard root `/var/tmp/hfs-20261205-zq3r29-fdq`,
   private fill `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill`.
+- **Candidate `f4669d5f…`** (from `3564a52`, also its repository baseline).
+  All three parts are new bytes, and none has run on f3 or Rocky:
+  - guest kernel `6.1.190-hfs-xz3`, bzImage `c3148d83…`, build ID
+    `162a8334…` (8r4, kt4/et4, at4: patches 0002, 0003 and 0005);
+  - CGO daemon `1ff46ea3…` (jt4's lock-owner and close-sequence recycling,
+    kt4's host checks, the module path move to `git.buetow.org/homelabfs`);
+    Phase 4 step 1a must qualify it;
+  - window artifacts `controlledruntime.test` `7489e8f2…` and
+    `fdescfs-namespace` `6be45a09…`, rebuilt with the daemon;
+  - **native exporter `4be8a0b9…`** (br4: an inner endpoint refusal is
+    answered `UNAVAILABLE`), built on f3 in root r3 under 4u4's guard.
+- **Repository pins (`f015868`):** `controller.py` (`ADMITTED` and
+  `FD_ATTR` name `f4669d5f`, the refusal says "use the r29 rebuild"),
+  `rocky_kernel.py`, `argv.py` (exporter pin `4be8a0b9`), the committed
+  runtime spec (exporter pin only), the window `pins.json`,
+  `build-record.json` and the recipe's default candidate, their tests and
+  the run-plan rows. The r28 evidence README is marked superseded.
+- **Procedure (on `main` since zq3-r28):** 8r4, 9r4 (T6 and T8 lines with
+  `check-lock-report.py`), aq4, jt4, kt4/et4 (prepaid cleanup units, the
+  charge-line findings and per-case claim counts), at4, br4 (Phase 11
+  `evtar`/`evcheck`/`evretry`), 1u4 (`evretry` trusts only a recorded
+  complete check) with the `evpick` fence line, and lq4's 58 pass edits
+  ([Run-sheet passes](../../Run-sheet-passes.md)). zq3-r28's Phase 3 pod
+  digest rule is kept: a digest other than the prediction is explained
+  before `build`, with no gate on it.
+- **ar4 (`main` `bcee7f2`, merged into this branch; docs and one
+  viewcontrol test only, the candidate is unchanged):** zq3-r28's R28-3
+  and R28-4 recalls are expected host behaviour. The sheet takes
+  [its rules](../../Run-sheet-passes.md#recalls-in-cases-and-releases-ar4):
+  an `EXPECTED_TARGET` recall is R27-2 again after an `advance not
+  adopted` line, expected with scope `ALL`, and a finding against xf4
+  with scope `DOMAIN`; a `CALL_CONFLICT` recall is expected only with
+  the other session's `attribute re-check failed` or 4h4 `view moved past
+  the granted lease` line (1h4's BLOCKED re-check line does not count),
+  otherwise a finding against vj4; `advances` 0 or null stays a finding
+  against xf4. Phase 11 gains the evidence line
+  `p11-guest-tmpfiles.txt` (Rocky's `systemd-tmpfiles-clean` journal).
+  **Stopping Rocky's tmpfiles-clean timer in the test boot was not
+  adopted**: it would change Rocky's runtime state. That is the
+  coordinator's recommendation; Paul decides with the GO.
+- **Facts:** Rocky now runs the stock `741.29.1` (PID 21505); dnf newest
+  #75; python3.9 changed; f3 modules ids 45/46; swap in use; UEFI vars
+  `43edae46…`.
 
-## 1u4 and Phase 11 step 1a (coordinator, 2026-12-05)
+## Phase 1 facts (2026-12-05 15:35:25Z)
 
-1u4 is **merged** (`a6f9af8`) and this draft is rebased on it. The
-session's `evtar`/`evcheck`/`evretry` are its text: `evretry` prints
-`no-retry-needed` only when `NAME.check.json` records `complete: true`,
-and otherwise STOPs (rc 2) without a retry; `archive-check.py` exits 2 on
-an internal error. The sheet says, as the doc does, that any other
-`evcheck` result is a STOP that leaves the copy unchecked (rc 2, or the
-`ck` timeout's 124, or 137 after the kill), and that the unchecked copy
-can be `NAME-2`. The remaining gap is closed here: step 1a's fence no
-longer reads `$(ls $E/f3-evidence.tar $E/f3-evidence-2.tar …)`.
+Read-only, as in zq3-r28: pinned host keys, `StrictHostKeyChecking=yes`, no
+global known_hosts, one bounded batch per file. Nothing was written on f3 or
+Rocky. The [public facts](facts/) are zq3-r28's set (the dnf file is now
+`rocky-dnflast-…`); the Rocky Phase 1 batch, the stderr files and the f3 ssh
+line stay private. Earlier facts of 14:46:50Z (before Rocky's maintenance
+reboot) are kept privately as a record; no input uses them.
 
-- **`evpick NAME`** (session.sh, new): prints `$E/NAME.tar`, or else
-  `$E/NAME-2.tar`, only if that copy is a regular file, not a link, and
-  `sheet-pass.py check` finds its own `NAME.check.json` with `complete:
-  true` and `archive` exactly that path, written in this Phase 1 attempt.
-  Otherwise it prints nothing, says `unchecked` and returns 1.
-- **Step 1a** gets a new first line, `evpick f3-evidence >
-  $E/p11-fence-archive.txt; echo rc=$?`, and the fence line itself runs
-  `$(evpick f3-evidence 2>/dev/null)` again, as `pneed` checks again on its
-  own line. With neither copy complete, the run log says `fence archive:
-  unchecked`, and `p11-fence.json` covers only `runtime.stderr`, the owner
-  snapshots, the OBSERVEs and the bootstrap calls. Like every Phase 11
-  line, nothing stops the cleanup.
-- **Tests** (private `scratch/evpick-tests.py`, 11, no network, real
-  `sheet-pass.py`, the draft's exact lines with a stand-in `p11-fence.py`):
-  **red first with br4's line: 7 of 11 fail** (an unchecked, incomplete,
-  linked, older-attempt, malformed or other-path report still put the tar
-  on the fence's command line); with the draft's lines all 11 pass.
-- Rerun on the `a6f9af8` session and snapshot: 11 of 11 pass.
+**f3:**
+- boot `1794574308`, unchanged; `rocky` Running (PID 21505); every other
+  VM Stopped; `/dev/vmm` holds only `rocky` (iormesh released);
+- `fdescfs.ko` 45 and `fusefs.ko` 46 loaded (left by zq3-r28), no
+  fuse/fdesc mount: **Phase 1a runs**;
+- **swap 19,272 of 2,097,152 KiB used** (open item);
+- memory: free 636,123 pages, inactive 37,235, active 380,081, wired
+  2,967,863; ARC 10,354,099,328 bytes (`c_min` 527,494,912). Free +
+  inactive is **244,146 pages below** the 917,504 floor; free is above the
+  262,144 floor;
+- the r29 staging, window and guard-root paths are absent; zroot ONLINE,
+  340G free; f3 `/usr/bin/ssh` `6a9e5573…`, unchanged;
+- **UEFI vars `43edae46…`** (`234b6c57…` at the zq3-r28 fill);
+  `rocky.conf` `c101adf1…` unchanged.
 
-## Phase 3 pod digest: zq3-r28's rule kept (hard stop declined)
+**Rocky:**
+- lstart `Sat Dec  5 15:18:59 2026` UTC, boot ID
+  `285b372e-778a-49f4-837f-756a3ece3955` (the approved maintenance reboot
+  of 2026-12-05, before the exporter's r2 build);
+- **running kernel = grub default = `saved_entry` = `741.29.1`**,
+  `next_entry` empty, `needs-restarting -r` `rc 0`, systemd `running`;
+- Enforcing; no `/.autorelabel`, `hfs-xz3` boot file or `/etc/homelabfs`;
+  `authorized_keys` `e08542dc…` (one line); **python3.9 `592ccc3a…`**
+  (zq3-r28: `729ac37f…`);
+- stamp `2026-12-05` (00:55:07 EET). dnf **#75** (2026-12-05 00:55) altered
+  one package (perl-HTTP-Date); **#74** (2026-12-04) installed `741.29.1`.
+  The pod runtime hashes and NEVRAs equal zq3-r28's, so the pod pins did
+  not move;
+- the r1 to r28 leftovers (`/root/hfs-zq3-zq3-r{1..28}-*`,
+  `/var/tmp/hfs-zq3-zq3-r{1..28}`) are still there, as evidence.
 
-The coordinator relayed the decision (2026-12-05): **keep zq3-r28's
-behaviour.** Phase 3 block 1 prints `PM`; a digest other than the predicted
-`34a71569…` is not a failure, but the operator explains it before `build`,
-which needs only lq4's `p3-hash` pass. A gate on the digest (a `pgrant
-p3-pod-digest` line that `build` would need) was considered and declined;
-the sheet has no such line. It stays an operator check, as
-[Run-sheet passes](../../Run-sheet-passes.md#lines-left-as-operator-checks)
-lists it.
+## Run-day refresh
 
-## Checks so far
+**Every run follows this one order**, the same as in the
+[run sheet](run-sheet.md):
+1. **That day's dnf stamp:** the nightly run (22:55 UTC the evening
+   before) has stamped the run day's local date.
+2. **Phase 0.** Also `git diff --stat f015868 <main>` over the tools: it
+   must be empty, or show tests and docs only.
+3. **Read-only facts, for comparison only,** against the 15:35:25Z ones.
+   Save them outside `$E`. They are never Phase 1 records, so no `p1begin`
+   and no `memgate`.
+4. **Any update or new fill that a difference needs, then its review**
+   (below). With no difference, there is nothing to do here.
+5. **Phase 0 again.**
+6. **Paul's GO.** The operator key is copied only after it.
+7. **A new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
+   difference found here stops the run; start again at step 1.
 
-- **FreeBSD cross sysroot, re-read from f3 (read-only, 2026-12-05
-  14:45Z):** f3 still runs `15.1-RELEASE-p2` (`releng/15.1-n283596-aadd58dddcbc`).
-  One `tar -c -L` of the r24 capture's 3,109 source paths, over pinned-key
-  SSH; every file was written at its capture name under the r24 path
-  (`/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root`),
-  and **all 3,109 matched the r24 record in size and sha256**. So the r24
-  `capture.json` was installed byte for byte: **capture hash still
-  `c16fdc1c…`**. The wrapper `freebsd-cc` was restored from the r28
-  package's build recipes (`ed9b79dd…`, as recorded). clang
-  (`b6f5b486…`), `ld.lld` (`c4bde8f0…`) and go (`770b0d2e…`, go1.27.4)
-  are unchanged since r28.
-- **Daemon (CGO, r28 method, from `a6f9af8`):** two forced builds equal,
-  `hfs-controlled-runtime` **`1ff46ea3…`** (r28: `6d8719af…`; the module
-  path moved). A first pair from `66841e5` gave the same bytes.
-- **fdescfs window artifacts (from `a6f9af8`):** two runs equal:
-  `controlledruntime.test` `7489e8f2…`, `fdescfs-namespace` `6be45a09…`,
-  the cross-checked daemon `1ff46ea3…`; the helper stripped is
-  `7872b1b4…`, the same as r28's. The recipe then exits 1 at its
-  toolchain line (Blocked, 3).
-- **Guest kernel (6.1.190-hfs-xz3; two builds at the same O path):**
-  `compare_kernel.py`: "actual clean full kernel, bzImage, all
-  modules/config/symvers and ABI byte-identical; unbooted" (rc 0;
-  `build.json` `0fd50ce1…` both); `abi.py collect` rc 0 on both;
-  `check_abi_mismatch.py`: release, CRC and config mismatch controls
-  refused (rc 0).
+What a difference means:
+- **dnf #76 or later:** stop for a reviewed update, even if nothing pinned
+  changed.
+  In that case, update `n1-gate.py`'s expected transaction and the sheet's
+  N1 lines, then its hpin in `session.sh`, then `session.sh`'s hash in the
+  Phase 0 list and `pins.json`. hpin refuses a stale pin.
+- **The running kernel differs from the grub default (the kernel split):**
+  Paul must approve a reboot. Then come a new fill and its review.
+- **A Rocky restart, an f3 reboot or changed UEFI vars:** a new fill and
+  its review. Changed UEFI vars also need a new argv record.
+- **A changed pod runtime or f3 `ssh`:** update the affected template or
+  plan and its pins, then get it reviewed.
+- **Changed tools or workstation `ssh`:** follow the sheet's plan-revision
+  or refill rule, then get it reviewed.
+- **iormesh VMs, swap or modules:** the sheet's stops apply unchanged, and
+  Phase 1's memory floors must be met. As of the facts, the swap stop and
+  the memory floor both apply.
 
-  | File | sha256 | vs r28 (`86bc0cb7` package) |
-  |---|---|---|
-  | `bzImage` | `c3148d83dff76e812a6fdf829db596c2f2102f4b698083829896e1614d68ade5` | differs |
-  | `vmlinux` | `4ffe2453da922cc35cc8320ae775df2fdcb8837c5e6cdabdeb7e72b3cd556ed1` | differs |
-  | `System.map` | `4a12b997e0960c2e2364ab353e27dc6bf5f6eadfb63d19d4f15e44c3317c46f1` | differs |
-  | `config` | `692ed3fa048ec59704f554e3ddcea11b66e3f420e23489022b25387302fc1f6c` | same |
-  | `Module.symvers` | `3e0cd91f9a6da9b1ea92f33c9e1f8ebcd33a1b9b92226784b6e18bcb9f39e828` | differs: new `hfs_*` exports (et4/at4) |
-  | `abi.json` | `5613ac1e7afe4b2438670a9ec79a3d915025816387889824efcd143b3164dbfd` | |
-  | all `.ko` modules | | all the same |
+A second Phase 1 needs `p1begin` and a new label. Never reuse passes, `EA`,
+window plans, boot entry IDs or readings from an earlier attempt. An old
+pass stops counting only after `p1begin` starts a new attempt.
 
-  GNU build ID `162a8334cedb7948c506f156f4517ba53569a299` (r28:
-  `1817bbb3…`).
-- **Read-only Phase 0/1 facts (`20261205T144650Z`, `take-facts.sh`):**
-  `vm list` right before showed only `rocky` running (PID 53863, since
-  `Mon Nov 30 08:58:23 2026` UTC, 12G; `backuprestoretest` Stopped).
-  f3 15.1-RELEASE-p2, up 22 days; `fdescfs` and `fusefs` loaded, no fuse
-  or fdesc mount; staging roots for zq3-r29 absent; f3 `/usr/bin/ssh`
-  `6a9e5573…`. Rocky: kernel split (Blocked, 2), dnf #75, podman
-  5.8.5-5, crun 1.29.1, conmon 2.2.1, systemd `running`, one boot since
-  2026-11-30. These values are not yet written into the sheet.
-- **lq4/br4/1u4 tests on `a6f9af8`** (no network, 2G scope):
-  `test_sheet_pass*.py` 63 OK, `test_evidence_archive.py` 15 OK.
-- **Generator:** all 58 lq4 entries and the br4 entries matched exactly one
-  line; the 9r4 lines replaced zq3-r28's T6 and T8 lines; every hand edit
-  matched once.
-- **zq3-r28's text tests, ported to this draft** (private
-  `scratch/text3-tests.py` and `text4-tests.py`; no network, 2G scope; the
-  draft `session.sh`, zq3-r28's `sh/` helpers and the real
-  `sheet-pass.py`; the committed zq3-r28 sheet as the "old" sheet):
-  - round 3: **13 OK, 2 skipped**. The skipped two check the run-day
-    section of the README and header, which only a finished fill has. The
-    order, line and diff tests now accept lq4's `pneed`/`p5ok` prefixes and
-    its `pgrant`/`p5pass` lines; every other Phase 5 line is still
-    zq3-r28's. zq3-r28's last test ("a failed check does not block a
-    separate line") is **reversed**: with no pass in the attempt, `select`,
-    `stop-rocky` and T9's CALL make no host call, while the same lines
-    without their prefix do.
-  - round 4: **12 OK**; mutation check **32 of 33 killed**. The survivor,
-    `>` to `>>` in the read, is equivalent: the line's own `test ! -e` runs
-    first, so the file never exists at the redirect. The last test is
-    reversed too: a `STOP` read leaves `p4-unsupported-test` ungranted, and
-    the `process-observer` guard's `pneed` refuses (rc 1); a pass grants
-    both (rc 0).
-  - Three sentences from zq3-r28 that said "nothing blocks a separate
-    later line" (Phase 4 read, Phase 5 `tee` rule, T9 ARM) now describe
-    the lq4 passes that do block it.
+The N1 gate refuses a Phase 5 start sooner than 35 minutes after the nightly
+run. Phase 2 does not start before then either (23:30 UTC). **The sheet's
+fixed UTC cutoffs assume winter time (EET, UTC+2).** In summer time they
+would be an hour too late: Phase 1's EET check stops the run, and the sheet
+needs a reviewed update.
+
+## Inputs
+
+[pins.json](pins.json) holds the full hashes. The main ones:
+
+| Input | SHA256 |
+|---|---|
+| Candidate manifest | `f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5` |
+| `hfs-runtime-prep` / signer | `77339eed…` / `74885bb3…` (go1.27.4 at `f015868`, `vcs.modified=false`; two builds of each were identical) |
+| `controller.py` / `rocky_kernel.py` / `correlate.py` | `00402dce…` / `451e908d…` / `8e685ac8…` |
+| `guest.py` (the batch `probe_sha256`) | `e436ae72…`, unchanged |
+| `argv.py` (exporter pin) | `361999e4…` |
+| Spec | `abd87215…` (zq3-r28's, renamed, with the new exporter pin) |
+| Bundle: runtime config / request template / volume-init | `7b904ca4…` / `c6fa4b51…` / `5fb60a4a…`; sessions hfs0 `7db9264b-…`, hfs1 `1286d616-…`; volume `d2539fd9-…` |
+| Argv record | `0600ba9c…`, args `a033ff9f…` (UEFI vars `43edae46…`) |
+| Kernel plan | `81c35844…` (stock default `741.29.1`) |
+| Bootstrap template / filled plan | `11fa0ef0…` / `26436f2e…` |
+| Batch template / synthetic check copy (not a pin) | `847df5d0…` / `17430429…` |
+| Guard argv | `05329194…` |
+| Pod template | `636b7196…` (runtime pins equal zq3-r28's) |
+| Lock-probe templates m0 / m1-T8 | `0dde5150…` / `7e145157…` (`guest-lock-probe.py` `5c594ab9…`) |
+| Window pins | `d484a131…` |
+| Staging tarballs f3 / Rocky | `86b402df…` / `13b5b153…` |
+| `session.sh` / watcher | `0187ec51…` / `abab04ca…` |
+| `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `18534871…` / `64f71832…` / `7eb951d3…` |
+| `p10-retained.py` / `p10-seq.py` / `mem-floor.py` / `guard-budget.py` / `gate-pass.py` | `ae19f8ec…` / `15b4afc2…` / `36d543e3…` / `d9dedd81…` / `46abc136…` |
+
+The staging tarballs hold the same file set as zq3-r28's, renamed to
+zq3-r29 (35 extracted hashes matched). Against zq3-r28, these changed:
+- **f3:** the daemon, the two window artifacts, **the exporter**,
+  `argv.py`, the argv record, volume-init and the runtime config;
+- **Rocky:** bzImage, System.map, the kernel plan, `rocky_kernel.py` and
+  9r4's `guest-lock-probe.py`.
+
+The private keys, the runtime config and the tarballs are never committed.
+
+## Signing and run-time fills
+
+As in the [zq3-r28 fill](../20261129-zq3-r28-filled-plan/README.md#signing-and-run-time-fills),
+with these values:
+- the watcher `abab04ca…` signs only the two exact commands in `pins.json`
+  (`bootstrap.signer_enroll` and `signer_bind`), and only with the signer
+  `74885bb3…`;
+- the operator key path is
+  `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/operator/operator-signing-key`.
+  It is empty until Paul's GO.
+
+The run-time fills are zq3-r28's, with stock `741.29.1`, dnf #75, module
+ids 45 and 46, the 15:18:59Z incarnation, and daemon `1ff46ea3…` in F3a
+(**required**). F1 (`6a9e5573…`) and F24 (`hfs_fdattr`) are filled. **`PM`
+is not predicted** this time (below).
+
+## Checks
+
+All ran on the workstation, with no host contact.
+
+- **Plans and negatives:** `argv.py verify` and `check-argv` pass on the
+  record. The kernel plan passes; the r28 package (`86bc0cb7`) refuses
+  (rc 2). The bootstrap template refuses and the filled plan passes;
+  the r28 manifest and kernel plan, a missing fd_attr field and the r28
+  (`6d8719af`) and older daemons refuse. The batch template refuses as
+  designed and the synthetic copy passes; `86bc0cb7` (r28), `63b9060b`
+  (r27) and older candidates refuse with "use the r29 rebuild". Guard
+  argv equals `bootstrap.py`'s; the pod template passes and its
+  malformed variants and old fixture pins refuse.
+- **Window (synthetic fills):** zq3-r8's real facts with the r29 hashes
+  fill; the r28 to r20 artifact hashes and facts with both modules loaded
+  refuse.
+- **Staging:** `build-stage.sh` built both tarballs; each extracted hash
+  matched its pin.
+- **N1 gate:** 24 fixed-time checks, all as expected. The real #75 facts
+  give `dnf_unchanged` true; a #70 record (zq3-r28's expectation), the #74
+  kernel record and a synthetic #76 give false (`phase1` rc 3, `gate`
+  STOP); zq3-r28's own gate reports false on the #75 facts.
+- **Helpers on zq3-r28's real records:** the process observer (renamed
+  with `1ff46ea3…` passes; with its own `6d8719af…` or unrenamed it
+  refuses), the fence on the cut-short Phase 11 evidence and on T6's owner
+  snapshot (`fenced: false`), recalls (4; advances 33), READY and batch
+  fill (refuse the r28 run), admission (6418 ms, no failure),
+  `p5-recheck` (zq3-r28's lstart refuses, 15:18:59 passes),
+  `p5-estimate` (byte for byte), the lock-probe templates and the `NG`
+  line. Guard budget: 22 cases on zq3-r28's journal, all as expected. The
+  watcher signed only the two exact requests with a fake signer, and the
+  real pin refused the fake one.
+- **`evpick`** (`scratch/evpick-tests.py`, private, 11 cases, real
+  `sheet-pass.py`, the sheet's exact lines): 11 of 11 pass.
+- **zq3-r28's text tests, ported** (`scratch/text3-tests.py`,
+  `text4-tests.py`, private, no network, 2G scope; the finished sheet and
+  this README, the r29 `session.sh`, zq3-r28's `sh/` helpers, the real
+  `sheet-pass.py`): round 3 **15 OK** (the two run-day tests now run on
+  this README; the run-date test is ported to the fill day 2026-12-05 and
+  refuses any later date, and the rule list names `#76 or later`), round
+  4 **12 OK**, also after the ar4 edits.
+- **Repository suites at `f015868`** (after the pins, red first recorded):
+  retained9p 461 OK, directlaunch 26 OK, artifacts 62 OK, `tools/lab`
+  469 OK (3 skipped), `go test ./internal/runtimeprep` ok.
+- **Again on the finished fill** (2G scopes, no network for the sheet
+  tests): `test_sheet_pass.py`, `test_sheet_pass_lines.py` and
+  `test_evidence_archive.py` **78 OK**; retained9p 461, directlaunch 26
+  and artifacts 62 OK; `tools/lab` 468 of 469 (3 skipped). The one
+  failure, `test_unread_worker_diagnostics_are_drained_past_garbage`
+  (9r4's lock-probe report), ran at laptop load about 17 with a full Go
+  suite beside it: the drain saw one worker's late diagnostic, not both.
+  The test assumes both workers have sent theirs before cleanup stops
+  them, so it is a timing race in the test. The module passed three
+  reruns at once. It is a test finding, not a fill input.
+- **Go** (the branch's Go equals `bcee7f2`'s: `3564a52` plus ar4's
+  viewcontrol test):
+  - `go test -p 1 ./...` (4G scope, laptop load 17 to 19): 29 packages
+    `ok` and 11 without tests. `internal/controlledruntime` hit `go test`'s
+    default 10-minute timeout. It passed alone with `-timeout 35m`
+    (708 s), so that is the load against the default timeout, not a
+    failure;
+  - `go test -race -p 1 -timeout 60m`, run once, **without
+    `internal/viewcontrol`**, which alone takes over 20 minutes under
+    `-race` on `main` (task 0u4). It ran in a 6G scope under the harness
+    lock: 28 packages `ok` and 11 without tests, no data race.
+    `internal/controlledruntime` failed one subtest:
+    `TestZQ3T1CredentialsReplay/advance_true,_prompt_cleanup` measured
+    4m48s against T1's 4m0s budget (modelled 22.03 s plus 4m26s of this
+    host's work under `-race`). Its recall and advance counts held (35
+    advance grants, 10 self admissions, 2 RELEASE recalls, no
+    CALL_CONFLICT). The test says its measured check "may fail on a much
+    slower or -race host". The same package passed without `-race`;
+  - `golangci-lint run ./...`: two staticcheck QF1001 suggestions
+    (De Morgan) in `internal/guestbridge/dispatch.go:226` and
+    `internal/journal/segment/cursor.go:147`. Both are on `main` already
+    (last changed by the module path move `2b0d1e7`), and nothing here
+    touches them.
+- **Guest suites** ([candidate evidence](../../../../tools/integration/artifacts/evidence/xz3-20261205-r29/README.md#gaps)):
+  view, view `--pressure`, capture, requests, dirty, controlled,
+  `build.py --module-objects` and controlled_provider passed.
+  controlled_received `--scenario both`: the first run (rc 1, 685 s, load 17
+  to 22) missed the 1 s WAIT window in WaitFirstYieldMissed and
+  WaitReleaseOverrun, and then `run.py`'s own 8 GiB floor stopped it. **The
+  one rerun in a quiet window passed** (rc 0, 4477 s, all 28 host stages,
+  load 4.8 at its start), so the misses came from the load.
+- **Not rerun:** zq3-r28's sheet dry run, recall scenarios and review
+  round tests (the private `dryrun/` harness). The sheet's commands are
+  zq3-r28's plus the lq4, 9r4, br4 and 1u4 lines; the text tests above
+  check those lines, not a full dry run.
+
+## Findings and open questions
+
+- **Q1 f3 memory (short at the facts, needs Paul).** 244,146 pages below
+  the native guard's 917,504-page floor. **While it is short, the run
+  cannot start**: `memgate` stops it in Phase 1, before Phase 1a. The ARC
+  (10.35 GB) holds most of the memory. 4u4 counts reclaimable ARC only in
+  the exporter build guard; whether `native-test-guard.py` and `memgate`
+  should do the same, or f3 should get an ARC limit, is Paul's decision
+  and a reviewed change, not a fill step.
+- **Q2 f3 swap (19,272 KiB used, needs Paul).** Phase 1 stops on it. zq3-r19
+  ran a Phase 0b (`swapoff -a` / `swapon -a`); this sheet has none, so
+  clearing swap needs Paul's approval and a reviewed sheet update.
+- **Q3 the Phase 3 pod digest is not predicted.** `pod_workload.py` and
+  `pod_fixture.py` are unchanged, but `/usr/bin/python3.9` is in the pod
+  rootfs and changed (`729ac37f…` -> `592ccc3a…`, dnf #71 to #75), so
+  zq3-r15 to zq3-r28's `34a71569…` will likely not hold. Computing the new
+  digest needs Rocky, and this fill had no host contact. Under zq3-r28's
+  kept rule the operator explains the digest against zq3-r28's
+  `p3-pod-manifest.json` before `build`.
+- **Q4 3u4:** the window recipe's toolchain line still exits 1 on the
+  missing `sysroot.tar.gz` (not a build input; tracked as 3u4).
+- **Q5 first runs:** the daemon `1ff46ea3…`, the kernel `162a8334…` and
+  the exporter `4be8a0b9…` have never run. Phase 4 step 1a qualifies the
+  daemon; the exporter's first launch is Phase 8. T6 after kt4/8r4, T7 and
+  T8 to T11 after a passed matrix have never run.
+- **Q6 T10 after T9, the guard budget, T5 deferred, iormesh VMs and drift**
+  are as in the [zq3-r28 fill](../20261129-zq3-r28-filled-plan/README.md#findings-and-open-questions)
+  (Q3, Q6 to Q9 there).
+- **Q7 the Go `-race` run excluded `internal/viewcontrol`**, which alone
+  takes over 20 minutes under `-race` on `main` (task 0u4). Under `-race`
+  the T1 replay's measured budget check failed (above). That check is
+  documented as host-speed dependent.
+- **Q8 test findings, not fill inputs:** 9r4's
+  `test_unread_worker_diagnostics_are_drained_past_garbage` is a timing
+  race under load (above). `internal/controlledruntime` no longer fits
+  `go test`'s default 10-minute timeout at high laptop load.
