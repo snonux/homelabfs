@@ -1,6 +1,7 @@
 package controlledvalidation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -270,7 +271,8 @@ func TestRecycledRetireFreshRevisionStale(t *testing.T) {
 	}
 	retire["through"] = c.Number
 	replayed, err := h.send("RETIRE", retire)
-	if err != nil || !equalJSON(allocationPayload(t, replayed), allocationPayload(t, receipt)) {
+	// The envelopes differ (cell); the receipt payload is pinned byte for byte.
+	if err != nil || !bytes.Equal(rawPayload(t, replayed), rawPayload(t, receipt)) {
 		t.Fatalf("RETIRE replay: %s %v, want %s", replayed, err, receipt)
 	}
 }
@@ -322,6 +324,14 @@ func TestBusyProcessesKeepUnretiredUses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// rawPayload returns a reply envelope's payload bytes as sent.
+func rawPayload(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var envelope struct{ Payload json.RawMessage }
+	mustAllocation(t, json.Unmarshal(raw, &envelope))
+	return envelope.Payload
 }
 
 func withCredentialRow(t *testing.T, snapshot []byte, key string) []byte {
