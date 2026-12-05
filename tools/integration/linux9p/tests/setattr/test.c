@@ -88,8 +88,22 @@ struct inode {
 struct dentry;
 struct dentry_operations {
 	int (*d_revalidate)(struct dentry *, unsigned int);
+	void (*d_iput)(struct dentry *, struct inode *); /* at4: hfs_d_iput */
 	void (*d_release)(struct dentry *);
 };
+/* at4: hfs_d_iput (dentry.inc) and hfs_lookup's alias branch
+ * (lookup.inc) forget a token through hfs_dentry_forget, which
+ * controlled_received's path-tokens scenario runs for real. No case here
+ * kills a dentry or replaces an alias grant (the d_splice_alias
+ * substitute never returns an alias), so a call fails the test.
+ */
+static void hfs_dentry_forget(struct inode *inode, const unsigned char *token)
+{
+	(void)inode;
+	(void)token;
+	CHECK(0);
+}
+static void iput(struct inode *inode) { (void)inode; CHECK(0); }
 struct qstr { const unsigned char *name; u32 len; };
 struct dentry {
 	int d_lock;

@@ -720,6 +720,52 @@ host task 194 (ALLOCATE accepts an exited issuer for cleanup intents,
 merged in 10b76df) and passes on main; without 194 the release's ALLOCATE
 is refused Stale and `hfs_release` blocks the session.
 
+## PATH tokens of repeated lookups (`at4`)
+
+`hfs_d_revalidate` returns 0, so every walk is a new LOOKUP and a new PATH
+token on the inode. Before at4 each token kept its prepaid FORGET unit and
+window slot until the inode was evicted. Since at4 the actual `hfs_d_iput`
+forgets a walk dentry's token when the dentry dies; the inode's own grant
+stays until eviction (see `../../README.md`). `at4_test.inc` drives the
+actual `hfs_lookup_once`, `hfs_inode_get`, `hfs_evict_inode` and, since at4,
+`hfs_d_iput`, `hfs_dentry_forget` and `hfs_inode_unlink_forget` (build.py's
+`inode.inc` and `dentry.inc`), on et4's inode fixtures, with the real host
+answering every LOOKUP, FORGET, RENAME and UNLINK. A dentry's death follows
+`__dentry_kill`: `d_iput` (or plain `iput` when the production code has no
+`d_iput`, `AT4_D_IPUT 0`, which is how the red-first run used the same
+test), the eviction if that was the last reference, then `d_release`.
+
+`--scenario path-tokens` (a stage of `both`) runs:
+
+* `RepeatLookupTokens` (red first): a file held open and stat'ed 130 times,
+  on the harness default budget and on r28's (1,024 reservations, 256
+  Received), both with zq3's host window. On main `a88a666` it failed at
+  stat 43 (default: the claim window, 47 units) and at stat 36 (r28: the
+  lane, 126 of 128 Received). With at4 all 130 succeed, the inode holds at
+  most 2 tokens, LOOKUP and FORGET CALLs both equal the tokens issued, and
+  the window and the lane end at their exact baseline. About 9 minutes.
+* `RepeatLookupCases`: (1) a different inode's lookups and eviction leave
+  the held inode's tokens alone; (2) two live dentries of one inode each
+  forget only their own token, the older first; (3) the inode's own grant
+  stays when its dentry dies first and goes once with the eviction; (4)
+  `hfs_lookup`'s directory-alias replacement (modelled: `hfs_lookup` and
+  `d_splice_alias` are not run) forgets the old grant once, a second forget
+  finds nothing; (5) a lookup inside `d_iput` (between taking the token and
+  the `iput`, `at4_iput_hook`) keeps its new token; (6) a lookup after the
+  last reference gets a new inode; (7) a rename and (8) an unlink between
+  lookups: every held token's FORGET still succeeds. FORGET CALLs equal the
+  tokens issued, the session never blocks, and the window and lane end at
+  their baseline.
+
+Mutations, each killed by `RepeatLookupCases`: `hfs_d_iput` without the
+forget (`no_forget`: case 1), the inode's own grant taken (`object_taken`:
+case 3), any token's record taken (`any_token`: case 2 after it was made to
+kill the older dentry first; before, case 3), the record queued without
+leaving the chain (`not_unlinked`: ASan use-after-free, the eviction queues
+it again), and `hfs_dentry_forget` taking the record without queueing it
+(`dentry_noqueue`: case 1). A mutation of `hfs_lookup`'s alias branch itself
+is not reachable here.
+
 ## Failed bind and slot floor (`w54`)
 
 Each startup, after the actual accepted HELLO and before the real sb binding,

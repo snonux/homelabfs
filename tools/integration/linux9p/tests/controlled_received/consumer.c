@@ -987,6 +987,8 @@ static bool slot_command(struct fixture_session *f,const char *operation,unsigne
  done(id,err,NULL,0);return true;
 }
 #include "et4_test.inc"
+/* at4: PATH tokens of repeated lookups of an inode in use (at4_test.inc). */
+#include "at4_test.inc"
 static void command(char *line) {
  char operation[32];unsigned id,index;int consumed=0;
  assert(sscanf(line,"%31s %u %u %n",operation,&id,&index,&consumed)>=3&&index<(getenv("HFS_C6_BACKEND_ONLY")?carrier->session_count:hfs_controlled_registry->nr_mounts));
@@ -1462,6 +1464,7 @@ static void command(char *line) {
   * -28 and blocked under ordinary pressure) became CALLERS_PREPAID in
   * et4_test.inc, with the other et4 verbs. */
  if(et4_command(f,operation,id,line+consumed))return;
+ if(at4_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CLEANUP_CALLER")){
   struct hfs_session *s=f->session;int err=0;u64 control=hfs_controlled_control_used;
   /* et4: the caller runs on its object's prepaid unit: no fresh ordinary

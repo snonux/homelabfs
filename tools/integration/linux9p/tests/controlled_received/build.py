@@ -170,11 +170,21 @@ def main():
     # are fixtures in et4_test.inc, which includes this file.
     inode = read('fs/9p/hfs_inode.c')
     seed_start = inode.index('struct hfs_inode_seed {')
+    # at4: a PATH token other than its inode's own grant is forgotten when
+    # the dentry that carries it dies (hfs_d_iput). Before at4 there is no
+    # d_iput operation, so the VFS calls plain iput, and at4_test.inc then
+    # does the same (AT4_D_IPUT 0): its red-first run is against that code.
+    at4 = 'static void hfs_d_iput(' in inode
+    at4_names = ['hfs_forget_queue', 'hfs_inode_unlink_forget', 'hfs_dentry_forget'] if at4 else []
     inode_names = ['hfs_object_ino', 'hfs_test_inode', 'hfs_set_inode', 'hfs_inode_link_forget',
-                   'hfs_inode_get_fail', 'hfs_inode_get', 'hfs_free_inode', 'hfs_evict_inode',
-                   'hfs_lookup_once']
+                   'hfs_inode_get_fail', 'hfs_inode_get', 'hfs_free_inode', *at4_names,
+                   'hfs_evict_inode', 'hfs_lookup_once']
     (out/'inode.inc').write_text(inode[seed_start:inode.index('\n};', seed_start) + 4] +
                                  '\n'.join(function(inode, name) for name in inode_names))
+    # hfs_d_iput calls iput, which at4_test.inc redefines around this file
+    # to run its "lookup inside d_iput" interleaving.
+    (out/'dentry.inc').write_text('#define AT4_D_IPUT %d\n' % at4 +
+                                  (function(inode, 'hfs_d_iput') if at4 else ''))
     # w54: the actual fill_super/kill_sb pair for the failed-bind regression.
     (out/'super.inc').write_text(function(session, 'hfs_fill_super') +
                                  function(session, 'v9fs_hfs_kill_super'))

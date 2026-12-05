@@ -4474,3 +4474,89 @@ The next candidate needs the guest kernel (0003, 0005) and `hfs-runtime-prep`
 rebuilt; the daemon, the exporter and the window are unchanged unless the
 window's generation reruns `runtimeprep`.
 
+## A walk dentry's death forgets its PATH token (`at4`)
+
+`hfs_d_revalidate` returns 0, so every walk of a name is a new LOOKUP, and
+each LOOKUP issues a new PATH token. `hfs_inode_get` chained every token on
+the inode until eviction. For an inode in use (an open file, a cwd, the
+parent of an open file) that had no limit, and since et4 each token also held
+its prepaid FORGET unit (7 slots, 2 Received) and a claim-window slot.
+
+**Measured on main `a88a666`** (controlled_received `--scenario
+path-tokens`, the actual `hfs_lookup_once` and inode lifetime code, the real
+host, zq3's host window of 52), a file held open and stat'ed:
+
+| Guest budget | Stats that succeeded | First refusal | Tokens on the inode |
+|---|---|---|---|
+| harness default (8,192 reservations) | 42 | ENOSPC, **claim window** (47 units) | 43 |
+| r28's lab budget (1,024 reservations, 256 Received, 512 MiB) | 35 | ENOSPC, **ordinary lane**, Received 126 of 128 | 36 |
+
+So with the lab's budget the lane's Received slots bind before the window.
+Both refusals are clean (no block), but `stat` fails.
+
+**The bound and the spec behind it.** The protocol spec
+([Retained-9p-protocol.md](../../../docs/spec/Retained-9p-protocol.md)):
+"Each issued PATH token owns one reference. `FORGET` closes that exact token
+with `count=1`; it never aggregates other tokens for the same object", and
+"Inode aliases retain each issued path token separately until their last
+local reference disappears." So tokens may be neither merged nor reused, and
+the guest may not refuse to keep one. What the spec ties a token's life to
+is its last local holder. A walk's token has exactly one: the dentry that
+carries it (`d_fsdata`). The inode's own grant (`HFS_I(inode)->object`, the
+first lookup's) is also held by the inode, which sends it for GETATTR and
+the other inode calls.
+
+**The fix** (patch 0003, `hfs_inode.c`): a new `d_iput` operation,
+`hfs_d_iput`. When a positive dentry loses its inode (`__dentry_kill`, or
+`d_delete` after unlink), it copies its token under `d_lock`, takes that
+token's forget record off the inode's chain under `i_lock`
+(`hfs_inode_unlink_forget`), queues its FORGET on the record's unit
+(`hfs_forget_queue`, also used by eviction), then calls `iput`. The inode's
+own grant is never taken; it goes at eviction as before. `hfs_lookup`'s
+directory-alias branch, which replaces the alias's grant with the new one,
+forgets the old token the same way (`hfs_dentry_forget`).
+`hfs_inode_link_forget` now sets the record's session before linking it.
+
+- **The bound:** an inode holds its own grant plus one token per live
+  dentry carrying one. A held-open file stat'ed repeatedly holds 2.
+- **Exactly once:** a record leaves the chain under `i_lock` before its
+  FORGET is queued, so eviction never sees it. Each token has one record,
+  and a second forget of the same token finds nothing. FORGET count stays 1.
+- **Units and window:** the FORGET runs on the record's own prepaid unit,
+  as at eviction (et4); a refusal before numbering keeps the unit on the
+  record for `hfs_session_free` (P9), also as before.
+- No protocol, host, daemon, exporter or window change. `d_revalidate` is
+  unchanged: revalidating a cached dentry instead would need the s64 Stale
+  fallback limited to fd callers first, and would keep more cached tokens.
+
+**Tests** (controlled_received `--scenario path-tokens`, a new stage of
+`both`; see the [harness README](tests/controlled_received/README.md#path-tokens-of-repeated-lookups-at4)):
+- **Red first:** `RepeatLookupTokens` failed on main as in the table above.
+  With the fix all 130 stats succeed on both budgets, the inode holds at
+  most 2 tokens, every issued token has exactly one FORGET CALL, and the
+  window and the lane end at their exact baseline.
+- `RepeatLookupCases`: a different inode, two live dentries of one inode,
+  the object dentry dying first, the alias replacement, a lookup inside
+  `d_iput`, a lookup after the last reference, and a rename and an unlink
+  between lookups.
+
+**Other harnesses.** `view` and `reclaim` copy `hfs_inode.c` by text
+range; their ranges now skip `hfs_inode_unlink_forget` and
+`hfs_dentry_forget` and take `hfs_forget_queue`, which eviction calls.
+`setattr` compiles `hfs_d_iput` (in its `hfs_dops` range) and `hfs_lookup`,
+so it gains a `d_iput` member, `iput` and an `hfs_dentry_forget` that fails
+the test if called. `view --pressure` and `setattr` pass. `reclaim` already
+failed to compile at `a88a666`, on et4's `hfs_call_cleanup` and
+`hfs_cleanup_reserve_put` in `hfs_forget_work` (inferred from the errors;
+not run on main), and still does.
+
+**Not covered / not changed:** the VFS itself (`d_invalidate`,
+`d_splice_alias`, the dcache) is modelled, not run. An ie4 LOOKUP whose view
+target moved on an existing inode still links its token until eviction
+(`hfs_inode_get_fail`); it has no dentry. Cached positive dentries of
+distinct names each keep their inode, token and unit until memory pressure
+(bt4's growth, now with a unit for positive ones).
+
+The next candidate needs the guest kernel rebuilt (0003). The daemon, the
+exporter, the window and `hfs-runtime-prep` are unchanged by at4.
+
