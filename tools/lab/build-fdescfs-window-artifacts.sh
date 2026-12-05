@@ -9,7 +9,7 @@
 # Usage: build-fdescfs-window-artifacts.sh OUT_DIR [COMMIT]
 #
 # OUT_DIR must not exist yet; its parent must. COMMIT defaults to the zq3 candidate source
-# 64a9e5849072f1df8847744efc286d6c4d6cc900 (r28 rebuild for zq3-r28, 1q4/7q4; earlier 0795549 for the r27 rebuild, zp4; 9994339 for the r26 rebuild, hp4; e9ae706 for the r25 rebuild, gn4; 21d8478 for the r23 rebuild, km4, reused by r24; 3081d31 for the second r21 rebuild, Fedora 45 go1.27.4, reused by r22; 91b9ee1 for the first r21 rebuild, d71ae02 for r20, e160370 for r19, 633509e for r18, 3430758 for r17, 2f34b60 for r15, b7d107b for xc4, 1b0a306 for 5a4, dfdcdd9 for b94, cc6beed for r84, e92eaa1 for l84, b869710 for
+# 3564a527d5bf769499ff864e3ec425ffbb0899e8 (r29 rebuild for zq3-r29, jt4/kt4 and the module path move; earlier 64a9e58 for the r28 rebuild, 1q4/7q4; 0795549 for the r27 rebuild, zp4; 9994339 for the r26 rebuild, hp4; e9ae706 for the r25 rebuild, gn4; 21d8478 for the r23 rebuild, km4, reused by r24; 3081d31 for the second r21 rebuild, Fedora 45 go1.27.4, reused by r22; 91b9ee1 for the first r21 rebuild, d71ae02 for r20, e160370 for r19, 633509e for r18, 3430758 for r17, 2f34b60 for r15, b7d107b for xc4, 1b0a306 for 5a4, dfdcdd9 for b94, cc6beed for r84, e92eaa1 for l84, b869710 for
 # y64, 060dea0 for c64+d64, a20aca1 for z54, defd974 for f44 and e0cca0c). The source is exported with
 # `git archive`, so no worktree state or VCS metadata reaches the build.
 # Every artifact is built twice with separate fresh Go caches; the script
@@ -22,7 +22,7 @@
 # rebuild needs the same OUT_DIR/src path.
 set -euo pipefail
 
-readonly CANDIDATE=64a9e5849072f1df8847744efc286d6c4d6cc900
+readonly CANDIDATE=3564a527d5bf769499ff864e3ec425ffbb0899e8
 readonly TOOLROOT=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn
 readonly CC_WRAPPER=$TOOLROOT/freebsd-cc
 readonly SYSROOT=$TOOLROOT/sysroot-capture/root

@@ -21,12 +21,11 @@ SPEC.loader.exec_module(FILLER)
 WINDOW = FILLER.WINDOW
 PINS = HERE.parent.parent / "docs/lab/zq3-fdescfs-window/pins.json"
 RECORD = HERE.parent.parent / "docs/lab/zq3-fdescfs-window/build-record.json"
-# Daemon of the admitted xz3 r28 rebuild for zq3-r28, built from 64a9e58
-# with the Fedora 45 go1.27.4 (1q4/7q4: every READDIR page refusal is a
-# definite IO refusal that ends the claim TERMINAL before any grant; on top
-# of the zp4 daemon 3e7dc2a2 that 63b9060b carried); the window build
-# reproduced it.
-ADMITTED_DAEMON_SHA256 = "6d8719af4691b573d14659f1604e6aa7ceebe840dcce7823d83b30f4ab7c4699"
+# Daemon of the admitted xz3 r29 rebuild for zq3-r29, built from 3564a52
+# with the Fedora 45 go1.27.4 (jt4 lock-owner recycling, kt4 host checks and
+# the module path move to git.buetow.org/homelabfs, on top of the 1q4/7q4
+# daemon 6d8719af that 86bc0cb7 carried); the window build reproduced it.
+ADMITTED_DAEMON_SHA256 = "1ff46ea34772b8c683f3e74ef966a63c7fcf365cc44a2ee15eef675e77c7a47b"
 CONTROLLER_SHA = "c" * 64
 # f3 stock fusefs.ko, docs/lab/results/20261108-zq3-phase1 (task j44).
 FUSEFS_SHA256 = "b207adf6383bee8e022fa6115044508b7c64da07e73865e5ea71594d524cc4bd"
@@ -96,7 +95,8 @@ class FillerTests(unittest.TestCase):
         for path, value in record["captured_base_closure_sha256"].items():
             self.assertEqual(pinned[path], value)
         # The window artifacts follow the admitted daemon source: rebuilt from
-        # 64a9e58 for the r28 rebuild on 2026-11-28 (earlier from 0795549 for
+        # 3564a52 for the r29 rebuild on 2026-12-05 (earlier from 64a9e58 for
+        # the r28 rebuild, from 0795549 for
         # the r27 rebuild, from 9994339 for the r26 rebuild, from e9ae706 for
         # the r25 rebuild, from 21d8478 for the r23 rebuild, reused by r24,
         # from 3081d31 for
@@ -106,7 +106,7 @@ class FillerTests(unittest.TestCase):
         # from 060dea0 for c64+d64, from a20aca1 for z54, reused by 964, and
         # from defd974 for f44, reused by r54 and w54), so the qualification
         # test bytes match the daemon source.
-        self.assertEqual(record["source_commit"], "64a9e5849072f1df8847744efc286d6c4d6cc900")
+        self.assertEqual(record["source_commit"], "3564a527d5bf769499ff864e3ec425ffbb0899e8")
 
     def test_filled_plan_is_accepted_by_actual_controller_validate(self):
         plan = self.fill()

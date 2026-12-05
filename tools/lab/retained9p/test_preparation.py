@@ -27,8 +27,8 @@ def module(name):
 controller = module("controller")
 guest = module("guest")
 observer = module("observer")
-# xz3 r28 rebuild for zq3-r28 (built 2026-11-28); see controller.ADMITTED.
-ADMITTED = "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788"
+# xz3 r29 rebuild for zq3-r29 (built 2026-12-05); see controller.ADMITTED.
+ADMITTED = "f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5"
 # e0cca0c (no d44 MKDIR-only lost reply), f44 (pre-r54 guest kernel), r54
 # (pre-w54 guest kernel, failed-bind kill_sb oops), w54 (pre-z54 daemon,
 # pre-acquire VIEW_POLL left unanswered), z54 (pre-964 guest kernel, fixed
@@ -71,10 +71,13 @@ ADMITTED = "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788"
 # lease filled the control lane, T1's retention lstat failed ENOSPC,
 # zq3-r25 R25-1), the r26 rebuild 80cd01bb (pre-zp4 daemon, READDIR
 # pages without the directory's attributes blocked m0, T1's retention
-# listdir failed EACCES, zq3-r26 R26-1) and the r27 rebuild 63b9060b
+# listdir failed EACCES, zq3-r26 R26-1), the r27 rebuild 63b9060b
 # (pre-3q4/5q4 kernel, an advance refused after a reinstall was not
 # requested again and T1 paid an EXPECTED_TARGET recall, zq3-r27 R27-2;
-# pre-1q4/7q4 daemon, a refused READDIR page left its claim PREPARING).
+# pre-1q4/7q4 daemon, a refused READDIR page left its claim PREPARING) and
+# the r28 rebuild 86bc0cb7 (pre-8r4/kt4 kernel, a T6 ordinary-lane charge
+# failed at 501 of 512 slots and m0 blocked, zq3-r28 R28-1; pre-br4
+# exporter, ERROR 2 instead of UNAVAILABLE, R28-5).
 SUPERSEDED = ("3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -102,7 +105,8 @@ SUPERSEDED = ("3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "c9500232792012a2131063fea7ad992c1115a5904a83aa0ba4c4815acce7670c",
               "a3eac923d2b8713a3252b1b95cfe0294a6326bbc298de9d67e81b7ed8ed5e5b9",
               "80cd01bbfafdbf98361d0103d898c277af48350d9fe291d04da8a8f1f3789e30",
-              "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128")
+              "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128",
+              "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788")
 QUARANTINED = "7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"
 LAB = Path(__file__).resolve().parents[3] / "docs/lab"
 HOST_PIN = (LAB / "f3-host-known_hosts").read_bytes()
@@ -401,7 +405,8 @@ class PreparationTests(unittest.TestCase):
         # before the grant and per-credential VIEW_RETIRE check; a3eac923:
         # the r26 hp4 per-ticket VIEW_RETIRE rule; 80cd01bb: the r27 zp4
         # READDIR directory attributes; 63b9060b: the r28 3q4/5q4 advance
-        # retry and 1q4/7q4 TERMINAL/IO READDIR refusal).
+        # retry and 1q4/7q4 TERMINAL/IO READDIR refusal; 86bc0cb7: the r29
+        # 8r4/kt4/at4 kernel, jt4 daemon and br4 exporter).
         # They must refuse distinctly from an unknown digest.
         for value in SUPERSEDED:
             with self.subTest(candidate=value), \

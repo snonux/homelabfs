@@ -57,13 +57,13 @@ PHYSICAL_CONTRACT = "homelabfs-stop-adoption/1"
 ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # Same pins as controller.py (this file is staged alone on Rocky, so it
 # cannot import them; a local test asserts they stay equal).
-# r28 rebuild for zq3-r28 (built 2026-11-28 from 64a9e58, also the baseline):
-# the guest kernel rebuilt for 3q4/5q4's patch 0004 (an advance refused after
-# a reinstall, or while the view left LIVE, is requested again; build ID
-# 1817bbb3, c64 recipe,
-# g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4
-# series, Fedora 45 binutils) and the 1q4/7q4 daemon 6d8719af (go1.27.4),
-# with the s64/hh4 exporter 8cadae40 reused from 63b9060b.
+# r29 rebuild for zq3-r29 (built 2026-12-05 from 3564a52, also the baseline):
+# the guest kernel rebuilt for 8r4, kt4/et4 and at4 (patches 0002, 0003 and
+# 0005: returned completion slots, prepaid cleanup units, bounded PATH
+# tokens; build ID 162a8334, c64 recipe,
+# g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4
+# series, Fedora 45 binutils), the jt4/kt4 daemon 1ff46ea3 (go1.27.4) and
+# the br4 exporter 4be8a0b9 rebuilt on f3.
 # Superseded candidates refuse distinctly: e0cca0c cannot arm the d44
 # MKDIR-only lost reply, f44 (defd974) has the pre-r54 guest kernel whose
 # hfs1.4 mounts return EPROTO, r54 (ca920a2) has the pre-w54 guest kernel that
@@ -129,11 +129,15 @@ ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # ENOSPC on a full control lane (zq3-r25 R25-1), and the r26 rebuild
 # 80cd01bb (9994339) has the pre-zp4 daemon, whose READDIR pages carried no
 # directory attributes, so the guest blocked m0 on a malformed READDIR page
-# and T1's retention listdir failed EACCES (zq3-r26 R26-1), and the r27
+# and T1's retention listdir failed EACCES (zq3-r26 R26-1), the r27
 # rebuild 63b9060b (0795549) has the pre-3q4 guest kernel, whose advance
 # refused after a reinstall was not requested again, so T1 paid an
 # EXPECTED_TARGET recall (zq3-r27 R27-2), and the pre-1q4 daemon, whose
-# refused READDIR page left the claim PREPARING instead of TERMINAL/IO.
+# refused READDIR page left the claim PREPARING instead of TERMINAL/IO, and
+# the r28 rebuild 86bc0cb7 (64a9e58) has the pre-8r4 guest kernel, whose
+# closed completion package kept its unused slots, so a T6 ordinary-lane
+# charge failed at 501 of 512 slots and m0 blocked (zq3-r28 R28-1), and the
+# pre-br4 exporter (ERROR 2 instead of UNAVAILABLE, R28-5).
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -161,8 +165,9 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "c9500232792012a2131063fea7ad992c1115a5904a83aa0ba4c4815acce7670c",
               "a3eac923d2b8713a3252b1b95cfe0294a6326bbc298de9d67e81b7ed8ed5e5b9",
               "80cd01bbfafdbf98361d0103d898c277af48350d9fe291d04da8a8f1f3789e30",
-              "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128"}
-ADMITTED = {"86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788"}
+              "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128",
+              "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788"}
+ADMITTED = {"f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5"}
 QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"}
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 BUILD_ID = re.compile(r"[0-9a-f]{16,128}\Z")  # Same bound as probe/installed.py.
@@ -391,7 +396,7 @@ def check_plan_shape(plan):
             not RELEASE.fullmatch(plan["kernel_release"]):
         raise Refused("plan run ID/kernel release")
     if plan["manifest_sha256"] in SUPERSEDED:
-        raise Refused("plan names a superseded xz3 candidate; use the r28 rebuild (86bc0cb7)")
+        raise Refused("plan names a superseded xz3 candidate; use the r29 rebuild (f4669d5f)")
     if plan["manifest_sha256"] in QUARANTINED or plan["manifest_sha256"] not in ADMITTED:
         raise Refused("plan names a candidate manifest that is not admitted")
     stock = plan["stock_default_kernel"]
@@ -458,7 +463,7 @@ def stock_release(plan):
 
 def read_manifest(package, expected):
     if expected in SUPERSEDED:
-        raise Refused("superseded xz3 candidate manifest; use the r28 rebuild (86bc0cb7)")
+        raise Refused("superseded xz3 candidate manifest; use the r29 rebuild (f4669d5f)")
     if expected in QUARANTINED or expected not in ADMITTED:
         raise Refused("candidate manifest is not admitted")
     raw = read_bounded(package / "manifest.json", JSON_LIMIT)
