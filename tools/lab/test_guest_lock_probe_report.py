@@ -11,6 +11,7 @@ import os
 import resource
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,23 @@ CHECKS = ["posix-conflict-disjoint-getlk", "posix-blocking-wakeup", "posix-close
           "posix-exit-cleanup", "flock-conflict", "flock-blocking-wakeup",
           "flock-dup-and-unrelated-close-retain", "flock-final-description-close",
           "flock-exit-cleanup", "flock-shared-shared-exclusive-conflict"]
+
+
+def wait_for_sent(child, marker, deadline):
+    """Wait until marker is in what child has sent, without reading any of it.
+
+    Looks at the parent's buffer and peeks at the socket, so the probe still
+    reads every byte itself. Returns at the deadline either way; the caller's
+    assertions then show what was missing.
+    """
+    while time.monotonic() < deadline:
+        try:
+            pending = child.sock.recv(65536, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            pending = b""
+        if marker in child.buffer + pending:
+            return
+        time.sleep(0.01)  # unread bytes keep the socket readable; poll instead
 
 
 class ProbeRun(unittest.TestCase):
@@ -292,20 +310,41 @@ class ReportTests(ProbeRun):
             os.fstat(read)
 
     def test_unread_worker_diagnostics_are_drained_past_garbage(self):
-        """The holder is never read before cleanup; only drain sees its message."""
+        """The holder is never read before cleanup; only drain sees its message.
+
+        These fake workers send unprompted after ready, which real ones never
+        do, so cleanup could TERM the holder (the second worker) before it
+        sent anything (7u4). The holder always sends late, so that ordering
+        is exercised on every run, and cleanup is held (bounded) until each
+        worker's diagnostic is in its socket. Peeking reads nothing, so drain
+        still sees the holder's whole stream, garbage first.
+        """
         def worker(sock, directory, filename, family):
             fd = os.open(filename, os.O_RDWR, dir_fd=directory)
             ready = {"event": "ready", "pid": os.getpid(), "independent_open": True}
             sock.sendall(json.dumps({**ready, **probe.identity(fd)}).encode() + b"\n")
+            if len(fixture.children) == 2:  # the holder: forked second
+                time.sleep(0.3)
             sock.sendall(b"garbage\n")
             probe.send_diagnostic(sock, "close-failed", descriptor="late", errno=5, error="late")
             signal.pause()
+        unread_at_cleanup = []
+        cleanup = probe.Fixture._cleanup
+
+        def synchronised_cleanup(fixture):
+            deadline = time.monotonic() + 10
+            for child in fixture.children:
+                wait_for_sent(child, b'"close-failed"', deadline)
+            unread_at_cleanup.append(fixture.children[1].buffer)
+            cleanup(fixture)
         self.addCleanup(probe.CLOSE_ERRORS.clear)
         root = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, root)
         fixture = probe.Fixture(root, "test", overall=10, case=2)
-        with mock.patch.object(probe, "worker", worker):
+        with mock.patch.object(probe, "worker", worker), \
+                mock.patch.object(probe.Fixture, "_cleanup", synchronised_cleanup):
             report = fixture.run()
+        self.assertEqual(unread_at_cleanup, [b""])
         self.assertEqual(report["uncertain_children"], [])
         self.assertEqual(sorted(c["descriptor"] for c in report["close_errors"]),
                          sorted("worker %d late" % child.pid for child in fixture.children))
