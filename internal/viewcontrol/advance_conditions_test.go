@@ -188,9 +188,11 @@ func TestAdvanceDivergentJournalFallsBack(t *testing.T) {
 
 // TestAdvanceOlderPeerCutFallsBack (condition 4): a peer observation lease
 // Targeted on an observably older cut keeps wf4's all-domain recall, and so
-// the advance. A real peer lease gets there only across a Reclaim (see
-// TestOpenUnlinkedFinalReleaseMismatch), so the peer lease's target is set
-// to the retained cut before the requester's view moved.
+// the advance. A real peer lease gets there across a Reclaim (see
+// TestOpenUnlinkedFinalReleaseMismatch) or, since vj4, across the peer's own
+// self-admitted mutation (TestAdvancePeerSelfAdmittedLeaseFallsBack); here
+// the peer lease's target is set to the retained cut before the requester's
+// view moved.
 func TestAdvanceOlderPeerCutFallsBack(t *testing.T) {
 	r := newZQ3Rig(t, 0)
 	older := r.observeReleased(0).Target // retained, digest remembered
@@ -202,6 +204,44 @@ func TestAdvanceOlderPeerCutFallsBack(t *testing.T) {
 	r.controller.state.Leases[peer.ID] = l
 	r.controller.mu.Unlock()
 	r.requireAdvanceFallback(t, 1, installed, "", 0, 1)
+}
+
+// TestAdvancePeerSelfAdmittedLeaseFallsBack (condition 4; zq3-r28 R28-3,
+// task ar4): the real way a peer lease lands on an older cut. m0's own
+// Advance observation is still active (its VIEW_RELEASE queued on the
+// guest's cleanup worker) when m0's mutation is self-admitted past it
+// (vj4), so the lease stays active on the pre-mutation cut. m1's stale
+// advance observation (T3's stat-cross-domain right after m0's truncate)
+// then takes the all-domain EXPECTED_TARGET recall and is BLOCKED for its
+// old view: no advance is granted, so the guest logs no "advance not
+// adopted" line, only 1h4's BLOCKED re-check. This is vj4's documented
+// side effect on peers (self_conflict.go), not an xf4 defect. Once m0's
+// release has reached the host, the same m1 observation is advanced
+// without any recall.
+func TestAdvancePeerSelfAdmittedLeaseFallsBack(t *testing.T) {
+	for _, released := range []bool{false, true} {
+		r := newZQ3Rig(t, 0)
+		installed := r.currentTarget(1)
+		_, own := r.advanceAcquire(0, r.currentTarget(0))
+		if own.Status != "GRANTED" || own.Lease == nil {
+			t.Fatalf("m0 observation: %+v", own)
+		}
+		if status := r.mkdirStatus(0, "ar4-peer-self"); status != "TERMINAL" || r.selfAdmissions() != 1 {
+			t.Fatalf("m0 MKDIR beside its own lease: %s, self admissions %d", status, r.selfAdmissions())
+		}
+		if !released {
+			r.requireAdvanceFallback(t, 1, installed, "", 0, 1)
+			continue
+		}
+		if reply := r.release(0, own.Lease); reply.Status != "RELEASED" || r.recallTotal() != 0 {
+			t.Fatalf("m0 release %+v, recalls %d", reply, r.recallTotal())
+		}
+		_, reply := r.advanceAcquire(1, installed)
+		r.requireAdvanced(t, 1, reply)
+		if r.advances() != 1 {
+			t.Fatalf("advances %d", r.advances())
+		}
+	}
 }
 
 // TestAdvanceOpenReservationFallsBack (condition 4): an open reservation in
