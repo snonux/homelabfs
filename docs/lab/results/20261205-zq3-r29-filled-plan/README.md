@@ -46,6 +46,23 @@ substitutions. Every hash of a zq3-r28 fill or package file becomes
    pages, or a change to the guard or the host, which is not this task's.
    Without the exporter there is no candidate package, so no kernel plan,
    bundle, argv record, bootstrap plan, staging trees or pins.
+
+   **The one retry (r2, 15:19Z, after Rocky's maintenance reboot) was
+   refused too.** Paul decided on one retry, with a new root
+   (`/var/tmp/hfs-xz3-20261205-r29-r2`; r1 is kept). `vm list` showed only
+   `rocky` (PID 21505, start `Sat Dec  5 15:18:59 2026`, `rocky.conf`
+   `c101adf1…`, unchanged after). Free pages before were 1,158,949
+   (4.42 GiB). The guard admitted `source-copy-cached` this time, but
+   copying the 366 MB source archive into the root used up free pages fast.
+   The guard's samples were 4.41, 4.41, 4.15, 3.91 and 3.52 GiB at 0.02 to
+   1.0 s, and it stopped the stage at 1.7 s (exit -15, `current physical
+   free-page reserve below3GiB+512MiB`). Afterwards f3 had 829,781 free
+   pages (3.17 GiB), 36,179 inactive, and ZFS ARC at 9.76 GB. The ARC
+   grows into free pages as files are written, so even right after a reboot
+   this guard cannot get through a build's I/O on this host. Neither
+   attempt was retried, and nothing was done to free memory. A decision is
+   needed, for example on the guard's free-page rule (counting reclaimable
+   ARC) or on an ARC limit on f3. Neither is this task's to change.
 2. **Rocky has a kernel split (facts 20261205T144650Z).** Rocky runs
    `5.14.0-741.28.1.el9_9` (booted 2026-11-30), but the grub default and
    `saved_entry` are now `5.14.0-741.29.1.el9_9`: dnf #74 (2026-12-04)
@@ -54,8 +71,12 @@ substitutions. Every hash of a zq3-r28 fill or package file becomes
    approval"). The newest transaction is #75 (2026-12-05 00:55 EET, one
    package). The sheet's run-day order treats a kernel split as a
    difference that needs a decision before Phase 1 (Checklist B compares
-   `default_kernel` with `STOCK`), and a Rocky reboot is class A. So
-   `STOCK` stays `TODO-R29(stock-kernel)`.
+   `default_kernel` with `STOCK`), and a Rocky reboot is class A. **Resolved
+   at 15:18:58Z:** with Paul's approval the coordinator ran one maintenance
+   reboot (records in the private `reboot-20261205/`). Rocky now runs
+   `741.29.1` (PID 21505), which is also the default and `saved_entry`.
+   `STOCK` becomes `741.29.1` with the next facts, which wait until the
+   exporter is decided.
 3. **The window recipe's toolchain record.**
    `build-fdescfs-window-artifacts.sh` hashes
    `sysroot-capture/sysroot.tar.gz` (`eff7cf7b…`) into `toolchain.sha256`
