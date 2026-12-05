@@ -25,7 +25,30 @@ then hand edits that must each match once, then the r28 to r29
 substitutions. Every hash of a zq3-r28 fill or package file becomes
 `TODO-R29(pin <file>)` until the r29 file exists.
 
-## Blocked
+## Status (2026-12-05, after the r3 exporter build)
+
+- **Candidate `f4669d5f…`** was assembled from main `3564a52` (4u4
+  merged; the branch is rebased on it) and admitted. See
+  [its evidence](../../../../tools/integration/artifacts/evidence/xz3-20261205-r29/README.md).
+  The exporter build under 4u4's guard passed in f3 root r3. f3 work
+  ended at 15:35Z.
+- **Facts `20261205T153525Z`** (read-only; `vm list` showed only rocky):
+  - Rocky runs `5.14.0-741.29.1.el9_9`, which is also the default and
+    `saved_entry`; `next_entry` is empty, and no reboot is needed. So
+    **`STOCK` is 741.29.1**.
+  - The newest dnf transaction is #75.
+  - Rocky PID 21505, started `Sat Dec  5 15:18:59 2026`.
+
+  The earlier facts `20261205T144650Z` (kernel split) were moved aside.
+- **Still open, not in these commits:**
+  - writing the facts and pins into the sheet;
+  - the repository pins that admit `f4669d5f`;
+  - the bundle, argv record, kernel plan, window plan and staging;
+  - the guest suites and gates, which are running under the harness lock.
+
+  The placeholder count below is still the draft's.
+
+## Earlier blockers (history)
 
 1. **Native exporter: the guard refused for lack of free memory on f3.**
    br4 changed the owned `hfs9p.c` and `hfs9p.h`, so the exporter must be
