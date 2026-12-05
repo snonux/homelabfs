@@ -6,46 +6,64 @@
 [zq3-r28 record](../20261130-zq3-r28/README.md)
 
 **This is a draft, not a fill.** The sheet carries every procedural change
-since zq3-r28, but **148 `TODO-R29(...)` markers** stand where a value needs
-the r29 candidate or the r29 facts. Neither exists yet (see
-[Blocked](#blocked)). There are no `pins.json`, `facts/`, plans or staging
-tarballs. Nothing here may be reviewed as a fill or run. **No authority
+since zq3-r28, but **142 `TODO-R29(...)` markers** stand where a value needs
+the finished r29 candidate (pins, kernel plan, bundle, argv record) or a
+decision on the facts below. There are no `pins.json`, plans or staging
+tarballs yet. Nothing here may be reviewed as a fill or run. **No authority
 follows from these files**; r29 needs a finished fill, its review and
 Paul's GO.
 
-Base: `main` `66841e5`. The sheet is generated from zq3-r28's by the
-private `make-sheet29.py` (fill `scratch/sheet/`), with the r28 method:
-exact block edits first, then hand edits that must each match once, then
-the r28 to r29 substitutions. Every hash of a zq3-r28 fill or package file
-becomes `TODO-R29(pin <file>)` until the r29 file exists; then the same
-script writes the r29 hash.
+**Build commit: `main` `a6f9af8`** (1u4 merged). The branch is rebased on
+it; the clean build worktree, the daemon and window builds, the private
+tool snapshot (`$S`) and `session.sh` all come from `a6f9af8`. The guest
+kernel was built from `66841e5`; `66841e5..a6f9af8` touches only
+`docs/lab/Run-sheet-passes.md`, `tools/lab/archive-check.py` and its test,
+none of them a kernel input, and the kernel package records no commit.
+The sheet is generated from zq3-r28's by the private `make-sheet29.py`
+(fill `scratch/sheet/`), with the r28 method: exact block edits first,
+then hand edits that must each match once, then the r28 to r29
+substitutions. Every hash of a zq3-r28 fill or package file becomes
+`TODO-R29(pin <file>)` until the r29 file exists.
 
 ## Blocked
 
-1. **Daemon and window artifacts: the FreeBSD cross sysroot is gone.**
-   `daemon.py` and `build-fdescfs-window-artifacts.sh` need the captured f3
-   sysroot and its `freebsd-cc` wrapper under
-   `/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/` (capture
-   `c16fdc1c…`, 3,109 files). That directory no longer exists on the
-   workstation (only `inputs/sysroot.json` and the capture record survive in
-   old packages). Rebuilding it means a read of those files from f3, which
-   this step was not cleared for. If f3's base system changed since
-   15.1-RELEASE-p2, the capture hash, and with it the package's sysroot
-   record, changes too.
-2. **Native exporter: br4 changed the owned `hfs9p.c`**, so the exporter
-   must be rebuilt. Every exporter so far was built **on f3** under
-   `native_guard.py` (unprivileged, 1 CPU, 512 MiB, a fresh root under
-   `/var/tmp`, r21 method). That writes on f3 and uses its memory while
-   Rocky runs. It is not read-only, so it was not done.
-3. **Facts: f3 is in use by another session.** At 14:25Z and 14:30Z,
-   read-only `vm list` showed a VM `backuprestoretest` Running (PID 19372,
-   1G, not HomelabFS, not iormesh) beside `rocky` (PID 53863); `/dev/vmm`
-   held both. iom1-3, freebsd and hfs-test0-2 were Stopped. The Phase 0/1
-   fact batch was not run.
-
-Without 1 and 2 there is no candidate, so no kernel plan, bundle, argv
-record, bootstrap plan, staging trees or pins.
-
+1. **Native exporter: the guard refused for lack of free memory on f3.**
+   br4 changed the owned `hfs9p.c` and `hfs9p.h`, so the exporter must be
+   rebuilt (recipes unchanged, `native_guard.py` `34ddf37c…`). Paul
+   approved one guarded build (2026-12-05, via the coordinator). It ran
+   the second r21 build's scripts with root
+   `/var/tmp/hfs-xz3-20261205-r29-r1`, pinned to Rocky PID 53863 (start
+   `Mon Nov 30 08:58:23 2026`, `rocky.conf` `c101adf1…`); `vm list`
+   showed only `rocky` running. `stage` passed (18 files). The first
+   guarded stage, `source-copy-cached`, was **refused by the guard before
+   it started anything**: `current physical free-page reserve
+   below3GiB+512MiB`. f3 had 386,693 free pages (1.47 GiB) and 666,633
+   inactive (2.54 GiB); the guard counts only free pages and needs
+   3.5 GiB. At the second r21 build it saw 1,557,584 (5.9 GiB). Nothing
+   was retried, and nothing was done to free memory (that would change
+   f3). The root stays on f3 as evidence (staged inputs and the guard's
+   `checks/`). **A decision is needed**: wait until f3 has 3.5 GiB free
+   pages, or a change to the guard or the host, which is not this task's.
+   Without the exporter there is no candidate package, so no kernel plan,
+   bundle, argv record, bootstrap plan, staging trees or pins.
+2. **Rocky has a kernel split (facts 20261205T144650Z).** Rocky runs
+   `5.14.0-741.28.1.el9_9` (booted 2026-11-30), but the grub default and
+   `saved_entry` are now `5.14.0-741.29.1.el9_9`: dnf #74 (2026-12-04)
+   installed it, `needs-restarting -r` says a reboot is needed, and the
+   nightly job defers the reboot ("requires explicit maintenance
+   approval"). The newest transaction is #75 (2026-12-05 00:55 EET, one
+   package). The sheet's run-day order treats a kernel split as a
+   difference that needs a decision before Phase 1 (Checklist B compares
+   `default_kernel` with `STOCK`), and a Rocky reboot is class A. So
+   `STOCK` stays `TODO-R29(stock-kernel)`.
+3. **The window recipe's toolchain record.**
+   `build-fdescfs-window-artifacts.sh` hashes
+   `sysroot-capture/sysroot.tar.gz` (`eff7cf7b…`) into `toolchain.sha256`
+   and exits 1 because that tarball is gone. It is not a build input, and
+   it cannot be made again byte for byte. Every artifact was built, twice,
+   before that line (below). The window build record either drops that
+   line or names `capture.json` `c16fdc1c…` instead; that needs a small
+   recipe change and its review.
 ## What changed since zq3-r28
 
 - **8r4** (`1ff0e7f`): a closed completion package returns its unused
@@ -77,6 +95,8 @@ record, bootstrap plan, staging trees or pins.
 - **at4**: bounded guest PATH tokens (patches 0002 and 0003).
 - **br4**: the exporter answers `UNAVAILABLE` for an inner refusal; Phase
   11 step 1 uses `evtar`, `evcheck` and `evretry` (`launch` first).
+- **1u4** (`a6f9af8`): `evretry` trusts only a recorded complete check;
+  `archive-check.py` internal errors exit 2 (see below).
 - **lq4**: all 58 sheet edits of
   [Run-sheet passes](../../Run-sheet-passes.md) applied, each to exactly one
   line (the generator stops otherwise), and the pass session functions
@@ -88,11 +108,15 @@ record, bootstrap plan, staging trees or pins.
 
 ## 1u4 and Phase 11 step 1a (coordinator, 2026-12-05)
 
-1u4 (`0ae080a`, in review, **not merged**; this draft is not rebased on it)
-makes `evretry` print `no-retry-needed` only after `complete: true` and
-`archive-check.py` exit 2 on an internal error. Its remaining gap is closed
-here: step 1a's fence no longer reads `$(ls $E/f3-evidence.tar
-$E/f3-evidence-2.tar …)`.
+1u4 is **merged** (`a6f9af8`) and this draft is rebased on it. The
+session's `evtar`/`evcheck`/`evretry` are its text: `evretry` prints
+`no-retry-needed` only when `NAME.check.json` records `complete: true`,
+and otherwise STOPs (rc 2) without a retry; `archive-check.py` exits 2 on
+an internal error. The sheet says, as the doc does, that any other
+`evcheck` result is a STOP that leaves the copy unchecked (rc 2, or the
+`ck` timeout's 124, or 137 after the kill), and that the unchecked copy
+can be `NAME-2`. The remaining gap is closed here: step 1a's fence no
+longer reads `$(ls $E/f3-evidence.tar $E/f3-evidence-2.tar …)`.
 
 - **`evpick NAME`** (session.sh, new): prints `$E/NAME.tar`, or else
   `$E/NAME-2.tar`, only if that copy is a regular file, not a link, and
@@ -111,8 +135,7 @@ $E/f3-evidence-2.tar …)`.
   **red first with br4's line: 7 of 11 fail** (an unchecked, incomplete,
   linked, older-attempt, malformed or other-path report still put the tar
   on the fence's command line); with the draft's lines all 11 pass.
-- **TODO-R29(1u4):** when 1u4 merges, the session's `evtar`/`evcheck`/
-  `evretry` are replaced by its text and the snapshot moves to the new main.
+- Rerun on the `a6f9af8` session and snapshot: 11 of 11 pass.
 
 ## Phase 3 pod digest: zq3-r28's rule kept (hard stop declined)
 
@@ -127,12 +150,54 @@ lists it.
 
 ## Checks so far
 
-- **Candidate:** only the guest kernel is building (two builds at the same
-  O path, `prepare.py` from the cached archive `4f3c00db…`, `kernel.py`
-  under 4G/2-CPU scopes, from a clean worktree at `66841e5`). No result is
-  recorded here yet.
-- **lq4/br4 tests on `66841e5`** (no network, 2G scope):
-  `test_sheet_pass*.py` 63 OK, `test_evidence_archive.py` 13 OK.
+- **FreeBSD cross sysroot, re-read from f3 (read-only, 2026-12-05
+  14:45Z):** f3 still runs `15.1-RELEASE-p2` (`releng/15.1-n283596-aadd58dddcbc`).
+  One `tar -c -L` of the r24 capture's 3,109 source paths, over pinned-key
+  SSH; every file was written at its capture name under the r24 path
+  (`/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn/sysroot-capture/root`),
+  and **all 3,109 matched the r24 record in size and sha256**. So the r24
+  `capture.json` was installed byte for byte: **capture hash still
+  `c16fdc1c…`**. The wrapper `freebsd-cc` was restored from the r28
+  package's build recipes (`ed9b79dd…`, as recorded). clang
+  (`b6f5b486…`), `ld.lld` (`c4bde8f0…`) and go (`770b0d2e…`, go1.27.4)
+  are unchanged since r28.
+- **Daemon (CGO, r28 method, from `a6f9af8`):** two forced builds equal,
+  `hfs-controlled-runtime` **`1ff46ea3…`** (r28: `6d8719af…`; the module
+  path moved). A first pair from `66841e5` gave the same bytes.
+- **fdescfs window artifacts (from `a6f9af8`):** two runs equal:
+  `controlledruntime.test` `7489e8f2…`, `fdescfs-namespace` `6be45a09…`,
+  the cross-checked daemon `1ff46ea3…`; the helper stripped is
+  `7872b1b4…`, the same as r28's. The recipe then exits 1 at its
+  toolchain line (Blocked, 3).
+- **Guest kernel (6.1.190-hfs-xz3; two builds at the same O path):**
+  `compare_kernel.py`: "actual clean full kernel, bzImage, all
+  modules/config/symvers and ABI byte-identical; unbooted" (rc 0;
+  `build.json` `0fd50ce1…` both); `abi.py collect` rc 0 on both;
+  `check_abi_mismatch.py`: release, CRC and config mismatch controls
+  refused (rc 0).
+
+  | File | sha256 | vs r28 (`86bc0cb7` package) |
+  |---|---|---|
+  | `bzImage` | `c3148d83dff76e812a6fdf829db596c2f2102f4b698083829896e1614d68ade5` | differs |
+  | `vmlinux` | `4ffe2453da922cc35cc8320ae775df2fdcb8837c5e6cdabdeb7e72b3cd556ed1` | differs |
+  | `System.map` | `4a12b997e0960c2e2364ab353e27dc6bf5f6eadfb63d19d4f15e44c3317c46f1` | differs |
+  | `config` | `692ed3fa048ec59704f554e3ddcea11b66e3f420e23489022b25387302fc1f6c` | same |
+  | `Module.symvers` | `3e0cd91f9a6da9b1ea92f33c9e1f8ebcd33a1b9b92226784b6e18bcb9f39e828` | differs: new `hfs_*` exports (et4/at4) |
+  | `abi.json` | `5613ac1e7afe4b2438670a9ec79a3d915025816387889824efcd143b3164dbfd` | |
+  | all `.ko` modules | | all the same |
+
+  GNU build ID `162a8334cedb7948c506f156f4517ba53569a299` (r28:
+  `1817bbb3…`).
+- **Read-only Phase 0/1 facts (`20261205T144650Z`, `take-facts.sh`):**
+  `vm list` right before showed only `rocky` running (PID 53863, since
+  `Mon Nov 30 08:58:23 2026` UTC, 12G; `backuprestoretest` Stopped).
+  f3 15.1-RELEASE-p2, up 22 days; `fdescfs` and `fusefs` loaded, no fuse
+  or fdesc mount; staging roots for zq3-r29 absent; f3 `/usr/bin/ssh`
+  `6a9e5573…`. Rocky: kernel split (Blocked, 2), dnf #75, podman
+  5.8.5-5, crun 1.29.1, conmon 2.2.1, systemd `running`, one boot since
+  2026-11-30. These values are not yet written into the sheet.
+- **lq4/br4/1u4 tests on `a6f9af8`** (no network, 2G scope):
+  `test_sheet_pass*.py` 63 OK, `test_evidence_archive.py` 15 OK.
 - **Generator:** all 58 lq4 entries and the br4 entries matched exactly one
   line; the 9r4 lines replaced zq3-r28's T6 and T8 lines; every hand edit
   matched once.

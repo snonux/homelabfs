@@ -11,13 +11,13 @@ needs the r29 candidate or the r29 facts. The candidate is not built yet
 run while any marker is left.
 
 Ordered commands for run `zq3-r29`, the twenty-ninth attempt of zq3, with
-the values filled on 2026-12-05 from `main` `66841e5`. In zq3-r28 T1 to T4
+the values filled on 2026-12-05 from `main` `a6f9af8`. In zq3-r28 T1 to T4
 passed, were accepted by the full correlator and were released for the
 first time. During T6 a charge on m0's guest ordinary lane failed at 501 of
 512 slots and m0 blocked (R28-1); the lock probe then crashed and lost its
 report (R28-2); the main f3 evidence archive was cut short (R28-6). This
 run's candidate is **the r29 rebuild `TODO-R29(candidate manifest)`** (from
-`66841e5`, also its repository baseline):
+`a6f9af8`, also its repository baseline):
 - **the guest kernel, new bytes** (8r4, kt4/et4, at4: patches 0002, 0003
   and 0005): `6.1.190-hfs-xz3`, bzImage `TODO-R29(bzImage)`, GNU build ID
   `TODO-R29(build ID)`;
@@ -1402,10 +1402,16 @@ Phase 11 (guard SIGTERM 08:56:27Z) and Phase 12 were clean: both unmounts
 - **Phase 11 archives (br4):** step 1 copies `launch` first, then
   `guard`, `records` and `runtime/owner`, with `evtar`; `evcheck` checks
   each copy to its end; `evretry` takes one read-only retry under a `-2`
-  name. Step 1a reads whichever complete copy exists. **TODO-R29(1u4):**
-  1u4 changes `evretry` (it will need `NAME.check.json` `complete: true`)
-  and `archive-check.py` (unexpected exceptions exit 2); when it merges,
-  the session functions and the snapshot follow it.
+  name. **1u4 (merged, `a6f9af8`):** `evretry` prints `no-retry-needed`
+  only when `NAME.check.json` records `"complete": true`; a `NAME.tar`
+  without that record makes it STOP (rc 2) with no retry. Any `evcheck`
+  result other than complete or incomplete-renamed is a STOP that leaves
+  `NAME.tar` unchecked: rc 2 (input over its limit or unreadable, or an
+  internal error, which `archive-check.py` now reports as 2), or the `ck`
+  timeout's own rc, 124, or 137 after the kill. The unchecked copy can be
+  `NAME-2` when `evcheck NAME-2` STOPPED. Step 1a reads the main archive
+  only through `evpick` (1u4 review), so an unchecked copy is never
+  fenced: the run log records `fence archive: unchecked`.
 - **et4 charge lines (kt4, run plan):** a grant that cannot prepay its
   cleanup units fails `ENOSPC` and logs `charge still failed after the
   retry` or `claim window full: <n> requests + <u> units of 48`. No case
@@ -1692,13 +1698,13 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`977c501d…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`f539a344…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r27's (a summary, not runnable as written; bash only):
 
 ```text
 # ==== BEGIN Session-setup-workstation-bash block 2 (text: not a command, never run) ====
 D=/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill   # private 0700 fill dir
-S=$D/snapshot                                # git archive of 66841e5 (docs internal tools)
+S=$D/snapshot                                # git archive of a6f9af8 (docs internal tools)
 R=/var/tmp/hfs-validation-xz3/zq3-r29        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r27)
 G=/var/tmp/hfs-zq3-zq3-r29                   # Rocky run directory (m0, m1)
 E=$D/evidence; umask 077; mkdir -p "$E"
@@ -1709,7 +1715,7 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py cd7f38c2… check… }   # before every stdin invocation of observer_key.py
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (TODO-R29(pin bin/sign_watch.py)…), the signer bin/hfs-retained9p-operator (TODO-R29(pin bin/hfs-retained9p-operator)…, rebuilt at 66841e5 with go1.27.4) and the twenty-two sh/* helpers… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (TODO-R29(pin bin/sign_watch.py)…), the signer bin/hfs-retained9p-operator (TODO-R29(pin bin/hfs-retained9p-operator)…, rebuilt at a6f9af8 with go1.27.4) and the twenty-two sh/* helpers… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-kernel-stage/rocky_kernel.py'
 KP='--plan /root/hfs-zq3-zq3-r29-kernel-stage/rocky-kernel-plan.json --plan-sha256 TODO-R29(pin kernel/rocky-kernel-plan.json) --state /root/hfs-zq3-zq3-r29-kernel-state'
@@ -1732,7 +1738,7 @@ retainwait() { …Phase 10: retainwait CASE, at most two fresh retained OBSERVEs
 basewait() { …Phase 10: basewait CASE, the 2q4 baseline check with at most two fresh OBSERVEs, 10 s apart; sets BL and writes the case pass (the old pass, BL and RT are cleared first)… }
 ownersnap(), ownercheck(), ownerretry() { …Phase 10 block 2b (R25-2, R27-3)… }
 sp(), pgrant(), pneed(), gateok(), budgetok(), rcsave(), p5pass(), p5ok() { …lq4 passes, verbatim from docs/lab/Run-sheet-passes.md, with this fill's RPID, RLSTART and STOCK… }
-f3a(), evtar(), evcheck(), evretry() { …br4 Phase 11 archives, verbatim from docs/lab/Run-sheet-passes.md (TODO-R29(1u4): evretry and archive-check.py follow 1u4 once it merges)… }
+f3a(), evtar(), evcheck(), evretry() { …br4 Phase 11 archives, verbatim from docs/lab/Run-sheet-passes.md as merged with 1u4 (a6f9af8): evretry trusts only a recorded complete check; an evcheck STOP (rc 2, or the ck timeout's 124 or 137) leaves NAME.tar or NAME-2.tar unchecked… }
 evpick()   { …Phase 11 step 1a: evpick NAME prints $E/NAME.tar, else $E/NAME-2.tar, only if that copy is a regular file and sheet-pass.py finds its NAME.check.json complete: true for exactly that path; otherwise prints nothing, says `unchecked` on stderr and returns 1… }
 # ==== END Session-setup-workstation-bash block 2 ====
 ```
@@ -1788,7 +1794,7 @@ fuse or fdesc mount and `/dev/fd` on devfs. The window plan filler
 The fill checked this locally with the r29 pins:
 - zq3-r8's real Phase 4 facts (modules absent after the reboot, paths renamed
   to zq3-r29, the three artifact hashes the r29 ones: the NEW 1q4/7q4
-  daemon, helper and test binary built from `66841e5`) **fill**;
+  daemon, helper and test binary built from `a6f9af8`) **fill**;
 - the same facts with zq3-r27's artifact hashes (`3e7dc2a2…`,
   `972428f0…`, `0ca744a0…`) **refuse** (`pinned artifact differs or
   missing`);
@@ -1817,7 +1823,7 @@ step 4, and both stay loaded after this run.
 ## Phase 0: local preparation (B, done; rerun about 5 min)
 
 Done on TODO-R29(date: fill 2026-12-05 or a facts date) by the fill:
-- `hfs-runtime-prep` and the signer rebuilt at `66841e5` with go1.27.4
+- `hfs-runtime-prep` and the signer rebuilt at `a6f9af8` with go1.27.4
   (two identical builds each, see the [README](README.md));
 - the bundle (the committed spec, unchanged: `ControlTickets` 24, pinning
   the exporter `TODO-R29(pin package/freebsd/bhyve)…`; new sessions);
@@ -1836,11 +1842,11 @@ Done on TODO-R29(date: fill 2026-12-05 or a facts date) by the fill:
   argv record, volume-init and
   runtime config; the reused exporter; the be4 guest tools; pl4's
   `pod_fixture.py`);
-- the r29 window pins (the committed pins at `66841e5`, which the r29
+- the r29 window pins (the committed pins at `a6f9af8`, which the r29
   rebuild moved to the new daemon and window artifacts, renamed);
 - the init helper (zq3-r1's reproduced `8c02b98f…`).
 
-Local tests passed at `66841e5` (see [README](README.md#checks)).
+Local tests passed at `a6f9af8` (see [README](README.md#checks)).
 **Run day:** the fill's facts are of TODO-R29(date: fill 2026-12-05 or a facts date) TODO-R29(facts-time), after that day's
 nightly dnf run. This block runs **twice** in the header's order: as
 step 2, once that day's dnf run has stamped (00:55 EET), and as step 5,
@@ -1863,14 +1869,14 @@ TODO-R29(pin stage/rocky-stage.tar)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/
 TODO-R29(pin kernel/rocky-kernel-plan.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
 TODO-R29(pin controller/batch-plan.TEMPLATE.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 TODO-R29(pin fdescfs-pins/pins.json)  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-977c501dc25c21e73e9550dc9b5156ebfb6744280b32457f7f86030fb2c75dcd  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+f539a344758a1511a38011fe24922b001f5cf54864369ac290b4d62890c68aa8  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
 ```
 
-The tools snapshot `$S` is `66841e5`, the main HEAD at fill time; no refresh
-is planned. If main moves before the run, `git diff --stat 66841e5 $FINAL --
+The tools snapshot `$S` is `a6f9af8`, the main HEAD at fill time; no refresh
+is planned. If main moves before the run, `git diff --stat a6f9af8 $FINAL --
 tools/ internal/controlledruntime/probe docs/lab/f3-host-known_hosts
 docs/lab/rocky-known_hosts docs/lab/zq3-fdescfs-window` must be empty (or
 touch only tests and docs); otherwise the changed pins make this a plan
@@ -2098,11 +2104,11 @@ f3 doas -n stat -f "'%Sp %Su %Sg %N'" /var/tmp/hfs-validation-xz3 $R $R/bin $R/r
 ```
 
 Expect empty diffs and every directory `drwx------ root wheel`. Stages the
-NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (go1.27.4, 1q4/7q4, from `66841e5`; Phase 4 step 1a
+NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (go1.27.4, 1q4/7q4, from `a6f9af8`; Phase 4 step 1a
 qualifies it), the native exporter bhyve `TODO-R29(pin package/freebsd/bhyve)…` (s64 `_args` and the
 hh4 ABANDON forwarder on top of 9h4; ran in zq3-r21 to zq3-r27; reused),
-`controlledruntime.test` (`TODO-R29(pin window-build/run-1/controlledruntime.test)…`) and `fdescfs-namespace`
-(`TODO-R29(pin window-build/run-1/fdescfs-namespace)…`, both rebuilt with the daemon from `66841e5`), the G3 `homelabfs` helper (`0500`), the controllers and
+`controlledruntime.test` (`7489e8f2…`) and `fdescfs-namespace`
+(`6be45a09…`, both rebuilt with the daemon from `a6f9af8`), the G3 `homelabfs` helper (`0500`), the controllers and
 `host.py`/`argv.py` (`940d4787…`, exporter pin `TODO-R29(pin package/freebsd/bhyve)…`)/`host_snapshot.py`/
 `runtime-volume-init.py` and `runtime-guard.py` (`fece96b3…`, unchanged)
 (`0400`), the argv record, the volume-init plan, the private runtime config
@@ -2216,8 +2222,8 @@ and refilling F1 is a plan revision), and `TODO-R29(rocky-lstart)` with
 `/dev/vmm` = `rocky` and neither module in `kldstat`.
 
 Split the facts and fill the window plan on the workstation (B) with the r29
-window pins (`TODO-R29(pin fdescfs-pins/pins.json)…`: the committed pins at `66841e5`, with `zq3-r1` →
-`zq3-r29`; daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`, helper `TODO-R29(pin window-build/run-1/fdescfs-namespace)…`, test `TODO-R29(pin window-build/run-1/controlledruntime.test)…`), then
+window pins (`TODO-R29(pin fdescfs-pins/pins.json)…`: the committed pins at `a6f9af8`, with `zq3-r1` →
+`zq3-r29`; daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`, helper `6be45a09…`, test `7489e8f2…`), then
 review the printed SHA256. A refusal here (for example `fdescfs module
 present`) means a module was loaded after Phase 1a: stop, nothing on f3 has
 changed since except the Phase 1a unload.
@@ -2334,7 +2340,7 @@ are absent since Phase 1a.
 
 Step 1a (B, **required**): process observer qualification of the exact
 daemon bytes. The r29 package carries the NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…`
-(go1.27.4, 1q4/7q4, from `66841e5`), not yet checked on f3, so zq3-r27's
+(go1.27.4, 1q4/7q4, from `a6f9af8`), not yet checked on f3, so zq3-r27's
 check of `3e7dc2a2…` (pid 38073) does **not** carry over: the new bytes
 need `--check-process-observer` on this run's staged copy under the
 bounded host guard (the run plan's daemon row; xz3-20261128-r28 README).
@@ -2911,7 +2917,7 @@ line through. For an `operator_action` line it runs the signer only if:
 Anything else is logged as `"watcher": "refused"` and left unsigned, so the
 driver times out (fails closed). The signer pin lives in two places, `hpin`
 (`session.sh`) and the watcher's `SIGNER_SHA256`. The signer is rebuilt at
-`66841e5` with go1.27.4; it links the 1q4/7q4-changed packages and its VCS
+`a6f9af8` with go1.27.4; it links the 1q4/7q4-changed packages and its VCS
 stamp changed, so zq3-r27's `43e6bf99…` no longer matches.
 Prepare:
 
@@ -2962,7 +2968,7 @@ cat $D/bootstrap-run/summary.json   # outcome ready: the after-READY lines at on
 The plan is re-derived from zq3-r27's (the template that ran through
 READY, `usable` and T1's dispatch). It pins:
 - `runtime-guard.py` `fece96b3…` (unchanged);
-- the NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (go1.27.4, 1q4/7q4, from `66841e5`; `runtime.sha256`, also the guard's
+- the NEW daemon `TODO-R29(pin package/freebsd/hfs-controlled-runtime)…` (go1.27.4, 1q4/7q4, from `a6f9af8`; `runtime.sha256`, also the guard's
   `--runtime-sha256` below; Phase 4 step 1a qualifies it; the `usable` gate's
   `host-observe` runs it in client mode);
 - the r29 kernel plan `TODO-R29(pin kernel/rocky-kernel-plan.json)…` (kernel `TODO-R29(kernel-build-id)…`, stock default
@@ -2970,7 +2976,7 @@ READY, `usable` and T1's dispatch). It pins:
 - `bootstrap_remote.py` `5155ff08…` (`remote_sha256`; the b84 `guest-stat`
   and `host-observe` actions, and since bl4 the `--fd-attr` mount option
   with its mountinfo rule);
-- `hfs-runtime-prep` `TODO-R29(pin bin/hfs-runtime-prep)…` (rebuilt at `66841e5` with go1.27.4; it
+- `hfs-runtime-prep` `TODO-R29(pin bin/hfs-runtime-prep)…` (rebuilt at `a6f9af8` with go1.27.4; it
   links the 1q4/7q4-changed `guestbridge` and `controlledvalidation`). It
   fills the enrollment and bind requests with the r29 bundle's guest
   budget, which is unchanged (reservations 1024, received 256, 512/512 MiB);
