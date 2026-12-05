@@ -1691,7 +1691,7 @@ diff --git a/fs/9p/hfs_controlled.h b/fs/9p/hfs_controlled.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,154 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_CONTROLLED_H
 +#define FS_9P_HFS_CONTROLLED_H
@@ -1724,12 +1724,23 @@ new file mode 100644
 + *                  rounding), instead of the ordinary 4 MiB
 + *   SLOTS          the package's own child slot limit (struct
 + *                  hfs_completion.slot_limit)
-+ *   RECEIVED       Received children at once: ALLOCATE's receipt R1 until it
-+ *                  is freed, beside the CALL or QUERY owner
++ *   RECEIVED       Received children at once. Since D4 frees ALLOCATE's
++ *                  receipt before the CALL, the ADMITTED path holds one at
++ *                  a time (the CALL reply is freed before the first QUERY,
++ *                  each PENDING reply before the next). The second is for
++ *                  a REJECTED cleanup: its CALL reply stays as
++ *                  request->refusal while the GAP_RESOLVE for the same
++ *                  claim (hfs_completion_find puts it in this package)
++ *                  receives its own owner. With 2 that gap stays inside
++ *                  the package (overflow pool peak 0); with 1 it borrows a
++ *                  pool child (441,252 bytes measured), so concurrent
++ *                  REJECTED cleanups would all draw on the one pool. The
++ *                  approved floor (25 Received per mount) counts 2 per unit.
 + *
 + * One unit (struct hfs_cleanup_unit) is a request record plus one such
-+ * package: 7 slots, 2 Received and 3,085,789 bytes on the ordinary lane
-+ * (docs/design/et4-cleanup-reserves.md, 3.3 and appendix A).
++ * package: 7 slots, 2 Received and 3,085,797 bytes on the ordinary lane, as
++ * measured by the controlled_received harness (the design's 3.3 and
++ * appendix A estimate 3,085,789; docs/design/et4-cleanup-reserves.md).
 + */
 +#define HFS_CLEANUP_PAYLOAD_MAX 32768U
 +#define HFS_CLEANUP_COMMAND_MAX 37888U
@@ -2497,7 +2508,7 @@ diff --git a/fs/9p/hfs_completion.inc b/fs/9p/hfs_completion.inc
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_completion.inc
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,621 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Preowned completion capacity, independently retained by actual descendants. */
 +#define HFS_COMPLETION_SLOTS 16U
@@ -2782,17 +2793,21 @@ new file mode 100644
 +}
 +
 +/* et4 (3.3): the cleanup profile's normal path, phase by phase (children
-+ * live at once in brackets): ALLOCATE [R1, carrier]; CALL [R1, carrier, R2];
-+ * QUERY poll [R1, carrier, owner]; a QUERY retry beside one retained
-+ * uncertain carrier [R1, two carriers, R3]; final [R1, R3, the result copy,
-+ * the caller's borrow copy, one retained uncertain carrier]. So five
-+ * children, two of them Received, and at most R1 + R3 + two copies + two
-+ * carriers of bytes. R1 and R2 are ALLOCATE/CALL owners of a command of at
-+ * most HFS_CLEANUP_COMMAND_MAX and a closed reply of context + claim + 1024;
-+ * R3 is the QUERY owner of a small command and a reply of at most
-+ * HFS_CLEANUP_BODY_MAX. Gap resolution (REJECTED or ABANDONED) needs one
-+ * child, one Received slot and at most 715,098 bytes more; it borrows them
-+ * from the overflow pool (hfs_completion_reserve).
++ * live at once in brackets): ALLOCATE [R1, carrier]; CALL [carrier, R2],
++ * since D4 frees R1 after its check; QUERY poll [carrier, owner]; a QUERY
++ * retry beside one retained uncertain carrier [two carriers, R3]; final
++ * [R3, the result copy, the caller's borrow copy, one retained uncertain
++ * carrier]. A REJECTED CALL keeps R2 as request->refusal, and the
++ * GAP_RESOLVE for its claim lands in this package too, so that gap holds
++ * [R2, the GAP_RESOLVE owner] at once: the second Received slot
++ * (HFS_CLEANUP_RECEIVED). R1 and R2 are ALLOCATE/CALL owners of a command
++ * of at most HFS_CLEANUP_COMMAND_MAX and a closed reply of context + claim
++ * + 1024; R3 is the QUERY owner of a small command and a reply of at most
++ * HFS_CLEANUP_BODY_MAX. The bytes below are one such large owner, one
++ * QUERY owner, two copies and two carriers. The measured REJECTED-close
++ * gap fits them (overflow pool peak 0); whatever a gap or a second
++ * uncertain exchange needs beyond the package is borrowed from the
++ * overflow pool (hfs_completion_reserve).
 + */
 +static u64 hfs_completion_cleanup_capacity(void)
 +{

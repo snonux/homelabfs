@@ -72,9 +72,9 @@
     "fs/9p/hfs.h": "ea9a580301038431087fa430f300a7f0b596ed74094383045f64d1be0bfc6254",
     "fs/9p/hfs_admission.c": "a608e6c8f9bf3b3b36eccfac65ae967e2d72972a88488ed9728d34441b80151f",
     "fs/9p/hfs_admission.h": "52365264648d9b2087bafb036b3495f0523a0778533322398405c802da13df7c",
-    "fs/9p/hfs_completion.inc": "f1433a845d5889919c1b25cf2cd7b40fc8c8b3eba6207009e59ef49284824cf5",
+    "fs/9p/hfs_completion.inc": "090aebc376ea011a6e9264c798e6dc14fa39e179e82d45434a01a33fbd956364",
     "fs/9p/hfs_controlled.c": "fb4d7dacaada4d8f4eccba7ea228c7222e41cdc064446a0fe5090cd54d5659e7",
-    "fs/9p/hfs_controlled.h": "462774fdf7f5792c53d629b6e67fa02bee611e998f7b8ec17bf3888911b07d1a",
+    "fs/9p/hfs_controlled.h": "1038c0b78be74fd7e16eb123e8e26bf9e7059687de730d4610ace2b9d7fa571c",
     "fs/9p/hfs_controlled_artifacts.c": "ce223703920e8a7e5741d4ca2ac696e2e25fd270d996b235f997c7300c326668",
     "fs/9p/hfs_controlled_internal.h": "295963e4f57201bc46309a4816aeb847453baca5e64fbf3742d960a8b6a3786b",
     "fs/9p/hfs_controlled_lifetime.inc": "1d8278b83d91070de6f1698b76cb4621648ac0e466361293e5b8bc5777894d44",
@@ -145,9 +145,9 @@
       "sha256": "c79ea0f47fa4f07790b67022def0774c35edd47ed643ec10d1d409e43fe8482c"
     },
     {
-      "bytes": 369245,
+      "bytes": 370343,
       "file": "0005-hfs1-controlled-guest-provider.patch",
-      "sha256": "3f8cfe6532a8331588065fed4ea5c4240e63963b71c2e146d316037e7e97eb65"
+      "sha256": "430e7cfdd19882ff9ed16a403b723de137f44831fd9ae342df88f8f6781a3841"
     }
   ],
   "project_task": "kt4",

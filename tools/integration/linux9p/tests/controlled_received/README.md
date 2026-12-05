@@ -534,8 +534,11 @@ rest of the design's tests (section 9) end to end with the real host:
   matching id fails the closed-shape check (D8). Each blocks the session.
 * `Et4RejectedCloseGap` (T6): the host REJECTS a prepaid DESCRIPTION_CLOSE
   (one refused credential check); close fails without a block, RETIRE
-  resolves the gap through the overflow pool with two
-  `HFS_CLEANUP_PAYLOAD_MAX` buffers, and the pool is idle afterwards.
+  resolves the gap inside the cleanup package with two
+  `HFS_CLEANUP_PAYLOAD_MAX` buffers, and never borrows from the overflow
+  pool: the refusal and the GAP_RESOLVE owner use the package's two
+  Received slots (`HFS_CLEANUP_RECEIVED`; with one, the GAP_RESOLVE borrows
+  a 441,252-byte pool child and the test fails).
 * `Et4AbandonedCleanupGap` (T6's variant): a cleanup claim whose CALL never
   reached the host is not ABANDONed. Every cleanup is a control request and
   `hfs_abandon_eligible` skips control requests, so it stays retained with

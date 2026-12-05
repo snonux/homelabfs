@@ -3477,12 +3477,13 @@ func et4GapRetire(t *testing.T, c *receivedCarrier, base receivedUnitStat, units
 // TestControlledReceivedActualEt4RejectedCloseGap is et4's T6: the host
 // answers a prepaid DESCRIPTION_CLOSE's CALL REJECTED (its credential check
 // refuses once, beforeCommand), so close(2) fails without blocking the
-// session and the claim is a gap. RETIRE resolves it through the cleanup
-// package and the overflow pool with the cleanup gap scratch: two
-// HFS_CLEANUP_PAYLOAD_MAX buffers (the expected original and the
-// GAP_RESOLVE payload) and no HFS_BODY_MAX one beyond retirement's own
-// (M18). The pool is idle again afterwards, and the description still
-// releases on its own RELEASE unit.
+// session and the claim is a gap. RETIRE resolves it inside the cleanup
+// package, without borrowing from the overflow pool (its second Received
+// slot holds the GAP_RESOLVE owner beside the refusal; M8), with the
+// cleanup gap scratch: two HFS_CLEANUP_PAYLOAD_MAX buffers (the expected
+// original and the GAP_RESOLVE payload) and no HFS_BODY_MAX one beyond
+// retirement's own (M18). The pool is idle afterwards, and the description
+// still releases on its own RELEASE unit.
 func TestControlledReceivedActualEt4RejectedCloseGap(t *testing.T) {
 	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
 	c := startReceivedCarrier(t, r)
@@ -3507,6 +3508,13 @@ func TestControlledReceivedActualEt4RejectedCloseGap(t *testing.T) {
 	gap := et4GapRetire(t, c, base, base.WindowUnits-1)
 	if gap.Small != et4GapSmall || gap.Large != et4GapLarge {
 		t.Fatalf("gap scratch: %d buffers of HFS_CLEANUP_PAYLOAD_MAX and %d of HFS_BODY_MAX, want %d and %d", gap.Small, gap.Large, et4GapSmall, et4GapLarge)
+	}
+	// HFS_CLEANUP_RECEIVED's second slot: the refusal (the CALL reply) and
+	// the GAP_RESOLVE owner are Received at once, both in this package.
+	// With one Received slot the GAP_RESOLVE borrows a pool child
+	// (PoolPeakSlots 1, 441,252 bytes measured).
+	if gap.PoolPeakSlots != 0 || gap.PoolPeakUsed != 0 {
+		t.Fatalf("rejected close gap borrowed from the overflow pool: %+v, want it inside the cleanup package", gap)
 	}
 	c.action("CLEANUP_CALLER", 0, "DESCRIPTION_RELEASE", 0)
 	c.close()
