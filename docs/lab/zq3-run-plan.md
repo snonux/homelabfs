@@ -240,6 +240,13 @@ forced unmount, no recursive delete through a mount), preserve failed
 resources and report. Restart normal Rocky only when no candidate bhyve child
 or vmm context could still exist.
 
+Each sheet line runs in its own shell, so a check stops a later line only
+through a file that the later line checks itself. The next fill applies the
+[run-sheet passes](Run-sheet-passes.md) (lq4) to the zq3-r28 sheet: Phase 5's
+drain, `select` and `stop-rocky`, and the host changes of Phases 2-4 and 7-8
+and the T1-T10 starts, need passes that this Phase 1 attempt's checks wrote.
+Cleanup and restore lines never need one.
+
 ### Phase 0: local preparation (workstation, B)
 
 - Actions: the FreeBSD CGO `controlledruntime.test` binary (for the host FD
@@ -841,7 +848,8 @@ has answered (Paul's decision in review round 2). A crash, a failed close, or a 
 invalid or contradictory report makes T6 **uncertain**, as does an interrupted
 line: T7, T9-T11 and T8 are unrun, and the sheet goes to its existing failure
 rule and Phase 11. These checks advise the operator and do not stop a later
-command (lq4). The next fill must also:
+command; the T6 line itself runs behind `budgetok T6` (lq4,
+[run-sheet passes](Run-sheet-passes.md)). The next fill must also:
 
 - pin and stage the changed `guest-lock-probe.py`, and pin
   `check-lock-report.py`, which runs on the workstation from the tools snapshot;

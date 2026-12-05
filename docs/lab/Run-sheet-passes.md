@@ -1,0 +1,465 @@
+# zq3 run-sheet passes (lq4)
+
+[Run plan](zq3-run-plan.md) · [zq3-r28 sheet](results/20261129-zq3-r28-filled-plan/run-sheet.md) ·
+[T6 and T8 lines](Guest-lock-probe.md#run-sheet-lines-9r4) ·
+[`sheet-pass.py`](../../tools/lab/sheet-pass.py)
+
+Every run-sheet line runs in its own shell. A check that only prints its
+result cannot stop a separate later line: the operator has to. The zq3-r28
+fill's sweep found 34 later lines that still ran after a failed check
+(review round 2), and review round 3 named the two worst: a failed `select`
+did not stop `stop-rocky`, and a refused ARM did not stop T9's CALL.
+
+**The next fill must apply the edits below to the zq3-r28 sheet** and add
+the session functions to its `session.sh`. Then each host change named here
+runs only behind a **pass**: a file that a check line writes after the check
+holds, and that the later line checks again by itself. The zq3-r28 sheet is
+the record of that run and stays as it is.
+
+## How a pass works
+
+- **Granted by a check line.** `pgrant NAME KIND ARG…` removes the old pass
+  first, before anything else. It then checks the saved evidence with
+  [`sheet-pass.py`](../../tools/lab/sheet-pass.py) and writes the new pass
+  only if the check holds. It prints `pass NAME`, or `pgrant: STOP: no pass
+  NAME` after the reason.
+- **Needed by the later line.** `pneed NAME… && <line>` runs the line only if
+  every pass belongs to this Phase 1 attempt, its files still have the
+  SHA256 recorded at the grant, and the check still holds when run again.
+  Anything else prints `pneed: STOP` and runs nothing.
+- **Bound to the attempt.** A pass names the attempt in `p1-attempt.json`
+  (`p1begin`). A file in `$E` counts only if this attempt wrote it. After a
+  new `p1begin`, no older pass counts.
+- **Fail closed.** A missing, empty, cut-off, malformed or changed file, a
+  link, a file over 1 MiB, an unknown argument or a failed helper refuses.
+- **Some steps run once.** `select` and `stop-rocky` each run at most once
+  per run (`once-select`, `once-stop-rocky` in `$E`), as the sheet's stop
+  rules already require. The Phase 5 drain runs at most once per attempt.
+  The marker is made only after every check holds, just before the step.
+- **Fresh where time matters.** The nightly gate (`gateok`) and the guard
+  budget (`budgetok`) run again on the line itself. A pass cannot carry an
+  old `GO` past the 21:25 UTC limit or the guard's end.
+- **Cleanup never needs a pass.** No pass gates U1, U2, U3, the window
+  restore, the observer key removal, Phase 5 block 8, the Phase 4 failure
+  path, or any line of Phases 11 and 12. A refused pass cannot block the
+  clean restore.
+- **No limit changes.** Every bound, floor, cutoff and budget is the sheet's.
+  The passes only check results that the sheet already requires.
+
+## Session functions
+
+Add these to the next fill's `session.sh`, after `ck`, `jf`, `gbudget` and
+`sha`. `RPID`, `RLSTART` and `STOCK` are zq3-r28's values; the fill
+replaces them like every other run value.
+
+```bash
+# ==== BEGIN Pass session functions (lq4; add to session.sh) ====
+RPID=54016; RLSTART='Sun Nov 29 15:29:10 2026'; STOCK=/boot/vmlinuz-5.14.0-741.28.1.el9_9.x86_64
+sp() { ck "$S/tools/lab/sheet-pass.py" "$@"; }
+pgrant() { if sp grant "$E" "$@"; then echo "pass ${1:-}"; else echo "pgrant: STOP: no pass ${1:-}"; return 2; fi; }
+pneed() { sp need "$E" "$@" || { echo "pneed: STOP: $*"; return 1; }; }
+gateok() { ck "$D/sh/n1-gate.py" gate "$E/p1-rocky.txt" "$E/p1-upgrade.txt" "$E/p1-upgrade.json" > /dev/null || { echo "gateok: STOP: no nightly-gate GO now"; return 1; }; }
+budgetok() { gbudget "${1:-}" > /dev/null || { echo "budgetok: STOP: gbudget ${1:-}"; return 1; }; }
+rcsave() {
+    local name=${1:-} rc
+    [[ $name =~ ^[a-z0-9][a-z0-9-]*$ && $# -ge 2 ]] || { echo "rcsave: usage: rcsave NAME COMMAND..."; return 2; }
+    shift
+    if ! (set -C; : > "$E/$name.rc" && : > "$E/$name.txt") 2> /dev/null; then echo "rcsave: STOP: $name was used before"; return 2; fi
+    "$@" >> "$E/$name.txt"
+    rc=$?
+    echo "$rc" >| "$E/$name.rc"
+    head -c 16384 "$E/$name.txt"
+    echo "rc=$rc"
+    return "$rc"
+}
+p5pass() {
+    local step=${1:-} p=${2:-} names=(p5-b-select p5-b-lstart p5-b-vms p5-b-vmm)
+    case $step in
+        1) names+=(p5-1-recheck p5-1-vms p5-1-vmm p5-a-recheck p5-a-vms p5-a-vmm) ;;
+        A) names+=(p5-a-recheck p5-a-vms p5-a-vmm) ;;
+        B) ;;
+        *) echo "p5pass: STOP: usage: p5pass 1|A|B PREFIX"; return 2 ;;
+    esac
+    sp drop "$E" "${names[@]}" || { echo "p5pass: STOP: an old pass could not be removed"; return 2; }
+    case $step in 1) [[ $p == p5 ]] ;; A) [[ $p =~ ^p5a[0-9]*$ ]] ;; B) [[ $p =~ ^p5b[0-9]*$ ]] ;; esac ||
+        { echo "p5pass: STOP: $p is not a prefix for step $step"; return 2; }
+    gateok || return 2
+    if [[ $step == B ]]; then
+        pgrant p5-b-select select "$E/p5-select.json" "$E/p3-kernel-install.json" "$E/p3-kernel-check.txt" "$STOCK" &&
+            pgrant p5-b-lstart lines "$E/$p-rocky-lstart.txt" "$RLSTART" || return 2
+    else
+        ck "$D/sh/p5-recheck.py" "$E/$p-boottime.txt" "$E/$p-rocky-lstart.txt" "$E/$p-facts.json" "$E/$p-owned.json" > /dev/null ||
+            { echo "p5pass: STOP: p5-recheck.py refuses $p"; return 2; }
+        pgrant "p5-${step,,}-recheck" fields "$E/$p-recheck.json" boottime_equal=true facts_boot_equal=true rocky_lstart_equal=true \
+            descriptor_equals_owned=true owned_supported_fdescfs=true pass=true || return 2
+    fi
+    pgrant "p5-${step,,}-vms" vms "$E/$p-iom-swap.txt" "$RPID" && pgrant "p5-${step,,}-vmm" lines "$E/$p-vmm.txt" rocky || return 2
+    echo "p5-pass $step $p"
+}
+p5ok() {
+    case ${1:-} in
+        drain) gateok && pneed p5-1-recheck p5-1-vms p5-1-vmm &&
+            sp check "$E" fields "$E/p5-estimate.json" drain_recommended=true && sp once-attempt "$E" drain ;;
+        select) gateok && pneed p4-unsupported-run p4-unsupported-test p4-observer p4-setup p4-qualify p4-descriptor \
+                p5-drain p5-a-recheck p5-a-vms p5-a-vmm &&
+            sp once "$E" select ;;
+        stop) gateok && pneed p5-b-select p5-b-lstart p5-b-vms p5-b-vmm && sp once "$E" stop-rocky ;;
+        *) false ;;
+    esac || { echo "p5ok: STOP: no ${1:-} pass"; return 1; }
+}
+# ==== END Pass session functions ====
+```
+
+- `p5pass STEP PREFIX` is Phase 5's check line. Step `1` is block 2 (`p5`),
+  `A` Checklist A's repeat (`p5a`, `p5a2`, …) and `B` Checklist B (`p5b`,
+  `p5b2`, …). It removes its own and every later step's passes first, needs a
+  fresh nightly-gate `GO`, runs `p5-recheck.py` again on the saved files
+  (steps 1 and A), and grants the step's passes. It prints `p5-pass STEP
+  PREFIX` or a `STOP` line.
+- `p5ok drain|select|stop` is the gate of the three Phase 5 host changes. A
+  repeat of a block with new names grants the same passes from the new
+  files.
+- `rcsave NAME COMMAND…` runs a command whose output shows nothing about
+  success (window `setup`) into the new files `$E/NAME.txt` and `NAME.rc`.
+  It never reuses a name.
+
+## Edits to the zq3-r28 sheet
+
+There are 58 entries. Each names a sheet block and a text that occurs in
+exactly one of its lines. `prefix` puts text in front of that line, `replace` and `with`
+change one exact part of it (once), and `after` and `before` add whole lines
+next to it, in order. The test applies them to the zq3-r28 sheet and fails
+if any entry does not match exactly one line. A `9r4:` block is one of the
+[T6 and T8 lines](Guest-lock-probe.md#run-sheet-lines-9r4), which replace
+the zq3-r28 T6 and T8 lines.
+
+```text
+# ==== BEGIN lq4 sheet edits (text: not a command, never run) ====
+match: Phase-1a block 1: > $E/p1a-modules-after-unload.txt
+after: pgrant p1a-unloaded no-modules $E/p1a-modules-after-unload.txt fusefs.ko fdescfs.ko
+
+match: Phase-2 block 1: && echo absent"
+replace: && echo absent"
+with: && echo absent" > $E/p2-absent.txt
+after: pgrant p2-absent lines $E/p2-absent.txt absent
+
+match: Phase-2 block 1: doas -n tar -x
+prefix: pneed p1a-unloaded p2-absent &&
+
+match: Phase-2 block 1: | diff - $D/stage/f3-expected.sha256r
+replace: | diff - $D/stage/f3-expected.sha256r
+with: > $E/p2-f3.sha256r
+after: pgrant p2-hash same $E/p2-f3.sha256r $D/stage/f3-expected.sha256r
+
+match: Phase-2 block 1: | diff - $D/stage/f3-expected.stat
+replace: | diff - $D/stage/f3-expected.stat
+with: > $E/p2-f3.stat
+after: pgrant p2-stat same $E/p2-f3.stat $D/stage/f3-expected.stat
+
+match: Phase-3 block 1: echo EXISTS $d; done'
+replace: done'
+with: done; echo checked' > $E/p3-absent.txt
+after: pgrant p3-absent lines $E/p3-absent.txt checked
+
+match: Phase-3 block 1: rocky 'tar -x -p
+prefix: pneed p2-hash p2-stat p3-absent &&
+
+match: Phase-3 block 1: | diff - $D/stage/rocky-expected.sha256sum
+replace: | diff - $D/stage/rocky-expected.sha256sum
+with: > $E/p3-rocky.sha256sum
+after: pgrant p3-hash same $E/p3-rocky.sha256sum $D/stage/rocky-expected.sha256sum
+
+match: Phase-3 block 1: $K install
+prefix: pneed p3-hash &&
+
+match: Phase-3 block 1: - stage --run-id
+prefix: pneed p3-hash &&
+
+match: Phase-3 block 1: pod_fixture.py build
+prefix: pneed p3-hash &&
+
+match: Phase-4 block 1: | diff - $D/facts/
+replace: | diff - $D/facts/f3-usr-bin-ssh-20261129T153117Z.sha256 && echo F1-unchanged
+with: > $E/p4-f3-ssh.sha256r
+after: pgrant p4-f1 same $E/p4-f3-ssh.sha256r $D/facts/f3-usr-bin-ssh-20261129T153117Z.sha256
+
+match: Phase-4 block 1: > $E/p4-rocky-pin.txt
+after: pgrant p4-rocky-pin rocky-pin $E/p4-rocky-pin.txt "$RLSTART"
+
+match: Phase-4 block 2: umask 277
+prefix: pneed p4-f1 p4-rocky-pin &&
+
+match: Phase-4 block 2: f3 doas -n sha256 -r $R/records/fdescfs-plan.json
+replace: -r $R/records/fdescfs-plan.json
+with: -r $R/records/fdescfs-plan.json > $E/p4-plan.sha256r
+after: pgrant p4-plan lines $E/p4-plan.sha256r "$WP $R/records/fdescfs-plan.json"
+
+match: Phase-4 block 3: memgate p4 1 &&
+prefix: pneed p4-f1 p4-rocky-pin p4-plan &&
+
+match: Phase-4 block 3: test ! -e $E/p4-unsupported-before.stdout
+after: pgrant p4-unsupported-run fields $E/p4-unsupported-before.txt error=null exit=0
+after: pgrant p4-unsupported-test gotest $E/p4-unsupported-before.stdout TestDescriptorExecNativeUnsupported
+
+match: Phase-4 block 4: --stage process-observer
+replace: p4ok &&
+with: p4ok && pneed p4-unsupported-run p4-unsupported-test &&
+
+match: Phase-4 block 4: p4-observer.py
+after: pgrant p4-observer fields $E/p4-process-observer-check.json pass=true
+
+match: Phase-4 block 5: && echo absent"
+replace: && echo absent"
+with: && echo absent" > $E/p4-window-absent.txt
+after: pgrant p4-window-absent lines $E/p4-window-absent.txt absent
+
+match: Phase-4 block 5: $W setup
+replace: p4ok && f3 "doas -n /usr/local/bin/python3.12 -I -B $W setup" | tee $E/p4-window-setup.txt
+with: p4ok && pneed p4-observer p4-plan p4-window-absent && rcsave p4-window-setup f3 "doas -n /usr/local/bin/python3.12 -I -B $W setup"
+after: pgrant p4-setup rc $E/p4-window-setup.rc
+
+match: Phase-4 block 5: --stage qualify
+replace: p4ok &&
+with: p4ok && pneed p4-setup &&
+after: pgrant p4-qualify fields $E/p4-window-qualify.txt error=null exit=0
+
+match: Phase-4 block 5: | tee $E/p4-check-descriptor-exec.txt
+after: pgrant p4-descriptor fields $E/p4-check-descriptor-exec.txt mount_type='"fdescfs"' supported=true
+
+match: Phase-4 block 5: doas -n kldload /boot/kernel/fusefs.ko
+replace: p4ok &&
+with: p4ok && pneed p4-setup p4-qualify p4-descriptor &&
+
+match: Phase-4 block 6: ssh-keygen
+replace: p4ok &&
+with: p4ok && pneed p4-setup p4-qualify p4-descriptor &&
+
+match: Phase-4 block 6: cat > /root/hfs-zq3-zq3-r28-incoming/id_ed25519.pub
+replace: p4ok &&
+with: p4ok && pneed p4-setup p4-qualify p4-descriptor &&
+
+match: Phase-4 block 6: - enrol --run-id
+replace: p4ok &&
+with: p4ok && pneed p4-setup p4-qualify p4-descriptor &&
+
+match: Phase-5 block 2: | tee $E/p5-vmm.txt
+after: p5pass 1 p5
+
+match: Phase-5 block 4: debug.uma_reclaim=2
+prefix: p5ok drain &&
+
+match: Phase-5 block 5: | tee $E/p5a-nightly-gate.txt
+before: pgrant p5-drain drain $E/p5-estimate.json $E/p5-uma-before.txt $E/p5-uma-reclaim.txt $E/p5-uma-after.txt
+
+match: Phase-5 block 5: | tee $E/p5a-vmm.txt
+after: p5pass A p5a
+
+match: Phase-5 block 6: $K select $KP
+prefix: p5ok select &&
+
+match: Phase-5 block 7: | tee $E/p5b-vmm.txt
+after: p5pass B p5b
+
+match: Phase-5 block 9: --approved-action stop-rocky
+prefix: p5ok stop &&
+
+match: Phase-5 block 9: > $E/p5-stopped.txt
+after: pgrant p5-stopped stopped $E/p5-stopped.txt
+
+match: Phase-6 block 1: > $E/p6-admission.txt
+after: pgrant p6-idle idle $E/p6-admission.txt
+
+match: Phase-6 block 1: | tee $E/p6-bar.json
+after: pgrant p6-bar fields $E/p6-bar.json pass=true
+
+match: Phase-6 block 1: descriptor-equals-owned
+after: pgrant p6-descriptor same-json $E/p6-descriptor.json $E/p5-owned.json
+
+match: Phase-7 block 1: host.py setup
+prefix: pneed p5-stopped p6-idle p6-bar p6-descriptor &&
+after: pgrant p7-setup fields $E/p7-host-setup.json vmm_absent_before=true nmdm_absent_before=true
+
+match: Phase-7 block 1: runtime-volume-init.py
+prefix: pneed p7-setup &&
+after: pgrant p7-volume fields $E/p7-volume-init.json status='"initialised"'
+
+match: Phase-8 block 2: bootstrap.py run
+prefix: pneed p7-setup p7-volume && hpin &&
+
+match: Phase-9 block 1: obsfile observe-p9
+prefix: budgetok phase9 &&
+
+match: Phase-9 block 1: p9-observe.py
+after: pgrant p9-observe fields $E/p9-observe-check.json pass=true
+
+match: Phase-10 block 3: obsfile obs-credentials-baseline
+prefix: budgetok T1 && pneed p9-observe &&
+
+match: Phase-10 block 3: caseok credentials &&
+prefix: pneed p9-observe &&
+
+match: Phase-10 block 4: obs $RT obs-sync-baseline
+prefix: budgetok T2 &&
+
+match: Phase-10 block 5: obs $RT obs-metadata-baseline
+prefix: budgetok T3 &&
+
+match: Phase-10 block 6: obs $RT obs-namespace-baseline
+prefix: budgetok T4 &&
+
+match: 9r4: T6 lock probe: if n=
+prefix: budgetok T6 &&
+
+match: Phase-10 block 8: cat > /root/hfs-zq3-zq3-r28-pod/request.json
+prefix: budgetok T7 &&
+
+match: Phase-10 block 8: rocky 'sha256sum /root/hfs-zq3-zq3-r28-pod/request.json'
+replace: request.json'
+with: request.json' > $E/t7-request.sha256sum
+
+match: Phase-10 block 8: sha $E/pod-request.json
+after: pgrant t7-request lines $E/t7-request.sha256sum "$(sha $E/pod-request.json)  /root/hfs-zq3-zq3-r28-pod/request.json"
+
+match: Phase-10 block 8: pod_fixture.py run
+prefix: pneed t7-request &&
+
+match: Phase-10 block 9: obs $RT t9-pre-arm
+prefix: budgetok T9 &&
+
+match: Phase-10 block 9: jf $E/t9-armed.json status
+after: pgrant t9-armed fields $E/t9-armed.json status='"ARMED"'
+
+match: Phase-10 block 9: --step lost-reply-call
+prefix: pneed t9-armed &&
+
+match: Phase-10 block 9: --step lost-reply-reread
+prefix: pneed t9-armed &&
+
+match: Phase-10 block 10: --step quiesce
+prefix: budgetok T10 && pneed t9-armed &&
+# ==== END lq4 sheet edits ====
+```
+
+A `prefix` is followed by one space. A `replace` that ends in `&&` keeps
+the space after it in the line.
+
+### What each pass needs
+
+| Pass | Granted from | Gates |
+|---|---|---|
+| `p1a-unloaded` | `kldstat` after the unloads lists neither module | Phase 2 extraction |
+| `p2-absent`, `p2-hash`, `p2-stat` | `absent`; the staged hashes and modes equal the fill's files byte for byte | Phase 2 extraction (`absent` only); Rocky staging |
+| `p3-absent`, `p3-hash` | the loop printed only `checked`; Rocky's hashes equal the fill's | Rocky extraction; kernel `install`, observer `stage`, pod `build` |
+| `p4-f1`, `p4-rocky-pin`, `p4-plan` | f3's ssh hash equals the fact; Rocky's start time, `/dev/vmm` exactly `rocky`, no fusefs or fdescfs; the plan's `sha256 -r` line | the plan write; the `unsupported-before` guard; `setup` (`p4-plan`) |
+| `p4-unsupported-run`, `p4-unsupported-test` | the guard's `"error": null`, `"exit": 0`; exactly one passed run of the test | the `process-observer` guard; `select` |
+| `p4-observer` | `p4-process-observer-check.json` `"pass": true` | `setup`; `select` |
+| `p4-window-absent`, `p4-setup`, `p4-qualify`, `p4-descriptor` | `absent`; `setup` exit 0 (`rcsave`); qualify's `"error": null`, `"exit": 0`; fdescfs, supported | `setup`; `qualify`; the fusefs load; the three observer key lines; `select` (the last three) |
+| `p5-1-*`, `p5-a-*` | fresh nightly-gate `GO`; `p5-recheck.py` again and all six fields `true`; `rocky` `Running (RPID)`, every other VM `Stopped`, swap `Used` 0; `/dev/vmm` exactly `rocky` | the drain (`1`); `select` (`A`) |
+| `p5-drain` | `drain_recommended` `true` with all three drain files, or `false` with none | `select` |
+| `p5-b-*` | fresh `GO`; `select`'s `step`, `next_entry` = the installed entry, `default_kernel` = `STOCK`, `saved_entry` = the stock entry; Rocky's start time; VMs, swap and `/dev/vmm` as above | `stop-rocky` |
+| `p5-stopped`, `p6-idle`, `p6-bar`, `p6-descriptor` | every VM `Stopped`, `no-rocky-process`, `no-vmm`; swap 0, `no-vmm`, one fdescfs `/dev/fd`; `"pass": true`; descriptor = owned | `host.py setup` |
+| `p7-setup`, `p7-volume` | `vmm_absent_before` and `nmdm_absent_before` `true`; `"status": "initialised"` | `volume-init` (`p7-setup`); the bootstrap launch (both, with `hpin`) |
+| `p9-observe` | `p9-observe-check.json` `"pass": true` | T1's baseline OBSERVE and dispatch |
+| `t7-request` | Rocky's `sha256sum` of the request equals the local file's | T7's `pod_fixture.py run` |
+| `t9-armed` | `t9-armed.json` `"status": "ARMED"` | T9's CALL and reread; T10's quiesce |
+
+The Phase 4 passes that `select` needs are Checklist A's "every check from
+Phases 0 to 4 passed" where a file shows it: `unsupported-before`, step 1a,
+`setup`, `qualify` and the descriptor check.
+
+A repeat or retry that the sheet allows (`p5a2-…`, `p6-bar-2.json`,
+`unsupported-before-2`, a `-resume`) saves under its new name, and its own
+`pgrant` line names the new file. It grants the same pass, and the old pass
+is gone before the new check runs.
+
+`p5ok drain` also needs `drain_recommended` `true` on its own line, and
+the drain runs once per attempt. Phase 6's own drain (only if the bar fails
+and step 1b did not run, with `p6-uma-*` names) keeps the zq3-r28 text,
+without `p5ok drain`: that one would refuse it, because
+`drain_recommended` was `false`. `select` and `stop-rocky` run once per
+run. A `once` marker is never removed: after a refused or failed step, the
+sheet's existing failure path applies, and another `select` needs a new
+run. **Checklists A and B stay as they are.** The operator still reads
+every result and writes it in the run log; the passes stop a line that
+would run anyway.
+
+**The guard budget is checked once per step, when the step starts, as in
+zq3-r28.** `budgetok STEP` sits only on the step's first host line after
+its `gbudget STEP` line: Phase 9's first OBSERVE (after the three local
+`ssh-noop` timings), each case's baseline OBSERVE (T1-T4), the T6 probe,
+T7's request upload, T9's first OBSERVE and T10's quiesce. `guard-budget.py`
+charges the whole step again from the current time, so a later line of a
+started step (T1's dispatch, T7's pod run, T9's ARM and CALL, any release,
+correlation, OBSERVE or cleanup line) never runs it. A STOP there would
+shorten a step that the sheet's own rule had admitted.
+
+**`p5-b-*` has no age limit.** A pause between Checklist B and
+`stop-rocky` is still the operator's check: Checklist B's rule repeats its
+four lines as `p5b2-…` (then `p5pass B p5b2`). `p5ok stop` re-runs the
+nightly gate on its own line.
+
+**Where an `absent` check writes now.** Phase 2's check writes `absent` (or
+nothing, if a path exists) to `p2-absent.txt`, and Phase 4's window check
+to `p4-window-absent.txt`. Phase 3's Rocky loop writes one `EXISTS <path>`
+line per existing path, then `checked`, to `p3-absent.txt` instead of the
+terminal: read that file for the paths. Only exactly `checked` passes.
+
+## Lines left as operator checks
+
+From the zq3-r28 sweep (34 later lines, review round 2):
+
+- **Phase 1 facts before the unloads** (an iormesh VM, swap, `/.autorelabel`,
+  the kernel split, pod runtime drift). The Phase 1 batches are free text,
+  and no checker parses them yet. `p1ok` already needs the memory pass and
+  the nightly gate. The VMs, swap and `/dev/vmm` are checked again, with a
+  pass, before every Phase 5 host change.
+- **Phase 3 pod manifest digest.** The sheet lets the operator explain a
+  different digest before `build`. A gate would forbid that, which changes
+  the operator's task; it needs Paul's decision. `build` now needs
+  `p3-hash`.
+- **Phase 8's operator key check.** It reads only the key's metadata; the
+  bootstrap line now needs `hpin` and the Phase 7 passes. Without a usable
+  key the signer and `sign_watch.py` fail closed: the request stays
+  unsigned and the driver times out before READY.
+- **T1-T4 failures before T6 and T7, and T9's own verdict before T10.** There
+  is no single record of a case's result yet. `caseok`, the budget gates,
+  `t9-armed`, and the controller's own refusal of lifecycle steps until
+  every planned case is released (shown by the real controller in the
+  zq3-r28 sweep) remain.
+- **The five lines after a failed `retainwait`** (`correlate.py case`,
+  `release`, and T2's baseline OBSERVE, `basewait` and dispatch). The real
+  controller and correlator refused each of them in the zq3-r28 sweep
+  (`sweep-r2-real.py`), and changed no controller file or state.
+- **`f3 "doas -n $ARM"` and `f3 "doas -n $RST"` after `correlate.py
+  command` refused.** Then `p10-argv.py` prints nothing, `ARM` or `RST` is
+  empty, and the line sends a bare `doas -n`, which runs no command. The
+  CALL after a refused ARM needs `t9-armed`.
+- **Phases 11 and 12** (`gone=no` before `host.py cleanup`, a listed native
+  mount before `restore`, a set `next_entry` before `poweroff`, an
+  unfinished Phase 11 before `start-rocky`, a failed `check --expect stock`
+  before U2 `remove`). These are cleanup and restore, which must never be
+  blocked. Two real tools refuse by themselves: `host.py cleanup
+  --child-pid` while that PID exists, and `vms.sh start-rocky` while any
+  `hfs-zq3-*` vmm context or process exists
+  ([test_vms_sh.py](../../tools/lab/test_vms_sh.py)).
+
+## Local verification
+
+```bash
+systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
+  timeout -k 30 600 nice -n 10 \
+  python3 -B -m unittest discover -s tools/lab -p 'test_sheet_pass*.py' -v
+```
+
+[`test_sheet_pass.py`](../../tools/lab/test_sheet_pass.py) checks each
+KIND on good, failed, missing, linked, oversized, changed and older files.
+[`test_sheet_pass_lines.py`](../../tools/lab/test_sheet_pass_lines.py)
+applies the edits to the zq3-r28 sheet and runs each check line and each
+later line alone in its own bash, through the sheet's wrapper, with no
+network: `f3` and `rocky` only record their calls. `select` and
+`stop-rocky` are tested after each failed check of Phase 5. `stop-rocky`
+is the real `vms.sh`, with an `ssh` that only records its call. When the
+private zq3-r28 fill is present, the real `n1-gate.py` and `p5-recheck.py`
+refuse in their own way (zq3-r28's facts are too old for a `GO` today).
+With `LQ4_RED=1` the same tests run the unedited zq3-r28 lines: each later
+line then runs after the failed check.
