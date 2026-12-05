@@ -231,14 +231,14 @@
   "bin/sign_watch.py": "abab04cab3d0f9e29556ff6c8a197850c8c3f6111d86fa7fc4530f3987e1b652",
   "build-stage.sh": "c59459b54a54b253aeaf5e601bbeb766b0700df0955ad55b7118703aeac63b92",
   "derive-templates.py": "bafdfb5a6c198365275de098343fc8507606486372f7e03094f2d22ca84e5e0b",
-  "make-pins.py": "9e6994b096bf538459a86e7786195b08040d7e0b001df7a0c7ae49df44833551",
+  "make-pins.py": "d73c144e57cee4bc1cd974f4ad3be6885c806f86818b7c577c9a05978637fcbc",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
-  "session.sh": "acf0412447e68ecc99af887e9003ab5924147a17aa4e1d7ec394effba66bcd53",
+  "session.sh": "d085be674babc19b3454860a061d4a1294e077ef47c0f8b099f9568e7deda451",
   "sh/gate-pass.py": "46abc136b9570b24167e620b0570532b435bbed75cbe23300fa2008e60b8d29a",
   "sh/guard-budget.py": "d9dedd81dc4d20049c068deb9f9ba339945516de1945023544a1593228083b6c",
   "sh/mem-floor.py": "dd6640091cafa3b01f3104c563cd4aa0902dc799b0551deef622e190a2ddb08a",
   "sh/n1-gate.py": "18534871cb827a322de55fb0b4c14f859f5db3bf2191161b495930d1db9efb51",
-  "sh/p0b-swap.py": "9517f6f04c8785ad5679f0d5d680f0a69c904c194f1b37429083e5adef144e68",
+  "sh/p0b-swap.py": "a98d75601ca5f20f70133c6b3968a4522a9d4417cc4b89bb3c167642ac5462c8",
   "sh/p1-f3.sh": "7295f5c8004eee5312893e6335316619dfe9f36f9b97468fd6b34816e4df6cea",
   "sh/p10-admission.py": "b642510791c53bb3fb4f87b1b1e47a6a1450a1e2d4bba4d0ba5dee31837fe1d3",
   "sh/p10-argv.py": "5790bd850be9058df92587a9366cdba8c59e991eff4b18d99245a1425c05a2f7",
@@ -324,18 +324,20 @@
   }
  },
  "phase0b_swap_cycle": {
-  "checks_sha256": "9517f6f04c8785ad5679f0d5d680f0a69c904c194f1b37429083e5adef144e68",
+  "checks_sha256": "a98d75601ca5f20f70133c6b3968a4522a9d4417cc4b89bb3c167642ac5462c8",
   "class": "A (inside the GO window, right before Phase 1)",
-  "command": "f3 'doas -n swapoff -a && doas -n swapon -a' (through rcsave p0b-swap, once per run)",
-  "facts_available_bytes": 12432164224,
+  "command": "f3 'doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1' (through rcsave p0b-swap, once per run; stderr kept)",
+  "facts_free_bytes": 2605559808,
   "facts_needed_bytes": 1093476352,
+  "facts_reclaimable_arc_bytes_not_counted": 9826604416,
   "facts_swap_used_kib": 19272,
-  "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; Phase 1's zero-swap stop then applies",
+  "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; p1ok refuses Phase 1a; if swapoff succeeded and swapon failed, Paul is asked to approve f3 'doas -n swapon -a' so f3 keeps swap",
   "passes": [
-   "p0b-pre (rocky Running (21505), every other VM Stopped, free + reclaimable ARC >= swap in use + 1 GiB)",
+   "p0b-pre (rocky Running (21505), every other VM Stopped, /dev/vmm only rocky, free pages alone >= swap in use + 1 GiB; the ARC never counts)",
    "p0b-swap-rc (the saved rc is 0)",
-   "p0b-post (swapinfo -k: every row Used 0)"
-  ]
+   "p0b-post (swapinfo -k: at least one device, every row Used 0)"
+  ],
+  "phase1a_gate": "p1ok runs p0b-swap.py done (once marker, pre pass, rc 0, a post table after the rc with a device and no swap used) and needs Phase 1's p1-vms pass (review round 1)"
  },
  "phase1_facts": {
   "collected_utc": "20261205T153525Z (read-only, pinned host keys: f3 Phase 1 batch, host.py facts, net/modules, f3 ssh; Rocky Phase 1 batch, grub, pod runtime, upgrade, uptime, the newest dnf transaction (#75, `dnf history info last`) with needs-restarting and systemd state; taken after the fill day's nightly dnf; Rocky runs the incarnation started 15:18:59Z on the stock 741.29.1; the private earlier facts of 14:46:50Z are a record only, no input uses them)",
@@ -377,7 +379,7 @@
   "f3_staging": "the r29 staging, window and guard-root paths are absent",
   "f3_swap": "19,272 of 2,097,152 KiB used at the facts; Phase 0b (A, Paul's decision of 2026-12-05) cycles it once before Phase 1 (swapoff -a && swapon -a behind sh/p0b-swap.py's pre-check pass, then its post-check); Phase 1 still stops before Phase 1a while any swap is in use",
   "f3_vms": "rocky Running (21505); every other VM Stopped; /dev/vmm holds only rocky (iormesh released)",
-  "f3_zroot": "ONLINE, 340G free",
+  "f3_zroot": "ONLINE, 337G free",
   "files_sha256": {
    "STAMP": "8a1ac04f798bdf5b4c885511379158f6415132711e4e86c6a1b210976ec43ffb",
    "f3-launch-facts-20261205T153525Z.json": "78c05f49c1483550ae288089fdbc65e34157172162b3f13d71f00193d3730a74",
@@ -439,7 +441,7 @@
   "version": "homelabfs-retained9p-pod/2",
   "workload_sha256": "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0"
  },
- "repo_commit": "e709b004d36ae8cea09d17865cfaf06649948ec8",
+ "repo_commit": "f4d9208f2536227500e7165d52b8745e18548c8d",
  "rocky_kernel_plan": {
   "default_rule": "install adds a non-default BLS entry (never --make-default); select sets only the one-shot next_entry; the Phase 8 boot consumes it; Phase 12 boots the stock default 741.29.1 and checks it; U2 removes the test kernel",
   "files_vs_r28_plan": "bzImage and System.map differ (with the kernel build ID); config, modules.* and the five modules are equal; also run_id, manifest_sha256 and the stock default",
@@ -620,7 +622,8 @@
    "vms.sh": "136c8c0b364b7eed99b954bb231456ec3b10e032870260c91c9921eb003de6eb"
   },
   "prep_source_vs_candidate": "git diff 3564a52 f015868 changes no .go file, go.mod or go.sum: the prep and signer link the jt4/kt4-changed packages at the daemon's own source",
-  "snapshot": "/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/snapshot (git archive of e709b00: au4's native-test-guard.py on the pin commit f015868, with main bcee7f2's ar4 doc and test; docs internal tools)",
+  "sheet_pass_sha256": "506c67d0bafb2e39dc71b7ce46c2c9d6f4e587efedfd0424540bf7ad9bf515e8",
+  "snapshot": "/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/snapshot (git archive of f4d9208: au4's native-test-guard.py (e709b00) and review round 1's sheet-pass.py swap device rule on the pin commit f015868, with main bcee7f2's ar4 doc and test; docs internal tools)",
   "workstation_ssh": {
    "package": "openssh-clients-10.6p1-1.fc45 (unchanged since zq3-r21)",
    "path": "/usr/bin/ssh",

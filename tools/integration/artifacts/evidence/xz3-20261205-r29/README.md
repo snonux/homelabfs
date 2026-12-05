@@ -123,7 +123,10 @@ the same 3.5 GiB floor. The records are in
       same class r28 saw fail under load.
     - Then `run.py`'s own memory floor (MemAvailable below 8 GiB) stopped
       the next stage, so `passed-grant`, `advance` and the rest did not run.
-  - The failed fixtures are kept under `/tmp/hfs04kernel-stfofrc7/`.
+  - The failed fixtures were kept under `/tmp/hfs04kernel-stfofrc7/`.
+    They are gone: the laptop rebooted at about 23:53 local on
+    2026-12-05 and `/tmp` was cleared. The quiet rerun below passed, so
+    nothing depends on them; this section is their only record.
   - **The one rerun passed (rc 0, 4477 s).** It ran in a quiet window:
     it started at 17:50:28Z at load 4.77, with MemAvailable 25.3 GiB and
     no other `go test` or guest harness. It used the same command and

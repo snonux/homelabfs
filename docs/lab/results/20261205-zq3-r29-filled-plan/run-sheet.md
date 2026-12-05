@@ -73,11 +73,12 @@ its repository baseline):
 - **f3 swap: 19,272 KiB used at the facts. Phase 0b (A, Paul's decision of
   2026-12-05) cycles it once** inside the GO window, right before Phase 1:
   `doas -n swapoff -a && doas -n swapon -a`, behind a pre-check pass
-  (Rocky running as PID 21505, every other VM Stopped, free plus
-  reclaimable ARC covering the swap in use plus 1 GiB; facts: 12.43 GB
-  against 1.09 GB) and followed by a post-check (`swapinfo -k` all Used 0,
-  rc saved). If swapoff fails, STOP: no retry, nothing forced. Phase 1's
-  zero-swap rule is unchanged;
+  (Rocky running as PID 21505, every other VM Stopped, `/dev/vmm` only
+  `rocky`, and free pages alone, never the ARC, covering the swap in use
+  plus 1 GiB; facts: 2.61 GB against 1.09 GB) and followed by a post-check
+  (`swapinfo -k` with a device and all Used 0, rc saved). If swapoff
+  fails, STOP: no retry, nothing forced. Phase 1a's `p1ok` refuses unless
+  Phase 0b completed. Phase 1's zero-swap rule is unchanged;
 - **python3.9 on Rocky is new** (`592ccc3a…`; zq3-r28: `729ac37f…`):
   Phases 1, 3 and 4 pin it, and the pod rootfs digest is not predicted
   (Phase 3);
@@ -105,8 +106,11 @@ follows this one order**, the same as in the
    (rules below). With no difference, there is nothing to do here.
 5. **Phase 0 again.**
 6. **Paul's GO.** The operator key is copied only after it.
-7. **A new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
-   difference found here stops the run; start again at step 1.
+7. **Phase 0b** (the one swap cycle, behind its own `p1begin`), **then a
+   new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
+   difference found here stops the run; start again at step 1. Phase 0b
+   runs once per run: a later Phase 1 keeps its outcome, `p1ok` checks it
+   (`p0b-swap.py done`), and the `p1-vms` pass reads swap again.
 
 **A second Phase 1 needs `p1begin` and a new label** (`memgate p1b 8`).
 Never reuse passes, `EA`, window plans, boot entry IDs or readings from an
@@ -1377,7 +1381,8 @@ launch (mounts 391 and 408, L = 2) and Phase 9 74 s after READY. Then:
   observation, likely Rocky's `systemd-tmpfiles-clean.timer` at guest 900
   to 960 s); its rules are in Phase 10 and the tmpfiles journal is a new
   Phase 11 evidence line. Stopping that timer in the test boot was not
-  adopted (it changes Rocky's runtime state; Paul's decision).
+  adopted: it would change Rocky's runtime state. That is the coordinator's
+  recommendation; Paul decides with the GO.
 - **R28-5:** after the guard's SIGTERM m1 blocked with `-71, exporter
   ERROR 2` instead of `-112, exporter ERROR 5`. br4: the exporter answers
   `UNAVAILABLE` for an inner endpoint refusal.
@@ -1734,13 +1739,13 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`acf04124…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`d085be67…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r28's (a summary, not runnable as written; bash only):
 
 ```text
 # ==== BEGIN Session-setup-workstation-bash block 2 (text: not a command, never run) ====
 D=/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill   # private 0700 fill dir
-S=$D/snapshot                                # git archive of e709b00 (docs internal tools; au4 on the pin commit f015868)
+S=$D/snapshot                                # git archive of f4d9208 (docs internal tools; au4 and sheet-pass's swap device rule on the pin commit f015868)
 R=/var/tmp/hfs-validation-xz3/zq3-r29        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r28)
 G=/var/tmp/hfs-zq3-zq3-r29                   # Rocky run directory (m0, m1)
 E=$D/evidence; umask 077; mkdir -p "$E"
@@ -1767,7 +1772,7 @@ nextseq()  { …one above the highest sequence in $E/obs-seq.log, recorded befor
 freshobs() { …one OBSERVE at nextseq into a new file… }
 p1begin()  { …Phase 1: a new attempt ID; removes the old attempt and both memory passes first… }
 memgate()  { …Phases 1 and 4: memgate LABEL READINGS, the native guard's memory floors from bounded read-only readings; removes the old pass first, writes one for this attempt… }
-p1ok()     { …Phase 1a: this attempt's memory pass (at most 900 s old) and n1-gate.py's GO, or it stops… }
+p1ok()     { …Phase 1a: this attempt's memory pass (at most 900 s old), n1-gate.py's GO, this attempt's p1-vms pass and Phase 0b's outcome (p0b-swap.py done), or it stops… }
 p4ok()     { …Phase 4: this attempt's Phase 4 memory pass, or the line does nothing… }
 caseok()   { …Phase 10: caseok CASE, the baseline that basewait accepted for this case, or no dispatch… }
 retainwait() { …Phase 10: retainwait CASE, at most two fresh retained OBSERVEs while the newest recall is OPEN; sets RT (cleared first)… }
@@ -1909,15 +1914,16 @@ d7788c7a7babe81be6ac8a1884bc6f492101ed825610abb1412f34fcc20e3b46  /home/paul/tmp
 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
 847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 d484a131bda5b25f4cbd951920a1ab06739ca1944a4294964b01b74785f219e5  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-acf0412447e68ecc99af887e9003ab5924147a17aa4e1d7ec394effba66bcd53  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+d085be674babc19b3454860a061d4a1294e077ef47c0f8b099f9568e7deda451  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
 ```
 
-The tools snapshot `$S` is `e709b00` (au4's `native-test-guard.py` on the
-pin commit `f015868`, with `main` `bcee7f2`'s ar4 doc and test); no refresh
-is planned. If main moves before the run, `git diff --stat e709b00 $FINAL --
+The tools snapshot `$S` is `f4d9208` (au4's `native-test-guard.py` and
+review round 1's `sheet-pass.py` swap device rule on the pin commit
+`f015868`, with `main` `bcee7f2`'s ar4 doc and test); no refresh
+is planned. If main moves before the run, `git diff --stat f4d9208 $FINAL --
 tools/ internal/controlledruntime/probe docs/lab/f3-host-known_hosts
 docs/lab/rocky-known_hosts docs/lab/zq3-fdescfs-window` must be empty (or
 touch only tests and docs); otherwise the changed pins make this a plan
@@ -1937,8 +1943,8 @@ exactly this path; nothing in the fill reads it. A different path means
 regenerating the bundle (new sessions, new argv record).
 
 **PAUL: final GO** (step 6 of the header's order, after the second Phase
-0 and before the new Phase 1) on this sheet and [pins](pins.json) (A1-A8, including
-the Phase 1a unload and T7 (A8); T5 is deferred; N1: the run starts and ends before
+0 and before Phase 0b and the new Phase 1) on this sheet and [pins](pins.json) (A1-A8, including
+Phase 0b's one swap cycle on f3, the Phase 1a unload and T7 (A8); T5 is deferred; N1: the run starts and ends before
 Rocky's next nightly upgrade). Paul delegated both signatures (A7) to
 Claude through the watcher in Phase 8. **The GO does not cover** another
 Rocky reboot beyond this sheet's own stop, start and U3 steps, freeing
@@ -1954,41 +1960,55 @@ the operator key (above).
 1 stops on any swap in use. Paul decided (2026-12-05, via the coordinator)
 that this run cycles swap once, as zq3-r19's Phase 0b did. **It is class A:
 it runs only inside the GO window, after Paul's GO for r29, right before
-Phase 1.** Without that GO nothing here runs. Each line on its own:
+Phase 1** (step 7 of the header's order). Without that GO nothing here
+runs. Each line on its own:
 
 ```bash
 # ==== BEGIN Phase-0b block 1 (run each line on its own) ====
 hpin
 p1begin   # an attempt for this block's passes only; Phase 1 starts its own; p1-attempt-started required
-f3 'doas -n vm list; swapinfo -k; sysctl -i -e hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min' > $E/p0b-pre.txt; echo rc=$?   # rc=0 required
-python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 21505 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
+f3 'doas -n vm list; echo == vmm; doas -n ls /dev/vmm; swapinfo -k; sysctl -i -e hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min' > $E/p0b-pre.txt; echo rc=$?   # rc=0 required
+hpin && python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 21505 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # hpin first: a changed helper never runs; rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
 pgrant p0b-pre fields $E/p0b-pre.json pass=true
-pneed p0b-pre && sp once "$E" swap-cycle && rcsave p0b-swap f3 'doas -n swapoff -a && doas -n swapon -a'   # A; tool timeout >= 600 s; rc=0 required; anything else: STOP (no retry: the once marker refuses a second run)
+pneed p0b-pre && sp once "$E" swap-cycle && rcsave p0b-swap f3 'doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1'   # A; stderr kept in p0b-swap.txt; tool timeout >= 600 s; rc=0 required; anything else: STOP (no retry: the once marker refuses a second run)
 pgrant p0b-swap-rc rc $E/p0b-swap.rc
 f3 'swapinfo -k' > $E/p0b-post.txt; echo rc=$?
-python3 -I -B $D/sh/p0b-swap.py post $E/p0b-post.txt | tee $E/p0b-post.json; echo rc=${PIPESTATUS[0]}   # rc=0: every swap row Used 0
+python3 -I -B $D/sh/p0b-swap.py post $E/p0b-post.txt | tee $E/p0b-post.json; echo rc=${PIPESTATUS[0]}   # rc=0: at least one swap device, every row Used 0
 pgrant p0b-post fields $E/p0b-post.json pass=true
 # ==== END Phase-0b block 1 ====
 ```
 
-- **Pre-check (`sh/p0b-swap.py pre`, hpin-pinned):** `rocky` is
-  `Running (21505)` and every other VM `Stopped` (iom1-3 and the hfs-test
-  guests included); the `swapinfo -k` table parses; the memory reading
-  parses with `mem-floor.py`'s strict rule; and free bytes plus
-  reclaimable ZFS ARC (`size − c_min`, never negative) cover the swap in
-  use **plus 1 GiB** (the native guard's hard free floor), so paging it
-  back in never squeezes Rocky. Inactive pages are not counted here. At
-  the facts: 2.61 GB free + 9.83 GB reclaimable ARC = 12.43 GB against
+- **Pre-check (`sh/p0b-swap.py pre`, hpin-pinned and run only behind
+  `hpin`):** `rocky` is `Running (21505)` and every other VM `Stopped`
+  (iom1-3 and the hfs-test guests included); `/dev/vmm` holds exactly
+  `rocky`; the `swapinfo -k` table parses, with at least one device; the
+  memory reading parses with `mem-floor.py`'s strict rule; and **free
+  pages alone** cover the swap in use **plus 1 GiB** (the native guard's
+  hard free floor), so paging it back in never squeezes Rocky. Neither
+  inactive pages nor the ZFS ARC count here: au4 keeps the 1 GiB floor
+  ARC-free (review round 1). At the facts: 2.61 GB free against
   19,272 KiB + 1 GiB = 1.09 GB.
 - **The cycle** runs only behind `pneed p0b-pre` and the run-wide once
-  marker `once-swap-cycle`, through `rcsave`, which keeps its output and
-  exit status (`p0b-swap.txt`, `p0b-swap.rc`). `swapon -a` runs only after
-  a successful `swapoff -a` (`&&`). **If swapoff fails, STOP:** no retry,
-  nothing forced; record the output and ask Paul. swap stays as `swapoff`
-  left it, and Phase 1's swap stop then applies.
+  marker `once-swap-cycle`, through `rcsave`, which keeps its output,
+  stderr included (`2>&1` on f3), and its exit status (`p0b-swap.txt`,
+  `p0b-swap.rc`). `swapon -a` runs only after a successful `swapoff -a`
+  (`&&`). **If swapoff fails, STOP:** no retry, nothing forced; record
+  the output and ask Paul. **If `p0b-swap.txt` shows that swapoff
+  succeeded and swapon failed**, f3 has no swap device: STOP and ask Paul
+  to approve `f3 'doas -n swapon -a'` as the follow-up, so f3 is not left
+  without swap. Nothing in this sheet runs it on its own.
 - **Post-check:** `p0b-swap.rc` is exactly `0` (`p0b-swap-rc`), and
   `swapinfo -k` lists at least one device, every row with Used 0
   (`p0b-post`). Anything else: STOP before Phase 1.
+- **The STOP is executable (review round 1):** Phase 1a's `p1ok` runs
+  `p0b-swap.py done "$E"`, which needs the once marker, `p0b-pre.json`
+  `"pass": true`, `p0b-swap.rc` exactly `0`, and a `p0b-post.txt` written
+  after it with a device and no swap used. A failed swapoff, a failed
+  swapon, a failed post check or a skipped Phase 0b all refuse Phase 1a,
+  so nothing is staged and Rocky keeps running. `p1ok` also needs Phase
+  1's own `p1-vms` pass on a fresh `vm list; swapinfo -k` (`sheet-pass.py`
+  refuses a table without a device since `f4d9208`, so do Phase 5's `vms`
+  and Phase 6's `idle`).
 - **Side effect (zq3-r18, zq3-r19):** the paged-in memory lands in
   laundry, so Phase 5's `active_based` estimate may read short; the UMA
   drain (step 1b) and the Phase 6 bar decide, as before.
@@ -2013,6 +2033,8 @@ p1begin   # a new Phase 1 attempt: removes the old attempt and both memory passe
 f3 doas -n /usr/local/bin/python3.12 -I -B - facts < $S/tools/lab/directlaunch/host.py > $E/p1-launch-facts.json
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["files"]; print([f[p]["sha256"] for p in ("/zroot/bhyve/rocky/rocky.conf", "/usr/local/lib/vm-bhyve/vm-run", "/usr/local/share/uefi-firmware/BHYVE_UEFI.fd", "/zroot/bhyve/rocky/uefi-vars.fd")], f["/usr/local/share/uefi-firmware/BHYVE_UEFI.fd"]["link"], d["bridge_members"], d["vmm"], d["interfaces"])' $E/p1-launch-facts.json
 f3 sh -s < $D/sh/p1-f3.sh > $E/p1-f3.txt
+f3 'doas -n vm list; swapinfo -k' > $E/p1-vms-swap.txt; echo rc=$?   # review round 1: p1ok needs the next pass
+pgrant p1-vms vms $E/p1-vms-swap.txt $RPID   # rocky Running (21505), every other VM Stopped, at least one swap device, each Used 0; no pass: STOP before Phase 1a
 memgate p1 8   # the native guard's memory floors, at most 8 readings 30 s apart (520 s at most, tool timeout >= 600 s); mem-ok required; mem-short or anything else: STOP, before Phase 1a
 rocky 'date -u; timedatectl; cat /proc/sys/kernel/random/boot_id; uname -r; grubby --default-kernel; grub2-editenv - list; getenforce; sha256sum /root/.ssh/authorized_keys /usr/bin/python3.9; df -B1 /boot /; ls /boot | grep -c hfs-xz3; ls -d /etc/homelabfs /root/hfs-zq3-zq3-r29-* /var/tmp/hfs-zq3-zq3-r29 2>&1; ls -l /.autorelabel 2>&1; grep -E "^SELINUX(TYPE)?=" /etc/selinux/config' > $E/p1-rocky.txt
 rocky 'echo "== stamp"; cat /var/lib/unattended-upgrade/last-daily; echo "== dnf-history"; dnf history list | head -n 3; echo "== timer"; systemctl list-timers --all --no-pager unattended-upgrade-rocky.timer | sed -n 2p' > $E/p1-upgrade.txt
@@ -2153,7 +2175,7 @@ Right after Phase 1, before anything is staged. Each line on its own:
 ```bash
 # ==== BEGIN Phase-1a block 1 (run each line on its own) ====
 f3 'kldstat -v -n fusefs; kldstat -v -n fdescfs; mount -p | grep -E "fusefs|fdescfs" || echo no-fuse-fdesc-mounts' > $E/p1a-modules-before-unload.txt
-p1ok && f3 "doas -n kldunload fusefs"      # p1ok: this attempt's Phase 1 memory pass is valid (at most 900 s old) and n1-gate.py says GO (dnf_unchanged true); without its GO line nothing ran: stop. Normal unload; "Device busy" or any error: stop, never -f
+p1ok && f3 "doas -n kldunload fusefs"      # p1ok: this attempt's Phase 1 memory pass is valid (at most 900 s old), n1-gate.py says GO (dnf_unchanged true), this attempt's p1-vms pass holds and Phase 0b completed (p0b-swap.py done); without its GO line nothing ran: stop. Normal unload; "Device busy" or any error: stop, never -f
 p1ok && f3 "doas -n kldunload fdescfs"     # same
 f3 'kldstat' > $E/p1a-modules-after-unload.txt   # neither fusefs.ko nor fdescfs.ko listed
 pgrant p1a-unloaded no-modules $E/p1a-modules-after-unload.txt fusefs.ko fdescfs.ko
@@ -4061,7 +4083,7 @@ budgetok T7 && rocky 'test ! -e /root/hfs-zq3-zq3-r29-pod/request.json && (umask
 rocky 'sha256sum /root/hfs-zq3-zq3-r29-pod/request.json' > $E/t7-request.sha256sum   # must equal the next line
 sha $E/pod-request.json
 pgrant t7-request lines $E/t7-request.sha256sum "$(sha $E/pod-request.json)  /root/hfs-zq3-zq3-r29-pod/request.json"
-pneed t7-request && rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-pod/pod_fixture.py run --request /root/hfs-zq3-zq3-r29-pod/request.json' | tee $E/t7-pod.json  # tool timeout >= 420 s
+budgetok T7 && pneed t7-request && rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-pod/pod_fixture.py run --request /root/hfs-zq3-zq3-r29-pod/request.json' | tee $E/t7-pod.json  # tool timeout >= 420 s
 # ==== END Phase-10 block 8 ====
 ```
 

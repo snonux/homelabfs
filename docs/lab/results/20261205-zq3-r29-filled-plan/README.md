@@ -9,7 +9,8 @@
 These are the run inputs for `zq3-r29`, the twenty-ninth attempt of zq3:
 Phases 0 and 1 of the [run plan](../../zq3-run-plan.md) only, made on the
 workstation from the pin commit `f015868` (on `main` `3564a52`); the tools
-snapshot is `e709b00` (au4 on top). **The candidate's baseline is
+snapshot is `f4d9208` (au4 and review round 1's `sheet-pass.py` fix on
+top). **The candidate's baseline is
 `3564a52`**. The fill branch also merges `main` `bcee7f2` (ar4: one doc
 and one viewcontrol test), but nothing later.
 `main` `7aa4538` (rt4) changes host Go (`guestbridge`,
@@ -45,17 +46,25 @@ not run.
   inside the GO window: `doas -n swapoff -a && doas -n swapon -a`. f3 had
   19,272 KiB of swap in use at the facts, and Phase 1 stops on any. It
   runs in the lq4 pass style:
-  - a pre-check pass (`p0b-pre`, `sh/p0b-swap.py` `9517f6f0…`): Rocky
-    `Running (21505)`, every other VM `Stopped`, and free bytes plus
-    reclaimable ARC covering the swap in use plus 1 GiB (facts: 12.43 GB
-    against 1.09 GB);
+  - a pre-check pass (`p0b-pre`, `sh/p0b-swap.py` `a98d7560…`, run only
+    behind `hpin`): Rocky `Running (21505)`, every other VM `Stopped`,
+    `/dev/vmm` only `rocky`, and **free pages alone** covering the swap
+    in use plus 1 GiB. The ARC never counts toward that floor (review
+    round 1). At the facts: 2.61 GB against 1.09 GB;
   - the cycle itself, only behind `pneed p0b-pre` and a once-per-run
-    marker, through `rcsave` (output and rc kept);
+    marker, through `rcsave` (output with stderr, and rc kept);
   - a post-check: the saved rc is `0` (`p0b-swap-rc`), and `swapinfo -k`
-    shows every row with Used 0 (`p0b-post`).
+    shows at least one device, every row with Used 0 (`p0b-post`).
 
-  **If swapoff fails: STOP**, with no retry and nothing forced. Phase 1's
-  zero-swap rule is unchanged.
+  **If swapoff fails: STOP**, with no retry and nothing forced. If swapoff
+  succeeded and swapon failed, Paul is asked to approve
+  `f3 'doas -n swapon -a'`, so f3 is not left without swap. **The stop is
+  executable** (review round 1): Phase 1a's `p1ok` runs `p0b-swap.py done`
+  and needs Phase 1's own `p1-vms` pass. A failed swapoff, swapon or post
+  check, or a skipped Phase 0b, refuses Phase 1a and so everything after
+  it. `sheet-pass.py` (`f4d9208`) also refuses a swap table without a
+  device, in Phase 5's `vms` and Phase 6's `idle`. Phase 1's zero-swap rule
+  is unchanged.
 
 **GO conditions** (what Paul's GO for r29 covers, besides the earlier class
 A steps):
@@ -105,8 +114,29 @@ assume winter time.
   2026-12-05; details at the top). The sheet's memory texts (header,
   Phase 1 `memgate`, Phase 4) count reclaimable ARC. Phase 0b replaces
   the old "no swap clearing" section. The Phase 1, Phase 5 and Phase 6
-  swap texts point at it. The tools snapshot is now `e709b00`, so the f3
-  staging tarball carries the new guard.
+  swap texts point at it. The f3 staging tarball (`d7788c7a…`) carries
+  the new guard.
+- **Review round 1 fixes** (blocked on three items; this commit):
+  - **Phase 0b now gates Phase 1a.** `p1ok` runs `p0b-swap.py done "$E"`
+    and needs Phase 1's new `p1-vms` pass on a fresh
+    `vm list; swapinfo -k`. `sheet-pass.py` (`f4d9208`) refuses a swap
+    table without a device row in `vms` and `idle`, so f3 left without
+    swap stops Phases 1a, 5 and 6.
+  - **The pre-check counts free pages only** against the swap used plus
+    1 GiB; the ARC never counts toward that floor.
+  - The pre-read also checks that `/dev/vmm` holds only `rocky`, and the
+    helper runs behind `hpin &&`. The cycle keeps stderr (`2>&1` on f3).
+    If swapon fails after swapoff, the STOP text names
+    `f3 'doas -n swapon -a'` for Paul to approve.
+  - Phase 0b is in the header's run-day order (step 7) and in the
+    Phase 0 GO paragraph.
+  - T7's run line now runs behind a fresh `budgetok T7`, the same lq4
+    pattern as the request line before it.
+  - Doc fixes: zroot 337G free; the tmpfiles timer is the coordinator's
+    recommendation, and Paul decides with the GO.
+  - The tools snapshot is `f4d9208`. Its only change against `e709b00` is
+    `sheet-pass.py`, its test and the passes doc, none of them staged.
+    So both staging tarballs are unchanged.
 - **ar4 (`main` `bcee7f2`, merged into this branch; docs and one
   viewcontrol test only, the candidate is unchanged):** zq3-r28's R28-3
   and R28-4 recalls are expected host behaviour. The sheet takes
@@ -147,7 +177,7 @@ reboot) are kept privately as a record; no input uses them.
   reclaimable ARC (au4) it is **2,154,927 pages above**; free is above the
   262,144 floor;
 - the r29 staging, window and guard-root paths are absent; zroot ONLINE,
-  340G free; f3 `/usr/bin/ssh` `6a9e5573…`, unchanged;
+  337G free; f3 `/usr/bin/ssh` `6a9e5573…`, unchanged;
 - **UEFI vars `43edae46…`** (`234b6c57…` at the zq3-r28 fill);
   `rocky.conf` `c101adf1…` unchanged.
 
@@ -173,7 +203,7 @@ reboot) are kept privately as a record; no input uses them.
 [run sheet](run-sheet.md):
 1. **That day's dnf stamp:** the nightly run (22:55 UTC the evening
    before) has stamped the run day's local date.
-2. **Phase 0.** Also `git diff --stat e709b00 <main>` over the tools: it
+2. **Phase 0.** Also `git diff --stat f4d9208 <main>` over the tools: it
    must be empty, or show tests and docs only.
 3. **Read-only facts, for comparison only,** against the 15:35:25Z ones.
    Save them outside `$E`. They are never Phase 1 records, so no `p1begin`
@@ -182,8 +212,11 @@ reboot) are kept privately as a record; no input uses them.
    (below). With no difference, there is nothing to do here.
 5. **Phase 0 again.**
 6. **Paul's GO.** The operator key is copied only after it.
-7. **A new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
-   difference found here stops the run; start again at step 1.
+7. **Phase 0b** (the one swap cycle, behind its own `p1begin`), **then a
+   new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
+   difference found here stops the run; start again at step 1. Phase 0b
+   runs once per run: a later Phase 1 keeps its outcome, `p1ok` checks it
+   (`p0b-swap.py done`), and the `p1-vms` pass reads swap again.
 
 What a difference means:
 - **dnf #76 or later:** stop for a reviewed update, even if nothing pinned
@@ -234,11 +267,12 @@ needs a reviewed update.
 | Pod template | `636b7196…` (runtime pins equal zq3-r28's) |
 | Lock-probe templates m0 / m1-T8 | `0dde5150…` / `7e145157…` (`guest-lock-probe.py` `5c594ab9…`) |
 | Window pins | `d484a131…` |
-| Tools snapshot `$S` | `git archive e709b00` (au4; `repo_commit` in pins) |
+| Tools snapshot `$S` | `git archive f4d9208` (au4 and round 1's swap device rule; `repo_commit` in pins) |
+| `sheet-pass.py` (round 1) | `506c67d0…` |
 | `native-test-guard.py` (au4) | `ab646cf9…` (zq3-r28: `576d802a…`) |
 | Staging tarballs f3 / Rocky | `d7788c7a…` / `13b5b153…` |
-| `session.sh` / watcher | `acf04124…` / `abab04ca…` |
-| `p0b-swap.py` (Phase 0b checks, new) | `9517f6f0…` |
+| `session.sh` / watcher | `d085be67…` / `abab04ca…` |
+| `p0b-swap.py` (Phase 0b checks, new) | `a98d7560…` |
 | `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `18534871…` / `64f71832…` / `7eb951d3…` |
 | `p10-retained.py` / `p10-seq.py` / `mem-floor.py` (au4) / `guard-budget.py` / `gate-pass.py` | `ae19f8ec…` / `15b4afc2…` / `dd664009…` / `d9dedd81…` / `46abc136…` |
 
@@ -333,6 +367,44 @@ All ran on the workstation, with no host contact.
 
   `hpin` pins the helper. Phase 0b comes before Phase 1, and the code
   holds exactly one `swapoff` and one `swapon`. 11 OK.
+- **Review round 1, red first, no network, 2G scopes:**
+  - `sheet-pass.py`: `test_swap_table_needs_a_device` failed on the old
+    tool (rc 0 for a header-only `vms` table), and passes on `f4d9208`.
+  - The pre-check: `test_arc_never_counts_toward_the_free_floor` (the
+    reviewer's 256 MiB free, 2 GiB ARC, 100 MiB swap) and the reworked
+    floor test failed on the old helper (2 failures).
+  - Phase 1a: seven tests run the sheet's Phase 0b block, Phase 1's
+    `p1-vms` lines and Phase 1a's two `p1ok && … kldunload` lines in
+    bash, with a stub `f3` and the real `sheet-pass.py`. Against the old
+    `session.sh` (`acf04124…`), 7 failed: Phase 1a ran after every
+    failure. Now the unloads are refused after:
+    - a failed swapoff;
+    - a failed swapon (no device left);
+    - a failed post check;
+    - a post table without a device;
+    - a skipped Phase 0b;
+    - a Phase 1 table without a device.
+
+    They still run after a complete Phase 0b.
+  - `done` mode on its own: the rc, pre pass, post table and its order,
+    and a link that is refused. `/dev/vmm` must hold only `rocky`.
+
+  `p0b-swap-tests.py` **21 OK**, `mem-floor` 9, text3 15, text4 12,
+  `evpick` 11, and the N1 gate and guard budget all as expected.
+  `test_sheet_pass*`, `test_evidence_archive` and `test_native_test_drive`
+  pass. The whole `tools/lab` suite ran in a loopback-only network
+  namespace (`unshare -rn`, `lo` up), with no outside network: 476 tests,
+  468 passed, 4 skipped, and 8 failed only because of the user namespace.
+  - `test_runtime_volume_init` (6) and `test_smoke_probe` (1): `chown` to
+    an unmapped uid fails with EINVAL.
+  - `test_runtime_guard` (1): the guard refuses ancestors that are not
+    owner-controlled, because uid 0 is mapped.
+
+  The three modules pass outside the namespace (OK, 2 skipped). None of
+  their files changed since `e709b00`, and the run before this round
+  passed 475 of 475 (3 skipped) outside it. A first run with `lo` down
+  hit its 3000 s timeout (rc 137; the scope's memory peak was 75.5 MB, so
+  it was not the cap): the socket tests could not bind.
 - **After au4 and Phase 0b** (2G scopes): `test_sheet_pass.py`,
   `test_sheet_pass_lines.py`, `test_evidence_archive.py` and
   `test_native_test_drive.py` **100 OK**; the whole `tools/lab` suite
