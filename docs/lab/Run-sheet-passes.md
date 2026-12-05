@@ -693,16 +693,23 @@ null stays a finding against xf4.
      host could not advance). Record the step it fell in, by matching
      the guest time of that session's 1h4 `BLOCKED for the target before
      a reinstall` line with the case's `stdout.log` `monotonic_ns`;
-  3. otherwise (scope `DOMAIN`), it is a finding against xf4 (tj4/wj4): the
-     host would have advanced a cacheless view that asked.
+  3. otherwise (scope `DOMAIN`), it is a finding against xf4 (tj4/wj4).
+     A DOMAIN fallback can be legitimate (the guest's own PAGE/OBJECT
+     lease, an incompatible target, lineage capacity, no Advance field),
+     but the sheet cannot tell those apart, so it is reported for a look.
 - **`CALL_CONFLICT`** is expected when the other session logs an
-  `attribute re-check failed` or `observation re-check failed` line
-  between the recall's start and 1 s after its end. That shows a peer
-  observation in flight, and vj4 still conflicts with it. Record it as a
-  peer conflict with its likely source: a cross-domain step, or something
-  outside the probe such as the tmpfiles timer. Without such a line it is
-  a finding against vj4. A peer observation that ended before the STOP
-  logs nothing, so this rule can only over-report.
+  `attribute re-check failed` line, or 4h4's `observation re-check failed
+  (view moved past the granted lease)` line, between the recall's start
+  and 1 s after its end. Acquisition is closed during an `ALL` recall, so
+  either line shows a peer lease granted before the recall and still in
+  flight, and vj4 still conflicts with it. 1h4's `observation re-check
+  failed (VIEW_ACQUIRE BLOCKED for the target before a reinstall)` does
+  NOT qualify: it can come from a ticket that held no lease. Record an
+  expected one as a peer conflict with its likely source: a cross-domain
+  step, or something outside the probe such as the tmpfiles timer.
+  Without a qualifying line it is a finding against vj4. A peer
+  observation that ended before the STOP logs nothing, so this rule can
+  only over-report.
 
 **Evidence line** for Phase 11, after step 4b (`p11-guest-dmesg.txt`):
 
