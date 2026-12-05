@@ -674,6 +674,17 @@ guarantee for them**. They are tracked as a separate task.
 | process lock-owner tokens: `processes` bucket, one stable token per process that sends a DESCRIPTION_CLOSE or PROCESS_EXIT | `processLockOwner`, `controlledvalidation/execution.go:447-460` | `MaxClaims`, 128 per domain | **never**: a lifetime count (controlledvalidation README) | the 129th distinct process to close or exit on a domain gets `NoSpace`. Its PROCESS_EXIT fails, and **the mount blocks**. Its DESCRIPTION_CLOSE only fails `close(2)` |
 | `CloseSequences`: one entry per (description, process) pair that closed | `guestbridge/dispatch.go:395-397` | `CredentialRevisions`, 128 per session | only when the description's DESCRIPTION_RELEASE retires | a first close by a new (description, process) pair gets `NoSpace`, so `close(2)` fails. No block |
 
+**Update (jt4).** Both tables now drop a process's rows when its PROCESS_EXIT
+completes: the provider in the transaction that records the exit's OK outcome
+(`controlledvalidation/process_owner.go`, and the freed token is reused), the
+bridge where it sets the Exited marker (`dropExitedCloses`). The bridge refuses
+every later DESCRIPTION_CLOSE or PROCESS_EXIT of an exited process, so neither
+row guards anything after the exit. The limits above now count processes that
+have not exited (and their pairs), not lifetime totals. A process that never
+sends PROCESS_EXIT keeps its rows, and `CloseSequences` can still fill with
+pairs of live processes (for example 13 live processes on 10 live
+descriptions); that refusal still fails only `close(2)`.
+
 r29's evidence records the `processes` count per domain (9.5), so a run can
 see how close it comes to 128.
 

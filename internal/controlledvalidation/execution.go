@@ -3,7 +3,6 @@ package controlledvalidation
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"sync/atomic"
@@ -373,6 +372,9 @@ func (p *Provider) applyAndRecord(owned context.Context, cut *fsservice.Controll
 				return err
 			}
 		}
+		if err = p.dropExitedProcess(tx, b, plan, out); err != nil {
+			return err
+		}
 		return p.putClaim(tx, claimKey(e.Claim), e)
 	})
 }
@@ -439,39 +441,6 @@ func (c *captured) prepare(_ context.Context, b guestbridge.Binding, command fsa
 	}
 	c.plan = &plan
 	return guestbridge.Prepared{Command: plan.Command, Result: plan.Result, TransientForget: transientForget}, nil
-}
-
-// processLockOwner is the advisory-lock owner a DESCRIPTOR_CLOSE or
-// PROCESS_EXIT releases: the session plus a stable per-process token,
-// allocated once (bounded by MaxClaims) and reused for that process.
-func (p *Provider) processLockOwner(b guestbridge.Binding, generation fsapi.UUID) (fsapi.LockOwner, error) {
-	var token uint64
-	err := p.updateOpen(func(tx *bolt.Tx) error {
-		bucket := p.bucket(tx, "processes")
-		key := []byte(b.Call.Credentials.Process)
-		if raw := bucket.Get(key); raw != nil {
-			if len(raw) != 8 {
-				return fsapi.Stale
-			}
-			token = binary.BigEndian.Uint64(raw)
-			return nil
-		}
-		if bucket.Stats().KeyN >= p.config.MaxClaims {
-			return fsapi.NoSpace
-		}
-		token = uint64(bucket.Stats().KeyN) + 1
-		var raw [8]byte
-		binary.BigEndian.PutUint64(raw[:], token)
-		return bucket.Put(key, raw[:])
-	})
-	if err != nil {
-		return fsapi.LockOwner{}, err
-	}
-	session, err := fsapi.ParseUUID(b.Context.Session)
-	if err != nil {
-		return fsapi.LockOwner{}, err
-	}
-	return fsapi.LockOwner{Session: session, Generation: generation, Token: token}, nil
 }
 
 // RecoverOutcome resolves the original local operation and exact protected

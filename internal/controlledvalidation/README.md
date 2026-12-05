@@ -60,7 +60,13 @@ also accepts a session row saved before the prune: it prunes both the row and
 its own snapshot by the same rule at every family's floor (read from its own
 `principals` in the same transaction) before comparing, so a multi-family
 session restores too. Any live-grant difference stays Stale. The `processes` bucket of
-lock-owner tokens stays a lifetime count bounded by `MaxClaims`.
+lock-owner tokens is not tied to retirement (task jt4, `process_owner.go`): a
+process's entry is dropped in the transaction that records its own OK
+PROCESS_EXIT outcome, because the bridge then refuses every later
+DESCRIPTION_CLOSE or PROCESS_EXIT of that process, and its token is reused by
+the next new process. `MaxClaims` bounds the processes that have closed or
+started to exit and not yet exited; a process that never sends PROCESS_EXIT
+keeps its entry.
 
 A blocked guest session can give its stranded claims back with ABANDON (task
 hh4, `abandon.go`, [design](../../docs/design/hh4-abandon.md)). In one

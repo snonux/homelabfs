@@ -35,6 +35,7 @@ import (
 type sourceRig struct {
 	producer          *Producer
 	temporary         func() string
+	keepFixture       *bool // true keeps an unstarted rig's state even if its test passes (aq4)
 	mappingTransport  *guestbridge.Transport
 	mappingDirectory  string
 	mappingNativeCell *uint64
@@ -125,15 +126,21 @@ func newSourceRigDomainsBootstrapFailpoint(t *testing.T, protocol guestbridge.Pr
 func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Protocol, count int, idmap string, hello bool, failpoint func(int, string) error, supervisor *Supervisor, additional ...guestbridge.Credentials) *sourceRig {
 	t.Helper()
 	temporary := t.TempDir
+	keep := new(bool)
 	if !hello {
 		// Register before every real owner so normal LIFO cleanup closes children,
-		// workers and ledgers before deleting successful disposable state.
+		// workers and ledgers before deleting successful disposable state. A
+		// passing test may keep its state too (keepFixture).
 		root, err := os.MkdirTemp(os.Getenv("TMPDIR"), "hfs-c6-")
 		require(t, err)
 		require(t, os.Chmod(root, 0700))
 		t.Cleanup(func() {
 			if t.Failed() {
 				t.Logf("retained failed C6 fixture resources: %s", root)
+				return
+			}
+			if *keep {
+				t.Logf("retained C6 fixture resources of a passing test: %s", root)
 				return
 			}
 			require(t, os.RemoveAll(root))
@@ -143,7 +150,7 @@ func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Proto
 	if supervisor == nil {
 		supervisor = runningFixture(t)
 	}
-	r := &sourceRig{t: t, temporary: temporary, supervisor: supervisor}
+	r := &sourceRig{t: t, temporary: temporary, keepFixture: keep, supervisor: supervisor}
 	endpoint := guestbridge.Endpoint{FuseSession: testUUID(43).String(), CommandNode: 2, ResultNode: 3, RecallNode: 4}
 	// Only actual mount/INIT/native headers and guest credentials are primitive
 	// fixtures. All child process/groups, bridge, service, journals, claims,
