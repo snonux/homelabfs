@@ -385,8 +385,8 @@ would run anyway.
 
 **The guard budget is checked once per step, when the step starts, as in
 zq3-r28.** `budgetok STEP` sits only on the step's first host line after
-its `gbudget STEP` line: Phase 9's first OBSERVE (after the three local
-`ssh-noop` timings), each case's baseline OBSERVE (T1-T4), the T6 probe,
+its `gbudget STEP` line: Phase 9's first OBSERVE (after the three
+`ssh-noop` timings, which change nothing), each case's baseline OBSERVE (T1-T4), the T6 probe,
 T7's request upload, T9's first OBSERVE and T10's quiesce. `guard-budget.py`
 charges the whole step again from the current time, so a later line of a
 started step (T1's dispatch, T7's pod run, T9's ARM and CALL, any release,
