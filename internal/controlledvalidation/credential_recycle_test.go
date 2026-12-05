@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/guestbridge"
+	bolt "go.etcd.io/bbolt"
 )
 
 // credentialRecycleRevisions is zq3's bridge CredentialRevisions value
@@ -233,6 +234,93 @@ func TestRestoreAfterExitedCredentialDrop(t *testing.T) {
 	missing := withoutCredentialRows(t, after)
 	if err := h.f.provider.CheckRestoredBridge(t.Context(), scope, owner.Controller, missing); !errors.Is(err, fsapi.Stale) {
 		t.Fatalf("row missing a live process's credential restored: %v", err)
+	}
+}
+
+// TestRecycledRetireFreshRevisionStale (8u4): after the RETIRE that recycled
+// an exited process's rows, a RETIRE carrying a fresh revision of that process
+// is refused STALE ("any fresh credential revision refuses STALE",
+// Retained-9p-controlled.md), not BLOCKED or Permission, and so is any other
+// RETIRE of the process the provider holds no receipt for. The exact retry of
+// the recycling RETIRE still returns its protected receipt.
+func TestRecycledRetireFreshRevisionStale(t *testing.T) {
+	h := newCredentialRecycleHarness(t)
+	requireCode(t, h.allocateAndCall(h.original), "OK")
+	h.retireOne(h.original)
+	process := processID(1)
+	exit := h.callAs(process, 2, "PROCESS_EXIT", map[string]any{"process": process, "exit_sequence": uint64(1)})
+	requireCode(t, h.allocateAndCall(exit), "OK")
+	c := exit.Claim
+	retire := map[string]any{"realm": c.Realm, "subject": c.Subject, "anchor": c.Anchor, "nonce": c.Nonce, "through": c.Number, "result_hashes": []string{resultID(t, h, exit)}, "credentials": exit.Credentials}
+	receipt, err := h.send("RETIRE", retire)
+	if err != nil || allocationPayload(t, receipt)["status"] != "RETIRED" {
+		t.Fatalf("RETIRE: %s %v", receipt, err)
+	}
+	requireRows(t, h, process, 0, "after the exit retired")
+	fresh := exit.Credentials
+	fresh.Revision = 2
+	retire["credentials"] = fresh
+	if raw, err := h.send("RETIRE", retire); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("RETIRE with a fresh revision of a recycled process: %s %v, want STALE", raw, err)
+	}
+	retire["credentials"] = exit.Credentials
+	retire["through"] = c.Number + 1
+	if raw, err := h.send("RETIRE", retire); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("unprotected RETIRE of a recycled process: %s %v, want STALE", raw, err)
+	}
+	retire["through"] = c.Number
+	replayed, err := h.send("RETIRE", retire)
+	if err != nil || !equalJSON(allocationPayload(t, replayed), allocationPayload(t, receipt)) {
+		t.Fatalf("RETIRE replay: %s %v, want %s", replayed, err, receipt)
+	}
+}
+
+// TestBusyProcessesKeepUnretiredUses (8u4) pins the keep conditions of
+// busyProcesses on seeded ledger records: an exited process stays busy, so
+// PruneExitedCredentials keeps its rows, while a dirty earmark it wrote (the
+// DRAIN_WRITE case, busyEarmarks) or a claim of it in a family other than the
+// one being retired is unretired. Retiring that number's own family through
+// it frees the process. Seeded records cannot run DRAIN_WRITE itself; the
+// C/Go dirty test covers that path.
+func TestBusyProcessesKeepUnretiredUses(t *testing.T) {
+	for _, name := range []string{"dirty-earmark", "other-family-claim"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			b := f.binding("DRAIN_WRITE", map[string]any{})
+			c := b.Call.Claim
+			process := b.Call.Credentials.Process
+			mustAllocation(t, f.provider.db.Update(func(tx *bolt.Tx) error {
+				if err := f.provider.putPrincipal(tx, c, principal{High: c.Number, Floor: c.Number - 1}); err != nil {
+					return err
+				}
+				if name == "other-family-claim" {
+					return f.provider.putClaim(tx, claimKey(c), entry{Version: ledgerVersion, Claim: c, Binding: b, Status: "TERMINAL", Result: json.RawMessage(`{"publication":null}`)})
+				}
+				// Only the earmark carries the process: drop the claim entry
+				// the fixture reserved.
+				if err := f.provider.deleteClaim(tx, claimKey(c)); err != nil {
+					return err
+				}
+				n := guestbridge.ClaimNumber{Realm: c.Realm, Subject: c.Subject, Anchor: c.Anchor, Nonce: c.Nonce, Number: c.Number}
+				return put(f.provider.bucket(tx, "earmarks"), claimKey(c), Earmark{Scope: b.Context, Number: n, Credentials: b.Call.Credentials, Bound: &b.Call})
+			}))
+			other := c
+			other.Nonce = id(77).String()
+			for _, retiring := range []struct {
+				claim guestbridge.Claim
+				busy  bool
+			}{{other, true}, {c, false}} {
+				var busy map[string]bool
+				mustAllocation(t, f.provider.db.View(func(tx *bolt.Tx) error {
+					var err error
+					busy, err = f.provider.busyProcesses(tx, retiring.claim, c.Number)
+					return err
+				}))
+				if busy[process] != retiring.busy {
+					t.Fatalf("retiring nonce %s through %d: process busy=%t, want %t", retiring.claim.Nonce, c.Number, busy[process], retiring.busy)
+				}
+			}
+		})
 	}
 }
 

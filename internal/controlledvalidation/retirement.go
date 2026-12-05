@@ -95,6 +95,24 @@ func (p *Provider) RetireOriginal(ctx context.Context, scope guestbridge.Context
 	return p.Retire(ctx, scope, raw)
 }
 
+// HasRetirementReceipt reports whether raw is the exact request of an already
+// protected RETIRED receipt (Retire's retry key). The bridge asks before
+// passing a recycled exited process's RETIRE on without admitting its
+// credentials: only that retry may be served, every other one is STALE (8u4).
+// Receipts are only removed with the whole ledger (terminal), so the answer
+// holds until RetireOriginal reads the same receipt.
+func (p *Provider) HasRetirementReceipt(ctx context.Context, scope guestbridge.Context, raw json.RawMessage) (bool, error) {
+	if err := p.Check(ctx, scope); err != nil {
+		return false, err
+	}
+	var found bool
+	err := p.db.View(func(tx *bolt.Tx) error {
+		found = p.bucket(tx, "retirements").Get([]byte(hash(raw))) != nil
+		return nil
+	})
+	return found, err
+}
+
 // checkRetirementOwners binds each covered number to the request's original
 // credentials and, with coverage, to its result or gap hash. With coverage
 // (VerifyRetirementReceipt, which already holds the exact protected receipt)

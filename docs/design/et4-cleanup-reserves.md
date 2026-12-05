@@ -691,7 +691,8 @@ process and credential revision, 128 per session) was a lifetime count, so
 about the 128th distinct process revision of a session got `NoSpace` at
 credential admission. The RETIRE that retires an exited process's last
 claim now drops its rows, once no unretired claim or earmark carries its
-credentials and no live grant is bound to them (the specs' only uses of an
+credentials and no live PATH or DESCRIPTION grant is bound to them (ROOT
+and DOMAIN grants keep no rows; the specs' only uses of an
 exited issuer's retained credentials: exited cleanup, GAP_RESOLVE, RETIRE,
 DRAIN_WRITE, a RESERVED continuation). The provider does it in the Retire
 transaction (`controlledvalidation/process_credentials.go`), the bridge

@@ -53,7 +53,8 @@ import (
 // bridge row saved before the prune (RecycledCredentials).
 
 // PruneExitedCredentials removes from snapshot the credential rows of every
-// exited process that busy does not name and that no live grant binds. It
+// exited process that busy does not name and that no live PATH or
+// DESCRIPTION grant binds (ROOT and DOMAIN grants keep no rows). It
 // returns the re-encoded snapshot and the number of rows removed (0 leaves
 // snapshot untouched).
 func PruneExitedCredentials(scope Context, snapshot json.RawMessage, busy func(process string) bool) (json.RawMessage, int, error) {
@@ -147,16 +148,19 @@ func mergeCredentials(restored map[string][]byte, exited map[string]uint64, curr
 }
 
 // retirementCredentials checks a RETIRE's credentials. A recycled process's
-// RETIRE (its rows are gone) is still attested but not admitted: it can only
-// be the retry of the RETIRE that retired the process's last claim ("the
-// exact extended request is the protected retirement retry key"), which must
-// still return its protected receipt. It cannot retire anything new: the
-// provider binds every covered unretired number to the request's exact
-// credentials (checkRetirementOwners), the process has no unretired number
-// or earmark left (that is why it was recycled), and a floor never moves
-// back, so any other such request answers Permission or BLOCKED. Every other
-// RETIRE admits its credentials as before.
-func (s *Service) retirementCredentials(ctx context.Context, c Context, cred Credentials) error {
+// RETIRE (its rows are gone) is still attested but not admitted, and it is
+// accepted only as the retry of a RETIRE the provider already holds a
+// receipt for ("the exact extended request is the protected retirement retry
+// key"), which must still return that receipt. Any other RETIRE of a
+// recycled process, a fresh revision included, refuses STALE, as admission
+// would by the exited marker: RETIRE "cannot admit a fresh revision" and
+// "any fresh credential revision refuses STALE" (Retained-9p-controlled.md).
+// It could not retire anything anyway: the process has no unretired number
+// or earmark left (that is why it was recycled) and a floor never moves
+// back. (rt4 passed every recycled RETIRE on unadmitted, so a fresh revision
+// answered BLOCKED or Permission instead of STALE; 8u4.) Every other RETIRE
+// admits its credentials as before.
+func (s *Service) retirementCredentials(ctx context.Context, c Context, cred Credentials, provider ControlledRetirement, raw json.RawMessage) error {
 	s.mu.Lock()
 	ss := s.sessions[c.Session]
 	_, recycled := ss.Exited[cred.Process]
@@ -164,10 +168,20 @@ func (s *Service) retirementCredentials(ctx context.Context, c Context, cred Cre
 		recycled = recycled && credentialProcess(key) != cred.Process
 	}
 	s.mu.Unlock()
-	if recycled {
-		return s.config.Attestor.Verify(ctx, c, cred)
+	if !recycled {
+		return s.credentials(ctx, c, cred, true)
 	}
-	return s.credentials(ctx, c, cred, true)
+	if err := s.config.Attestor.Verify(ctx, c, cred); err != nil {
+		return err
+	}
+	replay, err := provider.HasRetirementReceipt(ctx, c, raw)
+	if err != nil {
+		return err
+	}
+	if !replay {
+		return fsapi.Stale
+	}
+	return nil
 }
 
 // RecycledCredentials returns the Credentials of a persisted bridge session
