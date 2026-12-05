@@ -69,15 +69,74 @@ def vm_invariant(rocky_pid, birth, config_hash):
                         'hw.physmem'], text=True, timeout=5))
     if physical < 12 * GIB + 3 * GIB + 512 * MIB:
         raise ValueError('configured VM/host/builder memory does not fit')
-    values = subprocess.check_output(['/sbin/sysctl', '-n', 'hw.pagesize',
-        'vm.stats.vm.v_free_count', 'vm.stats.vm.v_inactive_count'],
-        text=True, timeout=5).split()
-    page, free, inactive = map(int, values)
-    if page != 4096 or free * page < 3 * GIB + 512 * MIB:
-        raise ValueError('current physical free-page reserve below3GiB+512MiB')
-    return {'page_size': page, 'free_pages': free, 'inactive_pages': inactive,
-            'physical_free_bytes': page * free,
-            'free_plus_inactive_bytes': page * (free + inactive)}
+    return memory_observation()
+
+
+# The unchanged 3 GiB nonbuilder host reserve plus the 512 MiB builder bound.
+MEMORY_FLOOR = 3 * GIB + 512 * MIB
+PAGE_OIDS = ('hw.pagesize', 'vm.stats.vm.v_free_count', 'vm.stats.vm.v_inactive_count')
+ARC_OIDS = ('kstat.zfs.misc.arcstats.size', 'kstat.zfs.misc.arcstats.c_min')
+
+
+class MemoryFloorError(ValueError):
+    """Counted free memory below MEMORY_FLOOR; carries the full observation."""
+
+    def __init__(self, observation):
+        super().__init__('current physical free-page reserve below3GiB+512MiB '
+                         '(free pages plus reclaimable ZFS ARC): '
+                         + json.dumps(observation, sort_keys=True))
+        self.observation = observation
+
+
+def parse_memory_sysctls(raw):
+    """Strict name=value parse of one `sysctl -i -e` call (see memory_observation).
+
+    Every page OID must appear exactly once; the two ARC OIDs appear both or
+    neither (ZFS not loaded). Values must be plain ASCII decimal integers.
+    """
+    values = {}
+    for line in raw.splitlines():
+        name, separator, value = line.partition('=')
+        if (not separator or name not in PAGE_OIDS + ARC_OIDS or name in values
+                or not (value.isascii() and value.isdigit())):
+            raise ValueError('native memory observation shape')
+        values[name] = int(value)
+    if any(name not in values for name in PAGE_OIDS):
+        raise ValueError('native memory observation shape')
+    if sum(name in values for name in ARC_OIDS) == 1:
+        raise ValueError('native ARC observation incomplete')
+    return values
+
+
+def memory_observation():
+    """Free pages plus reclaimable ZFS ARC must cover MEMORY_FLOOR (4u4, 2026-12-05).
+
+    On f3 the ARC takes free pages within a second of any file write, so free
+    pages alone refused or stopped r29's exporter build while the ARC held
+    9.8 GB. FreeBSD shrinks the ARC under memory pressure down to c_min, so
+    size - c_min (never negative) is reclaimable for the builder. Both ARC
+    values come from the same sysctl call as the page counts; -i leaves out
+    unknown OIDs instead of failing, so a host without ZFS counts 0 ARC.
+    Inactive pages are recorded but, as before, never counted.
+    """
+    raw = subprocess.check_output(['/sbin/sysctl', '-i', '-e', *PAGE_OIDS, *ARC_OIDS],
+                                  text=True, timeout=5)
+    values = parse_memory_sysctls(raw)
+    page, free, inactive = (values[name] for name in PAGE_OIDS)
+    if page != 4096:
+        raise ValueError('native page size changed')
+    arc_size, arc_c_min = (values.get(name) for name in ARC_OIDS)
+    reclaimable = 0 if arc_size is None else max(0, arc_size - arc_c_min)
+    observation = {'page_size': page, 'free_pages': free, 'inactive_pages': inactive,
+                   'arc_size': arc_size, 'arc_c_min': arc_c_min,
+                   'reclaimable_arc_bytes': reclaimable,
+                   'physical_free_bytes': page * free,
+                   'free_plus_inactive_bytes': page * (free + inactive),
+                   'counted_free_bytes': page * free + reclaimable,
+                   'counted_floor_bytes': MEMORY_FLOOR}
+    if observation['counted_free_bytes'] < MEMORY_FLOOR:
+        raise MemoryFloorError(observation)
+    return observation
 
 
 def entry_blocks(path):
@@ -164,7 +223,7 @@ def main():
                    check=True, timeout=5)
     known, observations = {}, []
     peak_rss, peak_disk = 0, 0
-    child, failure, code = None, None, None
+    child, failure, code, memory_refusal = None, None, None, None
     started = time.monotonic()
 
     def sample():
@@ -221,6 +280,9 @@ def main():
             sample()
     except BaseException as exc:
         failure = str(exc)
+        # A refused sample never reaches observations; keep what it counted.
+        if isinstance(exc, MemoryFloorError):
+            memory_refusal = exc.observation
     finally:
         # The session leader remains unreaped until TERM, bounded grace and
         # unconditional group KILL complete. Its PID/PGID cannot be reused to
@@ -228,7 +290,8 @@ def main():
         if child is not None:
             code = finish_process_group(child)
         receipt = {'argv': args.command, 'local_reserved_bytes': args.local_reserved_bytes,
-                   'error': failure, 'exit': code, 'peak_rss': peak_rss,
+                   'error': failure, 'memory_refusal': memory_refusal,
+                   'exit': code, 'peak_rss': peak_rss,
                    'peak_global_allocated_disk': peak_disk,
                    'seconds': time.monotonic() - started,
                    'observations': observations, 'installed': False,
