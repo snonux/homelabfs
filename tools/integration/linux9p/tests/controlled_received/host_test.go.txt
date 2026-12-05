@@ -4669,16 +4669,30 @@ func TestControlledReceivedActualEt4WindowRaces(t *testing.T) {
 // pressure round on mount A while B's cleanup runs, and while B's grant
 // charges a unit": session 0's hfs_retire_shared round runs inside session
 // 1's prepaid FORGET (in its QUERY poll) and inside session 1's next grant's
-// unit allocation. Both succeed on their units, with no block.
+// unit allocation. Both succeed on their units, with no block. Each round
+// really retires: session 1's grant's LOOKUP is left unretired for the
+// first, and the FORGET that just finished is retirable for the second, so
+// each round returns 0 and retires at least one of session 1's requests
+// (offered as another session of the same provider).
 func TestControlledReceivedActualEt4PressureRaces(t *testing.T) {
 	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
 	c := startReceivedCarrier(t, r)
 	et4Fixture(t, c, 0, hex.EncodeToString([]byte("mounta")))
 	lookup, _ := et4Fixture(t, c, 1, hex.EncodeToString([]byte("mountb")))
-	c.action("GRANT_TOKEN", 1, "0 "+lookup, 0)
 	receivedRetireAll(t, c, 1)
+	c.action("GRANT_TOKEN", 1, "0 "+lookup, 0)
 	raw := c.action("PRESSURE_RACE", 1, "0 "+lookup, 0)
 	t.Logf("pressure race: %s", raw)
+	var rounds struct {
+		Pressure [2]int    `json:"pressure"`
+		Freed    [2]uint32 `json:"freed"`
+	}
+	require(t, json.Unmarshal(raw, &rounds))
+	for i := range rounds.Pressure {
+		if rounds.Pressure[i] != 0 || rounds.Freed[i] == 0 {
+			t.Fatalf("pressure round %d: %s, want 0 with at least one of session 1's requests retired", i, raw)
+		}
+	}
 	c.action("RELEASE_TOKEN", 1, "1", 0)
 	receivedRetireAll(t, c, 1)
 	if end := receivedUnitStats(t, c, 1); end.Blocked {

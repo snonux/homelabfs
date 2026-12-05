@@ -810,12 +810,19 @@ static void et4_nested_grant(void) {
  * and while B's grant charges a unit"): mount A's hfs_retire_shared round
  * (it also offers B's retirable requests) runs inside B's FORGET QUERY poll,
  * then inside B's unit allocation of a new grant. B's cleanup and grant
- * both succeed, with the unit accounting exact. */
-static struct fixture_session *et4_pressure_other;
-static int et4_pressure_err;
+ * both succeed, with the unit accounting exact. Each round records its
+ * return and how many of B's requests it retired (et4_pressure_err/freed,
+ * round 0 in the FORGET, round 1 in the grant). B has a retirable request
+ * at each (the host test's unretired grant LOOKUP, then the finished
+ * FORGET), so each round must retire one of B's. */
+static struct fixture_session *et4_pressure_other,*et4_pressure_self;
+static int et4_pressure_err[2];
+static unsigned et4_pressure_freed[2],et4_pressure_round;
 static void et4_nested_pressure(void) {
+ struct hfs_session *b=et4_pressure_self->session;u32 before=b->nr_requests;
  et4_query_again=false;et4_nested_ran=true;
- et4_pressure_err=hfs_retire_shared(et4_pressure_other->session,false,hfs_retire_generation());
+ et4_pressure_err[et4_pressure_round]=hfs_retire_shared(et4_pressure_other->session,false,hfs_retire_generation());
+ et4_pressure_freed[et4_pressure_round]=before-b->nr_requests;
 }
 static void et4_pressure_unit_hook(size_t length) {
  if(length!=sizeof(struct hfs_cleanup_unit))return;
@@ -1124,21 +1131,27 @@ static bool et4_command(struct fixture_session *f,const char *operation,unsigned
    * is et4_tokens[n + 1]. */
   unsigned n;int used=0;assert(sscanf(tail,"%u %n",&n,&used)==1&&index<2);
   struct hfs_forget *forget=et4_tokens[index][n];assert(forget&&forget->unit);
-  et4_pressure_other=&fixtures[1-index];
+  et4_pressure_other=&fixtures[1-index];et4_pressure_self=f;
   u32 units=s->window_units,requests=s->nr_requests;
-  et4_nested_ran=false;et4_pressure_err=1;
+  et4_nested_ran=false;et4_pressure_round=0;et4_pressure_err[0]=et4_pressure_err[1]=1;
+  et4_pressure_freed[0]=et4_pressure_freed[1]=0;
+  /* Listed in hfs_sessions as mounted sessions are (share_sessions, 6m4),
+   * so A's round offers B's retirable requests. */
+  share_sessions(true);
   et4_query_again=true;et4_sleep_hook=et4_nested_pressure;
   hfs_forget_work(&forget->work);
   et4_query_again=false;et4_sleep_hook=NULL;
   assert(et4_nested_ran&&!s->blocked&&s->window_units==units-1&&s->nr_requests<=requests+1);
   et4_tokens[index][n]=NULL;
   /* The same round inside the new grant's unit allocation. */
-  et4_nested_ran=false;units=s->window_units;
+  et4_nested_ran=false;units=s->window_units;et4_pressure_round=1;
   et4_allocation_hook=et4_pressure_unit_hook;
   err=et4_grant_token(f,n+1,tail+used);
   et4_allocation_hook=NULL;
+  share_sessions(false);
   assert(!err&&et4_nested_ran&&!s->blocked&&s->window_units==units+1&&et4_tokens[index][n+1]->unit);
-  char reply[64];int length=snprintf(reply,sizeof(reply),"{\"pressure\":%d}",et4_pressure_err);
+  char reply[96];int length=snprintf(reply,sizeof(reply),"{\"pressure\":[%d,%d],\"freed\":[%u,%u]}",
+   et4_pressure_err[0],et4_pressure_err[1],et4_pressure_freed[0],et4_pressure_freed[1]);
   done(id,0,reply,length);return true;
  }
  if(!strcmp(operation,"PROCESS_ADD")){

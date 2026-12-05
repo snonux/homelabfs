@@ -621,7 +621,11 @@ rest of the design's tests (section 9) end to end with the real host:
   and a window-full GETATTR's own `hfs_retire` against a concurrent
   retirement round (BUSY_RETIRE): they serialize on the retirement mutex.
 * `Et4PressureRaces`: mount A's `hfs_retire_shared` round inside B's
-  prepaid FORGET and inside B's next unit allocation.
+  prepaid FORGET and inside B's next unit allocation. Both sessions are
+  listed in `hfs_sessions` (`share_sessions`) for the race, so each round
+  returns 0 and retires one of B's requests (B's grant LOOKUP during the
+  FORGET, then the finished FORGET during the grant). Unlisted, both rounds
+  found nothing and returned -EAGAIN.
 * `Et4ManyAtOnce` (T4, zq3's Providers): one mount filled to 47 units (8
   LOOKUP tokens with a description each, the process, then 22 grants), then
   all 39 cleanups in chains of 4 (each started in the previous one's QUERY
