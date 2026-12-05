@@ -18,9 +18,18 @@
  *
  * A dentry's death is modelled as __dentry_kill does it: dentry_unlink_inode
  * (d_iput, or iput), the inode's eviction if that was its last reference
- * (et4_inode_final: the VFS evicts inside iput), then d_release
- * (hfs_d_release frees d_fsdata). The FORGET work queued meanwhile runs on
- * the harness queue at once, as the session's worker would.
+ * (et4_inode_final: the VFS evicts inside iput), then the actual
+ * hfs_d_release (the dentry lets its grant go). The FORGET work queued
+ * meanwhile runs on the harness queue at once, as the session's worker
+ * would.
+ *
+ * Round 2 (the review's alias race): a directory in use keeps its dentry,
+ * and a new walk's LOOKUP reaches the actual hfs_lookup, whose
+ * d_splice_alias (a fixture below) returns that dentry; the branch then
+ * replaces the alias's grant. Readers copy a grant under d_lock with the
+ * actual hfs_dcap_write (at4_dcap_write) and send it later, so a replaced
+ * token's FORGET must wait for its in-flight copies (AT4_GRANTS: the
+ * hfs_grant_* reader references; 0 in the first at4 commit).
  */
 static void (*at4_iput_hook)(void);
 /* hfs_d_iput's iput: runs a one-shot hook first, so a lookup can land after
@@ -29,6 +38,24 @@ static void (*at4_iput_hook)(void);
 static void at4_iput(struct inode *inode) {
  if(at4_iput_hook){void (*hook)(void)=at4_iput_hook;at4_iput_hook=NULL;hook();}
  iput(inode);
+}
+/* hfs_lookup's VFS primitives (at4 round 2). d_splice_alias: a directory
+ * inode that already has a dentry (at4_alias, a cwd or the parent of an
+ * open file) gets that alias back, and the lookup's own inode reference is
+ * put, as fs/dcache.c does for a directory alias (__d_find_any_alias,
+ * __d_move, iput); otherwise the new dentry gets the inode. hfs_reissue:
+ * no view target moves here (ie4 is not under test), so nothing is issued
+ * again. */
+#define LOOKUP_RCU 0x0040
+#define d_inode(dentry) ((dentry)->d_inode)
+#define d_set_d_op(dentry,op) ((dentry)->d_op=(op))
+static struct dentry *at4_alias;
+static struct dentry *d_splice_alias(struct inode *inode,struct dentry *dentry) {
+ if(inode&&at4_alias&&at4_alias->d_inode==inode){iput(inode);return at4_alias;}
+ dentry->d_inode=inode;return NULL;
+}
+static bool hfs_reissue(struct hfs_session *session,int *err,unsigned long deadline,const char *opcode) {
+ (void)session;(void)err;(void)deadline;(void)opcode;return false;
 }
 #define iput(inode) at4_iput(inode)
 #include "dentry.inc"
@@ -47,7 +74,7 @@ static int at4_lookup(struct fixture_session *f,struct dentry *d,struct inode **
  struct inode dir={.i_sb=&f->super};struct hfs_cap *cap=NULL;
  *out=NULL;
  int err=hfs_lookup_once(&dir,d,&cap,out);
- if(!err&&*out){d->d_fsdata=cap;at4_issued++;}
+ if(!err&&*out){d->d_fsdata=cap;d->d_inode=*out;at4_issued++;}
  et4_window_check(f->session);
  return err;
 }
@@ -86,6 +113,39 @@ static bool at4_holds(struct inode *inode,const u8 *token) {
 static void at4_token(const struct dentry *d,u8 *token) {
  assert(d->d_fsdata);memcpy(token,((const struct hfs_cap *)d->d_fsdata)->token,32);
 }
+/* A walk of a directory that already has a dentry (at4_alias): the actual
+ * hfs_lookup on the fresh dentry, whose d_splice_alias returns the alias.
+ * Its directory-alias branch moves the new grant to the alias and lets the
+ * old one go. The fresh dentry is left unused and dies (hfs_d_release).
+ * Returns how many FORGETs the lookup queued; they stay queued, so the
+ * caller decides when the session's worker runs. */
+static unsigned at4_relookup(struct fixture_session *f,const char *name,size_t length) {
+ struct hfs_session *s=f->session;struct inode dir={.i_sb=&f->super};struct dentry fresh;
+ assert(at4_alias);
+ et4_settle(s);
+ at4_dentry(&fresh,name,length);
+ unsigned queued=s->control->count;
+ struct dentry *got=hfs_lookup(&dir,&fresh,0);
+ if(got!=at4_alias)fprintf(stderr,"at4 relookup %.*s: hfs_lookup gave %ld, not the alias\n",(int)length,name,IS_ERR(got)?PTR_ERR(got):0L);
+ assert(got==at4_alias&&!fresh.d_fsdata&&!fresh.d_inode);
+ at4_issued++;
+ hfs_d_release(&fresh);
+ et4_window_check(s);
+ return s->control->count-queued;
+}
+/* GETATTR of a dentry's grant, built by the actual hfs_dcap_write: the copy
+ * a reader takes under d_lock; at4_read_send sends it later. */
+static void at4_read_copy(struct hfs_buf *args,struct dentry *d) {
+ assert(!hfs_args_init(args));
+ hfs_buf_literal(args,"{\"object\":");at4_dcap_write(args,d);hfs_buf_literal(args,"}");
+}
+static int at4_read_send(struct fixture_session *f,struct hfs_buf *args) {
+ struct hfs_json *result=NULL;
+ int err=hfs_call(f->session,"GETATTR",args,&f->credential,false,&result);
+ if(!err)hfs_result_adopt(f->session,result);
+ hfs_json_free(result);
+ return err;
+}
 /* A dentry dies (__dentry_kill). Returns how many FORGETs that queued; they
  * then run, and none may block the session. */
 static unsigned at4_kill(struct fixture_session *f,struct dentry *d,struct inode *inode) {
@@ -96,7 +156,7 @@ static unsigned at4_kill(struct fixture_session *f,struct dentry *d,struct inode
  iput(inode);
 #endif
  if(!inode->refs)et4_inode_final(inode);
- hfs_cap_free(d->d_fsdata);d->d_fsdata=NULL; /* hfs_d_release */
+ hfs_d_release(d);d->d_fsdata=NULL;d->d_inode=NULL;
  queued=s->control->count-queued;
  while(primitive_step_queue(s->control));
  assert(!s->blocked);et4_window_check(s);
@@ -241,23 +301,15 @@ static void at4_cases(struct fixture_session *f,unsigned id,const char *tail) {
  assert(at4_kill(f,&a,other_inode)==0&&at4_tokens(other_inode)==2);
  assert(at4_kill(f,&b,other_inode)==2); /* b's token, then the eviction's */
  et4_settle(s);
-#if AT4_D_IPUT
- /* 4. hfs_lookup's directory alias: the alias's old grant is replaced by
-  * the new lookup's and forgotten at once (hfs_dentry_forget); a second
-  * forget of the same token finds nothing. */
+ /* 4. hfs_lookup's directory alias (the actual branch): with no reader
+  * holding it, the alias's old grant is forgotten at once, and the alias
+  * carries the new lookup's token from then on. */
  at4_dentry(&a,held,nh);assert(!AT4_OK(f,&a,&got)&&got==inode);at4_token(&a,t1);
- at4_dentry(&b,held,nh);assert(!AT4_OK(f,&b,&got)&&got==inode);
- {
-  struct hfs_cap *previous=a.d_fsdata;unsigned queued=s->control->count;
-  a.d_fsdata=b.d_fsdata;b.d_fsdata=NULL;iput(inode); /* b is unused: d_splice_alias returned a */
-  hfs_dentry_forget(inode,previous->token);hfs_cap_free(previous);
-  assert(s->control->count==queued+1);
-  hfs_dentry_forget(inode,t1);assert(s->control->count==queued+1);
-  while(primitive_step_queue(s->control));assert(!s->blocked);
-  assert(at4_tokens(inode)==2&&!at4_holds(inode,t1));
- }
+ at4_alias=&a;
+ assert(at4_relookup(f,held,nh)==1);at4_alias=NULL;at4_token(&a,t2);
+ while(primitive_step_queue(s->control));assert(!s->blocked);
+ assert(memcmp(t1,t2,32)&&at4_tokens(inode)==2&&!at4_holds(inode,t1)&&at4_holds(inode,t2));
  assert(at4_kill(f,&a,inode)==1&&at4_tokens(inode)==1);
-#endif
  /* 5. A lookup inside d_iput: the dying dentry's token has left the chain
   * and its FORGET is queued before the new lookup links its own; only the
   * dying token goes. */
@@ -304,11 +356,86 @@ static void at4_cases(struct fixture_session *f,unsigned id,const char *tail) {
  done(id,0,reply,size);
 }
 
+/* The race, on the cwd (at4_alias) of inode: two readers copy T_old, a walk
+ * replaces it, the worker runs, then the readers send; then a reader that
+ * is answered before the next walk holds nothing back. */
+static void at4_alias_race(struct fixture_session *f,struct dentry *cwd,struct inode *inode,const char *name,size_t length) {
+ struct hfs_session *s=f->session;struct hfs_buf first,second;u8 old[32];
+ at4_token(cwd,old);
+ at4_read_copy(&first,cwd);at4_read_copy(&second,cwd);
+ unsigned queued=at4_relookup(f,name,length);
+ while(primitive_step_queue(s->control));assert(!s->blocked);
+ int err=at4_read_send(f,&first);
+ if(err){fprintf(stderr,"at4 alias race: a reader's copied token was answered %d after the replacement queued %u FORGET(s)\n",err,queued);abort();}
+ assert(!queued&&!at4_holds(inode,old)); /* retired: off the chain, its FORGET waiting */
+ unsigned count=s->control->count;
+ hfs_buf_free(&first); /* the first reader is answered; the second still holds T_old */
+ assert(s->control->count==count);
+ assert(!at4_read_send(f,&second));
+ hfs_buf_free(&second); /* the last reader: T_old's FORGET, once */
+ assert(s->control->count==count+1);
+ while(primitive_step_queue(s->control));assert(!s->blocked);
+ assert(!at4_holds(inode,old)&&at4_tokens(inode)==2);
+ at4_token(cwd,old);
+ at4_read_copy(&first,cwd);assert(!at4_read_send(f,&first));hfs_buf_free(&first);
+ assert(at4_relookup(f,name,length)==1);
+ while(primitive_step_queue(s->control));assert(!s->blocked&&!at4_holds(inode,old));
+}
+
+/* PATH_TOKEN_ALIAS <dir hex> <rounds>: a directory in use (a cwd: its
+ * dentry stays) walked again and again. Each walk is a fresh LOOKUP whose
+ * d_splice_alias returns the cwd's dentry, so the actual hfs_lookup alias
+ * branch gives the cwd the new token and lets the old one go: the inode
+ * holds at most its own grant and the cwd's current token, and every
+ * replaced token is FORGOTTEN once.
+ *
+ * Then the race of at4's round-1 review: readers copy the cwd's token
+ * T_old under d_lock (the actual hfs_dcap_write) and send it after a walk
+ * replaced it. The session's worker runs whatever that replacement queued
+ * before the readers send, which is the interleaving the guest cannot
+ * exclude; T_old's FORGET must therefore wait for the last reader: each
+ * reader's GETATTR succeeds (no Stale), and T_old's FORGET is queued once,
+ * when the last reader's buffer goes (hfs_buf_free), not by the first.
+ *
+ * Ends with the cwd's dentry dead (its token, then the eviction's own
+ * grant): the window and the lane back at their exact baseline. */
+static void at4_alias_cases(struct fixture_session *f,unsigned id,const char *tail) {
+ struct hfs_session *s=f->session;char hex[64],name[32];unsigned rounds;
+ assert(sscanf(tail,"%63s %u",hex,&rounds)==2&&rounds>=2);
+ size_t length=decode_hex(hex,name,sizeof(name)-1);name[length]=0;
+ at4_setup(f);
+ u32 units=s->window_units;struct et4_lane base=et4_lane();
+ struct dentry cwd;struct inode *inode=NULL;u8 object[32],before[32],after[32];
+ at4_dentry(&cwd,name,length);assert(!AT4_OK(f,&cwd,&inode)&&inode);at4_token(&cwd,object);
+ at4_alias=&cwd;
+ unsigned peak=at4_tokens(inode);
+ for(unsigned round=0;round<rounds;round++){
+  at4_token(&cwd,before);
+  unsigned queued=at4_relookup(f,name,length);at4_token(&cwd,after);
+  unsigned now=at4_tokens(inode);if(now>peak)peak=now;
+  /* The first replacement lets the inode's own grant go from the cwd, but
+   * the inode keeps it; every later one forgets the replaced token. */
+  if(queued!=(round?1u:0u)||now>2||!at4_holds(inode,after)||!at4_holds(inode,object)||(round&&at4_holds(inode,before))){
+   fprintf(stderr,"at4 alias round %u: queued %u, tokens %u (peak %u)\n",round,queued,now,peak);abort();
+  }
+  while(primitive_step_queue(s->control));assert(!s->blocked);
+ }
+ at4_alias_race(f,&cwd,inode,name,length);
+ at4_alias=NULL;
+ assert(at4_kill(f,&cwd,inode)==2); /* the cwd's token, then the eviction's own grant */
+ et4_settle(s);
+ assert(s->window_units==units&&et4_lane_equal(base,et4_lane()));
+ at4_teardown(f);
+ char reply[96];int size=snprintf(reply,sizeof(reply),"{\"issued\":%u,\"peak_tokens\":%u,\"getattrs\":3}",at4_issued,peak);
+ done(id,0,reply,size);
+}
+
 static bool at4_command(struct fixture_session *f,const char *operation,unsigned id,const char *tail) {
  if(!strcmp(operation,"PATH_TOKENS")){
   unsigned n;int used=0;assert(sscanf(tail,"%u %n",&n,&used)==1);
   at4_issued=0;at4_path_tokens(f,id,n,tail+used);return true;
  }
  if(!strcmp(operation,"PATH_TOKEN_CASES")){at4_issued=0;at4_cases(f,id,tail);return true;}
+ if(!strcmp(operation,"PATH_TOKEN_ALIAS")){at4_issued=0;at4_alias_cases(f,id,tail);return true;}
  return false;
 }

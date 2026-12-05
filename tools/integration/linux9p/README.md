@@ -4501,27 +4501,52 @@ with `count=1`; it never aggregates other tokens for the same object", and
 "Inode aliases retain each issued path token separately until their last
 local reference disappears." So tokens may be neither merged nor reused, and
 the guest may not refuse to keep one. What the spec ties a token's life to
-is its last local holder. A walk's token has exactly one: the dentry that
-carries it (`d_fsdata`). The inode's own grant (`HFS_I(inode)->object`, the
-first lookup's) is also held by the inode, which sends it for GETATTR and
-the other inode calls.
+is its last local reference. A walk's token is carried by exactly one
+dentry (`d_fsdata`), but readers copy it under `d_lock` (`hfs_dcap_write`:
+LOOKUP, CREATE, MKDIR and SYMLINK parents, LINK, RENAME, GETATTR, SETATTR,
+TRUNCATE, OPEN, READLINK) and send the copy after unlocking; each such
+in-flight copy is a local reference too. The inode's own grant
+(`HFS_I(inode)->object`, the first lookup's) is also held by the inode,
+which sends it for GETATTR and the other inode calls.
 
-**The fix** (patch 0003, `hfs_inode.c`): a new `d_iput` operation,
-`hfs_d_iput`. When a positive dentry loses its inode (`__dentry_kill`, or
-`d_delete` after unlink), it copies its token under `d_lock`, takes that
-token's forget record off the inode's chain under `i_lock`
-(`hfs_inode_unlink_forget`), queues its FORGET on the record's unit
-(`hfs_forget_queue`, also used by eviction), then calls `iput`. The inode's
-own grant is never taken; it goes at eviction as before. `hfs_lookup`'s
-directory-alias branch, which replaces the alias's grant with the new one,
-forgets the old token the same way (`hfs_dentry_forget`).
-`hfs_inode_link_forget` now sets the record's session before linking it.
+**The fix** (patches 0002 and 0003, `hfs_protocol.[ch]`, `hfs.h`,
+`hfs_inode.c`):
+- **Dentry death:** a new `d_iput` operation, `hfs_d_iput`. When a positive
+  dentry loses its inode (`__dentry_kill`, or `d_delete` after unlink), it
+  takes its token's forget record off the inode's chain under `i_lock`
+  (`hfs_inode_unlink_forget`) and retires it (below), then calls `iput`.
+  The inode's own grant is never taken; it goes at eviction as before.
+- **Alias replacement:** `hfs_lookup`'s directory-alias branch, which
+  replaces the alias's grant with the new lookup's, retires the old token
+  the same way (`hfs_dentry_forget`). It is never deferred to the alias's
+  death: a cwd walked again and again would otherwise grow without limit.
+- **In-flight readers** (round 2, the review's race): `hfs_dcap_write`
+  takes a reader reference on the dentry grant it copies (`readers` on the
+  dentry's `struct hfs_cap`, under `hfs_grant_lock`, which nests inside
+  `d_lock`) and records it in the argument buffer; `hfs_buf_free` drops it
+  (`hfs_grant_put`). Every reader frees its arguments after `hfs_call`
+  returned, so after the host answered the request, or it failed numbered
+  or never went out. `hfs_grant_retire` queues the FORGET at once when no
+  reader holds the grant, and otherwise parks the record on the grant;
+  the last reader's drop queues it. The grant itself is freed by the last
+  of its dentry letting it go (`hfs_grant_detach`, from `d_release`, the
+  alias branch and `hfs_dentry_attach`) and its last reader. Without this,
+  a reader that copied T_old before a walk replaced it was numbered after
+  FORGET(T_old) and refused (the red-first run below).
+- `hfs_inode_link_forget` now sets the record's session before linking it.
 
-- **The bound:** an inode holds its own grant plus one token per live
-  dentry carrying one. A held-open file stat'ed repeatedly holds 2.
-- **Exactly once:** a record leaves the chain under `i_lock` before its
-  FORGET is queued, so eviction never sees it. Each token has one record,
-  and a second forget of the same token finds nothing. FORGET count stays 1.
+- **The bound:** an inode holds its own grant, one token per live dentry
+  carrying one, and the replaced tokens whose copies are still in flight
+  (each until that request is answered). A held-open file stat'ed
+  repeatedly holds 2, a cwd walked repeatedly also 2 (measured).
+- **Exactly once:** a record leaves the chain under `i_lock` once, so
+  eviction never sees it again. It is then queued by exactly one of
+  `hfs_grant_retire` (no readers) or the drop that takes the reader count
+  to 0 (it clears the parked record under `hfs_grant_lock`). Each token has
+  one record, and a second forget of the same token finds nothing. FORGET
+  count stays 1. A reader pins the dentry it copied from (and with it the
+  inode and the mount), so the parked record, the grant and the session
+  outlive every reference.
 - **Units and window:** the FORGET runs on the record's own prepaid unit,
   as at eviction (et4); a refusal before numbering keeps the unit on the
   record for `hfs_session_free` (P9), also as before.
@@ -4536,22 +4561,46 @@ forgets the old token the same way (`hfs_dentry_forget`).
   most 2 tokens, every issued token has exactly one FORGET CALL, and the
   window and the lane end at their exact baseline.
 - `RepeatLookupCases`: a different inode, two live dentries of one inode,
-  the object dentry dying first, the alias replacement, a lookup inside
-  `d_iput`, a lookup after the last reference, and a rename and an unlink
-  between lookups.
+  the object dentry dying first, the alias replacement (the actual
+  `hfs_lookup` branch, on a modelled `d_splice_alias` that returns the
+  alias), a lookup inside `d_iput`, a lookup after the last reference, and
+  a rename and an unlink between lookups.
+- `RepeatLookupAlias` (round 2, `PATH_TOKEN_ALIAS`): a directory in use (a
+  cwd) walked 60 times through the actual `hfs_lookup` alias branch holds
+  at most 2 tokens; then two readers copy the cwd's token with the actual
+  `hfs_dcap_write`, a walk replaces it, the session's worker runs, and only
+  then do the readers send. Both GETATTRs must succeed; the first reader's
+  `hfs_buf_free` queues nothing, the second queues FORGET(T_old) once.
+  63 tokens, 63 LOOKUP and 63 FORGET CALLs, window and lane back at
+  baseline. **Red first:** on the round-1 commit `6821514` the 60 walks
+  pass, but the first reader is answered -13 after the replacement had
+  queued FORGET(T_old).
+- **Mutations** (each killed by `Alias` or `Cases`): the alias branch
+  without its forget; `hfs_grant_retire` forgetting while readers hold the
+  grant; the last reader's drop never queueing the parked record; and,
+  redone on the round-2 code, `d_iput` without its forget, the object
+  grant taken, any token taken, the record left on the chain, and
+  `hfs_grant_retire` never queueing.
 
 **Other harnesses.** `view` and `reclaim` copy `hfs_inode.c` by text
-range; their ranges now skip `hfs_inode_unlink_forget` and
-`hfs_dentry_forget` and take `hfs_forget_queue`, which eviction calls.
-`setattr` compiles `hfs_d_iput` (in its `hfs_dops` range) and `hfs_lookup`,
-so it gains a `d_iput` member, `iput` and an `hfs_dentry_forget` that fails
-the test if called. `view --pressure` and `setattr` pass. `reclaim` already
+range; their ranges now skip `hfs_inode_unlink_forget`, the `hfs_grant_*`
+reader references and `hfs_dentry_forget`, and take `hfs_forget_queue`,
+which eviction calls. `setattr` compiles `hfs_d_iput` (in its `hfs_dops`
+range), `hfs_lookup`, and the actual `hfs_dcap_write`, `hfs_grant_put` and
+`hfs_grant_detach` (its requests take and drop reader references through
+the real `hfs_buf_free`), with an `hfs_dentry_forget` and
+`hfs_forget_queue` that fail the test if called. `view --pressure` and
+`setattr` pass. `reclaim` already
 failed to compile at `a88a666`, on et4's `hfs_call_cleanup` and
 `hfs_cleanup_reserve_put` in `hfs_forget_work` (inferred from the errors;
 not run on main), and still does.
 
 **Not covered / not changed:** the VFS itself (`d_invalidate`,
-`d_splice_alias`, the dcache) is modelled, not run. An ie4 LOOKUP whose view
+`d_splice_alias`, the dcache) is modelled, not run. The race test's readers
+are GETATTRs; the other readers share `hfs_dcap_write` and free their
+arguments after `hfs_call` (checked by reading every call site, not run
+concurrently). The interleaving is driven deterministically, not by real
+threads. An ie4 LOOKUP whose view
 target moved on an existing inode still links its token until eviction
 (`hfs_inode_get_fail`); it has no dentry. Cached positive dentries of
 distinct names each keep their inode, token and unit until memory pressure

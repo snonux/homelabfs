@@ -175,16 +175,34 @@ def main():
     # d_iput operation, so the VFS calls plain iput, and at4_test.inc then
     # does the same (AT4_D_IPUT 0): its red-first run is against that code.
     at4 = 'static void hfs_d_iput(' in inode
-    at4_names = ['hfs_forget_queue', 'hfs_inode_unlink_forget', 'hfs_dentry_forget'] if at4 else []
+    # at4 round 2: a dentry grant's in-flight copies (hfs_grant_*); absent
+    # in the first at4 commit, whose alias race is the red-first run.
+    grant_lock = 'static DEFINE_SPINLOCK(hfs_grant_lock);\n'
+    grants = grant_lock in inode
+    at4_names = ['hfs_forget_queue', 'hfs_inode_unlink_forget',
+                 *(['hfs_grant_put', 'hfs_grant_retire', 'hfs_grant_detach'] if grants else []),
+                 'hfs_dentry_forget'] if at4 else []
     inode_names = ['hfs_object_ino', 'hfs_test_inode', 'hfs_set_inode', 'hfs_inode_link_forget',
                    'hfs_inode_get_fail', 'hfs_inode_get', 'hfs_free_inode', *at4_names,
                    'hfs_evict_inode', 'hfs_lookup_once']
     (out/'inode.inc').write_text(inode[seed_start:inode.index('\n};', seed_start) + 4] +
+                                 (grant_lock if grants else '') +
                                  '\n'.join(function(inode, name) for name in inode_names))
     # hfs_d_iput calls iput, which at4_test.inc redefines around this file
-    # to run its "lookup inside d_iput" interleaving.
-    (out/'dentry.inc').write_text('#define AT4_D_IPUT %d\n' % at4 +
-                                  (function(inode, 'hfs_d_iput') if at4 else ''))
+    # to run its "lookup inside d_iput" interleaving. The rest is the actual
+    # dentry side of a grant: d_release, the operations, hfs_dentry_attach,
+    # hfs_lookup (its directory-alias branch runs on at4_test.inc's
+    # d_splice_alias) and hfs_dcap_write, renamed at4_dcap_write because
+    # et4_test.inc's fixture of that name writes the parents' grants.
+    dops = inode.index('static const struct dentry_operations hfs_dops')
+    dentry_names = ['hfs_d_revalidate', *(['hfs_d_iput'] if at4 else []), 'hfs_d_release']
+    (out/'dentry.inc').write_text(
+        '#define AT4_D_IPUT %d\n#define AT4_GRANTS %d\n' % (at4, grants) +
+        ''.join(function(inode, name) for name in dentry_names) +
+        inode[dops:inode.index('\n};', dops) + 4] +
+        function(inode, 'hfs_dentry_attach') + function(inode, 'hfs_lookup') +
+        rewrite(function(inode, 'hfs_dcap_write'), 'void hfs_dcap_write(',
+                'static void at4_dcap_write('))
     # w54: the actual fill_super/kill_sb pair for the failed-bind regression.
     (out/'super.inc').write_text(function(session, 'hfs_fill_super') +
                                  function(session, 'v9fs_hfs_kill_super'))

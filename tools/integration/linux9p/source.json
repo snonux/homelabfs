@@ -69,7 +69,7 @@
     "drivers/char/random.c": "27c47ba7886b54b5b6a021c165238de0d5d5f9ea29d22888e3d4cca48f4edfe8",
     "fs/9p/Kconfig": "b775679a976451178fb663b2c9b70cbd040bea8be6b061a69b930a67a77087d3",
     "fs/9p/Makefile": "8e952a6cc9a66bbcc3bd9c39a49f3b5c5a1bae8f71a5345ba31b080e8f5c605f",
-    "fs/9p/hfs.h": "69d958789cc475b36738edec9b2ed84231a1dec47c0462346dfb750e72773d59",
+    "fs/9p/hfs.h": "6311821b768aad60364a0ffdb9fd733174a64a5b322ade992aa3386963dca128",
     "fs/9p/hfs_admission.c": "a608e6c8f9bf3b3b36eccfac65ae967e2d72972a88488ed9728d34441b80151f",
     "fs/9p/hfs_admission.h": "52365264648d9b2087bafb036b3495f0523a0778533322398405c802da13df7c",
     "fs/9p/hfs_completion.inc": "090aebc376ea011a6e9264c798e6dc14fa39e179e82d45434a01a33fbd956364",
@@ -95,14 +95,14 @@
     "fs/9p/hfs_enrollment.c": "6110fe207398e5e80cab9431cc377b61c3ffb5fa5f06aebb179828790e8487b0",
     "fs/9p/hfs_enrollment.h": "1865efde72a6c06f4e020b41b8473f8c80e16a6bf1c2e6eb7cf3b18224983889",
     "fs/9p/hfs_file.c": "f3a103496650f8304025c9abd7d6cae1142b9a5d38ea77fd16354fcc22ea28ce",
-    "fs/9p/hfs_inode.c": "1894892bc239931241646f206d8de5f49b6a8fd0557abcd91c8fc541b2747f24",
+    "fs/9p/hfs_inode.c": "7a1df544797938ad15aabd716df1b9bfec20c3ef3faeb80bde67e04cd7bd4770",
     "fs/9p/hfs_lease.c": "71abcfd0fb077f924d5210678ddb865ef195bce7fa37fc9eb115ded2221ce521",
     "fs/9p/hfs_lease.h": "583d0e97132fa9c3a66073e9b66832b650b8a631c89bc3e19f8826415ed6d271",
     "fs/9p/hfs_mmap.c": "eda8663fac32636e621df65cea06f1ba7d77bcbf40c2fab07d8d90c5a4142c1e",
     "fs/9p/hfs_policy.c": "9a16bbe38bf3bc109a8cb724949e25077b92b441fe91379b3f0aded384ba3df0",
     "fs/9p/hfs_policy.h": "d06677b71f785dc98395aaf37d4a3079a98a41ecb9bb0b567e313149cf4ce7f2",
-    "fs/9p/hfs_protocol.c": "d694f73cdbd22a85e177cfef9a5e6af4c247dc0b295639aac713c59c25eb8e6f",
-    "fs/9p/hfs_protocol.h": "37fede9544bc08cc048b24989f4150bbc062e2105197a628fae849070c272d8f",
+    "fs/9p/hfs_protocol.c": "cf27bdcc3e7c2e698d471745196b5c55fab431c36ccc5befd88ff5b453688cba",
+    "fs/9p/hfs_protocol.h": "28995ae21705abfa32cc422f492eecee3ff9b67f56a40394d57348cacb964626",
     "fs/9p/hfs_received.h": "79fb93d92153a23b3d649836319a018aa235a07d68006b708deede6a2d07ce59",
     "fs/9p/hfs_received.inc": "483f588e92988c1a1f68a46e17c0c5d68bd3f0d25a288fbd416a71aabe523530",
     "fs/9p/hfs_session.c": "cd02646e6c27f100753ba3cac192132ee1ed6cf0ee8978bc9191a7c5bede8cc1",
@@ -130,14 +130,14 @@
       "sha256": "2e9dd92420fd90975556c0e95525be320d0a83da95a38f462566ac86bd154049"
     },
     {
-      "bytes": 87583,
+      "bytes": 88207,
       "file": "0002-hfs1-canonical-codec-policy.patch",
-      "sha256": "a506f2897ef6ea0e340369feaeefa48f08c2b251a3ba1936743aff06dadb749a"
+      "sha256": "727578b287ab7d98186b21c06ad48c713a0bc12aa9a78d4879fc7127ed0a9ea8"
     },
     {
-      "bytes": 290547,
+      "bytes": 294965,
       "file": "0003-hfs1-guest-vfs.patch",
-      "sha256": "9d1d7b73cec30f100b3a7fd03475b73ab4f0682e9d9e8e4b7eeaaa0c29fc6b17"
+      "sha256": "bc2394efa6be2fad3ab43813e131107f3b5b5a0d7e31547af325426705e08073"
     },
     {
       "bytes": 292359,

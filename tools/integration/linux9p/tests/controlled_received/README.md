@@ -726,14 +726,20 @@ is refused Stale and `hfs_release` blocks the session.
 token on the inode. Before at4 each token kept its prepaid FORGET unit and
 window slot until the inode was evicted. Since at4 the actual `hfs_d_iput`
 forgets a walk dentry's token when the dentry dies; the inode's own grant
-stays until eviction (see `../../README.md`). `at4_test.inc` drives the
-actual `hfs_lookup_once`, `hfs_inode_get`, `hfs_evict_inode` and, since at4,
-`hfs_d_iput`, `hfs_dentry_forget` and `hfs_inode_unlink_forget` (build.py's
+stays until eviction (see `../../README.md`). A replaced or dying token
+whose copies readers are still sending waits for the last of them (round
+2: `hfs_grant_*` reader references). `at4_test.inc` drives the actual
+`hfs_lookup_once`, `hfs_inode_get`, `hfs_evict_inode` and, since at4,
+`hfs_d_iput`, `hfs_d_release`, `hfs_dentry_forget`,
+`hfs_inode_unlink_forget`, `hfs_grant_put`/`retire`/`detach`,
+`hfs_dentry_attach`, `hfs_lookup` (on a modelled `d_splice_alias` that
+returns `at4_alias`) and `hfs_dcap_write` (as `at4_dcap_write`; build.py's
 `inode.inc` and `dentry.inc`), on et4's inode fixtures, with the real host
-answering every LOOKUP, FORGET, RENAME and UNLINK. A dentry's death follows
-`__dentry_kill`: `d_iput` (or plain `iput` when the production code has no
-`d_iput`, `AT4_D_IPUT 0`, which is how the red-first run used the same
-test), the eviction if that was the last reference, then `d_release`.
+answering every LOOKUP, FORGET, GETATTR, RENAME and UNLINK. A dentry's
+death follows `__dentry_kill`: `d_iput` (or plain `iput` when the
+production code has no `d_iput`, `AT4_D_IPUT 0`, which is how the first
+red-first run used the same test), the eviction if that was the last
+reference, then `d_release`.
 
 `--scenario path-tokens` (a stage of `both`) runs:
 
@@ -748,23 +754,45 @@ test), the eviction if that was the last reference, then `d_release`.
   the held inode's tokens alone; (2) two live dentries of one inode each
   forget only their own token, the older first; (3) the inode's own grant
   stays when its dentry dies first and goes once with the eviction; (4)
-  `hfs_lookup`'s directory-alias replacement (modelled: `hfs_lookup` and
-  `d_splice_alias` are not run) forgets the old grant once, a second forget
-  finds nothing; (5) a lookup inside `d_iput` (between taking the token and
+  the actual `hfs_lookup` directory-alias branch, with no reader in
+  flight, forgets the replaced grant at once and the alias carries the new
+  token; (5) a lookup inside `d_iput` (between taking the token and
   the `iput`, `at4_iput_hook`) keeps its new token; (6) a lookup after the
   last reference gets a new inode; (7) a rename and (8) an unlink between
   lookups: every held token's FORGET still succeeds. FORGET CALLs equal the
   tokens issued, the session never blocks, and the window and lane end at
   their baseline.
+* `RepeatLookupAlias` (round 2, `PATH_TOKEN_ALIAS`): a directory (made by
+  MKDIR) held as a cwd and walked 60 times; each walk's `hfs_lookup` gets
+  the cwd's dentry back from `d_splice_alias`, so the inode keeps at most
+  its own grant and the cwd's current token. Then the review's race,
+  deterministically: two readers copy the cwd's token T_old with the actual
+  `hfs_dcap_write`, a walk replaces it, the session's worker runs whatever
+  that queued, and only then do the readers send their GETATTRs. Both must
+  succeed; the first reader's `hfs_buf_free` queues nothing, the second's
+  queues FORGET(T_old) once. A reader answered before the next walk holds
+  nothing back. 63 tokens, 63 LOOKUP, 63 FORGET and 3 GETATTR CALLs, window
+  and lane at their baseline. Red first on the round-1 commit `6821514`:
+  the 60 walks pass, then the first reader is answered -13 after the
+  replacement had queued FORGET(T_old).
 
-Mutations, each killed by `RepeatLookupCases`: `hfs_d_iput` without the
-forget (`no_forget`: case 1), the inode's own grant taken (`object_taken`:
-case 3), any token's record taken (`any_token`: case 2 after it was made to
-kill the older dentry first; before, case 3), the record queued without
-leaving the chain (`not_unlinked`: ASan use-after-free, the eviction queues
-it again), and `hfs_dentry_forget` taking the record without queueing it
-(`dentry_noqueue`: case 1). A mutation of `hfs_lookup`'s alias branch itself
-is not reachable here.
+Mutations (round 1, each killed by `RepeatLookupCases`): `hfs_d_iput`
+without the forget (`no_forget`: case 1), the inode's own grant taken
+(`object_taken`: case 3), any token's record taken (`any_token`: case 2
+after it was made to kill the older dentry first; before, case 3), the
+record queued without leaving the chain (`not_unlinked`: ASan
+use-after-free, the eviction queues it again), and `hfs_dentry_forget`
+taking the record without queueing it (`dentry_noqueue`: case 1).
+
+Round 2, on the reader-reference code (`Alias|Cases`), all killed: the
+alias branch without its forget (case 4, and alias round 1 holds 3
+tokens); `hfs_grant_retire` forgetting while readers hold the grant (the
+race: -13); the last reader's drop never queueing the parked record (no
+FORGET after the second `hfs_buf_free`); and the round-1 set redone:
+`d_iput` without the forget (case 1), the object grant taken (case 3;
+alias round 0), any token taken (case 2; alias round 0), the record left
+on the chain (ASan use-after-free; alias round 1) and `hfs_grant_retire`
+never queueing (case 1; alias round 1).
 
 ## Failed bind and slot floor (`w54`)
 
