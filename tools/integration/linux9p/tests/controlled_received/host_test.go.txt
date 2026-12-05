@@ -4818,3 +4818,181 @@ func TestControlledReceivedActualLockProbeProcesses(t *testing.T) {
 		s.peak, 512-s.peak.Slots, after, more.Added, 12+more.Added)
 	s.c.close()
 }
+
+// at4Stats is how often at4's test stats a held-open file: above both the
+// window's 46 tokens and 8r4's figure of about 122 lookups for the lane.
+const at4Stats = 130
+
+// at4Report is PATH_TOKENS' reply (at4_test.inc).
+type at4Report struct {
+	Stats, Err                int
+	Limit                     string
+	PeakTokens                int `json:"peak_tokens"`
+	Tokens, Issued            int
+	WindowUnits               int `json:"window_units"`
+	Requests, Slots, Received int
+	Bytes                     uint64
+}
+
+// at4Budgets are the guest budgets at4 measures on: the harness default
+// (8,192 reservations, so the claim window binds first) and r28's lab
+// budget (1,024 reservations and 256 Received for both mounts), both with
+// zq3's host window of 52.
+var at4Budgets = []struct {
+	name   string
+	budget GuestArtifactBudget
+}{
+	{"default", receivedDefaultBudget},
+	{"r28", GuestArtifactBudget{OrdinaryBytes: 512 << 20, ControlBytes: 512 << 20, Reservations: 1024, Cookies: 4096, Received: 256}},
+}
+
+// TestControlledReceivedActualRepeatLookupTokens is at4's red-first test:
+// a file held open and stat'ed at4Stats times on the actual hfs_lookup_once
+// and inode lifetime code, the real host answering each LOOKUP and FORGET.
+// hfs_d_revalidate returns 0, so each stat is a new LOOKUP and a new PATH
+// token on the same inode. Before at4 each token kept its prepaid FORGET
+// unit and window slot until the inode went, so the stats failed with
+// ENOSPC at the first full limit; the test logs which one and after how
+// many stats. With at4 a walk dentry's death forgets its token
+// (hfs_d_iput): every stat succeeds, the inode holds at most 2 tokens (the
+// open file's grant and the current walk's), every issued token gets
+// exactly one FORGET CALL, and the window and lane end at their baseline.
+func TestControlledReceivedActualRepeatLookupTokens(t *testing.T) {
+	for _, variant := range at4Budgets {
+		t.Run(variant.name, func(t *testing.T) {
+			sourceRigProviderLimits = zq3Providers
+			t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+			r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+			c := startReceivedCarrierBudget(t, r, false, variant.budget)
+			name := hex.EncodeToString([]byte("held"))
+			et4Fixture(t, c, 0, name)
+			since := et4LastCell(c)
+			var got at4Report
+			require(t, json.Unmarshal(c.action("PATH_TOKENS", 0, fmt.Sprintf("%d %s", at4Stats, name), 0), &got))
+			t.Logf("at4 %s: %d of %d stats of a held-open file succeeded; first refusal %d at the %s limit; peak %d PATH tokens on the inode; %+v",
+				variant.name, got.Stats, at4Stats, got.Err, got.Limit, got.PeakTokens, got)
+			if got.Stats != at4Stats || got.Err != 0 {
+				t.Fatalf("stat %d of a held-open file failed %d at the %s limit (%d tokens on the inode)",
+					got.Stats+1, got.Err, got.Limit, got.Tokens)
+			}
+			if got.PeakTokens > 2 {
+				t.Fatalf("the inode held %d PATH tokens at once, want at most 2", got.PeakTokens)
+			}
+			calls := et4Calls(t, c, since)
+			if calls["LOOKUP"] != got.Issued || calls["FORGET"] != got.Issued {
+				t.Fatalf("%d tokens issued, but %d LOOKUP and %d FORGET CALLs", got.Issued, calls["LOOKUP"], calls["FORGET"])
+			}
+			c.close()
+		})
+	}
+}
+
+// TestControlledReceivedActualRepeatLookupCases are at4's negative and
+// interleaving cases (PATH_TOKEN_CASES): a different inode's lookups and
+// eviction leave the held inode's tokens alone; two live dentries of one
+// inode each forget only their own token; the inode's own grant stays
+// until its eviction even when its dentry dies first; the actual hfs_lookup
+// directory-alias branch, with no reader in flight, forgets the replaced
+// grant once (readers: TestControlledReceivedActualRepeatLookupAlias); a lookup inside
+// d_iput keeps its new token while the dying one goes; a lookup after the
+// last reference gets a new inode; and a rename or an unlink between
+// lookups still lets every held token's FORGET succeed. Every issued token
+// gets exactly one FORGET CALL, and the session never blocks.
+func TestControlledReceivedActualRepeatLookupCases(t *testing.T) {
+	sourceRigProviderLimits = zq3Providers
+	t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	held, other, renamed := hex.EncodeToString([]byte("held")), hex.EncodeToString([]byte("other")), hex.EncodeToString([]byte("renamed"))
+	_, getattr := et4Fixture(t, c, 0, held)
+	at4Directory(t, c, getattr, other)
+	since := et4LastCell(c)
+	var got struct{ Issued int }
+	require(t, json.Unmarshal(c.action("PATH_TOKEN_CASES", 0, held+" "+other+" "+renamed, 0), &got))
+	calls := et4Calls(t, c, since)
+	if got.Issued == 0 || calls["FORGET"] != got.Issued {
+		t.Fatalf("%d tokens issued, but %d FORGET CALLs (%v)", got.Issued, calls["FORGET"], calls)
+	}
+	if stat := receivedUnitStats(t, c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	t.Logf("at4 cases: %d tokens issued, %d FORGET CALLs, calls %v", got.Issued, calls["FORGET"], calls)
+	c.close()
+}
+
+// at4Directory makes the directory name (hex) under ROOT, whose GETATTR
+// arguments et4Fixture returned, through the session's REQUEST verb. The
+// guest's hfs_attr_install fixture installs every inode as a regular file;
+// the host's directory is what a LOOKUP or GETATTR of it reaches.
+func at4Directory(t *testing.T, c *receivedCarrier, getattr, name string) {
+	t.Helper()
+	var root struct{ Object guestbridge.Capability }
+	raw, err := hex.DecodeString(getattr)
+	require(t, err)
+	require(t, json.Unmarshal(raw, &root))
+	// receivedResult wants a CREATE's two capabilities; MKDIR has one.
+	var mkdir struct {
+		Payload struct {
+			Status string
+			Result struct {
+				Code         string
+				Capabilities []guestbridge.Capability
+			}
+		}
+	}
+	args := mustRuntimeJSON(t, map[string]any{"parent": root.Object, "name": name, "mode": 0750, "umask": 0})
+	require(t, json.Unmarshal(c.action("REQUEST", 0, "MKDIR "+hex.EncodeToString(args), 0), &mkdir))
+	caps := mkdir.Payload.Result.Capabilities
+	if mkdir.Payload.Status != "TERMINAL" || mkdir.Payload.Result.Code != "OK" || len(caps) != 1 || caps[0].Kind != "PATH" {
+		t.Fatalf("MKDIR result %+v", mkdir)
+	}
+	// Its PATH grant stays on the host: REQUEST's ordinary floor check does
+	// not fit a cleanup-profile FORGET, and no guest inode holds it.
+	c.action("REPLIES_DROP", 0, "", 0)
+	receivedRetireAll(t, c, 0)
+}
+
+// at4AliasRounds is how often PATH_TOKEN_ALIAS walks the cwd again: above
+// the claim window's 46 tokens, so an alias branch that kept the replaced
+// tokens would fail with ENOSPC.
+const at4AliasRounds = 60
+
+// TestControlledReceivedActualRepeatLookupAlias is at4's round-2 test of
+// the actual hfs_lookup directory-alias branch (PATH_TOKEN_ALIAS): a
+// directory in use (a cwd) walked at4AliasRounds times keeps at most 2
+// PATH tokens, and the race of the round-1 review: readers that copied the
+// cwd's token under d_lock before a walk replaced it send it after the
+// replacement's FORGET could have run. Each reader's GETATTR must succeed
+// (the C side aborts on Stale, as the first at4 commit answers), the
+// replaced token's FORGET goes out once, after the last reader; every
+// issued token gets exactly one LOOKUP and one FORGET CALL, and the window
+// and the lane end at their baseline.
+func TestControlledReceivedActualRepeatLookupAlias(t *testing.T) {
+	sourceRigProviderLimits = zq3Providers
+	t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	held, cwd := hex.EncodeToString([]byte("held")), hex.EncodeToString([]byte("cwd"))
+	_, getattr := et4Fixture(t, c, 0, held)
+	at4Directory(t, c, getattr, cwd)
+	since := et4LastCell(c)
+	var got struct {
+		Issued     int
+		PeakTokens int `json:"peak_tokens"`
+		Getattrs   int
+	}
+	require(t, json.Unmarshal(c.action("PATH_TOKEN_ALIAS", 0, fmt.Sprintf("%s %d", cwd, at4AliasRounds), 0), &got))
+	calls := et4Calls(t, c, since)
+	if got.Issued != at4AliasRounds+3 || calls["LOOKUP"] != got.Issued || calls["FORGET"] != got.Issued || calls["GETATTR"] != got.Getattrs {
+		t.Fatalf("%d tokens issued (want %d), but %d LOOKUP, %d FORGET and %d GETATTR CALLs (%v)",
+			got.Issued, at4AliasRounds+3, calls["LOOKUP"], calls["FORGET"], calls["GETATTR"], calls)
+	}
+	if got.PeakTokens > 2 {
+		t.Fatalf("the cwd's inode held %d PATH tokens at once, want at most 2", got.PeakTokens)
+	}
+	if stat := receivedUnitStats(t, c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	t.Logf("at4 alias: %d tokens issued, peak %d, calls %v", got.Issued, got.PeakTokens, calls)
+	c.close()
+}

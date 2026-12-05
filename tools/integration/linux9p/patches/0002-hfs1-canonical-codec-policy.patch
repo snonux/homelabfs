@@ -7,7 +7,7 @@ diff --git a/fs/9p/hfs_protocol.h b/fs/9p/hfs_protocol.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_protocol.h
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,191 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_PROTOCOL_H
 +#define FS_9P_HFS_PROTOCOL_H
@@ -92,11 +92,21 @@ new file mode 100644
 +	u32 count;
 +};
 +
++struct hfs_cap;
++
 +struct hfs_buf {
 +	char *data;
 +	u32 len;
 +	u32 cap;
 +	int error;
++	/* at4: dentry grants this buffer copied (hfs_dcap_write), each with an
++	 * in-flight reader reference. hfs_buf_free drops them through
++	 * @grant_put (hfs_inode.c's hfs_grant_put): every reader frees its
++	 * arguments after hfs_call returned, so after the host answered the
++	 * request, or it failed numbered or never went out.
++	 */
++	void (*grant_put)(struct hfs_cap *grant);
++	struct hfs_cap *grants[2];
 +};
 +
 +int hfs_json_parse(const void *data, u32 len, struct hfs_json **out);
@@ -193,7 +203,7 @@ diff --git a/fs/9p/hfs_protocol.c b/fs/9p/hfs_protocol.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_protocol.c
-@@ -0,0 +1,1842 @@
+@@ -0,0 +1,1848 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Bounded canonical retained-9p wire codec. Schema validation is the caller's.
 + */
@@ -689,9 +699,15 @@ new file mode 100644
 +
 +void hfs_buf_free(struct hfs_buf *buf)
 +{
++	u32 i;
++
 +	if (!buf)
 +		return;
 +	kvfree(buf->data);
++	/* at4: the reader references hfs_dcap_write took (hfs_protocol.h). */
++	for (i = 0; i < ARRAY_SIZE(buf->grants); i++)
++		if (buf->grants[i])
++			buf->grant_put(buf->grants[i]);
 +	memset(buf, 0, sizeof(*buf));
 +}
 +

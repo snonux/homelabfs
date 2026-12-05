@@ -28,7 +28,18 @@ struct file_operations { int unused; };
 const struct inode_operations hfs_dir_iops,hfs_file_iops,hfs_symlink_iops;
 const struct file_operations hfs_file_fops,hfs_dir_fops;
 struct qstr { const unsigned char *name; u32 len; };
-struct dentry { struct qstr d_name; struct dentry *d_parent; struct hfs_cap *cap; };
+/* at4: d_fsdata (the dentry's own PATH grant), d_lock, d_inode and d_op are
+ * what the actual dentry code reads and writes (dentry.inc: hfs_d_iput,
+ * hfs_lookup, at4_dcap_write); cap is the parent grant this file's
+ * hfs_dcap_write fixture writes. */
+struct dentry;
+struct dentry_operations {
+ int (*d_revalidate)(struct dentry *,unsigned int);
+ void (*d_iput)(struct dentry *,struct inode *);
+ void (*d_release)(struct dentry *);
+};
+struct dentry { struct qstr d_name; struct dentry *d_parent; struct hfs_cap *cap; void *d_fsdata; spinlock_t d_lock;
+ struct inode *d_inode; const struct dentry_operations *d_op; };
 static inline unsigned long full_name_hash(const void *salt,const unsigned char *name,unsigned int len) {
  unsigned long hash=0;(void)salt;while(len--)hash=hash*31+*name++;return hash;
 }

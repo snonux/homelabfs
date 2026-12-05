@@ -262,8 +262,15 @@ def main():
         hfs_h = inputs['fs/9p/hfs.h']
         start = hfs_h.index('struct hfs_forget {')
         source.append(hfs_h[start:hfs_h.index('\n};', start) + 3])
+        # at4: hfs_inode_unlink_forget, between hfs_inode_link_forget and
+        # hfs_inode_get_fail, is left out (only hfs_dentry_forget, also left
+        # out, calls it), as are the grant reader references (hfs_grant_*);
+        # eviction queues through hfs_forget_queue, which
+        # is taken alone.
         for first, last in (('struct hfs_inode_seed {', '\nstatic int hfs_test_inode('),
-                            ('static void hfs_inode_link_forget(', '\nstruct inode *hfs_inode_get('),
+                            ('static void hfs_inode_link_forget(', '\n/* at4: takes the forget record'),
+                            ('static void hfs_inode_get_fail(', '\nstruct inode *hfs_inode_get('),
+                            ('static void hfs_forget_queue(', '\n/* at4: drops one reader reference'),
                             ('static void hfs_evict_inode(', '\nstatic int hfs_d_revalidate(')):
             start = inode.index(first)
             source.append(inode[start:inode.index(last, start)])

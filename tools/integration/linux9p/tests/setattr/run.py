@@ -6,7 +6,8 @@ zq3-r18 R18-1: every chown/fchown of a regular file carries ATTR_KILL_* bits
 (chown_common, fs/open.c), and hfs_setattr refused them with EOPNOTSUPP before
 any RPC. The production setattr functions (kill-bit handling, support check,
 both argument writers, hfs_setattr itself), the dentry attach helper with
-hfs_dops and its callbacks, hfs_dcap_write, hfs_cap_write, hfs_cap_free and
+hfs_dops and its callbacks, hfs_dcap_write (with at4's grant reader
+references, hfs_grant_put and hfs_grant_detach), hfs_cap_write, hfs_cap_free and
 hfs_args_init are copied verbatim from the owned source tree, together with
 the ATTR_* values of include/linux/fs.h. The JSON buffer and parser are the
 real hfs_protocol.c. test.c models the VFS callers (chown_common, do_truncate,
@@ -113,7 +114,12 @@ def extract(source, output, build):
                                         'hfs_args_init', 'hfs_cap_write', 'hfs_cap_free')))
     start = inode.index('static int hfs_d_revalidate(')
     dops = inode[start:inode.index('\n};\n', start) + 4]
-    (output / 'dentry.inc').write_text(build.function(inode, 'hfs_dcap_write') + dops +
+    # at4: hfs_dcap_write takes a reader reference on a dentry grant, which
+    # hfs_buf_free drops (hfs_grant_put); a dentry lets its grant go through
+    # hfs_grant_detach.
+    grants = 'static DEFINE_SPINLOCK(hfs_grant_lock);\n' + ''.join(
+        build.function(inode, name) for name in ('hfs_grant_put', 'hfs_grant_detach'))
+    (output / 'dentry.inc').write_text(grants + build.function(inode, 'hfs_dcap_write') + dops +
                                        build.function(inode, 'hfs_dentry_attach'))
     (output / 'fdattr.inc').write_text(fdattr(header, inode, build))
     kill = re.search(r'^#define HFS_ATTR_KILL .*$', inode, re.M).group(0)

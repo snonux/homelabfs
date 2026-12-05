@@ -105,6 +105,8 @@ extern void primitive_mutex_lock(struct mutex *);
 extern void primitive_after_mutex_unlock(struct mutex *);
 #define mutex_unlock(m) do { assert(!pthread_mutex_unlock(&(m)->native)); primitive_after_mutex_unlock(m); } while(0)
 #define spin_lock_init(m) assert(!pthread_mutex_init(m,NULL))
+/* at4: hfs_inode.c's hfs_grant_lock. */
+#define DEFINE_SPINLOCK(name) spinlock_t name = PTHREAD_MUTEX_INITIALIZER
 #define spin_lock(m) assert(!pthread_mutex_lock(m))
 #define spin_unlock(m) assert(!pthread_mutex_unlock(m))
 #define spin_lock_irqsave(m,f) ((void)(f),spin_lock(m))

@@ -56,8 +56,12 @@ def main():
     # hfs_inode_get_fail (ie4) sits between the link helper and
     # hfs_inode_get; it needs the VFS inode-seed machinery, so the slice ends
     # before it and this test keeps exercising only link/forget/evict.
-    for start, end in [('static void hfs_inode_link_forget(', '\nstatic void hfs_inode_get_fail('),
-                       ('static void hfs_forget_work(', '\nstatic int hfs_d_revalidate(')]:
+    # at4: hfs_inode_unlink_forget and hfs_dentry_forget (the dentry-death
+    # forget) and the grant reader references (hfs_grant_*) are left out;
+    # eviction's hfs_forget_queue stays in.
+    for start, end in [('static void hfs_inode_link_forget(', '\n/* at4: takes the forget record'),
+                       ('static void hfs_forget_work(', '\n/* at4: drops one reader reference'),
+                       ('static void hfs_evict_inode(', '\nstatic int hfs_d_revalidate(')]:
         offset = inode.index(start)
         inode_parts.append(inode[offset:inode.index(end, offset)])
     (output / 'inode.inc').write_text('\n'.join(inode_parts))

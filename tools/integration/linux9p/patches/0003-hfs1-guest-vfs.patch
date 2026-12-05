@@ -112,7 +112,7 @@ diff --git a/fs/9p/hfs.h b/fs/9p/hfs.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs.h
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,677 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_H
 +#define FS_9P_HFS_H
@@ -273,6 +273,14 @@ new file mode 100644
 +	u8 token[32];
 +	u8 credential_hash[32];
 +	u8 ancestors_hash[32];
++	/* at4: used only on a dentry's own grant (d_fsdata), under
++	 * hfs_inode.c's hfs_grant_lock: its in-flight copies (hfs_dcap_write),
++	 * whether its dentry let it go (then the last copy frees it), and its
++	 * retired forget record, queued when the last copy is dropped.
++	 */
++	unsigned int readers;
++	bool detached;
++	struct hfs_forget *retired;
 +};
 +
 +struct hfs_cred {
@@ -609,6 +617,12 @@ new file mode 100644
 +	bool view_mmapped;
 +	struct inode inode;
 +	struct hfs_cap *object;
++	/* The forget chain, under i_lock: object's record (the first lookup's)
++	 * until eviction, and one record per other PATH token, taken off by
++	 * hfs_d_iput when its dentry dies or by hfs_lookup's alias branch
++	 * when its grant is replaced (at4), then retired onto that grant
++	 * until its in-flight copies are answered (hfs_grant_retire).
++	 */
 +	struct hfs_forget *forget;
 +};
 +
@@ -5387,7 +5401,7 @@ diff --git a/fs/9p/hfs_inode.c b/fs/9p/hfs_inode.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_inode.c
-@@ -0,0 +1,1769 @@
+@@ -0,0 +1,1956 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Authoritative retained-9p attributes and namespace VFS operations. */
 +#include <linux/magic.h>
@@ -5400,10 +5414,42 @@ new file mode 100644
 +#include <linux/user_namespace.h>
 +#include "hfs.h"
 +
++/* at4 review round 1: a reader copies a dentry's own path grant (d_fsdata)
++ * under d_lock (hfs_dcap_write) and sends it after the lock is gone, while
++ * hfs_lookup's directory-alias branch may replace that grant meanwhile.
++ * Each copy therefore holds a reader reference (grant->readers, under
++ * hfs_grant_lock, which nests inside d_lock), dropped by hfs_buf_free after
++ * the request was answered, or failed numbered or unsent. A replaced or
++ * dying grant's forget record is retired onto the grant while readers hold
++ * it (hfs_grant_retire), and the last reader's drop queues its FORGET
++ * (hfs_grant_put): the FORGET is numbered after every request that sent
++ * the token, and queued exactly once, by the retirement or the last drop,
++ * whichever comes last. The grant itself is freed by the last of its
++ * dentry letting it go (hfs_grant_detach) and its last reader.
++ */
++static DEFINE_SPINLOCK(hfs_grant_lock);
++static void hfs_grant_put(struct hfs_cap *grant);
++
++/* Writes the dentry's grant, or the inode's own (which lives until
++ * eviction, so a reader that pins the dentry needs no reference on it).
++ * A request names at most two dentries (LINK, RENAME).
++ */
 +void hfs_dcap_write(struct hfs_buf *buf, struct dentry *dentry)
 +{
++	struct hfs_cap *grant;
++	u32 slot;
++
 +	spin_lock(&dentry->d_lock);
-+	hfs_cap_write(buf, dentry->d_fsdata ?: HFS_I(d_inode(dentry))->object);
++	grant = dentry->d_fsdata;
++	hfs_cap_write(buf, grant ?: HFS_I(d_inode(dentry))->object);
++	slot = buf->grants[0] ? 1 : 0;
++	if (grant && !WARN_ON_ONCE(buf->grants[slot])) {
++		spin_lock(&hfs_grant_lock);
++		grant->readers++;
++		spin_unlock(&hfs_grant_lock);
++		buf->grants[slot] = grant;
++		buf->grant_put = hfs_grant_put;
++	}
 +	spin_unlock(&dentry->d_lock);
 +}
 +
@@ -5643,21 +5689,56 @@ new file mode 100644
 +	return 0;
 +}
 +
-+/* The inode owns every issued path token until all its dentry aliases die. */
++/* The inode's forget chain holds every issued path token until its last
++ * local holder goes (at4): the inode's own grant (HFS_I(inode)->object, the
++ * first lookup's) until eviction, any other token until the dentry carrying
++ * it dies (hfs_d_iput) or loses it to an alias replacement (hfs_lookup);
++ * off the chain, its FORGET then waits for the readers still sending a copy
++ * of it (hfs_grant_retire, hfs_grant_put).
++ * The session is set before the record is reachable from the chain, so a
++ * concurrent hfs_inode_unlink_forget never finds a record without one.
++ */
 +static void hfs_inode_link_forget(struct inode *inode,
 +				  struct hfs_forget *forget,
 +				  struct hfs_session *session)
 +{
++	forget->session = session;
 +	spin_lock(&inode->i_lock);
 +	if (forget != HFS_I(inode)->forget) {
 +		forget->next = HFS_I(inode)->forget;
 +		HFS_I(inode)->forget = forget;
 +	}
 +	spin_unlock(&inode->i_lock);
-+	forget->session = session;
 +	mutex_lock(&session->lock);
 +	list_add_tail(&forget->list, &session->forgets);
 +	mutex_unlock(&session->lock);
++}
++
++/* at4: takes the forget record of the PATH token @token off @inode's chain,
++ * or returns NULL. The inode's own grant (HFS_I(inode)->object) is never
++ * taken: GETATTR and the other inode calls still send it, so it stays until
++ * eviction. Each token has one record (FORGET count 1, never aggregated:
++ * Retained-9p-protocol.md), and a record off the chain is invisible to
++ * hfs_evict_inode, so the caller that takes it retires it
++ * (hfs_grant_retire), which queues its only FORGET.
++ */
++static struct hfs_forget *hfs_inode_unlink_forget(struct inode *inode,
++						  const u8 *token)
++{
++	struct hfs_forget **link, *forget = NULL;
++
++	spin_lock(&inode->i_lock);
++	for (link = &HFS_I(inode)->forget; *link; link = &(*link)->next) {
++		if (!(*link)->count || (*link)->cap == HFS_I(inode)->object ||
++		    memcmp((*link)->cap->token, token, sizeof((*link)->cap->token)))
++			continue;
++		forget = *link;
++		*link = forget->next;
++		forget->next = NULL;
++		break;
++	}
++	spin_unlock(&inode->i_lock);
++	return forget;
 +}
 +
 +/* hfs_inode_get after its attributes were not installed. Normally the seed
@@ -5838,6 +5919,85 @@ new file mode 100644
 +	kfree(forget);
 +}
 +
++/* Queues a linked record's FORGET on the session's control worker, with
++ * its unit (et4). Process context: eviction, d_iput, hfs_lookup or a
++ * reader's hfs_buf_free (at4: hfs_grant_put).
++ */
++static void hfs_forget_queue(struct hfs_forget *forget)
++{
++	INIT_WORK(&forget->work, hfs_forget_work);
++	queue_work(forget->session->control, &forget->work);
++}
++
++/* at4: drops one reader reference (hfs_dcap_write's, through
++ * hfs_buf_free). The last one queues the grant's retired FORGET, if any,
++ * and frees a grant its dentry already let go.
++ */
++static void hfs_grant_put(struct hfs_cap *grant)
++{
++	struct hfs_forget *forget = NULL;
++	bool release;
++
++	spin_lock(&hfs_grant_lock);
++	if (!--grant->readers) {
++		forget = grant->retired;
++		grant->retired = NULL;
++	}
++	release = !grant->readers && grant->detached;
++	spin_unlock(&hfs_grant_lock);
++	if (forget)
++		hfs_forget_queue(forget);
++	if (release)
++		hfs_cap_free(grant);
++}
++
++/* at4: @forget, already off its inode's chain, is the record of @grant's
++ * token. Its FORGET is queued now, or by the last reader still sending a
++ * copy of the token (hfs_grant_put). A grant retires at most once: when
++ * its dentry loses it to an alias replacement or loses its inode.
++ */
++static void hfs_grant_retire(struct hfs_cap *grant, struct hfs_forget *forget)
++{
++	spin_lock(&hfs_grant_lock);
++	WARN_ON_ONCE(grant->retired);
++	if (grant->readers) {
++		grant->retired = forget;
++		forget = NULL;
++	}
++	spin_unlock(&hfs_grant_lock);
++	if (forget)
++		hfs_forget_queue(forget);
++}
++
++/* at4: a dentry lets its grant go (d_release, or a replaced grant); it is
++ * freed now unless readers still hold it, then by the last of them.
++ */
++static void hfs_grant_detach(struct hfs_cap *grant)
++{
++	bool release;
++
++	if (!grant)
++		return;
++	spin_lock(&hfs_grant_lock);
++	grant->detached = true;
++	release = !grant->readers;
++	spin_unlock(&hfs_grant_lock);
++	if (release)
++		hfs_cap_free(grant);
++}
++
++/* at4: the dentry carrying @grant let its token go; FORGET it once its
++ * in-flight copies are answered (hfs_grant_retire), unless it is the
++ * inode's own grant or already taken.
++ */
++static void hfs_dentry_forget(struct inode *inode, struct hfs_cap *grant)
++{
++	struct hfs_forget *forget = hfs_inode_unlink_forget(inode, grant->token);
++
++	if (forget)
++		hfs_grant_retire(grant, forget);
++}
++
 +static void hfs_evict_inode(struct inode *inode)
 +{
 +	struct hfs_forget *forget = HFS_I(inode)->forget;
@@ -5868,8 +6028,7 @@ new file mode 100644
 +			forget->unit = NULL;
 +			kfree(forget);
 +		} else {
-+			INIT_WORK(&forget->work, hfs_forget_work);
-+			queue_work(forget->session->control, &forget->work);
++			hfs_forget_queue(forget);
 +		}
 +		forget = next;
 +	}
@@ -5889,13 +6048,46 @@ new file mode 100644
 +	return flags & LOOKUP_RCU ? -ECHILD : 0;
 +}
 +
++/* at4: a positive dentry loses its inode (__dentry_kill, or d_delete after
++ * unlink). Because hfs_d_revalidate returns 0, every walk LOOKUPs again and
++ * gets a new PATH token, which hfs_inode_get chains on the inode. While the
++ * inode stays in use (an open file, a cwd), those tokens used to stay until
++ * eviction, each holding its prepaid FORGET unit and claim-window slot (et4),
++ * so repeated stats of an open file filled the window or the lane. The token
++ * this dentry carries is held by no other dentry (alias replacement moves a
++ * grant to the alias, never copies it to a second dentry), only by readers'
++ * in-flight copies (hfs_dcap_write), so it is retired here, before the
++ * inode reference goes: forgotten at once, or by the last such reader
++ * (hfs_grant_retire). A reader pins the dentry it copied from, so normally
++ * none is left here. The inode's own grant stays until eviction
++ * (hfs_inode_unlink_forget). An inode thus holds its own grant, one token
++ * per live dentry and the tokens still in flight. VFS locks are dropped
++ * before ->d_iput, which may sleep like iput. Nothing else writes d_fsdata
++ * of a dentry here: it is off the inode's alias list, and d_delete runs
++ * under the parent's i_rwsem; the grant stays the dentry's until
++ * hfs_d_release.
++ */
++static void hfs_d_iput(struct dentry *dentry, struct inode *inode)
++{
++	struct hfs_cap *grant;
++
++	spin_lock(&dentry->d_lock);
++	grant = dentry->d_fsdata;
++	spin_unlock(&dentry->d_lock);
++	if (grant)
++		hfs_dentry_forget(inode, grant);
++	iput(inode);
++}
++
++/* The dentry lets its grant go; readers still sending a copy keep it. */
 +static void hfs_d_release(struct dentry *dentry)
 +{
-+	hfs_cap_free(dentry->d_fsdata);
++	hfs_grant_detach(dentry->d_fsdata);
 +}
 +
 +static const struct dentry_operations hfs_dops = {
 +	.d_revalidate = hfs_d_revalidate,
++	.d_iput = hfs_d_iput,
 +	.d_release = hfs_d_release,
 +};
 +
@@ -5906,9 +6098,9 @@ new file mode 100644
 + * CREATE that lost to EEXIST; d_set_d_op WARNs (fs/dcache.c) on a dentry that
 + * already has them, which tainted every guest since tz3. Operations other
 + * than hfs_dops are never expected and WARN once. A grant this replaces is
-+ * freed; it is NULL on those paths, since the dentry was negative and
-+ * hfs_d_revalidate makes every walk look up a fresh dentry. Readers copy the
-+ * grant under d_lock (hfs_dcap_write).
++ * let go (hfs_grant_detach); it is NULL on those paths, since the dentry
++ * was negative and hfs_d_revalidate makes every walk look up a fresh
++ * dentry. Readers copy the grant under d_lock (hfs_dcap_write).
 + */
 +static void hfs_dentry_attach(struct dentry *dentry, struct hfs_cap *cap)
 +{
@@ -5922,7 +6114,7 @@ new file mode 100644
 +	previous = dentry->d_fsdata;
 +	dentry->d_fsdata = cap;
 +	spin_unlock(&dentry->d_lock);
-+	hfs_cap_free(previous);
++	hfs_grant_detach(previous);
 +}
 +
 +static int hfs_refresh_once(struct inode *inode)
@@ -6063,13 +6255,22 @@ new file mode 100644
 +	if (alias) {
 +		struct hfs_cap *previous;
 +
-+		/* Replace the alias's path grant while readers copy under d_lock. */
++		/* Replace the alias's path grant while readers copy under d_lock.
++		 * at4: the alias in use (a cwd, the parent of an open file, a
++		 * concurrent walk) was the old grant's only dentry, but readers
++		 * may still be sending copies of it. Unless it is the inode's
++		 * own grant, its token is retired: forgotten now, or by the
++		 * last of those readers once the host has seen its request
++		 * (hfs_grant_retire), never deferred to the alias's death.
++		 */
 +		dentry->d_fsdata = NULL;
 +		spin_lock(&alias->d_lock);
 +		previous = alias->d_fsdata;
 +		alias->d_fsdata = cap;
 +		spin_unlock(&alias->d_lock);
-+		hfs_cap_free(previous);
++		if (previous)
++			hfs_dentry_forget(d_inode(alias), previous);
++		hfs_grant_detach(previous);
 +	}
 +	return alias;
 +}
