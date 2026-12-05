@@ -392,6 +392,28 @@ Within one sample the walk can still
 miss a file renamed into a directory it has already passed; the guard
 samples repeatedly.
 
+Guard memory rule change (4u4, Paul's decision 2026-12-05): in every
+sample, the guard counts free pages (`vm.stats.vm.v_free_count` × page size)
+**plus reclaimable ZFS ARC** against the unchanged 3 GiB + 512 MiB floor
+(the 3 GiB nonbuilder host reserve plus the 512 MiB builder bound).
+Reclaimable ARC is `kstat.zfs.misc.arcstats.size` −
+`kstat.zfs.misc.arcstats.c_min`, clamped at 0, because FreeBSD shrinks the
+ARC under pressure down to `c_min`. All five values come from one
+`sysctl -i -e` call; when ZFS is not loaded both ARC OIDs are absent and
+reclaimable ARC is 0; one ARC OID without the other, a missing page OID or
+any non-decimal value is refused. Inactive pages are recorded, never
+counted. Before 4u4 free pages alone had to cover the floor: on f3 the
+9.8 GB ARC takes free pages within a second of any write, so r29's guarded
+exporter build was refused twice and once stopped 1.7 s into copying the
+366 MB archive (free 4.42 → 3.52 → 3.17 GiB). Each sample's
+`physical_observation` and, for a memory refusal, the receipt's
+`memory_refusal` record `free_pages`, `inactive_pages`, `arc_size`,
+`arc_c_min`, `reclaimable_arc_bytes` and the counted total
+`counted_free_bytes`. The recipe is now
+`e8d1b04e9fad67d70ec50a0fadd63f04a064c0d7c38cdc1ebefb6f46004f0193`; as
+with 7e4, `assemble.py` refuses a candidate that reuses a native build bound
+to `34ddf37c…`, so the next exporter build must run under the new hash.
+
 `proposal.py --physical-bytes N` emits inert memory arithmetic. Adding
 `--package ABS --operator-public HEX` pins the actual component artifacts to an
 inert installation envelope, with proposed time/disk limits and a private host

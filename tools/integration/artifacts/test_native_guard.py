@@ -165,5 +165,131 @@ class AllocatedRaceTests(unittest.TestCase):
                 native_guard.allocated(self.root)
 
 
+PAGE = 4096
+FLOOR_PAGES = (3 * native_guard.GIB + 512 * native_guard.MIB) // PAGE
+ARC_SIZE = 'kstat.zfs.misc.arcstats.size'
+ARC_C_MIN = 'kstat.zfs.misc.arcstats.c_min'
+
+
+class FakeSysctl:
+    """FreeBSD sysctl(8) stand-in honouring -n, -e and -i.
+
+    Without -i an unknown OID makes the real tool exit 1 after printing the
+    known ones; with -i it is silently left out (sysctl(8), FreeBSD 15.1).
+    """
+
+    def __init__(self, values):
+        self.values, self.calls = values, []
+
+    def __call__(self, argv, text, timeout):
+        self.calls.append(argv)
+        assert argv[0] == '/sbin/sysctl' and text and timeout
+        flags = set(''.join(word[1:] for word in argv[1:] if word.startswith('-')))
+        lines, missing = [], False
+        for name in (word for word in argv[1:] if not word.startswith('-')):
+            if name not in self.values:
+                missing = True
+            elif 'n' in flags:
+                lines.append(self.values[name])
+            else:
+                lines.append(name + ('=' if 'e' in flags else ': ') + self.values[name])
+        output = ''.join(line + '\n' for line in lines)
+        if missing and 'i' not in flags:
+            raise subprocess.CalledProcessError(1, argv, output)
+        return output
+
+
+class MemoryFloorTests(unittest.TestCase):
+    """4u4: free pages plus reclaimable ZFS ARC count against the 3.5 GiB floor."""
+
+    def observe(self, free, arc=None, page=PAGE, inactive=1000):
+        values = {'hw.pagesize': str(page), 'vm.stats.vm.v_free_count': str(free),
+                  'vm.stats.vm.v_inactive_count': str(inactive)}
+        if arc is not None:
+            values[ARC_SIZE], values[ARC_C_MIN] = map(str, arc)
+        return self.observe_raw(values)
+
+    def observe_raw(self, values):
+        fake = FakeSysctl(values)
+        with mock.patch.object(native_guard.subprocess, 'check_output', fake):
+            result = native_guard.memory_observation()
+        # One sysctl call reads the page counts and both ARC values together.
+        self.assertEqual(len(fake.calls), 1)
+        return result
+
+    def test_reclaimable_arc_lifts_low_free_pages_over_floor(self):
+        # r29: free fell to 3.17 GiB within a second of copying the archive
+        # while the ARC held 9.8 GB; all of it above c_min is reclaimable.
+        free = FLOOR_PAGES - 90000
+        result = self.observe(free, (9_800_000_000, 1_000_000_000), inactive=7)
+        self.assertEqual(result['free_pages'], free)
+        self.assertEqual(result['inactive_pages'], 7)
+        self.assertEqual(result['arc_size'], 9_800_000_000)
+        self.assertEqual(result['arc_c_min'], 1_000_000_000)
+        self.assertEqual(result['reclaimable_arc_bytes'], 8_800_000_000)
+        self.assertEqual(result['counted_free_bytes'], free * PAGE + 8_800_000_000)
+        self.assertEqual(result['physical_free_bytes'], free * PAGE)
+        self.assertEqual(result['free_plus_inactive_bytes'], (free + 7) * PAGE)
+
+    def test_free_plus_reclaimable_arc_exactly_at_floor_passes(self):
+        short = 90000 * PAGE
+        result = self.observe(FLOOR_PAGES - 90000, (5 * native_guard.GIB + short, 5 * native_guard.GIB))
+        self.assertEqual(result['counted_free_bytes'], FLOOR_PAGES * PAGE)
+
+    def test_free_plus_reclaimable_arc_below_floor_refuses(self):
+        short = 90000 * PAGE
+        with self.assertRaisesRegex(ValueError, 'below3GiB\\+512MiB') as caught:
+            self.observe(FLOOR_PAGES - 90000, (5 * native_guard.GIB + short - 1, 5 * native_guard.GIB))
+        evidence = caught.exception.observation
+        self.assertEqual(evidence['reclaimable_arc_bytes'], short - 1)
+        self.assertEqual(evidence['counted_free_bytes'], FLOOR_PAGES * PAGE - 1)
+        self.assertIn('counted_free_bytes', str(caught.exception))
+
+    def test_c_min_above_size_clamps_reclaimable_to_zero(self):
+        result = self.observe(FLOOR_PAGES, (1_000_000_000, 2_000_000_000))
+        self.assertEqual(result['reclaimable_arc_bytes'], 0)
+        self.assertEqual(result['counted_free_bytes'], FLOOR_PAGES * PAGE)
+        with self.assertRaisesRegex(ValueError, 'below3GiB\\+512MiB') as caught:
+            self.observe(FLOOR_PAGES - 1, (1_000_000_000, 2_000_000_000))
+        self.assertEqual(caught.exception.observation['reclaimable_arc_bytes'], 0)
+
+    def test_missing_arc_sysctls_count_no_arc(self):
+        # ZFS not loaded: both kstat OIDs are unknown, so nothing is reclaimable.
+        result = self.observe(FLOOR_PAGES)
+        self.assertIsNone(result['arc_size'])
+        self.assertIsNone(result['arc_c_min'])
+        self.assertEqual(result['reclaimable_arc_bytes'], 0)
+        self.assertEqual(result['counted_free_bytes'], FLOOR_PAGES * PAGE)
+        with self.assertRaisesRegex(ValueError, 'below3GiB\\+512MiB') as caught:
+            self.observe(FLOOR_PAGES - 1)
+        self.assertIsNone(caught.exception.observation['arc_size'])
+
+    def test_half_present_arc_sysctls_are_refused(self):
+        for name in (ARC_SIZE, ARC_C_MIN):
+            values = {'hw.pagesize': '4096', 'vm.stats.vm.v_free_count': str(FLOOR_PAGES * 4),
+                      'vm.stats.vm.v_inactive_count': '1', name: '1000'}
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'ARC observation'):
+                self.observe_raw(values)
+
+    def test_missing_page_counts_are_refused(self):
+        values = {'hw.pagesize': '4096', 'vm.stats.vm.v_free_count': str(FLOOR_PAGES * 4),
+                  ARC_SIZE: '1', ARC_C_MIN: '1'}
+        with self.assertRaisesRegex(ValueError, 'memory observation shape'):
+            self.observe_raw(values)
+
+    def test_malformed_values_are_refused(self):
+        good = {'hw.pagesize': '4096', 'vm.stats.vm.v_free_count': str(FLOOR_PAGES * 4),
+                'vm.stats.vm.v_inactive_count': '1', ARC_SIZE: '9800000000', ARC_C_MIN: '1000'}
+        for name in good:
+            for bad in ('', 'x12', '-5', '1.5', '12 ', '²'):
+                values = dict(good, **{name: bad})
+                with self.subTest(name=name, value=bad), self.assertRaisesRegex(ValueError, 'memory observation shape'):
+                    self.observe_raw(values)
+
+    def test_other_page_size_still_refused(self):
+        with self.assertRaisesRegex(ValueError, 'page size'):
+            self.observe(FLOOR_PAGES * 4, (9_800_000_000, 1000), page=8192)
+
+
 if __name__ == '__main__':
     unittest.main()
