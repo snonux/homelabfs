@@ -503,14 +503,15 @@ func (p *advanceReplay) sticky(leaf guestbridge.Capability) {
 // RELEASE recalls), and the lineage budget is not reached between the
 // CALL_CONFLICT recalls that move both fences. The guest views keep the
 // mount roots, the root fds and the leaf fd registered throughout, so the
-// advances also show that tj4's rule lets such a mount ask (uj4).
+// advances also show that tj4's rule lets such a mount ask (uj4). Both runs
+// are shared with the other T1 replay tests (sharedPreVJ4Replay).
 func TestZQ3AdvanceRemovesExpectedTargetRecalls(t *testing.T) {
 	t.Parallel()
-	before := (&advanceReplay{r: preVJ4Rig(t)}).run()
-	withAdvance := &advanceReplay{r: preVJ4Rig(t), advance: true}
-	after := withAdvance.run()
-	t.Logf("T1 credentials recalls: without advance %v, with advance %v (%d advances, %v sent)", before, after, withAdvance.r.advances(), withAdvance.sent)
-	for _, problem := range advanceVerdict(before, after, withAdvance.r.advances()) {
+	before := sharedPreVJ4Replay(t, false).kinds
+	withAdvance := sharedPreVJ4Replay(t, true)
+	after := withAdvance.kinds
+	t.Logf("T1 credentials recalls: without advance %v, with advance %v (%d advances, %v sent)", before, after, withAdvance.advances, withAdvance.sent)
+	for _, problem := range advanceVerdict(before, after, withAdvance.advances) {
 		t.Error(problem)
 	}
 }
@@ -543,9 +544,12 @@ func advanceVerdict(before, after map[string]int, advances uint64) []string {
 // EXPECTED_TARGET recalls and advanceVerdict must fail, as the lab run did.
 // A mount whose view holds an mmapped inode never sends advance under tj4's
 // rule either; the other mount still does.
+//
+// The baseline is the shared pre-vj4 replay without advance
+// (sharedPreVJ4Replay).
 func TestZQ3AdvanceReplayDetectsNonCachelessGuest(t *testing.T) {
 	t.Parallel()
-	baseline := (&advanceReplay{r: preVJ4Rig(t)}).run()
+	baseline := sharedPreVJ4Replay(t, false).kinds
 	r20 := &advanceReplay{r: preVJ4Rig(t), advance: true, rule: guestviewmodel.CachelessR20}
 	after := r20.run()
 	t.Logf("r20 rule: recalls %v, %d advances, %v sent", after, r20.r.advances(), r20.sent)

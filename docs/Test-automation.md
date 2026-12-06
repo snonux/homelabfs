@@ -63,4 +63,22 @@ together took about 37 min, so race runs of that package need a larger
 `-timeout`. A package timeout skips test cleanup, so it can leave fixture
 directories under `$TMPDIR`.
 
+Since task 0u4 the package sizes itself under `-race` (`raceSized` in
+`internal/viewcontrol/race_sizing_test.go`; `HFS_RACE_FULL=1` restores the
+full sizes). Its cost is CPU, not output (the whole package logs about
+26 KB): the race detector instruments the real provider, bridge, service
+and controller stack. `TestZQ3RunWorkloadFitsLifetimeBounds`, a fixed-size
+zq3 run whose margins need the whole run, skips under `-race` (600 s on its
+own) and still runs in plain `go test`. `TestZQ3LeaseCyclesRecycleViewIdentities`
+runs its `-short` size (120 cycles), which its own "run too small" check
+still holds past both old walls. The test shims compare facts with a
+`reflect.DeepEqual` fast path before the canonical JSON round trip, and the
+two pre-vj4 T1 replays that several tests share run once per binary.
+Measured 2026-12-06, `GOMAXPROCS=4 go test -race -p 1`: the package took
+673 s (was about 1680 s: the zq3 tests alone 1106 s plus 571 s for the
+rest); without `-race` 176 s. Under host load it can still pass 10 min, so
+race runs keep `-timeout 55m`. `internal/controlledruntime` and
+`internal/controlledvalidation` also exceed the default 10 min under `-race`
+on a loaded host and are not resized.
+
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.

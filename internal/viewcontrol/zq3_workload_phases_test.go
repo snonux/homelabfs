@@ -467,6 +467,14 @@ func TestZQ3RunWorkloadFitsLifetimeBounds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("drives about 1300 CALLs through the real daemon stack")
 	}
+	// The run is the committed zq3 run, fixed in size: its margins compare
+	// the whole run's need with the spec's bounds, so a smaller run would
+	// pass trivially. Under -race it took 600 s on its own (983 s beside the
+	// package's other workloads, task 0u4), longer than the whole package
+	// may take, so it runs in plain go test only (HFS_RACE_FULL=1 forces it).
+	if raceSized() {
+		t.Skip("fixed-size zq3 run: 600 s under -race; runs without -race (HFS_RACE_FULL=1 forces it)")
+	}
 	// One of the package's four long, fsync-bound workloads: they run in
 	// parallel so the package stays well inside go test -timeout 20m on a
 	// loaded host, where it took 24 min serially (i84). Each owns its rig.

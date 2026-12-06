@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -110,8 +111,20 @@ type viewReply struct {
 	Entry                 json.RawMessage
 }
 
+// sameFact is the primitive shims' exact comparison: equal's canonical JSON
+// identity, with a reflect.DeepEqual fast path. Deeply equal values of one
+// type marshal to the same canonical bytes, so the answer is equal's; only
+// values that differ in Go pay the canonical round trip, which still accepts
+// ones that differ only where JSON cannot see it. Before task 0u4 every
+// enrollment, provider and credential check round-tripped both sides
+// through JSON twice: 10-25% of the package's -race CPU (the enrollment is
+// checked on nearly every operation).
+func sameFact(a, b any) bool {
+	return reflect.DeepEqual(a, b) || equal(a, b)
+}
+
 func (p providerPrimitive) Check(_ context.Context, e controlledvalidation.Enrollment) error {
-	if !equal(p.expected, e) {
+	if !sameFact(p.expected, e) {
 		return fsapi.Permission
 	}
 	return nil
@@ -124,13 +137,13 @@ func (n *nativePrimitive) Enroll(_ context.Context, e guestbridge.Endpoint, id f
 	return nil
 }
 func (n *nativePrimitive) Verify(_ context.Context, actual guestbridge.Native, id fsapi.UUID) error {
-	if id != n.controller || !equal(actual, n.native) {
+	if id != n.controller || !sameFact(actual, n.native) {
 		return fsapi.Permission
 	}
 	return nil
 }
 func (a attestorPrimitive) Verify(_ context.Context, scope guestbridge.Context, credentials guestbridge.Credentials) error {
-	if scope != a.scope || !equal(credentials, a.credentials) && !a.processes.has(scope.Session, credentials) {
+	if scope != a.scope || !sameFact(credentials, a.credentials) && !a.processes.has(scope.Session, credentials) {
 		return fsapi.Permission
 	}
 	return nil
@@ -138,7 +151,7 @@ func (a attestorPrimitive) Verify(_ context.Context, scope guestbridge.Context, 
 func (p *primitiveFacts) CheckEnrollment(_ context.Context, e Enrollment) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.deny || !equal(e, p.enrollment) {
+	if p.deny || !sameFact(e, p.enrollment) {
 		return fsapi.Permission
 	}
 	return nil
@@ -171,14 +184,14 @@ func (p *primitiveFacts) Authorize(ctx context.Context, s guestbridge.Context, o
 			if _, ok := v["token"]; ok {
 				b, _ := json.Marshal(v)
 				var cap guestbridge.Capability
-				if json.Unmarshal(b, &cap) != nil || !equal(cap, p.caps[cap.Token]) {
+				if json.Unmarshal(b, &cap) != nil || !sameFact(cap, p.caps[cap.Token]) {
 					return fsapi.Permission
 				}
 			}
 			if _, ok := v["credential_revision"]; ok {
 				b, _ := json.Marshal(v)
 				var credential guestbridge.Credentials
-				if json.Unmarshal(b, &credential) != nil || !equal(credential, p.credentials[s.Session]) && !p.processes.has(s.Session, credential) {
+				if json.Unmarshal(b, &credential) != nil || !sameFact(credential, p.credentials[s.Session]) && !p.processes.has(s.Session, credential) {
 					return fsapi.Permission
 				}
 			}
@@ -257,7 +270,7 @@ func (p *primitiveFacts) CheckRecovery(_ context.Context, e Enrollment, ledger j
 	var initial ledgerStateForPrimitive
 	_ = json.Unmarshal(ledger, &initial)
 	initialProof := p.initialExclusion && len(initial.Tickets) == 0 && len(initial.Sources) == 0
-	if p.deny || !equal(e, p.enrollment) || (!initialProof && hash(ledger) != p.recovery) {
+	if p.deny || !sameFact(e, p.enrollment) || (!initialProof && hash(ledger) != p.recovery) {
 		return fsapi.Unavailable
 	}
 	return nil
