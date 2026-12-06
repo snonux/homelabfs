@@ -40,12 +40,13 @@ the record of that run and stays as it is.
   budget (`budgetok`) run again on the line itself. A pass cannot carry an
   old `GO` past the 21:25 UTC limit or the guard's end.
 - **Cleanup needs one pass only.** No pass gates U1, U2, U3, the observer
-  key removal, Phase 5 block 8, or any other cleanup line. The one
-  exception is the window restore (`$W restore`), wherever it runs: Phase
-  11 step 10, and every failure or abort path that sends the operator to
-  it, the Phase 4 failure path included. It needs `p11-unmounted`, which
-  Phase 11 step 8's lines grant right before it
-  ([below](#phase-11-step-8-gate-pu4-r29-5)). The restore runs only once
+  key removal, or any other cleanup line. The one exception is the window
+  restore (`$W restore`), wherever it runs, with no ungated exception:
+  Phase 11 step 10, Phase 5 block 8's own restore line, and every failure
+  or abort path that sends the operator to a restore, the Phase 4 failure
+  path included. Each needs `p11-unmounted`, which Phase 11 step 8's lines
+  grant right before it ([below](#phase-11-step-8-gate-pu4-r29-5)). The
+  rest of Phase 5 block 8 needs no pass. The restore runs only once
   and refuses for good while the native mount is left, so the pass can
   only keep it from being wasted. Before the launch nothing is mounted:
   step 8's recheck prints `no-native-mount` and the grant holds, so an
@@ -447,9 +448,8 @@ From the zq3-r28 sweep (34 later lines, review round 2):
   are cleanup and restore, which must never be blocked. A listed native
   mount before `restore` is no longer an operator check: since pu4 the
   restore needs `p11-unmounted`. Two real tools refuse by themselves:
-  `host.py cleanup --child-pid` while that PID exists, and
-  `vms.sh start-rocky` while any
-  `hfs-zq3-*` vmm context or process exists
+  `host.py cleanup --child-pid` while that PID exists, and `vms.sh
+  start-rocky` while any `hfs-zq3-*` vmm context or process exists
   ([test_vms_sh.py](../../tools/lab/test_vms_sh.py)).
 
 ## Phase 11 evidence archives (br4)
@@ -713,30 +713,57 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" |
 
 **Every window restore runs step 8 first.** The sheet's failure and abort
 paths before Phase 11 restore the window with "Phase 11 step 10's
-`$W restore` line". With the gate, that line alone prints `pneed: STOP:
-p11-unmounted`, because step 8 never ran. So wherever the sheet says
-"restore the window (Phase 11 step 10)", the next fill writes: run step
-8's check, the unmount only if the check listed a mount, then the recheck
-and the `pgrant p11-unmounted` line, then step 10's restore and summary
-lines, each on its own line. Before the launch (Phase 8) nothing is
-mounted, so the check and recheck print `no-native-mount`, the grant
-holds, and the restore runs. The fill keeps one gated restore line and
-never adds an ungated copy. The zq3-r29 sheet sends the operator to step
-10 from these five places, and the next fill updates each of them:
+`$W restore` line", and Phase 5 block 8 has a restore line of its own.
+With the gate, a restore line alone prints `pneed: STOP: p11-unmounted`,
+because step 8 never ran. So before every restore the next fill writes
+step 8's lines, each on its own line: the check, the unmount only if the
+check listed a mount, the recheck and the `pgrant p11-unmounted` line.
+Then comes the gated restore, `pneed p11-unmounted && f3 "… $W restore"`,
+and the summary line. Step 8's lines and the pass keep their `p11-` names
+everywhere: the restore runs at most once per run. Before the launch
+(Phase 8) nothing is mounted, so the check and recheck print
+`no-native-mount`, the grant holds, and the restore runs. **No restore
+line is ever ungated**: the fill never writes `f3 "… $W restore"` without
+`pneed p11-unmounted &&` in front, Phase 5 block 8 included.
+
+Every restore in the zq3-r29 sheet, by phase name. `grep -n 'W
+restore\|restore the window'` on it gives the lines in brackets; item 5
+is spelled "Restore the window" and is found case-blind. The next fill
+updates each of the first seven; the eighth is step 10 itself:
 
 1. **Phase 4 failure path** (after block 6: "U2 the unselected kernel;
-   restore the window (Phase 11 step 10)").
+   restore the window (Phase 11 step 10)") [2659].
 2. **Phase 5 nightly-gate abort** (step 0: "restore the window (Phase 11
    step 10, the `$W restore` line and the `restoration-summary.json`
-   line)").
+   line)") [2691-2692].
 3. **Phase 5 mismatch** (same boot, a PID/lstart or mount mismatch: "U2,
    then restore the window (Phase 11 step 10, the `$W restore` line) only
-   if `facts` still shows the owned FSID").
-4. **Phase 6 swap rule** (swap still in use: "Restore the window (Phase 11
-   step 10)").
-5. **Phase 6 bar failure** (the bar fails after the one `p6-uma-*` drain:
+   if `facts` still shows the owned FSID") [2842].
+4. **Phase 5 block 8, step 5** (Checklist B failed): its own line `f3
+   "doas -n … $W restore" | tee $E/p5x-window-restore.txt`, run only if
+   `p5x-facts.json` and `p5-owned.json` give the same FSID. It becomes
+   `pneed p11-unmounted && f3 "doas -n … $W restore" | tee
+   $E/p5x-window-restore.txt`, after step 8's lines [2994].
+5. **Phase 6 swap rule** (swap still in use: "Restore the window (Phase 11
+   step 10)") [3078].
+6. **Phase 6 bar failure** (the bar fails after the one `p6-uma-*` drain:
    "restore the window (Phase 11 step 10, `$W restore` and the summary
-   line)").
+   line)") [3089].
+7. **Phase 7 host-setup failure** (no child started: "`host.py cleanup …
+   --no-child`, restore the window, then U3") [3111-3112].
+8. **Phase 11 step 10**, the gated line in the block above [4516].
+
+The case-blind grep's other hits are not restores. Two are rules the fill
+rewrites to match: "New for zq3-r29"'s passes bullet ("Cleanup (U1-U3,
+the window restore, … Phase 5 block 8, …) never needs a pass") [1454]
+becomes this doc's "Cleanup needs one pass only" rule, and Phase 4's
+`p4ok` paragraph ("cleanup (U2, window restore, observer key removal)
+never need the pass") [2537] stays true for `p4ok` but adds that the
+restore needs `p11-unmounted`. Phase 5 block 8's prose step 5 [2966] is
+item 4's line. The rest are how to judge a restore (the
+`restoration-summary.json` rules [424], [445]), the step 10 comment
+[4515], Phase 11's ordering note [4406], and past-run records [700-1429,
+1865].
 
 These lines lint clean with `f3-csh-lint.py`.
 [`test_sheet_pass_step8.py`](../../tools/lab/test_sheet_pass_step8.py)
