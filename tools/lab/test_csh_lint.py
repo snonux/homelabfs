@@ -4,7 +4,7 @@ f3's login shell is tcsh. zq3-r29's attempt 2 sent
 `doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1` to f3; tcsh read `2>&1`
 as the argument `2` plus `>& 1`, swapoff removed the swap device and failed
 on "2", and swapon never ran. These tests pin the lint on that line, on its
-patterns, on every published run sheet from zq3-r29 on (and the session.sh
+patterns, on every published run sheet from zq3-r8 on (and the session.sh
 each one sources, when this workstation has it), and, when tcsh is
 installed, against the real `tcsh -f -c` with stub commands on PATH.
 
@@ -29,9 +29,18 @@ R29_SHEET = "docs/lab/results/20261205-zq3-r29-filled-plan/run-sheet.md"
 # The commit whose r29 sheet held the line that broke attempt 2.
 BROKEN = "08313a1"
 OLD_REMOTE = "doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1"
-# Published sheets filled from this date on must lint clean. Older ones are
-# records of past runs and stay as they are (zq3-r1's has `2>/dev/null`).
-FIRST_LINTED = "20261205"
+# cu4 review round 1: tcsh aborts at "y: Undefined variable." before sh runs the body.
+REVIEW_REMOTE = 'swapinfo -k; doas -n sh -c "y=1; echo $y"; date'
+REVIEW_REPRO = "f3 '%s'" % REVIEW_REMOTE
+# Published sheets filled from this date on (zq3-r8) must lint clean. Older
+# ones are records of past runs and stay as they are: the first zq3 sheet has
+# `2>/dev/null` in f3 strings, r1-r3 a `<N+1>` placeholder.
+FIRST_LINTED = "20261110"
+# Filled on FIRST_LINTED but before r8: their session summary sits in a
+# ```bash block, and its "one f3 call… }" text reads as an f3 call (a false
+# positive in a record that stays as it is).
+NOT_LINTED = {"20261110-zq3-r6-filled-plan", "20261110-zq3-r7-filled-plan"}
+DATED = re.compile(r"\d{8}-")
 TCSH = shutil.which("tcsh")
 
 
@@ -58,15 +67,31 @@ def git_show(revision, path):
     return done.stdout if done.returncode == 0 else None
 
 
-def published_sheets():
-    """Every published filled-plan sheet from FIRST_LINTED on."""
-    return [p for p in sorted(RESULTS.glob("*-filled-plan/run-sheet.md")) if p.parent.name[:8] >= FIRST_LINTED]
+def published_sheets(results=RESULTS):
+    """Every published filled-plan sheet from FIRST_LINTED on (but NOT_LINTED).
+
+    Fails loudly, instead of skipping or including it silently, on a
+    *-filled-plan directory whose name does not start with a date, and on a
+    selected one without run-sheet.md.
+    """
+    sheets = []
+    for directory in sorted(results.glob("*-filled-plan")):
+        name = directory.name
+        if not DATED.match(name):
+            raise AssertionError("%s: a filled-plan directory must start with YYYYMMDD-" % directory)
+        if name[:8] < FIRST_LINTED or name in NOT_LINTED:
+            continue
+        sheet = directory / "run-sheet.md"
+        if not sheet.is_file():
+            raise AssertionError("%s: no run-sheet.md" % directory)
+        sheets.append(sheet)
+    return sheets
 
 
 def sourced_sessions(sheet):
-    """The session.sh files a sheet sources, when they exist on this workstation (fills are private)."""
-    paths = re.findall(r"^source (/\S+/session\.sh)\s*$", sheet.read_text(encoding="utf-8"), re.M)
-    return [Path(p) for p in paths if Path(p).is_file()]
+    """(present, absent) session.sh files a sheet sources; fills are private, so some are absent here."""
+    paths = [Path(p) for p in re.findall(r"^source (/\S+/session\.sh)\s*$", sheet.read_text(encoding="utf-8"), re.M)]
+    return [p for p in paths if p.is_file()], [p for p in paths if not p.is_file()]
 
 
 class RedFirst(unittest.TestCase):
@@ -83,6 +108,15 @@ class RedFirst(unittest.TestCase):
         lines = out.splitlines()
         self.assertEqual(len(lines), 1, out)
         self.assertRegex(lines[0], r":1983: digit before > .*: " + re.escape(OLD_REMOTE) + "$")
+
+    def test_flags_a_double_quoted_sh_body_with_a_variable(self):
+        """Review round 1: tcsh expands $y in sh -c "…" first; the scratch lint called this clean."""
+        with tempfile.TemporaryDirectory(prefix="cu4-") as tmp:
+            session = Path(tmp) / "session.sh"
+            session.write_text(REVIEW_REPRO + "\n", encoding="utf-8")
+            rc, out = run_lint(session)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out, "%s:1: $ or ` in sh -c \"…\" (tcsh expands it before sh): %s\n" % (session, REVIEW_REMOTE))
 
 
 class Patterns(unittest.TestCase):
@@ -106,6 +140,13 @@ class Patterns(unittest.TestCase):
         "f3o 'doas -n true 2>&1'": "digit before >",
         "f3a 'doas -n tar -c -f - x 2>&1'": "digit before >",
         "timeout 10 f3 'swapinfo 2>&1'": "digit before >",
+        # Review round 1: tcsh expands $ and backquotes in a double-quoted sh -c body.
+        REVIEW_REPRO: "$ or `",
+        "f3 'doas -n sh -c \"echo `date`\"'": "$ or `",
+        "f3 'echo a!b'": "! history",
+        "f3 \"doas -n sh -c 'echo a!b'\"": "! history",   # even in a single-quoted sh body
+        "f3 'ls ${D:-/tmp}'": "${…:-…}",
+        "f3 'date &> /dev/null'": "&> (csh",
     }
     GOOD = [
         "f3 \"ls $(echo /tmp)\"",                                                        # expanded locally by bash
@@ -121,6 +162,12 @@ class Patterns(unittest.TestCase):
         "tf3 ssh-noop 0 'doas -n true'",
         "f3a \"doas -n tar -c -f - $*\" >> \"$E/$name.tar\" 2>> \"$E/$name.stderr\"",
         "f3 \"doas -n $ARM\" > $E/t9-armed.json",                                         # ARM: p10-argv.py output
+        "f3 'doas -n sh -c \"umask 277; cat > /x\"' < FILE",                              # double body, no $ or `
+        "f3 \"doas -n sh -c 'y=1; echo $y'\"",                                            # $y: bash expands it locally
+        "f3 'doas -n sh -c '\\''y=1; echo $y'\\'''",                                      # single body: sh's $y
+        "f3 'test ! -e /x && echo absent'",
+        "f3 'test 1 != 2'",
+        "f3 'echo `date` |& cat'",                                                       # valid csh
     ]
 
     def setUp(self):
@@ -187,22 +234,44 @@ class PublishedSheets(unittest.TestCase):
     def test_published_sheets_lint_clean(self):
         sheets = published_sheets()
         self.assertIn(REPO / R29_SHEET, sheets)
-        files = sheets + [s for sheet in sheets for s in sourced_sessions(sheet)]
-        rc, out = run_lint(*files)
-        self.assertEqual((rc, out), (0, ""), files)
+        self.assertIn(RESULTS / "20261110-zq3-r8-filled-plan/run-sheet.md", sheets)
+        sessions = [sourced_sessions(sheet) for sheet in sheets]
+        present = [p for found, _ in sessions for p in found]
+        # A skip must be visible: name every session.sh linted or absent here.
+        print("\ncsh lint: %d sheets; session.sh linted: %s; absent here, skipped: %s" % (
+            len(sheets), [str(p) for p in present] or "none",
+            [str(p) for _, absent in sessions for p in absent] or "none"), file=sys.stderr)
+        rc, out = run_lint(*sheets, *present)
+        self.assertEqual((rc, out), (0, ""), sheets + present)
 
-    def test_every_f3_line_of_the_r29_sheet_is_parsed(self):
-        """Coverage: each code line naming an f3-family command yields a remote string."""
+    def test_published_sheets_reject_an_undated_directory(self):
+        with tempfile.TemporaryDirectory(prefix="cu4-") as tmp:
+            results = Path(tmp)
+            (results / "zq3-r30-filled-plan").mkdir()
+            with self.assertRaisesRegex(AssertionError, "must start with YYYYMMDD-"):
+                published_sheets(results)
+            (results / "zq3-r30-filled-plan").rename(results / "20261210-zq3-r30-filled-plan")
+            with self.assertRaisesRegex(AssertionError, "no run-sheet.md"):
+                published_sheets(results)
+            (results / "20261210-zq3-r30-filled-plan/run-sheet.md").write_text("", encoding="utf-8")
+            (results / "20261109-zq3-r5-filled-plan").mkdir()   # before FIRST_LINTED: not read
+            self.assertEqual(published_sheets(results), [results / "20261210-zq3-r30-filled-plan/run-sheet.md"])
+
+    def test_every_f3_line_of_every_published_sheet_is_parsed(self):
+        """Coverage: each code line naming an f3-family command yields a remote string, in every linted sheet."""
         m = lint_module()
-        calls = 0
-        for number, line in m.code_lines("run-sheet.md", (REPO / R29_SHEET).read_text(encoding="utf-8")):
-            code = re.sub(r"\s{2,}#.*$", "", line)
-            if line.lstrip().startswith("#") or not re.search(r"(?<![\w/.-])(f3|tf3|f3m|f3o|f3a)(?![\w.-])", code):
-                continue
-            remotes = m.remote_strings(line)
-            self.assertTrue(remotes, (number, line))
-            calls += len(remotes)
-        self.assertGreater(calls, 90)
+        for sheet in published_sheets():
+            with self.subTest(sheet.parent.name):
+                calls = 0
+                for number, line in m.code_lines("run-sheet.md", sheet.read_text(encoding="utf-8")):
+                    code = re.sub(r"\s{2,}#.*$", "", line)
+                    if line.lstrip().startswith("#") or not re.search(
+                            r"(?<![\w/.-])(f3|tf3|f3m|f3o|f3a)(?![\w.-])", code):
+                        continue
+                    remotes = m.remote_strings(line)
+                    self.assertTrue(remotes, (number, line))
+                    calls += len(remotes)
+                self.assertGreater(calls, 90 if sheet == REPO / R29_SHEET else 10)
 
 
 @unittest.skipUnless(TCSH, "no tcsh on this workstation")
@@ -225,6 +294,14 @@ class UnderTcsh(unittest.TestCase):
         ("swapoff -a /nonexistent-cu4/*; swapon -a", False),
         ("export TZ=UTC && swapoff -a && swapon -a", False),   # with `;` tcsh would go on after the error
         ("{ swapoff -a; swapon -a; }", False),
+        # Review round 1: tcsh expands $y in a double-quoted sh -c body; swapon never runs.
+        ('swapoff -a; doas -n sh -c "y=1; echo $y"; swapon -a', False),
+        ('doas -n sh -c "swapoff -a; swapon -a"', True),
+        ("doas -n sh -c 'y=-a; swapoff $y'; swapon -a", True),
+        ("echo a!b; swapoff -a; swapon -a", False),
+        ("swapoff ${x:--a}; swapon -a", False),
+        ("swapoff -a &> /dev/null; swapon -a", False),
+        ("swapoff `echo -a` |& cat; swapon -a", True),   # backquotes and |& are csh
     ]
 
     def tcsh(self, remote):

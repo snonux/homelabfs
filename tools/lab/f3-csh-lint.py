@@ -15,9 +15,19 @@ receives:
   end the string;
 - `tf3 LABEL SEQUENCE F3-ARGS…` sends only F3-ARGS (LABEL and SEQUENCE are
   the wrapper's own).
-Inside that string, an `sh -c '…'` or `sh -c "…"` body is parsed by sh, not
-tcsh, and is skipped. What remains must avoid:
+Inside that string, a single-quoted `sh -c '…'` body reaches sh as it is
+and is skipped, except for `!` (below). A double-quoted `sh -c "…"` body is
+NOT safe: tcsh still expands `$var` and backquotes inside double quotes
+before sh sees it (`doas -n sh -c "y=1; echo $y"` aborts with "y:
+Undefined variable." and the rest of the string never runs; review round 1).
+So such a body must hold no `$` and no backquote; its other text is
+quoted for tcsh and passed to sh as it is. Anywhere in the string,
+including both kinds of quotes, tcsh's history substitution applies:
+- `!` before anything but white space or `=` (`a!b`: "Event not found.").
+Outside the skipped bodies the string must avoid:
 - a digit before > (`2>`, `2>&1`, `2>/dev/null`): csh reads `2` as an argument;
+- `&>` (bash's "both to a file"; csh's form is `>&`);
+- `${…:-…}` defaults (csh has no such modifier: "Bad : modifier");
 - $(…): csh has no command substitution in that form;
 - << here documents;
 - sh control flow (if … then … fi, for/while … do … done, case … esac);
@@ -27,6 +37,8 @@ tcsh, and is skipped. What remains must avoid:
 - `>|` (sh's noclobber override; csh reads `>` and then a pipe);
 - unquoted glob characters * ? [: sh passes an unmatched glob as it is,
   but csh aborts the command with "No match".
+Backquotes and `|&` are valid csh and are not flagged; a plain remote
+`$name` is left alone too (the sheets expand `$R`-style names locally).
 Variables expanded locally are linted where they are fixed: the session's
 NG and the sheet's W are plain assignments, so their values are linted as
 remote text (VALUES below). ARM and RST are NOT linted: they are the output
@@ -59,7 +71,14 @@ BAD = [
     (re.compile(r"(^|[;&|]\s*)export(\s|$)"), "export (csh has setenv)"),
     (re.compile(r"(^|[;&|]\s*)\{(\s|$)|(^|[;\s])\}(\s|;|$)"), "{ } grouping"),
     (re.compile(r">\|"), ">| (csh: > then a pipe)"),
+    (re.compile(r"&>"), "&> (csh uses >&)"),
+    (re.compile(r"\$\{[^}]*:-"), "${…:-…} default (csh: Bad : modifier)"),
 ]
+# Checked on the whole remote string, quotes and sh -c bodies included.
+HISTORY = [(re.compile(r"![^\s=]"), "! history substitution (csh: Event not found)")]
+# Checked on each double-quoted sh -c body: tcsh expands these before sh runs it.
+SH_DOUBLE = re.compile(r"\bsh -c \"([^\"]*)\"")
+DOUBLE_BODY = [(re.compile(r"[$`]"), "$ or ` in sh -c \"…\" (tcsh expands it before sh)")]
 # Checked on the remote text without its own quoted parts: tcsh globs only unquoted words.
 UNQUOTED = [(re.compile(r"[*?\[]"), "unquoted glob (csh: No match aborts)")]
 # Locally expanded variables whose fixed values are remote text (see the docstring).
@@ -199,14 +218,22 @@ def unquoted(remote):
 
 
 def strip_sh_bodies(remote):
-    """Drop `sh -c '…'`/`sh -c "…"` bodies: sh parses them, not tcsh."""
+    """Drop `sh -c '…'` and `sh -c "…"` bodies for the BAD and UNQUOTED checks.
+
+    A single-quoted body reaches sh untouched. A double-quoted one does not
+    (tcsh expands $ and backquotes in it): problems() checks it with
+    DOUBLE_BODY first; its other text is quoted for tcsh, so it is dropped here.
+    """
     return re.sub(r"\bsh -c (?:'[^']*'|\"[^\"]*\")", "sh -c BODY", remote)
 
 
 def problems(remote):
-    """Why this remote string is csh-unsafe (empty if it is not); sh -c bodies are skipped."""
+    """Why this remote string is csh-unsafe (empty if it is not)."""
+    found = [why for pattern, why in HISTORY if pattern.search(remote)]
+    for body in SH_DOUBLE.findall(remote):
+        found += [why for pattern, why in DOUBLE_BODY if pattern.search(body) and why not in found]
     checked = strip_sh_bodies(remote)
-    found = [why for pattern, why in BAD if pattern.search(checked)]
+    found += [why for pattern, why in BAD if pattern.search(checked)]
     return found + [why for pattern, why in UNQUOTED if pattern.search(unquoted(checked))]
 
 

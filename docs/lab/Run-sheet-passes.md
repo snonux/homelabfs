@@ -602,12 +602,19 @@ device and failed on `2`, and swapon never ran.
 string tcsh receives from every f3-family call in a sheet's ```` ```bash ````
 blocks (or a whole `session.sh`). Bash's own expansions become a
 placeholder; local redirections, pipes and comments end the string;
-`tf3`'s LABEL and SEQUENCE are not sent; `sh -c '…'` bodies are skipped,
-because sh parses them. It flags a digit before `>`, `$(…)`, `<<`,
+`tf3`'s LABEL and SEQUENCE are not sent. A single-quoted `sh -c '…'`
+body reaches sh as it is and is skipped. A double-quoted `sh -c "…"` body
+is not safe: tcsh expands `$` and backquotes in it before sh runs it
+(`doas -n sh -c "y=1; echo $y"` aborts with `y: Undefined variable.` and
+the rest of the string never runs), so it must hold neither. It flags a
+digit before `>`, `&>`, `$(…)`, `${…:-…}`, `<<`,
 `then`/`fi`/`do`/`done`/`esac`, `VAR=value` prefixes (use `env`), `export`,
-`{ }` grouping, `>|` and unquoted `*`, `?`, `[`. It also lints the values
-of `NG` and `W`. `ARM` and `RST` are not linted: `p10-argv.py` builds them
-at run time from csh-safe tokens only. Exit 1 with one
+`{ }` grouping, `>|` and unquoted `*`, `?`, `[`. Anywhere in the string,
+even inside single quotes and sh bodies, it flags `!` before anything but
+white space or `=` (tcsh history substitution: `Event not found.`).
+Backquotes and `|&` are valid csh and are not flagged. It also lints the
+values of `NG` and `W`. `ARM` and `RST` are not linted: `p10-argv.py`
+builds them at run time from csh-safe tokens only. Exit 1 with one
 `FILE:LINE: problem: remote string` line per finding, 0 if clean.
 
 **Every fill runs it.** Before review, the fill runs
@@ -616,11 +623,15 @@ and fixes every finding: anything an f3 string cannot say goes to `sh` on
 stdin (`f3 sh -s < FILE`, `f3 doas -n sh -s < FILE`). Once published, the
 sheet is linted again by
 [`test_csh_lint.py`](../../tools/lab/test_csh_lint.py): every
-`results/*-filled-plan/run-sheet.md` from 20261205 (zq3-r29) on, and the
+`results/*-filled-plan/run-sheet.md` from zq3-r8 (20261110) on, and the
 `session.sh` its `source` line names when that private file exists on
-the workstation, must lint clean. Older sheets are run records and are
-not linted (the first zq3 sheet, 20261108, has `2>/dev/null` in f3
-strings).
+the workstation, must lint clean; the test prints which `session.sh`
+files it linted and which it skipped as absent. A `*-filled-plan`
+directory whose name does not start with `YYYYMMDD-`, or a selected one
+without `run-sheet.md`, fails the test. Older sheets are run records and
+are not linted: the first zq3 sheet (20261108) has `2>/dev/null` in f3
+strings, and r6 and r7 (also 20261110) keep their session summary in a
+bash block, which reads as an f3 call.
 
 ## Local verification
 
@@ -650,7 +661,8 @@ With `BR4_RED=1` it runs the unedited zq3-r28 lines instead: the cut copy
 then stays `f3-evidence.tar`, and a second run overwrites it.
 
 [`test_csh_lint.py`](../../tools/lab/test_csh_lint.py) flags exactly the
-attempt-2 line in the r29 sheet of commit `08313a1` (red first), checks
+attempt-2 line in the r29 sheet of commit `08313a1` and review round 1's
+`sh -c "…$y"` string (red first), checks
 each pattern on good and bad lines, and, when `tcsh` is installed, runs
 good and bad strings through the real `tcsh -f -c` with stub `doas`,
 `swapoff` and `swapon`: the lint must flag exactly the strings that tcsh
