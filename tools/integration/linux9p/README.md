@@ -4701,3 +4701,90 @@ one session, which no lab run has shown.
 **Not covered:** the real `hfs_mmap_process`, which a fixture replaces, and
 the transport's cell and hash matching, which belongs to the `transport`
 suite. The real kernel workqueues, scheduling and lib9p are not run.
+
+## Why `provider` misses the 1 s window with the poll worker on (`cr4`)
+
+After aq4, `provider` still sometimes missed lib9p's 1 s window on its
+first nested WAIT, with `POLL_WORKER` on (final-provider-1: Polls 2,
+1.94 s; the aq4 reviewer's provider-1: twice Polls 2, 1.62 and 1.81 s).
+cr4 found the cause: the host was short of CPU. No EVENT was lost, and no
+defect was found in the product or the harness. Nothing in the kernel, the
+daemon, lib9p, the window or the attempt limit changed. Only the log and
+the documentation did.
+
+**What decides a miss.** lib9p's `_wait_step` checks the deadline only
+when it reads an EMPTY answer. In `provider` the WAIT sends poll 0, then
+poll 1; the release is nested at the first yield after poll 1 is sent;
+poll 2 follows poll 1's EMPTY answer. Polls and the release share one
+host control worker, so poll 2 runs after the release and gets its EVENT.
+So once poll 0's answer came in time (else aq4's first failure), the WAIT
+misses exactly when poll 1's EMPTY answer is read after the deadline. A
+later EVENT does not matter: a forced run got the EVENT after 1.93 s,
+because its poll 2 was sent in time.
+
+**Measurements.** The timeline now also shows the host worker's job stages,
+the time spent in host calls, and the CPU time used during the WAIT, by
+whom, on which CPUs (see the `controlled_received` README). All runs used
+the same prepared tree (fuzz 0), under the harness lock and a 6 GiB cap.
+
+| Runs (2026-12-06) | Attempts | Misses | Poll 1's answer read at (ms) | WAIT (ms) |
+| --- | --- | --- | --- | --- |
+| 40 unforced, 1-minute load below 4 at the start | 40 | 0 | 214 to 619, median 300 | 447 to 997, median 594 |
+| 5 forced: two busy loops pinned to CPUs 0-1 | 11 | 7 | misses 1045 to 1392; passes 673 to 824 | misses 1576 to 2283 |
+
+- **Forced:** two `while :; do :; done` loops were pinned to CPUs 0-1,
+  where run.py pins itself and the consumer (other sessions also raised
+  the 1-minute load to 5 to 9 then). Each forced WAIT lost 1.8 to 3.6 s
+  of CPU time on those two CPUs to other processes. h-3 failed like
+  r28's second failure: "actual multipoll EVENT receipt missing after 4
+  attempts", every attempt Nested, PENDING, Polls 2. After each miss the
+  next WAIT got the release's EVENT from its only poll. The fixtures are
+  under `/home/paul/tmp/claude/cr4/fixture-h-{3,4,5}`.
+- **Unforced:** no misses. The WAIT's time follows the test process's own
+  CPU time (570 to 1270 ms for the same work) and the pinned CPUs' clock
+  (447 ms at 4.2 GHz, 786 to 857 ms at 2.6 to 2.9 GHz). The laptop's turbo
+  clock drops when other cores are busy. The worst case, poll 1 read at
+  619 ms (WAIT 997 ms), lost 420 ms of CPU to other processes.
+
+**Where poll 1's read time goes** (ms; a typical unforced run, then the
+range over the seven forced misses):
+
+| Phase | Unforced | Forced misses | Whose |
+| --- | --- | --- | --- |
+| Poll 0: sent to admitted | 30 | 110 to 211 | host transport and bridge (write, queue, ledger saves, verification) |
+| Poll 0: admitted to published | 49 | 205 to 346 | host controller and transport |
+| Poll 0: answer read | 21 | 74 to 144 | guest FETCH cadence, host read |
+| lib9p to poll 1 sent | 10 | 34 to 65 | guest, lib9p |
+| Poll 1: sent to admitted | 36 | 126 to 208 | host transport and bridge |
+| Poll 1: admitted to published | 60 | 276 to 388 | host controller and transport |
+| Poll 1: published to header read | 29 | 71 to 163 | harness worker pass (at the release's next yield) |
+| Poll 1: body read | 23 | 32 to 141 | host read |
+
+Every phase grows about threefold, the harness's share too. The host is
+the test process run with `-race`: in an unforced WAIT it uses 0.6 to 1.3 s
+of CPU time on two CPUs (GC 7 to 9 %), the consumer only 20 to 60 ms. Its
+synchronous host calls alone take 160 to 380 ms. So the WAIT is CPU-bound,
+and anything that takes those two CPUs, uses their SMT siblings or lowers
+their clock stretches it. The two earlier misses fit that, but their
+CPU use was not recorded, so this is a lead, not proof. The reviewer's run
+overlapped another harness, which run.py pins to the same two CPUs.
+final-provider-1 ran from 10:12:18 to 10:13:16 (+02:00, 2026-11-30); by
+its log's write time, another project's golangci-lint ended at 10:13:04.
+On 2026-12-06 the GNOME indexer (`localsearch-3`) also used about one
+whole CPU all the time.
+
+**Harness share.** The harness's poll worker pass runs only at the nested
+release's yields (aq4), so poll 1's published answer waited 20 to 70 ms
+unforced and 71 to 163 ms in the forced misses. A real exporter's worker
+runs every 4 ms, though it would also wait for the same host read. In two
+forced
+misses poll 1 was published at about 960 to 974 ms, so a real worker
+might have read it in time. This only matters once the host is already
+about three times slower than unforced.
+
+**Not changed, needs a decision.** Fewer misses on a busy laptop would need
+a harness change that is not a fix: run the provider stage without
+`-race` (less host CPU, by a factor not measured here, but no race
+detector), or pick idle CPUs on distinct cores instead of CPUs 0-1.
+Neither changes what a miss means; the retry and the next-WAIT EVENT check
+already handle one.
