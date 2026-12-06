@@ -274,6 +274,12 @@ delete through a mount), preserve failed resources, report. Values written
   `env VAR=value cmd`) and quotes nested more than one level. Anything more
   complex goes to `sh` on stdin: `f3 sh -s < FILE`, `printf … | f3 doas -n sh -s`,
   or the proven `f3 "doas -n sh -c 'umask 277; test ! -e X && cat > X'" < FILE`.
+  **R29-2:** an inline `2>&1` in an f3 string became tcsh's `2 >& 1` and
+  left f3 without swap (zq3-r29 attempt 2). The fill's lint
+  (`scratch/f3-csh-lint.py`, private) checks every f3, `tf3` and `f3m`
+  string in this sheet and `session.sh` for `2>`, `$(…)`, `<<`, sh
+  control flow and `VAR=value` prefixes. Never edit an f3 string by hand
+  on the run day.
 - **Native guard stage names are single use.** `native-test-guard.py` creates
   `checks/<stage>` exclusively and keeps it on refusal; a retry takes a new
   name (for example `unsupported-before-2`), and the refused directory stays as
@@ -1748,7 +1754,7 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`d085be67…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`0f27e9c8…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r28's (a summary, not runnable as written; bash only):
 
 ```text
@@ -1757,7 +1763,7 @@ D=/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill   # private 0700 fill 
 S=$D/snapshot                                # git archive of f4d9208 (docs internal tools; au4 and sheet-pass's swap device rule on the pin commit f015868)
 R=/var/tmp/hfs-validation-xz3/zq3-r29        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r28)
 G=/var/tmp/hfs-zq3-zq3-r29                   # Rocky run directory (m0, m1)
-E=$D/evidence; umask 077; mkdir -p "$E"
+E=$D/evidence-fill3; umask 077; mkdir -p "$E"   # R29-2: attempt 2's $D/evidence stays as evidence, untouched
 O='-F /dev/null -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oGlobalKnownHostsFile=/dev/null -oUpdateHostKeys=no -oControlMaster=no -oControlPath=none -oConnectTimeout=5 -oServerAliveInterval=15 -oServerAliveCountMax=8 -oClearAllForwardings=yes -oForwardAgent=no'
 F3KH="-oUserKnownHostsFile=$S/docs/lab/f3-host-known_hosts -oHostKeyAlias=f3"
 RKKH="-oUserKnownHostsFile=$S/docs/lab/rocky-known_hosts -oHostKeyAlias=rocky"
@@ -1765,7 +1771,7 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py cd7f38c2… check… }   # before every stdin invocation of observer_key.py
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (abab04ca…), the signer bin/hfs-retained9p-operator (74885bb3…, rebuilt at f015868 with go1.27.4) and the twenty-three sh/* helpers (p0b-swap.py new)… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (abab04ca…), the signer bin/hfs-retained9p-operator (74885bb3…, rebuilt at f015868 with go1.27.4) and the twenty-four sh/* helpers (p0b-swap.py and p0b-cycle.sh new)… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r29-kernel-stage/rocky_kernel.py'
 KP='--plan /root/hfs-zq3-zq3-r29-kernel-stage/rocky-kernel-plan.json --plan-sha256 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff --state /root/hfs-zq3-zq3-r29-kernel-state'
@@ -1923,7 +1929,7 @@ d7788c7a7babe81be6ac8a1884bc6f492101ed825610abb1412f34fcc20e3b46  /home/paul/tmp
 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
 847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 d484a131bda5b25f4cbd951920a1ab06739ca1944a4294964b01b74785f219e5  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-d085be674babc19b3454860a061d4a1294e077ef47c0f8b099f9568e7deda451  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+0f27e9c85aab6747a348361936d24dff85b4d5dd606115b6139a21ac69c91df7  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/facts/f3-p4-python-libs-20261206T074340Z.sha256
 EOF
 cd $D
@@ -1980,7 +1986,7 @@ p1begin   # an attempt for this block's passes only; Phase 1 starts its own; p1-
 f3 'doas -n vm list; echo == vmm; doas -n ls /dev/vmm; swapinfo -k; sysctl -i -e hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min' > $E/p0b-pre.txt; echo rc=$?   # rc=0 required
 hpin && python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 21505 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # hpin first: a changed helper never runs; rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
 pgrant p0b-pre fields $E/p0b-pre.json pass=true
-pneed p0b-pre && sp once "$E" swap-cycle && rcsave p0b-swap f3 'doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1'   # A; stderr kept in p0b-swap.txt; tool timeout >= 600 s; rc=0 required; anything else: STOP (no retry: the once marker refuses a second run)
+pneed p0b-pre && sp once "$E" swap-cycle && rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh   # A; R29-2: tcsh only sees "doas -n sh -s", sh runs the hpin-pinned script (swapoff -a, then always swapon -a, stderr kept); tool timeout >= 600 s; rc=0 and the last line "p0b-cycle: swapoff=0 swapon=0" required; anything else: STOP (no retry: the once marker refuses a second run)
 pgrant p0b-swap-rc rc $E/p0b-swap.rc
 f3 'swapinfo -k' > $E/p0b-post.txt; echo rc=$?
 python3 -I -B $D/sh/p0b-swap.py post $E/p0b-post.txt | tee $E/p0b-post.json; echo rc=${PIPESTATUS[0]}   # rc=0: at least one swap device, every row Used 0
@@ -1998,21 +2004,29 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
   inactive pages nor the ZFS ARC count here: au4 keeps the 1 GiB floor
   ARC-free (review round 1). At the facts: 2.61 GB free against
   19,272 KiB + 1 GiB = 1.09 GB.
-- **The cycle** runs only behind `pneed p0b-pre` and the run-wide once
-  marker `once-swap-cycle`, through `rcsave`, which keeps its output,
-  stderr included (`2>&1` on f3), and its exit status (`p0b-swap.txt`,
-  `p0b-swap.rc`). `swapon -a` runs only after a successful `swapoff -a`
-  (`&&`). **If swapoff fails, STOP:** no retry, nothing forced; record
-  the output and ask Paul. **If `p0b-swap.txt` shows that swapoff
-  succeeded and swapon failed**, f3 has no swap device: STOP and ask Paul
-  to approve `f3 'doas -n swapon -a'` as the follow-up, so f3 is not left
-  without swap. Nothing in this sheet runs it on its own.
+- **The cycle (R29-2 fix)** runs only behind `pneed p0b-pre` and the
+  once marker `once-swap-cycle`, through `rcsave`. f3's login shell is
+  tcsh, and zq3-r29's attempt 2 lost swap to an inline `2>&1` (tcsh read
+  it as the argument `2` plus `>& 1`). So the only string tcsh now parses
+  is `doas -n sh -s`; `sh` reads the hpin-pinned `sh/p0b-cycle.sh` on
+  stdin. The script runs `swapoff -a`, then **always** `swapon -a`, also
+  after a failed or partial swapoff, because swap must never be left
+  off. It sends stderr to stdout, so `rcsave` keeps both in
+  `p0b-swap.txt`. Its last line is `p0b-cycle: swapoff=N swapon=M`, and it
+  exits 0 only if both are 0 (`p0b-swap.rc`).
+- **If swapoff fails, STOP:** no retry, nothing forced; record the output
+  and ask Paul. swapon has already run once, so f3 keeps its swap devices.
+  **If swapon failed** (`swapon` not 0 in that line, or `p0b-post.txt`
+  without a device), f3 may have no swap: STOP and ask Paul to approve
+  `f3 'doas -n swapon -a'` as the follow-up, so f3 is not left without
+  swap. Nothing in this sheet runs it on its own.
 - **Post-check:** `p0b-swap.rc` is exactly `0` (`p0b-swap-rc`), and
   `swapinfo -k` lists at least one device, every row with Used 0
   (`p0b-post`). Anything else: STOP before Phase 1.
 - **The STOP is executable (review round 1):** Phase 1a's `p1ok` runs
   `p0b-swap.py done "$E"`, which needs the once marker, `p0b-pre.json`
-  `"pass": true`, `p0b-swap.rc` exactly `0`, and a `p0b-post.txt` written
+  `"pass": true`, `p0b-swap.rc` exactly `0`, `p0b-swap.txt` ending with
+  `p0b-cycle: swapoff=0 swapon=0` (R29-2), and a `p0b-post.txt` written
   after it with a device and no swap used. A failed swapoff, a failed
   swapon, a failed post check or a skipped Phase 0b all refuse Phase 1a,
   so nothing is staged and Rocky keeps running. `p1ok` also needs Phase
@@ -2022,6 +2036,17 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
 - **Side effect (zq3-r18, zq3-r19):** the paged-in memory lands in
   laundry, so Phase 5's `active_based` estimate may read short; the UMA
   drain (step 1b) and the Phase 6 bar decide, as before.
+
+- **New evidence directory (R29-2; a new rule, flagged for review).**
+  Attempt 2's `$D/evidence` holds Phase 0b's once marker, its `rcsave`
+  names and the stop's files. They stay there as evidence: never delete,
+  move or reuse them. This fill revision's `session.sh` sets
+  `E=$D/evidence-fill3`, so its run uses a fresh directory. The once
+  marker and the rcsave names are new there, and Phase 0b runs once in it.
+  The run ID stays `zq3-r29`. No host path changes: attempt 2 created
+  nothing on f3 or Rocky beyond the swap cycle. A later fill revision that
+  must repeat Phase 0b takes a new directory the same way, and never
+  clears an old one.
 
 Phase 1 then starts a new attempt (`p1begin`), so these passes are not
 reused there. **Phase 1's zero-swap rule is unchanged**: its `swapinfo`

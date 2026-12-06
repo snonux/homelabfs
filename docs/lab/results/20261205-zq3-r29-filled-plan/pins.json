@@ -231,14 +231,15 @@
   "bin/sign_watch.py": "abab04cab3d0f9e29556ff6c8a197850c8c3f6111d86fa7fc4530f3987e1b652",
   "build-stage.sh": "c59459b54a54b253aeaf5e601bbeb766b0700df0955ad55b7118703aeac63b92",
   "derive-templates.py": "bafdfb5a6c198365275de098343fc8507606486372f7e03094f2d22ca84e5e0b",
-  "make-pins.py": "adc5d25479cf3eec5dbb32ef8c1ef8711209c699145dba3ce40540a93cf8f296",
+  "make-pins.py": "1798241f788c0537661923aec119ce5bc198181c51f1286d3e269af135e567fc",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
-  "session.sh": "d085be674babc19b3454860a061d4a1294e077ef47c0f8b099f9568e7deda451",
+  "session.sh": "0f27e9c85aab6747a348361936d24dff85b4d5dd606115b6139a21ac69c91df7",
   "sh/gate-pass.py": "46abc136b9570b24167e620b0570532b435bbed75cbe23300fa2008e60b8d29a",
   "sh/guard-budget.py": "d9dedd81dc4d20049c068deb9f9ba339945516de1945023544a1593228083b6c",
   "sh/mem-floor.py": "dd6640091cafa3b01f3104c563cd4aa0902dc799b0551deef622e190a2ddb08a",
   "sh/n1-gate.py": "18534871cb827a322de55fb0b4c14f859f5db3bf2191161b495930d1db9efb51",
-  "sh/p0b-swap.py": "a98d75601ca5f20f70133c6b3968a4522a9d4417cc4b89bb3c167642ac5462c8",
+  "sh/p0b-cycle.sh": "eaa03984e3de3b5103864ae3f4a91cce71a0ab958f25559b933cdea961f50dc4",
+  "sh/p0b-swap.py": "fb190e809ddd959f156bd7706dfba378d99de3cdcf841f76d90adcf26e9cb99e",
   "sh/p1-f3.sh": "7295f5c8004eee5312893e6335316619dfe9f36f9b97468fd6b34816e4df6cea",
   "sh/p10-admission.py": "b642510791c53bb3fb4f87b1b1e47a6a1450a1e2d4bba4d0ba5dee31837fe1d3",
   "sh/p10-argv.py": "5790bd850be9058df92587a9366cdba8c59e991eff4b18d99245a1425c05a2f7",
@@ -324,20 +325,22 @@
   }
  },
  "phase0b_swap_cycle": {
-  "checks_sha256": "a98d75601ca5f20f70133c6b3968a4522a9d4417cc4b89bb3c167642ac5462c8",
+  "checks_sha256": "fb190e809ddd959f156bd7706dfba378d99de3cdcf841f76d90adcf26e9cb99e",
   "class": "A (inside the GO window, right before Phase 1)",
-  "command": "f3 'doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1' (through rcsave p0b-swap, once per run; stderr kept)",
+  "command": "rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh (R29-2: tcsh only parses 'doas -n sh -s'; sh runs swapoff -a, then always swapon -a, stderr kept, last line 'p0b-cycle: swapoff=N swapon=M', exit 0 only if both are 0; once per evidence directory)",
+  "cycle_script_sha256": "eaa03984e3de3b5103864ae3f4a91cce71a0ab958f25559b933cdea961f50dc4",
+  "evidence_dir": "R29-2 (fill3, a new rule for review): E=$D/evidence-fill3; attempt 2's $D/evidence keeps its once marker and files as evidence, untouched",
   "facts_free_bytes": 2605559808,
   "facts_needed_bytes": 1093476352,
   "facts_reclaimable_arc_bytes_not_counted": 9826604416,
   "facts_swap_used_kib": 19272,
-  "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; p1ok refuses Phase 1a; if swapoff succeeded and swapon failed, Paul is asked to approve f3 'doas -n swapon -a' so f3 keeps swap",
+  "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; p1ok refuses Phase 1a; swapon has already run once after any swapoff result; if swapon failed, Paul is asked to approve f3 'doas -n swapon -a' so f3 keeps swap",
   "passes": [
    "p0b-pre (rocky Running (21505), every other VM Stopped, /dev/vmm only rocky, free pages alone >= swap in use + 1 GiB; the ARC never counts)",
    "p0b-swap-rc (the saved rc is 0)",
    "p0b-post (swapinfo -k: at least one device, every row Used 0)"
   ],
-  "phase1a_gate": "p1ok runs p0b-swap.py done (once marker, pre pass, rc 0, a post table after the rc with a device and no swap used) and needs Phase 1's p1-vms pass (review round 1)"
+  "phase1a_gate": "p1ok runs p0b-swap.py done (once marker, pre pass, rc 0, the cycle's last line 'p0b-cycle: swapoff=0 swapon=0', a post table after the rc with a device and no swap used) and needs Phase 1's p1-vms pass (review round 1, R29-2)"
  },
  "phase1_facts": {
   "collected_utc": "20261205T153525Z (read-only, pinned host keys: f3 Phase 1 batch, host.py facts, net/modules, f3 ssh; Rocky Phase 1 batch, grub, pod runtime, upgrade, uptime, the newest dnf transaction (#75, `dnf history info last`) with needs-restarting and systemd state; taken after the fill day's nightly dnf; Rocky runs the incarnation started 15:18:59Z on the stock 741.29.1; the private earlier facts of 14:46:50Z are a record only, no input uses them)",
