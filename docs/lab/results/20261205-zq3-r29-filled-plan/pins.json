@@ -231,7 +231,7 @@
   "bin/sign_watch.py": "abab04cab3d0f9e29556ff6c8a197850c8c3f6111d86fa7fc4530f3987e1b652",
   "build-stage.sh": "c59459b54a54b253aeaf5e601bbeb766b0700df0955ad55b7118703aeac63b92",
   "derive-templates.py": "bafdfb5a6c198365275de098343fc8507606486372f7e03094f2d22ca84e5e0b",
-  "make-pins.py": "713227d0b69fcc8d36f7057ac190005dae7f8dbb42bb71985e10437f6b45fdff",
+  "make-pins.py": "9d56615d0ef975725c754180a85ad07afecd3ed47a7c57b3be3be9b2804321d8",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
   "session.sh": "efbe3ccb80e74d74aff058e5e7d72236101da7d6b8ba49e58a21537f05909a3c",
   "sh/gate-pass.py": "46abc136b9570b24167e620b0570532b435bbed75cbe23300fa2008e60b8d29a",
@@ -307,7 +307,8 @@
   ]
  },
  "observer": {
-  "authorized_keys_sha256_pre_run": "e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855",
+  "authorized_keys_note": "R29-3: the two-key file (657 bytes, RSA paul@computer plus Paul's ED25519 paul@zen, added 2026-12-06 09:00:15Z, kept); was e08542dc (567 bytes, one key)",
+  "authorized_keys_sha256_pre_run": "48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7",
   "f3_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",
   "from": "10.20.0.133 (on vm-public at the facts)",
   "guest": "10.20.0.123",
@@ -393,6 +394,7 @@
    "f3-p4-python-libs-20261206T074340Z.sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e",
    "f3-phase1-20261205T153525Z.txt": "84dac910356ed7cf309ab141c00dffa0e4a50c8e40150ea3b800aef61d9063a5",
    "f3-usr-bin-ssh-20261205T153525Z.sha256": "49f48f61c619888080a6ed3ec75e34dd4b1eafe427e674a1556971ab94e3011b",
+   "rocky-akeys-20261206T181419Z.txt": "5f35cbd8754d62f84a04c762e8cb7dd69468ffbdecfe98e0f09f02b915be322e",
    "rocky-dnflast-20261205T153525Z.txt": "efc3aa14ccfb3966ffce48f30fe2629e5c43ab28e49204360df934b8a66696bf",
    "rocky-grub-20261205T153525Z.txt": "7d6f7d571e38f3cf1ba92cd2a10bf6a8723af72611095f6e30d442d9b617eb6c",
    "rocky-phase1-20261205T153525Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
@@ -483,6 +485,36 @@
   },
   "source": "the operator's read-only reading rd3d-p4-hashes.txt of 2026-12-06 07:43Z (no new host contact)",
   "unchanged": "python3.12 a66eb370, the f3 kernel, fdescfs.ko, fusefs.ko, the base libraries and /usr/bin/ssh 6a9e5573 (every other Phase 4 step 0 hash equals zq3-r28's)"
+ },
+ "run_day_update_r29_3": {
+  "decision": "Paul's deliberate change (confirmed 2026-12-06 about 18:18Z): the paul@zen key stays",
+  "enrolment_and_restore": "observer_key.py enrol appends its one line to the LIVE file only if it has the pinned hash; remove deletes only that line (restored_pre_run proves the pre-run bytes), so the restore is the live two-key file; no sheet line or helper writes a copy, backup or pinned version of the key file",
+  "expectations": "Phase 1 (p1-rocky reading), Phase 4 step 5 (enrol --expect-sha256), Phase 5x step 6 and Phase 12 expect the two-key hash",
+  "facts": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/facts/rocky-akeys-20261206T181419Z.txt",
+   "sha256": "5f35cbd8754d62f84a04c762e8cb7dd69468ffbdecfe98e0f09f02b915be322e"
+  },
+  "file": "/root/.ssh/authorized_keys on Rocky",
+  "finding": "R29-3 (docs/lab/results/20261206-zq3-r29/README.md): attempt 3 stopped at run-day step 3, about 18:15Z, with no host change",
+  "now": {
+   "bytes": 657,
+   "keys": [
+    "RSA 3072 SHA256:rzvwz15PkOvKZWtqfwMuwoug+zNTSILwFnXpejrn/Zk paul@computer",
+    "ED25519 SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc paul@zen"
+   ],
+   "mtime_utc": "2026-12-06 09:00:15Z",
+   "sha256": "48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7"
+  },
+  "other_step3_differences": "none beyond time-varying values: f3 swap 0 used (expected since 08:10:55Z), memory counters, dates, the daily stamp 2026-12-06, journal lines, audit.log size and f3 daemon PIDs (the same daemons)",
+  "rocky_backups": "authorized_keys.bak-zen-20261206 (567 B) and authorized_keys.bak-zen2-20261206 (1129 B, 08:54Z) are Paul's; the run never reads or touches them",
+  "source": "the operator's read-only readings a3-rocky-phase1-20261206T181419Z.txt and a3-rd3-akeys.txt (no new host contact)",
+  "was": {
+   "bytes": 567,
+   "keys": [
+    "RSA 3072 paul@computer"
+   ],
+   "sha256": "e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855"
+  }
  },
  "run_id": "zq3-r29",
  "run_inputs": {
