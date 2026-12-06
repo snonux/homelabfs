@@ -22,7 +22,11 @@ type replayOutcome struct {
 // pre-vj4 run). The replay is deterministic: the same guest calls on a fresh
 // rig recall and advance the same way every time (both tests logged the same
 // counts), so each runs once per test binary instead of twice (task 0u4: a
-// T1 replay costs about a minute of CPU under -race).
+// T1 replay costs about a minute of CPU under -race). The sync.Once is per
+// process: go test -count=N runs the tests N times in one binary, so the
+// later iterations reuse the first iteration's outcome instead of replaying
+// again. -count=N therefore repeats the comparisons, not the replays; run
+// the binary several times to repeat a replay.
 var preVJ4Replays [2]struct {
 	once sync.Once
 	out  replayOutcome

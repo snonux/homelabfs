@@ -71,14 +71,54 @@ and controller stack. `TestZQ3RunWorkloadFitsLifetimeBounds`, a fixed-size
 zq3 run whose margins need the whole run, skips under `-race` (600 s on its
 own) and still runs in plain `go test`. `TestZQ3LeaseCyclesRecycleViewIdentities`
 runs its `-short` size (120 cycles), which its own "run too small" check
-still holds past both old walls. The test shims compare facts with a
-`reflect.DeepEqual` fast path before the canonical JSON round trip, and the
-two pre-vj4 T1 replays that several tests share run once per binary.
+still holds past both old walls. That reduced size catches only fast leaks:
+the 0u4 review's mutation, leaking one view identity in 13 recycles, failed
+at 350 cycles (peak 58 of 64) but passed at 120 (peak 23), so slow-leak
+detection belongs to plain `go test` at full size. The test shims compare
+facts with a `reflect.DeepEqual` fast path before the canonical JSON round
+trip (that round trip was 7-25% of the package's `-race` CPU), and the two
+pre-vj4 T1 replays that several tests share run once per binary. Their
+`sync.Once` is per process, so `go test -count=N` replays them only in the
+first iteration and later iterations compare against that outcome; run the
+test binary several times to repeat the replays themselves.
 Measured 2026-12-06, `GOMAXPROCS=4 go test -race -p 1`: the package took
 673 s (was about 1680 s: the zq3 tests alone 1106 s plus 571 s for the
 rest); without `-race` 176 s. Under host load it can still pass 10 min, so
-race runs keep `-timeout 55m`. `internal/controlledruntime` and
-`internal/controlledvalidation` also exceed the default 10 min under `-race`
-on a loaded host and are not resized.
+race runs keep `-timeout 55m`.
+
+Task eu4 did the same for the other two slow `-race` packages. Each has its
+own `raceSized`; `HFS_RACE_FULL=1` restores the plain schedule and every
+plain assertion under `-race`, but not the old busy-wait in the mapped
+native reads, whose backoff applies in every build. Measured 2026-12-06,
+`GOMAXPROCS=4 go test -race -p 1`, CPU-bound, small output:
+
+- `internal/controlledvalidation`: 481 s to 104 s. 385 s of it was
+  `TestReaddirCleanupFullPageWithinRealDefaultCredits`, whose seed creates
+  256 entries through the real journal, and every apply re-reads the whole
+  history (quadratic). The 256-entry page is the protocol's maximum and the
+  point of the test, so it cannot shrink: it skips under `-race` and runs
+  in plain `go test`. Under `-race` no full-page cleanup runs any more; the
+  cleanup path itself still runs in the 2-3 entry READDIR_CLEANUP tests.
+- `internal/controlledruntime`: 1641 s to 1550 s, measured on a busier
+  host (load 4-6 against 2-4). The T1 replays are fixed-size and nothing
+  is skipped; only their schedule changed. `TestZQ3T1CredentialsReplay`'s
+  two runs with advance run alone in the sequential phase as
+  `TestZQ3T1CredentialsReplayAlone`; the other replays run in parallel
+  (four of them as parallel subtests). The mapped native reads back off
+  (50 us up to 1 ms) instead of spinning, which cut the package's CPU from
+  3585 s to 2875 s. Its wall time stays near 26 min because each replay is
+  a sequential request chain (the package averaged 1.9 of 4 cores) and
+  `go test` runs at most `GOMAXPROCS` parallel tests. The rest is product
+  CPU: the race-instrumented JSON, transport ledger protection and the
+  native endpoint's `/proc` checks.
+- Measured-budget rule: the runs with advance check T1's 240 s budget both
+  as modelled time and as measured time (modelled plus this host's work).
+  The race detector inflates host work 4-6 times (2m41s-3m45s alone on a
+  quiet host, 5m15s and 6m15s at load 12-17, all with 22 s modelled), so
+  under `-race` the measured figure reflects the detector, not the lab's T1
+  time. A race-sized build therefore only logs it ("race build: measured X
+  of budget Y, not asserted"). The modelled budget and admission alarm are
+  asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
+  `-race`) still asserts the measured budget.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.

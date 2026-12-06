@@ -93,7 +93,14 @@ func assertCleanupCredits(t *testing.T, p *Provider, want uint64) {
 		return nil
 	}))
 }
+
+// TestReaddirCleanupFullPageWithinRealDefaultCredits closes a full
+// 256-entry READDIR page with parent-funded cleanup after every ordinary
+// claim/source credit is spent. Its 256-entry seed is quadratic through the
+// real journal (each apply re-reads the history), 385 s under -race, so it
+// skips there (raceSized) and runs in plain go test.
 func TestReaddirCleanupFullPageWithinRealDefaultCredits(t *testing.T) {
+	skipUnderRace(t, "seeds 256 entries through the real journal, about 385 s under -race")
 	h := newAllocationHarnessProtocol(t, guestbridge.CleanupProtocol())
 	seedCleanupDirectory(h, 256)
 	root := cleanupRoot(h)

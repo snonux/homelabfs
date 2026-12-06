@@ -31,8 +31,11 @@ import (
 // size) run 110 cycles plus 10 after the reopen. That is still past both
 // old walls, which the "run too small" check below enforces at every size:
 // at least 3*Identities (192) admitted tickets and more than 8*Identities/5
-// (102) recalls. The peaks are the same as at 350 and 1100 cycles, and the
-// margins are checked against the same bounds.
+// (102) recalls. A leak-free run reaches the same peaks as at 350 and 1100
+// cycles, and the margins are checked against the same bounds, but the
+// reduced size catches only fast leaks: the 0u4 review's mutation, leaking
+// one identity in 13 recycles, failed at 350 cycles (peak 58) and passed at
+// 120 (peak 23). Slow-leak detection is plain go test's job at full size.
 func TestZQ3LeaseCyclesRecycleViewIdentities(t *testing.T) {
 	cycles, dirtyEvery, afterReopen := 300, 50, 50
 	if testing.Short() || raceSized() {

@@ -208,20 +208,63 @@ var t1Schedules = []struct {
 // this laptop and may fail on a much slower or -race host); without advance
 // the expected-target recalls must show (the model still exercises what
 // advance removes), and the budget is only logged.
+//
+// Under -race (raceSized, task eu4) the two runs with advance move to
+// TestZQ3T1CredentialsReplayAlone, and the two without advance, whose
+// budget is only logged, run as parallel subtests. A race-sized build logs
+// the measured budget of the runs with advance instead of asserting it
+// (t1BudgetVerdict); their modelled budget is asserted in every build.
 func TestZQ3T1CredentialsReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays T1 four times on the assembled runtime")
 	}
 	t.Parallel()
 	for _, advance := range []bool{false, true} {
+		if advance && raceSized() {
+			continue // TestZQ3T1CredentialsReplayAlone runs them
+		}
 		for _, schedule := range t1Schedules {
 			t.Run(fmt.Sprintf("advance %v, %s", advance, schedule.name), func(t *testing.T) {
-				r := newT1Replay(t, advance, schedule.late)
-				s := runT1(t, r)
-				checkT1Recalls(t, r, s)
+				t1RaceParallel(t)
+				runT1Credentials(t, advance, schedule.late)
 			})
 		}
 	}
+}
+
+// TestZQ3T1CredentialsReplayAlone runs TestZQ3T1CredentialsReplay's two
+// runs with advance under -race only (raceSized, task eu4), as a sequential
+// test: go test runs it before any parallel test resumes, so nothing else
+// in the package runs beside it. Their measured figure (modelled time plus
+// this host's work, against T1's 240 s budget) is the one T1 figure that
+// host speed decides: under -race each run measured 2m41s to 3m45s of the
+// 4m budget (22 s modelled, the rest host work) alone on a quiet host
+// (2026-12-06, GOMAXPROCS=4, load 2-6), and 5m15s and 6m15s at load 12-17.
+// Running alone keeps the package's other replays out of it. A race-sized
+// build only logs it (t1BudgetVerdict); the modelled budget, admission
+// alarm and recall counts are still asserted. Plain go test skips this
+// test and runs them in TestZQ3T1CredentialsReplay, measured check
+// included.
+func TestZQ3T1CredentialsReplayAlone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays T1 twice on the assembled runtime")
+	}
+	if !raceSized() {
+		t.Skip("plain go test runs these in TestZQ3T1CredentialsReplay")
+	}
+	for _, schedule := range t1Schedules {
+		t.Run(fmt.Sprintf("advance true, %s", schedule.name), func(t *testing.T) {
+			runT1Credentials(t, true, schedule.late)
+		})
+	}
+}
+
+// runT1Credentials is one TestZQ3T1CredentialsReplay run: replay T1 with
+// the given advance support and cleanup schedule, then check its recalls.
+func runT1Credentials(t *testing.T, advance, late bool) {
+	r := newT1Replay(t, advance, late)
+	s := runT1(t, r)
+	checkT1Recalls(t, r, s)
 }
 
 // TestZQ3T1PeerConflictReplay replays T1 with advance (prompt cleanup) while
@@ -254,9 +297,16 @@ func TestZQ3T1PeerConflictReplay(t *testing.T) {
 }
 
 // checkT1Recalls reports every way the run falls short of t1RecallProblems.
+// With advance, a race build logs the measured budget it does not assert
+// (t1BudgetVerdict).
 func checkT1Recalls(t *testing.T, r *t1Replay, s t1Stats) {
 	for _, problem := range t1RecallProblems(r, s) {
 		t.Error(problem)
+	}
+	if r.advance {
+		if _, note := t1BudgetVerdict(s, raceSized()); note != "" {
+			t.Log(note)
+		}
 	}
 }
 
@@ -282,10 +332,34 @@ func t1RecallProblems(r *t1Replay, s t1Stats) []string {
 	if expected != 0 || released > 2 || s.advances == 0 || r.sent[0]+r.sent[1] == 0 {
 		problems = append(problems, fmt.Sprintf("with advance: EXPECTED_TARGET %d, RELEASE %d recalls, %d advance grants, %v sent; want 0, at most 2, some and some", expected, released, s.advances, r.sent))
 	}
-	if s.stage["admission"] > t1AdmissionAlarm || s.total > t1RequestBudget || s.measured > t1RequestBudget {
-		problems = append(problems, fmt.Sprintf("with advance: admission %s (alarm %s), total %s modelled, %s measured (budget %s)", s.stage["admission"], t1AdmissionAlarm, s.total, s.measured, t1RequestBudget))
+	if problem, _ := t1BudgetVerdict(s, raceSized()); problem != "" {
+		problems = append(problems, problem)
 	}
 	return problems
+}
+
+// t1BudgetVerdict holds a run with advance to guest.py's admission alarm
+// and T1's budget; problem is empty if the run holds. The modelled checks
+// (admission stage, modelled total) are asserted in every build. The
+// measured total (modelled plus this host's work) is asserted in plain go
+// test and, with HFS_RACE_FULL set, under -race; in a race-sized build
+// (raceBuild, from raceSized) it is only returned as note for the log.
+//
+// Why (task eu4): the race detector inflates the runtime's host work 4-6
+// times, so under -race the measured figure reflects the detector, not the
+// lab's T1 time. On 2026-12-06 the same runs measured 2m41s-3m45s alone on
+// a quiet host and 22 s modelled plus 4m53s and 5m53s of host work at load
+// 12-17, failing although every modelled check held. Plain go test owns
+// the measured check.
+func t1BudgetVerdict(s t1Stats, raceBuild bool) (problem, note string) {
+	measuredOver := s.measured > t1RequestBudget
+	if s.stage["admission"] > t1AdmissionAlarm || s.total > t1RequestBudget || measuredOver && !raceBuild {
+		problem = fmt.Sprintf("with advance: admission %s (alarm %s), total %s modelled, %s measured (budget %s)", s.stage["admission"], t1AdmissionAlarm, s.total, s.measured, t1RequestBudget)
+	}
+	if measuredOver && raceBuild {
+		note = fmt.Sprintf("race build: measured %s of budget %s, not asserted (modelled %s; plain go test or HFS_RACE_FULL=1 asserts it)", s.measured.Round(time.Millisecond), t1RequestBudget, s.total.Round(time.Millisecond))
+	}
+	return problem, note
 }
 
 // TestZQ3T1ReplayDetectsNonCachelessGuest replays T1 (prompt cleanup) with
@@ -295,13 +369,16 @@ func t1RecallProblems(r *t1Replay, s t1Stats) []string {
 // guest must send no advance, none may be granted, the expected-target
 // recalls must come back, and t1RecallProblems must report the run. A
 // second run keeps tj4's rule but mmaps an inode in m0's view first: m0
-// must never ask for advance, while m1 still does.
+// must never ask for advance, while m1 still does. Under -race the two
+// runs are parallel subtests (t1RaceParallel): neither checks measured
+// host time (the r20 run only requires t1RecallProblems to report it).
 func TestZQ3T1ReplayDetectsNonCachelessGuest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays T1 twice on the assembled runtime")
 	}
 	t.Parallel()
 	t.Run("r20 rule", func(t *testing.T) {
+		t1RaceParallel(t)
 		r := newT1Replay(t, true, false)
 		r.rule = guestviewmodel.CachelessR20
 		s := runT1(t, r)
@@ -315,6 +392,7 @@ func TestZQ3T1ReplayDetectsNonCachelessGuest(t *testing.T) {
 		t.Logf("detected: %v", problems)
 	})
 	t.Run("m0 mmapped", func(t *testing.T) {
+		t1RaceParallel(t)
 		r := newT1Replay(t, true, false)
 		r.views[0].Register("m0-mapped-file")
 		r.views[0].Mmap("m0-mapped-file")

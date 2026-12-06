@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -134,10 +133,30 @@ func (r *sourceRig) mappedWriteNative(native guestbridge.Command, flags uint16) 
 	return nil
 }
 
+// mappedPollFirst and mappedPollPause bound mappedReadNative's re-read
+// backoff: it starts at 50 us, so a prompt answer is read at once, and
+// doubles up to 1 ms, the package's other polling loops' interval.
+const (
+	mappedPollFirst = 50 * time.Microsecond
+	mappedPollPause = time.Millisecond
+)
+
 // mappedReadNative waits up to r.replyWait (default answerBound) for the
 // complete native response; a cell the endpoint never answers (for example
 // "blocked") fails here. The former fixed 5 s could expire before a loaded
 // host's worker answered (i84).
+//
+// While the cell is unanswered it re-reads with a short backoff
+// (mappedPollFirst up to mappedPollPause) rather than spinning: every Read
+// authenticates the native endpoint (Supervisor.Verify, under the
+// supervisor's lock, reads the exporter's /proc entries) and takes the
+// transport lock the answering worker needs. Before task eu4
+// it re-read after runtime.Gosched, so each wait (5 s for every noReply)
+// kept a core busy; under -race that spin was about 15% of the package's
+// CPU and starved the workers it waited for. The answer is the same: Read
+// never waits or changes state while it returns WouldBlock, a response's
+// bytes are immutable once exposed, and the deadline is unchanged; only
+// the reading lags the answer by at most one pause.
 func (r *sourceRig) mappedReadNative(native guestbridge.Command) ([]byte, error) {
 	raw := []byte{}
 	total := 1
@@ -153,8 +172,8 @@ func (r *sourceRig) mappedReadNative(native guestbridge.Command) ([]byte, error)
 	for chunk := 0; len(raw) < total; chunk++ {
 		position := native.Cell*guestbridge.CellStride + uint64(chunk)*(guestbridge.HeaderBytes+guestbridge.ChunkBytes)
 		wire, err := r.mappingTransport.Read(r.t.Context(), r.native, node, position, 32768)
-		for errors.Is(err, fsapi.WouldBlock) && time.Now().Before(deadline) {
-			runtime.Gosched()
+		for pause := mappedPollFirst; errors.Is(err, fsapi.WouldBlock) && time.Now().Before(deadline); pause = min(2*pause, mappedPollPause) {
+			time.Sleep(pause)
 			wire, err = r.mappingTransport.Read(r.t.Context(), r.native, node, position, 32768)
 		}
 		if err != nil || len(wire) < guestbridge.HeaderBytes {
