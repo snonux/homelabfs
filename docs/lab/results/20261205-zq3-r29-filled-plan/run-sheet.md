@@ -86,7 +86,8 @@ its repository baseline):
   hash them, and run-day step 3 stopped on it. `python3.12` itself, the
   kernel, the modules, the base libraries and `/usr/bin/ssh` are unchanged.
   No pinned built artifact links either library, so this is a record
-  change only. Phase 4 step 0 checks all five library hashes byte for byte;
+  change only. Phase 4 step 0 checks all five library hashes byte for
+  byte (pass `p4-libs`, which the plan upload and the first guard need);
 - **python3.9 on Rocky is new** (`592ccc3a…`; zq3-r28: `729ac37f…`):
   Phases 1, 3 and 4 pin it, and the pod rootfs digest is not predicted
   (Phase 3);
@@ -1923,6 +1924,7 @@ d7788c7a7babe81be6ac8a1884bc6f492101ed825610abb1412f34fcc20e3b46  /home/paul/tmp
 847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 d484a131bda5b25f4cbd951920a1ab06739ca1944a4294964b01b74785f219e5  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
 d085be674babc19b3454860a061d4a1294e077ef47c0f8b099f9568e7deda451  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/facts/f3-p4-python-libs-20261206T074340Z.sha256
 EOF
 cd $D
 # ==== END Phase-0 block 1 ====
@@ -2322,7 +2324,7 @@ f3 doas -n sha256 -r /usr/local/bin/python3.12 /boot/kernel/kernel /sbin/mount /
 f3 'ldd /usr/local/bin/python3.12' > $E/p4-python-ldd.txt
 f3 sh -s < $D/sh/p4-libs.sh > $E/p4-python-libs.sha256
 cat $E/p4-python-libs.sha256 >> $E/p4-host.sha256
-sp check "$E" same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261206T074340Z.sha256; echo rc=$?   # R29-1 (local, read-only): rc=0 required; anything else: a python3.12 library changed after 2026-12-06 07:43Z: stop, a fact change to review
+pgrant p4-libs same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261206T074340Z.sha256   # R29-1 (local, read-only): pass p4-libs required (blocks 2 and 3 need it); no pass: a python3.12 library changed after 2026-12-06 07:43Z: stop, a fact change to review
 f3 "stat -f '%Sp %Su %Sg %N' /usr/local/bin/python3.12 /usr/local/bin /usr/local /usr /" > $E/p4-python-stat.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime; date -u +%s" > $E/p4-facts-and-now.txt
 f3 'sha256 -r /usr/bin/ssh' > $E/p4-f3-ssh.sha256r
@@ -2336,7 +2338,8 @@ Expect `p4-python-libs.sha256` to list exactly the real paths
 `/usr/local/lib/libpython3.12.so.1.0`, `/usr/local/lib/libintl.so.8.4.6`,
 `/usr/lib/libdl.so.1`, `/lib/libutil.so.10`, `/lib/libm.so.5` (the closure of
 zq3-r1 to zq3-r13), with exactly the hashes in
-`facts/f3-p4-python-libs-20261206T074340Z.sha256` (the check line above).
+`facts/f3-p4-python-libs-20261206T074340Z.sha256` (the `p4-libs` pass above;
+the plan upload in block 2 and the first guard in block 3 need it).
 **R29-1 (run-day update of 2026-12-06):** f3's package update of
 2026-12-02 22:17Z (`python312-3.12.16_1`, `gettext-runtime-1.0_2`)
 changed two of them: `libpython3.12.so.1.0` is now
@@ -2371,7 +2374,7 @@ python3 -I -B $S/tools/lab/fdescfs-window-plan.py --pins $D/fdescfs-pins/pins.js
   --facts $E/p4-facts.json --host-sha256 $E/p4-host.sha256 --expires $(( F3_NOW + 3300 )) --host-now $F3_NOW \
   --out $D/fdescfs-plan          # prints the window plan SHA256
 WP=$(sha $D/fdescfs-plan/plan.json); echo "$WP"     # must equal the printed SHA256
-pneed p4-f1 p4-rocky-pin && f3 "doas -n sh -c 'umask 277; test ! -e $R/records/fdescfs-plan.json && cat > $R/records/fdescfs-plan.json'" < $D/fdescfs-plan/plan.json
+pneed p4-f1 p4-rocky-pin p4-libs && f3 "doas -n sh -c 'umask 277; test ! -e $R/records/fdescfs-plan.json && cat > $R/records/fdescfs-plan.json'" < $D/fdescfs-plan/plan.json
 f3 doas -n sha256 -r $R/records/fdescfs-plan.json > $E/p4-plan.sha256r      # must equal $WP
 pgrant p4-plan lines $E/p4-plan.sha256r "$WP $R/records/fdescfs-plan.json"
 # ==== END Phase-4 block 2 ====
@@ -2456,7 +2459,7 @@ native guard also checks memory at each start:
 
 ```bash
 # ==== BEGIN Phase-4 block 3 (run each line on its own) ====
-pneed p4-f1 p4-rocky-pin p4-plan && memgate p4 1 && f3 "$NG --stage unsupported-before $R/bin/controlledruntime.test '-test.run=^TestDescriptorExecNativeUnsupported\$' -test.count=1 -test.timeout=60s -test.v" | tee $E/p4-unsupported-before.txt
+pneed p4-f1 p4-rocky-pin p4-libs p4-plan && memgate p4 1 && f3 "$NG --stage unsupported-before $R/bin/controlledruntime.test '-test.run=^TestDescriptorExecNativeUnsupported\$' -test.count=1 -test.timeout=60s -test.v" | tee $E/p4-unsupported-before.txt
 test ! -e $E/p4-unsupported-before.stdout && f3 "doas -n cat /var/tmp/hfs-20261205-zq3r29-fdq/checks/unsupported-before/stdout" > $E/p4-unsupported-before.stdout && wc -c $E/p4-unsupported-before.stdout && gawk 'BEGIN { RS = "^$" } { ok = /^=== RUN   TestDescriptorExecNativeUnsupported\n--- PASS: TestDescriptorExecNativeUnsupported \([0-9]+\.[0-9][0-9]s\)\nPASS\n$/ } END { print "native-unsupported-test:", (ok ? "PASS" : "STOP"); exit !ok }' $E/p4-unsupported-before.stdout; echo rc=$?   # read-only; native-unsupported-test: PASS and rc=0 required, or stop Phase 4
 pgrant p4-unsupported-run fields $E/p4-unsupported-before.txt error=null exit=0
 pgrant p4-unsupported-test gotest $E/p4-unsupported-before.stdout TestDescriptorExecNativeUnsupported

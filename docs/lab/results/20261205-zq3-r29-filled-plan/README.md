@@ -56,11 +56,16 @@ Phase 4's step 0 list:
   2026-12-05 (bytes equal) already ran under these libraries.
 - **What changed in the fill:**
   - Phase 4's text names the new full hashes.
-  - Phase 4 step 0 gains one local, read-only check line. It is
-    `sp check "$E" same` of the sheet helper's own `p4-python-libs.sha256`
+  - Phase 4 step 0 gains one local, read-only pass line. It is
+    `pgrant p4-libs same` of the sheet helper's own `p4-python-libs.sha256`
     against `facts/f3-p4-python-libs-20261206T074340Z.sha256`
-    (`4a3141d6…`), which is the operator's reading verbatim. Any later
-    library change stops there.
+    (`4a3141d6…`), which is the operator's reading verbatim.
+  - Block 2's plan upload, the first Phase 4 host change, now runs only
+    behind `pneed p4-f1 p4-rocky-pin p4-libs`. Block 3's first guard runs
+    behind `pneed p4-f1 p4-rocky-pin p4-libs p4-plan`. So any later library
+    change stops the run there (fill2 review round 1; until then the line
+    only printed).
+  - Phase 0's `sha256sum -c` list also checks the facts file.
   - The header lists R29-1, and `pins.json` has a `run_day_update_r29_1`
     section.
   - `session.sh` (`d085be67…`), the `sh/` helpers, hpin, the staging
