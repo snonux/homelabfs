@@ -231,7 +231,7 @@
   "bin/sign_watch.py": "abab04cab3d0f9e29556ff6c8a197850c8c3f6111d86fa7fc4530f3987e1b652",
   "build-stage.sh": "c59459b54a54b253aeaf5e601bbeb766b0700df0955ad55b7118703aeac63b92",
   "derive-templates.py": "bafdfb5a6c198365275de098343fc8507606486372f7e03094f2d22ca84e5e0b",
-  "make-pins.py": "d73c144e57cee4bc1cd974f4ad3be6885c806f86818b7c577c9a05978637fcbc",
+  "make-pins.py": "adc5d25479cf3eec5dbb32ef8c1ef8711209c699145dba3ce40540a93cf8f296",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
   "session.sh": "d085be674babc19b3454860a061d4a1294e077ef47c0f8b099f9568e7deda451",
   "sh/gate-pass.py": "46abc136b9570b24167e620b0570532b435bbed75cbe23300fa2008e60b8d29a",
@@ -384,6 +384,7 @@
    "STAMP": "8a1ac04f798bdf5b4c885511379158f6415132711e4e86c6a1b210976ec43ffb",
    "f3-launch-facts-20261205T153525Z.json": "78c05f49c1483550ae288089fdbc65e34157172162b3f13d71f00193d3730a74",
    "f3-net-mods-20261205T153525Z.txt": "7c6c54542e60b79748f891febc308305840cd3f7f82aa7017fe70a4c777533c8",
+   "f3-p4-python-libs-20261206T074340Z.sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e",
    "f3-phase1-20261205T153525Z.txt": "84dac910356ed7cf309ab141c00dffa0e4a50c8e40150ea3b800aef61d9063a5",
    "f3-usr-bin-ssh-20261205T153525Z.sha256": "49f48f61c619888080a6ed3ec75e34dd4b1eafe427e674a1556971ab94e3011b",
    "rocky-dnflast-20261205T153525Z.txt": "efc3aa14ccfb3966ffce48f30fe2629e5c43ab28e49204360df934b8a66696bf",
@@ -455,6 +456,27 @@
   "state": "/root/hfs-zq3-zq3-r29-kernel-state",
   "stock_default_kernel": "/boot/vmlinuz-5.14.0-741.29.1.el9_9.x86_64",
   "superseded_negative": "plan for the r28 rebuild 86bc0cb7 refused: superseded xz3 candidate manifest; use the r29 rebuild (f4669d5f)"
+ },
+ "run_day_update_r29_1": {
+  "built_artifacts": "record change only: the exporter 4be8a0b9 and slirp helper need only FreeBSD base libraries (libutil, libmd, libnv, libuvmem, libz, libsbuf, libcam, libcasper, libcap_pwd, libcap_grp, libnetgraph, libcrypto, libthr, libc), the daemon 1ff46ea3 and controlledruntime.test libthr and libc, fdescfs-namespace libc only (readelf DT_NEEDED; no libpython or libintl string). python3.12 only interprets the guards, host.py and fdescfs-window.py; no guard pins a library hash, and the window plan takes Phase 4's live hashes",
+  "cause": "f3 package update of 2026-12-02 22:17Z (python312-3.12.16_1, gettext-runtime-1.0_2, others)",
+  "changed": {
+   "/usr/local/lib/libintl.so.8.4.6": {
+    "now": "3217a619ed232d5fcfe1d40e270d90a6e2f3ccbf5fb0ac3b2459bed83d3c89dc",
+    "was": "d6d41808860173ae6d227935cd7bcfe130927a8a0c5746577f53164a20274339"
+   },
+   "/usr/local/lib/libpython3.12.so.1.0": {
+    "now": "6f9804558285460218c7977296833bf2de6bf741639855492513aae034d16d11",
+    "was": "6fc7b9b073e45288924c7b65c56a5727fbf4568d9ac3547462d68b877bc46bb4"
+   }
+  },
+  "finding": "R29-1 (docs/lab/results/20261206-zq3-r29/README.md): run-day step 3 stopped at 07:45Z",
+  "phase4_expected_libs": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/facts/f3-p4-python-libs-20261206T074340Z.sha256",
+   "sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e"
+  },
+  "source": "the operator's read-only reading rd3d-p4-hashes.txt of 2026-12-06 07:43Z (no new host contact)",
+  "unchanged": "python3.12 a66eb370, the f3 kernel, fdescfs.ko, fusefs.ko, the base libraries and /usr/bin/ssh 6a9e5573 (every other Phase 4 step 0 hash equals zq3-r28's)"
  },
  "run_id": "zq3-r29",
  "run_inputs": {

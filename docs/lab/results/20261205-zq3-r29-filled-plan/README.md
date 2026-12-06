@@ -20,6 +20,61 @@ credential rows. They follow
 the [zq3-r28 fill](../20261129-zq3-r28-filled-plan/README.md) and its
 [record](../20261130-zq3-r28/README.md).
 
+**Run-day update R29-1 (run-day step 4, 2026-12-06; a reviewed update,
+not yet reviewed).** On 2026-12-06 the r29 operator stopped at run-day
+step 3, at 07:45Z, with no host change
+([record](../20261206-zq3-r29/README.md), finding R29-1). f3's package
+update of 2026-12-02 22:17Z (`python312-3.12.16_1`,
+`gettext-runtime-1.0_2` and others) had changed two libraries in
+Phase 4's step 0 list:
+
+| File | zq3-r28 and the sheet | Now (07:43Z reading) |
+|---|---|---|
+| `/usr/local/lib/libpython3.12.so.1.0` | `6fc7b9b073e45288924c7b65c56a5727fbf4568d9ac3547462d68b877bc46bb4` | `6f9804558285460218c7977296833bf2de6bf741639855492513aae034d16d11` |
+| `/usr/local/lib/libintl.so.8.4.6` | `d6d41808860173ae6d227935cd7bcfe130927a8a0c5746577f53164a20274339` | `3217a619ed232d5fcfe1d40e270d90a6e2f3ccbf5fb0ac3b2459bed83d3c89dc` |
+
+- **Nothing else differs.** Every other step 0 hash equals zq3-r28's:
+  `python3.12` `a66eb370…`, the kernel, both modules, the base libraries
+  and the rest. `/usr/bin/ssh` is still `6a9e5573…`. The run-day launch
+  facts' five files and the module list equal the fill's facts. The
+  fill itself pinned none of these hashes; the sheet named the old
+  libpython hash only in Phase 4's expectation text.
+- **A record change only; no rebuild.** No pinned built artifact links
+  either library. By `readelf -d` on the local copies:
+  - the exporter `bhyve` `4be8a0b9…` needs only FreeBSD base libraries
+    (libutil, libmd, libnv, libuvmem, libz, libsbuf, libcam, libcasper,
+    libcap_pwd, libcap_grp, libnetgraph, libcrypto, libthr, libc);
+  - its slirp helper needs libnv and libc;
+  - the daemon `1ff46ea3…` and `controlledruntime.test` need libthr and
+    libc;
+  - `fdescfs-namespace` needs libc only.
+
+  None of them contains a libpython or libintl string. `python3.12` only
+  interprets the guards, `host.py`, `host_snapshot.py` and
+  `fdescfs-window.py`. No guard pins a library hash, and the window plan
+  takes Phase 4's live hashes. The exporter's clean double build on
+  2026-12-05 (bytes equal) already ran under these libraries.
+- **What changed in the fill:**
+  - Phase 4's text names the new full hashes.
+  - Phase 4 step 0 gains one local, read-only pass line. It is
+    `pgrant p4-libs same` of the sheet helper's own `p4-python-libs.sha256`
+    against `facts/f3-p4-python-libs-20261206T074340Z.sha256`
+    (`4a3141d6…`), which is the operator's reading verbatim.
+  - Block 2's plan upload, the first Phase 4 host change, now runs only
+    behind `pneed p4-f1 p4-rocky-pin p4-libs`. Block 3's first guard runs
+    behind `pneed p4-f1 p4-rocky-pin p4-libs p4-plan`. So any later library
+    change stops the run there (fill2 review round 1; until then the line
+    only printed).
+  - Phase 0's `sha256sum -c` list also checks the facts file.
+  - The header lists R29-1, and `pins.json` has a `run_day_update_r29_1`
+    section.
+  - `session.sh` (`d085be67…`), the `sh/` helpers, hpin, the staging
+    tarballs and the tools snapshot are unchanged.
+- **Recommendation (not adopted here):** the fill's facts batch should
+  hash Phase 4's whole step 0 file list, including the `python3.12`
+  library closure, at fill time. Run-day step 3 would then compare like
+  with like, instead of against the previous run's record.
+
 **No authority follows from these files.** Every class A step in the
 [run sheet](run-sheet.md) still needs Paul's explicit final GO, the Phase 1a
 unload and T7 (A8) included. **There is no GO for r29.** Paul's standing
