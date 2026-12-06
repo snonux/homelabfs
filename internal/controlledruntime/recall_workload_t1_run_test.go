@@ -239,7 +239,7 @@ func TestZQ3T1CredentialsReplay(t *testing.T) {
 // this host's work, against T1's 240 s budget) is the one T1 figure that
 // host speed decides: under -race each run measured 2m41s to 3m45s of the
 // 4m budget (22 s modelled, the rest host work) alone on a quiet host
-// (2026-12-06, GOMAXPROCS=4, load 2-6), and 5m15s and 6m15s at load 12-17.
+// (2026-12-06, GOMAXPROCS=4, load 2-6), and 5m16s and 5m54s at load 12-17.
 // Running alone keeps the package's other replays out of it. A race-sized
 // build only logs it (t1BudgetVerdict); the modelled budget, admission
 // alarm and recall counts are still asserted. Plain go test skips this
