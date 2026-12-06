@@ -9,10 +9,10 @@ import (
 
 // Exited credential recycling, provider side (task rt4). The bridge snapshot
 // keeps an exited process's credential rows only while an unretired claim
-// or earmark still carries that process's credentials, or a live grant is
-// bound to them (guestbridge.PruneExitedCredentials gives the rule and its
-// spec basis). Only the provider knows which numbers are unretired, so the
-// rows are dropped here, in the Retire transaction that advances a floor
+// or earmark still carries that process's credentials, or a live PATH or
+// DESCRIPTION grant is bound to them (guestbridge.PruneExitedCredentials
+// gives the rule and its spec basis). Only the provider knows which numbers
+// are unretired, so the rows are dropped here, in the Retire transaction that advances a floor
 // (pruneRetiredSnapshot), where the protected snapshot changes exactly once.
 
 // busyProcesses lists the processes that still have an unretired claim entry

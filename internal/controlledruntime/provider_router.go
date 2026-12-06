@@ -213,6 +213,16 @@ func (r *ProviderRouter) RetireOriginal(ctx context.Context, scope guestbridge.C
 	return p.RetireOriginal(ctx, scope, raw)
 }
 
+// HasRetirementReceipt forwards unchanged arguments to the exact enrolled
+// provider.
+func (r *ProviderRouter) HasRetirementReceipt(ctx context.Context, scope guestbridge.Context, raw json.RawMessage) (bool, error) {
+	p, err := r.route(scope)
+	if err != nil {
+		return false, err
+	}
+	return p.HasRetirementReceipt(ctx, scope, raw)
+}
+
 // AbandonOriginal forwards unchanged arguments to the exact enrolled provider
 // (hh4). The route is the session binding: each session has its own
 // provider and ledger, so another session's ABANDON reaches only its own

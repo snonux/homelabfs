@@ -70,7 +70,8 @@ keeps its entry.
 
 The same Retire transaction also drops the bridge snapshot's credential rows
 of exited processes that nothing can use any more: no unretired claim or
-earmark carries their credentials and no live grant is bound to them (task
+earmark carries their credentials and no live PATH or DESCRIPTION grant is
+bound to them (ROOT and DOMAIN grants keep no rows; task
 rt4, `process_credentials.go`; rule and spec basis in
 `guestbridge/credential_recycle.go`). Their `Exited` markers stay.
 `checkRestoredSnapshot` accepts a bridge row saved before that prune by

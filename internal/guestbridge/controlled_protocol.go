@@ -22,8 +22,12 @@ type ControlledAllocation interface {
 
 // ControlledRetirement authenticates the exact original retirement credentials
 // against protected ordinary/dirty bindings before advancing any permanent floor.
+// HasRetirementReceipt reports whether the exact request already holds its
+// protected RETIRED receipt (the retry of a completed RETIRE); it changes
+// nothing.
 type ControlledRetirement interface {
 	RetireOriginal(context.Context, Context, json.RawMessage) (json.RawMessage, error)
+	HasRetirementReceipt(context.Context, Context, json.RawMessage) (bool, error)
 }
 
 // ControlledProtocol returns the closed controlled allocation/view tuple.
@@ -159,7 +163,7 @@ func (s *Service) retireControlled(ctx context.Context, c Command) (json.RawMess
 	if json.Unmarshal(c.Payload, &request) != nil {
 		return nil, fsapi.Invalid
 	}
-	if err := s.retirementCredentials(ctx, c.Context, request.Credentials); err != nil {
+	if err := s.retirementCredentials(ctx, c.Context, request.Credentials, allocator, c.Payload); err != nil {
 		return nil, err
 	}
 	return allocator.RetireOriginal(ctx, c.Context, c.Payload)

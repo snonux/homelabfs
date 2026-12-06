@@ -152,7 +152,8 @@ the bridge's released grant tombstones, so `CapabilityIdentities` bounds live
 grants plus tombstones awaiting retirement. `CredentialRevisions` (one row
 per guest process and credential revision) counts, since rt4, the processes
 that have not exited plus exited ones that still have an unretired claim or
-earmark or a live grant bound to their credentials: the RETIRE that ends the
+earmark or a live PATH or DESCRIPTION grant bound to their credentials (ROOT
+and DOMAIN grants keep no rows): the RETIRE that ends the
 last such use drops the process's rows (`guestbridge/credential_recycle.go`).
 The bridge's `Exited` markers are never dropped (the spec keeps the exited
 marker), so they grow by one small entry (about 60 bytes) per exited process,
