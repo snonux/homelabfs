@@ -291,6 +291,11 @@ C7 adds these test-only commands, all invoking the maintained production helpers
   must log both lines. A refused `PACKAGE_TICKET` after a round that
   retired something may only have lowered the counters; a success may also
   come from retired view tickets.
+* dt4: both charge-pressure lines end with the lane's Received credits,
+  after the outcome: `...slots; <outcome>; Received <used> of <limit>
+  credits`. `loggedLine` now matches the whole line (anchored at both
+  ends) and requires the limit to be half the rig's Received budget (2048)
+  and the used count to be at most that.
 * `PACKAGE_ACQUIRE ID SESSION` (gn4) is `ACQUIRE` with the control bytes
   short (`PACKAGE_TICKET control`'s pressure, both sessions listed) during
   the actual `hfs_lease_acquire`; the pressure ends before the initial

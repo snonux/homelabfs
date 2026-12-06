@@ -252,7 +252,7 @@ diff --git a/fs/9p/hfs_controlled.c b/fs/9p/hfs_controlled.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled.c
-@@ -0,0 +1,1434 @@
+@@ -0,0 +1,1444 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Registered controlled-only provider and finite retained ownership. */
 +#include "hfs_controlled.h"
@@ -827,6 +827,13 @@ new file mode 100644
 + * shortage; otherwise the bytes ran short. r22 and r23 recorded neither.
 + * A snapshot under hfs_controlled_lock; -ENOENT for a session that is not
 + * a registered controlled mount.
++ *
++ * dt4: also Received credits used against the lane's Received half, as
++ * hfs_controlled_received_reserve compares them. Since 8r4 a closed package
++ * returns its unused slots but keeps a Received slot for each Received
++ * child (and for a plain child once its plain slots are used up), so
++ * Received can run out before the lane's slots or bytes; the line shows
++ * that shortage too.
 + */
 +int hfs_controlled_lane_usage(struct hfs_session *session, bool control,
 +			      struct hfs_lane_usage *usage)
@@ -846,6 +853,9 @@ new file mode 100644
 +	usage->slots = control ? hfs_controlled_nr_control_credits :
 +				 hfs_controlled_nr_credits - hfs_controlled_nr_control_credits;
 +	usage->slot_limit = registry->budget.reservations / 2;
++	usage->received = control ? hfs_controlled_nr_control_received :
++				    hfs_controlled_nr_received - hfs_controlled_nr_control_received;
++	usage->received_limit = registry->budget.received / 2;
 +out:
 +	mutex_unlock(&hfs_controlled_lock);
 +	return err;
@@ -1691,7 +1701,7 @@ diff --git a/fs/9p/hfs_controlled.h b/fs/9p/hfs_controlled.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled.h
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,156 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_CONTROLLED_H
 +#define FS_9P_HFS_CONTROLLED_H
@@ -1703,11 +1713,13 @@ new file mode 100644
 +struct hfs_completion;
 +
 +/* 9n4 (zq3-r23 R23-1): one byte lane's charge state for hfs_retire_shared's
-+ * log line (hfs_controlled_lane_usage).
++ * log line (hfs_controlled_lane_usage). dt4: also the lane's Received
++ * credits, used of the lane's limit.
 + */
 +struct hfs_lane_usage {
 +	u64 bytes, limit;
 +	u32 slots, slot_limit;
++	u32 received, received_limit;
 +};
 +
 +/* et4 (zq3-r28 R28-1): the cleanup profile. Every request with one of the
