@@ -79,6 +79,14 @@ its repository baseline):
   (`swapinfo -k` with a device and all Used 0, rc saved). If swapoff
   fails, STOP: no retry, nothing forced. Phase 1a's `p1ok` refuses unless
   Phase 0b completed. Phase 1's zero-swap rule is unchanged;
+- **f3's python3.12 libraries changed (R29-1, run-day update of
+  2026-12-06):** f3's package update of 2026-12-02 22:17Z changed
+  `libpython3.12.so.1.0` (`6fc7b9b0…` to `6f980455…`) and
+  `libintl.so.8.4.6` (`d6d41808…` to `3217a619…`). The fill's facts did not
+  hash them, and run-day step 3 stopped on it. `python3.12` itself, the
+  kernel, the modules, the base libraries and `/usr/bin/ssh` are unchanged.
+  No pinned built artifact links either library, so this is a record
+  change only. Phase 4 step 0 checks all five library hashes byte for byte;
 - **python3.9 on Rocky is new** (`592ccc3a…`; zq3-r28: `729ac37f…`):
   Phases 1, 3 and 4 pin it, and the pod rootfs digest is not predicted
   (Phase 3);
@@ -2314,6 +2322,7 @@ f3 doas -n sha256 -r /usr/local/bin/python3.12 /boot/kernel/kernel /sbin/mount /
 f3 'ldd /usr/local/bin/python3.12' > $E/p4-python-ldd.txt
 f3 sh -s < $D/sh/p4-libs.sh > $E/p4-python-libs.sha256
 cat $E/p4-python-libs.sha256 >> $E/p4-host.sha256
+sp check "$E" same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261206T074340Z.sha256; echo rc=$?   # R29-1 (local, read-only): rc=0 required; anything else: a python3.12 library changed after 2026-12-06 07:43Z: stop, a fact change to review
 f3 "stat -f '%Sp %Su %Sg %N' /usr/local/bin/python3.12 /usr/local/bin /usr/local /usr /" > $E/p4-python-stat.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime; date -u +%s" > $E/p4-facts-and-now.txt
 f3 'sha256 -r /usr/bin/ssh' > $E/p4-f3-ssh.sha256r
@@ -2326,9 +2335,21 @@ pgrant p4-rocky-pin rocky-pin $E/p4-rocky-pin.txt "$RLSTART"
 Expect `p4-python-libs.sha256` to list exactly the real paths
 `/usr/local/lib/libpython3.12.so.1.0`, `/usr/local/lib/libintl.so.8.4.6`,
 `/usr/lib/libdl.so.1`, `/lib/libutil.so.10`, `/lib/libm.so.5` (the closure of
-zq3-r1 to zq3-r13; zq3-r8 to zq3-r13 recorded `libpython3.12.so.1.0`
-`6fc7b9b0…` after the 2026-11-10 package update, and the window plan takes live hashes, so any
-other library or a changed hash is a fact change to review),
+zq3-r1 to zq3-r13), with exactly the hashes in
+`facts/f3-p4-python-libs-20261206T074340Z.sha256` (the check line above).
+**R29-1 (run-day update of 2026-12-06):** f3's package update of
+2026-12-02 22:17Z (`python312-3.12.16_1`, `gettext-runtime-1.0_2`)
+changed two of them: `libpython3.12.so.1.0` is now
+`6f9804558285460218c7977296833bf2de6bf741639855492513aae034d16d11`
+(zq3-r8 to zq3-r28: `6fc7b9b073e45288924c7b65c56a5727fbf4568d9ac3547462d68b877bc46bb4`)
+and `libintl.so.8.4.6` is now
+`3217a619ed232d5fcfe1d40e270d90a6e2f3ccbf5fb0ac3b2459bed83d3c89dc`
+(zq3-r28: `d6d41808860173ae6d227935cd7bcfe130927a8a0c5746577f53164a20274339`).
+Every other step 0 hash equals zq3-r28's (`python3.12` `a66eb370…`, the
+kernel, both modules and the base libraries). No pinned built artifact
+links either library, and the window plan takes live hashes (README), so
+this is a record change. Any other library or another changed hash is a
+fact change to review),
 `F1-unchanged` (otherwise stop: the filled bootstrap plan pins `6a9e5573…`,
 and refilling F1 is a plan revision), and `Sat Dec  5 15:18:59 2026` with
 `/dev/vmm` = `rocky` and neither module in `kldstat`.
