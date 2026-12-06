@@ -311,17 +311,47 @@ func cpuMHz(cpus map[int]bool) int {
 // that other processes used (others), the SMT siblings' busy time of their
 // capacity, and the allowed CPUs' mean clock at start and now.
 func (c *receivedCarrier) cpuSince(start receivedCPU) string {
-	now := c.readCPU()
-	ms := func(ticks uint64) uint64 { return ticks * 10 }
-	busy := now.allowedBusy - start.allowedBusy
-	ours := (now.test - start.test) + (now.consumer - start.consumer)
-	others := uint64(0)
-	if busy > ours {
-		others = busy - ours
+	return formatCPUSince(start, c.readCPU())
+}
+
+// tickDelta is now-start, or 0 if the counter went backwards (du4). A
+// reading is 0 when /proc or /sys could not be read (the consumer exited
+// between the readings, say), and the allowed and sibling sets are re-read
+// each time, so a plain uint64 subtraction could wrap to a huge number.
+func tickDelta(now, start uint64) uint64 {
+	if now < start {
+		return 0
 	}
+	return now - start
+}
+
+// formatCPUSince is cpuSince's text for two readings; every delta is
+// clamped at 0 by tickDelta.
+func formatCPUSince(start, now receivedCPU) string {
+	ms := func(ticks uint64) uint64 { return ticks * 10 }
+	busy := tickDelta(now.allowedBusy, start.allowedBusy)
+	test, consumer := tickDelta(now.test, start.test), tickDelta(now.consumer, start.consumer)
+	others := tickDelta(busy, test+consumer)
 	return fmt.Sprintf("cpu ms: test %d (gc %d) consumer %d, allowed cpus busy %d of %d, others %d, siblings busy %d of %d, MHz %d to %d",
-		ms(now.test-start.test), int64((now.gc-start.gc)*1000), ms(now.consumer-start.consumer), ms(busy), ms(now.allowedTotal-start.allowedTotal), ms(others),
-		ms(now.siblingBusy-start.siblingBusy), ms(now.siblingTotal-start.siblingTotal), start.mhz, now.mhz)
+		ms(test), int64(max(now.gc-start.gc, 0)*1000), ms(consumer), ms(busy), ms(tickDelta(now.allowedTotal, start.allowedTotal)), ms(others),
+		ms(tickDelta(now.siblingBusy, start.siblingBusy)), ms(tickDelta(now.siblingTotal, start.siblingTotal)), start.mhz, now.mhz)
+}
+
+// TestControlledReceivedCPUSinceClamps (du4) needs no consumer: a reading
+// that failed after a good one (zeros) must log 0, not a wrapped uint64.
+// Run it with the overlay: go test -overlay ... -run '^TestControlledReceivedCPUSince'.
+func TestControlledReceivedCPUSinceClamps(t *testing.T) {
+	start := receivedCPU{test: 50, consumer: 7, allowedBusy: 300, allowedTotal: 400, siblingBusy: 20, siblingTotal: 400, gc: 0.5, mhz: 4200}
+	now := receivedCPU{test: 60, mhz: 2600}
+	want := "cpu ms: test 100 (gc 0) consumer 0, allowed cpus busy 0 of 0, others 0, siblings busy 0 of 0, MHz 4200 to 2600"
+	if got := formatCPUSince(start, now); got != want {
+		t.Fatalf("formatCPUSince after a failed reading:\n got %s\nwant %s", got, want)
+	}
+	now = receivedCPU{test: 80, consumer: 9, allowedBusy: 350, allowedTotal: 600, siblingBusy: 30, siblingTotal: 600, gc: 0.75, mhz: 4100}
+	want = "cpu ms: test 300 (gc 250) consumer 20, allowed cpus busy 500 of 2000, others 180, siblings busy 100 of 2000, MHz 4200 to 4100"
+	if got := formatCPUSince(start, now); got != want {
+		t.Fatalf("formatCPUSince:\n got %s\nwant %s", got, want)
+	}
 }
 
 type receivedDiagnostics struct {

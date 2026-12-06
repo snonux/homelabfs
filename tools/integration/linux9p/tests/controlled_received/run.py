@@ -32,6 +32,7 @@ here=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(here.parent/'common'))
 from runner_process import process_running, finish_process_group
+from harness_cpus import pick_cpus, describe
 repo=here.parents[4]
 budget=a.budget_root.resolve(strict=True)
 out=a.output.absolute()
@@ -41,7 +42,16 @@ source=a.source.resolve(strict=True)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 short=Path(tempfile.mkdtemp(prefix='hfs04kernel-',dir='/tmp'))
 env=dict(os.environ,TMPDIR=str(short),GOTMPDIR=str(short),HFS_CONTROLLED_TEST_ROOT=str(short),GOMAXPROCS='2',GOMEMLIMIT='256MiB',GOGC='50',GOFLAGS='-p=1',HFS_MAPPED_CONSUMER=str(out/'build/consumer'))
-os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:2])
+# du4: pin to the two least busy allowed CPUs on distinct physical cores
+# (a 1 s /proc/stat sample, SMT siblings counted against their core) rather
+# than the first two, which were CPUs 0-1 and shared with every other harness
+# pinned the same way; cr4 showed that load there makes the -race provider
+# stage miss lib9p's 1 s WAIT window. HFS_HARNESS_CPUS=0-1 restores the old
+# pinning. go test and the consumer inherit the affinity; GOMAXPROCS stays 2.
+cpu_choice=pick_cpus(os.sched_getaffinity(0))
+os.sched_setaffinity(0,cpu_choice['cpus'])
+(out/'harness-cpus.json').write_text(json.dumps(cpu_choice,indent=2)+'\n')
+print(describe(cpu_choice),flush=True)
 # Include retained temporary outputs from every earlier task-owned stage.
 owned_roots = {budget, short}
 for prior in budget.glob('*/receipt.json'):
@@ -120,7 +130,7 @@ for relative in ['internal/controlledruntime/producer_test.go', 'tools/integrati
     replacements[str(destination)]=str(target)
 overlay=out/'overlay.json'
 overlay.write_text(json.dumps({'Replace':replacements},indent=2)+'\n')
-inputs=[here.parent/'common/runner_process.py',here/'build.py',here/'consumer.c',here/'compat.h',here/'README.md',*sorted(frozen.iterdir()),*sorted((source/'fs/9p').rglob('*')),source/'net/9p/trans_virtio.c',source/'net/9p/client.c',
+inputs=[here.parent/'common/runner_process.py',here.parent/'common/harness_cpus.py',here/'build.py',here/'consumer.c',here/'compat.h',here/'README.md',*sorted(frozen.iterdir()),*sorted((source/'fs/9p').rglob('*')),source/'net/9p/trans_virtio.c',source/'net/9p/client.c',
         here/'run.py',here/'bootstrap_test.inc',here/'x84_test.inc',here/'et4_test.inc',here/'at4_test.inc',here.parent/'controlled_provider/compat.h',here.parent/'codec/compat.h',
         here.parent/'common/kernel_format.h',here.parent/'common/kernel_format.c',
         *sorted((repo/'tools/integration/lib9p').rglob('*.c')),
