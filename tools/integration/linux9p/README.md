@@ -4850,3 +4850,31 @@ outcome as the end of the line will see one more field.
 Not covered: no harness drives Received to its limit, so no test shows a
 line with Received exhausted while slots remain. Only the controlled
 provider has the field; other providers log the lane name only, as before.
+
+## `reclaim` builds again with prepaid FORGET units (`zt4`)
+
+`reclaim` copies `hfs_forget_work` and `hfs_evict_inode` by text range. Since
+kt4 (et4) these call `hfs_call_cleanup` and `hfs_cleanup_reserve_put`, which
+the harness did not provide, so it stopped compiling (at4 noted this). The
+kernel source and the text ranges are unchanged. `inode_test.inc` now adds
+counted stand-ins, as `capture` does. `hfs_call_cleanup` checks that it got
+the record's own unit slot, then forwards to the fixture `hfs_call` with
+`control` set. On success it uses the unit and clears the slot, which models
+numbering. On failure the unit stays on the record. The FORGET test gives
+each record a unit and checks the following:
+
+- eviction puts no unit for a queued record;
+- the successful FORGET uses its unit;
+- the failed FORGET leaves its unit on the record;
+- every unit is returned exactly once by teardown.
+
+**Red first:** on main `83dd6f3`, a fresh `prepare.py` tree gave
+`inode.inc:33: implicit declaration of function 'hfs_call_cleanup'` and
+`inode.inc:47: ... 'hfs_cleanup_reserve_put'`. **Green:** `reclaim` passes
+both with `--sanitize` and without it.
+
+No routine test compiles the harnesses. `test_build.py` is hermetic: it fakes
+the kernel tree. Every harness needs a `prepare.py` tree, and many need
+their own budget root, kernel headers or fixtures. So the only thing that
+catches a harness drifting from the kernel source is a manual sweep over a
+prepared tree.
