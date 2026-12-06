@@ -132,6 +132,28 @@ lines, which nothing answers), and the longest gap between consumer
 messages. The times include the harness's own work and scheduling, so they
 cannot always tell a slow host from a slow harness.
 
+Since cr4 the timeline also shows the host side and the machine:
+
+* In `provider`, the host transport worker's stages: `A` when a job's
+  dispatch was admitted, `B` its mapping base and `R` its published answer,
+  in ms like the rest. The rig's failure hook records them and injects
+  nothing. VIEW_POLL and VIEW_RELEASE share one control worker, so the jobs
+  come one after another in the order of their answers.
+* How long the harness spent in the host Transport's Read and Write calls,
+  and in handling the consumer's native messages in all.
+* CPU time during the WAIT: the test process (host and harness, with its
+  GC share), the consumer, how busy run.py's two pinned CPUs were and how
+  much of that was other processes, how busy those CPUs' SMT siblings were,
+  and the pinned CPUs' clock at the start and end.
+
+cr4 measured what decides a miss (details in the linux9p README). lib9p
+checks its deadline only when it reads an EMPTY answer. So the WAIT misses
+only if poll 1's EMPTY answer is read after 1 s; an EVENT that comes later
+from a poll sent in time still ends the WAIT with that EVENT. Every step on
+that path is CPU-bound host work under `-race` on the two pinned CPUs. A
+miss therefore means other work took those CPUs (or their siblings, or
+lowered their clock), not a lost EVENT.
+
 `POLL_WORKER ID SESSION 0|1` turns lib9p's poll worker pass off or on. The
 consumer joins the real worker thread, because its native I/O would share
 the consumer's stdio. With it on, every yield of a nested command runs one

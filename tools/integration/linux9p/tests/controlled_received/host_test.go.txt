@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,18 @@ type receivedCarrier struct {
 	workerPasses                 []time.Time // the first receivedTimelinePasses
 	workerPassCount              int
 
+	// cr4, for the log only (waitTimeline): the host transport worker's
+	// stages (nil unless the rig was built with receivedStageClock.hook),
+	// the time the harness spent inside the host Transport's Read and Write
+	// calls, the time it took to handle the consumer's native messages (W
+	// and R) in all, which includes those calls, and the CPU use during one
+	// nested WAIT (receivedCPU).
+	stages     *receivedStageClock
+	hostCalls  time.Duration
+	hostCallN  int
+	nativeTime time.Duration
+	cpuStart   receivedCPU
+
 	// aq4: the real backend EAGAINs on recall reads, so on a WAIT's own polls.
 	recallAgain int
 
@@ -101,6 +114,215 @@ type receivedCarrier struct {
 // receivedTimelinePasses bounds how many poll worker passes waitTimeline
 // lists; it counts all of them.
 const receivedTimelinePasses = 32
+
+// receivedStageClock records, for waitTimeline only (cr4), when the host
+// transport's lane workers reached the protected stages of each job: A
+// (mapping-admission, the dispatch has started), B (mapping-base) and R
+// (response, the answer is published). Its hook is the rig's failure hook;
+// it never returns an error and changes nothing. The stages carry no cell,
+// but VIEW_POLL and VIEW_RELEASE share one control worker, so during a
+// nested WAIT they come one job after the other, in the order of the
+// answers' header times.
+type receivedStageClock struct {
+	mu     sync.Mutex
+	start  time.Time // zero: not recording
+	events []string
+}
+
+// receivedStageEvents bounds what one recording keeps.
+const receivedStageEvents = 64
+
+func (s *receivedStageClock) hook(index int, stage string) error {
+	letter := map[string]string{"protected-mapping-admission": "A", "protected-mapping-base": "B", "protected-response": "R"}[stage]
+	if index != -2 || letter == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.start.IsZero() && len(s.events) < receivedStageEvents {
+		s.events = append(s.events, fmt.Sprintf("%s%d", letter, time.Since(s.start).Milliseconds()))
+	}
+	return nil
+}
+
+// record starts a recording at start; stop ends it and returns it.
+func (s *receivedStageClock) record(start time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.start, s.events = start, nil
+}
+func (s *receivedStageClock) stop() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.start = time.Time{}
+	return s.events
+}
+
+// receivedCPU is one reading, for waitTimeline only (cr4), in clock ticks,
+// of the CPU time used by this test process (Go host and harness, with the
+// race detector) and by the consumer process (guest, lib9p, ASan); of the
+// busy and total time of the CPUs this process may run on (run.py pins it
+// and the consumer to two) and of their SMT siblings; of the Go GC's CPU
+// time; and of the allowed CPUs' mean clock. Fields stay zero where /proc
+// or /sys cannot be read: the log then shows 0.
+type receivedCPU struct {
+	test, consumer, allowedBusy, allowedTotal, siblingBusy, siblingTotal uint64
+	gc                                                                   float64 // seconds
+	mhz                                                                  int
+}
+
+func (c *receivedCarrier) readCPU() receivedCPU {
+	var r receivedCPU
+	r.test = procTicks("/proc/self/stat")
+	if c.cmd != nil && c.cmd.Process != nil {
+		r.consumer = procTicks(fmt.Sprintf("/proc/%d/stat", c.cmd.Process.Pid))
+	}
+	allowed, siblings := receivedCPUSets()
+	r.allowedBusy, r.allowedTotal = cpuTicks(allowed)
+	r.siblingBusy, r.siblingTotal = cpuTicks(siblings)
+	r.mhz = cpuMHz(allowed)
+	sample := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}}
+	metrics.Read(sample)
+	if sample[0].Value.Kind() == metrics.KindFloat64 {
+		r.gc = sample[0].Value.Float64()
+	}
+	return r
+}
+
+// procTicks returns utime+stime of one /proc/PID/stat, 0 if unreadable.
+func procTicks(path string) uint64 {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	_, after, ok := strings.Cut(string(raw), ") ")
+	fields := strings.Fields(after)
+	if !ok || len(fields) < 13 {
+		return 0
+	}
+	user, _ := strconv.ParseUint(fields[11], 10, 64)
+	system, _ := strconv.ParseUint(fields[12], 10, 64)
+	return user + system
+}
+
+// cpuList parses a kernel CPU list such as "0-1,4" into CPU numbers.
+func cpuList(list string) []int {
+	var cpus []int
+	for _, part := range strings.Split(strings.TrimSpace(list), ",") {
+		low, high, ranged := strings.Cut(part, "-")
+		if !ranged {
+			high = low
+		}
+		a, errA := strconv.Atoi(low)
+		b, errB := strconv.Atoi(high)
+		for cpu := a; errA == nil && errB == nil && cpu <= b; cpu++ {
+			cpus = append(cpus, cpu)
+		}
+	}
+	return cpus
+}
+
+// receivedCPUSets returns this process's allowed CPUs (Cpus_allowed_list)
+// and the SMT siblings of those that are not allowed themselves. A busy
+// sibling slows an allowed CPU without showing in its own busy time.
+func receivedCPUSets() (allowed, siblings map[int]bool) {
+	allowed, siblings = map[int]bool{}, map[int]bool{}
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return allowed, siblings
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if list, ok := strings.CutPrefix(line, "Cpus_allowed_list:"); ok {
+			for _, cpu := range cpuList(list) {
+				allowed[cpu] = true
+			}
+		}
+	}
+	for cpu := range allowed {
+		raw, err := os.ReadFile(fmt.Sprintf("/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu))
+		if err != nil {
+			continue
+		}
+		for _, sibling := range cpuList(string(raw)) {
+			if !allowed[sibling] {
+				siblings[sibling] = true
+			}
+		}
+	}
+	return allowed, siblings
+}
+
+// cpuTicks sums /proc/stat's busy and total ticks over cpus.
+func cpuTicks(cpus map[int]bool) (busy, total uint64) {
+	stat, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, 0
+	}
+	for _, line := range strings.Split(string(stat), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 9 {
+			continue
+		}
+		name, ok := strings.CutPrefix(fields[0], "cpu")
+		cpu, err := strconv.Atoi(name)
+		if !ok || err != nil || !cpus[cpu] {
+			continue
+		}
+		for i, field := range fields[1:9] { // user nice system idle iowait irq softirq steal
+			n, _ := strconv.ParseUint(field, 10, 64)
+			total += n
+			if i != 3 && i != 4 {
+				busy += n
+			}
+		}
+	}
+	return busy, total
+}
+
+// cpuMHz is the mean current clock of cpus from /proc/cpuinfo, 0 if unknown.
+func cpuMHz(cpus map[int]bool) int {
+	raw, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return 0
+	}
+	cpu, sum, count := -1, 0.0, 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		switch {
+		case !ok:
+		case key == "processor":
+			cpu, _ = strconv.Atoi(value)
+		case key == "cpu MHz" && cpus[cpu]:
+			if mhz, err := strconv.ParseFloat(value, 64); err == nil {
+				sum, count = sum+mhz, count+1
+			}
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	return int(sum / float64(count))
+}
+
+// cpuSince formats the CPU use since start in milliseconds (100 ticks a
+// second, the Linux USER_HZ): this process (and its GC), the consumer, the
+// allowed CPUs' busy time of their capacity in that time, the part of it
+// that other processes used (others), the SMT siblings' busy time of their
+// capacity, and the allowed CPUs' mean clock at start and now.
+func (c *receivedCarrier) cpuSince(start receivedCPU) string {
+	now := c.readCPU()
+	ms := func(ticks uint64) uint64 { return ticks * 10 }
+	busy := now.allowedBusy - start.allowedBusy
+	ours := (now.test - start.test) + (now.consumer - start.consumer)
+	others := uint64(0)
+	if busy > ours {
+		others = busy - ours
+	}
+	return fmt.Sprintf("cpu ms: test %d (gc %d) consumer %d, allowed cpus busy %d of %d, others %d, siblings busy %d of %d, MHz %d to %d",
+		ms(now.test-start.test), int64((now.gc-start.gc)*1000), ms(now.consumer-start.consumer), ms(busy), ms(now.allowedTotal-start.allowedTotal), ms(others),
+		ms(now.siblingBusy-start.siblingBusy), ms(now.siblingTotal-start.siblingTotal), start.mhz, now.mhz)
+}
 
 type receivedDiagnostics struct {
 	mu     sync.Mutex
@@ -240,8 +462,10 @@ func (c *receivedCarrier) readUntil(id uint64, startup bool) (int, []byte) {
 			require(c.t, os.Rename(next, c.rig.observationFile))
 		case "W":
 			c.nativeWrite(fields)
+			c.nativeTime += time.Since(now)
 		case "R":
 			c.nativeRead(fields)
+			c.nativeTime += time.Since(now)
 		case "Y":
 			yielded := c.number(fields[1])
 			if yielded != id && !startup {
@@ -319,7 +543,9 @@ func (c *receivedCarrier) nativeWrite(fields []string) {
 		c.written[frame.Cell] = time.Now()
 		c.noteLate(frame.Cell, command)
 	}
+	called := time.Now()
 	n, err := c.rig.mappingTransport.Write(c.t.Context(), c.rig.native, c.rig.native.Endpoint.CommandNode, offset, raw)
+	c.noteHostCall(called)
 	if err != nil {
 		c.write("ERROR")
 	} else {
@@ -354,7 +580,9 @@ func (c *receivedCarrier) nativeRead(fields []string) {
 	if c.awaitRecall && fields[1] == "12" {
 		c.awaitAnswer(offset / guestbridge.CellStride)
 	}
+	called := time.Now()
 	raw, err := c.rig.mappingTransport.Read(c.t.Context(), c.rig.native, node, offset, uint32(count))
+	c.noteHostCall(called)
 	if errors.Is(err, fsapi.WouldBlock) {
 		c.nativeAgain++
 		if fields[1] == "12" {
@@ -439,8 +667,12 @@ func (c *receivedCarrier) close() {
 // session 0). Session 1's lease is released afterwards and only session 1
 // takes part in that recall (bh4).
 func TestControlledReceivedActualProviderProducer(t *testing.T) {
-	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
+	// cr4: the rig's failure hook only records the host worker's stages
+	// for the timeline; it injects nothing.
+	stages := &receivedStageClock{}
+	r := newSourceRigDomainsBootstrapFailpoint(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap, false, stages.hook)
 	c := startReceivedCarrier(t, r)
+	c.stages = stages
 	domains := receivedProviderSetup(t, c)
 	receivedMultipollEvent(t, c, domains[0])
 	c.action("CHECK", 0, "event", 0)
@@ -518,6 +750,11 @@ func receivedMultipollEvent(t *testing.T, c *receivedCarrier, domain guestbridge
 // (hfs9p.c _wait_step). Under -race, ASan and a slow host that window can
 // pass first, and the WAIT then legitimately ends EMPTY (bh4, aq4). Such a
 // miss is retried, at most receivedMultipollAttempts attempts in all.
+// lib9p checks the deadline only when it reads an EMPTY answer, so with the
+// poll worker on a WAIT misses when poll 1's EMPTY is read after 1 s. cr4
+// measured that path as CPU-bound host work on run.py's two pinned CPUs:
+// unforced it was read after at most 619 ms in 40 runs, and only busy loops
+// on those CPUs made it miss (waitTimeline shows the CPU use).
 //
 // How a retry is kept from hiding a lost EVENT (aq4):
 //   - A miss without a nested release (the first yield came too late) sent no
@@ -800,6 +1037,10 @@ func receivedNestedReleaseWait(t *testing.T, c *receivedCarrier, domain guestbri
 	start := time.Now()
 	c.lastMessage, c.longestGap = start, 0
 	c.workerPasses, c.workerPassCount = nil, 0
+	c.hostCalls, c.hostCallN, c.nativeTime, c.cpuStart = 0, 0, 0, c.readCPU()
+	if c.stages != nil {
+		c.stages.record(start)
+	}
 	event := c.wait(domain)
 	outcome.Elapsed = time.Since(start)
 	t.Log(c.waitTimeline(base, start))
@@ -876,7 +1117,20 @@ func (c *receivedCarrier) waitTimeline(base uint64, start time.Time) string {
 	for _, at := range c.workerPasses {
 		line.WriteString(" " + since(at))
 	}
+	// cr4: the host side and the CPU, to tell a slow host from a slow
+	// harness or a busy machine.
+	if c.stages != nil {
+		fmt.Fprintf(&line, "; host worker stages: %s", strings.Join(c.stages.stop(), " "))
+	}
+	fmt.Fprintf(&line, "; %d host calls took %d ms of %d ms handling native messages; %s", c.hostCallN, c.hostCalls.Milliseconds(), c.nativeTime.Milliseconds(), c.cpuSince(c.cpuStart))
 	return line.String()
+}
+
+// noteHostCall adds one host Transport call, which started at called, to
+// waitTimeline's total (cr4).
+func (c *receivedCarrier) noteHostCall(called time.Time) {
+	c.hostCalls += time.Since(called)
+	c.hostCallN++
 }
 
 // windowPassed reports whether lib9p's deadline for the WAIT sent after base
