@@ -762,7 +762,7 @@ static void advance_checks(struct hfs_session *session)
 
 int main(void)
 {
-   struct hfs_provider provider = {reserve, unreserve, NULL};
+   struct hfs_provider provider = {reserve, unreserve, NULL, NULL};
    struct hfs_session session = {.provider = &provider};
    struct hfs_view_stamp stamp, bad;
    uuid_t generation = {{1}}, recall = {{2}}, zero = {{0}};
