@@ -1,23 +1,25 @@
-# zq3-r29: attempt 1 stopped at run-day step 3 (two f3 library hashes changed); attempt 2 stopped in Phase 0b when the swap cycle line broke under tcsh and left f3 without swap for 90 s; attempt 3 stopped at run-day step 3 when Rocky's root key file had changed (2026-12-06)
+# zq3-r29: attempt 1 stopped at run-day step 3 (two f3 library hashes changed); attempt 2 stopped in Phase 0b when the swap cycle line broke under tcsh and left f3 without swap for 90 s; attempt 3 stopped at run-day step 3 when Rocky's root key file had changed; attempt 4 ran: T1 credentials passed, T2 sync failed (msync ETIMEDOUT behind a stuck ALL recall), Rocky restored (2026-12-06)
 
 Run sheet: [filled plan](../20261205-zq3-r29-filled-plan/run-sheet.md)
 (attempt 1: fill merge `02c4eaa`, unchanged at `main` `fbdb5ec`; attempt 2:
-fill2 at `main` `08313a1`; attempt 3: fill3 at `b238ec1`; tools snapshot
-`f4d9208` for all three).
+fill2 at `main` `08313a1`; attempt 3: fill3 at `b238ec1`; attempt 4: fill4
+at `main` `8abe8c3`; tools snapshot `f4d9208` for all four).
 Candidate: the r29 rebuild `f4669d5f…` (daemon `1ff46ea3…`, guest kernel
-build ID `162a8334…`, exporter `4be8a0b9…`). **None of them ran.**
+build ID `162a8334…`, exporter `4be8a0b9…`). They ran only in attempt 4.
 
 Times are UTC. Private evidence: the run log `RUN-LOG.md` and a transcript
 of every line (`RUN-TRANSCRIPT.txt`) in
 `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/evidence`
-(attempts 1 and 2) and `…/zq3-r29-fill/evidence-fill3` (attempt 3), and the
+(attempts 1 and 2) and `…/zq3-r29-fill/evidence-fill3` (attempts 3 and 4), and the
 run-day comparison facts outside `$E`, as the sheet requires, in
 `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-runday-20261206`.
 
 **zq3 is not complete.** T5 `mapped-pressure` stays deferred and did not
-run. No case ran in zq3-r29.
+run. In attempt 4, T1 `credentials` passed (correlated and released, the
+first zq3 case ever released), T2 `sync` failed (finding R29-4), and T3,
+T4, T6 to T11 and T8 did not run.
 
-**Three attempts.**
+**Four attempts.**
 - **Attempt 1** (GO of the morning, 07:38Z to 07:46Z) stopped at run-day
   step 3 with no host change (finding R29-1). Every section from
   [Outcome](#outcome) to [Next steps](#next-steps-not-started-each-needs-its-own-review)
@@ -34,6 +36,13 @@ run. No case ran in zq3-r29.
   `/root/.ssh/authorized_keys` had been changed outside the run (finding
   R29-3). It stopped there, before Phase 0b, with no host change. See
   [Attempt 3](#attempt-3-pauls-go-1812z).
+- **Attempt 4** (fill4 at `8abe8c3`, `authorized_keys` re-pinned to
+  `48ca9084…`; Paul's own GO at about 18:18Z) ran from run-day step 1
+  through Phase 12. Rocky was down from about 18:43:04Z to 18:58:33Z. T1
+  passed; T2 failed (R29-4), which stopped the matrix. In Phase 11 the
+  operator skipped step 8's unmount, so the window restore refused and
+  wrote no summary (R29-5). Rocky is back on stock `741.29.1`. See
+  [Attempt 4](#attempt-4-go-1818z-after-fill4).
 
 ## Outcome
 
@@ -467,3 +476,201 @@ condition 1 rules out the operator making any update, so the run stopped.
 - a new GO.
 
 Phase 0b's skip path, which expected swap at 0 used, is still untried.
+
+## Attempt 4 (GO 18:18Z, after fill4)
+
+**Rocky is running again on its stock kernel `5.14.0-741.29.1.el9_9`
+(PID 86397, boot `3410d5e1-…`, SELinux enforcing, `authorized_keys`
+`48ca9084…`), and the U2 kernel removal is done.** Rocky was down from
+about 18:43:04Z (ACPI stop) to 18:58:33Z (SSH answers): about 15.5
+minutes. No relabel reboot occurred.
+
+**The GO.** Fill4 (`main` `8abe8c3`) re-pinned Rocky's `authorized_keys`
+to the two-key file `48ca9084…` (R29-3, `paul@zen` kept). Paul answered
+"1: yes. 2: ok" at about 18:18Z, after the fill4 review. The sheet hashes
+were unchanged: run sheet `198c443b`, README `66544b04`, pins `f4da6ca6`,
+`session.sh` `efbe3ccb`. `E` stayed `evidence-fill3`, and the readings use
+`a4-` names.
+
+### Timeline (attempt 4)
+
+| UTC | Step | Result |
+| --- | --- | --- |
+| 18:34–18:35 | Run-day steps 1 to 5 | Stamp `2026-12-06`, newest dnf transaction #75; Phase 0 passed all 7 lines twice; facts (`20261206T183451Z`) equal attempt 3's, with `authorized_keys` `48ca9084…`; Phase 4 library hashes identical |
+| 18:35:33–51 | Phase 0b | Skip path, its first use: swap at 0 used, 2,395,344,896 B free against 1,073,741,824 B needed; `p0b-pre`, `p0b-skip` and `p0b-post` granted; no cycle |
+| 18:36 | Phase 1 | All checks passed; memgate mem-ok (free margin 322,529 pages, sum margin 2,669,618 pages); nightly gate GO |
+| 18:36:39–50 | Phase 1a | `fusefs` and `fdescfs` unloaded normally |
+| 18:37–18:39 | Phases 2 and 3 | 17 hashes passed; the hfs-xz3 kernel entry installed, stock stays the default; pod manifest `691da17e…`, explained against zq3-r28 by python3/python3-libs 3.9.25-16 → -17 only; pod build 82 entries |
+| 18:39–18:40 | Phase 4 | Laptop load 17.3 (recorded); plan `4c94e673…`; unsupported-before PASS; daemon `1ff46ea3…` qualified; window set up and qualified; `fdescfs` id 46 and `fusefs` id 47 loaded; observer enrolled (`48ca9084…` → `50a65675…`) |
+| 18:40:42–18:43:04 | Phase 5 | Nightly gate GO; estimate margin +41,012,712 B, drain recommended; drain freed about 199 MB; GO-condition-3 re-estimate margin +238,443,072 B (`short_of_bar` False); Checklist A passed; `select` 18:41:54Z; Checklist B passed, and passed again after the reading pause; inhibitor checked before `select` and before stop; `stop-rocky` (ACPI) |
+| 18:43:13–20 | Phase 6 | Swap 0, no vmm; reclaimable 14,902,730,424 B, margin +138,780,344 B over the bar |
+| 18:43:24–28 | Phase 7 | Host set up (tap100); volume initialised; K04 baseline taken |
+| 18:43:37–18:45:18 | Phase 8 | Laptop load 24.1 (recorded); launch 18:43:42Z; both signatures signed by the watcher; READY 18:44:16Z on `6.1.190-hfs-xz3`; outcome ready, L=2; batch plan `dd64f3c4…` |
+| 18:45:21–33 | Phase 9 | Budget GO (guard end 19:43:42Z); OBSERVE sequence 3 passed (both domains REOPENED); 2 mounts with `hfs_fdattr`; Enforcing; no block line |
+| 18:45:55–18:51:34 | **T1 `credentials`: PASS** | Probe 185.7 s, payload retained; retained OBSERVE ready at the first try; correlator accepted (`749d4765…`); release 115.8 s |
+| 18:51:44–18:55:32 | **T2 `sync`: FAIL** | Baseline ready; dispatch ended `dispatching-uncertain` (R29-4); case-failure block and block 2b done |
+| 18:55:53–18:58:00 | Phase 11 | Guard-SIGTERM branch; operator slip R29-5 at step 8 |
+| 18:58:12–45 | Phase 12 | `start-rocky` 18:58:17Z; SSH 18:58:33Z; stock check ok; U2; iormesh VMs Stopped |
+
+### T1 `credentials`: passed
+
+This is the first zq3 case that was correlated and released.
+- The baseline OBSERVE (sequence 4) had no recall in flight.
+- The probe ran for 185.7 s: `syscall_success` true, admission 7.3 s,
+  payload retained.
+- The retained OBSERVE (sequence 5) was ready at once. The applied sequence
+  moved from 0 to 55 and did not move during the wait. No recall was open.
+- `correlate.py` accepted the case (record `749d4765…`).
+- The release ran for 115.8 s, `syscall_success` true, with no ETIMEDOUT.
+
+Recalls after T1: 4, all `RELEASE/VIEW_RELEASE` at DOMAIN scope and all
+COMPLETED, with `max_blocked` 0. There were 35 advances and 6
+self-admissions. The longest phase was a REOPEN of 2.55 s. There was no
+CALL_CONFLICT and no EXPECTED_TARGET.
+
+### Finding R29-4: T2 `sync` failed behind a stuck ALL-scope recall
+
+The baseline OBSERVE (sequence 6) had nothing in flight. Admission took
+7.3 s. The guest then ran fdatasync, fsync, pread, directory fsync,
+exclusive create, ftruncate 4096 and mmap 4096, all with errno 0.
+
+The next call, `msync(MS_SYNC)`, failed with errno 110 (ETIMEDOUT) after
+about 40 s. The probe then failed with `PermissionError` (errno 13). The
+controller reported `Refused: missing complete guest terminal; remote state
+uncertain`, and the case state is `dispatching-uncertain`.
+
+The guest kernel log shows the cause:
+
+```text
+[584.29] 9p-hfs: session 7db9264b… blocked by QUERY timeout on DRAIN_WRITE (-110), exporter ERROR -
+[584.29] 9p-hfs: session 7db9264b… view control worker stopped, error -110 … at DRAIN_WRITE
+[665.29] 9p-hfs: session 1286d616… blocked by QUERY timeout on DESCRIPTION_RELEASE (-110), exporter ERROR -
+[665.30] 9p-hfs: session 1286d616… view control worker stopped, error -112 … at VIEW_WAIT
+```
+
+Phase 11's recall history (7 recalls, 70 advances, 24 self-admissions)
+adds the host side. The first six are DOMAIN-scope releases and all
+completed. The seventh is different:
+- `d94fd472`, at 18:52:51.9Z, during T2;
+- `RELEASE/VIEW_RELEASE` with scope **ALL**, the only ALL-scope recall in
+  the run;
+- still OPEN in DRAIN after 2 of 5 ACKs, after a 3.69 s RECALL phase.
+
+The failure OBSERVE (sequence 7) shows the controller with `Recall` true,
+1 lease, 1 reservation and 4 tickets. Provider 0 had one open claim and
+provider 1 had two, all RESERVED/UNPREPARED.
+
+The transport was not fenced (`fenced` false; `runtime.stderr` empty), and
+the runtime was still serving. So the guest's `MS_SYNC` write-back drain
+waited on an ALL-scope recall that never finished draining. The guest's
+30 s QUERY bound then stopped both sessions' view workers.
+
+Other guest lines, recorded:
+- 1 `view reinstalled since the capture` line (200.4 s);
+- 1 `view left LIVE since the capture` line (257.5 s);
+- 1 `retired under charge pressure` line (369.1 s; ordinary lane
+  168,204,290 of 536,870,912 B, 229 of 512 slots).
+
+There were no `charge still failed after the retry` and no `claim window
+full` lines, and no SELinux denials.
+
+Evidence:
+- `ctrl-run/sync/stdout.log` and `stderr.log`;
+- `p10-admission-sync.json`;
+- `obs-sync-fail.json`;
+- `sync-owner-live.tar` and `sync-owner-after.tar` (complete, no retry);
+- `recalls-p11.txt`;
+- `p11-guest-dmesg.txt`.
+
+The matrix stopped here. T3, T4, T6, T7, T9, T10, T11 and T8 did not run;
+T5 stays deferred.
+
+### Finding R29-5 (operator slip): step 8 skipped before the window restore
+
+Phase 11 step 8's check listed the native FUSE mount at
+`$R/runtime/mnt`. The operator then went on to step 9 (observer key
+removal on f3) and step 10 (window restore) without running step 8's
+unmount and recheck lines. That is the zq3-r2 slip again.
+
+The restore refused with `normal mount restore incomplete; retain
+resources` at 18:57:11Z and wrote no `restoration-summary.json`.
+
+Read-only inspection showed what happened:
+- The restore helper's own unmount succeeded. `restore.result.json` shows
+  exit 0 and `unmounted_fsid` `5900ff2b:00000059`, which is the owned
+  window fdescfs.
+- `restored.json` differs from `module-baseline.json` only in `mounts`, by
+  exactly the leftover `/dev/fuse` line.
+- `restore.intent.json` now exists, so the tool refuses a second dispatch
+  by design. The restore was not retried, and no summary was written by
+  hand.
+
+The operator then ran step 8's lines. `doas umount $R/runtime/mnt`
+returned rc 0 at 18:57:56Z, and the recheck printed `no-native-mount`. f3's
+mount table now equals the window baseline, and `fdescfs.ko` and
+`fusefs.ko` stay loaded as planned. The missing summary is left for Paul
+to decide.
+
+### Phase 11 and Phase 12 results
+
+- **Guard:** exactly one root guard (PID 80327), stopped by one SIGTERM
+  within 3 s.
+- **Receipt:**
+  - `runtime_running_at_guard_exit` False, `runtime_exit` 0;
+  - the exporter (PID 80341) was alive at exit;
+  - peaks: exporter RSS 229,457,920 B, runtime RSS 47,812,608 B, disk
+    27,245,056 B.
+- **Evidence archives:** `f3-evidence.tar` complete (53 members) and
+  `f3-window-evidence.tar` complete (18), with no retries.
+- **Fence record:** `fenced` false.
+- **Guest unmounts:** m0 and m1 each returned rc 0 in 0 s, the count went
+  to 0, and no new block line appeared.
+- **Observer removal:** `restored_pre_run` true (`48ca9084…`).
+- **Guest state before poweroff:** `next_entry` empty; no AVC;
+  tmpfiles-clean did not run.
+- **Poweroff:** the child was gone after 2 tries (18:57:05Z).
+- **Host cleanup with `--child-pid`:** tap and vmm destroyed, no nmdm, the
+  original vars file unchanged.
+- **Phase 12:**
+  - Rocky check: `--expect stock` ok, Enforcing, key `48ca9084…`, swap 0;
+  - no `/.autorelabel`, one boot, and the vm-bhyve log shows run 1 only;
+  - U2 removed the `6.1.190-hfs-xz3` boot files, the modules tree and
+    `/etc/homelabfs/installed-admission-v1.json`;
+  - f3: Rocky the only running VM; iom1-3, hfs-test0-2, backuprestoretest
+    and freebsd Stopped; no fdescfs or fusefs mount; zroot ONLINE.
+
+### Memory margins (attempt 4)
+
+| Check | Margin |
+| --- | --- |
+| Phase 1 memgate | free +322,529 pages, sum +2,669,618 pages |
+| Phase 5 estimate (before drain) | +41,012,712 B (drain recommended) |
+| Phase 5 re-estimate (after drain, GO condition 3) | +238,443,072 B, `short_of_bar` False |
+| Phase 6 bar | +138,780,344 B (reclaimable 14,902,730,424 B) |
+| Guard peaks | exporter RSS 229 MB, runtime RSS 48 MB |
+
+### Differences from the sheet and gaps (attempt 4)
+
+- **R29-5:** see above.
+- **Waits:**
+  - No Monitor or timer was armed.
+  - The tool moved the T1 probe line to the background after 180 s. The
+    operator then launched T1's release and T2's dispatch in the
+    background as well, and read their completion through bounded
+    foreground waits on the transcript.
+  - For the T1 probe, the completion notification arrived before the
+    operator's wait could run. No step started early.
+- **Phase 9 guest check:** the guest log had no `LSM: initializing` line
+  (`SELinux: Initializing.` was present, and Enforcing). This is recorded,
+  not a stop.
+- **Laptop load:** 17.3 at Phase 4 and 24.1 at Phase 8, on 8 cores.
+  Recorded; nothing was stopped.
+- **Left on f3:** as the sheet lists:
+  - `$R`;
+  - `/var/tmp/hfs-fdescfs-windows/zq3-r29`, which has no
+    `restoration-summary.json` (R29-5);
+  - the earlier run directories;
+  - `fdescfs.ko` and `fusefs.ko`, still loaded.
+- **Left on Rocky:** `/root/hfs-zq3-zq3-r29-*` and `$G`.
+- **Not done by the operator:** telling the iormesh session that f3 is
+  free (f3 has been free since 18:58:45Z).
