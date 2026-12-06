@@ -1,7 +1,8 @@
-# zq3-r29: stopped at run-day step 3, before any host change: f3's 2026-12-02 package update changed two Phase 4 library hashes (2026-12-06)
+# zq3-r29: attempt 1 stopped at run-day step 3 (two f3 library hashes changed); attempt 2 stopped in Phase 0b when the swap cycle line broke under tcsh and left f3 without swap for 90 s (2026-12-06)
 
 Run sheet: [filled plan](../20261205-zq3-r29-filled-plan/run-sheet.md)
-(fill merge `02c4eaa`, unchanged at `main` `fbdb5ec`; tools snapshot `f4d9208`).
+(attempt 1: fill merge `02c4eaa`, unchanged at `main` `fbdb5ec`; attempt 2:
+fill2 at `main` `08313a1`; tools snapshot `f4d9208` for both).
 Candidate: the r29 rebuild `f4669d5f…` (daemon `1ff46ea3…`, guest kernel
 build ID `162a8334…`, exporter `4be8a0b9…`). **None of them ran.**
 
@@ -13,6 +14,19 @@ run-day comparison facts outside `$E`, as the sheet requires, in
 
 **zq3 is not complete.** T5 `mapped-pressure` stays deferred and did not
 run. No case ran in zq3-r29.
+
+**Two attempts, two GOs.**
+- **Attempt 1** (GO of the morning, 07:38Z to 07:46Z) stopped at run-day
+  step 3 with no host change (finding R29-1). Every section from
+  [Outcome](#outcome) to [Next steps](#next-steps-not-started-each-needs-its-own-review)
+  describes attempt 1 and is unchanged.
+- **Attempt 2** (new GO about 08:08Z, on the reviewed fill2 at `08313a1`)
+  passed run-day steps 1 to 5 and Phase 0b's pre-check. Then the swap cycle
+  line broke under f3's login shell `tcsh` (finding R29-2): swapoff removed
+  f3's only swap device, and swapon never ran. With Paul's approval the
+  coordinator restored swap 90 s later. Phase 1, Phase 1a and everything
+  after did not run, and Rocky was never stopped. See
+  [Attempt 2](#attempt-2-new-go-about-0808z).
 
 ## Outcome
 
@@ -224,3 +238,138 @@ f3 is free for iormesh. The orchestrator tells that session.
    Paul (this GO was for the reviewed sheet as it stood), then Phase 0b, a
    new Phase 1 and Phase 1a. Phase 5 must still start by 21:25Z on the run
    day.
+
+## Attempt 2 (new GO about 08:08Z)
+
+Paul gave a new GO at about 08:08Z (relayed by the coordinator) for the
+reviewed fill2 on `main` `08313a1`. fill2 records R29-1's two library
+hashes in `facts/f3-p4-python-libs-20261206T074340Z.sha256` (`4a3141d6…`),
+checks that file in Phase 0, and gates Phase 4's first host change on a new
+`p4-libs` pass. The scope and the five GO conditions were those of
+attempt 1. The work branch was `zq3-r29-record2` at `08313a1`.
+
+**Checks before the first step:**
+- `origin/main` was `08313a1`;
+- the drift check from `f4d9208` over the sheet's paths listed er4's
+  linux9p test harness and its README, the lock-probe test and the r29
+  evidence README: tests and docs only;
+- the private sheet, README and pins matched the published copies
+  (`9a3e5f5c`, `a7d4ce39`, `6666bee8`), and `session.sh` was unchanged
+  (`d085be67`). The facts file matched its published copy;
+- `$E` held only attempt 1's `RUN-LOG.md` and `RUN-TRANSCRIPT.txt`: no
+  pass, marker, attempt or OBSERVE file. So nothing in it blocked a new
+  attempt;
+- the laptop had two sleep inhibitors, ending 12:07:21Z and 14:37:23Z.
+  Load was 8.8 on 8 cores, from iormesh's tests and the coordinator's
+  workers.
+
+### Timeline (attempt 2)
+
+| UTC | Step | Result |
+|---|---|---|
+| 08:08:18 | Run-day step 1 | stamp `2026-12-06`, dnf newest #75 |
+| 08:08:21 to 08:08:26 | Run-day step 2 (Phase 0) | all 7 lines passed, the facts file's pin included |
+| 08:08:33 | Run-day step 3 | read-only facts `20261206T080833Z` (`a2-` names; attempt 1's files kept) equal on every compared item; the Phase 4 step 0 host and library hashes byte for byte equal to 07:43Z, all five libraries equal to the fill2 facts file |
+| — | Run-day step 4 | no difference, nothing to do |
+| 08:09:07 to 08:09:12 | Run-day step 5 (Phase 0 again) | all 7 lines passed |
+| 08:09:17 to 08:09:22 | Phase 0b: `hpin`, `p1begin`, pre reading, pre check, `p0b-pre` | all passed |
+| 08:09:25 | Phase 0b cycle (class A, once marker taken) | rc 1, `p0b-swap.txt` empty; f3 left with no swap device |
+| 08:09:25 to 08:09:28 | Phase 0b lines 7 to 10 | `p0b-swap-rc` refused (rc not 0); post `swapinfo -k` header only; `p0b-swap.py post` refused `no swap device`; `p0b-post` refused |
+| 08:09:45 to 08:09:57 | Read-only inspection | cause found (R29-2) |
+| 08:10:13 | Stop reported | the follow-up `swapon` needs Paul's approval |
+| 08:10:55 | Swap restored | by the coordinator, with Paul's approval (below) |
+
+**Phase 0b pre-check (passed):**
+- free 2,416,451,584 bytes against the 1,093,476,352 bytes needed (swap in
+  use 19,272 KiB plus 1 GiB);
+- reclaimable ARC of 9,856,427,928 bytes, not counted;
+- `rocky` the only running VM and the only `/dev/vmm` entry.
+
+Phase 1, Phase 1a and every later phase did not run.
+
+### R29-2: Phase 0b's cycle line broke under f3's login shell, tcsh
+
+**Facts:**
+- The sheet's cycle line sends this string to f3:
+  `doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1`. Review round 1 of
+  the fill added the `2>&1` to keep stderr.
+- f3's login shell is `/bin/tcsh`. csh reads `2>&1` as the argument `2`
+  followed by `>& 1`, which sends stdout and stderr to a file named `1`. So
+  f3 ran `swapoff -a 2 >& 1`.
+- `/home/paul/1` on f3 (83 bytes, written 08:09:25Z) holds:
+  `swapoff: 2: No such file or directory` and
+  `swapoff: removing /dev/ada0p3 as swap device`.
+- swapoff removed `/dev/ada0p3`, f3's only swap device, then failed on
+  the argument `2` and exited 1. The `&&` then skipped swapon, so **swapon
+  never ran**.
+- `rcsave` saved rc 1 and an empty `p0b-swap.txt`, because the output had
+  gone to `~/1`.
+- The read-only inspection showed:
+  - the fstab entry `/dev/ada0p3 none swap sw`, with no geli;
+  - `swapctl -l` listing no device;
+  - `rocky` still `Running (21505)`, and `/dev/vmm` holding only `rocky`.
+- **The sheet's gates held.** `p0b-swap-rc` and `p0b-post` were refused,
+  so Phase 1a's `p1ok` (`p0b-swap.py done`) would have refused too.
+- **Why the fill's tests missed it:** the Phase 0b tests ran the sheet's
+  lines in bash, with a stub `f3`. They never went through csh, and the
+  sheet's own rule against `2>` in `f3 '…'` strings was not checked
+  against this new line.
+
+**Not established:** whether swapoff alone, without the stray argument,
+would have exited 0 here. zq3-r19's swap clearing, without `2>&1`,
+did.
+
+**Fix direction (for review, not done):**
+- send the cycle through `sh`, as the sheet already does elsewhere (for
+  example `printf … | f3 doas -n sh -s`);
+- add a test that runs each `f3 '…'` string under csh rules, or a text
+  check that refuses `2>` in them.
+
+### Swap restore (Paul's approval)
+
+Paul approved the sheet's named follow-up. At 08:10:55Z the coordinator
+(not this operator) ran
+`ssh f3 "sh -c 'doas -n swapon -a; echo rc=$?'"`.
+
+- It printed `swapon: adding /dev/ada0p3 as swap device` and `rc=0`.
+- The coordinator's read-only check right after showed
+  `swapinfo -k` `/dev/ada0p3` with 2,097,152 KiB and **0 used**, `/dev/vmm`
+  holding only `rocky`, and `v_free_count` 585,177.
+- **f3 was without swap from 08:09:25Z to 08:10:55Z (1 min 30 s).**
+
+### Operator slip
+
+The operator sent Phase 0b lines 7 to 10 before reading line 6's result:
+the `p0b-swap-rc` pass, the post `swapinfo -k` reading, the post check and
+the `p0b-post` pass. That broke the sheet's rule to read each line's
+result before running the next. The four lines are local or read-only, so
+they changed nothing on a host. Each one refused, as it should have.
+
+### Final state after attempt 2
+
+- **Rocky:** never stopped, so its downtime is **0**. It runs as PID 21505
+  (boot `285b372e-…`), the stock `741.29.1` = grub default = `saved_entry`,
+  with `next_entry` empty.
+- **f3:**
+  - swap restored: `/dev/ada0p3`, 0 used. The old 19,272 KiB was
+    paged in by the swapoff;
+  - `rocky` the only VM running and the only `/dev/vmm` entry;
+  - `fdescfs.ko` and `fusefs.ko` still loaded;
+  - no r29 staging, guard root or window directory.
+  - **`/home/paul/1` is left on f3 as evidence** of R29-2.
+- **Private `$E`:**
+  - Phase 0b's files (`p0b-pre.*`, `p0b-swap.txt`, `p0b-swap.rc`,
+    `p0b-post.*`, the inspections `p0b-stop-inspect*.txt`);
+  - the run-wide once marker `once-swap-cycle`;
+  - the Phase 0b attempt from `p1begin`.
+
+  Nothing was deleted or moved.
+- The tmpfiles timer, the hfs-test guests and backuprestoretest were not
+  touched, and nothing was forced.
+
+Phase 0b's once marker refuses a second cycle in this run. A further
+attempt needs:
+- a reviewed fix of the cycle line (R29-2);
+- a decision on the once marker and on how Phase 1a's `p0b-swap.py done`
+  should see the swap restore;
+- a new GO.
