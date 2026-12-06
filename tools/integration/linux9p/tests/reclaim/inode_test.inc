@@ -18,6 +18,41 @@ static void hfs_session_block(struct hfs_session *session, const char *reason,
    (void)reason; (void)operation; (void)err;
    session->blocked = true;
 }
+/* et4 (kt4): hfs_forget_work sends FORGET through hfs_call_cleanup with
+ * the record's prepaid unit and puts whatever unit is left afterwards.
+ * These counted stand-ins replace the unit charge/put (hfs_session.c):
+ * hfs_call_cleanup is hfs_call with control set, so it forwards to the
+ * fixture hfs_call above. A successful call models numbering: the request
+ * takes the unit and clears the slot. A failed one models a refusal before
+ * numbering: the unit stays on the record. test_units counts live units,
+ * so a leaked or doubly put unit fails the test.
+ */
+struct hfs_cleanup_unit {
+   unsigned serial;
+};
+static unsigned test_units;
+static struct hfs_cleanup_unit **expected_slot;
+static void hfs_cleanup_reserve_put(struct hfs_cleanup_unit *unit) {
+   if (!unit)
+      return;
+   CHECK(test_units > 0);
+   test_units--;
+   free(unit);
+}
+static int hfs_call_cleanup(struct hfs_session *session, const char *opcode,
+                            const struct hfs_buf *args,
+                            const struct hfs_cred *issuer,
+                            struct hfs_cleanup_unit **slot,
+                            struct hfs_json **reply) {
+   int err;
+   CHECK(slot && slot == expected_slot && *slot);
+   err = hfs_call(session, opcode, args, issuer, true, reply);
+   if (!err) {
+      hfs_cleanup_reserve_put(*slot);
+      *slot = NULL;
+   }
+   return err;
+}
 static struct work_struct *queued[2];
 static unsigned nr_queued;
 static void queue_work(int control, struct work_struct *work) {
@@ -48,6 +83,10 @@ static void test_inode_tokens(struct hfs_session *session,
       CHECK(records[i]->issuer);
       *records[i]->issuer = *cred;
       records[i]->count = 1;
+      records[i]->unit = calloc(1, sizeof(*records[i]->unit));
+      CHECK(records[i]->unit);
+      records[i]->unit->serial = i;
+      test_units++;
       INIT_LIST_HEAD(&records[i]->list);
       hfs_inode_link_forget(&inode, records[i], session);
    }
@@ -58,24 +97,34 @@ static void test_inode_tokens(struct hfs_session *session,
    inode_mode = true;
    calls = 0;
    hfs_evict_inode(&inode);
-   CHECK(!inode.forget && nr_queued == 2 && !calls);
-   // First exact token closes independently of its same-object sibling.
+   // Queued records carry their units to the work (et4): none is put yet.
+   CHECK(!inode.forget && nr_queued == 2 && !calls && test_units == 2);
+   // First exact token closes independently of its same-object sibling;
+   // the numbered FORGET used its unit (the work's put sees NULL).
    transport_error = 0;
    expected_issuer = records[1]->issuer;
+   expected_slot = &records[1]->unit;
    queued[0]->run(queued[0]);
    CHECK(calls == 1 && session->forgets.next == &records[0]->list);
-   // Failed flush/transport keeps the exact second token/issuer inventoried.
+   CHECK(test_units == 1);
+   // Failed flush/transport keeps the exact second token/issuer inventoried,
+   // and, refused before numbering, its unit stays on the record
+   // (production puts it at hfs_session_free).
    transport_error = -EIO;
    expected_issuer = records[0]->issuer;
+   expected_slot = &records[0]->unit;
    queued[1]->run(queued[1]);
    CHECK(session->blocked && calls == 2);
    CHECK(session->forgets.next == &records[0]->list &&
          records[0]->cap == expected_caps[1]);
+   CHECK(records[0]->unit && records[0]->unit->serial == 0 && test_units == 1);
    // Fixture teardown only: production requires protected original-request or
    // whole-session recovery, never an invented successful retry/new claim.
    list_del(&records[0]->list);
    hfs_cap_free(records[0]->cap);
    hfs_cred_free(records[0]->issuer);
+   hfs_cleanup_reserve_put(records[0]->unit);
+   CHECK(!test_units);
    free(records[0]);
    inode_mode = false;
 }
