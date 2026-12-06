@@ -86,32 +86,39 @@ Measured 2026-12-06, `GOMAXPROCS=4 go test -race -p 1`: the package took
 rest); without `-race` 176 s. Under host load it can still pass 10 min, so
 race runs keep `-timeout 55m`.
 
-Task eu4 did the same for the other two slow `-race` packages (each has its
-own `raceSized`; `HFS_RACE_FULL=1` restores the plain schedule). Measured
-2026-12-06, `GOMAXPROCS=4 go test -race -p 1`, CPU-bound, small output:
+Task eu4 did the same for the other two slow `-race` packages. Each has its
+own `raceSized`; `HFS_RACE_FULL=1` restores the plain schedule and every
+plain assertion under `-race`, but not the old busy-wait in the mapped
+native reads, whose backoff applies in every build. Measured 2026-12-06,
+`GOMAXPROCS=4 go test -race -p 1`, CPU-bound, small output:
 
 - `internal/controlledvalidation`: 481 s to 104 s. 385 s of it was
   `TestReaddirCleanupFullPageWithinRealDefaultCredits`, whose seed creates
   256 entries through the real journal, and every apply re-reads the whole
   history (quadratic). The 256-entry page is the protocol's maximum and the
-  point of the test, so it cannot shrink: it skips under `-race` and runs in
-  plain `go test`. Under `-race` no full-page cleanup runs any more; the
+  point of the test, so it cannot shrink: it skips under `-race` and runs
+  in plain `go test`. Under `-race` no full-page cleanup runs any more; the
   cleanup path itself still runs in the 2-3 entry READDIR_CLEANUP tests.
-- `internal/controlledruntime`: 1641 s to 1550 s, measured on a busier host
-  (load 4-6 against 2-4). The T1 replays are fixed-size and nothing is
-  skipped; only their schedule changed.
-  `TestZQ3T1CredentialsReplay`'s two runs with advance check measured host
-  time against T1's 240 s budget (2m41s-3m45s under `-race`, alone). They
-  now run alone in the sequential phase as
-  `TestZQ3T1CredentialsReplayAlone`; before, they held only because they
-  happened to run last. On a heavily loaded host they can still exceed
-  the budget under `-race`. The other
-  replays (four of them now parallel subtests) run in parallel. The mapped native reads back off
+- `internal/controlledruntime`: 1641 s to 1550 s, measured on a busier
+  host (load 4-6 against 2-4). The T1 replays are fixed-size and nothing
+  is skipped; only their schedule changed. `TestZQ3T1CredentialsReplay`'s
+  two runs with advance run alone in the sequential phase as
+  `TestZQ3T1CredentialsReplayAlone`; the other replays run in parallel
+  (four of them as parallel subtests). The mapped native reads back off
   (50 us up to 1 ms) instead of spinning, which cut the package's CPU from
   3585 s to 2875 s. Its wall time stays near 26 min because each replay is
-  a sequential request chain (the package averaged 1.9 of 4 cores) and `go test`
-  runs at most `GOMAXPROCS` parallel tests. The rest is product CPU: the
-  race-instrumented JSON, transport ledger protection and the native
-  endpoint's `/proc` checks.
+  a sequential request chain (the package averaged 1.9 of 4 cores) and
+  `go test` runs at most `GOMAXPROCS` parallel tests. The rest is product
+  CPU: the race-instrumented JSON, transport ledger protection and the
+  native endpoint's `/proc` checks.
+- Measured-budget rule: the runs with advance check T1's 240 s budget both
+  as modelled time and as measured time (modelled plus this host's work).
+  The race detector inflates host work 4-6 times (2m41s-3m45s alone on a
+  quiet host, 5m15s and 6m15s at load 12-17, all with 22 s modelled), so
+  under `-race` the measured figure reflects the detector, not the lab's T1
+  time. A race-sized build therefore only logs it ("race build: measured X
+  of budget Y, not asserted"). The modelled budget and admission alarm are
+  asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
+  `-race`) still asserts the measured budget.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.
