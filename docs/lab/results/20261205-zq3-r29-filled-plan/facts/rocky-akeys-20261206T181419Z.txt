@@ -1,0 +1,15 @@
+# zq3-r29 R29-3: Rocky's /root/.ssh/authorized_keys at attempt 3's run-day step 3 (2026-12-06), read-only.
+# Excerpt, verbatim, of the operator's saved readings: a3-rocky-phase1-20261206T181419Z.txt
+# (== authorized_keys section: ls -lZ, sha256sum, line count) and a3-rd3-akeys.txt (ssh-keygen -lf
+# fingerprints, then stat mtime and size; times there are EET, +0200). Public fingerprints only.
+== authorized_keys
+-rw-------. 1 root root system_u:object_r:ssh_home_t:s0 657 Dec  6 11:00 /root/.ssh/authorized_keys
+48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7  /root/.ssh/authorized_keys
+2
+== fingerprints (a3-rd3-akeys.txt)
+3072 SHA256:rzvwz15PkOvKZWtqfwMuwoug+zNTSILwFnXpejrn/Zk paul@computer (RSA)
+256 SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc paul@zen (ED25519)
+2026-12-06 11:00:15.665223053 +0200 657
+-rw-------.   1 root root  657 Dec  6 11:00 authorized_keys
+-rw-------.   1 root root  567 Nov 30 10:57 authorized_keys.bak-zen-20261206
+-rw-------.   1 root root 1129 Dec  6 10:54 authorized_keys.bak-zen2-20261206

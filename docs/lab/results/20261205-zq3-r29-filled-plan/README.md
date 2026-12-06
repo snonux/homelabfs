@@ -191,20 +191,88 @@ of swap used with `/dev/ada0p3` present, so the cycle's purpose is met.
   `doas` that prints its argv: both arrive word for word. Sheet and
   session stay clean.
 
-**Authority (as of fill3).** Paul gave GO twice on the first run day: about
+**Run-day update R29-3 (fill4, run-day step 4; a reviewed update, not yet
+reviewed).** Attempt 3, under Paul's own GO of 18:12Z, stopped at run-day
+step 3 at about 18:15Z with no host change
+([record](../20261206-zq3-r29/README.md), finding R29-3): Rocky's
+`/root/.ssh/authorized_keys` had changed outside the run.
+- **The change:** at 09:00:15Z Paul added his ED25519 `paul@zen` key
+  (`SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc`). The file is now
+  657 bytes with two keys, RSA 3072 `paul@computer` (the old pinned key)
+  and `paul@zen`, sha256 `48ca9084…`. Before it was 567 bytes, one key,
+  `e08542dc…`. **This is Paul's deliberate change (confirmed 2026-12-06
+  about 18:18Z), and the `zen` key stays.** Rocky's backups
+  `authorized_keys.bak-zen-20261206` (567 B) and
+  `authorized_keys.bak-zen2-20261206` (1,129 B, 08:54Z) are Paul's; the
+  run never reads or touches them.
+- **Re-pinned to `48ca9084…`:** Phase 1's expected `p1-rocky` reading,
+  Phase 4 step 5's `observer_key.py enrol --expect-sha256`, Phase 5x step
+  6, Phase 12's check, the abort rule's "Phase 12 check on every path",
+  and `pins.json` (`observer.authorized_keys_sha256_pre_run` and a new
+  `run_day_update_r29_3` section). The fill-day facts keep `e08542dc…`:
+  they are a reading of 2026-12-05 and are not rewritten. The new facts
+  file `facts/rocky-akeys-20261206T181419Z.txt` (`5f35cbd8…`) is a verbatim
+  excerpt of the operator's two saved readings: the `ls -lZ`, hash and
+  count lines, and the public key fingerprints.
+- **Enrolment and restore keep the `zen` key.** No sheet line, session
+  function or helper writes a copy, backup or pinned version of the key
+  file; only `observer_key.py` (tools snapshot, unchanged) changes it.
+  `enrol` appends its one observer line to the **live** file, and only if
+  that file has the pinned hash. `remove` (Phase 5x, Phase 11 and the
+  Phase 5 abort, with `--expect-sha256 $EA`) deletes exactly that line,
+  and `restored_pre_run: true` proves the result is the pre-run bytes:
+  the live two-key file, `48ca9084…`. So there is no fill copy to
+  replace.
+- **Tests** (private `scratch/r29-3-tests.py`, written red first): the
+  sheet's real enrolment, `EA` and both removal lines run through bash
+  against a stub Rocky home with a two-key file, with the snapshot's
+  `observer_key.py` patched only in its fixed paths and in the interpreter
+  and staged-file pins.
+  - With the fill4 lines, the `zen` line survives enrolment and both
+    removals, and the result is byte for byte the pre-run two-key file.
+  - **Red:** the fill3 lines (`e08542dc…`) on the two-key file refuse at
+    enrolment and write nothing. So the old lines would not have dropped
+    the `zen` key. They would have stopped the run at Phase 4 step 5,
+    after Phase 1a to 4's host changes, if run-day step 3 and Phase 1 had
+    not stopped it first.
+  - The fill4 lines refuse the old one-key file too.
+  - No sheet line, session function or helper writes the key file.
+  - **Gap:** the real `paul@zen` line is not in any saved reading (only
+    its fingerprint), so the stub file is synthetic with the same shape
+    and size, and the stub maps the pin `48ca9084…` to the stub file's
+    hash. The tests prove the mechanism, not the real bytes; on Rocky,
+    `enrol` itself refuses anything but `48ca9084…`.
+- **Nothing else in the step-3 facts differs** from the fill's facts,
+  apart from time-varying values: f3 swap at 0 used (expected since
+  08:10:55Z), memory counters, dates and uptime, the run day's daily
+  stamp with dnf newest still #75, journal lines, `audit.log` size,
+  and the f3 `daemon` PIDs (the same daemons). The Phase 4 step 0 hashes
+  equal the R29-1 facts file.
+- **Evidence directory:** attempt 3's `$D/evidence-fill3` holds only its
+  `RUN-LOG.md` and `RUN-TRANSCRIPT.txt`: no pass, once marker or `rcsave`
+  name. So the next attempt uses it as it is (`session.sh` unchanged),
+  and keeps attempt 3's two files.
+
+**Authority (as of fill4).** Paul gave GO twice on the first run day: about
 07:3xZ for attempt 1 (stopped at run-day step 3, R29-1) and about 08:08Z
 for attempt 2 on fill2 (stopped in Phase 0b, R29-2). Both GOs covered the
 sheet as it stood then. After the first GO, the operator key was copied
 into the private `operator/` directory under Paul's standing approval
 (the coordinator's account); it is used only through `sign_watch.py`,
-and this fill never opened `operator/` or read a key. **No GO covers
-fill3.** Every class A step in the [run sheet](run-sheet.md) still needs
-Paul's new GO for attempt 3, the Phase 1a unload and T7 (A8) included.
-That GO must cover the GO conditions below, in particular:
+and this fill never opened `operator/` or read a key. Attempt 3 ran under
+Paul's own GO of 18:12Z on fill3 and stopped at run-day step 3 (R29-3).
+**Paul has given the GO in advance for the next attempt, once fill4 passes
+review** (the coordinator's account). Until that review passes, no GO
+covers fill4. Every class A step in the [run sheet](run-sheet.md) needs
+that GO, the Phase 1a unload and T7 (A8) included. It covers the GO
+conditions below, in particular:
 - **Phase 0b: skip if swap is at 0 used; otherwise one cycle in attempt
   3, the second in run zq3-r29 after R29-2;**
 - **the new evidence-directory rule** (`E=$D/evidence-fill3`, limited as
-  above).
+  above);
+- **R29-3's re-pin:** Rocky's `authorized_keys` is expected at the two-key
+  `48ca9084…`, with Paul's `paul@zen` key kept through enrolment and
+  restore.
 
 **zq3 acceptance stays incomplete by design**, because T5 does not run.
 
@@ -258,6 +326,8 @@ A steps; Paul's new GO for attempt 3 must cover all of them):
 - the new evidence-directory rule: `E=$D/evidence-fill3`, attempt 2's
   `$D/evidence` kept untouched, allowed only while an old directory holds
   no once marker other than `once-swap-cycle` and no state past Phase 0b;
+- R29-3: Rocky's `authorized_keys` expected at `48ca9084…` (two keys,
+  `paul@zen` kept) in Phases 1, 4, 5x and 12;
 - the run under au4's guard rule;
 - T7 (A8);
 - the Phase 1a unload.
@@ -378,7 +448,8 @@ reboot) are kept privately as a record; no input uses them.
 - **running kernel = grub default = `saved_entry` = `741.29.1`**,
   `next_entry` empty, `needs-restarting -r` `rc 0`, systemd `running`;
 - Enforcing; no `/.autorelabel`, `hfs-xz3` boot file or `/etc/homelabfs`;
-  `authorized_keys` `e08542dc…` (one line); **python3.9 `592ccc3a…`**
+  `authorized_keys` `e08542dc…` (one line; R29-3: now `48ca9084…`, two
+  lines); **python3.9 `592ccc3a…`**
   (zq3-r28: `729ac37f…`);
 - stamp `2026-12-05` (00:55:07 EET). dnf **#75** (2026-12-05 00:55) altered
   one package (perl-HTTP-Date); **#74** (2026-12-04) installed `741.29.1`.
@@ -465,6 +536,7 @@ needs a reviewed update.
 | `session.sh` / watcher | `efbe3ccb…` / `abab04ca…` |
 | `p0b-swap.py` (Phase 0b checks, new) | `8dd1de3e…` |
 | `p0b-cycle.sh` (Phase 0b cycle, R29-2) | `eaa03984…` |
+| Rocky `authorized_keys` (R29-3) / its facts excerpt | `48ca9084…` (was `e08542dc…`) / `5f35cbd8…` |
 | `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `18534871…` / `64f71832…` / `7eb951d3…` |
 | `p10-retained.py` / `p10-seq.py` / `mem-floor.py` (au4) / `guard-budget.py` / `gate-pass.py` | `ae19f8ec…` / `15b4afc2…` / `dd664009…` / `d9dedd81…` / `46abc136…` |
 

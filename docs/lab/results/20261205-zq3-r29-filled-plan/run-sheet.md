@@ -92,6 +92,20 @@ its repository baseline):
   No pinned built artifact links either library, so this is a record
   change only. Phase 4 step 0 checks all five library hashes byte for
   byte (pass `p4-libs`, which the plan upload and the first guard need);
+- **Rocky's root key file changed (R29-3, run-day update; Paul's
+  deliberate change, confirmed 2026-12-06 about 18:18Z):** at 09:00:15Z
+  Paul added his ED25519 `paul@zen` key
+  (`SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc`) to
+  `/root/.ssh/authorized_keys`. The file is now 657 bytes with two keys,
+  RSA `paul@computer` (the old pinned key) and `paul@zen`, sha256
+  `48ca9084…` (was `e08542dc…`, 567 bytes, one key); the `zen` key stays.
+  Phase 1, Phase 4 step 5's enrolment (`--expect-sha256`), Phase 5x and
+  Phase 12 expect `48ca9084…`. `observer_key.py` appends the observer line
+  to the live file only at that hash and removes only that line, so the
+  Phase 5x and 11 removal returns exactly the live two-key file. No line
+  writes a copy or backup of the key file; Paul's backups
+  `authorized_keys.bak-zen-20261206` and `.bak-zen2-20261206` are never
+  read or touched. Facts: `facts/rocky-akeys-20261206T181419Z.txt`;
 - **python3.9 on Rocky is new** (`592ccc3a…`; zq3-r28: `729ac37f…`):
   Phases 1, 3 and 4 pin it, and the pod rootfs digest is not predicted
   (Phase 3);
@@ -348,7 +362,8 @@ delete through a mount), preserve failed resources, report. Values written
   Rocky, with `observer_key.py remove --expect-sha256 $EA` while Rocky (or the
   test guest on Rocky's disk) answers, and on f3 with the plain single command
   of Phase 11 step 9 (literal paths, its own line; see the zq3-r5 notes
-  below). Phase 12's `e08542dc…` check must hold on every path.
+  below). Phase 12's `48ca9084…` check must hold on every path (R29-3: the
+  two-key file with Paul's `paul@zen` key, never the old one-key `e08542dc…`).
 - The guard's exit status is read from `$R/guard/receipt.json` and
   `stop-uncertain.json`, not from the operator shell.
 - **Phase 8 retry after a host-preflight failure (zq3-r3 attempt 1).** If the
@@ -1475,7 +1490,8 @@ Phase 11 (guard SIGTERM 08:56:27Z) and Phase 12 were clean: both unmounts
   2026-12-05 15:18:59Z, boot `285b372e-…`) on the stock 741.29.1 = grub
   default = `saved_entry`; dnf newest #75 (perl-HTTP-Date; #74 installed
   741.29.1); stamp 2026-12-05; python3.9 `592ccc3a…` (new); pod runtime,
-  `authorized_keys` `e08542dc…`, f3 `ssh` `6a9e5573…`, `rocky.conf`
+  `authorized_keys` `e08542dc…` (R29-3: now `48ca9084…`, see the R29-3
+  item), f3 `ssh` `6a9e5573…`, `rocky.conf`
   `c101adf1…` and the f3 boot (1794574308) unchanged since zq3-r28; UEFI
   vars `43edae46…`; f3 modules fdescfs 45 and fusefs 46; every VM but
   `rocky` Stopped; f3 memory 244,146 pages short of the native guard's
@@ -2207,7 +2223,9 @@ Continue only if all of these hold:
     changed on any host; Phase 5 step 0 still runs the gate again;
   - `Enforcing`, and `/etc/selinux/config` has `SELINUX=enforcing`;
   - **`/.autorelabel` absent** (`ls` reports "No such file or directory");
-  - `authorized_keys` `e08542dc…` and python3.9 `592ccc3a…`;
+  - `authorized_keys` `48ca9084…` (R29-3: 657 bytes, two keys, RSA
+    `paul@computer` and ED25519 `paul@zen`; the fill's facts had the
+    one-key `e08542dc…`) and python3.9 `592ccc3a…`;
   - **`pod-runtime-unchanged: True`**: podman `8d94a8fb…`
     (`podman-6:5.8.5-5.el9_9.x86_64`), crun `659867c7…`
     (`crun-1.29.1-1.el9.x86_64`), conmon `1ac2a8db…` and seccomp.json
@@ -2632,7 +2650,7 @@ Step 5 (A6), run-only observer key:
 p4ok && pneed p4-setup p4-qualify p4-descriptor && f3 "doas -n test ! -e $R/observer/id_ed25519 && doas -n ssh-keygen -q -t ed25519 -N '' -C hfs-zq3-zq3-r29-observer -f $R/observer/id_ed25519"
 f3 doas -n cat $R/observer/id_ed25519.pub > $E/observer-id_ed25519.pub
 p4ok && pneed p4-setup p4-qualify p4-descriptor && rocky '(umask 077; cat > /root/hfs-zq3-zq3-r29-incoming/id_ed25519.pub)' < $E/observer-id_ed25519.pub
-p4ok && pneed p4-setup p4-qualify p4-descriptor && okpin && rocky '/usr/bin/python3.9 -I -B - enrol --run-id zq3-r29 --public-key /root/hfs-zq3-zq3-r29-incoming/id_ed25519.pub --observer-sha256 2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa --python /usr/bin/python3.9 --python-sha256 592ccc3a378ce04d8213829a102c5f9de195eb7e3457fa9329813e23849ed541 --expect-sha256 e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855' < $S/tools/lab/retained9p/observer_key.py | tee $E/p4-observer-enrol.json
+p4ok && pneed p4-setup p4-qualify p4-descriptor && okpin && rocky '/usr/bin/python3.9 -I -B - enrol --run-id zq3-r29 --public-key /root/hfs-zq3-zq3-r29-incoming/id_ed25519.pub --observer-sha256 2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa --python /usr/bin/python3.9 --python-sha256 592ccc3a378ce04d8213829a102c5f9de195eb7e3457fa9329813e23849ed541 --expect-sha256 48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7' < $S/tools/lab/retained9p/observer_key.py | tee $E/p4-observer-enrol.json   # R29-3: the live two-key file (paul@zen kept); observer_key.py refuses any other hash and appends one line
 EA=$(jf $E/p4-observer-enrol.json after_sha256); echo "$EA"   # authorized_keys after enrolment; needed in Phase 11
 # ==== END Phase-4 block 6 ====
 ```
@@ -2950,7 +2968,8 @@ repeat those four with new names (`p5b2-…`).
    the summary must have `"mount_restored": true`. With any other FSID, or
    none, run no restore line: keep everything and stop.
 6. **Check Rocky's key file:** `authorized_keys` is back to
-   `e08542dccf25c758af2a9dce35428c9680101cd015295d92499f4d6859866855`.
+   `48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7` (R29-3: the two-key file with Paul's
+   `paul@zen` key; never the old one-key `e08542dc…`).
    Record `vm list`. The orchestrator then tells the iormesh session.
 
 A line that does not pass stops these steps there. Keep everything and
@@ -4587,7 +4606,7 @@ leftover mount first (zq3-r2's cause was the skipped step 8).
 f3 'ls -ld /var/tmp/homelabfs-9p-poc/share'           # R6: vm-bhyve's normal start needs it
 $S/tools/lab/vms.sh --approved-action start-rocky    # only after Phase 11 verified next_entry empty and the child gone
 rockywait 36                                         # in bash that sourced session.sh (the wrapper is fine), never a bare bash -c; tool timeout >= 900 s (up to about 720 s); prints rocky-ssh-up try N HH:MM:SSZ
-rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m"   # check --expect stock: running = grub default = 5.14.0-741.29.1.el9_9 (never 6.1.190-hfs-xz3); authorized_keys must be e08542dc…
+rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m"   # check --expect stock: running = grub default = 5.14.0-741.29.1.el9_9 (never 6.1.190-hfs-xz3); authorized_keys must be 48ca9084… (R29-3: two keys, paul@zen kept)
 rocky 'ls -l /.autorelabel 2>&1; cat /proc/sys/kernel/random/boot_id; journalctl --list-boots --no-pager | tail -n 4' | tee $E/p12-relabel.txt
 f3 'doas -n tail -n 30 /zroot/bhyve/rocky/vm-bhyve.log' > $E/p12-vm-bhyve-log.txt
 f3 'env TZ=UTC ps -ax -o pid= -o lstart= -o command= | grep "[b]hyve: rocky"' | tee $E/p12-rocky-pid.txt
