@@ -40,11 +40,16 @@ the record of that run and stays as it is.
   budget (`budgetok`) run again on the line itself. A pass cannot carry an
   old `GO` past the 21:25 UTC limit or the guard's end.
 - **Cleanup needs one pass only.** No pass gates U1, U2, U3, the observer
-  key removal, Phase 5 block 8, the Phase 4 failure path, or any line of
-  Phases 11 and 12, with one exception: Phase 11 step 10's window restore
-  needs `p11-unmounted` ([below](#phase-11-step-8-gate-pu4-r29-5)). That
-  restore runs only once and refuses for good while the native mount is
-  left, so the pass can only keep it from being wasted.
+  key removal, Phase 5 block 8, or any other cleanup line. The one
+  exception is the window restore (`$W restore`), wherever it runs: Phase
+  11 step 10, and every failure or abort path that sends the operator to
+  it, the Phase 4 failure path included. It needs `p11-unmounted`, which
+  Phase 11 step 8's lines grant right before it
+  ([below](#phase-11-step-8-gate-pu4-r29-5)). The restore runs only once
+  and refuses for good while the native mount is left, so the pass can
+  only keep it from being wasted. Before the launch nothing is mounted:
+  step 8's recheck prints `no-native-mount` and the grant holds, so an
+  early abort is not blocked.
 - **No limit changes.** Every bound, floor, cutoff and budget is the sheet's.
   The passes only check results that the sheet already requires.
 
@@ -441,8 +446,9 @@ From the zq3-r28 sweep (34 later lines, review round 2):
   `start-rocky`, a failed `check --expect stock` before U2 `remove`). These
   are cleanup and restore, which must never be blocked. A listed native
   mount before `restore` is no longer an operator check: since pu4 the
-  restore needs `p11-unmounted`. Two real tools refuse by themselves: `host.py cleanup
-  --child-pid` while that PID exists, and `vms.sh start-rocky` while any
+  restore needs `p11-unmounted`. Two real tools refuse by themselves:
+  `host.py cleanup --child-pid` while that PID exists, and
+  `vms.sh start-rocky` while any
   `hfs-zq3-*` vmm context or process exists
   ([test_vms_sh.py](../../tools/lab/test_vms_sh.py)).
 
@@ -651,15 +657,16 @@ before step 10" only printed; nothing stopped the restore.
 **The next fill uses these lines for Phase 11 steps 8 to 10**, in place of
 zq3-r29's. The fill replaces the run values (`zq3-r29` in the observer key
 and summary paths) like every other run value. Only steps 8 and 10 change:
-the recheck now writes its file, a new line grants `p11-unmounted` from
-it, and the restore needs that pass.
+both checks match the mount point exactly, the recheck now writes its
+file, a new line grants `p11-unmounted` from it, and the restore needs
+that pass.
 
 ```bash
 # ==== BEGIN pu4 Phase-11 steps 8-10 (run each line on its own) ====
 # 8. native FUSE mount: check, unmount if listed, then always recheck; the recheck grants p11-unmounted (pu4, R29-5)
-f3 "mount -p | grep $R/runtime/mnt || echo no-native-mount" | tee $E/p11-native-check.txt
+f3 "mount -p | grep -E '[[:space:]]$R/runtime/mnt[[:space:]]' || echo no-native-mount" | tee $E/p11-native-check.txt
 f3 "doas -n umount $R/runtime/mnt"; echo rc=$?   # only if step 8's check listed it; busy or error (rc not 0): stop and preserve
-f3 "mount -p | grep $R/runtime/mnt || echo no-native-mount" > $E/p11-native-recheck.txt; cat $E/p11-native-recheck.txt   # always, after the unmount, or after a check that printed no-native-mount
+f3 "mount -p | grep -E '[[:space:]]$R/runtime/mnt[[:space:]]' || echo no-native-mount" > $E/p11-native-recheck.txt; cat $E/p11-native-recheck.txt   # always, after the unmount, or after a check that printed no-native-mount
 pgrant p11-unmounted lines $E/p11-native-recheck.txt no-native-mount   # "pass p11-unmounted" required before step 10; a STOP: the mount is still listed (or f3 gave no answer): run step 8's unmount, then the recheck and this line again
 # 9. observer key on f3: this exact plain line, literal paths, never inside a script (zq3-r5); in bash, never zsh (zq3-r13)
 f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r29/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r29/observer/id_ed25519.pub"
@@ -676,6 +683,15 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" |
   answer) or anything else refuses, and `pgrant` removes any older
   `p11-unmounted` first. A recheck run before the unmount lists the mount,
   so its grant refuses too.
+- **The check matches the mount point exactly.** FreeBSD's `mount -p`
+  prints fstab lines, with tabs around the mount point in the second
+  column (`/dev/fuse<TAB>…/runtime/mnt<TAB>fusefs…`). The pattern needs
+  white space on both sides, so `…/runtime/mnt2` or `…/runtime/mnt/sub`
+  never counts as the native mount. `grep -E` inside single quotes keeps
+  the f3 string csh-safe (no `$` for tcsh, no unquoted `[`); an `awk
+  '$2 == m'` program would need a `$` that bash and tcsh both handle,
+  which is harder to read and to lint. `$R`
+  (`/var/tmp/hfs-validation-xz3/<run>`) holds no regex metacharacter.
 - **The restore needs it on its own line.** `pneed p11-unmounted` checks
   that the pass belongs to this Phase 1 attempt and that the recheck file
   is unchanged and still `no-native-mount`. Without it the line prints
@@ -695,15 +711,44 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" |
 - **No limit changes.** The pass checks only what step 8 already required
   ("must print no-native-mount before step 10").
 
+**Every window restore runs step 8 first.** The sheet's failure and abort
+paths before Phase 11 restore the window with "Phase 11 step 10's
+`$W restore` line". With the gate, that line alone prints `pneed: STOP:
+p11-unmounted`, because step 8 never ran. So wherever the sheet says
+"restore the window (Phase 11 step 10)", the next fill writes: run step
+8's check, the unmount only if the check listed a mount, then the recheck
+and the `pgrant p11-unmounted` line, then step 10's restore and summary
+lines, each on its own line. Before the launch (Phase 8) nothing is
+mounted, so the check and recheck print `no-native-mount`, the grant
+holds, and the restore runs. The fill keeps one gated restore line and
+never adds an ungated copy. The zq3-r29 sheet sends the operator to step
+10 from these five places, and the next fill updates each of them:
+
+1. **Phase 4 failure path** (after block 6: "U2 the unselected kernel;
+   restore the window (Phase 11 step 10)").
+2. **Phase 5 nightly-gate abort** (step 0: "restore the window (Phase 11
+   step 10, the `$W restore` line and the `restoration-summary.json`
+   line)").
+3. **Phase 5 mismatch** (same boot, a PID/lstart or mount mismatch: "U2,
+   then restore the window (Phase 11 step 10, the `$W restore` line) only
+   if `facts` still shows the owned FSID").
+4. **Phase 6 swap rule** (swap still in use: "Restore the window (Phase 11
+   step 10)").
+5. **Phase 6 bar failure** (the bar fails after the one `p6-uma-*` drain:
+   "restore the window (Phase 11 step 10, `$W restore` and the summary
+   line)").
+
 These lines lint clean with `f3-csh-lint.py`.
 [`test_sheet_pass_step8.py`](../../tools/lab/test_sheet_pass_step8.py)
 runs each of them in its own bash with the real `sheet-pass.py` and an
 `f3` stand-in that keeps the mount state. The restore must be refused
 after a skipped or refused unmount, a recheck with no answer or taken
 before the unmount, a recheck file changed after the grant, and a pass of
-an older attempt; it must run after a clean step 8, with or without a
-mount to unmount. With `PU4_RED=1` the same tests run zq3-r29's unedited
-lines, and the restore runs in every refused case.
+an older attempt, or after a pre-launch abort that skips step 8; it must
+run after a clean step 8, with or without a mount to unmount, after a
+pre-launch abort that runs step 8 first, and when only `…/mnt2` or
+`…/mnt/sub` is mounted. With `PU4_RED=1` the same tests run zq3-r29's
+unedited lines, and the restore runs in every refused case.
 
 ## Local verification
 

@@ -3,10 +3,13 @@
 The lines are the "pu4 Phase-11 steps 8-10" block of
 docs/lab/Run-sheet-passes.md. Each runs alone in a new bash with the doc's
 pass session functions and the real sheet-pass.py. f3 is a stand-in that
-records its calls and keeps the native mount's state in a file: `mount -p
-| grep …` lists the mount while it exists, `umount` removes it (or fails
-with F3_BUSY=1); F3_DOWN=1 makes every f3 call fail with no output, as
-when ssh does not answer. No host is contacted.
+records its calls and keeps the native mount's state in a file. For
+`mount -p | REST` it feeds a FreeBSD-style `mount -p` table (tab-separated,
+mount point in the second column; the native mount only while it exists,
+F3_DECOY=1 adds `…/mnt2` and `…/mnt/sub`) to REST, run by the local sh, so
+the line's own grep decides what matches. `umount` removes the mount (or
+fails with F3_BUSY=1); F3_DOWN=1 makes every f3 call fail with no output,
+as when ssh does not answer. No host is contacted.
 
 PU4_RED=1 runs the same tests on zq3-r29's unedited Phase 11 block 3 lines
 (which have no grant line): the restore then runs after a skipped unmount,
@@ -42,8 +45,13 @@ f3() {{
     cat > /dev/null
     [[ -z ${{F3_DOWN-}} ]] || return 255
     case "$*" in
-        *"mount -p | grep $R/runtime/mnt"*)
-            if [[ -e $D/mounted ]]; then echo "/dev/fuse $R/runtime/mnt fusefs rw 0 0"; else echo no-native-mount; fi ;;
+        "mount -p | "*)
+            {{
+                printf 'zroot/ROOT/default\t/\t\t\tzfs\trw,noatime,nfsv4acls \t0 0\n'
+                printf 'fdescfs\t\t\t/dev/fd\t\t\tfdescfs\trw\t\t0 0\n'
+                [[ -z ${{F3_DECOY-}} ]] || printf '/dev/fuse\t%s\tfusefs\trw\t0 0\n' "$R/runtime/mnt2" "$R/runtime/mnt/sub"
+                [[ ! -e $D/mounted ]] || printf '/dev/fuse\t%s\tfusefs\trw\t0 0\n' "$R/runtime/mnt"
+            }} | sh -c "${{*#mount -p | }}" ;;
         *"umount $R/runtime/mnt"*)
             if [[ -n ${{F3_BUSY-}} ]]; then echo "umount: unmount of $R/runtime/mnt failed: Device busy" >&2; return 1; fi
             rm -f "$D/mounted" ;;
@@ -181,7 +189,7 @@ class Step8Gate(unittest.TestCase):
 
     def test_recheck_file_changed_after_the_grant(self):
         self.step8()
-        (self.e / "p11-native-recheck.txt").write_text("/dev/fuse /stub/r29/runtime/mnt fusefs rw 0 0\n")
+        (self.e / "p11-native-recheck.txt").write_text("/dev/fuse\t/stub/r29/runtime/mnt\tfusefs\trw\t0 0\n")
         self.assert_restore_refused()
 
     def test_pass_from_another_attempt(self):
@@ -206,6 +214,38 @@ class Step8Gate(unittest.TestCase):
         (self.d / "mounted").unlink()
         self.assert_grant(self.step8(unmount=False), True)
         self.assert_restore_runs()
+
+    # Failure and abort paths before the launch (review round 1) -------------
+
+    def test_pre_launch_abort_runs_step8_first(self):
+        """A Phase 4-6 abort: nothing mounted, step 8's check, recheck and grant, then the restore."""
+        (self.d / "mounted").unlink()
+        for text in (CHECK, RECHECK):
+            self.run_line(text)
+        self.assertEqual((self.e / "p11-native-check.txt").read_text(), "no-native-mount\n")
+        self.assert_grant(self.run_line(GRANT), True)
+        self.assert_restore_runs()
+
+    def test_pre_launch_abort_without_step8(self):
+        """The same abort going straight to step 10's restore line is refused, and nothing is dispatched."""
+        (self.d / "mounted").unlink()
+        self.assert_restore_refused()
+
+    # Exact mount-point match (review round 1) --------------------------------
+
+    def test_similar_mount_points_do_not_count(self):
+        """…/mnt2 and …/mnt/sub stay mounted: after the native unmount, the recheck still grants."""
+        granted = self.step8(F3_DECOY="1")
+        if not RED:
+            self.assertEqual((self.e / "p11-native-check.txt").read_text(),
+                             "/dev/fuse\t/stub/r29/runtime/mnt\tfusefs\trw\t0 0\n")
+        self.assert_grant(granted, True)
+        self.assert_restore_runs()
+
+    def test_native_mount_among_similar_ones_refuses(self):
+        granted = self.step8(unmount=False, F3_DECOY="1")
+        self.assert_grant(granted, False)
+        self.assert_restore_refused()
 
 
 @unittest.skipIf(RED, "zq3-r29's lines have no gate block")
