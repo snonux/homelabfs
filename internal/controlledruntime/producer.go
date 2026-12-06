@@ -22,7 +22,10 @@ import (
 type Producer struct {
 	// Private failure instrumentation; nil in runtime constructors. It can only
 	// observe an actual worker or refuse, never replace owner/source checks.
+	// receiptFailpoint (task dr4) runs around the view controller's
+	// ReceiptEvidence, see receiptEvidence.
 	terminalFailpoint func(context.Context, *guestbridge.TerminalAttempt, string) error
+	receiptFailpoint  func(c guestbridge.Command, stage string, result error) error
 	mu                sync.Mutex
 	facts             *Facts
 	controller        *viewcontrol.Controller
@@ -172,7 +175,7 @@ func (p *Producer) produce(ctx context.Context, c guestbridge.Command, response 
 	case c.Op == "VIEW_RETIRE" && c.Protocol != nil && guestbridge.IsMappedProtocol(*c.Protocol):
 		kind, evidence, err = p.viewFloor(ctx, c, body.Payload)
 	case c.Op == "VIEW_POLL" || c.Op == "VIEW_ACK" || isViewOperation(c.Op):
-		kind, evidence, err = p.controller.ReceiptEvidence(ctx, c, body.Payload)
+		kind, evidence, err = p.receiptEvidence(ctx, c, body.Payload)
 	}
 	if err != nil || kind == "" {
 		return nil, err
@@ -202,6 +205,26 @@ func (p *Producer) produce(ctx context.Context, c guestbridge.Command, response 
 		}
 	}
 	return &r, nil
+}
+
+// receiptEvidence asks the actual view controller for c's receipt evidence.
+// The private receiptFailpoint (nil in runtime constructors) runs first with
+// stage "receipt-evidence", where it may refuse in the controller's place,
+// and then with "receipt-evidence-done" and the controller's own result,
+// which it only observes. In the first stage a test can let another lane take
+// the controller's lock, so that the real TryLock then refuses with
+// WouldBlock (task dr4: the minor-4 VIEW_RELEASE save-to-answer gap).
+func (p *Producer) receiptEvidence(ctx context.Context, c guestbridge.Command, payload json.RawMessage) (string, json.RawMessage, error) {
+	if p.receiptFailpoint != nil {
+		if err := p.receiptFailpoint(c, "receipt-evidence", nil); err != nil {
+			return "", nil, err
+		}
+	}
+	kind, evidence, err := p.controller.ReceiptEvidence(ctx, c, payload)
+	if p.receiptFailpoint != nil {
+		_ = p.receiptFailpoint(c, "receipt-evidence-done", err)
+	}
+	return kind, evidence, err
 }
 
 func (p *Producer) observed(ctx context.Context, c guestbridge.Command) error {
