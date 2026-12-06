@@ -40,7 +40,9 @@ func (r *rig) selfAdmissions() uint64 {
 // CALL_CONFLICT recall either.
 func TestZQ3SelfConflictRemovesCallConflictRecalls(t *testing.T) {
 	t.Parallel()
-	before := (&advanceReplay{r: preVJ4Rig(t), advance: true}).run()
+	// The pre-vj4 run with advance is shared with
+	// TestZQ3AdvanceRemovesExpectedTargetRecalls (sharedPreVJ4Replay).
+	before := sharedPreVJ4Replay(t, true).kinds
 	vj4 := &advanceReplay{r: newZQ3Rig(t, 0), advance: true}
 	after := vj4.run()
 	plain := &advanceReplay{r: newZQ3Rig(t, 0)}

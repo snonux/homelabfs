@@ -26,9 +26,16 @@ import (
 // 2320 view tickets, peaks identities 8, ticket rows 8, UUIDs 5, ACK
 // archive 10, revisions 2, receipts 4, ledger 184 KB; the default 350
 // cycles reach the same peaks with a 169 KB ledger.
+//
+// -short and -race (raceSized, task 0u4: 594 s under -race at the default
+// size) run 110 cycles plus 10 after the reopen. That is still past both
+// old walls, which the "run too small" check below enforces at every size:
+// at least 3*Identities (192) admitted tickets and more than 8*Identities/5
+// (102) recalls. The peaks are the same as at 350 and 1100 cycles, and the
+// margins are checked against the same bounds.
 func TestZQ3LeaseCyclesRecycleViewIdentities(t *testing.T) {
 	cycles, dirtyEvery, afterReopen := 300, 50, 50
-	if testing.Short() {
+	if testing.Short() || raceSized() {
 		cycles, afterReopen = 110, 10
 	}
 	// One of the package's four long, fsync-bound workloads: they run in
