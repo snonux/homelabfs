@@ -70,15 +70,19 @@ its repository baseline):
   2,399,073 pages of reclaimable ARC (10.35 GB, `c_min` 0.53 GB) =
   3,072,431, **2,154,927 pages above the 917,504 floor** (without the ARC
   it was 244,146 short);
-- **f3 swap: 19,272 KiB used at the facts. Phase 0b (A, Paul's decision of
-  2026-12-05) cycles it once** inside the GO window, right before Phase 1:
-  `doas -n swapoff -a && doas -n swapon -a`, behind a pre-check pass
+- **f3 swap: 19,272 KiB used at the facts; 0 KiB used with `/dev/ada0p3`
+  present since attempt 2's cycle (08:10:55Z). Phase 0b (A, Paul's decision
+  of 2026-12-05; fill3 review round 1) skips at 0 used, otherwise cycles it
+  once** inside the GO window, right before Phase 1. The skip is the pass
+  `p0b-skip` on the pre-check reading (a device, 0 KiB used). The cycle is
+  `sh/p0b-cycle.sh` through `doas -n sh -s` (swapoff -a, then always
+  swapon -a; R29-2), behind a pre-check pass
   (Rocky running as PID 21505, every other VM Stopped, `/dev/vmm` only
   `rocky`, and free pages alone, never the ARC, covering the swap in use
   plus 1 GiB; facts: 2.61 GB against 1.09 GB) and followed by a post-check
   (`swapinfo -k` with a device and all Used 0, rc saved). If swapoff
   fails, STOP: no retry, nothing forced. Phase 1a's `p1ok` refuses unless
-  Phase 0b completed. Phase 1's zero-swap rule is unchanged;
+  Phase 0b completed (the skip or a clean cycle). Phase 1's zero-swap rule is unchanged;
 - **f3's python3.12 libraries changed (R29-1, run-day update of
   2026-12-06):** f3's package update of 2026-12-02 22:17Z changed
   `libpython3.12.so.1.0` (`6fc7b9b0…` to `6f980455…`) and
@@ -115,7 +119,8 @@ follows this one order**, the same as in the
    (rules below). With no difference, there is nothing to do here.
 5. **Phase 0 again.**
 6. **Paul's GO.** The operator key is copied only after it.
-7. **Phase 0b** (the one swap cycle, behind its own `p1begin`), **then a
+7. **Phase 0b** (the skip at 0 used, otherwise the one swap cycle,
+   behind its own `p1begin`), **then a
    new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
    difference found here stops the run; start again at step 1. Phase 0b
    runs once per run: a later Phase 1 keeps its outcome, `p1ok` checks it
@@ -1754,7 +1759,7 @@ source /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`0f27e9c8…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`efbe3ccb…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from zq3-r28's (a summary, not runnable as written; bash only):
 
 ```text
@@ -1929,7 +1934,7 @@ d7788c7a7babe81be6ac8a1884bc6f492101ed825610abb1412f34fcc20e3b46  /home/paul/tmp
 81c35844321c30ad8ddb203cb164f46091f3282deccd005992ce25f4078312ff  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/kernel/rocky-kernel-plan.json
 847df5d0247f00a241a8751f77d1adb4ed8df779e53a33c8c36c90a7f5150952  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/controller/batch-plan.TEMPLATE.json
 d484a131bda5b25f4cbd951920a1ab06739ca1944a4294964b01b74785f219e5  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/fdescfs-pins/pins.json
-0f27e9c85aab6747a348361936d24dff85b4d5dd606115b6139a21ac69c91df7  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
+efbe3ccb80e74d74aff058e5e7d72236101da7d6b8ba49e58a21537f05909a3c  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/session.sh
 4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e  /home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/facts/f3-p4-python-libs-20261206T074340Z.sha256
 EOF
 cd $D
@@ -1960,7 +1965,9 @@ regenerating the bundle (new sessions, new argv record).
 
 **PAUL: final GO** (step 6 of the header's order, after the second Phase
 0 and before Phase 0b and the new Phase 1) on this sheet and [pins](pins.json) (A1-A8, including
-Phase 0b's one swap cycle on f3, the Phase 1a unload and T7 (A8); T5 is deferred; N1: the run starts and ends before
+Phase 0b (fill3 review round 1: skip if swap is at 0 used; otherwise one cycle in attempt 3, the
+second in run zq3-r29 after R29-2), the new evidence-directory rule (`E=$D/evidence-fill3`, R29-2), the
+Phase 1a unload and T7 (A8); T5 is deferred; N1: the run starts and ends before
 Rocky's next nightly upgrade). Paul delegated both signatures (A7) to
 Claude through the watcher in Phase 8. **The GO does not cover** another
 Rocky reboot beyond this sheet's own stop, start and U3 steps, freeing
@@ -1969,12 +1976,17 @@ Phase 5 step 1b's reviewed drain (and its one Phase 6 repeat) stays
 allowed as its own step, for the Phase 6 bar only. It asks nothing about
 the operator key (above).
 
-## Phase 0b: cycle f3's swap once (A, Paul's decision of 2026-12-05; about 2 min)
+## Phase 0b: skip at 0 used, otherwise cycle f3's swap once (A, Paul's decision of 2026-12-05; about 2 min)
 
 **f3 swap was 19,272 KiB used at the 2026-12-05 15:35Z facts**
 (`/dev/ada0p3`, 1% of 2,097,152 KiB; zq3-r28's facts showed 0), and Phase
 1 stops on any swap in use. Paul decided (2026-12-05, via the coordinator)
-that this run cycles swap once, as zq3-r19's Phase 0b did. **It is class A:
+that this run cycles swap once, as zq3-r19's Phase 0b did. Attempt 2 then
+cycled it (R29-2); since 08:10:55Z f3 has shown 0 KiB used with
+`/dev/ada0p3` present. So **fill3 skips the cycle when the pre-check
+reading shows at least one device and 0 KiB used** (review round 1, option
+(i): Paul's rule was one cycle, no retry) and runs it exactly once only if
+swap is in use. **It is class A:
 it runs only inside the GO window, after Paul's GO for r29, right before
 Phase 1** (step 7 of the header's order). Without that GO nothing here
 runs. Each line on its own:
@@ -1986,9 +1998,10 @@ p1begin   # an attempt for this block's passes only; Phase 1 starts its own; p1-
 f3 'doas -n vm list; echo == vmm; doas -n ls /dev/vmm; swapinfo -k; sysctl -i -e hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min' > $E/p0b-pre.txt; echo rc=$?   # rc=0 required
 hpin && python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 21505 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # hpin first: a changed helper never runs; rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
 pgrant p0b-pre fields $E/p0b-pre.json pass=true
-pneed p0b-pre && sp once "$E" swap-cycle && rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh   # A; R29-2: tcsh only sees "doas -n sh -s", sh runs the hpin-pinned script (swapoff -a, then always swapon -a, stderr kept); tool timeout >= 600 s; rc=0 and the last line "p0b-cycle: swapoff=0 swapon=0" required; anything else: STOP (no retry: the once marker refuses a second run)
-pgrant p0b-swap-rc rc $E/p0b-swap.rc
-f3 'swapinfo -k' > $E/p0b-post.txt; echo rc=$?
+pneed p0b-pre && sp check "$E" fields $E/p0b-pre.json skip=true && pgrant p0b-skip fields $E/p0b-pre.json pass=true skip=true swap_used_kib=0   # the skip: "pass p0b-skip" means a device and 0 KiB used; skip the cycle and its rc line. "... skip is not true" here means swap is in use: run the cycle line
+hpin && pneed p0b-pre && sp check "$E" fields $E/p0b-pre.json cycle=true && sp once "$E" swap-cycle && rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh   # A, only if swap is in use ("... cycle is not true" after a skip: nothing ran); R29-2: tcsh only sees "doas -n sh -s", sh runs the hpin-pinned script (swapoff -a, then always swapon -a, stderr kept); tool timeout >= 600 s; rc=0 and the last line "p0b-cycle: swapoff=0 swapon=0" required; anything else: STOP (no retry: the once marker refuses a second run)
+pgrant p0b-swap-rc rc $E/p0b-swap.rc   # after the cycle only
+f3 'swapinfo -k' > $E/p0b-post.txt; echo rc=$?   # both paths: a fresh table for the record
 python3 -I -B $D/sh/p0b-swap.py post $E/p0b-post.txt | tee $E/p0b-post.json; echo rc=${PIPESTATUS[0]}   # rc=0: at least one swap device, every row Used 0
 pgrant p0b-post fields $E/p0b-post.json pass=true
 # ==== END Phase-0b block 1 ====
@@ -2003,9 +2016,18 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
   hard free floor), so paging it back in never squeezes Rocky. Neither
   inactive pages nor the ZFS ARC count here: au4 keeps the 1 GiB floor
   ARC-free (review round 1). At the facts: 2.61 GB free against
-  19,272 KiB + 1 GiB = 1.09 GB.
-- **The cycle (R29-2 fix)** runs only behind `pneed p0b-pre` and the
-  once marker `once-swap-cycle`, through `rcsave`. f3's login shell is
+  19,272 KiB + 1 GiB = 1.09 GB. It also reports `swap_devices` and two
+  exclusive decisions: `"skip": true` (pass, at least one device, 0 KiB
+  used) or `"cycle": true` (pass, swap in use). A failed pre-check is
+  neither, so nothing below runs.
+- **The skip (fill3 review round 1, option (i)):** at 0 KiB used with a
+  device, `pgrant p0b-skip` records the skip as a pass on this attempt's
+  reading (`pass=true skip=true swap_used_kib=0`) and the cycle line
+  refuses (`cycle` is not true): no swapoff, no swapon, no once marker. A
+  reading with swap in use, or without a device, never yields the skip.
+- **The cycle (R29-2 fix)** runs only if swap is in use, behind `hpin`,
+  `pneed p0b-pre`, the reading's `"cycle": true` and the once marker
+  `once-swap-cycle`, through `rcsave`, exactly once. f3's login shell is
   tcsh, and zq3-r29's attempt 2 lost swap to an inline `2>&1` (tcsh read
   it as the argument `2` plus `>& 1`). So the only string tcsh now parses
   is `doas -n sh -s`; `sh` reads the hpin-pinned `sh/p0b-cycle.sh` on
@@ -2016,19 +2038,32 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
   exits 0 only if both are 0 (`p0b-swap.rc`).
 - **If swapoff fails, STOP:** no retry, nothing forced; record the output
   and ask Paul. swapon has already run once, so f3 keeps its swap devices.
-  **If swapon failed** (`swapon` not 0 in that line, or `p0b-post.txt`
-  without a device), f3 may have no swap: STOP and ask Paul to approve
-  `f3 'doas -n swapon -a'` as the follow-up, so f3 is not left without
-  swap. Nothing in this sheet runs it on its own.
+  **After any failed cycle, first take and read `p0b-post.txt`** (the
+  post lines below): does it list a device, and is every row at 0 used?
+  Report that reading with the stop. **If swapon failed** (`swapon` not 0
+  in that line, or `p0b-post.txt` without a device), f3 may have no swap:
+  STOP and ask Paul to approve `f3 'doas -n swapon -a'` as the follow-up,
+  so f3 is not left without swap. If swapoff failed with EBUSY (the device
+  stayed in use), the device was never removed and that swapon will also
+  fail, harmlessly ("already in use"); `p0b-post.txt` then shows the
+  device. Nothing in this sheet runs it on its own.
 - **Post-check:** `p0b-swap.rc` is exactly `0` (`p0b-swap-rc`), and
   `swapinfo -k` lists at least one device, every row with Used 0
   (`p0b-post`). Anything else: STOP before Phase 1.
 - **The STOP is executable (review round 1):** Phase 1a's `p1ok` runs
-  `p0b-swap.py done "$E"`, which needs the once marker, `p0b-pre.json`
-  `"pass": true`, `p0b-swap.rc` exactly `0`, `p0b-swap.txt` ending with
+  `p0b-swap.py done "$E"`, which passes on either path. **The cycle:**
+  the once marker, `p0b-pre.json` `"pass": true` and `"cycle": true`,
+  `p0b-swap.rc` exactly `0`, `p0b-swap.txt` ending with
   `p0b-cycle: swapoff=0 swapon=0` (R29-2), and a `p0b-post.txt` written
-  after it with a device and no swap used. A failed swapoff, a failed
-  swapon, a failed post check or a skipped Phase 0b all refuse Phase 1a,
+  after it with a device and no swap used. **The skip (fill3):** no once
+  marker; `pass-p0b-pre` and `pass-p0b-skip` from the same attempt, both
+  on the current `p0b-pre.json` (its sha256), the skip granted after the
+  pre pass with `pass=true skip=true swap_used_kib=0`; and that reading
+  itself shows at least one device and 0 KiB used. A skip from an earlier
+  attempt (the pre-check ran and was granted again since), a rewritten
+  reading, swap in use or no device all refuse. A failed swapoff, a failed
+  swapon, a failed post check or a Phase 0b that neither cycled nor
+  skipped all refuse Phase 1a,
   so nothing is staged and Rocky keeps running. `p1ok` also needs Phase
   1's own `p1-vms` pass on a fresh `vm list; swapinfo -k` (`sheet-pass.py`
   refuses a table without a device since `f4d9208`, so do Phase 5's `vms`
@@ -2044,9 +2079,13 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
   `E=$D/evidence-fill3`, so its run uses a fresh directory. The once
   marker and the rcsave names are new there, and Phase 0b runs once in it.
   The run ID stays `zq3-r29`. No host path changes: attempt 2 created
-  nothing on f3 or Rocky beyond the swap cycle. A later fill revision that
-  must repeat Phase 0b takes a new directory the same way, and never
-  clears an old one.
+  nothing on f3 or Rocky beyond the swap cycle. **The rule is limited:** a
+  fresh directory is allowed only while the old one holds no once marker
+  other than `once-swap-cycle` and no state past Phase 0b (attempt 2's
+  `$D/evidence` meets this: no Phase 1 pass, nothing staged). It never
+  bypasses another once-guard. A later fill revision that must repeat
+  Phase 0b takes a new directory the same way, under the same limit, and
+  never clears an old one.
 
 Phase 1 then starts a new attempt (`p1begin`), so these passes are not
 reused there. **Phase 1's zero-swap rule is unchanged**: its `swapinfo`
@@ -2096,7 +2135,7 @@ Continue only if all of these hold:
     through Paul or the orchestrator: the window is scheduled while they are
     stopped. This sheet never stops or starts one;
   - swap: the `swapinfo` line shows **0 used** (15:35Z facts: 19,272 KiB
-    used; Phase 0b's cycle comes first). Swap in use here: stop before Phase 1a, with
+    used; Phase 0b comes first: its skip at 0 used, or its cycle). Swap in use here: stop before Phase 1a, with
     nothing changed, and ask Paul (Phase 6 requires swap unused, because
     `runtime-guard.py` admits no swap use);
   - **memory: `memgate p1 8` ended with `mem-ok`** (`sh/mem-floor.py`:
@@ -2648,7 +2687,7 @@ f3 'env TZ=UTC ps -p 21505 -o lstart=' > $E/p5-rocky-lstart.txt  # expect: Sat D
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5-facts.json
 f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/owned.json > $E/p5-owned.json
 python3 -I -B $D/sh/p5-recheck.py $E/p5-boottime.txt $E/p5-rocky-lstart.txt $E/p5-facts.json $E/p5-owned.json | tee $E/p5-recheck.json
-f3 'doas -n vm list; swapinfo -k' | tee $E/p5-iom-swap.txt     # r29: every VM but rocky (iom1-3, any iormesh k3s VM) must show Stopped; swap 0 used (Phase 0b cycled it before Phase 1; Phase 6 decides)
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5-iom-swap.txt     # r29: every VM but rocky (iom1-3, any iormesh k3s VM) must show Stopped; swap 0 used (Phase 0b skipped at 0 used or cycled it before Phase 1; Phase 6 decides)
 f3 'doas -n ls /dev/vmm' | tee $E/p5-vmm.txt     # r29: must list exactly rocky (catches a VM vm-bhyve does not manage)
 p5pass 1 p5
 # ==== END Phase-5 block 2 ====
@@ -2995,8 +3034,8 @@ The bar (g54) is the enforced guard ceilings plus a 3 GiB host reserve:
 
 Required: reclaimable = (free + inactive) × 4096 + (ARC − `arcstats.c_min`) ≥
 14,763,950,080 (`p6-bar.json` `"pass": true`); **swap unused** (the
-`swapinfo` line in `p6-admission.txt` shows 0 used; r29: Phase 0b cycled
-swap once before Phase 1, see below); all VMs stopped (iom1,
+`swapinfo` line in `p6-admission.txt` shows 0 used; r29: Phase 0b skips at
+0 used or cycles swap once before Phase 1, see below); all VMs stopped (iom1,
 iom2 and iom3 included)
 and `no-vmm`; `/dev/fd` still the owned fdescfs mount
 (`descriptor-equals-owned: True`). For reference, zq3-r3 measured
@@ -3019,8 +3058,8 @@ with swap in use would end at the first sample. If the swapped pages were
 Rocky's bhyve, stopping Rocky freed them and the line shows 0. If swap is
 still in use here: do not launch. Restore the window (Phase 11 step 10),
 remove the observer key (Phase 11 step 9's literal line on f3; on Rocky after
-U3), then U3, and ask Paul: Phase 0b's one cycle is used up, and this
-sheet never clears swap here.
+U3), then U3, and ask Paul: Phase 0b ran before Phase 1 (its skip or its
+one cycle), and this sheet never clears swap here.
 
 `c_min` is the effective ARC floor that `runtime-guard.py` also subtracts
 (about 527 MB on f3); `vfs.zfs.arc_min` 0 only means "default floor".
@@ -4687,8 +4726,8 @@ time, as in zq3-r28. The lines new or changed for zq3-r29:
 - <UTC> 1h4/4h4/vf4/2f4/ie4/re4 check: guest log lines (local retirement mutex busy / BLOCKED re-check / advance adopted / advance released unadopted -EXDEV / not-yet-current grant waited for the fence and re-queried / passed grant released / view moved / acquiring again / host BLOCKED / released-and-retried acquire / retirement re-send / retry exhausted / re-issued GETATTR or LOOKUP / any WARNING or BUG) none|..; ENOSPC, EAGAIN, ESTALE, EKEYREJECTED, ETIMEDOUT or EOPNOTSUPP from a probe syscall none|.. (failing syscall named by guest.py: ..); T1 m0 and m1 root-admitted yes|no; T1 fchown passed yes|no (R18-1 check); T4 link(2) passed yes|no (vf4 d_drop check); T1 access child below the 0700 root passed yes|no (R20-1/sj4 check); T1 create/fchmod of group-tail passed yes|no and guest `blocked by … (-28)` lines none|.. (R21-1/6m4 check); guest `blocked by uncertain control result on VIEW_RETIRE` lines none|.. (R22-1/km4 check); `retired under charge pressure` lines none|.. (per line: session, own retire errno and freed .., others freed .., lane .. used .. of .. bytes, .. of .. slots, outcome retrying|a concurrent round freed requests (9n4, expected)|nothing freed (finding)); T1 1024-group access child read group-tail yes|no, child syscall/errno on failure .. (R23-1/9n4 check); gn4: per round line view retire errno ..; `charge still failed after the retry` lines none|.. (lane, usage; finding); view controller Leases/Tickets at the T1 baseline .. and after T1 (or at the failure OBSERVE) .. (R24-1/gn4 check); hp4: control-lane `view retire -11` followed by `charge still failed after the retry` in T1 none|.. (R25-1 again, finding); `view retire` errno other than 0 or -11 none|.. (finding, with its round line); T3 hfs_fdattr peer rename: stat(old name) ENOENT and fstat same file yes|no (s64)
 - <UTC> ce4 recalls (recalls.py): after T1 total .., advances .. (3h4), self_admissions .. (vj4), by_trigger .. (scopes ALL ../DOMAIN ..; longest phase .. us, longest ACK wait .. us); Phase 11 total .., advances ..; history_found true|false.
 - <UTC> iormesh VMs (iom1-3, any k3s test VM): all Stopped at Phase 1 yes|no, Phase 5 step 1 yes|no, Phase 12 yes|no (never started or stopped by the run); iormesh session told at ..Z.
-- <UTC> Phase 0b: pre p0b-pre.json pass ..|STOP (swap .. KiB, available .. bytes, needed ..); cycle rc .. (p0b-swap.rc); post Used 0 yes|no; passes p0b-pre, p0b-swap-rc, p0b-post granted yes|no.
-- <UTC> swap (Phase 0b cycled it once): Phase 1 .. KiB used (must be 0, else stop and ask Paul), Phase 5 .. KiB, Phase 6 .. KiB (must be 0 to launch).
+- <UTC> Phase 0b: pre p0b-pre.json pass ..|STOP (swap .. KiB, available .. bytes, needed ..); skip (devices .., used 0) yes|no; cycle rc .. (p0b-swap.rc) or skipped; post Used 0 yes|no; passes p0b-pre, p0b-skip or p0b-swap-rc, p0b-post granted yes|no.
+- <UTC> swap (after Phase 0b's skip or cycle): Phase 1 .. KiB used (must be 0, else stop and ask Paul), Phase 5 .. KiB, Phase 6 .. KiB (must be 0 to launch).
 - <UTC> Case failure (if any): CASE=.., failing syscall (yf4 name) .. errno ..; fresh OBSERVE sequence N=.. (nextseq) status ..; ENOSPC/EOPNOTSUPP/EAGAIN/ESTALE/EKEYREJECTED/ETIMEDOUT none|..; guest WARNING/BUG lines none|..; block 2b: owner-after rc .., complete|truncated-renamed; retry -2 none|rc .. complete|truncated-renamed (R25-2: every truncated file renamed .partial yes|n/a)
 - <UTC> READDIR check (T1 inventory listdir and every later READDIR): passed|failed ..; guest `malformed READDIR page` line none|.. (R26-1 again); host-refused READDIR (a terminal READDIR claim with code IO, the guest's listdir failing at once, Open back to 0) none|.. (finding); m0/m1 last claim number/opcode/status ..
 - <UTC> Tool timeouts used: $CTL lines >= 300 s, T6/T8 lock probe >= 300 s, T7 pod_fixture run >= 420 s: yes|no.
