@@ -21,6 +21,18 @@ func TestT1BudgetVerdictByBuild(t *testing.T) {
 	measuredOver := stats(2*time.Second, 22*time.Second, 5*time.Minute)
 	modelledOver := stats(2*time.Second, t1RequestBudget+time.Second, 0)
 	admissionOver := stats(t1AdmissionAlarm+time.Second, 3*time.Minute, 0)
+	// Pin raceSizedFor itself (task vu4): the modes below take its verdicts
+	// as given, so a raceSizedFor that ignored HFS_RACE_FULL (full) or the
+	// build (race) would otherwise still pass.
+	for _, c := range []struct {
+		race bool
+		full string
+		want bool
+	}{{false, "", false}, {true, "", true}, {true, "1", false}} {
+		if got := raceSizedFor(c.race, c.full); got != c.want {
+			t.Errorf("raceSizedFor(%v, %q) = %v, want %v", c.race, c.full, got, c.want)
+		}
+	}
 	modes := []struct {
 		name string
 		race bool // raceSizedFor's verdict for the mode

@@ -114,7 +114,7 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
 - Measured-budget rule: the runs with advance check T1's 240 s budget both
   as modelled time and as measured time (modelled plus this host's work).
   The race detector inflates host work 4-6 times (2m41s-3m45s alone on a
-  quiet host, 5m15s and 6m15s at load 12-17, all with 22 s modelled), so
+  quiet host, 5m16s and 5m54s at load 12-17, all with 22 s modelled), so
   under `-race` the measured figure reflects the detector, not the lab's T1
   time. A race-sized build therefore only logs it ("race build: measured X
   of budget Y, not asserted"). The modelled budget and admission alarm are
