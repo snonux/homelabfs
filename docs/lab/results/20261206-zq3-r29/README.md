@@ -1,21 +1,23 @@
-# zq3-r29: attempt 1 stopped at run-day step 3 (two f3 library hashes changed); attempt 2 stopped in Phase 0b when the swap cycle line broke under tcsh and left f3 without swap for 90 s (2026-12-06)
+# zq3-r29: attempt 1 stopped at run-day step 3 (two f3 library hashes changed); attempt 2 stopped in Phase 0b when the swap cycle line broke under tcsh and left f3 without swap for 90 s; attempt 3 stopped at run-day step 3 when Rocky's root key file had changed (2026-12-06)
 
 Run sheet: [filled plan](../20261205-zq3-r29-filled-plan/run-sheet.md)
 (attempt 1: fill merge `02c4eaa`, unchanged at `main` `fbdb5ec`; attempt 2:
-fill2 at `main` `08313a1`; tools snapshot `f4d9208` for both).
+fill2 at `main` `08313a1`; attempt 3: fill3 at `b238ec1`; tools snapshot
+`f4d9208` for all three).
 Candidate: the r29 rebuild `f4669d5f…` (daemon `1ff46ea3…`, guest kernel
 build ID `162a8334…`, exporter `4be8a0b9…`). **None of them ran.**
 
 Times are UTC. Private evidence: the run log `RUN-LOG.md` and a transcript
 of every line (`RUN-TRANSCRIPT.txt`) in
-`/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/evidence`, and the
+`/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/evidence`
+(attempts 1 and 2) and `…/zq3-r29-fill/evidence-fill3` (attempt 3), and the
 run-day comparison facts outside `$E`, as the sheet requires, in
 `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-runday-20261206`.
 
 **zq3 is not complete.** T5 `mapped-pressure` stays deferred and did not
 run. No case ran in zq3-r29.
 
-**Two attempts, two GOs.**
+**Three attempts.**
 - **Attempt 1** (GO of the morning, 07:38Z to 07:46Z) stopped at run-day
   step 3 with no host change (finding R29-1). Every section from
   [Outcome](#outcome) to [Next steps](#next-steps-not-started-each-needs-its-own-review)
@@ -27,6 +29,11 @@ run. No case ran in zq3-r29.
   coordinator restored swap 90 s later. Phase 1, Phase 1a and everything
   after did not run, and Rocky was never stopped. See
   [Attempt 2](#attempt-2-new-go-about-0808z).
+- **Attempt 3** (fill3 at `b238ec1`; Paul's own GO at 18:12Z) passed
+  run-day steps 1 and 2. Step 3 then found that Rocky's
+  `/root/.ssh/authorized_keys` had been changed outside the run (finding
+  R29-3). It stopped there, before Phase 0b, with no host change. See
+  [Attempt 3](#attempt-3-pauls-go-1812z).
 
 ## Outcome
 
@@ -373,3 +380,90 @@ attempt needs:
 - a decision on the once marker and on how Phase 1a's `p0b-swap.py done`
   should see the swap restore;
 - a new GO.
+
+## Attempt 3 (Paul's GO 18:12Z)
+
+**Rocky kept running throughout. Nothing changed on f3 or Rocky, and
+nothing needs restoring.** The run stopped at run-day step 3, before Phase
+0b, under GO condition 1 (any difference stops).
+
+**The GO.** A GO for attempt 3 was relayed at about 08:52Z on fill3
+(`main` `b238ec1`: R29-2's tcsh-safe `sh/p0b-cycle.sh`, Phase 0b's skip at
+0 used, the csh lint, and `E=$D/evidence-fill3`). At 09:14Z it was
+withdrawn because it had come from another session's keypress, not from
+Paul. By then the operator had run only local reads and no sheet line.
+Paul gave the GO himself at about 18:12Z, with the same scope and
+conditions.
+
+**Before the first line:**
+- `origin/main` was `d72fad9`. Since `b238ec1` it adds `internal/` Go
+  tests, a test hook in `internal/controlledruntime/producer.go` (nil in
+  production), and `tools/` tests and READMEs. `tools/` since the snapshot
+  `f4d9208` changed in tests and docs only, and the run uses the snapshot.
+- The private sheet, README and pins equal the published copies. The
+  hashes match: run sheet `ffa10c37`, README `dd254ec0`, pins `28634f40`,
+  `session.sh` `efbe3ccb`, `p0b-swap.py` `8dd1de3e`, `p0b-cycle.sh`
+  `eaa03984`.
+- Attempt 2's `$D/evidence` holds only the once marker `once-swap-cycle`
+  and no state past Phase 0b. That meets the new directory rule's limit,
+  and it was not written to.
+- The operator's wrapper and logger were repointed to `evidence-fill3`.
+- A laptop inhibitor runs until about 23:42Z. Load was 3.7, with
+  24 GiB available.
+
+| UTC | Step | Result |
+| --- | --- | --- |
+| 18:13:46 | Run-day step 1: dnf stamp | Stamp `2026-12-06` (00:55:04 EET), newest transaction #75: as before |
+| 18:13:53–18:14:05 | Step 2: Phase 0, 7 lines | All pass (argv, check-argv, bootstrap check, shape check, ssh `d4c70b09`, `hpin`/`okpin` and the seven sha256, `session.sh` `efbe3ccb` included) |
+| 18:14:19 | Step 3: read-only facts (`a3-` names, `20261206T181419Z`, outside `$E`) | Everything equal to attempt 2 except Rocky's `authorized_keys` (below). f3 swap is now `/dev/ada0p3` at 0 KiB used, as expected since 08:10:55Z |
+| 18:14:54 | Read-only key fingerprints (`a3-rd3-akeys.txt`) | Second key identified (below) |
+| 18:15:03 | Phase 4 step 0 hashes, read-only (`a3-rd3d-p4-hashes.txt`) | Byte-identical to 07:43Z; the five libraries equal the R29-1 facts file |
+| 18:15 | STOP | Before Phase 0b, no host change |
+
+### Finding R29-3: Rocky's root key file changed outside the run
+
+The sheet pins Rocky's `/root/.ssh/authorized_keys` at `e08542dc…` (567
+bytes, one key, from 2026-11-30). Phase 1's `p1-rocky` reading, Phase 5x
+and Phase 12 ("must be `e08542dc…`") all check that pin. Phase 4's
+observer enrolment and Phase 11's removal are computed from it.
+
+At step 3 the file was 657 bytes, with two keys and hash `48ca9084…`. Its
+mtime is 2026-12-06 09:00:15Z:
+- RSA 3072 `paul@computer`: the pinned key;
+- ED25519 `SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc`
+  `paul@zen`: new.
+
+Rocky's `/root/.ssh` also holds two backups:
+- `authorized_keys.bak-zen-20261206`: 567 bytes, mtime Nov 30, so the
+  pinned state;
+- `authorized_keys.bak-zen2-20261206`: 1,129 bytes, 08:54Z.
+
+So an administrator added the `zen` key between 08:54Z and 09:00Z. It is
+not an observer key from this run, which never reached Phase 4. GO
+condition 1 rules out the operator making any update, so the run stopped.
+
+### Final state
+
+- **Rocky:** PID 21505, running since 2026-12-05 15:18:59Z, boot
+  `285b372e-…`, stock `741.29.1`. Never stopped; downtime 0.
+- **f3:**
+  - swap `/dev/ada0p3`, 0 used;
+  - `/dev/vmm` only `rocky`, the other VMs Stopped;
+  - `fdescfs.ko` and `fusefs.ko` loaded;
+  - no r29 staging;
+  - `/home/paul/1` still there from R29-2.
+- **No Phase 0b skip or cycle and no `p1begin`.** The new `$E`
+  (`evidence-fill3`) holds only `RUN-LOG.md` and `RUN-TRANSCRIPT.txt`.
+  Attempt 2's `$D/evidence` is untouched.
+- **Not touched:** Rocky's `authorized_keys` and its backups, the
+  tmpfiles timer, the hfs-test guests and backuprestoretest. Nothing was
+  forced.
+
+**A further attempt needs:**
+- either a re-pin of `authorized_keys` to `48ca9084…` in a reviewed fill
+  revision (Phase 1, 5x and 12 pins, and Phase 4/11's enrolment
+  expectations), or Paul reverting the `zen` key so the file is
+  `e08542dc…` again;
+- a new GO.
+
+Phase 0b's skip path, which expected swap at 0 used, is still untried.
