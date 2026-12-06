@@ -14,6 +14,14 @@ import "os"
 // workload only shrinks where the test itself proves the smaller run still
 // exceeds the walls it checks, and a fixed-size run that cannot shrink
 // skips under -race and keeps running in plain go test.
+//
+// A reduced size catches only fast leaks. The walls the run-too-small
+// checks prove are the old hard refusals; a record that leaks slowly stays
+// under its half-bound margin for longer than the reduced run lasts. The
+// 0u4 review's mutation, leaking one view identity in 13 recycles, failed at
+// the default 350 cycles (peak 58 of 64) but passed at the reduced 120
+// (peak 23). Plain go test, at full size, owns slow-leak detection; the
+// reduced -race run is there for data races, not for leak margins.
 func raceSized() bool {
 	return raceDetector && os.Getenv("HFS_RACE_FULL") == ""
 }

@@ -208,20 +208,61 @@ var t1Schedules = []struct {
 // this laptop and may fail on a much slower or -race host); without advance
 // the expected-target recalls must show (the model still exercises what
 // advance removes), and the budget is only logged.
+//
+// Under -race (raceSized, task eu4) the two runs with advance move to
+// TestZQ3T1CredentialsReplayAlone, which keeps their measured budget check
+// off a contended host, and the two without advance, whose budget is only
+// logged, run as parallel subtests.
 func TestZQ3T1CredentialsReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays T1 four times on the assembled runtime")
 	}
 	t.Parallel()
 	for _, advance := range []bool{false, true} {
+		if advance && raceSized() {
+			continue // TestZQ3T1CredentialsReplayAlone runs them
+		}
 		for _, schedule := range t1Schedules {
 			t.Run(fmt.Sprintf("advance %v, %s", advance, schedule.name), func(t *testing.T) {
-				r := newT1Replay(t, advance, schedule.late)
-				s := runT1(t, r)
-				checkT1Recalls(t, r, s)
+				t1RaceParallel(t)
+				runT1Credentials(t, advance, schedule.late)
 			})
 		}
 	}
+}
+
+// TestZQ3T1CredentialsReplayAlone runs TestZQ3T1CredentialsReplay's two
+// runs with advance under -race only (raceSized, task eu4), as a sequential
+// test: go test runs it before any parallel test resumes, so nothing else
+// in the package runs beside it. Their measured check (modelled time plus
+// this host's work within T1's 240 s budget) is the one T1 verdict that
+// host speed decides: under -race each run measured 2m41s to 3m45s of the
+// 4m budget (22 s modelled, the rest host work) while running alone
+// (2026-12-06, GOMAXPROCS=4, host load 2-6). Beside two other replays a
+// replay's host work grows about 1.4 times, which could exceed the budget.
+// Before eu4 they held only because they happened to run last. Plain go
+// test skips this test and runs them in TestZQ3T1CredentialsReplay,
+// unchanged.
+func TestZQ3T1CredentialsReplayAlone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays T1 twice on the assembled runtime")
+	}
+	if !raceSized() {
+		t.Skip("plain go test runs these in TestZQ3T1CredentialsReplay")
+	}
+	for _, schedule := range t1Schedules {
+		t.Run(fmt.Sprintf("advance true, %s", schedule.name), func(t *testing.T) {
+			runT1Credentials(t, true, schedule.late)
+		})
+	}
+}
+
+// runT1Credentials is one TestZQ3T1CredentialsReplay run: replay T1 with
+// the given advance support and cleanup schedule, then check its recalls.
+func runT1Credentials(t *testing.T, advance, late bool) {
+	r := newT1Replay(t, advance, late)
+	s := runT1(t, r)
+	checkT1Recalls(t, r, s)
 }
 
 // TestZQ3T1PeerConflictReplay replays T1 with advance (prompt cleanup) while
@@ -295,13 +336,16 @@ func t1RecallProblems(r *t1Replay, s t1Stats) []string {
 // guest must send no advance, none may be granted, the expected-target
 // recalls must come back, and t1RecallProblems must report the run. A
 // second run keeps tj4's rule but mmaps an inode in m0's view first: m0
-// must never ask for advance, while m1 still does.
+// must never ask for advance, while m1 still does. Under -race the two
+// runs are parallel subtests (t1RaceParallel): neither checks measured
+// host time (the r20 run only requires t1RecallProblems to report it).
 func TestZQ3T1ReplayDetectsNonCachelessGuest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays T1 twice on the assembled runtime")
 	}
 	t.Parallel()
 	t.Run("r20 rule", func(t *testing.T) {
+		t1RaceParallel(t)
 		r := newT1Replay(t, true, false)
 		r.rule = guestviewmodel.CachelessR20
 		s := runT1(t, r)
@@ -315,6 +359,7 @@ func TestZQ3T1ReplayDetectsNonCachelessGuest(t *testing.T) {
 		t.Logf("detected: %v", problems)
 	})
 	t.Run("m0 mmapped", func(t *testing.T) {
+		t1RaceParallel(t)
 		r := newT1Replay(t, true, false)
 		r.views[0].Register("m0-mapped-file")
 		r.views[0].Mmap("m0-mapped-file")

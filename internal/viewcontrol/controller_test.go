@@ -117,7 +117,7 @@ type viewReply struct {
 // values that differ in Go pay the canonical round trip, which still accepts
 // ones that differ only where JSON cannot see it. Before task 0u4 every
 // enrollment, provider and credential check round-tripped both sides
-// through JSON twice: 10-25% of the package's -race CPU (the enrollment is
+// through JSON twice: 7-25% of the package's -race CPU (the enrollment is
 // checked on nearly every operation).
 func sameFact(a, b any) bool {
 	return reflect.DeepEqual(a, b) || equal(a, b)
