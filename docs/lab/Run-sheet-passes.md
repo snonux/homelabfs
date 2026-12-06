@@ -39,10 +39,12 @@ the record of that run and stays as it is.
 - **Fresh where time matters.** The nightly gate (`gateok`) and the guard
   budget (`budgetok`) run again on the line itself. A pass cannot carry an
   old `GO` past the 21:25 UTC limit or the guard's end.
-- **Cleanup never needs a pass.** No pass gates U1, U2, U3, the window
-  restore, the observer key removal, Phase 5 block 8, the Phase 4 failure
-  path, or any line of Phases 11 and 12. A refused pass cannot block the
-  clean restore.
+- **Cleanup needs one pass only.** No pass gates U1, U2, U3, the observer
+  key removal, Phase 5 block 8, the Phase 4 failure path, or any line of
+  Phases 11 and 12, with one exception: Phase 11 step 10's window restore
+  needs `p11-unmounted` ([below](#phase-11-step-8-gate-pu4-r29-5)). That
+  restore runs only once and refuses for good while the native mount is
+  left, so the pass can only keep it from being wasted.
 - **No limit changes.** Every bound, floor, cutoff and budget is the sheet's.
   The passes only check results that the sheet already requires.
 
@@ -434,11 +436,12 @@ From the zq3-r28 sweep (34 later lines, review round 2):
   command` refused.** Then `p10-argv.py` prints nothing, `ARM` or `RST` is
   empty, and the line sends a bare `doas -n`, which runs no command. The
   CALL after a refused ARM needs `t9-armed`.
-- **Phases 11 and 12** (`gone=no` before `host.py cleanup`, a listed native
-  mount before `restore`, a set `next_entry` before `poweroff`, an
-  unfinished Phase 11 before `start-rocky`, a failed `check --expect stock`
-  before U2 `remove`). These are cleanup and restore, which must never be
-  blocked. Two real tools refuse by themselves: `host.py cleanup
+- **Phases 11 and 12** (`gone=no` before `host.py cleanup`, a set
+  `next_entry` before `poweroff`, an unfinished Phase 11 before
+  `start-rocky`, a failed `check --expect stock` before U2 `remove`). These
+  are cleanup and restore, which must never be blocked. A listed native
+  mount before `restore` is no longer an operator check: since pu4 the
+  restore needs `p11-unmounted`. Two real tools refuse by themselves: `host.py cleanup
   --child-pid` while that PID exists, and `vms.sh start-rocky` while any
   `hfs-zq3-*` vmm context or process exists
   ([test_vms_sh.py](../../tools/lab/test_vms_sh.py)).
@@ -504,7 +507,8 @@ checks it, and allows exactly one read-only retry under a new name:
   tree is last. The owner snapshots of Phase 10 also hold that tree.
 
 These lines are evidence only: whatever they print, the cleanup continues
-with step 1a, in order. Like the other Phase 11 lines, none needs a pass.
+with step 1a, in order. Like every Phase 11 line except step 10's restore
+(pu4), none needs a pass.
 Step 1a reads whichever `.tar` copy exists (`ls` drops a missing name):
 a complete one, or, after an `evcheck` or `evretry` STOP, an unchecked
 copy (the first, or `-2` when `evcheck NAME-2` STOPPED), whose fence
@@ -632,6 +636,74 @@ without `run-sheet.md`, fails the test. Older sheets are run records and
 are not linted: the first zq3 sheet (20261108) has `2>/dev/null` in f3
 strings, and r6 and r7 (also 20261110) keep their session summary in a
 bash block, which reads as an f3 call.
+
+## Phase 11 step 8 gate (pu4, R29-5)
+
+In zq3-r29's attempt 4, Phase 11 step 8's check listed the native FUSE
+mount at `$R/runtime/mnt`. The operator went on to steps 9 and 10 without
+step 8's unmount and recheck (zq3-r2's R2-6 slip again). The window
+restore unmounted its own fdescfs, then refused with `normal mount restore
+incomplete; retain resources` and wrote no `restoration-summary.json`. Its
+`restore.intent.json` now refuses every second dispatch by design, so the
+summary is lost for good. The sheet's comment "must print no-native-mount
+before step 10" only printed; nothing stopped the restore.
+
+**The next fill uses these lines for Phase 11 steps 8 to 10**, in place of
+zq3-r29's. The fill replaces the run values (`zq3-r29` in the observer key
+and summary paths) like every other run value. Only steps 8 and 10 change:
+the recheck now writes its file, a new line grants `p11-unmounted` from
+it, and the restore needs that pass.
+
+```bash
+# ==== BEGIN pu4 Phase-11 steps 8-10 (run each line on its own) ====
+# 8. native FUSE mount: check, unmount if listed, then always recheck; the recheck grants p11-unmounted (pu4, R29-5)
+f3 "mount -p | grep $R/runtime/mnt || echo no-native-mount" | tee $E/p11-native-check.txt
+f3 "doas -n umount $R/runtime/mnt"; echo rc=$?   # only if step 8's check listed it; busy or error (rc not 0): stop and preserve
+f3 "mount -p | grep $R/runtime/mnt || echo no-native-mount" > $E/p11-native-recheck.txt; cat $E/p11-native-recheck.txt   # always, after the unmount, or after a check that printed no-native-mount
+pgrant p11-unmounted lines $E/p11-native-recheck.txt no-native-mount   # "pass p11-unmounted" required before step 10; a STOP: the mount is still listed (or f3 gave no answer): run step 8's unmount, then the recheck and this line again
+# 9. observer key on f3: this exact plain line, literal paths, never inside a script (zq3-r5); in bash, never zsh (zq3-r13)
+f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r29/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r29/observer/id_ed25519.pub"
+f3 "doas -n ls -la $R/observer"                  # only rocky-known_hosts left
+# 10. window restore, always last; it runs only with this attempt's p11-unmounted pass, and prints nothing on success
+pneed p11-unmounted && f3 "doas -n /usr/local/bin/python3.12 -I -B $W restore" | tee $E/p11-window-restore.txt
+f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" | tee $E/p11-restoration-summary.json   # the restore's real outcome
+# ==== END pu4 Phase-11 steps 8-10 ====
+```
+
+- **The pass comes only from the recheck.** `p11-unmounted` holds when
+  `p11-native-recheck.txt` is exactly the line `no-native-mount`. A listed
+  mount (step 8's unmount skipped or refused), an empty file (f3 did not
+  answer) or anything else refuses, and `pgrant` removes any older
+  `p11-unmounted` first. A recheck run before the unmount lists the mount,
+  so its grant refuses too.
+- **The restore needs it on its own line.** `pneed p11-unmounted` checks
+  that the pass belongs to this Phase 1 attempt and that the recheck file
+  is unchanged and still `no-native-mount`. Without it the line prints
+  `pneed: STOP: p11-unmounted`, contacts nothing, and writes no
+  `p11-window-restore.txt`. Then run step 8 in order and the restore line
+  again: nothing was dispatched, so the restore is still unused.
+- **A pass from another attempt never counts** (`p1begin`'s
+  `p1-attempt.json`), like every pass.
+- **If the recheck prints `no-native-mount` and the pass is still
+  refused** (a broken `p1-attempt.json`, a failed helper), stop and
+  preserve, and leave the window set up. Paul decides. Never run the
+  restore without `pneed`: a refused pass can be repaired, but a wasted
+  restore cannot.
+- **Step 9 and the summary line need no pass.** Removing the observer key
+  does not depend on the mount, and reading the summary changes nothing.
+  The order stays: step 8, step 9, step 10.
+- **No limit changes.** The pass checks only what step 8 already required
+  ("must print no-native-mount before step 10").
+
+These lines lint clean with `f3-csh-lint.py`.
+[`test_sheet_pass_step8.py`](../../tools/lab/test_sheet_pass_step8.py)
+runs each of them in its own bash with the real `sheet-pass.py` and an
+`f3` stand-in that keeps the mount state. The restore must be refused
+after a skipped or refused unmount, a recheck with no answer or taken
+before the unmount, a recheck file changed after the grant, and a pass of
+an older attempt; it must run after a clean step 8, with or without a
+mount to unmount. With `PU4_RED=1` the same tests run zq3-r29's unedited
+lines, and the restore runs in every refused case.
 
 ## Local verification
 
