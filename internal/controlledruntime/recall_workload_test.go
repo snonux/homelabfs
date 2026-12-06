@@ -205,8 +205,16 @@ type modelMount struct {
 	// silentAfter names an ACK phase after whose acceptance the mount's
 	// guest stops sending anything (silent): a blocked or dead guest
 	// session (task 0a4). Empty for a live mount.
-	silentAfter   string
-	silent        bool
+	silentAfter string
+	silent      bool
+	// hold keeps the guest's event worker from sending this mount's next
+	// ACK until a schedule clears it: a guest whose event executor runs
+	// later than its peer's (the dirty drain case, task ou4).
+	hold bool
+	// frozen is the mount's frozen dirty registry for the current recall:
+	// the DIRTY_FREEZE entries its STOPPED and DRAINED manifests carry
+	// (dirtyManifest). Empty for a clean mount; cleared at REOPENED.
+	frozen        []json.RawMessage
 	acked         map[string]int // recall/sequence -> ACKs sent for that event
 	jobs          []cleanupJob
 	inflight      *guestWait

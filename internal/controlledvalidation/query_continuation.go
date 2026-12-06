@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/guestbridge"
+	bolt "go.etcd.io/bbolt"
 )
 
 // QUERY continuation (task 614, generalised to every opcode by task o84).
@@ -31,7 +32,10 @@ import (
 //   - the binding being authorized is the provider's own exact original
 //     RESERVED/UNPREPARED entry, whose canonical bytes (intent, credentials,
 //     claim) already passed Facts.Authorize as an actual guest CALL before
-//     Reserve, and which has no protected plan, outcome or effect;
+//     Reserve, and which has no protected plan, outcome or effect. A
+//     DRAIN_WRITE has no ALLOCATE original: its original is the call its
+//     open dirty earmark bound from the controller's frozen reservation
+//     (boundDrainUnprepared, task ou4);
 //   - the token lives only for this one execute invocation of this provider,
 //     service and Facts, and authorizes nothing but that exact CALL.
 //
@@ -107,7 +111,7 @@ func (p *Provider) queryContinuationContext(ctx context.Context, b guestbridge.B
 // observation: a terminal-protocol QUERY of b's own scope whose payload is
 // exactly {claim} of b's claim, for the exact never-prepared original.
 func (p *Provider) mintsFor(outer guestbridge.CommandObservation, b guestbridge.Binding, saved entry) bool {
-	if !p.terminalQuery(outer, b) || !exactUnprepared(saved, b) {
+	if !p.terminalQuery(outer, b) || (!exactUnprepared(saved, b) && !p.boundDrainUnprepared(saved, b)) {
 		return false
 	}
 	query, err := canonicalJSON(struct {
@@ -129,4 +133,37 @@ func (p *Provider) terminalQuery(outer guestbridge.CommandObservation, b guestbr
 func exactUnprepared(saved entry, b guestbridge.Binding) bool {
 	return saved.Original != nil && sameBinding(*saved.Original, b) && saved.Status == "RESERVED" &&
 		saved.PreparationStage == "UNPREPARED" && sameExact(saved.Binding, b)
+}
+
+// boundDrainUnprepared is the mint's entry half for the one claim that has
+// no Original: a DRAIN_WRITE whose number a dirty earmark spent
+// (EarmarkNumber) and whose exact call BindFrozen bound after the view
+// controller's CheckFrozenBinding. Its original is the earmark's Bound call,
+// derived by the controller from the guest's authorized DIRTY_FREEZE, so it
+// is at least as fixed as an ALLOCATE original. saved must be that exact
+// binding, still RESERVED, never prepared and not a gap, and the earmark
+// must be open in b's scope with exactly b's call bound.
+//
+// Without it (task ou4, zq3-r29 R29-4) a DRAIN_WRITE could only be admitted
+// on its first CALL. The guest sends that CALL as soon as its own STOPPED is
+// ACCEPTED (patch 0004 hfs_mmap_drains), so in an all-domain recall it
+// usually arrives before the peer's STOPPED, Admit answers WouldBlock, and
+// every later QUERY resume was refused PERMISSION: the recall stayed in
+// DRAIN for that frozen result until the guest's 30 s window ended.
+func (p *Provider) boundDrainUnprepared(saved entry, b guestbridge.Binding) bool {
+	if saved.Original != nil || saved.Gap || b.Call.Intent.Opcode != "DRAIN_WRITE" || saved.Status != "RESERVED" ||
+		saved.PreparationStage != "UNPREPARED" || !sameExact(saved.Binding, b) {
+		return false
+	}
+	bound := false
+	_ = p.db.View(func(tx *bolt.Tx) error {
+		raw := p.bucket(tx, "earmarks").Get(claimKey(b.Call.Claim))
+		var e Earmark
+		if raw == nil || json.Unmarshal(raw, &e) != nil {
+			return nil
+		}
+		bound = !e.Closed && e.Scope == b.Context && e.Bound != nil && equalJSON(*e.Bound, b.Call)
+		return nil
+	})
+	return bound
 }

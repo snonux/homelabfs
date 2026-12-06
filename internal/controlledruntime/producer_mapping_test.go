@@ -82,7 +82,11 @@ func (r *sourceRig) writeLeg(guestCell, pollIndex uint64, op string, value any, 
 		native.Payload, _ = canonicalJSON(nativeAck)
 	}
 	native.Delegation = &guestbridge.Delegation{Version: guestbridge.DelegationVersion, GuestCell: original.Cell, GuestOp: op, GuestReclaim: guestAck, PollIndex: pollIndex}
-	if err = r.mappedWriteNative(native, mappedFlags(op, nativeAck, donorControl)); err != nil {
+	flags := mappedFlags(op, nativeAck, donorControl)
+	if drainCall(value) {
+		flags |= 1 // a DRAIN_WRITE CALL is control work (guestbridge controlCommand)
+	}
+	if err = r.mappedWriteNative(native, flags); err != nil {
 		return nil, err
 	}
 	return &writtenLeg{rig: r, original: original, native: native, guestRaw: guestRaw}, nil
@@ -99,8 +103,17 @@ func (l *writtenLeg) finish() (json.RawMessage, *guestbridge.VerificationReceipt
 	return l.rig.mappedTranslate(l.original, l.guestRaw, raw)
 }
 
+// drainCall reports a CALL of DRAIN_WRITE: the one CALL the guest sends on
+// the control lane (patch 0003 hfs_call_control_bytes), which the transport
+// requires there (guestbridge controlCommand, checkReclaim).
+func drainCall(value any) bool {
+	call, ok := value.(guestbridge.Call)
+	return ok && call.Intent.Opcode == "DRAIN_WRITE"
+}
+
 // mappedFlags selects the native lane: acquisition/ordinary commands use the
 // ordinary lane (bit 0 clear) and a reclaim sets bit 1, keeping the donor lane.
+// writeLeg moves a DRAIN_WRITE CALL to the control lane (drainCall).
 func mappedFlags(op string, nativeAck *guestbridge.Ack, donorControl *bool) uint16 {
 	flags := uint16(1)
 	if op == "HELLO" || op == "CALL" || op == "ALLOCATE" || op == "VIEW_ACQUIRE" || op == "DIRTY_RESERVE" {
