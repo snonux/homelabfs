@@ -244,6 +244,26 @@ def main():
                             ('struct hfs_mmap_where {', '\nstatic void hfs_mmap_drains(')):
             start = mmap.index(first)
             source.append(mmap[start:mmap.index(last, start)])
+        # er4: the actual guest poll worker (hfs_mmap_poll, the VIEW_WAIT
+        # that the backend maps to native VIEW_POLL), its event check
+        # (hfs_mmap_event_check with hfs_mmap_hash32/hfs_mmap_token) and the
+        # event executor loop (hfs_mmap_events). hfs_control,
+        # hfs_mmap_process and the provider's view_event verifier are
+        # fixtures (pressure/poll.c). hfs_uuid needs hfs_policy_uuid, taken
+        # with its hex helper. The worker prints a u64 with %llu, so -Wformat
+        # is off for that range only (as for hfs_lease_access below).
+        policy = (args.source / 'fs/9p/hfs_policy.c').read_text()
+        hashes['fs/9p/hfs_policy.c'] = hashlib.sha256(policy.encode()).hexdigest()
+        start = policy.index('static int hfs_policy_hex(')
+        source.append(policy[start:policy.index('\nstatic int hfs_policy_group_compare(', start)])
+        start = inputs['fs/9p/hfs_session.c'].index('int hfs_uuid(')
+        source.append(inputs['fs/9p/hfs_session.c'][start:inputs['fs/9p/hfs_session.c'].index('\nvoid hfs_cred_write(', start)])
+        start = mmap.index('static int hfs_mmap_hash32(')
+        source.append(mmap[start:mmap.index('\n/* Copy a host status or phase word', start)])
+        start = mmap.index('static void hfs_mmap_events(')
+        source.append('#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored "-Wformat"')
+        source.append(mmap[start:mmap.index('\nstatic void hfs_mmap_pressure_work(struct work_struct *work);', start)])
+        source.append('#pragma GCC diagnostic pop')
         # ie4: hfs_mmap_begin with its re-check retry, hfs_mmap_end and the
         # cleanup packet they queue (the worker itself is a fixture).
         start = mmap.index('struct hfs_cache_cleanup {')
@@ -325,6 +345,9 @@ def main():
         retirement_unlock_guard(args.source)
     (args.output / 'production.c').write_text('\n'.join(source) + '\n')
     (args.output / 'test.c').write_bytes(b'#include \"compat.h\"\n' + ((here.parent / 'pressure' if args.pressure else here) / 'test.c').read_bytes())
+    if args.pressure:
+        # er4: the poll worker cases, included by pressure/test.c.
+        (args.output / 'poll.c').write_bytes((here.parent / 'pressure/poll.c').read_bytes())
     (args.output / 'compat.h').write_bytes((here / 'compat.h').read_bytes() + ((here.parent / 'pressure/compat_extra.h').read_bytes() if args.pressure else b''))
     (args.output / 'hfs_codec_compat.h').write_bytes((here.parent / 'codec/compat.h').read_bytes())
     command = ['gcc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-g', '-O1',

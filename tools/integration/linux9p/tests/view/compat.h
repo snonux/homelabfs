@@ -106,11 +106,16 @@ struct inode { struct address_space *i_mapping; int refs; spinlock_t i_lock; uns
 struct hfs_forget;
 struct hfs_inode { struct list_head view_list; struct list_head view_mmap_list; atomic_t view_vmas; bool view_mmapped; struct inode inode; struct hfs_cap *object; struct hfs_forget *forget; };
 struct hfs_view;
-/* leave: hfs_mmap_end's provider exit (ie4, view --pressure). */
+/* leave: hfs_mmap_end's provider exit (ie4, view --pressure). view_event:
+ * the native event verifier that hfs_mmap_event_check ends with (er4, view
+ * --pressure; NULL where no poll case runs).
+ */
+struct hfs_session;
 struct hfs_provider {
    int (*reserve)(void *, u64, bool, void **);
    void (*unreserve)(void *, void *);
    void (*leave)(void *, void *);
+   int (*view_event)(struct hfs_session *, const struct hfs_json *, int);
 };
 /* bridge_minor (u16, as in hfs.h)/closing/blocked only let the minor4
  * controlled-session gate in hfs_view_refused (hfs_view_try_enter_locked and

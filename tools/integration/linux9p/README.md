@@ -4609,3 +4609,95 @@ distinct names each keep their inode, token and unit until memory pressure
 The next candidate needs the guest kernel rebuilt (0003). The daemon, the
 exporter, the window and `hfs-runtime-prep` are unchanged by at4.
 
+## The guest poll worker, tested on its actual code (`er4`)
+
+aq4 only read the guest's poll worker. `view --pressure` now compiles it:
+`hfs_mmap_poll` (the guest VIEW_WAIT, which the backend maps to native
+VIEW_POLL), `hfs_mmap_event_check` with its helpers, and the event executor
+loop `hfs_mmap_events`, plus `hfs_uuid` and `hfs_policy_uuid` for the
+recall UUIDs. The fixtures are in `tests/pressure/poll.c`:
+
+- `hfs_control` plays a script of host replies, one per exchange, and sets
+  the frame metadata that the real transport sets. It records each
+  after_sequence from the payload bytes sent.
+- The provider's `view_event` verifier.
+- `hfs_mmap_process`, which records the events it takes. It models one
+  rule only: a RECALL for a recall other than the one in progress is
+  refused with -ESTALE.
+- The two workqueues, run one item at a time with the executor first.
+  Concurrency comes from hooks that run while an exchange is in flight.
+
+Every case uses a fresh session and view, and every run is bounded.
+
+**Cases.**
+
+- After EMPTY the worker polls again for the same after_sequence. It
+  reposts after 10 ms, so it never spins.
+- A missed EMPTY is no delivery. That covers a reply delayed by 3 s, past
+  lib9p's window, while the recall moved on, and the aq4 order where the
+  host answers EMPTY although it holds the event. The next poll asks after
+  the same sequence and the event is taken once. A gap (3 to 7) is
+  accepted, because host sequences are per controller.
+- These replies stop the worker with -EPROTO and keep the reply:
+  - a malformed EMPTY: a non-null event, an extra key, an unknown or
+    lowercase status, or a missing key;
+  - an EVENT of another session, channel, frame kind, minor or domain;
+  - an untransported EVENT, or one without a native cell;
+  - an EVENT with sequence 0 or a null recall.
+- A refusal by the native verifier stops the worker with its own errno.
+- A duplicate EVENT (also a delayed one) or an older one stops the worker
+  with -ESTALE. Each event is taken once.
+- After any refusal, after_sequence stays at the last accepted EVENT and
+  nothing more is sent.
+- An EVENT of another recall passes the poll, which does not own recall
+  order. The executor refuses it and the worker stops with no further
+  VIEW_WAIT.
+- A transport error (-ETIMEDOUT, -EHOSTDOWN, -EPROTO, -ESTALE, -EIO,
+  -EAGAIN), on the first poll or after an EVENT, stops the worker. Nothing
+  is retained and nothing more is sent.
+- With three accepted events queued, the fourth poll sends nothing and is
+  reposted only when the executor takes one.
+- The executor retries a busy event (-EAGAIN, then -EBUSY) and takes it
+  once.
+- Races:
+  - The executor takes event 1 while the next VIEW_WAIT is in flight;
+    that poll asked after 1.
+  - The executor fails while a VIEW_WAIT is in flight. An EVENT reply is
+    kept but not taken, an EMPTY is dropped, and no VIEW_WAIT follows.
+- Shutdown (`stopping`):
+  - A poll that has not run sends nothing.
+  - An EMPTY in flight is not reposted.
+  - An EVENT in flight is kept for inspection and not taken.
+  - Nothing is queued afterwards, and no error is recorded.
+
+**No bug found in the poll loop; no patch changed.** Seven mutations of
+`hfs_mmap.c` in a prepared tree were each run once. Six fail the new cases;
+the seventh survived and the shutdown case was tightened until it failed
+too:
+
+| Mutation | Failing check |
+| --- | --- |
+| M1: no repost after EMPTY | `sent 1 (after 0)` |
+| M2: `sequence < after` | duplicate taken twice: `taken 2 (2 2)` |
+| M3: after_sequence from `completed` | `after 0 0 0 3` in the full-queue case |
+| M4: `delivered` set before the sequence check | `pt_stale_event` |
+| M5: EMPTY advances `delivered` | `after 0 1 2`, nothing taken |
+| M6: EMPTY reposted at once | `pt_empty_repolls` delay check |
+| M7: reposting after `stopping` | `pt_shutdown` |
+
+After the mutations the file was restored and `prepare.py --verify` passed.
+
+**Finding, not changed.** The worker stops for good on any `hfs_control`
+error, -EAGAIN included. `hfs_control_request` returns -EAGAIN before
+admission when no reserved cell (64 to 79) is free. Nothing is issued and
+the session is not blocked. The worker still fences the view and blocks
+the session. The event executor retries the same -EAGAIN from its ACK
+after 10 ms. The worker cannot tell this refusal from an uncertain
+exchange, which `hfs_control` has already blocked. A retry could be
+limited to an unblocked session. That case is pinned as today's behaviour
+and needs a decision. Reaching it needs 16 reserved commands in flight in
+one session, which no lab run has shown.
+
+**Not covered:** the real `hfs_mmap_process`, which a fixture replaces, and
+the transport's cell and hash matching, which belongs to the `transport`
+suite. The real kernel workqueues, scheduling and lib9p are not run.

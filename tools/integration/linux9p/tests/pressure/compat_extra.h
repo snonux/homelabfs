@@ -58,7 +58,20 @@ static void hfs_mmap_control_put(struct hfs_mmap_control *control);
 static void hfs_mmap_cleanup(struct work_struct *work);
 static bool test_queue_cleanup(struct delayed_work *work);
 #define INIT_DELAYED_WORK(w,f) ((void)(w),(void)(f))
-#define queue_delayed_work(q,w,d) ((void)(q),(void)(d),test_queue_cleanup(w))
+/* er4: the poll worker cases (poll.c) take the poll and events works of
+ * their own control with the delay (pt_queue: 1 queued, 0 already pending,
+ * -1 not one of them); every other work goes to test_queue_cleanup.
+ */
+static int pt_queue(struct delayed_work *work,unsigned long delay);
+static inline bool test_queue_delayed(struct delayed_work *work,unsigned long delay)
+{ int queued=pt_queue(work,delay);return queued<0?test_queue_cleanup(work):queued; }
+#define queue_delayed_work(q,w,d) ((void)(q),test_queue_delayed((w),(d)))
+/* er4: the poll worker's transport and the event executor's processing
+ * step are fixtures (poll.c); hfs_control is the actual worker's call.
+ */
+struct hfs_buf;
+int hfs_control(struct hfs_session *,const char *,const struct hfs_buf *,bool,struct hfs_json **);
+static int hfs_mmap_process(struct hfs_mmap_control *,struct hfs_json *);
 /* 1h4 review round 1: a probe runs just before each mutex_unlock, while the
  * mutex is still held (test.c: test_mutex_unlocking), so a case can look at
  * what a thread whose trylock fails at that moment would read.
