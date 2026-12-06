@@ -3459,7 +3459,10 @@ func (p *packageRig) expect(t *testing.T, verb string, session int, args string,
 // charge, one with at least this much could.
 const packageShort = 24 << 20
 
-var laneUsage = regexp.MustCompile(`, (ordinary|control) lane used (\d+) of (\d+) bytes, (\d+) of (\d+) slots; `)
+// dt4: the lane's Received credits close the line, after the outcome, so
+// the earlier fields and the `slots; <outcome>` text stay as run sheets and
+// this regexp have always matched them.
+var laneUsage = regexp.MustCompile(`, (ordinary|control) lane used (\d+) of (\d+) bytes, (\d+) of (\d+) slots; .*; Received (\d+) of (\d+) credits$`)
 
 // loggedUsage requires the consumer's stderr (pr_info_ratelimited in
 // compat.h) to hold hfs_retire_shared_note's line (km4, zq3-r22 R22-1: the
@@ -3489,16 +3492,29 @@ func (p *packageRig) loggedRetryFailure(t *testing.T, lane string) {
 	p.loggedLine(t, "charge still failed after the retry: error -28", lane, "the charge fails", true)
 }
 
-// loggedLine is loggedUsage's check for any line of the form
-// `<prefix>, <lane> lane used <n> of <n> bytes, <n> of <n> slots; <outcome>`.
+// packageReceivedLimit is each lane's Received credit limit in the package
+// rig: half of the default budget's Received credits, as
+// hfs_controlled_received_reserve and hfs_controlled_lane_usage split them.
+var packageReceivedLimit = receivedDefaultBudget.Received / 2
+
+// loggedLine is loggedUsage's check for any whole line of the form
+// `9p-hfs: session <uuid> <prefix>, <lane> lane used <n> of <n> bytes, <n>
+// of <n> slots; <outcome>; Received <n> of <n> credits`.
+//
+// dt4: the line must end with the lane's Received credits, used of the
+// lane's limit (packageReceivedLimit), so a Received shortage (possible
+// since 8r4 keeps a Received slot for every Received child) is visible next
+// to the bytes and slots. The match is anchored at both ends of the line, so
+// a field added before the outcome or after the credits fails it.
 func (p *packageRig) loggedLine(t *testing.T, prefix, lane, outcome string, short bool) {
 	t.Helper()
 	head := prefix
-	want := regexp.MustCompile(regexp.QuoteMeta(prefix) +
-		`, ` + lane + ` lane used \d+ of \d+ bytes, \d+ of \d+ slots; ` + regexp.QuoteMeta(outcome))
+	want := regexp.MustCompile(`(?m)^9p-hfs: session \S+ ` + regexp.QuoteMeta(prefix) +
+		`, ` + lane + ` lane used \d+ of \d+ bytes, \d+ of \d+ slots; ` + regexp.QuoteMeta(outcome) +
+		`; Received \d+ of \d+ credits$`)
 	for deadline := time.Now().Add(10 * time.Second); !want.MatchString(p.c.diagnostics.String()); {
 		if time.Now().After(deadline) {
-			t.Fatalf("missing log line %q ... %s lane used ...; %q in:\n%s", head, lane, outcome, p.c.diagnostics.String())
+			t.Fatalf("missing log line %q ... %s lane used ...; %q; Received ... in:\n%s", head, lane, outcome, p.c.diagnostics.String())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -3510,9 +3526,13 @@ func (p *packageRig) loggedLine(t *testing.T, prefix, lane, outcome string, shor
 			return n
 		}
 		used, limit, slots, slotLimit := number(2), number(3), number(4), number(5)
+		received, receivedLimit := number(6), number(7)
 		t.Logf("checked: %s", line)
 		if limit == 0 || used > limit || slots > slotLimit {
 			t.Fatalf("impossible lane usage in %q", line)
+		}
+		if receivedLimit != uint64(packageReceivedLimit) || received > receivedLimit {
+			t.Fatalf("impossible Received credits in %q: want at most the lane limit %d", line, packageReceivedLimit)
 		}
 		if short && (limit-used >= packageShort || slots >= slotLimit) {
 			t.Fatalf("refused charge's lane was not short of bytes: %q", line)

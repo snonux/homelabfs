@@ -4701,3 +4701,65 @@ one session, which no lab run has shown.
 **Not covered:** the real `hfs_mmap_process`, which a fixture replaces, and
 the transport's cell and hash matching, which belongs to the `transport`
 suite. The real kernel workqueues, scheduling and lib9p are not run.
+
+## The charge-pressure lines show Received credits (`dt4`)
+
+Since 8r4 a closed completion package returns its unused slots but keeps a
+Received slot for each Received child (and for a plain child once the plain
+slots are used up). Received can then run out before the lane's slots or
+bytes, and `hfs_controlled_received_reserve` fails ENOSPC. The two
+charge-pressure lines showed only bytes and slots, so that shortage was
+invisible.
+
+**Change.** `hfs_controlled_lane_usage` also takes the lane's Received
+credits from the same snapshot: used (`hfs_controlled_nr_control_received`,
+or the ordinary remainder) of the lane's half of `budget.received`, as
+`hfs_controlled_received_reserve` compares them. `hfs_lane_text` prints
+them as a last field, after the outcome, so every existing field, its
+order and the `slots; <outcome>` text stay the same. Without a controlled
+mount nothing is added. Old and new lines:
+
+```text
+9p-hfs: session <uuid> retired under charge pressure: own retire <errno> freed <n> requests, view retire <errno>, <k> of <m> other sessions freed <n>, <lane> lane used <bytes> of <limit> bytes, <slots> of <slot limit> slots; <outcome>
+9p-hfs: session <uuid> charge still failed after the retry: error <errno>, <lane> lane used <bytes> of <limit> bytes, <slots> of <slot limit> slots; the charge fails
+
+9p-hfs: session <uuid> retired under charge pressure: own retire <errno> freed <n> requests, view retire <errno>, <k> of <m> other sessions freed <n>, <lane> lane used <bytes> of <limit> bytes, <slots> of <slot limit> slots; <outcome>; Received <used> of <limit> credits
+9p-hfs: session <uuid> charge still failed after the retry: error <errno>, <lane> lane used <bytes> of <limit> bytes, <slots> of <slot limit> slots; the charge fails; Received <used> of <limit> credits
+```
+
+The series was regenerated with `export.py --task dt4` (0003:
+`hfs_session.c`; 0005: `hfs_controlled.[ch]`). This lands on main for a
+later candidate. The r29 candidate's pinned patches and evidence are
+unchanged.
+
+**Consumers checked.** No parser in `tools/lab` or `tools/integration`
+reads these lines; `tools/lab/retained9p` only mentions them in comments.
+The run sheets (zq3-r23 to zq3-r29 filled plans), `docs/lab/zq3-run-plan.md`
+and `docs/design/et4-cleanup-reserves.md` match `charge still failed after
+the retry`, `retired under charge pressure`, `<lane> lane used X of Y
+bytes, S of L slots; <outcome>` and `…; the charge fails` as prefixes or
+substrings, which the new lines still contain. A reader that takes the
+outcome as the end of the line will see one more field.
+`controlled_received`'s `loggedLine` was the only code matcher.
+
+**Tests:**
+
+- **Red first:** controlled_received `loggedLine` now matches each whole
+  line, anchored at both ends, and requires the trailing `; Received <n>
+  of <n> credits` with the limit at half the rig's Received budget (2048)
+  and the used count at most that. On the unchanged series,
+  `TicketPackageRetirement` failed in both feature sets with `missing log
+  line "retired under charge pressure: own retire -11 freed 0 requests,
+  view retire -11, 0 of 1 other sessions freed 0" ... control lane used
+  ...; "nothing freed, the charge fails"; Received ...`.
+- **Green:** controlled_received `--scenario package` passes all five
+  tests. A checked line: `charge still failed after the retry: error -28,
+  control lane used 266321592 of 268435456 bytes, 69 of 4096 slots; the
+  charge fails; Received 16 of 2048 credits`.
+- A fresh `prepare.py` tree applies the series with fuzz zero, and
+  `build.py --module-objects` compiles `fs/9p/` and `net/9p/` in both
+  passes without warnings. `controlled_provider` and `test_build.py` pass.
+
+Not covered: no harness drives Received to its limit, so no test shows a
+line with Received exhausted while slots remain. Only the controlled
+provider has the field; other providers log the lane name only, as before.

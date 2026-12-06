@@ -73,8 +73,8 @@
     "fs/9p/hfs_admission.c": "a608e6c8f9bf3b3b36eccfac65ae967e2d72972a88488ed9728d34441b80151f",
     "fs/9p/hfs_admission.h": "52365264648d9b2087bafb036b3495f0523a0778533322398405c802da13df7c",
     "fs/9p/hfs_completion.inc": "090aebc376ea011a6e9264c798e6dc14fa39e179e82d45434a01a33fbd956364",
-    "fs/9p/hfs_controlled.c": "fb4d7dacaada4d8f4eccba7ea228c7222e41cdc064446a0fe5090cd54d5659e7",
-    "fs/9p/hfs_controlled.h": "1038c0b78be74fd7e16eb123e8e26bf9e7059687de730d4610ace2b9d7fa571c",
+    "fs/9p/hfs_controlled.c": "bf69a228a936d61df29a3f95e290cfbc7212f6831ad86be747d000e44935bc5b",
+    "fs/9p/hfs_controlled.h": "1b15a9b9e55ce8c08df495fcac3b8eaa4114644797edc22381d07df2d7c0deba",
     "fs/9p/hfs_controlled_artifacts.c": "ce223703920e8a7e5741d4ca2ac696e2e25fd270d996b235f997c7300c326668",
     "fs/9p/hfs_controlled_internal.h": "295963e4f57201bc46309a4816aeb847453baca5e64fbf3742d960a8b6a3786b",
     "fs/9p/hfs_controlled_lifetime.inc": "1d8278b83d91070de6f1698b76cb4621648ac0e466361293e5b8bc5777894d44",
@@ -105,7 +105,7 @@
     "fs/9p/hfs_protocol.h": "28995ae21705abfa32cc422f492eecee3ff9b67f56a40394d57348cacb964626",
     "fs/9p/hfs_received.h": "79fb93d92153a23b3d649836319a018aa235a07d68006b708deede6a2d07ce59",
     "fs/9p/hfs_received.inc": "483f588e92988c1a1f68a46e17c0c5d68bd3f0d25a288fbd416a71aabe523530",
-    "fs/9p/hfs_session.c": "cd02646e6c27f100753ba3cac192132ee1ed6cf0ee8978bc9191a7c5bede8cc1",
+    "fs/9p/hfs_session.c": "f85f2c99a2344c6e1c83e079e4647ca83888da5d44e161f99758a492108f687b",
     "fs/9p/hfs_view.c": "30d31cb7840f1606820b46b0f2305cf816c80a4baf94db8ccf8baa9e452eff00",
     "fs/9p/hfs_view.h": "79d7c22e1f0bc13185bbbd1f2499c1382b91082b2a8e7d11284f48f3ecd1b78c",
     "fs/9p/vfs_super.c": "dd56d86dc97e5eeeaead54e4b065eb830da277ec4a887088a83226e3641d031f",
@@ -135,9 +135,9 @@
       "sha256": "727578b287ab7d98186b21c06ad48c713a0bc12aa9a78d4879fc7127ed0a9ea8"
     },
     {
-      "bytes": 294965,
+      "bytes": 295721,
       "file": "0003-hfs1-guest-vfs.patch",
-      "sha256": "bc2394efa6be2fad3ab43813e131107f3b5b5a0d7e31547af325426705e08073"
+      "sha256": "f8663b4ae40965b3fd7908dd194c283d47fe0ef68f914e860b52df20a17341da"
     },
     {
       "bytes": 292359,
@@ -145,12 +145,12 @@
       "sha256": "c79ea0f47fa4f07790b67022def0774c35edd47ed643ec10d1d409e43fe8482c"
     },
     {
-      "bytes": 370343,
+      "bytes": 371038,
       "file": "0005-hfs1-controlled-guest-provider.patch",
-      "sha256": "430e7cfdd19882ff9ed16a403b723de137f44831fd9ae342df88f8f6781a3841"
+      "sha256": "9d3c9c72d5c45de829ca00142db95e28e7f87509c6fcdcb2159263a38e74e6ad"
     }
   ],
-  "project_task": "at4",
+  "project_task": "dt4",
   "source_kind": "upstream Linux reference",
   "tag": "v6.1.190",
   "tag_object": "9ad12a4c0c7a36f365c13ea17d88499618440a7b",
