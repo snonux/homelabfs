@@ -69,19 +69,144 @@ Phase 4's step 0 list:
   - The header lists R29-1, and `pins.json` has a `run_day_update_r29_1`
     section.
   - `session.sh` (`d085be67…`), the `sh/` helpers, hpin, the staging
-    tarballs and the tools snapshot are unchanged.
+    tarballs and the tools snapshot are unchanged (fill2; fill3 below
+    changes `session.sh` and two helpers).
 - **Recommendation (not adopted here):** the fill's facts batch should
   hash Phase 4's whole step 0 file list, including the `python3.12`
   library closure, at fill time. Run-day step 3 would then compare like
   with like, instead of against the previous run's record.
 
-**No authority follows from these files.** Every class A step in the
-[run sheet](run-sheet.md) still needs Paul's explicit final GO, the Phase 1a
-unload and T7 (A8) included. **There is no GO for r29.** Paul's standing
-approval covers the operator key copy, but only after the fill review and
-that GO. The private `operator/` directory is empty, and nothing in the fill
-read a key. **zq3 acceptance stays incomplete by design**, because T5 does
-not run.
+**Run-day fix R29-2 (fill3, run-day step 4, 2026-12-06; a reviewed
+update, not yet reviewed).** Attempt 2, under Paul's new GO, stopped in Phase 0b at
+08:09:25Z ([record](../20261206-zq3-r29/README.md), finding R29-2).
+- **What broke:** f3's login shell is tcsh. The cycle line sent
+  `doas -n swapoff -a 2>&1 && doas -n swapon -a 2>&1`, and tcsh read
+  each `2>&1` as the argument `2` plus `>& 1`, a redirect to a file named
+  `1`.
+  - swapoff removed `/dev/ada0p3`, then failed on `2` (rc 1), and swapon
+    never ran.
+  - The coordinator restored swap at 08:10:55Z, with Paul's approval.
+    Rocky was untouched.
+  - The `2>&1` came from fill review round 1's "keep stderr" item. The
+    stub-f3 tests ran bash, so nothing caught it.
+- **The fix:** the cycle line is now
+  `rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh`. tcsh parses
+  only `doas -n sh -s`; `sh` reads the new hpin-pinned script
+  `sh/p0b-cycle.sh` (`eaa03984…`) on stdin. Its semantics:
+  - `swapoff -a`, then **always** `swapon -a`, also after a failed or
+    partial swapoff, because swap must never be left off;
+  - stderr goes to stdout, so `rcsave` keeps both in `p0b-swap.txt`;
+  - the last line is `p0b-cycle: swapoff=N swapon=M`, and the exit status
+    is 0 only if both are 0;
+  - `p0b-swap.py done` (`8dd1de3e…`), and so Phase 1a's `p1ok`, now also
+    needs that last line to read `swapoff=0 swapon=0`. Any failure still
+    refuses Phase 1a.
+- **A lint, so this cannot come back:** `scratch/f3-csh-lint.py`
+  (private). It rebuilds the string tcsh receives for every `f3`, `tf3`
+  and `f3m` call in the sheet and `session.sh`, skips `sh -c '…'` bodies,
+  and flags a digit before `>`, `$(…)`, `<<`, sh control flow and
+  `VAR=value` prefixes, with the line number.
+  - On main's sheet (`08313a1`) it flags exactly line 1983, the old
+    cycle line.
+  - On the fixed sheet and `session.sh` it is clean.
+  - Coverage: every code line that names an f3-family command is parsed
+    (101 calls in the sheet).
+  - Nothing else was flagged. Lines that have csh-special characters
+    (`test ! -e`, a `!` followed by a space; `"[b]hyve"`, which csh does
+    not glob inside quotes) have run under tcsh since zq3-r2, so they
+    stay as they are.
+- **Tested under the laptop's real tcsh** (`/usr/bin/tcsh`, no install
+  needed). The sheet's cycle line ran through bash, the session's
+  `rcsave` and a stub `f3` that hands the words to `tcsh -c`, as sshd
+  does, with stub `doas`, `swapoff` and `swapon` on `PATH`.
+  - The old line reproduces R29-2 (red): swapoff got `-a 2`, a file `1`
+    appeared, and swapon never ran.
+  - The new line, on success: both commands ran, stderr was kept, rc 0.
+  - On a swapoff failure, a partial swapoff and a swapon failure: swapon
+    ran every time, and rc was 1 with the matching last line.
+  - `done` refuses every failure.
+- **A new attempt needs a fresh evidence directory (a new rule, flagged
+  for review).** The sheet had no mechanism: `E=$D/evidence` was fixed,
+  and attempt 2's `$E` holds Phase 0b's run-wide once marker and its
+  `rcsave` names.
+  - This fill's `session.sh` (`efbe3ccb…`) sets `E=$D/evidence-fill3`.
+  - Attempt 2's `$D/evidence` stays as evidence: never deleted, moved or
+    reused.
+  - The run ID stays `zq3-r29`, and no host path changes: attempt 2
+    created nothing on f3 or Rocky beyond the swap cycle.
+  - A later fill revision that must repeat Phase 0b takes a new directory
+    the same way.
+  - **The rule is limited (fill3 review round 1):** a fresh directory is
+    allowed only while the old one holds no once marker other than
+    `once-swap-cycle` and no state past Phase 0b. Attempt 2's
+    `$D/evidence` meets this (no Phase 1 pass, nothing staged). The rule
+    never bypasses another once-guard.
+
+**Fill3 review round 1 (Phase 0b skip, the reviewer's option (i); not yet
+reviewed).** Paul's Phase 0b rule was "one cycle; if it fails, STOP, no
+retry", and attempt 2 already ran one. Since 08:10:55Z f3 has shown 0 KiB
+of swap used with `/dev/ada0p3` present, so the cycle's purpose is met.
+- **The skip:** `p0b-swap.py pre` (`8dd1de3e…`) now also reports
+  `swap_devices` and two exclusive decisions: `"skip": true` (pass, at
+  least one device, 0 KiB used) or `"cycle": true` (pass, swap in use). A
+  failed pre-check is neither. At 0 used the sheet records
+  `pgrant p0b-skip fields $E/p0b-pre.json pass=true skip=true
+  swap_used_kib=0` and does not cycle: the cycle line runs only behind
+  `"cycle": true`.
+- **If swap is in use, the cycle runs exactly once, as before**, now with
+  `hpin &&` first on its line.
+- **`p0b-swap.py done` accepts either path.**
+  - The clean cycle, as before; the reading must also say `"cycle": true`.
+  - Or the skip: no once marker; `pass-p0b-pre` and `pass-p0b-skip` from
+    the same lq4 attempt (the `pneed` attempt rule), both on the current
+    `p0b-pre.json` by its sha256, the skip granted after the pre pass with
+    `pass=true skip=true swap_used_kib=0`; and the reading itself shows at
+    least one device and 0 KiB used.
+  - A skip from an earlier attempt (the pre-check was granted again
+    since), a rewritten reading, swap in use or no device all refuse.
+  - Phase 1's fresh `p1-vms` check still needs a device and 0 used.
+- **The STOP text:** after a failed cycle the operator takes and reads
+  `p0b-post.txt` (is a device present, is every row at 0 used?) before
+  asking Paul for a swapon. If swapoff failed with EBUSY, the device stayed
+  in, and that swapon also fails, harmlessly.
+- **Red-first tests** (private `scratch/p0b-swap-tests.py`; the sheet's
+  lines run through bash, `sheet-pass.py` and a stub `f3` that hands the
+  cycle to the laptop's real tcsh):
+  - a skip at 0 used lets Phase 1a run, with no swapoff or swapon;
+  - a skip with swap in use is refused by the sheet line, and a forged
+    skip pass on such a reading is refused by `done`;
+  - a reading with no device yields no pre pass and no skip, and a forged
+    one is refused;
+  - a skip from an earlier attempt, or on a rewritten reading, is refused;
+  - with swap in use the skip is refused, the cycle runs once and is
+    required: without it Phase 1a is refused; a once marker voids a skip.
+- **Lint gaps closed:** `f3-csh-lint.py` also flags unquoted glob
+  characters (csh aborts on "No match"), `>|`, `{ }` grouping and
+  `export`. It now lints the values of the session's `NG` and the sheet's
+  `W`, which are fixed assignments. **`ARM` and `RST` are excluded:** they
+  are `sh/p10-argv.py`'s output at run time, whose tokens are only
+  `[A-Za-z0-9_./:=-]`. Neither has run under tcsh in any run. A new
+  stubbed smoke test runs the sheet's `ARM=`/`RST=` lines and their
+  `f3 "doas -n $ARM"`/`$RST` lines through the real tcsh, with a stub
+  `doas` that prints its argv: both arrive word for word. Sheet and
+  session stay clean.
+
+**Authority (as of fill3).** Paul gave GO twice on the first run day: about
+07:3xZ for attempt 1 (stopped at run-day step 3, R29-1) and about 08:08Z
+for attempt 2 on fill2 (stopped in Phase 0b, R29-2). Both GOs covered the
+sheet as it stood then. After the first GO, the operator key was copied
+into the private `operator/` directory under Paul's standing approval
+(the coordinator's account); it is used only through `sign_watch.py`,
+and this fill never opened `operator/` or read a key. **No GO covers
+fill3.** Every class A step in the [run sheet](run-sheet.md) still needs
+Paul's new GO for attempt 3, the Phase 1a unload and T7 (A8) included.
+That GO must cover the GO conditions below, in particular:
+- **Phase 0b: skip if swap is at 0 used; otherwise one cycle in attempt
+  3, the second in run zq3-r29 after R29-2;**
+- **the new evidence-directory rule** (`E=$D/evidence-fill3`, limited as
+  above).
+
+**zq3 acceptance stays incomplete by design**, because T5 does not run.
 
 **Paul decided both fill blockers (2026-12-05, via the coordinator):**
 - **au4: the native guard's 3.5 GiB sanity floor counts reclaimable ZFS
@@ -97,33 +222,42 @@ not run.
   pages (1 GiB floor met) and free + inactive 673,358 pages. That was
   244,146 short alone, but **with 2,399,073 pages of reclaimable ARC it
   is 3,072,431, 2,154,927 pages above the 917,504 floor**.
-- **Phase 0b: one swap cycle on f3**, class A, right before Phase 1
-  inside the GO window: `doas -n swapoff -a && doas -n swapon -a`. f3 had
+- **Phase 0b: one swap cycle on f3** (fill3: skipped at 0 used, see
+  above), class A, right before Phase 1
+  inside the GO window: `sh/p0b-cycle.sh` through `doas -n sh -s` (swapoff
+  -a, then always swapon -a; R29-2). f3 had
   19,272 KiB of swap in use at the facts, and Phase 1 stops on any. It
   runs in the lq4 pass style:
-  - a pre-check pass (`p0b-pre`, `sh/p0b-swap.py` `a98d7560…`, run only
+  - a pre-check pass (`p0b-pre`, `sh/p0b-swap.py` `8dd1de3e…`, run only
     behind `hpin`): Rocky `Running (21505)`, every other VM `Stopped`,
     `/dev/vmm` only `rocky`, and **free pages alone** covering the swap
     in use plus 1 GiB. The ARC never counts toward that floor (review
     round 1). At the facts: 2.61 GB against 1.09 GB;
-  - the cycle itself, only behind `pneed p0b-pre` and a once-per-run
-    marker, through `rcsave` (output with stderr, and rc kept);
+  - the skip (fill3), only if that reading shows a device and 0 KiB
+    used: the pass `p0b-skip`, and no cycle;
+  - otherwise the cycle itself, only behind `hpin`, `pneed p0b-pre`, the
+    reading's `"cycle": true` and a once-per-run marker, through `rcsave`
+    (output with stderr, and rc kept);
   - a post-check: the saved rc is `0` (`p0b-swap-rc`), and `swapinfo -k`
     shows at least one device, every row with Used 0 (`p0b-post`).
 
-  **If swapoff fails: STOP**, with no retry and nothing forced. If swapoff
-  succeeded and swapon failed, Paul is asked to approve
-  `f3 'doas -n swapon -a'`, so f3 is not left without swap. **The stop is
+  **If swapoff fails: STOP**, with no retry and nothing forced; swapon
+  has already run once (R29-2). If swapon failed, Paul is asked to
+  approve `f3 'doas -n swapon -a'`, so f3 is not left without swap. **The stop is
   executable** (review round 1): Phase 1a's `p1ok` runs `p0b-swap.py done`
   and needs Phase 1's own `p1-vms` pass. A failed swapoff, swapon or post
-  check, or a skipped Phase 0b, refuses Phase 1a and so everything after
+  check, or a Phase 0b that neither cycled nor recorded a valid skip, refuses Phase 1a and so everything after
   it. `sheet-pass.py` (`f4d9208`) also refuses a swap table without a
   device, in Phase 5's `vms` and Phase 6's `idle`. Phase 1's zero-swap rule
   is unchanged.
 
 **GO conditions** (what Paul's GO for r29 covers, besides the earlier class
-A steps):
-- Phase 0b's one swap cycle;
+A steps; Paul's new GO for attempt 3 must cover all of them):
+- Phase 0b: skip if swap is at 0 used; otherwise one cycle in attempt 3,
+  the second in run zq3-r29 after R29-2;
+- the new evidence-directory rule: `E=$D/evidence-fill3`, attempt 2's
+  `$D/evidence` kept untouched, allowed only while an old directory holds
+  no once marker other than `once-swap-cycle` and no state past Phase 0b;
 - the run under au4's guard rule;
 - T7 (A8);
 - the Phase 1a unload.
@@ -180,7 +314,8 @@ assume winter time.
   - **The pre-check counts free pages only** against the swap used plus
     1 GiB; the ARC never counts toward that floor.
   - The pre-read also checks that `/dev/vmm` holds only `rocky`, and the
-    helper runs behind `hpin &&`. The cycle keeps stderr (`2>&1` on f3).
+    helper runs behind `hpin &&`. The cycle keeps stderr (since R29-2,
+    inside `sh/p0b-cycle.sh`; round 1's inline `2>&1` broke under tcsh).
     If swapon fails after swapoff, the STOP text names
     `f3 'doas -n swapon -a'` for Paul to approve.
   - Phase 0b is in the header's run-day order (step 7) and in the
@@ -267,7 +402,8 @@ reboot) are kept privately as a record; no input uses them.
    (below). With no difference, there is nothing to do here.
 5. **Phase 0 again.**
 6. **Paul's GO.** The operator key is copied only after it.
-7. **Phase 0b** (the one swap cycle, behind its own `p1begin`), **then a
+7. **Phase 0b** (the skip at 0 used, otherwise the one swap cycle,
+   behind its own `p1begin`), **then a
    new Phase 1** (`p1begin` first), **then Phase 1a straight away.** A
    difference found here stops the run; start again at step 1. Phase 0b
    runs once per run: a later Phase 1 keeps its outcome, `p1ok` checks it
@@ -326,8 +462,9 @@ needs a reviewed update.
 | `sheet-pass.py` (round 1) | `506c67d0…` |
 | `native-test-guard.py` (au4) | `ab646cf9…` (zq3-r28: `576d802a…`) |
 | Staging tarballs f3 / Rocky | `d7788c7a…` / `13b5b153…` |
-| `session.sh` / watcher | `d085be67…` / `abab04ca…` |
-| `p0b-swap.py` (Phase 0b checks, new) | `a98d7560…` |
+| `session.sh` / watcher | `efbe3ccb…` / `abab04ca…` |
+| `p0b-swap.py` (Phase 0b checks, new) | `8dd1de3e…` |
+| `p0b-cycle.sh` (Phase 0b cycle, R29-2) | `eaa03984…` |
 | `n1-gate.py` / `p4-observer.py` / `p10-baseline.py` | `18534871…` / `64f71832…` / `7eb951d3…` |
 | `p10-retained.py` / `p10-seq.py` / `mem-floor.py` (au4) / `guard-budget.py` / `gate-pass.py` | `ae19f8ec…` / `15b4afc2…` / `dd664009…` / `d9dedd81…` / `46abc136…` |
 
@@ -350,7 +487,8 @@ with these values:
   `74885bb3…`;
 - the operator key path is
   `/home/paul/tmp/claude/hfs-xz3-20261205-r29/zq3-r29-fill/operator/operator-signing-key`.
-  It is empty until Paul's GO.
+  Since Paul's first r29 GO it holds the key, copied under his standing
+  approval and used only through `sign_watch.py`.
 
 The run-time fills are zq3-r28's, with stock `741.29.1`, dnf #75, module
 ids 45 and 46, the 15:18:59Z incarnation, and daemon `1ff46ea3…` in F3a
@@ -524,7 +662,8 @@ All ran on the workstation, with no host contact.
   Neither has been seen on f3 under this rule yet. The 1 GiB free floor
   is unchanged.
 - **Q2 f3 swap: decided (Phase 0b).** One cycle, behind its pre-check
-  pass. It is class A, part of the GO. If swapoff fails, the run stops,
+  pass; fill3 skips it when the reading shows 0 used (attempt 2's cycle,
+  R29-2, then the restore left f3 at 0). It is class A, part of the GO. If swapoff fails, the run stops,
   and Paul decides again. As zq3-r18/r19 showed, the paged-in memory lands
   in laundry. At 19,272 KiB that is small against those runs' 0.9 GB.
 - **Q3 the Phase 3 pod digest is not predicted.** `pod_workload.py` and
