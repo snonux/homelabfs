@@ -66,6 +66,9 @@ type sourceRig struct {
 	artifactOperator      ed25519.PrivateKey
 	artifactGuest         ed25519.PrivateKey
 	artifactAuthorization viewcontrol.Authorization
+	// controllerConfig is the controller's construction config, which a
+	// crash test reopens from (Initialize false) with the real Facts (fr4).
+	controllerConfig viewcontrol.Config
 }
 type guestCredentialsSetPrimitive struct {
 	scopes      []guestbridge.Context
@@ -297,7 +300,8 @@ func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Proto
 	if failpoint != nil {
 		controllerFailpoint = func(stage string) error { return failpoint(-1, stage) }
 	}
-	r.controller, err = viewcontrol.New(t.Context(), viewcontrol.Config{Failpoint: controllerFailpoint, Directory: private(), Initialize: true, Service: r.service, Providers: providers, Operator: operator.Public().(ed25519.PublicKey), Authorization: authorization, Facts: r.facts})
+	r.controllerConfig = viewcontrol.Config{Failpoint: controllerFailpoint, Directory: private(), Initialize: true, Service: r.service, Providers: providers, Operator: operator.Public().(ed25519.PublicKey), Authorization: authorization, Facts: r.facts}
+	r.controller, err = viewcontrol.New(t.Context(), r.controllerConfig)
 	require(t, err)
 	t.Cleanup(func() { _ = r.controller.Close() })
 	producer, err := NewProducer(t.Context(), r.facts, r.controller, providers, keys)
