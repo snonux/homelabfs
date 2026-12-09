@@ -150,6 +150,14 @@ func exactUnprepared(saved entry, b guestbridge.Binding) bool {
 // usually arrives before the peer's STOPPED, Admit answers WouldBlock, and
 // every later QUERY resume was refused PERMISSION: the recall stayed in
 // DRAIN for that frozen result until the guest's 30 s window ended.
+//
+// The opcode check is defence in depth (task ev4): BindFrozen only ever binds
+// a DRAIN_WRITE into an earmark, so no state this provider writes reaches the
+// check with another opcode. It keeps this exception to "an entry needs its
+// Original" limited to DRAIN_WRITE even if a later change, or a damaged
+// ledger, binds an earmark to another call.
+// TestQueryContinuationBoundNonDrainRefused writes such an earmark (bound to
+// a GETATTR) directly into the ledger and fails when the check is removed.
 func (p *Provider) boundDrainUnprepared(saved entry, b guestbridge.Binding) bool {
 	if saved.Original != nil || saved.Gap || b.Call.Intent.Opcode != "DRAIN_WRITE" || saved.Status != "RESERVED" ||
 		saved.PreparationStage != "UNPREPARED" || !sameExact(saved.Binding, b) {

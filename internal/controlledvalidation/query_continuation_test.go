@@ -292,3 +292,46 @@ func TestQueryContinuationBoundDrain(t *testing.T) {
 		t.Error("a CANCEL outer minted for a bound DRAIN_WRITE")
 	}
 }
+
+// TestQueryContinuationBoundNonDrainRefused is task ev4: the opcode check in
+// boundDrainUnprepared is defence in depth, because BindFrozen only ever
+// binds a DRAIN_WRITE into an earmark. This test writes the state BindFrozen
+// cannot produce straight into the ledger: an open earmark in the right scope
+// whose Bound call is a GETATTR, and that exact GETATTR as a never-prepared
+// RESERVED entry without an Original. Every other condition of
+// boundDrainUnprepared holds, so only the opcode check refuses it. The same
+// state with the opcode DRAIN_WRITE mints, which proves the fixture is
+// otherwise complete.
+func TestQueryContinuationBoundNonDrainRefused(t *testing.T) {
+	f, drain, _, earmark := boundDrainFixture(t)
+	p := f.provider
+	bind := func(opcode string) (guestbridge.Binding, entry) {
+		t.Helper()
+		call := drain.Call
+		call.Intent.Opcode = opcode
+		b := guestbridge.Binding{Context: drain.Context, Call: call}
+		var err error
+		b.Canonical, err = canonicalCall(call)
+		mustAllocation(t, err)
+		bound := earmark
+		bound.Bound = &call
+		putEarmark(t, p, call.Claim, bound)
+		return b, entry{Binding: b, Status: "RESERVED", PreparationStage: "UNPREPARED"}
+	}
+	b, saved := bind("DRAIN_WRITE")
+	if !p.boundDrainUnprepared(saved, b) {
+		t.Fatal("control: the same state bound to a DRAIN_WRITE refused")
+	}
+	b, saved = bind("GETATTR")
+	if p.boundDrainUnprepared(saved, b) {
+		t.Fatal("an earmark bound to a GETATTR minted a QUERY continuation")
+	}
+	terminal := guestbridge.TerminalProtocol()
+	p.config.Authorization.Enrollment.Protocol = &terminal
+	query, err := canonicalJSON(map[string]any{"claim": b.Call.Claim})
+	mustAllocation(t, err)
+	outer := guestbridge.CommandObservation{Scope: b.Context, Protocol: &terminal, Operation: "QUERY", PayloadHash: hash(query)}
+	if p.mintsFor(outer, b, saved) {
+		t.Error("exact terminal QUERY of an earmark-bound GETATTR minted a continuation")
+	}
+}
