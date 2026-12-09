@@ -20,12 +20,18 @@
 # helper uses the flags of the merged gate recipe (-std=c11 -Wall -Wextra
 # -Werror -O1 -g); its DWARF records the source directory, so a byte-identical
 # rebuild needs the same OUT_DIR/src path.
+# The captured sysroot is verified against its pinned inventory hash before
+# the builds and again after them; that verified capture, not the archive it
+# was unpacked from, is what toolchain.sha256 and sysroot-record.txt record.
 set -euo pipefail
 
 readonly CANDIDATE=3564a527d5bf769499ff864e3ec425ffbb0899e8
 readonly TOOLROOT=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn
 readonly CC_WRAPPER=$TOOLROOT/freebsd-cc
 readonly SYSROOT=$TOOLROOT/sysroot-capture/root
+# sha256 of $SYSROOT/capture.json, the inventory of the 2026-11-05 f3 capture
+# (sysroot_capture_sha256 in docs/lab/zq3-fdescfs-window/build-record.json).
+readonly SYSROOT_CAPTURE_SHA256=c16fdc1cf25a9c36a959dc935df7e4d40a2dd094fd565677961a445091197de8
 readonly GO_BIN=/usr/bin/go
 readonly MODCACHE=/home/paul/go/pkg/mod
 
@@ -80,6 +86,54 @@ build_once() {
         -o "$dest/fdescfs-namespace"
 }
 
+# verify_sysroot_capture ROOT EXPECTED checks the sysroot the compiler really
+# reads: ROOT/capture.json must hash to EXPECTED, and ROOT must hold exactly
+# the files that inventory lists, with their recorded sizes and hashes (the
+# daemon recipe's daemon_cgo.verify_sysroot, taken from this checkout). It
+# prints "<capture.json sha256> <file count>".
+verify_sysroot_capture() {
+    local root=$1 expected=$2 artifacts
+    artifacts=$(dirname -- "${BASH_SOURCE[0]}")/../integration/artifacts
+    python3 -B - "$artifacts" "$root" "$expected" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import daemon_cgo
+
+try:
+    capture, found = daemon_cgo.verify_sysroot(Path(sys.argv[2]))
+except (OSError, ValueError) as error:
+    sys.exit('sysroot capture refused: %s' % error)
+if found != sys.argv[3]:
+    sys.exit('sysroot capture hash %s is not the pinned %s' % (found, sys.argv[3]))
+print(found, len(capture['files']))
+PY
+}
+
+# record_sysroot OUT TOOLROOT EXPECTED appends the sysroot identity to
+# OUT/toolchain.sha256 and says in OUT/sysroot-record.txt what was hashed.
+# The identity is the verified capture, because that is the build input. The
+# compressed archive it was once unpacked from (sysroot.tar.gz) is not read by
+# any build step and cannot be recreated byte for byte, so it is hashed only
+# when it is still there and its absence is recorded, not fatal (task 3u4:
+# the r29 rebuild exited 1 here after two complete, equal builds).
+record_sysroot() {
+    local dest=$1 toolroot=$2 expected=$3 verified note
+    local capture=$toolroot/sysroot-capture/root/capture.json
+    local archive=$toolroot/sysroot-capture/sysroot.tar.gz
+    verified=$(verify_sysroot_capture "$toolroot/sysroot-capture/root" "$expected")
+    sha256sum "$capture" >>"$dest/toolchain.sha256"
+    note="hashed: sysroot capture $capture sha256 ${verified% *} (${verified#* } files verified against it)"
+    if [[ -e $archive ]]; then
+        sha256sum "$archive" >>"$dest/toolchain.sha256"
+        note+=$'\n'"hashed: archive $archive (not a build input)"
+    else
+        note+=$'\n'"not hashed: archive $archive is absent; it is not a build input"
+    fi
+    printf '%s\n' "$note" >"$dest/sysroot-record.txt"
+}
+
 record_outputs() {
     local name
     (cd "$out" && sha256sum run-1/* run-2/*) >"$out/sha256.txt"
@@ -90,7 +144,9 @@ record_outputs() {
         stat -c '%s %n' "$out/run-1/$name" >>"$out/sizes.txt"
     done
     sha256sum "$CC_WRAPPER" "$GO_BIN" /usr/bin/clang /usr/bin/ld.lld \
-        "$TOOLROOT/sysroot-capture/sysroot.tar.gz" >"$out/toolchain.sha256"
+        >"$out/toolchain.sha256"
+    # Re-verified after both builds: the sysroot did not change under them.
+    record_sysroot "$out" "$TOOLROOT" "$SYSROOT_CAPTURE_SHA256"
     "$GO_BIN" version >"$out/go-version"
 }
 
@@ -99,6 +155,8 @@ main() {
     out=$1
     commit=${2:-$CANDIDATE}
     [[ $out == /* && ! -e $out ]] || { echo "OUT_DIR must be absolute and new" >&2; exit 2; }
+    # Refuse a missing or changed sysroot before the long builds, not after.
+    verify_sysroot_capture "$SYSROOT" "$SYSROOT_CAPTURE_SHA256" >/dev/null
     mkdir -m 0700 "$out"  # the parent must already exist
     : >"$out/commands.log"
     export_source
@@ -108,4 +166,8 @@ main() {
     cat "$out/sha256.txt"
 }
 
-main "$@"
+# Run main only when executed: the unit test sources this file to call
+# record_sysroot on stub tool roots without starting a build.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
