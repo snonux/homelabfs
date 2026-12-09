@@ -82,7 +82,11 @@ def main():
                 'scope': 'actual service/journal host literal, production C decoder/consumer; transport/credential primitives, no VFS/runtime/publication proof'}
     (output / 'bindings.json').write_text(json.dumps(bindings, indent=2) + '\n')
     log.write_text(json.dumps(bindings) + '\n')
-    os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
+    # bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+    # not the first two, which every harness used to share.
+    sys.path.insert(0, str(here.parent / 'common'))
+    from harness_cpus import pin_harness
+    pin_harness(output)
     (output / 'codec_compat.h').write_text((here.parent / 'codec/compat.h').read_text().replace('typedef uint64_t u64;', 'typedef unsigned long long u64;'))
     command = ['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                '-Wno-sign-compare', '-DHFS_CODEC_USERSPACE', '-include',

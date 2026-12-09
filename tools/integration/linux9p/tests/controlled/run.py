@@ -23,6 +23,7 @@ here=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(here.parent/'common'))
 from runner_process import process_running, finish_process_group
+from harness_cpus import pin_harness
 repo=here.parents[4]
 out=a.output.absolute();out.mkdir(mode=0o700,exist_ok=False)
 budget=a.budget_root.resolve(strict=True)
@@ -35,7 +36,10 @@ initial_swap=swapout()
 memory={x.split(':')[0]:int(x.split()[1])*1024 for x in Path('/proc/meminfo').read_text().splitlines()}
 if memory['MemAvailable']<8*1024**3 or memory['MemAvailable']<memory['MemTotal']/4:
     raise SystemExit('memory admission refused')
-affinity=sorted(os.sched_getaffinity(0))[:2];os.sched_setaffinity(0,affinity)
+# bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+# not the first two, which every harness used to share; see harness_cpus.py.
+# The receipt's 'affinity' is still the list of CPUs pinned to.
+affinity=pin_harness(out)['cpus']
 short_tmp=Path(tempfile.mkdtemp(prefix='hfo04-',dir='/tmp'))
 env=dict(os.environ,GOMAXPROCS='2',GOMEMLIMIT='256MiB',GOGC='50',GOFLAGS='-p=1',TMPDIR=str(short_tmp),GOTMPDIR=str(short_tmp),HFS_CONTROLLED_TEST_ROOT=str(out/'tmp'))
 owned_roots={budget,short_tmp}
@@ -58,7 +62,7 @@ def resources():
                 except FileNotFoundError:pass
     if allocated>8<<30:raise RuntimeError('owned disk over8GiB')
     return swapout()
-inputs=[here.parent/'common/runner_process.py',*sorted(a.source.rglob('*')),*sorted(here.glob('*')),*sorted((repo/'tools/integration/lib9p').rglob('*.c')),*sorted((repo/'tools/integration/lib9p').rglob('*.h')),*sorted((repo/'internal/controlledvalidation').glob('*.go'))]
+inputs=[here.parent/'common/runner_process.py',here.parent/'common/harness_cpus.py',*sorted(a.source.rglob('*')),*sorted(here.glob('*')),*sorted((repo/'tools/integration/lib9p').rglob('*.c')),*sorted((repo/'tools/integration/lib9p').rglob('*.h')),*sorted((repo/'internal/controlledvalidation').glob('*.go'))]
 frozen_binding={str(path):digest(path) for path in inputs if path.is_file()}
 (out/'source-binding.json').write_text(json.dumps(frozen_binding,indent=2)+'\n')
 stages=[]

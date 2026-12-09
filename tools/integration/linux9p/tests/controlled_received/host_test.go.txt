@@ -339,7 +339,8 @@ func formatCPUSince(start, now receivedCPU) string {
 
 // TestControlledReceivedCPUSinceClamps (du4) needs no consumer: a reading
 // that failed after a good one (zeros) must log 0, not a wrapped uint64.
-// Run it with the overlay: go test -overlay ... -run '^TestControlledReceivedCPUSince'.
+// No run.py scenario selects it; cpu_since_test.py runs it through the
+// overlay, and again with this clamp removed to see it fail (bv4).
 func TestControlledReceivedCPUSinceClamps(t *testing.T) {
 	start := receivedCPU{test: 50, consumer: 7, allowedBusy: 300, allowedTotal: 400, siblingBusy: 20, siblingTotal: 400, gc: 0.5, mhz: 4200}
 	now := receivedCPU{test: 60, mhz: 2600}

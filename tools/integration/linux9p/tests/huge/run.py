@@ -30,7 +30,11 @@ def main():
     spec = importlib.util.spec_from_file_location('codec_runner', here.parent / 'codec/run.py')
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
-    os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
+    # bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+    # not the first two, which every harness used to share.
+    sys.path.insert(0, str(here.parent / 'common'))
+    from harness_cpus import pin_harness
+    pin_harness(args.output)
     log = args.output / 'huge.log'
     log.write_text(json.dumps(receipt) + '\n')
     runner.run(['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',

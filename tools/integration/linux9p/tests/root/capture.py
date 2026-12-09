@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 
 def main():
@@ -24,7 +25,12 @@ def main():
         str(repo / 'internal/guestbridge/vz3_fixture_export_test.go'): str(driver)}}))
     environment = dict(os.environ, GOMAXPROCS='2', GOMEMLIMIT='512MiB',
                        HFS_ROOT_FIXTURE_OUTPUT=str(output / 'host-result.json'))
-    os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
+    # bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS
+    # overrides), not the first two, which every harness used to share.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(here.parent / 'common'))
+    from harness_cpus import pin_harness
+    pin_harness(output)
     command = ['go', 'test', '-overlay', str(overlay), '-p', '2', '-run',
                '^TestVZ3ExportActualHostROOT$', '-count=1', '-timeout=60s',
                './internal/guestbridge']

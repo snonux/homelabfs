@@ -9,6 +9,7 @@ from pathlib import Path
 import resource
 import signal
 import subprocess
+import sys
 import time
 
 
@@ -38,8 +39,14 @@ def main():
     env = dict(os.environ, GOMAXPROCS='2', GOMEMLIMIT='256MiB',
                HFS_C_FREEZE_COMMAND=str(vectors / 'c-command.json'),
                HFS_C_FREEZE_REPLY=str(vectors / 'reply.json'), HFS_VIEW_BOUNDS=str(vectors / 'unions.json'))
-    cpus = sorted(os.sched_getaffinity(0))[:2]
-    os.sched_setaffinity(0, cpus)
+    # bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS
+    # overrides), not the first two; the receipt's 'affinity' is unchanged
+    # in meaning. The import is local so nothing is loaded before the
+    # arguments are checked.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(here.parent / 'common'))
+    from harness_cpus import pin_harness
+    cpus = pin_harness(output)['cpus']
     sources = {str(p.relative_to(repo)): digest(p) for p in sorted((repo / 'internal').rglob('*.go'))}
     def limits():
         resource.setrlimit(resource.RLIMIT_CPU, (300, 300))

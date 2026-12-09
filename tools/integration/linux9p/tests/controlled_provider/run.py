@@ -26,6 +26,7 @@ here=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(here.parent/'common'))
 from runner_process import process_running, finish_process_group
+from harness_cpus import pin_harness
 repo=here.parents[4]
 budget=a.budget_root.resolve(strict=True)
 out=a.output.absolute()
@@ -35,7 +36,9 @@ source=a.source.resolve(strict=True)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 short=Path(tempfile.mkdtemp(prefix='hfs04install-',dir='/tmp'))
 env=dict(os.environ,TMPDIR=str(short),GOTMPDIR=str(short),HFS_CONTROLLED_TEST_ROOT=str(short),GOMAXPROCS='2',GOMEMLIMIT='256MiB',GOGC='50',GOFLAGS='-p=1',HFS_MAPPED_CONSUMER=str(out/'build/consumer'))
-os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:2])
+# bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+# not the first two, which every harness used to share; see harness_cpus.py.
+pin_harness(out)
 # Include retained temporary outputs from every earlier task-owned stage.
 owned_roots = {budget, short}
 for prior in budget.glob('*/receipt.json'):
@@ -93,7 +96,7 @@ def run(name,argv):
     rows.append(dict(name=name,argv=argv,exit=code,seconds=time.monotonic()-start,peak_group_rss=peak,limit_reason=reason,pswpout_before=before,pswpout_after=after_resources,pswpout_observed=observations,swap_telemetry=swap_telemetry))
     (out/'receipt.json').write_text(json.dumps(dict(scope=__doc__,short_tmp=str(short),stages=rows),indent=2)+'\n')
     if code or reason:raise SystemExit('failed stage preserved: '+str(out))
-inputs=[here.parent/'common/runner_process.py',here/'test.c',here/'compat.h',here/'build.py',here/'run.py',a.fixture.resolve(strict=True),*sorted(path for path in source.rglob('*') if path.is_file()),here.parent/'codec/compat.h',here.parent/'common/kernel_format.h',here.parent/'common/kernel_format.c']
+inputs=[here.parent/'common/runner_process.py',here.parent/'common/harness_cpus.py',here/'test.c',here/'compat.h',here/'build.py',here/'run.py',a.fixture.resolve(strict=True),*sorted(path for path in source.rglob('*') if path.is_file()),here.parent/'codec/compat.h',here.parent/'common/kernel_format.h',here.parent/'common/kernel_format.c']
 bindings={str(path):digest(path) for path in inputs if path.is_file()}
 (out/'source-binding.json').write_text(json.dumps(bindings,indent=2)+'\n')
 run('installer-and-kernel',['python3',str(here/'build.py'),'--source',str(source),'--headers',str(a.kernel_headers.resolve(strict=True)),'--fixture',str(a.fixture.resolve(strict=True)),'--output',str(out/'build')])

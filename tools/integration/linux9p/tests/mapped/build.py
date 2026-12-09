@@ -6,7 +6,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
-p = argparse.ArgumentParser(description=__doc__)
+import sys
+p =argparse.ArgumentParser(description=__doc__)
 p.add_argument('--source', type=Path, required=True)
 p.add_argument('--output', type=Path, required=True)
 a = p.parse_args()
@@ -15,7 +16,13 @@ repo = here.parents[4]
 out = a.output.absolute()
 out.mkdir(mode=0o700, exist_ok=False)
 src = a.source.resolve(strict=True)
-os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
+# bv4: pin through harness_cpus. Started by run.py this inherits its two
+# CPUs and keeps them without a sample; run alone it picks the least busy.
+# No harness-cpus.json here: out is the build product.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(here.parent / 'common'))
+from harness_cpus import pin_harness  # noqa: E402
+pin_harness()
 session=(src/'fs/9p/hfs_session.c').read_text()
 start=session.index('hfs_buf_printf(&command, "{')
 end=session.index('mutex_unlock(&session->lock);',start)

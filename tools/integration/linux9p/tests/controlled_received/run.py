@@ -32,7 +32,7 @@ here=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(here.parent/'common'))
 from runner_process import process_running, finish_process_group
-from harness_cpus import pick_cpus, describe
+from harness_cpus import pin_harness
 repo=here.parents[4]
 budget=a.budget_root.resolve(strict=True)
 out=a.output.absolute()
@@ -48,10 +48,9 @@ env=dict(os.environ,TMPDIR=str(short),GOTMPDIR=str(short),HFS_CONTROLLED_TEST_RO
 # pinned the same way; cr4 showed that load there makes the -race provider
 # stage miss lib9p's 1 s WAIT window. HFS_HARNESS_CPUS=0-1 restores the old
 # pinning. go test and the consumer inherit the affinity; GOMAXPROCS stays 2.
-cpu_choice=pick_cpus(os.sched_getaffinity(0))
-os.sched_setaffinity(0,cpu_choice['cpus'])
-(out/'harness-cpus.json').write_text(json.dumps(cpu_choice,indent=2)+'\n')
-print(describe(cpu_choice),flush=True)
+# bv4: pin_harness does the choosing, pinning, harness-cpus.json and log line
+# for every runner, so none of them sets the affinity itself.
+pin_harness(out)
 # Include retained temporary outputs from every earlier task-owned stage.
 owned_roots = {budget, short}
 for prior in budget.glob('*/receipt.json'):
