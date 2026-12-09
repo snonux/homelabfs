@@ -5458,7 +5458,9 @@ without warnings (4 GiB cap). On that tree: `dentry-caps` (3 tests), `et4`
 (8 tests, whose inode fixtures bt4 widened) and `setattr` with and without
 `--sanitize` pass; `path-tokens` (at4's 3 tests, same fixtures) passed on
 the tree before a last comment-only change to `hfs_d_delete`.
-`test_build.py` and `test_sweep.py` pass.
+`test_build.py` and `test_sweep.py` pass. The full sweep (`sweep.py`, same
+tree and object check, host tree at a473b64) reports 22 passed, 0 failed,
+2 skipped (`common`, `pressure`: no harness of their own).
 
 The next candidate needs the guest kernel rebuilt; the daemon, the
 exporter, the window and `hfs-runtime-prep` are unchanged.
