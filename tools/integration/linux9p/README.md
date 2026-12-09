@@ -4966,8 +4966,135 @@ both with `--sanitize` and without it.
 No routine test compiles the harnesses. `test_build.py` is hermetic: it fakes
 the kernel tree. Every harness needs a `prepare.py` tree, and many need
 their own budget root, kernel headers or fixtures. So the only thing that
-catches a harness drifting from the kernel source is a manual sweep over a
-prepared tree.
+catches a harness drifting from the kernel source is a sweep over a
+prepared tree: `sweep.py`, see [Harness sweep (`ru4`)](#harness-sweep-ru4).
+
+## Harness sweep (`ru4`)
+
+`sweep.py` runs every directory under `tests/` against one prepared tree and
+prints one line per harness: `PASS`, `FAIL` (exit status or timeout, and the
+log path) or `SKIPPED` with the reason. It exits 1 if any line is `FAIL`,
+otherwise 0. Run it after every guest-patch change:
+
+```sh
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/sweep.py \
+  --source /owned/run/linux --output /owned/run/sweep
+```
+
+- **Tree.** `--source` names an existing `prepare.py` tree, which is checked
+  with `prepare.py --verify` first. `--no-verify` skips that check, for a tree
+  under edit before `export.py`. `--prepare` (with optional `--archive`)
+  creates the tree instead; `--source` must then not exist.
+- **Output.** `--output` must not exist. It receives `<line>.log` (the
+  harness's stdout and stderr), `<line>/` (the harness's own output
+  directory, where the compiler log is) and `sweep.json` (every result).
+- **Lock and memory.** The sweep takes `flock` on
+  `/home/paul/tmp/claude/harness.lock` itself (`--lock PATH` to change it),
+  waiting at most `--lock-wait` seconds (default 1800), so do not wrap it in
+  `flock` on the same path. It sets no memory limit: run it under the 6 GiB
+  cap above. A harness killed by a signal is reported as `FAIL`; a kill by
+  the cap is a finding, so do not raise the cap.
+- **Timeout.** `--timeout` seconds per harness (default 300). A harness that
+  exceeds it is reported as `FAIL`. Its process group gets SIGTERM, 5 s to
+  clean up, then SIGKILL in every case, so a child that ignores SIGTERM
+  does not survive.
+- **No-op runs.** A harness that exits 0 is still `FAIL` if its output or a
+  `*.log` in its output directory contains Go's `no tests to run`: a `-run`
+  pattern that matches nothing must not count as a pass.
+- **What runs.** The `HARNESSES` table in `sweep.py` has one entry per
+  directory: the script, its arguments (`--sanitize` wherever the harness
+  has it) and the inputs it needs. Harnesses compile and run in one step;
+  none has a compile-only mode, and the C ones take seconds, so the sweep
+  adds none. `readdir_cleanup/build.py` only compiles.
+- **Skips.** `controlled`, `controlled_crypto`, `controlled_provider`,
+  `controlled_received` and `mapped` need a budget root, and some also a
+  `build.py --module-objects` header tree or a host tree. They run only
+  when `--budget-root`, `--kernel-headers` and `--host-tree` are given
+  (`--output` must then lie inside the budget root); otherwise their line
+  is `SKIPPED: needs --budget-root, ... (not given)`. `common` (support
+  files) and `pressure` (built by `view/run.py --pressure`, line
+  `view-pressure`) have no harness of their own and say so.
+- **New harnesses.** A directory without a table entry is not dropped. If it
+  has a `run.py`, the sweep runs it with `--source` and `--output` only and
+  marks the line `unregistered`; if it has none, the line is `FAIL`. A table
+  entry whose directory or script is gone is `FAIL` too.
+
+`test_sweep.py` (plain `python3 tools/integration/linux9p/test_sweep.py`)
+drives the sweep over fake harness directories: pass, fail, timeout, skip,
+missing and given inputs, unregistered directories, the lock, and the
+refusals. It also checks the real table against the real `tests/`
+directory, so a new directory without an entry fails that test.
+
+Not covered: the sweep does not run `dirty/host_codec.py`,
+`common/runner_monitor_test.py` or the sub-scripts of the budget-root
+harnesses. Each harness runs once with its default arguments, so
+`controlled_received` runs only its default `provider` scenario (not
+`--scenario both` or the other scenarios), `controlled_crypto` and `mapped`
+run without `--race`, and `mapped` gets no `--kernel-headers`.
+`controlled_provider` is the harness most exposed to drift (`im4`), so a
+sweep without `--kernel-headers` does not replace running it.
+
+**The full sweep.** The three optional inputs are made like this, with `RUN`
+a fresh owned directory that holds the prepared tree `RUN/linux`:
+
+```sh
+mkdir "$RUN/budget"
+# --kernel-headers: the object-check tree. build.py wants the source and its
+# output inside its budget root, so RUN itself is the budget root here.
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/build.py --source "$RUN/linux" \
+  --output "$RUN/object-check" --budget-root "$RUN" --module-objects
+# --host-tree: a repository checkout (controlled_received copies
+# producer_test.go and its host_test.go.txt from it). --budget-root: an
+# empty owned directory; the sweep output goes inside it.
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/sweep.py --source "$RUN/linux" \
+  --budget-root "$RUN/budget" --output "$RUN/budget/sweep" \
+  --kernel-headers "$RUN/object-check" --host-tree "$PWD" --timeout 1800
+```
+
+`--timeout 1800` leaves room for the `-race` stages of `controlled_provider`
+and `controlled_received`, whose own stage bound is 1200 s. In the run below
+the slowest line took 84 s on a shared host (load average 6-16 around the
+run); the default 300 s would have been enough there.
+
+**First full run, 2026-12-09**, tree prepared from main `c8641cc`, 6 GiB
+cap, all three inputs given as above (`--host-tree` the ru4 checkout, same
+commit plus this tool), `--timeout 1800`: 22 passed, 0 failed, 2 skipped,
+exit 0. No harness is broken on main.
+
+| Line | Result | Time or reason |
+| --- | --- | --- |
+| `capture` | PASS | 6.4 s |
+| `codec` | PASS | 4.0 s |
+| `common` | SKIPPED | support files, no harness |
+| `controlled` | PASS | 39.3 s |
+| `controlled_crypto` | PASS | 4.7 s |
+| `controlled_provider` | PASS | 32.5 s |
+| `controlled_received` | PASS | 84.3 s (scenario `provider`) |
+| `cursor` | PASS | 0.7 s |
+| `dirty` | PASS | 3.0 s |
+| `huge` | PASS | 0.2 s |
+| `leases` | PASS | 0.1 s |
+| `mapped` | PASS | 12.6 s |
+| `mount_hello` | PASS | 2.4 s |
+| `policy` | PASS | 1.7 s |
+| `pressure` | SKIPPED | built by `view --pressure` |
+| `readdir_cleanup` | PASS | 1.6 s (compile only) |
+| `reclaim` | PASS | 2.2 s |
+| `requests` | PASS | 2.3 s |
+| `root` | PASS | 3.9 s |
+| `setattr` | PASS | 3.9 s |
+| `tag` | PASS | 2.7 s |
+| `transport` | PASS | 2.7 s |
+| `view` | PASS | 5.3 s |
+| `view-pressure` | PASS | 10.5 s |
+
+Earlier the same day, the same tree gave 17 passed, 0 failed, 7 skipped
+with no optional input, and 19 passed, 0 failed, 5 skipped with only
+`--budget-root`. The `build.py --module-objects` tree built under the
+4 GiB cap with exit 0.
 
 ## The harness pins to idle CPUs on distinct cores (`du4`)
 
@@ -4992,7 +5119,13 @@ harness cpus: pinned to 1-2 (least busy CPUs on distinct cores, from 0-7 over 1.
 
 `HFS_HARNESS_CPUS=<CPU list>` skips the sample and pins to that list, if
 every CPU in it is allowed; otherwise run.py stops. `HFS_HARNESS_CPUS=0-1`
-restores the old pinning. `-race`, `GOMAXPROCS=2`, the 1 s window, the
+restores the old pinning. The list need not name two CPUs: one CPU or more
+than two are accepted and pinned to as given, while `GOMAXPROCS` stays 2.
+An empty value (`HFS_HARNESS_CPUS=`) is not "unset": it is a bad CPU list
+and run.py stops. If no CPU's counters advanced during the sample, the
+choice falls back to the lowest allowed CPU numbers and the log line ends
+`; load unknown: no CPU counters advanced` (bv4).
+`-race`, `GOMAXPROCS=2`, the 1 s window, the
 attempt limit and cr4's CPU timeline lines are unchanged. The timeline
 reads the allowed CPUs from `/proc/self/status`, so it follows the choice.
 
@@ -5033,3 +5166,81 @@ harnesses (`controlled`, `controlled_provider`, `mapped`, `dirty`, `root`,
 is made once at start, so load that moves onto the chosen CPUs later still
 slows the run. Two harnesses that start at the same moment can choose the
 same CPUs.
+
+## Which bound gave msync its ETIMEDOUT after 40 s (`ev4`, zq3-r29 R29-4)
+
+In R29-4 `msync(MS_SYNC)` returned ETIMEDOUT 40.0 s after its invoke, while
+every guest bound on that path is 30 s. No code changed for this section.
+Line numbers are those of the patch files under `patches/`.
+
+**The bound (settled).** It is the 30 s deadline of the `VIEW_RELEASE`
+exchange, `.deadline = jiffies + 30 * HZ` in `hfs_view_exchange`
+(0004:3819). The path:
+
+- `hfs_fsync` calls `hfs_mmap_sync` first (0003:7699-7702);
+- `hfs_mmap_sync` finds a dirty page and calls `hfs_mmap_pressure(view,
+  false)` (0004:6927-6928);
+- `hfs_mmap_pressure` releases one published cache lease with
+  `hfs_lease_release` (0004:6421), which sends `VIEW_RELEASE` (0004:4278);
+- the host starts the recall and answers PENDING while any recall runs
+  (`internal/viewcontrol/tickets.go:547-548`), so the guest polls
+  `VIEW_QUERY` every 10-12 ms;
+- `hfs_view_exchange_poll` returns `-ETIMEDOUT` at the deadline
+  (0004:3743-3745). The ticket is marked uncertain and the session is not
+  blocked, which matches the guest log: no line at the msync return;
+- `hfs_mmap_sync` returns that error (`writeback ?: err`, 0004:6934), and
+  `hfs_fsync` returns before it sends SYNC.
+
+The host state agrees: in the controller ledger saved after the failure the
+`VIEW_RELEASE` ticket is still PENDING. The later 30 s view wait of
+`hfs_begin_cap` (`HFS_VIEW_ENTER_WAIT_MS`) was never reached. It is not the
+`DRAIN_WRITE` QUERY window either: that one belongs to the drain worker and
+ended 1.83 s after msync returned (dmesg 584.29 against 582.46).
+
+**No 10 s or 40 s constant exists.** The patches have no such constant, no
+retry budget on this path and no drain-write retry loop: `hfs_mmap_drains`
+calls `hfs_dirty_drain` once per dirty page and fails the worker on the
+first error (0004:5657-5663). The bounds near this path are 30 s
+(`30 * HZ`, `HFS_VIEW_ENTER_WAIT_MS`, `HFS_ALLOCATION_WAIT_MS`,
+`P9_HFS_REPLY_WAIT`), 5 s (`HFS_PRESSURE_HOLD_MS`), 2 s
+(`HFS_UNMOUNT_SETTLE_MS`) and 1 s or less.
+
+**Why 30 s took 40 s (inferred, not measured).** The deadline is counted in
+jiffies, and the guest's jiffies ran slower than its clock:
+
+- The run's kernel (6.1.190-hfs-xz3) was built with `CONFIG_HZ=250`,
+  `CONFIG_HZ_PERIODIC=y` and without `CONFIG_NO_HZ` and
+  `CONFIG_HIGH_RES_TIMERS` (the `.config` of the run's kernel build tree;
+  the guest log's "RCU ... delay is 25 jiffies" fits HZ 250). A periodic
+  kernel adds one jiffy per delivered tick, so a tick the hypervisor
+  delivers late or merges is lost for jiffies. `CLOCK_MONOTONIC` reads the
+  clocksource (hpet, after the guest marked tsc unstable at 15 s) and loses
+  nothing.
+- Arithmetic: `30 * HZ` is 7500 jiffies. msync took 582.462 - 542.417 =
+  40.045 s, so jiffies advanced at 7500 / 40.045 = 187 per second, 75 % of
+  250.
+- Every other `30 * HZ` window of that attempt was stretched alike:
+
+| window | start | end | length | jiffies/s |
+|---|---|---|---|---|
+| msync, `VIEW_RELEASE` exchange (0004:3819) | 542.42 | 582.46 | 40.0 s | 187 |
+| m0 `DRAIN_WRITE` QUERY loop (0003:2793) | 18:52:54 | 18:53:33 | 39 s or more | 192 or less |
+| m0 `DESCRIPTION_CLOSE` (same loop) | 582.46 | 621.77 | 39.3 s | 191 |
+| m1 `DESCRIPTION_RELEASE` (same loop) | 18:54:11 | 18:54:54 | about 43 s | about 174 |
+
+  The `DRAIN_WRITE` row needs no guest clock: its start and end are the
+  host's first and last recorded refusal of claim 337 (39 refusals at most
+  one per second, so no single QUERY round stalled for seconds), and
+  `hfs_request_run` checks its deadline after every PENDING reply
+  (0003:2890-2892). zq3-r11 recorded a 43.6 s gap for a 30 s window too.
+
+**What would decide it.** Nothing in the evidence reads jiffies directly.
+In a running guest, sample `jiffies` from `/proc/timer_list` (or the
+per-CPU `LOC` counts in `/proc/interrupts`) twice, 60 s of
+`CLOCK_MONOTONIC` apart, under the run's load. About 250 per second would
+refute the inference, and then the only other candidate is a single
+exchange round that overran the deadline by 10 s, which the per-second
+refusals rule out for `DRAIN_WRITE` but not for the `VIEW_QUERY` polls,
+whose times nothing recorded. About 190 per second confirms it; then every
+"30 s" guest bound in this README is about 40 s of wall time on this guest,
+and host-side waits sized against 30 s need that margin.

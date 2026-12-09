@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/guestbridge"
+	bolt "go.etcd.io/bbolt"
 )
 
 type queryCapture struct {
@@ -197,5 +198,140 @@ func TestQueryContinuationMintNeedsExactTerminalQuery(t *testing.T) {
 		if f.provider.mintsFor(outer, b, saved) {
 			t.Errorf("%s: minted a QUERY continuation", name)
 		}
+	}
+}
+
+// boundDrainFixture is a provider ledger for one DRAIN_WRITE: its exact call
+// (as BindFrozen binds it into the claim's open dirty earmark), its
+// never-prepared RESERVED claim entry, which has no Original, and the
+// earmark record that putEarmark stores.
+func boundDrainFixture(t *testing.T) (*fixture, guestbridge.Binding, entry, Earmark) {
+	f := newFixture(t)
+	intent := guestbridge.Intent{Opcode: "DRAIN_WRITE", Args: json.RawMessage(`{"data":"58595a"}`)}
+	raw, err := canonicalJSON(intent)
+	mustAllocation(t, err)
+	call := guestbridge.Call{Claim: guestbridge.Claim{Realm: id(60).String(), Subject: "616263", Anchor: id(61).String(), Nonce: id(62).String(), Number: 7, OriginalHash: hash(raw)}, Intent: intent}
+	b := guestbridge.Binding{Context: f.pc.Authorization.Enrollment.Scope, Call: call}
+	b.Canonical, err = canonicalCall(call)
+	mustAllocation(t, err)
+	saved := entry{Binding: b, Status: "RESERVED", PreparationStage: "UNPREPARED"}
+	return f, b, saved, Earmark{Scope: b.Context, Reservation: id(63).String(), Bound: &call}
+}
+
+func putEarmark(t *testing.T, p *Provider, claim guestbridge.Claim, e Earmark) {
+	t.Helper()
+	mustAllocation(t, p.db.Update(func(tx *bolt.Tx) error {
+		return put(p.bucket(tx, "earmarks"), claimKey(claim), e)
+	}))
+}
+
+// TestQueryContinuationBoundDrain is task ou4 (zq3-r29 R29-4): a DRAIN_WRITE
+// claim has no ALLOCATE original, so exactUnprepared never minted for it and
+// every QUERY resume of a WouldBlock-parked drain was refused PERMISSION.
+// Its original is the call its open earmark bound; only that exact binding,
+// RESERVED, never prepared and not a gap, may mint, and only under the exact
+// terminal QUERY of its claim (mintsFor).
+func TestQueryContinuationBoundDrain(t *testing.T) {
+	f, b, saved, earmark := boundDrainFixture(t)
+	p := f.provider
+	if p.boundDrainUnprepared(saved, b) {
+		t.Fatal("minted without a bound earmark")
+	}
+	putEarmark(t, p, b.Call.Claim, earmark)
+	if !p.boundDrainUnprepared(saved, b) {
+		t.Fatal("exact never-prepared bound DRAIN_WRITE refused")
+	}
+	other := b
+	other.Canonical = json.RawMessage(`{}`)
+	for name, change := range map[string]func(*entry){
+		"original":      func(e *entry) { e.Original = &b },
+		"gap":           func(e *entry) { e.Gap = true },
+		"pending":       func(e *entry) { e.Status = "PENDING" },
+		"preparing":     func(e *entry) { e.PreparationStage = "PREPARING" },
+		"other binding": func(e *entry) { e.Binding = other },
+	} {
+		changed := saved
+		change(&changed)
+		if p.boundDrainUnprepared(changed, b) {
+			t.Errorf("%s: minted a QUERY continuation", name)
+		}
+	}
+	getattr := b
+	getattr.Call.Intent.Opcode = "GETATTR"
+	if p.boundDrainUnprepared(entry{Binding: getattr, Status: "RESERVED", PreparationStage: "UNPREPARED"}, getattr) {
+		t.Error("a non-DRAIN_WRITE without an original minted")
+	}
+	otherCall := *earmark.Bound
+	otherCall.Intent.Args = json.RawMessage(`{"data":"414243"}`)
+	otherScope := earmark.Scope
+	otherScope.Session = id(98).String()
+	for name, change := range map[string]func(*Earmark){
+		"closed":      func(e *Earmark) { e.Closed = true },
+		"unbound":     func(e *Earmark) { e.Bound = nil },
+		"other call":  func(e *Earmark) { e.Bound = &otherCall },
+		"other scope": func(e *Earmark) { e.Scope = otherScope },
+	} {
+		changed := earmark
+		change(&changed)
+		putEarmark(t, p, b.Call.Claim, changed)
+		if p.boundDrainUnprepared(saved, b) {
+			t.Errorf("%s earmark: minted a QUERY continuation", name)
+		}
+	}
+	putEarmark(t, p, b.Call.Claim, earmark)
+	terminal := guestbridge.TerminalProtocol()
+	p.config.Authorization.Enrollment.Protocol = &terminal
+	query, err := canonicalJSON(map[string]any{"claim": b.Call.Claim})
+	mustAllocation(t, err)
+	outer := guestbridge.CommandObservation{Scope: b.Context, Protocol: &terminal, Operation: "QUERY", PayloadHash: hash(query)}
+	if !p.mintsFor(outer, b, saved) {
+		t.Error("exact terminal QUERY of a bound DRAIN_WRITE minted no continuation")
+	}
+	outer.Operation = "CANCEL"
+	if p.mintsFor(outer, b, saved) {
+		t.Error("a CANCEL outer minted for a bound DRAIN_WRITE")
+	}
+}
+
+// TestQueryContinuationBoundNonDrainRefused is task ev4: the opcode check in
+// boundDrainUnprepared is defence in depth, because BindFrozen only ever
+// binds a DRAIN_WRITE into an earmark. This test writes the state BindFrozen
+// cannot produce straight into the ledger: an open earmark in the right scope
+// whose Bound call is a GETATTR, and that exact GETATTR as a never-prepared
+// RESERVED entry without an Original. Every other condition of
+// boundDrainUnprepared holds, so only the opcode check refuses it. The same
+// state with the opcode DRAIN_WRITE mints, which proves the fixture is
+// otherwise complete.
+func TestQueryContinuationBoundNonDrainRefused(t *testing.T) {
+	f, drain, _, earmark := boundDrainFixture(t)
+	p := f.provider
+	bind := func(opcode string) (guestbridge.Binding, entry) {
+		t.Helper()
+		call := drain.Call
+		call.Intent.Opcode = opcode
+		b := guestbridge.Binding{Context: drain.Context, Call: call}
+		var err error
+		b.Canonical, err = canonicalCall(call)
+		mustAllocation(t, err)
+		bound := earmark
+		bound.Bound = &call
+		putEarmark(t, p, call.Claim, bound)
+		return b, entry{Binding: b, Status: "RESERVED", PreparationStage: "UNPREPARED"}
+	}
+	b, saved := bind("DRAIN_WRITE")
+	if !p.boundDrainUnprepared(saved, b) {
+		t.Fatal("control: the same state bound to a DRAIN_WRITE refused")
+	}
+	b, saved = bind("GETATTR")
+	if p.boundDrainUnprepared(saved, b) {
+		t.Fatal("an earmark bound to a GETATTR minted a QUERY continuation")
+	}
+	terminal := guestbridge.TerminalProtocol()
+	p.config.Authorization.Enrollment.Protocol = &terminal
+	query, err := canonicalJSON(map[string]any{"claim": b.Call.Claim})
+	mustAllocation(t, err)
+	outer := guestbridge.CommandObservation{Scope: b.Context, Protocol: &terminal, Operation: "QUERY", PayloadHash: hash(query)}
+	if p.mintsFor(outer, b, saved) {
+		t.Error("exact terminal QUERY of an earmark-bound GETATTR minted a continuation")
 	}
 }

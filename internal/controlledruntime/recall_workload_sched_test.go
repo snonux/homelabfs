@@ -300,15 +300,15 @@ func (m *recallModel) observeACK(d dueACK) {
 // immediately, from the same retained INSTALL_DRAIN event and without a new
 // VIEW_WAIT, as hfs_mmap_drained does.
 func (m *recallModel) sendDrained(d dueACK) {
-	drained := dueACK{mount: d.mount, recall: d.recall, key: d.key, event: d.event, ack: guestACK(d.event, d.mount.domain, d.mount.peer.scope.Session, "DRAINED")}
+	drained := dueACK{mount: d.mount, recall: d.recall, key: d.key, event: d.event, ack: d.mount.dirtyManifest(guestACK(d.event, d.mount.domain, d.mount.peer.scope.Session, "DRAINED"))}
 	m.observeACK(drained)
 	m.sendACK(drained)
 }
 
 // nextACK polls mount's current recall event and returns the next ACK it
-// owes, if any.
+// owes, if any. A held mount (modelMount.hold) owes nothing yet.
 func (m *recallModel) nextACK(mount *modelMount) (dueACK, bool) {
-	if !mount.registered || mount.silent {
+	if !mount.registered || mount.silent || mount.hold {
 		return dueACK{}, false
 	}
 	payload := mount.chain.exec(m.t, "VIEW_WAIT", map[string]any{"domain": mount.domain, "after_sequence": 0})
@@ -327,7 +327,22 @@ func (m *recallModel) nextACK(mount *modelMount) (dueACK, bool) {
 	if n >= len(phases) {
 		return dueACK{}, false
 	}
-	return dueACK{mount: mount, recall: id, key: key, event: poll.Event, ack: guestACK(poll.Event, mount.domain, mount.peer.scope.Session, phases[n])}, true
+	return dueACK{mount: mount, recall: id, key: key, event: poll.Event, ack: mount.dirtyManifest(guestACK(poll.Event, mount.domain, mount.peer.scope.Session, phases[n]))}, true
+}
+
+// dirtyManifest puts the mount's frozen dirty entries into a STOPPED or
+// DRAINED ACK's manifest, as the guest's hfs_mmap_ack does from its frozen
+// registry; a clean mount keeps guestACK's empty manifest.
+func (mount *modelMount) dirtyManifest(ack map[string]any) map[string]any {
+	if len(mount.frozen) == 0 || ack["manifest"] == nil {
+		return ack
+	}
+	entries, err := canonicalJSON(mount.frozen)
+	if err != nil {
+		panic(err)
+	}
+	ack["manifest"] = map[string]any{"entries": mount.frozen, "hash": hashBytes(entries)}
+	return ack
 }
 
 // sendACK sends one VIEW_ACK and reports whether it was ACCEPTED. ACCEPTED
@@ -366,6 +381,7 @@ func (m *recallModel) sendACK(d dueACK) bool {
 		d.mount.target = d.event["target"]
 		d.mount.fence++
 		d.mount.revision++
+		d.mount.frozen = nil // finishRecall closed the drained reservations
 	}
 	return true
 }

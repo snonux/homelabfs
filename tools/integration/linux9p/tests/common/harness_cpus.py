@@ -171,14 +171,22 @@ def pick_cpus(affinity, env=os.environ, proc_root="/proc", sys_root="/sys",
 
 
 def describe(choice):
-    """The one log line that records the choice and its load."""
+    """The one log line that records the choice and its load.
+
+    Under the override no sample is taken and nothing is said about load. A
+    sample in which no CPU's counters advanced gives no load figure at all,
+    so the choice fell back to the lowest CPU numbers; the line says so
+    (bv4), otherwise it would read like a choice made on measured load.
+    """
     line = (f"harness cpus: pinned to {format_cpu_list(choice['cpus'])} ({choice['rule']}, "
             f"from {choice['candidates']}")
     if choice["sample_seconds"]:
         line += f" over {choice['sample_seconds']} s"
     line += ")"
-    if choice["core_busy_percent"]:  # empty under the override: no sample
+    if choice["core_busy_percent"]:
         line += "; busy % " + ", ".join(
             f"cpu{c} {choice['busy_percent'].get(str(c), 'unknown')} "
             f"(core {choice['core_busy_percent'][str(c)]})" for c in choice["cpus"])
+    elif choice["sample_seconds"]:  # sampled, but no counter advanced
+        line += "; load unknown: no CPU counters advanced"
     return line

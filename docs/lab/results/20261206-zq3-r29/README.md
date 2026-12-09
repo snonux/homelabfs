@@ -556,6 +556,14 @@ completed. The seventh is different:
   the run;
 - still OPEN in DRAIN after 2 of 5 ACKs, after a 3.69 s RECALL phase.
 
+Note added 2026-12-09 (task ev4): "2 of 5 ACKs" is the raw OBSERVE text,
+kept as recorded. The 5 is the per-participant count (STOPPED,
+INSTALLED_DRAIN, DRAINED, INSTALLED_FINAL, REOPENED). This recall had two
+sessions, so a complete run needs 10 ACKs, 5 per participant. The 2
+received were both STOPPED, which is all that DRAIN needs. DRAIN waits for
+the dirty-page write (the DRAIN_WRITE result), not for an ACK; no ACK was
+outstanding. See task ou4, merge f8777df.
+
 The failure OBSERVE (sequence 7) shows the controller with `Recall` true,
 1 lease, 1 reservation and 4 tickets. Provider 0 had one open claim and
 provider 1 had two, all RESERVED/UNPREPARED.
