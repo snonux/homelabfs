@@ -4782,12 +4782,14 @@ misses poll 1 was published at about 960 to 974 ms, so a real worker
 might have read it in time. This only matters once the host is already
 about three times slower than unforced.
 
-**Not changed, needs a decision.** Fewer misses on a busy laptop would need
-a harness change that is not a fix: run the provider stage without
-`-race` (less host CPU, by a factor not measured here, but no race
-detector), or pick idle CPUs on distinct cores instead of CPUs 0-1.
-Neither changes what a miss means; the retry and the next-WAIT EVENT check
-already handle one.
+**Changed later (du4).** cr4 left two harness options open: run the
+provider stage without `-race`, or pick idle CPUs on distinct cores
+instead of CPUs 0-1. du4 took the second: `controlled_received/run.py` now
+pins to the two least busy CPUs on distinct physical cores from a 1 s
+sample, and `HFS_HARNESS_CPUS` overrides the choice (see "The harness pins
+to idle CPUs on distinct cores (`du4`)" below). `-race` and the 1 s window
+are unchanged, so a miss means what it meant before; the retry and the
+next-WAIT EVENT check still handle one.
 
 ## The charge-pressure lines show Received credits (`dt4`)
 
@@ -4878,3 +4880,68 @@ the kernel tree. Every harness needs a `prepare.py` tree, and many need
 their own budget root, kernel headers or fixtures. So the only thing that
 catches a harness drifting from the kernel source is a manual sweep over a
 prepared tree.
+
+## The harness pins to idle CPUs on distinct cores (`du4`)
+
+cr4 found that `provider` misses lib9p's 1 s window when other work takes
+the two CPUs that `controlled_received/run.py` pins itself, `go test -race`
+and the consumer to. Those were always the first two allowed CPUs, 0-1
+from a normal shell. So every harness pinned the same way competed for
+them, as did anything else running there.
+
+**Change.** `run.py` now calls `tests/common/harness_cpus.py` before the
+first stage. It reads `/proc/stat` twice, 1 s apart, and takes the online,
+allowed CPUs in this order: the mean busy share of the CPU's physical core
+(`topology/core_cpus_list`, so a busy SMT sibling counts against it), then
+the CPU's own busy share, then its number. It takes one CPU per core, and
+reuses a core only when there are fewer cores than two. The choice and its
+load go to the log as one line, and to `harness-cpus.json` in the output
+directory:
+
+```text
+harness cpus: pinned to 1-2 (least busy CPUs on distinct cores, from 0-7 over 1.0 s); busy % cpu1 31.6 (core 44.1), cpu2 51.5 (core 52.0)
+```
+
+`HFS_HARNESS_CPUS=<CPU list>` skips the sample and pins to that list, if
+every CPU in it is allowed; otherwise run.py stops. `HFS_HARNESS_CPUS=0-1`
+restores the old pinning. `-race`, `GOMAXPROCS=2`, the 1 s window, the
+attempt limit and cr4's CPU timeline lines are unchanged. The timeline
+reads the allowed CPUs from `/proc/self/status`, so it follows the choice.
+
+`cpuSince` in `host_test.go.txt` subtracted `uint64` readings unguarded. A
+reading is 0 when `/proc` cannot be read (the consumer has exited, say), so a
+failed reading after a good one wrapped to about 1.8e19 ms. `tickDelta` now
+clamps each delta at 0, and the GC share too.
+
+**Tests:**
+
+- **Red first:** `harness_cpus_test.py` with the old rule (the first two
+  allowed CPUs, moved unchanged into `choose_cpus`):
+  `test_busiest_cpus_zero_and_one_are_avoided` failed with `[0, 1] != [2,
+  3]`, CPUs 0-1 fully busy and the others idle. `TestControlledReceivedCPUSinceClamps`
+  with the unguarded subtraction logged `consumer 18446744073709551546,
+  allowed cpus busy 18446744073709548616 ...`.
+- **Green:** the 15 tests in `harness_cpus_test.py` pass: idle cores win,
+  a busy sibling counts against its core, only allowed and online CPUs are
+  chosen, one-core and missing-topology fallbacks, the override (also
+  refused outside the allowed set or malformed), list parsing, and the
+  sample delta on fake `/proc` and `/sys` trees. Run them with
+  `python3 tools/integration/linux9p/tests/common/harness_cpus_test.py`.
+  `TestControlledReceivedCPUSinceClamps` needs no consumer; run it with an
+  overlay that maps `host_test.go.txt` to
+  `internal/controlledruntime/c6_actual_received_test.go`.
+- **End to end** (2026-12-06, a fresh `prepare.py` tree, harness lock, 6
+  GiB cap): `run.py --scenario provider` chose CPUs 1-2 and passed in 136 s.
+  The laptop was loaded (1-minute load 14.5 on 8 CPUs), so no core was idle:
+  attempt 1 missed the window (Polls 2, 1.72 s) and the retry got the
+  EVENT. The WAIT's timeline showed `others 1850` ms of 3420 ms on the
+  chosen CPUs.
+
+**Not covered:** picking CPUs cannot help when every core is busy, as in
+the run above. Only `controlled_received/run.py` changed. Its
+`compile_run.py`, `kernel_run.py` and `policy_run.py`, and the other
+harnesses (`controlled`, `controlled_provider`, `mapped`, `dirty`, `root`,
+`capture` and others), still pin to the first two allowed CPUs. The choice
+is made once at start, so load that moves onto the chosen CPUs later still
+slows the run. Two harnesses that start at the same moment can choose the
+same CPUs.

@@ -144,7 +144,10 @@ Since cr4 the timeline also shows the host side and the machine:
 * CPU time during the WAIT: the test process (host and harness, with its
   GC share), the consumer, how busy run.py's two pinned CPUs were and how
   much of that was other processes, how busy those CPUs' SMT siblings were,
-  and the pinned CPUs' clock at the start and end.
+  and the pinned CPUs' clock at the start and end. Since du4 run.py picks
+  those two CPUs (the least busy on distinct cores, or `HFS_HARNESS_CPUS`),
+  prints them in a `harness cpus: pinned to …` line and saves the choice in
+  `harness-cpus.json` in the output directory.
 
 cr4 measured what decides a miss (details in the linux9p README). lib9p
 checks its deadline only when it reads an EMPTY answer. So the WAIT misses
