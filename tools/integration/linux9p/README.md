@@ -4908,7 +4908,12 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
   cap above. A harness killed by a signal is reported as `FAIL`; a kill by
   the cap is a finding, so do not raise the cap.
 - **Timeout.** `--timeout` seconds per harness (default 300). A harness that
-  exceeds it is stopped with its whole process group and reported as `FAIL`.
+  exceeds it is reported as `FAIL`. Its process group gets SIGTERM, 5 s to
+  clean up, then SIGKILL in every case, so a child that ignores SIGTERM
+  does not survive.
+- **No-op runs.** A harness that exits 0 is still `FAIL` if its output or a
+  `*.log` in its output directory contains Go's `no tests to run`: a `-run`
+  pattern that matches nothing must not count as a pass.
 - **What runs.** The `HARNESSES` table in `sweep.py` has one entry per
   directory: the script, its arguments (`--sanitize` wherever the harness
   has it) and the inputs it needs. Harnesses compile and run in one step;

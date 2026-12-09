@@ -16,6 +16,7 @@ on the same path). It sets no memory limit: run it under a cap, for example
 No kernel, VM, mount or lab host is touched.
 """
 import argparse
+import contextlib
 import dataclasses
 import fcntl
 import json
@@ -36,6 +37,8 @@ PREPARE_TIMEOUT = 1800
 # Inputs only the operator can supply. A harness needing one that was not
 # given is SKIPPED with the missing options named.
 INPUTS = ('budget-root', 'kernel-headers', 'host-tree')
+# Go's marker for a -run pattern that matched nothing (it still exits 0).
+NO_TESTS = b'no tests to run'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -73,8 +76,8 @@ FIXTURES = '{repo}/docs/spec/retained9p-fixtures'
 HARNESSES = {
     'capture': (Run('capture'),),
     'codec': sanitized('codec'),
-    'common': (Skip('no harness: kernel_format/runner_process support files '
-                    '(runner_monitor_test.py is a unit test without kernel source)'),),
+    'common': (Skip('no harness: support files shared by other harnesses '
+                    '(its *_test.py are unit tests without kernel source)'),),
     'controlled': (Run('controlled', needs=('budget-root',)),),
     'controlled_crypto': (Run('controlled_crypto',
                               needs=('budget-root', 'kernel-headers')),),
@@ -151,18 +154,35 @@ def command(run, directory, source, output, inputs):
 
 
 def stop(process):
-    """End a timed-out harness and whatever it started (its own session)."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            break
-        try:
-            process.wait(timeout=5)
-            break
-        except subprocess.TimeoutExpired:
-            continue
+    """End a timed-out harness and whatever it started (its own session).
+
+    SIGTERM gives the group 5 s to clean up. SIGKILL then goes to the group
+    in every case: the leader exiting says nothing about a member that
+    ignores SIGTERM, and the group outlives its leader while one remains.
+    """
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=5)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
     process.wait()
+
+
+def noop_log(run, output):
+    """The first log saying Go ran no test, or None.
+
+    `go test -run` with a pattern that matches nothing exits 0, so a renamed
+    test would turn a harness into a passing no-op. The harness's stdout and
+    the stage logs in its own output directory are both searched.
+    """
+    logs = [output / (run.name + '.log')]
+    if (output / run.name).is_dir():
+        logs += sorted((output / run.name).rglob('*.log'))
+    for log in logs:
+        if log.is_file() and NO_TESTS in log.read_bytes():
+            return log
+    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -196,7 +216,12 @@ def execute(run, directory, sweep):
     if code < 0:
         # SIGKILL here is usually the memory cap: a finding, not a retry.
         return 'FAIL', f'killed by signal {-code}; log {log}'
-    return ('FAIL', f'exit {code}; log {log}') if code else ('PASS', '')
+    if code:
+        return 'FAIL', f'exit {code}; log {log}'
+    empty = noop_log(run, output)
+    if empty:
+        return 'FAIL', f'exit 0 but Go reported "no tests to run"; log {empty}'
+    return 'PASS', ''
 
 
 def result(directory, step, sweep):

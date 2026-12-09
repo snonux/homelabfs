@@ -23,7 +23,13 @@ import sweep  # noqa: E402
 
 PASS = 'import sys\nprint("ran fine")\n'
 FAIL = 'import sys\nprint("boom: implicit declaration")\nsys.exit(3)\n'
-SLEEP = 'import time\ntime.sleep(60)\n'
+# Starts a shell child in the harness's process group, records its pid next
+# to the output directory, then hangs until the sweep's timeout.
+CHILD = ('import subprocess, sys, time\nfrom pathlib import Path\n'
+         'child = subprocess.Popen(["sh", "-c", {shell!r}])\n'
+         'Path(sys.argv[sys.argv.index("--output") + 1] + ".pid")'
+         '.write_text(str(child.pid))\n'
+         'time.sleep(60)\n')
 ARGV = ('import json, sys\nfrom pathlib import Path\n'
         'Path(sys.argv[sys.argv.index("--output") + 1] + ".argv")'
         '.write_text(json.dumps(sys.argv[1:]))\n')
@@ -83,15 +89,56 @@ class OutcomeTests(FakeTree):
         # A failure does not stop the sweep: the next harness still ran.
         self.assertTrue(self.line(lines, 'good').startswith('PASS'))
 
-    def test_timeout_fails_and_kills_the_harness(self):
-        self.harness('slow', SLEEP)
+    def timed_out_child(self, shell):
+        """Sweep a harness that starts `shell` and hangs; return the child pid."""
+        self.harness('slow', CHILD.format(shell=shell))
         started = time.monotonic()
-        code, lines = self.sweep({'slow': (sweep.Run('slow'),)}, '--timeout', '1')
+        code, lines = self.sweep({'slow': (sweep.Run('slow'),)}, '--timeout', '2')
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(code, 1)
         line = self.line(lines, 'slow')
         self.assertTrue(line.startswith('FAIL'))
-        self.assertIn('timeout after 1s', line)
+        self.assertIn('timeout after 2s', line)
+        return int((self.output / 'slow.pid').read_text())
+
+    def assert_gone(self, pid):
+        # The orphan is reaped by init or a subreaper; allow it a moment.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        os.kill(pid, 9)
+        self.fail(f'child {pid} outlived the timed-out harness')
+
+    def test_timeout_fails_and_kills_the_harness_and_its_child(self):
+        self.assert_gone(self.timed_out_child('sleep 60'))
+
+    def test_timeout_kills_a_child_that_ignores_sigterm(self):
+        # The harness itself dies on SIGTERM; its child does not, so only a
+        # SIGKILL to the whole group ends it.
+        self.assert_gone(self.timed_out_child('trap "" TERM; sleep 60'))
+
+    def test_go_no_tests_to_run_is_a_failure(self):
+        # A Go -run pattern that matches nothing exits 0: a no-op, not a pass.
+        self.harness('noop', 'print("ok  \\tpkg\\t0.01s [no tests to run]")\n')
+        code, lines = self.sweep({'noop': (sweep.Run('noop'),)})
+        self.assertEqual(code, 1)
+        line = self.line(lines, 'noop')
+        self.assertTrue(line.startswith('FAIL'))
+        self.assertIn('no tests to run', line)
+
+    def test_no_tests_to_run_in_a_stage_log_is_a_failure(self):
+        # Harnesses keep stage output in their own directory, not on stdout.
+        self.harness('noop', 'import sys\nfrom pathlib import Path\n'
+                     'out = Path(sys.argv[sys.argv.index("--output") + 1])\n'
+                     'out.mkdir()\n(out / "host.log").write_text('
+                     '"testing: warning: no tests to run\\nPASS\\n")\n')
+        code, lines = self.sweep({'noop': (sweep.Run('noop'),)})
+        self.assertEqual(code, 1)
+        self.assertIn(str(self.output / 'noop' / 'host.log'), self.line(lines, 'noop'))
 
     def test_registered_skip_names_its_reason_and_passes(self):
         self.harness('support')
