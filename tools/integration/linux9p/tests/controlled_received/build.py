@@ -238,7 +238,14 @@ def main():
                      'hfs_mmap_or_dash', 'hfs_mmap_fail', 'hfs_mmap_fail_event',
                      'hfs_mmap_note_event',
                      'hfs_mmap_drains', 'hfs_mmap_process', 'hfs_mmap_drained',
-                     'hfs_mmap_events', 'hfs_mmap_poll', 'hfs_mmap_pressure',
+                     'hfs_mmap_events',
+                     # bu4: the poll worker's retry of a VIEW_WAIT refused
+                     # before sending, and the parts hfs_mmap_poll was
+                     # split into; each is extracted by name, so a new
+                     # helper of hfs_mmap_poll must be added here.
+                     'hfs_mmap_poll_busy', 'hfs_mmap_poll_send',
+                     'hfs_mmap_poll_take', 'hfs_mmap_poll_failed',
+                     'hfs_mmap_poll', 'hfs_mmap_pressure',
                      'hfs_mmap_pressure_work', 'hfs_mmap_start',
                      'hfs_mmap_quiesce_control', 'hfs_mmap_prepare_retire',
                      'hfs_mmap_terminal_prepare', 'hfs_mmap_stop',

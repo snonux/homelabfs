@@ -22,10 +22,21 @@
  * - each accepted EVENT is taken by the executor exactly once;
  * - every refused reply and every transport error stops the worker for
  *   good (hfs_mmap_fail): no further VIEW_WAIT, the reply kept;
+ * - bu4: the one exception is hfs_control's -EAGAIN while the session is
+ *   not blocked (refused before sending: no free reserved cell). The worker
+ *   polls again 10 ms later, at most HFS_POLL_BUSY_RETRIES_MAX times in a
+ *   row; one more refusal stops it for good. A blocked session, or any
+ *   other errno, is never retried;
  * - stopping ends polling without delivering anything new.
+ *
+ * The fixture hfs_control fails in the two ways the real one does:
+ * - PT_ERROR, an uncertain exchange: the command was sent, and the session
+ *   is blocked before the errno returns (hfs_control_request's fault path);
+ * - PT_REFUSED, a refusal before sending: nothing is sent, so no
+ *   after_sequence is recorded, and the session is left as it was.
  */
 #define PT_MAX 32U
-enum pt_kind { PT_EMPTY, PT_EVENT, PT_ERROR, PT_RAW };
+enum pt_kind { PT_EMPTY, PT_EVENT, PT_ERROR, PT_RAW, PT_REFUSED };
 /* Faults on an EVENT frame or body (all refused by hfs_mmap_event_check). */
 enum {
  PT_SESSION=1,PT_CHANNEL=2,PT_KIND=4,PT_MINOR=8,PT_UNTRANSPORTED=16,PT_CELL=32,PT_DOMAIN=64,
@@ -35,13 +46,16 @@ struct pt_step {
  u64 sequence;         /* EVENT */
  unsigned char recall; /* EVENT: first byte of its recall UUID, 0 the null UUID */
  unsigned int fault;   /* EVENT: PT_* */
- int err;              /* ERROR: hfs_control's errno */
+ int err;              /* ERROR, REFUSED: hfs_control's errno */
  const char *raw;      /* RAW: the reply's payload object */
  void (*hook)(void);   /* runs while this exchange is in flight */
  unsigned long delay;  /* jiffies the exchange takes (a delayed reply) */
+ unsigned int times;   /* calls this step answers (0: one) */
 };
 #define PT_EV(seq,rec) {.kind=PT_EVENT,.sequence=(seq),.recall=(rec)}
 #define PT_NONE {.kind=PT_EMPTY}
+/* bu4: n calls in a row refused -EAGAIN before sending (no free reserved cell). */
+#define PT_BUSY(n) {.kind=PT_REFUSED,.err=-EAGAIN,.times=(n)}
 #define PT_LIST(...) ((const u64[]){__VA_ARGS__}),(unsigned int)(sizeof((const u64[]){__VA_ARGS__})/sizeof(u64))
 static const char pt_domain_text[]="{\"kind\":\"DOMAIN\",\"scope\":7}";
 static const char pt_other_domain[]="{\"kind\":\"DOMAIN\",\"scope\":8}";
@@ -52,6 +66,8 @@ static struct hfs_mmap_control *pt_ctl; /* NULL outside a poll case */
 static struct {
  struct hfs_provider provider;struct hfs_session session;struct hfs_mmap_control control;
  const struct pt_step *steps;unsigned int nr_steps,step;
+ unsigned int repeat;  /* calls the current step has answered */
+ unsigned int refused; /* calls refused before sending (PT_REFUSED) */
  u64 after[PT_MAX];unsigned int sent;
  bool poll_pending,events_pending,quiet;unsigned long poll_delay;
  u64 taken[PT_MAX];unsigned int nr_taken,process_calls;
@@ -110,9 +126,13 @@ static void pt_frame(struct hfs_json *json,unsigned int fault)
  json->native_session=pt_sid;if(fault&PT_SESSION)json->native_session.b[15]^=1;
  json->native_cell=fault&PT_CELL?0:++pt.cell;
 }
-/* The worker's one transport call: one scripted exchange. Its payload must
- * be exactly {after_sequence,domain}; after_sequence is recorded from the
- * bytes sent, not from the worker's state.
+/* The worker's one transport call: one scripted exchange (a step with
+ * times answers that many calls). Its payload must be exactly
+ * {after_sequence,domain}; after_sequence is recorded from the bytes sent,
+ * not from the worker's state. bu4: a PT_REFUSED call sends nothing, so it
+ * records none and leaves the session as it was; a PT_ERROR call was sent
+ * and blocks the session, as the real hfs_control does for an uncertain
+ * exchange.
  */
 int hfs_control(struct hfs_session *session,const char *operation,const struct hfs_buf *payload,
                 bool reserved,struct hfs_json **out)
@@ -121,14 +141,16 @@ int hfs_control(struct hfs_session *session,const char *operation,const struct h
  const struct pt_step *s;
  assert(pt_ctl && !pt.quiet && session==&pt.session && !strcmp(operation,"VIEW_WAIT") && reserved);
  assert(payload==&pt_ctl->poll_payload && !payload->error && pt.step<pt.nr_steps && pt.sent<PT_MAX);
- s=&pt.steps[pt.step++];
+ s=&pt.steps[pt.step];
+ if(++pt.repeat>=(s->times?s->times:1U)){pt.step++;pt.repeat=0;}
  assert(sscanf(payload->data,"{\"after_sequence\":%llu,%n",&after,&n)==1 && n>0);
  snprintf(want,sizeof(want),"\"domain\":%s}",pt_domain_text);
  assert(payload->len==(u32)n+strlen(want) && !memcmp(payload->data+n,want,strlen(want)));
+ if(s->kind==PT_REFUSED){pt.refused++;if(s->hook)s->hook();return s->err;}
  pt.after[pt.sent++]=after;
  if(s->hook)s->hook();
  jiffies+=s->delay;
- if(s->kind==PT_ERROR)return s->err;
+ if(s->kind==PT_ERROR){hfs_session_mark_blocked(session);return s->err;}
  pt_body(body,sizeof(body),s);
  snprintf(text,sizeof(text),"{\"payload\":%s}",body);
  assert(!hfs_json_parse(text,strlen(text),out));
@@ -157,16 +179,25 @@ static void pt_end(void)
  hfs_view_fence(pt.session.view);assert(!hfs_view_free(&pt.session));
  test_session=pt_saved;pt_ctl=NULL;
 }
-static void pt_poll(void) { pt.poll_pending=false;hfs_mmap_poll((struct work_struct *)&pt_ctl->poll); }
+/* One poll work run. bu4: a poll reposted after a refused call waits 10 ms
+ * (the retry never spins).
+ */
+static void pt_poll(void)
+{
+ unsigned int refused=pt.refused;
+ pt.poll_pending=false;hfs_mmap_poll((struct work_struct *)&pt_ctl->poll);
+ if(pt.refused!=refused && pt.poll_pending)assert(pt.poll_delay==msecs_to_jiffies(10));
+}
 static void pt_events(void) { pt.events_pending=false;hfs_mmap_events((struct work_struct *)&pt_ctl->events); }
 /* Runs the queued works one at a time, the executor first, until nothing is
  * queued or only a poll beyond the script is (left queued: the worker
- * reposted). Bounded: a worker that keeps queueing aborts.
+ * reposted). Bounded: a worker that keeps queueing aborts. Refused calls
+ * (bu4) are bounded by the script, so they extend the bound.
  */
 static void pt_run(void)
 {
  for(unsigned int runs=0;;runs++){
-  assert(runs<4*PT_MAX);
+  assert(runs<4*PT_MAX+pt.refused);
   if(pt.events_pending)pt_events();
   else if(pt.poll_pending && pt.step<pt.nr_steps)pt_poll();
   else break;
@@ -206,7 +237,7 @@ static void pt_expect(const u64 *after,unsigned int nr_after,const u64 *taken,un
  */
 static void pt_expect_stopped(int err,const char *where)
 {
- char at[64];
+ char at[128];
  pt_settle_stopped();
  snprintf(at,sizeof(at),"error %d, exporter ERROR -, at %s (",err,where);
  assert(pt_ctl->error==err && pt.session.blocked && pt.session.view->phase==HFS_VIEW_FENCED);
@@ -317,10 +348,11 @@ static void pt_wrong_recall(void)
  pt_end();
 }
 /* A transport error stops the worker, on the first poll or after an EVENT:
- * no reply to keep, nothing more sent. -EAGAIN included: today the worker
- * cannot tell hfs_control's pre-admission refusal (no free reserved cell)
- * from an uncertain exchange, so it stops on it too (er4 finding, not
- * changed here).
+ * no reply to keep, nothing more sent. These are uncertain exchanges: the
+ * command was sent, so hfs_control blocked the session. -EAGAIN included
+ * (er4's case, kept): since bu4 the worker tells it from hfs_control's
+ * refusal before sending by the blocked session, and does not retry it.
+ * -ETIMEDOUT and -EHOSTDOWN are the 30 s timeouts of zq3-r29 R29-4.
  */
 static void pt_transport_error(void)
 {
@@ -337,6 +369,75 @@ static void pt_transport_error(void)
  pt_expect(PT_LIST(0),PT_NOTHING);pt_expect_stopped(-ETIMEDOUT,"VIEW_WAIT");
  assert(!pt_ctl->delivered && !pt_ctl->count);
  pt_end();
+}
+/* bu4: hfs_control refuses -EAGAIN before sending while all 16 reserved
+ * cells are busy; the session is not blocked. The worker survives: it polls
+ * again 10 ms later (pt_poll checks the delay) for the same after_sequence,
+ * on the first poll, after an EVENT and after an EMPTY. No fence, no line.
+ */
+static void pt_busy_retry(void)
+{
+ static const struct pt_step steps[]={PT_BUSY(1),PT_EV(1,0x11),PT_BUSY(2),PT_NONE,PT_BUSY(1),PT_EV(2,0x11),PT_NONE};
+ pt_begin(steps,ARRAY_SIZE(steps));pt_run();
+ pt_expect(PT_LIST(0,1,1,2),PT_LIST(1,2));pt_expect_live(2);
+ assert(pt.refused==4);
+ pt_end();
+}
+/* bu4: the retry is bounded. HFS_POLL_BUSY_RETRIES_MAX refusals in a row
+ * are all retried, and a reply starts the count again: the worker stays
+ * live through two such runs. One refusal more in a row stops it for good
+ * with -EAGAIN (view fenced, session blocked), after exactly that many
+ * calls, and its line says the retries were exhausted.
+ */
+static void pt_busy_bounded(void)
+{
+ static const struct pt_step within[]={PT_BUSY(HFS_POLL_BUSY_RETRIES_MAX),PT_EV(1,0x11),
+  PT_BUSY(HFS_POLL_BUSY_RETRIES_MAX),PT_NONE};
+ static const struct pt_step beyond[]={PT_EV(1,0x11),PT_BUSY(HFS_POLL_BUSY_RETRIES_MAX+1)};
+ pt_begin(within,ARRAY_SIZE(within));pt_run();
+ pt_expect(PT_LIST(0,1),PT_LIST(1));pt_expect_live(1);
+ assert(pt.refused==2*HFS_POLL_BUSY_RETRIES_MAX && !pt_ctl->poll_busy);
+ pt_end();
+ pt_begin(beyond,ARRAY_SIZE(beyond));pt_run();
+ pt_expect(PT_LIST(0),PT_LIST(1));pt_expect_stopped(-EAGAIN,"VIEW_WAIT busy retries exhausted");
+ assert(pt.refused==HFS_POLL_BUSY_RETRIES_MAX+1 && pt_ctl->delivered==1 && !pt_ctl->count);
+ pt_end();
+}
+static void pt_hook_block(void) { hfs_session_mark_blocked(&pt.session); }
+static void pt_hook_stop(void);
+/* bu4: no retry while the session is blocked. Here another exchange blocked
+ * it while this VIEW_WAIT was refused -EAGAIN: the worker stops at once
+ * (pt_transport_error has the -EAGAIN of an uncertain VIEW_WAIT itself).
+ * And a refusal while stopping is neither reposted nor an error.
+ */
+static void pt_busy_blocked(void)
+{
+ static const struct pt_step blocked[]={PT_EV(1,0x11),{.kind=PT_REFUSED,.err=-EAGAIN,.hook=pt_hook_block}};
+ static const struct pt_step stopping[]={PT_EV(1,0x11),{.kind=PT_REFUSED,.err=-EAGAIN,.hook=pt_hook_stop}};
+ pt_begin(blocked,ARRAY_SIZE(blocked));pt_run();
+ pt_expect(PT_LIST(0),PT_LIST(1));pt_expect_stopped(-EAGAIN,"VIEW_WAIT");
+ assert(pt.refused==1 && pt_ctl->delivered==1 && !pt_ctl->count);
+ pt_end();
+ pt_begin(stopping,ARRAY_SIZE(stopping));pt_run();
+ assert(!pt.poll_pending && !pt.events_pending);
+ pt_expect(PT_LIST(0),PT_LIST(1));pt_settle_stopped();
+ assert(pt.refused==1 && !pt_ctl->error && !warnings && !pt.session.blocked);
+ pt_end();
+}
+/* bu4: only -EAGAIN is retried. Any other errno hfs_control returns before
+ * sending (the session not blocked) stops the worker at once, as before;
+ * -ETIMEDOUT and -EHOSTDOWN (-110, -112) among them.
+ */
+static void pt_refused_fatal(void)
+{
+ static const int errs[]={-ETIMEDOUT,-EHOSTDOWN,-ENOMEM,-EBUSY,-ESTALE,-EIO};
+ for(unsigned int i=0;i<ARRAY_SIZE(errs);i++) {
+  struct pt_step steps[]={PT_EV(1,0x11),{.kind=PT_REFUSED,.err=errs[i]}};
+  pt_begin(steps,ARRAY_SIZE(steps));pt_run();
+  pt_expect(PT_LIST(0),PT_LIST(1));pt_expect_stopped(errs[i],"VIEW_WAIT");
+  assert(pt.refused==1 && pt_ctl->delivered==1 && !pt_ctl->count);
+  pt_end();
+ }
 }
 /* The poll reposts before the executor acknowledges: three accepted EVENTs
  * wait in the queue; a fourth poll sends nothing and is not reposted until
@@ -425,12 +526,13 @@ static void pt_shutdown(void)
  assert(!pt_ctl->error && !warnings && pt_ctl->completed==1 && pt_ctl->count==1);
  pt_end();
 }
-/* er4: every poll worker case, each on a fresh session and view. */
+/* er4, bu4: every poll worker case, each on a fresh session and view. */
 static void poll_worker_checks(void)
 {
  assert(!hfs_json_parse(pt_domain_text,strlen(pt_domain_text),&pt_domain.json));
  pt_empty_repolls();pt_missed_empty();pt_bad_empty();pt_stale_event();pt_wrong_event();
- pt_wrong_recall();pt_transport_error();pt_full_queue();pt_executor_retry();
+ pt_wrong_recall();pt_transport_error();pt_busy_retry();pt_busy_bounded();pt_busy_blocked();pt_refused_fatal();
+ pt_full_queue();pt_executor_retry();
  pt_race_executor();pt_race_fence();pt_shutdown();
  hfs_json_free(pt_domain.json);pt_domain.json=NULL;
 }

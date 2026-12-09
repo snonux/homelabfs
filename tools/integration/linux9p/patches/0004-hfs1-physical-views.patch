@@ -451,7 +451,7 @@ diff --git a/fs/9p/hfs_view.h b/fs/9p/hfs_view.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_view.h
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,350 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_VIEW_H
 +#define FS_9P_HFS_VIEW_H
@@ -492,6 +492,14 @@ new file mode 100644
 +};
 +
 +#define HFS_MMAP_EVENTS_MAX 3U
++
++/* bu4: the poll worker's retry of a VIEW_WAIT that hfs_control refused
++ * before sending (hfs_mmap_poll_busy, hfs_mmap.c): the delay, which is the
++ * event executor's, and the most retries in a row, about 30 s (one
++ * transport deadline; longer where 10 ms is rounded up to a longer tick).
++ */
++#define HFS_POLL_BUSY_RETRY_MS 10U
++#define HFS_POLL_BUSY_RETRIES_MAX 3000U
 +
 +struct hfs_mmap_control;
 +
@@ -5063,7 +5071,7 @@ diff --git a/fs/9p/hfs_mmap.c b/fs/9p/hfs_mmap.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_mmap.c
-@@ -0,0 +1,2808 @@
+@@ -0,0 +1,2909 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Retained file mappings: physical stopped installation and reserved drains. */
 +#include <linux/mm.h>
@@ -5334,6 +5342,11 @@ new file mode 100644
 +	bool have_recall;
 +	struct hfs_json *last_event;
 +	struct hfs_buf poll_payload;
++	/* bu4: VIEW_WAITs in a row that hfs_control refused before sending
++	 * (hfs_mmap_poll_busy). Only the poll work writes it; poll_queue has
++	 * max_active 1, so it runs one item at a time.
++	 */
++	u32 poll_busy;
 +	struct hfs_buf ack;
 +	struct hfs_buf last_ack;
 +	void *credit;
@@ -5844,61 +5857,115 @@ new file mode 100644
 +	}
 +}
 +
-+static void hfs_mmap_poll(struct work_struct *work)
++/* bu4: a VIEW_WAIT that hfs_control refused before sending is retried.
++ *
++ * hfs_control returns -EAGAIN before it sends when all 16 reserved cells
++ * (64 to 79) of the session are busy. Nothing was issued and the session is
++ * not blocked, but the poll worker used to stop for good on it (view
++ * fenced, session blocked; er4's finding). The event executor already
++ * retries that refusal of its ACK.
++ *
++ * The rule:
++ * - Only -EAGAIN while session->blocked is clear is retried. A VIEW_WAIT
++ *   that was sent and failed is an uncertain exchange, and hfs_control
++ *   blocks the session before it returns. So -EAGAIN on an unblocked
++ *   session means nothing was sent: asking again for the same
++ *   after_sequence cannot duplicate or lose an event.
++ * - Never while the session is blocked, whoever blocked it.
++ * - The poll is reposted after HFS_POLL_BUSY_RETRY_MS, the executor's
++ *   retry delay and the poll's own delay after EMPTY.
++ * - At most HFS_POLL_BUSY_RETRIES_MAX retries in a row (hfs_view.h): about
++ *   30 s, and more where a 10 ms delayed work is rounded up to a longer
++ *   tick or the worker is scheduled late. The executor's retry has no
++ *   bound; this one has. 30 s is the transport's deadline: each exchange
++ *   that holds a reserved cell ends within it, and then frees the cell or
++ *   blocks the session, so the 16 holders that caused the first refusal are
++ *   gone by then. That is no guarantee of a free cell: the poll takes no
++ *   turn among the reserved callers, so with more than 16 of them others
++ *   can take every freed cell and the poll can starve past the bound. It
++ *   then stops as it did before bu4. Any other outcome of hfs_control (a
++ *   reply or another error) starts the count again.
++ * - One more refusal is fatal as before, and *step tells hfs_mmap_fail's
++ *   line that the retries were exhausted.
++ * - Every other error stays fatal at once, the 30 s timeouts of zq3-r29
++ *   R29-4 (-ETIMEDOUT, -EHOSTDOWN) included.
++ *
++ * Returns true when err was a refusal that is retried (the poll is
++ * reposted unless the worker is stopping); the caller then just returns.
++ */
++static bool hfs_mmap_poll_busy(struct hfs_mmap_control *control, int err,
++			       const char **step)
 +{
-+	struct hfs_mmap_control *control = container_of(to_delayed_work(work),
-+						       struct hfs_mmap_control, poll);
++	if (err != -EAGAIN || READ_ONCE(control->view->session->blocked)) {
++		control->poll_busy = 0;
++		return false;
++	}
++	if (control->poll_busy >= HFS_POLL_BUSY_RETRIES_MAX) {
++		*step = "VIEW_WAIT busy retries exhausted";
++		return false;
++	}
++	control->poll_busy++;
++	if (!READ_ONCE(control->stopping))
++		queue_delayed_work(control->poll_queue, &control->poll,
++				   msecs_to_jiffies(HFS_POLL_BUSY_RETRY_MS));
++	return true;
++}
++
++/* The poll worker's one exchange: a reserved VIEW_WAIT for the events after
++ * sequence `after` (bu4 review: split from hfs_mmap_poll, unchanged).
++ * Returns 0 with *reply, a negative errno, or 1 when hfs_control refused it
++ * before sending and it is retried (hfs_mmap_poll_busy; nothing more to do).
++ */
++static int hfs_mmap_poll_send(struct hfs_mmap_control *control, u64 after,
++			      struct hfs_json **reply, const char **step)
++{
 +	struct hfs_session *session = control->view->session;
 +	struct hfs_buf *payload = &control->poll_payload;
-+	struct hfs_json *reply = NULL;
-+	unsigned long flags;
-+	uuid_t recall;
-+	u64 after, sequence;
-+	char status[24] = "";
-+	int body, event, err;
++	int err;
 +
-+	if (READ_ONCE(control->stopping) || READ_ONCE(control->error))
-+		return;
-+	spin_lock_irqsave(&control->lock, flags);
-+	if (control->count == ARRAY_SIZE(control->pending)) {
-+		spin_unlock_irqrestore(&control->lock, flags);
-+		return;
-+	}
-+	after = control->delivered;
-+	spin_unlock_irqrestore(&control->lock, flags);
 +	payload->len = 0;
 +	payload->error = 0;
 +	hfs_buf_printf(payload, "{\"after_sequence\":%llu,\"domain\":", after);
 +	hfs_cap_write(payload, session->domain);
 +	hfs_buf_literal(payload, "}");
-+	err = payload->error ?: hfs_control(session, "VIEW_WAIT", payload, true, &reply);
-+	if (err)
-+		goto failed;
-+	body = hfs_json_field(reply, 0, "payload");
-+	event = hfs_json_field(reply, body, "event");
-+	if (hfs_json_exact(reply, body, "event,status")) {
-+		err = -EPROTO;
-+		goto failed;
-+	}
++	if (payload->error)
++		return payload->error;
++	err = hfs_control(session, "VIEW_WAIT", payload, true, reply);
++	return hfs_mmap_poll_busy(control, err, step) ? 1 : err;
++}
++
++/* Takes the host's reply to a VIEW_WAIT sent after sequence `after` (bu4
++ * review: split from hfs_mmap_poll, unchanged). EMPTY is freed and the poll
++ * reposted after 10 ms. An EVENT that passes hfs_mmap_event_check and is
++ * newer than `after` is queued for the executor, delivered moves to it and
++ * both works are reposted. Anything else is a negative errno, and the reply
++ * stays the caller's.
++ */
++static int hfs_mmap_poll_take(struct hfs_mmap_control *control, struct hfs_json *reply,
++			      u64 after)
++{
++	int body = hfs_json_field(reply, 0, "payload");
++	int event = hfs_json_field(reply, body, "event");
++	unsigned long flags;
++	uuid_t recall;
++	u64 sequence;
++	int err;
++
++	if (hfs_json_exact(reply, body, "event,status"))
++		return -EPROTO;
 +	if (hfs_json_is(reply, hfs_json_field(reply, body, "status"), "\"EMPTY\"")) {
-+		if (!hfs_json_is(reply, event, "null")) {
-+			err = -EPROTO;
-+			goto failed;
-+		}
++		if (!hfs_json_is(reply, event, "null"))
++			return -EPROTO;
 +		hfs_json_free(reply);
 +		if (!READ_ONCE(control->stopping))
 +			queue_delayed_work(control->poll_queue, &control->poll, msecs_to_jiffies(10));
-+		return;
++		return 0;
 +	}
-+	if (!hfs_json_is(reply, hfs_json_field(reply, body, "status"), "\"EVENT\"")) {
-+		err = -EPROTO;
-+		goto failed;
-+	}
++	if (!hfs_json_is(reply, hfs_json_field(reply, body, "status"), "\"EVENT\""))
++		return -EPROTO;
 +	err = hfs_mmap_event_check(control->view, reply, event, &sequence, &recall);
-+	if (err || sequence <= after) {
-+		err = err ?: -ESTALE;
-+		goto failed;
-+	}
++	if (err || sequence <= after)
++		return err ?: -ESTALE;
 +	spin_lock_irqsave(&control->lock, flags);
 +	control->pending[(control->head + control->count) % ARRAY_SIZE(control->pending)] = reply;
 +	control->count++;
@@ -5909,9 +5976,20 @@ new file mode 100644
 +		queue_delayed_work(control->poll_queue, &control->poll, 0);
 +		queue_delayed_work(control->event_queue, &control->events, 0);
 +	}
-+	return;
-+failed:
-+	/* The canonical unexpected response remains retained for inspection. */
++	return 0;
++}
++
++/* The poll worker stops for good with err at step (bu4 review: split from
++ * hfs_mmap_poll, unchanged). A refused reply, if there is one, remains
++ * retained in the queue for inspection; the executor never takes it, since
++ * hfs_mmap_fail records the error.
++ */
++static void hfs_mmap_poll_failed(struct hfs_mmap_control *control, struct hfs_json *reply,
++				 int err, const char *step)
++{
++	unsigned long flags;
++	char status[24] = "";
++
 +	if (reply) {
 +		hfs_mmap_word(reply, hfs_json_field(reply, hfs_json_field(reply, 0, "payload"),
 +						    "status"), status, sizeof(status));
@@ -5921,7 +5999,38 @@ new file mode 100644
 +		spin_unlock_irqrestore(&control->lock, flags);
 +	}
 +	hfs_mmap_fail(control, err,
-+		      &(struct hfs_mmap_where){ .step = "VIEW_WAIT", .status = status });
++		      &(struct hfs_mmap_where){ .step = step, .status = status });
++}
++
++/* The poll work: one VIEW_WAIT per run, unless the worker stopped or the
++ * event queue is full (the executor reposts the poll when it takes one).
++ */
++static void hfs_mmap_poll(struct work_struct *work)
++{
++	struct hfs_mmap_control *control = container_of(to_delayed_work(work),
++						       struct hfs_mmap_control, poll);
++	struct hfs_json *reply = NULL;
++	const char *step = "VIEW_WAIT";
++	unsigned long flags;
++	u64 after;
++	int err;
++
++	if (READ_ONCE(control->stopping) || READ_ONCE(control->error))
++		return;
++	spin_lock_irqsave(&control->lock, flags);
++	if (control->count == ARRAY_SIZE(control->pending)) {
++		spin_unlock_irqrestore(&control->lock, flags);
++		return;
++	}
++	after = control->delivered;
++	spin_unlock_irqrestore(&control->lock, flags);
++	err = hfs_mmap_poll_send(control, after, &reply, &step);
++	if (err > 0)
++		return; /* bu4: refused before sending, retried */
++	if (!err)
++		err = hfs_mmap_poll_take(control, reply, after);
++	if (err)
++		hfs_mmap_poll_failed(control, reply, err, step);
 +}
 +
 +static void hfs_mmap_pressure_work(struct work_struct *work);
