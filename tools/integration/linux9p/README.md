@@ -4904,7 +4904,13 @@ harness cpus: pinned to 1-2 (least busy CPUs on distinct cores, from 0-7 over 1.
 
 `HFS_HARNESS_CPUS=<CPU list>` skips the sample and pins to that list, if
 every CPU in it is allowed; otherwise run.py stops. `HFS_HARNESS_CPUS=0-1`
-restores the old pinning. `-race`, `GOMAXPROCS=2`, the 1 s window, the
+restores the old pinning. The list need not name two CPUs: one CPU or more
+than two are accepted and pinned to as given, while `GOMAXPROCS` stays 2.
+An empty value (`HFS_HARNESS_CPUS=`) is not "unset": it is a bad CPU list
+and run.py stops. If no CPU's counters advanced during the sample, the
+choice falls back to the lowest allowed CPU numbers and the log line ends
+`; load unknown: no CPU counters advanced` (bv4).
+`-race`, `GOMAXPROCS=2`, the 1 s window, the
 attempt limit and cr4's CPU timeline lines are unchanged. The timeline
 reads the allowed CPUs from `/proc/self/status`, so it follows the choice.
 

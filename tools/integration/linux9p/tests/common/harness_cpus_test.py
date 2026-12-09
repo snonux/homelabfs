@@ -159,6 +159,59 @@ class PickTests(unittest.TestCase):
         self.assertEqual(choice["cpus"], [1, 3])
         self.assertEqual(choice["candidates"], "0-1,3")
 
+    def test_pick_keeps_to_an_affinity_narrower_than_the_online_set(self):
+        # All of 0-7 are online and 0-3 are idle, but the process may only
+        # run on 4-6, where 4 is busy: the choice must stay inside 4-6.
+        first = {cpu: (0, 0) for cpu in range(8)}
+        second = {cpu: (0, 100) for cpu in range(8)}
+        second.update({4: (100, 0)})
+        roots = FakeRoots("0-7", LAPTOP_CORES, [first, second])
+        self.addCleanup(roots.close)
+        choice = harness_cpus.pick_cpus(
+            {4, 5, 6}, env={}, proc_root=roots.proc, sys_root=roots.sys,
+            sleep=lambda _: roots.write_stat())
+        self.assertEqual(choice["cpus"], [5, 6])
+        self.assertEqual(choice["candidates"], "4-6")
+
+    def test_pick_says_the_load_is_unknown_when_no_counter_advanced(self):
+        # Both samples are equal, so no CPU has a busy figure: the choice
+        # falls back to the lowest numbers and the log line must say why.
+        same = {cpu: (10, 90) for cpu in range(8)}
+        roots = FakeRoots("0-7", LAPTOP_CORES, [same, same])
+        self.addCleanup(roots.close)
+        choice = harness_cpus.pick_cpus(
+            set(range(8)), env={}, proc_root=roots.proc, sys_root=roots.sys,
+            sleep=lambda _: roots.write_stat())
+        self.assertEqual(choice["cpus"], [0, 1])
+        self.assertEqual(
+            harness_cpus.describe(choice),
+            "harness cpus: pinned to 0-1 (least busy CPUs on distinct cores, "
+            "from 0-7 over 1.0 s); load unknown: no CPU counters advanced")
+
+    def test_describe_override_does_not_claim_an_unknown_load(self):
+        # No sample was taken under the override, so nothing is said of load.
+        choice = dict(cpus=[0, 1], rule="HFS_HARNESS_CPUS=0-1", candidates="0-7",
+                      sample_seconds=0.0, busy_percent={}, core_busy_percent={})
+        self.assertEqual(harness_cpus.describe(choice),
+                         "harness cpus: pinned to 0-1 (HFS_HARNESS_CPUS=0-1, from 0-7)")
+
+    def test_pick_override_accepts_one_cpu_or_more_than_two(self):
+        roots = FakeRoots("0-7", LAPTOP_CORES, [{}])
+        self.addCleanup(roots.close)
+        for override, cpus in [("3", [3]), ("0-2,5", [0, 1, 2, 5])]:
+            with self.subTest(override=override):
+                choice = harness_cpus.pick_cpus(
+                    set(range(8)), env={"HFS_HARNESS_CPUS": override},
+                    proc_root=roots.proc, sys_root=roots.sys)
+                self.assertEqual(choice["cpus"], cpus)
+
+    def test_pick_empty_override_is_refused(self):
+        roots = FakeRoots("0-7", LAPTOP_CORES, [{}])
+        self.addCleanup(roots.close)
+        with self.assertRaises(ValueError):
+            harness_cpus.pick_cpus(set(range(8)), env={"HFS_HARNESS_CPUS": ""},
+                                   proc_root=roots.proc, sys_root=roots.sys)
+
     def test_pick_override_skips_the_sample(self):
         roots = FakeRoots("0-7", LAPTOP_CORES, [{}])
         self.addCleanup(roots.close)
