@@ -4654,7 +4654,10 @@ Every case uses a fresh session and view, and every run is bounded.
   VIEW_WAIT.
 - A transport error (-ETIMEDOUT, -EHOSTDOWN, -EPROTO, -ESTALE, -EIO,
   -EAGAIN), on the first poll or after an EVENT, stops the worker. Nothing
-  is retained and nothing more is sent.
+  is retained and nothing more is sent. Since `bu4` the fixture blocks the
+  session for these, as the real `hfs_control` does after an uncertain
+  exchange; the -EAGAIN refused before sending is a separate case (see
+  `bu4` below).
 - With three accepted events queued, the fourth poll sends nothing and is
   reposted only when the executor takes one.
 - The executor retries a busy event (-EAGAIN, then -EBUSY) and takes it
@@ -4696,11 +4699,96 @@ after 10 ms. The worker cannot tell this refusal from an uncertain
 exchange, which `hfs_control` has already blocked. A retry could be
 limited to an unblocked session. That case is pinned as today's behaviour
 and needs a decision. Reaching it needs 16 reserved commands in flight in
-one session, which no lab run has shown.
+one session, which no lab run has shown. (Decided and changed in `bu4`,
+next section.)
 
 **Not covered:** the real `hfs_mmap_process`, which a fixture replaces, and
 the transport's cell and hash matching, which belongs to the `transport`
 suite. The real kernel workqueues, scheduling and lib9p are not run.
+
+## The poll worker retries a VIEW_WAIT refused before sending (`bu4`)
+
+er4's finding, fixed. `hfs_control` returns -EAGAIN before it sends when all
+16 reserved cells (64 to 79) of the session are busy. Nothing was sent and
+the session is not blocked, but `hfs_mmap_poll` stopped for good on it:
+view fenced, session blocked.
+
+**The rule** (`hfs_mmap_poll_busy`, patch 0004):
+
+- **What is retried.** Only -EAGAIN from `hfs_control` while
+  `session->blocked` is clear. A VIEW_WAIT that was sent and failed is an
+  uncertain exchange, and `hfs_control` blocks the session before it
+  returns. So -EAGAIN on an unblocked session means nothing was sent, and
+  asking again cannot duplicate or lose an event (after_sequence is
+  unchanged).
+- **Never while blocked.** A blocked session gets no retry, whether this
+  VIEW_WAIT or another exchange blocked it.
+- **Delay.** `HFS_POLL_BUSY_RETRY_MS`, 10 ms: the event executor's retry
+  delay and the poll's own delay after EMPTY.
+- **Bound.** `HFS_POLL_BUSY_RETRIES_MAX`, 3000 retries in a row, so at
+  least 30 s. The event executor's retry has no bound; this one has,
+  because a full set of reserved cells cannot outlast it on a healthy
+  session: each exchange that holds a cell ends within the transport's 30 s
+  deadline, and then frees the cell or blocks the session. Any other
+  outcome of `hfs_control` (a reply or another error) starts the count
+  again.
+- **At the bound.** One more refusal stops the worker as before (-EAGAIN,
+  view fenced, session blocked). Its line names the step
+  `VIEW_WAIT busy retries exhausted` in place of `VIEW_WAIT`:
+
+  ```text
+  9p-hfs: session <uuid> view control worker stopped, error -11, exporter ERROR -, at VIEW_WAIT busy retries exhausted (event -, ack -, host status -, view phase LIVE, recall -); later operations on this mount fail
+  ```
+
+- **Everything else is fatal at once, as before.** That includes the 30 s
+  timeouts of zq3-r29 R29-4 (-110, -112), sent or not.
+- `stopping` ends the retry like every other repost.
+
+**Red first** (unchanged kernel source, new cases): `view --pressure` failed
+in `pt_busy_retry`: the worker stopped with `error -11 ... at VIEW_WAIT` on
+the first refusal, then `er4: sent 0 (after), taken 0 ()`.
+
+**Tests** (`view --pressure`, `tests/pressure/poll.c`). The fixture
+`hfs_control` now fails in the real one's two ways: `PT_ERROR` is an
+uncertain exchange (sent, session blocked), `PT_REFUSED` a refusal before
+sending (nothing recorded as sent, session untouched).
+
+- `pt_busy_retry`: refusals on the first poll, after an EVENT and after an
+  EMPTY. The worker survives without fence or log line, reposts after
+  10 ms, asks after the same sequence, and takes each event once.
+- `pt_busy_bounded`: 3000 refusals, a reply, and 3000 more leave the worker
+  live (the count starts again). 3001 in a row stop it with the line
+  above, after exactly 3001 calls.
+- `pt_busy_blocked`: a refusal while another exchange blocked the session
+  stops the worker at once. A refusal while `stopping` is neither reposted
+  nor an error.
+- `pt_transport_error` (er4's -EAGAIN case, kept): the -EAGAIN of an
+  uncertain VIEW_WAIT stops the worker at once.
+- `pt_refused_fatal`: -ETIMEDOUT, -EHOSTDOWN, -ENOMEM, -EBUSY, -ESTALE and
+  -EIO returned before sending, on an unblocked session, each stop the
+  worker at once.
+
+**Mutants** of `hfs_mmap_poll_busy`, each run once in a prepared tree and
+each failing `view --pressure`:
+
+| Mutation | Failing case |
+| --- | --- |
+| No `session->blocked` check | `pt_transport_error` (-EAGAIN) |
+| Bound off by one (`>` for `>=`) | `pt_busy_bounded` |
+| Count never started again | `pt_busy_bounded`: `busy retries exhausted` after the reply |
+
+The tree was restored afterwards (byte-identical to a fresh one).
+
+**Proof.** The series was regenerated with `export.py --task bu4` (only
+0004 changes: `hfs_mmap.c`). A fresh `prepare.py` tree applies it with fuzz
+zero. On that tree `view` and `view --pressure` pass, each with and without
+`--sanitize`; `build.py --module-objects` compiles `fs/9p/` and `net/9p/`
+in both passes without a warning; `test_build.py` passes (31).
+
+**Not covered:** as for er4. The real `hfs_control` and its cell table are
+a fixture here, so no test fills 16 real reserved cells, and no lab run has
+shown the refusal. `controlled_provider` was not run (`struct hfs_session`
+is unchanged). No Go change.
 
 ## Why `provider` misses the 1 s window with the poll worker on (`cr4`)
 
