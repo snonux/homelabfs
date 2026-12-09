@@ -26,6 +26,7 @@ here=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(here.parent/'common'))
 from runner_process import process_running, finish_process_group
+from harness_cpus import pin_harness
 repo=here.parents[4]
 budget=a.budget_root.resolve(strict=True)
 out=a.output.absolute()
@@ -35,7 +36,9 @@ source=a.source.resolve(strict=True)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 short=Path(tempfile.mkdtemp(prefix='hfs04kernel-',dir='/tmp'))
 env=dict(os.environ,TMPDIR=str(short),GOTMPDIR=str(short),HFS_CONTROLLED_TEST_ROOT=str(short),GOMAXPROCS='2',GOMEMLIMIT='256MiB',GOGC='50',GOFLAGS='-p=1',HFS_MAPPED_CONSUMER=str(out/'build/consumer'))
-os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:2])
+# bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+# not the first two, which every harness used to share; see harness_cpus.py.
+pin_harness(out)
 # Include retained temporary outputs from every earlier task-owned stage.
 owned_roots = {budget, short}
 for prior in budget.glob('*/receipt.json'):
@@ -96,7 +99,7 @@ def run(name,argv):
     (out/'source-binding-after.json').write_text(json.dumps(after,indent=2)+'\n')
     if after!=frozen_binding:raise SystemExit('consumed inputs changed during stage')
     if code or reason:raise SystemExit('failed stage preserved: '+str(out))
-inputs=[here.parent/'common/runner_process.py',here/'build.py',here/'consumer.c',here/'compat.h',a.fixture.resolve(strict=True),*sorted((source/'fs/9p').rglob('*')),source/'net/9p/trans_virtio.c',source/'drivers/char/random.c',source/'include/linux/random.h',source/'include/net/9p/client.h']
+inputs=[here.parent/'common/runner_process.py',here.parent/'common/harness_cpus.py',here/'build.py',here/'consumer.c',here/'compat.h',a.fixture.resolve(strict=True),*sorted((source/'fs/9p').rglob('*')),source/'net/9p/trans_virtio.c',source/'drivers/char/random.c',source/'include/linux/random.h',source/'include/net/9p/client.h']
 frozen_binding={str(path):digest(path) for path in inputs if path.is_file()}
 (out/'source-binding.json').write_text(json.dumps(frozen_binding,indent=2)+'\n')
 public=json.loads(a.fixture.read_bytes())['operator_public_key']

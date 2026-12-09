@@ -10,6 +10,7 @@ from pathlib import Path
 import resource
 import signal
 import subprocess
+import sys
 import time
 
 
@@ -362,8 +363,13 @@ def main():
     resource.setrlimit(resource.RLIMIT_CPU, (120, 120))
     result = {'source': hashes, 'commands': [], 'scope':
               'actual production C; kernel primitives mocked; no VFS/PTE execution'}
-    cpus = sorted(os.sched_getaffinity(0))[:2]
-    os.sched_setaffinity(0, cpus)
+    # bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+    # not the first two, which every harness used to share. The result's
+    # 'affinity' is still the list of CPUs pinned to.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(here.parent / 'common'))
+    from harness_cpus import pin_harness
+    cpus = pin_harness(args.output)['cpus']
     result['affinity'] = cpus
     for index, cmd in enumerate((command, [str(args.output / 'view-test')])):
         started = time.monotonic()

@@ -15,13 +15,20 @@ HFS_HARNESS_CPUS (a kernel CPU list such as "0-1") overrides the choice;
 
 choose_cpus is pure; the readers take their /proc and /sys roots and
 pick_cpus takes its sleep, so the tests use fake trees.
+
+bv4: every runner under tests/ that pins calls pin_harness, which chooses,
+pins, writes harness-cpus.json and prints the log line. No runner sets the
+affinity itself any more (harness_cpus_test.py scans for that).
 """
+import json
 import os
 from pathlib import Path
 import time
 
 OVERRIDE = "HFS_HARNESS_CPUS"
 RULE = "least busy CPUs on distinct cores"
+NO_CHOICE = "every allowed CPU"  # no more candidates than CPUs wanted
+RECORD = "harness-cpus.json"  # the choice, in the runner's output directory
 UNKNOWN_BUSY = 1.0  # a CPU without a load figure is treated as saturated
 
 
@@ -149,8 +156,14 @@ def pick_cpus(affinity, env=os.environ, proc_root="/proc", sys_root="/sys",
         candidates = set(affinity)
     cores = read_cores(sys_root, candidates)
     override = env.get(OVERRIDE)
-    busy, seconds = {}, 0.0
-    if override is None:
+    busy, seconds, rule = {}, 0.0, RULE
+    if override is not None:
+        rule = f"{OVERRIDE}={override.strip()}"
+    elif len(candidates) <= count:
+        # Nothing to choose (bv4): a build.py started by an already pinned
+        # run.py inherits its CPUs, and a sample would only cost time.
+        rule = NO_CHOICE
+    else:
         before = read_stat(proc_root)
         sleep(sample)
         busy, seconds = busy_between(before, read_stat(proc_root)), sample
@@ -164,10 +177,35 @@ def pick_cpus(affinity, env=os.environ, proc_root="/proc", sys_root="/sys",
         return sum(busy.get(m, UNKNOWN_BUSY) for m in members) / len(members)
 
     return dict(
-        cpus=cpus, rule=RULE if override is None else f"{OVERRIDE}={override.strip()}",
-        candidates=format_cpu_list(candidates), sample_seconds=seconds,
+        cpus=cpus, rule=rule, candidates=format_cpu_list(candidates), sample_seconds=seconds,
         busy_percent={str(c): percent(busy[c]) for c in cpus if c in busy},
         core_busy_percent={str(c): percent(core_mean(c)) for c in cpus} if busy else {})
+
+
+def pin_harness(output=None, getaffinity=None, setaffinity=None, log=None, **pick):
+    """Pin this process to the chosen CPUs and record the choice (bv4).
+
+    The one call every runner under tests/ pins through, so none of them
+    carries its own rule: harness_cpus_test.py fails if a script there
+    touches the affinity itself. Children inherit the affinity.
+
+    output: an existing directory that gets harness-cpus.json; None writes
+    no file (the build.py helpers, whose output directory is a build
+    product). The describe() line goes to log, by default stdout. pick is
+    passed to pick_cpus (env, proc_root, sys_root, sample, sleep, count);
+    getaffinity and setaffinity default to os.sched_*affinity and exist for
+    the tests. A bad HFS_HARNESS_CPUS raises ValueError before anything is
+    pinned. Returns the choice dict.
+    """
+    choice = pick_cpus((getaffinity or os.sched_getaffinity)(0), **pick)
+    (setaffinity or os.sched_setaffinity)(0, choice["cpus"])
+    if output is not None:
+        (Path(output) / RECORD).write_text(json.dumps(choice, indent=2) + "\n")
+    if log is None:
+        print(describe(choice), flush=True)
+    else:
+        log(describe(choice))
+    return choice
 
 
 def describe(choice):

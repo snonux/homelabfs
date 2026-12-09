@@ -5,7 +5,9 @@
 Nothing here pins this process or reads the real /proc/stat: every reader
 gets a temporary root and pick_cpus gets a fake sleep.
 """
+import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -234,6 +236,160 @@ class PickTests(unittest.TestCase):
             harness_cpus.describe(choice),
             "harness cpus: pinned to 2-3 (least busy CPUs on distinct cores, "
             "from 0-7 over 1.0 s); busy % cpu2 0.0 (core 3.3), cpu3 1.5 (core 1.5)")
+
+
+class FakeProcess:
+    """A process affinity that pin_harness reads and sets, instead of ours."""
+
+    def __init__(self, allowed):
+        self.allowed, self.pinned = set(allowed), []
+
+    def getaffinity(self, pid):
+        return set(self.allowed)
+
+    def setaffinity(self, pid, cpus):
+        self.pinned.append((pid, list(cpus)))
+        self.allowed = set(cpus)
+
+
+class PinTests(unittest.TestCase):
+    """pin_harness is the one call every runner under tests/ pins through (bv4)."""
+
+    def busy_zero_and_one(self):
+        # The cr4 case on fake /proc and /sys: CPUs 0-1 saturated, 2-7 idle.
+        first = {cpu: (0, 0) for cpu in range(8)}
+        second = {cpu: (0, 100) for cpu in range(8)}
+        second.update({0: (100, 0), 1: (100, 0)})
+        roots = FakeRoots("0-7", LAPTOP_CORES, [first, second])
+        self.addCleanup(roots.close)
+        return roots
+
+    def test_pin_avoids_cpus_zero_and_one_when_they_are_busiest(self):
+        roots, process, lines = self.busy_zero_and_one(), FakeProcess(range(8)), []
+        output = Path(roots.dir.name) / "out"
+        output.mkdir()
+        choice = harness_cpus.pin_harness(
+            output, getaffinity=process.getaffinity, setaffinity=process.setaffinity,
+            log=lines.append, env={}, proc_root=roots.proc, sys_root=roots.sys,
+            sleep=lambda _: roots.write_stat())
+        self.assertEqual(process.pinned, [(0, [2, 3])])
+        self.assertEqual(choice["cpus"], [2, 3])
+        self.assertEqual(json.loads((output / "harness-cpus.json").read_text()), choice)
+        self.assertEqual(lines, [
+            "harness cpus: pinned to 2-3 (least busy CPUs on distinct cores, "
+            "from 0-7 over 1.0 s); busy % cpu2 0.0 (core 0.0), cpu3 0.0 (core 0.0)"])
+
+    def test_pin_without_an_output_directory_only_logs(self):
+        roots, process, lines = self.busy_zero_and_one(), FakeProcess(range(8)), []
+        harness_cpus.pin_harness(
+            getaffinity=process.getaffinity, setaffinity=process.setaffinity,
+            log=lines.append, env={}, proc_root=roots.proc, sys_root=roots.sys,
+            sleep=lambda _: roots.write_stat())
+        self.assertEqual(process.pinned, [(0, [2, 3])])
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(sorted(p.name for p in Path(roots.dir.name).iterdir()),
+                         ["proc", "sys"])
+
+    def test_pin_honours_the_override(self):
+        roots, process, lines = self.busy_zero_and_one(), FakeProcess(range(8)), []
+        harness_cpus.pin_harness(
+            getaffinity=process.getaffinity, setaffinity=process.setaffinity,
+            log=lines.append, env={"HFS_HARNESS_CPUS": "0-1"},
+            proc_root=roots.proc, sys_root=roots.sys)
+        self.assertEqual(process.pinned, [(0, [0, 1])])
+        self.assertEqual(lines, ["harness cpus: pinned to 0-1 (HFS_HARNESS_CPUS=0-1, from 0-7)"])
+
+    def test_pin_refuses_a_bad_override_before_pinning(self):
+        roots, process = self.busy_zero_and_one(), FakeProcess(range(4))
+        with self.assertRaises(ValueError):
+            harness_cpus.pin_harness(
+                getaffinity=process.getaffinity, setaffinity=process.setaffinity,
+                log=lambda _: None, env={"HFS_HARNESS_CPUS": "6"},
+                proc_root=roots.proc, sys_root=roots.sys)
+        self.assertEqual(process.pinned, [])
+
+    def test_already_pinned_child_keeps_its_cpus_without_a_sample(self):
+        # run.py pinned to 2-3; the build.py it starts inherits that and has
+        # nothing to choose, so it must not spend another sample.
+        roots, process, lines = self.busy_zero_and_one(), FakeProcess({2, 3}), []
+
+        def no_sleep(_):
+            raise AssertionError("nothing to choose: must not sample")
+
+        harness_cpus.pin_harness(
+            getaffinity=process.getaffinity, setaffinity=process.setaffinity,
+            log=lines.append, env={}, proc_root=roots.proc, sys_root=roots.sys,
+            sleep=no_sleep)
+        self.assertEqual(process.pinned, [(0, [2, 3])])
+        self.assertEqual(lines, ["harness cpus: pinned to 2-3 (every allowed CPU, from 2-3)"])
+
+
+# Every script under tests/ that pins its process. Each must still pin, and
+# only through harness_cpus.pin_harness.
+PINNING_RUNNERS = (
+    "capture/run.py",
+    "controlled/build.py",
+    "controlled/run.py",
+    "controlled_crypto/run.py",
+    "controlled_provider/run.py",
+    "controlled_received/compile_run.py",
+    "controlled_received/kernel_run.py",
+    "controlled_received/policy_run.py",
+    "controlled_received/run.py",
+    "dirty/host_codec.py",
+    "dirty/run.py",
+    "huge/run.py",
+    "mapped/build.py",
+    "mapped/run.py",
+    "reclaim/run.py",
+    "requests/run.py",
+    "root/capture.py",
+    "root/run.py",
+    "view/run.py",
+)
+# Ways to set CPU affinity without harness_cpus. "affinity(" also catches
+# sched_getaffinity: a runner has no reason to read the affinity itself.
+DIRECT_PINNING = re.compile(
+    r"affinity\s*\(|\btaskset\b|\bnumactl\b|\bcpuset\b|AllowedCPUs|\bchrt\b")
+
+
+class RunnerPinningTests(unittest.TestCase):
+    """No script under tests/ may pin CPUs except through harness_cpus (bv4)."""
+
+    tests_dir = Path(__file__).resolve().parents[1]
+    own = {Path(__file__).resolve(), Path(harness_cpus.__file__).resolve()}
+
+    def scripts(self):
+        found = [p for p in sorted(self.tests_dir.rglob("*"))
+                 if p.is_file() and p.suffix in (".py", ".sh") and p.resolve() not in self.own]
+        self.assertGreater(len(found), 30)  # the scan really saw tests/
+        return found
+
+    def test_no_runner_pins_cpus_itself(self):
+        direct = {}
+        for path in self.scripts():
+            hits = [f"{number}: {line.strip()[:80]}" for number, line
+                    in enumerate(path.read_text().splitlines(), 1)
+                    if DIRECT_PINNING.search(line)]
+            if hits:
+                direct[str(path.relative_to(self.tests_dir))] = hits
+        self.assertEqual(direct, {}, "pin through harness_cpus.pin_harness instead")
+
+    def test_the_pinning_runners_are_exactly_those_calling_pin_harness(self):
+        calling = tuple(str(p.relative_to(self.tests_dir)) for p in self.scripts()
+                        if re.search(r"\bpin_harness\s*\(", p.read_text()))
+        self.assertEqual(calling, PINNING_RUNNERS)
+
+    def test_the_scan_catches_direct_pinning(self):
+        for line in ["os.sched_setaffinity(0, cpus)", "os.sched_setaffinity (0,cpus)",
+                     "cpus=sorted(os.sched_getaffinity(0))[:2]", "['taskset','-c','0-1']",
+                     "psutil.Process().cpu_affinity([0, 1])"]:
+            with self.subTest(line=line):
+                self.assertTrue(DIRECT_PINNING.search(line))
+        for line in ["'affinity':cpus,", "result['affinity'] = cpus",
+                     "cpus = pin_harness(args.output)['cpus']"]:
+            with self.subTest(line=line):
+                self.assertFalse(DIRECT_PINNING.search(line))
 
 
 if __name__ == "__main__":

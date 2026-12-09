@@ -13,8 +13,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
-p = argparse.ArgumentParser(description=__doc__)
+p =argparse.ArgumentParser(description=__doc__)
 p.add_argument('--source', type=Path, required=True)
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--sanitize', action='store_true')
@@ -22,8 +23,14 @@ p.add_argument('--sanitize', action='store_true')
 # branch removed), for the old-host refusal case (HFS_CONTROLLED_ABANDON=old).
 p.add_argument('--old-exporter', action='store_true')
 a = p.parse_args()
-os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
 here = Path(__file__).resolve().parent
+# bv4: pin through harness_cpus. Started by run.py this inherits its two
+# CPUs and keeps them without a sample; run alone it picks the least busy.
+# No harness-cpus.json here: the output directory is the build product.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(here.parent / 'common'))
+from harness_cpus import pin_harness  # noqa: E402
+pin_harness()
 repo = here.parents[4]
 src = a.source.resolve(strict=True)
 out = a.output.absolute()

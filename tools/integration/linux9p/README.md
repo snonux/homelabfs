@@ -5060,9 +5060,10 @@ clamps each delta at 0, and the GC share too.
   refused outside the allowed set or malformed), list parsing, and the
   sample delta on fake `/proc` and `/sys` trees. Run them with
   `python3 tools/integration/linux9p/tests/common/harness_cpus_test.py`.
-  `TestControlledReceivedCPUSinceClamps` needs no consumer; run it with an
+  `TestControlledReceivedCPUSinceClamps` needs no consumer; it runs with an
   overlay that maps `host_test.go.txt` to
-  `internal/controlledruntime/c6_actual_received_test.go`.
+  `internal/controlledruntime/c6_actual_received_test.go`, which
+  `cpu_since_test.py` does since bv4 (below).
 - **End to end** (2026-12-06, a fresh `prepare.py` tree, harness lock, 6
   GiB cap): `run.py --scenario provider` chose CPUs 1-2 and passed in 136 s.
   The laptop was loaded (1-minute load 14.5 on 8 CPUs), so no core was idle:
@@ -5071,13 +5072,65 @@ clamps each delta at 0, and the GC share too.
   chosen CPUs.
 
 **Not covered:** picking CPUs cannot help when every core is busy, as in
-the run above. Only `controlled_received/run.py` changed. Its
-`compile_run.py`, `kernel_run.py` and `policy_run.py`, and the other
-harnesses (`controlled`, `controlled_provider`, `mapped`, `dirty`, `root`,
-`capture` and others), still pin to the first two allowed CPUs. The choice
+the run above. du4 changed only `controlled_received/run.py`; the other
+runners followed in bv4 (next paragraph). The choice
 is made once at start, so load that moves onto the chosen CPUs later still
 slows the run. Two harnesses that start at the same moment can choose the
 same CPUs.
+
+**Every runner pins this way (bv4).** `harness_cpus.pin_harness(output)`
+chooses the CPUs, pins the process, writes `harness-cpus.json` to the
+output directory and prints the `harness cpus:` line. Every script under
+`tests/` that pins now calls it, so `HFS_HARNESS_CPUS` works for all of
+them:
+
+- `controlled_received`: `run.py`, `compile_run.py`, `kernel_run.py`,
+  `policy_run.py`
+- `controlled/run.py`, `controlled_crypto/run.py`,
+  `controlled_provider/run.py`, `mapped/run.py`
+- `capture/run.py`, `dirty/run.py`, `dirty/host_codec.py`, `huge/run.py`,
+  `reclaim/run.py`, `requests/run.py`, `root/run.py`, `root/capture.py`,
+  `view/run.py`
+- `controlled/build.py` and `mapped/build.py`, which print the line but
+  write no `harness-cpus.json` (their output directory is the build
+  product)
+
+A process that already has no more allowed CPUs than it wants keeps them
+without a sample, and the line says `every allowed CPU`. That is the case
+for a `build.py` started by an already pinned `run.py`. The `affinity`
+field in the receipts of `controlled/run.py`, `dirty/host_codec.py` and
+`view/run.py` still lists the CPUs pinned to. Nothing else in the runners
+changed.
+
+`harness_cpus_test.py` holds the guard: it scans every `.py` and `.sh`
+under `tests/` and fails if one sets or reads the CPU affinity itself
+(`sched_setaffinity`, `sched_getaffinity`, `taskset` and similar), or if
+the scripts calling `pin_harness` are not exactly the list above. A new
+runner that pins must call `pin_harness` and be added to
+`PINNING_RUNNERS` there. Red first: with `pin_harness` holding the old
+rule, `test_pin_avoids_cpus_zero_and_one_when_they_are_busiest` failed
+with `[(0, [0, 1])] != [(0, [2, 3])]` on fake `/proc` and `/sys` trees.
+
+Full sweep with the change (2026-12-09, the ru4 tree and header tree, a
+fresh budget root, 6 GiB cap, `--timeout 1800`): 22 passed, 0 failed, 2
+skipped, exit 0, as before. 13 output directories got a
+`harness-cpus.json`. The runs chose, among others, CPUs 6-7, 4-5, 1,7, 2,5
+and 0,6, with the chosen cores 0 to 16 % busy; the three `build.py` runs
+logged `every allowed CPU` for the pair their `run.py` had chosen.
+
+Not changed: the kernel build tool `build.py` in this directory (not under
+`tests/`) still builds on the first two allowed CPUs; `test_build.py` pins
+that.
+
+**`TestControlledReceivedCPUSinceClamps` runs from a Python test (bv4).**
+`tests/controlled_received/cpu_since_test.py` runs it through the same
+overlay as `run.py`; it needs Go but no prepared tree, consumer or budget
+root, and is skipped with the reason when there is no `go` command. Its
+second test runs a copy of `host_test.go.txt` with `tickDelta`'s clamp
+removed and expects the Go test to fail with the wrapped number. Run it
+with `python3 tools/integration/linux9p/tests/controlled_received/cpu_since_test.py`
+(about 35 s). No `run.py` scenario selects the Go test, and the sweep
+does not run `*_test.py` files, so this file must be run by name.
 
 ## Which bound gave msync its ETIMEDOUT after 40 s (`ev4`, zq3-r29 R29-4)
 

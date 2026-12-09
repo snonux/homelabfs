@@ -97,7 +97,11 @@ def main():
                 'scope': 'production formatter capture and guest decoder; no VFS/runtime/publication proof'}
     (output / 'bindings.json').write_text(json.dumps(bindings, indent=2) + '\n')
     log.write_text(json.dumps(bindings) + '\n')
-    os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
+    # bv4: the least busy CPUs on distinct cores (HFS_HARNESS_CPUS overrides),
+    # not the first two, which every harness used to share.
+    sys.path.insert(0, str(here.parent / 'common'))
+    from harness_cpus import pin_harness
+    pin_harness(output)
     command = ['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                '-Wno-sign-compare', '-DHFS_CODEC_USERSPACE', '-include',
                str(here.parent / 'policy/compat.h'), '-I', str(source / 'fs/9p'),
