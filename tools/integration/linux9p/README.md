@@ -4725,13 +4725,18 @@ view fenced, session blocked.
   VIEW_WAIT or another exchange blocked it.
 - **Delay.** `HFS_POLL_BUSY_RETRY_MS`, 10 ms: the event executor's retry
   delay and the poll's own delay after EMPTY.
-- **Bound.** `HFS_POLL_BUSY_RETRIES_MAX`, 3000 retries in a row, so at
-  least 30 s. The event executor's retry has no bound; this one has,
-  because a full set of reserved cells cannot outlast it on a healthy
-  session: each exchange that holds a cell ends within the transport's 30 s
-  deadline, and then frees the cell or blocks the session. Any other
-  outcome of `hfs_control` (a reply or another error) starts the count
-  again.
+- **Bound.** `HFS_POLL_BUSY_RETRIES_MAX`, 3000 retries in a row: about
+  30 s, and more where a 10 ms delayed work is rounded up to a longer tick
+  (HZ 100) or the worker is scheduled late. The event executor's retry has
+  no bound; this one has. 30 s is the transport's deadline: each exchange
+  that holds a reserved cell ends within it, and then frees the cell or
+  blocks the session, so the 16 holders that caused the first refusal are
+  gone by then. That is no guarantee of a free cell. The poll takes no turn
+  among the reserved callers, so with more than 16 of them others can take
+  every freed cell and the poll can starve past the bound; it then stops
+  as it did before bu4. Any other outcome of `hfs_control` (a reply or
+  another error) starts the count again. Both constants are in
+  `hfs_view.h`.
 - **At the bound.** One more refusal stops the worker as before (-EAGAIN,
   view fenced, session blocked). Its line names the step
   `VIEW_WAIT busy retries exhausted` in place of `VIEW_WAIT`:
@@ -4779,16 +4784,43 @@ each failing `view --pressure`:
 
 The tree was restored afterwards (byte-identical to a fresh one).
 
-**Proof.** The series was regenerated with `export.py --task bu4` (only
-0004 changes: `hfs_mmap.c`). A fresh `prepare.py` tree applies it with fuzz
-zero. On that tree `view` and `view --pressure` pass, each with and without
-`--sanitize`; `build.py --module-objects` compiles `fs/9p/` and `net/9p/`
-in both passes without a warning; `test_build.py` passes (31).
+**Review round 1.**
 
-**Not covered:** as for er4. The real `hfs_control` and its cell table are
-a fixture here, so no test fills 16 real reserved cells, and no lab run has
-shown the refusal. `controlled_provider` was not run (`struct hfs_session`
-is unchanged). No Go change.
+- `hfs_mmap_poll` had grown past 50 lines and was split, behaviour
+  unchanged, into `hfs_mmap_poll_send` (the exchange and the retry),
+  `hfs_mmap_poll_take` (EMPTY or EVENT) and `hfs_mmap_poll_failed` (the
+  stop). The two constants moved to `hfs_view.h`.
+- `controlled_received` no longer compiled: its `build.py` copies the
+  control worker's functions from `hfs_mmap.c` one by one, by name
+  (`control_names`), and did not have `hfs_mmap_poll_busy`. The first
+  round had run only the view harnesses and reasoned that an unchanged
+  `struct hfs_session` left the others alone; that missed extraction by
+  name. The list now has the four new functions. No other harness lists
+  `hfs_mmap_poll` by name (`view/run.py` takes a source range).
+- What the retry does in `controlled_received`: that harness compiles the
+  actual `hfs_control_request`, so a -EAGAIN there is the real refusal
+  with 16 reserved cells busy. Its work queues ignore the delay and run
+  one item per explicit step. A refused poll is therefore queued again and
+  refused again on each step, at most 3000 times before it stops as
+  before; `flush_workqueue` aborts after 128 steps. So a stuck set of
+  cells cannot become an endless loop. It is quieter than before bu4,
+  though: the session is no longer blocked by the first refusal, so a case
+  that only checks `!blocked` after one step would not see it.
+
+**Proof.** The series was regenerated with `export.py --task bu4` (only
+0004 changes: `hfs_mmap.c`, `hfs_view.h`). A fresh `prepare.py` tree
+applies it with fuzz zero. `build.py --module-objects` compiles `fs/9p/`
+and `net/9p/` in both passes without a warning, and `test_build.py` passes
+(31). The full sweep (`sweep.py`, 6 GiB cap, all three inputs, `--timeout
+1800`) on that tree: 22 passed, 0 failed, 2 skipped (`common` and
+`pressure`, which have no harness of their own), exit 0;
+`controlled_received` 60.2 s, `controlled_provider` 18.9 s. `view` and `view --pressure` also pass
+without `--sanitize`.
+
+**Not covered:** as for er4. In `view --pressure` `hfs_control` and its
+cell table are a fixture, and no case of `controlled_received` fills 16
+real reserved cells, so the refusal is never produced by the real
+admission code in a test. No lab run has shown it. No Go change.
 
 ## Why `provider` misses the 1 s window with the poll worker on (`cr4`)
 
