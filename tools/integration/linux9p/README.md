@@ -4933,43 +4933,70 @@ directory, so a new directory without an entry fails that test.
 
 Not covered: the sweep does not run `dirty/host_codec.py`,
 `common/runner_monitor_test.py` or the sub-scripts of the budget-root
-harnesses. `controlled_crypto`, `controlled_provider` and
-`controlled_received` have not been run through the sweep for real: their
-`--kernel-headers` and `--host-tree` lines are tested only with fake
-harnesses. `controlled_provider` is the harness most exposed to drift
-(`im4`), so a sweep without `--kernel-headers` does not replace running it.
+harnesses. Each harness runs once with its default arguments, so
+`controlled_received` runs only its default `provider` scenario (not
+`--scenario both` or the other scenarios), `controlled_crypto` and `mapped`
+run without `--race`, and `mapped` gets no `--kernel-headers`.
+`controlled_provider` is the harness most exposed to drift (`im4`), so a
+sweep without `--kernel-headers` does not replace running it.
 
-**First run, 2026-12-09**, tree prepared from main `c8641cc`, 6 GiB cap,
-`--budget-root` given, no `--kernel-headers` or `--host-tree`: 19 passed,
-0 failed, 5 skipped, exit 0. No harness is broken on main among those run.
+**The full sweep.** The three optional inputs are made like this, with `RUN`
+a fresh owned directory that holds the prepared tree `RUN/linux`:
+
+```sh
+mkdir "$RUN/budget"
+# --kernel-headers: the object-check tree. build.py wants the source and its
+# output inside its budget root, so RUN itself is the budget root here.
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/build.py --source "$RUN/linux" \
+  --output "$RUN/object-check" --budget-root "$RUN" --module-objects
+# --host-tree: a repository checkout (controlled_received copies
+# producer_test.go and its host_test.go.txt from it). --budget-root: an
+# empty owned directory; the sweep output goes inside it.
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/sweep.py --source "$RUN/linux" \
+  --budget-root "$RUN/budget" --output "$RUN/budget/sweep" \
+  --kernel-headers "$RUN/object-check" --host-tree "$PWD" --timeout 1800
+```
+
+`--timeout 1800` leaves room for the `-race` stages of `controlled_provider`
+and `controlled_received`, whose own stage bound is 1200 s. In the run below
+the slowest line took 84 s on a shared host (load average 6-16 around the run); the default 300 s would
+have been enough there.
+
+**First full run, 2026-12-09**, tree prepared from main `c8641cc`, 6 GiB
+cap, all three inputs given as above (`--host-tree` the ru4 checkout, same
+commit plus this tool), `--timeout 1800`: 22 passed, 0 failed, 2 skipped,
+exit 0. No harness is broken on main.
 
 | Line | Result | Time or reason |
 | --- | --- | --- |
-| `capture` | PASS | 7.6 s |
-| `codec` | PASS | 5.0 s |
+| `capture` | PASS | 6.4 s |
+| `codec` | PASS | 4.0 s |
 | `common` | SKIPPED | support files, no harness |
-| `controlled` | PASS | 105.1 s |
-| `controlled_crypto` | SKIPPED | needs `--kernel-headers` |
-| `controlled_provider` | SKIPPED | needs `--kernel-headers` |
-| `controlled_received` | SKIPPED | needs `--host-tree` |
-| `cursor` | PASS | 1.4 s |
-| `dirty` | PASS | 6.3 s |
-| `huge` | PASS | 0.5 s |
-| `leases` | PASS | 0.3 s |
-| `mapped` | PASS | 46.6 s |
-| `mount_hello` | PASS | 5.7 s |
-| `policy` | PASS | 4.3 s |
+| `controlled` | PASS | 39.3 s |
+| `controlled_crypto` | PASS | 4.7 s |
+| `controlled_provider` | PASS | 32.5 s |
+| `controlled_received` | PASS | 84.3 s (scenario `provider`) |
+| `cursor` | PASS | 0.7 s |
+| `dirty` | PASS | 3.0 s |
+| `huge` | PASS | 0.2 s |
+| `leases` | PASS | 0.1 s |
+| `mapped` | PASS | 12.6 s |
+| `mount_hello` | PASS | 2.4 s |
+| `policy` | PASS | 1.7 s |
 | `pressure` | SKIPPED | built by `view --pressure` |
-| `readdir_cleanup` | PASS | 4.1 s (compile only) |
-| `reclaim` | PASS | 5.1 s |
-| `requests` | PASS | 4.4 s |
-| `root` | PASS | 4.1 s |
-| `setattr` | PASS | 5.1 s |
-| `tag` | PASS | 2.8 s |
-| `transport` | PASS | 4.8 s |
-| `view` | PASS | 9.2 s |
-| `view-pressure` | PASS | 17.4 s |
+| `readdir_cleanup` | PASS | 1.6 s (compile only) |
+| `reclaim` | PASS | 2.2 s |
+| `requests` | PASS | 2.3 s |
+| `root` | PASS | 3.9 s |
+| `setattr` | PASS | 3.9 s |
+| `tag` | PASS | 2.7 s |
+| `transport` | PASS | 2.7 s |
+| `view` | PASS | 5.3 s |
+| `view-pressure` | PASS | 10.5 s |
 
-Without `--budget-root` the same tree gave 17 passed, 0 failed, 7 skipped
-(`controlled` and `mapped` skipped as well). Each run took about 3-5 minutes
-including `prepare.py`'s tree hashing.
+Earlier the same day, the same tree gave 17 passed, 0 failed, 7 skipped
+with no optional input, and 19 passed, 0 failed, 5 skipped with only
+`--budget-root`. The `build.py --module-objects` tree built under the
+4 GiB cap with exit 0.
