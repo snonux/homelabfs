@@ -284,6 +284,13 @@ reads: before and after the builds it verifies the captured sysroot itself
 (`capture.json` must be `c16fdc1c…` and every listed file must match it),
 records that in `toolchain.sha256` and `sysroot-record.txt`, and hashes the
 archive only if it is still present. The r29 record above predates this.
+Two things follow for the next fill (dv4). `toolchain.sha256` now has five
+lines (the cross wrapper, `go`, `clang`, `ld.lld` and `capture.json`), or
+six when the archive is still there, so the next fill's record maker must
+accept either count. And the helper's raw hash depends on `OUT_DIR`, because
+its DWARF records `OUT_DIR/src`: the `6be45a09…` pins are raw hashes, so a
+rebuild must use the same `OUT_DIR/src` path or the pins must be replaced
+(the stripped hash `7872b1b4…` does not change with the path).
 Nothing used
 SSH, the lab, a VM, a mount or a module. It grants no authority: the window is
 zq3 approval class A5 and still needs Paul's explicit yes at run time.
