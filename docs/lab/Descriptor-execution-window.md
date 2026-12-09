@@ -279,6 +279,11 @@ move changed packages the test binary links, so the test binary is now
 is still `7872b1b4…`. The recipe then exited 1 at its last record step,
 hashing the gone `sysroot.tar.gz` (task 3u4); both builds were complete
 and equal before that line, and the sysroot capture is still `c16fdc1c…`.
+Since 3u4 the recipe no longer needs that archive, which no build step
+reads: before and after the builds it verifies the captured sysroot itself
+(`capture.json` must be `c16fdc1c…` and every listed file must match it),
+records that in `toolchain.sha256` and `sysroot-record.txt`, and hashes the
+archive only if it is still present. The r29 record above predates this.
 Nothing used
 SSH, the lab, a VM, a mount or a module. It grants no authority: the window is
 zq3 approval class A5 and still needs Paul's explicit yes at run time.
