@@ -121,4 +121,29 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
   asserted in every build, and plain `go test` (or `HFS_RACE_FULL=1` under
   `-race`) still asserts the measured budget.
 
+## Guest harness sweep
+
+The harnesses under `tools/integration/linux9p/tests/` copy kernel source by
+text range, so a guest-patch change can stop one compiling without any
+routine test noticing (zt4). `tools/integration/linux9p/sweep.py` (ru4) runs
+all of them against one `prepare.py` tree and prints `PASS`, `FAIL` or
+`SKIPPED` with the reason per harness; it exits non-zero on any `FAIL`. It
+is offline (no lab host, VM, mount or kernel build) and is neither a Stage 1
+nor a Stage 2 run. Run it after every guest-patch change:
+
+```sh
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/sweep.py \
+  --source <prepared tree> --output <new directory>
+```
+
+The sweep takes the shared `flock` on `/home/paul/tmp/claude/harness.lock`
+itself (`--lock` changes the path), so do not wrap it in `flock` again. It
+sets no memory limit of its own: the 6 GiB cap above is the limit to run it
+under. Harnesses that need a budget root, kernel headers or a host tree are
+`SKIPPED` unless those are passed. Options, the skip list and the latest
+result table are in the
+[linux9p README](../tools/integration/linux9p/README.md#harness-sweep-ru4).
+Its logic is unit-tested by `tools/integration/linux9p/test_sweep.py`.
+
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.

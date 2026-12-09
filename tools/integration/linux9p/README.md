@@ -4878,8 +4878,135 @@ both with `--sanitize` and without it.
 No routine test compiles the harnesses. `test_build.py` is hermetic: it fakes
 the kernel tree. Every harness needs a `prepare.py` tree, and many need
 their own budget root, kernel headers or fixtures. So the only thing that
-catches a harness drifting from the kernel source is a manual sweep over a
-prepared tree.
+catches a harness drifting from the kernel source is a sweep over a
+prepared tree: `sweep.py`, see [Harness sweep (`ru4`)](#harness-sweep-ru4).
+
+## Harness sweep (`ru4`)
+
+`sweep.py` runs every directory under `tests/` against one prepared tree and
+prints one line per harness: `PASS`, `FAIL` (exit status or timeout, and the
+log path) or `SKIPPED` with the reason. It exits 1 if any line is `FAIL`,
+otherwise 0. Run it after every guest-patch change:
+
+```sh
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/sweep.py \
+  --source /owned/run/linux --output /owned/run/sweep
+```
+
+- **Tree.** `--source` names an existing `prepare.py` tree, which is checked
+  with `prepare.py --verify` first. `--no-verify` skips that check, for a tree
+  under edit before `export.py`. `--prepare` (with optional `--archive`)
+  creates the tree instead; `--source` must then not exist.
+- **Output.** `--output` must not exist. It receives `<line>.log` (the
+  harness's stdout and stderr), `<line>/` (the harness's own output
+  directory, where the compiler log is) and `sweep.json` (every result).
+- **Lock and memory.** The sweep takes `flock` on
+  `/home/paul/tmp/claude/harness.lock` itself (`--lock PATH` to change it),
+  waiting at most `--lock-wait` seconds (default 1800), so do not wrap it in
+  `flock` on the same path. It sets no memory limit: run it under the 6 GiB
+  cap above. A harness killed by a signal is reported as `FAIL`; a kill by
+  the cap is a finding, so do not raise the cap.
+- **Timeout.** `--timeout` seconds per harness (default 300). A harness that
+  exceeds it is reported as `FAIL`. Its process group gets SIGTERM, 5 s to
+  clean up, then SIGKILL in every case, so a child that ignores SIGTERM
+  does not survive.
+- **No-op runs.** A harness that exits 0 is still `FAIL` if its output or a
+  `*.log` in its output directory contains Go's `no tests to run`: a `-run`
+  pattern that matches nothing must not count as a pass.
+- **What runs.** The `HARNESSES` table in `sweep.py` has one entry per
+  directory: the script, its arguments (`--sanitize` wherever the harness
+  has it) and the inputs it needs. Harnesses compile and run in one step;
+  none has a compile-only mode, and the C ones take seconds, so the sweep
+  adds none. `readdir_cleanup/build.py` only compiles.
+- **Skips.** `controlled`, `controlled_crypto`, `controlled_provider`,
+  `controlled_received` and `mapped` need a budget root, and some also a
+  `build.py --module-objects` header tree or a host tree. They run only
+  when `--budget-root`, `--kernel-headers` and `--host-tree` are given
+  (`--output` must then lie inside the budget root); otherwise their line
+  is `SKIPPED: needs --budget-root, ... (not given)`. `common` (support
+  files) and `pressure` (built by `view/run.py --pressure`, line
+  `view-pressure`) have no harness of their own and say so.
+- **New harnesses.** A directory without a table entry is not dropped. If it
+  has a `run.py`, the sweep runs it with `--source` and `--output` only and
+  marks the line `unregistered`; if it has none, the line is `FAIL`. A table
+  entry whose directory or script is gone is `FAIL` too.
+
+`test_sweep.py` (plain `python3 tools/integration/linux9p/test_sweep.py`)
+drives the sweep over fake harness directories: pass, fail, timeout, skip,
+missing and given inputs, unregistered directories, the lock, and the
+refusals. It also checks the real table against the real `tests/`
+directory, so a new directory without an entry fails that test.
+
+Not covered: the sweep does not run `dirty/host_codec.py`,
+`common/runner_monitor_test.py` or the sub-scripts of the budget-root
+harnesses. Each harness runs once with its default arguments, so
+`controlled_received` runs only its default `provider` scenario (not
+`--scenario both` or the other scenarios), `controlled_crypto` and `mapped`
+run without `--race`, and `mapped` gets no `--kernel-headers`.
+`controlled_provider` is the harness most exposed to drift (`im4`), so a
+sweep without `--kernel-headers` does not replace running it.
+
+**The full sweep.** The three optional inputs are made like this, with `RUN`
+a fresh owned directory that holds the prepared tree `RUN/linux`:
+
+```sh
+mkdir "$RUN/budget"
+# --kernel-headers: the object-check tree. build.py wants the source and its
+# output inside its budget root, so RUN itself is the budget root here.
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/build.py --source "$RUN/linux" \
+  --output "$RUN/object-check" --budget-root "$RUN" --module-objects
+# --host-tree: a repository checkout (controlled_received copies
+# producer_test.go and its host_test.go.txt from it). --budget-root: an
+# empty owned directory; the sweep output goes inside it.
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
+  python3 tools/integration/linux9p/sweep.py --source "$RUN/linux" \
+  --budget-root "$RUN/budget" --output "$RUN/budget/sweep" \
+  --kernel-headers "$RUN/object-check" --host-tree "$PWD" --timeout 1800
+```
+
+`--timeout 1800` leaves room for the `-race` stages of `controlled_provider`
+and `controlled_received`, whose own stage bound is 1200 s. In the run below
+the slowest line took 84 s on a shared host (load average 6-16 around the
+run); the default 300 s would have been enough there.
+
+**First full run, 2026-12-09**, tree prepared from main `c8641cc`, 6 GiB
+cap, all three inputs given as above (`--host-tree` the ru4 checkout, same
+commit plus this tool), `--timeout 1800`: 22 passed, 0 failed, 2 skipped,
+exit 0. No harness is broken on main.
+
+| Line | Result | Time or reason |
+| --- | --- | --- |
+| `capture` | PASS | 6.4 s |
+| `codec` | PASS | 4.0 s |
+| `common` | SKIPPED | support files, no harness |
+| `controlled` | PASS | 39.3 s |
+| `controlled_crypto` | PASS | 4.7 s |
+| `controlled_provider` | PASS | 32.5 s |
+| `controlled_received` | PASS | 84.3 s (scenario `provider`) |
+| `cursor` | PASS | 0.7 s |
+| `dirty` | PASS | 3.0 s |
+| `huge` | PASS | 0.2 s |
+| `leases` | PASS | 0.1 s |
+| `mapped` | PASS | 12.6 s |
+| `mount_hello` | PASS | 2.4 s |
+| `policy` | PASS | 1.7 s |
+| `pressure` | SKIPPED | built by `view --pressure` |
+| `readdir_cleanup` | PASS | 1.6 s (compile only) |
+| `reclaim` | PASS | 2.2 s |
+| `requests` | PASS | 2.3 s |
+| `root` | PASS | 3.9 s |
+| `setattr` | PASS | 3.9 s |
+| `tag` | PASS | 2.7 s |
+| `transport` | PASS | 2.7 s |
+| `view` | PASS | 5.3 s |
+| `view-pressure` | PASS | 10.5 s |
+
+Earlier the same day, the same tree gave 17 passed, 0 failed, 7 skipped
+with no optional input, and 19 passed, 0 failed, 5 skipped with only
+`--budget-root`. The `build.py --module-objects` tree built under the
+4 GiB cap with exit 0.
 
 ## The harness pins to idle CPUs on distinct cores (`du4`)
 
