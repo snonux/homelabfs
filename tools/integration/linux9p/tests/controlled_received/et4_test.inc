@@ -31,10 +31,12 @@ struct qstr { const unsigned char *name; u32 len; };
 /* at4: d_fsdata (the dentry's own PATH grant), d_lock, d_inode and d_op are
  * what the actual dentry code reads and writes (dentry.inc: hfs_d_iput,
  * hfs_lookup, at4_dcap_write); cap is the parent grant this file's
- * hfs_dcap_write fixture writes. */
+ * hfs_dcap_write fixture writes. bt4: d_delete is the operation dput asks
+ * whether to keep an unused dentry cached (bt4_test.inc models that dput). */
 struct dentry;
 struct dentry_operations {
  int (*d_revalidate)(struct dentry *,unsigned int);
+ int (*d_delete)(const struct dentry *);
  void (*d_iput)(struct dentry *,struct inode *);
  void (*d_release)(struct dentry *);
 };
@@ -44,6 +46,10 @@ static inline unsigned long full_name_hash(const void *salt,const unsigned char 
  unsigned long hash=0;(void)salt;while(len--)hash=hash*31+*name++;return hash;
 }
 static int et4_attr_err;static bool et4_iget_null;
+/* The type hfs_attr_install gives a new inode: a regular file, or a
+ * directory while bt4_test.inc runs the actual hfs_mkdir, whose
+ * hfs_namespace_install checks the type. */
+static unsigned short et4_attr_mode=S_IFREG|0600;
 /* hfs_inode_get registers a new inode with the session's view, which must
  * be LIVE (-EAGAIN otherwise; -ESTALE without a view), while a call on a
  * session with a view that is not LIVE fails -EAGAIN at its snapshot
@@ -58,7 +64,7 @@ static void et4_view_detach(struct hfs_session *session) {
 }
 int hfs_attr_install(struct inode *inode,const struct hfs_json *json,int token) {
  (void)json;(void)token;et4_view_detach(HFS_S(inode));
- if(et4_attr_err)return et4_attr_err;inode->i_mode=S_IFREG|0600;return 0;
+ if(et4_attr_err)return et4_attr_err;inode->i_mode=et4_attr_mode;return 0;
 }
 void hfs_dcap_write(struct hfs_buf *buf,struct dentry *dentry) { hfs_cap_write(buf,dentry->cap); }
 int hfs_begin(struct inode *inode,bool mutation,struct hfs_cred **cred,void **cookie) {
@@ -67,7 +73,8 @@ int hfs_begin(struct inode *inode,bool mutation,struct hfs_cred **cred,void **co
 void hfs_end(struct inode *inode,struct hfs_cred *cred,void *cookie) { (void)inode;(void)cookie;hfs_cred_free(cred); }
 static void hfs_evict_inode(struct inode *inode);
 static void hfs_free_inode(struct inode *inode);
-static struct hfs_inode *et4_inodes[8];
+/* bt4: 64 inodes, for the cached dentries of distinct names it measures. */
+static struct hfs_inode *et4_inodes[64];
 static struct inode *iget5_locked(struct super_block *sb,unsigned long hash,int (*test)(struct inode *,void *),
                                   int (*set)(struct inode *,void *),void *data) {
  unsigned i;(void)hash;

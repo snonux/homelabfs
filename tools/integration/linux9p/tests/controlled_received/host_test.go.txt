@@ -5301,3 +5301,139 @@ func TestControlledReceivedActualRepeatLookupAlias(t *testing.T) {
 	t.Logf("at4 alias: %d tokens issued, peak %d, calls %v", got.Issued, got.PeakTokens, calls)
 	c.close()
 }
+
+// bt4Held is what the ordinary lane and the claim window hold beyond a
+// DENTRY_NAMES baseline (bt4_test.inc).
+type bt4Held struct {
+	Slots, Received, Units int
+	Bytes                  int64
+}
+
+// bt4Report is DENTRY_NAMES' reply.
+type bt4Report struct {
+	Mode           string
+	Names, Err     int
+	Limit          string
+	Retained       int
+	LaneSlots      int    `json:"lane_slots"`
+	LaneReceived   int    `json:"lane_received"`
+	LaneBytes      uint64 `json:"lane_bytes"`
+	WindowUnits    int    `json:"window_units"`
+	Requests       int
+	First, Held    bt4Held
+	AfterOtherWork bt4Held `json:"after_other_work"`
+	AfterRelookup  bt4Held `json:"after_relookup"`
+	AfterPressure  bt4Held `json:"after_pressure"`
+	Issued         int
+}
+
+// bt4Mode is one DENTRY_NAMES mode and how many distinct names it uses.
+type bt4Mode struct {
+	mode  string
+	names int
+}
+
+// TestControlledReceivedActualDentryCapsNames is bt4's measurement and its
+// red-first test for names that no longer exist, with r28's lab budget and
+// zq3's host window: 8 names that never existed and 20 directories made
+// and removed, none looked up again, on the actual hfs_lookup, hfs_mkdir
+// and hfs_rmdir and a modelled dput. Before bt4 the dcache kept every such
+// dentry until memory pressure or a repeat lookup of its name, and a
+// removed name's negative dentry kept its capability, and so the closed
+// package of its LOOKUP reply. With bt4 (hfs_d_delete) the last dput kills
+// the dentry: no name keeps anything, every issued token gets exactly one
+// FORGET CALL and the window and the lane stay at their baseline. 20 names
+// is what the rig's host allows (bt4_names_make's comment), not enough to
+// fill the lane; the per-name share is constant, see the README.
+func TestControlledReceivedActualDentryCapsNames(t *testing.T) {
+	bt4NamesTest(t, []bt4Mode{{"negative", 8}, {"removed", 20}})
+}
+
+// TestControlledReceivedActualDentryCapsCached is the same for names that
+// exist: 44 hard links of one file, each stat'ed once (an ls -l of a big
+// directory), past what the lane takes. Before bt4 each stat left a cached
+// positive dentry holding its PATH token with the prepaid FORGET unit and
+// window slot, and the stats were refused with ENOSPC once the lane's
+// Received credits ran out. With bt4 all 44 succeed and nothing is kept.
+func TestControlledReceivedActualDentryCapsCached(t *testing.T) {
+	bt4NamesTest(t, []bt4Mode{{"cached", 44}})
+}
+
+func bt4NamesTest(t *testing.T, modes []bt4Mode) {
+	sourceRigProviderLimits = zq3Providers
+	t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrierBudget(t, r, false, at4Budgets[1].budget)
+	et4Fixture(t, c, 0, hex.EncodeToString([]byte("held")))
+	since, issued := et4LastCell(c), 0
+	for _, m := range modes {
+		got := bt4Names(t, c, m.mode, m.names)
+		issued += got.Issued
+	}
+	if stat := receivedUnitStats(t, c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	if calls := et4Calls(t, c, since); !t.Failed() && (issued == 0 || calls["FORGET"] != issued) {
+		t.Fatalf("%d tokens issued, but %d FORGET CALLs (%v)", issued, calls["FORGET"], calls)
+	}
+	c.close()
+}
+
+// bt4Names runs one DENTRY_NAMES mode, logs its measurement and marks the
+// test failed if a name was refused or an unused dentry kept anything.
+func bt4Names(t *testing.T, c *receivedCarrier, mode string, names int) bt4Report {
+	t.Helper()
+	var got bt4Report
+	prefix, file := hex.EncodeToString([]byte("bt4-"+mode[:1])), hex.EncodeToString([]byte("held"))
+	require(t, json.Unmarshal(c.action("DENTRY_NAMES", 0, fmt.Sprintf("%s %d %s %s", mode, names, prefix, file), 0), &got))
+	t.Logf("bt4 %s: %d of %d names done, first refusal %d at the %s limit (lane %d slots, %d Received, %d bytes; %d window units, %d requests); "+
+		"%d unused dentries kept; held after the first name %+v, after the last %+v, after other work %+v, after one repeat lookup %+v, after memory pressure %+v",
+		got.Mode, got.Names, names, got.Err, got.Limit, got.LaneSlots, got.LaneReceived, got.LaneBytes, got.WindowUnits, got.Requests,
+		got.Retained, got.First, got.Held, got.AfterOtherWork, got.AfterRelookup, got.AfterPressure)
+	if got.AfterPressure != (bt4Held{}) {
+		t.Errorf("%s: %+v is still held after every unused dentry was released", got.Mode, got.AfterPressure)
+	}
+	if got.Names != names || got.Err != 0 {
+		t.Errorf("%s: name %d of %d was refused %d at the %s limit", got.Mode, got.Names+1, names, got.Err, got.Limit)
+	}
+	if got.Retained != 0 || got.Held != (bt4Held{}) || got.First != (bt4Held{}) {
+		t.Errorf("%s: %d names that nobody uses still hold %d slots, %d Received credits, %d window units and %d bytes in %d unused dentries (the first name: %+v)",
+			got.Mode, got.Names, got.Held.Slots, got.Held.Received, got.Held.Units, got.Held.Bytes, got.Retained, got.First)
+	}
+	return got
+}
+
+// TestControlledReceivedActualDentryCapsCases are the negative cases of
+// bt4's rule (DENTRY_CASES): a dentry with a user left keeps its capability
+// and answers through it while another walk's dentry of the same file dies;
+// a lookup inside the dying dentry's d_iput keeps its own token; a
+// hard-linked inode keeps its own grant for the name still in use when the
+// other name is removed, whichever of the two dentries carries that grant;
+// a rename leaves the old name's dentry in use with its grant and token;
+// and a directory whose dentry a racing walk holds survives its rmdir's
+// dput (d_delete only unhashes it) until that walk lets go. The host's
+// answers to requests through the grant of a name that is gone are logged
+// (-116), not prescribed. Every
+// case ends with no unused dentry and the window and the lane at their
+// baseline, every issued token gets exactly one FORGET CALL, and the
+// session never blocks.
+func TestControlledReceivedActualDentryCapsCases(t *testing.T) {
+	sourceRigProviderLimits = zq3Providers
+	t.Cleanup(func() { sourceRigProviderLimits = ProviderLimits{} })
+	r := newSourceRigDomainsUnstarted(t, guestbridge.TerminalProtocol(), 2, receivedInitialIDMap)
+	c := startReceivedCarrier(t, r)
+	held := hex.EncodeToString([]byte("held"))
+	et4Fixture(t, c, 0, held)
+	since := et4LastCell(c)
+	var got struct{ Issued int }
+	require(t, json.Unmarshal(c.action("DENTRY_CASES", 0, held+" "+hex.EncodeToString([]byte("bt4-")), 0), &got))
+	calls := et4Calls(t, c, since)
+	if got.Issued == 0 || calls["FORGET"] != got.Issued {
+		t.Fatalf("%d tokens issued, but %d FORGET CALLs (%v)", got.Issued, calls["FORGET"], calls)
+	}
+	if stat := receivedUnitStats(t, c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	t.Logf("bt4 cases: %d tokens issued, %d FORGET CALLs, calls %v", got.Issued, calls["FORGET"], calls)
+	c.close()
+}

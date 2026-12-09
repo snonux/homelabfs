@@ -88,6 +88,7 @@ struct inode {
 struct dentry;
 struct dentry_operations {
 	int (*d_revalidate)(struct dentry *, unsigned int);
+	int (*d_delete)(const struct dentry *); /* bt4: hfs_d_delete */
 	void (*d_iput)(struct dentry *, struct inode *); /* at4: hfs_d_iput */
 	void (*d_release)(struct dentry *);
 };
