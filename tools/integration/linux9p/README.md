@@ -5078,3 +5078,81 @@ harnesses (`controlled`, `controlled_provider`, `mapped`, `dirty`, `root`,
 is made once at start, so load that moves onto the chosen CPUs later still
 slows the run. Two harnesses that start at the same moment can choose the
 same CPUs.
+
+## Which bound gave msync its ETIMEDOUT after 40 s (`ev4`, zq3-r29 R29-4)
+
+In R29-4 `msync(MS_SYNC)` returned ETIMEDOUT 40.0 s after its invoke, while
+every guest bound on that path is 30 s. No code changed for this section.
+Line numbers are those of the patch files under `patches/`.
+
+**The bound (settled).** It is the 30 s deadline of the `VIEW_RELEASE`
+exchange, `.deadline = jiffies + 30 * HZ` in `hfs_view_exchange`
+(0004:3819). The path:
+
+- `hfs_fsync` calls `hfs_mmap_sync` first (0003:7699-7702);
+- `hfs_mmap_sync` finds a dirty page and calls `hfs_mmap_pressure(view,
+  false)` (0004:6927-6928);
+- `hfs_mmap_pressure` releases one published cache lease with
+  `hfs_lease_release` (0004:6421), which sends `VIEW_RELEASE` (0004:4278);
+- the host starts the recall and answers PENDING while any recall runs
+  (`internal/viewcontrol/tickets.go:547-548`), so the guest polls
+  `VIEW_QUERY` every 10-12 ms;
+- `hfs_view_exchange_poll` returns `-ETIMEDOUT` at the deadline
+  (0004:3743-3745). The ticket is marked uncertain and the session is not
+  blocked, which matches the guest log: no line at the msync return;
+- `hfs_mmap_sync` returns that error (`writeback ?: err`, 0004:6934), and
+  `hfs_fsync` returns before it sends SYNC.
+
+The host state agrees: in the controller ledger saved after the failure the
+`VIEW_RELEASE` ticket is still PENDING. The later 30 s view wait of
+`hfs_begin_cap` (`HFS_VIEW_ENTER_WAIT_MS`) was never reached. It is not the
+`DRAIN_WRITE` QUERY window either: that one belongs to the drain worker and
+ended 1.83 s after msync returned (dmesg 584.29 against 582.46).
+
+**No 10 s or 40 s constant exists.** The patches have no such constant, no
+retry budget on this path and no drain-write retry loop: `hfs_mmap_drains`
+calls `hfs_dirty_drain` once per dirty page and fails the worker on the
+first error (0004:5657-5663). The bounds near this path are 30 s
+(`30 * HZ`, `HFS_VIEW_ENTER_WAIT_MS`, `HFS_ALLOCATION_WAIT_MS`,
+`P9_HFS_REPLY_WAIT`), 5 s (`HFS_PRESSURE_HOLD_MS`), 2 s
+(`HFS_UNMOUNT_SETTLE_MS`) and 1 s or less.
+
+**Why 30 s took 40 s (inferred, not measured).** The deadline is counted in
+jiffies, and the guest's jiffies ran slower than its clock:
+
+- The run's kernel (6.1.190-hfs-xz3) was built with `CONFIG_HZ=250`,
+  `CONFIG_HZ_PERIODIC=y` and without `CONFIG_NO_HZ` and
+  `CONFIG_HIGH_RES_TIMERS` (the `.config` of the run's kernel build tree;
+  the guest log's "RCU ... delay is 25 jiffies" fits HZ 250). A periodic
+  kernel adds one jiffy per delivered tick, so a tick the hypervisor
+  delivers late or merges is lost for jiffies. `CLOCK_MONOTONIC` reads the
+  clocksource (hpet, after the guest marked tsc unstable at 15 s) and loses
+  nothing.
+- Arithmetic: `30 * HZ` is 7500 jiffies. msync took 582.462 - 542.417 =
+  40.045 s, so jiffies advanced at 7500 / 40.045 = 187 per second, 75 % of
+  250.
+- Every other `30 * HZ` window of that attempt was stretched alike:
+
+| window | start | end | length | jiffies/s |
+|---|---|---|---|---|
+| msync, `VIEW_RELEASE` exchange (0004:3819) | 542.42 | 582.46 | 40.0 s | 187 |
+| m0 `DRAIN_WRITE` QUERY loop (0003:2793) | 18:52:54 | 18:53:33 | 39 s or more | 192 or less |
+| m0 `DESCRIPTION_CLOSE` (same loop) | 582.46 | 621.77 | 39.3 s | 191 |
+| m1 `DESCRIPTION_RELEASE` (same loop) | 18:54:11 | 18:54:54 | about 43 s | about 174 |
+
+  The `DRAIN_WRITE` row needs no guest clock: its start and end are the
+  host's first and last recorded refusal of claim 337 (39 refusals at most
+  one per second, so no single QUERY round stalled for seconds), and
+  `hfs_request_run` checks its deadline after every PENDING reply
+  (0003:2890-2892). zq3-r11 recorded a 43.6 s gap for a 30 s window too.
+
+**What would decide it.** Nothing in the evidence reads jiffies directly.
+In a running guest, sample `jiffies` from `/proc/timer_list` (or the
+per-CPU `LOC` counts in `/proc/interrupts`) twice, 60 s of
+`CLOCK_MONOTONIC` apart, under the run's load. About 250 per second would
+refute the inference, and then the only other candidate is a single
+exchange round that overran the deadline by 10 s, which the per-second
+refusals rule out for `DRAIN_WRITE` but not for the `VIEW_QUERY` polls,
+whose times nothing recorded. About 190 per second confirms it; then every
+"30 s" guest bound in this README is about 40 s of wall time on this guest,
+and host-side waits sized against 30 s need that margin.
