@@ -535,6 +535,19 @@ R9-1, probably zq3-r8 R8-1 too). Task o84 allows every opcode:
   cannot go stale, because `drained()` holds that recall until the drain is
   TERMINAL; an unmatched one is refused with Unavailable/Permission, which are
   not definite refusals, so it stays INDETERMINATE.
+- A DRAIN_WRITE has no ALLOCATE original: its number was spent by the dirty
+  earmark and BindFrozen bound its exact call after the controller's
+  `CheckFrozenBinding`. Its original is that bound call: the token is minted
+  only while the earmark is open in the claim's scope with exactly the
+  entry's call bound and the entry is that exact binding, RESERVED,
+  UNPREPARED and not a gap (`boundDrainUnprepared`, task ou4). Until ou4 the
+  mint required an ALLOCATE original, so a DRAIN_WRITE was admitted only on
+  its first CALL. The guest sends that CALL as soon as its own STOPPED is
+  ACCEPTED, so in an all-domain recall it usually arrives before the peer's
+  STOPPED and gets WouldBlock; every QUERY resume was then refused PERMISSION
+  and the recall stayed in DRAIN until the guest's window ended (zq3-r29
+  R29-4: msync ETIMEDOUT, recall d94fd472 open in DRAIN with both STOPPED
+  ACKs).
 
 Each parked claim re-runs Admit, including the controller's `TryLock`, on
 every guest QUERY (about 100 Hz per claim while a recall holds it); the next
