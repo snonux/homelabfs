@@ -882,15 +882,55 @@ all answered 0, on both trees); an early draft of this test that used them
 got -28 on the third, which was not reproduced and is not a host limit the
 design rests on.
 
-**One oddity of this rig** bounds the sizes (pre-existing: it happens on
-`ba32ff8` and with bt4 alike; cause not traced, a follow-up task covers
-it; not part of bt4): after one CREATE, 25 MKDIRs and 25 RMDIRs on a mount
-the 26th MKDIR fails, with zq3's provider limits as a cell that is never
-answered (the read gives EIO, which fails the test) and with the default
-limits as -28. So `removed` stops at 20 names, a test stays well under 50
-namespace changes, and the lane is not filled with removed names: the
-figure of about 108 in `../../README.md` is computed from the constant
-per-name share.
+**The limits of this rig's host** bound the sizes (pre-existing: it happens
+on `ba32ff8` and with bt4 alike; traced by `lv4`; not part of bt4): after
+one CREATE, 25 MKDIRs and 25 RMDIRs on a mount the 26th MKDIR fails. The
+guest, the provider and the view controller leak nothing. The rig's host
+enrolls `Bounds.SourceBytes` = 64 KiB (`newSourceRigDomainsOwnedSupervisor`
+in `internal/controlledruntime/producer_test.go`), and that is used up:
+
+* The source cut every admission captures is the whole applied catalog plus
+  every payload (`captureState`, `internal/fsservice/controlled_view.go`),
+  and `permit.CheckSource` (`internal/viewcontrol/admission.go`) refuses a
+  mutation whose post-effect cut would exceed `SourceBytes`.
+* The bounded store's catalog only grows
+  (`docs/spec/Storage-implementation.md`): one receipt per applied
+  operation from slot one, every object ever created (nothing reclaims
+  them), a tombstone per removed name and every handle pin, released ones
+  included. A directory made and removed again costs 2,406 bytes for ever
+  (MKDIR, RMDIR, the rmdir's LOOKUP and their two FORGETs); the retained
+  catalog images of the review's runs reach 65,518 bytes after 155 applied
+  operations.
+* Which CALL crosses the line decides how it fails. A MKDIR is refused
+  cleanly (NoSpace, -28). A FORGET of a last lookup appends a receipt too
+  (about 140 bytes); when it is the one that no longer fits, its claim
+  stays PENDING, its QUERY answers Permission and every later CALL of the
+  session is rejected WouldBlock, so the next cell is never answered (EIO).
+  In the review's two runs with zq3's provider limits the catalog image
+  after 154 operations was 7 bytes longer than in the default runs (65,387
+  against 65,380 bytes on both trees: atime, mtime and ctime are wider), so
+  there the 51st FORGET crossed the line and in the default runs the 26th
+  MKDIR. No provider limit is the one that is reached; why those timestamps
+  differ was not traced.
+
+`internal/viewcontrol/source_bytes_lifetime_test.go` reproduces both
+without a guest: `TestRemovedDirectoriesStillFillSourceBytes` (26 pairs fit
+64 KiB, a constant 2,406 bytes each, refused when one more does not fit;
+at 256 KiB the same pairs and 8 more pass) and
+`TestForgetAtSourceLimitWedgesSession` (the stuck FORGET, recorded as a
+defect).
+
+So the count of 51 is this rig's size, not a rule of a mount, but the
+mechanism is the product's: `SourceBytes` is a budget for a volume's
+lifetime of mutations and its payload bytes together
+(`internal/runtimeprep/README.md`, capacity notes). The zq3 spec enrolls
+6 MiB, about 2,600 such pairs on an empty volume; the store's own default
+lifetime limits (4,096 pins, 4,096 objects, 16,384 operations,
+`internal/storage/format.go`) are of the same order. For this rig it
+means: `removed` stops at 20 names, a test stays well under 50 namespace
+changes, and the lane is not filled with removed names: the figure of
+about 108 in `../../README.md` is computed from the constant per-name
+share.
 
 Mutations (each on a `prepare.py` tree with only `hfs_inode.c` or
 `bt4_test.inc` changed, then restored):
