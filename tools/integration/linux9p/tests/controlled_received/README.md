@@ -722,13 +722,26 @@ clearer.
 as one stage per scenario (`provider`, `wait-window`, `passed-grant`, `advance`,
 `corruption`, `dirty`, `interleaving`, `allocate`, `gap`, `abandon`,
 `package`, `slots`, `mixed`, `effected`, `readdir`, the six `terminal-*`
-groups, `cleanup`, `exit-cleanup`), each with its own Go timeout and the runner's 1200 s stage
+groups, `cleanup`, `exit-cleanup`, `families`), each with its own Go timeout and the runner's 1200 s stage
 bound. It used to be one Go run of `^TestControlledReceivedActual` under
 180 s, which timed out after three or four tests because each test builds
 its own consumer. A failed stage no longer stops the others; the runner
 fails at the end and names the failed scenarios. Stage outputs are
 `actual-c6-host-SCENARIO.stdout`. Expect roughly 30-40 minutes on a loaded
 two-CPU race build.
+
+`--scenario families` (ct4, a stage of `both`;
+`TestControlledReceivedActualFamilySlots`, verb `FAMILY_SETS` in
+`ct4_test.inc`) uses 96 credential sets one after another on a lane filled
+to 64 free slots: each is a new process that takes a lease's two tickets,
+gives them back and exits. Every set must run and the ordinary lane must end
+at its baseline, since each retirement round releases the idle families of
+gone processes. Then 4 live sets must keep their families, records and
+slots, and the fixture's own answered PROCESS_EXIT must return its record.
+The sets' own PROCESS_EXITs are not sent (the rig's host admits only the
+fixture's credentials), so their records stay. `HFS_CT4_MEASURE=1` runs 600
+sets on the unfilled lanes and only logs where they stop. See the main
+README's ct4 section for the figures.
 
 `--scenario effected` (`TestControlledReceivedActualEffectedGapRefusal`)
 loses the reply of an admitted CREATE, which blocks the session (oc4+pc4).

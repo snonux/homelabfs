@@ -66,6 +66,114 @@ static void *thread_once(void *arg)
  assert(!hfs_capture(a->s,&init_user_ns,&a->snapshot));
  return NULL;
 }
+/* ct4: hfs_view_families_reap, the release of idle families of gone
+ * processes. The caller holds session->retirement in production; this
+ * fixture has no retirement round, so the calls below stand in for one. */
+static struct hfs_cred *capture_pid(struct hfs_session *s,struct pid *p)
+{
+ struct task_struct local={.pid=p,.cred=&base,.real=&base};struct hfs_cred *out=NULL;
+ test_current=&local;assert(!hfs_capture(s,&init_user_ns,&out) && out);test_current=&task;return out;
+}
+static unsigned families(struct hfs_session *s)
+{
+ unsigned n=0;struct hfs_view_family *f;
+ mutex_lock(&s->lock);list_for_each_entry(f,&s->view_families,list)n++;mutex_unlock(&s->lock);return n;
+}
+static void gone(struct hfs_session *s,struct pid *p) { atomic_store(&hfs_process_find(s,p)->exited,1); }
+struct reap_race {struct hfs_session *s;struct hfs_cred *cred;};
+static void *reap_user(void *arg)
+{
+ struct reap_race *r=arg;
+ for(int i=0;i<2000;i++) {
+  struct hfs_view_ticket *ticket;assert(!hfs_view_ticket_prepare(r->s,r->cred,i&1,&ticket));
+  /* The family must stay while this ticket names it (ASan: no use after free). */
+  assert(ticket->family->credentials.len && ticket->family->credentials.data[0]=='{' && ticket->family->prepared);
+  sched_yield();assert(ticket->family->credentials.data[0]=='{');hfs_view_ticket_put(ticket);
+ }
+ return NULL;
+}
+static void *reap_round(void *arg)
+{
+ struct reap_race *r=arg;for(int i=0;i<2000;i++){hfs_view_families_reap(r->s);sched_yield();}
+ return NULL;
+}
+static void ct4_families(void)
+{
+ struct hfs_session s;init(&s);
+ struct pid a={.refs=ATOMIC_VAR_INIT(1),.number=31},b={.refs=ATOMIC_VAR_INIT(1),.number=32};
+ struct hfs_cred *ca=capture_pid(&s,&a),*cb=capture_pid(&s,&b);
+ struct hfs_view_ticket *ta,*tac,*tb;
+ assert(!hfs_view_ticket_prepare(&s,ca,false,&ta) && !hfs_view_ticket_prepare(&s,ca,true,&tac) && !hfs_view_ticket_prepare(&s,cb,false,&tb));
+ struct hfs_view_family *fa=ta->family,*fac=tac->family,*fb=tb->family;
+ assert(families(&s)==3 && s.nr_view_families==3 && uuid_equal(&fa->process,&ca->process) && !uuid_equal(&fa->process,&fb->process));
+ /* Live processes: nothing is released, with or without tickets. */
+ assert(!hfs_view_families_reap(&s) && families(&s)==3);
+ /* A gone process's families stay while a ticket names them. */
+ gone(&s,&a);assert(!hfs_view_families_reap(&s) && families(&s)==3);
+ /* Fixture counters, as answered and retired tickets leave them. */
+ fa->next=6;fa->floor=5;fac->next=3;fac->floor=1;
+ /* The ticket alone keeps its family, whatever the counters say (a granted
+  * ticket held by a lease has no prepared number). */
+ u64 prepared=fa->prepared;fa->prepared=0;
+ assert(!hfs_view_families_reap(&s) && families(&s)==3);fa->prepared=prepared;
+ int before=atomic_load(&credits);
+ hfs_view_ticket_put(ta);
+ assert(hfs_view_families_reap(&s)==1 && families(&s)==2 && atomic_load(&credits)==before-2); /* ticket + family */
+ /* Its other family has a number the floor has not passed: kept. */
+ hfs_view_ticket_put(tac);assert(!hfs_view_families_reap(&s) && families(&s)==2);
+ fac->floor=2;
+ /* ... and a retirement cut or an initial admission in flight keeps it. */
+ fac->retirement_cut=(void *)1;assert(!hfs_view_families_reap(&s));fac->retirement_cut=NULL;
+ fac->initial=(void *)1;assert(!hfs_view_families_reap(&s));fac->initial=NULL;
+ fac->prepared=1;assert(!hfs_view_families_reap(&s));fac->prepared=0;
+ assert(hfs_view_families_reap(&s)==1 && families(&s)==1);
+ /* A live process keeps its idle family and continues its numbers. */
+ fb->next=9;fb->floor=8;hfs_view_ticket_put(tb);
+ assert(!hfs_view_families_reap(&s) && families(&s)==1);
+ assert(!hfs_view_ticket_prepare(&s,cb,false,&tb) && tb->family==fb && fb->next==9 && fb->floor==8);hfs_view_ticket_put(tb);
+ /* A process with no record is unknown, not gone: its family is kept. */
+ struct hfs_process *pb=hfs_process_find(&s,&b);
+ list_del(&pb->list);assert(!hfs_view_families_reap(&s) && families(&s)==1);list_add_tail(&pb->list,&s.processes);
+ /* A record outlives its families: one whose PROCESS_EXIT was answered
+  * while a family named it (hfs_process_exit_work marks it) is released by
+  * the reap with that family, with its pid reference and its credit. */
+ assert(hfs_view_families_name(&s,&cb->process) && !hfs_view_families_name(&s,&ca->process));
+ gone(&s,&b);pb->answered=true;hfs_cleanup_reserve_put(pb->exit_unit);pb->exit_unit=NULL;
+ unsigned records=s.nr_processes;before=atomic_load(&credits);
+ assert(hfs_view_families_reap(&s)==1 && !families(&s) && !hfs_process_find(&s,&b) && s.nr_processes==records-1);
+ assert(atomic_load(&credits)==before-2 && atomic_load(&b.refs)==1); /* family + record */
+ /* ... but only with the last family that names it, and an exited record
+  * whose PROCESS_EXIT is not answered yet stays for hfs_process_exit_work. */
+ struct pid d={.refs=ATOMIC_VAR_INIT(1),.number=34};struct hfs_cred *cd=capture_pid(&s,&d);struct hfs_view_ticket *td,*tdc;
+ assert(!hfs_view_ticket_prepare(&s,cd,false,&td) && !hfs_view_ticket_prepare(&s,cd,true,&tdc));
+ struct hfs_process *pd=hfs_process_find(&s,&d);gone(&s,&d);
+ hfs_view_ticket_put(td);assert(hfs_view_families_reap(&s)==1 && families(&s)==1 && hfs_process_find(&s,&d)==pd);
+ hfs_view_ticket_put(tdc);assert(hfs_view_families_reap(&s)==1 && !families(&s) && hfs_process_find(&s,&d)==pd && !pd->answered);
+ hfs_cred_free(cd);
+ /* The bound counts families ever created: released ones keep their place. */
+ assert(s.nr_view_families==5);
+ /* A released set used again gets a new family (the host would refuse its
+  * restarted numbers; production never prepares one, see the reap). */
+ assert(!hfs_view_ticket_prepare(&s,ca,false,&ta) && ta->family->next==1 && s.nr_view_families==6);
+ /* Last put against a lookup: a round never frees a family a ticket names. */
+ hfs_view_ticket_put(ta);
+ struct reap_race race={&s,ca};pthread_t user,round;
+ assert(!pthread_create(&user,NULL,reap_user,&race) && !pthread_create(&round,NULL,reap_round,&race));
+ assert(!pthread_join(user,NULL) && !pthread_join(round,NULL));
+ hfs_view_families_reap(&s);assert(!families(&s) && !s.nr_view_tickets);
+ /* The 4096th family is the last: a new set is then refused, charging nothing. */
+ s.nr_view_families=HFS_VIEW_FAMILIES_MAX;before=atomic_load(&credits);
+ assert(hfs_view_ticket_prepare(&s,ca,false,&ta)==-ENOSPC && !ta && atomic_load(&credits)==before && !families(&s));
+ /* A task whose thread group is exiting gets no snapshot and no record. */
+ struct pid c={.refs=ATOMIC_VAR_INIT(1),.number=33};struct signal_struct signal={.live=ATOMIC_VAR_INIT(0)};
+ struct task_struct dying={.flags=PF_EXITING,.pid=&c,.cred=&base,.real=&base,.signal=&signal};struct hfs_cred *out=(void *)1;
+ unsigned processes=s.nr_processes;test_current=&dying;
+ assert(hfs_capture(&s,&init_user_ns,&out)==-ESTALE && !out && s.nr_processes==processes && atomic_load(&c.refs)==1);
+ /* Another thread of the group still lives: captured as before. */
+ atomic_store(&signal.live,1);assert(!hfs_capture(&s,&init_user_ns,&out) && out && s.nr_processes==processes+1);
+ test_current=&task;hfs_cred_free(out);hfs_cred_free(ca);hfs_cred_free(cb);clean(&s);
+ assert(!atomic_load(&credits) && !atomic_load(&test_units) && atomic_load(&a.refs)==1 && atomic_load(&b.refs)==1 && atomic_load(&c.refs)==1 && atomic_load(&base.refs)==1);
+}
 int main(void)
 {
  struct hfs_session s;init(&s);struct hfs_cred *old=capture(&s,&base);
@@ -151,6 +259,7 @@ int main(void)
  out=capture(&s,&base);hfs_cred_free(out);atomic_store(&test_deny_unit,true);
  out=capture(&s,&base);hfs_cred_free(out);atomic_store(&test_deny_unit,false);
  assert(atomic_load(&test_units)==1);clean(&s);assert(!atomic_load(&test_units)&&!atomic_load(&credits));
- puts("PASS: actual stable capture4100 repeats+ticket families, numeric/group/namespace/idmap changes, A-B-A, immutable historical grants, concurrent captures, credits/refs/errors; no running-kernel identity proof");
+ ct4_families();
+ puts("PASS: actual stable capture4100 repeats+ticket families, numeric/group/namespace/idmap changes, A-B-A, immutable historical grants, concurrent captures, credits/refs/errors, ct4 family release (gone/live/held/unretired/racing, session bound, exiting group); no running-kernel identity proof");
  return 0;
 }

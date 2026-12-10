@@ -21,7 +21,12 @@ struct user_namespace { int number; };
 typedef u32 kgid_t;
 struct group_info { int ngroups; kgid_t gid[1025]; };
 struct cred { u32 fsuid,fsgid; struct group_info *group_info; atomic_int refs; int namespace_id,idmap_id,map_error; };
-struct task_struct { unsigned int flags; struct pid *pid; const struct cred *cred,*real; };
+/* ct4: hfs_capture_owned refuses a task whose thread group is exiting
+ * (PF_EXITING and signal->live 0). signal may stay NULL while PF_EXITING is
+ * clear: the flag is tested first. */
+#define PF_EXITING 4U
+struct signal_struct { atomic_int live; };
+struct task_struct { unsigned int flags; struct pid *pid; const struct cred *cred,*real; struct signal_struct *signal; };
 static _Thread_local struct task_struct *test_current;
 static _Thread_local int spin_depth;
 #define current test_current

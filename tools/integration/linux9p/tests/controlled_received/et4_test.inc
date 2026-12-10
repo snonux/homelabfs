@@ -1001,7 +1001,9 @@ static bool et4_command(struct fixture_session *f,const char *operation,unsigned
    }else{
     struct hfs_process *process=hfs_process_find(s,&f->pid);assert(process&&process->exit_unit);
     hfs_process_exit_work(&process->exit_work);err=s->blocked?-EHOSTDOWN:0;
-    if(!err)assert(!process->exit_unit);
+    /* ct4: the request took the unit; the answered exit released the record
+     * (or left it, answered, to the family reap): not dereferenced here. */
+    if(!err)assert(ct4_exit_answered(s,&f->pid));
    }
    assert(atomic_load(&x84.cleared));x84_clear_join(&x84);
    assert(!err&&!s->blocked);
@@ -1074,7 +1076,9 @@ static bool et4_command(struct fixture_session *f,const char *operation,unsigned
   et4_query_again=false;et4_sleep_hook=NULL;
   assert(et4_nested_ran&&!err&&!et4_nested_err&&!s->blocked);
   if(flush)assert(!f->cleanup_description->close_unit&&f->cleanup_description->release_unit&&s->window_units==units-1);
-  else assert(!process->exit_unit&&!f->cleanup_description&&s->window_units==units-2-returned);
+  /* ct4: the record is released with its answered PROCESS_EXIT (its unit
+   * went into the request), so it is looked up again, not dereferenced. */
+  else assert(ct4_exit_answered(s,&f->pid)&&!f->cleanup_description&&s->window_units==units-2-returned);
   assert(s->nr_requests==requests+2);
   et4_settle(s);
   assert(hfs_completion_idle(pool)&&!pool->closed&&s->cleanup_overflow==pool);

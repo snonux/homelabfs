@@ -986,9 +986,18 @@ static bool slot_command(struct fixture_session *f,const char *operation,unsigne
  }else return false;
  done(id,err,NULL,0);return true;
 }
+/* ct4: after an answered PROCESS_EXIT the process's record is released, or,
+ * while a view family still names the process, kept and marked answered
+ * for hfs_view_families_reap. Either way its unit went into the request. */
+static bool ct4_exit_answered(struct hfs_session *s,struct pid *pid) {
+ struct hfs_process *process=hfs_process_find(s,pid);
+ return !process||(process->answered&&!process->exit_unit);
+}
 #include "et4_test.inc"
 /* at4: PATH tokens of repeated lookups of an inode in use (at4_test.inc). */
 #include "at4_test.inc"
+/* ct4: credential sets used one after another (ct4_test.inc). */
+#include "ct4_test.inc"
 static void command(char *line) {
  char operation[32];unsigned id,index;int consumed=0;
  assert(sscanf(line,"%31s %u %u %n",operation,&id,&index,&consumed)>=3&&index<(getenv("HFS_C6_BACKEND_ONLY")?carrier->session_count:hfs_controlled_registry->nr_mounts));
@@ -1465,6 +1474,7 @@ static void command(char *line) {
   * et4_test.inc, with the other et4 verbs. */
  if(et4_command(f,operation,id,line+consumed))return;
  if(at4_command(f,operation,id,line+consumed))return;
+ if(ct4_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CLEANUP_CALLER")){
   struct hfs_session *s=f->session;int err=0;u64 control=hfs_controlled_control_used;
   /* et4: the caller runs on its object's prepaid unit: no fresh ordinary
@@ -1481,7 +1491,16 @@ static void command(char *line) {
   x84_clear_start(&x84,s,&x84_owner,30,false);
   if(!strcmp(line+consumed,"PROCESS_EXIT")){
    struct hfs_process *process=hfs_process_find(s,&f->pid);assert(process&&process->last&&uuid_equal(&process->id,&f->credential.process));
+   mutex_lock(&s->lock);bool named=hfs_view_families_name(s,&process->id);mutex_unlock(&s->lock);
    hfs_process_exit_work(&process->exit_work);err=s->blocked?-EHOSTDOWN:0;
+   /* ct4: an answered exit releases the record and its control credit,
+    * unless a view family still names the process; with no such family
+    * the record must be gone here. */
+   if(!err){
+    assert(ct4_exit_answered(s,&f->pid)&&(named||!hfs_process_find(s,&f->pid)));
+    assert(hfs_process_find(s,&f->pid)?hfs_controlled_control_used==control:hfs_controlled_control_used<control);
+    control=hfs_controlled_control_used;
+   }
   }else if(!strcmp(line+consumed,"FORGET")){
    assert(f->cleanup_forget);hfs_forget_work(&f->cleanup_forget->work);if(!s->blocked)f->cleanup_forget=NULL;err=s->blocked?-EHOSTDOWN:0;
   }else {
