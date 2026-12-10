@@ -23,6 +23,10 @@ type ControlledCut struct {
 	active   bool
 	admitted bool
 	permit   ControlledPermit
+	// recovered marks the source check of an effect that recovery protects
+	// for a plan admitted before the crash: it is made against the plain
+	// SourceBytes limit, without the release reserve (SourceBytesAfter).
+	recovered bool
 }
 
 // ControlledPlan is private validation recovery evidence, not a v1 journal kind
@@ -495,7 +499,10 @@ func (c *ControlledCut) applyControlled(ctx context.Context, p ControlledPlan, r
 				return fsapi.Result{}, err
 			}
 			if !pinned {
-				if err = s.protect(ctx, p.PinOperation, *p.Pin); err != nil {
+				// A crash between the create's mutation and its pin: the
+				// mutation is journaled, so the pin must follow, whatever
+				// the release reserve says (protectRecovered).
+				if err = s.protectRecovered(ctx, p.PinOperation, *p.Pin); err != nil {
 					return fsapi.Result{}, err
 				}
 			}

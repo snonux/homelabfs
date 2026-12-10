@@ -23,9 +23,11 @@ static void hfs_session_block(struct hfs_session *session, const char *reason,
  * These counted stand-ins replace the unit charge/put (hfs_session.c):
  * hfs_call_cleanup is hfs_call with control set, so it forwards to the
  * fixture hfs_call above. A successful call models numbering: the request
- * takes the unit and clears the slot. A failed one models a refusal before
- * numbering: the unit stays on the record. test_units counts live units,
- * so a leaked or doubly put unit fails the test.
+ * takes the unit and clears the slot. So does one that comes back with a
+ * result (sv4: a TERMINAL refusal was numbered too). A failed one without a
+ * result models a refusal before numbering: the unit stays on the record.
+ * test_units counts live units, so a leaked or doubly put unit fails the
+ * test.
  */
 struct hfs_cleanup_unit {
    unsigned serial;
@@ -47,20 +49,109 @@ static int hfs_call_cleanup(struct hfs_session *session, const char *opcode,
    int err;
    CHECK(slot && slot == expected_slot && *slot);
    err = hfs_call(session, opcode, args, issuer, true, reply);
-   if (!err) {
+   if (!err || *reply) {
       hfs_cleanup_reserve_put(*slot);
       *slot = NULL;
    }
    return err;
 }
-static struct work_struct *queued[2];
+static struct work_struct *queued[4];
 static unsigned nr_queued;
 static void queue_work(int control, struct work_struct *work) {
    (void)control;
-   CHECK(nr_queued < 2);
+   CHECK(nr_queued < 4);
    queued[nr_queued++] = work;
 }
 #include "inode.inc"
+/* A count-1 forget record with a PATH token and a prepaid unit, unlinked. */
+static struct hfs_forget *test_record_new(struct hfs_session *session,
+                                          struct hfs_cred *cred) {
+   struct hfs_forget *record = calloc(1, sizeof(*record));
+   struct hfs_json *page = NULL;
+   int entries;
+   CHECK(record);
+   CHECK(!hfs_json_parse(fixture_result, strlen(fixture_result), &page));
+   entries = hfs_json_field(page, 0, "entries");
+   CHECK(!hfs_cap_parse(session, page,
+                        hfs_json_field(page, entries + 1, "capability"),
+                        "PATH", &record->cap));
+   hfs_json_free(page);
+   record->issuer = malloc(sizeof(*cred));
+   CHECK(record->issuer);
+   *record->issuer = *cred;
+   record->count = 1;
+   record->unit = calloc(1, sizeof(*record->unit));
+   CHECK(record->unit);
+   test_units++;
+   INIT_LIST_HEAD(&record->list);
+   return record;
+}
+/* The fixture's hfs_session_free for one record that stayed listed. */
+static void test_record_free(struct hfs_forget *record) {
+   list_del(&record->list);
+   hfs_cap_free(record->cap);
+   hfs_cred_free(record->issuer);
+   hfs_cleanup_reserve_put(record->unit);
+   free(record);
+}
+/* One queued FORGET of test_forget_refusals: the reply or error it meets. */
+static void test_forget_run(struct hfs_session *session, unsigned index,
+                            struct hfs_forget *record, const char *reply,
+                            int error) {
+   session->blocked = false;
+   terminal_reply = reply;
+   transport_error = error;
+   expected_issuer = record->issuer;
+   expected_slot = &record->unit;
+   queued[index]->run(queued[index]);
+   terminal_reply = NULL;
+   transport_error = 0;
+   CHECK(calls == index + 1);
+}
+/* sv4: a FORGET that the host answers with a TERMINAL NoSpace (its pin
+ * release no longer fits SourceBytes) does not block the session. The
+ * record stays on session->forgets, as the guest's account of a token the
+ * host still holds, without its unit (the numbered request took it), and
+ * one line is logged. Every other failure still blocks: a TERMINAL result
+ * with another code, and an -ENOSPC that is the guest's own (a full claim
+ * window: no result, the unit still on the record). After a refusal the
+ * session goes on forgetting: the last record's FORGET succeeds.
+ */
+static void test_forget_refusals(struct hfs_session *session,
+                                 struct hfs_cred *cred) {
+   struct inode inode = {0};
+   struct hfs_forget *records[4];
+   unsigned i;
+   INIT_LIST_HEAD(&session->forgets);
+   for (i = 0; i < 4; i++) {
+      records[i] = test_record_new(session, cred);
+      hfs_inode_link_forget(&inode, records[i], session);
+      expected_caps[3 - i] = records[i]->cap;
+   }
+   inode_mode = true;
+   calls = nr_queued = warnings = 0;
+   hfs_evict_inode(&inode);
+   CHECK(nr_queued == 4 && test_units == 4);
+   // The host's refusal: no block, the record listed, its unit used.
+   test_forget_run(session, 0, records[3], "{\"code\":\"NoSpace\"}", 0);
+   CHECK(!session->blocked && warnings == 1);
+   CHECK(session->forgets.prev == &records[3]->list && !records[3]->unit);
+   CHECK(records[3]->cap == expected_caps[0] && test_units == 3);
+   // Another TERMINAL error is not the refusal this handling is for.
+   test_forget_run(session, 1, records[2], "{\"code\":\"Stale\"}", 0);
+   CHECK(session->blocked && warnings == 1 && !records[2]->unit);
+   // Nor is the guest's own -ENOSPC, which never reached the host.
+   test_forget_run(session, 2, records[1], NULL, -ENOSPC);
+   CHECK(session->blocked && warnings == 1 && records[1]->unit);
+   // The session still forgets after a refusal.
+   test_forget_run(session, 3, records[0], "{\"code\":\"OK\"}", 0);
+   CHECK(!session->blocked && session->forgets.next == &records[1]->list);
+   CHECK(test_units == 1);
+   for (i = 1; i < 4; i++)
+      test_record_free(records[i]);
+   CHECK(!test_units && session->forgets.next == &session->forgets);
+   inode_mode = false;
+}
 static void test_inode_tokens(struct hfs_session *session,
                               struct hfs_cred *cred) {
    struct inode inode = {0};

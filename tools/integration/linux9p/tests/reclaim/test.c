@@ -75,8 +75,19 @@ static const struct hfs_cred *expected_issuer;
 static const struct hfs_json *expected_result;
 static unsigned calls, adopted;
 static int transport_error;
-static const struct hfs_cap *expected_caps[2];
+static const struct hfs_cap *expected_caps[5];
 static bool inode_mode;
+/* sv4: when set, the inode-mode FORGET reaches a TERMINAL result with this
+ * literal, and hfs_call returns its code with the reply, as hfs_request_run
+ * does. Unset, a failure is transport_error without a reply: a refusal or
+ * failure that never got a result.
+ */
+static const char *terminal_reply;
+/* sv4: hfs_forget_work's refusal line; the fixture's session has no UUID to
+ * print, so the arguments are not evaluated.
+ */
+static unsigned warnings;
+#define pr_warn_ratelimited(...) ((void)warnings++)
 static int hfs_call(struct hfs_session *session, const char *opcode,
                     const struct hfs_buf *args, const struct hfs_cred *issuer,
                     bool control, struct hfs_json **reply) {
@@ -100,7 +111,7 @@ static int hfs_call(struct hfs_session *session, const char *opcode,
    if (!inode_mode)
       CHECK(child < (int)expected_result->count);
    if (inode_mode) {
-      CHECK(calls < 2);
+      CHECK(calls < 5);
       token = hfs_json_field(command, 0, "object");
       CHECK(command->tokens[token].end - command->tokens[token].start ==
             expected_caps[calls]->json->len);
@@ -110,6 +121,10 @@ static int hfs_call(struct hfs_session *session, const char *opcode,
       hfs_json_free(command);
       calls++;
       *reply = NULL;
+      if (terminal_reply) {
+         CHECK(!hfs_json_parse(terminal_reply, strlen(terminal_reply), reply));
+         return hfs_result_code(*reply);
+      }
       return transport_error;
    }
    token = hfs_json_field(expected_result, child, "capability");
@@ -177,8 +192,11 @@ int main(void) {
    hfs_test_alloc_fail = 0;
    hfs_json_free(result);
    test_inode_tokens(&session, &cred);
+   session.blocked = false;
+   test_forget_refusals(&session, &cred);
    puts("PASS: actual service/journal READDIR literal through production "
         "decoder and exact-token/count1/original-issuer FORGET consumer; "
-        "failed transport/allocation never adopts result");
+        "failed transport/allocation never adopts result; a TERMINAL NoSpace "
+        "FORGET keeps its record and does not block");
    return 0;
 }
