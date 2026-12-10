@@ -206,6 +206,12 @@ type zq3World struct {
 	mounts [2]*zq3Proc
 	// peakSources is the view controller's retained source cut high-water.
 	peakSources int
+	// peakSourceBytes is the largest retained source cut (Views.SourceBytes):
+	// the whole applied catalog plus every payload. The catalog only grows
+	// (lv4, source_bytes_lifetime_test.go); lastSourceBytes is the largest
+	// cut retained after the latest CALL, which shows what a run leaves
+	// charged for the next one on the same volume.
+	peakSourceBytes, lastSourceBytes int
 }
 
 type zq3PhaseCount struct {
@@ -343,6 +349,11 @@ func (g *zq3Guest) account(p *zq3Proc, number uint64, res result) {
 	g.w.phases[len(g.w.phases)-1].calls[g.d]++
 	r.controller.mu.Lock()
 	g.w.peakSources = max(g.w.peakSources, len(r.controller.state.Sources))
+	g.w.lastSourceBytes = 0
+	for _, source := range r.controller.state.Sources {
+		g.w.lastSourceBytes = max(g.w.lastSourceBytes, len(source.State))
+	}
+	g.w.peakSourceBytes = max(g.w.peakSourceBytes, g.w.lastSourceBytes)
 	r.controller.mu.Unlock()
 	if snapshot, err := r.providers[g.d].Restore(r.t.Context(), r.scopes[g.d]); err == nil {
 		g.stats.observeSnapshot(snapshot)
@@ -412,7 +423,7 @@ func (w *zq3World) report(t *testing.T) {
 	}
 	t.Log(w.summary())
 	identities, uuids, tickets := w.viewUsage()
-	t.Logf("view controller: ticket identities %d, lease/reservation UUIDs %d, ticket rows %d, source cuts peak %d", identities, uuids, tickets, w.peakSources)
+	t.Logf("view controller: ticket identities %d, lease/reservation UUIDs %d, ticket rows %d, source cuts peak %d, largest source cut %d bytes (the last one %d)", identities, uuids, tickets, w.peakSources, w.peakSourceBytes, w.lastSourceBytes)
 }
 
 // viewUsage is the controller's view counters at the end of the run: ticket

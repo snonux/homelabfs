@@ -242,12 +242,14 @@ static int bt4_names_step(const struct bt4_run *r,const char *mode,unsigned i) {
  * once for one LINK each and one inode, and nothing else that changes the
  * lane; each name's dentry still carries its own PATH token and unit, as
  * for an ls -l of a big directory. They are not removed again because of
- * an oddity of this rig (pre-existing, on main too; not traced, a
- * follow-up task covers it): after one CREATE, 25 MKDIRs and 25 RMDIRs the
- * 26th MKDIR fails (a cell never answered, read as EIO, with zq3's
- * provider limits; -28 with the default ones). So a test stays well under
- * 50 namespace changes. The dentry the making used is let go and shrunk
- * away, so only the stats are measured. */
+ * a limit of this rig's host (pre-existing, on main too; traced by lv4, see
+ * the README): it enrolls 64 KiB of SourceBytes, the host's catalog never
+ * shrinks, and after one CREATE, 25 MKDIRs and 25 RMDIRs it is full. The
+ * 26th MKDIR is then refused -28, or, when a FORGET is the CALL that no
+ * longer fits, that FORGET stays pending and the next cell is never
+ * answered (read as EIO). So a test stays well under 50 namespace changes.
+ * The dentry the making used is let go and shrunk away, so only the stats
+ * are measured. */
 static void bt4_names_make(const struct bt4_run *r,unsigned n) {
  struct bt4_dentry *file=BT4_USE(r->f,r->file);
  for(unsigned i=0;i<n;i++){
