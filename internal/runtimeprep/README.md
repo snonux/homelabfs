@@ -113,6 +113,19 @@ The admission package caps the runtime's aggregate pools at 4 GiB, so
 describes a 6 GiB host envelope. `Views` uses 6 MiB sources (room for the
 4 MiB canary plus metadata).
 
+`SourceBytes` is a budget for the volume's lifetime, not for its live tree
+(task lv4). A source cut is the whole applied catalog plus every payload,
+and the bounded store drops nothing: one receipt per applied operation,
+every object ever created, a tombstone per removed name, released pins, and
+the payload of an unlinked file. One modelled zq3 run
+(`TestZQ3RunWorkloadFitsLifetimeBounds`, about 1,280 CALLs) ends with a
+4,298,301-byte cut: T5's removed 4 MiB canary and 104 KiB of catalog. So a
+volume takes one such run; a second T5 on the same volume would not fit. A
+made and removed directory costs 2,406 bytes
+(`internal/viewcontrol/source_bytes_lifetime_test.go`). At the limit a
+mutation is refused `NoSpace`, but a FORGET that no longer fits blocks its
+session (the defect that test file records).
+
 `Views.Sources` must be at least `viewcontrol.MinSources(domains) = 2*domains
 + 4`, which is 8 for the two zq3 sessions (derivation in
 `internal/viewcontrol/source_floor.go`). zq3-r7 had 2 and refused even
