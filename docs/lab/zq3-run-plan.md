@@ -870,7 +870,12 @@ command; the T6 line itself runs behind `budgetok T6` (lq4,
   `bash -c '...'`, and put the T6 and T8 lines' whole output in the run log;
 - test its private `sh/p10-admission.py` on new reports: one JSON object with
   no final newline, new fields (an `errno` in each `close_errors` entry), or an
-  empty file. It is not in this repository, so 9r4 could not test it.
+  empty file. It is not in this repository, so 9r4 could not test it;
+- add the guest tick-rate measurement (fv4): `guest-tick-rate.sh` once after
+  Phase 9 and before T1, once after the last of T1-T5 that runs, and the
+  join of both, with the lines, evidence names, budget and decision rule in
+  [run-sheet passes](Run-sheet-passes.md#guest-tick-rate-fv4). It decides
+  whether the guest's "30 s" windows are 40 s (ev4); no verdict gates a step.
 
 Mid-release failure (T1-T5): the guest consumes the retention record before
 its first unlink. If an unlink or the deadline then fails, part of the payload
