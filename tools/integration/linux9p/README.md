@@ -5333,6 +5333,227 @@ whose times nothing recorded. About 190 per second confirms it; then every
 "30 s" guest bound in this README is about 40 s of wall time on this guest,
 and host-side waits sized against 30 s need that margin.
 
+## View families and process records are released before teardown (`ct4`)
+
+Found by the 8r4 review: a view family and a process record kept their slot
+credits until session teardown. A session used by many short-lived processes
+(a build, a cron host) filled a lane with records of processes that were
+gone. **The lanes no longer fill. One bound per session remains** (4096
+families ever created); lifting it needs a host change and a decision (see
+the end).
+
+**Measured** (controlled_received `--scenario families`, r28's guest budget:
+1024 reservations, so 512 ordinary and 512 control slots for both mounts;
+unfixed main `ba32ff8`). A credential set is one process (its id is part of
+the credentials) at one credential revision.
+
+| Per credential set that takes one lease | Lane | Slots | Released before ct4 |
+|---|---|---|---|
+| acquisition family | ordinary | 1 | session teardown |
+| release family | control | 1 | session teardown |
+| process record | control | 1 | session teardown |
+| the record's PROCESS_EXIT unit (et4) | ordinary | 7, and 1 claim-window slot | with its PROCESS_EXIT request |
+
+- A live set holds 8 ordinary and 2 control slots (4 live sets: +32 and +8,
+  asserted). A gone set kept 1 ordinary and 2 control slots.
+- Baseline of the rig (two sessions, ROOT adopted, an unbound view): 56
+  ordinary and 105 control slots, 1 process record.
+- **194 sets filled the control lane**, not the ordinary one: the 195th
+  release ticket was refused `-ENOSPC` at 494 of 512 control slots
+  ((512 - 105 - 19) / 2 = 194; a ticket needs 19), with 389 families and 196
+  records held and the ordinary lane at 258 of 512.
+- The ordinary lane alone would have taken (512 - 56 - 19) / 1 = 437 sets
+  (computed, not run). The task's "about 470" is that figure for a smaller
+  baseline.
+- Neither count limit was reached: families and process records are each
+  capped at 4096 per session, and 512 slots fill first. A larger budget was
+  not measured.
+- Nothing returned under pressure: a retirement round frees tickets and
+  requests, never a family or a record.
+
+**The rule.**
+- **A family is released** by `hfs_view_families_reap` (`hfs_lease.c`, patch
+  0004) when it is idle and its process is gone.
+  - Idle: no ticket names it (prepared, in an exchange, held by a lease, or
+    answered and not yet retired), it has no retirement cut, no initial
+    admission in flight and no prepared number, and its floor is at its last
+    number.
+  - Gone: the process's record is marked exited. A family whose process has
+    no record is kept, as unknown.
+  - A live process keeps its idle families. Its next operation uses the same
+    credentials and must continue their ticket numbers.
+- **When.** At the end of every view retirement round
+  (`hfs_view_retire_mode`), under `session->retirement`. The cleanup worker
+  runs a round after each lease release, and a refused charge runs one
+  before its retry (`hfs_retire_shared`). A round that released a family
+  returns 0 and advances the retirement generation, like one that advanced a
+  floor, so the refused charge is retried.
+- **A process record is released** once its PROCESS_EXIT was answered and
+  no family names the process: its control credit, pid and credential
+  references return, and it leaves the 4096 count.
+  - With no such family, `hfs_process_exit_work` (`hfs_session.c`, patch
+    0003) releases it at its end.
+  - Otherwise the work marks it `answered` and the reap releases it with the
+    last family that names it. So a record outlives its families, and the
+    reap never has to guess about a process without a record.
+  - A failed PROCESS_EXIT blocks the session and keeps the record for
+    `hfs_session_free`, as before.
+- **Why not an LRU of idle families, or a lower cap.** The host keeps each
+  family's `High` and `Floor` for good and admits only `High + 1`
+  (`viewcontrol` `admitNew`). A family released while its credentials can
+  still be used would restart at 1 and be refused. So idleness alone is not
+  enough, and no LRU over live processes is safe without a protocol change.
+  A lower cap only moves the refusal earlier.
+
+**Why a released family cannot be needed again.**
+- Tickets are prepared in two ways only (`hfs_view_ticket_prepare` has four
+  call sites, in `hfs_lease_acquire_ex` and `hfs_dirty_reserve`):
+  - with a new `hfs_capture` snapshot: `hfs_begin_cap`, the page fault path
+    and the mount. These run in a system call or fault of a thread of the
+    process. The record is marked exited only when every thread has entered
+    `do_exit` (`signal->live` is 0). The one capture on the exit path
+    (`hfs_flush`) prepares no ticket;
+  - with a lease's stored issuer (`hfs_dirty_reserve`). The lease holds its
+    acquisition and its release ticket, one in each family of its
+    credentials, so neither family is idle.
+- A lookup and the linking of its ticket are one `session->lock` section,
+  and so are the reap's check and unlink. A racing lookup is either seen as
+  a ticket or finds the family already gone.
+- A round keeps family pointers across its exchanges (`view->retiring`), and
+  the provider walks the family list with `session->lock` dropped
+  (`hfs_controlled_view_retirement`). Both run under `session->retirement`,
+  which the reap also requires.
+- If the argument were wrong, the host would answer the restarted number
+  Stale or `RETIRED_ID`. That is a refusal, never a grant.
+
+**Why a released record cannot be needed again.**
+- `hfs_process_exit` matched it once and never queues it again.
+- `hfs_capture_owned` now refuses (`-ESTALE`) a task whose whole thread group
+  is exiting before it looks for a record, and again under the lock that
+  publishes one. Before, the kept record's exited mark gave the same answer.
+  Without this the last thread could publish a new record that no
+  PROCESS_EXIT would close. The second check is for a thread that passed the
+  first while another thread still lived; it has no test of its own.
+- Snapshots, grants and families hold copies of the process id, never a
+  pointer. Families are the one user that looks the record up again, which
+  is why it waits for them.
+- The record leaves the list under `session->lock` and `processes_lock`. The
+  terminal inventory walks the list under the first, capture and the exit
+  hook under the second.
+- **One difference:** a terminal capture (unmount) is exempt from the new
+  refusal. If it runs in a process whose record was already released, it
+  gets a new record, as a process the session never saw always did. The
+  kept record answered `-ESTALE`.
+
+**Tests.**
+- **Red first** (`TestControlledReceivedActualFamilySlots`, a new stage
+  `families` of `both`): 96 credential sets one after another with the
+  ordinary lane filled to 64 free slots. Unfixed: `39 of 96 ran, then error
+  -28 with 494 of 512 ordinary slots and 184 control slots used, 78 families
+  and 41 process records kept`. Fixed: all 96 run, no family is left, the
+  ordinary lane is back at its baseline (448), and 192 families were
+  created.
+  - `HFS_CT4_MEASURE=1` runs the 600-set measurement above and asserts
+    nothing.
+  - Live sets (negative): 4 live processes keep 8 families, 4 records, 32
+    ordinary and 8 control slots.
+  - A round that released families returns 0 (96 of 96), a round of live
+    sets does not (0 of 4).
+  - Record release with the real host: the fixture's own process gets one
+    idle family (`FAMILY_OWN`) and its PROCESS_EXIT is answered. The record
+    and its control slot stay, and the unit's 7 ordinary slots return. The
+    next round (`FAMILY_ROUND`) releases the family and the record.
+  - `CLEANUP_CALLER PROCESS_EXIT` asserts in every scenario that the record
+    is gone when no family named the process (`exit-cleanup` has that case).
+    It and et4's `FLUSH_RACE`/`EXIT_RACE` and `CALLERS_PREPAID` look the
+    record up instead of reading it.
+- **`capture` harness** (actual capture, ticket and reap code, ASan):
+  - nothing is released for live processes, with or without tickets;
+  - a gone process's family stays while a ticket names it, while its floor
+    is behind its last number, with a retirement cut, an initial admission
+    or a prepared number; each is released once that ends, with exactly one
+    credit returned;
+  - a live process's idle family is kept and its next ticket continues the
+    numbers (9 after 8);
+  - a family whose process has no record is kept;
+  - an answered record is released by the reap with the last family that
+    names it (one credit and its pid reference return), not with the first
+    of two; an exited record that is not answered stays;
+  - a released set used again gets a new family, and the session bound
+    counts it (6 created, 0 held); at 4096 a new set is refused `-ENOSPC`
+    with nothing charged;
+  - last put against lookup: one thread prepares and puts 2000 tickets of a
+    gone process while another runs 2000 reaps. No family is freed while a
+    ticket names it (ASan), and every credit returns;
+  - a task whose thread group is exiting gets `-ESTALE` and no record; with
+    another thread alive it is captured as before.
+
+**A first rule was wrong for the fixtures.** It counted a process without a
+record as gone. `--scenario both` then failed `wait-window` and `package`:
+their fixtures use credentials that no capture published, their families
+were released, and the host refused the restarted ticket numbers (the
+refusal the rule's argument predicts). The rule above keeps such a family,
+and keeps the record until its families are gone.
+
+**Mutants** (each run against the test named; all killed).
+
+| Mutant | Killed by |
+|---|---|
+| the round never calls the reap | `families`: 39 of 96 ran, then error -28 (the red result) |
+| a round that released families still returns `-EAGAIN` | `families`: 0 of 96 rounds returned 0 |
+| the reap ignores tickets that name a family | `capture`, `test.c:118` (needed a new case: the counters kept the family in every earlier one) |
+| the reap ignores whether the process is gone | `capture`: a live process's idle family was released |
+| the reap ignores the floor | `capture`: a family with an unretired number was released |
+| a released family returns its place in the session bound | `capture`: 5 families created expected |
+| the reap takes a record that is not answered | `capture`: the record must stay for `hfs_process_exit_work` |
+| both exiting-group checks removed from capture | `capture`: `-ESTALE` expected |
+| the exit work releases a record that a family names | `families`: the record and its control slot must stay |
+| the exit work never releases a record itself | `exit-cleanup`: the record must be gone (it survived `families`, which is why `CLEANUP_CALLER` asserts it now) |
+
+Not mutated separately: the second exiting-group check alone (the first
+shadows it), and "the reap releases an answered record while another family
+still names it" (the test's two-family process is not answered).
+
+**Final checks, 2026-12-10**, on a tree prepared from the series merged with
+bt4 (`export.py --task ct4` on the merged tree):
+- `build.py --module-objects` (4 GiB cap): no warning.
+- `test_build.py`: 31 tests pass.
+- Full sweep (6 GiB cap, `--timeout 1800`): 22 passed, 0 failed, 2 skipped.
+  It runs the `--sanitize` variants; `capture`, `dirty` and
+  `controlled_received` always build with the sanitizers.
+- `controlled_received --scenario both`: every stage passes. `gap`,
+  `abandon` and `package` first failed with the consumer's `cc` timing out
+  (load average about 11 on 8 CPUs) and passed when run again alone.
+- The harnesses were not run again without `--sanitize`.
+
+**Not covered, and the open decision.**
+- **The session bound stays, and it is a lifetime bound now.**
+  `HFS_VIEW_FAMILIES_MAX` (4096) counts families ever created. Each
+  lease-taking process creates two, so a session's 2049th such process is
+  refused `-ENOSPC` on its first lease, however many have exited. Before ct4
+  the lanes filled long before that (194 sets above), so this is strictly
+  later, and the refusal no longer starves requests and cleanup of slots.
+  It is not removed because the host keeps one ledger row per family for
+  good and documents this guest cap as its bound
+  (`internal/viewcontrol/recycling.go`). Lifting it needs the host to drop
+  the families of an exited process (a host and spec change). **That needs
+  a decision.**
+- **A process that changes credentials** (a new revision per change, also
+  when threads with different fsuids alternate) keeps the families of its
+  old revisions until it exits. A thread may still hold an old snapshot, so
+  they are not released earlier.
+- **The sets' PROCESS_EXITs are not sent** in the `families` test. The
+  rig's host admits only the credentials it was started with, so a new
+  process cannot call it. Their exit is the hook's mark with the unit
+  returned, and no VIEW_ACQUIRE is sent either: the families' counters are
+  set as one retired ticket leaves them. A lab run with real processes is
+  the missing end-to-end check.
+- A record whose PROCESS_EXIT failed stays until teardown (the session is
+  blocked then).
+
+The next candidate needs the guest kernel rebuilt (0003 and 0004). The
+daemon and the exporter are unchanged.
+
 ## An unused dentry is not kept (`bt4`)
 
 8r4 and at4 left one growth open: the dcache keeps a dentry that nobody uses

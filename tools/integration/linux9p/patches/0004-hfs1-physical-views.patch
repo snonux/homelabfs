@@ -2456,7 +2456,7 @@ diff --git a/fs/9p/hfs_lease.h b/fs/9p/hfs_lease.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.h
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,176 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_LEASE_H
 +#define FS_9P_HFS_LEASE_H
@@ -2477,9 +2477,22 @@ new file mode 100644
 +
 +#define HFS_VIEW_TICKETS_MAX 256U
 +#define HFS_VIEW_CONTROL_TICKETS_MAX 256U
++/* ct4: the families a session may create over its whole life
++ * (session->nr_view_families only grows), not the families it holds at one
++ * time. The host keeps every family's counters for good and relies on this
++ * bound per session (viewcontrol/recycling.go), so a released family
++ * (hfs_view_families_reap) does not return its place here. The next new
++ * credential set after the last place is refused with ENOSPC.
++ */
 +#define HFS_VIEW_FAMILIES_MAX 4096U
 +#define HFS_DIRTY_PAGES_MAX 16U
 +
++/* One per full credential set and lane (control or not): the ticket numbers
++ * of that set. It holds one slot credit of its lane (reservation).
++ *
++ * ct4: it is released by hfs_view_families_reap once it is idle and its
++ * process is gone, no longer only by hfs_view_tickets_destroy.
++ */
 +struct hfs_view_family {
 +	struct mutex dispatch;
 +	wait_queue_head_t wait;
@@ -2495,6 +2508,12 @@ new file mode 100644
 +	u64 prepared; /* preowned finite counter slots, not wire identities */
 +	u64 floor;
 +	void *reservation;
++	/* ct4: the process of the credentials (hfs_cred.process), and the
++	 * reap's scratch mark for "a ticket names this family"; busy is
++	 * written and read only under session->lock inside one reap.
++	 */
++	uuid_t process;
++	bool busy;
 +};
 +
 +struct hfs_view_ticket {
@@ -2576,6 +2595,7 @@ new file mode 100644
 +int hfs_view_retire_try(struct hfs_session *session, bool *ran);
 +bool hfs_view_tickets_busy(struct hfs_session *session);
 +void hfs_view_tickets_destroy(struct hfs_session *session);
++bool hfs_view_families_name(struct hfs_session *session, const uuid_t *process);
 +int hfs_view_target(struct hfs_session *session, const struct hfs_json *json,
 +		    int token, uuid_t *visibility, u8 target_hash[32]);
 +int hfs_view_advance_target(struct hfs_session *session, const struct hfs_json *json,
@@ -2617,7 +2637,7 @@ diff --git a/fs/9p/hfs_lease.c b/fs/9p/hfs_lease.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.c
-@@ -0,0 +1,2449 @@
+@@ -0,0 +1,2637 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Exact bridge1.1 ticket/lease transport; no physical or source-proof defaults. */
 +#include <linux/slab.h>
@@ -2977,6 +2997,181 @@ new file mode 100644
 +	}
 +}
 +
++/* ct4: does a view family of the session name this process? The caller
++ * holds session->lock. hfs_process_exit_work keeps an answered record while
++ * one does.
++ */
++bool hfs_view_families_name(struct hfs_session *session, const uuid_t *process)
++{
++	struct hfs_view_family *family;
++
++	list_for_each_entry(family, &session->view_families, list)
++		if (uuid_equal(&family->process, process))
++			return true;
++	return false;
++}
++
++/* ct4: can family's credentials never be captured again? They name one
++ * process (hfs_cred.process), and hfs_capture_owned refuses an exited
++ * process. Only a record that says exited answers yes. A process without a
++ * record is kept as unknown: a record outlives the families that name it
++ * (hfs_process_exit_work), so this does not happen for captured credentials.
++ */
++static bool hfs_view_family_process_gone(struct hfs_session *session,
++					 const struct hfs_view_family *family)
++{
++	struct hfs_process *process;
++	unsigned long flags;
++	bool gone = false;
++
++	spin_lock_irqsave(&session->processes_lock, flags);
++	list_for_each_entry(process, &session->processes, list)
++		if (uuid_equal(&process->id, &family->process)) {
++			gone = atomic_read(&process->exited);
++			break;
++		}
++	spin_unlock_irqrestore(&session->processes_lock, flags);
++	return gone;
++}
++
++/* ct4: unlink the record of process id if its PROCESS_EXIT was answered
++ * (hfs_process_exit_work left it for its families), and return it. The
++ * caller holds session->lock and has just unlinked the last family that
++ * named the process.
++ */
++static struct hfs_process *hfs_view_family_record_take(struct hfs_session *session,
++						       const uuid_t *id)
++{
++	struct hfs_process *process, *taken = NULL;
++	unsigned long flags;
++
++	spin_lock_irqsave(&session->processes_lock, flags);
++	list_for_each_entry(process, &session->processes, list)
++		if (uuid_equal(&process->id, id)) {
++			if (process->answered) {
++				list_del(&process->list);
++				session->nr_processes--;
++				taken = process;
++			}
++			break;
++		}
++	spin_unlock_irqrestore(&session->processes_lock, flags);
++	return taken;
++}
++
++/* ct4: move every family that may be released from the session's list to
++ * gone, and the answered records that no family names any more to records.
++ * The caller holds session->lock; hfs_view_families_reap has the rule.
++ */
++static void hfs_view_families_collect(struct hfs_session *session, struct list_head *gone,
++				      struct list_head *records)
++{
++	struct hfs_view_family *family, *next;
++	struct hfs_view_ticket *ticket;
++	struct hfs_process *process;
++
++	list_for_each_entry(family, &session->view_families, list)
++		family->busy = false;
++	list_for_each_entry(ticket, &session->view_tickets, list)
++		ticket->family->busy = true;
++	list_for_each_entry_safe(family, next, &session->view_families, list) {
++		if (family->busy || family->retirement_cut || family->initial ||
++		    family->prepared || family->floor != family->next - 1 ||
++		    !hfs_view_family_process_gone(session, family))
++			continue;
++		/* nr_view_families stays: HFS_VIEW_FAMILIES_MAX is per session life. */
++		list_del(&family->list);
++		list_add_tail(&family->list, gone);
++	}
++	list_for_each_entry(family, gone, list) {
++		if (hfs_view_families_name(session, &family->process))
++			continue;
++		process = hfs_view_family_record_take(session, &family->process);
++		if (process)
++			list_add_tail(&process->list, records);
++	}
++}
++
++/* ct4: release every family that is idle and whose process is gone, and
++ * return how many. Until ct4 a family kept its slot credit until session
++ * teardown, like its process's record. Measured with 512 slots per lane:
++ * 194 processes that had each taken one lease and exited filled the control
++ * lane for good (a release family and a record each), and the ordinary lane
++ * would have followed at about 437, although none was in use.
++ *
++ * The caller holds session->retirement. A retirement round keeps family
++ * pointers across its exchanges (view->retiring, hfs_view_retire_family) and
++ * the provider walks the family list with session->lock dropped
++ * (view_retirement), both only under that mutex.
++ *
++ * A family is released only when all of this holds, in one session->lock
++ * section:
++ *   - no ticket names it. Every ticket is on session->view_tickets while it
++ *     can be used: prepared, in an exchange, held by a lease, or answered
++ *     but not retired. hfs_view_ticket_prepare looks a family up and links
++ *     the new ticket in one session->lock section, so a lookup is either
++ *     seen here as a ticket or finds the family already gone;
++ *   - it has no retirement cut, no initial admission and no prepared
++ *     number, and its floor is at its last number (implied by the first
++ *     point; checked again because a mistake here reuses ticket numbers);
++ *   - its process is gone: its record says exited
++ *     (hfs_view_family_process_gone). A family whose process has no record
++ *     is kept.
++ * The record of a process whose PROCESS_EXIT was already answered is
++ * released here too, with the last family that named it
++ * (hfs_process_exit_work).
++ *
++ * Why the credentials cannot come back afterwards. The host keeps each
++ * family's High and Floor for good and admits only High + 1
++ * (viewcontrol admitNew), so a family that was released here and created
++ * again would restart at 1 and be refused. Tickets are prepared only
++ *   - with a fresh hfs_capture snapshot (hfs_begin_cap, the page fault,
++ *     the mount). Those run in a system call or fault of a thread of the
++ *     process. The process is marked exited only once every thread has
++ *     entered do_exit (signal->live is 0, hfs_process_exit), and the one
++ *     capture on the exit path (hfs_flush) prepares no ticket;
++ *   - with a lease's stored issuer (hfs_dirty_reserve). That lease holds
++ *     its acquisition ticket and its release ticket, one in each family of
++ *     its credentials, so neither family is idle.
++ * If this were ever wrong, the host would answer the restarted number
++ * Stale or RETIRED_ID: a refusal, never a grant.
++ *
++ * A live process keeps its idle families: its next operation uses the same
++ * credentials and must continue their numbers. A process that changes
++ * credentials keeps the families of its old revisions until it exits (a
++ * thread may still hold an old snapshot).
++ *
++ * Cost: one pass over the tickets, for each idle family one pass over the
++ * process records (released after PROCESS_EXIT, so about the live ones),
++ * and for each released family one pass over the families.
++ * Credits are returned after session->lock, never under a spinlock.
++ */
++static u32 hfs_view_families_reap(struct hfs_session *session)
++{
++	struct hfs_view_family *family, *next;
++	struct hfs_process *process, *next_process;
++	struct list_head gone, records;
++	u32 reaped = 0;
++
++	INIT_LIST_HEAD(&gone);
++	INIT_LIST_HEAD(&records);
++	mutex_lock(&session->lock);
++	hfs_view_families_collect(session, &gone, &records);
++	mutex_unlock(&session->lock);
++	list_for_each_entry_safe(family, next, &gone, list) {
++		list_del(&family->list);
++		hfs_buf_free(&family->credentials);
++		session->provider->unreserve(session, family->reservation);
++		kfree(family);
++		reaped++;
++	}
++	list_for_each_entry_safe(process, next_process, &records, list) {
++		list_del(&process->list);
++		hfs_process_free(session, process);
++	}
++	return reaped;
++}
++
 +/* One attempt at a ticket's complete charge: its 1 MiB (4 MiB unconsumed)
 + * reservation, a family record's credit and its view completion package
 + * (about 24.5 MiB with HFS_VIEW_BODY_MAX). A failed attempt keeps none.
@@ -3086,6 +3281,7 @@ new file mode 100644
 +	mutex_init(&candidate->dispatch);
 +	init_waitqueue_head(&candidate->wait);
 +	candidate->next = 1;
++	candidate->process = cred->process; /* ct4: for hfs_view_families_reap */
 +	candidate->control = control;
 +	candidate->nonce = control ? session->enrollment.view_control_nonce :
 +				    session->enrollment.nonce;
@@ -3110,6 +3306,7 @@ new file mode 100644
 +		    !memcmp(family->credentials.data, candidate->credentials.data,
 +			    family->credentials.len))
 +			goto found;
++	/* ct4: families ever created, not families held (hfs_lease.h). */
 +	if (session->nr_view_families == HFS_VIEW_FAMILIES_MAX) {
 +		err = -ENOSPC;
 +		goto unlock;
@@ -4361,8 +4558,10 @@ new file mode 100644
 +	bool host_blocked;
 +};
 +
-+/* Snapshot the session's view families into view->retiring. Families are
-+ * retained with permanent floors until protected session retirement.
++/* Snapshot the session's view families into view->retiring. A family keeps
++ * its floor for as long as its credentials can be used; ct4: the round
++ * releases the others at its end (hfs_view_families_reap), under the same
++ * session->retirement, so no pointer taken here outlives its family.
 + */
 +static u32 hfs_view_retire_families(struct hfs_session *session, struct hfs_view *view)
 +{
@@ -4632,12 +4831,18 @@ new file mode 100644
 + * family) without changes in order, locking or error paths. A round that
 + * offered every family returns 0 if some floor advanced, else -EAGAIN; the
 + * first error ends the round and is returned.
++ *
++ * ct4: every round ends by releasing the idle families of gone processes
++ * (hfs_view_families_reap), also after an error: the release is local and
++ * sends nothing. A round that released one returns 0 like one that advanced
++ * a floor, since it returned slot credits, so a refused charge retries
++ * (hfs_retire_shared).
 + */
 +static int hfs_view_retire_mode(struct hfs_session *session, bool try, bool *ran)
 +{
 +	struct hfs_retire_round round = { .session = session };
 +	struct hfs_view *view;
-+	u32 nr_families, index;
++	u32 nr_families, index, reaped;
 +	int err = 0;
 +
 +	if (session->bridge_minor != 1 && session->bridge_minor != 4)
@@ -4666,20 +4871,23 @@ new file mode 100644
 +		WRITE_ONCE(view->retire_blocked, round.host_blocked);
 +	/* gn4: a round that advanced a floor returned its tickets' bytes, so a
 +	 * charge that failed meanwhile earns its one retry (hfs_retire_shared,
-+	 * 9n4), as after an hfs_retire round that freed requests.
++	 * 9n4), as after an hfs_retire round that freed requests. ct4: the
++	 * same after released families, whose slot credits are back.
 +	 */
-+	if (round.advanced)
++	reaped = hfs_view_families_reap(session);
++	if (round.advanced || reaped)
 +		hfs_retire_generation_advance();
 +	/* 1h4: this round is over, whatever it achieved; an observation whose
 +	 * try found it busy (hfs_view_retire_wait) decides again.
 +	 */
 +	hfs_retirement_unlock(session);
 +	hfs_view_put(view);
-+	return err ?: (round.advanced ? 0 : -EAGAIN);
++	return err ?: (round.advanced || reaped ? 0 : -EAGAIN);
 +}
 +
-+/* 0 when some family's floor advanced, else an error (-EAGAIN: nothing
-+ * retired, e.g. every VIEW_RETIRE BLOCKED).
++/* 0 when some family's floor advanced or (ct4) an idle family of a gone
++ * process was released, else an error (-EAGAIN: nothing retired, e.g. every
++ * VIEW_RETIRE BLOCKED).
 + */
 +int hfs_view_retire(struct hfs_session *session)
 +{

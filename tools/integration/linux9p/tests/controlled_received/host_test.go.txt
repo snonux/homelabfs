@@ -5302,6 +5302,133 @@ func TestControlledReceivedActualRepeatLookupAlias(t *testing.T) {
 	c.close()
 }
 
+// familyReport is FAMILY_SETS' reply (ct4_test.inc): the sets that ran, the
+// refusal that stopped them, the session's family and process records, the
+// families it ever created, and both lanes' slot use.
+type familyReport struct {
+	Sets, Err, Families, Processes, Created, Slots int
+	ControlSlots                                   int `json:"control_slots"`
+	// ReleasedRounds counts the sets whose retirement round returned 0.
+	ReleasedRounds int `json:"released_rounds"`
+}
+
+func familySets(t *testing.T, s *slotRig, sets int, live bool) familyReport {
+	t.Helper()
+	mode := 0
+	if live {
+		mode = 1
+	}
+	var report familyReport
+	require(t, json.Unmarshal(s.c.action("FAMILY_SETS", 0, fmt.Sprintf("%d %d", sets, mode), 0), &report))
+	return report
+}
+
+// ct4FamilyFree is how many ordinary slots the test leaves free before its
+// sets, and ct4FamilySets how many sets it then runs: more than the free
+// slots, so sets that each kept one ordinary slot could not all fit. The
+// unfilled lane would take about 437 sets, but each set's unsent
+// PROCESS_EXIT also leaves its record's control slot here (see below), and
+// 512 control slots hold fewer records than that.
+const (
+	ct4FamilyFree = 64
+	ct4FamilySets = 96
+)
+
+// TestControlledReceivedActualFamilySlots is ct4's red-first test, at r28's
+// guest budget (512 ordinary slots for both mounts). Credential sets are
+// used one after another: each is a new process that takes the two tickets
+// of one lease, gives them back and exits (FAMILY_SETS, ct4_test.inc). None
+// is live when the next starts.
+//
+// Before ct4 every set left three credits until session teardown: its
+// acquisition family (one ordinary slot), its release family and its process
+// record (one control slot each). The ordinary lane therefore filled, and
+// the next ticket was refused ENOSPC, although nothing was in use. With ct4
+// each retirement round releases the idle families of gone processes, so
+// every set runs, the ordinary lane ends at its baseline and the control
+// lane holds only the records.
+//
+// The sets' PROCESS_EXITs are not sent (the rig's host knows only the
+// fixture's credentials), so their records stay, as after an unanswered
+// exit. The release of a record is tested last, with the fixture's own
+// process and the real host: its answered PROCESS_EXIT returns the record
+// and its control slot.
+//
+// Negative case: live processes keep their families and records, since
+// their next operation continues the same ticket numbers; the families,
+// records and slots they hold are counted exactly.
+//
+// HFS_CT4_MEASURE=1 only measures: 600 sets on the unfilled lanes, logging
+// where they stop and what is held then (the README's figures).
+func TestControlledReceivedActualFamilySlots(t *testing.T) {
+	s := newSlotRig(t, guestbridge.TerminalProtocol())
+	s.c.action("VIEW_NEW", 0, "", 0)
+	base := familySets(t, s, 0, false)
+	if os.Getenv("HFS_CT4_MEASURE") != "" {
+		t.Logf("ct4 measure: baseline %+v; 600 sets on the unfilled lanes: %+v", base, familySets(t, s, 600, false))
+		s.c.close()
+		return
+	}
+	s.c.action("FILL", 0, strconv.Itoa(512-base.Slots-ct4FamilyFree), 0)
+	base.Slots = 512 - ct4FamilyFree
+	got := familySets(t, s, ct4FamilySets, false)
+	t.Logf("ct4: baseline %+v; after %d of %d sets (error %d): %+v", base, got.Sets, ct4FamilySets, got.Err, got)
+	if got.Sets != ct4FamilySets || got.Err != 0 {
+		t.Fatalf("credential sets used one after another, none live: %d of %d ran, then error %d with %d of 512 ordinary slots and %d control slots used, %d families and %d process records kept (baseline %+v)",
+			got.Sets, ct4FamilySets, got.Err, got.Slots, got.ControlSlots, got.Families, got.Processes, base)
+	}
+	if got.Slots != base.Slots || got.Families != base.Families {
+		t.Fatalf("after %d gone sets %+v, want the baseline's ordinary slots and families %+v", ct4FamilySets, got, base)
+	}
+	if got.Processes != base.Processes+ct4FamilySets || got.ControlSlots != base.ControlSlots+ct4FamilySets {
+		t.Fatalf("after %d gone sets with unsent exits %+v, want one record and one control slot each beside %+v", ct4FamilySets, got, base)
+	}
+	if got.Created != base.Created+2*ct4FamilySets {
+		t.Fatalf("%d families created, want %d: the per-session bound counts released families too", got.Created, base.Created+2*ct4FamilySets)
+	}
+	// A round that released families returns 0, so that a charge refused
+	// meanwhile is retried; a round that released nothing says -EAGAIN.
+	if got.ReleasedRounds != ct4FamilySets {
+		t.Fatalf("%d of %d rounds that released families returned 0", got.ReleasedRounds, ct4FamilySets)
+	}
+	const live = 4
+	kept := familySets(t, s, live, true)
+	if kept.ReleasedRounds != 0 {
+		t.Fatalf("%d rounds of live sets returned 0, want none: nothing is released for a live process", kept.ReleasedRounds)
+	}
+	t.Logf("ct4: %d live sets: %+v", live, kept)
+	if kept.Sets != live || kept.Err != 0 || kept.Families != got.Families+2*live || kept.Processes != got.Processes+live {
+		t.Fatalf("%d live sets: %+v, want %d more families and %d more process records than %+v", live, kept, 2*live, live, got)
+	}
+	// Each live set holds its acquisition family (1 ordinary slot) and its
+	// PROCESS_EXIT unit (7), and on the control lane its release family and
+	// its record (1 each).
+	if kept.Slots != got.Slots+8*live || kept.ControlSlots != got.ControlSlots+2*live {
+		t.Fatalf("%d live sets hold %d ordinary and %d control slots, want %d and %d", live, kept.Slots-got.Slots, kept.ControlSlots-got.ControlSlots, 8*live, 2*live)
+	}
+	// The fixture's own process exits, answered by the real host, while one
+	// idle family still names it (FAMILY_OWN): the record must stay, since
+	// the family's release is decided by looking it up. Only the unit's 7
+	// ordinary slots return (the family took 1).
+	s.c.action("FAMILY_OWN", 0, "", 0)
+	s.c.action("CLEANUP_CALLER", 0, "PROCESS_EXIT", 0)
+	s.settle(0)
+	exited := familySets(t, s, 0, false)
+	if exited.Processes != kept.Processes || exited.ControlSlots != kept.ControlSlots || exited.Families != kept.Families+1 || exited.Slots != kept.Slots+1-7 {
+		t.Fatalf("after an answered PROCESS_EXIT with a family of the process %+v, want the record and its control slot kept and 7 ordinary slots returned from %+v plus the family", exited, kept)
+	}
+	// The next round releases that family and, with it, the record.
+	s.c.action("FAMILY_ROUND", 0, "", 0)
+	last := familySets(t, s, 0, false)
+	if last.Processes != kept.Processes-1 || last.ControlSlots != kept.ControlSlots-1 || last.Families != kept.Families || last.Slots != kept.Slots-7 {
+		t.Fatalf("after the round %+v, want the family, the record and its control slot gone from %+v", last, exited)
+	}
+	if stat := receivedUnitStats(t, s.c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	s.c.close()
+}
+
 // bt4Held is what the ordinary lane and the claim window hold beyond a
 // DENTRY_NAMES baseline (bt4_test.inc).
 type bt4Held struct {

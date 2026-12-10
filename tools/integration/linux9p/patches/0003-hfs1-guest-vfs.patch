@@ -112,7 +112,7 @@ diff --git a/fs/9p/hfs.h b/fs/9p/hfs.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs.h
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,683 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_H
 +#define FS_9P_HFS_H
@@ -327,6 +327,11 @@ new file mode 100644
 +	 * NULL for a terminal capture (D10) and on non-controlled sessions.
 +	 */
 +	struct hfs_cleanup_unit *exit_unit;
++	/* ct4: PROCESS_EXIT was answered while a view family still named the
++	 * process; hfs_view_families_reap releases the record with the last
++	 * such family. Under processes_lock.
++	 */
++	bool answered;
 +};
 +
 +struct hfs_cell {
@@ -678,6 +683,7 @@ new file mode 100644
 +int hfs_capture(struct hfs_session *session, struct user_namespace *mnt_userns,
 +		struct hfs_cred **out);
 +void hfs_cred_free(struct hfs_cred *cred);
++void hfs_process_free(struct hfs_session *session, struct hfs_process *process);
 +int hfs_request_allocate(struct hfs_session *session,
 +			 struct hfs_request *request, struct hfs_buf *payload);
 +int hfs_request_resolve_gap(struct hfs_session *session,
@@ -794,7 +800,7 @@ diff --git a/fs/9p/hfs_session.c b/fs/9p/hfs_session.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_session.c
-@@ -0,0 +1,4614 @@
+@@ -0,0 +1,4691 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Owned retained-9p guest session, request and credential lifetimes. */
 +#include "hfs.h"
@@ -861,6 +867,45 @@ new file mode 100644
 +	}
 +}
 +
++/* Return a process record that is off the session's list (or whose session
++ * is being freed): its references, an unused PROCESS_EXIT unit and its
++ * credit. Never under a spinlock.
++ */
++void hfs_process_free(struct hfs_session *session, struct hfs_process *process)
++{
++	hfs_cred_free(process->last);
++	put_pid(process->pid);
++	hfs_cleanup_reserve_put(process->exit_unit);
++	session->provider->unreserve(session, process->reservation);
++	kfree(process);
++}
++
++/* Send the exited process's PROCESS_EXIT and, ct4, release its record.
++ *
++ * ct4: until now a record stayed until session teardown, with its control
++ * slot credit and its place among HFS_IDENTITIES_MAX, so a session refused
++ * its 4097th process for good, however many had exited. After an answered
++ * PROCESS_EXIT only view families still need the record:
++ *   - hfs_process_exit matched it once (exited is set) and never queues it
++ *     again; this work is its only other user and ends here;
++ *   - hfs_capture_owned refuses a task whose whole thread group is exiting
++ *     before it looks for a record, so the last thread cannot create a new
++ *     one after this release (it was refused through `exited` before);
++ *   - snapshots and grants carry copies of the process id, never a pointer;
++ *   - a view family is released only when the record of its process says
++ *     exited (hfs_view_families_reap); a family whose process has no record
++ *     is kept. So while a family names this process the record stays, marked
++ *     answered, and the reap releases it with the last such family. No new
++ *     family can name it: a family is created with a new capture, which an
++ *     exited process no longer gets.
++ * A failed PROCESS_EXIT blocks the session and keeps the record, with its
++ * unit, for hfs_session_free, as before.
++ *
++ * The record leaves the list under session->lock (the family list, and the
++ * terminal inventory's walk of the records) and processes_lock (capture and
++ * the exit hook). It is freed after both. The work item is inside the
++ * record, which is freed last.
++ */
 +static void hfs_process_exit_work(struct work_struct *work)
 +{
 +	struct hfs_process *process = container_of(work, struct hfs_process,
@@ -868,6 +913,8 @@ new file mode 100644
 +	struct hfs_session *session = process->session;
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
++	unsigned long flags;
++	bool named;
 +	int err;
 +
 +	err = hfs_args_init(&args);
@@ -885,6 +932,21 @@ new file mode 100644
 +		hfs_session_block(session, "process-exit failure", "PROCESS_EXIT", err);
 +	hfs_json_free(result);
 +	hfs_buf_free(&args);
++	if (err)
++		return;
++	mutex_lock(&session->lock);
++	named = hfs_view_families_name(session, &process->id);
++	spin_lock_irqsave(&session->processes_lock, flags);
++	if (named) {
++		process->answered = true;
++	} else {
++		list_del(&process->list);
++		session->nr_processes--;
++	}
++	spin_unlock_irqrestore(&session->processes_lock, flags);
++	mutex_unlock(&session->lock);
++	if (!named)
++		hfs_process_free(session, process);
 +}
 +
 +/* hh4: queue the session's abandon_work, at most once per session. Only a
@@ -1048,7 +1110,8 @@ new file mode 100644
 +		!memcmp(a->idmap_hash, b->idmap_hash, sizeof(a->idmap_hash));
 +}
 +
-+/* Caller holds processes_lock. Entries live until protected session teardown.
++/* Caller holds processes_lock. An entry lives until its PROCESS_EXIT was
++ * answered (ct4, hfs_process_exit_work), else until session teardown.
 + */
 +static struct hfs_process *hfs_process_find(struct hfs_session *session, struct pid *pid)
 +{
@@ -1075,6 +1138,20 @@ new file mode 100644
 +	if ((current->flags & PF_KTHREAD) || current_cred() != current_real_cred() ||
 +	    READ_ONCE(session->blocked) || READ_ONCE(session->closing))
 +		return -EACCES;
++	/* ct4: a task whose whole thread group is exiting gets no snapshot.
++	 * hfs_process_exit has marked its record exited, or is about to, and
++	 * the record may already be released (hfs_process_exit_work); without
++	 * this the last thread could publish a new record that no
++	 * PROCESS_EXIT would ever close. The exited mark below refused it
++	 * with the same -ESTALE while the record was kept. A terminal capture
++	 * is left as it was: an unmount can run from an exiting task, and its
++	 * record needs no PROCESS_EXIT (D10). One difference remains: the
++	 * terminal capture of a process whose record was already released
++	 * gets a new record now, as a process the session never saw always
++	 * did, where the kept record answered -ESTALE.
++	 */
++	if (!terminal && (current->flags & PF_EXITING) && !atomic_read(&current->signal->live))
++		return -ESTALE;
 +	cred = get_current_cred();
 +	if (cred->group_info->ngroups > HFS_GROUPS_MAX) {
 +		put_cred(cred);
@@ -1163,6 +1240,17 @@ new file mode 100644
 +	spin_lock_irqsave(&session->processes_lock, flags);
 +	process = hfs_process_find(session, task_tgid(current));
 +	if (!process) {
++		/* ct4: the check above again, now under the lock that publishes.
++		 * signal->live only falls, and a record is released only after
++		 * it reached 0, so a task that passed the first check while
++		 * another thread still lived cannot publish a second record
++		 * here after the first was released.
++		 */
++		if (!terminal && (current->flags & PF_EXITING) &&
++		    !atomic_read(&current->signal->live)) {
++			err = -ESTALE;
++			goto unlock;
++		}
 +		if (session->nr_processes == HFS_IDENTITIES_MAX) {
 +			err = -ENOSPC;
 +			goto unlock;
@@ -4413,13 +4501,8 @@ new file mode 100644
 +	 * The overflow pool closes last, after every borrower (a request's
 +	 * suballocation) has gone.
 +	 */
-+	list_for_each_entry_safe(process, next_process, &session->processes, list) {
-+		hfs_cred_free(process->last);
-+		put_pid(process->pid);
-+		hfs_cleanup_reserve_put(process->exit_unit);
-+		session->provider->unreserve(session, process->reservation);
-+		kfree(process);
-+	}
++	list_for_each_entry_safe(process, next_process, &session->processes, list)
++		hfs_process_free(session, process);
 +	list_for_each_entry_safe(request, next_request, &session->requests, list) {
 +		hfs_buf_free(&request->claim);
 +		hfs_buf_free(&request->intent);

@@ -31,7 +31,8 @@ def main():
     body+=['#define HFS_VIEW_TICKETS_MAX 256U','#define HFS_VIEW_CONTROL_TICKETS_MAX 256U','#define HFS_VIEW_FAMILIES_MAX 4096U']
     session=source[names[0]]
     first=session.index('void hfs_cred_write(')
-    body.append(session[first:session.index('\n\nstatic void hfs_process_exit_work',first)])
+    # ct4: the function now has a comment above it, which stays in this span.
+    body.append(session[first:session.index('\nstatic void hfs_process_exit_work',first)])
     first=session.index('static bool hfs_cred_equal(')
     body.append(session[first:session.index('\nstatic int hfs_reply_scope',first)])
     lease=source[names[2]]
