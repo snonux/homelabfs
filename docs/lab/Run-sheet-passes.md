@@ -794,9 +794,9 @@ string. `rocky` is used, not `rockyt`, because the script arrives on stdin.
 
 ```bash
 # after Phase 9's READY admission, before T1's baseline OBSERVE; tool timeout >= 90 s
-(set -C; rocky "/bin/sh -s -- -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-before-t1.txt); echo rc=$?; head -c 4096 $E/tick-rate-before-t1.txt
+(set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-before-t1.txt); echo rc=$?; head -c 4096 $E/tick-rate-before-t1.txt
 # after the release of the last of T1-T5 that ran (T4 while T5 is deferred), before T6; tool timeout >= 90 s
-(set -C; rocky "/bin/sh -s -- -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-after-t5.txt); echo rc=$?; head -c 4096 $E/tick-rate-after-t5.txt
+(set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-after-t5.txt); echo rc=$?; head -c 4096 $E/tick-rate-after-t5.txt
 # on the workstation, any time after the second line (Phase 11 at the latest)
 (set -C; /bin/sh $S/tools/lab/guest-tick-rate.sh -c $E/tick-rate-before-t1.txt $E/tick-rate-after-t5.txt > $E/tick-rate-t1-t5.txt); echo rc=$?; cat $E/tick-rate-t1-t5.txt
 ```
