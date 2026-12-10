@@ -404,6 +404,9 @@ VIEW_RETIRE uses the distinct1.4
 borrowed complete response through the provider callback before releasing any
 ticket. Its original family/credentials, through, hashes and protected proof
 must match. Permanent family floors and number counters remain monotonic.
+A session creates at most 4096 families over its lifetime; the guest refuses
+a further one (`-ENOSPC`) and the host enforces the same bound itself
+(NoSpace, [identity recycling](Retained-9p-view-leases.md)).
 
 `retire_session` inspects actual local owners and refuses while requests,
 unknown candidates, cells, credits, cookies or physical/source owners remain.

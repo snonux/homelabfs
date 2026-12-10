@@ -5841,6 +5841,21 @@ retired ticket number retired:
   sessions. **The guest count can become a live count only if the host
   deletes the rows.**
 
+**Since `uv4` the host counts too** (this paragraph is newer than the
+analysis above, which describes the code before it):
+
+- The controller refuses the first ticket of a session's 4097th family
+  with NoSpace (`viewcontrol.MaxSessionFamilies`, `family_bound.go`),
+  before it changes anything. The session's other families and the other
+  sessions keep working. A guest that keeps its own cap never sees it.
+- Measured, not estimated: one retired family is 1393 ledger bytes (row
+  and receipt), 5.7 MB per session at the bound.
+- Still open: the family term in the `LedgerBytes` floor. It needs 60 MiB
+  of the example spec's host budget and only 38.8 MiB are spare
+  (`internal/runtimeprep/README.md`, "Open decision"). Until then a ledger
+  with little slack can still fill before a session reaches 4096.
+- A reopened ledger above the bound is served; it gets no further family.
+
 **What a safe host forget needs.** ct4 showed that a released family's
 credentials are never used again by the guest (the record id is random and
 part of the credentials). The host still has to learn that, and to stay
