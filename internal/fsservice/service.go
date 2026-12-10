@@ -343,20 +343,48 @@ func (s *Service) discover(ctx context.Context) error {
 	return nil
 }
 func (s *Service) protect(ctx context.Context, id fsapi.UUID, payloads ...any) error {
-	if s.config.RequireControlledViews {
-		if s.activePermit == nil {
-			return fsapi.Permission
-		}
-		cut := &ControlledCut{service: s, active: true, admitted: true, permit: s.activePermit}
-		defer func() { cut.active = false }()
-		effects := make([]ControlledEffect, 0, len(payloads))
-		for _, payload := range payloads {
-			effects = append(effects, ControlledEffect{id, payload})
-		}
-		if err := s.activePermit.CheckSource(ctx, cut, effects); err != nil {
-			return err
-		}
+	if err := s.checkProtect(ctx, false, id, payloads); err != nil {
+		return err
 	}
+	return s.journalProtected(ctx, id, payloads)
+}
+
+// protectRecovered protects one effect of a plan that was admitted before a
+// crash and is being completed by recovery. It is protect, except that the
+// source preflight is made against the plain SourceBytes limit (task sv4):
+// the release reserve is a rule for new admissions. Applied here it could
+// refuse, on a catalog whose reserve is short, the pin of a create whose
+// mutation is already journaled, and that claim could never be completed.
+func (s *Service) protectRecovered(ctx context.Context, id fsapi.UUID, payload any) error {
+	payloads := []any{payload}
+	if err := s.checkProtect(ctx, true, id, payloads); err != nil {
+		return err
+	}
+	return s.journalProtected(ctx, id, payloads)
+}
+
+// checkProtect is the controlled profile's source preflight of the effects
+// about to be journaled, by the active permit. recovered: see
+// protectRecovered.
+func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUID, payloads []any) error {
+	if !s.config.RequireControlledViews {
+		return nil
+	}
+	if s.activePermit == nil {
+		return fsapi.Permission
+	}
+	cut := &ControlledCut{service: s, active: true, admitted: true, permit: s.activePermit, recovered: recovered}
+	defer func() { cut.active = false }()
+	effects := make([]ControlledEffect, 0, len(payloads))
+	for _, payload := range payloads {
+		effects = append(effects, ControlledEffect{id, payload})
+	}
+	return s.activePermit.CheckSource(ctx, cut, effects)
+}
+
+// journalProtected appends the checked effects, has them protected and
+// applies them; any failure after the first append blocks the service.
+func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads []any) error {
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}

@@ -25,8 +25,32 @@ type ControlledEffect struct {
 // cleanup the guest cannot be refused, so the operation that takes the pin
 // pays for its release, and at the limit only non-cleanup operations meet
 // NoSpace. The releases themselves (releaseOnly) are checked against the
-// plain limit, which is how they use what was kept for them.
+// plain limit, which is how they use what was kept for them. So is the pin
+// that recovery protects for a plan that was admitted before the crash
+// (c.recovered, task sv4): that of a create whose mutation is already
+// journaled and in the catalog. The reserve is a rule for new admissions;
+// it must not be able to keep recovery from completing an old one.
 func (c *ControlledCut) SourceBytesAfter(ctx context.Context, effects []ControlledEffect, future []storage.FutureWrite, extraPins int, maxBytes int64) (int64, error) {
+	return c.sourceBytes(ctx, effects, future, extraPins, !c.recovered && !releaseOnly(effects), maxBytes)
+}
+
+// SourceBytesUnchanged checks the catalog as it is, with the outstanding
+// future writes, against the plain limit: the preflight of a plan that
+// journals nothing (task sv4). Such a plan takes none of the room kept for
+// pin releases, so it is not refused for a reserve that is short. One is
+// short in a catalog that was filled before mv4 or whose bound was lowered,
+// and there the no-effect CALLs are what is left to do: reads by name (the
+// LOOKUP of an already pinned object) and cleanup that drops no last
+// reference (FORGET, RELEASE, SYNC, DESCRIPTION_CLOSE, PROCESS_EXIT).
+//
+// It is not for a caller that adds obligations without effects: a new write
+// reservation is charged with the reserve on (SourceBytesAfter with its
+// future write and no effects).
+func (c *ControlledCut) SourceBytesUnchanged(ctx context.Context, future []storage.FutureWrite, maxBytes int64) (int64, error) {
+	return c.sourceBytes(ctx, nil, future, 0, false, maxBytes)
+}
+
+func (c *ControlledCut) sourceBytes(ctx context.Context, effects []ControlledEffect, future []storage.FutureWrite, extraPins int, reserve bool, maxBytes int64) (int64, error) {
 	if !c.active || c.service.State() != Serving {
 		return 0, fsapi.Unavailable
 	}
@@ -38,7 +62,7 @@ func (c *ControlledCut) SourceBytesAfter(ctx context.Context, effects []Controll
 	if err != nil {
 		return 0, err
 	}
-	return storage.ProjectedSourceBytes(ctx, image, operations, future, extraPins, !releaseOnly(effects), c.service.config.Storage.Limits, maxBytes)
+	return storage.ProjectedSourceBytes(ctx, image, operations, future, extraPins, reserve, c.service.config.Storage.Limits, maxBytes)
 }
 
 // plannedRelease returns the HandleRelease that applying a planned FORGET or
@@ -139,6 +163,10 @@ func (c *ControlledCut) sourceOperations(ctx context.Context, image storage.Imag
 // refusal comes here, before the plan is protected, and ends the claim as a
 // failed plan. Refused only at apply time, as before mv4, it left the claim
 // PENDING for good and the session answering WouldBlock.
+//
+// A plan that journals nothing is passed on with an empty effect list, which
+// the permit checks against the plain limit, without the release reserve
+// (SourceBytesUnchanged, task sv4).
 func (c *ControlledCut) checkSourcePlan(ctx context.Context, plan ControlledPlan) error {
 	if !c.service.config.RequireControlledViews {
 		return nil

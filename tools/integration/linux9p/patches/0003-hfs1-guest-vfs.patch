@@ -5496,7 +5496,7 @@ diff --git a/fs/9p/hfs_inode.c b/fs/9p/hfs_inode.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_inode.c
-@@ -0,0 +1,1987 @@
+@@ -0,0 +1,2018 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Authoritative retained-9p attributes and namespace VFS operations. */
 +#include <linux/magic.h>
@@ -5979,7 +5979,31 @@ new file mode 100644
 +	kfree(HFS_I(inode));
 +}
 +
-+
++/* Sends one retired token's FORGET and frees its record.
++ *
++ * Any failure blocks the session and leaves the record listed, with one
++ * exception (sv4): the host's own refusal for want of source bytes, a
++ * TERMINAL result whose code is NoSpace. The FORGET of a last lookup
++ * journals a pin release, and a volume at its SourceBytes limit whose
++ * release reserve is short (filled before the reserve existed) answers it
++ * so. That result is certain and changed nothing: the host still holds the
++ * grant and its pin. So the record stays on session->forgets, which is the
++ * guest's account of the tokens the host holds, exactly as the record of a
++ * FORGET that unmount never sent does, and hfs_session_free frees it. The
++ * mount keeps working: nothing in the guest uses the token again (it left
++ * its inode's chain before it was queued), a new LOOKUP of the object
++ * takes a new grant, and that grant's FORGET is not a last one for the
++ * host and journals nothing.
++ *
++ * The refused FORGET is not sent again. The host's catalog only grows and
++ * the limit is fixed for the session's enrollment, so the release cannot
++ * fit later either; and its unit is gone (the numbered request took it),
++ * so a retry would need a fresh charge for a certain refusal.
++ *
++ * Only a TERMINAL result qualifies. A REJECTED CALL and the guest's own
++ * -ENOSPC (a full claim window, hfs_call_unit) come back without a result
++ * and block as before, as does every other code.
++ */
 +static void hfs_forget_work(struct work_struct *work)
 +{
 +	struct hfs_forget *forget = container_of(work, struct hfs_forget, work);
@@ -5987,6 +6011,7 @@ new file mode 100644
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
 +	int err = hfs_args_init(&args);
++	bool refused;
 +
 +	if (!err) {
 +		hfs_buf_printf(&args, "{\"count\":%llu,\"object\":", forget->count);
@@ -5999,8 +6024,14 @@ new file mode 100644
 +		err = hfs_call_cleanup(session, "FORGET", &args, forget->issuer, &forget->unit,
 +				       &result);
 +	}
++	refused = err == -ENOSPC && result && hfs_result_code(result) == -ENOSPC;
 +	hfs_json_free(result);
 +	hfs_buf_free(&args);
++	if (refused) {
++		pr_warn_ratelimited("9p-hfs: session %pUb: the host refused a FORGET with NoSpace (source bytes); its grant stays held until the session ends\n",
++				    &session->enrollment.session);
++		return;
++	}
 +	if (err) {
 +		hfs_session_block(session, "FORGET failure", "FORGET", err);
 +		return;

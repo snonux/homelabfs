@@ -66,8 +66,10 @@ func TestPlannedReleaseMatchesDrop(t *testing.T) {
 }
 
 // TestReleaseOnlyNeedsNothingButReleases is the negative half: an empty
-// effect list and one that also carries a pin or a mutation are not cleanup
-// and so stay subject to the release reserve.
+// effect list and one that also carries a pin or a mutation are not the
+// cleanup the reserve was kept for. A pin or a mutation stays subject to
+// the reserve; an empty list has its own check, which takes nothing from it
+// (SourceBytesUnchanged, task sv4).
 func TestReleaseOnlyNeedsNothingButReleases(t *testing.T) {
 	release := ControlledEffect{uid(1), record.HandleRelease{}}
 	for name, effects := range map[string][]ControlledEffect{

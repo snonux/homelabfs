@@ -137,6 +137,26 @@ default, about 630 kB), in practice the pins held at one time. Before mv4 a
 FORGET that no longer fit left its claim PENDING and its session answering
 `WouldBlock` for good.
 
+A catalog can still be short of that reserve: one that was filled before
+mv4, or whose `SourceBytes` was lowered. What happens there (task sv4):
+
+- A CALL that journals nothing is checked against the plain limit and
+  still works: a LOOKUP of an object that is already pinned, a FORGET or
+  DESCRIPTION_RELEASE that is not the last reference, SYNC,
+  DESCRIPTION_CLOSE and PROCESS_EXIT. (Between mv4 and sv4 these were
+  refused `NoSpace` too.)
+- A FORGET or DESCRIPTION_RELEASE of a last reference still fits while its
+  one receipt fits the plain limit. When not even that fits it ends
+  TERMINAL `NoSpace` with nothing changed: the host keeps the grant and its
+  pin. The Linux guest keeps the token's record, logs one rate-limited
+  line and does not block the mount for a refused FORGET
+  (`tools/integration/linux9p/README.md`, sv4); a refused
+  DESCRIPTION_RELEASE still blocks its session.
+- Recovery is never refused by the reserve: the pin of a create whose
+  mutation was journaled before a crash is checked against the plain
+  limit.
+- Every mutation and every new pin is refused `NoSpace`.
+
 `Views.Sources` must be at least `viewcontrol.MinSources(domains) = 2*domains
 + 4`, which is 8 for the two zq3 sessions (derivation in
 `internal/viewcontrol/source_floor.go`). zq3-r7 had 2 and refused even

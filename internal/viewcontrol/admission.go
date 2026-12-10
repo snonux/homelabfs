@@ -387,10 +387,16 @@ func (c *Controller) viewReady(ctx context.Context) error {
 // lets a pin go, whose effects are that release alone, is checked against
 // the plain limit and so always fits. The reserve is exact, not a guess:
 // active pins times the widest receipt, and a release adds nothing else.
+//
+// A plan without effects changes nothing and takes none of that room, so it
+// too is checked against the plain limit (task sv4): on a catalog whose
+// reserve is short (filled before mv4, or its bound lowered) a LOOKUP of an
+// already pinned object and cleanup that drops no last reference still work.
 func (p *permit) CheckSource(ctx context.Context, cut *fsservice.ControlledCut, effects []fsservice.ControlledEffect) error {
 	if p.passive && len(effects) > 0 {
 		return fsapi.Permission
 	}
+	bound := p.controller.config.Authorization.Enrollment.Bounds.SourceBytes
 	exclude := ""
 	if p.drain != nil && p.drain.Call.Intent.Opcode == "DRAIN_WRITE" {
 		var args struct{ Reservation string }
@@ -400,6 +406,10 @@ func (p *permit) CheckSource(ctx context.Context, cut *fsservice.ControlledCut, 
 		exclude = args.Reservation
 	}
 	future := p.controller.futureWrites(ctx, exclude)
+	if len(effects) == 0 {
+		_, err := cut.SourceBytesUnchanged(ctx, future, bound)
+		return err
+	}
 	extraPins := 0
 	switch p.nativeCommand.Operation {
 	case fsapi.Create, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.Open:
@@ -416,7 +426,7 @@ func (p *permit) CheckSource(ctx context.Context, cut *fsservice.ControlledCut, 
 			extraPins = 1
 		}
 	}
-	_, err := cut.SourceBytesAfter(ctx, effects, future, extraPins, p.controller.config.Authorization.Enrollment.Bounds.SourceBytes)
+	_, err := cut.SourceBytesAfter(ctx, effects, future, extraPins, bound)
 	return err
 }
 func (c *Controller) futureWrites(ctx context.Context, exclude string) []storage.FutureWrite {

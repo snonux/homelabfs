@@ -5595,7 +5595,8 @@ window units.
   (pre-existing; `lv4` traced it to the rig host's 64 KiB of `SourceBytes`,
   which removed names keep using; see the harness README; since `mv4` that
   limit always shows as ENOSPC on a mutation, never as a FORGET that
-  blocks the session).
+  blocks the session; a volume filled before `mv4` is the exception that
+  `sv4` below handles).
   r28's four inferred leaf dentries (8r4's table) cost 12 slots and 4
   Received by this measure, not the 68 slots of before 8r4. Existing names
   are the larger cost: 36 files stat'ed once filled the lane.
@@ -5689,3 +5690,83 @@ tree and object check, host tree at a473b64) reports 22 passed, 0 failed,
 
 The next candidate needs the guest kernel rebuilt; the daemon, the
 exporter, the window and `hfs-runtime-prep` are unchanged.
+
+## A FORGET refused NoSpace by the host does not block the mount (`sv4`)
+
+**The case.** The FORGET of an object's last lookup journals a pin release
+on the host, one receipt in a catalog that only grows. Since `mv4` the host
+keeps room for it, so on a volume filled under that reserve a FORGET always
+fits. A volume filled before `mv4` (or one whose `SourceBytes` was lowered)
+can be short: when not even the one receipt fits, the host answers the
+FORGET with a TERMINAL result of code NoSpace and changes nothing. It keeps
+the grant live and the pin active
+(`internal/viewcontrol/source_bytes_lifetime_test.go`,
+`TestForgetOnShortReserve`: the same grant is forgotten once there is room).
+
+**Before.** `hfs_forget_work` blocked the session on every FORGET error.
+NoSpace maps to -ENOSPC, so one refused FORGET turned the whole mount into
+EACCES and EHOSTDOWN, although the answer was certain and nothing was lost.
+
+**Now** (patch 0003, `hfs_inode.c`, `hfs_forget_work`). When the call
+returns -ENOSPC together with a result whose code is NoSpace, the worker
+logs one rate-limited line (`the host refused a FORGET with NoSpace (source
+bytes); its grant stays held until the session ends`) and returns without
+blocking. The token's record stays on `session->forgets`, without its
+cleanup unit (the numbered request took it), and `hfs_session_free` frees
+it. Why this and nothing more:
+
+- **The record stays** because the list is the guest's account of the
+  tokens the host still holds, and the host does hold this one. It is the
+  state the record of a FORGET that unmount never sent is already in, so
+  no new state or field is needed. Terminal session retirement reports
+  busy while a record is listed (`hfs_controlled_terminal_inventory`), as
+  it did for a FORGET that failed and blocked.
+- **No retry.** The catalog never shrinks and `SourceBytes` is fixed in the
+  session's enrollment, so a release that does not fit cannot fit later in
+  that session. The unit is gone as well: a retry would charge a fresh
+  request for a certain refusal.
+- **The mount keeps working.** The token left its inode's chain before the
+  FORGET was queued and no guest code uses it again. A new LOOKUP of the
+  object takes a new grant; its FORGET is not a last one for the host,
+  journals nothing and is answered OK (the host side of `sv4`: a CALL
+  without effects is checked against the plain limit).
+- **Only a TERMINAL NoSpace qualifies.** The guest's own -ENOSPC (a full
+  claim window, `hfs_call_unit`) and a REJECTED CALL come back without a
+  result, and they and every other code block as before. No protocol,
+  host answer, window or daemon change.
+
+**Not changed, on purpose.** A DESCRIPTION_RELEASE of a last handle can be
+refused the same way and still blocks its session (`hfs_file.c`,
+`DESCRIPTION_RELEASE failure`), as does a legacy READDIR FORGET
+(`hfs_readdir_forget`, bridge minor below 3). The task named the FORGET
+worker only.
+
+**Tests** (`reclaim`, `test_forget_refusals` in `inode_test.inc`, on the
+actual `hfs_forget_work`): four queued FORGETs. (1) A TERMINAL NoSpace:
+the session is not blocked, the record is still listed with its capability,
+its unit was used, one line was logged. (2) A TERMINAL Stale blocks. (3) An
+-ENOSPC without a result (the guest's own) blocks and leaves the unit on
+the record. (4) After the refusal a further FORGET succeeds and its record
+is freed. **Red first** on the series of main `db20e80`:
+`131: !session->blocked && warnings == 1`.
+
+**Not covered.** No harness has a host that refuses a FORGET: the result
+is a literal (`{"code":"NoSpace"}`) handed to the worker by the fixture's
+`hfs_call`, so the path through `hfs_request_run` (that a TERMINAL error
+result reaches the caller together with its code) rests on reading it.
+`controlled_received` cannot fill a volume short of the reserve. No lab
+run.
+
+**Proof.** The series was regenerated with `export.py --task sv4` (0003:
+`hfs_inode.c`). A fresh `prepare.py` tree applies it with fuzz zero, and
+`build.py --module-objects` compiles `fs/9p/` and `net/9p/` in both passes
+without warnings (4 GiB cap). `reclaim` passes with `--sanitize` on that
+source. `test_build.py` and `test_sweep.py` pass. The full sweep
+(`sweep.py`, that tree and object check, this branch as host tree) reports
+22 passed, 0 failed, 2 skipped (`common`, `pressure`: no harness of their
+own).
+
+The next candidate needs the guest kernel rebuilt and the host binaries
+built from this branch: the host half of `sv4` is in `internal/fsservice`
+and `internal/viewcontrol`. The window and the enrolled bounds are
+unchanged.

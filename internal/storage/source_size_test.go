@@ -103,6 +103,61 @@ func TestSourceSizeReservesEveryActivePinsRelease(t *testing.T) {
 	}
 }
 
+// TestSourceSizeReservesReleaseReceiptsAgainstOperations: the release reserve
+// also holds against Limits.Operations, the other budget a release receipt
+// uses (task sv4; appendFutureEffects). One pin is active and the catalog
+// holds n receipts. A mutation needs its own receipt and the one kept for
+// that pin's release, so it is refused NoSpace at n+1 operations and fits
+// n+2; one that still has to take a pin (extraPins) needs its own receipt,
+// the pin's and two releases, n+4. Bytes are not what refuses here: every
+// case gets 1 MiB. The release itself fits n+1, the receipt that was kept
+// for it, and without the reserve the mutation would have taken that slot.
+func TestSourceSizeReservesReleaseReceiptsAgainstOperations(t *testing.T) {
+	f := fixtureFor(t, "simulator")
+	file := objectID(2)
+	f.apply(f.create("source", fsapi.Regular, file))
+	held := Pin{ID: uuid(900), Object: file, Generation: uuid(901), Incarnation: uuid(902), Active: true}
+	pin := f.op(HandlePin, file)
+	pin.Pins = []PinChange{{After: held}}
+	f.apply(pin)
+	image, err := f.store.Export(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(image.Receipts)
+	mutation := f.create("second", fsapi.Regular, objectID(3))
+	release := f.op(HandleRelease, file)
+	released := held
+	released.Active = false
+	release.Pins = []PinChange{{Before: &held, After: released}}
+	for _, test := range []struct {
+		name       string
+		op         Operation
+		extraPins  int
+		reserve    bool
+		operations int
+		fits       bool
+	}{
+		{"mutation takes the release's receipt", mutation, 0, true, n + 1, false},
+		{"mutation beside the release's receipt", mutation, 0, true, n + 2, true},
+		{"mutation without the reserve", mutation, 0, false, n + 1, true},
+		{"mutation with a pin to come, one short", mutation, 1, true, n + 3, false},
+		{"mutation with a pin to come", mutation, 1, true, n + 4, true},
+		{"the release itself", release, 0, false, n + 1, true},
+		{"no receipt left even for the release", release, 0, false, n, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ProjectedSourceBytes(t.Context(), image, []Operation{test.op}, nil, test.extraPins, test.reserve, Limits{Operations: test.operations}, 1<<20)
+			if test.fits && err != nil {
+				t.Fatalf("refused at %d operations with %d receipts: %v", test.operations, n, err)
+			}
+			if !test.fits && !errors.Is(err, fsapi.NoSpace) {
+				t.Fatalf("at %d operations with %d receipts: %v, want NoSpace", test.operations, n, err)
+			}
+		})
+	}
+}
+
 func TestSourceFutureBoundsAccountAggregateGrowthWithoutHugePayloadAllocation(t *testing.T) {
 	f := fixtureFor(t, "simulator")
 	a, b := objectID(2), objectID(3)

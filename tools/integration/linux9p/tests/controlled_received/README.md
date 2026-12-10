@@ -932,13 +932,23 @@ in `internal/controlledruntime/producer_test.go`), and that is used up:
   FORGET always fits and at the limit a mutation gets NoSpace (-28),
   whatever the timestamps' widths. A refused FORGET would also end
   TERMINAL now, not PENDING.
+* A FORGET can still be refused on a volume whose reserve is short (filled
+  before `mv4`, or its `SourceBytes` lowered). Since `sv4` the guest does
+  not block the mount for that TERMINAL NoSpace: `hfs_forget_work` keeps
+  the token's record on `session->forgets` and logs one rate-limited line
+  (`../../README.md`, sv4). This rig cannot produce the case: its host
+  fills every volume under the reserve. The `reclaim` harness drives it
+  with a result literal, and `TestForgetOnShortReserve` and
+  `TestNoEffectCallsOnShortReserve` cover the host side.
 
 `internal/viewcontrol/source_bytes_lifetime_test.go` reproduces this
 without a guest: `TestRemovedDirectoriesStillFillSourceBytes` (26 pairs fit
 64 KiB, about 2,406 bytes each, refused when one more does not fit; at
 256 KiB the same pairs and 8 more pass),
 `TestForgetAtSourceLimitStillSucceeds` (the once stuck FORGET: every FORGET
-at the limit ends OK and the session goes on answering) and
+at the limit ends OK and the session goes on answering),
+`TestLastReleaseAtSourceLimitStillSucceeds` (the same for the
+DESCRIPTION_RELEASE of a last handle, `sv4`) and
 `TestMutationsCannotUseForgetReserve`.
 
 So the count of 51 is this rig's size, not a rule of a mount, but the

@@ -3,6 +3,7 @@ package viewcontrol
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/guestbridge"
@@ -164,9 +165,16 @@ func lv4ChmodsUntilFull(g *zq3Guest, p *zq3Proc) int {
 // TERMINAL OK, otherwise a description of how it ended: the pre-mv4 defect
 // shows as a QUERY error and a claim that stays PENDING.
 func lv4Forget(g *zq3Guest, p *zq3Proc, grant guestbridge.Capability) string {
+	g.w.r.t.Helper()
+	return lv4Outcome(g, p, "FORGET", map[string]any{"object": grant, "count": 1})
+}
+
+// lv4Outcome sends one CALL and returns "" when it ended TERMINAL OK (its
+// result is then accounted like g.call's), otherwise how it ended.
+func lv4Outcome(g *zq3Guest, p *zq3Proc, op string, args map[string]any) string {
 	r := g.w.r
 	r.t.Helper()
-	claim, status, code := lv4Send(g, p, "FORGET", map[string]any{"object": grant, "count": 1})
+	claim, status, code := lv4Send(g, p, op, args)
 	if status != "ADMITTED" {
 		return fmt.Sprintf("CALL answered %s %s", status, code)
 	}
@@ -219,6 +227,49 @@ func TestForgetAtSourceLimitStillSucceeds(t *testing.T) {
 	g.call(p, "MKDIR", map[string]any{"parent": g.root, "name": name("lv4-late"), "mode": 0750, "umask": 0}, "NoSpace")
 	g.getattr(p, g.root)
 	t.Logf("mv4: %d MKDIRs and %d SETATTRs filled %d source bytes; all %d FORGETs ended OK, %d more SETATTRs fit, then MKDIR NoSpace and GETATTR OK",
+		len(held), chmods, lv4LimitBytes(), len(held), after)
+}
+
+// TestLastReleaseAtSourceLimitStillSucceeds is the same for the other way a
+// pin is let go (task sv4): the DESCRIPTION_RELEASE of an object's last
+// handle when no lookup is left. Files are created, each one's object grant
+// forgotten at once so that its open description alone holds the pin, until
+// a CREATE is refused NoSpace; then SETATTRs use up what a mutation may
+// still take. Every description is then closed and released: each
+// DESCRIPTION_RELEASE journals its pin's release (the cut grows by a
+// receipt) and ends TERMINAL OK. Afterwards the volume is still full for
+// mutations and the session still answers a GETATTR.
+func TestLastReleaseAtSourceLimitStillSucceeds(t *testing.T) {
+	g, p := lv4World(t, int64(lv4LimitBytes()))
+	var held []guestbridge.Capability
+	for i := 0; i < 200; i++ {
+		made := g.call(p, "CREATE", map[string]any{"parent": g.root, "name": name(fmt.Sprintf("lv4-%03d", i)), "mode": 0640, "umask": 0, "flags": flags("READWRITE", true)}, "OK", "NoSpace")
+		if made.Code != "OK" {
+			break
+		}
+		g.call(p, "FORGET", map[string]any{"object": made.Capabilities[0], "count": 1})
+		held = append(held, made.Capabilities[1])
+	}
+	if len(held) < 4 || len(held) == 200 {
+		t.Fatalf("%d CREATEs fit the source bytes, want a NoSpace refusal after at least 4", len(held))
+	}
+	chmods := lv4ChmodsUntilFull(g, p)
+	for i, description := range held {
+		before := lv4SourceBytes(g, p)
+		if failure := lv4Outcome(g, p, "DESCRIPTION_CLOSE", map[string]any{"description": description, "process": p.cred.Process, "close_sequence": i + 1}); failure != "" {
+			t.Fatalf("DESCRIPTION_CLOSE %d of %d at the source limit: %s; want TERMINAL OK", i+1, len(held), failure)
+		}
+		if failure := lv4Outcome(g, p, "DESCRIPTION_RELEASE", map[string]any{"description": description, "release_sequence": i + 1}); failure != "" {
+			t.Fatalf("DESCRIPTION_RELEASE %d of %d at the source limit: %s; want TERMINAL OK", i+1, len(held), failure)
+		}
+		if after := lv4SourceBytes(g, p); after <= before {
+			t.Fatalf("DESCRIPTION_RELEASE %d left the source cut at %d bytes (%d before): it released no pin", i+1, after, before)
+		}
+	}
+	after := lv4ChmodsUntilFull(g, p)
+	g.call(p, "MKDIR", map[string]any{"parent": g.root, "name": name("lv4-late"), "mode": 0750, "umask": 0}, "NoSpace")
+	g.getattr(p, g.root)
+	t.Logf("sv4: %d CREATEs and %d SETATTRs filled %d source bytes; all %d last DESCRIPTION_RELEASEs ended OK, %d more SETATTRs fit, then MKDIR NoSpace and GETATTR OK",
 		len(held), chmods, lv4LimitBytes(), len(held), after)
 }
 
@@ -299,11 +350,74 @@ func TestForgetOnShortReserve(t *testing.T) {
 	}
 	size = lv4SourceBytes(g, p)
 	lv4LowerSourceBytes(g.w.r, size+100)
-	if failure := lv4Forget(g, p, held[1]); failure != "QUERY TERMINAL NoSpace" {
+	// This step is the plan-time preflight's alone (sv4): the plan of a last
+	// FORGET carries no effect of its own, so without plannedRelease in
+	// checkSourcePlan it is admitted here like any no-effect plan, and the
+	// release is refused only when it is applied.
+	failure := lv4Forget(g, p, held[1])
+	if strings.Contains(failure, "PENDING") {
+		t.Fatalf("FORGET with 100 bytes left: %q: refused at apply time, not by checkSourcePlan's preflight of the planned release", failure)
+	}
+	if failure != "QUERY TERMINAL NoSpace" {
 		t.Fatalf("FORGET with 100 bytes left: %q, want a terminal NoSpace", failure)
 	}
 	if after := lv4SourceBytes(g, p); after != size {
 		t.Fatalf("the refused FORGET changed the source cut from %d to %d bytes", size, after)
+	}
+	// The refusal released nothing on the host: the grant is still live and
+	// its pin active, which is what the Linux guest relies on when it keeps
+	// the token's record after such an answer (hfs_forget_work, sv4). With
+	// the bound raised again the same grant is forgotten.
+	lv4LowerSourceBytes(g.w.r, lv4LimitBytes())
+	if failure := lv4Forget(g, p, held[1]); failure != "" {
+		t.Fatalf("FORGET of the refused grant with room again: %s; want TERMINAL OK", failure)
+	}
+	if after := lv4SourceBytes(g, p); after <= size {
+		t.Fatalf("the repeated FORGET left the source cut at %d bytes: no pin was released", after)
+	}
+}
+
+// TestNoEffectCallsOnShortReserve: a CALL that journals nothing is not
+// refused for a reserve that is short (task sv4). Three directory grants and
+// one open file are held, one directory is looked up a second time, and
+// SourceBytes is lowered to 200 bytes above the cut: less than the release
+// receipts of the four active pins need. A SETATTR is refused, as it must
+// be, but every CALL that leaves the catalog alone ends OK: the LOOKUP of an
+// already pinned object, a FORGET and a DESCRIPTION_RELEASE that are not the
+// last reference, SYNC, DESCRIPTION_CLOSE and PROCESS_EXIT. Before sv4 each
+// of them was preflighted with the reserve on and ended TERMINAL NoSpace,
+// so such a volume could not even be cleaned up or read by name.
+func TestNoEffectCallsOnShortReserve(t *testing.T) {
+	g, p := lv4World(t, int64(lv4LimitBytes()))
+	for i := range 3 {
+		g.call(p, "MKDIR", map[string]any{"parent": g.root, "name": name(fmt.Sprintf("lv4-%03d", i)), "mode": 0750, "umask": 0})
+	}
+	file := g.call(p, "CREATE", map[string]any{"parent": g.root, "name": name("lv4-file"), "mode": 0640, "umask": 0, "flags": flags("READWRITE", true)})
+	lookup := map[string]any{"parent": g.root, "name": name("lv4-000")}
+	again := g.call(p, "LOOKUP", lookup)
+	size := lv4SourceBytes(g, p)
+	lv4LowerSourceBytes(g.w.r, size+200)
+	if lv4Chmod(g, p, 1) {
+		t.Fatal("a SETATTR fit 200 bytes that are short of four releases")
+	}
+	object, description := file.Capabilities[0], file.Capabilities[1]
+	for _, c := range []struct {
+		op   string
+		args map[string]any
+	}{
+		{"LOOKUP", lookup},
+		{"FORGET", map[string]any{"object": again.Capabilities[0], "count": 1}},
+		{"SYNC", map[string]any{"object": object, "description": description, "scope": "FILE"}},
+		{"DESCRIPTION_CLOSE", map[string]any{"description": description, "process": p.cred.Process, "close_sequence": 1}},
+		{"DESCRIPTION_RELEASE", map[string]any{"description": description, "release_sequence": 1}},
+		{"PROCESS_EXIT", map[string]any{"process": p.cred.Process, "exit_sequence": 1}},
+	} {
+		if failure := lv4Outcome(g, p, c.op, c.args); failure != "" {
+			t.Errorf("%s with a short reserve: %s; want TERMINAL OK", c.op, failure)
+		}
+	}
+	if after := lv4SourceBytes(g, g.w.spawn(0, 0, nil)); after != size {
+		t.Fatalf("CALLs without effects changed the source cut from %d to %d bytes", size, after)
 	}
 }
 
