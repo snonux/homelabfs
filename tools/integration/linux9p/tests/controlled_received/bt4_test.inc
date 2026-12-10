@@ -238,14 +238,16 @@ static int bt4_names_step(const struct bt4_run *r,const char *mode,unsigned i) {
  return err;
 }
 /* The "cached" mode's names: n hard links of the existing file, made before
- * the measured stats and left in place. Two things observed on this rig's
- * host (causes not traced) shape that: the MKDIR of a third coexisting
- * directory was answered -28, and after one CREATE, 25 MKDIRs and 25 RMDIRs
- * the next MKDIR's cell was never answered (it read EIO). So the names are
- * links, they are not removed again, and a test stays well under 50
- * namespace changes. Each name's
- * dentry still carries its own PATH token and unit. The dentry the making
- * used is let go and shrunk away, so only the stats are measured. */
+ * the measured stats and left in place. Links give many names that exist at
+ * once for one LINK each and one inode, and nothing else that changes the
+ * lane; each name's dentry still carries its own PATH token and unit, as
+ * for an ls -l of a big directory. They are not removed again because of
+ * an oddity of this rig (pre-existing, on main too; not traced, a
+ * follow-up task covers it): after one CREATE, 25 MKDIRs and 25 RMDIRs the
+ * 26th MKDIR fails (a cell never answered, read as EIO, with zq3's
+ * provider limits; -28 with the default ones). So a test stays well under
+ * 50 namespace changes. The dentry the making used is let go and shrunk
+ * away, so only the stats are measured. */
 static void bt4_names_make(const struct bt4_run *r,unsigned n) {
  struct bt4_dentry *file=BT4_USE(r->f,r->file);
  for(unsigned i=0;i<n;i++){

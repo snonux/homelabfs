@@ -849,7 +849,7 @@ test. `hfs_attr_install` (et4's fixture) gives a new inode the type in
 `et4_attr_mode`, a directory while `hfs_mkdir` runs. The inode fixture holds
 64 inodes.
 
-`--scenario dentry-caps` (a stage of `both`, about 6 minutes) runs, with
+`--scenario dentry-caps` (a stage of `both`, about 7 minutes) runs, with
 r28's lab budget for the first two:
 
 * `DentryCapsNames` (`DENTRY_NAMES negative 8`, then `removed 20`): names
@@ -872,13 +872,24 @@ r28's lab budget for the first two:
 In all three, FORGET CALLs equal the tokens issued and the session never
 blocks.
 
-**Two limits of this rig's host** shaped the tests (observed, causes not
-traced, not part of bt4): the MKDIR of a third coexisting directory under
-ROOT was answered -28, and after one CREATE, 25 MKDIRs and 25 RMDIRs on a
-mount the next MKDIR's cell was never answered (the read gave EIO, which
-fails the test). So `cached` uses hard links and leaves them in place,
-`removed` stops at 20 names, and the lane is not filled with removed names:
-the figure of about 108 in `../../README.md` is computed from the constant
+**Why `cached` uses hard links.** The measurement needs many names that
+exist at once, each with its own dentry, PATH token and unit, and nothing
+else that changes the lane. Hard links of the one file the rig already has
+give exactly that: one LINK per name, one inode, no removal afterwards, and
+the same thing an `ls -l` of a big directory does to the lane. Directories
+would work too (the review made four coexisting directories under ROOT,
+all answered 0, on both trees); an early draft of this test that used them
+got -28 on the third, which was not reproduced and is not a host limit the
+design rests on.
+
+**One oddity of this rig** bounds the sizes (pre-existing: it happens on
+`ba32ff8` and with bt4 alike; cause not traced, a follow-up task covers
+it; not part of bt4): after one CREATE, 25 MKDIRs and 25 RMDIRs on a mount
+the 26th MKDIR fails, with zq3's provider limits as a cell that is never
+answered (the read gives EIO, which fails the test) and with the default
+limits as -28. So `removed` stops at 20 names, a test stays well under 50
+namespace changes, and the lane is not filled with removed names: the
+figure of about 108 in `../../README.md` is computed from the constant
 per-name share.
 
 Mutations (each on a `prepare.py` tree with only `hfs_inode.c` or

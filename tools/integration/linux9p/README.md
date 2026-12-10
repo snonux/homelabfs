@@ -5369,8 +5369,9 @@ window units.
 - **What it means for a run.** The share is constant per name. With the lab
   budget, Received binds first: a request needs 3 Received credits, so
   after about 108 removed names (18 + 108 = 126 of 128) every request is
-  refused. That number is computed, not run: this rig's host stops
-  answering after about 50 namespace changes (see the harness README).
+  refused. That number is computed, not run: on this rig a
+  MKDIR fails after about 50 namespace changes on a mount, on main too
+  (pre-existing, not traced; see the harness README).
   r28's four inferred leaf dentries (8r4's table) cost 12 slots and 4
   Received by this measure, not the 68 slots of before 8r4. Existing names
   are the larger cost: 36 files stat'ed once filled the lane.
