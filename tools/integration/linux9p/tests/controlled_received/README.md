@@ -897,28 +897,34 @@ in `internal/controlledruntime/producer_test.go`), and that is used up:
   (`docs/spec/Storage-implementation.md`): one receipt per applied
   operation from slot one, every object ever created (nothing reclaims
   them), a tombstone per removed name and every handle pin, released ones
-  included. A directory made and removed again costs 2,406 bytes for ever
-  (MKDIR, RMDIR, the rmdir's LOOKUP and their two FORGETs); the retained
-  catalog images of the review's runs reach 65,518 bytes after 155 applied
-  operations.
-* Which CALL crosses the line decides how it fails. A MKDIR is refused
-  cleanly (NoSpace, -28). A FORGET of a last lookup appends a receipt too
-  (about 140 bytes); when it is the one that no longer fits, its claim
-  stays PENDING, its QUERY answers Permission and every later CALL of the
-  session is rejected WouldBlock, so the next cell is never answered (EIO).
-  In the review's two runs with zq3's provider limits the catalog image
-  after 154 operations was 7 bytes longer than in the default runs (65,387
-  against 65,380 bytes on both trees: atime, mtime and ctime are wider), so
-  there the 51st FORGET crossed the line and in the default runs the 26th
-  MKDIR. No provider limit is the one that is reached; why those timestamps
-  differ was not traced.
+  included. A directory made and removed again costs about 2,406 bytes
+  (± a few, timestamp widths) for ever (MKDIR, RMDIR, the rmdir's LOOKUP
+  and their two FORGETs); the retained catalog images of the review's runs
+  reach 65,518 bytes after 155 applied operations.
+* Before `mv4`, which CALL crossed the line decided how it failed. A MKDIR
+  was refused cleanly (NoSpace, -28). A FORGET of a last lookup appends a
+  receipt too (about 137 bytes); when it was the one that no longer fit,
+  its claim stayed PENDING, its QUERY answered Permission and every later
+  CALL of the session was rejected WouldBlock, so the next cell was never
+  answered (EIO). In the review's two runs with zq3's provider limits the
+  catalog image after 154 operations was 7 bytes longer than in the default
+  runs (65,387 against 65,380 bytes on both trees: atime, mtime and ctime
+  are wider), so there the 51st FORGET crossed the line and in the default
+  runs the 26th MKDIR. No provider limit is the one that is reached; why
+  those timestamps differ was not traced.
+* Since `mv4` only the clean failure is left. The source preflight keeps
+  room for the release receipt of every pin that is still active, so a
+  FORGET always fits and at the limit a mutation gets NoSpace (-28),
+  whatever the timestamps' widths. A refused FORGET would also end
+  TERMINAL now, not PENDING.
 
-`internal/viewcontrol/source_bytes_lifetime_test.go` reproduces both
+`internal/viewcontrol/source_bytes_lifetime_test.go` reproduces this
 without a guest: `TestRemovedDirectoriesStillFillSourceBytes` (26 pairs fit
-64 KiB, a constant 2,406 bytes each, refused when one more does not fit;
-at 256 KiB the same pairs and 8 more pass) and
-`TestForgetAtSourceLimitWedgesSession` (the stuck FORGET, recorded as a
-defect).
+64 KiB, about 2,406 bytes each, refused when one more does not fit; at
+256 KiB the same pairs and 8 more pass),
+`TestForgetAtSourceLimitStillSucceeds` (the once stuck FORGET: every FORGET
+at the limit ends OK and the session goes on answering) and
+`TestMutationsCannotUseForgetReserve`.
 
 So the count of 51 is this rig's size, not a rule of a mount, but the
 mechanism is the product's: `SourceBytes` is a budget for a volume's

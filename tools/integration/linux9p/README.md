@@ -5372,7 +5372,9 @@ window units.
   refused. That number is computed, not run: on this rig a
   MKDIR fails after about 50 namespace changes on a mount, on main too
   (pre-existing; `lv4` traced it to the rig host's 64 KiB of `SourceBytes`,
-  which removed names keep using; see the harness README).
+  which removed names keep using; see the harness README; since `mv4` that
+  limit always shows as ENOSPC on a mutation, never as a FORGET that
+  blocks the session).
   r28's four inferred leaf dentries (8r4's table) cost 12 slots and 4
   Received by this measure, not the 68 slots of before 8r4. Existing names
   are the larger cost: 36 files stat'ed once filled the lane.
