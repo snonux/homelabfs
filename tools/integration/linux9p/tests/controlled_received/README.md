@@ -824,6 +824,86 @@ alias round 0), any token taken (case 2; alias round 0), the record left
 on the chain (ASan use-after-free; alias round 1) and `hfs_grant_retire`
 never queueing (case 1; alias round 1).
 
+## What an unused dentry keeps (`bt4`)
+
+Before bt4 the dcache kept a dentry nobody uses until memory pressure or
+the next lookup of its name, with its capability and, for a positive one,
+its inode's token, unit and window slot. bt4's `hfs_d_delete` (the
+`d_delete` operation) makes `dput` kill it instead; see `../../README.md`
+for the measurement and the rule.
+
+`bt4_test.inc` models the dcache decisions from fs/dcache.c of the pinned
+kernel and runs the actual code between them:
+
+| Modelled (`bt4_test.inc`) | Actual (build.py's `dentry.inc`, `namespace.inc`, `inode.inc`) |
+|---|---|
+| `bt4_dput`: `dput`/`retain_dentry` (kill if unhashed or if `d_op->d_delete` returns nonzero, else keep) | `hfs_d_delete` (through `hfs_dops`; absent before bt4, so the dentry is kept) |
+| `bt4_kill`: `__dentry_kill` (unhash, `d_iput`, `d_release`) | `hfs_d_iput`, `hfs_d_release`, `hfs_evict_inode` |
+| `bt4_d_delete`: `d_delete` (the only user: negative and still hashed; otherwise unhashed) | |
+| `bt4_walk`: a hashed dentry of the name is revalidated and, on 0, invalidated; then a new dentry | `hfs_d_revalidate`, `hfs_lookup` (at4's `d_splice_alias` fixture for a directory alias), `hfs_dentry_attach` |
+| `bt4_mkdir`, `bt4_remove`: walk, operation, `d_delete` on success, `dput` | `hfs_mkdir`, `hfs_rmdir`, `hfs_unlink` (`hfs_namespace` and its helpers) |
+| `bt4_pressure`: the shrinker kills every unused dentry | |
+
+LINK and RENAME are sent as `hfs_link` and `hfs_rename` build them, by the
+test. `hfs_attr_install` (et4's fixture) gives a new inode the type in
+`et4_attr_mode`, a directory while `hfs_mkdir` runs. The inode fixture holds
+64 inodes.
+
+`--scenario dentry-caps` (a stage of `both`, about 7 minutes) runs, with
+r28's lab budget for the first two:
+
+* `DentryCapsNames` (`DENTRY_NAMES negative 8`, then `removed 20`): names
+  used once. The reply gives what the lane and the window hold beyond the
+  baseline after the first name and after the last, then after four
+  lookups of other names, after one repeat lookup of the first name, and
+  after `bt4_pressure`. On main `ba32ff8`: never-existing names hold
+  nothing; each removed name 3 slots, 1 Received credit and 246,810 bytes
+  until its repeat lookup or the shrinker. With bt4: nothing is held at any
+  point and no dentry is kept.
+* `DentryCapsCached` (`DENTRY_NAMES cached 44`): 44 hard links of one file,
+  each stat'ed once. On main `ba32ff8` each kept dentry held 11 slots, 3
+  Received credits, a window unit and 3,356,887 bytes, and the 37th stat
+  was refused ENOSPC at 126 of 128 Received. With bt4 all 44 succeed.
+* `DentryCapsCases` (`DENTRY_CASES`, default budget): the five negative
+  cases listed in `../../README.md`. Each ends with no unused dentry and
+  the lane and the window at their exact baseline; 15 tokens, 15 FORGET
+  CALLs.
+
+In all three, FORGET CALLs equal the tokens issued and the session never
+blocks.
+
+**Why `cached` uses hard links.** The measurement needs many names that
+exist at once, each with its own dentry, PATH token and unit, and nothing
+else that changes the lane. Hard links of the one file the rig already has
+give exactly that: one LINK per name, one inode, no removal afterwards, and
+the same thing an `ls -l` of a big directory does to the lane. Directories
+would work too (the review made four coexisting directories under ROOT,
+all answered 0, on both trees); an early draft of this test that used them
+got -28 on the third, which was not reproduced and is not a host limit the
+design rests on.
+
+**One oddity of this rig** bounds the sizes (pre-existing: it happens on
+`ba32ff8` and with bt4 alike; cause not traced, a follow-up task covers
+it; not part of bt4): after one CREATE, 25 MKDIRs and 25 RMDIRs on a mount
+the 26th MKDIR fails, with zq3's provider limits as a cell that is never
+answered (the read gives EIO, which fails the test) and with the default
+limits as -28. So `removed` stops at 20 names, a test stays well under 50
+namespace changes, and the lane is not filled with removed names: the
+figure of about 108 in `../../README.md` is computed from the constant
+per-name share.
+
+Mutations (each on a `prepare.py` tree with only `hfs_inode.c` or
+`bt4_test.inc` changed, then restored):
+
+| Mutation | Killed by |
+|---|---|
+| `skip`: `hfs_d_delete` returns 0 | all three tests, with the red-first messages |
+| `unwired`: `hfs_dops` without `.d_delete` | `DentryCapsNames` (60 slots held) |
+| `negative_only`: returns 1 only for a negative dentry | `DentryCapsCached` (the 37th stat refused), `DentryCapsCases` (case 1) |
+| `positive_only`: returns 1 only for a positive dentry | `DentryCapsNames` (60 slots held) |
+| `eager`: `hfs_namespace` drops the dentry's capability after a successful UNLINK or RMDIR, whoever else uses the dentry (release while in use) | `DentryCapsCases` (case 3, before it reaches case 5: `hfs_d_iput` then finds no grant, so the removed name's token is not forgotten and the inode holds 2) |
+| `model_in_use`: `bt4_dput` kills a dentry that still has a user (a test-model mutation: shows the cases would notice a VFS that did so) | `DentryCapsCases` (case 1) |
+
 ## Failed bind and slot floor (`w54`)
 
 Each startup, after the actual accepted HELLO and before the real sb binding,

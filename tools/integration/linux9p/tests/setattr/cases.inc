@@ -266,6 +266,10 @@ static void test_dentry_attach(void)
 	CHECK(d_set_d_op_calls == 1);
 	CHECK(hfs_dops.d_revalidate(&dentry, LOOKUP_RCU) == -ECHILD);
 	CHECK(hfs_dops.d_revalidate(&dentry, 0) == 0);
+	/* bt4: since no walk keeps a dentry (above), dput must not keep an
+	 * unused one either; the two answers belong together.
+	 */
+	CHECK(hfs_dops.d_delete && hfs_dops.d_delete(&dentry) == 1);
 	hfs_dops.d_release(&dentry);
 }
 
