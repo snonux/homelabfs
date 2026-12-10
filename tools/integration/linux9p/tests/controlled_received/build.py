@@ -194,8 +194,15 @@ def main():
     # hfs_lookup (its directory-alias branch runs on at4_test.inc's
     # d_splice_alias) and hfs_dcap_write, renamed at4_dcap_write because
     # et4_test.inc's fixture of that name writes the parents' grants.
+    # bt4: hfs_d_delete (the d_delete operation: an unused dentry is not
+    # kept cached). It is absent before bt4; hfs_dops then has no d_delete
+    # and bt4_test.inc's dput keeps the dentry, as the VFS does: its
+    # red-first run is against that code. A new dentry operation must be
+    # added to dentry_names here (hfs_dops names it).
     dops = inode.index('static const struct dentry_operations hfs_dops')
-    dentry_names = ['hfs_d_revalidate', *(['hfs_d_iput'] if at4 else []), 'hfs_d_release']
+    bt4 = 'static int hfs_d_delete(' in inode
+    dentry_names = ['hfs_d_revalidate', *(['hfs_d_delete'] if bt4 else []),
+                    *(['hfs_d_iput'] if at4 else []), 'hfs_d_release']
     (out/'dentry.inc').write_text(
         '#define AT4_D_IPUT %d\n#define AT4_GRANTS %d\n' % (at4, grants) +
         ''.join(function(inode, name) for name in dentry_names) +
@@ -203,6 +210,12 @@ def main():
         function(inode, 'hfs_dentry_attach') + function(inode, 'hfs_lookup') +
         rewrite(function(inode, 'hfs_dcap_write'), 'void hfs_dcap_write(',
                 'static void at4_dcap_write('))
+    # bt4: the actual mkdir, rmdir and unlink (hfs_namespace and its two
+    # helpers), which bt4_test.inc runs between its modelled walks and
+    # dputs; d_instantiate is its fixture.
+    namespace_names = ['hfs_namespace_args', 'hfs_namespace_install', 'hfs_namespace',
+                       'hfs_mkdir', 'hfs_unlink', 'hfs_rmdir']
+    (out/'namespace.inc').write_text(''.join(function(inode, name) for name in namespace_names))
     # w54: the actual fill_super/kill_sb pair for the failed-bind regression.
     (out/'super.inc').write_text(function(session, 'hfs_fill_super') +
                                  function(session, 'v9fs_hfs_kill_super'))

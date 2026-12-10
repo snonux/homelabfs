@@ -95,7 +95,7 @@
     "fs/9p/hfs_enrollment.c": "6110fe207398e5e80cab9431cc377b61c3ffb5fa5f06aebb179828790e8487b0",
     "fs/9p/hfs_enrollment.h": "1865efde72a6c06f4e020b41b8473f8c80e16a6bf1c2e6eb7cf3b18224983889",
     "fs/9p/hfs_file.c": "f3a103496650f8304025c9abd7d6cae1142b9a5d38ea77fd16354fcc22ea28ce",
-    "fs/9p/hfs_inode.c": "7a1df544797938ad15aabd716df1b9bfec20c3ef3faeb80bde67e04cd7bd4770",
+    "fs/9p/hfs_inode.c": "7b8984c3d68a3453a338e39a7c311650830b0c0bee05fb8e92ae917429118095",
     "fs/9p/hfs_lease.c": "68a8165aa68fb47e673450e96073b3b204a1050d605ab65f8950fe5e1ac23d8d",
     "fs/9p/hfs_lease.h": "8d09d61a4ff74e26937db6a8012996508e8e1d2fa0aa69ca9ff769c23683bf81",
     "fs/9p/hfs_mmap.c": "e70f3ed5311dd46d360c24619a02a8f807109676181d978104bfb1eb16b44349",
@@ -135,9 +135,9 @@
       "sha256": "727578b287ab7d98186b21c06ad48c713a0bc12aa9a78d4879fc7127ed0a9ea8"
     },
     {
-      "bytes": 299785,
+      "bytes": 301472,
       "file": "0003-hfs1-guest-vfs.patch",
-      "sha256": "3fb04ceaa05800639e986b8855f7dc72b7d5b9d11b7b7bcc4069ce6ee968ebe8"
+      "sha256": "490da084325515f14db8d3e7eae58ac47daa6d3779ed572b7cd5003304436c3b"
     },
     {
       "bytes": 306761,

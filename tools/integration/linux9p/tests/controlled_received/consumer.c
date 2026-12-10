@@ -996,6 +996,8 @@ static bool ct4_exit_answered(struct hfs_session *s,struct pid *pid) {
 #include "et4_test.inc"
 /* at4: PATH tokens of repeated lookups of an inode in use (at4_test.inc). */
 #include "at4_test.inc"
+/* bt4: what an unused dentry keeps, on a modelled dput (bt4_test.inc). */
+#include "bt4_test.inc"
 /* ct4: credential sets used one after another (ct4_test.inc). */
 #include "ct4_test.inc"
 static void command(char *line) {
@@ -1474,6 +1476,7 @@ static void command(char *line) {
   * et4_test.inc, with the other et4 verbs. */
  if(et4_command(f,operation,id,line+consumed))return;
  if(at4_command(f,operation,id,line+consumed))return;
+ if(bt4_command(f,operation,id,line+consumed))return;
  if(ct4_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CLEANUP_CALLER")){
   struct hfs_session *s=f->session;int err=0;u64 control=hfs_controlled_control_used;

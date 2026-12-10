@@ -4386,7 +4386,9 @@ controlled_received harness does not run `hfs_lookup`, `hfs_open` or
   17, but still has no limit. A long-open file that is repeatedly
   looked up can still fill the lane, at 4 slots per lookup.
 - **Cached and negative dentries** keep their capabilities until memory
-  pressure, or until their name is looked up again.
+  pressure, or until their name is looked up again (measured and ended by
+  bt4, [below](#an-unused-dentry-is-not-kept-bt4): an unused dentry is no
+  longer kept).
 - **View families** (1 ordinary and 1 control slot per credential set,
   including the process) are freed only at session teardown. They never
   return under pressure, and the 4096-family limit is far above 512 slots.
@@ -4604,7 +4606,8 @@ threads. An ie4 LOOKUP whose view
 target moved on an existing inode still links its token until eviction
 (`hfs_inode_get_fail`); it has no dentry. Cached positive dentries of
 distinct names each keep their inode, token and unit until memory pressure
-(bt4's growth, now with a unit for positive ones).
+(bt4's growth, now with a unit for positive ones; ended by bt4,
+[below](#an-unused-dentry-is-not-kept-bt4)).
 
 The next candidate needs the guest kernel rebuilt (0003). The daemon, the
 exporter, the window and `hfs-runtime-prep` are unchanged by at4.
@@ -5454,10 +5457,16 @@ the credentials) at one credential revision.
     nothing.
   - Live sets (negative): 4 live processes keep 8 families, 4 records, 32
     ordinary and 8 control slots.
-  - Record release with the real host: the fixture's own PROCESS_EXIT is
-    answered, and one record, one control slot and the unit's 7 ordinary
-    slots are gone. `CLEANUP_CALLER` and et4's `FLUSH_RACE`/`EXIT_RACE` and
-    `CALLERS_PREPAID` now look the record up instead of reading it.
+  - A round that released families returns 0 (96 of 96), a round of live
+    sets does not (0 of 4).
+  - Record release with the real host: the fixture's own process gets one
+    idle family (`FAMILY_OWN`) and its PROCESS_EXIT is answered. The record
+    and its control slot stay, and the unit's 7 ordinary slots return. The
+    next round (`FAMILY_ROUND`) releases the family and the record.
+  - `CLEANUP_CALLER PROCESS_EXIT` asserts in every scenario that the record
+    is gone when no family named the process (`exit-cleanup` has that case).
+    It and et4's `FLUSH_RACE`/`EXIT_RACE` and `CALLERS_PREPAID` look the
+    record up instead of reading it.
 - **`capture` harness** (actual capture, ticket and reap code, ASan):
   - nothing is released for live processes, with or without tickets;
   - a gone process's family stays while a ticket names it, while its floor
@@ -5478,6 +5487,44 @@ the credentials) at one credential revision.
     ticket names it (ASan), and every credit returns;
   - a task whose thread group is exiting gets `-ESTALE` and no record; with
     another thread alive it is captured as before.
+
+**A first rule was wrong for the fixtures.** It counted a process without a
+record as gone. `--scenario both` then failed `wait-window` and `package`:
+their fixtures use credentials that no capture published, their families
+were released, and the host refused the restarted ticket numbers (the
+refusal the rule's argument predicts). The rule above keeps such a family,
+and keeps the record until its families are gone.
+
+**Mutants** (each run against the test named; all killed).
+
+| Mutant | Killed by |
+|---|---|
+| the round never calls the reap | `families`: 39 of 96 ran, then error -28 (the red result) |
+| a round that released families still returns `-EAGAIN` | `families`: 0 of 96 rounds returned 0 |
+| the reap ignores tickets that name a family | `capture`, `test.c:118` (needed a new case: the counters kept the family in every earlier one) |
+| the reap ignores whether the process is gone | `capture`: a live process's idle family was released |
+| the reap ignores the floor | `capture`: a family with an unretired number was released |
+| a released family returns its place in the session bound | `capture`: 5 families created expected |
+| the reap takes a record that is not answered | `capture`: the record must stay for `hfs_process_exit_work` |
+| both exiting-group checks removed from capture | `capture`: `-ESTALE` expected |
+| the exit work releases a record that a family names | `families`: the record and its control slot must stay |
+| the exit work never releases a record itself | `exit-cleanup`: the record must be gone (it survived `families`, which is why `CLEANUP_CALLER` asserts it now) |
+
+Not mutated separately: the second exiting-group check alone (the first
+shadows it), and "the reap releases an answered record while another family
+still names it" (the test's two-family process is not answered).
+
+**Final checks, 2026-12-10**, on a tree prepared from the series merged with
+bt4 (`export.py --task ct4` on the merged tree):
+- `build.py --module-objects` (4 GiB cap): no warning.
+- `test_build.py`: 31 tests pass.
+- Full sweep (6 GiB cap, `--timeout 1800`): 22 passed, 0 failed, 2 skipped.
+  It runs the `--sanitize` variants; `capture`, `dirty` and
+  `controlled_received` always build with the sanitizers.
+- `controlled_received --scenario both`: every stage passes. `gap`,
+  `abandon` and `package` first failed with the consumer's `cc` timing out
+  (load average about 11 on 8 CPUs) and passed when run again alone.
+- The harnesses were not run again without `--sanitize`.
 
 **Not covered, and the open decision.**
 - **The session bound stays, and it is a lifetime bound now.**
@@ -5506,3 +5553,136 @@ the credentials) at one credential revision.
 
 The next candidate needs the guest kernel rebuilt (0003 and 0004). The
 daemon and the exporter are unchanged.
+
+## An unused dentry is not kept (`bt4`)
+
+8r4 and at4 left one growth open: the dcache keeps a dentry that nobody uses
+until memory pressure or the next lookup of its name, and the dentry keeps
+what it carries. `hfs_d_revalidate` returns 0, so such a dentry is never
+used again; it only holds.
+
+**Measured on main `ba32ff8`** (controlled_received `--scenario
+dentry-caps`: the actual `hfs_lookup`, `hfs_mkdir`, `hfs_rmdir`,
+`hfs_unlink`, `hfs_d_iput`, `hfs_d_release` and inode lifetime, the real
+host, r28's lab budget of 1,024 reservations, 256 Received and 512 MiB,
+zq3's host window, a modelled `dput`). Each name is used once and never
+looked up again. The baseline was 78 slots, 18 Received credits and 4
+window units.
+
+| Name | Its unused dentry keeps | Measured |
+|---|---|---|
+| Never existed (LOOKUP answered NotFound) | nothing (`d_fsdata` is NULL) | 8 names: 0 slots |
+| Made and removed (`mkdir`, `rmdir`: T1 to T4's leaves) | **3 slots, 1 Received credit, 246,810 bytes**, no window unit | 20 names: 60 slots, 20 Received, 4,936,912 bytes |
+| Exists, stat'ed once (an `ls -l`) | **11 slots, 3 Received credits, 1 window unit, 3,356,887 bytes** | 36 names: 396 slots, 108 Received, 36 units, 120,847,932 bytes; **the 37th stat was refused ENOSPC** (lane at 474 of 512 slots, 126 of 128 Received) |
+
+- **What holds it.** A removed name's dentry went negative in `d_delete`:
+  its inode was evicted and its token FORGOTTEN, but `d_fsdata` still held
+  the capability, and that keeps the closed package of its LOOKUP reply
+  (8r4: the parent credit, the child and a Received child). An existing
+  name's dentry keeps its inode, so also the PATH token's prepaid FORGET
+  unit (7 slots, 2 Received, 1 window unit: et4) and the inode's copy of
+  the capability.
+- **For how long.** Four more lookups of other names and a full retirement
+  changed nothing. One repeat lookup of a removed name freed exactly that
+  name's share (60 to 57 slots, 20 to 19 Received). A modelled shrinker
+  pass (every unused dentry killed) returned the lane and the window to
+  their exact baseline. So: until `d_release`, as 8r4 inferred.
+- **What it means for a run.** The share is constant per name. With the lab
+  budget, Received binds first: a request needs 3 Received credits, so
+  after about 108 removed names (18 + 108 = 126 of 128) every request is
+  refused. That number is computed, not run: on this rig a
+  MKDIR fails after about 50 namespace changes on a mount, on main too
+  (pre-existing, not traced; see the harness README).
+  r28's four inferred leaf dentries (8r4's table) cost 12 slots and 4
+  Received by this measure, not the 68 slots of before 8r4. Existing names
+  are the larger cost: 36 files stat'ed once filled the lane.
+
+**The rule.** `hfs_dops` gets the `d_delete` operation (`hfs_d_delete`,
+patch 0003, `hfs_inode.c`), which returns 1. `dput` asks it when a dentry's
+last user leaves (`retain_dentry`, fs/dcache.c) and then kills the dentry
+instead of putting it on the LRU: `hfs_d_iput` forgets its token or the
+`iput` evicts the inode, and `hfs_d_release` lets the capability go. A name
+nobody uses keeps nothing.
+
+Why this rule and not one of the others:
+- **Dropping the capability when the dentry goes negative** (in `d_iput`,
+  or after a successful UNLINK or RMDIR) would free the removed names but
+  not the existing ones, which cost more, and it would need its own
+  reasoning about readers of `d_fsdata`. Tried as a mutation (the
+  capability dropped in `hfs_namespace` after a successful UNLINK or
+  RMDIR), it also broke at4: `hfs_d_iput` then found no grant and the
+  removed name's token was not forgotten.
+- **A cap with LRU release** on unused dentries would be new state, a new
+  lock and a number to choose, to keep dentries that no walk can use.
+- **`d_delete` cannot release a capability in use**, and the guest code
+  does not decide that: the VFS calls the operation only under `d_lock`
+  with the user count at 0. An open file, a cwd, a mount point, the parent
+  of a live dentry, a request that copied the grant (its caller pins the
+  dentry until `hfs_buf_free`) and a walk that got the dentry from
+  `d_splice_alias` all hold a count. `d_delete` (the function) on a dentry
+  with a second user only unhashes it.
+- No protocol, host, daemon, exporter or window change. The same FORGETs
+  are sent, sooner. `hfs_d_revalidate` is unchanged, and a walk costs the
+  same LOOKUP as before (a kept dentry was invalidated, never reused).
+  at4's bound gets tighter: a held-open file that is stat'ed holds its own
+  grant and, only during the stat, the walk's token.
+
+**Tests** (controlled_received `--scenario dentry-caps`, a new stage of
+`both`; see the [harness README](tests/controlled_received/README.md#what-an-unused-dentry-keeps-bt4)):
+- **Red first** on main `ba32ff8`: `DentryCapsNames` failed with `removed:
+  20 names that nobody uses still hold 60 slots, 20 Received credits, 0
+  window units and 4936912 bytes in 20 unused dentries`; `DentryCapsCached`
+  with `cached: name 37 of 44 was refused -28 at the lane limit`;
+  `DentryCapsCases` at its first check that a walk's dentry dies at its
+  `dput`.
+- **Green:** all 8 + 20 + 44 names succeed, no dentry is kept, the lane and
+  the window are at their exact baseline after every name, and every issued
+  token has exactly one FORGET CALL.
+- **Negative cases** (`DentryCapsCases`): (1) a dentry with one user left
+  keeps its capability, its in-flight GETATTR and a later one succeed, and
+  another walk's dentry of the same file dies alone; (2) a lookup inside
+  the dying dentry's `d_iput` keeps its own token; (3) a hard-linked inode:
+  a second name is made and removed while the file is open, then the open
+  file's own name is removed while a third name is in use, and the inode's
+  own grant outlives the open dentry for that name; (4) a rename while the
+  old name's dentry is in use: it keeps its grant and token, and the
+  rename's own dentries die; (5) an `rmdir` racing a walk that holds the
+  directory: the actual `hfs_lookup` alias branch hands the rmdir the same
+  dentry, `d_delete` only unhashes it, and it keeps its inode and grant
+  after the rmdir's `dput`. A request through the grant of a name that is
+  gone (unlinked, renamed, or removed while the request was in flight) is
+  answered -116 by the host and blocks nothing; that is the host's rule
+  for PATH tokens and unchanged here.
+- `setattr` checks that `hfs_dops.d_delete` returns 1 next to
+  `d_revalidate` returning 0.
+- **Mutations**, all killed (table in the harness README): `hfs_d_delete`
+  returning 0, not wired into `hfs_dops`, releasing only negative or only
+  positive dentries; the capability dropped at removal whoever uses the
+  dentry; and, in the test's model, a `dput` that kills a dentry with a
+  user left.
+
+**Not covered.** The dcache is modelled from fs/dcache.c, not run: `dput`,
+`d_delete`, `__dentry_kill`, the walk's revalidation and the shrinker are a
+few lines each in `bt4_test.inc`. No harness runs a real VFS, so that the
+kernel calls `->d_delete` as modelled rests on reading `retain_dentry` and
+`d_set_d_op` (which sets `DCACHE_OP_DELETE` because `hfs_dentry_attach`
+installs `hfs_dops`). A lab run can confirm it: after T1 to T4 the
+charge-pressure lines, or the lane use at T6, should no longer include the
+removed leaves. The interleavings are driven one after another, not by
+threads. Not changed: an ie4 LOOKUP whose view target moved on an existing
+inode still links its token until eviction (it has no dentry), and view
+families still last until session teardown (8r4).
+
+**Proof.** The series was regenerated with `export.py --task bt4` (0003:
+`hfs_inode.c`). A fresh `prepare.py` tree applies it with fuzz zero, and
+`build.py --module-objects` compiles `fs/9p/` and `net/9p/` in both passes
+without warnings (4 GiB cap). On that tree: `dentry-caps` (3 tests), `et4`
+(8 tests, whose inode fixtures bt4 widened) and `setattr` with and without
+`--sanitize` pass; `path-tokens` (at4's 3 tests, same fixtures) passed on
+the tree before a last comment-only change to `hfs_d_delete`.
+`test_build.py` and `test_sweep.py` pass. The full sweep (`sweep.py`, same
+tree and object check, host tree at a473b64) reports 22 passed, 0 failed,
+2 skipped (`common`, `pressure`: no harness of their own).
+
+The next candidate needs the guest kernel rebuilt; the daemon, the
+exporter, the window and `hfs-runtime-prep` are unchanged.

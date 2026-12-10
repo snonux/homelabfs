@@ -5496,7 +5496,7 @@ diff --git a/fs/9p/hfs_inode.c b/fs/9p/hfs_inode.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_inode.c
-@@ -0,0 +1,1956 @@
+@@ -0,0 +1,1987 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Authoritative retained-9p attributes and namespace VFS operations. */
 +#include <linux/magic.h>
@@ -6143,6 +6143,36 @@ new file mode 100644
 +	return flags & LOOKUP_RCU ? -ECHILD : 0;
 +}
 +
++/* bt4: dput asks this when a dentry's last user leaves (retain_dentry), and
++ * 1 kills the dentry there instead of keeping it on the dcache LRU. An
++ * unused hfs dentry is never used again: hfs_d_revalidate returns 0, so the
++ * next walk of its name invalidates it and looks the name up on a new one.
++ * Kept, it only held on to what it carries until that next walk or memory
++ * pressure:
++ * - a positive one its inode, and so the inode's PATH tokens, each with
++ *   its prepaid FORGET unit and claim-window slot (et4): of names
++ *   stat'ed once each, the 37th was refused ENOSPC (measured with
++ *   zq3-r28's guest budget);
++ * - a negative one left by d_delete after UNLINK or RMDIR its capability,
++ *   and so the closed completion package of the reply it came from: 3
++ *   slots and 1 Received credit for every removed name (measured;
++ *   zq3-r28's removed leaves).
++ * Killing it runs hfs_d_iput (the token's FORGET, or the inode's eviction)
++ * and hfs_d_release at once, so a name nobody uses keeps nothing.
++ * Nothing still in use is released: the VFS calls this only under d_lock
++ * with the user count at 0. An open file, a cwd, a mount point, the parent
++ * of a live dentry, a request that copied the dentry's grant
++ * (hfs_dcap_write: its caller pins the dentry until hfs_buf_free) and a
++ * walk that got the dentry from d_splice_alias each hold a count, and
++ * d_delete on a dentry with a second user only unhashes it. The root
++ * dentry has no hfs_dops and the superblock pins it. No request changes:
++ * the same FORGETs go out, only sooner.
++ */
++static int hfs_d_delete(const struct dentry *dentry)
++{
++	return 1;
++}
++
 +/* at4: a positive dentry loses its inode (__dentry_kill, or d_delete after
 + * unlink). Because hfs_d_revalidate returns 0, every walk LOOKUPs again and
 + * gets a new PATH token, which hfs_inode_get chains on the inode. While the
@@ -6182,6 +6212,7 @@ new file mode 100644
 +
 +static const struct dentry_operations hfs_dops = {
 +	.d_revalidate = hfs_d_revalidate,
++	.d_delete = hfs_d_delete,
 +	.d_iput = hfs_d_iput,
 +	.d_release = hfs_d_release,
 +};

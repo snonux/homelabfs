@@ -1122,9 +1122,16 @@ normal case it stays a finding, and so does the window line.
   stat'ed fills the lane after about 34 lookups, not about 122. The refusal
   is now a clean ENOSPC on `stat` and never a block. **at4 should land before
   r29** (D13).
-- **bt4 (cached and negative dentries) is unchanged.** A negative dentry
-  keeps only its capability copy (8r4's 4 slots). The inode was evicted and
-  its FORGET used its unit, which returns when that FORGET retires.
+- **bt4 (cached and negative dentries): since fixed.** When this was
+  written the expectation was "unchanged": a negative dentry keeps only its
+  capability copy (8r4's package), its inode was evicted and its FORGET
+  used its unit, which returns when that FORGET retires. bt4 then measured
+  it: a removed name's negative dentry held 3 slots and 1 Received, and a
+  cached positive dentry of a name stat'ed once held its inode, so 11
+  slots, 3 Received and a window unit (the 37th such stat was refused
+  ENOSPC with r28's budget). bt4's `hfs_d_delete` no longer keeps an unused
+  dentry, so neither holds anything
+  (`tools/integration/linux9p/README.md`, "An unused dentry is not kept").
 - **ct4 (families and process records until teardown) is barely changed.**
   An exited process's unit is used by PROCESS_EXIT and returns at retirement.
   Only live processes hold a unit. Families hold none.
