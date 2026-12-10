@@ -6,8 +6,10 @@ canaries, retire NFS, or change production PVs/consumers. Production migration
 and NFS retirement belong to a separate future project. Existing workload
 patterns are compatibility examples, not a migration checklist.
 
-HomelabFS is in the concept phase. The Go FUSE code under `tools/poc/` is a
-loopback compatibility probe, not a distributed filesystem.
+HomelabFS is past the concept phase: the single-node local core and the
+retained-9p guest bridge are implemented and under controlled lab acceptance
+(zq3); the distributed core is not implemented. The Go FUSE code under
+`tools/poc/` is a loopback compatibility probe, not a distributed filesystem.
 
 Before working on the lab, read `docs/Lab-operations.md` and
 `docs/Test-automation.md`. Use the user's f3s skill for infrastructure details.
@@ -30,7 +32,13 @@ Before working on the lab, read `docs/Lab-operations.md` and
   unmount normally, and preserve failed resources for inspection. Never
   force-kill Rocky or delete production data to make a test pass.
 - Initial results and setup limitations: `docs/Lab-operations.md`.
-  Full replication/failover harness and HomelabFS itself remain unimplemented.
+  The distributed core (replication, commit, fencing, failover) remains
+  unimplemented.
+
+Keep `README.md` current. Whenever progress was made — a task completed, a
+lab run recorded, a capability added, a spec or gate changed — update the
+Current status section and any stale claims in `README.md` in the same change.
+Do not batch or defer README updates to a later cleanup.
 
 The lab is replicated from f3 to f2 every 10 minutes. Read
 `docs/Lab-replication.md` before recovery or changing snapshot ownership.

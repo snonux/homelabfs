@@ -2,13 +2,70 @@
 
 <img align="right" src="docs/homelabfs-logo.png" alt="HomelabFS logo: three rose-colored angular paths interlock around a central hexagonal volume, forming a geometric knot that represents replication." width="180" height="180">
 
-**Concept phase — architecture notes and experimental compatibility probes. No distributed HomelabFS implementation is available yet.**
+**Validation phase — the single-node local core and the retained-9p guest bridge are implemented and under controlled lab acceptance (zq3). The distributed replication, commit and failover protocol is not implemented yet.**
 
 HomelabFS is a planned distributed filesystem for the f3s homelab. This project implements and validates it using disposable lab and canary volumes only. Production workload migration and NFS retirement are possible future steps in a separate project. It will use local ZFS storage on FreeBSD hosts, with replication and workload failover implemented in Go.
 
 Each workload owns an independent directory/persistent volume. In normal mode, any admitted HomelabFS node may accept reads and writes for any volume, regardless of ownership, subject to permissions, current authority and readiness. Writes originating on different hosts must share a consistent order and commit protocol. A preferred owner receives committed changes in memory and can serve them before its own disk persistence. Ownership is a placement preference, not an exclusive right to write.
 
 Periodically reconsolidate preferred ownership toward the FreeBSD host receiving the most requests for that volume. Pod relocation need not wait for an ownership move: non-owners remain able to accept reads and writes. See the [ownership reconsolidation policy](docs/Cluster-and-ownership.md#periodic-ownership-reconsolidation). These are design requirements; the distributed protocol is not implemented.
+
+## Current status
+
+Last updated 2026-12-10.
+
+**Implemented and under test**
+
+- **Local single-node Go core**: shared filesystem types and lifetime primitives,
+  the versioned journal codec and verified segments, stable-ID backing storage,
+  the apply engine, a bounded local filesystem service (journal-first mutations,
+  gated reads, Unix permissions, handles and advisory locks), immutable
+  checkpoints, a restricted FUSE adapter, rooted local I/O with a deterministic
+  crash simulator, named failpoint injection, authenticated peer transport
+  framing, coordination clients (etcd and simulation backends), static cluster
+  membership/lifetime validation, commit-decision validation against the
+  journal ledger, durable normal-node startup ordering, and the local daemon
+  CLI. None of these grant cluster serving authority.
+- **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
+  (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
+  (immutable credential capture, retained claims, bounded credits, view leases,
+  mmap fault/recall/drain handling), the f3 lib9p extensions, and the host-side
+  Go/CGO controllers (`internal/guestbridge`, `internal/viewcontrol`,
+  `internal/controlledruntime`, `internal/retained9plab`). See
+  [tools/integration/linux9p](tools/integration/linux9p) and the
+  [retained-9p protocol spec](docs/spec/Retained-9p-protocol.md).
+- **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
+  its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
+  with evidence archiving, and CI running vet, unit tests, cross-builds and a
+  real kernel-mount Linux FUSE matrix.
+- **zq3 acceptance campaign**: 29 run-sheet rounds on the real lab so far.
+  [zq3-r28](docs/lab/results/20261130-zq3-r28/README.md) (2026-11-30) was the
+  first run in which T1–T4 passed, were correlated and released; T6 then
+  blocked on a guest ordinary-lane charge (R28-1).
+  [zq3-r29](docs/lab/results/20261206-zq3-r29/README.md) (2026-12-06, four
+  attempts) re-ran on the rebuilt candidate: T1 passed again, but T2 `sync`
+  failed (R29-4, msync ETIMEDOUT behind a stuck ALL recall). T5
+  `mapped-pressure` stays deferred; T6–T11 have not run on the current
+  candidate.
+
+**Not implemented / open**
+
+- **The distributed filesystem core**: replication, multi-origin commit
+  ordering, fencing, read coherence and crash failover are specified but not
+  implemented. `internal/replication` and `internal/recovery` are reserved
+  package boundaries; no node can serve cluster I/O yet.
+- **zq3 matrix completion**: T2 `sync` and T3/T4 on the current candidate, then
+  T6–T11; T5 needs re-planning.
+- **Open correctness items** (see
+  [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
+  a host-side per-session bound on view families, view operations of exited
+  processes being answered Stale after credential pruning, and the guest
+  jiffies running at roughly 75% of nominal under bhyve (HZ=250), which makes
+  guest deadlines outlast host bounds; lifting the per-session view-family cap
+  needs Paul's decision first.
+- **Downstream gates**: native FreeBSD adapter readiness, packaging and
+  rollout (xz3), canary publication on k3s, distributed integration and live
+  Rocky smoke tests.
 
 ## Why HomelabFS?
 
@@ -29,6 +86,19 @@ local handles/advisory locks; normal commit authority remains external.
 [`internal/checkpoint`](docs/spec/Checkpoints.md) supplies immutable local checkpoint
 artifacts, and [`internal/fuseadapter`](docs/spec/FUSE-adapter.md) supplies a restricted
 disposable direct-I/O frontend. Their validation profiles supply local evidence only.
+`internal/transport` implements bounded authenticated peer sessions, `internal/coord`
+isolates ownership allocation and admission policy storage with etcd and
+simulation backends, `internal/cluster` validates static membership, placement
+and node lifetimes, `internal/transactions` validates commit decisions against
+the journal ledger, and `internal/normalnode` owns durable normal-node startup
+ordering with the `internal/normalpublic` wire codec; none of them grant
+serving authority. `internal/replication` and `internal/recovery` are reserved
+package boundaries: the distributed replication, commit, fencing and failover
+protocol is not implemented. The host side of the retained-9p guest bridge
+lives in `internal/guestbridge`, `internal/viewcontrol`, `internal/controlledruntime`,
+`internal/logicalview` and `internal/retained9plab`; the guest
+side is the five-patch Linux 6.1.190 series under
+[tools/integration/linux9p](tools/integration/linux9p).
 `internal/failpoint` provides named
 fault injection, `internal/vfs` supplies rooted local I/O and a deterministic
 crash simulator, and `internal/labrunner` provides the external plan-bound test
@@ -91,7 +161,10 @@ Pod persistent volume
   → local ZFS and peer replication
 ```
 
-The guest accesses the HomelabFS mount, never the raw backing directory. Linux FUSE remains a separate portability target around the shared Go core; it is not required inside Rocky for this deployment. The selected 9p/FUSE path still needs validation for the actual guest kernel, locking, mmap, caching, permissions, and durability semantics.
+The guest accesses the HomelabFS mount, never the raw backing directory. Linux FUSE remains a separate portability target around the shared Go core; it is not required inside Rocky for this deployment. The selected 9p/FUSE path is being validated by the
+[zq3 run-sheet campaign](docs/lab/zq3-run-plan.md): guest-kernel locking, mmap,
+caching, permissions and durability semantics are exercised on the real lab, one
+controlled case at a time; it is not yet accepted.
 
 When a pod moves to another worker, its requests may use that host before preferred ownership moves. Periodic request-based reconsolidation can later move the preferred owner through a coordinated handoff. Crash failover is a separate recovery operation: affected I/O must wait for valid authority, fencing, authoritative recovery and required peer readiness. Returning nodes do not automatically reclaim ownership. Automatic failover means workload recovery with the same volume, not zero interruption or process-memory migration.
 
@@ -106,9 +179,9 @@ When a pod moves to another worker, its requests may use that host before prefer
 
 Routine failures should recover automatically when enough valid history and authority remain. Manual intervention is acceptable for emergency operation, ambiguous history, intentional rollback, or unavailable fencing.
 
-## Initial test infrastructure
+## Test infrastructure
 
-Three FreeBSD bhyve guests on f3 have passed the native FUSE/ZFS PoC checks. Each runs FUSE inside the guest. The separate Rocky 9p/FUSE regression also passed. See [lab operations, scripts, results, and current state](docs/Lab-operations.md). Future runs follow the approval boundaries in [AGENTS.md](AGENTS.md), including separate explicit approval for disruptive VM lifecycle windows.
+Three FreeBSD bhyve guests on f3 have passed the native FUSE/ZFS PoC checks. Each runs FUSE inside the guest. The separate Rocky 9p/FUSE regression also passed. The current acceptance work is the controlled retained-9p run-sheet campaign (zq3): each round rebuilds a pinned candidate (guest kernel, CGO daemon, f3 exporter), runs a bounded case matrix from the guests against the Rocky VM, and records its evidence under [docs/lab/results](docs/lab/results); see the [zq3 run plan](docs/lab/zq3-run-plan.md) and [lab operations, scripts, results, and current state](docs/Lab-operations.md). Future runs follow the approval boundaries in [AGENTS.md](AGENTS.md), including separate explicit approval for disruptive VM lifecycle windows.
 
 The [deployment readiness prerequisites](docs/Deployment-readiness.md) cover canary isolation, bounded resource budgets, fencing, kernel support, recovery and test acceptance. They do not authorize production migration or NFS retirement.
 
