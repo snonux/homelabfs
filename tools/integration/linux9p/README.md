@@ -5433,7 +5433,8 @@ the credentials) at one credential revision.
   publishes one. Before, the kept record's exited mark gave the same answer.
   Without this the last thread could publish a new record that no
   PROCESS_EXIT would close. The second check is for a thread that passed the
-  first while another thread still lived; it has no test of its own.
+  first while another thread still lived. Since rv4 `capture` tests it (see
+  the rv4 section).
 - Snapshots, grants and families hold copies of the process id, never a
   pointer. Families are the one user that looks the record up again, which
   is why it waits for them.
@@ -5453,6 +5454,13 @@ the credentials) at one credential revision.
   and 41 process records kept`. Fixed: all 96 run, no family is left, the
   ordinary lane is back at its baseline (448), and 192 families were
   created.
+  - **To see it red again** (rv4 note), the current harness does not build
+    against the unfixed series: `consumer.c` calls `hfs_view_families_reap`
+    and `hfs_view_families_name` and reads `process->answered`, which only
+    the fixed series has. Use the harness of the commit before `0629c70`
+    with the test added, or shims for those three names. The mutant "the
+    round never calls the reap" below gives the same red result on the
+    current harness and series.
   - `HFS_CT4_MEASURE=1` runs the 600-set measurement above and asserts
     nothing.
   - Live sets (negative): 4 live processes keep 8 families, 4 records, 32
@@ -5510,9 +5518,10 @@ and keeps the record until its families are gone.
 | the exit work releases a record that a family names | `families`: the record and its control slot must stay |
 | the exit work never releases a record itself | `exit-cleanup`: the record must be gone (it survived `families`, which is why `CLEANUP_CALLER` asserts it now) |
 
-Not mutated separately: the second exiting-group check alone (the first
-shadows it), and "the reap releases an answered record while another family
-still names it" (the test's two-family process is not answered).
+Not mutated separately: "the reap releases an answered record while another
+family still names it" (the test's two-family process is not answered). The
+second exiting-group check alone was not mutated in ct4 (the first shadowed
+it in every test); rv4 added a test and that mutant.
 
 **Final checks, 2026-12-10**, on a tree prepared from the series merged with
 bt4 (`export.py --task ct4` on the merged tree):
@@ -5770,3 +5779,156 @@ The next candidate needs the guest kernel rebuilt and the host binaries
 built from this branch: the host half of `sv4` is in `internal/fsservice`
 and `internal/viewcontrol`. The window and the enrolled bounds are
 unchanged.
+
+## The 4096-family session bound: analysis, not lifted (`rv4`)
+
+ct4 left one bound: `HFS_VIEW_FAMILIES_MAX` (4096) counts the view families
+a session ever created. A process that takes a lease creates two, so the
+2049th such process of a session gets `-ENOSPC` on its first lease, however
+many have exited. **rv4 did not lift it.** Every sound way needs a change to
+the durable ledger or to the protocol, and this rig cannot test the host
+half. This section records what the host keeps, why, and the options. The
+series and the host code are unchanged; only the `capture` test and
+comments changed (see the end).
+
+**What the host keeps per family** (all read from the code, nothing
+measured):
+
+- One `family` row in the view controller's ledger
+  (`internal/viewcontrol/controller.go:224`): `High` (last admitted number),
+  `Floor` (last retired number), `Scope` (the owning session's full
+  context) and `Receipt` (the key of its latest VIEW_RETIRE receipt).
+  - The receipt itself is one more row in `Retirements`
+    (`retirement.go:84`).
+  - The key is a digest of scope, full credentials, anchor and nonce
+    (`tickets.go:907`). The row does not name the process.
+- An estimate of the size: about 1.4 KB per retired family, most of it the
+  17-field scope. 4096 families are then about 6 MB per session.
+
+**Why it is kept for good.** The counters are the only thing that keeps a
+retired ticket number retired:
+
+- A number at or below `Floor` gets a rights-free `RETIRED_ID`
+  (`tickets.go:85`), and a new number must be `High + 1` (`admitNew`,
+  `tickets.go:213`).
+- Since q64 the ticket rows are deleted at VIEW_RETIRE, so nothing else
+  remembers a number (`recycling.go:46`, `Retained-9p-view-leases.md`,
+  "Identity recycling").
+- With the row gone, the family reads as `High 0, Floor 0`, and number 1 of
+  it would be admitted as a new ticket.
+- The terminal seal and the fenced-session retirement also rely on the
+  rows: the seal snapshot lists the scope's families and wants
+  `Floor == High` (`terminal.go:125`); a retired fenced session keeps each
+  family as its counters "even if the tombstone were lost"
+  (`fenced_retirement.go:70`, `Retained-9p-protocol.md:814`).
+  `Retained-9p-guest-admission.md:406` states the rule: "Permanent family
+  floors and number counters remain monotonic."
+
+**What bounds it.** Nothing on the host counts families:
+
+- `validateLedger` (`controller.go:828`) bounds tickets, leases,
+  reservations, sources and UUIDs, not `Families`.
+- The only host limit is the ledger's size. `save` (`controller.go:641`)
+  marshals the whole ledger on every protected write. Above
+  `Bounds.LedgerBytes` it returns NoSpace and poisons the controller, for
+  every domain.
+- `validBounds` (`controller.go:672`) has no family term in the
+  `LedgerBytes` floor, so families use the slack. The example spec's
+  `LedgerBytes` is 197 MB.
+- So the guest's cap is the host's bound, as `recycling.go:49` says. A
+  guest that only counted live families would let the ledger grow with
+  every process that ever took a lease, until the controller fails for all
+  sessions. **The guest count can become a live count only if the host
+  deletes the rows.**
+
+**What a safe host forget needs.** ct4 showed that a released family's
+credentials are never used again by the guest (the record id is random and
+part of the credentials). The host still has to learn that, and to stay
+safe if it is wrong:
+
+1. **Which rows belong to an exited process.** The exit is known to the
+   bridge and the provider (`guestbridge/result.go:476` sets
+   `Exited[process]` when a PROCESS_EXIT result is applied), not to the
+   view controller, and a family row does not name its process. This needs
+   a new field in the row (a durable format change, additive like q64's)
+   and a new call between the packages, or a guest message that names the
+   family.
+2. **A refusal that outlives the row.** After the delete, the controller
+   admits number 1 of that family again. The bridge refuses VIEW_ACQUIRE,
+   VIEW_RENEW and DIRTY_RESERVE of an exited process (`Stale`,
+   `service.go:398`). It lets VIEW_RELEASE, DIRTY_FREEZE, QUERY, CANCEL and
+   VIEW_RETIRE through while the process's credential row exists
+   (`view_response.go:39`). So a replayed VIEW_RELEASE number 1 of a
+   deleted release family would get a new ticket row and an identity
+   charge. It grants no lease. The design must either refuse it (a
+   per-process mark the view path reads) or the spec must accept it as
+   harm a guest does to its own session.
+3. **The last receipt.** Deleting the row with its receipt makes a replay
+   of the family's last VIEW_RETIRE answer BLOCKED at floor 0. The guest
+   releases a family only after RETIRED arrived, and the transport answers
+   a duplicate cell from its stored reply, so this may be safe; it needs
+   its own argument and test.
+4. **Order.** The guest releases a family when the record is marked
+   exited, which is before PROCESS_EXIT is answered. The host learns of
+   the exit only with that answer. The guest's release therefore comes
+   first unless the guest waits for the answer (it already keeps the
+   record until then).
+5. **Seal and fenced retirement.** No delete after a seal (the seal
+   compares its snapshot with the ledger), and the fenced-retirement check
+   in the runtime's Facts expects the reduced rows.
+6. **A test with real processes.** The `families` scenario marks its sets
+   exited by the hook and sends neither their VIEW_ACQUIREs nor their
+   PROCESS_EXITs: the rig's host admits only the credentials it was
+   started with. A red test for "the host admits more than the cap of
+   exited families and the guest never holds more than the host" needs the
+   rig extended first, or a lab run.
+
+One more thing seen while reading, **not checked further:** the provider
+drops an exited process's credential rows when its last claim is retired
+(`controlledvalidation/process_credentials.go:18`, rt4), and that check
+looks at claims and earmarks, not at view tickets. After it, the bridge
+refuses every view operation of that process (`service.go:407`). If a
+VIEW_RELEASE or VIEW_RETIRE of that process can still follow, it is refused
+`Stale`. Any design here has to look at that order.
+
+**Options.**
+
+| | What | Cost and risk |
+|---|---|---|
+| A | The host retires families itself: the row names its process; the controller drops the rows of a process that the bridge reports exited once `Floor == High` and no ticket row is left (in `compact`, and when the exit is applied); the view path refuses an exited process whose rows were dropped. The guest counts live families and releases only after PROCESS_EXIT was answered. | Additive ledger field (a downgrade is unsupported, as after q64), a new interface between bridge and controller, changes in four spec files, the rig extended to real process credentials. No new message. |
+| B | A new acknowledged guest message that forgets one family (or all of one process). The guest gives the place back when the answer arrives. | Protocol change with a feature bit. The simplest proof that the host frees first. One more exchange per exited process. Points 2, 3 and 5 remain. |
+| C | Keep lifetime counting, raise the cap and account for it: an enrolled family bound, a family term in the `LedgerBytes` floor, and a smaller row (the session id in place of the full scope). | Changes the enrollment and the row format. It only moves the limit: 65536 families are 32768 processes, and the whole ledger is still written on every save. |
+| D | Leave it. A session serves 2048 lease-taking processes; a new session starts at 0. | No change. A build or cron host reaches the limit. |
+
+**Recommendation: A**, as its own task with a design review, in this order:
+extend the `controlled_received` rig so a set's process is admitted and its
+PROCESS_EXIT is sent; then the host change with its Go tests (more than
+the cap of exited families admitted in sequence; live families above the
+cap still refused by the guest; a replayed number of a dropped family
+refused); then the guest count. B is the fallback if the bridge-to-
+controller call turns out harder to prove than a message. **Points 2 and 5
+need a decision** on the spec's "permanent" wording before either.
+
+**ct4 review leftovers done here.**
+
+- `capture` now tests the second exiting-group check of
+  `hfs_capture_owned` alone: the fixture's mapper, which runs between the
+  two checks, ends the task's thread group. The capture is refused
+  `-ESTALE`, publishes no record and returns the candidate's credit, exit
+  unit and pid reference. Mutant (second check disabled in a scratch
+  tree): `test.c:186 ... ==-ESTALE && !none` fails. Unchanged series:
+  passes.
+- The glued comment in `tests/controlled_received/run.py` is on its own
+  line.
+- The ct4 section says how to reproduce its red run.
+
+**Left as documented gaps.** Terminal capture from an exiting process still
+depends on timing (`-ESTALE` or a new record, ct4 "One difference"). Whether
+the exit work's credit return after it drops `session->lock` can make a
+concurrent terminal inventory answer `-EBUSY` was not examined. Neither is
+a one-line change.
+
+**Checks.** `capture` passes (ASan, UBSan) on a fresh `prepare.py` tree of
+this series. No sweep, kernel build or Go run: the series and the Go code
+are unchanged. No lab run.
+

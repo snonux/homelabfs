@@ -14,9 +14,14 @@ static int reserve(struct hfs_session *s,u64 bytes,bool control,void **out)
 }
 static void unreserve(struct hfs_session *s,void *credit)
 { (void)s;assert(!spin_depth && credit);free(credit);assert(atomic_fetch_sub(&credits,1)>0); }
+/* rv4: when set, the mapper ends the calling task's thread group (live 0).
+ * It runs between hfs_capture_owned's two exiting-group checks, so the
+ * capture passes the first and must be refused by the second. */
+static atomic_int *map_ends_group;
 static int map(struct hfs_session *s,const struct cred *c,struct user_namespace *mnt,uuid_t *id,u8 *hash)
 {
  (void)s;assert(!spin_depth && c==current_cred());
+ if(map_ends_group)atomic_store(map_ends_group,0);
  memset(id,0,sizeof(*id));id->b[0]=(u8)c->namespace_id;
  memset(hash,c->idmap_id,32);hash[31]^=(u8)mnt->number;
  return c->map_error;
@@ -171,6 +176,15 @@ static void ct4_families(void)
  assert(hfs_capture(&s,&init_user_ns,&out)==-ESTALE && !out && s.nr_processes==processes && atomic_load(&c.refs)==1);
  /* Another thread of the group still lives: captured as before. */
  atomic_store(&signal.live,1);assert(!hfs_capture(&s,&init_user_ns,&out) && out && s.nr_processes==processes+1);
+ /* rv4, the second check: the last other thread ends after this task passed
+  * the first check (the mapper runs between the two). No record is
+  * published, and the candidate's credit, exit unit and pid return. */
+ struct pid late_pid={.refs=ATOMIC_VAR_INIT(1),.number=35};struct signal_struct late={.live=ATOMIC_VAR_INIT(1)};
+ struct task_struct racing={.flags=PF_EXITING,.pid=&late_pid,.cred=&base,.real=&base,.signal=&late};struct hfs_cred *none=(void *)1;
+ processes=s.nr_processes;before=atomic_load(&credits);int units=atomic_load(&test_units);
+ test_current=&racing;map_ends_group=&late.live;
+ assert(hfs_capture(&s,&init_user_ns,&none)==-ESTALE && !none && !atomic_load(&late.live));map_ends_group=NULL;
+ assert(s.nr_processes==processes && atomic_load(&credits)==before && atomic_load(&test_units)==units && atomic_load(&late_pid.refs)==1);
  test_current=&task;hfs_cred_free(out);hfs_cred_free(ca);hfs_cred_free(cb);clean(&s);
  assert(!atomic_load(&credits) && !atomic_load(&test_units) && atomic_load(&a.refs)==1 && atomic_load(&b.refs)==1 && atomic_load(&c.refs)==1 && atomic_load(&base.refs)==1);
 }
