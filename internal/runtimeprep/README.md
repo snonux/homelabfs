@@ -118,13 +118,24 @@ describes a 6 GiB host envelope. `Views` uses 6 MiB sources (room for the
 and the bounded store drops nothing: one receipt per applied operation,
 every object ever created, a tombstone per removed name, released pins, and
 the payload of an unlinked file. One modelled zq3 run
-(`TestZQ3RunWorkloadFitsLifetimeBounds`, about 1,280 CALLs) ends with a
-4,298,301-byte cut: T5's removed 4 MiB canary and 104 KiB of catalog. So a
-volume takes one such run; a second T5 on the same volume would not fit. A
-made and removed directory costs 2,406 bytes
-(`internal/viewcontrol/source_bytes_lifetime_test.go`). At the limit a
-mutation is refused `NoSpace`, but a FORGET that no longer fits blocks its
-session (the defect that test file records).
+(`TestZQ3RunWorkloadFitsLifetimeBounds`, about 1,280 CALLs) ends with a cut
+of about 4.3 MB (4,298,298 bytes in one run; the figure moves by a few
+bytes with the width of the timestamps): T5's removed 4 MiB canary and
+about 104 kB (101.6 KiB) of catalog. So a volume takes one such run; a
+second T5 on the same volume would not fit. A made and removed directory
+costs about 2,406 bytes (± a few, timestamp widths;
+`internal/viewcontrol/source_bytes_lifetime_test.go`).
+
+At the limit the volume degrades cleanly (task mv4): a mutation is refused
+`NoSpace`, and cleanup still works. A FORGET or RELEASE of a last reference
+journals its pin's release, about 137 bytes of catalog. The source
+preflight keeps room for one such receipt, at its widest (about 154 bytes),
+per pin that is still active, charged to the operation that takes the pin,
+so a release always fits and no other operation can use those bytes. That
+room is part of `SourceBytes`: at most `Limits.Pins` receipts (4,096 by
+default, about 630 kB), in practice the pins held at one time. Before mv4 a
+FORGET that no longer fit left its claim PENDING and its session answering
+`WouldBlock` for good.
 
 `Views.Sources` must be at least `viewcontrol.MinSources(domains) = 2*domains
 + 4`, which is 8 for the two zq3 sessions (derivation in

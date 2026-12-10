@@ -2,11 +2,9 @@ package viewcontrol
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
@@ -28,15 +26,22 @@ import (
 // live tree: a directory that was made and removed again costs the same
 // bytes for ever. The committed zq3 spec enrolls 6 MiB.
 //
-// Which CALL meets the limit first decides how the mount fails. A MKDIR is
-// refused cleanly: a NoSpace result, nothing changed (the rig's -28 with the
-// default provider limits). A FORGET of a last lookup also appends a receipt
-// (its pin release), about 140 bytes; when that is the CALL that no longer
-// fits, its claim stays PENDING for good and every later CALL of the session
-// is rejected WouldBlock (the rig's never-answered cell, read as EIO, in the
-// runs with zq3's provider limits: their catalog was 7 bytes longer, three
-// timestamps being wider, so the 51st FORGET crossed the line there and the
-// 26th MKDIR in the others; no provider limit is the one that is reached).
+// At the limit a volume degrades cleanly (task mv4). A MKDIR or any other
+// mutation is refused: a NoSpace result, nothing changed (the rig's -28). A
+// FORGET of a last lookup also appends a receipt (its pin release), about
+// 137 bytes of catalog, but it always fits: permit.CheckSource keeps room
+// for the release of every pin that is still active, so the operation that
+// takes a pin pays for its release in advance and no other mutation can use
+// those bytes (storage.ProjectedSourceBytes, reserveReleases).
+//
+// Before mv4 nothing was kept back, so whichever CALL met the limit first
+// decided how the mount failed. When it was a FORGET, the refusal came at
+// apply time, after the plan was protected: the claim stayed PENDING for
+// good and every later CALL of the session was rejected WouldBlock (the
+// rig's never-answered cell, read as EIO, in the runs with zq3's provider
+// limits: their catalog was 7 bytes longer, three timestamps being wider, so
+// the 51st FORGET crossed the line there and the 26th MKDIR in the others;
+// no provider limit is the one that is reached).
 
 // lv4World is the default rig with the given Bounds.SourceBytes, the zq3
 // guest model on it and one root process that uses mount 0.
@@ -135,47 +140,171 @@ func lv4HeldGrants(g *zq3Guest, p *zq3Proc) []guestbridge.Capability {
 	return nil
 }
 
-// TestForgetAtSourceLimitWedgesSession records a defect found by lv4; it
-// asserts today's behaviour so that the follow-up's fix has a test to turn
-// round. With less than one MKDIR's cost left of the source bytes, the
-// grants of the directories made so far are forgotten one by one. Each
-// FORGET appends its pin release's receipt, so one of them no longer fits.
-// It should then either succeed (a cleanup the guest prepaid) or get a
-// terminal result. Instead its claim stays PENDING in stage PREPARING, its
-// QUERY is answered with Permission, and the session's next CALL, a plain
-// GETATTR of the root, is rejected WouldBlock: the mount is dead, as the
-// controlled_received rig saw it with zq3's provider limits.
-func TestForgetAtSourceLimitWedgesSession(t *testing.T) {
-	g, p := lv4World(t, 64<<10)
-	r := g.w.r
-	held := lv4HeldGrants(g, p)
-	for i, grant := range held {
-		claim, status, code := lv4Send(g, p, "FORGET", map[string]any{"object": grant, "count": 1})
-		if status != "ADMITTED" {
-			t.Fatalf("FORGET %d: CALL answered %s %s", i, status, code)
+// lv4Chmod is the smallest mutation the model has: a SETATTR of the root's
+// mode, different each time so that it is never a no-op. It reports whether
+// it was applied; the other answer is NoSpace.
+func lv4Chmod(g *zq3Guest, p *zq3Proc, i int) bool {
+	attributes := map[string]any{"mode": 0750 + i%2*5, "uid": nil, "gid": nil, "atime": nil, "mtime": nil, "atime_now": false, "mtime_now": false}
+	return g.call(p, "SETATTR", map[string]any{"object": g.root, "attributes": attributes}, "OK", "NoSpace").Code == "OK"
+}
+
+// lv4ChmodsUntilFull changes the root's mode until a SETATTR is refused
+// NoSpace and returns how many were applied: no mutation fits afterwards.
+func lv4ChmodsUntilFull(g *zq3Guest, p *zq3Proc) int {
+	for i := 0; i < 2000; i++ {
+		if !lv4Chmod(g, p, i) {
+			return i
 		}
-		raw, err := r.execute(g.d, "QUERY", map[string]any{"claim": claim})
-		if err == nil {
-			var q zq3Query
-			must(t, json.Unmarshal(raw, &q))
-			if q.Status != "TERMINAL" || q.Result.Code != "OK" {
-				t.Fatalf("FORGET %d: QUERY %s %s", i, q.Status, q.Result.Code)
-			}
-			g.account(p, claim.Number, q.Result)
-			continue
-		}
-		state, stateErr := r.providers[g.d].Resolve(t.Context(), r.scopes[g.d], claim)
-		must(t, stateErr)
-		if !errors.Is(err, fsapi.Permission) || state.Status != "PENDING" {
-			t.Fatalf("FORGET %d at the source limit: QUERY error %v, claim %s; recorded: Permission, PENDING", i, err, state.Status)
-		}
-		if _, status, code = lv4Send(g, p, "GETATTR", map[string]any{"object": g.root}); status != "REJECTED" || code != "WouldBlock" {
-			t.Fatalf("GETATTR after the stuck FORGET: %s %s; recorded: REJECTED WouldBlock", status, code)
-		}
-		t.Logf("lv4: %d MKDIRs fit; FORGET %d of their grants stays PENDING (QUERY: %v) and the next GETATTR is REJECTED WouldBlock", len(held), i+1, err)
-		return
 	}
-	t.Fatalf("all %d FORGETs succeeded with less than one MKDIR's cost of source bytes left", len(held))
+	g.w.r.t.Fatalf("2000 SETATTRs fit the source bytes")
+	return 0
+}
+
+// lv4Forget sends one FORGET of a grant and returns "" when it ended
+// TERMINAL OK, otherwise a description of how it ended: the pre-mv4 defect
+// shows as a QUERY error and a claim that stays PENDING.
+func lv4Forget(g *zq3Guest, p *zq3Proc, grant guestbridge.Capability) string {
+	r := g.w.r
+	r.t.Helper()
+	claim, status, code := lv4Send(g, p, "FORGET", map[string]any{"object": grant, "count": 1})
+	if status != "ADMITTED" {
+		return fmt.Sprintf("CALL answered %s %s", status, code)
+	}
+	raw, err := r.execute(g.d, "QUERY", map[string]any{"claim": claim})
+	if err != nil {
+		state, stateErr := r.providers[g.d].Resolve(r.t.Context(), r.scopes[g.d], claim)
+		must(r.t, stateErr)
+		return fmt.Sprintf("QUERY error %v, claim %s", err, state.Status)
+	}
+	var q zq3Query
+	must(r.t, json.Unmarshal(raw, &q))
+	if q.Status != "TERMINAL" || q.Result.Code != "OK" {
+		return fmt.Sprintf("QUERY %s %s", q.Status, q.Result.Code)
+	}
+	g.account(p, claim.Number, q.Result)
+	return ""
+}
+
+// lv4LimitBytes is the SourceBytes the limit tests enroll: the rig's 64 KiB,
+// a quarter of it under -race (raceSized), where the mechanism is the same.
+func lv4LimitBytes() int {
+	if raceSized() {
+		return 16 << 10
+	}
+	return 64 << 10
+}
+
+// TestForgetAtSourceLimitStillSucceeds is the turned-round record of the
+// defect lv4 found (task mv4; it was TestForgetAtSourceLimitWedgesSession).
+// Directories are made, their grants held, until a MKDIR is refused NoSpace,
+// and then the root's mode is changed until that small mutation is refused
+// too: nothing but cleanup fits any more. Every held grant is then forgotten,
+// and each FORGET, which appends its pin release's receipt, ends TERMINAL OK.
+// Afterwards the volume is still full for mutations (MKDIR: NoSpace) and the
+// session still answers a GETATTR. Before mv4 a FORGET here stayed PENDING,
+// its QUERY answered Permission and the GETATTR was REJECTED WouldBlock.
+func TestForgetAtSourceLimitStillSucceeds(t *testing.T) {
+	g, p := lv4World(t, int64(lv4LimitBytes()))
+	held := lv4HeldGrants(g, p)
+	chmods := lv4ChmodsUntilFull(g, p)
+	for i, grant := range held {
+		if failure := lv4Forget(g, p, grant); failure != "" {
+			t.Fatalf("FORGET %d of %d at the source limit: %s; want TERMINAL OK", i+1, len(held), failure)
+		}
+	}
+	// A real release receipt is a few bytes shorter than the widest one that
+	// was kept back for it, so the FORGETs hand a little room to mutations:
+	// use it up before asking for the refusal.
+	after := lv4ChmodsUntilFull(g, p)
+	g.call(p, "MKDIR", map[string]any{"parent": g.root, "name": name("lv4-late"), "mode": 0750, "umask": 0}, "NoSpace")
+	g.getattr(p, g.root)
+	t.Logf("mv4: %d MKDIRs and %d SETATTRs filled %d source bytes; all %d FORGETs ended OK, %d more SETATTRs fit, then MKDIR NoSpace and GETATTR OK",
+		len(held), chmods, lv4LimitBytes(), len(held), after)
+}
+
+// TestMutationsCannotUseForgetReserve is the negative half of mv4: the room
+// kept for pin releases is not available to anything else. With grants held
+// and the volume full for mutations, the bytes still free are measured. They
+// are enough for several SETATTRs, and for the release receipt of every held
+// grant, yet SETATTR and MKDIR are both refused NoSpace. Without the reserve
+// less than one SETATTR's cost would be free here.
+func TestMutationsCannotUseForgetReserve(t *testing.T) {
+	limit := lv4LimitBytes()
+	g, p := lv4World(t, int64(limit))
+	before := lv4SourceBytes(g, p)
+	if !lv4Chmod(g, p, 1) {
+		t.Fatal("the first SETATTR was refused")
+	}
+	chmod := lv4SourceBytes(g, p) - before
+	held := lv4HeldGrants(g, p)
+	lv4ChmodsUntilFull(g, p)
+	full := lv4SourceBytes(g, p)
+	room := limit - full
+	if chmod <= 0 || len(held) < 4 || room < 3*chmod {
+		t.Fatalf("%d bytes free with %d grants held, a SETATTR costs %d: no reserve was kept", room, len(held), chmod)
+	}
+	if lv4Chmod(g, p, 0) || lv4Chmod(g, p, 1) {
+		t.Fatalf("a SETATTR (%d bytes) used the %d bytes kept for %d pin releases", chmod, room, len(held))
+	}
+	g.call(p, "MKDIR", map[string]any{"parent": g.root, "name": name("lv4-late"), "mode": 0750, "umask": 0}, "NoSpace")
+	if failure := lv4Forget(g, p, held[0]); failure != "" {
+		t.Fatalf("FORGET at the source limit: %s", failure)
+	}
+	release := lv4SourceBytes(g, p) - full
+	if release <= 0 || room < len(held)*release {
+		t.Fatalf("%d bytes free for %d releases of %d bytes each", room, len(held), release)
+	}
+	t.Logf("mv4: full for mutations at %d of %d bytes with %d grants held: %d bytes kept back, a release receipt costs %d, a SETATTR %d",
+		full, limit, len(held), room, release, chmod)
+}
+
+// lv4LowerSourceBytes sets the enrolled SourceBytes of a running rig. The
+// rig's installed facts are compared with the controller's enrollment on
+// every request, so both get the new bound.
+func lv4LowerSourceBytes(r *rig, bound int) {
+	r.controller.mu.Lock()
+	r.controller.config.Authorization.Enrollment.Bounds.SourceBytes = int64(bound)
+	r.controller.mu.Unlock()
+	r.facts.mu.Lock()
+	r.facts.enrollment.Bounds.SourceBytes = int64(bound)
+	r.facts.mu.Unlock()
+}
+
+// TestForgetOnShortReserve covers mv4's second line of defence, for a
+// catalog whose reserve is short. None filled under the reserve is, so the
+// test builds what a volume filled before mv4 looks like: three grants are
+// held and then SourceBytes is lowered to just above the current cut.
+//
+// With 200 bytes left, one release receipt fits but the reserve for all
+// three does not: the FORGET still ends OK, because a release is checked
+// against the plain limit (it may use whatever is left), while a SETATTR is
+// refused. With 100 bytes left not even one release fits: the FORGET gets a
+// terminal NoSpace, nothing changes and the session goes on answering. That
+// refusal comes when the FORGET is planned (ControlledCut.checkSourcePlan);
+// before mv4 it came at apply time and left the claim PENDING for good.
+func TestForgetOnShortReserve(t *testing.T) {
+	g, p := lv4World(t, int64(lv4LimitBytes()))
+	var held []guestbridge.Capability
+	for i := range 3 {
+		made := g.call(p, "MKDIR", map[string]any{"parent": g.root, "name": name(fmt.Sprintf("lv4-%03d", i)), "mode": 0750, "umask": 0})
+		held = append(held, made.Capabilities[0])
+	}
+	size := lv4SourceBytes(g, p)
+	lv4LowerSourceBytes(g.w.r, size+200)
+	if lv4Chmod(g, p, 1) {
+		t.Fatal("a SETATTR fit 200 bytes that are short of three releases")
+	}
+	if failure := lv4Forget(g, p, held[0]); failure != "" {
+		t.Fatalf("FORGET with 200 bytes left: %s; want TERMINAL OK", failure)
+	}
+	size = lv4SourceBytes(g, p)
+	lv4LowerSourceBytes(g.w.r, size+100)
+	if failure := lv4Forget(g, p, held[1]); failure != "QUERY TERMINAL NoSpace" {
+		t.Fatalf("FORGET with 100 bytes left: %q, want a terminal NoSpace", failure)
+	}
+	if after := lv4SourceBytes(g, p); after != size {
+		t.Fatalf("the refused FORGET changed the source cut from %d to %d bytes", size, after)
+	}
 }
 
 // TestRemovedDirectoriesStillFillSourceBytes pins the cause of the

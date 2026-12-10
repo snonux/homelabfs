@@ -378,6 +378,15 @@ func (c *Controller) viewReady(ctx context.Context) error {
 
 // CheckSource reserves the complete representable post-effect source before any
 // journal append/apply; outstanding dirty growth remains charged cumulatively.
+//
+// Bounds.SourceBytes is a lifetime budget and the catalog never shrinks, so
+// the limit is met for good, and it must be met cleanly (task mv4). The
+// preflight therefore also keeps room for one release receipt per pin that
+// is still active (ControlledCut.SourceBytesAfter): a mutation that would
+// eat into that room is refused NoSpace, while the FORGET or RELEASE that
+// lets a pin go, whose effects are that release alone, is checked against
+// the plain limit and so always fits. The reserve is exact, not a guess:
+// active pins times the widest receipt, and a release adds nothing else.
 func (p *permit) CheckSource(ctx context.Context, cut *fsservice.ControlledCut, effects []fsservice.ControlledEffect) error {
 	if p.passive && len(effects) > 0 {
 		return fsapi.Permission
