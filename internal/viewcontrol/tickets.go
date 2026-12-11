@@ -85,7 +85,9 @@ func (c *Controller) ExchangeView(ctx context.Context, scope guestbridge.Context
 	f := c.state.Families[familyKey]
 	saved, exists := c.state.Tickets[key]
 	// A number at or below the floor is retired and never admitted again:
-	// numbers are monotone per family and the family is never deleted.
+	// numbers are monotone per family and the family is never deleted
+	// (live mode drops only exited processes' families; their gate in
+	// liveNewFamily refuses what a fresh row would admit).
 	if r.Request.Number <= f.Floor {
 		return c.retiredAnswer(op, r.Request, saved, exists, raw)
 	}
@@ -210,15 +212,22 @@ func (c *Controller) replayAdmission(ctx context.Context, scope guestbridge.Cont
 
 // admitNew allocates the family's next number, charges one identity and
 // protects the admission's outcome as its initial and current reply. A
-// family's first ticket creates its permanent row, which the session's
-// family bound refuses first (family_bound.go, task uv4): before
-// ticketCapacity, which may already bind a release credit.
+// family's first ticket creates its row, which the session's family bound
+// refuses first (family_bound.go, task uv4): before ticketCapacity, which
+// may already bind a release credit. In live mode (task vv4,
+// family_retirement.go) a new family first meets the dropped-family gate,
+// and at the bound the sweep of exited processes' rows, whose drop is saved
+// even when the admission is then refused.
 func (c *Controller) admitNew(ctx context.Context, scope guestbridge.Context, op string, r request, raw json.RawMessage, key, familyKey string) (json.RawMessage, error) {
 	f, known := c.state.Families[familyKey]
 	if f.High == ^uint64(0) || r.Request.Number != f.High+1 {
 		return nil, fsapi.Stale
 	}
-	if !known && !c.familyRoom(scope.Session) {
+	if !known && c.liveFamilies() > 0 {
+		if err := c.liveNewFamily(ctx, scope, op, r); err != nil {
+			return nil, err
+		}
+	} else if !known && !c.familyRoom(scope.Session) {
 		return nil, ErrFamilyBound
 	}
 	if err := c.ticketCapacity(scope, op, r); err != nil {

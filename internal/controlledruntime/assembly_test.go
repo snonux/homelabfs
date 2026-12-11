@@ -26,6 +26,16 @@ import (
 
 func assemblyFixture(t *testing.T) (*sourceRig, AssemblyConfig) {
 	t.Helper()
+	return assemblyFixtureBounds(t, nil)
+}
+
+// assemblyFixtureBounds is assemblyFixture with the signed view bounds
+// changed by edit before anything is built from them (nil: unchanged). The
+// enrollment is signed again with the fixture's operator, host and guest
+// keys, so the runtime serves the edited bounds as its own (task qx4: a
+// LiveFamilies bound).
+func assemblyFixtureBounds(t *testing.T, edit func(*viewcontrol.Bounds)) (*sourceRig, AssemblyConfig) {
+	t.Helper()
 	r := newSourceRigDomains(t, guestbridge.TerminalProtocol(), 2)
 	// Reuse only the real backing service, observed guest and supervised process.
 	// The original fixture's native INIT/enrollment is the declared OS primitive;
@@ -45,6 +55,9 @@ func assemblyFixture(t *testing.T) (*sourceRig, AssemblyConfig) {
 	budget, err := admission.New(pools)
 	require(t, err)
 	c := AssemblyConfig{Directory: t.TempDir(), Service: r.service, Supervisor: r.supervisor, Admissions: []*Admission{r.admission}, Authorization: r.artifactAuthorization, Operator: r.artifactOperator.Public().(ed25519.PublicKey), HostKeys: map[string]ed25519.PrivateKey{}, Attestor: newGuestCredentialsSetPrimitive(r.installed.Admission.Domains, r.credentialCaptures), ProviderLimits: ProviderLimits{Claims: 64, RetainedBytes: 16 << 20, SourceBytes: 8 << 20, ClaimCreditBytes: 1 << 20, SourceCreditBytes: 1 << 20}, Capabilities: 64, CapabilityIdentities: 128, CredentialRevisions: 32, Budget: budget}
+	if edit != nil {
+		c.Authorization = resignedBounds(t, r, edit)
+	}
 	for i, d := range c.Authorization.Enrollment.Domains {
 		raw, err := json.Marshal(d)
 		require(t, err)
@@ -63,6 +76,22 @@ func assemblyFixture(t *testing.T) (*sourceRig, AssemblyConfig) {
 	c.Attestor, err = newKernelAttestor(r.admission, c.Authorization, provision, c.Operator, budgetPolicy)
 	require(t, err)
 	return r, c
+}
+
+// resignedBounds returns r's view authorization with its bounds changed by
+// edit and every signature made again over the new enrollment bytes.
+func resignedBounds(t *testing.T, r *sourceRig, edit func(*viewcontrol.Bounds)) viewcontrol.Authorization {
+	t.Helper()
+	a := r.artifactAuthorization
+	edit(&a.Enrollment.Bounds)
+	raw, err := json.Marshal(a.Enrollment)
+	require(t, err)
+	a.Operator = ed25519.Sign(r.artifactOperator, raw)
+	a.Domains = nil
+	for _, peer := range r.peers {
+		a.Domains = append(a.Domains, viewcontrol.Signatures{Host: ed25519.Sign(peer.key, raw), Guest: ed25519.Sign(r.artifactGuest, raw)})
+	}
+	return a
 }
 
 func TestRuntimeProposalStagedExternalConsent(t *testing.T) {

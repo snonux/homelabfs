@@ -428,7 +428,13 @@ func newRecallModelVirtual(t *testing.T, values zq3Values, latency time.Duration
 // model clock is installed and before Assemble starts any worker that could
 // call it (the held observation of recall_workload_r12_test.go).
 func assembleRecallModel(t *testing.T, values zq3Values, latency, sleep time.Duration, controllerOnModel bool, wrapProbe func(*Admission)) *recallModel {
-	r, c := assemblyFixture(t)
+	return assembleRecallModelBounds(t, values, latency, sleep, controllerOnModel, wrapProbe, nil)
+}
+
+// assembleRecallModelBounds is assembleRecallModel on signed view bounds
+// changed by edit (assemblyFixtureBounds; nil: the fixture's own).
+func assembleRecallModelBounds(t *testing.T, values zq3Values, latency, sleep time.Duration, controllerOnModel bool, wrapProbe func(*Admission), edit func(*viewcontrol.Bounds)) *recallModel {
+	r, c := assemblyFixtureBounds(t, edit)
 	values.apply(t, &c)
 	m := &recallModel{t: t, r: r, latency: latency, sleep: sleep, families: c.Authorization.Enrollment.TicketFamilies, recalls: map[string]*modelRecall{}, round1: -1, directory: c.Directory}
 	var slow atomic.Bool

@@ -71,6 +71,7 @@ type viewLedgerRows struct {
 		High, Floor uint64
 		Scope       *guestbridge.Context
 		Receipt     string
+		Process     string // live mode only (task vv4 S2)
 	}
 	Retirements map[string]json.RawMessage
 	Tickets     map[string]struct {
@@ -78,6 +79,8 @@ type viewLedgerRows struct {
 		Request guestbridge.Ticket
 	}
 	Leases map[string]struct{ Lease guestbridge.ViewLease }
+	// Identities is the controller's charge for the ticket rows it keeps.
+	Identities int
 }
 
 // readViewLedger decodes the committed ledger of a CLOSED view controller

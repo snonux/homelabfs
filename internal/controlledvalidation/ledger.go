@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -204,7 +205,9 @@ func (p *Provider) protectSnapshot(tx *bolt.Tx, e entry) error {
 			return fsapi.Stale
 		}
 		if binary.BigEndian.Uint64(raw) > e.SnapshotVersion {
-			return nil
+			// A newer snapshot is never rolled back, but the older one's
+			// exit markers must not be lost (task vv4, review note N3).
+			return p.mergeExited(tx, bucket, e)
 		}
 	}
 	if err := bucket.Put(key, e.BridgeState); err != nil {
@@ -216,6 +219,186 @@ func (p *Provider) protectSnapshot(tx *bolt.Tx, e entry) error {
 		return err
 	}
 	return bucket.Put([]byte(e.Binding.Context.Session+"/owner"), claimKey(e.Claim))
+}
+
+// mergeExited adds the exit of e's older snapshot to the newer protected
+// one (task vv4, review note N3). protectSnapshot keeps a newer snapshot,
+// and before vv4 that silently dropped the older one: a PROCESS_EXIT left
+// PENDING by an uncertain error, then a claim RETIRE whose
+// pruneRetiredSnapshot wrote a newer version from the previous owner's
+// snapshot, then the QUERY that resumes the exit (RecoverOutcome,
+// applyAndRecord) ended TERMINAL OK with no marker in the bucket. The bridge
+// restores from the bucket, so it forgot the exit and admitted the exited
+// process again, and the view controller, which reads the markers
+// (ExitedProcesses), would never retire its families
+// (TestExitMarkerCommittedOnRecoveryPath).
+//
+// What is merged (mergedSnapshot):
+//   - every Exited marker of the older snapshot: markers are never removed
+//     and only grow, so the union is what both snapshots together say;
+//   - every Credentials row of the older snapshot whose process the newer
+//     one has not marked exited. While a PENDING plan holds the session
+//     (checkPendingStage), a newer snapshot only drops rows from the
+//     previous owner's (prune, READDIR cleanup), and a credential row is
+//     dropped only for an exited process (guestbridge
+//     PruneExitedCredentials). So these rows were not pruned: they are the
+//     resumed operation's own, such as the exiting process's row that its
+//     claim RETIRE still needs (the bridge refuses an exited process's
+//     credentials without a retained row).
+//
+// Nothing else of the older snapshot is merged (grants and close sequences
+// of a resumed operation stay as before vv4; not analysed here). A stored
+// snapshot that is not a JSON object, or a merge that adds no marker, is
+// left alone and nothing is written.
+//
+// Bound (review rounds 1 and 2): the merged bytes are charged to the
+// stored snapshot's owner entry (<session>/owner), which is rewritten with
+// them and a new version so pruneRetiredSnapshot still matches. The rewrite
+// must stay within the owner's RetainedCredit (mergedOwnerFits, the absolute
+// bound of readdirOwnerFits and checkPlanCredit). Three tiers:
+//   - the full merge above, when it fits;
+//   - else the fallback: the markers plus the credential rows of exactly the
+//     processes it newly marks exited. It leaves out only rows of processes
+//     that have not exited, which the older snapshot holds because they
+//     were admitted after the newer one's source was taken (a live process
+//     ALLOCATEd before the exit; TestMergeFallbackKeepsClaimsRetirable). A
+//     process that has not exited is admitted again on its next request, so
+//     leaving its row out costs a credential slot at most. The newly exited
+//     process's row must stay: the bridge refuses an exited process's
+//     credentials without a retained row, so without it the resumed exit's
+//     own RETIRE answers Stale, its number never retires, and every later
+//     RETIRE of the claim family answers BLOCKED for good (review round 2).
+//     The merged row is pruned again by the RETIRE that retires the
+//     process's last claim, as any exited process's row is (rt4, with tv4's
+//     viewBusy rule);
+//   - else NoSpace, and nothing is written. The resumed operation stays
+//     PENDING, and its plan keeps holding the session (checkPendingStage), so
+//     every CALL of the session, the exited process's included, is rejected
+//     WouldBlock: the exited process cannot act again
+//     (TestExitMarkerOverCreditFailsClosed). Nothing frees the owner's
+//     credit, so the session stays blocked and has to be ended.
+//
+// The owner entry must hold the stored bytes, else Stale and nothing is
+// written (TestMergeNeedsTheOwner). By reading, every writer of the bucket
+// snapshot (protectSnapshot, pruneRetiredSnapshot, the READDIR cleanup and
+// this merge) rewrites the owner entry in the same transaction, so a
+// mismatch means a damaged ledger; refusing keeps the exit PENDING (fail
+// closed) instead of charging bytes to an entry that does not hold them.
+func (p *Provider) mergeExited(tx *bolt.Tx, bucket *bolt.Bucket, e entry) error {
+	session := e.Binding.Context.Session
+	stored := bucket.Get([]byte(session))
+	full, ok := mergedSnapshot(stored, e.BridgeState, true)
+	if !ok {
+		return nil
+	}
+	ownerKey := bucket.Get([]byte(session + "/owner"))
+	var owner entry
+	var raw []byte
+	if ownerKey != nil {
+		raw = p.bucket(tx, "claims").Get(ownerKey)
+	}
+	if raw == nil || json.Unmarshal(raw, &owner) != nil || !bytes.Equal(owner.BridgeState, stored) {
+		return fsapi.Stale // no owner funds the merged bytes
+	}
+	version, err := bucket.NextSequence()
+	if err != nil {
+		return err
+	}
+	owner.SnapshotVersion = version
+	merged := full
+	if !mergedOwnerFits(owner, merged) {
+		if merged, _ = mergedSnapshot(stored, e.BridgeState, false); !mergedOwnerFits(owner, merged) {
+			return fsapi.NoSpace
+		}
+	}
+	owner.BridgeState = merged
+	if err = p.putClaim(tx, bytes.Clone(ownerKey), owner); err != nil {
+		return err
+	}
+	var encoded [8]byte
+	binary.BigEndian.PutUint64(encoded[:], version)
+	if err = bucket.Put([]byte(session), merged); err != nil {
+		return err
+	}
+	return bucket.Put([]byte(session+"/version"), encoded[:])
+}
+
+// mergedOwnerFits reports whether owner, rewritten to hold snapshot, stays
+// within its RetainedCredit, measured as readdirOwnerFits measures its
+// absolute bound (entryFootprint plus the bucket's copy of the snapshot
+// plus the per-entry allowance, as checkPlanCredit admitted the plan).
+// readdirOwnerFits's second check, that the stored entry does not grow, is
+// left out on purpose: a merge grows the snapshot by design, and the
+// per-claim credit is the bound the ledger budget is built on.
+func mergedOwnerFits(owner entry, snapshot []byte) bool {
+	owner.BridgeState = snapshot
+	footprint, err := entryFootprint(owner)
+	return err == nil && uint64(len(footprint)+len(snapshot)+4096-readdirSnapshotSequenceBytes) <= owner.RetainedCredit
+}
+
+// snapshotExit is the part of a bridge snapshot mergeExited reads.
+type snapshotExit struct {
+	Exited      map[string]uint64
+	Credentials map[string]json.RawMessage
+}
+
+// mergedSnapshot returns stored with older's exit merged (see mergeExited),
+// and false when older has no marker to add or stored is not a JSON object.
+// With allRows it merges every older credential row of a process stored has
+// not marked exited; without, only the rows of the processes it newly marks
+// exited (the fallback tier of mergeExited).
+func mergedSnapshot(stored, older []byte, allRows bool) (json.RawMessage, bool) {
+	var add, current snapshotExit
+	if json.Unmarshal(older, &add) != nil || len(add.Exited) == 0 {
+		return nil, false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(stored, &fields) != nil || fields == nil || json.Unmarshal(stored, &current) != nil {
+		return nil, false
+	}
+	exited := map[string]uint64{}
+	for process, sequence := range current.Exited {
+		exited[process] = sequence
+	}
+	added := false
+	for process, sequence := range add.Exited {
+		if have, ok := exited[process]; !ok || have < sequence {
+			exited[process] = sequence
+			added = true
+		}
+	}
+	if !added {
+		return nil, false
+	}
+	if current.Credentials == nil {
+		current.Credentials = map[string]json.RawMessage{}
+	}
+	for key, row := range add.Credentials {
+		process, _, _ := strings.Cut(key, ":")
+		if _, exiting := add.Exited[process]; !allRows && !exiting {
+			continue
+		}
+		if _, pruned := current.Exited[process]; !pruned {
+			if _, ok := current.Credentials[key]; !ok {
+				current.Credentials[key] = row
+			}
+		}
+	}
+	return encodeMerged(fields, exited, current.Credentials)
+}
+
+// encodeMerged writes the merged Exited and Credentials into the stored
+// snapshot's fields and encodes them.
+func encodeMerged(fields map[string]json.RawMessage, exited map[string]uint64, credentials map[string]json.RawMessage) (json.RawMessage, bool) {
+	var err error
+	if fields["Exited"], err = json.Marshal(exited); err != nil {
+		return nil, false
+	}
+	if fields["Credentials"], err = json.Marshal(credentials); err != nil {
+		return nil, false
+	}
+	merged, err := json.Marshal(fields)
+	return merged, err == nil
 }
 
 func (p *Provider) reserveCredit(tx *bolt.Tx, name string, amount, maximum uint64) error {

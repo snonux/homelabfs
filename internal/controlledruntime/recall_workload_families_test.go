@@ -146,26 +146,7 @@ func TestExitedLeaseProcessesKeepFamilyRows(t *testing.T) {
 		return bridgeProcess(t, mount.peer.provider, scope, p.cred.Process)
 	}
 
-	holders := m.runLeaseProcesses(mount, processes, func(stage string, h *leaseHolder) {
-		// tv4's rule: the rows go with the exit's RETIRE only if the
-		// process has no view ticket then, and no VIEW_RETIRE drops them.
-		want := bridgeProcessState{CredentialRows: 1, Exited: stage == stageExitRetired || h.exitFirst}
-		got := bridge(h.p)
-		if !h.exitFirst {
-			// Views first: the exit's own RETIRE finds no view ticket and
-			// recycles the rows. Before the exit the process has sent no
-			// claim, and only a claim operation writes the provider's
-			// snapshot, so its row is not in the committed bytes yet: the
-			// count says nothing at that stage.
-			want.CredentialRows = 0
-			if stage == stageViewsRetired {
-				got.CredentialRows = 0
-			}
-		}
-		if got != want {
-			t.Errorf("%s (exit first %v) at %q: bridge snapshot %+v, want %+v", h.p.name, h.exitFirst, stage, got, want)
-		}
-	})
+	holders := m.runLeaseProcesses(mount, processes, tv4BridgeRows(t, mount))
 
 	m.begin("the next claim RETIRE recycles the last exit-first holder's rows")
 	m.exit(mount, m.process("later child", nil))
@@ -199,5 +180,30 @@ func TestExitedLeaseProcessesKeepFamilyRows(t *testing.T) {
 	want := sessionFamilies{Rows: rows, Retired: rows, Receipts: rows}
 	if got := ledger.sessionFamilies(scope.Session); got != want {
 		t.Errorf("m0's rows after %d exited lease processes: %+v, want %+v (legacy mode keeps every family row)", processes, got, want)
+	}
+}
+
+// tv4BridgeRows returns runLeaseProcesses' observe function that checks
+// tv4's rule on mount's bridge snapshot at every stage: a process's
+// credential rows go with the exit's RETIRE only if the process has no view
+// ticket then, and no VIEW_RETIRE drops them; its Exited marker stays.
+func tv4BridgeRows(t *testing.T, mount *modelMount) func(string, *leaseHolder) {
+	return func(stage string, h *leaseHolder) {
+		want := bridgeProcessState{CredentialRows: 1, Exited: stage == stageExitRetired || h.exitFirst}
+		got := bridgeProcess(t, mount.peer.provider, mount.peer.scope, h.p.cred.Process)
+		if !h.exitFirst {
+			// Views first: the exit's own RETIRE finds no view ticket and
+			// recycles the rows. Before the exit the process has sent no
+			// claim, and only a claim operation writes the provider's
+			// snapshot, so its row is not in the committed bytes yet: the
+			// count says nothing at that stage.
+			want.CredentialRows = 0
+			if stage == stageViewsRetired {
+				got.CredentialRows = 0
+			}
+		}
+		if got != want {
+			t.Errorf("%s (exit first %v) at %q: bridge snapshot %+v, want %+v", h.p.name, h.exitFirst, stage, got, want)
+		}
 	}
 }

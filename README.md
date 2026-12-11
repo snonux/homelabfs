@@ -106,17 +106,29 @@ Last updated 2026-12-11.
   [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).
   Enabling it in the zq3 spec (step S6) awaits Paul's decision and a lab run.
   Step S1 is done (the test rig runs further guest processes with real
-  credentials and pins today's end state; no product change). Of the product
-  steps only S2 is implemented: the optional signed
+  credentials and pins today's end state; no product change). Product steps
+  S2 and S3 are implemented on the host: the optional signed
   `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
-  and reopen checks, and the bound on rows present; no spec sets it, and
-  nothing drops rows yet (S3). Step S4, the guest side, is merged
-  (task rx4) and enables nothing: the guest patch series reads the optional
+  and reopen checks, the bound on rows present (S2), and the live-mode sweep
+  that drops exited processes' families at the bound, with the provider's
+  exit read (`ExitedProcesses`) and the dropped-family and retire gates (S3,
+  task qx4). The pre-existing loss of a PROCESS_EXIT's Exited marker on the
+  recovery path (review note N3) is fixed and pinned by
+  `TestExitMarkerCommittedOnRecoveryPath`; the merge stays within the
+  snapshot owner's retained credit. When the full merge does not fit, it
+  merges the markers plus the newly exited processes' credential rows, so
+  their claims still retire. When even that does not fit, it answers NO_SPACE
+  and leaves the exit PENDING: every CALL of the session is then blocked,
+  nothing frees the credit, and the session has to be ended. Step S4, the
+  guest side, is merged (task rx4): the guest patch series reads the optional
   bound from the signed enrollment, counts the view-family places a session
   holds against it and gets a process's places back with its record, and
   the guest precondition the host design relies on is stated and checked in
-  the harness. An enrollment without the bound is handled as before. A
-  candidate that uses it needs a rebuilt guest kernel.
+  the harness. An enrollment without the bound is handled as before. Live
+  mode is still not enabled anywhere: no spec sets `LiveFamilies` (S6, task
+  tx4, needs Paul's decision and a lab run), and a candidate that uses it
+  needs a rebuilt guest kernel. The lab candidates r30 and r31 were built from
+  `main` before this merge, so they contain neither S3 nor the N3 fix.
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.
