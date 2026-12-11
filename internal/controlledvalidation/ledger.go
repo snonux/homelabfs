@@ -247,30 +247,56 @@ func (p *Provider) protectSnapshot(tx *bolt.Tx, e entry) error {
 //     credentials without a retained row).
 //
 // Nothing else of the older snapshot is merged (grants and close sequences
-// of a resumed operation stay as before vv4; not analysed here). The merged
-// snapshot gets a new version, and its owner entry is rewritten with it when
-// it held the stored bytes, so pruneRetiredSnapshot still matches them. A
-// stored snapshot that is not a JSON object is left alone, as before.
+// of a resumed operation stay as before vv4; not analysed here). A stored
+// snapshot that is not a JSON object, or a merge that adds no marker, is
+// left alone and nothing is written.
+//
+// Bound (review round 1, blocker 3): the merged bytes are charged to the
+// stored snapshot's owner entry (<session>/owner), which is rewritten with
+// them and a new version so pruneRetiredSnapshot still matches. It must hold
+// the stored bytes, else Stale (no owner funds the merge), and the rewrite
+// must stay within its RetainedCredit (mergedOwnerFits, the absolute bound
+// of readdirOwnerFits and checkPlanCredit). When the full merge does not
+// fit, only the markers are merged: they are all that safety needs (the
+// bridge refuses a marked process, and the view controller retires on
+// them); a missing credential row only makes the bridge refuse the exited
+// process's credentials too, so its claim RETIRE answers Stale and that
+// claim stays retained (a liveness cost, never a safety one). When even the
+// markers do not fit, NoSpace and nothing is written: the resumed operation
+// stays PENDING, and its plan keeps holding the session (checkPendingStage),
+// so every CALL of the session, the exited process's included, is rejected
+// WouldBlock until the merge fits; the exited process cannot act again
+// (TestExitMarkerOverCreditFailsClosed).
 func (p *Provider) mergeExited(tx *bolt.Tx, bucket *bolt.Bucket, e entry) error {
 	session := e.Binding.Context.Session
 	stored := bucket.Get([]byte(session))
-	merged, ok := mergedSnapshot(stored, e.BridgeState)
+	full, ok := mergedSnapshot(stored, e.BridgeState, true)
 	if !ok {
 		return nil
+	}
+	ownerKey := bucket.Get([]byte(session + "/owner"))
+	var owner entry
+	var raw []byte
+	if ownerKey != nil {
+		raw = p.bucket(tx, "claims").Get(ownerKey)
+	}
+	if raw == nil || json.Unmarshal(raw, &owner) != nil || !bytes.Equal(owner.BridgeState, stored) {
+		return fsapi.Stale // no owner funds the merged bytes
 	}
 	version, err := bucket.NextSequence()
 	if err != nil {
 		return err
 	}
-	if ownerKey := bucket.Get([]byte(session + "/owner")); ownerKey != nil {
-		var owner entry
-		raw := p.bucket(tx, "claims").Get(ownerKey)
-		if raw != nil && json.Unmarshal(raw, &owner) == nil && bytes.Equal(owner.BridgeState, stored) {
-			owner.BridgeState, owner.SnapshotVersion = merged, version
-			if err = p.putClaim(tx, bytes.Clone(ownerKey), owner); err != nil {
-				return err
-			}
+	owner.SnapshotVersion = version
+	merged := full
+	if !mergedOwnerFits(owner, merged) {
+		if merged, _ = mergedSnapshot(stored, e.BridgeState, false); !mergedOwnerFits(owner, merged) {
+			return fsapi.NoSpace
 		}
+	}
+	owner.BridgeState = merged
+	if err = p.putClaim(tx, bytes.Clone(ownerKey), owner); err != nil {
+		return err
 	}
 	var encoded [8]byte
 	binary.BigEndian.PutUint64(encoded[:], version)
@@ -280,6 +306,19 @@ func (p *Provider) mergeExited(tx *bolt.Tx, bucket *bolt.Bucket, e entry) error 
 	return bucket.Put([]byte(session+"/version"), encoded[:])
 }
 
+// mergedOwnerFits reports whether owner, rewritten to hold snapshot, stays
+// within its RetainedCredit, measured as readdirOwnerFits measures its
+// absolute bound (entryFootprint plus the bucket's copy of the snapshot
+// plus the per-entry allowance, as checkPlanCredit admitted the plan).
+// readdirOwnerFits's second check, that the stored entry does not grow, is
+// left out on purpose: a merge grows the snapshot by design, and the
+// per-claim credit is the bound the ledger budget is built on.
+func mergedOwnerFits(owner entry, snapshot []byte) bool {
+	owner.BridgeState = snapshot
+	footprint, err := entryFootprint(owner)
+	return err == nil && uint64(len(footprint)+len(snapshot)+4096-readdirSnapshotSequenceBytes) <= owner.RetainedCredit
+}
+
 // snapshotExit is the part of a bridge snapshot mergeExited reads.
 type snapshotExit struct {
 	Exited      map[string]uint64
@@ -287,8 +326,9 @@ type snapshotExit struct {
 }
 
 // mergedSnapshot returns stored with older's exit merged (see mergeExited),
-// and false when older has no marker to add or stored is not a JSON object.
-func mergedSnapshot(stored, older []byte) (json.RawMessage, bool) {
+// older's credential rows only when rows is set, and false when older has
+// no marker to add or stored is not a JSON object.
+func mergedSnapshot(stored, older []byte, rows bool) (json.RawMessage, bool) {
 	var add, current snapshotExit
 	if json.Unmarshal(older, &add) != nil || len(add.Exited) == 0 {
 		return nil, false
@@ -315,6 +355,9 @@ func mergedSnapshot(stored, older []byte) (json.RawMessage, bool) {
 		current.Credentials = map[string]json.RawMessage{}
 	}
 	for key, row := range add.Credentials {
+		if !rows {
+			break
+		}
 		process, _, _ := strings.Cut(key, ":")
 		if _, pruned := current.Exited[process]; !pruned {
 			if _, ok := current.Credentials[key]; !ok {

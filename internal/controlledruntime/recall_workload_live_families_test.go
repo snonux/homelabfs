@@ -94,18 +94,26 @@ func TestLiveFamiliesDropExitedLeaseProcesses(t *testing.T) {
 
 	require(t, m.a.Close())
 	requireStaleCells(t, filepath.Join(m.directory, "transport"), blocked)
-	ledger := readViewLedger(t, filepath.Join(m.directory, "controller"))
-	got := ledger.sessionFamilies(scope.Session)
+	requireLiveLedgerSwept(t, readViewLedger(t, filepath.Join(m.directory, "controller")), scope.Session, holders[0], probed, processes)
+}
+
+// requireLiveLedgerSwept checks the controller ledger after the lease
+// workload: m0 within the bound with no tickets or leases, the first holder's
+// and the probed holder's family rows dropped, no ticket left by the
+// refused numbers 1 and no refused request charged.
+func requireLiveLedgerSwept(t *testing.T, ledger viewLedgerRows, session string, first, probed *leaseHolder, processes int) {
+	t.Helper()
+	got := ledger.sessionFamilies(session)
 	if got.Rows > liveModelFamilies+1 || got.Receipts > got.Rows || got.Tickets != 0 || got.Leases != 0 {
 		t.Errorf("m0 after %d lease processes: %+v, want at most %d rows, no tickets and no leases", processes+1, got, liveModelFamilies+1)
 	}
-	if n := ledger.processFamilies(scope.Session, holders[0].p.cred.Process); n != 0 {
-		t.Errorf("%s keeps %d family rows; the sweep must have dropped them", holders[0].p.name, n)
+	if n := ledger.processFamilies(session, first.p.cred.Process); n != 0 {
+		t.Errorf("%s keeps %d family rows; the sweep must have dropped them", first.p.name, n)
 	}
-	if n := ledger.processTickets(scope.Session, probed.p.cred.Process); n != 0 {
+	if n := ledger.processTickets(session, probed.p.cred.Process); n != 0 {
 		t.Errorf("the refused numbers 1 of %s left %d ticket rows", probed.p.name, n)
 	}
-	if n := ledger.processFamilies(scope.Session, probed.p.cred.Process); n != 0 {
+	if n := ledger.processFamilies(session, probed.p.cred.Process); n != 0 {
 		t.Errorf("the refused numbers 1 of %s left %d family rows", probed.p.name, n)
 	}
 	if ledger.Identities != len(ledger.Tickets) {

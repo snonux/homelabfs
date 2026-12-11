@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -20,13 +21,43 @@ import (
 // The protected bucket must then hold the resumed process's marker, and the
 // bridge, which restores from that bucket, must still refuse the process.
 func TestExitMarkerCommittedOnRecoveryPath(t *testing.T) {
+	h, first, exit := pendingExitBehindNewerSnapshot(t)
+	resumed := exit.Credentials.Process
+	raw, err := h.send("QUERY", map[string]any{"claim": exit.Claim})
+	mustAllocation(t, err)
+	if status := allocationPayload(t, raw)["status"]; status != "TERMINAL" {
+		t.Fatalf("QUERY of the resumed exit: %s", raw)
+	}
+	if stored, _ := h.stored(exit); stored.Status != "TERMINAL" || stored.Outcome == nil || stored.Outcome.Result.Code != fsapi.OK {
+		t.Fatalf("resumed exit did not end TERMINAL OK: %s", stored.Status)
+	}
+	if _, exited := snapshotState(t, h); exited[resumed] == 0 || exited[first.Credentials.Process] == 0 {
+		t.Fatalf("protected snapshot after the resumed exit: exited %v, want both %s and %s", exited, first.Credentials.Process, resumed)
+	}
+	again := h.callAs(resumed, 4, "GETATTR", map[string]any{"object": h.rootCapability()})
+	if _, err := h.send("ALLOCATE", again); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("ALLOCATE by the resumed exited process: %v, want Stale", err)
+	}
+	// The merged snapshot stays prunable and keeps both markers.
+	h.retireOne(exit)
+	if _, exited := snapshotState(t, h); exited[resumed] == 0 || exited[first.Credentials.Process] == 0 {
+		t.Fatalf("markers after retiring the resumed exit: %v", exited)
+	}
+}
+
+// pendingExitBehindNewerSnapshot sets up N3: process 2's PROCESS_EXIT is
+// left PENDING by an uncertain error after its plan (and its proposed
+// snapshot with the Exited marker) was protected, and the claim RETIRE of
+// process 1's earlier exit then wrote a newer snapshot version. It returns
+// process 1's exit and the pending exit.
+func pendingExitBehindNewerSnapshot(t *testing.T) (*allocationHarness, guestbridge.Call, guestbridge.Call) {
+	t.Helper()
 	h := newCredentialRecycleHarness(t)
 	requireCode(t, h.allocateAndCall(h.original), "OK")
 	h.retireOne(h.original)
 	first := h.callAs(processID(1), 2, "PROCESS_EXIT", map[string]any{"process": processID(1), "exit_sequence": uint64(1)})
 	requireCode(t, h.allocateAndCall(first), "OK")
-	resumed := processID(2)
-	exit := h.callAs(resumed, 3, "PROCESS_EXIT", map[string]any{"process": resumed, "exit_sequence": uint64(1)})
+	exit := h.callAs(processID(2), 3, "PROCESS_EXIT", map[string]any{"process": processID(2), "exit_sequence": uint64(1)})
 	if _, err := h.send("ALLOCATE", exit); err != nil {
 		t.Fatalf("ALLOCATE: %v", err)
 	}
@@ -44,33 +75,12 @@ func TestExitMarkerCommittedOnRecoveryPath(t *testing.T) {
 	if stored, _ := h.stored(exit); stored.Status != "PENDING" || stored.Plan == nil || stored.SnapshotVersion == 0 {
 		t.Fatalf("exit not left PENDING with a protected plan: %+v", stored.Status)
 	}
-	// The claim RETIRE of the first exit prunes its credential rows and so
-	// writes a newer snapshot version than the PENDING exit's.
 	before := storedSnapshotVersion(t, h)
 	h.retireOne(first)
 	if after := storedSnapshotVersion(t, h); after <= before {
 		t.Fatalf("the RETIRE did not write a newer snapshot (version %d, was %d)", after, before)
 	}
-	raw, err := h.send("QUERY", map[string]any{"claim": exit.Claim})
-	mustAllocation(t, err)
-	if status := allocationPayload(t, raw)["status"]; status != "TERMINAL" {
-		t.Fatalf("QUERY of the resumed exit: %s", raw)
-	}
-	if stored, _ := h.stored(exit); stored.Status != "TERMINAL" || stored.Outcome == nil || stored.Outcome.Result.Code != fsapi.OK {
-		t.Fatalf("resumed exit did not end TERMINAL OK: %s", stored.Status)
-	}
-	if _, exited := snapshotState(t, h); exited[resumed] == 0 || exited[processID(1)] == 0 {
-		t.Fatalf("protected snapshot after the resumed exit: exited %v, want both %s and %s", exited, processID(1), resumed)
-	}
-	again := h.callAs(resumed, 4, "GETATTR", map[string]any{"object": h.rootCapability()})
-	if _, err := h.send("ALLOCATE", again); !errors.Is(err, fsapi.Stale) {
-		t.Fatalf("ALLOCATE by the resumed exited process: %v, want Stale", err)
-	}
-	// The merged snapshot stays prunable and keeps both markers.
-	h.retireOne(exit)
-	if _, exited := snapshotState(t, h); exited[resumed] == 0 || exited[processID(1)] == 0 {
-		t.Fatalf("markers after retiring the resumed exit: %v", exited)
-	}
+	return h, first, exit
 }
 
 // storedSnapshotVersion reads the <session>/version value of the bucket.

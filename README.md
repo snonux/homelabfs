@@ -82,7 +82,11 @@ Last updated 2026-12-11.
   exit read (`ExitedProcesses`) and the dropped-family and retire gates (S3).
   The pre-existing loss of a PROCESS_EXIT's Exited marker on the recovery
   path (review note N3) is fixed and pinned by
-  `TestExitMarkerCommittedOnRecoveryPath`. Live mode is still not enabled
+  `TestExitMarkerCommittedOnRecoveryPath`; the merge stays within the
+  snapshot owner's retained credit (markers only when the credential rows do
+  not fit, and NO_SPACE with the exit left PENDING, which keeps the session
+  blocked, when even the markers do not). Review round 1 for S3 added
+  two-way tests of the dropped-family gate's exceptions. Live mode is still not enabled
   anywhere: no spec sets `LiveFamilies`, and the guest does not count live
   families yet (S4).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and

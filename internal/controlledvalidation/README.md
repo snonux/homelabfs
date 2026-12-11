@@ -89,7 +89,14 @@ its outcome did not, a later RETIRE wrote a newer version) used to have its
 older snapshot skipped, losing its `Exited` marker. `protectSnapshot` now
 merges such an older snapshot's `Exited` markers, and the credential rows of
 processes the newer snapshot does not record as exited, into the stored one
-under a new version (`TestExitMarkerCommittedOnRecoveryPath`).
+under a new version (`TestExitMarkerCommittedOnRecoveryPath`). The merged
+bytes are charged to the stored snapshot's owner entry, which is rewritten
+with them and must stay within its `RetainedCredit` (the absolute bound of
+`readdirOwnerFits`). If the credential rows do not fit, only the markers are
+merged. If even the markers do not fit, the merge refuses `NoSpace` and writes
+nothing: the exit stays PENDING and its plan keeps every CALL of the session
+rejected `WouldBlock`, so the exited process cannot act again
+(`exit_merge_test.go`).
 
 A blocked guest session can give its stranded claims back with ABANDON (task
 hh4, `abandon.go`, [design](../../docs/design/hh4-abandon.md)). In one
