@@ -336,9 +336,11 @@ scopes (Python 2G, Go 6G, kernel 4G). No scope was killed.
 - **Guest harness suites on the r30 tree** (6G scopes, under the shared
   harness lock): `view`, `view-pressure`, `capture`, `requests`, `dirty`,
   `controlled`, `object-check` and `controlled-provider` all exit 0.
-  **`controlled_received --scenario both` has not run** (open risk R7).
-- **Secret scan** of the public directory and `gitleaks` on the branch:
-  no finding.
+  `controlled_received --scenario both` had not run when the fill was
+  committed (R7); it passed afterwards, see the addendum at the end.
+- **Secret scan** of the public directory: no finding. `gitleaks` on the
+  branch reports four `generic-api-key` hits, all SHA-256 digests of
+  public files (see the addendum).
 
 ## Open risks
 
@@ -426,3 +428,32 @@ scopes (Python 2G, Go 6G, kernel 4G). No scope was killed.
 13. **No key material** in the commit; `operator/` was never opened.
 14. **The GO:** decide with Paul whether the GO of 2026-12-11 stands
     (R9), and that it covers Phase 0b's cycle.
+
+## Addendum after the fill review (2026-12-11)
+
+Added by the orchestrator when the fill was merged; the sheet, pins and
+facts are unchanged from fill commit `082eb1c`.
+
+- **Fill review round 1: no blocker.** Verdict: GO after
+  `controlled_received --scenario both` passes on the r30 tree and after the
+  iormesh session has agreed the Rocky stop. Both are met.
+- **R7 is closed.** `controlled_received --scenario both` ran once on the
+  r30 tree from 12:27:05Z to 13:22:10Z and exited 0 (3305 s, load 3.18 at
+  the start and 2.35 at the end, one foreign `go test` at the start).
+- **iormesh.** At 12:25Z the iormesh session reported its queue ended and
+  `/opt/iormesh-zw4` removed, with no objection to the stop. The operator
+  judges the Phase 0 iormesh block by its content: `sh/p0-iormesh.sh`
+  always exits 0 and matches only processes with "iormesh" in the command
+  line. Anything found is reported to that session, not removed.
+- **gitleaks.** The four hits are the digest of `observer_key.py` in
+  `pins.json` (twice) and the two `libvmmapi*.a` digests in `reuse.json`;
+  the same values are already published by earlier fills.
+- **Paul's GO** (2026-12-11, typed): the run may start. He left the Phase 5
+  re-estimate rule to the orchestrator ("if we use swap is fine as long as
+  it is not OOMing"). For r30 only: a Phase 5 re-estimate that is short of
+  the bar after the Phase 0b swap cycle does not stop the run; Phase 6
+  remains the hard gate. The other four r29 conditions apply unchanged.
+- **Reviewer's notes for the next fill:** the run-log template still names
+  loaded `fusefs.ko`/`fdescfs.ko` (in r30 a loaded module is a stop); the
+  session summary says twenty-four helpers where `hpin` lists 25;
+  `owned-inputs.json` (task xx4) is refreshed after the run, not before.

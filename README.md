@@ -51,7 +51,7 @@ Last updated 2026-12-11.
   attempts) re-ran on the rebuilt candidate: T1 passed again, but T2 `sync`
   failed (R29-4, msync ETIMEDOUT behind a stuck ALL recall). T5
   `mapped-pressure` stays deferred; T6–T11 have not run on the current
-  candidate. **zq3-r30 is prepared and under review, not run:** a new
+  candidate. **zq3-r30 is prepared and reviewed (GO, Paul's approval given 2026-12-11), not yet run:** a new
   candidate (`3b349df5…`, built 2026-12-11 from `main` `31e7803`: guest
   kernel and daemon rebuilt with every fix merged since zq3-r29, the R29-4
   daemon fix ou4 among them; exporter reused) and its
