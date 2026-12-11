@@ -173,8 +173,26 @@ func (r *rig) requireObserved(t *testing.T, what string, installed [2]guestbridg
 // The mount(8) processes stay alive (no bootstrap): the rig's view tickets
 // carry their credentials.
 func TestZQ3CredentialsAdmissionKeepsLeases(t *testing.T) {
-	limits, bounds := zq3SpecLimits(t), zq3SpecBounds(t)
-	r := newRigWith(t, limits, func(c *Config) { c.Authorization.Enrollment.Bounds = bounds })
+	runCredentialsAdmission(t, zq3SpecBounds(t), true)
+}
+
+// TestZQ3LegacyCredentialsAdmissionKeepsLeases is T1 above in legacy mode
+// at the zq3 spec bounds (task ay4): the bounds without LiveFamilies, as
+// every zq3 lab run so far (r31 included) enrolls. T1 is the first gate
+// phase of every run and its request process ends with PROCESS_EXITs, the
+// step where legacy and live mode part (live mode reads exits and may drop
+// the exited process's families), at the spec's provider and bridge limits,
+// for a few dozen CALLs rather than the full run model's 1300.
+func TestZQ3LegacyCredentialsAdmissionKeepsLeases(t *testing.T) {
+	runCredentialsAdmission(t, zq3LegacyBounds(t), false)
+}
+
+// runCredentialsAdmission runs the T1 credentials admission on a rig with
+// the zq3 spec's provider and bridge limits and the given Views bounds, and
+// requires the controller to run live or legacy as live says.
+func runCredentialsAdmission(t *testing.T, bounds Bounds, live bool) {
+	t.Helper()
+	r := newRigWith(t, zq3SpecLimits(t), func(c *Config) { c.Authorization.Enrollment.Bounds = bounds })
 	w := newZQ3World(r, zq3GuestWindow)
 	installed := [2]guestbridge.ViewTarget{r.domainRead(0).Target, r.domainRead(1).Target}
 	w.begin("T credentials admission")
@@ -182,6 +200,7 @@ func TestZQ3CredentialsAdmissionKeepsLeases(t *testing.T) {
 		r.requireObserved(t, "after the root OPENs", installed)
 	})
 	r.requireObserved(t, "after the root closes and exit", installed)
+	requireEnrollmentMode(t, r, live)
 }
 
 // TestRootOpenKeepsInstalledTarget contrasts the pinless root with a real

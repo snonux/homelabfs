@@ -51,8 +51,28 @@ func TestZQ3LeaseCyclesRecycleViewIdentities(t *testing.T) {
 	if n, err := strconv.Atoi(os.Getenv("HFS_Q64_CYCLES")); err == nil && n > 0 {
 		cycles = n
 	}
+	runLeaseCycleRecycling(t, newZQ3Rig(t, 0), true, cycles, dirtyEvery, afterReopen)
+}
+
+// TestZQ3LegacyLeaseCyclesRecycleViewIdentities is the q64 workload above
+// in legacy mode at the zq3 spec bounds (task ay4): since tx4 the spec
+// signs LiveFamilies and the test above runs live, but every zq3 lab run so
+// far, r31 included, enrolls legacy, whose families are kept rather than
+// dropped with their process. It always runs the -short/-race size (110
+// cycles plus 10 after the reopen), which still passes both old walls.
+func TestZQ3LegacyLeaseCyclesRecycleViewIdentities(t *testing.T) {
+	t.Parallel()
+	runLeaseCycleRecycling(t, newZQ3LegacyRig(t), false, 110, 50, 10)
+}
+
+// runLeaseCycleRecycling drives the q64 recycling workload on r (enrolled
+// with the zq3 spec bounds, live or legacy as live says): cycles read cycles
+// with a dirty round every dirtyEvery, a reopen, afterReopen more cycles. It
+// requires the run to pass the old walls, every peak to keep its margin and
+// the enrollment mode to hold before and after the reopen.
+func runLeaseCycleRecycling(t *testing.T, r *rig, live bool, cycles, dirtyEvery, afterReopen int) {
+	t.Helper()
 	bounds := zq3SpecBounds(t)
-	r := newZQ3Rig(t, 0)
 	x := newRecycleRun(r)
 	for n := range cycles {
 		if n%dirtyEvery == dirtyEvery-1 {
@@ -61,6 +81,7 @@ func TestZQ3LeaseCyclesRecycleViewIdentities(t *testing.T) {
 		}
 		x.readCycle(n % 2)
 	}
+	requireEnrollmentMode(t, r, live)
 	before := r.controller.state.Identities
 	r.reopen()
 	x.direct = true
@@ -80,6 +101,7 @@ func TestZQ3LeaseCyclesRecycleViewIdentities(t *testing.T) {
 		t.Fatalf("run too small to prove recycling: %d tickets, %d recalls", admitted, x.recalls)
 	}
 	x.requireMargins(t, bounds)
+	requireEnrollmentMode(t, r, live)
 }
 
 // TestRecycledTicketReplaysAreRefused retransmits every view op of a cycle
