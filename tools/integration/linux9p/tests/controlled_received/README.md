@@ -722,7 +722,7 @@ clearer.
 as one stage per scenario (`provider`, `wait-window`, `passed-grant`, `advance`,
 `corruption`, `dirty`, `interleaving`, `allocate`, `gap`, `abandon`,
 `package`, `slots`, `mixed`, `effected`, `readdir`, the six `terminal-*`
-groups, `cleanup`, `exit-cleanup`, `families`, `live-families`, `process-families`), each with its own Go timeout and the runner's 1200 s stage
+groups, `cleanup`, `exit-cleanup`, `families`, `live-families`, `live-bound`, `process-families`), each with its own Go timeout and the runner's 1200 s stage
 bound. It used to be one Go run of `^TestControlledReceivedActual` under
 180 s, which timed out after three or four tests because each test builds
 its own consumer. A failed stage no longer stops the others; the runner
@@ -767,7 +767,44 @@ VIEW_RETIRE and PROCESS_EXIT answered by the real host. The guest must
 hold a process's two places until it has both the exit's answer and both
 families' RETIRED, and have them back after the releasing round; the host
 must end with 8 retired family rows. It stops at `LiveFamilies / 2`
-processes because the host drops no row before vv4 step S3.
+processes, below the host's bound of `LiveFamilies + 1` rows: the host's
+sweep (vv4 step S3) runs only at that bound, so this test also shows that
+nothing is dropped below it. Past the bound is `live-bound`.
+
+`--scenario live-bound` (5y4, a stage of `both`, Go timeout 900 s, about
+4 minutes) runs vv4's steps S3 (the host's sweep) and S4 (the guest's live
+counting) together on the same rig and signed `LiveFamilies` 8. After every
+stage a watch (`liveBoundWatch`) reads the host's family rows from a copy of
+the open view controller's ledger file and checks them against the reading
+before: at most 9 rows; the family of the session's latest VIEW_RETIRE has
+its row (rule N); a row that went belonged to an exited process (the
+provider's marker) with its floor at its last number and no ticket, was not
+that family, and took its receipt with it.
+
+- `TestControlledReceivedActualLiveBoundSequential`: 20 real processes one
+  after another (40 families), the even ones exiting while they hold their
+  lease. The guest must have both places back after each; the host's rows
+  must reach 9 and never pass it, 31 rows must go in several sweeps, and no
+  cell may be refused (no blocked cell in the transport's ledger).
+- `TestControlledReceivedActualLiveBoundConcurrent`: processes that stay
+  live. With 8 places held the guest refuses the next lease `-ENOSPC`
+  before anything is sent, is not blocked, and runs a new process once a
+  live one has exited. Then the worst case of the design's 3.7: 8 places
+  held on the guest and 9 rows on the host, the ninth the latest
+  VIEW_RETIRE's family of an exited process. Last, the guest is made to
+  ignore its bound (verb `PLACE_BOUND` in `rx4_test.inc`, the only place
+  where the rig overrides the signed value): the host does not admit the
+  tenth family and changes nothing, the guest gets no answer, gives up
+  after its 30 s deadline (`-ETIMEDOUT`) and blocks its session.
+- `TestControlledReceivedActualLiveBoundReplay`: in that worst-case state
+  the exited process's requests are sent again byte for byte (`RUN`). The
+  kept control family still answers (`RETIRED` from its receipt,
+  `RETIRED_ID` for its number 1). The dropped acquisition family's
+  VIEW_ACQUIRE number 1 and its VIEW_RETIRE are refused (`-EPROTO`, blocked
+  cells of class `STALE`), and the host's ledger is unchanged.
+
+See the main README's 5y4 section for what the rig cannot send and for the
+mutants.
 
 Since rx4 `build.py` also reads the production text for precondition P-G
 of the host's family retirement (`retire_precondition`: VIEW_RETIRE is sent

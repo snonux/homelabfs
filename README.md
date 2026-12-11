@@ -124,7 +124,15 @@ Last updated 2026-12-11.
   bound from the signed enrollment, counts the view-family places a session
   holds against it and gets a process's places back with its record, and
   the guest precondition the host design relies on is stated and checked in
-  the harness. An enrollment without the bound is handled as before. Live
+  the harness. An enrollment without the bound is handled as before. S3 and
+  S4 now also run together past the bound in the guest harness (task 5y4,
+  `controlled_received --scenario live-bound`, test only): 20 real processes
+  one after another under `LiveFamilies` 8 keep the host within 9 rows while
+  it drops 31, and both sides' bounds and the refusal of a dropped family's
+  requests are shown from the guest. One thing the design does not say came
+  out of it: a family beyond the host's bound gets no error reply, the host
+  keeps retrying the cell and the guest blocks only after its 30 s deadline.
+  Live
   mode is still not enabled anywhere: no spec sets `LiveFamilies` (S6, task
   tx4, needs Paul's decision and a lab run), and a candidate that uses it
   needs a rebuilt guest kernel. The lab candidates r30 and r31 were built from

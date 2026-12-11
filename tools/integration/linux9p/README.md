@@ -6722,12 +6722,14 @@ reason; `zx4` corrected this wording and did not reproduce that line.
   them. At the end the session is not blocked and the host's ledger has 8
   family rows, all retired.
   - **Stops at `LiveFamilies / 2` processes.** The design's 5.3 asks for
-    more sequential sets than the bound. Before S3 the host drops no row,
-    so a session can create only `LiveFamilies + 1` rows in its life; a
-    fifth process's second family would be refused by the host. That run
-    belongs to S3. The design also names the `families` scenario for it;
-    S1 was delivered as `process-families`, so this test is built on that
-    rig and `families` (ct4) is untouched.
+    more sequential sets than the bound. Before S3 the host dropped no row,
+    so a session could create only `LiveFamilies + 1` rows in its life; a
+    fifth process's second family would have been refused by the host. With
+    S3 merged that run exists: scenario `live-bound` (5y4, below). This
+    test stays as it is and now also shows that the host drops nothing
+    below its bound (8 rows at the end). The design also names the
+    `families` scenario for it; S1 was delivered as `process-families`, so
+    this test is built on that rig and `families` (ct4) is untouched.
   - Killed by the mutant "the reap's record release returns no place"
     (`Held:2` after process 0's releasing round, want 0).
 - `controlled_received --scenario families` (ct4, legacy) is unchanged and
@@ -6891,3 +6893,153 @@ unchanged series the committed tests fail at compile time.
   the harnesses that parse mounts (`controlled_provider`,
   `controlled_received`); no new test was written for it.
 - No lab run. A candidate still needs the guest kernel rebuilt for S4.
+
+
+## vv4 S3 and S4 together, past the bound (`5y4`)
+
+Test only: no product code and no patch of the series changes. qx4 (S3, the
+host's sweep) and rx4 (S4, the guest's live counting) were each tested
+alone; rx4's end-to-end test stops at the bound, where the host never has
+to drop a row. `controlled_received --scenario live-bound` (a new stage of
+`both`) runs them together past it, on ox4's rig with real process
+credentials and `LiveFamilies` 8. `live-families` and `process-families`
+are unchanged apart from two more place checks in `liveLife` (after the
+release, before the round) and pass as before; both passed on main before
+this change, too.
+
+A sibling scenario, not an extension of `live-families`: that scenario's
+second test pins the state below the bound (8 rows, nothing dropped), which
+is the negative case of "the sweep runs only at the bound", and its run
+time (about 75 s) and rx4's mutant table stay as they are.
+
+**How the host is read while it runs.** The view controller holds its bbolt
+file exclusively and exports no family reader. The tests copy the file's
+bytes and open the copy read-only (`readOpenViewLedger`): between two guest
+actions nothing writes it. A torn copy would fail to open and is read
+again. No product reader was added.
+
+**`TestControlledReceivedActualLiveBoundSequential`.** 20 processes one
+after another, each with its own VIEW_ACQUIRE, VIEW_RELEASE, two
+VIEW_RETIREs and PROCESS_EXIT; the even ones exit while they hold their
+lease, so the host creates their control family after the exit (the
+lease-row exception of the dropped-family gate).
+
+- Guest: both places held from the VIEW_ACQUIRE to the releasing round at
+  every stage, and 0 held after each process. No `-ENOSPC`.
+- Host rows of the session after each stage that changed them:
+  `1 2 3 4 5 6 7 8 9 3 4 5 6 7 8 9 2 3 ... 9 2 3 ... 9 2 3 ... 9`. 40 rows
+  created, 31 dropped in 4 sweeps, peak 9 = `LiveFamilies + 1`, 9 left (all
+  retired, each with its receipt), no ticket or lease row, no identity
+  charged. The first sweep runs at the fifth process's VIEW_RELEASE (its
+  control family would be the tenth row) and drops 7 of the first four
+  processes' 8 rows; the eighth is the latest VIEW_RETIRE's family.
+- Every dropped row: its process has the provider's exit marker, its floor
+  was at its last number, no ticket of the process is left, its receipt is
+  gone from `Retirements`, and it was not `LastRetire` of the reading
+  before.
+- No refusal: every guest action returns 0 and the transport's ledger has
+  no blocked cell, so no admission met `ErrFamilyBound`.
+
+**`TestControlledReceivedActualLiveBoundConcurrent`.** Processes stay live
+after their lease is released and retired and keep their families.
+
+1. Four live processes hold 8 places. The fifth's lease: `-ENOSPC` from the
+   guest, no cell sent, host rows unchanged, session not blocked. Its
+   PROCESS_EXIT is answered and releases its record at once. A live process
+   exits, and a new one takes its places.
+2. The worst case the design's 3.7 counts with: a process exits holding its
+   lease and is retired last, then another takes the freed places and is
+   not retired. Guest: 8 places. Host: 9 rows, 8 of live processes and the
+   exited process's control family, kept only by rule N; its acquisition
+   family was dropped. Every exchange succeeded, which a bound of
+   `LiveFamilies` rows could not give.
+3. The guest is told to count against 10 (`PLACE_BOUND`, a guest that
+   ignores its bound) and starts one more process. The host does not admit
+   its VIEW_ACQUIRE and changes nothing (rows, tickets, identities).
+   **What the guest sees is not an error reply.** `ErrFamilyBound` wraps
+   `NoSpace`, which the host's lane worker takes for transient: the cell
+   goes to its retry ring and is tried again every 10 ms. The guest waits
+   out its 30 s deadline, returns `-ETIMEDOUT` and blocks the session. The
+   design (section 4, "a guest that claims a place back early") says only
+   "the guest blocks the session". The class `NoSpace` itself is not
+   visible from the rig; `TestLiveFamiliesRefuseLiveProcesses` and
+   `TestLiveFamilyBoundCountsRowsPresent` (`internal/viewcontrol`) pin it.
+   At the end of the run the cell is `pending` or, in about half of the
+   runs, blocked with class `PERMISSION`: one of the later tries was
+   refused for good after the guest had given up. Which check answers
+   `PERMISSION` there is not found out; the test accepts both and nothing
+   else.
+
+**`TestControlledReceivedActualLiveBoundReplay`.** In the state of point 2
+the exited process's own requests are sent again, byte for byte, through
+the guest's `hfs_control` (`RUN`).
+
+| Replayed request | Family | Answer |
+|---|---|---|
+| VIEW_RETIRE | control, kept by rule N | `RETIRED`, the stored receipt |
+| VIEW_RELEASE number 1 | control, kept | `RETIRED_ID` |
+| VIEW_ACQUIRE number 1 | acquisition, dropped | refused, `-EPROTO`, blocked cell `STALE`; the guest blocks |
+| VIEW_RETIRE | acquisition, dropped | refused, `-EPROTO`, blocked cell `STALE` |
+
+After all four the host's family rows, ticket rows and identity charge are
+what they were. The VIEW_ACQUIRE is refused by the bridge (an exited
+process, design 3.2's acquisition lane), the VIEW_RETIRE by the gate in
+`retire`.
+
+**What the rig cannot send: number 1 of a dropped control family.** That is
+the request the controller's dropped-family gate in `admitNew` refuses. The
+guest always retires a process's acquisition family first and its control
+family last, so the control family is the one rule N keeps for as long as
+the rig can still use the session. `TestDroppedFamilyRequestsRefused` and
+`TestDroppedFamilyGateConditions` (`internal/viewcontrol`) and
+`TestLiveFamiliesDropExitedLeaseProcesses` (`internal/controlledruntime`)
+cover it on the host.
+
+**Sweep.** `sweep.py` runs `controlled_received` with its default scenario
+only, so its line is unchanged: 22 passed, 0 failed, 2 skipped.
+`test_sweep.py` needs no change. `--scenario both` has one more stage.
+
+**Mutants** (scratch copies; host mutants are Go edits in
+`internal/viewcontrol`, the guest mutant an edit of a prepared tree, which
+the consumer build compiles; no kernel was built).
+
+| Mutant | Result |
+|---|---|
+| host: the sweep never drops a row | killed, Sequential: process 4's `RELEASE_START` = -110 (its control family is never admitted; the guest times out, as in point 3) |
+| host: the sweep also drops the latest VIEW_RETIRE's family (rule N off) | killed, Sequential, at process 4's release: "the family of session 0's latest VIEW_RETIRE has no row any more (rule N)" |
+| host: `familyRoom` bounds at `LiveFamilies`, not `LiveFamilies + 1` | killed twice: Sequential, "the host's rows peaked at 8 ... want LiveFamilies + 1 = 9"; Concurrent, the last live process's `RELEASE_START` = -110 in the worst case |
+| host: the sweep does not ask for the exit marker | killed, Concurrent: "the host dropped a family of process ..., which has no exit marker" |
+| host: no gate in `retire` | killed, Replay: the dropped family's VIEW_RETIRE is answered (code 0) |
+| host: `droppedFamilyGate` admits everything | **survives** `live-bound` (see "What the rig cannot send"); the Go tests named there kill it |
+| guest: `hfs_process_places_return` gives nothing back | killed, Sequential: process 0 after its releasing round holds 2 places, want 0 |
+
+**Red first.** The scenario is a test of behaviour that already exists, so
+red is the mutant table. Two expectations I had written first were wrong
+and the product right or at least different: the family beyond the host's
+bound is not refused `-EPROTO` but left unanswered (point 3), and the
+guest's retirement order makes the dropped family the acquisition one, so
+the replayed VIEW_RELEASE is answered `RETIRED_ID`.
+
+**Proof** (2026-12-11, tree prepared from the unchanged series, 6 GiB cap,
+`flock` on the shared harness lock):
+- Before any change, on main `a67be66`: `--scenario live-families` passes
+  (77 s) and `--scenario process-families` passes (61 s).
+- `--scenario live-bound` passes twice in a row: 221 s and 243 s.
+- `--scenario live-families` (74 s), `process-families` (66 s) and
+  `provider` (41 s) pass with the change.
+- The Python tests of `tools/integration/linux9p` (61
+  tests) and the artifacts tests (64) pass; `go build ./...` and
+  `go vet ./internal/...` pass. No Go package under `internal/` changed.
+- Full sweep (all three inputs, `--timeout 1800`, 177 s): 22 passed, 0 failed,
+  2 skipped.
+
+**Gaps.**
+- Number 1 of a dropped control family is not sent (above).
+- The `NoSpace` class of the host's refusal is not read from the rig, and
+  why a retried cell ends blocked with `PERMISSION` in some runs is open.
+- `readOpenViewLedger` reads a copy of a file another handle has open. It
+  never failed or needed its second try in these runs, but nothing proves
+  a copy can never be torn.
+- `--scenario both` was not run as a whole (about an hour); its new stage
+  was run alone.
+- No lab run, no kernel build: live mode is still enabled nowhere.
