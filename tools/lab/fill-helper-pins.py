@@ -18,29 +18,47 @@ refusal shows at fill time and in Phase 0, never inside the window.
       its current SHA256, and hpin must list nothing else. Every 64-hex
       digest in a helper must be accounted for:
       - a digest that a Python helper writes next to exactly one absolute
-        path (in one tuple, list or call; module-level string names and +
-        are folded, as in `(D + "/run-inputs/x.json", "0dde…")`) must be
-        the SHA256 of that file, and the file must be inside FILL;
+        path (in one tuple, list or call, or as a dict's key and value;
+        module-level string names and + are folded, as in
+        `(D + "/run-inputs/x.json", "0dde…")`) must be the SHA256 of that
+        file, and the file must be inside FILL;
       - any other digest (p4-observer.py's daemon pin, a shell helper's
-        list) must occur as a value in FILL/pins.json, which make-pins.py
-        computes from the fill's real inputs.
-      If FILL/run-sheet.md says "the N sh/* helpers" (digits or a number
-      word), N must be the number of helpers.
+        list) must occur somewhere in FILL/pins.json, which make-pins.py
+        computes from the fill's real inputs. That is weaker than the
+        first rule: it does not show that the digest is the value for the
+        right file, only that it is a pin of this fill.
+      A digest counts in either letter case and is compared as written:
+      the helpers compare with hexdigest(), which is lower case, so an
+      upper-case pin is a finding. FILL/sh itself must be a directory,
+      not a link. If FILL/run-sheet.md says "the N sh/* helpers" (digits
+      or a number word, with or without backticks), N must be the number
+      of helpers.
+      Not seen at all: pins that a helper loads from another file of the
+      fill at run time, and a digest that is put together outside the
+      tuple, call or dict it is used in (`A = "0dde" + REST`).
   refresh FILL
       Rewrite each path-bound pin that differs to the SHA256 of its file.
       All or nothing: any other problem with a path-bound pin (a missing
-      file, a path outside FILL) refuses and writes nothing. The fill
-      must then recompute hpin and pins.json, because the helper changed.
+      file, a path outside FILL, a digest that occurs twice in its helper)
+      refuses and writes nothing. Every new helper is written to a
+      temporary file first; if a replace then fails, the helpers already
+      replaced are put back. The fill must then recompute hpin and
+      pins.json, because the helper changed.
   requests FILL PLAN
       Dry run of FILL/sh/p10-requests.py as Phase 8 runs it, on a checked
       batch plan with filled mount IDs (the fill's
       controller/batch-plan.SYNTHETIC-shapecheck.json), into a scratch
       directory that is removed afterwards. The helper must exit 0 and
-      write exactly lock-m0.json, lock-m1-t8.json and pod-request.json,
-      with the plan's mount IDs. Nothing is written into FILL.
+      write exactly lock-m0.json, lock-m1-t8.json and pod-request.json.
+      The mount IDs are read from PLAN here, not taken from the helper:
+      its report and all three files must carry them. The helper runs
+      with the scratch directory as its working directory and only PATH
+      and LC_ALL in its environment, so a relative path it writes lands
+      in the scratch directory and is a finding.
 
 Nothing is contacted. Exit 0 if clean, 1 with one line per finding on
-stdout, 2 on usage or an input that cannot be read.
+stdout, 2 on usage or an input that cannot be read or is not what it
+must be (FILL/sh a link).
 docs/lab/Run-sheet-passes.md says where the fill and the sheet run it.
 """
 import ast
@@ -55,9 +73,11 @@ import sys
 import tempfile
 
 USAGE = "Usage: fill-helper-pins.py check FILL | refresh FILL | requests FILL PLAN"
-DIGEST = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+DIGEST = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
 HPIN_ROW = re.compile(r"^([0-9a-f]{64})  \$D/sh/(\S+)$", re.M)
-SHEET_COUNT = re.compile(r"\bthe ([a-z-]+|[0-9]+) sh/\* helpers")
+SHEET_COUNT = re.compile(r"\bthe ([a-z-]+|[0-9]+) `?sh/\*`? helpers")
+# The helper's dry-run environment: nothing of the caller's but a default PATH.
+DRY_ENV = {"PATH": os.defpath, "LC_ALL": "C"}
 MAX_HELPER = 1 << 20
 MAX_PINNED = 1 << 26
 DRY_RUN_SECONDS = 60
@@ -112,17 +132,28 @@ def fold(node, names):
     return None
 
 
+def groups(node):
+    """The expressions a node writes side by side: a tuple's, list's or call's items, each dict pair."""
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return [node.elts]
+    if isinstance(node, ast.Call):
+        return [node.args]
+    if isinstance(node, ast.Dict):
+        return [[key, value] for key, value in zip(node.keys, node.values) if key is not None]
+    return []
+
+
 def bound_pins(tree):
     """(line, digest, path) for each digest written next to exactly one absolute path."""
     names = module_strings(tree)
     found = []
     for node in ast.walk(tree):
-        parts = node.elts if isinstance(node, (ast.Tuple, ast.List)) else node.args if isinstance(node, ast.Call) else []
-        values = [(part, fold(part, names)) for part in parts]
-        digests = [(part.lineno, value) for part, value in values if value and DIGEST.fullmatch(value)]
-        paths = [value for _, value in values if value and value.startswith("/")]
-        if len(digests) == 1 and len(paths) == 1:
-            found.append(digests[0] + (paths[0],))
+        for parts in groups(node):
+            values = [(part, fold(part, names)) for part in parts]
+            digests = [(part.lineno, value) for part, value in values if value and DIGEST.fullmatch(value)]
+            paths = [value for _, value in values if value and value.startswith("/")]
+            if len(digests) == 1 and len(paths) == 1:
+                found.append(digests[0] + (paths[0],))
     return found
 
 
@@ -211,6 +242,9 @@ def survey(fill):
     """(findings, helper count, pin count, {helper: [(old, new)]}) for the whole fill."""
     directory = os.path.join(fill, "sh")
     try:
+        # lstat: a linked sh/ would have check read, and refresh rewrite, helpers outside the fill.
+        if not stat.S_ISDIR(os.lstat(directory).st_mode):
+            raise Unusable("sh is not a directory of the fill (a link?): %s" % directory)
         names = sorted(os.listdir(directory))
     except OSError as error:
         raise Unusable("cannot list %s: %s" % (directory, error))
@@ -238,18 +272,46 @@ def check(fill):
     return 1 if findings else 0
 
 
-def replace_file(path, text):
-    """Write text over path through a new file in the same directory, keeping the mode."""
+def stage(path, text):
+    """Write text to a new file next to path, with path's mode; returns the new file's name."""
     mode = stat.S_IMODE(os.lstat(path).st_mode)
     fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".fill-helper-pins.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(text)
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
     except BaseException:
         os.unlink(temporary)
         raise
+    return temporary
+
+
+def write_all(fill, edits):
+    """Replace every helper in edits, or none: the error text if a write failed, else None.
+
+    All new files are staged first, so a full disk shows before any helper
+    changes. If a replace still fails, the helpers already replaced get
+    their old text back; a failure of that step is not caught.
+    """
+    originals, staged, done = {}, {}, []
+    try:
+        for name, text in edits.items():
+            path = os.path.join(fill, name)
+            with open(path, encoding="utf-8") as stream:
+                originals[name] = stream.read()
+            staged[name] = stage(path, text)
+        for name in edits:
+            os.replace(staged[name], os.path.join(fill, name))
+            del staged[name]
+            done.append(name)
+    except OSError as error:
+        for temporary in staged.values():
+            os.unlink(temporary)
+        for name in done:
+            path = os.path.join(fill, name)
+            os.replace(stage(path, originals[name]), path)
+        return str(error)
+    return None
 
 
 def refresh(fill):
@@ -272,8 +334,10 @@ def refresh(fill):
         check(fill)
         print("\n".join(refused + ["fill-helper-pins: refresh refused, nothing written"]))
         return 1
-    for name, text in edits.items():
-        replace_file(os.path.join(fill, name), text)
+    error = write_all(fill, edits)
+    if error:
+        print("fill-helper-pins: refresh failed (%s); the helpers were put back, nothing changed" % error)
+        return 1
     print("fill-helper-pins: refreshed %d helpers; recompute hpin and pins.json" % len(edits) if edits
           else "fill-helper-pins: nothing to refresh")
     return 0
@@ -299,24 +363,50 @@ def request_problems(scratch, plan_ids):
     return problems
 
 
+def plan_mount_ids(raw):
+    """[m0, m1] as PLAN's requests have them (all alike, two positive ints), else None.
+
+    Read here, from the plan, as Phase 8 has them: the helper under test
+    must not be the source of the IDs that check it (review round 1).
+    """
+    try:
+        seen = {json.dumps([mount["mount_id"] for mount in request["mounts"]])
+                for request in json.loads(raw)["requests"]}
+    except (ValueError, KeyError, TypeError):
+        return None
+    ids = json.loads(seen.pop()) if len(seen) == 1 else []
+    return ids if len(ids) == 2 and all(type(value) is int and value > 0 for value in ids) else None
+
+
+def judge_dry_run(result, scratch, plan_ids):
+    """The problems of one finished helper run: its exit, its report and its files against the plan."""
+    if result.returncode != 0:
+        return ["refused (exit %d): %s" % (result.returncode, result.stderr.strip()[:2000])]
+    if plan_ids is None:
+        return ["PLAN does not hold two filled positive mount IDs, alike in every request"]
+    report = json.loads(result.stdout)
+    problems = request_problems(scratch, plan_ids)
+    if [report.get("m0_mount_id"), report.get("m1_mount_id")] != plan_ids:
+        problems.append("the helper's report does not carry the plan's mount IDs %s" % plan_ids)
+    return problems
+
+
 def requests(fill, plan):
     """Run sh/p10-requests.py on PLAN into a scratch directory, as Phase 8 block 4 does."""
-    helper = os.path.join(fill, "sh", "p10-requests.py")
+    helper, plan = os.path.join(fill, "sh", "p10-requests.py"), os.path.abspath(plan)
     raw = read_regular(plan, MAX_PINNED)
     if raw is None or read_regular(helper, MAX_HELPER) is None:
         raise Unusable("need a regular %s and plan %s" % (helper, plan))
+    ids = plan_mount_ids(raw)
     scratch = tempfile.mkdtemp(prefix="fill-helper-pins-requests-")
     try:
+        # cwd and env: whatever the helper writes by a relative path stays in the scratch directory.
         result = subprocess.run([sys.executable, "-I", "-B", helper, plan, sha256(raw), DRY_MANIFEST, scratch],
-                                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=DRY_RUN_SECONDS)
-        if result.returncode != 0:
-            print("sh/p10-requests.py refused (exit %d): %s" % (result.returncode, result.stderr.strip()[:2000]))
-            return 1
-        report = json.loads(result.stdout)
-        ids = [report.get("m0_mount_id"), report.get("m1_mount_id")]
-        problems = request_problems(scratch, ids)
+                                cwd=scratch, env=DRY_ENV, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=DRY_RUN_SECONDS)
+        problems = judge_dry_run(result, scratch, ids)
     except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as error:
-        problems = ["the dry run of sh/p10-requests.py could not be judged: %s" % error]
+        problems = ["the dry run could not be judged: %s" % error]
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if problems:

@@ -26,8 +26,16 @@
 #   - an eBPF program whose name does not start with sd_ (systemd's:
 #     sd_devices, sd_fw_egress, sd_fw_ingress; 15 at the 2026-12-11 facts),
 #     or that has no name;
-#   - a listing that failed or a missing bpftool: what could not be listed
-#     was not checked.
+#   - a listing that failed, a missing bpftool, no readable /proc/PID/cwd at
+#     all, or bpftool output without any "ID: TYPE" program line (empty, or
+#     another format): what could not be listed was not checked.
+#
+# NOT YET RUN ON ROCKY. So far it has only run against stand-ins for pgrep,
+# ip and bpftool and a fixture /proc tree (test_rocky_iormesh_check.py).
+# Untested until the next run's Phase 0: the real `bpftool prog list`
+# format, `pgrep -af` leaving out the ssh'd `bash -s`, /proc/PID/cwd of
+# kernel threads, and `ip netns list`. A false finding there stops before
+# the GO, which is the safe side; read the output before trusting "clean".
 # An existing /opt/iormesh-* directory alone is recorded and is no finding
 # (r30: /opt/iormesh-zw4 stayed between series). Processes in another
 # network namespace than PID 1's are recorded too, not judged: systemd
@@ -82,17 +90,23 @@ check_command_lines() {
 }
 
 check_process_paths() {
-    local proc link target hit=0
+    local proc link target hit=0 read_cwd=0
     for proc in "$root"/proc/[0-9]*; do
         for link in cwd exe; do
             target=$(readlink "$proc/$link" 2>/dev/null) || continue
+            [ "$link" != cwd ] || read_cwd=$((read_cwd + 1))
             if is_iormesh_path "$target"; then
                 hit=1
                 finding "process ${proc##*/} has its $link at $target"
             fi
         done
     done
-    [ "$hit" -ne 0 ] || echo no-process-in-an-iormesh-directory
+    # Fail closed: with no readable entry (no /proc, not root) nothing was checked.
+    if [ "$read_cwd" -eq 0 ]; then
+        finding "no /proc/PID/cwd could be read: process directories not checked"
+    elif [ "$hit" -eq 0 ]; then
+        echo "no-process-in-an-iormesh-directory ($read_cwd processes read)"
+    fi
 }
 
 check_netns() {
@@ -126,6 +140,12 @@ check_bpf() {
     fi
     # "ID: TYPE  name NAME  tag …" per program; a program may have no name.
     programs=$(printf '%s\n' "$list" | awk '/^[0-9]+:/ { name = "(unnamed)"; for (i = 3; i < NF; i++) if ($i == "name") name = $(i + 1); print $2, name }')
+    # Fail closed: Rocky always has systemd's programs (15 at the facts), so
+    # no program line means the output was empty or in another format.
+    if [ -z "$programs" ]; then
+        finding "bpftool listed no program line: eBPF programs not checked"
+        return
+    fi
     foreign=$(printf '%s\n' "$programs" | grep -v -e ' sd_' -e '^$')
     printf '%s\n' "$programs" | grep . | sort | uniq -c
     if [ -n "$foreign" ]; then

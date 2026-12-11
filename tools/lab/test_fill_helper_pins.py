@@ -104,9 +104,19 @@ class FillCase(unittest.TestCase):
                 "extra": list(extra)}
         (self.d / "pins.json").write_text(json.dumps(pins, indent=1) + "\n")
 
-    def tool(self, *args):
-        return subprocess.run([sys.executable, "-I", "-B", str(TOOL)] + [str(a) for a in args],
+    def tool(self, *args, cwd=None):
+        return subprocess.run([sys.executable, "-I", "-B", str(TOOL)] + [str(a) for a in args], cwd=cwd,
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=SECONDS)
+
+    def edit_helper(self, *pairs):
+        """Exact edits to the fill's p10-requests.py, each matching once; hpin and pins.json follow."""
+        helper = self.d / HELPER
+        text = helper.read_text()
+        for old, new in pairs:
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        helper.write_text(text)
+        self.write_pins()
 
     def assert_clean(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -260,7 +270,9 @@ class Check(FillCase):
         sheet.write_text("hpin()  { …sha256sum -c of the signer and the twenty-four sh/* helpers… }\n")
         self.assert_finding(self.tool("check", self.d),
                             "run-sheet.md:1: says twenty-four sh/* helpers, the fill has 1")
-        for good in ("the one sh/* helpers", "the 1 sh/* helpers", "no count here"):
+        sheet.write_text("`hpin` checks the 25 `sh/*` helpers\n")
+        self.assert_finding(self.tool("check", self.d), "run-sheet.md:1: says 25 sh/* helpers, the fill has 1")
+        for good in ("the one sh/* helpers", "the 1 sh/* helpers", "the 1 `sh/*` helpers", "no count here"):
             sheet.write_text(good + "\n")
             self.assert_clean(self.tool("check", self.d))
 
@@ -269,6 +281,45 @@ class Check(FillCase):
         before = self.tree()
         self.tool("check", self.d)
         self.assertEqual(self.tree(), before)
+
+    def dict_table(self, digests):
+        """p10-requests.py's table written as a dict from path to digest."""
+        rows = ",\n".join('    D + "/%s": "%s"' % row for row in zip(TEMPLATES, digests))
+        (self.d / "sh/p10-dict.py").write_text('D = "%s"\nPINS = {\n%s,\n}\n' % (self.d, rows))
+        self.write_pins()
+
+    def test_dict_table_is_path_bound(self):
+        """Review round 1: two templates' digests swapped are both still pins.json values."""
+        self.make_fill(fresh=True)
+        self.dict_table(R30_PINS)
+        self.assert_clean(self.tool("check", self.d))
+        self.dict_table((R30_PINS[1], R30_PINS[0], R30_PINS[2]))
+        self.assert_finding(self.tool("check", self.d),
+                            "sh/p10-dict.py:3: pin %s differs from %s (%s)" % (R30_PINS[1], TEMPLATES[0], R30_PINS[0]),
+                            "2 findings")
+
+    def test_uppercase_pin(self):
+        """The helper compares with hexdigest(), which is lower case: an upper-case pin would refuse in the window."""
+        self.make_fill(fresh=True)
+        self.edit_helper((R30_PINS[0], R30_PINS[0].upper()))
+        self.assert_finding(self.tool("check", self.d), "pin %s differs from %s" % (R30_PINS[0].upper(), TEMPLATES[0]))
+        (self.d / "sh/loose.sh").write_text("echo %s\n" % R30_PINS[1].upper())
+        self.write_pins()
+        self.assert_finding(self.tool("check", self.d), "sh/loose.sh:1: digest %s is not a value" % R30_PINS[1].upper())
+
+    def test_sh_is_a_link(self):
+        """A linked sh/ would let check read, and refresh rewrite, helpers outside the fill."""
+        self.make_fill()
+        outside = self.base / "outside-sh"
+        (self.d / "sh").rename(outside)
+        (self.d / "sh").symlink_to(outside)
+        before = sha(outside / "p10-requests.py")
+        for command in ("check", "refresh"):
+            with self.subTest(command=command):
+                result = self.tool(command, self.d)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("sh is not a directory of the fill", result.stderr)
+        self.assertEqual(sha(outside / "p10-requests.py"), before)
 
     def test_usage(self):
         self.make_fill(fresh=True)
@@ -314,6 +365,52 @@ class Refresh(FillCase):
         self.assertEqual(self.tree(), before)
 
 
+class RefreshWrites(FillCase):
+    """Refusals and write failures of refresh (review round 1); the tool is loaded as a module here."""
+
+    def second_helper(self):
+        """Another helper with one stale path-bound pin, so refresh has two files to write."""
+        (self.d / "sh/p10-second.py").write_text('PIN = ("%s/%s", "%s")\n' % (self.d, TEMPLATES[0], R29_PINS[0]))
+        self.write_pins()
+
+    def test_pin_that_occurs_twice_is_not_rewritten(self):
+        """refresh replaces text: a stale digest that the helper also quotes elsewhere is ambiguous."""
+        self.make_fill()
+        helper = self.d / HELPER
+        helper.write_text(helper.read_text() + "# was %s in zq3-r29\n" % R29_PINS[0])
+        self.write_pins()
+        before = self.tree()
+        self.assert_finding(self.tool("refresh", self.d), "cannot be refreshed", "occurs 2 times", "nothing written")
+        self.assertEqual(self.tree(), before)
+
+    def test_failed_second_write_restores_the_first(self):
+        import contextlib
+        import importlib.util
+        import io
+        from unittest import mock
+        self.make_fill()
+        self.second_helper()
+        before = self.tree()
+        spec = importlib.util.spec_from_file_location("fill_helper_pins", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        real, calls = os.replace, []
+
+        def replace(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            return real(source, target)
+
+        output = io.StringIO()
+        with mock.patch.object(module.os, "replace", replace), contextlib.redirect_stdout(output):
+            status = module.refresh(str(self.d))
+        self.assertEqual(status, 1, output.getvalue())
+        self.assertIn("nothing changed", output.getvalue())
+        self.assertGreaterEqual(len(calls), 3, "the first helper was not put back")
+        self.assertEqual(self.tree(), before)
+
+
 class Requests(FillCase):
     """The dry run: the helper itself, on the fill's synthetic plan, before the window."""
 
@@ -345,9 +442,56 @@ class Requests(FillCase):
     def test_helper_that_writes_too_little(self):
         """A helper that exits 0 without the pod request is not a pass."""
         self.make_fill(fresh=True)
-        helper = self.d / HELPER
-        helper.write_text(helper.read_text().replace('if manifest != "skip":', "if False:"))
-        self.assert_finding(self.tool("requests", self.d, self.d / PLAN), "pod-request.json")
+        self.edit_helper(('if manifest != "skip":', "if False:"))
+        self.assert_finding(self.tool("requests", self.d, self.d / PLAN), "pod-request.json was not written")
+
+    # The +100 helper (review round 1): the IDs come from PLAN, never from the helper's own report.
+    PLUS_100 = {"lock files": ("return dict(template, mount_id=mount_id)", "return dict(template, mount_id=mount_id + 100)"),
+                "pod file": ('m0={"mount_id": m0[2], "tag": m0[1]}', 'm0={"mount_id": m0[2] + 100, "tag": m0[1]}'),
+                "report": ('"m0_mount_id": m0[2], "m1_mount_id": m1[2]', '"m0_mount_id": m0[2] + 100, "m1_mount_id": m1[2] + 100')}
+
+    def test_helper_that_adds_100_to_every_mount_id(self):
+        """Files and report agree with each other and not with the plan (1 and 2): not a pass."""
+        self.make_fill(fresh=True)
+        self.edit_helper(*self.PLUS_100.values())
+        result = self.tool("requests", self.d, self.d / PLAN)
+        self.assert_finding(result, "do not carry the plan's mount IDs [1, 2]")
+        self.assertNotIn('"pass": true', result.stdout)
+
+    def test_each_wrong_mount_id_alone(self):
+        for where, pair in self.PLUS_100.items():
+            with self.subTest(where=where):
+                shutil.rmtree(self.d, ignore_errors=True)
+                self.make_fill(fresh=True)
+                self.edit_helper(pair)
+                self.assert_finding(self.tool("requests", self.d, self.d / PLAN), "the plan's mount IDs [1, 2]")
+
+    def test_wrong_manifest_digest_in_the_pod_request(self):
+        self.make_fill(fresh=True)
+        self.edit_helper(("rootfs_manifest_sha256=manifest)", 'rootfs_manifest_sha256="0" * 64)'))
+        self.assert_finding(self.tool("requests", self.d, self.d / PLAN), "does not carry the manifest digest")
+
+    def test_unexpected_output(self):
+        self.make_fill(fresh=True)
+        self.edit_helper(("    print(json.dumps({\"written\"", "    write_new(os.path.join(out, \"extra.json\"), {})\n"
+                          "    print(json.dumps({\"written\""))
+        self.assert_finding(self.tool("requests", self.d, self.d / PLAN), "unexpected output extra.json")
+
+    def test_helper_writing_a_relative_path_cannot_reach_the_fill(self):
+        """The helper runs in the scratch directory, whatever directory the tool was started in."""
+        self.make_fill(fresh=True)
+        self.edit_helper(("    print(json.dumps({\"written\"", "    open(\"stray.txt\", \"w\").close()\n"
+                          "    print(json.dumps({\"written\""))
+        before = self.tree()
+        result = self.tool("requests", self.d, PLAN, cwd=self.d)
+        self.assert_finding(result, "unexpected output stray.txt")
+        self.assertEqual(self.tree(), before)
+
+    def test_helper_gets_a_minimal_environment(self):
+        self.make_fill(fresh=True)
+        self.edit_helper(("    print(json.dumps({\"written\"", "    assert sorted(os.environ) == [\"LC_ALL\", \"PATH\"], sorted(os.environ)\n"
+                          "    print(json.dumps({\"written\""))
+        self.assert_clean(self.tool("requests", self.d, self.d / PLAN))
 
     def test_missing_plan_or_helper(self):
         self.make_fill(fresh=True)

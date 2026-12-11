@@ -128,6 +128,19 @@ class IormeshCheck(unittest.TestCase):
                 self.assert_finding(text)
                 (self.stubs / (name + ".rc")).write_text("1\n" if name == "pgrep" else "0\n")
 
+    def test_no_readable_process_is_a_finding(self):
+        """Review round 1: an empty or unreadable /proc must not read as 'no process there'."""
+        shutil.rmtree(self.root / "proc")
+        (self.root / "proc").mkdir()
+        self.assert_finding("no /proc/PID/cwd could be read")
+
+    def test_bpftool_output_without_program_lines_is_a_finding(self):
+        """Review round 1: exit 0 with nothing, or with another format, is a failed listing, not zero programs."""
+        for text in ("", '[{"id":12,"type":"cgroup_device","name":"sd_devices"}]\n'):
+            with self.subTest(text=text):
+                (self.stubs / "bpftool.out").write_text(text)
+                self.assert_finding("bpftool listed no program line")
+
     def test_no_bpftool(self):
         """PATH holds the stand-ins and links to the few tools the script and they need, and no bpftool."""
         (self.bin / "bpftool").unlink()
