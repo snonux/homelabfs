@@ -66,12 +66,13 @@ Last updated 2026-12-11.
   a term for the view-family rows in the controller's `LedgerBytes` floor (the
   host bounds them at 4096 per session since uv4, but the example spec's host
   budget lacks the 60 MiB the term costs; see
-  [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), view
-  operations of exited
-  processes being answered Stale after credential pruning, and the guest
-  jiffies running at roughly 75% of nominal under bhyve (HZ=250), which makes
-  guest deadlines outlast host bounds; lifting the per-session view-family cap
-  needs Paul's decision first.
+  [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), and the
+  guest jiffies running at roughly 75% of nominal under bhyve (HZ=250), which
+  makes guest deadlines outlast host bounds. Lifting the per-session
+  view-family cap (2048 lease-taking processes per session) has a design
+  awaiting Paul's approval:
+  [vv4 host-side family retirement](docs/design/vv4-family-retirement.md)
+  (design only, nothing implemented).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.
