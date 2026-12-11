@@ -395,14 +395,16 @@ hand.
   of "helpers that carry facts" names seven helpers and leaves
   `p10-requests.py` out, so that helper got only the common renames.
 - The order made a computed pin impossible at that point anyway: the r30
-  helpers were written at 11:50Z, and `derive-templates.py` wrote the
-  three r30 templates at 12:35Z (file times, 12:50 and 13:35 local).
+  helpers were written at 10:50Z, and `derive-templates.py` wrote the
+  three r30 templates at 11:35Z (file times, 12:50 and 13:35 local,
+  UTC+2).
 
 **Why the fill-time checks did not catch it.**
 
 - No fill-time test runs `p10-requests.py`. The fill's helper tests
   (`scratch/helper-tests.sh`) run `p4-observer.py`, `p11-fence.py`,
-  `recalls.py`, `p9-ready.py`, `p10-admission.py` and `p5-recheck.py` on
+  `recalls.py`, `p9-ready.py`, `p10-admission.py`, `p5-recheck.py` and
+  `p5-estimate.py` on
   zq3-r29's real records. `p10-requests.py` is not among them, and none
   of the fill's other test scripts names it. The same was true of the r29
   fill; there the helper was right because the pins were computed.
