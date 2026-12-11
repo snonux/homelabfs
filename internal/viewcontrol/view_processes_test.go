@@ -26,7 +26,8 @@ func (h holderRows) ticket(scope guestbridge.Context, process string, number, fl
 	request := guestbridge.Ticket{Anchor: uid(120).String(), Nonce: digest(process), Number: number, Credentials: credentials}
 	key, familyKey := ticketKeys(scope, request)
 	c.state.Tickets[key] = ticketState{Scope: scope, Request: request, Operation: "VIEW_ACQUIRE"}
-	c.state.Families[familyKey] = family{High: number, Floor: floor, Scope: &scope}
+	// validateLedger needs Floor <= High and High >= every ticket number.
+	c.state.Families[familyKey] = family{High: max(number, floor), Floor: floor, Scope: &scope}
 	return process
 }
 
@@ -35,32 +36,42 @@ func (h holderRows) reservation(scope guestbridge.Context, process, status strin
 	c := h.r.controller
 	credentials := h.r.credentials[0]
 	credentials.Process = process
-	id := digest("nx4 reservation " + process)
-	c.state.Reservations[id] = reservationState{Status: status, Reservation: guestbridge.DirtyReservation{ID: id, Scope: scope, Credentials: credentials}}
+	// validateLedger keys a reservation by its ID, which is its objectID.
+	reservation := guestbridge.DirtyReservation{Scope: scope, Credentials: credentials}
+	reservation.ID = objectID(reservation)
+	c.state.Reservations[reservation.ID] = reservationState{Status: status, Reservation: reservation}
 	return process
 }
 
 // TestViewProcessesListsOnlyOpenViewStateOfTheScope: an unretired ticket and
-// a reservation that is not CLOSED list their process; a ticket at or below
-// its family's floor, a CLOSED reservation, and rows of another session do
-// not.
+// a reservation in any status but CLOSED (every status the controller
+// writes) list their process; a ticket at or below its family's floor, a
+// CLOSED reservation, and rows of another session do not. The fixture must
+// pass validateLedger, so it stays a ledger the controller could reopen.
 func TestViewProcessesListsOnlyOpenViewStateOfTheScope(t *testing.T) {
-	r := newRig(t)
+	// Seven reservation rows need more than the rig's default of four.
+	r := newRig(t, func(c *Config) { c.Authorization.Enrollment.Bounds.Reservations = 8 })
 	scope, other := r.scopes[0], r.scopes[1]
 	h := holderRows{r}
 	c := r.controller
 	c.mu.Lock()
 	want := map[string]bool{
-		h.ticket(scope, "unretired", 3, 2):            true,
-		h.ticket(scope, "at-floor", 2, 2):             false,
-		h.ticket(scope, "below-floor", 1, 2):          false,
-		h.reservation(scope, "reserved", "RESERVED"):  true,
-		h.reservation(scope, "frozen", "FROZEN"):      true,
-		h.reservation(scope, "closed", "CLOSED"):      false,
-		h.ticket(other, "other-ticket", 3, 2):         false,
-		h.reservation(other, "other-res", "RESERVED"): false,
+		h.ticket(scope, "unretired", 3, 2):                       true,
+		h.ticket(scope, "at-floor", 2, 2):                        false,
+		h.ticket(scope, "below-floor", 1, 2):                     false,
+		h.reservation(scope, "reserved", "RESERVED"):             true,
+		h.reservation(scope, "frozen", "FROZEN"):                 true,
+		h.reservation(scope, "reserving", "RESERVING"):           true,
+		h.reservation(scope, "frozen-pending", "FROZEN_PENDING"): true,
+		h.reservation(scope, "cancelling", "CANCELLING"):         true,
+		h.reservation(scope, "closed", "CLOSED"):                 false,
+		h.ticket(other, "other-ticket", 3, 2):                    false,
+		h.reservation(other, "other-res", "RESERVED"):            false,
 	}
-	err := c.save()
+	err := c.validateLedger()
+	if err == nil {
+		err = c.save()
+	}
 	c.mu.Unlock()
 	must(t, err)
 
