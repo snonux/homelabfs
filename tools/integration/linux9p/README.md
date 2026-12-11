@@ -5932,3 +5932,116 @@ a one-line change.
 this series. No sweep, kernel build or Go run: the series and the Go code
 are unchanged. No lab run.
 
+## An exited lease holder's view operations after its exit retired (`tv4`)
+
+rv4 noted, without checking, that the rt4 credential prune looks at claims
+and earmarks only. **tv4 confirmed the defect and fixed it on the host. The
+kernel series is unchanged.**
+
+**The case.** The guest sends a lease's VIEW_RELEASE with the credentials
+of the process that acquired it (`hfs_lease_release_locked`: the lease
+stores its issuer and its release ticket is of the issuer's family), and a
+family's VIEW_RETIRE with that family's credentials. Both come from the
+mount's cleanup worker, so they can follow the process's PROCESS_EXIT, and
+the worker sends the claim RETIRE first (`hfs_retire`, then
+`hfs_view_retire`, in `hfs_mmap_cleanup` and `hfs_retire_shared`). A
+process that held a lease but no PATH or DESCRIPTION grant of its own (it
+worked on an inherited descriptor, or the lease came from a page fault) had
+nothing that kept its credential rows:
+
+1. PROCESS_EXIT is answered. The host marks the process exited.
+2. A claim RETIRE covers the exit. The provider drops the process's
+   credential rows (rt4).
+3. The process's VIEW_RELEASE or VIEW_RETIRE arrives. The bridge admits an
+   exited process's view operations only against a retained row
+   (`view_response.go`, `admitCredentials`) and refused `Stale`.
+
+**Red first** (`internal/controlledruntime`,
+`TestExitedLeaseHolderViewOpsAfterCredentialPrune`, the recall workload
+model on the assembled runtime): after step 2 the holder had 0 rows, and
+its VIEW_RELEASE failed (`mapped response unavailable: IO`; a temporary
+print showed `Stale` from the bridge's credential check).
+
+**What the host did with the refusal.** The lease stayed active, so the
+holder's acquisition ticket could not retire (BLOCKED for any retry), both
+tickets kept their `Identities` charge, and the two families never reached
+`Floor == High`.
+
+**How the guest maps it** (read from patches 0003 and 0004, not run). The
+refusal is not a reply: the bridge's error makes the transport cell
+`blocked` (`recordExecuteFailure`), and the guest's FETCH gets an exporter
+ERROR instead of a frame.
+
+- `hfs_control_request` takes its `fault` path for every failed exchange
+  that is not an ALLOCATE: it **blocks the session** (`uncertain control
+  result`) and keeps the command on `session->uncertain`. The errno is
+  `-EPROTO`: the transport's read of a blocked cell fails with IO (seen in
+  the Go test), the exporter sends every errno it does not name as ERROR
+  INVALID (`_error_reason`, `lib9p/src/hfs9p.c`), and `hfs_bridge_error`
+  maps that to `-EPROTO` (oc4). The `Stale` itself never reaches the guest.
+- VIEW_RELEASE: `hfs_view_exchange_send` marks the release ticket
+  uncertain and returns the error. `hfs_lease_release` leaves the lease
+  unreleased, and the cleanup packet fails (`hfs_mmap_fail`,
+  `control->error`): every later cleanup of the mount returns at once, so
+  no further RETIRE or VIEW_RETIRE is sent from there.
+- VIEW_RETIRE: `hfs_view_retire_send` returns the error,
+  `hfs_view_retire_family` keeps the cut for a retry, and
+  `hfs_view_retire_mode` **ends the round at the first error**
+  (`for (...; index < nr_families && !err; ...)`), so the families after
+  it are not offered in that round. The round still reaps idle families
+  (ct4) and returns the error.
+- Both operations are exempt from the block (`hfs_after_block_operation`),
+  so a later round sends the same request again and gets the same refusal.
+- ct4's reap needs `Floor == High` on the guest side; a family whose
+  VIEW_RETIRE never answers RETIRED keeps its slot.
+
+So one such process blocked its mount. That matches the guest's rule (an
+unanswerable control exchange is uncertain), and no guest change can turn a
+missing answer into a safe one. The fix is therefore on the host only.
+
+**Fix** (`internal/controlledvalidation/process_credentials.go`,
+`viewBusy`; `internal/viewcontrol/view_processes.go`). A process counts as
+busy for the prune while the view controller lists it: an unretired view
+ticket in the session, or a reservation that is not closed. An active lease
+needs no clause, because its holder's GRANTED ticket cannot retire while
+the lease is active. The provider asks the controller in the RETIRE
+transaction, at most once, and only when some exited process would
+otherwise be recycled. The controller reads its committed ledger without a
+lock (as `CheckFrozenBinding` does). If it cannot answer, every process
+counts as busy for that RETIRE.
+
+**When the rows go.** At the first claim RETIRE of the session that
+advances a floor after the process's last view ticket retired. The
+VIEW_RETIRE itself does not drop them: the rows live in the provider's
+snapshot, which only a claim RETIRE rewrites. A session that stops sending
+claims keeps them, and also admits nothing new.
+
+**Tests.**
+
+- `controlledruntime`, `TestExitedLeaseHolderViewOpsAfterCredentialPrune`:
+  the holder keeps its row through the RETIRE of its exit; its VIEW_RELEASE
+  is RELEASED and both VIEW_RETIREs RETIRED at floor 1; the next claim
+  RETIRE drops the row. Negative: a process without view state that exits
+  beside it is recycled by the RETIRE of its exit, as before.
+- `controlledvalidation`, `TestExitedCredentialsKeptWhileViewState` (a
+  fixed controller answer): kept while listed, dropped at the first RETIRE
+  after; a controller error keeps every exited process's rows; the
+  controller is not asked by a RETIRE with no exited process.
+
+**Gaps.**
+
+- A replay of a family's last VIEW_RETIRE after the rows are gone is
+  refused `Stale` (the claim RETIRE has `retirementCredentials` for that,
+  8u4; the view path has no such case). The guest sends a VIEW_RETIRE again
+  only when it has no answer, and the transport answers a repeated cell
+  from its stored reply, so this needs a lost protected reply. Not tested.
+- The controller's answer is its committed ledger. A view ticket admitted
+  for a live process whose write is not committed when the RETIRE of that
+  process's exit runs would be missed. The bridge refuses an exited
+  process's VIEW_ACQUIRE, VIEW_RENEW and DIRTY_RESERVE, and the exit and
+  its RETIRE each need their own answered exchanges after the acquisition,
+  so no order was found that reaches this. Not tested.
+- Nothing in the harnesses of this directory has a host that admits a
+  second process's credentials (rv4, point 6), so no guest-side test sends
+  this order. No lab run.
+

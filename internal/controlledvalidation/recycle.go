@@ -2,6 +2,7 @@ package controlledvalidation
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 
@@ -157,11 +158,12 @@ func (p *Provider) releaseCredit(tx *bolt.Tx, name string, amount uint64) error 
 // pruneRetiredSnapshot drops the bridge snapshot's grant tombstones that the
 // retired claims released (guestbridge.PruneRetiredGrants gives the rule and
 // why it is replay-safe) and the credential rows of exited processes that
-// nothing can use any more (rt4, process_credentials.go), rewriting the owner
+// nothing can use any more (rt4 and tv4, process_credentials.go; ctx is for
+// the view controller's answer there), rewriting the owner
 // entry and the protected snapshot together as CleanupReaddir does. Pruning
 // only reclaims space: if the owner does not match the protected snapshot,
 // or the snapshot does not decode, it is skipped.
-func (p *Provider) pruneRetiredSnapshot(tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, floor uint64) error {
+func (p *Provider) pruneRetiredSnapshot(ctx context.Context, tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, floor uint64) error {
 	bridge := p.bucket(tx, "bridge")
 	snapshot := bridge.Get([]byte(scope.Session))
 	ownerKey := bridge.Get([]byte(scope.Session + "/owner"))
@@ -173,7 +175,7 @@ func (p *Provider) pruneRetiredSnapshot(tx *bolt.Tx, scope guestbridge.Context, 
 	if ownerRaw == nil || json.Unmarshal(ownerRaw, &owner) != nil || owner.Status != "TERMINAL" || !bytes.Equal(owner.BridgeState, snapshot) {
 		return nil
 	}
-	updated, pruned, err := p.pruneSnapshot(tx, scope, claim, floor, snapshot)
+	updated, pruned, err := p.pruneSnapshot(ctx, tx, scope, claim, floor, snapshot)
 	if err != nil || !pruned {
 		return err
 	}
