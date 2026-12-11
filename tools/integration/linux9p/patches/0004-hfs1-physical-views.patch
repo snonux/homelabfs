@@ -2646,7 +2646,7 @@ diff --git a/fs/9p/hfs_lease.c b/fs/9p/hfs_lease.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.c
-@@ -0,0 +1,2738 @@
+@@ -0,0 +1,2743 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Exact bridge1.1 ticket/lease transport; no physical or source-proof defaults. */
 +#include <linux/slab.h>
@@ -3276,7 +3276,10 @@ new file mode 100644
 + * returns before teardown (design 3.7: conservative). Captured credentials
 + * always have a record while a family can be created for them: the record
 + * outlives its families (hfs_process_exit_work), and an exited process gets
-+ * no new capture. Only fixtures' credentials have none.
++ * no new capture. So only fixtures' credentials have none, and that holds
++ * only while every hfs_view_ticket_prepare caller passes credentials it
++ * has just captured (hfs_capture): a caller that kept credentials past
++ * their process's record would create a family whose place never returns.
 + */
 +static void hfs_view_family_link(struct hfs_session *session, struct hfs_view_family *family)
 +{
@@ -4700,7 +4703,9 @@ new file mode 100644
 + * - This is the only hfs_control call with "VIEW_RETIRE". Its only caller is
 + *   hfs_view_retire_family, called only by hfs_view_retire_mode, which holds
 + *   session->retirement from before its first family to after its last
-+ *   (lockdep_assert_held below; the harness builds check it for real).
++ *   (lockdep_assert_held below; a kernel without lockdep compiles it away,
++ *   and of the harnesses only controlled_received builds this function and
++ *   checks the assertion for real).
 + * - hfs_control returns only with the answer, with an error before anything
 + *   was sent (a refused charge, no free cell), or with an error after the
 + *   send. The last case

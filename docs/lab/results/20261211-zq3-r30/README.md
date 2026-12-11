@@ -437,9 +437,17 @@ window restore then passed.
 zq3-r29's step 8 check listed the same mount after the same branch, so
 this is not new with this candidate.
 
-Not established: whether a clean exit that leaves the mount behind is
-expected for this runtime or a shutdown defect. Task 2y4 reads the
-shutdown path.
+Not established by the run: whether a clean exit that leaves the mount
+behind is expected for this runtime or a shutdown defect.
+
+Answer from task 2y4 (code reading after the run, nothing new run on f3):
+it is expected. The runtime's SIGTERM stop blocks admission and closes its
+local owners; no code in it unmounts, so exit 0 always leaves the mount
+([shutdown path](../../../../internal/controlledruntime/runtime.md#what-sigterm-leaves-behind-task-2y4-r30-2)).
+The run agrees: the runtime's stderr was empty (no unmount error), and the
+mount was still listed about a minute after the exit (no slow unmount).
+Step 8's unmount is therefore a required step of every run that reached
+the mount.
 
 ### R30-3: the guest's ticks are slow under bhyve — task 1y4
 
@@ -587,7 +595,8 @@ sheet should say what a refusal of this third kind means.
    a third kind of helper refusal means.
 3. **Task 1y4:** the test kernel's tick config (R30-3). A new kernel
    means a new candidate.
-4. **Task 2y4:** read the runtime's shutdown path (R30-2).
+4. **Task 2y4:** read the runtime's shutdown path (R30-2). Done: the
+   leftover mount is intended; the next sheet words step 8 as required.
 5. **The next run** then starts the matrix again and goes on to T6 to
    T11 and T8. It needs its own GO.
 

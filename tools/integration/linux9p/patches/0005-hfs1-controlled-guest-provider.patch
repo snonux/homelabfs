@@ -3146,7 +3146,7 @@ diff --git a/fs/9p/hfs_controlled_artifacts.c b/fs/9p/hfs_controlled_artifacts.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled_artifacts.c
-@@ -0,0 +1,691 @@
+@@ -0,0 +1,713 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Transactional signed local provisioning and complete boot-owned inventory. */
 +#include "hfs_controlled_internal.h"
@@ -3254,24 +3254,21 @@ new file mode 100644
 +	return 0;
 +}
 +
-+static int hfs_artifact_mount(const struct hfs_json *json, int object,
-+		struct hfs_controlled_group *group, u32 domain_index,
-+		struct hfs_controlled_mount **out)
++/* The fields of one signed mount object, read into mount and checked
++ * against its enrolled domain. -EPROTO for any field that is missing,
++ * malformed or not the domain's.
++ *
++ * zx4: split from hfs_artifact_mount per the 50-line rule; the checks and
++ * their order are unchanged.
++ */
++static int hfs_artifact_mount_fields(const struct hfs_json *json, int object,
++		const struct hfs_enrolled_domain *domain, u32 domain_index,
++		struct hfs_controlled_mount *mount)
 +{
-+	struct hfs_controlled_mount *mount;
-+	struct hfs_enrolled_domain *domain = &group->enrollment->domains[domain_index];
-+	const struct hfs_json *original = group->enrollment->json;
 +	u8 actual_idmap[32];
 +	u64 index;
 +	u32 subject_length = 1024;
-+	int err = -EPROTO;
 +
-+	*out = NULL;
-+	mount = kzalloc(sizeof(*mount), GFP_KERNEL);
-+	if (!mount)
-+		return -ENOMEM;
-+	mount->group = group;
-+	mount->domain_index = domain_index;
 +	if (hfs_json_exact(json, object,
 +		"anchor,device_name,device_tag,domain_index,idmap_hash,nonce,realm,session,subject,user_namespace,view_control_nonce") ||
 +	    hfs_json_u64(json, hfs_json_field(json, object, "domain_index"), &index) ||
@@ -3290,14 +3287,39 @@ new file mode 100644
 +	    !uuid_equal(&mount->enrollment.view_control_nonce, &domain->control_nonce) ||
 +	    hfs_json_hex(json, hfs_json_field(json, object, "subject"),
 +			 mount->enrollment.subject, &subject_length) || !subject_length)
-+		goto fail;
++		return -EPROTO;
 +	/* Full family pairs must differ; individual anchors may coincide. */
 +	if ((uuid_equal(&mount->enrollment.anchor, &domain->acquisition_anchor) &&
 +	     uuid_equal(&mount->enrollment.nonce, &domain->acquisition_nonce)) ||
 +	    (uuid_equal(&mount->enrollment.anchor, &domain->control_anchor) &&
 +	     uuid_equal(&mount->enrollment.nonce, &domain->control_nonce)))
-+		goto fail;
++		return -EPROTO;
 +	mount->enrollment.subject_len = subject_length;
++	return 0;
++}
++
++/* One local mount of an enrolled domain: its signed fields
++ * (hfs_artifact_mount_fields), then what the enrollment says about the
++ * domain (features, families, the scope text as the session context). On
++ * success *out owns the mount; on failure nothing is kept.
++ */
++static int hfs_artifact_mount(const struct hfs_json *json, int object,
++		struct hfs_controlled_group *group, u32 domain_index,
++		struct hfs_controlled_mount **out)
++{
++	struct hfs_controlled_mount *mount;
++	struct hfs_enrolled_domain *domain = &group->enrollment->domains[domain_index];
++	const struct hfs_json *original = group->enrollment->json;
++	int err = -EPROTO;
++
++	*out = NULL;
++	mount = kzalloc(sizeof(*mount), GFP_KERNEL);
++	if (!mount)
++		return -ENOMEM;
++	mount->group = group;
++	mount->domain_index = domain_index;
++	if (hfs_artifact_mount_fields(json, object, domain, domain_index, mount))
++		goto fail;
 +	mount->enrollment.view_scope = HFS_SCOPE_CONTROLLED_LOCAL;
 +	mount->enrollment.protocol_features = domain->features;
 +	/* rx4 (vv4 S4): the enrollment's signed LiveFamilies (0: legacy mode)

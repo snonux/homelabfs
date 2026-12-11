@@ -45,6 +45,24 @@ loader dependencies, source inventory, timestamps, kernel/module outputs and
 GNU build IDs. It does not assert that candidate firmware/storage/rootfs/security
 choices match a currently running target.
 
+Jiffies must follow the clocksource (1y4, zq3-r30 R30-3). allnoconfig
+resolves to `HZ_PERIODIC` without `HIGH_RES_TIMERS`: one jiffy per delivered
+timer interrupt. Under bhyve on f3 interrupts were merged and jiffies ran at
+0.68 to 0.95 of HZ, so every guest deadline written as `N * HZ` ran long.
+The fragment now sets `CONFIG_NO_HZ_IDLE=y` and `CONFIG_HIGH_RES_TIMERS=y`
+and switches `CONFIG_HZ_PERIODIC` off by name (allnoconfig has already
+written that choice into the `.config` the fragment is appended to;
+olddefconfig reports "NO_HZ_IDLE changes choice state" and takes it). The
+fragment's SHA-256 is `ae1cd44e7a01c52777ba5402e2df5ab0051c224be896a1a38056d81781e0fb47`;
+it was `692ed3fa…` for every candidate from r21 to r30, whose recorded pins
+stay as they are. `assert_config` refuses a resolved config without
+`NO_HZ_IDLE`, `HIGH_RES_TIMERS`, `TICK_ONESHOT`, `HPET_TIMER`,
+`X86_LOCAL_APIC` or `X86_TSC` (`kernel.TICK_REQUIRED`), so the r30 candidate
+and older ones no longer pass `abi.py` or `admit.py` from this tree: the
+next candidate needs a rebuilt kernel. The kernel sources behind this, what
+it does not fix and the local QEMU check are in the
+[linux9p README](../linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3).
+
 SELinux must be an active LSM, not only built. `kernel.py configure` appends
 the fragment to an allnoconfig `.config`; allnoconfig has already written
 `CONFIG_LSM` with its DAC-only default (no `selinux`), and olddefconfig keeps an

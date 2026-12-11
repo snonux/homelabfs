@@ -69,6 +69,12 @@ Last updated 2026-12-11.
   0 runs it
   ([run-sheet passes](docs/lab/Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1)).
   The next run needs a new fill.
+  The test kernel's config now uses a one-shot tick (`NO_HZ_IDLE`,
+  `HIGH_RES_TIMERS`), which computes jiffies from the clock (task 1y4). It
+  is built and booted locally in QEMU only; the lab effect is unmeasured
+  until the next candidate, which must rebuild the kernel. No guest
+  deadline is unsafe at the measured rates
+  ([audit](tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
 
 **Not implemented / open**
 
@@ -79,8 +85,10 @@ Last updated 2026-12-11.
 - **zq3 matrix completion**: T6–T11 and T8 have not run on the current
   candidate (T1–T4 passed on it in zq3-r30); T5 needs re-planning. Before
   the next run: a new fill that runs the R30-1 helper-pin check (0y4,
-  `tools/lab/fill-helper-pins.py`) and carries the sheet rule for a
-  helper that refuses inside the window.
+  `tools/lab/fill-helper-pins.py`), carries the sheet rule for a helper
+  that refuses inside the window, and words the Phase 11 native unmount as
+  a required step (2y4: the runtime never unmounts; the restore tool gets
+  its own mount check in task 3y4).
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for the view-family rows in the controller's `LedgerBytes` floor (the
@@ -89,7 +97,9 @@ Last updated 2026-12-11.
   [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), and the
   guest jiffies running slow under bhyve (HZ=250, periodic ticks; zq3-r30
   measured 68% of nominal under the cases' load and 85% to 95% idle), which
-  makes guest deadlines outlast host bounds (task 1y4). Lifting the per-session
+  makes guest deadlines outlast host bounds. The test kernel's config is
+  changed to a one-shot tick (task 1y4, merged), but that stays unconfirmed
+  on f3 until the next candidate is built from it and measured. Lifting the per-session
   view-family cap (2048 lease-taking processes per session) has a reviewed
   design that is being implemented step by step behind an opt-in bound:
   [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).

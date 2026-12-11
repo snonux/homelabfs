@@ -106,6 +106,35 @@ class KernelConfigTests(unittest.TestCase):
         for symbol in ('AUDIT', 'AUDITSYSCALL', 'SECURITY', 'SECURITYFS', 'SECURITY_NETWORK'):
             self.assertEqual(values['CONFIG_' + symbol], 'y', symbol)
 
+    def test_fragment_selects_clock_driven_jiffies(self):
+        # 1y4 (zq3-r30 R30-3): the fragment must ask for a one-shot tick, so
+        # that jiffies are computed from the clocksource and a timer interrupt
+        # bhyve delivers late or merges loses no time. allnoconfig has already
+        # written HZ_PERIODIC=y into the .config the fragment is appended to;
+        # the fragment must switch that choice off itself, not rely on order.
+        values = kernel.config_values(kernel.HERE / 'kernel.config')
+        self.assertEqual(values.get('CONFIG_NO_HZ_IDLE'), 'y')
+        self.assertEqual(values.get('CONFIG_HIGH_RES_TIMERS'), 'y')
+        self.assertEqual(values.get('CONFIG_HZ_PERIODIC'), 'n')
+        self.assertNotEqual(values.get('CONFIG_NO_HZ_FULL'), 'y')
+
+    def test_resolved_config_must_keep_clock_driven_jiffies(self):
+        # The resolved .config, not the fragment: a periodic, low-resolution
+        # kernel (every candidate up to zq3-r30) is refused, as is one without
+        # the clock devices the one-shot tick needs under bhyve.
+        for symbol in kernel.TICK_REQUIRED:
+            self.assertIn(symbol, kernel.REQUIRED)
+        self.assertEqual(set(kernel.TICK_REQUIRED),
+                         {'NO_HZ_IDLE', 'HIGH_RES_TIMERS', 'TICK_ONESHOT',
+                          'HPET_TIMER', 'X86_LOCAL_APIC', 'X86_TSC'})
+        self.values['CONFIG_HZ_PERIODIC'] = 'y'
+        self.values['CONFIG_NO_HZ_IDLE'] = 'n'
+        self.values['CONFIG_HIGH_RES_TIMERS'] = 'n'
+        self.values['CONFIG_TICK_ONESHOT'] = 'n'
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'NO_HZ_IDLE'):
+            kernel.assert_config(self.path, self.key)
+
     def test_ambiguous_and_malformed_config_refuses(self):
         for entry in ('CONFIG_UTS_NS=y\n', 'CONFIG_UTS_NS=n\n',
                       '# CONFIG_UTS_NS is not set\n', 'CONFIG_NET_NS=\n'):

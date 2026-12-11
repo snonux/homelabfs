@@ -880,6 +880,23 @@ command; the T6 line itself runs behind `budgetok T6` (lq4,
   join of both, with the lines, evidence names, budget and decision rule in
   [run-sheet passes](Run-sheet-passes.md#guest-tick-rate-fv4). It decides
   whether the guest's "30 s" windows are 40 s (ev4); no verdict gates a step.
+  zq3-r30 ran these lines: ratio 0.68 across the cases (R30-3);
+- rebuild the guest kernel from the changed `kernel.config` (1y4:
+  `CONFIG_NO_HZ_IDLE=y`, `CONFIG_HIGH_RES_TIMERS=y`, so jiffies follow the
+  clocksource). The kernel cannot be reused from the r30 candidate: the
+  fragment's SHA-256 changes from `692ed3fa…` (every candidate from r21 to
+  r30) to the new file's digest, `kernel.py` changed too (it refuses a
+  periodic resolved config), and with them `config_sha256`, `recipe_sha256`,
+  `vmlinux`, `bzImage`, the modules and the ABI records. Pin the new digests;
+  do not edit the old runs' pins;
+- keep the three tick-rate lines unchanged (`-s times`), add a workstation
+  `date +%s.%N` to the run log before the first and the second, and write
+  the expected result into the sheet: `verdict=ok`, tick devices `mode=1`
+  with `handler=hrtimer_interrupt`
+  ([run-sheet passes](Run-sheet-passes.md#guest-tick-rate-fv4)). The
+  host-side bounds sized against the guest's 30 s (`GUEST_QUERY_SECONDS`,
+  the 150 s alarms) stay as they are; they are only widened if that run
+  still measures `slow`.
 
 **State after zq3-r30** (2026-12-11,
 [record](results/20261211-zq3-r30/README.md)): the run was partial. T1 to
@@ -935,15 +952,32 @@ must also:
   re-estimate short of the bar after the Phase 0b swap cycle did not stop
   the run (Paul's word; Phase 6 stayed the hard gate and passed). The
   estimate does not count the laundry pages the cycle leaves behind;
+- **word Phase 11 step 8 as a required step (R30-2, task 2y4).** The
+  leftover native mount after the runtime's exit 0 is intended, not a
+  defect: the runtime's SIGTERM stop fences and exits, and no code in it
+  unmounts
+  ([shutdown path](../../internal/controlledruntime/runtime.md#what-sigterm-leaves-behind-task-2y4-r30-2)).
+  zq3-r30's runtime stderr was empty, and the mount was still listed about
+  a minute after the exit, so it was neither a failed nor a slow unmount.
+  After every run that reached the native mount (Phase 8's
+  `AWAITING_OPERATOR_ENROLLMENT` or later), step 8's check will list the
+  mount and the unmount line must run. The sheet's comment "only if step
+  8's check listed it" stays true but must also say that a listed mount is
+  the expected case and the unmount the normal path; `no-native-mount` at
+  the first check is expected only when the runtime never mounted (a
+  Phase 4 to 7 abort). The `p11-unmounted` pass is the only thing that
+  keeps the window restore from being spent with the mount present (see
+  Phase 11 step 5 below);
 - carry the fill review's notes
   ([details](Run-sheet-passes.md#the-iormesh-check-0y4-fill-review)):
   the iormesh check becomes the snapshot's
   [`rocky-iormesh-check.sh`](../../tools/lab/rocky-iormesh-check.sh),
   which exits 1 on a finding and also looks at each process's `cwd` and
   `exe`, the network namespaces and the eBPF programs that are not
-  systemd's; the run-log template names a module as loaded only where the
-  facts and Phase 1a say so; and the session summary's helper count (24
-  in r30) must equal `hpin`'s list (25), which `fill-helper-pins.py
+  systemd's (it has run against stand-ins only; its first real run is the
+  next Phase 0); the run-log template names a module as loaded only where
+  the facts and Phase 1a say so; and the session summary's helper count
+  (24 in r30) must equal `hpin`'s list (25), which `fill-helper-pins.py
   check` now compares.
 
 Mid-release failure (T1-T5): the guest consumes the retention record before
@@ -1072,8 +1106,11 @@ Order matters; each step needs the previous one confirmed.
    and the name is no vm-bhyve guest, destroys the pinned tap only if its
    description is the run label, reports the inert nmdm nodes, keeps the vars
    copy with its hash and checks the original vars are unchanged. Then normal
-   unmount of the native FUSE mount if the runtime left it (busy: preserve);
-   delete the observer private key file.
+   unmount of the native FUSE mount (busy: preserve). This is a required
+   step, not a safety net: the runtime never unmounts, so its clean exit 0
+   leaves the mount listed whenever it got as far as mounting (R30-2, task
+   2y4). Only a run that stopped before the mount has nothing to unmount.
+   Then delete the observer private key file.
 5. f3: `fdescfs-window.py restore …`: normal `unmount` by exact FSID; compares
    final state with the post-load baseline, accepting only the plan-declared
    `fusefs.ko` (exact path, registered `fusefs` module, on-disk SHA256
@@ -1081,7 +1118,16 @@ Order matters; each step needs the previous one confirmed.
    a missing `fdescfs.ko` or a changed mount table refuses and retains
    `owned.json`. `restoration-summary.json` states that `fdescfs` stays loaded
    and records the loaded `fusefs.ko` (`window_module_loaded`), which also
-   stays loaded.
+   stays loaded. The restore has no check of mount state before it acts: its
+   preconditions are an unchanged `plan.json`, no `restore.intent.json` and
+   the descriptor report (`inspect(executable) == owned`), and none of them
+   reads the mount table (task 3y4 adds that check). With the native mount
+   still present it writes `restore.intent.json`, unmounts the window
+   fdescfs, and only then compares the mount table and refuses (`normal
+   mount restore incomplete; retain resources`). The intent file refuses
+   every second dispatch, so `restoration-summary.json` is then lost for
+   good (zq3-r29, R29-5). The sheet's `pneed p11-unmounted` in front of the
+   restore line (pu4) is the only thing that prevents this.
 - Failure: a busy unmount, surviving child or changed FSID stops cleanup;
   Rocky's normal start waits until the child is positively gone.
 

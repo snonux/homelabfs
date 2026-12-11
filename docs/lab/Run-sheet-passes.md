@@ -678,6 +678,15 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" |
 # ==== END pu4 Phase-11 steps 8-10 ====
 ```
 
+- **Step 8's unmount is the normal path, not a safety net (2y4, R30-2).**
+  The runtime's SIGTERM stop exits 0 and never unmounts
+  ([shutdown path](../../internal/controlledruntime/runtime.md#what-sigterm-leaves-behind-task-2y4-r30-2)),
+  so after every run that reached the native mount the check lists it and
+  the unmount line must run. The next fill's comment on that line should
+  say so: a listed mount is expected; `no-native-mount` at the first check
+  is expected only when the runtime never mounted. The restore tool does
+  not look at the mount table before it dispatches, so this pass is the
+  only protection.
 - **The pass comes only from the recheck.** `p11-unmounted` holds when
   `p11-native-recheck.txt` is exactly the line `no-native-mount`. A listed
   mount (step 8's unmount skipped or refused), an empty file (f3 did not
@@ -843,6 +852,42 @@ string. `rocky` is used, not `rockyt`, because the script arrives on stdin.
   Either follow-up is a new task and a new candidate, never a change
   during a run.
 
+**Measured in zq3-r30 (2026-12-11), and what to expect from the next
+candidate (1y4).** On the r30 candidate (`CONFIG_HZ_PERIODIC`, clocksource
+`hpet`, every CPU's tick device `lapic` with `tick_handle_periodic`) the
+three files read `ratio=0.8490` before T1, `0.9484` after T4 and `0.6776`
+for the 991 s between them, all `verdict=slow`. So (b) was taken:
+[`kernel.config`](../../tools/integration/artifacts/kernel.config) now sets
+`CONFIG_NO_HZ_IDLE=y` and `CONFIG_HIGH_RES_TIMERS=y`
+([reasons, kernel sources and the deadline audit](../../tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
+The three lines stay in the sheet unchanged, with `-s times`, so that the
+numbers compare with r30's. On a candidate built from the new config expect:
+
+- all three lines `verdict=ok`, `ratio` between 0.98 and 1.02 (the join
+  within about 0.001 of 1);
+- the `# kernel` line with the fields `CONFIG_TICK_ONESHOT=y`,
+  `CONFIG_HZ_PERIODIC=n`, `CONFIG_NO_HZ_IDLE=y`, `CONFIG_HIGH_RES_TIMERS=y`
+  and `CONFIG_HZ=250` (the tool prints `CONFIG_NO_HZ_FULL=n CONFIG_NO_HZ=n`
+  between them, so check the fields one by one, not as one string);
+- each `# tick-device cpu=N` line with `mode=1` and
+  `handler=hrtimer_interrupt` (device `lapic`). `mode=0` with
+  `tick_handle_periodic` means the guest never switched to the one-shot
+  tick: then the config did not take effect under bhyve and the ratio is
+  as slow as in r30;
+- `cpu0_ticks_per_s` and `loc0_per_s` no longer equal `ticks_per_s`: an
+  idle CPU stops its tick. They are not a check any more.
+
+A `slow` verdict on the new candidate is a finding (R-numbered), still not
+a gate. **What `ok` does not show:** both sides of the ratio now come from
+the guest's clocksource, so it says that jiffies follow the guest's
+`CLOCK_MONOTONIC`, not that this clock follows real time. The next fill
+must therefore also record the workstation's clock next to the first and
+second line (`date +%s.%N` before each, in the run log): the guest's
+`t0_ns` of the second file minus `t0_ns` of the first must match the
+difference of the two workstation times within a few seconds (each line's
+ssh start delay), or the guest's clock itself drifts and that is a
+separate finding.
+
 [`test_guest_tick_rate.py`](../../tools/lab/test_guest_tick_rate.py) checks
 the tool's parsing and arithmetic on fixture trees (0.75 of nominal must
 give `verdict=slow`) and the stdin form used above. It runs no guest.
@@ -872,27 +917,40 @@ nothing.
 
 - **`check FILL`** reads only. It exits 1 with one line per finding:
   - a digest that a Python helper writes next to one absolute path (as
-    `p10-requests.py` does: `(D + "/run-inputs/….json", "<sha256>")`) is
-    not the SHA256 of that file, the file is missing, or the path lies
-    outside `FILL` (a helper that still names the earlier fill);
+    `p10-requests.py` does: `(D + "/run-inputs/….json", "<sha256>")`, or
+    as a dict's key and value) is not the SHA256 of that file, the file
+    is missing, or the path lies outside `FILL` (a helper that still
+    names the earlier fill);
   - any other 64-hex digest in a helper (`p4-observer.py`'s
-    `DAEMON_SHA256`, a shell helper's list) is not a value of the fill's
+    `DAEMON_SHA256`, a shell helper's list) does not occur in the fill's
     `pins.json`, which `make-pins.py` computes from the real inputs;
+  - a digest is written in upper case (the helpers compare with
+    `hexdigest()`, which is lower case, so such a pin would refuse);
   - a file under `sh/` is not in `session.sh`'s `hpin` list (it would run
     unpinned), `hpin` lists a helper that is gone, or its hash differs;
   - a helper is a link or does not parse;
-  - the sheet says "the N `sh/*` helpers" and N is not the number of
-    helpers (the r30 sheet said twenty-four where `hpin` listed 25).
+  - the sheet says "the N `sh/*` helpers" (with or without the
+    backticks) and N is not the number of helpers (the r30 sheet said
+    twenty-four where `hpin` listed 25).
+
+  It exits 2 if `FILL/sh` is a link and not a directory.
 - **`refresh FILL`** rewrites each path-bound pin that differs to the
-  SHA256 of its file. It is all or nothing: a missing file or a path
-  outside the fill refuses and writes nothing. This is the one step of the
-  private refresh script that broke; it no longer depends on a hand-kept
-  list of helpers.
+  SHA256 of its file. It is all or nothing: a missing file, a path
+  outside the fill, a digest that occurs twice in its helper or a linked
+  `sh/` refuses and writes nothing. Every new helper is written to a
+  temporary file first; if a replace then fails, the helpers already
+  replaced are put back. This is the one step of the private refresh
+  script that broke; it no longer depends on a hand-kept list of helpers.
 - **`requests FILL PLAN`** runs `sh/p10-requests.py` itself, as Phase 8
   block 4 does, on a checked batch plan with filled mount IDs, into a
   scratch directory that it removes. The helper must exit 0 and write
-  exactly `lock-m0.json`, `lock-m1-t8.json` and `pod-request.json` with
-  the plan's mount IDs. Nothing is written into the fill or `$E`.
+  exactly `lock-m0.json`, `lock-m1-t8.json` and `pod-request.json`. The
+  tool reads the mount IDs from the plan itself; the helper's report and
+  all three files must carry them, and the pod request the manifest
+  digest it was given. The helper runs with the scratch directory as its
+  working directory and only `PATH` and `LC_ALL` in its environment, so
+  a relative path it writes cannot land in the fill or `$E`, and is a
+  finding.
 
 **Every fill runs it, in this order.** A fill that copies the earlier
 fill's helpers must:
@@ -926,7 +984,17 @@ hpin && python3 -I -B $S/tools/lab/fill-helper-pins.py requests $D $D/controller
   Other facts that a helper carries (Rocky's PID and start time in
   `p5-recheck.py`, the dnf transaction in `n1-gate.py`, f3's boot time)
   are still edited by the fill's private script and tested by its private
-  `helper-tests.sh`. `requests` exercises `p10-requests.py` only.
+  `helper-tests.sh`. `requests` exercises `p10-requests.py` only. `check`
+  also does not see:
+  - pins that a helper loads at run time from another file of the fill
+    (only files under `sh/` are read);
+  - a digest that is put together outside the tuple, call or dict it is
+    used in (`A = "0dde" + REST`);
+  - whether a digest without a path is the pin of the right file. "Occurs
+    in `pins.json`" means anywhere in that file, so the digest of any
+    other input of the same fill satisfies it. It does show that the
+    digest belongs to this fill and not to an earlier one, which alone
+    would have caught R30-1.
 
 ### A pinned helper refuses inside the window
 
@@ -953,6 +1021,11 @@ that apply throughout" and refers to it from Phase 8 block 4:
   the sheet's order and exactly as written, each behind its own `gbudget`
   and passes. When the last of them is done, go to Phase 11 on the branch
   that matches the runtime's state.
+- **An unrun step stays unrun on every later path.** Where another rule
+  of the sheet says "run T8", it means a T8 whose request exists. In the
+  zq3-r30 sheet the T9 `REFUSED` path ("run T8, then Phase 11") and the
+  T10 unrun or `REFUSED` path ("run T8 first") both skip T8 when
+  `lock-m1-t8.json` is missing, and go straight to Phase 11.
 - **In doubt, the step depends.** If the table below does not name the
   helper, or the operator is not sure, nothing more runs: Phase 11.
 - **A helper that is itself a gate** (`n1-gate.py`, `guard-budget.py`,
@@ -988,6 +1061,11 @@ sheet. Running Phase 9 and T1 to T4 after the refusal matches this rule.
 With the Phase 0 lines above, a refusal of this kind should no longer
 reach the window at all.
 
+**This rule widens what the zq3-r30 sheet allowed**: that sheet named no
+step that may run after such a refusal. The rule binds no run until a
+reviewed fill carries it in its sheet, and Paul can reject it at that
+fill's GO. Until then a refusal of the third kind means Phase 11.
+
 ### The iormesh check (0y4, fill review)
 
 zq3-r30's private `sh/p0-iormesh.sh` matched only command lines (`pgrep
@@ -1015,8 +1093,18 @@ The script reads only. It exits 1 with one `FINDING:` line for each of:
   `/run/netns`);
 - an eBPF program whose name does not start with `sd_` (systemd's), or
   that has no name;
-- a listing that failed, or no `bpftool`: what could not be listed was
-  not checked.
+- a listing that failed, no `bpftool`, no `/proc/PID/cwd` that could be
+  read at all, or `bpftool` output without a single program line (empty,
+  or another format such as JSON): what could not be listed was not
+  checked.
+
+**It has not run on Rocky yet.** So far it has only run against stand-ins
+for `pgrep`, `ip` and `bpftool` and a fixture `/proc` tree. Untested until
+the next run's Phase 0: the real `bpftool prog list` format, `pgrep -af`
+leaving out the ssh'd `bash -s`, `/proc/PID/cwd` of kernel threads, and
+`ip netns list`. A false finding there stops before the GO, which is the
+safe side. The operator reads the whole first output and does not rely on
+the last line alone.
 
 An `/opt/iormesh-*` directory with no process in it is recorded and is no
 finding. Processes in another network namespace than PID 1's are recorded
@@ -1053,7 +1141,13 @@ first shows the refusal itself, with no new tool: the r30 helper refuses
 its own templates. Then `check` must name all three stale pins with their
 lines, `requests` must refuse, and `refresh` must repair the helper; a
 missing template, a path in another fill, an unpinned digest, a helper
-outside `hpin` and a wrong helper count must each be found. The two Phase
+outside `hpin` and a wrong helper count must each be found. Since review
+round 1 it also has: a helper that adds 100 to every mount ID (files and
+report agree with each other, not with the plan), each of the three wrong
+alone, a wrong manifest digest, an extra and a missing output, a helper
+that writes a relative path, a dict-form table with two digests swapped,
+an upper-case pin, a linked `sh/`, a pin that occurs twice, and a second
+replace that fails during `refresh` (the first helper must be put back). The two Phase
 0 lines run in their own bash and must print `rc=1` on the r30 fill and
 `rc=0` on the repaired one. On the workstation the test also runs `check`
 read-only on the private r30 fill: 25 helpers, the three stale pins and

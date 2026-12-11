@@ -146,6 +146,13 @@ result table are in the
 [linux9p README](../tools/integration/linux9p/README.md#harness-sweep-ru4).
 Its logic is unit-tested by `tools/integration/linux9p/test_sweep.py`.
 
+`tools/integration/linux9p/test_retire_precondition.py` (zx4; plain
+`python3`, no kernel tree) runs the controlled_received builder's text check
+of the guest's VIEW_RETIRE precondition on the series' own text: the
+unchanged text passes, the listed mutants are refused, harmless edits pass.
+Nothing else runs it, so run it after a change to the series or to that
+check.
+
 The artifact tooling has its own unit tests, which no other check runs. Run
 them from their directory (they import sibling modules), under the 2 GiB
 Python cap:
