@@ -16,9 +16,12 @@ merged as `a67be66` later on 2026-12-11. That merge changes daemon
 source, so a candidate built from it would have another daemon; it
 changes nothing under `tools/`, so the tools snapshot is unaffected.
 
-**There is no GO for zq3-r31 yet.** Paul gives it after this fill's
-review. Two rules in the sheet are proposals that his GO confirms or
-rejects ([below](#proposals-that-pauls-go-decides)).
+**Paul gave the GO for zq3-r31 on 2026-12-11 21:19 UTC**, after this
+fill's review. It confirmed both proposals of the sheet and extended
+one of them ([below](#proposals-confirmed-by-pauls-go)). The sheet and
+this README were then brought up to date for the run day
+([Run-day update](#run-day-update)); a fresh reviewer reviews that
+update before the run.
 
 **This is a fill for review. Nothing here ran on f3 or Rocky.** The only
 host contact was one set of read-only observations (the facts below,
@@ -38,6 +41,91 @@ lost T6 to T11 to a fill defect (R30-1).
 | Family mode | legacy: nothing in this fill sets the optional live-family bound (check "family mode" below) |
 | Volume | new: the bundle was generated for this fill, and the sheet refuses an existing staging prefix (lv4) |
 | Run timing | this fill is for a run on 2026-12-12 or later, so at least one nightly dnf run of Rocky lies between these facts and the run ([Run-day refresh](#run-day-refresh)) |
+
+## Run-day update
+
+**Paul's GO (2026-12-11 21:19 UTC),** after this fill's review, as the
+orchestrator relayed it: **(a)** the rule for a pinned helper that
+refuses inside the window: yes; **(b)** GO condition 3 (the memory
+rule): yes, a short Phase 5 re-estimate does not stop the run and Phase 6
+stays the hard gate, **extended to the swap-skip path**; **(c)** a fresh
+reviewer agent reviews this update before the run; **(d)** the candidate
+as built (`b30c2d27…`). The GO is used at step 6 of the run-day order,
+after (c)'s review and a clean second Phase 0.
+
+**What changed in the sheet** (no command line of a host changed; pins
+unchanged):
+- **GO condition 3** applies after either Phase 0b path: Phase 5 step 1c,
+  Checklist A, the header and the run-log line. A `True` re-estimate is
+  recorded with its shortfall; only a missing or malformed value stops
+  before `select`. The `p0b-cycled|p0b-skipped` line stays as a record.
+- **Both proposals are marked "confirmed by Paul 2026-12-11 21:19 UTC"**
+  (header, rules, "New for zq3-r31", Phase 0, Phase 8 block 4's note,
+  Phase 5); their fallback text is dropped, and the doc's own wording in
+  the helper-refusal rule is marked as history.
+- **Phase 1a:** the `p1a-unloaded` grant is behind `p1ok &&` again, as in
+  zq3-r30; the run-log template names the three `p1ok` lines (the
+  r30-worded "p1ok GO at Phase 1a's grant" line is corrected).
+- **Phase 12 block 3 (the operator key copy removal) is named on every
+  stop path after the key copy:** Phase 0b, Phase 1, Phase 1a, Phases 2
+  and 3, Phase 4 (step 0, the memory stop, step 1a, the window failure),
+  Phase 5 (the nightly-gate abort, step 1, Checklists A and B, a failed
+  `stop-rocky`), Phase 6, Phase 7, the Phase 11 restore-refusal rows and
+  every other stop in Phases 8 to 11, U3; plus one rule in Recovery.
+- **Clock lines:** T4's block writes `tick-wall-after-t5-p10.txt` and
+  Phase 11 step 1c writes `tick-wall-after-t5-p11.txt`, so a Phase 10
+  clock line whose guest line never ran cannot make step 1c's clock line
+  refuse under `set -C`. Phase 8 checks six absent names. The sheet and
+  the run-log template say which clock reading pairs with which guest
+  sample (`-p11` if step 1c ran its two lines, otherwise `-p10`). Step
+  1c's two "ONLY if" comments name the `test -e` check line, and a new
+  sentence after T4's block says what an empty `tick-rate-after-t5.txt`
+  means (the line ran but got no sample: a finding, no rerun).
+
+**Run-day facts** (read-only, 2026-12-11 23:10:04Z, after Rocky's
+nightly dnf run; same commands, pinned host keys and snapshot as the
+fill's facts batch; saved outside `$E`; public copies in
+[facts/](facts/) with the stamp `20261211T231004Z`):
+
+| Fact | Fill (15:16:13Z) | Run-day read (23:10:04Z) |
+|---|---|---|
+| Rocky dnf newest transaction | #78 (2026-12-11 00:55, 40 packages) | **#78, unchanged**: the nightly run at 22:55 UTC found nothing to update (it ran with `f3s-dtail` disabled, as its journal says) |
+| Rocky upgrade stamp | 2026-12-11 | the run day's date (2026-12-12, the earliest planned run day), written 00:55:05 EET |
+| Rocky running kernel / grub default / `saved_entry` / `next_entry` | `741.33.1` / same / same / empty | unchanged; `needs-restarting -r` rc 0 |
+| Rocky bhyve PID / lstart / boot ID | 20270 / 13:51:50Z / `c714e3c6-…` | unchanged |
+| Rocky `python3.9`, pod runtime (hashes and NEVRAs) | `f52d9acc…`, zq3-r30's | unchanged (the pod-runtime file is byte-identical) |
+| Rocky `authorized_keys` | `48ca9084…`, 657 bytes, two keys | unchanged (byte-identical file) |
+| iormesh check | rc 0, clean | rc 0, `iormesh-check: clean` (142 processes read) |
+| f3 boot | 1796721150 | unchanged |
+| f3 modules | `fdescfs.ko` id 25, `fusefs.ko` id 26, no fuse/fdesc mount | unchanged (byte-identical file) |
+| f3 swap | 0 of 2,097,152 KiB used | unchanged: Phase 0b's skip stays the expected path |
+| f3 VMs, `/dev/vmm` | `rocky` Running (20270), all others Stopped; `rocky` | unchanged |
+| f3 UEFI vars | `f14ad925…` | unchanged |
+| f3 `ssh`, Phase 4 step 0 system and python3.12 library hashes | `6a9e5573…`, zq3-r30's | unchanged (byte-identical files) |
+| f3 memory (pages) | free 2,738,697, inactive 121,808, active 268,806, wired 887,955; ARC 2,853,333,240 bytes | free 2,637,898, inactive 408,623, active 66,629, wired 902,903; ARC 2,852,656,408 bytes (`c_min` unchanged): free + inactive + reclaimable ARC 2,696,683 pages above the 917,504 floor; a record only |
+
+Only the time, memory, disk and process-list fields differ. Two notes,
+neither a fact of the table: the launch facts list the interfaces in
+another order (`tap0` before `wg0`; only the set counts), and f3's
+`sshd` listener, `node_exporter`, `dserver`, `wg-quick` and `uptimed`
+run with new PIDs since the fill (f3 did not reboot). **So nothing needs
+the dnf #79 re-pin or a new fill:** `sh/n1-gate.py`, `session.sh` and
+`pins.json` are unchanged. On the new records `n1-gate.py phase1`
+reports `dnf_unchanged: true` with the new stamp (rc 0); `gate` at
+23:10Z said STOP only because it was less than 35 minutes after the
+00:55 local run, as designed.
+
+**Checks of this update** (workstation, 2G scopes): `fill-helper-pins.py
+check` (24 helpers, 4 pins, 0 findings) and `requests` (pass) with both
+the snapshot's and `main`'s copy; `f3-csh-lint.py` on the sheet and
+`session.sh` rc 0; the step-8 test on the sheet 16 OK, six restore lines,
+all gated; `test_sheet_pass_lines` and `test_sheet_pass` 64 OK; the
+fill's gate tests 24 OK and budget tests 32 OK; and the fill's sheet tests
+on this sheet: Phase 0b and 1a 29 OK, the text tests 15 and 12 OK, R29-1
+to R29-3 8, 12 and 7 OK, `evpick` 11 OK. The independent reviewer checked
+the non-dnf sheet changes (part 1): OK, no blocker; its three wording
+notes and the empty-file sentence are in this update. **The review of the
+whole update (part 2) comes before the run.**
 
 ## Candidate
 
@@ -79,7 +167,7 @@ is also its repository baseline (no `inputs/repository-changes.patch`).
 
 | Finding of zq3-r30 | What prevents it here | What observes it here |
 |---|---|---|
-| **R30-1** a pinned helper (`sh/p10-requests.py`) carried the previous run's template pins and refused in Phase 8, with Rocky already stopped | The fill order of [Run-sheet passes](../../Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1): templates first, then the helpers, then `fill-helper-pins.py refresh` (it rewrote that helper's three pins, which were still zq3-r29's), then `hpin` and `pins.json`. `fill-helper-pins.py check` and `requests` pass on this fill ([Checks](#checks)). Every `sh/*` helper that can run without the lab was run at fill time | Phase 0 block 1 runs `check` and `requests` again behind `hpin`, before the GO is used. If a helper still refuses inside the window, the new rule and its per-case table say which steps may still run (a proposal, below) |
+| **R30-1** a pinned helper (`sh/p10-requests.py`) carried the previous run's template pins and refused in Phase 8, with Rocky already stopped | The fill order of [Run-sheet passes](../../Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1): templates first, then the helpers, then `fill-helper-pins.py refresh` (it rewrote that helper's three pins, which were still zq3-r29's), then `hpin` and `pins.json`. `fill-helper-pins.py check` and `requests` pass on this fill ([Checks](#checks)). Every `sh/*` helper that can run without the lab was run at fill time | Phase 0 block 1 runs `check` and `requests` again behind `hpin`, before the GO is used. If a helper still refuses inside the window, the new rule and its per-case table say which steps may still run (confirmed by Paul's GO, below) |
 | **R30-2** the runtime exited 0 with its native mount still listed | Nothing prevents it: this is the designed stop (2y4). The sheet now words Phase 11 step 8's native unmount as a **required** step, and every window restore still needs the pass `p11-unmounted` (pu4) | Step 8's check and recheck files. Since 3y4/4y4 the restore tool also reads the mount table before its one shot; Phase 11 has a table of its refusal messages and what the operator does for each |
 | **R30-3** the guest's tick counter ran at 0.68 to 0.95 of its nominal rate | The guest kernel is built with a one-shot tick (1y4), so jiffies follow the clocksource | The three tick-rate lines (fv4) stay. A workstation `date +%s.%N` line now runs right before each guest line. Expected: `verdict=ok`, ratio 0.98 to 1.02, tick devices `mode=1` with `hrtimer_interrupt`. A `slow` verdict is a finding, not a stop |
 | **R30-4** observations at Rocky's next stock boot (boot list, the LSM line, `tmpfiles-clean`) | Nothing in this fill changes them; they are not caused by the run's inputs | The sheet says where each is read after the run: Phase 12's `journalctl --list-boots` line, the `LSM: initializing` line at Phase 9, and `p11-guest-tmpfiles.txt`. None is a gate |
@@ -96,10 +184,10 @@ Each row names the finding or task it answers. The sheet's own section
 | **The rule "A pinned helper refuses inside the window"** with its per-case table, verbatim from Run-sheet passes, in "Rules that apply throughout". Phase 8 block 4, T9 and T10 refer to it. It names the third kind of refusal that the zq3-r30 sheet had no rule for | R30-1, 0y4; r30 record (sheet gap) |
 | **The iormesh check is the repository's `rocky-iormesh-check.sh`** (pinned) in Phase 0 block 2 and in Phase 5 block 5. The private `sh/p0-iormesh.sh` is gone, so `hpin` lists twenty-four helpers and the sheet's helper count says so | 0y4; r30 fill review (helper count) |
 | **Phase 1a unloads both modules again** (`fdescfs.ko` id 25, `fusefs.ko` id 26, left by zq3-r30): zq3-r29's lines, each `kldunload` behind `p1ok`, the pass `p1a-unloaded` from the `kldstat` taken afterwards. D1, Phase 1's expectations and the run-log template say "both loaded" | fact; r30 fill review (run-log template) |
-| **Phase 5 step 1c, the re-estimate after the drain (GO condition 3)**: block 4a takes it into `p5-mem-2.txt` and `p5-estimate-2.json`, the names zq3-r30's operator used. What a short one means is a proposal (below) | r30 record; coordinator |
+| **Phase 5 step 1c, the re-estimate after the drain (GO condition 3)**: block 4a takes it into `p5-mem-2.txt` and `p5-estimate-2.json`, the names zq3-r30's operator used. A short one stops nothing after either Phase 0b path (Paul's GO, below); Phase 6 stays the hard gate | r30 record; coordinator |
 | **Phase 11 step 8 is worded as required.** The restore's `pneed p11-unmounted` gate is unchanged, and the repository's step-8 tests pass on this sheet | R30-2, 2y4, pu4 |
 | **Phase 11 has a table of `fdescfs-window.py restore` refusals** (`a19bd9ec…`): a message that ends with `nothing dispatched` has not spent the one shot; each row says what the operator does | 3y4, 4y4 |
-| **Tick rate:** the three lines are unchanged; one local `date +%s.%N` line before each guest line (`tick-wall-before-t1.txt`, `tick-wall-after-t5.txt`); Phase 8 requires all five evidence names absent; the expected verdict is `ok` | R30-3, 1y4, fv4 |
+| **Tick rate:** the three lines are unchanged; one local `date +%s.%N` line before each guest line (`tick-wall-before-t1.txt`; `tick-wall-after-t5-p10.txt` in T4's block or `tick-wall-after-t5-p11.txt` in Phase 11 step 1c, since the run-day update); Phase 8 requires all six evidence names absent; the expected verdict is `ok` | R30-3, 1y4, fv4 |
 | **Phase 12 block 3 removes the operator key copy** (`rm` of the one file, by whoever placed it, then a listing that must not show it) | r30 record (sheet gap) |
 | **T6 and T8:** each `guest-lock-probe.py` block names the request file it needs and says the lines have never run on a real host; T9's and T10's "run T8" apply only if T8's request exists | r30 record (never-run lines), R30-1's table |
 | "retainwait CASE" paragraph: its heading no longer carries a review-round tag | r30 fill review |
@@ -114,20 +202,22 @@ memory rule, the dnf stop, the guard, the budgets (Phase 9 215 s, T4
 1101 s, recomputed: the worst-case sum is still 6719 s) and every case's
 command lines.
 
-## Proposals that Paul's GO decides
+## Proposals confirmed by Paul's GO
 
-Both are marked in the sheet as "to be confirmed by Paul at the GO".
+The fill marked both as "to be confirmed by Paul at the GO". The sheet
+now marks both "confirmed by Paul 2026-12-11 21:19 UTC" and has dropped
+their fallback text, which can no longer apply.
 
-1. **A pinned helper refuses inside the window.** The rule lets the
-   steps that need neither the helper nor its output still run, by the
-   table in the sheet. **This widens what the zq3-r30 sheet allowed**
-   (that sheet stopped the matrix). If Paul rejects it, a refusal of the
-   third kind means Phase 11 at once, as in zq3-r30.
-2. **GO condition 3.** zq3-r30's practice becomes the rule: a Phase 5
-   re-estimate that is short of the bar after the Phase 0b swap cycle
-   does not stop the run, and Phase 6 stays the hard gate. Until Paul
-   confirms it, and in a run whose Phase 0b took the skip, zq3-r29's
-   rule applies (a short re-estimate stops before `select`).
+1. **A pinned helper refuses inside the window: confirmed.** The rule
+   lets the steps that need neither the helper nor its output still run,
+   by the table in the sheet. **This widens what the zq3-r30 sheet
+   allowed** (that sheet stopped the matrix).
+2. **GO condition 3: confirmed and extended to the swap-skip path.** A
+   Phase 5 re-estimate that is short of the bar does not stop the run,
+   whether Phase 0b cycled swap or took its skip, and Phase 6 stays the
+   hard gate. The fill had left the skip path to zq3-r29's rule (a short
+   re-estimate stops before `select`); Paul's extension removed that
+   case.
 
 ## Phase 1 facts (2026-12-11 15:16:13Z)
 
@@ -280,7 +370,9 @@ with these values:
   The fill never opened that directory or any key. The operator copies
   the key only after the fill review and the run GO, uses it only through
   `sign_watch.py`, and **removes the copy in Phase 12 block 3** (new in
-  this sheet).
+  this sheet), after Phase 12's checks or, since the run-day update, on
+  every stop path after the copy (each abort text names the block, and
+  the sheet's Recovery section has the rule).
 
 The run-time fills are zq3-r30's, with stock `741.33.1`, dnf #78, the two
 module ids to unload (25 and 26), the 13:51:50Z incarnation, and daemon
@@ -455,16 +547,18 @@ rc=0
   finding to record.
 - **R4 sheet lines that have never run on a real host:** T6's and T8's
   `guest-lock-probe.py` lines with their status, verdict and check
-  files; everything in T7 and T9 to T11; Phase 5 block 4a; the two
+  files; everything in T7 and T9 to T11; Phase 5 block 4a; the three
   `date` lines; Phase 12 block 3; the failure-path restore blocks. T6
   last ran in zq3-r28, where it blocked (R28-1).
 - **R5 there is no measured timeline past T4.** zq3-r30 measured T1 to T4
   (probes 192, 115, 137 and 48 s; releases 122, 85, 83 and 61 s; Phase 11
   began 1,182 s after the launch). `gbudget` alone decides whether each
   later case may start.
-- **R6 the two proposals** (above) change what the operator does in two
-  places. If Paul rejects one, the sheet's fallback sentence for it
-  applies and no line changes.
+- **R6 the two confirmed proposals** (above) change what the operator
+  does in two places: after a helper refusal of the third kind, and
+  after a short Phase 5 re-estimate on either Phase 0b path. Phase 6's
+  bar stays the hard memory gate; a failed bar is a clean stop through
+  U3.
 - **R7 iormesh.** The window stops Rocky. The check is read-only and only
   reports; the agreement with the iormesh session is the orchestrator's.
 - **R8 f3's memory.** `active_based` was 0.38 GB above the bar at the
@@ -480,7 +574,8 @@ rc=0
 
 ## Reviewer checklist
 
-1. **No GO yet** is stated in the sheet's header, its Phase 0 and here.
+1. **Paul's GO of 2026-12-11 21:19 UTC** and its four answers are
+   stated in the sheet's header, its Phase 0 and here.
 2. **Candidate:** the manifest and part hashes above equal `pins.json`
    and the [candidate evidence](../../../../tools/integration/artifacts/evidence/xz3-20261211-r31/README.md);
    the baseline is `bf7cfd2`; `controller.py` and `rocky_kernel.py` admit
@@ -492,18 +587,22 @@ rc=0
    1 holds the doc's two lines; the helper count sentence says
    twenty-four.
 5. **The helper-refusal rule** equals the doc's text, says that it widens
-   what zq3-r30 allowed and that Paul can reject it, and has its fallback.
-6. **GO condition 3** is marked "to be confirmed by Paul at the GO", with
-   its fallback.
-7. **Phase 1a:** both `kldunload` lines are behind `p1ok`; the grant
-   reads the `kldstat` taken afterwards; the run-log template matches.
+   what zq3-r30 allowed, and is marked confirmed by Paul 2026-12-11
+   21:19 UTC.
+6. **GO condition 3** is marked confirmed by Paul 2026-12-11 21:19 UTC
+   and applies after either Phase 0b path (Phase 5 step 1c, Checklist A,
+   the header, the run-log line); only a missing or malformed value
+   stops before `select`.
+7. **Phase 1a:** both `kldunload` lines and the `p1a-unloaded` grant are
+   behind `p1ok`; the grant reads the `kldstat` taken afterwards; the
+   run-log template matches.
 8. **Phase 11:** step 8 is required; every `$W restore` line starts with
    `pneed p11-unmounted && `; the refusal table matches
    `fdescfs-window.py`'s messages.
 9. **Tick rate:** the three lines equal
    [Run-sheet passes](../../Run-sheet-passes.md#guest-tick-rate-fv4)
-   byte for byte; the two `date` lines are local; no step depends on a
-   verdict.
+   byte for byte; the three `date` lines are local and each writes its
+   own file; no step depends on a verdict.
 10. **iormesh:** the Phase 0 and Phase 5 lines send
     `rocky-iormesh-check.sh` from the snapshot; nothing touches
     `/opt/iormesh-*`.
