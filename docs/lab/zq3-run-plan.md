@@ -18,6 +18,15 @@ may run with a gap substituted by improvised commands.
 Prepared 2026-11-08 from `main` `8d2269f` (task zq3). Nothing in this
 preparation used SSH, the lab, a VM, a mount or a private key.
 
+**View-family live mode (task tx4, vv4 S6, 2026-12-11).** The zq3 spec on
+`main` (`internal/runtimeprep/testdata/zq3-spec.json`) now signs
+`Views.LiveFamilies` 92. The NEXT candidate built from `main` after this
+change runs live mode and needs a rebuilt guest kernel and host (daemon
+with vv4 S2/S3 and the N3 fix, guest with S4); what its run must observe is
+in [internal/runtimeprep/README.md](../../internal/runtimeprep/README.md#live-mode-in-the-lab-what-the-first-run-must-observe-vv4-s6).
+The r31 candidate and its filled plan, built from the older `main`
+`bf7cfd2`, stay legacy mode and are unaffected.
+
 ## Pinned inputs
 
 | Input | Value |

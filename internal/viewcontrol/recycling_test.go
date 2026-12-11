@@ -221,7 +221,7 @@ func TestRecycledFamiliesStillSeal(t *testing.T) {
 // without lineage fences. It must open, still answer a tombstone with
 // RETIRED_ID, and the next VIEW_RETIRE must recycle the tombstones.
 func TestLegacyLedgerOpensAndRecycles(t *testing.T) {
-	r := newZQ3Rig(t, 0)
+	r := newZQ3LegacyRig(t)
 	x := newRecycleRun(r)
 	rec := x.writeLegacyLedger()
 	r.reopen()
@@ -307,7 +307,7 @@ func (c *Controller) makeLegacy(rows map[string]ticketState, revisions map[strin
 // (retiredReply), both on reopened ledgers, so recycling changes no answer
 // to an exact retransmit.
 func TestLegacyTombstoneMatchesSynthesizedRetiredID(t *testing.T) {
-	r := newZQ3Rig(t, 0)
+	r := newZQ3LegacyRig(t)
 	x := newRecycleRun(r)
 	rec := x.writeLegacyLedger()
 	r.reopen()

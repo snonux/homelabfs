@@ -6545,7 +6545,8 @@ first (release and view retirement while the process lives, then the exit).
 
 Step S4 of [the vv4 design](../../../docs/design/vv4-family-retirement.md)
 (3.7, 3.8, 3.5, 5.3): the guest side of host-side family retirement.
-**Nothing is enabled.** No enrollment sets `Bounds.LiveFamilies`, and an
+**Nothing is enabled** (when rx4 landed; tx4 later set `LiveFamilies` 92
+in the zq3 spec, see the tx4 section). No enrollment set `Bounds.LiveFamilies`, and an
 enrollment without it behaves as before, byte for byte in what it accepts
 and counts. The host drops no row before step S3, so live mode must not be
 enabled before S3 and S6.
@@ -6908,10 +6909,10 @@ unchanged series the committed tests fail at compile time.
 
 Docs only: what the series and the host do now, after vv4 steps S1 (ox4),
 S2 (px4), S3 (qx4) and S4 (rx4). No patch, test or Go code changed in this
-step. The signed enrollment selects the mode; nothing in the lab sets
-`Bounds.LiveFamilies` yet (step S6, task tx4, needs Paul's decision and a
-lab run), so **every lab run so far was legacy mode, and live mode has never
-run in the lab.** Sizing `LiveFamilies` and what an operator does at a
+step. The signed enrollment selects the mode. Since step S6's repository
+part (task tx4, section below) the zq3 spec sets `Bounds.LiveFamilies` 92,
+but no candidate built from it has run yet, so **every lab run so far was
+legacy mode, and live mode has never run in the lab.** Sizing `LiveFamilies` and what an operator does at a
 bound:
 [`internal/runtimeprep/README.md`](../../../internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4).
 Host side: [`internal/viewcontrol/README.md`](../../../internal/viewcontrol/README.md).
@@ -7256,3 +7257,26 @@ harness lock):
 - The guest's `transport_failed` is not visible from the rig, so B is read
   from the patch series, not run.
 - No lab run, no kernel build; live mode is still enabled nowhere.
+
+## The zq3 spec signs `LiveFamilies` 92 (`tx4`, vv4 step S6, repository part)
+
+Paul chose L = 92 on 2026-12-11 (design Q1): the largest bound whose
+`LedgerBytes` term fits the zq3 spec's unchanged `LedgerBytes`.
+`internal/runtimeprep/testdata/zq3-spec.json` sets `Views.LiveFamilies`
+92, and the bootstrap fixture (`tools/lab/retained9p/testdata/bootstrap/`)
+was regenerated from it with `TestExportBootstrapFixture`, so its proposal
+and signed enrollment carry `"LiveFamilies":92` last in `Bounds`. **Live
+mode is now set in the zq3 spec and nowhere in the lab:** no candidate has
+been built from it; r31 (`bf7cfd2`) stays legacy mode.
+
+- **`mount_hello`** read the zq3 spec's `Views` as an eight-field Bounds
+  and appended its own `LiveFamilies`; `run.py` now writes the zq3 row
+  without the spec's field and the value as `ZQ3_SPEC_LIVE_FAMILIES`, and
+  `enrollment-live-families` requires it to be 92, to fit the spec's
+  `LedgerBytes` and to be accepted and stored by `hfs_go_bounds`. Not run
+  here (no guest harness in this environment); the generated
+  `bounds_fixtures.inc` row text is byte-identical to before.
+- **Lab run (still open):** what the first live-mode run must observe, and
+  which harness evidence it should match (`--scenario live-bound`,
+  `TestLiveFamiliesDropExitedLeaseProcesses`), is in
+  [`internal/runtimeprep/README.md`](../../../internal/runtimeprep/README.md#live-mode-in-the-lab-what-the-first-run-must-observe-vv4-s6).

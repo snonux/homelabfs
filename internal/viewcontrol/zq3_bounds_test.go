@@ -36,6 +36,15 @@ func newZQ3Rig(t *testing.T, sources int) *rig {
 	return newRig(t, func(c *Config) { c.Authorization.Enrollment.Bounds = b })
 }
 
+// newZQ3LegacyRig is newZQ3Rig in legacy mode: the zq3 spec bounds without
+// the LiveFamilies 92 it signs since task tx4 (vv4 S6). Tests of ledgers that
+// only a legacy enrollment can have written (the pre-q64 layout) use it.
+func newZQ3LegacyRig(t *testing.T) *rig {
+	b := zq3SpecBounds(t)
+	b.LiveFamilies = 0
+	return newRig(t, func(c *Config) { c.Authorization.Enrollment.Bounds = b })
+}
+
 // exit sends the domain's PROCESS_EXIT (mount(8) exiting after the mount) and
 // requires a TERMINAL OK result; it is that process's last call.
 func (r *rig) exit(i int) {

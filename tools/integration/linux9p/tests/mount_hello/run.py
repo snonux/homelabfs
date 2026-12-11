@@ -95,7 +95,12 @@ def bounds_fixtures(repo, output, kernel_families):
 
     rx4: also the daemon's LiveFamilies constants and the kernel's
     HFS_VIEW_FAMILIES_MAX (kernel_families), which the largest LiveFamilies
-    plus one must not exceed."""
+    plus one must not exceed.
+
+    tx4 (vv4 S6): the zq3 spec signs LiveFamilies 92. Its row stays the
+    eight-field Bounds (the C cases put their own LiveFamilies last), and the
+    spec's own value goes out as ZQ3_SPEC_LIVE_FAMILIES, which the live case
+    requires the kernel to accept at the spec's LedgerBytes."""
     floor = go_source_floor(repo)
     floor.update(go_live_families(repo))
     spec = json.loads((repo / 'internal/runtimeprep/testdata/zq3-spec.json').read_text())
@@ -109,11 +114,14 @@ def bounds_fixtures(repo, output, kernel_families):
         text = json.dumps(bounds, separators=(',', ':'))
         return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
-    rows = [('zq3-spec', sessions, spec['Views'])]
+    zq3 = dict(spec['Views'])
+    zq3_live = zq3.pop('LiveFamilies', 0)
+    rows = [('zq3-spec', sessions, zq3)]
     rows += [(f'guest-artifacts-{i}', len(group['Domains']), group['Bounds'])
              for i, group in enumerate(groups)]
     lines = [f'#define GO_{name.upper()} {value}' for name, value in floor.items()]
     lines.append(f'#define KERNEL_VIEW_FAMILIES_MAX {kernel_families}')
+    lines.append(f'#define ZQ3_SPEC_LIVE_FAMILIES {zq3_live}')
     lines.append('static const struct { const char *name; u32 domains; const char *bounds; } '
                  'real_bounds[] = {')
     lines += [f'\t{{ "{name}", {domains}, {literal(bounds)} }},' for name, domains, bounds in rows]
