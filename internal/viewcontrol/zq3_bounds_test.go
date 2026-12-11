@@ -40,9 +40,49 @@ func newZQ3Rig(t *testing.T, sources int) *rig {
 // the LiveFamilies 92 it signs since task tx4 (vv4 S6). Tests of ledgers that
 // only a legacy enrollment can have written (the pre-q64 layout) use it.
 func newZQ3LegacyRig(t *testing.T) *rig {
+	b := zq3LegacyBounds(t)
+	return newRig(t, func(c *Config) { c.Authorization.Enrollment.Bounds = b })
+}
+
+// zq3LegacyBounds is the zq3 spec's Views bounds in legacy mode
+// (LiveFamilies 0), the enrollment newZQ3LegacyRig signs.
+func zq3LegacyBounds(t *testing.T) Bounds {
 	b := zq3SpecBounds(t)
 	b.LiveFamilies = 0
-	return newRig(t, func(c *Config) { c.Authorization.Enrollment.Bounds = b })
+	return b
+}
+
+// requireEnrollmentMode requires the rig's controller to run in live mode
+// (live) or legacy mode. Since tx4 the zq3 spec signs LiveFamilies, so a
+// legacy smoke that silently ran live would prove nothing about the legacy
+// enrollments every zq3 lab run so far used. In legacy mode the ledger must
+// also hold none of the live-only fields (LastRetire, a family's or lease's
+// Process), which keep a legacy ledger byte-identical to the layout before
+// vv4.
+func requireEnrollmentMode(t *testing.T, r *rig, live bool) {
+	t.Helper()
+	c := r.controller
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if got := c.liveFamilies(); (got > 0) != live {
+		t.Fatalf("enrolled with LiveFamilies %d, want live mode %v", got, live)
+	}
+	if live {
+		return
+	}
+	if len(c.state.LastRetire) != 0 {
+		t.Fatalf("legacy ledger records LastRetire %v", c.state.LastRetire)
+	}
+	for key, f := range c.state.Families {
+		if f.Process != "" {
+			t.Fatalf("legacy family %s records process %q", key, f.Process)
+		}
+	}
+	for id, l := range c.state.Leases {
+		if l.Process != "" {
+			t.Fatalf("legacy lease %s records process %q", id, l.Process)
+		}
+	}
 }
 
 // exit sends the domain's PROCESS_EXIT (mount(8) exiting after the mount) and
