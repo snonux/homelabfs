@@ -876,6 +876,23 @@ command; the T6 line itself runs behind `budgetok T6` (lq4,
   join of both, with the lines, evidence names, budget and decision rule in
   [run-sheet passes](Run-sheet-passes.md#guest-tick-rate-fv4). It decides
   whether the guest's "30 s" windows are 40 s (ev4); no verdict gates a step.
+  zq3-r30 ran these lines: ratio 0.68 across the cases (R30-3);
+- rebuild the guest kernel from the changed `kernel.config` (1y4:
+  `CONFIG_NO_HZ_IDLE=y`, `CONFIG_HIGH_RES_TIMERS=y`, so jiffies follow the
+  clocksource). The kernel cannot be reused from the r30 candidate: the
+  fragment's SHA-256 changes from `692ed3fa…` (every candidate from r21 to
+  r30) to the new file's digest, `kernel.py` changed too (it refuses a
+  periodic resolved config), and with them `config_sha256`, `recipe_sha256`,
+  `vmlinux`, `bzImage`, the modules and the ABI records. Pin the new digests;
+  do not edit the old runs' pins;
+- keep the three tick-rate lines unchanged (`-s times`), add a workstation
+  `date +%s.%N` to the run log before the first and the second, and write
+  the expected result into the sheet: `verdict=ok`, tick devices `mode=1`
+  with `handler=hrtimer_interrupt`
+  ([run-sheet passes](Run-sheet-passes.md#guest-tick-rate-fv4)). The
+  host-side bounds sized against the guest's 30 s (`GUEST_QUERY_SECONDS`,
+  the 150 s alarms) stay as they are; they are only widened if that run
+  still measures `slow`.
 
 Mid-release failure (T1-T5): the guest consumes the retention record before
 its first unlink. If an unlink or the deadline then fails, part of the payload

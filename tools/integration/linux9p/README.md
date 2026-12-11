@@ -5335,7 +5335,13 @@ and host-side waits sized against 30 s need that margin.
 
 ### Measuring it in the next lab run (`fv4`)
 
-Still not measured: that needs a zq3 run. This part adds the tool, the
+**Since measured (zq3-r30, 2026-12-11): confirmed, ratio 0.68 across the
+cases.** The decision rule below was applied and option (b) taken; the
+result, the config change and the deadline audit are in
+[the 1y4 section](#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3).
+The rest of this section is as written before that run.
+
+This part adds the tool, the
 run-sheet step and the decision rule, and scopes the follow-up. No patch,
 kernel config or Go code changed.
 
@@ -5476,6 +5482,212 @@ the k64 settle (covered by b84) and the 150 s alarms (a false Deadline on
 a four-window syscall). If the measurement confirms the rate and (b) is
 taken, both are right again without a change; if the periodic kernel
 stays, `GUEST_QUERY_SECONDS` and the be4 alarms need the factor.
+
+## The test kernel computes jiffies from the clock (`1y4`, zq3-r30 R30-3)
+
+**Measured in zq3-r30** (2026-12-11, candidate `3b349df5…`,
+`guest-tick-rate.sh -s times -i 30`; clocksource `hpet`, every CPU's tick
+device `lapic` in periodic mode with `tick_handle_periodic`, HZ 250):
+
+| Sample | Span | Jiffies per second | Ratio |
+|---|---|---|---|
+| after READY, before T1 (guest idle) | 30.06 s | 212.2 | 0.8490 |
+| after T4's release (guest idle) | 30.05 s | 237.1 | 0.9484 |
+| joined, first sample to last (T1 to T4 between them) | 991.34 s | 169.4 | 0.6776 |
+
+ev4's inference is confirmed. The 931 s between the two idle samples ran
+at 0.663, so the rate falls with load, and shorter stretches under load
+were slower than any of these figures. Nothing measured the slowest 30 s.
+
+**Decision: option (b).**
+[`kernel.config`](../artifacts/kernel.config) now sets
+`CONFIG_NO_HZ_IDLE=y` and `CONFIG_HIGH_RES_TIMERS=y` and switches
+`CONFIG_HZ_PERIODIC` off by name. No patch of the series changed, and HZ
+stays 250. The fragment's SHA-256 changes from `692ed3fa…` to
+`ae1cd44e…`; the resolved `.config` differs from the r30 candidate's in
+eight lines: `TICK_ONESHOT=y`, `NO_HZ_COMMON=y`, `HZ_PERIODIC` off,
+`NO_HZ_IDLE=y`, `HIGH_RES_TIMERS=y`, `SCHED_HRTICK=y`, the cpuidle governor
+`MENU` instead of `LADDER` (what `CPU_IDLE` selects with `NO_HZ_IDLE`), and
+`NTP_PPS` no longer offered. `kernel.py` (`TICK_REQUIRED`, part of
+`REQUIRED`) refuses a resolved config without `NO_HZ_IDLE`,
+`HIGH_RES_TIMERS`, `TICK_ONESHOT`, `HPET_TIMER`, `X86_LOCAL_APIC` or
+`X86_TSC`, so `abi.py` and `admit.py` refuse a periodic candidate too.
+
+**Why this repairs jiffies** (Linux 6.1.190, the pinned source; read in
+the prepared tree, not from memory):
+
+- **Periodic tick: one jiffy per delivered interrupt.**
+  `tick_handle_periodic` (`kernel/time/tick-common.c`) calls `tick_periodic`,
+  which does `do_timer(1)` on the CPU that owns the jiffies update. For a
+  device in periodic state the handler returns right after it
+  (`if (!clockevent_state_oneshot(dev)) return;`); the catch-up loop below
+  that line runs only for devices without a periodic mode. Two periods
+  that arrive as one interrupt are one jiffy.
+- **One-shot tick: jiffies from the clock.** `HIGH_RES_TIMERS` and
+  `NO_HZ_IDLE` (through `NO_HZ_COMMON`) both select `TICK_ONESHOT`
+  (`kernel/time/Kconfig`). `hrtimer_run_queues` (`kernel/time/hrtimer.c`),
+  called from every periodic tick, asks `tick_check_oneshot_change`
+  (`kernel/time/tick-sched.c`) and switches to high-resolution mode
+  (`hrtimer_switch_to_hres`, `tick_setup_sched_timer`). The tick is then
+  the per-CPU hrtimer `tick_sched_timer`: it reads `now = ktime_get()` and
+  calls `tick_sched_do_timer`, which calls `tick_do_update_jiffies64(now)`.
+  That function adds `1 + (now - tick_next_period) / TICK_NSEC` jiffies
+  ("Slow path for long idle sleep times"), so one late interrupt brings
+  jiffies up to the clock. `hrtimer_forward(timer, now, TICK_NSEC)` then
+  programs the next period from `now`, not from a count.
+- **Other paths that keep jiffies current.** `tick_sched_do_timer` takes
+  over the update when its owner sleeps, and forces one when a CPU saw
+  jiffies unchanged for five ticks (`MAX_STALLED_JIFFIES`, "timekeeper in
+  stop_machine() or VMEXIT'ed for several msecs"). With `NO_HZ_IDLE`,
+  `tick_nohz_irq_enter` updates jiffies on any interrupt that wakes an
+  idle CPU, and `tick_nohz_restart_sched_tick` on leaving idle.
+  `Documentation/timers/highres.rst` describes the same design ("The
+  periodic tick functionality is provided by an per-cpu hrtimer ... and
+  updates jiffies").
+- **Why both options.** Either alone gives the one-shot tick
+  (`NO_HZ_IDLE` alone: `tick_nohz_handler`, same `tick_sched_do_timer`).
+  Both together is what Rocky 9's stock kernel and ELRepo's 6.1 run, the
+  kernels the guest code is meant for, and tickless idle takes the idle
+  vCPUs' 250 timer interrupts per second off f3.
+
+**What the guest needs for the switch, and has.** `tick_check_oneshot_change`
+wants a clocksource valid for high resolution
+(`timekeeping_valid_for_hres`) and a one-shot capable tick device
+(`tick_is_oneshot_available`).
+
+| Needs | In the resolved config | Under bhyve (r30's `#` lines) |
+|---|---|---|
+| clocksource with `CLOCK_SOURCE_VALID_FOR_HRES` | `HPET_TIMER=y` (x86_64 default), `X86_TSC=y`, `X86_PM_TIMER=y` | `hpet`: `CLOCK_SOURCE_IS_CONTINUOUS` (`arch/x86/kernel/hpet.c`), and as the watchdog itself it gets `VALID_FOR_HRES` in `clocksource_enqueue_watchdog` (`kernel/time/clocksource.c`). The guest marks `tsc` unstable and uses `hpet`; `acpi_pm` is the next one |
+| per-CPU tick device with `CLOCK_EVT_FEAT_ONESHOT` | `X86_LOCAL_APIC=y` | `lapic`: `PERIODIC | ONESHOT | C3STOP` (`lapic_clockevent`, `arch/x86/kernel/apic/apic.c`) |
+| if the lapic keeps `C3STOP` (no `X86_FEATURE_ARAT`): a one-shot capable broadcast device (`tick_broadcast_oneshot_available`) | i8253 PIT, HPET | broadcast device `pit`, registered one-shot capable (`clockevent_i8253_init(true)`, `arch/x86/kernel/i8253.c`) |
+
+So no clocksource or clock event option had to be added. Whether bhyve's
+lapic one-shot timer and the switch behave on f3 is not known before the
+next run: the tool's `# tick-device` lines must then show `mode=1` and
+`handler=hrtimer_interrupt`.
+
+**What this does not fix.**
+
+- **A slow or unstable clocksource.** Jiffies now follow the guest's
+  `CLOCK_MONOTONIC`, whatever that is worth. The r29 windows agree with the
+  host's clock (39 s between the host's first and last refusal for 7500
+  jiffies, ev4), so `hpet` under bhyve kept real time there, but nothing
+  compares the two clocks directly. After this change the tool's ratio
+  compares jiffies with the clock they are computed from and is near 1 by
+  construction; the next fill adds a workstation timestamp next to the two
+  guest lines ([run-sheet passes](../../../docs/lab/Run-sheet-passes.md#guest-tick-rate-fv4)).
+- **The cost of reading it.** Every `ktime_get` on `hpet` is a VM exit, and
+  a high-resolution kernel reads the clock on every timer operation and
+  every idle entry and exit. The guest runs slower for it; how much is
+  unmeasured. The remedy would be a trusted TSC in the guest (bhyve
+  settings or `tsc=reliable`), which is lab configuration, not this file.
+- **Late timers.** A timer still fires only when its interrupt arrives. A
+  vCPU that bhyve does not run for 50 ms fires its timers 50 ms late. The
+  delay no longer accumulates: each expiry is checked against the clock.
+- **A one-shot interrupt bhyve never delivers.** The periodic timer rearms
+  itself in the hypervisor; a one-shot timer is rearmed by the guest after
+  each interrupt. If one were dropped, not merged, that CPU's tick would
+  stop until its next interrupt of any kind. r30's numbers fit merged
+  interrupts (the rate falls with load, `LOC` equals the jiffy count), and
+  jiffies would still advance from the other CPUs, but this is the risk to
+  look for in the next run (`mode=1` and `verdict=ok` under load).
+- **Jiffy granularity.** Deadlines keep their jiffy resolution: 4 ms for
+  the loops that re-check after each exchange, and for the sleeping waits
+  the timer wheel's rounding, which at HZ 250 is up to 2.05 s late (never
+  early) for a 30 s timeout (level 3, `kernel/time/timer.c`; 0.5 s at
+  Rocky's HZ 1000). That is a bounded addition, not a factor, and it is
+  the same on every kernel. The deadlines need no ktime for it; option (a)
+  stays unneeded unless a run on the new kernel still measures `slow`.
+
+**Checked locally.** This directory's harness compiles the guest sources
+into user-space tests; it boots nothing and does not read `kernel.config`.
+So the config was built with the candidate recipe and booted in QEMU,
+outside the harness (scratch scripts, not kept):
+
+- **Build.** `kernel.py configure`, `vmlinux`, `image-modules` and
+  `collect` on a fresh prepared tree of this branch (base `c625204`,
+  operator `2f6d909c…`, the lab's caps: 4 GiB, two CPUs): all four pass,
+  no `warning:` line in the build logs, the same five modules. `olddefconfig`
+  keeps both options (the eight-line difference above; resolved config
+  `1a4d2db1…`). The hfs sources themselves were already compiled with
+  these options: `build.py` starts from `x86_64_defconfig`, which sets
+  `NO_HZ` and `HIGH_RES_TIMERS`, so the compile checks and `sweep.py` do
+  not read `kernel.config` and are unaffected.
+- **Boot.** QEMU 11.1.3, 4 CPUs, 1 GiB, the `bzImage` as `-kernel` with an
+  initramfs holding `sh`, `awk`, `python3` and the tool; no kvmclock, no
+  TSC-deadline timer and `clocksource=hpet`, so that the clocksource is
+  `hpet` and the tick device the plain `lapic` timer, as on f3. "Before" is
+  the r30 candidate's `bzImage`, "after" the one built here. Each run:
+  20 s idle, then 20 s with four busy loops.
+
+| Guest | Kernel | Idle: ratio | Load: ratio | Load: cpu0 timer interrupts per second | Tick device, load |
+|---|---|---|---|---|---|
+| KVM | before | 0.9999 | 1.0001 | 249.0 | `lapic`, mode 0, `tick_handle_periodic` |
+| KVM | after | 1.0004 | 1.0000 | 249.3 (3.5 idle) | `lapic`, mode 1, `hrtimer_interrupt` |
+| TCG, QEMU held to one host CPU (`CPUQuota=100%`) | before | 0.9969 | **0.3005** | 77.0 | `lapic`, mode 0, `tick_handle_periodic` |
+| TCG, same quota | after | 1.0000 | **0.9999** | 74.4 | `lapic`, mode 1, `hrtimer_interrupt` |
+
+- **What that shows.** The throttled TCG guest reproduces the lab's
+  symptom on the old kernel: with four vCPU threads sharing one host CPU,
+  cpu0 took 77 of 250 timer interrupts per second and jiffies ran at 0.30.
+  The new kernel took as few interrupts (74 per second) and kept jiffies
+  at 0.9999. So the config works as the sources say, with the same
+  clocksource and tick device as in the lab, when interrupts are merged.
+  On the new kernel the tool finds `jiffies:` in `/proc/timer_list` by
+  itself (`source=timer_list`), reads `hres_active=1` and `nohz_mode=2`
+  for every CPU, and `-s times` gives the same ratio.
+- **What it does not show.** QEMU is not bhyve, and this laptop is not
+  f3. KVM lost no ticks even on the old kernel, so the KVM rows prove only
+  that the kernel boots and switches. The TCG rows prove the mechanism for
+  late and merged interrupts, not that bhyve's are of that kind, nor that
+  bhyve's lapic one-shot timer is sound. The guest here ran no hfs code,
+  no Rocky userland and no 9p. **The effect on f3 can only be measured at
+  the next lab run**, with the same three sheet lines.
+
+**Deadline audit: every guest deadline counted in jiffies, on the r30
+kernel as it runs in the lab today.** "Real" is nominal / ratio. Sleeping
+waits add the timer wheel's rounding (up to 2.05 s nominal for 30 s, so
+up to 47.1 s at 0.68 and 37.7 s at 0.85). File and line are the prepared
+source of `main` at this change.
+
+| Guest deadline | Nominal | Real at 0.68 | Real at 0.85 | Host bound it must stay under | At those ratios today |
+|---|---|---|---|---|---|
+| `hfs_request_run` QUERY loop, `jiffies + 30 * HZ` (`fs/9p/hfs_session.c:2125`) | 30 s | 44.1 s | 35.3 s | `bootstrap.py` `GUEST_QUERY_SECONDS` 30 and `USABLE_SETTLE_SECONDS` 40: the guest has blocked a session with a stranded claim before the final probe | **Slow at 0.68** (the block lands after the 40 s probe; from ratio 0.75 down), holds at 0.85. Not unsafe: the b84 gate refuses any open claim in the baseline OBSERVE, whatever the guest's clock |
+| the same | 30 s | 44.1 s | 35.3 s | `USABLE_CLAIM_SECONDS` 30: a claim still open then fails the bootstrap | Slow: a claim that would settle between 30 s and 44 s fails the run early. Fail-closed |
+| `hfs_transport`, `jiffies + 30 * HZ` (`hfs_session.c:857`; its 50 ms pressure mark `:858`) | 30 s (50 ms) | 44.1 s (74 ms) | 35.3 s (59 ms) | none of its own; counts into the syscall chains below | Slow |
+| `hfs_view_exchange`, `.deadline = jiffies + 30 * HZ` (`fs/9p/hfs_lease.c:1442`) | 30 s | 44.1 s | 35.3 s | none on the host: `viewcontrol` answers PENDING for as long as the recall runs. This is R29-4's msync window | Slow |
+| `hfs_mmap_bootstrap`, `jiffies + 30 * HZ` (`fs/9p/hfs_mmap.c:2061`) | 30 s | 44.1 s | 35.3 s | none of its own; it runs inside the mount, under that step's bound | Slow, holds |
+| `P9_HFS_REPLY_WAIT`, `wait_event_timeout(…, 30 * HZ)` (`net/9p/client.c:67`, `:787`), sleeping | 30 s | 44.1 to 47.1 s | 35.3 to 37.7 s | `viewcontrol` `StalledParticipantBound` 60 s (`participant_fence.go`): a live view worker is never silent that long | Holds; the margin of 2 is 1.3 at 0.68 and gone below ratio 0.53. A fence of a live but slow session would be permanent for that session and fail-closed; its safety rests on the recall's conditions, not on the bound ("a liveness choice") |
+| the same | 30 s | 44.1 to 47.1 s | 35.3 to 37.7 s | `viewcontrol` `BlockedACKBound` 30 s (`ack_reply.go`) | Holds: the host gives up first, as designed, and assumes nothing of the guest's clock |
+| `p9_client_hfs_tag_idle`, `jiffies + HZ` (`net/9p/client.c:883`) | 1 s | 1.5 s | 1.2 s | none | Slow |
+| `HFS_VIEW_ENTER_WAIT_MS`: `hfs_view_enter` (`fs/9p/hfs_view.c:709`, sleeping waits `:493`, `:743`, `:791`, `:847`), `hfs_refresh`, `hfs_lookup`, `hfs_getattr` (`fs/9p/hfs_inode.c:804`, `:893`, `:1563`), `hfs_mmap_begin` (`hfs_mmap.c:2858`) | 30 s | 44.1 to 47.1 s | 35.3 to 37.7 s | none of its own; counts into the syscall chains below | Slow |
+| `HFS_ALLOCATION_WAIT_MS`, `hfs_call_unit` (`hfs_session.c:3116`, sleeping waits `:2709`, `:2712`) | 30 s | 44.1 to 47.1 s | 35.3 to 37.7 s | none of its own; counts into the syscall chains below | Slow |
+| one worst-case hfs syscall: up to four of the 30 s windows above in a row | 120 s | 176 s | 141 s | the 150 s alarms: `guest.py` `ADMISSION_SECONDS` and `CHILD_SECONDS`, `controller.py`, `pod_workload.py` `CHILD_SECONDS`, `guest-lock-probe.py` | **Slow at 0.68** (below ratio 0.80 the alarm ends a slow but correct four-window syscall as a Deadline; three windows, 132 s, fit), holds at 0.85 by 9 s. Not unsafe: the alarms keep real time, the syscall is killable, and the controller records an outlived dispatch as uncertain |
+| one getattr plus the unmount's view wait (five windows) | 150 s | 221 s | 176 s | `rockyt` 270 s, dispatch 255 s (request 180 to 240 s) | Holds; gone below ratio 0.59 (255 s) |
+| `HFS_PRESSURE_HOLD_MS`, `hfs_mmap_pressure` (`hfs_mmap.c:1437`) | 5 s | 7.4 s | 5.9 s | none: guest-internal hold before a background release | Slow |
+| `HFS_UNMOUNT_SETTLE_MS`, `hfs_mmap_settle` (`hfs_mmap.c:1517`, `msleep(10)` `:1527`) | 2 s | 2.9 s | 2.4 s | the unmount's step bound, as above | Slow, holds |
+| `HFS_RETIRE_KICK_MS` (`hfs_mmap.c:2147`), 100 ms pressure pacing (`:1548`), `HFS_RETIRE_BUSY_SLICE_MS` 200 ms (`:2438`), BLOCKED backoff from 50 ms (`:2385`) | 1 s, 100 ms, 200 ms, 50 ms and up | 1.5 s, 147 ms, 294 ms, 74 ms | 1.2 s, 118 ms, 235 ms, 59 ms | none: pacing; the backoff is capped by its 30 s deadline above | Slow |
+| 10 ms delayed-work retries (`hfs_mmap.c:732`, `:758`, `:836`, `:887`, `:1269`, `:1322`) | 12 ms (3 jiffies) | 18 ms | 14 ms | none: pacing only, no deadline | Slow |
+| not in jiffies: `usleep_range` poll pauses (hrtimers), the guest tools' `alarm` | 10 to 12 ms | unchanged | unchanged | | Unaffected |
+
+**Verdict: no deadline is unsafe at 0.68 or 0.85; four bounds are slow at
+0.68.** A stretched guest deadline only makes the guest wait longer before
+it fails closed (ETIMEDOUT, a blocked session). No host decision about data
+rests on the guest's clock: the claim gate reads the ledger (b84), a fence
+needs its recall conditions, and an outlived dispatch is recorded as
+uncertain. What the ratio costs today:
+
+- the k64 settle's timing argument (covered by b84);
+- an early bootstrap failure on a claim that needs 30 to 44 s;
+- a false Deadline on a four-window syscall;
+- the stalled-participant margin, which is the one to watch: the audit
+  uses the 991 s mean, and a 30 s stretch at ratio 0.5 under load would
+  let the host fence a session whose view worker is alive. That loses the
+  session, not data.
+
+All four are right again without a change once the lab runs a kernel from
+this config and the tool reports `ok`. Until then (any rerun on the r30
+candidate) they stand as listed.
 
 ## View families and process records are released before teardown (`ct4`)
 

@@ -57,6 +57,15 @@ Last updated 2026-12-11.
   daemon fix ou4 among them; exporter reused) and its
   [filled plan](docs/lab/results/20261211-zq3-r30-filled-plan/README.md).
   The run reruns T2 and measures the guest tick rate.
+  The run's tick-rate lines (2026-12-11, R30-3; the run's own record is
+  not in this file yet) found the guest's jiffies at 0.68 of their
+  nominal rate across the cases (0.85 and 0.95 idle), so every guest
+  deadline ran long by up to half. The test kernel's config now uses a
+  one-shot tick (`NO_HZ_IDLE`, `HIGH_RES_TIMERS`), which computes jiffies
+  from the clock (task 1y4). Built and booted locally in QEMU only; the
+  lab effect is unmeasured until the next candidate, which must rebuild the
+  kernel. No guest deadline is unsafe at the measured rates
+  ([audit](tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
 
 **Not implemented / open**
 
