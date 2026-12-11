@@ -1100,9 +1100,23 @@ Order matters; each step needs the previous one confirmed.
    stays loaded. Since 3y4 the restore refuses first: after its unchanged
    `plan.json`, no `restore.intent.json` and owned-descriptor checks, it
    reads `mount -p`, drops the one window row setup added, and refuses
-   (`mount not in the normal baseline still listed: <mount -p row>; unmount
-   it normally first (never forced)`) before writing `restore.intent.json`
-   or unmounting anything, as it does when the listing fails. It uses the
+   before writing `restore.intent.json` or unmounting anything, as it does
+   when the listing fails. Each kind of difference gets its own advice,
+   rows joined by ` | `, kinds joined by `; ` when mixed, and every refusal
+   ends `; nothing dispatched` (task 4y4):
+   - extra row: `mount not in the normal baseline still listed: <row> | <row>;
+     unmount it normally first (never forced), then rerun restore`;
+   - missing baseline row: `missing baseline row: <row>; a mount of the
+     normal baseline has vanished; do not rerun restore blindly, investigate
+     and restore it`;
+   - order or duplicate rows: `mount table differs from baseline in order
+     or duplicates (no mount to unmount for that); investigate before any
+     rerun`;
+   - setup evidence without exactly one window row: `setup evidence lacks
+     exactly one window row (inspect after.json against
+     module-baseline.json); no unmount, nothing dispatched`.
+
+   It uses the
    same mount-table predicate as the final comparison, so any mount, the
    run's native one or a foreign one, that would make the final check
    refuse stops it here instead, and a rerun after the normal unmount

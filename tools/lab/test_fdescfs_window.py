@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline failure/ownership regressions; every host operation is substituted."""
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -41,6 +42,9 @@ FUSEFS_SHA = "b" * 64
 # The window row setup added (after.json) and a run's leftover native FUSE row.
 WINDOW_ROW = "fdescfs /dev/fd fdescfs rw 0 0\n"
 FUSE_ROW = "/dev/fuse /var/tmp/hfs-zq3-r1/native fusefs rw 0 0\n"
+# The two baseline rows, so a reordered table is expressible.
+DEVFS_ROW = "devfs /dev devfs rw 0 0\n"
+ZROOT_ROW = "zroot/ROOT/default / zfs rw 0 0\n"
 
 
 def host(reply, table, calls=None):
@@ -72,7 +76,7 @@ def load_owned(directory):
 
 def baseline():
     return {"module": {"exit": 0}, "modules": MODULES + ADDED,
-            "descriptor": descriptor(), "mounts": "devfs /dev devfs rw 0 0\n",
+            "descriptor": descriptor(), "mounts": DEVFS_ROW + ZROOT_ROW,
             "boot": "same-boot"}
 
 
@@ -231,8 +235,16 @@ class WindowTests(unittest.TestCase):
                 return failure
         return None
 
-    def assert_nothing_dispatched(self, calls):
+    def snapshot(self):
+        """sha256 and mode of every file in the run directory."""
+        return {str(path.relative_to(self.directory)):
+                (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mode)
+                for path in sorted(self.directory.rglob("*")) if path.is_file()}
+
+    def assert_nothing_dispatched(self, calls, before):
+        """No helper call, no intent or summary, and a byte-identical run directory."""
         self.assertEqual(calls, [])
+        self.assertEqual(self.snapshot(), before)
         self.assertFalse((self.directory / "restore.intent.json").exists())
         self.assertFalse((self.directory / "restoration-summary.json").exists())
         self.assertTrue((self.directory / "owned.json").exists())
@@ -245,15 +257,29 @@ class WindowTests(unittest.TestCase):
         calls = []
         before = self.plan["before"]
         unrestored = dict(before, mounts=before["mounts"] + FUSE_ROW)
+        snapshot = self.snapshot()
         failure = self.attempt(self.live(FUSE_ROW), calls, after=unrestored)
         self.assertRegex(str(failure), "/var/tmp/hfs-zq3-r1/native")
         self.assertRegex(str(failure), "unmount it normally first")
         self.assertRegex(str(failure), "never forced")
-        self.assert_nothing_dispatched(calls)
+        self.assert_nothing_dispatched(calls, snapshot)
         self.assertIsNone(self.attempt(self.live(), calls))
         self.assertEqual(calls, [["/pinned/helper", "unmount", descriptor(True)["mount_id"]]])
         summary = WINDOW.load(self.directory / "restoration-summary.json")
         self.assertTrue(summary["mount_restored"])
+
+    def refusal(self, table):
+        """Restore against live `table`; assert nothing dispatched; return the text."""
+        self.setUp()
+        self.own()
+        calls = []
+        snapshot = self.snapshot()
+        after = dict(self.plan["before"], mounts=table.replace(WINDOW_ROW, "", 1))
+        failure = self.attempt(table, calls, after)
+        self.assertIsInstance(failure, RuntimeError)
+        self.assert_nothing_dispatched(calls, snapshot)
+        self.assertRegex(str(failure), "nothing dispatched$")
+        return str(failure)
 
     def test_foreign_or_missing_mounts_also_refuse_before_intent(self):
         # The plan records no native mount point, so "of the run" cannot be
@@ -262,26 +288,53 @@ class WindowTests(unittest.TestCase):
         cases = {
             "foreign_fuse": self.live("/dev/fuse /mnt/other fusefs rw 0 0\n"),
             "tmpfs": self.live("tmpfs /tmp/x tmpfs rw 0 0\n"),
-            "missing_baseline_row": WINDOW_ROW,
+            "missing_baseline_rows": WINDOW_ROW,
+            "reordered": ZROOT_ROW + DEVFS_ROW + WINDOW_ROW,
+            "duplicated_baseline_row": self.live(DEVFS_ROW),
         }
         for name, table in cases.items():
             with self.subTest(name=name):
-                self.setUp()
-                self.own()
-                calls = []
-                after = dict(self.plan["before"], mounts=table.replace(WINDOW_ROW, "", 1))
-                self.assertRegex(str(self.attempt(table, calls, after)), "unmount it normally first")
-                self.assert_nothing_dispatched(calls)
+                self.refusal(table)
+
+    def test_each_difference_kind_has_its_own_message(self):
+        # An extra row is unmounted normally and restore rerun; a vanished
+        # baseline row must not be met with a blind rerun; an order or
+        # duplicate difference has no row to unmount. Mixed lists each.
+        extra, missing = "unmount it normally first (never forced), then rerun restore", \
+            "missing baseline row: " + ZROOT_ROW.strip()
+        order = "differs from baseline in order or duplicates"
+        vanished = "vanished; do not rerun restore blindly, investigate and restore it"
+        cases = {
+            "extra": (self.live(FUSE_ROW), [extra, FUSE_ROW.strip()], [vanished, order]),
+            "missing": (DEVFS_ROW + WINDOW_ROW, [missing, vanished], [extra, order]),
+            "reordered": (ZROOT_ROW + DEVFS_ROW + WINDOW_ROW, [order], [extra, vanished, "missing baseline row"]),
+            "duplicate": (self.live(DEVFS_ROW), [order], [extra, vanished, "missing baseline row"]),
+            "mixed": (DEVFS_ROW + WINDOW_ROW + FUSE_ROW, [extra, missing, vanished], [order]),
+            "all": (DEVFS_ROW + DEVFS_ROW + WINDOW_ROW + FUSE_ROW,
+                    [extra, missing, vanished, order], []),
+        }
+        for name, (table, present, absent) in cases.items():
+            with self.subTest(name=name):
+                text = self.refusal(table)
+                for phrase in present:
+                    self.assertIn(phrase, text)
+                for phrase in absent:
+                    self.assertNotIn(phrase, text)
+        self.assertIn(" | ", self.refusal(self.live(FUSE_ROW, "tmpfs /tmp/x tmpfs rw 0 0\n")))
 
     def test_precheck_agrees_with_compare_restored(self):
         # Same predicate: the pre-check refuses a live table exactly when
-        # compare_restored would refuse that table minus the window row.
+        # compare_restored would refuse that table minus the window row, and
+        # both refuse a reordered or duplicate-row table (before 3y4 the
+        # final check required exact text equality).
         baseline = self.plan["before"]
-        extras = ("", FUSE_ROW, "/dev/fuse /mnt/other fusefs rw 0 0\n",
-                  "tmpfs /tmp/x tmpfs rw 0 0\n", FUSE_ROW + FUSE_ROW)
-        tables = [self.live(extra) for extra in extras] + [
-            WINDOW_ROW, WINDOW_ROW + baseline["mounts"], self.live() + WINDOW_ROW]
-        for table in tables:
+        accepted = (self.live(), WINDOW_ROW + baseline["mounts"])
+        refused = tuple(self.live(extra) for extra in (
+            FUSE_ROW, "/dev/fuse /mnt/other fusefs rw 0 0\n",
+            "tmpfs /tmp/x tmpfs rw 0 0\n", FUSE_ROW + FUSE_ROW, DEVFS_ROW)) + (
+            WINDOW_ROW, self.live() + WINDOW_ROW,
+            ZROOT_ROW + DEVFS_ROW + WINDOW_ROW, DEVFS_ROW + WINDOW_ROW + ZROOT_ROW + ZROOT_ROW)
+        for table in accepted + refused:
             with self.subTest(table=table):
                 self.setUp()
                 self.own()
@@ -291,6 +344,7 @@ class WindowTests(unittest.TestCase):
                     final_refuses = False
                 except RuntimeError:
                     final_refuses = True
+                self.assertEqual(final_refuses, table in refused)
                 calls = []
                 self.attempt(table, calls, after=dict(baseline, mounts=projected))
                 self.assertEqual(not calls, final_refuses)
@@ -303,6 +357,7 @@ class WindowTests(unittest.TestCase):
                 self.setUp()
                 self.own()
                 calls = []
+                snapshot = self.snapshot()
                 if table is None:
                     reply = {"exit": 1, "stdout": "", "stderr": "mount: failed"}
                     with patch.object(WINDOW, "inspect", return_value=descriptor(True)), \
@@ -313,17 +368,28 @@ class WindowTests(unittest.TestCase):
                     calls.clear()
                 else:
                     self.assertIsInstance(self.attempt(table, calls), WINDOW.CommandUncertain)
-                self.assert_nothing_dispatched(calls)
+                self.assert_nothing_dispatched(calls, snapshot)
 
     def test_unclear_window_row_refuses_before_intent(self):
-        # The window row is what setup added; without exactly one, the
-        # projection is unknown, so restore refuses rather than guess.
-        self.own()
-        (self.directory / "after.json").unlink()
-        WINDOW.persist(self.directory / "after.json", self.plan["before"])
-        calls = []
-        self.assertRegex(str(self.attempt(self.live(), calls)), "exactly one window row")
-        self.assert_nothing_dispatched(calls)
+        # The window row is what setup added; without exactly one (none, or
+        # two), the projection is unknown, so restore refuses rather than
+        # guess, and names the two files to inspect.
+        for name, added in {"zero_rows": "", "two_rows": WINDOW_ROW + FUSE_ROW}.items():
+            with self.subTest(name=name):
+                self.setUp()
+                self.own()
+                (self.directory / "after.json").unlink()
+                before = self.plan["before"]
+                WINDOW.persist(self.directory / "after.json",
+                               dict(before, mounts=before["mounts"] + added))
+                calls = []
+                snapshot = self.snapshot()
+                text = str(self.attempt(self.live(), calls))
+                self.assertIn("exactly one window row", text)
+                self.assertIn("after.json", text)
+                self.assertIn("module-baseline.json", text)
+                self.assertIn("nothing dispatched", text)
+                self.assert_nothing_dispatched(calls, snapshot)
 
     def test_earlier_preconditions_refuse_first(self):
         # Order: plan.json unchanged, no restore.intent.json, owned descriptor,

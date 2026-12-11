@@ -402,6 +402,26 @@ def window_module_group(plan, groups):
     return group
 
 
+ORDER_ROW = "mount table differs from baseline (order or duplicates)"
+MISSING_PREFIX = "missing baseline row: "
+
+
+def mount_differences(baseline_mounts, mounts):
+    """Classify how `mounts` differs from the baseline `mount -p` text.
+
+    Returns (extra, missing, reordered): listed rows absent from the
+    baseline, baseline rows no longer listed, and whether anything else
+    differs (row order, a duplicated row, line layout).
+    """
+    old, new = baseline_mounts.splitlines(), mounts.splitlines()
+    extra = [row for row in new if row not in old]
+    missing = [row for row in old if row not in new]
+    kept_new = [row for row in new if row in old]
+    kept_old = [row for row in old if row in new]
+    reordered = mounts != baseline_mounts and (kept_new != kept_old or not (extra or missing))
+    return extra, missing, reordered
+
+
 def unrestored_mounts(baseline_mounts, mounts):
     """Return the `mount -p` rows that keep `mounts` from equalling the baseline.
 
@@ -414,10 +434,30 @@ def unrestored_mounts(baseline_mounts, mounts):
     """
     if mounts == baseline_mounts:
         return []
-    old, new = baseline_mounts.splitlines(), mounts.splitlines()
-    rows = [row for row in new if row not in old]
-    rows += ["missing baseline row: " + row for row in old if row not in new]
-    return rows or ["mount table differs from baseline (order or duplicates)"]
+    extra, missing, reordered = mount_differences(baseline_mounts, mounts)
+    return extra + [MISSING_PREFIX + row for row in missing] + ([ORDER_ROW] if reordered else [])
+
+
+def leftover_message(baseline_mounts, mounts):
+    """Operator advice per kind of difference, each listed; rows joined by " | ".
+
+    Only an extra row is unmounted and restore rerun; a vanished baseline
+    mount must be investigated and restored, never met with a blind rerun;
+    an order or duplicate difference has no row to unmount.
+    """
+    extra, missing, reordered = mount_differences(baseline_mounts, mounts)
+    parts = []
+    if extra:
+        parts.append("mount not in the normal baseline still listed: " + " | ".join(extra) +
+                     "; unmount it normally first (never forced), then rerun restore")
+    if missing:
+        parts.append(" | ".join(MISSING_PREFIX + row for row in missing) +
+                     "; a mount of the normal baseline has vanished; do not rerun "
+                     "restore blindly, investigate and restore it")
+    if reordered:
+        parts.append("mount table differs from baseline in order or duplicates "
+                     "(no mount to unmount for that); investigate before any rerun")
+    return "; ".join(parts) + "; nothing dispatched"
 
 
 def check_leftover_mounts(directory):
@@ -428,23 +468,22 @@ def check_leftover_mounts(directory):
     baseline: the same table compare_restored checks once the window row is
     unmounted. A failed listing raises, so restore refuses then too (zq3-r29
     R29-5: a leftover native FUSE mount used to be found only after the
-    one-shot unmount, losing restoration-summary.json for good).
+    one-shot unmount, losing restoration-summary.json for good). The refusal
+    text comes from leftover_message, one piece of advice per kind.
     """
     baseline = load(directory / "module-baseline.json")["mounts"]
     old = baseline.splitlines()
     window = [row for row in load(directory / "after.json")["mounts"].splitlines()
               if row not in old]
-    require(len(window) == 1, "setup evidence lacks exactly one window row; no unmount")
+    require(len(window) == 1, "setup evidence lacks exactly one window row (inspect "
+            "after.json against module-baseline.json); no unmount, nothing dispatched")
     lines = checked([COMMANDS["mount"], "-p"]).splitlines(keepends=True)
     for index, line in enumerate(lines):
         if line.rstrip("\n") == window[0]:
             del lines[index]
             break
-    # Full rows name the mount point (second field) and say what differs.
-    leftover = unrestored_mounts(baseline, "".join(lines))
-    require(not leftover, "mount not in the normal baseline still listed: " +
-            " | ".join(leftover) + "; unmount it normally first (never forced), "
-            "then rerun restore; nothing dispatched")
+    remaining = "".join(lines)
+    require(not unrestored_mounts(baseline, remaining), leftover_message(baseline, remaining))
 
 
 def compare_restored(plan, baseline, after):
@@ -480,8 +519,8 @@ def restore(plan, directory, executable):
 
     1. plan.json unchanged; 2. no restore.intent.json; 3. (existing-mount
     runs stop here, nothing unmounted) owned descriptor unchanged;
-    4. check_leftover_mounts: no mount outside the baseline except the
-    window row, and a readable mount table. Only then is the intent written.
+    4. check_leftover_mounts: a readable mount table equal to the baseline
+    apart from the window row (no extra, missing, reordered or duplicate row). Only then is the intent written.
     """
     require(load(directory / "plan.json") == plan, "plan changed")
     require(not (directory / "restore.intent.json").exists(), "restore already dispatched; inspect uncertain/completed state")
