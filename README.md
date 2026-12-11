@@ -68,13 +68,22 @@ Last updated 2026-12-11.
   every pin a fill helper embeds against that fill, and the sheet's Phase
   0 runs it
   ([run-sheet passes](docs/lab/Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1)).
-  The next run needs a new fill.
   The test kernel's config now uses a one-shot tick (`NO_HZ_IDLE`,
-  `HIGH_RES_TIMERS`), which computes jiffies from the clock (task 1y4). It
-  is built and booted locally in QEMU only; the lab effect is unmeasured
-  until the next candidate, which must rebuild the kernel. No guest
-  deadline is unsafe at the measured rates
+  `HIGH_RES_TIMERS`), which computes jiffies from the clock (task 1y4). No
+  guest deadline is unsafe at the measured rates
   ([audit](tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
+  **zq3-r31 is prepared and under review; it has not run and has no GO
+  yet** ([filled plan](docs/lab/results/20261211-zq3-r31-filled-plan/README.md),
+  2026-12-11). Its candidate `b30c2d27…` is built from `main` `bf7cfd2`
+  (before the qx4 merge, which it does not contain):
+  the guest kernel is rebuilt with the one-shot tick (never booted on the
+  lab so far), the daemon is zq3-r30's byte for byte and the exporter is
+  reused. The fill passes the helper-pin check, carries the sheet rule for
+  a helper that refuses inside the window and a rule for a short Phase 5
+  re-estimate (both are proposals that Paul's GO confirms or rejects),
+  words the Phase 11 native unmount as required and pins the new restore
+  tool. It plans the whole matrix (T1–T4, T6, T7, T9–T11, T8; T5
+  deferred) for 2026-12-12 or later.
 
 **Not implemented / open**
 
@@ -83,13 +92,10 @@ Last updated 2026-12-11.
   implemented. `internal/replication` and `internal/recovery` are reserved
   package boundaries; no node can serve cluster I/O yet.
 - **zq3 matrix completion**: T6–T11 and T8 have not run on the current
-  candidate (T1–T4 passed on it in zq3-r30); T5 needs re-planning. Before
-  the next run: a new fill that runs the R30-1 helper-pin check (0y4,
-  `tools/lab/fill-helper-pins.py`), carries the sheet rule for a helper
-  that refuses inside the window, words the Phase 11 native unmount as a
-  required step (2y4: the runtime never unmounts) and pins the restore
-  tool's new digest (3y4: it refuses before its one-shot intent while the
-  mount table is not back to normal).
+  zq3-r30 candidate or its successor (T1–T4 passed in zq3-r30); T5 needs
+  re-planning. The zq3-r31 fill plans them; it waits for its review and
+  for Paul's GO, and its dnf-dependent facts must be read again on the
+  run day.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for the view-family rows in the controller's `LedgerBytes` floor (the
