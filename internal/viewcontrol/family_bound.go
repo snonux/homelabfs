@@ -111,7 +111,18 @@ const SealRowBytes = 1280
 // other capacity refusals (ticketCapacity); nothing was allocated or saved,
 // and every existing family of the session and every other session keeps
 // working.
-var ErrFamilyBound = fmt.Errorf("%w: session reached its view ticket family bound", fsapi.NoSpace)
+//
+// Unlike those, it is final for its bridge cell (guestbridge.Final, task
+// 6y4): the lane worker retries a plain NoSpace every 10 ms, but only a
+// guest that ignores its own count reaches this bound (design 3.7), and in
+// legacy mode no row ever goes, so a retry cannot help it. Retried, the
+// guest got no reply, waited out its 30 s deadline, took that for a lost
+// host (transport_failed, which then halts even its exempt VIEW_RETIREs)
+// and blocked the session, while the host kept the cell and could still
+// admit it later. Final, the cell is blocked with class NO_SPACE at once,
+// the guest reads an error (-EPROTO) and blocks the session, as design 3.7
+// says. errors.Is(err, fsapi.NoSpace) still holds.
+var ErrFamilyBound = guestbridge.Final(fmt.Errorf("%w: session reached its view ticket family bound", fsapi.NoSpace))
 
 // familyRoom reports whether session may create one more family: below
 // MaxSessionFamilies rows in legacy mode, below LiveFamilies + 1 rows present

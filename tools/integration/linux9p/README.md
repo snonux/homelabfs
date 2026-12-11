@@ -6924,7 +6924,8 @@ Design: [vv4](../../../docs/design/vv4-family-retirement.md).
   0. The 4097th family is refused `-ENOSPC` with nothing charged, so a
   session's 2049th lease-taking process is refused, however many exited.
 - Host: the family rows are kept for good, 4096 per session
-  (`MaxSessionFamilies`), refusal `ErrFamilyBound` (NoSpace). The
+  (`MaxSessionFamilies`), refusal `ErrFamilyBound` (NoSpace, final for its
+  cell since 6y4: the guest gets `-EPROTO` at once). The
   `LedgerBytes` floor reserves nothing for them (task 1x4).
 
 **Live mode** (signed `LiveFamilies` L, 2 to 4095).
@@ -6967,11 +6968,12 @@ Design: [vv4](../../../docs/design/vv4-family-retirement.md).
   mode it lasts until places come back.
 - A host refusal of a view exchange (Stale from the gate, or the error of
   a failed exit read): the exchange fails, `hfs_control_request` takes its
-  fault path and blocks the session. `ErrFamilyBound` (NoSpace) is
-  different: the host's lane worker retries NoSpace every 10 ms, so the
-  guest gets no reply, returns `-ETIMEDOUT` after its 30 s deadline and
-  then blocks the session (found by 5y4, below; task 6y4). In every case
-  the session blocks (read
+  fault path and blocks the session. `ErrFamilyBound` (NoSpace) is the
+  same since 6y4 (below): it is final for its cell, so the guest gets
+  `-EPROTO` at once. Before 6y4 the host's lane worker retried it every
+  10 ms like any NoSpace, so the guest got no reply, returned `-ETIMEDOUT`
+  after its 30 s deadline and then blocked (found by 5y4, below). In every
+  case the session blocks (read
   in rx4; every operation but ALLOCATE). A conforming guest does not meet
   `ErrFamilyBound` or the gate (design 3.7 and 3.2); a failed exit read is
   an availability failure of the provider.
@@ -7055,19 +7057,14 @@ after their lease is released and retired and keep their families.
 3. The guest is told to count against 10 (`PLACE_BOUND`, a guest that
    ignores its bound) and starts one more process. The host does not admit
    its VIEW_ACQUIRE and changes nothing (rows, tickets, identities).
-   **What the guest sees is not an error reply.** `ErrFamilyBound` wraps
-   `NoSpace`, which the host's lane worker takes for transient: the cell
-   goes to its retry ring and is tried again every 10 ms. The guest waits
-   out its 30 s deadline, returns `-ETIMEDOUT` and blocks the session. The
-   design (section 4, "a guest that claims a place back early") says only
-   "the guest blocks the session". The class `NoSpace` itself is not
-   visible from the rig; `TestLiveFamiliesRefuseLiveProcesses` and
-   `TestLiveFamilyBoundCountsRowsPresent` (`internal/viewcontrol`) pin it.
-   At the end of the run the cell is `pending` or, in about half of the
-   runs, blocked with class `PERMISSION`: one of the later tries was
-   refused for good after the guest had given up. Which check answers
-   `PERMISSION` there is not found out; the test accepts both and nothing
-   else.
+   Since 6y4 the guest gets `-EPROTO` at once (the test allows 10 s, not
+   the 30 s deadline) and blocks the session, and the run's only blocked
+   cell is that VIEW_ACQUIRE's, class `NO_SPACE`. As 5y4 found it, **the
+   guest got no error reply**: `ErrFamilyBound` was a plain `NoSpace`,
+   which the host's lane worker retried every 10 ms; the guest waited out
+   its 30 s deadline, returned `-ETIMEDOUT` and blocked, and the cell
+   ended `pending` or, when Close raced a retry, blocked `PERMISSION`
+   (both explained in the 6y4 section below).
 
 **`TestControlledReceivedActualLiveBoundReplay`.** In the state of point 2
 the exited process's own requests are sent again, byte for byte, through
@@ -7136,13 +7133,126 @@ the replayed VIEW_RELEASE is answered `RETIRED_ID`.
 - Number 1 of a dropped control family is not sent (above).
 - The `NoSpace` class of the host's refusal is not read from the rig, and
   why a retried cell ends blocked with `PERMISSION` in some runs is open.
+  (Both closed by 6y4, below.)
 - `readOpenViewLedger` reads a copy of a file another handle has open. A
   copy taken during a commit would be stale, not an error, so the samples
   are current only because nothing writes between two guest actions (the
   controller commits synchronously before each reply, and an
-  `ErrFamilyBound` retry writes nothing). Concurrent and Replay sample only
+  `ErrFamilyBound` refusal writes nothing). Concurrent and Replay sample only
   after steps that create two families (`hold()`, the worst-case steps), so there "at most L + 1"
   covers the sampled states only; Sequential samples after every creation.
 - `--scenario both` was not run as a whole (about an hour); its new stage
   was run alone.
 - No lab run, no kernel build: live mode is still enabled nowhere.
+
+## What the guest sees at the host's family bound (`6y4`)
+
+5y4's `live-bound` scenario (point 3 of
+`TestControlledReceivedActualLiveBoundConcurrent`, a guest made to ignore
+its bound with `PLACE_BOUND`) left three questions. Each was investigated
+before any change.
+
+**A. The `pending` or `PERMISSION` cell: a teardown race in the test.**
+Instrumented scratch copy of `main` (log lines at `admitMapping`'s second
+check, at `stopWorkers` and in `recordExecuteFailure`), six runs of the
+concurrent test. In every run a 10 ms retry of the refused VIEW_ACQUIRE was
+in flight when `requireRefusedLedger` called `Transport.Close`. In three
+runs Close set `t.closed` before that retry reached the bridge's mapping
+admission (`guestbridge/mapping.go` `admitMapping`, the check
+`... || t.closed || ...`; every other condition held: invocation live, same
+invocation, phase `executing`, transport not failed), which answered
+`Permission`, and `recordExecuteFailure` (which does not look at `closed`)
+recorded the cell blocked `PERMISSION`. In the other three the retry had
+passed the admission and the controller answered NoSpace again, so the cell
+stayed `pending`. Admission runs first in every dispatch
+(`service_execute.go` `admitExecution`), so these are the only two outcomes.
+For a real session this is harmless: the guest had given up 30 s before,
+no worker starts a job on a closed transport (`beginJob`), and across a
+restart neither phase survives differently, because restoration accepts
+only `responded` cells (`restore.go`, `Suspend` and the restore inspection
+refuse any other phase). What is wrong is only the diagnostic class: a
+dispatch cut off by Close is recorded as an authorization refusal. Not
+changed here; a closed transport could answer `Unavailable` instead (a
+separate, optional change).
+
+**B. VIEW_RETIRE `-EHOSTDOWN` (-112) after the timeout, not after
+`-EPROTO`: by design.** Patch 0003: when an exchange reaches its 30 s
+deadline, `hfs_transport_stop` sets `session->transport_failed` (zq3-r13:
+after host loss the exporter answers AGAIN forever, so the deadline is the
+only sign of it), and `hfs_session_poll_halt` then stops even exempt and
+teardown traffic at its first retry or poll (the comments at
+`hfs_session_poll_halt` and at the `transport_failed` field of `struct
+hfs_session`: "never cleared within a session, by design"). An `-EPROTO`
+block only sets `session->blocked`, which exempt operations such as
+VIEW_RETIRE pass (`hfs_after_block_operation`). So the guest correctly took
+the host's silence for a lost host; the fault was the silence (C).
+
+**C. The refusal is now final for its cell.** `ErrFamilyBound` is wrapped
+`guestbridge.Final` (`internal/viewcontrol/family_bound.go`), the mechanism
+the controller already uses for refusals a retry cannot change
+(`ack_reply.go`, `recall.go`). Reasons: only a guest that ignores its own
+count reaches the bound (design 3.7), which already said the guest "gets an
+exchange error and blocks"; in legacy mode no row ever goes, so a retry
+cannot succeed; in live mode a retry could succeed only after another
+process exits, long after the guest gave up, and would then admit a family
+for an already blocked session; the retried silence made the guest declare
+its host lost and stop its exempt VIEW_RETIREs (B); and the worker retried
+every 10 ms until Close. NoSpace keeps its meaning everywhere else
+(`ticketCapacity` and the rest stay retried). Nothing changes in the guest,
+the protocol or the wire classes: the cell is `blocked` with class
+`NO_SPACE`, a FETCH of it reads `fsapi.IO`, and the guest fails the
+exchange `-EPROTO` and blocks, as for the `STALE` refusals of
+`LiveBoundReplay`.
+
+**D. The test is strict.** Point 3 now wants `-EPROTO` within 10 s (not
+the 30 s deadline), a blocked session, and the run's only blocked cell to
+be that VIEW_ACQUIRE with class `NO_SPACE`; `requireBlockedCells` lost its
+`open` exception and phase map. With no retry left the race of A cannot
+occur in this test.
+
+**Tests** (`internal/viewcontrol/family_bound_reply_test.go`):
+`TestFamilyBoundIsFinal` and `TestFamilyBoundAnsweredThroughTransport`
+(legacy and live; the second through the real transport and lane worker)
+and the negative `TestCapacityNoSpaceStaysTransient` (an identity-bound
+NoSpace is neither final nor answered: the cell reads WouldBlock).
+
+**Red first.** `TestFamilyBoundIsFinal` failed with "new family at the
+legacy bound: NO_SPACE: session reached its view ticket family bound, want
+ErrFamilyBound, a NoSpace wrapped as final" (and the same for live);
+`TestFamilyBoundAnsweredThroughTransport` failed with "new family at the
+legacy bound read WOULD_BLOCK after 5.003374966s, want IO (a blocked cell)
+at once" (and the same for live). The negative test passed before and
+after.
+
+**Mutants** (scratch copies):
+
+| Mutant | Result |
+|---|---|
+| `ErrFamilyBound` a plain NoSpace again (the 5y4 product) | killed by both new Go tests; in the harness, Concurrent fails "the VIEW_ACQUIRE of a family beyond LiveFamilies + 1 rows = -110, want -71" |
+| the identity/ticket capacity NoSpace made final too | killed, `TestCapacityNoSpaceStaysTransient` |
+| legacy site (`admitNew`) returns the unwrapped NoSpace | killed, legacy subtests and `TestFamilyBoundRefusesOnlyTheNewFamily` |
+| live site (`liveNewFamily`) returns a plain NoSpace | killed, live subtests and `TestLiveFamilyBoundCountsRowsPresent` |
+
+**Proof** (2026-12-11, owned `prepare.py` tree, 6 GiB caps, shared
+harness lock):
+- `go test ./internal/viewcontrol` passes (316 s); with `-race` the whole
+  package exceeds Go's 600 s default timeout on this host, so `-race` ran
+  on the family, live, dropped, sweep, retire and transport tests (347 s,
+  pass). `go build ./...`, `go vet ./internal/...` and the vet of the
+  harness test through its overlay pass; the `controlledruntime` family
+  tests pass (14 s).
+- `--scenario live-bound` passes twice (423 s under load, 256 s); a first
+  run passed its three tests but was refused by the runner because I
+  edited docs in the tree during it ("consumed inputs changed").
+- `live-families` (121 s), `process-families` (59 s) and `provider` (56 s)
+  pass.
+- Full sweep (`--timeout 1800`, 166 s): 22 passed, 0 failed, 2 skipped.
+- Python tests: `tools/integration/linux9p` 61 and
+  `tools/integration/artifacts` 64 pass.
+
+**Gaps.**
+- A of this section is shown in the harness only; no Go test pins the
+  `PERMISSION` class of a dispatch cut off by Close, and it was not changed.
+- The guest's `transport_failed` is not visible from the rig, so B is read
+  from the patch series, not run.
+- No lab run, no kernel build; live mode is still enabled nowhere.

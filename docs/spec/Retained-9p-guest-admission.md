@@ -413,7 +413,9 @@ operator sizing and failures in
 - **Legacy mode** (no `Bounds.LiveFamilies`): rows are kept for good, and a
   session creates at most 4096 families over its lifetime. The guest refuses
   a further one (`-ENOSPC`, nothing charged) and the host enforces the same
-  bound itself (NoSpace). A lease-taking process creates two families, so a
+  bound itself (NoSpace, final for its cell: the guest gets `-EPROTO` at
+  once and blocks the session, task 6y4; the same in live mode). A
+  lease-taking process creates two families, so a
   session's 2049th such process is refused, however many have exited.
 - **Live mode** (signed `Bounds.LiveFamilies` L, 2 to 4095): the guest
   counts the places a session holds, at most L, and refuses a further family

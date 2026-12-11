@@ -139,10 +139,14 @@ Last updated 2026-12-11.
   --scenario live-bound`, test only): 20 real processes one after another
   under `LiveFamilies` 8 keep the host within 9 rows while it drops 31, and
   both sides' bounds and the refusal of a dropped family's requests are
-  shown from the guest. It found what the design does not say: a family
-  beyond the host's bound gets no error reply (the host retries the cell
-  every 10 ms and the guest blocks only after its 30 s deadline); task 6y4
-  investigates that before tx4. Open: task 1x4 (a `LedgerBytes` reserve
+  shown from the guest. It found that a family beyond the host's bound got
+  no error reply (the host retried the cell every 10 ms; the guest blocked
+  only after its 30 s deadline, taking it for a lost host). Task 6y4 made
+  that refusal final for its cell, as the design says: the guest now gets
+  `-EPROTO` at once and blocks; every other NoSpace stays a retried one.
+  6y4 also traced the run-to-run `PERMISSION` class of that cell to a
+  teardown race in the test (a retry in flight when the test closed the
+  transport), harmless and gone with the retries. Open: task 1x4 (a `LedgerBytes` reserve
   for legacy mode's family rows, the item above).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live

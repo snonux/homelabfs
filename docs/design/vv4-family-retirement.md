@@ -97,6 +97,19 @@ with the code that shows it.
   before S3); that is task 5y4. More processes than the bound run only in
   Go (`TestManyExitedLeaseProcessesBeyondLiveBound`, 20 at L = 8, rows
   read at the end).
+- **The host's refusal at its bound is final for its cell (task 6y4).**
+  3.7 and section 4 say the guest gets an exchange error and blocks. Until
+  6y4 it did not: `ErrFamilyBound` was a plain NoSpace, which the bridge's
+  lane worker (`guestbridge/worker.go`, `retryableExecuteError`) retries
+  every 10 ms, so the guest got no reply, waited out its 30 s deadline
+  (`-ETIMEDOUT`, which also sets `transport_failed`, so even its exempt
+  VIEW_RETIREs then stopped with `-EHOSTDOWN`), and the host kept retrying
+  the cell, which a later exit and sweep could still have admitted (found
+  by 5y4's `live-bound` scenario). Now `ErrFamilyBound` is wrapped
+  `guestbridge.Final` (`family_bound.go`): the cell is blocked with class
+  `NO_SPACE` at once and the guest fails the exchange `-EPROTO` and blocks,
+  as written. Every other NoSpace of the controller stays transient
+  (`TestCapacityNoSpaceStaysTransient`).
 - **3.9's comment updates in Go** (`family_bound.go`, `recycling.go`) were
   made in S2 and S3, so S5 changes no Go file. The S5 text describes both
   modes in the three spec files, `internal/viewcontrol/README.md`,
@@ -1202,7 +1215,8 @@ granted. The harm stays inside the lying guest's session.
 **A guest that reuses a family key.** 3.2, last bullet.
 
 **A guest that claims a place back early** (a buggy guest). The host
-refuses its admission at the bound with `ErrFamilyBound`; the guest blocks
+refuses its admission at the bound with `ErrFamilyBound`, final for its
+cell (6y4, see "As built"); the guest reads `-EPROTO` at once and blocks
 the session. The ledger stays within `LiveFamilies + 1` rows per session,
 and the `LedgerBytes` term covers that, so other sessions are unaffected.
 

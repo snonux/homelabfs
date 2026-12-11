@@ -794,8 +794,12 @@ that family, and took its receipt with it.
   VIEW_RETIRE's family of an exited process. Last, the guest is made to
   ignore its bound (verb `PLACE_BOUND` in `rx4_test.inc`, the only place
   where the rig overrides the signed value): the host does not admit the
-  tenth family and changes nothing, the guest gets no answer, gives up
-  after its 30 s deadline (`-ETIMEDOUT`) and blocks its session.
+  tenth family and changes nothing; the refusal is final for its cell
+  (6y4), so the guest gets `-EPROTO` at once (well within 10 s, not its 30 s
+  deadline) and blocks its session, and that cell is the run's only blocked
+  one, class `NO_SPACE`. Before 6y4 the guest got no answer, gave up after
+  its 30 s deadline (`-ETIMEDOUT`) and the cell ended pending or blocked
+  `PERMISSION` by timing.
 - `TestControlledReceivedActualLiveBoundReplay`: in that worst-case state
   the exited process's requests are sent again byte for byte (`RUN`). The
   kept control family still answers (`RETIRED` from its receipt,

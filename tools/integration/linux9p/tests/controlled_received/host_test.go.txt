@@ -6051,15 +6051,19 @@ func (w *liveBoundWatch) requireDrop(stage, key string, now liveLedger) {
 // protected ledger to hold exactly the blocked cells of want, each with its
 // error class. A cell is blocked when the host refused its command for
 // good, so an empty want says that the host did that to nothing in the whole
-// run. A cell of open may also be blocked with PERMISSION (see
-// TestControlledReceivedActualLiveBoundConcurrent). It returns the job
-// phase of every cell.
-func requireBlockedCells(t *testing.T, c *receivedCarrier, want map[uint64]string, open ...uint64) map[uint64]string {
+// run.
+//
+// Before 6y4 a cell could also be left pending, retried every 10 ms, until
+// this Close: a retry whose dispatch was in flight when Close set the
+// transport closed was refused PERMISSION by the bridge's mapping admission
+// (guestbridge admitMapping refuses a closed transport) and recorded
+// blocked, so its class depended on timing. No test here leaves a cell
+// pending any more (see TestControlledReceivedActualLiveBoundConcurrent).
+func requireBlockedCells(t *testing.T, c *receivedCarrier, want map[uint64]string) {
 	t.Helper()
 	c.rig.mappingTransport.Close()
-	got, phases, ops := map[uint64]string{}, map[uint64]string{}, map[uint64]string{}
+	got, ops := map[uint64]string{}, map[uint64]string{}
 	_, err := guestbridge.InspectTransport(c.rig.mappingDirectory, func(cell guestbridge.ProtectedTransportCell) error {
-		phases[cell.Header.Cell] = cell.JobPhase
 		if cell.JobPhase == "blocked" {
 			got[cell.Header.Cell] = cell.BlockedError
 			if d := c.commands[cell.Header.Cell].Delegation; d != nil {
@@ -6069,15 +6073,9 @@ func requireBlockedCells(t *testing.T, c *receivedCarrier, want map[uint64]strin
 		return nil
 	})
 	require(t, err)
-	for _, cell := range open {
-		if got[cell] == fsapi.Permission.Error() {
-			delete(got, cell)
-		}
-	}
 	if len(got)+len(want) > 0 && !sameJSON(got, want) {
 		t.Fatalf("cells the host refused for good, with the class of each refusal: %v (their operations: %v), want %v", got, ops, want)
 	}
-	return phases
 }
 
 // liveBoundProcesses is how many processes the sequential test runs one
@@ -6173,13 +6171,8 @@ const (
 
 // liveBoundEPROTO is what the guest returns for an exchange the host
 // refused for good: the blocked cell reads as a definitive error, which the
-// guest maps to -EPROTO (and blocks its session). liveBoundETIMEDOUT is what
-// it returns for a cell the host never answers: its 30 s deadline, after
-// which it blocks its session too.
-const (
-	liveBoundEPROTO    = -71
-	liveBoundETIMEDOUT = -110
-)
+// guest maps to -EPROTO (and blocks its session).
+const liveBoundEPROTO = -71
 
 // TestControlledReceivedActualLiveBoundConcurrent (5y4) is the bound itself,
 // on both sides, with processes that are live at the same time (they stay
@@ -6196,12 +6189,14 @@ const (
 //     process whose places the guest has back. Every exchange succeeds.
 //  3. liveBoundHostRefusal: a guest that ignores its bound (PLACE_BOUND)
 //     sends one more family. The host does not admit it at LiveFamilies + 1
-//     rows and changes nothing. ErrFamilyBound is a NoSpace, which the
-//     host's lane worker takes for transient (guestbridge worker.go): it
-//     keeps the cell and tries it again every 10 ms, so the guest gets no
-//     answer, gives up at its 30 s deadline (-ETIMEDOUT) and blocks its
-//     session. Design section 4 ("a guest that claims a place back early")
-//     says only that the guest blocks.
+//     rows and changes nothing. ErrFamilyBound is final for its cell (task
+//     6y4, viewcontrol family_bound.go): the cell is blocked with class
+//     NO_SPACE at once, the guest reads the error as -EPROTO and blocks its
+//     session, as design 3.7 says. Before 6y4 the lane worker retried it
+//     every 10 ms as a transient NoSpace, the guest got no answer, gave up
+//     at its 30 s deadline (-ETIMEDOUT, which also marks the session's
+//     transport failed) and the cell ended pending or, through a teardown
+//     race, blocked PERMISSION (requireBlockedCells).
 //
 // TestControlledReceivedActualLiveBoundReplay sends requests of the dropped
 // family again.
@@ -6215,19 +6210,12 @@ func TestControlledReceivedActualLiveBoundConcurrent(t *testing.T) {
 	o.leave(1)
 	o.requireHeld("the exit of live process 1", base, liveBoundLive-1, rx4LiveFamilies-2)
 	full := o.liveBoundWorstCase(base, w)
-	unanswered := o.liveBoundHostRefusal(w, full)
+	refused := o.liveBoundHostRefusal(w, full)
 	o.c.close()
-	// The family beyond the bound was never answered. Its cell is either
-	// still the lane worker's to try again (pending) or, in about half of
-	// the runs, blocked with PERMISSION: one of the worker's further tries
-	// after the guest had given up was refused for good. Which check
-	// answers PERMISSION then was not found out (5y4's report). It is never
-	// an answer, and no row, ticket or identity is left either way.
-	phases := o.requireRefusedLedger(full, nil, unanswered)
-	if phase := phases[unanswered]; phase != "pending" && phase != "blocked" {
-		t.Fatalf("the VIEW_ACQUIRE beyond the host's bound: cell %d has phase %q, want a pending or a blocked cell", unanswered, phase)
-	}
-	t.Logf("5y4: host rows over time %v (peak %d, %d created, %d dropped in %d sweeps); the family beyond the bound ended %s", w.trace, w.peak, w.created, w.dropped, w.sweeps, phases[unanswered])
+	// The family beyond the bound is the run's one cell refused for good,
+	// with ErrFamilyBound's class, and it left no row, ticket or identity.
+	o.requireRefusedLedger(full, map[uint64]string{refused: fsapi.NoSpace.Error()})
+	t.Logf("5y4: host rows over time %v (peak %d, %d created, %d dropped in %d sweeps); the family beyond the bound refused for good, cell %d", w.trace, w.peak, w.created, w.dropped, w.sweeps, refused)
 }
 
 // TestControlledReceivedActualLiveBoundReplay (5y4) sends requests of a
@@ -6256,14 +6244,13 @@ func TestControlledReceivedActualLiveBoundReplay(t *testing.T) {
 // requireRefusedLedger closes the host and requires that the requests it
 // did not serve left nothing: the closed controller's ledger has the family
 // and ticket rows and the identity charge of full, and the transport's
-// ledger has exactly the blocked cells of refused, apart from the cells of
-// open, which may be blocked with PERMISSION or not blocked at all. It
-// returns every cell's job phase (requireBlockedCells).
-func (o *ox4Rig) requireRefusedLedger(full liveLedger, refused map[uint64]string, open ...uint64) map[uint64]string {
+// ledger has exactly the blocked cells of refused (requireBlockedCells).
+func (o *ox4Rig) requireRefusedLedger(full liveLedger, refused map[uint64]string) {
 	t := o.t
 	t.Helper()
 	// The transport first: its lane workers would go on trying a pending
-	// cell against the closed controller, which refuses it for good.
+	// cell against the closed controller, which refuses it for good. (No
+	// test here leaves one pending since 6y4; the order stays the safe one.)
 	o.r.mappingTransport.Close()
 	require(t, o.r.controller.Close())
 	ledger := readViewLedger(t, o.r.controllerConfig.Directory)
@@ -6271,7 +6258,7 @@ func (o *ox4Rig) requireRefusedLedger(full liveLedger, refused map[uint64]string
 		t.Fatalf("the refused requests changed the host's ledger: families %v, tickets %v, identities %d; want %v, %v, %d",
 			ledger.Families, ledger.Tickets, ledger.Identities, full.Families, full.Tickets, full.Identities)
 	}
-	return requireBlockedCells(t, o.c, refused, open...)
+	requireBlockedCells(t, o.c, refused)
 }
 
 // hold starts process n and releases and retires its lease: the process
@@ -6418,8 +6405,9 @@ func (o *ox4Rig) refusedCell(w *liveBoundWatch, full liveLedger, want int, what,
 // guest that ignores its bound would, and starts one more process. Its
 // VIEW_ACQUIRE is a tenth family for the host, whose sweep finds nothing to
 // drop (eight rows of live processes and the latest VIEW_RETIRE's), so the
-// host does not admit it; the guest waits out its deadline and blocks its
-// session. It returns the unanswered VIEW_ACQUIRE's cell.
+// host refuses it for good (ErrFamilyBound is final, 6y4); the guest reads
+// -EPROTO at once, well before its 30 s deadline, and blocks its session.
+// It returns the refused VIEW_ACQUIRE's cell.
 func (o *ox4Rig) liveBoundHostRefusal(w *liveBoundWatch, full liveLedger) uint64 {
 	t := o.t
 	t.Helper()
@@ -6428,7 +6416,13 @@ func (o *ox4Rig) liveBoundHostRefusal(w *liveBoundWatch, full liveLedger) uint64
 	}
 	o.c.action("PLACE_BOUND", 0, strconv.Itoa(rx4LiveFamilies+2), 0)
 	over := liveBoundOver
-	cell := o.refusedCell(w, full, liveBoundETIMEDOUT, "the VIEW_ACQUIRE of a family beyond LiveFamilies + 1 rows", "VIEW_ACQUIRE", "PROCESS_START", fmt.Sprintf("%d %s", over, o.sets[over].Process))
+	start := time.Now()
+	cell := o.refusedCell(w, full, liveBoundEPROTO, "the VIEW_ACQUIRE of a family beyond LiveFamilies + 1 rows", "VIEW_ACQUIRE", "PROCESS_START", fmt.Sprintf("%d %s", over, o.sets[over].Process))
+	// A refusal answered at once, not the guest's 30 s deadline: the lane
+	// worker did not retry it (10 s leaves room for a slow harness).
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("the host's refusal reached the guest after %s, want it at once (no retries to the 30 s deadline)", took)
+	}
 	if stat := receivedUnitStats(t, o.c, 0); !stat.Blocked {
 		t.Fatalf("the guest did not block its session after the host's refusal: %+v", stat)
 	}
