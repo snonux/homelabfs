@@ -44,7 +44,8 @@
     "Identities": 64,
     "Sources": 10,
     "SourceBytes": 6291456,
-    "LedgerBytes": 197132288
+    "LedgerBytes": 197132288,
+    "LiveFamilies": 92
   },
   "Service": {
     "Queue": 8,

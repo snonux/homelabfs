@@ -1022,8 +1022,10 @@ static void refuse_live_before(const char *bounds, const char *before)
 
 /* The kernel's copies of the Go constants (bounds.inc) and its compile-time
  * family bound, which LiveFamilies + 1 must not exceed; then the real Bounds
- * (the zq3 spec's and the guest artifacts'), which have no LiveFamilies and
- * must be accepted as before, storing 0.
+ * (the zq3 spec's and the guest artifacts'), which without LiveFamilies must
+ * be accepted as before, storing 0. tx4: the zq3 spec signs LiveFamilies
+ * (ZQ3_SPEC_LIVE_FAMILIES); run.py writes its eight-field Bounds here and
+ * run_live_bounds_case checks the signed value.
  */
 static void live_bounds_inputs(const char **zq3, const char **artifacts)
 {
@@ -1063,6 +1065,12 @@ static void run_live_bounds_case(void)
 	live_bounds_inputs(&zq3, &artifacts);
 	ledger = bounds_field(zq3, "LedgerBytes");
 	CHECK(ledger - go_ledger_floor(zq3, 2, 0) == 524288);
+	/* tx4 (vv4 S6): the value the zq3 spec signs fits its LedgerBytes and
+	 * the kernel accepts and stores it.
+	 */
+	CHECK(ZQ3_SPEC_LIVE_FAMILIES == 92 &&
+	      ledger >= go_ledger_floor(zq3, 2, ZQ3_SPEC_LIVE_FAMILIES));
+	check_live("zq3-spec signed", zq3, 2, ledger, ZQ3_SPEC_LIVE_FAMILIES);
 	for (i = 0; i < ARRAY_SIZE(lives); i++) {
 		check_live("zq3-spec", zq3, 2, ledger, lives[i]);
 		/* With the largest LedgerBytes only the range decides. */

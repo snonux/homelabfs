@@ -1,13 +1,15 @@
 # vv4: the host retires the view families of exited processes (design)
 
-Status: **design, revised after review rounds 1 and 2; steps S1 to S4
-merged, S5 is the change that adds this status and the "As built" section,
-S6 open.** Implementation follows the steps of section 6, each as its own
-task: S1 ox4, S2 px4, S3 qx4 and S4 rx4 are merged; S5 sx4 (spec and docs
-text) is this change; S6 tx4 (enable in the zq3 spec, then a lab run) needs
-Paul's decision and a lab run and has not started. Nothing changes for an
-existing enrollment before S6: no spec sets `LiveFamilies`, and live mode has
-never run in the lab. Where the merged code differs from the body below,
+Status: **design, revised after review rounds 1 and 2; steps S1 to S5
+merged; S6 repository part done; candidate and lab run pending.**
+Implementation follows the steps of section 6, each as its own task: S1
+ox4, S2 px4, S3 qx4, S4 rx4 and S5 sx4 (spec and docs text, which added
+this status and the "As built" section) are merged. S6 tx4: Paul chose
+`LiveFamilies` 92 on 2026-12-11 (Q1), and the zq3 spec now sets it at the
+unchanged `LedgerBytes`, with the bootstrap fixture regenerated; a
+candidate built from that `main` (rebuilt guest kernel and host) and its
+lab run are pending. Live mode has never run in the lab; the r31 candidate
+(built from `bf7cfd2`) stays legacy mode. Where the merged code differs from the body below,
 the code is the truth; the differences are listed under "As built". The
 body is the reviewed design and is not rewritten. Operator sizing and
 failure handling:

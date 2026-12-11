@@ -1,46 +1,46 @@
 {
-  "Proposal": "/home/paul/tmp/claude/rp3070336529/proposal.json",
-  "OperatorKey": "/home/paul/tmp/claude/rp3070336529/operator.pem",
-  "BootID": "63f30271-f819-490a-ba2c-b270b7d9ca73",
-  "ProviderNonce": "615a8428-8107-4e2d-819d-f63689926e6b",
+  "Proposal": "/tmp/rp1053428152/proposal.json",
+  "OperatorKey": "/tmp/rp1053428152/operator.pem",
+  "BootID": "152499ae-6e63-43a0-b224-794f49c80149",
+  "ProviderNonce": "53d1d933-92ab-4afe-9097-be0ba7b26fe0",
   "Keys": [
     {
-      "Session": "a493f727-7b59-4af8-810e-26f7975739ff",
-      "Host": "/home/paul/tmp/claude/rp3070336529/bundle/keys/host-0.key",
-      "Guest": "/home/paul/tmp/claude/rp3070336529/bundle/keys/guest-0.key"
+      "Session": "7f1a012d-91e7-40cc-aeb0-a8efcfd618cc",
+      "Host": "/tmp/rp1053428152/bundle/keys/host-0.key",
+      "Guest": "/tmp/rp1053428152/bundle/keys/guest-0.key"
     },
     {
-      "Session": "ca4f8484-c8ee-4ec2-80bb-19a7e08caa31",
-      "Host": "/home/paul/tmp/claude/rp3070336529/bundle/keys/host-1.key",
-      "Guest": "/home/paul/tmp/claude/rp3070336529/bundle/keys/guest-1.key"
+      "Session": "be91694a-09cc-49c5-b9be-437e1b58e381",
+      "Host": "/tmp/rp1053428152/bundle/keys/host-1.key",
+      "Guest": "/tmp/rp1053428152/bundle/keys/guest-1.key"
     }
   ],
   "Mounts": [
     {
       "domain_index": 0,
-      "session": "a493f727-7b59-4af8-810e-26f7975739ff",
+      "session": "7f1a012d-91e7-40cc-aeb0-a8efcfd618cc",
       "device_tag": "hfs0",
       "device_name": "virtio2",
-      "user_namespace": "e7ea4565-59db-4a27-84b8-4d065befef0c",
+      "user_namespace": "f68d9cef-c845-4786-ad8e-108072d53693",
       "idmap_hash": "063ee717c983abc52c8cdeaeaee32c62ecb93c8fc88e6f887313db9a6c471f98",
-      "realm": "5d0f1823-b955-445c-8a63-e42d9b2f0590",
+      "realm": "0c4a797a-e91a-491f-a754-6e624cc573c8",
       "subject": "686f6d656c616266732d636f6e74726f6c6c65642d7a71332d7231",
-      "anchor": "1a94c1c0-5ab3-4f4b-9adb-336b60725ef5",
-      "nonce": "4610ea77-658a-46da-acfd-6899d15b7f4f",
-      "view_control_nonce": "acf4a944-08c2-4955-adff-385e4f740414"
+      "anchor": "0411a495-b60a-4bf7-8274-de28068cfa65",
+      "nonce": "98c36469-4860-44a4-adaf-26b342ca3e81",
+      "view_control_nonce": "cbb99f8f-a702-47a4-8ea3-b4e0e3717915"
     },
     {
       "domain_index": 1,
-      "session": "ca4f8484-c8ee-4ec2-80bb-19a7e08caa31",
+      "session": "be91694a-09cc-49c5-b9be-437e1b58e381",
       "device_tag": "hfs1",
       "device_name": "virtio3",
-      "user_namespace": "e7ea4565-59db-4a27-84b8-4d065befef0c",
+      "user_namespace": "f68d9cef-c845-4786-ad8e-108072d53693",
       "idmap_hash": "063ee717c983abc52c8cdeaeaee32c62ecb93c8fc88e6f887313db9a6c471f98",
-      "realm": "5d0f1823-b955-445c-8a63-e42d9b2f0590",
+      "realm": "0c4a797a-e91a-491f-a754-6e624cc573c8",
       "subject": "686f6d656c616266732d636f6e74726f6c6c65642d7a71332d7231",
-      "anchor": "e166048f-db40-4bb0-9b1b-a17a3ddf91f6",
-      "nonce": "9f93d229-8d46-4f24-a6ec-04f7e5debc88",
-      "view_control_nonce": "4015b11b-b7f0-45de-9c83-dab1be464ddd"
+      "anchor": "d52d3e62-b85c-4e54-b2a4-16948b06b0a5",
+      "nonce": "4d5ee003-6a3c-4267-b34f-0488d867934a",
+      "view_control_nonce": "8a21b488-fa23-4881-bb08-38f9255317c7"
     }
   ],
   "Budget": {

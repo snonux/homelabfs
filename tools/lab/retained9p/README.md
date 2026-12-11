@@ -21,7 +21,9 @@ Only its guest kernel has new bytes (build ID `feefd6ba…`): 1y4's
 `kernel.config` gives it a one-shot tick (`NO_HZ_IDLE`,
 `HIGH_RES_TIMERS`; zq3-r30 R30-3), and rx4 and zx4 changed guest patches
 0003, 0004 and 0005 (an optional `LiveFamilies` bound that no zq3 spec
-sets, and a split of `hfs_artifact_mount`). The daemon rebuilt from
+at `bf7cfd2` sets, so r31 runs legacy mode; tx4 set 92 in the spec on a
+later `main`, which needs a new candidate, and a split of
+`hfs_artifact_mount`). The daemon rebuilt from
 `bf7cfd2` is byte-identical to the r30 rebuild's (`26d1f3a7…`), and the
 exporter `4be8a0b9…` is reused byte for byte. The r30 rebuild
 (`3b349df5…`, source `31e7803`, now superseded) ran in zq3-r30. In it

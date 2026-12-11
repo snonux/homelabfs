@@ -255,9 +255,11 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
 # and zx4 (hfs_artifact_mount split) in patches 0003, 0004 and 0005 (c64
 # recipe with 1y4's TICK_REQUIRED,
 # g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4+dt4+bu4+bt4+ct4+sv4+rx4+zx4
-# series, binutils 2.47, build ID feefd6ba). No zq3 spec sets
-# LiveFamilies: enrollments stay legacy and byte-identical, and the fill
-# checks that the name occurs nowhere in it. The CGO daemon 26d1f3a7
+# series, binutils 2.47, build ID feefd6ba). The zq3 spec at bf7cfd2
+# sets no LiveFamilies, so r31's enrollments stay legacy and
+# byte-identical, and the fill checks that the name occurs nowhere in it;
+# main's spec signs LiveFamilies 92 since tx4, which needs a new
+# candidate. The CGO daemon 26d1f3a7
 # (go1.27.4) was rebuilt from bf7cfd2 and came out byte-identical to the
 # r30 rebuild's (no Go code it links changed), and the window artifacts
 # were rebuilt with it. The br4 exporter 4be8a0b9 is reused byte for byte

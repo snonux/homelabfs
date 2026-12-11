@@ -110,11 +110,12 @@ Last updated 2026-12-11.
   makes guest deadlines outlast host bounds. The test kernel's config is
   changed to a one-shot tick (task 1y4, merged), but that stays unconfirmed
   on f3 until the next candidate is built from it and measured.
-- **View-family retirement (vv4), opt-in and never run in the lab.** The
-  per-session view-family cap (4096 families, 2048 lease-taking processes
-  over a session's life) now holds only in *legacy mode*, an enrollment
-  without the optional signed `Bounds.LiveFamilies`, which is every
-  enrollment today. In *live mode* the guest counts the families a session
+- **View-family retirement (vv4), enabled in the zq3 spec, never run in the
+  lab.** The per-session view-family cap (4096 families, 2048 lease-taking
+  processes over a session's life) now holds only in *legacy mode*, an
+  enrollment without the optional signed `Bounds.LiveFamilies`; the zq3
+  spec on `main` signs `LiveFamilies` 92 since task tx4, and every lab run
+  so far was legacy mode. In *live mode* the guest counts the families a session
   holds against L and gets a process's places back with its record, and the
   host keeps at most L + 1 rows per session and drops exited processes'
   retired families when a session needs room
@@ -130,11 +131,17 @@ Last updated 2026-12-11.
   and [internal/runtimeprep/README.md](internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4)
   says how to choose L (92 fits the zq3 spec's `LedgerBytes` today; 93 and
   above need more; 128 costs 256 KiB of `LedgerBytes`) and what an operator
-  sees and does at each bound. Step S6 (task tx4: set `LiveFamilies` in the
-  zq3 spec, regenerate the bootstrap fixture, then a lab run) awaits Paul's
-  decision and a lab run; a candidate for it needs a rebuilt guest kernel
-  and host binaries with S3. The lab candidates r30 and r31 were built from
-  `main` before S3 and contain neither S3 nor the N3 fix. S3 and S4 also run together
+  sees and does at each bound. Step S6, repository part, is done (task tx4,
+  Paul chose L = 92 on 2026-12-11): `internal/runtimeprep/testdata/zq3-spec.json`
+  sets `Views.LiveFamilies` 92 at the unchanged `LedgerBytes`, and the
+  bootstrap fixture is regenerated from it (its signed enrollment carries
+  92; the pre-tx4 legacy enrollment is kept as
+  `internal/viewcontrol/testdata/legacy-bootstrap-enrollment.json` for the
+  legacy byte-identity pins). S6's lab part is open: the next candidate
+  built from `main` runs live mode and needs a rebuilt guest kernel and
+  host binaries; the lab candidates r30 and r31 were built from `main`
+  before S3 (r31 from `bf7cfd2`), contain neither S3 nor the N3 fix, and
+  stay legacy mode (their bundles were generated from the older spec). S3 and S4 also run together
   past the bound in the guest harness (task 5y4, `controlled_received
   --scenario live-bound`, test only): 20 real processes one after another
   under `LiveFamilies` 8 keep the host within 9 rows while it drops 31, and

@@ -277,20 +277,23 @@ and the [vv4 design](../../docs/design/vv4-family-retirement.md) link here.
 The signed `Bounds.LiveFamilies` (`viewcontrol.Bounds`, omitempty) selects
 the mode:
 
-| | Legacy mode (no `LiveFamilies`; the zq3 spec today) | Live mode (`LiveFamilies` L, 2 to 4095) |
+| | Legacy mode (no `LiveFamilies`; the zq3 spec before task tx4) | Live mode (`LiveFamilies` L, 2 to 4095; the zq3 spec since tx4, L = 92) |
 |---|---|---|
 | guest bound | 4096 families ever created per session (`HFS_VIEW_FAMILIES_MAX`), refusal `-ENOSPC` | L places held per session (`hfs_view_families_bound`), refusal `-ENOSPC`; a process's places come back when its record is released (PROCESS_EXIT answered, every family of it retired) |
 | host bound | 4096 rows per session, never deleted (`MaxSessionFamilies`), refusal `ErrFamilyBound` (NoSpace) | L + 1 rows present per session (`familyRoom`); at the bound the sweep drops exited processes' retired families first (`sweepExitedFamilies`), then `ErrFamilyBound` |
 | lease-taking processes | 2048 over the session's life (two families each) | L / 2 whose records the guest still holds, any number over the session's life |
 | `LedgerBytes` floor | no family term (the open decision below, task 1x4) | `domains × (L + 1) × (FamilyRowBytes + SealRowBytes)` = `domains × (L + 1) × 2816` (`LiveFamiliesLedgerBytes`) |
-| tested | Go tests, guest harnesses, every zq3 lab run | Go tests and guest harnesses only; **never run in the lab** (task tx4) |
+| tested | Go tests, guest harnesses, every zq3 lab run so far | Go tests and guest harnesses only; **never run in the lab** (the lab part of vv4 S6) |
 
 Live mode needs a host with vv4 S2 and S3 (tasks px4, qx4) and a guest
 kernel with S4 (task rx4). An old host fails the operator signature of an
 enrollment that carries the field (`New` answers Permission; the strict
 decoders refuse the unknown field earlier), and an old guest refuses it
 `-EPROTO`, so the mount fails cleanly instead of running mixed modes. The
-lab candidates r30 and r31 were built before S3 and cannot serve it.
+lab candidates r30 and r31 were built before S3 and cannot serve it: r31's
+bundle comes from the older legacy spec (`main` `bf7cfd2`) and stays legacy
+mode; the next candidate built from `main` after tx4 runs live mode and
+needs a rebuilt guest kernel and host.
 
 ##### Choosing `LiveFamilies`
 
@@ -320,8 +323,11 @@ For this spec (2 domains, 524,288 bytes of slack above the floor;
 | 93 | 529,408 | refused | 46 |
 | 128 | 726,528 | refused, 202,240 short | 64 |
 
-- **92 is the largest value that fits today's `LedgerBytes`** and the design's
-  proposal. zq3-r28's ledger held 70 family rows over a whole run, so 92
+- **92 is the largest value that fits today's `LedgerBytes`**, the design's
+  proposal, and what the zq3 spec sets (Paul's decision of 2026-12-11, task
+  tx4; `TestZQ3SpecLiveMode` pins it, and `TestGenerateLiveFamiliesEdge`
+  shows the generator refusing 93, 1 and 4096 through the actual runtime
+  validation). zq3-r28's ledger held 70 family rows over a whole run, so 92
   live per session is above what the lab has used; peak places held per
   session have never been measured.
 - **93 or more needs `LedgerBytes` raised** by at least the shortfall.
@@ -332,8 +338,9 @@ For this spec (2 domains, 524,288 bytes of slack above the floor;
   the 736 MiB set.
 - Any change of the zq3 spec changes its enrollment, so the bootstrap
   fixture (`tools/lab/retained9p/testdata/bootstrap/`) is regenerated with
-  it. Setting the value is step S6 (task tx4), which needs Paul's decision
-  and a lab run.
+  it (`TestExportBootstrapFixture`; tx4 did so for 92). Setting the value
+  was step S6's repository part (task tx4); its lab run is still open.
+  What that run must show is under "Live mode in the lab" below.
 
 ##### When a family bound is reached: what an operator sees and does
 
@@ -350,6 +357,43 @@ Read from the code, not run in the lab (live mode has never run there).
 
 A blocked guest session logs the raw reason in its session-block line
 ([protocol spec](../../docs/spec/Retained-9p-protocol.md), oc4).
+
+##### Live mode in the lab: what the first run must observe (vv4 S6)
+
+The zq3 workload under live mode should show, at L = 92, what the guest
+harness case `controlled_received --scenario live-bound` (task 5y4,
+`TestControlledReceivedActualLiveBoundSequential` and `...Concurrent`;
+tools/integration/linux9p/README.md, "vv4 S3 and S4 together, past the
+bound") and the host test `TestLiveFamiliesDropExitedLeaseProcesses`
+(`internal/controlledruntime`) show at L = 8:
+
+- **Enrollment.** The signed enrollment and proposal carry
+  `"LiveFamilies":92` last in `Bounds`, and both guest sessions mount (an
+  old guest refuses `-EPROTO`, an old host Permission: a candidate built
+  before S3/S4 cannot run this spec).
+- **The guest counting.** The guest exports no places counter outside the
+  harness (`nr_view_families` has no sysfs or log line), so the lab sees
+  the count only through its effects: no `-ENOSPC` from the family bound in
+  any case, no session-block line, and the host's rows below. Peak places
+  held per session (design Q1) can be bounded from the host's rows only
+  (rows present <= places held + 1, precondition P-G); a direct
+  measurement needs a guest counter that does not exist yet.
+- **The host dropping rows.** Read from a read-only copy of the controller's
+  view ledger (bbolt) taken between cases or after the stop, as the harness
+  does (`readOpenViewLedger`): per session, `Families` rows present never
+  above 93 (L + 1), each row naming its `Process`, `LastRetire` set; and,
+  once a session has created more than 93 families (distinct family keys
+  seen across checkpoints), families created exceed rows present, every dropped row being an exited process's retired
+  family (the harness's 5y4 series: 40 created, 31 dropped in 4 sweeps,
+  peak 9 = L + 1). The evidence archive must hold that ledger copy (or a
+  count of it per checkpoint) for this to be checked; if it does not, the
+  fill has to add it. zq3-r28's ledger held 70 family rows over a whole
+  run, so zq3's matrix may never reach 93 in one session: a run that does
+  not reach it shows live rows and retirement but no drop, and its record
+  must say so rather than claim the sweep.
+- **No failure path.** No transport cell blocked with class `NO_SPACE`
+  (`ErrFamilyBound`), no exit read answered Unavailable, Permission or
+  Stale, no PROCESS_EXIT left PENDING, no `LedgerBytes` NoSpace.
 
 ##### Open decision (legacy mode): a family term in the `LedgerBytes` floor (tasks uv4, 1x4)
 

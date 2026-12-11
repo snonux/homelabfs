@@ -1,18 +1,18 @@
 {
-  "Provision": "/home/paul/tmp/claude/rp3070336529/enrolled/provision.json",
-  "OperatorKey": "/home/paul/tmp/claude/rp3070336529/operator.pem",
-  "GroupID": "7c788c5b-6ec7-4c84-a07e-160a71257725",
-  "Controller": "b92f1fe0-d36f-4640-afcf-a3dc87265224",
+  "Provision": "/tmp/rp1053428152/enrolled/provision.json",
+  "OperatorKey": "/tmp/rp1053428152/operator.pem",
+  "GroupID": "c7b84f37-7217-43f7-97eb-dfb08514df18",
+  "Controller": "832211f8-50ff-4c47-acfe-609b5a5a5a72",
   "Keys": [
     {
-      "Session": "a493f727-7b59-4af8-810e-26f7975739ff",
-      "Host": "/home/paul/tmp/claude/rp3070336529/bundle/keys/host-0.key",
-      "Guest": "/home/paul/tmp/claude/rp3070336529/bundle/keys/guest-0.key"
+      "Session": "7f1a012d-91e7-40cc-aeb0-a8efcfd618cc",
+      "Host": "/tmp/rp1053428152/bundle/keys/host-0.key",
+      "Guest": "/tmp/rp1053428152/bundle/keys/guest-0.key"
     },
     {
-      "Session": "ca4f8484-c8ee-4ec2-80bb-19a7e08caa31",
-      "Host": "/home/paul/tmp/claude/rp3070336529/bundle/keys/host-1.key",
-      "Guest": "/home/paul/tmp/claude/rp3070336529/bundle/keys/guest-1.key"
+      "Session": "be91694a-09cc-49c5-b9be-437e1b58e381",
+      "Host": "/tmp/rp1053428152/bundle/keys/host-1.key",
+      "Guest": "/tmp/rp1053428152/bundle/keys/guest-1.key"
     }
   ]
 }

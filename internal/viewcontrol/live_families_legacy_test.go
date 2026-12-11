@@ -17,9 +17,11 @@ import (
 // hard-coded: a change to Bounds, Enrollment, family, leaseState or ledger
 // that alters a legacy encoding fails here.
 
-// bootstrapEnrollment is the signed zq3 bootstrap fixture's enrollment, a
-// real operator-signed legacy enrollment (no LiveFamilies).
-const bootstrapEnrollment = "../../tools/lab/retained9p/testdata/bootstrap/enrollment.json"
+// bootstrapEnrollment is a real operator-signed legacy enrollment (no
+// LiveFamilies): the zq3 bootstrap fixture's enrollment.json as committed
+// before task tx4 (vv4 S6) regenerated that fixture in live mode, copied
+// byte for byte so the digests below keep their origin on main 3be6b8d.
+const bootstrapEnrollment = "testdata/legacy-bootstrap-enrollment.json"
 
 const (
 	// legacyEnrollmentHash is hash(json.Marshal(Enrollment)), the bytes the
@@ -31,8 +33,8 @@ const (
 	legacyLedgerHash = "5895b3c6d43067cdf8d2053fd8145feb5edea563187a774b4a2af95afac56df8"
 )
 
-// legacyFixtureEnrollment decodes the bootstrap fixture's signed enrollment
-// and returns it with its raw bytes as stored in the fixture.
+// legacyFixtureEnrollment decodes the pre-tx4 bootstrap fixture's signed
+// enrollment and returns it with its raw bytes as stored in the fixture.
 func legacyFixtureEnrollment(t *testing.T) (Enrollment, json.RawMessage) {
 	t.Helper()
 	raw, err := os.ReadFile(bootstrapEnrollment)

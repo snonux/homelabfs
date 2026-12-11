@@ -510,7 +510,8 @@ families (below). Both modes are chosen by the signed enrollment;
 sizing, failures and recovery for operators are in
 [`internal/runtimeprep/README.md`](../runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4).
 
-Legacy mode (no `Bounds.LiveFamilies`; every enrollment today). Family rows
+Legacy mode (no `Bounds.LiveFamilies`; every lab enrollment so far, and the
+zq3 spec before task tx4). Family rows
 are kept for good (per full credentials). Their number is bounded per session
 by the guest's HFS_VIEW_FAMILIES_MAX and, since task uv4, by the controller
 itself (`MaxSessionFamilies`, 4096, `family_bound.go`): a lifetime bound,
@@ -534,7 +535,8 @@ reads exits, writes none of the live fields and stays byte-identical
 
 Live mode (task vv4, steps S2 and S3 of
 [`docs/design/vv4-family-retirement.md`](../../docs/design/vv4-family-retirement.md);
-never run in the lab).
+the zq3 spec sets `LiveFamilies` 92 since S6's repository part, task tx4,
+so the zq3 rigs here (`newZQ3Rig`) enroll live mode; never run in the lab).
 
 - *The bound.* An optional signed `Bounds.LiveFamilies` L (omitempty: every
   enrollment without it keeps its bytes, hashes and ledger) must be 0 or
