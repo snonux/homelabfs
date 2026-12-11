@@ -777,6 +777,77 @@ pre-launch abort that runs step 8 first, and when only `…/mnt2` or
 `…/mnt/sub` is mounted. With `PU4_RED=1` the same tests run zq3-r29's
 unedited lines, and the restore runs in every refused case.
 
+## Guest tick rate (fv4)
+
+In zq3-r29's attempt 4 every 30 s guest window took 39 to 43 s. The guest
+counts those windows in jiffies, so its tick counter seems to run at about
+75 % of `CONFIG_HZ` under bhyve
+([ev4](../../tools/integration/linux9p/README.md#which-bound-gave-msync-its-etimedout-after-40-s-ev4-zq3-r29-r29-4)).
+That is inferred. **The next fill must add the measurement below**, with
+[`guest-tick-rate.sh`](../../tools/lab/guest-tick-rate.sh). The tool only
+reads `/proc` and `/sys` in the guest. It is sent on stdin, so nothing is
+staged on Rocky; the fill pins its SHA256 in the tools snapshot `$S` like
+every other tool.
+
+**Lines.** Each is its own sheet line; none has a single quote or an f3
+string. `rocky` is used, not `rockyt`, because the script arrives on stdin.
+
+```bash
+# after Phase 9's READY admission, before T1's baseline OBSERVE; tool timeout >= 90 s
+(set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-before-t1.txt); echo rc=$?; head -c 4096 $E/tick-rate-before-t1.txt
+# after the release of the last of T1-T5 that ran (T4 while T5 is deferred), before T6; tool timeout >= 90 s
+(set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-after-t5.txt); echo rc=$?; head -c 4096 $E/tick-rate-after-t5.txt
+# on the workstation, any time after the second line (Phase 11 at the latest)
+(set -C; /bin/sh $S/tools/lab/guest-tick-rate.sh -c $E/tick-rate-before-t1.txt $E/tick-rate-after-t5.txt > $E/tick-rate-t1-t5.txt); echo rc=$?; cat $E/tick-rate-t1-t5.txt
+```
+
+- **When.** The first line runs on the idle guest right after it booted
+  and mounted. The second runs after the cases. The third joins them: the
+  rate from the first line's first sample to the second line's last one,
+  so it covers T1 to T5 under load, where R29-4's windows lay, at no
+  extra window time. If T1 fails and the sheet goes to its failure rule,
+  run the second line before Phase 11's unmounts if the guard budget
+  allows it, else record it as unrun.
+- **Cost.** About 32 s of the 3600 s window per line (`-i 30`: one
+  `times(2)` step is 10 ms, so 30 s resolves 0.03 %; the tool's default
+  is 60 s). The fill adds 35 s to Phase 9's budget and 35 s to the budget
+  of the step before T6, and recomputes `guard-budget.py`.
+- **Evidence.** `$E/tick-rate-before-t1.txt`, `$E/tick-rate-after-t5.txt`
+  and `$E/tick-rate-t1-t5.txt`. The fill adds the three names to the
+  evidence list and to the files that must not exist when the run starts
+  (`set -C` refuses to overwrite). Each holds one `guest-tick-rate/1` line
+  (`source`, `interval_s`, `jiffies_delta`, `hz`, `ticks_per_s`, `ratio`,
+  `verdict`, `clocksource`, raw samples) and, for the two guest lines,
+  `#` lines with the kernel's tick config, the clocksources and each tick
+  device's mode, device and handler. On the r29 candidate kernel expect
+  `source=times` and `hz=250`.
+- **No gate.** The lines advise only. No verdict and no `rc` stops or
+  changes a later step, and none is a finding by itself: `rc=1` (no
+  sample) is recorded and the run goes on. Do not rerun a line under the
+  same name.
+- **Decision rule (after the run, not in it).** Read `ratio` in
+  `tick-rate-t1-t5.txt`; the two single lines are a check and show whether
+  the rate depends on load. At 0.98 or more ev4's inference is refuted
+  and nothing changes. Below 0.98 it is confirmed, and the follow-up is
+  either (a) guest deadlines timed with ktime or (b) a test kernel config
+  with `NO_HZ_IDLE` and `HIGH_RES_TIMERS` (or another clock event device
+  or clocksource under bhyve). The recommendation is (b); the reasons,
+  the guest sites (a) would touch and the host bounds sized against 30 s
+  are in the
+  [linux9p README](../../tools/integration/linux9p/README.md#measuring-it-in-the-next-lab-run-fv4).
+  Either follow-up is a new task and a new candidate, never a change
+  during a run.
+
+[`test_guest_tick_rate.py`](../../tools/lab/test_guest_tick_rate.py) checks
+the tool's parsing and arithmetic on fixture trees (0.75 of nominal must
+give `verdict=slow`) and the stdin form used above. It runs no guest.
+
+```bash
+systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
+  timeout -k 30 300 nice -n 10 \
+  python3 -B -m unittest discover -s tools/lab -p 'test_guest_tick_rate.py' -v
+```
+
 ## Local verification
 
 ```bash

@@ -5333,6 +5333,150 @@ whose times nothing recorded. About 190 per second confirms it; then every
 "30 s" guest bound in this README is about 40 s of wall time on this guest,
 and host-side waits sized against 30 s need that margin.
 
+### Measuring it in the next lab run (`fv4`)
+
+Still not measured: that needs a zq3 run. This part adds the tool, the
+run-sheet step and the decision rule, and scopes the follow-up. No patch,
+kernel config or Go code changed.
+
+**The tool.** [`tools/lab/guest-tick-rate.sh`](../../lab/guest-tick-rate.sh)
+(POSIX sh, read-only, run as root in the guest) samples a tick counter
+twice against `CLOCK_MONOTONIC` and prints one line: interval, jiffies
+delta, HZ, ticks per second, `ratio` to nominal and `verdict` (`ok` within
+0.98 to 1.02, else `slow` or `fast`), then `#` lines with the config's tick
+symbols, the clocksource and every tick device's mode, clock event device
+and handler. `-c FIRST LAST` joins two saved outputs into the rate across
+the whole span between them.
+
+**Which counter.** Checked against the candidate's config
+(`linux/config` of the r29 package, built from
+[`kernel.config`](../artifacts/kernel.config) on `allnoconfig`) and the
+prepared 6.1.190 source:
+
+| Source | In the candidate kernel? |
+|---|---|
+| `/proc/timer_list` `jiffies: N` | No. The file exists (`timer_list.o` is always built, `CONFIG_PROC_FS=y`, mode 0400), but `print_cpu` prints that line only under `CONFIG_TICK_ONESHOT`, which needs `NO_HZ` or `HIGH_RES_TIMERS`. The `now at N nsecs` line (`ktime_get`) and the tick device blocks are there |
+| `/proc/sched_debug` | No. Since 5.13 it is `/sys/kernel/debug/sched/debug`, and the candidate has no `CONFIG_DEBUG_FS` |
+| `times(2)` return value | Yes: `jiffies_64_to_clock_t(get_jiffies_64())` (`kernel/sys.c`), jiffies in `USER_HZ` steps. The tool reads it and `clock_gettime(CLOCK_MONOTONIC)` in one `python3` process. This is what the tool uses on the candidate (`source=times`) |
+| `/proc/stat` `cpu0` sum, `/proc/interrupts` `LOC` | Yes (`CONFIG_TICK_CPU_ACCOUNTING=y`): ticks taken by cpu0, not jiffies. Printed as cross-checks (`cpu0_ticks_per_s`, `loc0_per_s`) and used as the last fallback (`-s stat`) |
+
+So ev4's "sample `jiffies` from `/proc/timer_list`" does not work on this
+kernel; the tool picks `timer_list` by itself on a kernel that has the line
+(after option (b) below). HZ comes from `/boot/config-$(uname -r)`, else
+`/proc/config.gz` (the candidate has `CONFIG_IKCONFIG_PROC`), else `-z`.
+
+**Checked locally.**
+[`tools/lab/test_guest_tick_rate.py`](../../lab/test_guest_tick_rate.py)
+runs the tool on fixture trees under `sh` and `bash`: a tree shaped like the
+candidate's `/proc` at 187.5 ticks per second gives `ratio=0.7500
+verdict=slow`, the verdict flips exactly outside ±2 %, each source and HZ
+source is read, and unusable samples refuse. One smoke run measures this
+laptop for 2 s (`ratio` near 1). That proves the arithmetic and the
+parsing, nothing about bhyve. No guest was booted: this directory's
+harness compiles the guest sources into user-space tests and builds no
+bootable kernel or guest image, so there is no local guest to run it in.
+
+```bash
+systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
+  timeout -k 30 300 python3 -B -m unittest discover -s tools/lab -p 'test_guest_tick_rate.py' -v
+```
+
+**In the run.** The [run-sheet step](../../../docs/lab/Run-sheet-passes.md#guest-tick-rate-fv4)
+runs it twice inside the window: after READY and before T1, and after the
+last of T1 to T5 that runs. The second output joined with the first gives
+the rate under the cases' load, which is where R29-4's windows lay.
+
+**Decision rule.** Take the joined line (T1 to T5), with the two single
+lines as a check.
+
+- `ratio` 0.98 or more: the inference is refuted. Change nothing here;
+  look for one exchange round that overran its deadline (ev4, above).
+- `ratio` below 0.98: confirmed. Then either
+  (a) time the guest's deadlines with ktime (`CLOCK_MONOTONIC`) instead of
+  jiffies, or
+  (b) change the test kernel's config: `CONFIG_NO_HZ_IDLE=y` and
+  `CONFIG_HIGH_RES_TIMERS=y` (or a different clock event device or
+  clocksource under bhyve).
+
+**Recommendation: (b) first, with `NO_HZ_IDLE` and `HIGH_RES_TIMERS`.**
+
+- On a periodic kernel jiffies are a count of delivered ticks.
+  `tick_handle_periodic` adds one jiffy per interrupt and, for a clock event
+  device in periodic state, never catches up (`kernel/time/tick-common.c`:
+  it returns at `!clockevent_state_oneshot(dev)`). A tick that bhyve delivers
+  late or merges is lost for good. With `TICK_ONESHOT` the tick computes
+  how many periods passed from ktime (`tick_do_update_jiffies64`), so jiffies
+  follow `CLOCK_MONOTONIC` however late an interrupt is. (b) therefore
+  repairs jiffies for every user in the guest (timer wheel, workqueues, RCU,
+  writeback, TCP), not only for hfs.
+- (a) alone does not shorten most of the waits. Without `HIGH_RES_TIMERS`
+  the timer wheel is driven by the same tick, so `wait_event_timeout`,
+  `wait_event_killable_timeout`, `schedule_timeout_killable`, `msleep` and
+  delayed work expire when jiffies reach their value, late by the same
+  factor, whatever clock the deadline was written in. Only the loops that
+  re-check a deadline after each exchange would be fixed by reading ktime;
+  the sleeping waits would need hrtimer waits (`schedule_hrtimeout`,
+  `wait_event_hrtimeout`) or short slices with a ktime re-check. (hrtimers
+  still expire on time on this kernel: they are checked against ktime at
+  each tick, which is why `usleep_range` and the guest tools' `alarm`
+  are not stretched.)
+- (a) changes three patches and about 25 sites (below), and the view
+  tests that set `jiffies` by hand and assert exact jiffy counts (1a4,
+  4h4, tg4, 5f4). (b) is two lines in `kernel.config`.
+- The periodic, low-resolution config is an accident of `allnoconfig`,
+  not a choice: Rocky 9's stock kernel and ELRepo's 6.1 run tickless with
+  high-resolution timers, so (b) also makes the test kernel time like the
+  kernels the guest code is meant for.
+- Cost of (b): a new `config` and `vmlinux`/`bzImage` (and probably new
+  module bytes), so a new candidate and its checks; and one-shot timers
+  under bhyve are themselves unmeasured. The tool settles that in the same
+  way: with `TICK_ONESHOT` it reads `jiffies:` from `/proc/timer_list`
+  directly, and the `# tick-device` lines show the device and handler.
+- Take (a) as well only if a run with (b) still measures below 0.98, or
+  if hfs must keep its bounds on periodic kernels. The `# tick-device` and
+  `# clocksource` lines of the first measurement say which device to
+  change if (b)'s other branch is needed (r29: `hpet` after the guest
+  marked `tsc` unstable; the per-CPU device is expected to be `lapic` in
+  periodic mode, to be confirmed by the tool).
+
+**Scope of (a): guest sites that count time in jiffies.** Prepared source
+(`prepare.py`, base 6.1.190 with the five patches), file:line.
+
+| Bound | Sites |
+|---|---|
+| `30 * HZ`, re-checked after each exchange | `fs/9p/hfs_session.c:810` `hfs_transport` (checks at 629, 671; its 50 ms pressure mark 811, 684, 718), `:2078` `hfs_request_run` (QUERY loop, check 2175), `fs/9p/hfs_lease.c:1384` `hfs_view_exchange` (check 1308 in `hfs_view_exchange_poll`, 1003 in `hfs_view_grant_settle`), `fs/9p/hfs_mmap.c:2061` `hfs_mmap_bootstrap` (check 2046) |
+| `P9_HFS_REPLY_WAIT` (`30 * HZ`), a sleeping wait | `net/9p/client.c:67`, `wait_event_timeout` at `:787` |
+| `HZ` (1 s) | `net/9p/client.c:883` `p9_client_hfs_tag_idle` (check 895) |
+| `HFS_VIEW_ENTER_WAIT_MS` (30 s) | `fs/9p/hfs_view.c:709` `hfs_view_enter` (sleeping waits at 743 `hfs_view_enter_until`, 791 `hfs_view_reopen_wait`, 847 `hfs_view_retire_wait`, 493 `hfs_view_transitions_bounded`), `fs/9p/hfs_inode.c:804` `hfs_refresh`, `:893` `hfs_lookup`, `:1563` `hfs_getattr` (check 146 `hfs_reissue`), `fs/9p/hfs_mmap.c:2858` `hfs_mmap_begin` (checks 2284, 2517; `schedule_timeout_killable` 2390; slice 2438) |
+| `HFS_ALLOCATION_WAIT_MS` (30 s) | `fs/9p/hfs_session.c:3069` `hfs_call_unit` (sleeping waits 2662, 2665 in `hfs_call_sleep`, check 2686) |
+| `HFS_PRESSURE_HOLD_MS` (5 s) | `fs/9p/hfs_mmap.c:1434-1437` `hfs_mmap_pressure` |
+| `HFS_UNMOUNT_SETTLE_MS` (2 s) | `fs/9p/hfs_mmap.c:1517` `hfs_mmap_settle` (check 1525, `msleep(10)` 1527) |
+| `HFS_RETIRE_KICK_MS` (1 s), 100 ms pressure pacing | `fs/9p/hfs_mmap.c:2146-2147`, `:1547-1548` |
+| 10 ms delayed-work retries (`msecs_to_jiffies(10)`, `HFS_POLL_BUSY_RETRY_MS`) | `fs/9p/hfs_mmap.c:732, 758, 835, 887, 1269, 1322`: pacing only, no deadline |
+
+`usleep_range` (the 10-12 ms poll pauses) is hrtimer-based and needs no
+change. `net/9p/trans_virtio.c:749-750` (`msleep(250)`, `10 * HZ`) is
+stock 9p code.
+
+**Host-side bounds that assume the guest's 30 s window.** With the
+window at 39 to 43 s (ratio 0.70 to 0.77):
+
+| Bound | Assumes | At 43 s |
+|---|---|---|
+| `tools/lab/retained9p/bootstrap.py:160-161` `GUEST_QUERY_SECONDS = 30`, `USABLE_SETTLE_SECONDS` 40 (k64) | the guest blocks a session with a stranded claim within 30 s plus one round trip, so the final probe at 40 s runs after the block | **Broken as a timing argument:** the block now lands after the final probe. The b84 claim check still holds: the baseline OBSERVE at the settle point refuses any open claim, whatever the guest's clock |
+| `bootstrap.py:166` `USABLE_CLAIM_SECONDS` 30 | a claim not TERMINAL after 30 s blocks the session anyway | Not unsafe: it can only fail a run early whose claim would have settled between 30 and 43 s |
+| `tools/lab/retained9p/guest.py:99` `ADMISSION_SECONDS` 150 and `:108` `CHILD_SECONDS`, `controller.py:311`, `pod_workload.py:69` `CHILD_SECONDS` 150, `tools/lab/guest-lock-probe.py:24` case budget 150 (be4) | one worst-case hfs syscall is 90 to 120 s (up to four 30 s windows), so 150 s only catches hangs | **Margin gone in the worst case:** four windows are 160 to 172 s, so an alarm can end a slow but correct syscall as a Deadline. The alarms themselves keep real time. Three windows (120 to 129 s) still fit. A blocked syscall now returns up to about 170 s after the alarm, not 120 s, so a guest outlives its dispatch bound (request + 15 s) by more; the controller records that as uncertain, as before |
+| request 180 to 240 s (`guest.py:101-102`), dispatch 255 s, `rockyt` 270 s (one getattr plus the unmount's view wait: now up to about 215 s), `STEP_SECONDS` 180 | as above | Hold |
+| `internal/viewcontrol/participant_fence.go:89` `StalledParticipantBound` 60 s, "twice the guest's 30 s transport window" | a live view worker is never silent for two reply waits | Holds: its longest silence is one `P9_HFS_REPLY_WAIT`, 43 s. The margin falls from 2 to 1.4 and is gone below ratio 0.5 |
+| `internal/viewcontrol/ack_reply.go:44` `BlockedACKBound` 30 s, "matches the guest's transport deadline" | nothing of the guest's clock: the guest resends a BLOCKED ACK without a limit of its own | Holds. The host gives up first, as designed |
+| `internal/controlledruntime/lifecycle_control.go:70-73` (OBSERVE 30 s, RESTART 90 s), `restart_carrier.go:92` (60 s) | no guest window | Unaffected |
+
+Nothing here is unsafe today. Two bounds lost what they were sized for:
+the k64 settle (covered by b84) and the 150 s alarms (a false Deadline on
+a four-window syscall). If the measurement confirms the rate and (b) is
+taken, both are right again without a change; if the periodic kernel
+stays, `GUEST_QUERY_SECONDS` and the be4 alarms need the factor.
+
 ## View families and process records are released before teardown (`ct4`)
 
 Found by the 8r4 review: a view family and a process record kept their slot
