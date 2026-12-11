@@ -37,8 +37,8 @@ Last updated 2026-12-11.
   Host fix since the last lab run (task tv4, 2026-12-11): a process that
   exited while holding a view lease keeps its credential rows until its view
   tickets are retired, so its lease release is no longer refused. It is
-  covered by Go tests only; the next candidate needs the host binaries
-  rebuilt.
+  covered by Go tests only; the zq3-r30 candidate's daemon (`26d1f3a7…`)
+  carries it and has not run yet.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
@@ -51,7 +51,12 @@ Last updated 2026-12-11.
   attempts) re-ran on the rebuilt candidate: T1 passed again, but T2 `sync`
   failed (R29-4, msync ETIMEDOUT behind a stuck ALL recall). T5
   `mapped-pressure` stays deferred; T6–T11 have not run on the current
-  candidate.
+  candidate. **zq3-r30 is prepared and under review, not run:** a new
+  candidate (`3b349df5…`, built 2026-12-11 from `main` `31e7803`: guest
+  kernel and daemon rebuilt with every fix merged since zq3-r29, the R29-4
+  daemon fix ou4 among them; exporter reused) and its
+  [filled plan](docs/lab/results/20261211-zq3-r30-filled-plan/README.md).
+  The run reruns T2 and measures the guest tick rate.
 
 **Not implemented / open**
 
