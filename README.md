@@ -12,7 +12,7 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-10.
+Last updated 2026-12-11.
 
 **Implemented and under test**
 
@@ -34,6 +34,11 @@ Last updated 2026-12-10.
   `internal/controlledruntime`, `internal/retained9plab`). See
   [tools/integration/linux9p](tools/integration/linux9p) and the
   [retained-9p protocol spec](docs/spec/Retained-9p-protocol.md).
+  Host fix since the last lab run (task tv4, 2026-12-11): a process that
+  exited while holding a view lease keeps its credential rows until its view
+  tickets are retired, so its lease release is no longer refused. It is
+  covered by Go tests only; the next candidate needs the host binaries
+  rebuilt.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
