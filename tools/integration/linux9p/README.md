@@ -6918,8 +6918,8 @@ bytes and open the copy read-only (`readOpenViewLedger`): between two guest
 actions nothing writes it, and that premise is what makes a sample
 current. A copy taken during a commit would not fail: bbolt writes its meta
 page last, so the copy opens cleanly as the previous committed state
-(stale, no error). Only a corrupt copy fails to open; it is read again, up
-to three times. No product reader was added.
+(stale, no error). Only a corrupt copy fails to open; three reads in all
+are tried. No product reader was added.
 
 **`TestControlledReceivedActualLiveBoundSequential`.** 20 processes one
 after another, each with its own VIEW_ACQUIRE, VIEW_RELEASE, two
@@ -7045,7 +7045,7 @@ the replayed VIEW_RELEASE is answered `RETIRED_ID`.
   are current only because nothing writes between two guest actions (the
   controller commits synchronously before each reply, and an
   `ErrFamilyBound` retry writes nothing). Concurrent and Replay sample only
-  after `hold()`, i.e. after two family creations, so there "at most L + 1"
+  after steps that create two families (`hold()`, the worst-case steps), so there "at most L + 1"
   covers the sampled states only; Sequential samples after every creation.
 - `--scenario both` was not run as a whole (about an hour); its new stage
   was run alone.
