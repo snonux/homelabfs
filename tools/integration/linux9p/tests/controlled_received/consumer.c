@@ -36,6 +36,10 @@ static spinlock_t hfs_sessions_lock=PTHREAD_MUTEX_INITIALIZER;
 wait_queue_head_t hfs_budget_wait;
 static unsigned module_put_count,client_destroy_count;
 void primitive_module_put(void *owner) { (void)owner;module_put_count++; }
+/* The id of the next process record: hfs_capture_owned takes a new record's
+ * id (hfs_process.id, the "process" of its credentials) from uuid_gen, so a
+ * test that needs a known id sets it here before the capture (the fixture's
+ * own process in session_init and CLEANUP_OWNERS; ox4's PROCESS_START). */
 static uuid_t primitive_process_uuid;
 static bool primitive_process_uuid_pending;
 void primitive_uuid_gen(uuid_t *out) {
@@ -1000,6 +1004,8 @@ static bool ct4_exit_answered(struct hfs_session *s,struct pid *pid) {
 #include "bt4_test.inc"
 /* ct4: credential sets used one after another (ct4_test.inc). */
 #include "ct4_test.inc"
+/* ox4: credential sets as real processes the host admits (ox4_test.inc). */
+#include "ox4_test.inc"
 static void command(char *line) {
  char operation[32];unsigned id,index;int consumed=0;
  assert(sscanf(line,"%31s %u %u %n",operation,&id,&index,&consumed)>=3&&index<(getenv("HFS_C6_BACKEND_ONLY")?carrier->session_count:hfs_controlled_registry->nr_mounts));
@@ -1478,6 +1484,7 @@ static void command(char *line) {
  if(at4_command(f,operation,id,line+consumed))return;
  if(bt4_command(f,operation,id,line+consumed))return;
  if(ct4_command(f,operation,id,line+consumed))return;
+ if(ox4_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CLEANUP_CALLER")){
   struct hfs_session *s=f->session;int err=0;u64 control=hfs_controlled_control_used;
   /* et4: the caller runs on its object's prepaid unit: no fresh ordinary

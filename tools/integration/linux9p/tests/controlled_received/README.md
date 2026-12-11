@@ -722,7 +722,7 @@ clearer.
 as one stage per scenario (`provider`, `wait-window`, `passed-grant`, `advance`,
 `corruption`, `dirty`, `interleaving`, `allocate`, `gap`, `abandon`,
 `package`, `slots`, `mixed`, `effected`, `readdir`, the six `terminal-*`
-groups, `cleanup`, `exit-cleanup`, `families`), each with its own Go timeout and the runner's 1200 s stage
+groups, `cleanup`, `exit-cleanup`, `families`, `process-families`), each with its own Go timeout and the runner's 1200 s stage
 bound. It used to be one Go run of `^TestControlledReceivedActual` under
 180 s, which timed out after three or four tests because each test builds
 its own consumer. A failed stage no longer stops the others; the runner
@@ -744,6 +744,18 @@ The sets' own PROCESS_EXITs are not sent (the rig's host admits only the
 fixture's credentials), so their records stay. `HFS_CT4_MEASURE=1` runs 600
 sets on the unfilled lanes and only logs where they stop. See the main
 README's ct4 section for the figures.
+
+`--scenario process-families` (ox4, a stage of `both`;
+`TestControlledReceivedActualProcessFamilies`, verbs `PROCESS_START`,
+`PROCESS_EXIT` and `PROCESS_STATE` in `ox4_test.inc`) runs 6 further guest
+processes whose credentials the rig's host admits
+(`sourceRig.admitProcesses`). Each sends a real VIEW_ACQUIRE, a real
+VIEW_RELEASE through a recall and a real PROCESS_EXIT, half of them exiting
+while the lease is held. After every stage the guest's record and families
+and the host's bridge snapshot are compared with what ct4, rt4 and tv4
+promise; at the end the host's view ledger must still hold both family rows
+of every process (the legacy baseline of
+`docs/design/vv4-family-retirement.md`). See the main README's ox4 section.
 
 `--scenario effected` (`TestControlledReceivedActualEffectedGapRefusal`)
 loses the reply of an admitted CREATE, which blocks the session (oc4+pc4).

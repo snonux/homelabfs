@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,22 +44,25 @@ type sourceRig struct {
 	// replyWait is how long mappedReadNative waits for a native response;
 	// zero means answerBound. The recall workload model sets a short wait
 	// because it reads an unanswered cell as "no reply" (noReply).
-	replyWait             time.Duration
-	t                     *testing.T
-	supervisor            *Supervisor
-	service               *fsservice.Service
-	source                storage.Filesystem
-	controller            *viewcontrol.Controller
-	provider              *controlledvalidation.Provider
-	bridge                *guestbridge.Service
-	facts                 *Facts
-	admission             *Admission
-	installed             installedObservation
-	observationFile       string
-	scope                 guestbridge.Context
-	native                guestbridge.Native
-	credentials           guestbridge.Credentials
-	credentialCaptures    []guestbridge.Credentials
+	replyWait          time.Duration
+	t                  *testing.T
+	supervisor         *Supervisor
+	service            *fsservice.Service
+	source             storage.Filesystem
+	controller         *viewcontrol.Controller
+	provider           *controlledvalidation.Provider
+	bridge             *guestbridge.Service
+	facts              *Facts
+	admission          *Admission
+	installed          installedObservation
+	observationFile    string
+	scope              guestbridge.Context
+	native             guestbridge.Native
+	credentials        guestbridge.Credentials
+	credentialCaptures []guestbridge.Credentials
+	// processes are the credential sets of further guest processes that the
+	// rig's attestor admits (admitProcesses, task ox4). All peers share it.
+	processes             *processCredentials
 	key                   ed25519.PrivateKey
 	cells, claims         uint64
 	peers                 []*sourceRig
@@ -74,6 +78,67 @@ type guestCredentialsSetPrimitive struct {
 	scopes      []guestbridge.Context
 	credentials guestbridge.Credentials
 	additional  []guestbridge.Credentials
+	// processes, when set, admits the credential sets added to it after the
+	// bridge was built (task ox4); the bridge holds a copy of this struct.
+	processes *processCredentials
+}
+
+// processCredentials is a growing set of admitted credential sets, one per
+// further guest process (task ox4). The fixed captures above are compiled
+// into the C consumer's start line (capture_tuples, at most two), which is
+// why the rig's host knew only the credentials it was started with: a test
+// could not run a second process against it. This set is filled while the
+// test runs, and the bridge may read it off the test goroutine.
+type processCredentials struct {
+	mu   sync.Mutex
+	sets []guestbridge.Credentials
+}
+
+// admits reports whether c is exactly one of the added sets.
+func (p *processCredentials) admits(c guestbridge.Credentials) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, set := range p.sets {
+		if sameJSON(c, set) {
+			return true
+		}
+	}
+	return false
+}
+
+// processUUID is the process id of the rig's n-th further process (n below
+// 65536). It equals no testUUID: that would need a zero third byte, so a
+// zero last byte, where testUUID(0xfa) ends in 0xfa.
+func processUUID(n int) fsapi.UUID {
+	id := testUUID(byte(n))
+	id[0], id[1], id[2] = 0xfa, byte(n>>8), byte(n)
+	return id
+}
+
+// admitProcesses makes the rig's attestor admit n further guest processes
+// and returns their credential sets (task ox4, step S1 of
+// docs/design/vv4-family-retirement.md). Each is the fixture's identity at
+// revision 1 under a new process id, which is what the guest's first capture
+// of a new process with the fixture's native credentials produces. The guest
+// side must capture under these ids (the consumer's PROCESS_START). To add a
+// set with another identity, append it to r.processes.sets under its mutex.
+func (r *sourceRig) admitProcesses(n int) []guestbridge.Credentials {
+	r.t.Helper()
+	p := r.processes
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	added := make([]guestbridge.Credentials, 0, n)
+	for range n {
+		c := r.credentials
+		c.Groups = append([]uint32{}, c.Groups...)
+		c.Process, c.Revision = processUUID(len(p.sets)).String(), 1
+		p.sets = append(p.sets, c)
+		added = append(added, c)
+	}
+	return added
 }
 
 type mountedPrimitive struct{ file *os.File }
@@ -209,6 +274,7 @@ func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Proto
 	for i := range r.credentialCaptures {
 		r.credentialCaptures[i].Groups = append([]uint32{}, r.credentialCaptures[i].Groups...)
 	}
+	r.processes = &processCredentials{}
 
 	identity := r.supervisor.child.identity
 	r.native = guestbridge.Native{UID: identity.UID, GID: identity.GID, PID: identity.PID, Groups: append([]uint32(nil), identity.Groups...), Process: identity.PublicID.String(), Unique: 1, Endpoint: endpoint}
@@ -314,7 +380,9 @@ func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Proto
 		require(t, err)
 		claims, execution = router, router
 	}
-	r.bridge, err = guestbridge.New(t.Context(), guestbridge.Config{Validation: &profile, Protocol: &protocol, Verification: producer, ViewProtocol: r.controller, Endpoint: endpoint, Native: r.supervisor, Attestor: newGuestCredentialsSetPrimitive(r.installed.Admission.Domains, r.credentialCaptures), Claims: claims, Execution: execution, Views: r.controller, Scopes: r.installed.Admission.Domains})
+	attestor := newGuestCredentialsSetPrimitive(r.installed.Admission.Domains, r.credentialCaptures)
+	attestor.processes = r.processes
+	r.bridge, err = guestbridge.New(t.Context(), guestbridge.Config{Validation: &profile, Protocol: &protocol, Verification: producer, ViewProtocol: r.controller, Endpoint: endpoint, Native: r.supervisor, Attestor: attestor, Claims: claims, Execution: execution, Views: r.controller, Scopes: r.installed.Admission.Domains})
 	require(t, err)
 	r.supervisor.record.Stage = "claimed"
 	if guestbridge.IsMappedProtocol(protocol) {
@@ -718,6 +786,9 @@ func (g guestCredentialsSetPrimitive) Verify(_ context.Context, scope guestbridg
 				if sameJSON(c, captured) {
 					return nil
 				}
+			}
+			if g.processes.admits(c) {
+				return nil
 			}
 		}
 	}
