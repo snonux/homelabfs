@@ -6358,7 +6358,9 @@ enabled before S3 and S6.
     failed stays until teardown, and so do its places.
 - **A family whose process has no record** takes a place that never
   returns before teardown. The design says so (3.7, conservative). Only
-  fixtures' credentials have no record.
+  fixtures' credentials have no record. That holds only while every
+  `hfs_view_ticket_prepare` caller passes credentials it has just captured
+  (`zx4`, comment at `hfs_view_family_link`).
 - The refusal is `-ENOSPC` with nothing charged, in both modes.
 - The check is now `nr_view_families >= bound` (it was `==`). The count
   never exceeds the bound, so legacy behaviour is the same.
@@ -6391,12 +6393,16 @@ Read in the series:
 **Pinned by the harness.**
 - `tests/controlled_received/build.py`, `retire_precondition`: reads the
   production text for the three points above and refuses to build the
-  consumer when one changed. It is a text check: it cannot see an operation
-  name built at run time.
+  consumer for the changes its test lists (`test_retire_precondition.py`,
+  see [`zx4`](#the-p-g-text-check-has-a-test-zx4)). It is a text check of
+  three shapes, not a proof that P-G holds: it cannot see an operation name
+  built at run time, a helper that releases the mutex, or a macro that
+  hides a name.
 - `tests/controlled_received/compat.h`: every mutex records its holder, and
   `lockdep_assert_held` aborts unless the calling thread holds the mutex.
-  The kernel compiles the assertion away without lockdep. In the harness it
-  runs on every `hfs_view_retire_send` of every scenario that sends one.
+  The kernel compiles the assertion away without lockdep. In this harness,
+  and in no other, it runs on every `hfs_view_retire_send` of every
+  scenario that sends one.
   A mutant that releases the mutex before the family loop and passes the
   text check (other spacing) aborts there in `--scenario dirty`. The
   default `provider` scenario does not kill it.
@@ -6425,8 +6431,16 @@ there is one `session->retirement` per host session:
 - Limit: this is about the controlled provider, the only one that sets
   `live_families`. Another provider's sessions stay in legacy mode.
 
-**Tests** (red first, on the unchanged series).
-- `capture` (ASan), red: `rx4_live_bound: Assertion
+**Tests** (red first). On the unchanged series the committed tests do not
+compile: `struct hfs_process has no member named family_places` (`capture`)
+and `too many arguments to function hfs_go_bounds` (`mount_hello`). That
+compile failure is their red on the unchanged series. The assertion quoted
+for `capture` below is from the branch tree with the mutant "the bound
+ignores `live_families`" (first row of the mutant table), not from the
+unchanged series. The `mount_hello` line quoted below (`got -71`) cannot
+come from the committed test on the unchanged series either, for the same
+reason; `zx4` corrected this wording and did not reproduce that line.
+- `capture` (ASan), red with that mutant: `rx4_live_bound: Assertion
   'hfs_view_ticket_prepare(&s,c[2],false,&ticket)==-ENOSPC ...' failed` (a
   fifth live family was admitted under `live_families` 4).
   - `rx4_live_bound`: L + 1 live families are refused `-ENOSPC` with no
@@ -6441,8 +6455,8 @@ there is one `session->retirement` per host session:
   - `rx4_legacy_places`: the same lives without `LiveFamilies` return
     nothing and record nothing. `ct4_families` is unchanged and still stops
     at 4096.
-- `mount_hello` (`enrollment-live-families`), red: `bounds zq3-spec
-  domains=2 LiveFamilies=2: got -71`. It compares `hfs_go_bounds` with the
+- `mount_hello` (`enrollment-live-families`), red as recorded by rx4 (see
+  above): `bounds zq3-spec domains=2 LiveFamilies=2: got -71`. It compares `hfs_go_bounds` with the
   Go constants read from `internal/viewcontrol/family_bound.go` and with
   `HFS_VIEW_FAMILIES_MAX`:
   - the zq3 spec Bounds take 92 and refuse 93 at their own `LedgerBytes`
@@ -6450,8 +6464,10 @@ there is one `session->retirement` per host session:
     0, 1, 4096 and 65536 are refused;
   - at exactly the floor accepted, one byte below refused, for 1, 2 and 3
     domains; the stored value is the signed one, and 0 without the field;
-  - a string, a negative number, `null`, a misspelt key, a tenth key and a
-    key in front are refused.
+  - a string, a negative number, `null`, a misspelt key, a tenth key after
+    it and a tenth key in front of it are refused;
+  - `LiveFamilies` itself not in last position (first, or before
+    `LedgerBytes`; nine keys, value 92) is refused `-EPROTO` (`zx4`).
 - `controlled_received --scenario live-families`
   (`TestControlledReceivedActualLiveFamilyPlaces`, verb `PLACE_SETS` in
   `rx4_test.inc`; a stage of `both`). The rig's enrollment is signed with
@@ -6502,4 +6518,95 @@ there is one `session->retirement` per host session:
 | the term counts `LiveFamilies` rows, not `LiveFamilies + 1` | `mount_hello`: 93 accepted for zq3 |
 | the value is not stored | `mount_hello`: stored 0 |
 | no lower range bound | `mount_hello`: a written 0 accepted |
-| a second `hfs_control` or `hfs_view_exchange` names VIEW_RETIRE; the lockdep assertion removed; the unlock before the family loop (added, or moved); a plain `mutex_unlock` in the round; a second caller of `hfs_view_retire_send`; the fault path does not block; a `return` or `goto unlock` after `hfs_transport` | `retire_precondition` (ten mutants, run on the text) |
+| a second `hfs_control` or `hfs_view_exchange` names VIEW_RETIRE; the lockdep assertion removed; the unlock before the family loop (added, or moved); a plain `mutex_unlock` in the round; a second caller of `hfs_view_retire_send`; the fault path does not block; a `return` or `goto unlock` after `hfs_transport` | `retire_precondition` (ten mutants, run on the text by hand in rx4; committed since `zx4` in `test_retire_precondition.py`, with the mutants the rx4 check missed) |
+
+
+## The P-G text check has a test (`zx4`)
+
+Follow-up to the rx4 review. No behaviour of the guest changes; nothing is
+enabled.
+
+**The check and its test.** `retire_precondition`
+(`tests/controlled_received/build.py`) had no committed test, and four
+text mutants passed it. It now has `test_retire_precondition.py` (plain
+`python3 tools/integration/linux9p/test_retire_precondition.py`, no kernel
+tree or compiler). The test takes the production text from the patch
+series (the `fs/9p/hfs*` files are new files there, one hunk each) and
+compares each file with its digest in `source.json` first.
+- The unchanged text passes.
+- 18 mutants are refused, each with the message of its point: rx4's ten,
+  the four from the review, and four more of the same kind.
+- 7 edits that leave P-G alone still pass: a comment that names every
+  function and string, an unrelated function, a header that names
+  `"VIEW_RETIRE"`, a comment or a plain statement in the fault path before
+  the blocking, another lock taken in the round, a declaration before the
+  assertion.
+
+**Red first.** With the rx4 check, seven mutants were not refused
+(`ValueError not raised`): the review's four and three of the new ones. The
+check was then tightened (it is split into `retire_sender`,
+`retire_holder` and `retire_blocks`):
+
+| Mutant the rx4 check accepted | Refused now because |
+|---|---|
+| (a) a second `hfs_view_retire_family` call after `hfs_retirement_unlock` | every call in the round, not only the first, must lie between the lock and the release |
+| (b) `mutex_unlock( &session->retirement )` and a relock around the call | spacing is ignored; the round may name the mutex only in its `mutex_lock` and its `mutex_trylock` |
+| (c) `if (0) lockdep_assert_held(...)` | the assertion must be the first statement of `hfs_view_retire_send`, after declarations only |
+| (d) `if (err == -ETIMEDOUT) goto unlock;` right after `fault:` | between `fault:` and the blocking statement there may be no `goto`, `return` or label, no open brace or unfinished `if`/`else`, and no open or switched preprocessor conditional |
+| the assertion moved after the send | as (c) |
+| a second caller written `hfs_view_retire_send (` | calls are counted with optional white space |
+| `#if 0` around the blocking statement | as (d) |
+
+All four review mutants are refused; none had to be left out.
+
+**What the check still does not see.** It is a text check of three shapes,
+not a proof. It does not follow calls (a helper that releases the mutex, a
+send through a function pointer), macros that hide a name, or an operation
+name built at run time. The rx4 section said it "refuses to build the
+consumer when one changed"; that was stronger than the truth and now names
+the test instead. The run-time assertion covers a released mutex only in
+the `controlled_received` scenarios that send a VIEW_RETIRE.
+
+**`mount_hello`.** `enrollment-live-families` now also puts `LiveFamilies`
+itself in another position (first, and before `LedgerBytes`; nine keys,
+value 92, everything else as accepted). Both are refused `-EPROTO`, nothing
+stored. The older "key in front" case was a tenth key. Mutant: the nine-key
+check also takes `LiveFamilies` first or second to last. Every older case
+still passes; the new one fails with `bounds LiveFamilies before WorkBytes:
+not refused -EPROTO, stored 92`. Reverted.
+
+**Series** (`export.py --task zx4`; 0004 and 0005 change).
+- 0005, `hfs_controlled_artifacts.c`: `hfs_artifact_mount` was 68 lines.
+  Its field checks are now `hfs_artifact_mount_fields` (36 lines; the
+  function itself is 41). Same checks in the same order, same `-EPROTO`,
+  same free on failure. The harnesses include this file whole, so no
+  extraction list names either function.
+- 0004, `hfs_lease.c`, comments only:
+  - at `hfs_view_family_link`: "only fixtures' credentials have no record"
+    holds only while every `hfs_view_ticket_prepare` caller passes
+    credentials it has just captured;
+  - at `hfs_view_retire_send`: of the harnesses only `controlled_received`
+    builds that function and checks the assertion for real.
+
+**The rx4 red-first wording** is corrected in the rx4 section above: on the
+unchanged series the committed tests fail at compile time.
+
+**Proof**, on a tree prepared from the regenerated series:
+- `test_retire_precondition.py` (4 tests), `test_build.py` (31) and
+  `test_sweep.py` (25) pass.
+- `build.py --module-objects`: both passes complete, no `warning:` line in
+  either object log.
+- `mount_hello --sanitize` (31 cases, 0 failures) and `capture` pass.
+- `controlled_received --scenario live-families`, `process-families`,
+  `dirty` and `families` pass.
+- Full sweep (6 GiB cap, all three inputs, `--timeout 1800`): 22 passed, 0 failed, 2 skipped.
+- `go build ./...` and `go vet ./internal/...` pass. No Go code changed, so
+  no Go test or `-race` run was needed.
+
+**Gaps.**
+- The mutants in the test are text edits; none was compiled. The test shows
+  what the check refuses, not that each mutant would misbehave.
+- The split of `hfs_artifact_mount` is covered by the object build and by
+  the harnesses that parse mounts (`controlled_provider`,
+  `controlled_received`); no new test was written for it.
+- No lab run. A candidate still needs the guest kernel rebuilt for S4.
