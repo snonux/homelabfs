@@ -1076,9 +1076,10 @@ Order matters; each step needs the previous one confirmed.
    a missing `fdescfs.ko` or a changed mount table refuses and retains
    `owned.json`. `restoration-summary.json` states that `fdescfs` stays loaded
    and records the loaded `fusefs.ko` (`window_module_loaded`), which also
-   stays loaded. The restore has no check of its own before it acts: its
-   only precondition is the descriptor report (`inspect(executable) ==
-   owned`), which does not read the mount table. With the native mount
+   stays loaded. The restore has no check of mount state before it acts: its
+   preconditions are an unchanged `plan.json`, no `restore.intent.json` and
+   the descriptor report (`inspect(executable) == owned`), and none of them
+   reads the mount table (task 3y4 adds that check). With the native mount
    still present it writes `restore.intent.json`, unmounts the window
    fdescfs, and only then compares the mount table and refuses (`normal
    mount restore incomplete; retain resources`). The intent file refuses

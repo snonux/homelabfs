@@ -74,7 +74,9 @@ Last updated 2026-12-11.
   package boundaries; no node can serve cluster I/O yet.
 - **zq3 matrix completion**: T6–T11 and T8 have not run on the current
   candidate (T1–T4 passed on it in zq3-r30); T5 needs re-planning. Before
-  the next run: fix the fill defect R30-1 with a fill-time test (task 0y4)
+  the next run: fix the fill defect R30-1 with a fill-time test (task 0y4),
+  word the Phase 11 native unmount as a required step (2y4: the runtime
+  never unmounts; the restore tool gets its own mount check in task 3y4),
   and make a new fill.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):

@@ -128,15 +128,24 @@ SIGTERM (or SIGINT) is the retained stop. `cmd/hfs-controlled-runtime`
 cancels the context; `awaitRuntimeEnd` closes the lifecycle endpoint and
 blocks admission with `controlled-runtime-stopping-retained`; the deferred
 closes (`Assembly.Close`, `runtimeBase.close`, `Supervisor.Close`,
-`daemoncli.ControlledService.Close`) release only local owners. `Run` then
-returns nil and the process exits 0 with nothing on stderr.
+`daemoncli.ControlledService.Close`) release only local owners. After
+READY, `Run` then returns nil and the process exits 0 with nothing on
+stderr, unless one of those closes fails (then it exits 1 with the error on
+stderr). A cancel before READY ends a bootstrap wait with an error, so the
+exit is 1; the mount is retained in that case too.
 
 No code in this package unmounts. `mountNative` runs `mount_fusefs` and
 keeps the go-fuse server, but nothing ever calls `fuse.Server.Unmount` or
 `unmount(2)`. So a clean exit 0 **always** leaves the native FUSE mount in
 the mount table once `MountShell` succeeded. The process exit closes
 `/dev/fuse`, which ends the session; the mount entry itself stays until a
-normal `umount`. That is intended, for two reasons:
+normal `umount`. That is intended, and was already the rule before this
+section named it ("Operator VM lifecycle and normal unmount/recovery are
+separate approved operations" above; `Close` "does not kill, unmount,
+delete, or retire obligations" in the README; `runtime-guard.py` "exits
+WITHOUT killing bhyve, unmounting or deleting anything"). Two reasons, the
+first being this task's own reading of the code rather than an earlier
+design statement:
 
 - the exporter child (bhyve) is still alive at that moment and holds the
   three tuple descriptors inside the mount, so a normal unmount would be
