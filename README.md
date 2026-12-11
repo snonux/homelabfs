@@ -63,7 +63,11 @@ Last updated 2026-12-11.
   T6–T11; T5 needs re-planning.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
-  a host-side per-session bound on view families, view operations of exited
+  a term for the view-family rows in the controller's `LedgerBytes` floor (the
+  host bounds them at 4096 per session since uv4, but the example spec's host
+  budget lacks the 60 MiB the term costs; see
+  [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), view
+  operations of exited
   processes being answered Stale after credential pruning, and the guest
   jiffies running at roughly 75% of nominal under bhyve (HZ=250), which makes
   guest deadlines outlast host bounds; lifting the per-session view-family cap

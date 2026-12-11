@@ -505,8 +505,15 @@ can still be dropped by compaction, as before q64). The ledger only gains omitem
 before q64 opens unchanged, its tombstones still answer RETIRED_ID until the
 next VIEW_RETIRE recycles them, and lineages without a recorded fence keep
 their revision. Downgrading after recycling is unsupported. Ticket families
-themselves stay (per full credentials, bounded by the guest's
-HFS_VIEW_FAMILIES_MAX per session).
+themselves stay (per full credentials). Their number is bounded per session
+by the guest's HFS_VIEW_FAMILIES_MAX and, since task uv4, by the controller
+itself (`MaxSessionFamilies`, 4096, `family_bound.go`): the first ticket of a
+further family is refused with `ErrFamilyBound` (NoSpace) before anything
+changes, and nothing else is affected. A reopened ledger above the bound is
+not refused, it only gets no further family for that session. One retired
+family costs 1393 ledger bytes (row and receipt), 5.7 MB per session at the
+bound. The `LedgerBytes` floor has no term for them yet; that is an open
+decision (see `family_bound.go` and `internal/runtimeprep/README.md`).
 
 Stalled recall participants (`participant_fence.go`, task 0a4 after zq3-r11
 R11-2). A recall waits for the exact ACKs of every participant and had no

@@ -667,7 +667,9 @@ func (c *Controller) fail(name string) error {
 // validBounds checks every signed capacity. Sources must lie in
 // [MinSources(domains), MaxSources] (source_floor.go); the ledger preowns
 // three complete copies of each source plus fixed per-reservation, ticket and
-// identity bytes.
+// identity bytes. The floor has no term for the family rows yet, although
+// their number is bounded since task uv4: adding it is an open decision
+// (family_bound.go), so families still use the slack above this floor.
 func validBounds(b Bounds, domains int) bool {
 	return b.Tickets > 0 && b.Tickets <= 65536 && b.ControlTickets >= 4 && b.ControlTickets <= 16384 && b.Reservations > 0 && b.Reservations <= 64 && b.Identities >= b.Tickets+b.ControlTickets && b.Identities <= 65536 && CheckSourceFloor(b, domains) == nil && b.SourceBytes >= 4096 && b.SourceBytes <= 16<<20 && b.LedgerBytes >= b.Reservations*(128<<10)+int(b.SourceBytes)*b.Sources*3+(b.Tickets+b.ControlTickets)*(128<<10)+b.Identities*(32<<10) && b.LedgerBytes <= 512<<20 && b.WorkBytes > 0 && b.WorkBytes <= 2<<30
 }
@@ -825,6 +827,16 @@ func sameSource(a, b fsservice.ControlledViewSource) bool {
 	return a.Journal == b.Journal && a.Through == b.Through && a.Visibility == b.Visibility && a.Applied == b.Applied && bytes.Equal(a.State, b.State)
 }
 
+// validateLedger checks a ledger's rows against the signed bounds before it
+// is served.
+//
+// It does not check the families of a session against MaxSessionFamilies
+// (task uv4), on purpose. A ledger written before uv4 may hold more: the
+// host did not count, and only the guest's own cap limited the rows.
+// Refusing it here would end every domain of the volume for
+// good, since no operation deletes a family row. Keeping it open costs
+// nothing: admitNew gives such a session no further family, and the ledger
+// was already within LedgerBytes when loadLedger read it.
 func (c *Controller) validateLedger() error {
 	s := c.state
 	b := c.config.Authorization.Enrollment.Bounds

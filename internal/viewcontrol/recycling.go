@@ -46,9 +46,10 @@ import (
 // Every rule only drops what no live record names, and every drop is saved
 // in the same protected write as the change that allowed it, so a crash
 // before that write leaves the larger, still valid ledger. Ticket families
-// themselves are kept: they are per full credentials, bounded by the guest's
-// HFS_VIEW_FAMILIES_MAX per session, and their counters are what makes
-// recycling safe.
+// themselves are kept: they are per full credentials, bounded per session by
+// the guest's HFS_VIEW_FAMILIES_MAX and by the controller's own
+// MaxSessionFamilies (family_bound.go, task uv4), and their counters are
+// what makes recycling safe.
 //
 // A sealed session's ticket rows are left alone: VerifyTerminalSeal compares
 // its frozen snapshot with the live ledger. Only a ledger written before q64
