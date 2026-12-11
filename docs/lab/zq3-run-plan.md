@@ -877,6 +877,51 @@ command; the T6 line itself runs behind `budgetok T6` (lq4,
   [run-sheet passes](Run-sheet-passes.md#guest-tick-rate-fv4). It decides
   whether the guest's "30 s" windows are 40 s (ev4); no verdict gates a step.
 
+**State after zq3-r30** (2026-12-11,
+[record](results/20261211-zq3-r30/README.md)): the run was partial. T1 to
+T4 passed, were correlated and released on candidate `3b349df5…`, T2 `sync`
+among them (R29-4 did not recur with ou4's fix). T6, T7, T9, T10, T11 and
+T8 did not run, because a pinned fill helper refused inside the window
+(R30-1). T5 stays deferred. zq3 is not complete. The fill after zq3-r30
+must also:
+
+- **fix R30-1 with a fill-time test (task 0y4).** The private helper
+  `sh/p10-requests.py` embeds the SHA-256 of the three request templates
+  (two lock-probe templates and the pod request template). The r30 fill
+  copied the helper from zq3-r29 and renamed the run ID but left r29's
+  three pins, and no fill-time test runs the helper, so the mismatch first
+  showed in Phase 8 with Rocky already stopped. The fill must compute the
+  pins from its own templates after it derives them, run the helper on a
+  synthetic checked batch plan and require the three request files, and
+  repeat that check in Phase 0 so the refusal cannot first appear inside
+  the window;
+- **bring back Phase 1a's unload lines.** `fdescfs.ko` (id 25) and
+  `fusefs.ko` (id 26) are loaded on f3 since zq3-r30's window and stay
+  loaded until f3 reboots. The r30 sheet's Phase 1a unloads nothing and
+  treats a loaded module as a stop; the next sheet needs the normal
+  `kldunload` lines of zq3-r29 and earlier again, unless f3 has rebooted by
+  then (take the fact, do not assume it);
+- **take Rocky's facts anew.** Rocky was restarted by the run: bhyve PID
+  20270, lstart `Fri Dec 11 13:51:50 2026` UTC, boot `c714e3c6-…`, stock
+  kernel `5.14.0-741.33.1.el9_9`. The r30 values (PID 70196, boot
+  `bf91e435-…`) in `NG`, `p5-recheck.py` and `p5-estimate.py` are stale;
+- **keep the three tick-rate lines** unchanged. zq3-r30 measured ratios
+  0.8490, 0.9484 and 0.6776 (R30-3, task 1y4); a run on a kernel with a
+  changed tick config must measure again;
+- **say what a helper's own refusal means.** The Phase 8 block 4 text
+  names a wrong argument (correct and rerun) and a mismatch in the
+  evidence (go to Phase 11). A stale pin inside a pinned helper is
+  neither; in zq3-r30 the operator ran Phase 9 and T1 to T4 before
+  Phase 11 and recorded that as a deviation. The sheet must state the
+  rule, and whether T9 to T11 may run when T6 cannot;
+- **decide GO condition 3 in the sheet.** For zq3-r30 only, a Phase 5
+  re-estimate short of the bar after the Phase 0b swap cycle did not stop
+  the run (Paul's word; Phase 6 stayed the hard gate and passed). The
+  estimate does not count the laundry pages the cycle leaves behind;
+- carry the fill review's notes: the run-log template still names loaded
+  modules, and the session summary's helper count (24) differs from
+  `hpin`'s list (25).
+
 Mid-release failure (T1-T5): the guest consumes the retention record before
 its first unlink. If an unlink or the deadline then fails, part of the payload
 can remain, `released-CASE.json` exists and the controller stays at

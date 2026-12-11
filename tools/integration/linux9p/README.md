@@ -5333,11 +5333,30 @@ whose times nothing recorded. About 190 per second confirms it; then every
 "30 s" guest bound in this README is about 40 s of wall time on this guest,
 and host-side waits sized against 30 s need that margin.
 
+**Measured in zq3-r30 (2026-12-11): confirmed.** The tool below sampled
+the guest's jiffies (`times(2)`, HZ 250) against `CLOCK_MONOTONIC`
+([record](../../../docs/lab/results/20261211-zq3-r30/README.md#guest-tick-rate)):
+
+| Sample | Interval | Ticks per second | Ratio |
+|---|---|---|---|
+| Before T1, idle after READY | 30.059 s | 212.248 | 0.8490 |
+| After T4, idle | 30.050 s | 237.102 | 0.9484 |
+| Join of both, across T1 to T4 | 991.340 s | 169.405 | 0.6776 |
+
+So under the cases' load a "30 s" guest bound was about 44 s of wall time
+in that run (30 / 0.6776), a little longer than the 40 s inferred above.
+The rate depends on load: both idle samples are faster than the join. The
+clocksource was `hpet`, and every CPU's tick device was `lapic` with
+`tick_handle_periodic`, as expected below. The decision rule below gives
+"confirmed", and its recommendation (b) is task 1y4. T2 `sync` passed in
+that run with ou4's daemon fix, so the stretched windows did not fail a
+case there; they are still longer than the host bounds sized against 30 s.
+
 ### Measuring it in the next lab run (`fv4`)
 
-Still not measured: that needs a zq3 run. This part adds the tool, the
-run-sheet step and the decision rule, and scopes the follow-up. No patch,
-kernel config or Go code changed.
+Measured in zq3-r30 with this tool (the note above has the three ratios).
+This part adds the tool, the run-sheet step and the decision rule, and
+scopes the follow-up. No patch, kernel config or Go code changed.
 
 **The tool.** [`tools/lab/guest-tick-rate.sh`](../../lab/guest-tick-rate.sh)
 (POSIX sh, read-only, run as root in the guest) samples a tick counter
@@ -5436,8 +5455,8 @@ lines as a check.
   if hfs must keep its bounds on periodic kernels. The `# tick-device` and
   `# clocksource` lines of the first measurement say which device to
   change if (b)'s other branch is needed (r29: `hpet` after the guest
-  marked `tsc` unstable; the per-CPU device is expected to be `lapic` in
-  periodic mode, to be confirmed by the tool).
+  marked `tsc` unstable; the per-CPU device is `lapic` in periodic mode,
+  which the tool confirmed in zq3-r30, with `hpet` again).
 
 **Scope of (a): guest sites that count time in jiffies.** Prepared source
 (`prepare.py`, base 6.1.190 with the five patches), file:line.

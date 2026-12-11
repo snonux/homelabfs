@@ -37,26 +37,34 @@ Last updated 2026-12-11.
   Host fix since the last lab run (task tv4, 2026-12-11): a process that
   exited while holding a view lease keeps its credential rows until its view
   tickets are retired, so its lease release is no longer refused. It is
-  covered by Go tests only; the zq3-r30 candidate's daemon (`26d1f3a7…`)
-  carries it and has not run yet.
+  covered by Go tests only: the zq3-r30 candidate's daemon (`26d1f3a7…`)
+  carries it and ran T1–T4 in zq3-r30, but that run's record did not
+  look for this path in the evidence.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
   real kernel-mount Linux FUSE matrix.
-- **zq3 acceptance campaign**: 29 run-sheet rounds on the real lab so far.
+- **zq3 acceptance campaign**: 30 run-sheet rounds on the real lab so far.
   [zq3-r28](docs/lab/results/20261130-zq3-r28/README.md) (2026-11-30) was the
   first run in which T1–T4 passed, were correlated and released; T6 then
   blocked on a guest ordinary-lane charge (R28-1).
   [zq3-r29](docs/lab/results/20261206-zq3-r29/README.md) (2026-12-06, four
   attempts) re-ran on the rebuilt candidate: T1 passed again, but T2 `sync`
-  failed (R29-4, msync ETIMEDOUT behind a stuck ALL recall). T5
-  `mapped-pressure` stays deferred; T6–T11 have not run on the current
-  candidate. **zq3-r30 is prepared and reviewed (GO, Paul's approval given 2026-12-11), not yet run:** a new
-  candidate (`3b349df5…`, built 2026-12-11 from `main` `31e7803`: guest
-  kernel and daemon rebuilt with every fix merged since zq3-r29, the R29-4
-  daemon fix ou4 among them; exporter reused) and its
-  [filled plan](docs/lab/results/20261211-zq3-r30-filled-plan/README.md).
-  The run reruns T2 and measures the guest tick rate.
+  failed (R29-4, msync ETIMEDOUT behind a stuck ALL recall).
+  [zq3-r30](docs/lab/results/20261211-zq3-r30/README.md) (2026-12-11) **ran
+  partially** on a new candidate (`3b349df5…`, built from `main` `31e7803`:
+  guest kernel and daemon rebuilt with every fix merged since zq3-r29, the
+  R29-4 daemon fix ou4 among them; exporter reused;
+  [filled plan](docs/lab/results/20261211-zq3-r30-filled-plan/README.md)).
+  **T1–T4 passed, were correlated and released, T2 `sync` among them**: the
+  ALL-scope recall that hung in zq3-r29 completed, so R29-4 is fixed in
+  this one run. **T6–T11 and T8 did not run**: a fill defect (R30-1, task
+  0y4) made a pinned helper refuse inside the window, so the T6, T7 and T8
+  requests were never written. The guest tick rate was measured for the
+  first time and is slow: ratio 0.849 before T1, 0.948 after T4 and 0.678
+  over the 991 s between them (R30-3, task 1y4). T5 `mapped-pressure`
+  stays deferred. zq3 acceptance is not complete. The next run needs the
+  0y4 fix and a new fill.
 
 **Not implemented / open**
 
@@ -64,16 +72,19 @@ Last updated 2026-12-11.
   ordering, fencing, read coherence and crash failover are specified but not
   implemented. `internal/replication` and `internal/recovery` are reserved
   package boundaries; no node can serve cluster I/O yet.
-- **zq3 matrix completion**: T2 `sync` and T3/T4 on the current candidate, then
-  T6–T11; T5 needs re-planning.
+- **zq3 matrix completion**: T6–T11 and T8 have not run on the current
+  candidate (T1–T4 passed on it in zq3-r30); T5 needs re-planning. Before
+  the next run: fix the fill defect R30-1 with a fill-time test (task 0y4)
+  and make a new fill.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for the view-family rows in the controller's `LedgerBytes` floor (the
   host bounds them at 4096 per session since uv4, but the example spec's host
   budget lacks the 60 MiB the term costs; see
   [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), and the
-  guest jiffies running at roughly 75% of nominal under bhyve (HZ=250), which
-  makes guest deadlines outlast host bounds. Lifting the per-session
+  guest jiffies running slow under bhyve (HZ=250, periodic ticks; zq3-r30
+  measured 68% of nominal under the cases' load and 85% to 95% idle), which
+  makes guest deadlines outlast host bounds (task 1y4). Lifting the per-session
   view-family cap (2048 lease-taking processes per session) has a reviewed
   design that is being implemented step by step behind an opt-in bound:
   [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).

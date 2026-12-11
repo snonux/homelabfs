@@ -91,8 +91,9 @@ daemon `3e7dc2a2…` (zp4, rebuilt for the r27 rebuild, candidate
 `f4669d5f…`) passed it in zq3-r29
 ([record](results/20261206-zq3-r29/README.md)). The current daemon
 `26d1f3a7…` (ou4 and others, rebuilt for the r30 rebuild, candidate
-`3b349df5…`) has not been checked yet; zq3-r30 must check it, and
-every run repeats the check. f3-host descriptor execution still awaits the
+`3b349df5…`) passed it in zq3-r30 (pid 9676,
+[record](results/20261211-zq3-r30/README.md)); every run repeats the
+check. f3-host descriptor execution still awaits the
 approved zq3 fdescfs window. The old candidate remains unchanged.
 The local preparation controller refuses the quarantined exact manifest before
 any SSH. All old build proofs remain preserved, and no different digest alone

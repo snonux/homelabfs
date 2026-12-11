@@ -783,7 +783,11 @@ In zq3-r29's attempt 4 every 30 s guest window took 39 to 43 s. The guest
 counts those windows in jiffies, so its tick counter seems to run at about
 75 % of `CONFIG_HZ` under bhyve
 ([ev4](../../tools/integration/linux9p/README.md#which-bound-gave-msync-its-etimedout-after-40-s-ev4-zq3-r29-r29-4)).
-That is inferred. **The next fill must add the measurement below**, with
+That was inferred. zq3-r30 measured it with the lines below
+([record](results/20261211-zq3-r30/README.md#guest-tick-rate)): ratio
+0.8490 before T1, 0.9484 after T4 and 0.6776 across T1 to T4, so the
+inference is confirmed (task 1y4). **Every fill keeps the measurement
+below** until a run measures 0.98 or more, with
 [`guest-tick-rate.sh`](../../tools/lab/guest-tick-rate.sh). The tool only
 reads `/proc` and `/sys` in the guest. It is sent on stdin, so nothing is
 staged on Rocky; the fill pins its SHA256 in the tools snapshot `$S` like
