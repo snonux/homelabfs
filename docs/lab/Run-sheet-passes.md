@@ -851,6 +851,42 @@ string. `rocky` is used, not `rockyt`, because the script arrives on stdin.
   Either follow-up is a new task and a new candidate, never a change
   during a run.
 
+**Measured in zq3-r30 (2026-12-11), and what to expect from the next
+candidate (1y4).** On the r30 candidate (`CONFIG_HZ_PERIODIC`, clocksource
+`hpet`, every CPU's tick device `lapic` with `tick_handle_periodic`) the
+three files read `ratio=0.8490` before T1, `0.9484` after T4 and `0.6776`
+for the 991 s between them, all `verdict=slow`. So (b) was taken:
+[`kernel.config`](../../tools/integration/artifacts/kernel.config) now sets
+`CONFIG_NO_HZ_IDLE=y` and `CONFIG_HIGH_RES_TIMERS=y`
+([reasons, kernel sources and the deadline audit](../../tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
+The three lines stay in the sheet unchanged, with `-s times`, so that the
+numbers compare with r30's. On a candidate built from the new config expect:
+
+- all three lines `verdict=ok`, `ratio` between 0.98 and 1.02 (the join
+  within about 0.001 of 1);
+- the `# kernel` line with the fields `CONFIG_TICK_ONESHOT=y`,
+  `CONFIG_HZ_PERIODIC=n`, `CONFIG_NO_HZ_IDLE=y`, `CONFIG_HIGH_RES_TIMERS=y`
+  and `CONFIG_HZ=250` (the tool prints `CONFIG_NO_HZ_FULL=n CONFIG_NO_HZ=n`
+  between them, so check the fields one by one, not as one string);
+- each `# tick-device cpu=N` line with `mode=1` and
+  `handler=hrtimer_interrupt` (device `lapic`). `mode=0` with
+  `tick_handle_periodic` means the guest never switched to the one-shot
+  tick: then the config did not take effect under bhyve and the ratio is
+  as slow as in r30;
+- `cpu0_ticks_per_s` and `loc0_per_s` no longer equal `ticks_per_s`: an
+  idle CPU stops its tick. They are not a check any more.
+
+A `slow` verdict on the new candidate is a finding (R-numbered), still not
+a gate. **What `ok` does not show:** both sides of the ratio now come from
+the guest's clocksource, so it says that jiffies follow the guest's
+`CLOCK_MONOTONIC`, not that this clock follows real time. The next fill
+must therefore also record the workstation's clock next to the first and
+second line (`date +%s.%N` before each, in the run log): the guest's
+`t0_ns` of the second file minus `t0_ns` of the first must match the
+difference of the two workstation times within a few seconds (each line's
+ssh start delay), or the guest's clock itself drifts and that is a
+separate finding.
+
 [`test_guest_tick_rate.py`](../../tools/lab/test_guest_tick_rate.py) checks
 the tool's parsing and arithmetic on fixture trees (0.75 of nominal must
 give `verdict=slow`) and the stdin form used above. It runs no guest.

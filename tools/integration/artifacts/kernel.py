@@ -28,12 +28,22 @@ POD_REQUIRED = ('MULTIUSER', 'NAMESPACES', 'UTS_NS', 'IPC_NS', 'PID_NS', 'NET_NS
                 'TMPFS_XATTR', 'UNIX98_PTYS', 'SECCOMP', 'SECCOMP_FILTER',
                 'SECURITY', 'SECURITY_NETWORK', 'SECURITYFS', 'SECURITY_SELINUX',
                 'AUDIT', 'AUDITSYSCALL', 'FILE_LOCKING')
+# Jiffies must follow the clocksource (1y4, zq3-r30 R30-3): with a one-shot
+# tick (TICK_ONESHOT, selected by NO_HZ_IDLE and by HIGH_RES_TIMERS) the tick
+# calls tick_do_update_jiffies64, which adds every jiffy the clock says has
+# passed. The periodic kernel that allnoconfig resolves to counts delivered
+# interrupts instead and ran at 0.68 to 0.95 of HZ under bhyve, stretching
+# every `N * HZ` guest deadline. The one-shot tick needs the local APIC timer
+# and a clocksource valid for high resolution: hpet under bhyve (the guest
+# marks tsc unstable there), tsc elsewhere.
+TICK_REQUIRED = ('NO_HZ_IDLE', 'HIGH_RES_TIMERS', 'TICK_ONESHOT',
+                 'HPET_TIMER', 'X86_LOCAL_APIC', 'X86_TSC')
 REQUIRED = ('64BIT', 'X86_64', 'FILE_LOCKING', 'MODULES', 'MODVERSIONS', 'SYSFS', 'SYSCTL',
             'TRACEPOINTS', 'NET_9P', 'NET_9P_VIRTIO', '9P_FS',
             '9P_FS_HOMELABFS', '9P_FS_HOMELABFS_CONTROLLED', 'CC_IS_GCC',
             'TRANSPARENT_HUGEPAGE', 'SHMEM', 'READ_ONLY_THP_FOR_FS',
             'EFI', 'EFI_STUB', 'BLK_DEV_NVME', 'BLK_DEV_DM', 'EXT4_FS', 'XFS_FS',
-            'SECURITY_SELINUX', 'AUDIT', 'DEVTMPFS', 'BLK_DEV_INITRD') + POD_REQUIRED
+            'SECURITY_SELINUX', 'AUDIT', 'DEVTMPFS', 'BLK_DEV_INITRD') + TICK_REQUIRED + POD_REQUIRED
 # A built LSM initialises only when CONFIG_LSM names it (no lsm= on the copied
 # Rocky command line). zq3-r6 preparation found SECURITY_SELINUX=y with a
 # DAC-only CONFIG_LSM, so the guest booted without SELinux.
