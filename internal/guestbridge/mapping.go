@@ -287,8 +287,14 @@ func (t *Transport) admitMapping(ctx context.Context, command Command) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	c := t.cells[command.Cell]
-	if worker.invocation == nil || !worker.invocation.live || c == nil || c.invocation != worker.invocation || c.jobPhase != "executing" || t.failed != nil || t.closed || c.mapping == nil || c.mapping.CommandHash != observed.CommandHash || c.command == nil {
+	if worker.invocation == nil || !worker.invocation.live || c == nil || c.invocation != worker.invocation || c.jobPhase != "executing" || t.failed != nil || c.mapping == nil || c.mapping.CommandHash != observed.CommandHash || c.command == nil {
 		return fsapi.Permission
+	}
+	// Close landed after beginJob (task 8y4): nothing refused this cell, so
+	// its blocked class reads UNAVAILABLE, not PERMISSION. Restore accepts
+	// only responded cells, so the class changes no restart.
+	if t.closed {
+		return fsapi.Unavailable
 	}
 	c.mapping.Admitted = true
 	if err := t.protectLocked(command.Cell); err != nil {

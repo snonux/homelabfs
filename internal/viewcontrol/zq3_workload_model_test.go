@@ -91,9 +91,13 @@ func zq3SpecLimits(t *testing.T) *rigLimits {
 
 // processRegistry admits the model's guest process credentials per session,
 // standing in for the runtime attestor's verified guest process identities.
+// checks counts has's lookups per key (nil: not counted): how often the
+// bridge verified those credentials, a fixed number of times per Execute,
+// which a transport test uses to tell a retried cell from one that ran once.
 type processRegistry struct {
 	mu      sync.Mutex
 	allowed map[string]bool
+	checks  map[string]int
 }
 
 func registryKey(session string, c guestbridge.Credentials) string {
@@ -113,7 +117,18 @@ func (p *processRegistry) has(session string, c guestbridge.Credentials) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.allowed[registryKey(session, c)]
+	key := registryKey(session, c)
+	if p.checks != nil {
+		p.checks[key]++
+	}
+	return p.allowed[key]
+}
+
+// verifications is how often has looked up credentials c of session.
+func (p *processRegistry) verifications(session string, c guestbridge.Credentials) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.checks[registryKey(session, c)]
 }
 
 // zq3Proc is one guest process. Its credential is one bridge credential row
