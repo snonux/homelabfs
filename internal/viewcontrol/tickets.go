@@ -231,6 +231,10 @@ func (c *Controller) admitNew(ctx context.Context, scope guestbridge.Context, op
 		owner := scope
 		f.Scope = &owner
 	}
+	if !known {
+		// Live mode names the row's process (task vv4); legacy writes nothing.
+		f.Process = c.liveProcess(r.Request.Credentials)
+	}
 	c.state.Families[familyKey] = f
 	c.state.Identities++
 	c.state.Tickets[key] = saved
@@ -455,7 +459,7 @@ func (c *Controller) grantLease(scope guestbridge.Context, r request, t ticketSt
 	c.state.Revisions[lineage] = lease.Revision
 	c.state.LineageFences[lineage] = lineageFence{Session: scope.Session, Fence: lease.Fence}
 	lease.ID = objectID(lease)
-	c.state.Leases[lease.ID] = leaseState{Lease: lease, Active: true, ReleaseCredit: true, Targeted: targeted, Advance: advance}
+	c.state.Leases[lease.ID] = leaseState{Lease: lease, Active: true, ReleaseCredit: true, Targeted: targeted, Advance: advance, Process: c.liveProcess(r.Request.Credentials)}
 	return c.reply(t, "GRANTED", &lease, nil, nil)
 }
 
@@ -517,7 +521,9 @@ func (c *Controller) changeLease(ctx context.Context, scope guestbridge.Context,
 // for its participants and for EXCLUSIVE_DIRTY leases; a READ lease of a
 // domain outside a scoped recall renews unchanged (same target and fence).
 // The new revision is never Targeted: a renewal carries no expected target,
-// so its release keeps the recall (the guest never renews).
+// so its release keeps the recall (the guest never renews). It keeps the old
+// revision's Process (live mode, task vv4): changeLease admitted the renewal
+// only for the same credentials.
 func (c *Controller) renewLease(r request, t ticketState, old leaseState) (json.RawMessage, error) {
 	if !old.Active || c.recallHoldsLease(old.Lease.Scope.Session, old.Lease.Mode) {
 		return c.reply(t, "BLOCKED", nil, nil, nil)
@@ -532,7 +538,7 @@ func (c *Controller) renewLease(r request, t ticketState, old leaseState) (json.
 	next.ID = objectID(next)
 	old.Active = false
 	c.state.Leases[r.Lease.ID] = old
-	c.state.Leases[next.ID] = leaseState{Lease: next, Active: true, ReleaseCredit: true}
+	c.state.Leases[next.ID] = leaseState{Lease: next, Active: true, ReleaseCredit: true, Process: old.Process}
 	return c.reply(t, "GRANTED", &next, nil, nil)
 }
 

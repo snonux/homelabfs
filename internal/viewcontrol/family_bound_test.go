@@ -137,9 +137,11 @@ func TestFamilyBoundKeepsAnOverfullLedgerOpen(t *testing.T) {
 
 // TestFamilyRowBytesCoverTheEncodedRow measures what one retired family
 // costs the ledger (its Families row plus its Retirements receipt row) with
-// the rig's full 17-field scope and the largest counters, and checks that
-// FamilyRowBytes, the size the open LedgerBytes floor decision is stated
-// in (family_bound.go), covers it.
+// the rig's full 17-field scope, the largest counters and live mode's
+// Process field (task vv4), and checks that FamilyRowBytes covers it. It
+// then measures the same row's copy inside a terminal seal snapshot
+// (ledger.Terminal, as SealTerminal stores it) and checks SealRowBytes. Both
+// are the sizes the LedgerBytes floor is stated in (family_bound.go).
 func TestFamilyRowBytesCoverTheEncodedRow(t *testing.T) {
 	r := newRig(t)
 	owner := r.scopes[0]
@@ -153,11 +155,22 @@ func TestFamilyRowBytesCoverTheEncodedRow(t *testing.T) {
 		must(t, err)
 		return len(raw)
 	}
+	row := family{High: ^uint64(0), Floor: ^uint64(0), Scope: &owner, Receipt: receipt, Process: uid(255).String()}
 	empty := ledger{Families: map[string]family{"x": {}}, Retirements: map[string]json.RawMessage{"x": json.RawMessage(`0`)}}
-	one := ledger{Families: map[string]family{"x": {}, key: {High: ^uint64(0), Floor: ^uint64(0), Scope: &owner, Receipt: receipt}}, Retirements: map[string]json.RawMessage{"x": json.RawMessage(`0`), receipt: reply}}
+	one := ledger{Families: map[string]family{"x": {}, key: row}, Retirements: map[string]json.RawMessage{"x": json.RawMessage(`0`), receipt: reply}}
 	measured := size(one) - size(empty)
-	t.Logf("one retired family: %d ledger bytes (row and receipt); %d families: %d bytes per session", measured, MaxSessionFamilies, measured*MaxSessionFamilies)
+	t.Logf("one retired family: %d ledger bytes (row with Process and receipt); %d families: %d bytes per session", measured, MaxSessionFamilies, measured*MaxSessionFamilies)
 	if measured > FamilyRowBytes || FamilyRowBytes > measured+measured/4 {
 		t.Fatalf("FamilyRowBytes %d does not cover the measured %d closely", FamilyRowBytes, measured)
+	}
+	sealed := func(families map[string]family) int {
+		snapshot, err := canonical(terminalSnapshot{Scope: owner, Families: families})
+		must(t, err)
+		return size(ledger{Terminal: map[string]terminalScope{owner.Session: {Snapshot: snapshot}}})
+	}
+	copied := sealed(map[string]family{"x": {}, key: row}) - sealed(map[string]family{"x": {}})
+	t.Logf("one family row in a terminal seal snapshot: %d ledger bytes", copied)
+	if copied > SealRowBytes || SealRowBytes > copied+copied/4 {
+		t.Fatalf("SealRowBytes %d does not cover the measured %d closely", SealRowBytes, copied)
 	}
 }
