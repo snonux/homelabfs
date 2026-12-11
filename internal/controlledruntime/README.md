@@ -25,6 +25,9 @@ startup files and uncertain mounts remain in place. `Open` refuses missing
 ledgers; an issued/attempted root cannot launch a replacement. Guest RESUME and replacement native-owner restoration remain blocked; only
 the same-owner barriered component path described in [C9](restart.md) is supported. `Close` fences admission and closes the management
 socket/owner lock; it does not kill, unmount, delete, or retire obligations.
+A clean stop (SIGTERM, exit 0) therefore always leaves the native FUSE mount
+listed; the operator's normal unmount is a required step, see
+[runtime.md](runtime.md#what-sigterm-leaves-behind-task-2y4-r30-2).
 The supervised exporter must stop serving on management EOF.
 
 On FreeBSD, `MountShell` itself opens `/dev/fuse`, executes the descriptor-pinned
