@@ -2,7 +2,8 @@
 
 [Run plan](zq3-run-plan.md) · [zq3-r28 sheet](results/20261129-zq3-r28-filled-plan/run-sheet.md) ·
 [T6 and T8 lines](Guest-lock-probe.md#run-sheet-lines-9r4) ·
-[`sheet-pass.py`](../../tools/lab/sheet-pass.py)
+[`sheet-pass.py`](../../tools/lab/sheet-pass.py) ·
+[`fill-helper-pins.py`](../../tools/lab/fill-helper-pins.py)
 
 Every run-sheet line runs in its own shell. A check that only prints its
 result cannot stop a separate later line: the operator has to. The zq3-r28
@@ -895,6 +896,277 @@ give `verdict=slow`) and the stdin form used above. It runs no guest.
 systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
   timeout -k 30 300 nice -n 10 \
   python3 -B -m unittest discover -s tools/lab -p 'test_guest_tick_rate.py' -v
+```
+
+## Helper pins before the window (0y4, R30-1)
+
+In zq3-r30 the pinned helper `sh/p10-requests.py` refused in Phase 8, with
+Rocky already stopped: `pinned input changed:
+…/run-inputs/lock-probe-m0.TEMPLATE.json`
+([record](results/20261211-zq3-r30/README.md#r30-1-a-pinned-helper-carried-zq3-r29s-template-pins-fill-defect--task-0y4)).
+Its own `TEMPLATES` table still held the SHA256 of zq3-r29's three request
+templates. The fill's private refresh script, rewritten by hand for r30,
+had left that helper out, and the templates were derived after the helpers
+were written. `hpin` and `pins.json` hash the helper and the templates
+separately, so both were consistent, and no fill-time test ran the helper.
+T6, T7 and T8 lost their requests, and T6 to T11 did not run.
+
+[`fill-helper-pins.py`](../../tools/lab/fill-helper-pins.py) compares what
+the helpers under `$D/sh` say with what the fill holds. It contacts
+nothing.
+
+- **`check FILL`** reads only. It exits 1 with one line per finding:
+  - a digest that a Python helper writes next to one absolute path (as
+    `p10-requests.py` does: `(D + "/run-inputs/….json", "<sha256>")`, or
+    as a dict's key and value) is not the SHA256 of that file, the file
+    is missing, or the path lies outside `FILL` (a helper that still
+    names the earlier fill);
+  - any other 64-hex digest in a helper (`p4-observer.py`'s
+    `DAEMON_SHA256`, a shell helper's list) does not occur in the fill's
+    `pins.json`, which `make-pins.py` computes from the real inputs;
+  - a digest is written in upper case (the helpers compare with
+    `hexdigest()`, which is lower case, so such a pin would refuse);
+  - a file under `sh/` is not in `session.sh`'s `hpin` list (it would run
+    unpinned), `hpin` lists a helper that is gone, or its hash differs;
+  - a helper is a link or does not parse;
+  - the sheet says "the N `sh/*` helpers" (with or without the
+    backticks) and N is not the number of helpers (the r30 sheet said
+    twenty-four where `hpin` listed 25).
+
+  It exits 2 if `FILL/sh` is a link and not a directory.
+- **`refresh FILL`** rewrites each path-bound pin that differs to the
+  SHA256 of its file. It is all or nothing: a missing file, a path
+  outside the fill, a digest that occurs twice in its helper or a linked
+  `sh/` refuses and writes nothing. Every new helper is written to a
+  temporary file first; if a replace then fails, the helpers already
+  replaced are put back. (If putting one back fails as well, the tool
+  exits 1 with a traceback and the tree may be half rewritten: `check`
+  then reports it and a second `refresh` finishes the job.) This is the
+  one step of the private refresh
+  script that broke; it no longer depends on a hand-kept list of helpers.
+- **`requests FILL PLAN`** runs `sh/p10-requests.py` itself, as Phase 8
+  block 4 does, on a checked batch plan with filled mount IDs, into a
+  scratch directory that it removes. The helper must exit 0 and write
+  exactly `lock-m0.json`, `lock-m1-t8.json` and `pod-request.json`. The
+  tool reads the mount IDs from the plan itself; the helper's report and
+  all three files must carry them, and the pod request the manifest
+  digest it was given. The helper runs with the scratch directory as its
+  working directory and only `PATH` and `LC_ALL` in its environment, so
+  a relative path it writes cannot land in the fill or `$E`, and is a
+  finding.
+
+**Every fill runs it, in this order.** A fill that copies the earlier
+fill's helpers must:
+
+1. derive its templates first (`derive-templates.py`), then copy and edit
+   the helpers. zq3-r30 did it the other way round, so no pin could have
+   been computed;
+2. run `python3 -I -B $S/tools/lab/fill-helper-pins.py refresh $D`, and
+   only then compute `hpin`'s list and `pins.json` (`make-pins.py`);
+3. run the two lines below, fix every finding, and put both outputs in
+   the fill README's checks. The fill review runs them again.
+
+**The sheet's Phase 0 runs both lines** (block 1, after the csh lint
+line), so they run twice on the run day, before Paul's GO, and never
+inside the window. The fill adds `fill-helper-pins.py` to Phase 0's
+`sha256sum -c` list, next to `guest-tick-rate.sh`.
+
+```bash
+# ==== BEGIN 0y4 Phase-0 helper pins (run each line on its own) ====
+hpin && python3 -I -B $S/tools/lab/fill-helper-pins.py check $D; echo rc=$?   # 0y4 (R30-1): rc=0 and no finding line required; a finding: stop, no GO; the fill is fixed and reviewed again
+hpin && python3 -I -B $S/tools/lab/fill-helper-pins.py requests $D $D/controller/batch-plan.SYNTHETIC-shapecheck.json; echo rc=$?   # the helper's own dry run: rc=0 and "pass": true with the three request names required; a refusal here is the one Phase 8 would print
+# ==== END 0y4 Phase-0 helper pins ====
+```
+
+- **`hpin` comes first**, so a helper that differs from its pin is never
+  read or run.
+- **These lines stop by being read**, like the csh lint line: Phase 0 has
+  no pass yet (a pass belongs to a Phase 1 attempt). The operator stops on
+  any `rc` but 0.
+- **What they do not cover.** `check` knows a pin only as a 64-hex digest.
+  Other facts that a helper carries (Rocky's PID and start time in
+  `p5-recheck.py`, the dnf transaction in `n1-gate.py`, f3's boot time)
+  are still edited by the fill's private script and tested by its private
+  `helper-tests.sh`. `requests` exercises `p10-requests.py` only. `check`
+  also does not see:
+  - pins that a helper loads at run time from another file of the fill
+    (only files under `sh/` are read);
+  - a digest that is put together outside the tuple, call or dict it is
+    used in (`A = "0dde" + REST`);
+  - whether a digest without a path is the pin of the right file. "Occurs
+    in `pins.json`" means anywhere in that file, so the digest of any
+    other input of the same fill satisfies it. It does show that the
+    digest belongs to this fill and not to an earlier one, which alone
+    would have caught R30-1.
+
+### A pinned helper refuses inside the window
+
+The zq3-r30 sheet named two kinds of refusal in Phase 8 block 4: a wrong
+argument on the line (correct it and run the line again) and a mismatch in
+the run's evidence (a finding: Phase 11). R30-1 was a third kind, and the
+sheet had no rule for it. **The next fill writes this rule** into "Rules
+that apply throughout" and refers to it from Phase 8 block 4:
+
+- **The third kind: the helper's own content is wrong.** The helper
+  refuses a file of the fill (`$D/…`, not `$E/…`), or fails in its own
+  code, although the line is as the sheet has it. That is a fill defect.
+  Record it as a finding with the helper's whole output.
+- **Never work around it.** Do not edit the helper (`hpin` would refuse it
+  anyway), do not bring in a corrected copy, do not write its output by
+  hand, and do not run it again in the hope of another answer. A helper
+  fix is a new fill, a review and a new GO.
+- **What it writes is missing, so every step that reads it is unrun.**
+  Unrun is neither failed nor uncertain. Do not start such a step's lines
+  at all: T6's line claims its files before it reads `lock-m0.json`, so a
+  start without that file ends as `rc=21`, uncertain, which stops the
+  whole matrix and can never be run again.
+- **Steps that need neither the helper nor its output may still run**, in
+  the sheet's order and exactly as written, each behind its own `gbudget`
+  and passes. When the last of them is done, go to Phase 11 on the branch
+  that matches the runtime's state.
+- **An unrun step stays unrun on every later path.** Where another rule
+  of the sheet says "run T8", it means a T8 whose request exists. In the
+  zq3-r30 sheet the T9 `REFUSED` path ("run T8, then Phase 11") and the
+  T10 unrun or `REFUSED` path ("run T8 first") both skip T8 when
+  `lock-m1-t8.json` is missing, and go straight to Phase 11.
+- **In doubt, the step depends.** If the table below does not name the
+  helper, or the operator is not sure, nothing more runs: Phase 11.
+- **A helper that is itself a gate** (`n1-gate.py`, `guard-budget.py`,
+  `p9-observe.py`, `p10-baseline.py`, `p10-retained.py`, `mem-floor.py`,
+  `p0b-swap.py`, `p5-recheck.py`) stops what it gates, as before. Before
+  `stop-rocky` that means: do not stop Rocky. After the launch it means
+  Phase 11.
+
+**What each step needs from `p10-requests.py`**, read from the zq3-r30
+sheet's lines (Phase 8 block 4, Phase 9, Phase 10 blocks 3 to 12):
+
+| Step | Reads | Needs an output of `p10-requests.py` | After that helper refused |
+|---|---|---|---|
+| Phase 9 | `U`, `L` and `obs-seq.log` (`p9-ready.py`, `seqinit`), the bootstrap run | no | runs |
+| T1 to T4 | the batch plan and `B`, the OBSERVEs, the controller's state | no | run |
+| T5 | deferred | no | unrun, as before |
+| T6 | **`$E/lock-m0.json`** | yes | **unrun; never start its line** |
+| T7 | **`$E/pod-request.json`**; ordered after T6 | yes | **unrun** (as with `PM=skip`, which also leaves T7 unrun and lets T9 follow) |
+| T9 | `syscall_batch_success` (every planned case released), `RT` from T4's `retainwait`, `B`, `p10-argv.py` | no | may run |
+| T10 | the `t9-armed` pass and T9's OBSERVEs | no | may run after T9 |
+| T11 | a FENCED T10, the guard's receipt, Phase 7's `k04-baseline.json` | no | may run after a FENCED T10 |
+| T8 | **`$E/lock-m1-t8.json`**; m1 still mounted | yes | **unrun: none of block 12's lines runs, the unmount included**; Phase 11 unmounts m1 |
+
+T6's uncertain rule ("do not start T7, T9, T10, T11 or T8") is about a T6
+that started and has no verdict. A T6 that was never started has claimed
+nothing and left the guest as T4 left it, so that rule does not apply.
+
+**Judged by this table, zq3-r30's operator could have run T9, T10 and
+T11.** None of their lines reads one of the three files, and at 13:50Z the
+guard had used 1,182 s of its 3,600 s. The r30 sheet did not say so, and
+an operator must not guess, so stopping before T6 was right under that
+sheet. Running Phase 9 and T1 to T4 after the refusal matches this rule.
+With the Phase 0 lines above, a refusal of this kind should no longer
+reach the window at all.
+
+**This rule widens what the zq3-r30 sheet allowed**: that sheet named no
+step that may run after such a refusal. The rule binds no run until a
+reviewed fill carries it in its sheet, and Paul can reject it at that
+fill's GO. Until then a refusal of the third kind means Phase 11.
+
+### The iormesh check (0y4, fill review)
+
+zq3-r30's private `sh/p0-iormesh.sh` matched only command lines (`pgrep
+-af iormesh`) and always exited 0, so the sheet's "rc=0 required" could
+not fail, and a series started as `cd /opt/iormesh-zw4 && ./run` was
+invisible. **The next fill uses
+[`rocky-iormesh-check.sh`](../../tools/lab/rocky-iormesh-check.sh) from
+the tools snapshot instead**, in Phase 0 block 2 and again right before
+Phase 5's `select` (there saved as `p5-iormesh-…`), and pins it in Phase
+0's `sha256sum -c` list. It is no longer a `sh/*` helper, so `hpin`'s
+list has one entry fewer.
+
+```bash
+# ==== BEGIN 0y4 iormesh check (run each line on its own) ====
+hpin && rocky 'bash -s' < $S/tools/lab/rocky-iormesh-check.sh | tee $D/p0-iormesh-$(date -u +%Y%m%dT%H%M%SZ).txt; echo rc=${PIPESTATUS[0]}   # read-only; rc=0 and a last line "iormesh-check: clean" required; rc=1: a FINDING line names it, do not go on to GO (Phase 0) or select (Phase 5): report and coordinate; any other rc: Rocky gave no answer, not checked
+# ==== END 0y4 iormesh check ====
+```
+
+The script reads only. It exits 1 with one `FINDING:` line for each of:
+
+- a process with `iormesh` in its command line;
+- a process whose `cwd` or `exe` is `/opt/iormesh-*` or `/run/iormesh`,
+  or below one of them;
+- a named network namespace (`ip netns list`, or an entry in
+  `/run/netns`);
+- an eBPF program whose name does not start with `sd_` (systemd's), or
+  that has no name;
+- a listing that failed, no `bpftool`, no `/proc/PID/cwd` that could be
+  read at all, or `bpftool` output without a single program line (empty,
+  or another format such as JSON): what could not be listed was not
+  checked.
+
+**It has not run on Rocky yet.** So far it has only run against stand-ins
+for `pgrep`, `ip` and `bpftool` and a fixture `/proc` tree. Untested until
+the next run's Phase 0: the real `bpftool prog list` format, `pgrep -af`
+leaving out the ssh'd `bash -s`, `/proc/PID/cwd` of kernel threads, and
+`ip netns list`. A false finding there stops before the GO, which is the
+safe side. The operator reads the whole first output and does not rely on
+the last line alone.
+
+An `/opt/iormesh-*` directory with no process in it is recorded and is no
+finding. Processes in another network namespace than PID 1's are recorded
+and not judged, because systemd units with `PrivateNetwork=yes` have one
+too. The sheet's rules stay: never read, write or remove anything under
+`/opt/iormesh-*`, never stop an iormesh process, and the orchestrator
+agrees the window with the iormesh session before Paul's GO.
+
+### Other notes from the zq3-r30 fill review
+
+The next fill must also:
+
+- **make the run-log template say what Phase 1 and Phase 1a expect.** The
+  r30 template's Phase 1 line read "`fusefs.ko` (id ..) and `fdescfs.ko`
+  (id ..) loaded" in a sheet where a loaded module was a stop. The
+  template names a module as loaded only if the fill's facts show it
+  loaded and Phase 1a unloads it;
+- **bring back Phase 1a's unload lines.** Since zq3-r30's window
+  `fdescfs.ko` (id 25) and `fusefs.ko` (id 26) are loaded on f3 and stay
+  loaded until f3 reboots. Take the fact, do not assume it: with both
+  loaded, the sheet needs the `kldunload` lines of zq3-r29 and earlier,
+  the `pgrant p1a-unloaded no-modules` line after them
+  (`p1a-modules-after-unload.txt`), and a run-log line that names both as
+  loaded before and absent after;
+- **keep the helper count right.** The r30 session summary said
+  "twenty-four `sh/*` helpers" where `hpin` listed 25. `fill-helper-pins.py
+  check` now compares that sentence with the number of helpers.
+
+[`test_fill_helper_pins.py`](../../tools/lab/test_fill_helper_pins.py)
+uses the r30 fill's real `p10-requests.py` and its three real templates
+as its fixture (`tools/lab/testdata/fill-helper-pins-r30/`; they hold no
+key, token or address, and the test checks their published hashes). It
+first shows the refusal itself, with no new tool: the r30 helper refuses
+its own templates. Then `check` must name all three stale pins with their
+lines, `requests` must refuse, and `refresh` must repair the helper; a
+missing template, a path in another fill, an unpinned digest, a helper
+outside `hpin` and a wrong helper count must each be found. Since review
+round 1 it also has: a helper that adds 100 to every mount ID (files and
+report agree with each other, not with the plan), each of the three wrong
+alone, a wrong manifest digest, an extra and a missing output, a helper
+that writes a relative path, a dict-form table with two digests swapped,
+an upper-case pin, a linked `sh/`, a pin that occurs twice, and a second
+replace that fails during `refresh` (the first helper must be put back). The two Phase
+0 lines run in their own bash and must print `rc=1` on the r30 fill and
+`rc=0` on the repaired one. On the workstation the test also runs `check`
+read-only on the private r30 fill: 25 helpers, the three stale pins and
+the helper count, and nothing else.
+[`test_rocky_iormesh_check.py`](../../tools/lab/test_rocky_iormesh_check.py)
+runs the iormesh script on stdin against a fixture tree with stand-ins
+for `pgrep`, `ip` and `bpftool`: each kind of finding gives exit 1, a
+quiet guest gives 0, and the sheet line reports the script's status.
+
+```bash
+systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
+  timeout -k 30 300 nice -n 10 \
+  python3 -B -m unittest discover -s tools/lab -p 'test_fill_helper_pins.py' -v
+systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
+  timeout -k 30 300 nice -n 10 \
+  python3 -B -m unittest discover -s tools/lab -p 'test_rocky_iormesh_check.py' -v
 ```
 
 ## Local verification
