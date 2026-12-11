@@ -61,16 +61,19 @@ func TestFamilyBoundIsFinal(t *testing.T) {
 	}
 }
 
-// TestFamilyBoundAnsweredThroughTransport: through the real transport and
-// lane worker, the cell of a new family at the bound reads as a definitive
-// error (fsapi.IO, which the exporter answers as an ERROR and the guest as
-// -EPROTO) well within the 30 s guest deadline, and keeps reading so: it is
-// blocked, not pending. Before 6y4 it read WouldBlock until the deadline.
+// TestFamilyBoundAnsweredThroughTransport: through the real durable
+// transport and lane worker, the cell of a new family at the bound reads as a
+// definitive error (fsapi.IO, which the exporter answers as an ERROR and the
+// guest as -EPROTO) well within the 30 s guest deadline, and keeps reading
+// so: it is blocked, not pending. Before 6y4 it read WouldBlock until the
+// deadline. IO alone is what Read answers for any blocked cell, so the test
+// also inspects transport.db (task 8y4): the cell is "blocked" with class
+// NO_SPACE, the family bound's, not blocked for some other reason.
 func TestFamilyBoundAnsweredThroughTransport(t *testing.T) {
 	for mode, setup := range familyBoundRigs(t) {
 		t.Run(mode, func(t *testing.T) {
 			r, description, over := setup()
-			r.useTransport()
+			roots := r.useDurableTransport()
 			command := r.acquireCommand(0, over, page(description, 0))
 			r.transportWrite(0, command)
 			if took, err := r.transportOutcome(0, command, 5*time.Second); !errors.Is(err, fsapi.IO) {
@@ -79,30 +82,83 @@ func TestFamilyBoundAnsweredThroughTransport(t *testing.T) {
 			if _, err := r.transportOutcome(0, command, time.Second); !errors.Is(err, fsapi.IO) {
 				t.Fatalf("second read of the refused cell: %v, want IO again", err)
 			}
+			r.transport[0].Close()
+			if phase, class := protectedCell(t, roots[0], command.Cell); phase != "blocked" || class != "NO_SPACE" {
+				t.Fatalf("refused cell in transport.db: phase %q class %q, want blocked NO_SPACE", phase, class)
+			}
 		})
 	}
+}
+
+// protectedCell returns the job phase and blocked error class that the
+// closed durable transport ledger at root records for cell.
+func protectedCell(t *testing.T, root string, cell uint64) (phase, class string) {
+	t.Helper()
+	found := false
+	_, err := guestbridge.InspectTransport(root, func(c guestbridge.ProtectedTransportCell) error {
+		if c.Header.Cell == cell {
+			found, phase, class = true, c.JobPhase, c.BlockedError
+		}
+		return nil
+	})
+	must(t, err)
+	if !found {
+		t.Fatalf("cell %d not in transport.db", cell)
+	}
+	return phase, class
 }
 
 // TestCapacityNoSpaceStaysTransient (negative): a NoSpace of the
 // controller's capacity check (ticketCapacity, here the identity bound) is
 // still transient, not final, and the transport keeps the cell pending: it
-// reads WouldBlock, never an error.
+// reads WouldBlock, never an error. WouldBlock alone would also be what a
+// cell not yet dispatched (or dispatched once and never again) reads, so the
+// test also counts how often the bridge verified the cell's credentials
+// (processRegistry.checks) and wants at least two Executes' worth: the cell
+// ran and the lane worker ran it again (task 8y4). One Execute verifies a
+// fixed number of times (3 today); the test measures it on the direct
+// acquireAs of process 190 instead of assuming it.
 func TestCapacityNoSpaceStaysTransient(t *testing.T) {
 	r := newLiveRig(t, liveL)
 	_, description := r.create(0, "capacity", false)
 	r.controller.mu.Lock()
 	r.controller.state.Identities = r.controller.config.Authorization.Enrollment.Bounds.Identities
 	r.controller.mu.Unlock()
-	_, err := r.acquireAs(0, r.process(0, 190), page(description, 0))
+	direct := r.process(0, 190)
+	_, err := r.acquireAs(0, direct, page(description, 0))
+	perExecute := r.processes.verifications(r.scopes[0].Session, direct)
 	var final guestbridge.FinalError
 	if !errors.Is(err, fsapi.NoSpace) || errors.Is(err, ErrFamilyBound) || errors.As(err, &final) {
 		t.Fatalf("new family without an identity: %v, want a plain, retryable NoSpace", err)
 	}
 	r.useTransport()
-	command := r.acquireCommand(0, r.process(0, 191), page(description, 0))
+	credentials := r.process(0, 191)
+	command := r.acquireCommand(0, credentials, page(description, 0))
 	r.transportWrite(0, command)
 	if took, err := r.transportOutcome(0, command, 300*time.Millisecond); !errors.Is(err, fsapi.WouldBlock) {
 		t.Fatalf("capacity-refused cell read %v after %s, want WouldBlock (pending, retried)", err, took)
+	}
+	if perExecute == 0 {
+		t.Fatal("one Execute verified no credentials; the execution count below would mean nothing")
+	}
+	if n := r.awaitVerifications(0, credentials, 2*perExecute, 5*time.Second); n < 2*perExecute {
+		t.Fatalf("capacity-refused cell verified %d times (%d per Execute), want at least two Executes (dispatched and retried)", n, perExecute)
+	}
+	if _, err := r.transportOutcome(0, command, 0); !errors.Is(err, fsapi.WouldBlock) {
+		t.Fatalf("retried cell read %v, want WouldBlock still", err)
+	}
+}
+
+// awaitVerifications waits until the bridge has verified credentials c of
+// domain i at least n times or wait has passed, and returns the count.
+func (r *rig) awaitVerifications(i int, c guestbridge.Credentials, n int, wait time.Duration) int {
+	deadline := time.Now().Add(wait)
+	for {
+		got := r.processes.verifications(r.scopes[i].Session, c)
+		if got >= n || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

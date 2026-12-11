@@ -6056,8 +6056,8 @@ func (w *liveBoundWatch) requireDrop(stage, key string, now liveLedger) {
 // Before 6y4 a cell could also be left pending, retried every 10 ms, until
 // this Close: a retry whose dispatch was in flight when Close set the
 // transport closed was refused PERMISSION by the bridge's mapping admission
-// (guestbridge admitMapping refuses a closed transport) and recorded
-// blocked, so its class depended on timing. No test here leaves a cell
+// (guestbridge admitMapping refuses a closed transport; UNAVAILABLE since
+// 8y4) and recorded blocked, so its class depended on timing. No test here leaves a cell
 // pending any more (see TestControlledReceivedActualLiveBoundConcurrent).
 func requireBlockedCells(t *testing.T, c *receivedCarrier, want map[uint64]string) {
 	t.Helper()

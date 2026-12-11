@@ -146,7 +146,11 @@ Last updated 2026-12-11.
   `-EPROTO` at once and blocks; every other NoSpace stays a retried one.
   6y4 also traced the run-to-run `PERMISSION` class of that cell to a
   teardown race in the test (a retry in flight when the test closed the
-  transport), harmless and gone with the retries. Open: task 1x4 (a `LedgerBytes` reserve
+  transport), harmless and gone with the retries. Task 8y4 (tests and one
+  label): a cell that Close interrupts during mapped admission now records
+  class `UNAVAILABLE`, not `PERMISSION`. Go tests now pin the bound's
+  `NO_SPACE` class in transport.db and that a capacity NoSpace really is
+  retried. Open: task 1x4 (a `LedgerBytes` reserve
   for legacy mode's family rows, the item above).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live

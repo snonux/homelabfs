@@ -319,7 +319,7 @@ func newRig(t *testing.T, overrides ...func(*Config)) *rig {
 // component defaults), as the controlled runtime passes them from its spec.
 func newRigWith(t *testing.T, limits *rigLimits, overrides ...func(*Config)) *rig {
 	t.Helper()
-	r := &rig{controlTickets: make([]uint64, 2), t: t, next: make([]uint64, 2), tickets: make([]uint64, 2), cells: make([]uint64, 2), processes: &processRegistry{allowed: map[string]bool{}}}
+	r := &rig{controlTickets: make([]uint64, 2), t: t, next: make([]uint64, 2), tickets: make([]uint64, 2), cells: make([]uint64, 2), processes: &processRegistry{allowed: map[string]bool{}, checks: map[string]int{}}}
 	object := fsapi.ObjectID{Home: uid(1), Allocation: uid(4)}
 	profile := &fsservice.ValidationProfile{Disposable: true, Name: "viewcontrol-real-local"}
 	r.startService(object, profile)
