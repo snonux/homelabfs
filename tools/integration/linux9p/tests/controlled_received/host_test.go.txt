@@ -5894,8 +5894,12 @@ type liveLedger struct {
 // the copy. The copy is a committed state when nothing writes meanwhile, and
 // nothing does between two guest actions: the consumer is single-threaded
 // behind this test's IPC loop, and a reply reaches it only after every
-// protected write of its exchange. A torn copy would fail to open or decode;
-// it is read again, and a third failure fails the test.
+// protected write of its exchange. That premise is the whole guarantee: a
+// copy taken during a commit does NOT fail, because bbolt writes the meta
+// page last and Open picks the newest meta with a valid checksum, so such a
+// copy opens as the previous committed state, stale and without an error.
+// The three tries only cover a copy that is corrupt (fails to open or
+// decode); a third failure fails the test.
 func readOpenViewLedger(t *testing.T, directory, scratch string) liveLedger {
 	t.Helper()
 	var err error

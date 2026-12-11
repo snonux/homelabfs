@@ -6915,8 +6915,11 @@ time (about 75 s) and rx4's mutant table stay as they are.
 **How the host is read while it runs.** The view controller holds its bbolt
 file exclusively and exports no family reader. The tests copy the file's
 bytes and open the copy read-only (`readOpenViewLedger`): between two guest
-actions nothing writes it. A torn copy would fail to open and is read
-again. No product reader was added.
+actions nothing writes it, and that premise is what makes a sample
+current. A copy taken during a commit would not fail: bbolt writes its meta
+page last, so the copy opens cleanly as the previous committed state
+(stale, no error). Only a corrupt copy fails to open; it is read again, up
+to three times. No product reader was added.
 
 **`TestControlledReceivedActualLiveBoundSequential`.** 20 processes one
 after another, each with its own VIEW_ACQUIRE, VIEW_RELEASE, two
@@ -7037,9 +7040,13 @@ the replayed VIEW_RELEASE is answered `RETIRED_ID`.
 - Number 1 of a dropped control family is not sent (above).
 - The `NoSpace` class of the host's refusal is not read from the rig, and
   why a retried cell ends blocked with `PERMISSION` in some runs is open.
-- `readOpenViewLedger` reads a copy of a file another handle has open. It
-  never failed or needed its second try in these runs, but nothing proves
-  a copy can never be torn.
+- `readOpenViewLedger` reads a copy of a file another handle has open. A
+  copy taken during a commit would be stale, not an error, so the samples
+  are current only because nothing writes between two guest actions (the
+  controller commits synchronously before each reply, and an
+  `ErrFamilyBound` retry writes nothing). Concurrent and Replay sample only
+  after `hold()`, i.e. after two family creations, so there "at most L + 1"
+  covers the sampled states only; Sequential samples after every creation.
 - `--scenario both` was not run as a whole (about an hour); its new stage
   was run alone.
 - No lab run, no kernel build: live mode is still enabled nowhere.

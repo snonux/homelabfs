@@ -771,8 +771,8 @@ processes, below the host's bound of `LiveFamilies + 1` rows: the host's
 sweep (vv4 step S3) runs only at that bound, so this test also shows that
 nothing is dropped below it. Past the bound is `live-bound`.
 
-`--scenario live-bound` (5y4, a stage of `both`, Go timeout 900 s, about
-4 minutes) runs vv4's steps S3 (the host's sweep) and S4 (the guest's live
+`--scenario live-bound` (5y4, a stage of `both`, Go timeout 900 s, 4 to 6
+minutes) runs vv4's steps S3 (the host's sweep) and S4 (the guest's live
 counting) together on the same rig and signed `LiveFamilies` 8. After every
 stage a watch (`liveBoundWatch`) reads the host's family rows from a copy of
 the open view controller's ledger file and checks them against the reading
