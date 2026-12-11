@@ -13,6 +13,12 @@ snapshot is the pin commit itself. **The candidate's baseline is
 `31e7803`**; no unmerged branch is in it (branch rx4 is not part of this
 run).
 
+**The run took place on 2026-12-11 and was partial:
+[zq3-r30 record](../20261211-zq3-r30/README.md).** T1 to T4 passed; T6 to
+T11 and T8 did not run because of a defect in this fill (R30-1, see the
+[last addendum](#addendum-after-the-run-2026-12-11)). The text below is
+the fill as it was reviewed.
+
 **This is a fill for review. Nothing here ran on f3 or Rocky.** The only
 host contact was one set of read-only observations (the facts below). No
 VM state changed, nothing was written on a host, and the operator key was
@@ -457,3 +463,27 @@ facts are unchanged from fill commit `082eb1c`.
   loaded `fusefs.ko`/`fdescfs.ko` (in r30 a loaded module is a stop); the
   session summary says twenty-four helpers where `hpin` lists 25;
   `owned-inputs.json` (task xx4) is refreshed after the run, not before.
+
+## Addendum after the run (2026-12-11)
+
+Added with the [run record](../20261211-zq3-r30/README.md); the sheet, pins
+and facts are still those of fill commit `082eb1c`.
+
+- **The run was partial.** T1 `credentials`, T2 `sync`, T3 `metadata` and
+  T4 `namespace` passed, were correlated and released. T6, T7, T9, T10,
+  T11 and T8 did not run. Rocky was down from 13:30:18Z to 13:51:50Z.
+- **This fill had a defect (R30-1, task 0y4).** The pinned helper
+  `sh/p10-requests.py` still carried zq3-r29's three template pins
+  (`0dde5150…`, `7e145157…`, `636b7196…`), while this fill's templates
+  are `38829c48…`, `47615d48…` and `dd876f7e…`, as the pins table above
+  and `pins.json` say. The helper refused in Phase 8, inside the window.
+  The check list above did not cover it: no fill-time test runs that
+  helper, and `pins.json` records the helper's hash and the templates'
+  hashes separately. The record has the full reading.
+- **Do not reuse this fill.** A later run needs a new fill: Rocky's boot,
+  PID and start time changed, f3 now has `fdescfs.ko` and `fusefs.ko`
+  loaded (so "Phase 1a unloads nothing" no longer holds), and the helper
+  must be fixed and tested first.
+- **Lines that were new here and ran as written:** Phase 0b's swap cycle
+  (809,056 KiB to 0), Phase 1a without unloads, the iormesh block, the
+  three tick-rate lines and the step 8 gate.
