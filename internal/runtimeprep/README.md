@@ -269,15 +269,101 @@ pattern only, not the other steps' workloads.
 | providers | 4 x (RetainedBytes + SourceBytes + 4 KiB x Claims + 16 MiB) per domain = 352 MiB | 704 MiB for 2 |
 | host total | <= `HostBytes` 4 GiB | 4057.2 MiB (38.8 MiB spare) |
 
-#### Open decision: a family term in the `LedgerBytes` floor (task uv4)
+#### View families: legacy and live mode (tasks uv4, vv4)
 
-The controller keeps one row per view ticket family for good, and since uv4
-bounds them at 4096 per session (`viewcontrol.MaxSessionFamilies`, the
-guest's HFS_VIEW_FAMILIES_MAX). The `LedgerBytes` rule above has no term for
-them, so they use the slack: 188 MiB less 187.5 MiB is 524,288 bytes, 376
-rows at the measured 1393 bytes (row plus retirement receipt), 188 per
-session. Above that a protected write can exceed `LedgerBytes`, which stops
-the controller for both sessions. zq3-r28's ledger had 70 family rows.
+This is the one place for choosing `Views.LiveFamilies` and for what an
+operator sees when a family bound is reached; the specs, the package READMEs
+and the [vv4 design](../../docs/design/vv4-family-retirement.md) link here.
+The signed `Bounds.LiveFamilies` (`viewcontrol.Bounds`, omitempty) selects
+the mode:
+
+| | Legacy mode (no `LiveFamilies`; the zq3 spec today) | Live mode (`LiveFamilies` L, 2 to 4095) |
+|---|---|---|
+| guest bound | 4096 families ever created per session (`HFS_VIEW_FAMILIES_MAX`), refusal `-ENOSPC` | L places held per session (`hfs_view_families_bound`), refusal `-ENOSPC`; a process's places come back when its record is released (PROCESS_EXIT answered, every family of it retired) |
+| host bound | 4096 rows per session, never deleted (`MaxSessionFamilies`), refusal `ErrFamilyBound` (NoSpace) | L + 1 rows present per session (`familyRoom`); at the bound the sweep drops exited processes' retired families first (`sweepExitedFamilies`), then `ErrFamilyBound` |
+| lease-taking processes | 2048 over the session's life (two families each) | L / 2 whose records the guest still holds, any number over the session's life |
+| `LedgerBytes` floor | no family term (the open decision below, task 1x4) | `domains × (L + 1) × (FamilyRowBytes + SealRowBytes)` = `domains × (L + 1) × 2816` (`LiveFamiliesLedgerBytes`) |
+| tested | Go tests, guest harnesses, every zq3 lab run | Go tests and guest harnesses only; **never run in the lab** (task tx4) |
+
+Live mode needs a host with vv4 S2 and S3 (tasks px4, qx4) and a guest
+kernel with S4 (task rx4). An old host fails the operator signature of an
+enrollment that carries the field (`New` answers Permission; the strict
+decoders refuse the unknown field earlier), and an old guest refuses it
+`-EPROTO`, so the mount fails cleanly instead of running mixed modes. The
+lab candidates r30 and r31 were built before S3 and cannot serve it.
+
+##### Choosing `LiveFamilies`
+
+The rule, checked by `validBounds` on the host and `hfs_go_bounds` on the
+guest (both refuse an enrollment below it):
+
+```
+LedgerBytes >= today's floor (the rule above)
+             + domains × (LiveFamilies + 1) × (1536 + 1280)
+```
+
+1536 is `viewcontrol.FamilyRowBytes` (a family row with its latest receipt,
+measured 1442 bytes with live mode's `Process`), 1280 is `SealRowBytes` (the
+row's copy in a terminal seal snapshot, measured 1245 bytes;
+`TestFamilyRowBytesCoverTheEncodedRow`). The `+ 1` is the family of the
+session's latest protected VIEW_RETIRE, which the host keeps beyond the
+guest's count.
+
+For this spec (2 domains, 524,288 bytes of slack above the floor;
+`TestValidBoundsLiveFamiliesTerm` on the host and `mount_hello`
+`enrollment-live-families` on the guest check the 92/93 edge):
+
+| L | term `2 × (L + 1) × 2816` | at today's 188 MiB | lease-taking processes held at once |
+|---|---|---|---|
+| 64 | 366,080 | fits, 158,208 spare | 32 |
+| 92 | 523,776 | fits, 512 spare | 46 |
+| 93 | 529,408 | refused | 46 |
+| 128 | 726,528 | refused, 202,240 short | 64 |
+
+- **92 is the largest value that fits today's `LedgerBytes`** and the design's
+  proposal. zq3-r28's ledger held 70 family rows over a whole run, so 92
+  live per session is above what the lab has used; peak places held per
+  session have never been measured.
+- **93 or more needs `LedgerBytes` raised** by at least the shortfall.
+  128 needs at least 202,240 bytes more; in practice 256 KiB, to
+  188.25 MiB. At up to five host bytes per ledger byte (3 x `WorkBytes`, 2 x
+  lifecycle endpoint) that is at most 1.25 MiB of the 38.8 MiB spare in
+  `HostBytes`, and the `WorkBytes` rule then needs 728.75 MiB, still under
+  the 736 MiB set.
+- Any change of the zq3 spec changes its enrollment, so the bootstrap
+  fixture (`tools/lab/retained9p/testdata/bootstrap/`) is regenerated with
+  it. Setting the value is step S6 (task tx4), which needs Paul's decision
+  and a lab run.
+
+##### When a family bound is reached: what an operator sees and does
+
+Read from the code, not run in the lab (live mode has never run there).
+
+| What is seen | Mode | Cause | What to do |
+|---|---|---|---|
+| a process's lease is refused `-ENOSPC` by the guest; nothing is charged and the session is not blocked | legacy | the session created 4096 families (its 2049th lease-taking process) | permanent for this session: end it (unmount); a new session needs a new enrollment ("Filling the signer requests" below) |
+| the same | live | the session holds L places: processes whose records are not released yet (live, or exited with a family not yet retired, or with an unanswered PROCESS_EXIT) | transient: places come back as such processes exit and their families retire. If it recurs under the workload, raise L (a new spec and enrollment, see above). A record whose PROCESS_EXIT failed keeps its places until teardown; that session is blocked anyway |
+| the guest session blocks after a view exchange answered NoSpace (`ErrFamilyBound`); the host changed nothing (in live mode a sweep's drop may have been saved) | either | only a guest that does not keep its own bound reaches the host's (legacy: more than 4096 families; live: a place given back too early) | a guest defect: keep the evidence, end the session |
+| the guest session blocks after a view exchange answered Unavailable, Permission or Stale at a new family | live | the exit read failed (`Provider.ExitedProcesses`: provider closed, no provider for the session, or undecodable bridge snapshot). An availability failure, never NoSpace; nothing changed | treat as a provider failure: check the provider's state and logs; a Stale exit read means a damaged provider ledger |
+| a resumed PROCESS_EXIT stays PENDING and every CALL of the session answers WouldBlock | either (provider) | the N3 merge of an older snapshot's exit marker did not fit the snapshot owner's retained credit even in its fallback form (`mergeExited` answers NoSpace) | nothing frees that credit: the session stays blocked and has to be ended (`TestExitMarkerOverCreditFailsClosed`) |
+| every view exchange of every domain answers Unavailable after a ledger write was refused NoSpace | legacy | the family rows filled the `LedgerBytes` slack (376 rows here) before any session reached 4096: `save` refused and poisoned the controller for the rest of its life | the open decision below (task 1x4); live mode reserves its rows in the floor and cannot reach this through families |
+
+A blocked guest session logs the raw reason in its session-block line
+([protocol spec](../../docs/spec/Retained-9p-protocol.md), oc4).
+
+##### Open decision (legacy mode): a family term in the `LedgerBytes` floor (tasks uv4, 1x4)
+
+In legacy mode the controller keeps one row per view ticket family for
+good, and since uv4 bounds them at 4096 per session
+(`viewcontrol.MaxSessionFamilies`, the guest's HFS_VIEW_FAMILIES_MAX). Live
+mode closes this decision for enrollments that set `LiveFamilies` (its term
+above); legacy mode is still open as task 1x4. The `LedgerBytes` rule above
+has no term for legacy rows, so they use the slack: 188 MiB less 187.5 MiB
+is 524,288 bytes, 376 rows at the measured 1393 bytes (row plus retirement
+receipt), 188 per session. Above that a protected write can exceed
+`LedgerBytes`, which stops the controller for both sessions. zq3-r28's
+ledger had 70 family rows. A terminal seal also copies a sealed session's
+rows into the ledger with no reserve in legacy mode (design 3.6, Q8).
 
 uv4 did not add the term, because it does not fit this example as it is:
 

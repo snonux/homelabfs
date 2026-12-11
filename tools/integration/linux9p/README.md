@@ -5919,7 +5919,10 @@ bt4 (`export.py --task ct4` on the merged tree):
   good and documents this guest cap as its bound
   (`internal/viewcontrol/recycling.go`). Lifting it needs the host to drop
   the families of an exited process (a host and spec change). **That needs
-  a decision.**
+  a decision.** *Since vv4 this is legacy mode only:* an enrollment with a
+  signed `Bounds.LiveFamilies` makes the guest count places held and the
+  host drop exited processes' families; see
+  [view families in both modes](#view-families-in-both-modes-legacy-and-live-sx4-vv4-step-s5).
 - **A process that changes credentials** (a new revision per change, also
   when threads with different fsuids alternate) keeps the families of its
   old revisions until it exits. A thread may still hold an old snapshot, so
@@ -6156,6 +6159,12 @@ and `internal/viewcontrol`. The window and the enrolled bounds are
 unchanged.
 
 ## The 4096-family session bound: analysis, not lifted (`rv4`)
+
+*Since vv4 (option A below, built in steps S1 to S4) the 4096-family
+lifetime bound and "kept for good" hold in legacy mode only, an enrollment
+without `Bounds.LiveFamilies`. This section is the analysis as it stood
+before; the current rules of both modes are in
+[view families in both modes](#view-families-in-both-modes-legacy-and-live-sx4-vv4-step-s5).*
 
 ct4 left one bound: `HFS_VIEW_FAMILIES_MAX` (4096) counts the view families
 a session ever created. A process that takes a lease creates two, so the
@@ -6891,3 +6900,88 @@ unchanged series the committed tests fail at compile time.
   the harnesses that parse mounts (`controlled_provider`,
   `controlled_received`); no new test was written for it.
 - No lab run. A candidate still needs the guest kernel rebuilt for S4.
+
+## View families in both modes: legacy and live (`sx4`, vv4 step S5)
+
+Docs only: what the series and the host do now, after vv4 steps S1 (ox4),
+S2 (px4), S3 (qx4) and S4 (rx4). No patch, test or Go code changed in this
+step. The signed enrollment selects the mode; nothing in the lab sets
+`Bounds.LiveFamilies` yet (step S6, task tx4, needs Paul's decision and a
+lab run), so **every lab run so far was legacy mode, and live mode has never
+run in the lab.** Sizing `LiveFamilies` and what an operator does at a
+bound:
+[`internal/runtimeprep/README.md`](../../../internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4).
+Host side: [`internal/viewcontrol/README.md`](../../../internal/viewcontrol/README.md).
+Design: [vv4](../../../docs/design/vv4-family-retirement.md).
+
+**Legacy mode** (no `LiveFamilies`): as ct4, rv4 and uv4 describe.
+- Guest: `nr_view_families` counts families ever created against
+  `HFS_VIEW_FAMILIES_MAX` (4096; `hfs_view_families_bound` returns it when
+  `enrollment.live_families` is 0). Nothing returns; `family_places` stays
+  0. The 4097th family is refused `-ENOSPC` with nothing charged, so a
+  session's 2049th lease-taking process is refused, however many exited.
+- Host: the family rows are kept for good, 4096 per session
+  (`MaxSessionFamilies`), refusal `ErrFamilyBound` (NoSpace). The
+  `LedgerBytes` floor reserves nothing for them (task 1x4).
+
+**Live mode** (signed `LiveFamilies` L, 2 to 4095).
+- Enrollment (0005, `hfs_go_bounds`): the eight Bounds keys plus
+  `LiveFamilies` as the last one; range 2 to 4095; `LedgerBytes` at least
+  the old floor plus `domains × (L + 1) × (1536 + 1280)`. Every refusal is
+  `-EPROTO`. An old guest accepts exactly eight keys and refuses the
+  enrollment `-EPROTO`; an old host fails its operator signature.
+- Guest count (0003, 0004): `nr_view_families` counts places held against
+  L. A place is taken when a family is created and recorded on its
+  process's record (`hfs_view_family_link`, `family_places`); the places
+  return only when that record is released (`hfs_process_places_return`),
+  at `hfs_process_exit_answered` (PROCESS_EXIT answered, no family names
+  the process) or `hfs_view_family_record_take` (the reap of the last
+  family naming an answered record). So the guest gives places back only
+  when it holds the process's PROCESS_EXIT answer and the RETIRED answer of
+  every family of it. A family whose process has no record keeps its place
+  until teardown. The refusal at L is `-ENOSPC` with nothing charged; the
+  session is not blocked.
+- Host (`internal/viewcontrol`): at most L + 1 rows per session. A new
+  family at L + 1 rows makes `admitNew` read the exited processes from the
+  provider's protected bridge snapshot and drop the retired families of
+  exited processes without ticket, lease or reservation rows, except the
+  family of the session's latest protected VIEW_RETIRE (rule N, the + 1);
+  only then is it refused `ErrFamilyBound`. A request of an exited process
+  on a family without a row is refused `Stale` before anything is
+  allocated, except a VIEW_RELEASE of its existing lease row or a
+  DIRTY_FREEZE of its existing reservation row.
+- P-G (0004, comment at `hfs_view_retire_send`, checked by
+  `retire_precondition` and the harness's `lockdep_assert_held`): every
+  VIEW_RETIRE of a session is sent by a holder of `session->retirement`,
+  one at a time; the holder waits for its answer, or blocks the session
+  before it releases the mutex (the 30 s QUERY deadline is that case).
+  Rule N relies on it. A-S (one guest `hfs_session` per host session) was
+  verified by reading for the controlled provider (rx4).
+
+**What the guest sees at a refusal.**
+- Its own bound: `-ENOSPC` for the process's lease, nothing charged, the
+  session goes on. In legacy mode it is permanent for the session; in live
+  mode it lasts until places come back.
+- A host refusal of a view exchange (NoSpace from `ErrFamilyBound`, Stale
+  from the gate, or the error of a failed exit read): the exchange fails,
+  `hfs_control_request` takes its fault path and blocks the session (read
+  in rx4; every operation but ALLOCATE). A conforming guest does not meet
+  `ErrFamilyBound` or the gate (design 3.7 and 3.2); a failed exit read is
+  an availability failure of the provider.
+
+**What is tested, and what is not.**
+- Tested in the harness: the live bound and both place-return points
+  (`capture`: `rx4_live_bound`, `rx4_live_places`, `rx4_legacy_places`),
+  the enrollment parsing (`mount_hello`, `enrollment-live-families`), the
+  P-G text check (`test_retire_precondition.py`), and
+  `controlled_received --scenario live-families` (24 sets guest-local;
+  4 real processes end to end with the real host, L = 8).
+- Tested in Go: the host sweep and gate (`internal/viewcontrol`), the exit
+  read and the N3 marker merge (`internal/controlledvalidation`), and more
+  processes than the bound on the assembled runtime
+  (`TestManyExitedLeaseProcessesBeyondLiveBound`, 20 processes at L = 8;
+  `TestLiveFamiliesDropExitedLeaseProcesses`).
+- **Not tested:** a guest harness run end to end with more processes than
+  the bound, where the host must sweep for the guest to go on. The
+  `live-families` end-to-end case stops at L / 2 processes because it was
+  written before S3; extending it is task 5y4. No lab run in live mode.

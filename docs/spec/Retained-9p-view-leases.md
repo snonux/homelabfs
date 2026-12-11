@@ -394,16 +394,54 @@ floor/tombstone advances. Replies/cell release/close/disconnect/TTL do not retir
 anything. Finite number/identity/source exhaustion blocks new admissions.
 
 **Identity recycling (q64, f84).** The protected floor, not a per-ticket
-tombstone, is what keeps a retired number retired: each family's High/Floor
-counters are permanent and numbers are never reused, so the controller
-deletes retired ticket rows at VIEW_RETIRE and returns their identity charge
-(`Bounds.Identities` bounds the tickets alive at once). Because the family
-rows are permanent, a session may create at most 4096 families over its
+tombstone, is what keeps a retired number retired: while a family's row
+exists its High/Floor counters only grow and numbers are never reused, so
+the controller deletes retired ticket rows at VIEW_RETIRE and returns their
+identity charge (`Bounds.Identities` bounds the tickets alive at once).
+
+*Legacy mode* (the signed enrollment has no `Bounds.LiveFamilies`): family
+rows are permanent, and a session may create at most 4096 families over its
 lifetime. The guest enforces this (HFS_VIEW_FAMILIES_MAX) and, since uv4,
 so does the controller (`viewcontrol.MaxSessionFamilies`): the first ticket
-of a further family is refused NoSpace before anything is protected, and
-the session's existing families and every other session are unaffected. A
-retired number is
+of a further family is refused NoSpace (`ErrFamilyBound`) before anything is
+protected, and the session's existing families and every other session are
+unaffected.
+
+*Live mode* (task vv4, signed `Bounds.LiveFamilies` L within [2, 4095];
+[design](../design/vv4-family-retirement.md)): a family row and a lease row
+name their guest process, and the ledger remembers per session the family of
+its latest VIEW_RETIRE that protected a RETIRED floor (`LastRetire`). When a
+new family would exceed L + 1 rows, the controller first drops, each with
+its latest receipt, the rows of the session whose process the bridge has
+marked exited (the `Exited` markers of the provider's protected bridge
+snapshot), whose floor is at their last number, and whose process has no
+ticket, lease or reservation row left, except the remembered family (rule
+N); the drop is saved at once, and only then is the admission refused
+NoSpace if still at L + 1 rows. The remembered family keeps its receipt
+while the bridge still checks and signs that reply. A dropped family's
+numbers stay unusable without the row: the bridge refuses an exited
+process's VIEW_ACQUIRE, VIEW_RENEW and DIRTY_RESERVE, and the controller
+refuses Stale, before allocating anything, any other request of an exited
+process on a family without a row, unless it is a VIEW_RELEASE of that
+process's existing lease row or a DIRTY_FREEZE of its existing reservation
+row (neither exists once the rows were dropped; the exceptions serve a
+process that exited while holding a lease, whose first VIEW_RELEASE creates
+its control family). A VIEW_RETIRE of a family without a row of an exited
+process is Stale (legacy mode: BLOCKED); only a guest that lost that reply
+sends it. If the exit read fails, the admission returns that error
+(Unavailable, Permission or Stale), not NoSpace, and changes nothing. The
+guest counts places, at most L, not families ever created, and gives a
+process's places back only when it holds both the process's PROCESS_EXIT
+answer and the RETIRED answer of every family of it, so after a sweep the
+host's rows never exceed the places the guest holds plus one. Live mode
+adds `domains × (L + 1) × (1536 + 1280)` bytes to the `LedgerBytes` floor;
+sizing, failures and recovery:
+[internal/runtimeprep/README.md](../../internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4).
+An old host cannot verify the operator signature of an enrollment that
+carries the field, and an old guest refuses it `-EPROTO`. Live mode has never
+run in the lab.
+
+A retired number is
 never admitted as a new ticket. An admission op under it (exact retransmit or
 not) gets RETIRED_ID computed from its own operation and request bytes, which
 for an exact retransmit equals the tombstone's former answer. This is a

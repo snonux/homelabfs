@@ -403,10 +403,30 @@ VIEW_RETIRE uses the distinct1.4
 [VIEW_FLOOR receipt](Retained-9p-mapping.md#view-retirement-receipt) and passes the
 borrowed complete response through the provider callback before releasing any
 ticket. Its original family/credentials, through, hashes and protected proof
-must match. Permanent family floors and number counters remain monotonic.
-A session creates at most 4096 families over its lifetime; the guest refuses
-a further one (`-ENOSPC`) and the host enforces the same bound itself
-(NoSpace, [identity recycling](Retained-9p-view-leases.md)).
+must match. Family floors and number counters remain monotonic for as long
+as the family's row exists. The signed enrollment selects one of two modes
+(task vv4; "Identity recycling" in
+[view leases](Retained-9p-view-leases.md#operation-union-and-protected-result-union);
+operator sizing and failures in
+[runtimeprep](../../internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4)):
+
+- **Legacy mode** (no `Bounds.LiveFamilies`): rows are kept for good, and a
+  session creates at most 4096 families over its lifetime. The guest refuses
+  a further one (`-ENOSPC`, nothing charged) and the host enforces the same
+  bound itself (NoSpace). A lease-taking process creates two families, so a
+  session's 2049th such process is refused, however many have exited.
+- **Live mode** (signed `Bounds.LiveFamilies` L, 2 to 4095): the guest
+  counts the places a session holds, at most L, and refuses a further family
+  `-ENOSPC` with nothing charged. It gives a process's places back only when
+  it releases the process's record: PROCESS_EXIT answered and every family of
+  the process retired (RETIRED answered) and released. The host keeps at most
+  L + 1 rows per session and, when a new family would exceed that, drops the
+  rows of processes the bridge marked exited that have no ticket, lease or
+  reservation left, except the family of the session's latest protected
+  VIEW_RETIRE. Every VIEW_RETIRE of a session is sent by the holder of its
+  retirement lock, one at a time, and the holder waits for its answer or
+  blocks the session before it releases the lock (precondition P-G of the
+  vv4 design). Live mode has never run in the lab.
 
 `retire_session` inspects actual local owners and refuses while requests,
 unknown candidates, cells, credits, cookies or physical/source owners remain.
