@@ -270,7 +270,11 @@ Cleanup and restore lines never need one.
   Run all local tests (`python3 -B -m unittest` in `tools/lab/retained9p`,
   `tools/lab/test_fdescfs_window.py`, `test_fdescfs_window_plan.py`,
   `test_runtime_guard.py`, artifact tests, `go test` for touched packages,
-  shellcheck).
+  shellcheck). Since 0y4 (R30-1) the fill also runs
+  `tools/lab/fill-helper-pins.py` (`refresh`, then `check` and `requests`)
+  on its own directory, and the sheet's Phase 0 repeats `check` and
+  `requests`: a helper whose embedded pins do not match the fill's files
+  stops here ([run-sheet passes](Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1)).
 - Changes: workstation files only.
 - No remaining Phase 0 gaps: the run config/enrollment generator (G2, s34)
   and the window plan filler (G12, v34) are implemented.
@@ -885,16 +889,21 @@ T8 did not run, because a pinned fill helper refused inside the window
 (R30-1). T5 stays deferred. zq3 is not complete. The fill after zq3-r30
 must also:
 
-- **fix R30-1 with a fill-time test (task 0y4).** The private helper
-  `sh/p10-requests.py` embeds the SHA-256 of the three request templates
-  (two lock-probe templates and the pod request template). The r30 fill
-  copied the helper from zq3-r29 and renamed the run ID but left r29's
-  three pins, and no fill-time test runs the helper, so the mismatch first
-  showed in Phase 8 with Rocky already stopped. The fill must compute the
-  pins from its own templates after it derives them, run the helper on a
-  synthetic checked batch plan and require the three request files, and
-  repeat that check in Phase 0 so the refusal cannot first appear inside
-  the window;
+- **run the helper-pin check (R30-1, task 0y4, done in the repo).** The
+  private helper `sh/p10-requests.py` embeds the SHA-256 of the three
+  request templates (two lock-probe templates and the pod request
+  template). The r30 fill copied the helper from zq3-r29 and renamed the
+  run ID but left r29's three pins, and no fill-time test ran the helper,
+  so the mismatch first showed in Phase 8 with Rocky already stopped.
+  [`fill-helper-pins.py`](../../tools/lab/fill-helper-pins.py) now
+  prevents that: `refresh` computes such pins from the fill's own files,
+  `check` compares every digest in every helper with the fill and with
+  `pins.json`, and `requests` runs the helper on the fill's synthetic
+  batch plan and requires the three request files. The fill derives its
+  templates before it writes the helpers, runs all three, and puts the
+  `check` and `requests` lines into the sheet's Phase 0, so a stale pin
+  stops before Paul's GO and never inside the window
+  ([order and lines](Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1));
 - **bring back Phase 1a's unload lines.** `fdescfs.ko` (id 25) and
   `fusefs.ko` (id 26) are loaded on f3 since zq3-r30's window and stay
   loaded until f3 reboots. The r30 sheet's Phase 1a unloads nothing and
@@ -912,15 +921,30 @@ must also:
   names a wrong argument (correct and rerun) and a mismatch in the
   evidence (go to Phase 11). A stale pin inside a pinned helper is
   neither; in zq3-r30 the operator ran Phase 9 and T1 to T4 before
-  Phase 11 and recorded that as a deviation. The sheet must state the
-  rule, and whether T9 to T11 may run when T6 cannot;
+  Phase 11 and recorded that as a deviation. The rule the sheet must
+  carry is written in
+  [run-sheet passes](Run-sheet-passes.md#a-pinned-helper-refuses-inside-the-window):
+  never work around the helper; every step that reads what it writes is
+  unrun and its lines are never started; steps that need neither the
+  helper nor its output may run in order, as written; then Phase 11.
+  After a refused `p10-requests.py` that leaves T6, T7 and T8 unrun and
+  lets Phase 9, T1 to T4, T9, T10 and T11 run: T9 to T11 read none of
+  `lock-m0.json`, `lock-m1-t8.json` and `pod-request.json`, so they could
+  have run in zq3-r30;
 - **decide GO condition 3 in the sheet.** For zq3-r30 only, a Phase 5
   re-estimate short of the bar after the Phase 0b swap cycle did not stop
   the run (Paul's word; Phase 6 stayed the hard gate and passed). The
   estimate does not count the laundry pages the cycle leaves behind;
-- carry the fill review's notes: the run-log template still names loaded
-  modules, and the session summary's helper count (24) differs from
-  `hpin`'s list (25).
+- carry the fill review's notes
+  ([details](Run-sheet-passes.md#the-iormesh-check-0y4-fill-review)):
+  the iormesh check becomes the snapshot's
+  [`rocky-iormesh-check.sh`](../../tools/lab/rocky-iormesh-check.sh),
+  which exits 1 on a finding and also looks at each process's `cwd` and
+  `exe`, the network namespaces and the eBPF programs that are not
+  systemd's; the run-log template names a module as loaded only where the
+  facts and Phase 1a say so; and the session summary's helper count (24
+  in r30) must equal `hpin`'s list (25), which `fill-helper-pins.py
+  check` now compares.
 
 Mid-release failure (T1-T5): the guest consumes the retention record before
 its first unlink. If an unlink or the deadline then fails, part of the payload

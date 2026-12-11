@@ -1,0 +1,11 @@
+{
+ "budgets": {
+  "case_seconds": 150,
+  "overall_seconds": 240
+ },
+ "mount_id": "PHASE8_M1_MOUNT_ID",
+ "mountpoint": "/var/tmp/hfs-zq3-zq3-r30/m1",
+ "protocol": "hfs-guest-lock-v1",
+ "run_id": "zq3-r30-t8",
+ "tag": "hfs1"
+}

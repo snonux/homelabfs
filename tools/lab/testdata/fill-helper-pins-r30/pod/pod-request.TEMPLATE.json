@@ -1,0 +1,20 @@
+{
+ "fixture_sha256": "7c1e545ff8689aa54c20da8d7309e1720498a788d437e2b465d6cceeb75f1e40",
+ "m0": {
+  "mount_id": "PHASE8_M0_MOUNT_ID",
+  "tag": "hfs0"
+ },
+ "rootfs_manifest_sha256": "PHASE3_POD_MANIFEST_SHA256",
+ "run_id": "zq3-r30",
+ "runtime_nevra": {
+  "crun": "crun-1.29.1-1.el9.x86_64",
+  "podman": "podman-6:5.8.5-5.el9_9.x86_64"
+ },
+ "runtime_sha256": {
+  "conmon": "1ac2a8db88daa908fa37911960d9e27215b1d9acfb6d4bf07a4ef32ee658742e",
+  "crun": "659867c7bc8c03c6832fbccc220ac116e21e406bd735af00b149f1344f84b8b7",
+  "podman": "8d94a8fb8fb09bfd753f6ace9641aa11cb547446c6cf167fbce0b393d7904b54",
+  "seccomp": "7dd441197a3e60c424a6e7844667eafc09c1b7ed3d635e62789fc77447388e9b"
+ },
+ "version": "homelabfs-retained9p-pod/2"
+}

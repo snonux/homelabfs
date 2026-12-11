@@ -63,8 +63,12 @@ Last updated 2026-12-11.
   requests were never written. The guest tick rate was measured for the
   first time and is slow: ratio 0.849 before T1, 0.948 after T4 and 0.678
   over the 991 s between them (R30-3, task 1y4). T5 `mapped-pressure`
-  stays deferred. zq3 acceptance is not complete. The next run needs the
-  0y4 fix and a new fill.
+  stays deferred. zq3 acceptance is not complete. The fill defect is now
+  caught before the window: `tools/lab/fill-helper-pins.py` (0y4) checks
+  every pin a fill helper embeds against that fill, and the sheet's Phase
+  0 runs it
+  ([run-sheet passes](docs/lab/Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1)).
+  The next run needs a new fill.
 
 **Not implemented / open**
 
@@ -74,8 +78,9 @@ Last updated 2026-12-11.
   package boundaries; no node can serve cluster I/O yet.
 - **zq3 matrix completion**: T6–T11 and T8 have not run on the current
   candidate (T1–T4 passed on it in zq3-r30); T5 needs re-planning. Before
-  the next run: fix the fill defect R30-1 with a fill-time test (task 0y4)
-  and make a new fill.
+  the next run: a new fill that runs the R30-1 helper-pin check (0y4,
+  `tools/lab/fill-helper-pins.py`) and carries the sheet rule for a
+  helper that refuses inside the window.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for the view-family rows in the controller's `LedgerBytes` floor (the
