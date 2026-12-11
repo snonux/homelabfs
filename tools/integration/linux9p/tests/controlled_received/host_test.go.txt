@@ -5348,9 +5348,9 @@ const (
 // every set runs, the ordinary lane ends at its baseline and the control
 // lane holds only the records.
 //
-// The sets' PROCESS_EXITs are not sent (the rig's host knows only the
-// fixture's credentials), so their records stay, as after an unanswered
-// exit. The release of a record is tested last, with the fixture's own
+// The sets' PROCESS_EXITs are not sent (FAMILY_SETS announces no process to
+// the rig's host; TestControlledReceivedActualProcessFamilies, ox4, sends
+// them for real), so their records stay, as after an unanswered exit. The release of a record is tested last, with the fixture's own
 // process and the real host: its answered PROCESS_EXIT returns the record
 // and its control slot.
 //
@@ -5531,6 +5531,328 @@ func TestControlledReceivedActualLiveFamilyPlaces(t *testing.T) {
 func (r placeReport) with(sets, err int) placeReport {
 	r.Sets, r.Err = sets, err
 	return r
+}
+
+// ox4ProcessState is PROCESS_STATE's reply (ox4_test.inc): what the guest
+// session keeps of one process.
+type ox4ProcessState struct {
+	Record, Exited, Answered bool
+	ExitUnit                 bool `json:"exit_unit"`
+	Families                 int
+	Blocked                  bool
+}
+
+// ox4Rig drives further guest processes of session 0 against the real host
+// (task ox4, step S1 of docs/design/vv4-family-retirement.md). S3 and S4 can
+// reuse it: start, exit, recall, round and claimRetire are the stages of one
+// process's life, and guest and host read the state after each.
+type ox4Rig struct {
+	t      *testing.T
+	r      *sourceRig
+	c      *receivedCarrier
+	root   guestbridge.Capability
+	domain guestbridge.Capability
+	sets   []guestbridge.Credentials
+}
+
+// newOx4Rig adopts session 0's root, retires that request and makes the host
+// admit k further processes.
+func newOx4Rig(t *testing.T, k int) *ox4Rig {
+	r := newSourceRigDomainsUnstarted(t, guestbridge.MappedProtocol(), 2, receivedInitialIDMap)
+	o := &ox4Rig{t: t, r: r, c: startReceivedCarrier(t, r)}
+	o.root = receivedResult(t, o.c.action("REQUEST", 0, "ROOT "+hex.EncodeToString(mustRuntimeJSON(t, map[string]any{})), 0))[0]
+	require(t, json.Unmarshal(o.c.action("ADOPT_ROOT", 0, "", 0), &o.domain))
+	o.claimRetire()
+	o.sets = r.admitProcesses(k)
+	return o
+}
+
+// start runs process n's first capture and its VIEW_ACQUIRE, and checks that
+// the guest sent exactly the credential set the host was told to admit.
+func (o *ox4Rig) start(n int) {
+	o.t.Helper()
+	var sent guestbridge.Credentials
+	require(o.t, json.Unmarshal(o.c.action("PROCESS_START", 0, fmt.Sprintf("%d %s", n, o.sets[n].Process), 0), &sent))
+	if !sameJSON(sent, o.sets[n]) {
+		o.t.Fatalf("process %d captured %+v, want the admitted set %+v", n, sent, o.sets[n])
+	}
+}
+
+// exit sends process n's PROCESS_EXIT.
+func (o *ox4Rig) exit(n int) {
+	o.t.Helper()
+	o.c.action("PROCESS_EXIT", 0, strconv.Itoa(n), 0)
+}
+
+// recall releases the lease the last started process holds, through the five
+// phases of its recall.
+func (o *ox4Rig) recall() {
+	o.t.Helper()
+	o.c.action("RELEASE_START", 0, "", 0)
+	for _, phase := range []string{"STOPPED", "INSTALLED_DRAIN", "DRAINED", "INSTALLED_FINAL", "REOPENED"} {
+		o.c.run(0, true, "VIEW_WAIT", map[string]any{"domain": o.domain, "after_sequence": 0})
+		o.c.action("PHASE", 0, phase, 0)
+	}
+	o.c.action("RELEASE_DONE", 0, "", 0)
+}
+
+// round runs one view retirement round (hfs_view_retire) and returns its
+// result: 0 if it advanced a family's floor or released families, -EAGAIN
+// (-11) if it did neither.
+func (o *ox4Rig) round() int {
+	o.t.Helper()
+	o.c.nextID++
+	id := o.c.nextID
+	o.c.write(fmt.Sprintf("FAMILY_ROUND %d 0", id))
+	code, _ := o.c.readUntil(id, false)
+	return code
+}
+
+// claimRetire retires session 0's answered requests with a claim RETIRE,
+// the exchange at which the host prunes credential rows (rt4, tv4).
+func (o *ox4Rig) claimRetire() {
+	o.t.Helper()
+	o.c.action("REPLIES_DROP", 0, "", 0)
+	o.c.action("RETIRE", 0, "", 0)
+}
+
+// laterRetire sends one request of the fixture's own process and retires it:
+// a claim RETIRE that follows whatever the test did before.
+func (o *ox4Rig) laterRetire() {
+	o.t.Helper()
+	o.c.action("REQUEST", 0, "GETATTR "+hex.EncodeToString(mustRuntimeJSON(o.t, map[string]any{"object": o.root})), 0)
+	o.claimRetire()
+}
+
+// requireState checks both sides' state of process n after stage: the
+// guest's record and families, and the host's committed bridge snapshot.
+func (o *ox4Rig) requireState(stage string, n int, guest ox4ProcessState, host bridgeProcessState) {
+	o.t.Helper()
+	var got ox4ProcessState
+	require(o.t, json.Unmarshal(o.c.action("PROCESS_STATE", 0, strconv.Itoa(n), 0), &got))
+	if got != guest {
+		o.t.Fatalf("process %d after %s: guest keeps %+v, want %+v", n, stage, got, guest)
+	}
+	if got := bridgeProcess(o.t, o.r.provider, o.r.peers[0].scope, o.sets[n].Process); got != host {
+		o.t.Fatalf("process %d after %s: host bridge snapshot %+v, want %+v", n, stage, got, host)
+	}
+}
+
+// exitFirst is the order tv4 fixed: the process exits while its lease is
+// held, so its view tickets are still unretired at the claim RETIRE that
+// follows the exit.
+func (o *ox4Rig) exitFirst(n int) {
+	o.t.Helper()
+	live := ox4ProcessState{Record: true, ExitUnit: true, Families: 2}
+	gone := ox4ProcessState{}
+	o.start(n)
+	o.requireState("its VIEW_ACQUIRE", n, live, bridgeProcessState{})
+	o.exit(n)
+	o.claimRetire()
+	// Guest (ct4): the answered record stays while families name it. Host
+	// (tv4): the credential row stays while the view controller lists the
+	// process.
+	o.requireState("its PROCESS_EXIT and a claim RETIRE", n,
+		ox4ProcessState{Record: true, Exited: true, Answered: true, Families: 2}, bridgeProcessState{CredentialRows: 1, Exited: true})
+	o.recall()
+	if code := o.round(); code != 0 {
+		o.t.Fatalf("process %d: the round after its release = %d, want 0 (families released)", n, code)
+	}
+	// The guest is done with the process. The host's snapshot is written by
+	// claim operations only, so it still shows the row.
+	o.requireState("its release and a view retirement round", n, gone, bridgeProcessState{CredentialRows: 1, Exited: true})
+	o.laterRetire()
+	o.requireState("a later claim RETIRE", n, gone, bridgeProcessState{Exited: true})
+}
+
+// viewsFirst is the other order: the lease is released and its tickets
+// retired while the process lives, and it exits afterwards.
+func (o *ox4Rig) viewsFirst(n int) {
+	o.t.Helper()
+	live := ox4ProcessState{Record: true, ExitUnit: true, Families: 2}
+	o.start(n)
+	o.recall()
+	if code := o.round(); code != 0 {
+		o.t.Fatalf("process %d: the round after its release = %d, want 0 (both floors advanced)", n, code)
+	}
+	// A live process keeps its idle families and its record (ct4): the round
+	// retired its tickets and released nothing. It has sent view operations
+	// only, so the committed snapshot has no row yet.
+	o.requireState("its release and a round, still live", n, live, bridgeProcessState{})
+	o.exit(n)
+	o.claimRetire()
+	// No ticket of the process is left on the host, so the claim RETIRE
+	// after its exit prunes the row at once (rt4).
+	o.requireState("its PROCESS_EXIT and a claim RETIRE", n,
+		ox4ProcessState{Record: true, Exited: true, Answered: true, Families: 2}, bridgeProcessState{Exited: true})
+	if code := o.round(); code != 0 {
+		o.t.Fatalf("process %d: the round after its exit = %d, want 0 (families released)", n, code)
+	}
+	o.requireState("the round after its exit", n, ox4ProcessState{}, bridgeProcessState{Exited: true})
+	// Nothing is left to retire or release.
+	if code := o.round(); code != -11 {
+		o.t.Fatalf("process %d: a further round = %d, want -EAGAIN (nothing left)", n, code)
+	}
+}
+
+// ox4Processes is how many further processes the test runs: enough for both
+// orders several times, and small enough to stay near a minute.
+const ox4Processes = 6
+
+// TestControlledReceivedActualProcessFamilies is ox4's test (step S1 of
+// docs/design/vv4-family-retirement.md): credential sets as real processes
+// against the real host. ct4's FAMILY_SETS emulates its sets, because the
+// rig's host admitted only the credentials it was started with; here the
+// host's attestor admits ox4Processes further process ids
+// (sourceRig.admitProcesses), and each process sends a real VIEW_ACQUIRE, a
+// real VIEW_RELEASE through a recall and a real PROCESS_EXIT with its own
+// credentials (ox4_test.inc), in tv4's order (exit while the lease is held)
+// or with the views retired first.
+//
+// It pins today's end state on both sides, which S2 to S4 of the design will
+// change on the host:
+//   - guest (ct4): the families of every exited process are released, with
+//     their slots, and its record with them;
+//   - host bridge (rt4, tv4): the process's credential row is pruned at the
+//     first claim RETIRE after its last view ticket was retired, not before,
+//     and its Exited marker stays;
+//   - host view controller (the legacy baseline): both family rows of every
+//     process are still there after all of that, retired and with their
+//     receipts. Nothing removes them; S3's sweep will.
+func TestControlledReceivedActualProcessFamilies(t *testing.T) {
+	o := newOx4Rig(t, ox4Processes)
+	slots := &slotRig{t: t, c: o.c}
+	base := familySets(t, slots, 0, false)
+	for n := range ox4Processes {
+		if n%2 == 0 {
+			o.exitFirst(n)
+		} else {
+			o.viewsFirst(n)
+		}
+	}
+	// Guest: nothing of the processes is left, and both lanes hold what
+	// they held before. The fixture's own requests are claims with its
+	// start credentials: they create no family and no record.
+	got := familySets(t, slots, 0, false)
+	want := base
+	want.Created += 2 * ox4Processes
+	if got != want {
+		t.Fatalf("guest after %d exited processes %+v, want the baseline with %d more families created %+v", ox4Processes, got, 2*ox4Processes, want)
+	}
+	if stat := receivedUnitStats(t, o.c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	o.c.close()
+	// Host view controller: its ledger can be read once it is closed.
+	require(t, o.r.controller.Close())
+	ledger := readViewLedger(t, o.r.controllerConfig.Directory)
+	session := o.r.peers[0].scope.Session
+	for n, set := range o.sets {
+		if tickets := ledger.processTickets(session, set.Process); tickets != 0 {
+			t.Fatalf("process %d has %d ticket rows left on the host", n, tickets)
+		}
+	}
+	// Two rows per process, all retired with a stored receipt, and no row of
+	// the fixture's own process: it prepared no ticket.
+	rows := ledger.sessionFamilies(session)
+	if want := (sessionFamilies{Rows: 2 * ox4Processes, Retired: 2 * ox4Processes, Receipts: 2 * ox4Processes}); rows != want {
+		t.Fatalf("host family rows of session 0 after %d exited processes %+v, want the legacy baseline %+v", ox4Processes, rows, want)
+	}
+	t.Logf("ox4: %d processes; guest %+v (baseline %+v); host rows %+v", ox4Processes, got, base, rows)
+}
+
+// rx4Places is what live counting keeps of a session (PLACE_SETS with no
+// sets, rx4_test.inc): families, records, places held and places on records.
+type rx4Places struct{ Families, Processes, Held, Places int }
+
+func (o *ox4Rig) places() rx4Places {
+	o.t.Helper()
+	r := placeSets(o.t, &slotRig{t: o.t, c: o.c}, 0, false)
+	return rx4Places{r.Families, r.Processes, r.Held, r.Places}
+}
+
+// requirePlaces checks the session's live counting after stage against base
+// with held more places, families and (if record) one more record.
+func (o *ox4Rig) requirePlaces(stage string, n int, base rx4Places, held int) {
+	o.t.Helper()
+	want := rx4Places{base.Families + held, base.Processes, base.Held + held, base.Places + held}
+	if held > 0 {
+		want.Processes++
+	}
+	if got := o.places(); got != want {
+		o.t.Fatalf("process %d after %s: the guest counts %+v, want %+v", n, stage, got, want)
+	}
+}
+
+// liveLife is one real process under a signed LiveFamilies: its two places
+// are held from its VIEW_ACQUIRE until the guest has both its PROCESS_EXIT
+// answer and the RETIRED answer of both families, in either order, and not
+// a step earlier (design 3.7).
+func (o *ox4Rig) liveLife(n int, base rx4Places) {
+	o.t.Helper()
+	o.start(n)
+	o.requirePlaces("its VIEW_ACQUIRE", n, base, 2)
+	if n%2 == 0 {
+		o.exit(n)
+		o.claimRetire()
+		o.requirePlaces("its answered PROCESS_EXIT, the lease still held", n, base, 2)
+		o.recall()
+	} else {
+		o.recall()
+		if code := o.round(); code != 0 {
+			o.t.Fatalf("process %d: the round after its release = %d, want 0", n, code)
+		}
+		o.requirePlaces("both families retired, the process still live", n, base, 2)
+		o.exit(n)
+		o.claimRetire()
+		o.requirePlaces("its answered PROCESS_EXIT, before the round", n, base, 2)
+	}
+	if code := o.round(); code != 0 {
+		o.t.Fatalf("process %d: the releasing round = %d, want 0", n, code)
+	}
+	o.requirePlaces("the round that released its record", n, base, 0)
+	o.laterRetire()
+}
+
+// TestControlledReceivedActualLiveProcessFamilies is rx4's end-to-end test of
+// live counting (vv4 step S4) on ox4's rig: real processes whose
+// VIEW_ACQUIRE, VIEW_RELEASE, VIEW_RETIRE and PROCESS_EXIT the real host
+// answers, under an enrollment signed with Bounds.LiveFamilies.
+//
+// It runs LiveFamilies/2 processes one after another, which is as far as the
+// host goes before S3: its rows are not dropped yet, so a session may create
+// LiveFamilies + 1 rows in its life and the next process's second family
+// would be refused there. The guest has all its places back after every
+// process (in legacy mode the count would stand at LiveFamilies at the end).
+// More sequential processes than the bound, end to end, is S3's test;
+// TestControlledReceivedActualLiveFamilyPlaces shows it for the guest alone.
+func TestControlledReceivedActualLiveProcessFamilies(t *testing.T) {
+	sourceRigLiveFamilies = rx4LiveFamilies
+	t.Cleanup(func() { sourceRigLiveFamilies = 0 })
+	const processes = rx4LiveFamilies / 2
+	o := newOx4Rig(t, processes)
+	if got := placeSets(t, &slotRig{t: t, c: o.c}, 0, false).LiveFamilies; got != rx4LiveFamilies {
+		t.Fatalf("the guest session counts against LiveFamilies %d, want the signed %d", got, rx4LiveFamilies)
+	}
+	base := o.places()
+	if base.Held != 0 || base.Places != 0 {
+		t.Fatalf("baseline %+v: the fixture's own process holds places", base)
+	}
+	for n := range processes {
+		o.liveLife(n, base)
+	}
+	if stat := receivedUnitStats(t, o.c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	o.c.close()
+	// The host admitted every family and still has every row (no sweep
+	// before S3): LiveFamilies rows, within its LiveFamilies + 1.
+	require(t, o.r.controller.Close())
+	rows := readViewLedger(t, o.r.controllerConfig.Directory).sessionFamilies(o.r.peers[0].scope.Session)
+	if want := (sessionFamilies{Rows: rx4LiveFamilies, Retired: rx4LiveFamilies, Receipts: rx4LiveFamilies}); rows != want {
+		t.Fatalf("host family rows after %d processes %+v, want %+v", processes, rows, want)
+	}
+	t.Logf("rx4: %d real processes under LiveFamilies %d; guest back at %+v; host rows %+v", processes, rx4LiveFamilies, base, rows)
 }
 
 // bt4Held is what the ordinary lane and the claim window hold beyond a
