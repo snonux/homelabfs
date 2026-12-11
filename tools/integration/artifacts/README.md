@@ -244,6 +244,16 @@ S2 changed the daemon, rebuilt at `31e7803` (`26d1f3a7…`, go1.27.4),
 which is the repository baseline. No owned lib9p input changed, so the
 exporter `4be8a0b9…` was reused byte for byte with the r29 build's
 records.
+The r31 rebuild for zq3-r31 (candidate `b30c2d27…`,
+[evidence](evidence/xz3-20261211-r31/README.md)) is the first with 1y4's
+`kernel.config` (`NO_HZ_IDLE`, `HIGH_RES_TIMERS`) and `kernel.py`
+(`TICK_REQUIRED`); rx4 and zx4 changed patches 0003, 0004 and 0005. The
+kernel was rebuilt from a fresh prepared tree (build ID `feefd6ba…`,
+`config` `1a4d2db1…`); the five modules have new bytes. The daemon
+rebuilt at `bf7cfd2`, the repository baseline, is byte-identical to the
+r30 build's (`26d1f3a7…`). No owned lib9p input changed (xx4 only
+refreshed two pins in `owned-inputs.json`), so the exporter
+`4be8a0b9…` was reused byte for byte with the r29 build's records.
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

@@ -13,10 +13,18 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r30 rebuild for
-zq3-r30 (built 2026-12-11), manifest `3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6`
-(source and repository baseline `31e7803`; see its
-[evidence](../../integration/artifacts/evidence/xz3-20261211-r30/README.md)).
+**The controller pins exactly one candidate:** the xz3 r31 rebuild for
+zq3-r31 (built 2026-12-11), manifest `b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291`
+(source and repository baseline `bf7cfd2`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261211-r31/README.md)).
+Only its guest kernel has new bytes (build ID `feefd6ba…`): 1y4's
+`kernel.config` gives it a one-shot tick (`NO_HZ_IDLE`,
+`HIGH_RES_TIMERS`; zq3-r30 R30-3), and rx4 and zx4 changed guest patches
+0003, 0004 and 0005 (an optional `LiveFamilies` bound that no zq3 spec
+sets, and a split of `hfs_artifact_mount`). The daemon rebuilt from
+`bf7cfd2` is byte-identical to the r30 rebuild's (`26d1f3a7…`), and the
+exporter `4be8a0b9…` is reused byte for byte. The r30 rebuild
+(`3b349df5…`, source `31e7803`, now superseded) ran in zq3-r30. In it
 dt4, bu4, bt4, ct4 and sv4 changed guest patches 0003, 0004 and 0005
 (Received credits in the charge-pressure lines, the poll worker's
 bounded VIEW_WAIT retry, no kept unused dentry, families and process
@@ -76,7 +84,7 @@ rebuilt (build ID `c34dc6fb…`, Fedora 45 binutils): it added 6m4 (call and vie
 ENOSPC, retire every session of the provider before one retry; zq3-r21
 R21-1) to the kernel of the second r21 rebuild (`f21450ec…`, now
 superseded), and reused its daemon `c7b89648…` (go1.27.4) and exporter
-`8cadae40…` byte for byte. The r30 rebuild is also the one
+`8cadae40…` byte for byte. The r31 rebuild is also the one
 `FD_ATTR` candidate (see [`hfs_fdattr`](#hfs_fdattr-mounts-bl4-s64)). The
 `f21450ec…` kernel (build ID `bd4fa753…`, c64 recipe, so SELinux is an active LSM) adds s64
 (GETATTR/SETATTR through the open description behind `hfs_fdattr`), hh4

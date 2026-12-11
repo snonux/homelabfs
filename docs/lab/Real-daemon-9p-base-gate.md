@@ -91,7 +91,8 @@ daemon `3e7dc2a2…` (zp4, rebuilt for the r27 rebuild, candidate
 `f4669d5f…`) passed it in zq3-r29
 ([record](results/20261206-zq3-r29/README.md)). The current daemon
 `26d1f3a7…` (ou4 and others, rebuilt for the r30 rebuild, candidate
-`3b349df5…`) passed it in zq3-r30 (pid 9676,
+`3b349df5…`, and with the same bytes for the r31 rebuild, candidate
+`b30c2d27…`) passed it in zq3-r30 (pid 9676,
 [record](results/20261211-zq3-r30/README.md)); every run repeats the
 check. f3-host descriptor execution still awaits the
 approved zq3 fdescfs window. The old candidate remains unchanged.
@@ -203,13 +204,23 @@ SSH credential is distinct from operator/host/guest Ed25519 receipt signers.
 
 ## Exact installation plan inputs
 
-The current xz3 candidate (r30 rebuild for zq3-r30, built 2026-12-11) is
-retained at `/home/paul/tmp/claude/hfs-xz3-20261211-r30/package`, manifest
-SHA256 `3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6`,
-assembled from source checkout and repository baseline `31e7803` (no
+The current xz3 candidate (r31 rebuild for zq3-r31, built 2026-12-11) is
+retained at `/home/paul/tmp/claude/hfs-xz3-20261211-r31/package`, manifest
+SHA256 `b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291`,
+assembled from source checkout and repository baseline `bf7cfd2` (no
 `inputs/repository-changes.patch`); see its
-[evidence](../../tools/integration/artifacts/evidence/xz3-20261211-r30/README.md).
-The guest kernel was rebuilt for dt4, bu4, bt4, ct4 and sv4 (patches
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261211-r31/README.md).
+Only the guest kernel has new bytes: it was rebuilt from 1y4's
+`kernel.config` (`NO_HZ_IDLE`, `HIGH_RES_TIMERS`; zq3-r30 R30-3) with rx4
+and zx4 (patches 0003, 0004, 0005; `bzImage` `c95c5de8…`, `vmlinux`
+`5d5eca9c…`, GNU build ID `feefd6ba…`, `System.map` `0a848d37…`,
+`Module.symvers` `32929a84…`, `config` `1a4d2db1…`; the five modules have
+new bytes; two builds at the same O path were identical). The CGO daemon
+rebuilt from `bf7cfd2` is byte-identical to the r30 rebuild's
+(`26d1f3a7…`), and the br4 exporter `4be8a0b9…` is reused byte for byte.
+The previous r30 rebuild (`3b349df5…`, baseline `31e7803`, ran in
+zq3-r30, now superseded; [evidence](../../tools/integration/artifacts/evidence/xz3-20261211-r30/README.md))
+rebuilt the guest kernel for dt4, bu4, bt4, ct4 and sv4 (patches
 0003, 0004, 0005; `bzImage` `92901308…`, `vmlinux` `e7cb95ed…`, GNU build
 ID `d121fed2…`, `System.map` `c7b3ce62…`, `Module.symvers` `0d3da615…`;
 `config` `692ed3fa…` and the five modules are byte-identical to
@@ -576,7 +587,7 @@ footprints in the independent global preparation budget. Swap is telemetry.
 
 ## Staged critical-window proposal
 
-The concrete phased proposal for one disposable run with candidate `3b349df5…`,
+The concrete phased proposal for one disposable run with candidate `b30c2d27…`,
 including the remaining implementation gaps and Paul's decisions, is
 [zq3-run-plan.md](zq3-run-plan.md) ([plain-language summary](zq3-plan-summary.md)).
 The guest probe now retains each successful payload until an authenticated
