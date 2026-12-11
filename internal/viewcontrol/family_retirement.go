@@ -106,6 +106,21 @@ func (c *Controller) readExits(ctx context.Context, scope guestbridge.Context, k
 // existing lease row or a DIRTY_FREEZE of its own existing reservation. It
 // runs before admitNew allocates, so a refusal leaves no family row, ticket,
 // identity charge or ledger write.
+//
+// The exception's conditions are a second layer. ExchangeView's schema
+// decode (guestbridge.DecodeCommandVersion) already binds the quoted lease's
+// credential_hash and the quoted reservation's credentials to the request,
+// and every lease and reservation ID to its content. So through
+// ExchangeView a quoted row that exists but is another process's, another
+// scope's or another value is refused before this gate
+// (TestDroppedGateForeignRowsAllocateNothing). The conditions are kept so
+// the gate is sound on its own (TestDroppedFamilyGateConditions).
+//
+// The gate covers only families without a row. An exited process's
+// VIEW_ACQUIRE on a family the sweep kept (for example its LastRetire
+// acquisition family) passes here: the controller relies on the bridge,
+// which refuses an exited process's VIEW_ACQUIRE as Stale
+// (guestbridge admitCredentials). It is design 3.2's split.
 func (c *Controller) droppedFamilyGate(scope guestbridge.Context, op string, r request, exited map[string]bool) error {
 	if !exited[r.Request.Credentials.Process] {
 		return nil
