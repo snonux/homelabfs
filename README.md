@@ -78,7 +78,11 @@ Last updated 2026-12-11.
   steps only S2 is implemented: the optional signed
   `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
   and reopen checks, and the bound on rows present; no spec sets it, and
-  nothing drops rows yet (S3) or counts live on the guest (S4).
+  nothing drops rows yet (S3) or counts live on the guest (S4). S3 is in
+  progress: the provider's exit read (`ExitedProcesses`) exists, and the
+  pre-existing loss of a PROCESS_EXIT's Exited marker on the recovery path
+  (review note N3) is fixed and pinned by
+  `TestExitMarkerCommittedOnRecoveryPath`.
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.

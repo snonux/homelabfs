@@ -2,8 +2,11 @@ package controlledvalidation
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/guestbridge"
 	bolt "go.etcd.io/bbolt"
 )
@@ -124,6 +127,74 @@ func (p *Provider) viewBusy(ctx context.Context, scope guestbridge.Context) func
 		}
 		return failed || busy[process]
 	}
+}
+
+// ExitedProcesses returns the processes of scope whose PROCESS_EXIT the
+// bridge applied: the Exited markers of the protected bridge snapshot (task
+// vv4, docs/design/vv4-family-retirement.md 3.3). The view controller reads
+// them to retire the ticket families of exited processes: a read, not a
+// push from the bridge, so no write ever spans the two ledgers.
+//
+// version is the <session>/version value protectSnapshot stores beside the
+// snapshot (0 without a snapshot, and then nothing has exited). known is the
+// version of the caller's cached set: when it equals version (and is not 0)
+// exited is nil and nothing is decoded, so the controller pays one key read
+// per use (review note N4). Otherwise only the Exited field is decoded (Q7).
+// The marker set only grows (guestbridge credential_recycle.go: "the exited
+// marker is never removed"; protectSnapshot merges it, mergeExited), so a
+// cached set is never wrong, only possibly short.
+//
+// It reads the committed snapshot in a bbolt read transaction and takes no
+// provider lock, so the view controller may call it while it holds its own
+// mutex, also while another goroutine holds a provider write transaction.
+// It does not call Facts.Check: it reads only protected bytes, and the
+// controller has checked its facts in ExchangeView. Unavailable once closed,
+// Permission for another scope, Stale for undecodable bytes.
+func (p *Provider) ExitedProcesses(ctx context.Context, scope guestbridge.Context, known uint64) (exited map[string]bool, version uint64, err error) {
+	if p.closed.Load() {
+		return nil, 0, fsapi.Unavailable
+	}
+	if scope != p.config.Authorization.Enrollment.Scope {
+		return nil, 0, fsapi.Permission
+	}
+	err = p.db.View(func(tx *bolt.Tx) error {
+		bucket := p.bucket(tx, "bridge")
+		if raw := bucket.Get([]byte(scope.Session + "/version")); raw != nil {
+			if len(raw) != 8 {
+				return fsapi.Stale
+			}
+			version = binary.BigEndian.Uint64(raw)
+		}
+		if version != 0 && version == known {
+			return nil
+		}
+		exited, err = decodeExited(bucket.Get([]byte(scope.Session)))
+		return err
+	})
+	if errors.Is(err, bolt.ErrDatabaseNotOpen) {
+		return nil, 0, fsapi.Unavailable
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	return exited, version, nil
+}
+
+// decodeExited decodes only the Exited markers of a protected bridge
+// snapshot; no snapshot means no exited process.
+func decodeExited(snapshot []byte) (map[string]bool, error) {
+	exited := map[string]bool{}
+	if snapshot == nil {
+		return exited, nil
+	}
+	var markers struct{ Exited map[string]uint64 }
+	if json.Unmarshal(snapshot, &markers) != nil {
+		return nil, fsapi.Stale
+	}
+	for process := range markers.Exited {
+		exited[process] = true
+	}
+	return exited, nil
 }
 
 // pruneSnapshot applies the grant tombstone prune and the exited credential
