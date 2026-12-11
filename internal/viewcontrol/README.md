@@ -517,7 +517,14 @@ itself (`MaxSessionFamilies`, 4096, `family_bound.go`): a lifetime bound,
 since rows are never deleted, so a session's 2049th lease-taking process is
 refused. The first ticket of a further family is refused with
 `ErrFamilyBound` (NoSpace) before anything changes, and nothing else is
-affected. A reopened ledger above the bound is not refused, it only gets no
+affected. Unlike the controller's other NoSpace refusals, which the
+bridge's lane worker retries every 10 ms, `ErrFamilyBound` is wrapped
+`guestbridge.Final` (task 6y4): its cell is blocked with class `NO_SPACE` at
+once and the guest reads `-EPROTO` and blocks its session (design 3.7), in
+both modes. Retried, the guest got no reply until its 30 s deadline, which
+it takes for a lost host (`transport_failed` halts even its exempt
+VIEW_RETIREs), and the host kept the cell and could admit it later. A
+reopened ledger above the bound is not refused, it only gets no
 further family for that session. One retired family costs 1393 ledger bytes
 (row and receipt), 5.7 MB per session at the bound. The `LedgerBytes` floor
 has no term for them; that is an open decision (task 1x4; see
@@ -580,8 +587,10 @@ never run in the lab).
   the field when it decodes, so the operator signature fails (Permission),
   or its strict decoder refuses the unknown field (`TestLiveDowngradeRefused`
   simulates the re-encoding).
-- *Not covered by a test:* a guest harness run end to end with the real
-  host and more processes than the bound (task 5y4); the B1 signing retry
+- *End to end* with the real host and more processes than the bound: the
+  guest harness scenario `live-bound` (task 5y4; with 6y4 its host refusal
+  is the prompt `-EPROTO` above).
+- *Not covered by a test:* the B1 signing retry
   through the real `controlledruntime` `viewFloor` (the unit tests hold the
   controller's mutex instead).
 

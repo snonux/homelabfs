@@ -405,7 +405,11 @@ lifetime. The guest enforces this (HFS_VIEW_FAMILIES_MAX) and, since uv4,
 so does the controller (`viewcontrol.MaxSessionFamilies`): the first ticket
 of a further family is refused NoSpace (`ErrFamilyBound`) before anything is
 protected, and the session's existing families and every other session are
-unaffected.
+unaffected. In both modes this refusal is final for its bridge cell (task
+6y4): the bridge does not retry it as it retries a transient NoSpace, the
+cell is blocked (class `NO_SPACE`), the exporter answers its FETCH with an
+ERROR, and the guest fails the exchange with `-EPROTO` at once and blocks
+its session. Only a guest that ignores its own bound reaches the host's.
 
 *Live mode* (task vv4, signed `Bounds.LiveFamilies` L within [2, 4095];
 [design](../design/vv4-family-retirement.md)): a family row and a lease row
