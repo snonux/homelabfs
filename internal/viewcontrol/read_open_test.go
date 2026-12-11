@@ -179,10 +179,14 @@ func TestZQ3CredentialsAdmissionKeepsLeases(t *testing.T) {
 // TestZQ3LegacyCredentialsAdmissionKeepsLeases is T1 above in legacy mode
 // at the zq3 spec bounds (task ay4): the bounds without LiveFamilies, as
 // every zq3 lab run so far (r31 included) enrolls. T1 is the first gate
-// phase of every run and its request process ends with PROCESS_EXITs, the
-// step where legacy and live mode part (live mode reads exits and may drop
-// the exited process's families), at the spec's provider and bridge limits,
-// for a few dozen CALLs rather than the full run model's 1300.
+// phase of every run; it runs here at the spec's provider and bridge limits
+// for a few dozen CALLs rather than the full run model's 1300, including a
+// PROCESS_EXIT, and checks the family and lease rows carry no Process (the
+// legacy layout). It does not reach the paths where the modes part: T1
+// creates its two families in rig setup, before the request process
+// exists, so no new family is admitted after an exit and no exit is read
+// (liveNewFamily, retireGate); PROCESS_EXIT itself is handled alike in
+// both modes. The legacy recycling test covers more of the legacy bound.
 func TestZQ3LegacyCredentialsAdmissionKeepsLeases(t *testing.T) {
 	runCredentialsAdmission(t, zq3LegacyBounds(t), false)
 }
