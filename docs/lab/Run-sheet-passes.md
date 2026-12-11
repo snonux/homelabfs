@@ -677,6 +677,15 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" |
 # ==== END pu4 Phase-11 steps 8-10 ====
 ```
 
+- **Step 8's unmount is the normal path, not a safety net (2y4, R30-2).**
+  The runtime's SIGTERM stop exits 0 and never unmounts
+  ([shutdown path](../../internal/controlledruntime/runtime.md#what-sigterm-leaves-behind-task-2y4-r30-2)),
+  so after every run that reached the native mount the check lists it and
+  the unmount line must run. The next fill's comment on that line should
+  say so: a listed mount is expected; `no-native-mount` at the first check
+  is expected only when the runtime never mounted. The restore tool does
+  not look at the mount table before it dispatches, so this pass is the
+  only protection.
 - **The pass comes only from the recheck.** `p11-unmounted` holds when
   `p11-native-recheck.txt` is exactly the line `no-native-mount`. A listed
   mount (step 8's unmount skipped or refused), an empty file (f3 did not

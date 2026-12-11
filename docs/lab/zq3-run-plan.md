@@ -918,6 +918,22 @@ must also:
   re-estimate short of the bar after the Phase 0b swap cycle did not stop
   the run (Paul's word; Phase 6 stayed the hard gate and passed). The
   estimate does not count the laundry pages the cycle leaves behind;
+- **word Phase 11 step 8 as a required step (R30-2, task 2y4).** The
+  leftover native mount after the runtime's exit 0 is intended, not a
+  defect: the runtime's SIGTERM stop fences and exits, and no code in it
+  unmounts
+  ([shutdown path](../../internal/controlledruntime/runtime.md#what-sigterm-leaves-behind-task-2y4-r30-2)).
+  zq3-r30's runtime stderr was empty, and the mount was still listed about
+  a minute after the exit, so it was neither a failed nor a slow unmount.
+  After every run that reached the native mount (Phase 8's
+  `AWAITING_OPERATOR_ENROLLMENT` or later), step 8's check will list the
+  mount and the unmount line must run. The sheet's comment "only if step
+  8's check listed it" stays true but must also say that a listed mount is
+  the expected case and the unmount the normal path; `no-native-mount` at
+  the first check is expected only when the runtime never mounted (a
+  Phase 4 to 7 abort). The `p11-unmounted` pass is the only thing that
+  keeps the window restore from being spent with the mount present (see
+  Phase 11 step 5 below);
 - carry the fill review's notes: the run-log template still names loaded
   modules, and the session summary's helper count (24) differs from
   `hpin`'s list (25).
@@ -1048,8 +1064,11 @@ Order matters; each step needs the previous one confirmed.
    and the name is no vm-bhyve guest, destroys the pinned tap only if its
    description is the run label, reports the inert nmdm nodes, keeps the vars
    copy with its hash and checks the original vars are unchanged. Then normal
-   unmount of the native FUSE mount if the runtime left it (busy: preserve);
-   delete the observer private key file.
+   unmount of the native FUSE mount (busy: preserve). This is a required
+   step, not a safety net: the runtime never unmounts, so its clean exit 0
+   leaves the mount listed whenever it got as far as mounting (R30-2, task
+   2y4). Only a run that stopped before the mount has nothing to unmount.
+   Then delete the observer private key file.
 5. f3: `fdescfs-window.py restore …`: normal `unmount` by exact FSID; compares
    final state with the post-load baseline, accepting only the plan-declared
    `fusefs.ko` (exact path, registered `fusefs` module, on-disk SHA256
@@ -1057,7 +1076,15 @@ Order matters; each step needs the previous one confirmed.
    a missing `fdescfs.ko` or a changed mount table refuses and retains
    `owned.json`. `restoration-summary.json` states that `fdescfs` stays loaded
    and records the loaded `fusefs.ko` (`window_module_loaded`), which also
-   stays loaded.
+   stays loaded. The restore has no check of its own before it acts: its
+   only precondition is the descriptor report (`inspect(executable) ==
+   owned`), which does not read the mount table. With the native mount
+   still present it writes `restore.intent.json`, unmounts the window
+   fdescfs, and only then compares the mount table and refuses (`normal
+   mount restore incomplete; retain resources`). The intent file refuses
+   every second dispatch, so `restoration-summary.json` is then lost for
+   good (zq3-r29, R29-5). The sheet's `pneed p11-unmounted` in front of the
+   restore line (pu4) is the only thing that prevents this.
 - Failure: a busy unmount, surviving child or changed FSID stops cleanup;
   Rocky's normal start waits until the child is positively gone.
 

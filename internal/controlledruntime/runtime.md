@@ -122,6 +122,39 @@ READY that cut is reachable only through the private, peer-UID checked
 [lifecycle endpoint](lifecycle.md) (OBSERVE/RESTART); a failed restart stays
 fenced and ends the runtime like any owner loss, retaining all resources.
 
+### What SIGTERM leaves behind (task 2y4, R30-2)
+
+SIGTERM (or SIGINT) is the retained stop. `cmd/hfs-controlled-runtime`
+cancels the context; `awaitRuntimeEnd` closes the lifecycle endpoint and
+blocks admission with `controlled-runtime-stopping-retained`; the deferred
+closes (`Assembly.Close`, `runtimeBase.close`, `Supervisor.Close`,
+`daemoncli.ControlledService.Close`) release only local owners. `Run` then
+returns nil and the process exits 0 with nothing on stderr.
+
+No code in this package unmounts. `mountNative` runs `mount_fusefs` and
+keeps the go-fuse server, but nothing ever calls `fuse.Server.Unmount` or
+`unmount(2)`. So a clean exit 0 **always** leaves the native FUSE mount in
+the mount table once `MountShell` succeeded. The process exit closes
+`/dev/fuse`, which ends the session; the mount entry itself stays until a
+normal `umount`. That is intended, for two reasons:
+
+- the exporter child (bhyve) is still alive at that moment and holds the
+  three tuple descriptors inside the mount, so a normal unmount would be
+  busy, and a forced one is forbidden;
+- a retained mount is evidence, and its removal is an operator step.
+
+Exit status 0 therefore means "stopped and fenced as designed", not
+"unmounted". Whoever stops the runtime owns the normal unmount, after the
+exporter child is gone and before anything compares the host's mount table
+(zq3: Phase 11 step 8, before the fdescfs window restore).
+
+Covered by a test on Linux: cancelling after READY returns nil
+(`TestRuntimeDriverSharedSequenceRealC`, fault `none`, with substituted OS
+primitives; it does not mount, so it says nothing about the mount table).
+Only read, never run locally: `native_freebsd.go` and the FreeBSD kernel's
+handling of the closed device. zq3-r29 and zq3-r30 both observed the
+leftover mount on f3 after exit 0 with empty stderr.
+
 ## Local evidence boundary
 
 `assembly_test.go` uses actual service/journal/payload/private ledgers, complete
