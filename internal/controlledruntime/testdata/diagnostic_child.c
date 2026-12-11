@@ -75,8 +75,12 @@ _diagnostic_negative_signal(void) {
    if (i_child == -1)
       return (-1);
    if (i_child == 0) {
-      /* Kernel SIGPIPE must kill this disposable writer with default policy. */
-      (void)write(STDOUT_FILENO, "negative", 8);
+      /* Kernel SIGPIPE must kill this disposable writer with default policy.
+         If write returns at all (no signal), the outcome is reported by
+         _exit(95) below whatever the count, so the result is deliberately
+         unused; a (void) cast does not silence warn_unused_result under
+         _FORTIFY_SOURCE, hence the explicit test. */
+      if (write(STDOUT_FILENO, "negative", 8) < 0) { /* EPIPE: no signal */ }
       _exit(95);
    }
    if (waitpid(i_child, &i_status, 0) != i_child ||

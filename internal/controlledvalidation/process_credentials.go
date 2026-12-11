@@ -112,6 +112,13 @@ func (p *Provider) viewBusy(ctx context.Context, scope guestbridge.Context) func
 			if views, ok := p.currentAdmission().(ViewProcesses); ok && !nilValue(views) {
 				var err error
 				busy, err = views.ViewProcesses(ctx, scope)
+				// Any error counts as "cannot answer", including the
+				// Permission of a closed controller that is still bound:
+				// then every exited process is busy and nothing is pruned
+				// for as long as that controller stays bound. That is
+				// fail-safe and accepted (task nx4): rows are only kept
+				// longer, never wrongly dropped, and pruning resumes at
+				// the first RETIRE after a live controller is bound.
 				failed = err != nil
 			}
 		}

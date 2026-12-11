@@ -153,7 +153,14 @@ connect_local(const char *name, uint8_t kind) {
 }
 static void *
 monitor(void *unused) {
-   (void)unused; uint8_t byte; (void)read(3, &byte, 1); exit(0);
+   /* Guard thread: fd 3 is inherited from the parent, and any return of
+      this read (a byte, EOF once the parent's end closes, or an error) ends
+      the child, so the count and the error are deliberately ignored. A
+      (void) cast does not silence warn_unused_result under
+      _FORTIFY_SOURCE, hence the explicit test. */
+   (void)unused; uint8_t byte;
+   if (read(3, &byte, 1) < 0) { /* error: exit as on EOF */ }
+   exit(0);
 }
 static void
 result(int command, int status, const void *body, uint32_t n) {
