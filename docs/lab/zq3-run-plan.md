@@ -861,6 +861,10 @@ rule and Phase 11. These checks advise the operator and do not stop a later
 command; the T6 line itself runs behind `budgetok T6` (lq4,
 [run-sheet passes](Run-sheet-passes.md)). The next fill must also:
 
+- pin the new `tools/lab/fdescfs-window.py` digest (3y4: restore's mount
+  pre-check): `fdescfs-window-plan.py` hashes the repository controller, so
+  fill from a tree that has 3y4 and stage that exact file; a staged copy
+  that differs from the pin is refused by `validate` (`artifact changed`);
 - pin and stage the changed `guest-lock-probe.py`, and pin
   `check-lock-report.py`, which runs on the workstation from the tools snapshot;
 - in the evidence and Phase 11 lists, keep `t6-lock.json` and
@@ -1093,16 +1097,19 @@ Order matters; each step needs the previous one confirmed.
    a missing `fdescfs.ko` or a changed mount table refuses and retains
    `owned.json`. `restoration-summary.json` states that `fdescfs` stays loaded
    and records the loaded `fusefs.ko` (`window_module_loaded`), which also
-   stays loaded. The restore has no check of mount state before it acts: its
-   preconditions are an unchanged `plan.json`, no `restore.intent.json` and
-   the descriptor report (`inspect(executable) == owned`), and none of them
-   reads the mount table (task 3y4 adds that check). With the native mount
-   still present it writes `restore.intent.json`, unmounts the window
-   fdescfs, and only then compares the mount table and refuses (`normal
-   mount restore incomplete; retain resources`). The intent file refuses
-   every second dispatch, so `restoration-summary.json` is then lost for
-   good (zq3-r29, R29-5). The sheet's `pneed p11-unmounted` in front of the
-   restore line (pu4) is the only thing that prevents this.
+   stays loaded. Since 3y4 the restore refuses first: after its unchanged
+   `plan.json`, no `restore.intent.json` and owned-descriptor checks, it
+   reads `mount -p`, drops the one window row setup added, and refuses
+   (`mount not in the normal baseline still listed: <mount -p row>; unmount
+   it normally first (never forced)`) before writing `restore.intent.json`
+   or unmounting anything, as it does when the listing fails. It uses the
+   same mount-table predicate as the final comparison, so any mount, the
+   run's native one or a foreign one, that would make the final check
+   refuse stops it here instead, and a rerun after the normal unmount
+   still has its one shot (zq3-r29, R29-5, lost `restoration-summary.json`
+   that way). The sheet's `pneed p11-unmounted` in front of the restore
+   line (pu4) stays the first line of defence: two independent
+   protections.
 - Failure: a busy unmount, surviving child or changed FSID stops cleanup;
   Rocky's normal start waits until the child is positively gone.
 
