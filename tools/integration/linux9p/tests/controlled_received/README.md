@@ -772,7 +772,9 @@ processes because the host drops no row before vv4 step S3.
 Since rx4 `build.py` also reads the production text for precondition P-G
 of the host's family retirement (`retire_precondition`: VIEW_RETIRE is sent
 only by `hfs_view_retire_send`, under `session->retirement`, and a sent,
-unanswered one blocks the session) and refuses to build when it changed.
+unanswered one blocks the session) and refuses to build for the changes
+that `../../test_retire_precondition.py` lists (zx4; it is a text check of
+three shapes, not a proof).
 `compat.h` records each mutex's holder, so the production
 `lockdep_assert_held` in `hfs_view_retire_send` is a real check in every
 scenario that sends a VIEW_RETIRE (`provider` sends none on that path;

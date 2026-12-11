@@ -996,6 +996,30 @@ static void refuse_live(const char *bounds, const char *tail)
 	printf("bounds tail %s: refused\n", tail);
 }
 
+/* zx4: the nine keys Go writes for a live enrollment, with LiveFamilies put
+ * before the field `before` instead of last. The value (92) and every other
+ * field are what check_live accepts for the zq3 spec, so only the position
+ * can refuse it: hfs_go_bounds takes LiveFamilies in last position only.
+ */
+static void refuse_live_before(const char *bounds, const char *before)
+{
+	char key[40], text[512];
+	const char *field;
+	u32 stored = 77;
+
+	CHECK(snprintf(key, sizeof(key), "\"%s\":", before) < (int)sizeof(key));
+	field = strstr(bounds, key);
+	CHECK(field && !strstr(bounds, "LiveFamilies"));
+	CHECK(snprintf(text, sizeof(text), "%.*s\"LiveFamilies\":92,%s", (int)(field - bounds),
+		       bounds, field) < (int)sizeof(text));
+	if (bounds_check_live(text, 2, &stored) != -EPROTO || stored) {
+		fprintf(stderr, "bounds LiveFamilies before %s: not refused -EPROTO, stored %u\n",
+			before, stored);
+		_exit(1);
+	}
+	printf("bounds LiveFamilies before %s: refused\n", before);
+}
+
 /* The kernel's copies of the Go constants (bounds.inc) and its compile-time
  * family bound, which LiveFamilies + 1 must not exceed; then the real Bounds
  * (the zq3 spec's and the guest artifacts'), which have no LiveFamilies and
@@ -1062,6 +1086,9 @@ static void run_live_bounds_case(void)
 	refuse_live(zq3, ",\"LiveFamilies\":92,\"LiveFamilies\":92");
 	refuse_live(zq3, ",\"LiveFamilies\":92,\"More\":1");
 	refuse_live(zq3, ",\"Live\":1,\"LiveFamilies\":92");
+	/* zx4: nine keys, LiveFamilies itself first or second to last. */
+	refuse_live_before(zq3, "WorkBytes");
+	refuse_live_before(zq3, "LedgerBytes");
 }
 
 /* Fork one child per case so a crash is reported without hiding the rest. */
