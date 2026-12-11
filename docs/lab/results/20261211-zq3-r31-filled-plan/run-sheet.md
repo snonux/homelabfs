@@ -7,9 +7,12 @@
 
 Ordered commands for run `zq3-r31`, the thirty-first attempt of zq3, with
 the values filled on 2026-12-11 from the pin commit `6302d38` (on `main`
-`bf7cfd2`). **There is no GO for this run yet: Paul gives it after this
-fill's review.** Nothing in this sheet may run before that, except the
-read-only Phase 0 block.
+`bf7cfd2`). **Paul gave the GO for this run on 2026-12-11 21:19 UTC**,
+after this fill's review (his answers are in Phase 0, "PAUL: final GO").
+**This sheet is the run-day update of that fill** (README, "Run-day
+update"), and a fresh reviewer reviews it before the run. Nothing in this
+sheet may run before that review passes, except the read-only Phase 0
+block.
 
 zq3-r30 ran on 2026-12-11 and was partial. T1 to T4 passed, were correlated
 and were released, T2 `sync` among them (R29-4 did not recur). Then the
@@ -79,7 +82,8 @@ changes nor its N3 fix. Its parts:
   without the lab (README);
 - **a pinned helper that refuses inside the window (0y4):** the rule and
   its table are in "Rules that apply throughout". **It widens what the
-  zq3-r30 sheet allowed, and Paul can reject it at this fill's GO**;
+  zq3-r30 sheet allowed; confirmed by Paul 2026-12-11 21:19 UTC** (GO
+  answer (a)), so it applies in this run;
 - **guest tick rate (fv4, 1y4):** the three advisory lines with
   `guest-tick-rate.sh` (`eba8b9d8…` in the tools snapshot) stay
   unchanged, and a workstation `date +%s.%N` line now runs right before
@@ -132,11 +136,11 @@ changes nor its N3 fix. Its parts:
   end for the first time in zq3-r30 (about 1 s, rc 0). If swapoff fails,
   STOP: no retry, nothing forced. Phase 1a's `p1ok` refuses unless Phase
   0b completed. **It is class A and belongs to Paul's GO** (Phase 0);
-- **the Phase 5 re-estimate (GO condition 3): a proposed rule, to be
-  confirmed by Paul at the GO.** zq3-r30's practice becomes the rule: a
-  Phase 5 re-estimate that is short of the bar after the Phase 0b swap
-  cycle does not stop the run, and Phase 6 is the hard gate (Phase 5,
-  step 1c);
+- **the Phase 5 re-estimate (GO condition 3): confirmed by Paul
+  2026-12-11 21:19 UTC** (GO answer (b)), **and extended by him to the
+  swap-skip path.** A Phase 5 re-estimate that is short of the bar does
+  not stop the run, whether Phase 0b cycled swap or took its skip, and
+  Phase 6 stays the hard gate (Phase 5, step 1c);
 - **f3's python3.12 libraries** equal zq3-r30's facts (R29-1): Phase 4
   step 0 checks all five hashes byte for byte (pass `p4-libs`) against
   `facts/f3-p4-python-libs-20261211T151613Z.sha256`;
@@ -486,16 +490,18 @@ With the Phase 0 lines above, a refusal of this kind should no longer
 reach the window at all.
 
 **This rule widens what the zq3-r30 sheet allowed**: that sheet named no
-step that may run after such a refusal. The rule binds no run until a
-reviewed fill carries it in its sheet, and Paul can reject it at that
-fill's GO. Until then a refusal of the third kind means Phase 11.
+step that may run after such a refusal. *History (the doc's wording,
+before this run's GO):* the rule binds no run until a reviewed fill
+carries it in its sheet, and Paul could reject it at that fill's GO;
+until then a refusal of the third kind meant Phase 11. That no longer
+applies here (next paragraph).
 
-**This sheet is that fill.** If Paul confirms the rule at the GO, it
-applies as written above. **If Paul rejects it at the GO, a refusal of the
-third kind means Phase 11 at once** (on the branch that matches the
-runtime's state), the table is not used, and the orchestrator says so to
-the operator with the GO. With Phase 0's two `fill-helper-pins.py` lines,
-such a refusal should no longer reach the window at all.
+**This sheet is that fill, and the rule is confirmed by Paul 2026-12-11
+21:19 UTC** (GO answer (a): the helper-refusal rule yes). **It applies
+in this run as written above**, with its table. The fallback for a
+rejection (a refusal of the third kind means Phase 11 at once) is
+dropped: it can no longer apply. With Phase 0's two `fill-helper-pins.py`
+lines, such a refusal should no longer reach the window at all.
 
 ## Execution notes (carried over from zq3-r3 to zq3-r31)
 
@@ -1684,10 +1690,12 @@ and `fusefs.ko` (id 26) stay loaded on f3 until it reboots.
 
 ## New for zq3-r31
 
-- **No GO yet.** Paul gives the GO for this run after this fill's review.
-  Two points of this sheet are proposals that the GO confirms or rejects:
-  the rule for a pinned helper that refuses inside the window (rules),
-  and GO condition 3 (Phase 5, step 1c).
+- **GO given by Paul 2026-12-11 21:19 UTC**, after this fill's review;
+  this run-day update is reviewed by a fresh reviewer before the run.
+  The two proposals are confirmed by Paul 2026-12-11 21:19 UTC: the rule
+  for a pinned helper that refuses inside the window (rules), and GO
+  condition 3 (Phase 5, step 1c), which he extended to the swap-skip
+  path.
 - **Candidate `b30c2d27…`** (package
   `/home/paul/tmp/claude/hfs-xz3-20261211-r31/package`,
   [evidence](../../../../tools/integration/artifacts/evidence/xz3-20261211-r31/README.md)),
@@ -1740,9 +1748,12 @@ and `fusefs.ko` (id 26) stay loaded on f3 until it reboots.
   join in Phase 11 (step 1c, where the second guest line also runs if the
   matrix stopped before T4's release). New: one local line right before
   each guest line saves the workstation's `date +%s.%N`
-  (`tick-wall-before-t1.txt`, `tick-wall-after-t5.txt`). Evidence:
-  those two and `tick-rate-before-t1.txt`, `tick-rate-after-t5.txt` and
-  `tick-rate-t1-t5.txt`; none of the five may exist when Phase 8 starts
+  (`tick-wall-before-t1.txt`; `tick-wall-after-t5-p10.txt` in T4's
+  block, or `tick-wall-after-t5-p11.txt` in Phase 11 step 1c: each line
+  writes its own file, so a Phase 10 clock line whose guest line never
+  ran cannot block step 1c's under `set -C`). Evidence: those clock
+  files and `tick-rate-before-t1.txt`, `tick-rate-after-t5.txt` and
+  `tick-rate-t1-t5.txt`; none of the six may exist when Phase 8 starts
   (its block 1 checks). **Expected:** all three `verdict=ok` with `ratio`
   between 0.98 and 1.02; the
   `# kernel` line with `CONFIG_TICK_ONESHOT=y`, `CONFIG_HZ_PERIODIC=n`,
@@ -1754,8 +1765,11 @@ and `fusefs.ko` (id 26) stay loaded on f3 until it reboots.
   `loc0_per_s` are no check any more (an idle CPU stops its tick).
   **After the run, also compare the clocks:** the second guest file's
   `t0_ns` minus the first's must match the difference of the two
-  workstation readings within a few seconds, or the guest's clock itself
-  drifts, which is a separate finding. `ok` alone only says that jiffies
+  workstation readings that pair with them within a few seconds, or the
+  guest's clock itself drifts, which is a separate finding.
+  `tick-wall-before-t1.txt` pairs with `tick-rate-before-t1.txt`;
+  `tick-rate-after-t5.txt` pairs with the clock file written right before
+  its line: `-p11` if step 1c ran its two lines, otherwise `-p10`. `ok` alone only says that jiffies
   follow the guest's own clock.
 - **Phase 11 step 8 is required (2y4, R30-2).** A listed mount at step
   8's check is the expected case after every run that reached Phase 8's
@@ -1772,8 +1786,10 @@ and `fusefs.ko` (id 26) stay loaded on f3 until it reboots.
   before it writes its intent file, and refuses while they differ. Every
   such refusal ends with `nothing dispatched`: the one shot is not spent.
   Phase 11 lists the messages and what the operator does for each.
-- **GO condition 3, proposed (Phase 5 step 1c):** one more estimate after
-  the drain, recorded only.
+- **GO condition 3, confirmed by Paul 2026-12-11 21:19 UTC and extended
+  to the swap-skip path (Phase 5 step 1c):** one more estimate after the
+  drain, recorded only; a short one stops nothing on either Phase 0b
+  path, and Phase 6 stays the hard gate.
 - **The operator key copy is removed in Phase 12** (zq3-r30's gap): one
   plain line and a listing, run by whoever placed the copy.
 - **f3 strings (cu4):** `python3 -I -B $S/tools/lab/f3-csh-lint.py
@@ -1994,8 +2010,9 @@ and `fusefs.ko` (id 26) stay loaded on f3 until it reboots.
   and `exe` (`rocky-iormesh-check.sh`), the run-log template names a
   module as loaded only where the facts and Phase 1a say so, and the
   helper count in the session summary equals `hpin`'s list. New for
-  zq3-r31: Phase 1a's unload lines again, the proposed GO condition 3
-  (Phase 5 step 1c) and the operator-key removal line in Phase 12.
+  zq3-r31: Phase 1a's unload lines again, GO condition 3 (Phase 5 step
+  1c; confirmed by Paul 2026-12-11 21:19 UTC, extended to the swap-skip
+  path) and the operator-key removal line in Phase 12.
 
 ## N1: Rocky's nightly upgrade
 
@@ -2410,24 +2427,36 @@ empty `0700` directory exists): a copy (one link), owned by `paul`, mode
 matching public key `2f6d909c…`. The bundle's request template records
 exactly this path; nothing in the fill reads it. A different path means
 regenerating the bundle (new sessions, new argv record). **Whoever placed
-the copy removes it after the run** (Phase 12's last block; zq3-r30's
-sheet had no such step).
+the copy removes it after the run** (Phase 12 block 3; zq3-r30's
+sheet had no such step), **and on every stop path after the copy**
+("Operator key copy on every stop path", Recovery).
 
-**There is no GO for zq3-r31 yet.** Paul gives it after this fill's
-review. Nothing below this point runs before it.
+**Paul gave the GO for zq3-r31 on 2026-12-11 21:19 UTC**, after this
+fill's review. **A fresh reviewer reviews this run-day update before the
+run** (Paul's answer (c)); nothing below this point runs before that
+review passes and Phase 0 has run again (step 5 of the header's order).
 
 **PAUL: final GO** (step 6 of the header's order, after the second Phase
 0 and before Phase 0b and the new Phase 1) on this sheet and [pins](pins.json) (A1-A8, including
 the Phase 1a unload, Phase 0b (skip if swap is at 0 used, which the facts
 make the expected path; otherwise one cycle) and T7 (A8); T5 is deferred;
-N1: the run starts and ends before Rocky's next nightly upgrade). **The
-GO also decides two proposals of this sheet:**
-1. **the rule for a pinned helper that refuses inside the window** (rules;
-   it widens what the zq3-r30 sheet allowed: confirm or reject);
-2. **GO condition 3** (Phase 5 step 1c): a Phase 5 re-estimate that is
-   short of the bar after the Phase 0b swap cycle does not stop the run,
-   and Phase 6 is the hard gate (zq3-r30's practice, on Paul's word for
-   that run only): confirm, or keep zq3-r29's rule (short: stop).
+N1: the run starts and ends before Rocky's next nightly upgrade).
+**Given by Paul on 2026-12-11 21:19 UTC, with these answers:**
+- **(a) the rule for a pinned helper that refuses inside the window**
+  (rules; it widens what the zq3-r30 sheet allowed): **YES, confirmed by
+  Paul 2026-12-11 21:19 UTC;**
+- **(b) GO condition 3** (Phase 5 step 1c): **YES, confirmed by Paul
+  2026-12-11 21:19 UTC, and extended to the swap-skip path.** A Phase 5
+  re-estimate that is short of the bar does not stop the run, after the
+  Phase 0b swap cycle and after its skip alike; Phase 6 stays the hard
+  gate;
+- **(c)** a fresh reviewer agent reviews this run-day update before the
+  run;
+- **(d)** the candidate as built (`b30c2d27…`).
+
+The orchestrator uses this GO at step 6 only after (c)'s review has
+passed and the second Phase 0 is clean; a difference at step 7 still
+stops the run.
 
 The other GO conditions are zq3-r30's: run-day steps 1 to 5 first and any
 difference stops; Checklists A and B; block 8 rules out block 9; no extra
@@ -2512,10 +2541,14 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
   so f3 is not left without swap. If swapoff failed with EBUSY (the device
   stayed in use), the device was never removed and that swapon will also
   fail, harmlessly ("already in use"); `p0b-post.txt` then shows the
-  device. Nothing in this sheet runs it on its own.
+  device. Nothing in this sheet runs it on its own. **The operator key
+  copy exists by now (placed after the GO): every Phase 0b STOP ends
+  with Phase 12 block 3** (the key copy removal, Recovery: "Operator key
+  copy on every stop path").
 - **Post-check:** `p0b-swap.rc` is exactly `0` (`p0b-swap-rc`), and
   `swapinfo -k` lists at least one device, every row with Used 0
-  (`p0b-post`). Anything else: STOP before Phase 1.
+  (`p0b-post`). Anything else: STOP before Phase 1, then Phase 12 block
+  3 (the key copy removal).
 - **The STOP is executable (review round 1):** Phase 1a's `p1ok` runs
   `p0b-swap.py done "$E"`, which passes on either path. **The cycle:**
   the once marker, `p0b-pre.json` `"pass": true` and `"cycle": true`,
@@ -2698,6 +2731,12 @@ and the zq3-r30 window and staging directories), the xd4 native build root
 `/var/tmp/hfs-xz3-20261205-r29-r1` to `-r3` (this run's exporter is r3's,
 reused; r1 and r2 were refused by the guard; evidence; leave them).
 
+**Every stop in Phase 1 ends with Phase 12 block 3** (the operator key
+copy removal; the copy was placed after the GO, before Phase 0b): a stop
+here changes nothing on a host, and block 3 runs on the workstation only.
+A later attempt on the orchestrator's word needs a new copy, placed by
+the same rules.
+
 **`/.autorelabel` present: stop** before Phase 1a, with nothing changed. The
 test kernel's boot under the exporter would find it, relabel and reboot the
 guest in the middle of Phase 8. Report it: it means a boot without SELinux
@@ -2720,7 +2759,7 @@ f3 'kldstat -v -n fusefs; kldstat -v -n fdescfs; mount -p | grep -E "fusefs|fdes
 p1ok && f3 "doas -n kldunload fusefs"      # p1ok: this attempt's Phase 1 memory pass is valid (at most 900 s old), n1-gate.py says GO (dnf_unchanged true), this attempt's p1-vms pass holds and Phase 0b completed (p0b-swap.py done); without its GO line nothing ran: stop. Normal unload; "Device busy" or any error: stop, never -f
 p1ok && f3 "doas -n kldunload fdescfs"     # same
 f3 'kldstat' > $E/p1a-modules-after-unload.txt   # neither fusefs.ko nor fdescfs.ko listed
-pgrant p1a-unloaded no-modules $E/p1a-modules-after-unload.txt fusefs.ko fdescfs.ko
+p1ok && pgrant p1a-unloaded no-modules $E/p1a-modules-after-unload.txt fusefs.ko fdescfs.ko   # p1ok again (zq3-r30's form): the grant needs this attempt's GO line too; without its GO line and "pass p1a-unloaded": stop
 # ==== END Phase-1a block 1 ====
 ```
 
@@ -2731,11 +2770,15 @@ zq3-r30's `p1a-modules.txt` (`kernel`, `zfs.ko`, `if_bridge.ko`, `vmm.ko`,
 `nmdm.ko`, …; ids 1 to 24), as after the zq3-r3 to zq3-r7 and zq3-r9 to
 zq3-r29 D1-a. Record both outputs in the run log. A refused unload stops
 here: nothing is staged, Rocky runs, nothing else changed (report; a plan
-revision decides). **A `p1ok` that prints no GO line ran nothing: stop.**
-If the first unload ran and the second refuses, stop the same way:
-`fusefs.ko` stays unloaded, which harms nothing (Phase 4 step 4 loads it
-only in a run). The pass `p1a-unloaded` is granted only from the
-`kldstat` taken after both unloads, and Phase 2's extraction needs it.
+revision decides), **then Phase 12 block 3** (the operator key copy
+removal). **A `p1ok` that prints no GO line ran nothing: stop** (and
+Phase 12 block 3). If the first unload ran and the second refuses, stop
+the same way: `fusefs.ko` stays unloaded, which harms nothing (Phase 4
+step 4 loads it only in a run). The pass `p1a-unloaded` is granted only
+from the `kldstat` taken after both unloads, and only behind a third
+`p1ok` (zq3-r30's grant line had it too), so a Phase 1 pass that expired
+or was replaced between the unloads and the grant gives no pass. Phase
+2's extraction needs it.
 Then Phase 4 loads `fdescfs` in `setup` and `fusefs` in step 4.
 
 ## Phase 2: stage on f3 (A2, about 3 min)
@@ -2779,12 +2822,16 @@ controller `fdescfs-window.py` is 3y4/4y4's `a19bd9ec…`) and
 plan's `prep.config_sha256`, ol4) and the Rocky pin file; the native guard
 (`ab646cf9…`, au4: its 3.5 GiB sanity floor counts reclaimable ZFS ARC) and `runner_process.py` go to
 `/var/tmp/hfs-20261211-zq3r31-fdq`. `bhyve-slirp-helper` is not staged (the
-argv has no slirp device). Failure: preserve, stop.
+argv has no slirp device). Failure: preserve, stop, then Phase 12 block 3
+(the operator key copy removal).
 
 ## Phase 3: Rocky staging, kernel install, observer stage, pod rootfs (A3, A8; about 12 min)
 
 One command per line. **The first line must print nothing. Any `EXISTS`
 line stops the run before the extraction line:** nothing more is staged.
+Every Phase 3 stop ends with U2 where a kernel was installed (the failure
+line below the pod lines) and then Phase 12 block 3 (the operator key
+copy removal).
 
 ```bash
 # ==== BEGIN Phase-3 block 1 (run each line on its own) ====
@@ -2850,7 +2897,8 @@ the 15:16:13Z facts, and `check_runtime` requires `rpm -qf` and the hashes
 to match them exactly. So both pod lines above run (A8), and `PM` is the
 reviewed manifest digest, persisted in `vars.env`. `PM=skip` only if Paul
 declines A8 (T7 then unrun). Failure: stop before Phase 5 and run U2
-(`$K remove $KP`) while Rocky still runs.
+(`$K remove $KP`) while Rocky still runs, then Phase 12 block 3 (the
+operator key copy removal).
 
 ## Phase 4: f3 window, fusefs, observer key (A5, A6; B for facts/tests; about 10 min)
 
@@ -2903,7 +2951,8 @@ links either library, and the window plan takes live hashes (README), so
 this is a record change. Any other library or another changed hash is a
 fact change to review),
 `F1-unchanged` (otherwise stop: the filled bootstrap plan pins `6a9e5573…`,
-and refilling F1 is a plan revision), and `Fri Dec 11 13:51:50 2026` with
+and refilling F1 is a plan revision; every stop in step 0 takes step 1a's
+failure path, U2 and Phase 12 block 3 included), and `Fri Dec 11 13:51:50 2026` with
 `/dev/vmm` = `rocky` and neither module in `kldstat`.
 
 Split the facts and fill the window plan on the workstation (B) with the r31
@@ -3018,7 +3067,8 @@ pgrant p4-unsupported-test gotest $E/p4-unsupported-before.stdout TestDescriptor
 ```
 
 **Memory stop in step 1:** take step 1a's failure path below (stop before
-Phase 5, U2, record and report). It covers everything that exists by now:
+Phase 5, U2, Phase 12 block 3 (the operator key copy removal), record and
+report). It covers everything that exists by now:
 Rocky runs its stock kernel and `next_entry` is empty, so U2 removes the
 unselected test kernel (`rocky_kernel.py remove` needs only those, not a
 `select`). The observer directory, the pod rootfs and the staged trees on
@@ -3072,7 +3122,8 @@ fail on the staged path, and zq3-r29's records, renamed, fail on the
 **Failure: stop before Phase 5**, so Rocky is never stopped. Nothing is
 selected yet, the window is not set up and no observer key exists. Keep
 `checks/process-observer` on f3 as evidence, run U2 (`rocky "$K remove
-$KP"`) while Rocky runs, record and report: the daemon is not
+$KP"`) while Rocky runs, then Phase 12 block 3 (the operator key copy
+removal), record and report: the daemon is not
 qualified on this f3 boot, and no runtime may start with it. Both modules are absent
 since Phase 1a, which is harmless. Only a guard refusal before the child
 started (receipt `exit` null, `error` naming a guard bound such as the
@@ -3128,7 +3179,8 @@ The private key never leaves f3. Failure (U2 and the key removal need no
 pass; the window restore needs `p11-unmounted`, pu4): nothing unloaded; U2
 the unselected kernel; restore the window with the block below, and only
 if `setup` ran (otherwise there is no window: skip the block); remove the
-observer key if it was enrolled (execution notes).
+observer key if it was enrolled (execution notes); then Phase 12 block 3
+(the operator key copy removal), last.
 
 ```bash
 # ==== BEGIN Phase-4 block 7 (failure path only, never in a passing run; run each line on its own) ====
@@ -3174,7 +3226,8 @@ is selected yet. Each on its own line: remove the observer key on Rocky
 $E/p5-abort-observer-remove.json`), then on f3 with Phase 11 step 9's plain
 literal line; U2 (`rocky "$K remove $KP"`); restore the window with the
 block below (step 8's lines first, then the gated `$W restore` line and
-the `restoration-summary.json` line; pu4).
+the `restoration-summary.json` line; pu4); then, last, Phase 12 block 3
+(the operator key copy removal).
 Record the gate output and the abort in the run log. A new attempt
 starts at step 1 of the header's order.
 
@@ -3329,8 +3382,9 @@ once.
 **Failure in step 1** (any recheck differs): stop before step 2. Nothing is
 selected, so `next_entry` is still empty (confirm with `grub2-editenv - list`
 once Rocky answers; the `rocky_kernel.py` state journal shows no select) and
-U1 is not needed. Remove the observer key (execution notes). Two cases (run
-plan, Phase 5):
+U1 is not needed. Remove the observer key (execution notes). **Both cases
+end with Phase 12 block 3** (the operator key copy removal), after
+everything below. Two cases (run plan, Phase 5):
 
 - f3 booted since Phase 1 (boot time differs): the window mount and modules
   are gone. Record the retained window directory by hand (`fdescfs-window.py`
@@ -3355,8 +3409,8 @@ plan, Phase 5):
 # ==== BEGIN Phase-5 block 4a (step 1c; only after block 4 ran; run each line on its own) ====
 f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p 20270 -o rss=' > $E/p5-mem-2.txt
 python3 -I -B $D/sh/p5-estimate.py $E/p5-mem-2.txt | tee $E/p5-estimate-2.json
-jf $E/p5-estimate-2.json short_of_bar   # False: go on. True: read the rule below before anything else; anything else: stop (step 1 failure path)
-test -e $E/p0b-swap.rc && echo p0b-cycled || echo p0b-skipped   # local: which path Phase 0b took in this run (the rule below needs it)
+jf $E/p5-estimate-2.json short_of_bar   # False or True: go on (the rule below; Paul's GO of 2026-12-11 21:19 UTC); anything else: stop (step 1 failure path)
+test -e $E/p0b-swap.rc && echo p0b-cycled || echo p0b-skipped   # local: which path Phase 0b took in this run; recorded only, the rule below no longer depends on it
 # ==== END Phase-5 block 4a ====
 ```
 
@@ -3365,26 +3419,29 @@ used the same names), and two local reads. Nothing here changes a host.
 Write `active_based`, its margin against the bar and both printed values
 into the run log.
 
-**The rule, proposed; to be confirmed by Paul at the GO.** It is
-zq3-r30's practice, which Paul allowed for that run only ("if we use swap
-is fine as long as it is not OOMing"):
+**The rule: confirmed by Paul 2026-12-11 21:19 UTC, and extended by him
+to the swap-skip path** (GO answer (b), as the orchestrator relayed it:
+the memory rule yes, a short Phase 5 re-estimate does not stop the run,
+Phase 6 stays the hard gate, and this extends to the swap-skip path). It
+started as zq3-r30's practice, which
+Paul allowed for that run only ("if we use swap is fine as long as it is
+not OOMing"):
 
 - **`False`:** the estimate reaches the bar. Go on to steps 2-3.
-- **`True` and `p0b-cycled`:** **the run goes on; Phase 6 is the hard
-  gate.** A re-estimate that is short of the bar after the Phase 0b swap
-  cycle does not stop the run. The reason: the cycle pages memory back in
-  as laundry, and `active_based` does not count laundry pages, so it
-  reads low. zq3-r30 was short by 471,912,648 bytes here and passed Phase
-  6 by 413,060,848. Record the shortfall. If Phase 6's bar then fails,
-  the recovery is U3, as before.
-- **`True` and `p0b-skipped`:** the proposed rule does not cover this
-  case, because no swap cycle explains the shortfall. **Stop before
-  `select`**, with the step 1 failure path above (nothing is selected,
-  Rocky still runs), and report. This is zq3-r29's rule.
-- **Until Paul confirms the proposed rule, zq3-r29's rule applies to
-  both `True` cases:** a re-estimate short of the bar stops the run
-  before `select`. If the GO says nothing about condition 3, treat it as
-  not confirmed.
+- **`True`, after either Phase 0b path (`p0b-cycled` or
+  `p0b-skipped`):** **the run goes on; Phase 6 is the hard gate.** A
+  re-estimate that is short of the bar does not stop the run. After a
+  cycle the reason is known: the cycle pages memory back in as laundry,
+  and `active_based` does not count laundry pages, so it reads low
+  (zq3-r30 was short by 471,912,648 bytes here and passed Phase 6 by
+  413,060,848). After the skip no swap cycle explains a shortfall, and
+  Paul's extension lets the run go on all the same. Record the shortfall
+  and the printed path. If Phase 6's bar then fails, the recovery is U3,
+  as before.
+
+The earlier fallback (zq3-r29's rule: a short re-estimate stops before
+`select` until Paul confirms) is dropped: Paul confirmed and extended the
+rule, so it can no longer apply.
 
 Never drain a second time here, never free memory in another way, and
 never lower the bar.
@@ -3427,10 +3484,12 @@ next line.
 - `p5-vmm.txt` holds exactly one line, `rocky`;
 - block 3a printed `True` and block 4 ran once, or it printed `False` and
   the run log says that no drain was needed;
-- **step 1c allows it (GO condition 3):** no drain was needed; or block
-  4a printed `False`; or it printed `True` and `p0b-cycled` **and Paul's
-  GO confirmed the proposed rule**. Every other case stops before
-  `select` (step 1c);
+- **step 1c allows it (GO condition 3, confirmed by Paul 2026-12-11
+  21:19 UTC and extended to the swap-skip path):** no drain was needed;
+  or block 4a's `short_of_bar` line printed `False` or `True` (after
+  either Phase 0b path; a `True` is recorded with its shortfall, and
+  Phase 6 stays the hard gate). Only a missing or malformed value (any
+  other output) stops before `select` (step 1's failure path);
 - **no iormesh series is active in Rocky** (block 5's first line: Phase
   0's read-only check again, `rc=0` and a last line `iormesh-check:
   clean`), and the run log holds the iormesh session's agreement to this
@@ -3461,7 +3520,8 @@ Each result must pass by the same rules as above. If anything then delays
 **If A fails, do not run `select`.** Use the failure path of the check or
 phase that failed. For Phase 5, that is step 0's `STOP` path (nightly
 gate) or "Failure in step 1" (everything else). After Phase 4 step 5, the
-observer key is also removed on Rocky and f3 (execution notes).
+observer key is also removed on Rocky and f3 (execution notes). Every
+such path ends with Phase 12 block 3 (the operator key copy removal).
 
 ```bash
 # ==== BEGIN Phase-5 block 6 (select, once; only after Checklist A) ====
@@ -3525,6 +3585,9 @@ repeat those four with new names (`p5b2-…`).
    `48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7` (R29-3: the two-key file with Paul's
    `paul@zen` key; never the old one-key `e08542dc…`).
    Record `vm list`. The orchestrator then tells the iormesh session.
+7. **Run Phase 12 block 3** (the operator key copy removal), last. Also
+   on the "stop and inspect" paths of items 1 and 2: the copy is not
+   needed for any inspection, so it is removed at once.
 
 A line that does not pass stops these steps there. Keep everything and
 report:
@@ -3585,6 +3648,10 @@ a stop or run `stop-rocky` again:
   Rocky is not clearly stopped: stop and inspect. U1 and U2 must not run
   while Rocky may be shutting down.
 
+On each of these three paths, Phase 12 block 3 (the operator key copy
+removal) runs too: at once on the "stop and inspect" path, otherwise
+last, after U3 or the Checklist B failure steps.
+
 ## Phase 6: post-stop admission (B, 1 min)
 
 ```bash
@@ -3637,8 +3704,9 @@ Rocky's bhyve, stopping Rocky freed them and the line shows 0. If swap is
 still in use here: do not launch. Restore the window (the block at the
 end of this phase: step 8's lines, then the gated restore; pu4),
 remove the observer key (Phase 11 step 9's literal line on f3; on Rocky after
-U3), then U3, and ask Paul: Phase 0b ran before Phase 1 (its skip or its
-one cycle), and this sheet never clears swap here.
+U3), then U3, then Phase 12 block 3 (the operator key copy removal), and
+ask Paul: Phase 0b ran before Phase 1 (its skip or its one cycle), and
+this sheet never clears swap here.
 
 `c_min` is the effective ARC floor that `runtime-guard.py` also subtracts
 (about 527 MB on f3); `vfs.zfs.arc_min` 0 only means "default floor".
@@ -3648,7 +3716,11 @@ step 1b lines once with `p6-uma-*` names, then repeat the `p6-mem` and
 `p6-bar` lines as `p6-mem-2.txt`/`p6-bar-2.json`. Do this at most once. If
 the bar still fails, restore the window (the block below: step 8's lines,
 then the gated `$W restore` and the summary line; pu4), remove the observer
-key (Phase 11 step 9's literal line on f3; on Rocky after U3), then U3.
+key (Phase 11 step 9's literal line on f3; on Rocky after U3), then U3,
+then Phase 12 block 3 (the operator key copy removal). Every other Phase
+6 stop (a failed bar after a Phase 5 drain, a failed `idle` or
+descriptor pass) also ends with Phase 12 block 3, after its own
+recovery.
 
 ```bash
 # ==== BEGIN Phase-6 block 2 (swap-rule or bar failure only, never in a passing run; run each line on its own) ====
@@ -3683,7 +3755,9 @@ regenerating the argv record from fresh facts (same sessions,
 same args) is a plan revision for review, never an on-the-spot edit. Failure
 with no child started: `host.py cleanup --record … --record-sha256 …
 --no-child`, restore the window with the block below (step 8's lines
-first; pu4), then U3. `k04-baseline.json` is T11's
+first; pu4), then U3, then Phase 12 block 3 (the operator key copy
+removal). The UEFI-vars stop above ends with Phase 12 block 3 as well,
+after its recovery. `k04-baseline.json` is T11's
 required baseline (the empty mount point before the runtime starts).
 
 ```bash
@@ -3734,7 +3808,7 @@ Prepare:
 hpin
 stat -c '%a %U %h %s' $D/operator/operator-signing-key   # 600 paul 1 <size>; placed by the orchestrator after this fill's review passes and Paul gives GO for r31
 test ! -e $D/bootstrap-run && echo output-absent
-ls $E/tick-rate-before-t1.txt $E/tick-rate-after-t5.txt $E/tick-rate-t1-t5.txt $E/tick-wall-before-t1.txt $E/tick-wall-after-t5.txt 2>&1 | grep -c 'No such file'   # fv4, 1y4: must print 5 (none of the five exists; `set -C` never overwrites one); another count: stop and inspect before the launch
+ls $E/tick-rate-before-t1.txt $E/tick-rate-after-t5.txt $E/tick-rate-t1-t5.txt $E/tick-wall-before-t1.txt $E/tick-wall-after-t5-p10.txt $E/tick-wall-after-t5-p11.txt 2>&1 | grep -c 'No such file'   # fv4, 1y4: must print 6 (none of the six exists; `set -C` never overwrites one); another count: stop and inspect before the launch
 P=$D/bootstrap/bootstrap-plan.json
 # ==== END Phase-8 block 1 ====
 ```
@@ -4118,10 +4192,9 @@ a plan or request around it; go to Phase 11 (inspection first, runtime
 still serving). **A refusal of the third kind** (the helper refuses a file
 of the fill, `$D/…`, or fails in its own code, although the line is as
 written here; R30-1) **follows the rule "A pinned helper refuses inside
-the window"** (rules): if Paul's GO confirmed it, T6, T7 and T8 are unrun
-and never started, Phase 9, T1 to T4 and then T9 to T11 may run as
-written, and Phase 11 follows; if the GO rejected it, go to Phase 11 at
-once. Phase 0's `requests` line ran this very helper on the synthetic
+the window"** (rules; confirmed by Paul 2026-12-11 21:19 UTC): T6, T7
+and T8 are unrun and never started, Phase 9, T1 to T4 and then T9 to
+T11 may run as written, and Phase 11 follows. Phase 0's `requests` line ran this very helper on the synthetic
 plan, so this refusal is not expected.
 
 ## Phase 9: READY admission, mount tuple and the SELinux gate (B, 2 min)
@@ -4184,11 +4257,15 @@ the config did not take effect under bhyve). Record it and go on with
 T1; no line of this sheet depends on the verdict.
 
 **The clock line (1y4).** `ok` only says that jiffies follow the guest's
-own clock. Whether that clock follows real time shows in the two
+own clock. Whether that clock follows real time shows in the
 `tick-wall-*.txt` files: after the run, `t0_ns` of the second tick-rate
 file minus `t0_ns` of the first, in seconds, must match the difference of
-the two workstation times within a few seconds (each line's ssh start
-delay). A larger difference means the guest's clock itself drifts: a
+the two paired workstation times within a few seconds (each line's ssh
+start delay). The pairs: this block's `tick-wall-before-t1.txt` with
+`tick-rate-before-t1.txt`; `tick-rate-after-t5.txt` with the clock file
+written right before the line that wrote it, `tick-wall-after-t5-p11.txt`
+if Phase 11 step 1c ran its two lines, otherwise
+`tick-wall-after-t5-p10.txt` (T4's block). A larger difference means the guest's clock itself drifts: a
 separate finding, decided after the run, never a stop.
 
 The three `ssh-noop` lines and the OBSERVE line each make exactly one f3
@@ -4780,7 +4857,7 @@ python3 -I -B $D/sh/p9-timing.py $E/obs-timing.tsv | tee $E/p10-timing-after-t4.
 python3 -I -B $D/sh/p10-admission.py $OUT/credentials/stdout.log $OUT/sync/stdout.log $OUT/metadata/stdout.log $OUT/namespace/stdout.log | tee $E/p10-admission-steps.jsonl   # y84 admission-step timings, evidence only
 # fv4 (advisory, no gate): the guest's tick rate after T4's release (T5 is deferred), before T6; about 32 s, inside T4's budget; tool timeout >= 90 s; record rc and the line, then go on whatever they say; never rerun it under the same name
 # 1y4: the workstation's clock right before the tick-rate line (local, no host contact); record the printed value; never rerun it under the same name
-(set -C; date +%s.%N > $E/tick-wall-after-t5.txt); echo rc=$?; cat $E/tick-wall-after-t5.txt
+(set -C; date +%s.%N > $E/tick-wall-after-t5-p10.txt); echo rc=$?; cat $E/tick-wall-after-t5-p10.txt
 (set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-after-t5.txt); echo rc=$?; head -c 4096 $E/tick-rate-after-t5.txt
 # ==== END Phase-10 block 6 ====
 ```
@@ -4788,11 +4865,20 @@ python3 -I -B $D/sh/p10-admission.py $OUT/credentials/stdout.log $OUT/sync/stdou
 **The second tick-rate line (fv4)** keeps the doc's file name
 `tick-rate-after-t5.txt`, although T5 is deferred: it runs after the
 release of the last of T1 to T5 that ran, with its clock line right
-before it. It is no gate (as in Phase 9): `verdict=ok` and the same
+before it (`tick-wall-after-t5-p10.txt`; Phase 11 step 1c's clock line
+writes `-p11`, its own name, so the two never clash). It is no gate (as in Phase 9): `verdict=ok` and the same
 fields are expected, and `slow` is a finding, not a stop.
 **If the matrix stops before T4's release** (a failed or unrun case, a
 guard budget STOP), this line does not run here: Phase 11's step 1c runs
 it once, before the guest unmounts.
+**An empty `tick-rate-after-t5.txt`** (or one without a
+`guest-tick-rate/1` line) means this line started but the guest gave no
+sample (`rocky` failed, the `rc=` it printed is not 0): `set -C` created
+the file before `rocky` ran. Phase 11 step 1c's check then prints
+`tick-second-line-done` and does not run the line again. Record "second
+tick-rate line ran, no sample (rc ..)" as a finding, not a stop; the join
+in step 1c then has no second sample, so record its `rc` and output as
+they are and judge no clock pair.
 
 Write each case's `admission_ms` and its largest gap into the run log
 (`p10-admission-steps.jsonl`: one line per case, `deadline_hit` and
@@ -5163,8 +5249,8 @@ python3 -I -B $D/sh/p11-fence.py $E/p11-runtime-stderr.txt $(evpick f3-evidence 
 python3 -I -B $D/sh/recalls.py $E/recalls-p11.json $(ls -tr $E/observe-p9*.json $E/obs-*.json $E/t9-*.json $E/t10-*.json 2>/dev/null) | tee $E/recalls-p11.txt
 # 1c. fv4 guest tick rate (advisory, no gate; no rc or verdict here changes a later step)
 test -e $E/tick-rate-after-t5.txt && echo tick-second-line-done || echo tick-second-line-missing   # missing: the matrix stopped before T4's release; then run the next line once, unless it is after 22:30 UTC or the guest does not answer (record "second tick-rate line unrun" and skip it and the join)
-(set -C; date +%s.%N > $E/tick-wall-after-t5.txt); echo rc=$?; cat $E/tick-wall-after-t5.txt   # ONLY if the line above printed tick-second-line-missing: the workstation's clock right before the next line (1y4; local)
-(set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-after-t5.txt); echo rc=$?; head -c 4096 $E/tick-rate-after-t5.txt   # ONLY if the line above printed tick-second-line-missing; about 32 s; tool timeout >= 90 s
+(set -C; date +%s.%N > $E/tick-wall-after-t5-p11.txt); echo rc=$?; cat $E/tick-wall-after-t5-p11.txt   # ONLY if the `test -e` check line above printed tick-second-line-missing: the workstation's clock right before the next line (1y4; local); its own file, so it never clashes with Phase 10's -p10 reading
+(set -C; rocky "/bin/sh -s -- -s times -i 30" < $S/tools/lab/guest-tick-rate.sh > $E/tick-rate-after-t5.txt); echo rc=$?; head -c 4096 $E/tick-rate-after-t5.txt   # ONLY if step 1c's `test -e` check line (two lines above) printed tick-second-line-missing; about 32 s; tool timeout >= 90 s
 (set -C; /bin/sh $S/tools/lab/guest-tick-rate.sh -c $E/tick-rate-before-t1.txt $E/tick-rate-after-t5.txt > $E/tick-rate-t1-t5.txt); echo rc=$?; cat $E/tick-rate-t1-t5.txt   # local join: the rate from the first line's first sample to the second line's last; record ratio and verdict (1y4: ok expected, ratio 0.98 to 1.02; slow is a finding, decided after the run, never a stop)
 # 2. guest 9p mounts: list, then unmount each listed one on its own line, reading its rc before the next line (block lines captured before and after)
 rocky 'dmesg | grep -E "hfs.*blocked|view control worker stopped|timed out behind a recall" || echo no-hfs-block' | tee $E/p11-block-before-umount.txt
@@ -5311,7 +5397,16 @@ after the cause is gone.
 For every row: never force an unmount, never edit a file of the window
 directory, and go on with Phase 12 only where the row does not say stop
 (Rocky's restoration does not depend on the window: if the window stays
-set up, say so in the run log and still run Phase 12).
+set up, say so in the run log and still run Phase 12). **On a row that
+says stop, still run Phase 12 block 3** (the operator key copy removal;
+workstation only, it touches no host).
+
+**Every other stop in Phases 8 to 11** (a "stop and preserve", a
+`stop-uncertain.json`, a child that is still there after step 6, a busy
+native unmount, a `pneed` refusal that cannot be cleared): only Phase 8's
+two signatures use the copy, and a stopped attempt never signs again, so
+**run Phase 12 block 3 at once** and record it, whatever else waits for
+Paul's decision.
 
 ## Phase 12: normal restoration (A1, A3; about 5-10 min)
 
@@ -5348,8 +5443,10 @@ again); the run log records the time.
 **The operator key copy is removed (zq3-r30's gap).** `$D/operator/operator-signing-key`
 is a copy that the orchestrator placed after the GO (Phase 0). It is
 needed only by the watcher in Phase 8. **Whoever placed it removes it**,
-after Phase 12's checks and on every stop path that follows the copy (an
-abort in Phases 1 to 7 included). The operator runs these two lines only
+after Phase 12's checks and on every stop path that follows the copy (a
+stop in Phase 0b, an abort in Phases 1 to 7 and every stop in Phases 8
+to 11 included; each of those instructions names this block, and
+Recovery has the rule). The operator runs these two lines only
 if the orchestrator says so; otherwise the orchestrator runs them and the
 run log records who did, and when:
 
@@ -5431,35 +5528,51 @@ them), so a later run in the same f3 boot meets D1 again.
   reboot, zq3-r6 R6-3; not expected with the SELinux kernel), `next_entry` is
   already consumed: record it as a finding and continue with `check --expect
   stock`, then U2. A hung test kernel stops here: a forced power-off needs
-  Paul's explicit decision.
+  Paul's explicit decision; run Phase 12 block 3 (the operator key copy
+  removal) at once. A U3 that completes ends with the Phase 12 checks and
+  block 3.
 - **iormesh VMs on every stop path.** The run never starts or stops
   iom1-3 or the iormesh k3s test VM (the iormesh session owns them). Any
   abort (Phases 1-4, a Phase 6 refusal through U3, a hung test kernel)
   ends with the Phase 12 check `f3 'doas -n vm list'` (record their state;
   a running one is recorded and reported, never touched), and the
   orchestrator or Claude then tells the iormesh session that f3 is free.
+- **Operator key copy on every stop path (zq3-r31 fill review).** The
+  copy `$D/operator/operator-signing-key` is placed after Paul's GO,
+  before Phase 0b. **Every path that ends the attempt after that point
+  ends with Phase 12 block 3**, run by the party that placed the copy: a
+  Phase 0b STOP, every stop in Phases 1 and 1a, a failure in Phases 2 to
+  7 (after U1, U2 or U3 and the window restore where those apply), a
+  hung test kernel, and every stop in Phases 8 to 11 (at once, whatever
+  waits for Paul). A normal run reaches it after Phase 12's checks. The
+  abort instructions of each phase name the block; where one does not,
+  this rule applies all the same. A later attempt on the orchestrator's
+  word places a new copy by the same rules (standing approval, Phase 0).
 
 ## Run log template
 
 `$E/RUN-LOG.md` (private) gets one line per phase or decision, with the UTC
-time, as in zq3-r30. The lines new or changed for zq3-r31 are the helper-pin,
-Phase 1a, iormesh, tick-rate, Phase 3, Phase 4 step 1a, Phase 5
-re-estimate, helper-refusal, step 8 and operator-key lines:
+time, as in zq3-r30. The lines new or changed for zq3-r31 are the GO,
+helper-pin, Phase 1a, iormesh, tick-rate, workstation-clock, Phase 3,
+Phase 4 step 1a, Phase 5 re-estimate, helper-refusal, step 8 and
+operator-key lines (the run-day update changed the GO, Phase 1a, Phase 1
+stops, workstation-clock, Phase 5, helper-refusal and operator-key
+lines):
 
 ```text
 # ==== BEGIN Run-log-template block 1 (text: not a command, never run) ====
 - <UTC> Session: every line in bash through the wrapper (session.sh + vars.env); zsh never used: yes|no.
 - <UTC> N1: Rocky clock Europe/Sofia (timedatectl, R1): yes|no; stamp .. and dnf newest #.. (p1-upgrade.json, dnf_unchanged True|False); Phase 5 nightly-gate GO|STOP at ..Z; Phase 1 pod runtime (p1-pod-runtime.txt) unchanged: True|False; kernel facts unchanged: yes|no.
 - <UTC> Phase 1 passed: ... fusefs.ko (id ..) and fdescfs.ko (id ..) loaded, no fuse/fdesc mount, inet 10.20.0.133 on vm-public, vars .., swap 0 used yes|no, Rocky PID 20270 running .. = default .. (741.33.1)
-- <UTC> GO: Paul's GO for zq3-r31 at ..Z (after the fill review ..); helper-refusal rule confirmed|rejected; GO condition 3 (short re-estimate after a Phase 0b cycle goes on to Phase 6) confirmed|not confirmed.
+- <UTC> GO: Paul's GO for zq3-r31 at 2026-12-11 21:19 UTC (after the fill review ..); run-day update reviewed by a fresh reviewer at ..Z: pass|.. (Paul's answer (c)); helper-refusal rule confirmed by Paul 2026-12-11 21:19 UTC (answer (a)); GO condition 3 confirmed by Paul 2026-12-11 21:19 UTC and extended to the swap-skip path (answer (b): a short Phase 5 re-estimate stops nothing after either Phase 0b path; Phase 6 stays the hard gate); candidate as built, b30c2d27 (answer (d)); GO used at step 6 after the second Phase 0 at ..Z.
 - <UTC> Phase 0 helper pins (0y4): fill-helper-pins.py check rc ..; requests rc .., pass true yes|no, three request names yes|no (each time block 1 ran).
-- <UTC> Phase 1a (D1-a): before: fusefs.ko id .. Refs .., fdescfs.ko id .. Refs .., no-fuse-fdesc-mounts yes|no; p1ok GO twice yes|no; kldunload fusefs rc ..; kldunload fdescfs rc ..; after: kldstat lists neither yes|no; pass p1a-unloaded yes|no.
+- <UTC> Phase 1a (D1-a): before: fusefs.ko id .. Refs .., fdescfs.ko id .. Refs .., no-fuse-fdesc-mounts yes|no; p1ok GO at both kldunload lines yes|no; kldunload fusefs rc ..; kldunload fdescfs rc ..; after: kldstat lists neither yes|no; p1ok GO at the p1a-unloaded grant yes|no; pass p1a-unloaded yes|no.
 - <UTC> iormesh in Rocky (rocky-iormesh-check.sh): Phase 0 check (twice) and Phase 5 check: rc .., last line iormesh-check: clean yes|no, FINDING lines none|.., other-netns pids .., eBPF programs .. (all systemd's yes|no); window agreed with the iormesh session at ..Z (answer ..); told Rocky is back at ..Z.
 - <UTC> Tick rate (fv4, 1y4; expected ok, 0.98 to 1.02): before-t1 rc .., source .., hz .., ratio .., verdict ..; kernel line TICK_ONESHOT=y HZ_PERIODIC=n NO_HZ_IDLE=y HIGH_RES_TIMERS=y HZ=250 yes|no; tick devices mode=1 hrtimer_interrupt on every CPU yes|no; after-t5 rc .. (run in T4's block|Phase 11 step 1c|unrun: ..), ratio .., verdict ..; join rc .., ratio .., verdict ..; any slow verdict or mode=0: finding R31-..
-- <UTC> Workstation clock (1y4): tick-wall-before-t1 .., tick-wall-after-t5 ..; difference .. s; guest t0_ns difference .. s; they agree within a few seconds yes|no (no: finding, the guest's clock drifts).
-- <UTC> Helper refusal inside the window (rules): none|helper .., kind wrong argument (corrected, rerun)|evidence mismatch (Phase 11)|third kind (whole output saved in ..; steps unrun ..; steps still run ..; or Phase 11 at once because the GO rejected the rule).
+- <UTC> Workstation clock (1y4): tick-wall-before-t1 .. (pairs with tick-rate-before-t1.txt's t0_ns); tick-wall-after-t5-p10 ..|absent; tick-wall-after-t5-p11 ..|absent; the one paired with tick-rate-after-t5.txt's t0_ns: -p11 (step 1c ran its two lines)|-p10 (T4's block); difference of the paired wall times .. s; guest t0_ns difference .. s; they agree within a few seconds yes|no (no: finding, the guest's clock drifts).
+- <UTC> Helper refusal inside the window (rules): none|helper .., kind wrong argument (corrected, rerun)|evidence mismatch (Phase 11)|third kind (whole output saved in ..; steps unrun ..; steps still run .. by the rule's table, which Paul confirmed 2026-12-11 21:19 UTC).
 - <UTC> Step 8 (required, 2y4; pu4): check listed the mount yes|no (no: the runtime never mounted yes|no); unmount rc ..|skipped (not listed); recheck no-native-mount yes|no; pass p11-unmounted yes|no; restore dispatched once yes|no; restoration-summary mount_restored ..; any pneed STOP on a restore line: ..; any restore refusal message (3y4/4y4): none|.. (ends with nothing dispatched yes|no; action ..)
-- <UTC> Operator key copy: placed by .. at ..Z (after the GO); removed by .. at ..Z (Phase 12 block 3: rm rc .., listing shows no key yes|no).
+- <UTC> Operator key copy: placed by .. at ..Z (after the GO); removed by .. at ..Z (Phase 12 block 3: rm rc .., listing shows no key yes|no) after Phase 12's checks|on the stop path of Phase .. (Recovery, "Operator key copy on every stop path").
 - <UTC> T2 (R29-4, ou4): msync rc ..; correlated yes|no; released yes|no; `blocked by QUERY timeout on DRAIN_WRITE` lines none|..; recalls left OPEN in DRAIN none|..
 - <UTC> Observations (no gates): dt4 `; Received <used> of <limit> credits` on every charge-pressure line yes|no|no such line, highest used ..; bt4 ordinary-lane slots in those lines ..; bu4 `VIEW_WAIT busy retries exhausted` none|..; ct4 per case controller tickets/leases/reservations .. and processes ..; sv4 `host refused a FORGET with NoSpace` none|.. (finding); mv4/uv4/tv4 NoSpace or ENOSPC refusals none|..
 - <UTC> lv4: fresh volume (p2-absent pass, Phase 7 status initialised) yes|no; T5 not run yes|no.
@@ -5473,10 +5586,10 @@ re-estimate, helper-refusal, step 8 and operator-key lines:
 - <UTC> Phase 9: OBSERVE sequence L+1=.. pass|fail; claims Open per provider ..; mountinfo count ..; Enforcing ..; no-hfs-block ..; obs-timing.tsv lines .. (3 ssh-noop + 1 observe).
 - <UTC> 984 timing: ssh-noop median .. s; OBSERVE net median .. s, max .. s over .. samples (after T4: ..); net_max_below_984_bound true|false.
 - <UTC> o84 contention: slow OBSERVEs or long-open claims none|..
-- <UTC> Phase 1 stops: phase1 rc .. (dnf_unchanged ..), gate GO|STOP rc .., memgate p1 mem-ok (reading .., sum margin .. pages)|..; p1begin attempt ID ..; p1ok GO at Phase 1a's grant yes|no; p4ok refusals none|..; memgate p4 1 mem-ok (margin ..)|..
+- <UTC> Phase 1 stops: phase1 rc .. (dnf_unchanged ..), gate GO|STOP rc .., memgate p1 mem-ok (reading .., sum margin .. pages)|..; p1begin attempt ID ..; p1ok GO at all three of Phase 1a's p1ok lines (both kldunloads and the p1a-unloaded grant) yes|no; p4ok refusals none|..; memgate p4 1 mem-ok (margin ..)|..
 - <UTC> retainwait per case: credentials ready|.. (retries .., RT=.., applied first .. -> last .., moved during wait yes|no), sync .., metadata .., namespace ..; caseok refusals none|..; seqinit start ..; obs-seq.log gaps none|..; *.failed OBSERVEs none|..
 - <UTC> Phase 4 unsupported-before: stage name ..; error null yes|no, exit 0 yes|no; size .., native-unsupported-test PASS|STOP|none, rc ..
-- <UTC> Phase 5: drain_recommended True (drained once)|False (not needed); step 1c re-estimate (p5-estimate-2.json): active_based margin .., short_of_bar True|False, p0b-cycled|p0b-skipped, decision go on|stop before select (GO condition 3 confirmed yes|no)|no drain, no re-estimate; Checklist A pass|fail (..), repeated pass|fail; select output ..; Checklist B pass|fail (..); repeats after a pause ..; B failure steps ..|none.
+- <UTC> Phase 5: drain_recommended True (drained once)|False (not needed); step 1c re-estimate (p5-estimate-2.json): active_based margin .., short_of_bar True|False, p0b-cycled|p0b-skipped (recorded only), decision go on (GO condition 3, confirmed by Paul 2026-12-11 21:19 UTC and extended to the swap-skip path: a short re-estimate stops nothing on either path, shortfall .. bytes)|stop before select (no True or False printed only)|no drain, no re-estimate; Checklist A pass|fail (..), repeated pass|fail; select output ..; Checklist B pass|fail (..); repeats after a pause ..; B failure steps ..|none.
 - <UTC> T9 ARM status ARMED|REFUSED|unclear; CALL run|not run.
 - <UTC> Passes (lq4): every pgrant printed pass NAME yes|no (STOP lines: ..); every pneed/p5ok refusal: line .., pass ..; once-select/once-stop-rocky used once yes|no.
 - <UTC> T6 (9r4): first run printed rc=..|T6 UNCERTAIN|T6 NOT STARTED|nothing; t6-lock.check ..; verdict pass|fail (error ..)|uncertain; T7-T11 and T8 unrun because of it yes|no. T8 probe: rc=.., error .., checks_not_run ..
@@ -5582,6 +5695,19 @@ from that review's leftovers: the run-log template follows this sheet's
 Phase 1a, the helper count is checked by `fill-helper-pins.py check`, and
 `retainwait CASE` no longer carries a run number.
 
-**zq3-r31 review:** none yet. This sheet is not a GO; r31 needs Paul's GO
-on the reviewed fill, and that GO also decides the two proposals (the
-helper-refusal rule and GO condition 3).
+**zq3-r31 fill review (2026-12-11), kept:** passed with conditions and
+run-day items. Paul's GO followed on 2026-12-11 21:19 UTC: the
+helper-refusal rule confirmed; GO condition 3 confirmed and extended to
+the swap-skip path; a fresh reviewer for the run-day update; the
+candidate as built. **Run-day update (this sheet), from that review:**
+GO condition 3 applies after either Phase 0b path (Phase 5 step 1c,
+Checklist A, the header and the run-log line), and both proposals are
+marked confirmed, their fallback text dropped; Phase 1a's grant line is
+behind `p1ok &&` again, as in zq3-r30; Phase 12 block 3 is named on
+every stop path after the key copy (each phase's abort text and a rule
+in Recovery); the clock lines of T4's block and Phase 11 step 1c write
+their own files (`tick-wall-after-t5-p10.txt`, `-p11.txt`), Phase 8
+checks six absent names, and the run-log template says which clock
+reading pairs with which guest sample; the run-log line for Phase 1a's
+`p1ok` lines names all three. **The run-day update's own review:** none
+yet; it comes before the run (Paul's answer (c)).
