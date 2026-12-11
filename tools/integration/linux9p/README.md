@@ -5700,7 +5700,9 @@ bt4 (`export.py --task ct4` on the merged tree):
   process cannot call it. Their exit is the hook's mark with the unit
   returned, and no VIEW_ACQUIRE is sent either: the families' counters are
   set as one retired ticket leaves them. A lab run with real processes is
-  the missing end-to-end check.
+  the missing end-to-end check. (Since ox4 the rig's host admits further
+  processes and `--scenario process-families` sends both for real, see the
+  ox4 section; `families` itself is unchanged.)
 - A record whose PROCESS_EXIT failed stays until teardown (the session is
   blocked then).
 
@@ -6040,7 +6042,8 @@ safe if it is wrong:
    PROCESS_EXITs: the rig's host admits only the credentials it was
    started with. A red test for "the host admits more than the cap of
    exited families and the guest never holds more than the host" needs the
-   rig extended first, or a lab run.
+   rig extended first, or a lab run. (ox4 extended the rig, see its
+   section.)
 
 One more thing seen while reading, **not checked further:** the provider
 drops an exited process's credential rows when its last claim is retired
@@ -6202,5 +6205,99 @@ claims keeps them, and also admits nothing new.
   so no order was found that reaches this. Not tested.
 - Nothing in the harnesses of this directory has a host that admits a
   second process's credentials (rv4, point 6), so no guest-side test sends
-  this order. No lab run.
+  this order. No lab run. (Closed for the harness by ox4, next section.)
+
+## Credential sets as real processes in the rig (`ox4`, vv4 step S1)
+
+Test rig only: no product code and no kernel patch changed. It is the base
+for the family retirement tests of `docs/design/vv4-family-retirement.md`
+(S3 and S4), and it pins what both sides keep today.
+
+**What blocked it.** "The rig's host admits only the credentials it was
+started with" was a rule of the test attestor, not of the product:
+`guestCredentialsSetPrimitive` (`internal/controlledruntime/producer_test.go`)
+compared each exchange's credentials with the captures compiled into the
+consumer's start line, at most two. The bridge itself takes any credential
+set its attestor admits (up to `MaxCredentialRevisions`, 4096 by default).
+
+**What the rig can do now.**
+
+- Host: `sourceRig.admitProcesses(n)` adds n credential sets to a set the
+  attestor also reads, while the test runs. Each is the fixture's identity
+  at revision 1 under a new process id (`processUUID`). Another identity:
+  append to `r.processes.sets` under its mutex.
+- Guest: `hfs_capture_owned` takes a new record's id (`hfs_process.id`)
+  from `uuid_gen`, which `consumer.c` shims (`primitive_process_uuid`).
+  `ox4_test.inc` adds three verbs on that:
+  - `PROCESS_START <n> <uuid>`: a new pid is captured under the announced
+    id by the actual `hfs_capture` and takes one DOMAIN READ lease by the
+    actual `hfs_lease_acquire`: a real VIEW_ACQUIRE with the process's
+    credentials. The lease becomes the fixture's, so the existing
+    `RELEASE_START`, `PHASE` and `RELEASE_DONE` release it through a recall
+    (a real VIEW_RELEASE with the lease's issuer).
+  - `PROCESS_EXIT <n>`: the exit hook's mark and the actual
+    `hfs_process_exit_work`: a real PROCESS_EXIT CALL.
+  - `PROCESS_STATE <n>`: the record, its marks and the families that name
+    the process.
+- Host state, for the harness and the Go tests alike
+  (`internal/controlledruntime/family_ledger_test.go`): `bridgeProcess`
+  reads a process's credential rows and `Exited` marker from the provider's
+  committed bridge snapshot, and `readViewLedger` the view controller's
+  family, ticket and lease rows. The controller holds its ledger file
+  exclusively and exports no family reader, so `readViewLedger` needs the
+  controller closed: it is an end-of-test check. S3's "rows never exceed
+  the bound" needs a live reader, which is product code.
+- Go model: `recallModel.runLeaseProcesses(mount, k, observe)`
+  (`recall_workload_families_test.go`) drives k processes through acquire,
+  release, exit and retire against the real bridge, controller and
+  provider, alternating the two orders below, and calls `observe` after the
+  stages `stageExitRetired` and `stageViewsRetired`.
+
+**Tests.** Both run each process in one of two orders: exit first (tv4's
+order: PROCESS_EXIT while the lease is held, then the release) or views
+first (release and view retirement while the process lives, then the exit).
+
+- `--scenario process-families` (a stage of `both`;
+  `TestControlledReceivedActualProcessFamilies`), 6 processes, about 110 s.
+  After every stage it compares the guest's `PROCESS_STATE` and the host's
+  bridge snapshot:
+  - guest (ct4): an exited process's answered record stays while its two
+    families exist; the round after its release releases both families and
+    the record; a live process keeps its two idle families and its record.
+    At the end the family and record counts and both lanes' slots equal the
+    baseline, with 12 more families created;
+  - host bridge (rt4, tv4): exit first, the credential row is still there
+    after the claim RETIRE of the exit and after the view retirement round,
+    and gone after the next claim RETIRE; views first, it is gone at the
+    claim RETIRE of the exit. The `Exited` marker stays in both;
+  - host view controller, after the consumer ended: no ticket row of any
+    process, and 12 family rows of the session (2 per process), all with
+    `Floor == High` and a stored receipt. **This is the legacy baseline:
+    nothing removes them.** S3 changes this assertion.
+- `controlledruntime`, `TestExitedLeaseProcessesKeepFamilyRows` (4 s): the
+  same end state with 6 lease processes in the recall model: every process
+  `{CredentialRows: 0, Exited: true}` and absent from
+  `Controller.ViewProcesses`, and 14 family rows (2 of the mount, 12 of the
+  processes), all retired with receipts.
+
+**The assertions discriminate** (each mutation run once, then reverted):
+
+| Mutation | `process-families` | `TestExitedLeaseProcessesKeepFamilyRows` |
+| --- | --- | --- |
+| the provider never treats a process as view-busy (`viewBusy`) | process 0, after its PROCESS_EXIT and a claim RETIRE: 0 credential rows, want 1 | process 1 at "exit retired": 0 rows, want 1 |
+| `protectRetirement` deletes the session's other retired family rows | 1 family row, want 12 | 1 row, want 14 |
+| the guest reap skips control families (scratch kernel tree) | process 0 after the round: record and 1 family kept, want none | not a guest test |
+| the attestor ignores the added sets | process 0's first exchange fails (`IO`) | not used there |
+
+**Gaps.**
+
+- A process holds one lease, and one process holds a lease at a time (the
+  fixture has one lease slot). Processes that are live together are covered
+  by the Go model only (a later child exits beside the holders).
+- All sets share the fixture's uid, gids and user namespace; only the
+  process id differs. No credential revision above 1.
+- 6 processes: far below any bound. S3's tests need more than
+  `Bounds.LiveFamilies`; a process costs about 15 s here, so the bound in
+  those tests must be small.
+- No lab run.
 
