@@ -146,4 +146,18 @@ result table are in the
 [linux9p README](../tools/integration/linux9p/README.md#harness-sweep-ru4).
 Its logic is unit-tested by `tools/integration/linux9p/test_sweep.py`.
 
+The artifact tooling has its own unit tests, which no other check runs. Run
+them from their directory (they import sibling modules), under the 2 GiB
+Python cap:
+
+```sh
+cd tools/integration/artifacts && python3 -m unittest
+```
+
+Among them `OwnedInputPinTests` compares every pin in
+`tools/integration/lib9p/owned-inputs.json` with its file. A change to a
+pinned lib9p source or test input must refresh its pin in the same change;
+two pins went stale unnoticed for that reason until the zq3-r30 fill ran
+the suite (task xx4).
+
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.
