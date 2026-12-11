@@ -209,11 +209,17 @@ func (c *Controller) replayAdmission(ctx context.Context, scope guestbridge.Cont
 }
 
 // admitNew allocates the family's next number, charges one identity and
-// protects the admission's outcome as its initial and current reply.
+// protects the admission's outcome as its initial and current reply. A
+// family's first ticket creates its permanent row, which the session's
+// family bound refuses first (family_bound.go, task uv4): before
+// ticketCapacity, which may already bind a release credit.
 func (c *Controller) admitNew(ctx context.Context, scope guestbridge.Context, op string, r request, raw json.RawMessage, key, familyKey string) (json.RawMessage, error) {
-	f := c.state.Families[familyKey]
+	f, known := c.state.Families[familyKey]
 	if f.High == ^uint64(0) || r.Request.Number != f.High+1 {
 		return nil, fsapi.Stale
+	}
+	if !known && !c.familyRoom(scope.Session) {
+		return nil, ErrFamilyBound
 	}
 	if err := c.ticketCapacity(scope, op, r); err != nil {
 		return nil, err

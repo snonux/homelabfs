@@ -269,6 +269,34 @@ pattern only, not the other steps' workloads.
 | providers | 4 x (RetainedBytes + SourceBytes + 4 KiB x Claims + 16 MiB) per domain = 352 MiB | 704 MiB for 2 |
 | host total | <= `HostBytes` 4 GiB | 4057.2 MiB (38.8 MiB spare) |
 
+#### Open decision: a family term in the `LedgerBytes` floor (task uv4)
+
+The controller keeps one row per view ticket family for good, and since uv4
+bounds them at 4096 per session (`viewcontrol.MaxSessionFamilies`, the
+guest's HFS_VIEW_FAMILIES_MAX). The `LedgerBytes` rule above has no term for
+them, so they use the slack: 188 MiB less 187.5 MiB is 524,288 bytes, 376
+rows at the measured 1393 bytes (row plus retirement receipt), 188 per
+session. Above that a protected write can exceed `LedgerBytes`, which stops
+the controller for both sessions. zq3-r28's ledger had 70 family rows.
+
+uv4 did not add the term, because it does not fit this example as it is:
+
+| | Bytes |
+|---|---|
+| term, 2 sessions x 4096 x 1536 (`viewcontrol.FamilyRowBytes`) | 12 MiB |
+| `LedgerBytes` rule with it | 199.5 MiB, so 200 MiB (now 188) |
+| `WorkBytes` rule with it | 764 MiB (now 728 needed, 736 set) |
+| host cost: 5 bytes per ledger byte (3 `WorkBytes`, 2 lifecycle endpoint) | 60 MiB; 52 MiB with `WorkBytes` at exactly 764 |
+| spare in `HostBytes` | 38.8 MiB |
+
+So one of `Budget.ServiceBytes` (192 MiB, accounting only), `Views.Sources`
+(10, the floor plus 2; one unit is 90 MiB of host budget) or `HostBytes`
+has to change. That is a lab budget choice. With it go a regenerated
+bootstrap fixture (`tools/lab/retained9p/testdata/bootstrap/`, whose bounds
+must equal this spec's) and larger `Bounds` in every Go test rig (the term
+is 6 MiB per domain; most rigs enroll 8 to 48 MiB). The guest's own bounds
+check (`hfs_go_bounds`) would stay laxer and needs no rebuild.
+
 ## Filling the signer requests (after the runtime started)
 
 ```

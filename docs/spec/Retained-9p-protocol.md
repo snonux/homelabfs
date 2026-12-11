@@ -812,7 +812,8 @@ session holds no active lease and every reservation of it is closed, and
 then drops all of the session's tickets, retirement receipts, lease and
 reservation rows, lineage revisions and archived ACKs from the shared bounds in
 one protected write, keeping each of its ticket families only as its counters
-with the floor raised to the highest number it used. The fence row stays as a
+with the floor raised to the highest number it used (these rows still count
+toward the session's host bound of 4096 families). The fence row stays as a
 tombstone, so the session is still refused everywhere and the ledger never
 returns to the pre-fence schema; the physical verifier checks the tombstone's
 operator signature and the absence of the released rows itself. A crash

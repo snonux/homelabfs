@@ -397,7 +397,13 @@ anything. Finite number/identity/source exhaustion blocks new admissions.
 tombstone, is what keeps a retired number retired: each family's High/Floor
 counters are permanent and numbers are never reused, so the controller
 deletes retired ticket rows at VIEW_RETIRE and returns their identity charge
-(`Bounds.Identities` bounds the tickets alive at once). A retired number is
+(`Bounds.Identities` bounds the tickets alive at once). Because the family
+rows are permanent, a session may create at most 4096 families over its
+lifetime. The guest enforces this (HFS_VIEW_FAMILIES_MAX) and, since uv4,
+so does the controller (`viewcontrol.MaxSessionFamilies`): the first ticket
+of a further family is refused NoSpace before anything is protected, and
+the session's existing families and every other session are unaffected. A
+retired number is
 never admitted as a new ticket. An admission op under it (exact retransmit or
 not) gets RETIRED_ID computed from its own operation and request bytes, which
 for an exact retransmit equals the tombstone's former answer. This is a
