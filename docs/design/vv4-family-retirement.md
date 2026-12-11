@@ -1,8 +1,22 @@
 # vv4: the host retires the view families of exited processes (design)
 
-Status: **design, revised after review round 1, for Paul's approval.**
-Nothing here is implemented. No product code, test, patch or spec text
-changes with this document.
+Status: **design, revised after review rounds 1 and 2, for Paul's
+approval.** Nothing here is implemented. No product code, test, patch or
+spec text changes with this document.
+
+**Revision 3.** Review round 2 (same file, section "Round 2") found the
+design sound with wording changes only. Revision 3 applies them, with no
+design change:
+
+- **R2-N1:** P-G (3.5) now states its timeout exception. After the 30 s
+  QUERY deadline the holder stops waiting, but it blocks the session before
+  it releases `session->retirement`. A later `Stale` changes nothing for
+  that guest. The S4 comment and the 5.3 harness check allow this case.
+- **R2-N2:** 3.5 and section 4 say that a fence between a RETIRED protect
+  and its check is today's behaviour, not a vv4 case.
+- **R2-U1:** "one host session is served by exactly one guest
+  `hfs_session`, so there is one `session->retirement` mutex" is stated
+  as assumption A-S (3.5), which S4 must verify.
 
 **Revision 2.** Review round 1
 (`origin/vv4-design-review-1:REVIEW-vv4-design.md`) found revision 1
@@ -653,17 +667,45 @@ the session's latest VIEW_RETIRE that protected a RETIRED floor.
 precondition:
 
 > **P-G. Every VIEW_RETIRE of a session is sent by a holder of
-> `session->retirement`, one at a time, and the holder waits for its
-> answer before it sends the next.**
+> `session->retirement`, one at a time. The holder waits for its answer,
+> or blocks the session before it releases the mutex.**
 
-What I read in patch 0004 supports it, but it is not proved:
+**The timeout exception (R2-N1).** `hfs_control` gives up after the 30 s
+QUERY deadline with `-ETIMEDOUT` (patch 0003, around line 2979). The host
+cell may still be in the control lane's retry ring then. The guest blocks
+the session ("QUERY timeout") and returns, and the round releases
+`session->retirement`. VIEW_RETIRE is still allowed after a block
+(`hfs_after_block_operation`, patch 0002 line 2411). So a later round can
+send another VIEW_RETIRE while the first one is still unchecked on the
+host. Then the first one's check or signing retry may answer `Stale`, as
+in "A guest that breaks P-G" (section 4). That changes nothing for the
+guest: its session was blocked before the mutex was released. The host
+ledger stays correct. This is the only way a conforming guest sends a
+VIEW_RETIRE before it has the previous answer.
+
+> **A-S. One host session (`scope.Session`) is served by exactly one guest
+> `hfs_session`, so there is exactly one `session->retirement` mutex per
+> host session.**
+
+P-G is about one mutex. If two guest `hfs_session`s could share one host
+session, they would hold two mutexes and P-G would not order their
+VIEW_RETIREs. The patches key the session by `enrollment.session`, and
+neither I nor the round-2 reviewer saw any sharing, but it is not proved
+(R2-U1). **A-S is an assumption that S4 must verify by reading** (and
+state in the same comment as P-G).
+
+What I read in patch 0004 supports P-G, but it is not proved:
 `hfs_view_retire_send` is called only from `hfs_view_retire_family`
 (around line 4803), inside `hfs_view_retire_mode`, which holds
 `session->retirement` (around line 4854); `hfs_control` waits for the
-answer; the comment at the 1611 hunk lists the holders ("Every holder
-(hfs_view_retire_mode, hfs_retire, hfs_session_destroy)"). **S3 must verify
-by reading that no other path sends VIEW_RETIRE, and S4 must keep it true
-and assert it in a comment beside `hfs_view_retire_send`.**
+answer, up to the deadline above; the comment at the 1611 hunk lists the
+holders ("Every holder (hfs_view_retire_mode, hfs_retire,
+hfs_session_destroy)"). The round-2 reviewer confirmed by reading that the
+only `hfs_control` call with `"VIEW_RETIRE"` is in `hfs_view_retire_send`.
+**S3 must verify by reading that no other path sends VIEW_RETIRE, and S4
+must keep P-G true and assert it, with its timeout exception, in a comment
+beside `hfs_view_retire_send`: "the holder waits for its answer, or blocks
+the session before it releases the mutex".**
 
 Given P-G: the guest receives a VIEW_RETIRE reply only after the bridge's
 check and signing finished (both run before the transport exposes the
@@ -676,6 +718,11 @@ VIEW_RETIRE moves `LastRetire[S]` away from K, the guest has K's reply.
 - A later VIEW_RETIRE answered BLOCKED does not move it. That keeps K
   longer, which is conservative.
 - A later VIEW_RETIRE of the same family K keeps K.
+- **A fence between K's protect and K's check is not a vv4 case
+  (R2-N2).** `retireSessionFamilies` deletes every receipt of the fenced
+  session (`fenced_retirement.go`, line 241), so K's check answers
+  `Stale` whatever vv4 does. That is today's behaviour, and the fenced
+  session is finished anyway. No sweep runs on a fenced session.
 
 **When a receipt is deleted.** With its row, in a sweep, and only once its
 family is no longer `LastRetire[S]`.
@@ -845,7 +892,7 @@ rule N).**
   passes trivially.
 
 **Host refuses although the guest believes it has room.** Impossible for a
-conforming guest, by the proof above, given P-G (3.5) and the N3
+conforming guest, by the proof above, given P-G and A-S (3.5) and the N3
 obligation (3.3). The eligibility rule uses no host-side condition the
 guest cannot see (no recall, no budget). If it happens anyway (a guest bug),
 the guest gets an exchange error and blocks the session, which is today's
@@ -1062,7 +1109,10 @@ and the `LedgerBytes` term covers that, so other sessions are unaffected.
 
 **A guest that breaks P-G** (two VIEW_RETIREs in flight). Only the later
 one's family is kept by rule N; the earlier one's re-check may fail `Stale`
-and block that guest's session. The host ledger stays correct.
+and block that guest's session. The host ledger stays correct. A
+conforming guest reaches this only through P-G's timeout exception (3.5),
+when its session is already blocked. `Stale` makes the cell `blocked`; it
+does not fail the transport (`endpoint.go`, `recordExecuteFailure`).
 
 **Seal during retirement.** `SealTerminal` and the sweep both run under
 `c.mu`, so they are ordered. A sweep before the seal removes rows from the
@@ -1075,7 +1125,10 @@ session is refused before `admitNew`. `RetireFenced` is unchanged. Its
 `retireSessionFamilies` rewrites rows as `{High, Floor, Scope}` without
 `Process`; that is fine, since a fenced session never sweeps, and the
 live-mode ledger checks exempt fenced sessions (3.6). Its `LastRetire`
-entry, if any, still names a present row.
+entry, if any, still names a present row: the rewrite keeps the keys
+(`fenced_retirement.go`, line 244). The rewrite deletes the session's
+receipts, so a check still pending for a RETIRED reply answers `Stale`.
+That is today's behaviour, not a vv4 case (3.5, R2-N2).
 
 **Reopen of a ledger written by old code.** Its enrollment has no
 `LiveFamilies` (the old code cannot write one), so it is legacy. Nothing
@@ -1250,7 +1303,9 @@ passes them to the consumer as `capture_tuples`.
   set is `-ENOSPC` with nothing charged.
 - `capture` or a code-reading check for P-G: no path calls `hfs_control`
   with `"VIEW_RETIRE"` except `hfs_view_retire_send`, and every caller of
-  that holds `session->retirement` (a lockdep-style assertion in the
+  that holds `session->retirement`; a holder that releases the mutex
+  without an answer has blocked the session first (the timeout exception,
+  3.5), which the check must allow (a lockdep-style assertion in the
   harness build).
 - `controlled_received --scenario families` in live mode with the S1
   extension: 3 × `LiveFamilies` sets run with real exchanges; host rows ≤
@@ -1283,7 +1338,7 @@ existing enrollment until step S6.
 | S1 | Rig extension: extra credential sets for `controlled_received`; real VIEW_ACQUIRE and PROCESS_EXIT in `families`; the controlledruntime helper for K processes | `tools/integration/linux9p/tests/controlled_received/host_test.go.txt`, `consumer.c`, `ct4_test.inc`, `run.py`; `internal/controlledruntime/*_test.go` |
 | S2 | Record the legacy byte-identity digest first. Then `Bounds.LiveFamilies` (omitempty), `validBounds` range and term with `SealRowBytes`, `family.Process`, `leaseState.Process` and `LastRetire` written in live mode, `validateLedger` live checks, byte-identity, row-size and downgrade tests. In live mode the bound already counts rows present, but nothing drops yet | `internal/viewcontrol/controller.go`, `tickets.go` (`admitNew`, `grantLease`, `renewLease`), `retirement.go` (`protectRetirement`), `family_bound.go`; `internal/controlledruntime/guest_artifacts.go` (`guestViewBounds`); new tests |
 | S3 | `Provider.ExitedProcesses` and the per-session cache; the gate in `admitNew` and `retire`; `sweepExitedFamilies` with rule N; verify P-G by reading the series; all red-first host tests of 5.1, including the N3 recovery-path test | `internal/controlledvalidation/process_credentials.go`; `internal/viewcontrol/family_retirement.go` (new), `tickets.go`, `retirement.go`, `family_bound.go`, `recycling.go` comments; `internal/controlledruntime` tests |
-| S4 | Guest: parse `LiveFamilies`; `family_places` on the record; give places back at record release; live check in `hfs_view_ticket_prepare`; P-G comment and harness assertion; harness tests of 5.3 | patches `0005` (`hfs_go_bounds`, mount enrollment copy), `0003` (`struct hfs_process`, `hfs_process_exit_work`), `0004` (`hfs_lease.h` comment, `hfs_view_ticket_prepare`, `hfs_view_family_record_take`, `hfs_view_retire_send`); `tests/capture`, `tests/controlled_received` |
+| S4 | Guest: parse `LiveFamilies`; `family_places` on the record; give places back at record release; live check in `hfs_view_ticket_prepare`; P-G comment (with its timeout exception) and harness assertion; verify assumption A-S (one guest `hfs_session` per host session); harness tests of 5.3 | patches `0005` (`hfs_go_bounds`, mount enrollment copy), `0003` (`struct hfs_process`, `hfs_process_exit_work`), `0004` (`hfs_lease.h` comment, `hfs_view_ticket_prepare`, `hfs_view_family_record_take`, `hfs_view_retire_send`); `tests/capture`, `tests/controlled_received` |
 | S5 | Spec and docs text of 3.9 | the three spec files; `internal/viewcontrol/README.md`; `tools/integration/linux9p/README.md` (new vv4 section); `README.md` status |
 | S6 | Enable in the lab, only after `TestExitMarkerCommittedOnRecoveryPath` passes and Q1 is decided: zq3 spec `LiveFamilies = 92` (or 128 with `LedgerBytes` raised), regenerated bootstrap fixture, runtimeprep README; then a lab run | `internal/runtimeprep/spec.go`, `internal/runtimeprep/testdata/zq3-spec.json` (where `LedgerBytes` lives), `internal/runtimeprep/README.md`; `tools/lab/retained9p/testdata/bootstrap/` |
 
