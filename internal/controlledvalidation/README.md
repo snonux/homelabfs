@@ -80,6 +80,17 @@ holder's credentials after its exit). Their `Exited` markers stay.
 `checkRestoredSnapshot` accepts a bridge row saved before that prune by
 dropping, from the row only, the rows of processes the snapshot recycled.
 
+Exit read (task vv4 step S3, `ExitedProcesses` in `process_credentials.go`).
+The view controller's live-mode family sweep reads the session's `Exited`
+markers from the protected snapshot, keyed by its `<session>/version`; an
+unchanged version answers without decoding. Review note N3 fixed here: a
+PROCESS_EXIT resumed after a newer snapshot was protected (its effect landed,
+its outcome did not, a later RETIRE wrote a newer version) used to have its
+older snapshot skipped, losing its `Exited` marker. `protectSnapshot` now
+merges such an older snapshot's `Exited` markers, and the credential rows of
+processes the newer snapshot does not record as exited, into the stored one
+under a new version (`TestExitMarkerCommittedOnRecoveryPath`).
+
 A blocked guest session can give its stranded claims back with ABANDON (task
 hh4, `abandon.go`, [design](../../docs/design/hh4-abandon.md)). In one
 transaction under the execution mutex, each listed claim that is provably

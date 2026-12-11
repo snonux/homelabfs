@@ -525,9 +525,22 @@ terminal seal snapshot). In live mode family and lease rows record their
 guest process (`Process`), the ledger records per session the family of its
 latest protected RETIRED VIEW_RETIRE (`LastRetire`), reopen checks those
 rows (fenced sessions exempt from the `Process` checks), and the family
-bound counts rows present against `LiveFamilies + 1`. Nothing drops rows
-yet (that is step S3), so a live session stops at that bound. No spec
-enrollment sets the field yet.
+bound counts rows present against `LiveFamilies + 1`. No spec enrollment
+sets the field yet.
+
+Family retirement (task vv4, step S3, `family_retirement.go`). In live mode
+only, `admitNew` at the bound reads the session's exited processes from the
+provider's protected bridge snapshot (`ExitedProcesses`, cached per session
+by snapshot version) and drops every family whose process exited, whose
+`Floor == High`, and which has no ticket, lease or reservation row of that
+process and is not the session's `LastRetire` family; each drop takes the
+family's receipt with it and is saved before the new admission. A request
+that would create a row for an exited process is refused as `Stale` (the
+dropped-family gate), except a VIEW_RELEASE or DIRTY_FREEZE that matches an
+existing lease or reservation row of that process; a VIEW_RETIRE of a family
+without a row is `Stale` for an exited process. An exit read failure is an
+availability error, never `ErrFamilyBound`. Legacy mode never reads exits
+and stays byte-identical.
 
 Stalled recall participants (`participant_fence.go`, task 0a4 after zq3-r11
 R11-2). A recall waits for the exact ACKs of every participant and had no

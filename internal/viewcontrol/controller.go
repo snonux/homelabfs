@@ -180,6 +180,13 @@ type Controller struct {
 	// too (self_conflict.go), so replays can count both behaviours; it is
 	// always false in production.
 	selfConflicts bool
+	// exits caches each session's exited processes in live mode
+	// (family_retirement.go, task vv4); guarded by mu, never part of the
+	// protected ledger. exitRead, when set, replaces the providers' exit
+	// read: a test seam (exit read failures, decode counts), always nil in
+	// production.
+	exits    map[string]exitCache
+	exitRead func(context.Context, guestbridge.Context, uint64) (map[string]bool, uint64, error)
 }
 
 type ledger struct {
@@ -236,7 +243,8 @@ type ledger struct {
 
 // family is one ticket family's permanent counters: High is the highest
 // admitted number and Floor the highest retired one; numbers are never
-// reused, so a family is never deleted. Scope names the owning session
+// reused, so in legacy mode a family is never deleted (live mode drops the
+// families of exited processes, family_retirement.go). Scope names the owning session
 // (terminalSnapshot needs it once the family's retired tickets are
 // recycled) and Receipt the Retirements key of its latest VIEW_RETIRE, the
 // only receipt the guest can still be waiting for (recycling.go). Both are

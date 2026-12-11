@@ -94,6 +94,11 @@ func (c *Controller) retire(ctx context.Context, scope guestbridge.Context, raw 
 		return nil, err
 	}
 	_, fk := ticketKeys(scope, guestbridge.Ticket{Anchor: r.Anchor, Nonce: r.Nonce, Credentials: r.Credentials})
+	// Live mode: a family without a row of an exited process is Stale before
+	// anything else (task vv4, retireGate); legacy mode answers BLOCKED below.
+	if err := c.retireGate(ctx, scope, fk, r.Credentials); err != nil {
+		return nil, err
+	}
 	f := c.state.Families[fk]
 	receiptKey := retirementKey(scope, r)
 	if receipt := c.state.Retirements[receiptKey]; receipt != nil {

@@ -45,11 +45,14 @@ import (
 //
 // Every rule only drops what no live record names, and every drop is saved
 // in the same protected write as the change that allowed it, so a crash
-// before that write leaves the larger, still valid ledger. Ticket families
-// themselves are kept: they are per full credentials, bounded per session by
-// the guest's HFS_VIEW_FAMILIES_MAX and by the controller's own
-// MaxSessionFamilies (family_bound.go, task uv4), and their counters are
-// what makes recycling safe.
+// before that write leaves the larger, still valid ledger. In legacy mode
+// ticket families themselves are kept: they are per full credentials,
+// bounded per session by the guest's HFS_VIEW_FAMILIES_MAX and by the
+// controller's own MaxSessionFamilies (family_bound.go, task uv4), and their
+// counters are what makes recycling safe. Live mode (Bounds.LiveFamilies)
+// is the exception: a family of an exited process is dropped with its
+// receipt (family_retirement.go), and the dropped-family gate stands in for
+// its counters, because an exited process sends nothing new.
 //
 // A sealed session's ticket rows are left alone: VerifyTerminalSeal compares
 // its frozen snapshot with the live ledger. Only a ledger written before q64

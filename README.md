@@ -74,15 +74,17 @@ Last updated 2026-12-11.
   [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).
   Enabling it in the zq3 spec (step S6) awaits Paul's decision and a lab run.
   Step S1 is done (the test rig runs further guest processes with real
-  credentials and pins today's end state; no product change). Of the product
-  steps only S2 is implemented: the optional signed
+  credentials and pins today's end state; no product change). Product steps
+  S2 and S3 are implemented on the host: the optional signed
   `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
-  and reopen checks, and the bound on rows present; no spec sets it, and
-  nothing drops rows yet (S3) or counts live on the guest (S4). S3 is in
-  progress: the provider's exit read (`ExitedProcesses`) exists, and the
-  pre-existing loss of a PROCESS_EXIT's Exited marker on the recovery path
-  (review note N3) is fixed and pinned by
-  `TestExitMarkerCommittedOnRecoveryPath`.
+  and reopen checks, the bound on rows present (S2), and the live-mode sweep
+  that drops exited processes' families at the bound, with the provider's
+  exit read (`ExitedProcesses`) and the dropped-family and retire gates (S3).
+  The pre-existing loss of a PROCESS_EXIT's Exited marker on the recovery
+  path (review note N3) is fixed and pinned by
+  `TestExitMarkerCommittedOnRecoveryPath`. Live mode is still not enabled
+  anywhere: no spec sets `LiveFamilies`, and the guest does not count live
+  families yet (S4).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.

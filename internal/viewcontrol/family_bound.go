@@ -9,9 +9,11 @@ import (
 
 // The host's bound on ticket families (task uv4).
 //
-// A family row (family, controller.go) and its latest VIEW_RETIRE receipt
-// (Retirements) are kept for good: the row's High/Floor counters are what
-// keeps a recycled ticket number retired (recycling.go). Before uv4 nothing
+// In legacy mode a family row (family, controller.go) and its latest
+// VIEW_RETIRE receipt (Retirements) are kept for good: the row's High/Floor
+// counters are what keeps a recycled ticket number retired (recycling.go).
+// Live mode is the exception: the sweep of exited processes drops them
+// (family_retirement.go, step S3). Before uv4 nothing
 // on the host counted the rows. Only the guest's HFS_VIEW_FAMILIES_MAX
 // (4096 per session, families ever created) did, and the LedgerBytes floor
 // had no term for them, so a guest that ignored its cap grew the ledger
@@ -60,8 +62,11 @@ import (
 //   - validBounds adds liveFamiliesBytes to the LedgerBytes floor, so the
 //     rows a session can hold and their terminal seal copies are reserved.
 //
-// Step S2 drops nothing yet (the sweep of exited processes is step S3), so
-// until then a live session simply stops at LiveFamilies + 1 rows.
+// Step S3 (family_retirement.go) adds the sweep: when a live session is at
+// LiveFamilies + 1 rows, admitNew drops the families of processes the
+// provider's protected snapshot records as exited (rule N keeps the
+// LastRetire family), and the dropped-family gate refuses any later request
+// of such a family that a fresh row would wrongly admit.
 //
 // The bound counts single families, not pairs. A guest that ignores its own
 // cap can therefore get an acquisition family as the last one and then have
