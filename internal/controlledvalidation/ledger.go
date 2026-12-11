@@ -251,22 +251,39 @@ func (p *Provider) protectSnapshot(tx *bolt.Tx, e entry) error {
 // snapshot that is not a JSON object, or a merge that adds no marker, is
 // left alone and nothing is written.
 //
-// Bound (review round 1, blocker 3): the merged bytes are charged to the
+// Bound (review rounds 1 and 2): the merged bytes are charged to the
 // stored snapshot's owner entry (<session>/owner), which is rewritten with
-// them and a new version so pruneRetiredSnapshot still matches. It must hold
-// the stored bytes, else Stale (no owner funds the merge), and the rewrite
-// must stay within its RetainedCredit (mergedOwnerFits, the absolute bound
-// of readdirOwnerFits and checkPlanCredit). When the full merge does not
-// fit, only the markers are merged: they are all that safety needs (the
-// bridge refuses a marked process, and the view controller retires on
-// them); a missing credential row only makes the bridge refuse the exited
-// process's credentials too, so its claim RETIRE answers Stale and that
-// claim stays retained (a liveness cost, never a safety one). When even the
-// markers do not fit, NoSpace and nothing is written: the resumed operation
-// stays PENDING, and its plan keeps holding the session (checkPendingStage),
-// so every CALL of the session, the exited process's included, is rejected
-// WouldBlock until the merge fits; the exited process cannot act again
-// (TestExitMarkerOverCreditFailsClosed).
+// them and a new version so pruneRetiredSnapshot still matches. The rewrite
+// must stay within the owner's RetainedCredit (mergedOwnerFits, the absolute
+// bound of readdirOwnerFits and checkPlanCredit). Three tiers:
+//   - the full merge above, when it fits;
+//   - else the fallback: the markers plus the credential rows of exactly the
+//     processes it newly marks exited. It leaves out only rows of processes
+//     that have not exited, which the older snapshot holds because they
+//     were admitted after the newer one's source was taken (a live process
+//     ALLOCATEd before the exit; TestMergeFallbackKeepsClaimsRetirable). A
+//     process that has not exited is admitted again on its next request, so
+//     leaving its row out costs a credential slot at most. The newly exited
+//     process's row must stay: the bridge refuses an exited process's
+//     credentials without a retained row, so without it the resumed exit's
+//     own RETIRE answers Stale, its number never retires, and every later
+//     RETIRE of the claim family answers BLOCKED for good (review round 2).
+//     The merged row is pruned again by the RETIRE that retires the
+//     process's last claim, as any exited process's row is (rt4, with tv4's
+//     viewBusy rule);
+//   - else NoSpace, and nothing is written. The resumed operation stays
+//     PENDING, and its plan keeps holding the session (checkPendingStage), so
+//     every CALL of the session, the exited process's included, is rejected
+//     WouldBlock: the exited process cannot act again
+//     (TestExitMarkerOverCreditFailsClosed). Nothing frees the owner's
+//     credit, so the session stays blocked and has to be ended.
+//
+// The owner entry must hold the stored bytes, else Stale and nothing is
+// written (TestMergeNeedsTheOwner). By reading, every writer of the bucket
+// snapshot (protectSnapshot, pruneRetiredSnapshot, the READDIR cleanup and
+// this merge) rewrites the owner entry in the same transaction, so a
+// mismatch means a damaged ledger; refusing keeps the exit PENDING (fail
+// closed) instead of charging bytes to an entry that does not hold them.
 func (p *Provider) mergeExited(tx *bolt.Tx, bucket *bolt.Bucket, e entry) error {
 	session := e.Binding.Context.Session
 	stored := bucket.Get([]byte(session))
@@ -326,9 +343,11 @@ type snapshotExit struct {
 }
 
 // mergedSnapshot returns stored with older's exit merged (see mergeExited),
-// older's credential rows only when rows is set, and false when older has
-// no marker to add or stored is not a JSON object.
-func mergedSnapshot(stored, older []byte, rows bool) (json.RawMessage, bool) {
+// and false when older has no marker to add or stored is not a JSON object.
+// With allRows it merges every older credential row of a process stored has
+// not marked exited; without, only the rows of the processes it newly marks
+// exited (the fallback tier of mergeExited).
+func mergedSnapshot(stored, older []byte, allRows bool) (json.RawMessage, bool) {
 	var add, current snapshotExit
 	if json.Unmarshal(older, &add) != nil || len(add.Exited) == 0 {
 		return nil, false
@@ -355,10 +374,10 @@ func mergedSnapshot(stored, older []byte, rows bool) (json.RawMessage, bool) {
 		current.Credentials = map[string]json.RawMessage{}
 	}
 	for key, row := range add.Credentials {
-		if !rows {
-			break
-		}
 		process, _, _ := strings.Cut(key, ":")
+		if _, exiting := add.Exited[process]; !allRows && !exiting {
+			continue
+		}
 		if _, pruned := current.Exited[process]; !pruned {
 			if _, ok := current.Credentials[key]; !ok {
 				current.Credentials[key] = row

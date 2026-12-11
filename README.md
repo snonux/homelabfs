@@ -83,11 +83,13 @@ Last updated 2026-12-11.
   The pre-existing loss of a PROCESS_EXIT's Exited marker on the recovery
   path (review note N3) is fixed and pinned by
   `TestExitMarkerCommittedOnRecoveryPath`; the merge stays within the
-  snapshot owner's retained credit (markers only when the credential rows do
-  not fit, and NO_SPACE with the exit left PENDING, which keeps the session
-  blocked, when even the markers do not). Review round 1 for S3 added
-  two-way tests of the dropped-family gate's exceptions. Live mode is still not enabled
-  anywhere: no spec sets `LiveFamilies`, and the guest does not count live
+  snapshot owner's retained credit. When the full merge does not fit, it
+  merges the markers plus the newly exited processes' credential rows, so
+  their claims still retire. When even that does not fit, it answers NO_SPACE
+  and leaves the exit PENDING: every CALL of the session is then blocked,
+  nothing frees the credit, and the session has to be ended. Review rounds 1
+  and 2 for S3 added two-way tests of the dropped-family gate's exceptions.
+  Live mode is still not enabled anywhere: no spec sets `LiveFamilies`, and the guest does not count live
   families yet (S4).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live

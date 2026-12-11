@@ -52,12 +52,33 @@ func TestExitMarkerCommittedOnRecoveryPath(t *testing.T) {
 // process 1's exit and the pending exit.
 func pendingExitBehindNewerSnapshot(t *testing.T) (*allocationHarness, guestbridge.Call, guestbridge.Call) {
 	t.Helper()
+	h, first, exit, _ := pendingExitWithLiveRow(t, false)
+	return h, first, exit
+}
+
+// pendingExitWithLiveRow is pendingExitBehindNewerSnapshot, and with live
+// set, process 3 first ALLOCATEs claim 3 (registering its credential row)
+// between process 1's exit and process 2's, so the pending exit's snapshot
+// holds a row of a process that has not exited and that the newer snapshot
+// lacks. It returns process 3's allocated, not yet called claim (number 0
+// without live).
+func pendingExitWithLiveRow(t *testing.T, live bool) (*allocationHarness, guestbridge.Call, guestbridge.Call, guestbridge.Call) {
+	t.Helper()
 	h := newCredentialRecycleHarness(t)
 	requireCode(t, h.allocateAndCall(h.original), "OK")
 	h.retireOne(h.original)
 	first := h.callAs(processID(1), 2, "PROCESS_EXIT", map[string]any{"process": processID(1), "exit_sequence": uint64(1)})
 	requireCode(t, h.allocateAndCall(first), "OK")
-	exit := h.callAs(processID(2), 3, "PROCESS_EXIT", map[string]any{"process": processID(2), "exit_sequence": uint64(1)})
+	number := uint64(3)
+	var other guestbridge.Call
+	if live {
+		other = h.callAs(processID(3), number, "GETATTR", map[string]any{"object": h.rootCapability()})
+		if _, err := h.send("ALLOCATE", other); err != nil {
+			t.Fatalf("ALLOCATE of the live process: %v", err)
+		}
+		number++
+	}
+	exit := h.callAs(processID(2), number, "PROCESS_EXIT", map[string]any{"process": processID(2), "exit_sequence": uint64(1)})
 	if _, err := h.send("ALLOCATE", exit); err != nil {
 		t.Fatalf("ALLOCATE: %v", err)
 	}
@@ -80,7 +101,7 @@ func pendingExitBehindNewerSnapshot(t *testing.T) (*allocationHarness, guestbrid
 	if after := storedSnapshotVersion(t, h); after <= before {
 		t.Fatalf("the RETIRE did not write a newer snapshot (version %d, was %d)", after, before)
 	}
-	return h, first, exit
+	return h, first, exit, other
 }
 
 // storedSnapshotVersion reads the <session>/version value of the bucket.

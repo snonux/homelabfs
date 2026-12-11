@@ -5,9 +5,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -37,7 +39,9 @@ func readMergeState(t *testing.T, h *allocationHarness) mergeState {
 		s.snapshot = bytes.Clone(bucket.Get([]byte(session)))
 		s.version = binary.BigEndian.Uint64(bucket.Get([]byte(session + "/version")))
 		s.sequence = bucket.Sequence()
-		s.ownerKey = bytes.Clone(bucket.Get([]byte(session + "/owner")))
+		if s.ownerKey = bytes.Clone(bucket.Get([]byte(session + "/owner"))); s.ownerKey == nil {
+			return nil // no owner (TestMergeNeedsTheOwner)
+		}
 		return json.Unmarshal(h.f.provider.bucket(tx, "claims").Get(s.ownerKey), &s.owner)
 	}))
 	return s
@@ -200,50 +204,59 @@ func ownerNeed(t *testing.T, s mergeState, snapshot []byte) uint64 {
 }
 
 // mergeCase is the older snapshot of the bound tests: a new marker for
-// process 2 and its credential row, which only the full merge carries.
-func mergeCase(t *testing.T, s mergeState) (older, full, markersOnly []byte) {
+// process 2 with its credential row, and a row of live process 3. The full
+// merge carries both rows, the fallback tier only process 2's.
+func mergeCase(t *testing.T, s mergeState) (older, full, fallback []byte) {
 	t.Helper()
 	exited, rows := decodedSnapshot(t, s.snapshot)
-	markers := map[string]uint64{processID(2): 1}
 	withRows := map[string]json.RawMessage{}
 	for k, v := range rows {
 		withRows[k] = v
 	}
 	key, row := credentialRow(t, s.snapshot, processID(2), 1002)
 	withRows[key] = row
+	tierRows := map[string]json.RawMessage{}
+	for k, v := range withRows {
+		tierRows[k] = v
+	}
+	key, row = credentialRow(t, s.snapshot, processID(3), 1003)
+	withRows[key] = row
 	all := map[string]uint64{processID(2): 1}
 	for k, v := range exited {
 		all[k] = v
 	}
-	return olderSnapshot(t, s.snapshot, markers, withRows), olderSnapshot(t, s.snapshot, all, withRows), olderSnapshot(t, s.snapshot, all, rows)
+	older = olderSnapshot(t, s.snapshot, map[string]uint64{processID(2): 1}, withRows)
+	return older, olderSnapshot(t, s.snapshot, all, withRows), olderSnapshot(t, s.snapshot, all, tierRows)
 }
 
-// TestMergeStaysWithinOwnerCredit (blocker 3): the merged owner rewrite
-// must fit the owner's RetainedCredit, measured as readdirOwnerFits and
-// checkPlanCredit measure it. With credit for the markers but not for the
-// resumed process's row, only the marker is merged. With credit for less
-// than the markers, protectSnapshot refuses NoSpace and writes nothing.
+// TestMergeStaysWithinOwnerCredit (blocker 3, review round 2): the merged
+// owner rewrite must fit the owner's RetainedCredit, measured as
+// readdirOwnerFits and checkPlanCredit measure it. With credit for the
+// fallback tier but not the full merge, the marker and the newly exited
+// process 2's row are merged and live process 3's row is not. With credit
+// for less than the fallback, protectSnapshot refuses NoSpace and writes
+// nothing.
 func TestMergeStaysWithinOwnerCredit(t *testing.T) {
-	t.Run("markers only", func(t *testing.T) {
+	t.Run("fallback", func(t *testing.T) {
 		h, s := newMergeHarness(t)
-		older, full, markersOnly := mergeCase(t, s)
-		need := ownerNeed(t, s, markersOnly)
+		older, full, fallback := mergeCase(t, s)
+		need := ownerNeed(t, s, fallback)
 		if ownerNeed(t, s, full) <= need {
-			t.Fatal("fixture: the full merge must need more credit than the markers")
+			t.Fatal("fixture: the full merge must need more credit than the fallback")
 		}
 		setOwnerCredit(t, h, s, need)
 		s = readMergeState(t, h)
 		mustAllocation(t, protectOlder(h, s, older))
 		after := readMergeState(t, h)
 		exited, rows := decodedSnapshot(t, after.snapshot)
-		if exited[processID(2)] != 1 || rows[processID(2)+":1"] != nil || after.version <= s.version || !bytes.Equal(after.owner.BridgeState, after.snapshot) {
-			t.Fatalf("over credit for the row: exited %v, row merged %v, version %d -> %d", exited, rows[processID(2)+":1"] != nil, s.version, after.version)
+		if exited[processID(2)] != 1 || rows[processID(2)+":1"] == nil || rows[processID(3)+":1"] != nil || after.version <= s.version || !bytes.Equal(after.owner.BridgeState, after.snapshot) {
+			t.Fatalf("over credit for the full merge: exited %v, rows of 2 %v and 3 %v, version %d -> %d", exited, rows[processID(2)+":1"] != nil, rows[processID(3)+":1"] != nil, s.version, after.version)
 		}
 	})
 	t.Run("nothing fits", func(t *testing.T) {
 		h, s := newMergeHarness(t)
-		older, _, markersOnly := mergeCase(t, s)
-		setOwnerCredit(t, h, s, ownerNeed(t, s, markersOnly)-1)
+		older, _, fallback := mergeCase(t, s)
+		setOwnerCredit(t, h, s, ownerNeed(t, s, fallback)-1)
 		s = readMergeState(t, h)
 		if err := protectOlder(h, s, older); !errors.Is(err, fsapi.NoSpace) {
 			t.Fatalf("merge over credit: %v, want NoSpace", err)
@@ -255,21 +268,22 @@ func TestMergeStaysWithinOwnerCredit(t *testing.T) {
 }
 
 // TestExitMarkerOverCreditFailsClosed (blocker 3): the N3 recovery path
-// with an owner whose credit cannot take even the resumed exit's marker.
-// The merge refuses NoSpace, so the resumed exit's outcome is not recorded:
-// the QUERY answers NO_SPACE, the exit stays PENDING with nothing written to
-// the bucket, and its PENDING plan keeps holding the session, so the exited
-// process's next CALL is rejected WouldBlock and never runs. A retried QUERY
-// refuses the same way.
+// with an owner whose credit cannot take even the fallback tier (the
+// resumed exit's marker and its row). The merge refuses NoSpace, so the
+// resumed exit's outcome is not recorded: the QUERY answers NO_SPACE, the
+// exit stays PENDING with nothing written to the bucket, and its PENDING plan
+// keeps holding the session, so the exited process's next CALL is rejected
+// WouldBlock and never runs. A retried QUERY refuses the same way; nothing
+// frees the owner's credit, so the session has to be ended.
 func TestExitMarkerOverCreditFailsClosed(t *testing.T) {
 	h, _, exit := pendingExitBehindNewerSnapshot(t)
 	s := readMergeState(t, h)
 	older, _ := h.stored(exit)
-	markersOnly, ok := mergedSnapshot(s.snapshot, older.BridgeState, false)
+	fallback, ok := mergedSnapshot(s.snapshot, older.BridgeState, false)
 	if !ok {
 		t.Fatal("fixture: the pending exit has no marker to merge")
 	}
-	setOwnerCredit(t, h, s, ownerNeed(t, s, markersOnly)-1)
+	setOwnerCredit(t, h, s, ownerNeed(t, s, fallback)-1)
 	s = readMergeState(t, h)
 	for attempt := 1; attempt <= 2; attempt++ {
 		if _, err := h.send("QUERY", map[string]any{"claim": exit.Claim}); !errors.Is(err, fsapi.NoSpace) {
@@ -293,5 +307,95 @@ func TestExitMarkerOverCreditFailsClosed(t *testing.T) {
 	}
 	if stored, _ := h.stored(again); stored.Status == "TERMINAL" {
 		t.Fatal("the exited process's CALL ran")
+	}
+}
+
+// withoutRows is a snapshot with process's credential rows removed.
+func withoutRows(t *testing.T, snapshot []byte, process string) []byte {
+	t.Helper()
+	exited, rows := decodedSnapshot(t, snapshot)
+	for key := range rows {
+		if p, _, _ := strings.Cut(key, ":"); p == process {
+			delete(rows, key)
+		}
+	}
+	return olderSnapshot(t, snapshot, exited, rows)
+}
+
+// TestMergeFallbackKeepsClaimsRetirable (review round 2, blocker): the N3
+// recovery path, where process 3 registered its row before process 2's
+// exit, so the full merge adds two rows (process 2's and live process 3's).
+// With the owner's credit set to the fallback tier's need (the markers plus
+// the rows of the processes it newly marks exited), the resumed exit ends
+// TERMINAL with process 2's row kept and process 3's left out. Process 3's
+// claim 3, the resumed exit 4 and a later claim 5 of process 3 then all
+// RETIRE, so the claim family's floor keeps moving; and the RETIRE of the
+// exit drops process 2's merged row again (rt4 prune). The control runs the
+// same with the default credit, where the full merge keeps both rows.
+func TestMergeFallbackKeepsClaimsRetirable(t *testing.T) {
+	for _, fallback := range []bool{true, false} {
+		h, _, exit, live := pendingExitWithLiveRow(t, true)
+		if fallback {
+			s := readMergeState(t, h)
+			older, _ := h.stored(exit)
+			full, _ := mergedSnapshot(s.snapshot, older.BridgeState, true)
+			tier := withoutRows(t, full, processID(3))
+			if ownerNeed(t, s, full) <= ownerNeed(t, s, tier) {
+				t.Fatal("fixture: the full merge must need more credit than the fallback")
+			}
+			setOwnerCredit(t, h, s, ownerNeed(t, s, tier))
+		}
+		raw, err := h.send("QUERY", map[string]any{"claim": exit.Claim})
+		if err != nil || allocationPayload(t, raw)["status"] != "TERMINAL" {
+			t.Fatalf("fallback %v: QUERY of the resumed exit: %s %v", fallback, raw, err)
+		}
+		rows, exited := snapshotState(t, h)
+		if exited[processID(2)] == 0 || rows[processID(2)+":1"] == nil || (rows[processID(3)+":1"] != nil) == fallback {
+			t.Fatalf("fallback %v: exited %v, row of 2 %v, row of 3 %v", fallback, exited, rows[processID(2)+":1"] != nil, rows[processID(3)+":1"] != nil)
+		}
+		requireRetirable(t, h, live, exit)
+	}
+}
+
+// requireRetirable calls live's allocated claim, then RETIREs it, the
+// resumed exit and a later claim of live's process, each RETIRED, and
+// requires the exited process's rows pruned after its exit's RETIRE.
+func requireRetirable(t *testing.T, h *allocationHarness, live, exit guestbridge.Call) {
+	t.Helper()
+	raw, err := h.send("CALL", live)
+	if err != nil || allocationPayload(t, raw)["status"] != "ADMITTED" {
+		t.Fatalf("CALL of live claim 3: %s %v", raw, err)
+	}
+	h.retireOne(live)
+	h.retireOne(exit)
+	if rows, _ := snapshotState(t, h); rows[processID(2)+":1"] != nil {
+		t.Fatal("the exited process's merged row was not pruned at its exit's RETIRE")
+	}
+	later := h.callAs(processID(3), exit.Claim.Number+1, "GETATTR", map[string]any{"object": h.rootCapability()})
+	requireCode(t, h.allocateAndCall(later), "OK")
+	h.retireOne(later)
+}
+
+// TestMergeNeedsTheOwner (review round 2, N1): a merge whose owner entry
+// does not hold the stored snapshot, or whose owner key is missing, refuses
+// Stale and writes nothing.
+func TestMergeNeedsTheOwner(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		h, s := newMergeHarness(t)
+		older, _, _ := mergeCase(t, s)
+		mustAllocation(t, h.f.provider.db.Update(func(tx *bolt.Tx) error {
+			if missing {
+				return h.f.provider.bucket(tx, "bridge").Delete([]byte(h.config.Scopes[0].Session + "/owner"))
+			}
+			owner := s.owner
+			owner.BridgeState = older
+			return h.f.provider.putClaim(tx, s.ownerKey, owner)
+		}))
+		if err := protectOlder(h, s, older); !errors.Is(err, fsapi.Stale) {
+			t.Fatalf("owner missing %v: merge %v, want Stale", missing, err)
+		}
+		if after := readMergeState(t, h); !bytes.Equal(after.snapshot, s.snapshot) || after.version != s.version || after.sequence != s.sequence {
+			t.Fatalf("owner missing %v: a refused merge changed the bucket", missing)
+		}
 	}
 }

@@ -92,11 +92,18 @@ processes the newer snapshot does not record as exited, into the stored one
 under a new version (`TestExitMarkerCommittedOnRecoveryPath`). The merged
 bytes are charged to the stored snapshot's owner entry, which is rewritten
 with them and must stay within its `RetainedCredit` (the absolute bound of
-`readdirOwnerFits`). If the credential rows do not fit, only the markers are
-merged. If even the markers do not fit, the merge refuses `NoSpace` and writes
-nothing: the exit stays PENDING and its plan keeps every CALL of the session
-rejected `WouldBlock`, so the exited process cannot act again
-(`exit_merge_test.go`).
+`readdirOwnerFits`). If the full merge does not fit, the fallback merges the
+markers plus the credential rows of exactly the processes it newly marks
+exited: the resumed exit's own RETIRE needs those rows, or that claim never
+retires and every later RETIRE of the session answers BLOCKED. Rows of
+processes that have not exited are left out; such a process is admitted
+again on its next request. A merged row is pruned again by the RETIRE of
+that process's last claim (rt4). If even the fallback does not fit, the merge
+refuses `NoSpace` and writes nothing: the exit stays PENDING and its plan
+keeps every CALL of the session rejected `WouldBlock`, so the exited process
+cannot act again. Nothing frees the owner's credit, so that session has to
+be ended. An owner entry that does not hold the stored snapshot refuses
+`Stale` (`exit_merge_test.go`).
 
 A blocked guest session can give its stranded claims back with ABANDON (task
 hh4, `abandon.go`, [design](../../docs/design/hh4-abandon.md)). In one

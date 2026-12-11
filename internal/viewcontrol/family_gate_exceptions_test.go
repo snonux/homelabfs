@@ -114,6 +114,11 @@ func gateCases(r *rig, p, q guestbridge.Credentials, own guestbridge.ViewLease, 
 	changed.Revision++ // same ID key, another value
 	ownRes := syntheticReservation(r, p, description, &own)
 	qRes := syntheticReservation(r, q, description, &own)
+	scopedRes := ownRes
+	scopedRes.Scope = r.scopes[1]
+	scopedRes.ID = objectID(scopedRes)
+	changedRes := ownRes
+	changedRes.Length++ // same ID key, another value
 	ticket := ownTicket(p, 112, 1)
 	lease := func(stored guestbridge.ViewLease) func(*rig) {
 		return func(r *rig) { r.putLease(leaseState{Lease: stored, Process: p.Process}) }
@@ -128,14 +133,17 @@ func gateCases(r *rig, p, q guestbridge.Credentials, own guestbridge.ViewLease, 
 		{"V10 lease row of another value", "VIEW_RELEASE", lease(own), request{Request: ticket, Lease: changed}, fsapi.Stale},
 		{"V15 own reservation row", "DIRTY_FREEZE", res(ownRes), request{Request: ticket, Reservation: ownRes}, nil},
 		{"V3 reservation row of other credentials", "DIRTY_FREEZE", res(qRes), request{Request: ticket, Reservation: qRes}, fsapi.Stale},
+		{"V16 reservation row of another scope", "DIRTY_FREEZE", res(scopedRes), request{Request: ticket, Reservation: scopedRes}, fsapi.Stale},
+		{"V17 reservation row of another value", "DIRTY_FREEZE", res(ownRes), request{Request: ticket, Reservation: changedRes}, fsapi.Stale},
 	}
 }
 
 // TestDroppedFamilyGateConditions: the gate's exceptions hold only when
 // every condition holds. Each refused case breaks one condition and kills
 // the mutant named in it: V9 (lease credential hash), V2 (lease scope), V10
-// (lease value), V3 (reservation credentials). The two admitted cases (own
-// lease, own reservation) kill V15 (DIRTY_FREEZE never excepted).
+// (lease value), V3 (reservation credentials), V16 (reservation scope), V17
+// (reservation value). The two admitted cases (own lease, own reservation)
+// kill V15 (DIRTY_FREEZE never excepted).
 func TestDroppedFamilyGateConditions(t *testing.T) {
 	r, description, p, _ := droppedRun(t)
 	q := r.foreignLease(p)
