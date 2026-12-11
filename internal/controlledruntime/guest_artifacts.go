@@ -399,12 +399,14 @@ func (inventory *guestArtifactInventory) check(e viewcontrol.Enrollment, mounts 
 }
 
 // guestViewBounds mirrors viewcontrol.validBounds for the guest artifacts,
-// including the MinSources(domains) source-cut floor (viewcontrol/source_floor.go).
+// including the MinSources(domains) source-cut floor (viewcontrol/source_floor.go)
+// and live mode's LiveFamilies range and LedgerBytes term (task vv4,
+// viewcontrol/family_bound.go).
 func guestViewBounds(b viewcontrol.Bounds, domains int) bool {
-	if b.Tickets < 1 || b.Tickets > 65536 || b.ControlTickets < 4 || b.ControlTickets > 16384 || b.Reservations < 1 || b.Reservations > 64 || b.Identities < b.Tickets+b.ControlTickets || b.Identities > 65536 || viewcontrol.CheckSourceFloor(b, domains) != nil || b.SourceBytes < 4096 || b.SourceBytes > 16<<20 || b.LedgerBytes < 0 || b.LedgerBytes > 512<<20 || b.WorkBytes < 1 || b.WorkBytes > 2<<30 {
+	if !viewcontrol.ValidLiveFamilies(b.LiveFamilies) || b.Tickets < 1 || b.Tickets > 65536 || b.ControlTickets < 4 || b.ControlTickets > 16384 || b.Reservations < 1 || b.Reservations > 64 || b.Identities < b.Tickets+b.ControlTickets || b.Identities > 65536 || viewcontrol.CheckSourceFloor(b, domains) != nil || b.SourceBytes < 4096 || b.SourceBytes > 16<<20 || b.LedgerBytes < 0 || b.LedgerBytes > 512<<20 || b.WorkBytes < 1 || b.WorkBytes > 2<<30 {
 		return false
 	}
-	needed := int64(b.Reservations)*(128<<10) + b.SourceBytes*int64(b.Sources)*3 + int64(b.Tickets+b.ControlTickets)*(128<<10) + int64(b.Identities)*(32<<10)
+	needed := int64(b.Reservations)*(128<<10) + b.SourceBytes*int64(b.Sources)*3 + int64(b.Tickets+b.ControlTickets)*(128<<10) + int64(b.Identities)*(32<<10) + viewcontrol.LiveFamiliesLedgerBytes(b, domains)
 	return int64(b.LedgerBytes) >= needed
 }
 

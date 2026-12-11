@@ -71,8 +71,11 @@ Last updated 2026-12-11.
   makes guest deadlines outlast host bounds. Lifting the per-session
   view-family cap (2048 lease-taking processes per session) has a design
   awaiting Paul's approval:
-  [vv4 host-side family retirement](docs/design/vv4-family-retirement.md)
-  (design only, nothing implemented).
+  [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).
+  Only its step S2 is implemented: the optional signed
+  `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
+  and reopen checks, and the bound on rows present; no spec sets it, and
+  nothing drops rows yet (S3) or counts live on the guest (S4).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.
