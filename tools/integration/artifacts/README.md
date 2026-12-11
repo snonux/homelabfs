@@ -216,6 +216,16 @@ module path move changed the daemon, rebuilt at `3564a52` (`1ff46ea3…`,
 go1.27.4), which is the repository baseline. br4 changed the owned
 `hfs9p.c`/`hfs9p.h`, so the exporter was rebuilt on f3 (`4be8a0b9…`)
 under 4u4's guard; nothing was reused but 25 Linux inputs.
+The r30 rebuild for zq3-r30 (candidate `3b349df5…`,
+[evidence](evidence/xz3-20261211-r30/README.md)) kept that config and
+`kernel.py`; dt4, bu4, bt4, ct4 and sv4 changed patches 0003, 0004 and
+0005, so the kernel was rebuilt from a fresh prepared tree (build ID
+`d121fed2…`), while `config` and the five modules came out
+byte-identical to the r29 build. ou4, rt4, mv4, sv4, uv4, tv4 and px4
+S2 changed the daemon, rebuilt at `31e7803` (`26d1f3a7…`, go1.27.4),
+which is the repository baseline. No owned lib9p input changed, so the
+exporter `4be8a0b9…` was reused byte for byte with the r29 build's
+records.
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

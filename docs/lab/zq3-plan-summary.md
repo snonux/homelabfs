@@ -413,8 +413,22 @@ every grant pays for its own cleanup in advance; jt4 lets the host reuse
 a finished process's lock state; br4 makes the exporter answer
 "unavailable". So on 2026-12-05 all three parts were rebuilt for zq3-r29
 (`f4669d5f…`, kernel build ID `162a8334…`, daemon `1ff46ea3…`, bhyve
-`4be8a0b9…`, built on f3). The new daemon and bhyve must pass the f3
-self-check. It is the package now allowed to mount with `hfs_fdattr`.
+`4be8a0b9…`, built on f3). That daemon and bhyve passed the f3
+self-check in zq3-r29.
+
+zq3-r29 (2026-12-06) passed T1 and released it, the first case ever
+released. Then T2's `msync` timed out: the host had left a write of the
+recall's drain phase parked for good, so the recall never finished
+(R29-4). ou4 fixed that in the daemon. Other fixes since then let the
+host reuse the credential rows of finished processes (rt4), keep room
+in the volume's byte budget for releases (mv4, sv4) and bound a
+session's view families (uv4); in the guest, cached names no longer
+hold slots (bt4), finished processes' records are released (ct4) and a
+refused wait is retried (bu4). So on 2026-12-11 the kernel and the
+daemon were rebuilt for zq3-r30 (`3b349df5…`, kernel build ID
+`d121fed2…`, daemon `26d1f3a7…`); bhyve (`4be8a0b9…`) is the same file as
+before. The new daemon must pass the f3 self-check. It is the package
+now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a
