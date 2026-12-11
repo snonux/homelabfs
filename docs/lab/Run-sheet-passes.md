@@ -683,9 +683,9 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r29/restoration-summary.json" |
   so after every run that reached the native mount the check lists it and
   the unmount line must run. The next fill's comment on that line should
   say so: a listed mount is expected; `no-native-mount` at the first check
-  is expected only when the runtime never mounted. The restore tool does
-  not look at the mount table before it dispatches, so this pass is the
-  only protection.
+  is expected only when the runtime never mounted. Since 3y4 the restore
+  tool also refuses by itself, before its intent file, while any mount
+  outside its baseline is listed; this pass stays the first protection.
 - **The pass comes only from the recheck.** `p11-unmounted` holds when
   `p11-native-recheck.txt` is exactly the line `no-native-mount`. A listed
   mount (step 8's unmount skipped or refused), an empty file (f3 did not

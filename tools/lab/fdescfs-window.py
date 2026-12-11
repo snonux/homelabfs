@@ -402,18 +402,65 @@ def window_module_group(plan, groups):
     return group
 
 
+def unrestored_mounts(baseline_mounts, mounts):
+    """Return the `mount -p` rows that keep `mounts` from equalling the baseline.
+
+    The one mount-table predicate, shared by compare_restored (after the
+    unmount) and check_leftover_mounts (before it), so the two cannot
+    disagree: the table is restored exactly when this returns [], i.e. when
+    the text equals the baseline. The plan records no native mount point, so
+    a run's FUSE mount cannot be told from a foreign one; every difference
+    counts. Rows only describe the difference for the operator.
+    """
+    if mounts == baseline_mounts:
+        return []
+    old, new = baseline_mounts.splitlines(), mounts.splitlines()
+    rows = [row for row in new if row not in old]
+    rows += ["missing baseline row: " + row for row in old if row not in new]
+    return rows or ["mount table differs from baseline (order or duplicates)"]
+
+
+def check_leftover_mounts(directory):
+    """Refuse restore, before any intent, while the mount table is not normal.
+
+    The live `mount -p` minus the one window row setup added (after.json
+    against module-baseline.json) must pass unrestored_mounts against the
+    baseline: the same table compare_restored checks once the window row is
+    unmounted. A failed listing raises, so restore refuses then too (zq3-r29
+    R29-5: a leftover native FUSE mount used to be found only after the
+    one-shot unmount, losing restoration-summary.json for good).
+    """
+    baseline = load(directory / "module-baseline.json")["mounts"]
+    old = baseline.splitlines()
+    window = [row for row in load(directory / "after.json")["mounts"].splitlines()
+              if row not in old]
+    require(len(window) == 1, "setup evidence lacks exactly one window row; no unmount")
+    lines = checked([COMMANDS["mount"], "-p"]).splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.rstrip("\n") == window[0]:
+            del lines[index]
+            break
+    # Full rows name the mount point (second field) and say what differs.
+    leftover = unrestored_mounts(baseline, "".join(lines))
+    require(not leftover, "mount not in the normal baseline still listed: " +
+            " | ".join(leftover) + "; unmount it normally first (never forced), "
+            "then rerun restore; nothing dispatched")
+
+
 def compare_restored(plan, baseline, after):
     """Accept the post-load baseline plus at most the declared window module.
 
     Every non-module fact (boot, base, fdescfs module query, mounts, /dev/fd,
-    descriptor report) must equal the baseline exactly. Every baseline file,
-    including fdescfs.ko, must still be loaded unchanged (reference counts
-    aside, as in module_files). The only tolerated addition is the declared
-    window module file; it may be absent when the run stopped before loading
-    it. Returns the loaded window module group, or None.
+    descriptor report) must equal the baseline exactly; the mount table via
+    unrestored_mounts, the predicate restore's pre-check also uses. Every
+    baseline file, including fdescfs.ko, must still be loaded unchanged
+    (reference counts aside, as in module_files). The only tolerated addition
+    is the declared window module file; it may be absent when the run stopped
+    before loading it. Returns the loaded window module group, or None.
     """
     require(after.keys() == baseline.keys() and
-            all(after[key] == baseline[key] for key in baseline.keys() - {"modules"}),
+            not unrestored_mounts(baseline["mounts"], after["mounts"]) and
+            all(after[key] == baseline[key] for key in baseline.keys() - {"modules", "mounts"}),
             "normal mount restore incomplete; retain resources")
     old = module_files(baseline["modules"])
     new = module_files(after["modules"])
@@ -429,6 +476,13 @@ def compare_restored(plan, baseline, after):
 
 
 def restore(plan, directory, executable):
+    """One-shot window unmount; preconditions refuse in this order.
+
+    1. plan.json unchanged; 2. no restore.intent.json; 3. (existing-mount
+    runs stop here, nothing unmounted) owned descriptor unchanged;
+    4. check_leftover_mounts: no mount outside the baseline except the
+    window row, and a readable mount table. Only then is the intent written.
+    """
     require(load(directory / "plan.json") == plan, "plan changed")
     require(not (directory / "restore.intent.json").exists(), "restore already dispatched; inspect uncertain/completed state")
     if (directory / "existing.json").exists():
@@ -437,6 +491,7 @@ def restore(plan, directory, executable):
         return
     owned = load(directory / "owned.json")
     require(inspect(executable) == owned, "owned FSID/profile changed; no unmount")
+    check_leftover_mounts(directory)
     result = dispatch(directory, "restore", [plan["namespace_helper"], "unmount", owned["mount_id"]])
     after = facts(executable)
     persist(directory / "restored.json", after)

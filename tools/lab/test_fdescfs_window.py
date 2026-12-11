@@ -38,11 +38,36 @@ OTHER = """ 4 1 0xffffffff82200000 300 if_wg.ko (/boot/kernel/if_wg.ko)
 """
 FUSEFS_PATH = "/boot/kernel/fusefs.ko"
 FUSEFS_SHA = "b" * 64
+# The window row setup added (after.json) and a run's leftover native FUSE row.
+WINDOW_ROW = "fdescfs /dev/fd fdescfs rw 0 0\n"
+FUSE_ROW = "/dev/fuse /var/tmp/hfs-zq3-r1/native fusefs rw 0 0\n"
+
+
+def host(reply, table, calls=None):
+    """Fake `command`: `mount -p` lists `table`; anything else is the helper.
+
+    `table` is a string or a callable returning one, so a test can change the
+    listing between two dispatches. `calls` collects the helper argvs only.
+    """
+    def run(argv, **_):
+        if argv == [WINDOW.COMMANDS["mount"], "-p"]:
+            text = table() if callable(table) else table
+            return {"argv": argv, "exit": 0, "stdout": text, "stderr": ""}
+        if calls is not None:
+            calls.append(argv)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+    return run
 
 
 def descriptor(supported=False, identity="00000000:00000001"):
     return {"mount_type": "fdescfs" if supported else "devfs",
             "mount_id": identity, "supported": supported}
+
+
+def load_owned(directory):
+    return WINDOW.load(directory / "owned.json")
 
 
 def baseline():
@@ -67,7 +92,15 @@ class WindowTests(unittest.TestCase):
         owned = descriptor(True)
         WINDOW.persist(self.directory / "owned.json", owned)
         WINDOW.persist(self.directory / "module-baseline.json", self.plan["before"])
+        # Setup's post-mount facts: the baseline plus exactly the window row.
+        WINDOW.persist(self.directory / "after.json",
+                       dict(self.plan["before"], descriptor=owned,
+                            mounts=self.plan["before"]["mounts"] + WINDOW_ROW))
         return owned
+
+    def live(self, *extra):
+        """Live `mount -p` before the unmount: baseline, window row, extras."""
+        return self.plan["before"]["mounts"] + WINDOW_ROW + "".join(extra)
 
     def test_changed_fsid_never_unmounts(self):
         self.own()
@@ -80,19 +113,20 @@ class WindowTests(unittest.TestCase):
     def test_uncertain_unmount_cannot_be_replayed(self):
         owned = self.own()
         uncertain = WINDOW.CommandUncertain({"failure": "lost result", "pid": 1234, "stdout_base64": ""})
-        with patch.object(WINDOW, "inspect", return_value=owned), patch.object(WINDOW, "command", side_effect=uncertain) as command:
+        calls = []
+        with patch.object(WINDOW, "inspect", return_value=owned), patch.object(WINDOW, "command", side_effect=host(uncertain, self.live(), calls)):
             with self.assertRaises(WINDOW.CommandUncertain):
                 WINDOW.restore(self.plan, self.directory, "/inspector")
             with self.assertRaisesRegex(RuntimeError, "already dispatched"):
                 WINDOW.restore(self.plan, self.directory, "/inspector")
-            self.assertEqual(command.call_count, 1)
+            self.assertEqual(len(calls), 1)
         self.assertTrue((self.directory / "restore.intent.json").exists())
         self.assertEqual(WINDOW.load(self.directory / "restore.uncertain.json")["pid"], 1234)
         self.assertFalse((self.directory / "restore.result.json").exists())
 
     def test_busy_normal_unmount_retains_ownership(self):
         owned = self.own()
-        with patch.object(WINDOW, "inspect", return_value=owned), patch.object(WINDOW, "facts", return_value=self.plan["before"]), patch.object(WINDOW, "command", return_value={"exit": 1, "stdout": "", "stderr": "busy"}):
+        with patch.object(WINDOW, "inspect", return_value=owned), patch.object(WINDOW, "facts", return_value=self.plan["before"]), patch.object(WINDOW, "command", side_effect=host({"exit": 1, "stdout": "", "stderr": "busy"}, self.live())):
             with self.assertRaisesRegex(RuntimeError, "restore incomplete"):
                 WINDOW.restore(self.plan, self.directory, "/inspector")
         self.assertTrue((self.directory / "owned.json").exists())
@@ -101,7 +135,7 @@ class WindowTests(unittest.TestCase):
     def test_retained_module_is_not_full_restoration(self):
         owned = self.own()
         WINDOW.persist(self.directory / "module-retained.json", {"retained": True})
-        with patch.object(WINDOW, "inspect", return_value=owned), patch.object(WINDOW, "facts", return_value=self.plan["before"]), patch.object(WINDOW, "command", return_value={"exit": 0, "stdout": json.dumps({"unmounted_fsid": owned["mount_id"]})}):
+        with patch.object(WINDOW, "inspect", return_value=owned), patch.object(WINDOW, "facts", return_value=self.plan["before"]), patch.object(WINDOW, "command", side_effect=host({"exit": 0, "stdout": json.dumps({"unmounted_fsid": owned["mount_id"]})}, self.live())):
             WINDOW.restore(self.plan, self.directory, "/inspector")
         summary = WINDOW.load(self.directory / "restoration-summary.json")
         self.assertTrue(summary["mount_restored"])
@@ -120,7 +154,7 @@ class WindowTests(unittest.TestCase):
         reply = {"exit": 0, "stdout": json.dumps({"unmounted_fsid": owned["mount_id"]})}
         with patch.object(WINDOW, "inspect", return_value=owned), \
                 patch.object(WINDOW, "facts", return_value=after), \
-                patch.object(WINDOW, "command", return_value=reply), \
+                patch.object(WINDOW, "command", side_effect=host(reply, self.live())), \
                 patch.object(WINDOW, "digest", return_value=file_sha):
             try:
                 WINDOW.restore(plan, self.directory, "/inspector")
@@ -183,6 +217,134 @@ class WindowTests(unittest.TestCase):
         for name, declared in cases.items():
             with self.subTest(name=name), self.assertRaises(RuntimeError):
                 WINDOW.check_window_module(dict(self.plan, window_module=declared))
+
+    def attempt(self, table, calls, after=None):
+        """One restore against live `table`; return the refusal or None."""
+        owned = load_owned(self.directory)
+        reply = {"exit": 0, "stdout": json.dumps({"unmounted_fsid": owned["mount_id"]})}
+        with patch.object(WINDOW, "inspect", return_value=owned), \
+                patch.object(WINDOW, "facts", return_value=after or self.plan["before"]), \
+                patch.object(WINDOW, "command", side_effect=host(reply, table, calls)):
+            try:
+                WINDOW.restore(self.plan, self.directory, "/inspector")
+            except RuntimeError as failure:
+                return failure
+        return None
+
+    def assert_nothing_dispatched(self, calls):
+        self.assertEqual(calls, [])
+        self.assertFalse((self.directory / "restore.intent.json").exists())
+        self.assertFalse((self.directory / "restoration-summary.json").exists())
+        self.assertTrue((self.directory / "owned.json").exists())
+
+    def test_leftover_native_mount_refuses_before_intent_then_retry_succeeds(self):
+        # zq3-r29 R29-5: the operator skipped the native unmount. The first
+        # restore must refuse before spending its one shot; once the mount is
+        # unmounted normally, the second restore completes.
+        self.own()
+        calls = []
+        before = self.plan["before"]
+        unrestored = dict(before, mounts=before["mounts"] + FUSE_ROW)
+        failure = self.attempt(self.live(FUSE_ROW), calls, after=unrestored)
+        self.assertRegex(str(failure), "/var/tmp/hfs-zq3-r1/native")
+        self.assertRegex(str(failure), "unmount it normally first")
+        self.assertRegex(str(failure), "never forced")
+        self.assert_nothing_dispatched(calls)
+        self.assertIsNone(self.attempt(self.live(), calls))
+        self.assertEqual(calls, [["/pinned/helper", "unmount", descriptor(True)["mount_id"]]])
+        summary = WINDOW.load(self.directory / "restoration-summary.json")
+        self.assertTrue(summary["mount_restored"])
+
+    def test_foreign_or_missing_mounts_also_refuse_before_intent(self):
+        # The plan records no native mount point, so "of the run" cannot be
+        # told apart: any mount difference the final comparison would reject
+        # refuses first, a foreign FUSE mount included.
+        cases = {
+            "foreign_fuse": self.live("/dev/fuse /mnt/other fusefs rw 0 0\n"),
+            "tmpfs": self.live("tmpfs /tmp/x tmpfs rw 0 0\n"),
+            "missing_baseline_row": WINDOW_ROW,
+        }
+        for name, table in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                self.own()
+                calls = []
+                after = dict(self.plan["before"], mounts=table.replace(WINDOW_ROW, "", 1))
+                self.assertRegex(str(self.attempt(table, calls, after)), "unmount it normally first")
+                self.assert_nothing_dispatched(calls)
+
+    def test_precheck_agrees_with_compare_restored(self):
+        # Same predicate: the pre-check refuses a live table exactly when
+        # compare_restored would refuse that table minus the window row.
+        baseline = self.plan["before"]
+        extras = ("", FUSE_ROW, "/dev/fuse /mnt/other fusefs rw 0 0\n",
+                  "tmpfs /tmp/x tmpfs rw 0 0\n", FUSE_ROW + FUSE_ROW)
+        tables = [self.live(extra) for extra in extras] + [
+            WINDOW_ROW, WINDOW_ROW + baseline["mounts"], self.live() + WINDOW_ROW]
+        for table in tables:
+            with self.subTest(table=table):
+                self.setUp()
+                self.own()
+                projected = table.replace(WINDOW_ROW, "", 1)
+                try:
+                    WINDOW.compare_restored(self.plan, baseline, dict(baseline, mounts=projected))
+                    final_refuses = False
+                except RuntimeError:
+                    final_refuses = True
+                calls = []
+                self.attempt(table, calls, after=dict(baseline, mounts=projected))
+                self.assertEqual(not calls, final_refuses)
+
+    def test_failed_mount_listing_refuses_before_intent(self):
+        def broken():
+            raise WINDOW.CommandUncertain({"failure": "deadline"})
+        for name, table in {"exit_1": None, "uncertain": broken}.items():
+            with self.subTest(name=name):
+                self.setUp()
+                self.own()
+                calls = []
+                if table is None:
+                    reply = {"exit": 1, "stdout": "", "stderr": "mount: failed"}
+                    with patch.object(WINDOW, "inspect", return_value=descriptor(True)), \
+                            patch.object(WINDOW, "command", side_effect=lambda argv, **_: calls.append(argv) or reply):
+                        with self.assertRaisesRegex(RuntimeError, "facts command failed"):
+                            WINDOW.restore(self.plan, self.directory, "/inspector")
+                    self.assertEqual(calls, [[WINDOW.COMMANDS["mount"], "-p"]])
+                    calls.clear()
+                else:
+                    self.assertIsInstance(self.attempt(table, calls), WINDOW.CommandUncertain)
+                self.assert_nothing_dispatched(calls)
+
+    def test_unclear_window_row_refuses_before_intent(self):
+        # The window row is what setup added; without exactly one, the
+        # projection is unknown, so restore refuses rather than guess.
+        self.own()
+        (self.directory / "after.json").unlink()
+        WINDOW.persist(self.directory / "after.json", self.plan["before"])
+        calls = []
+        self.assertRegex(str(self.attempt(self.live(), calls)), "exactly one window row")
+        self.assert_nothing_dispatched(calls)
+
+    def test_earlier_preconditions_refuse_first(self):
+        # Order: plan.json unchanged, no restore.intent.json, owned descriptor,
+        # then the mount table. Each earlier refusal keeps its own message
+        # with a leftover mount listed, and the table is not even read.
+        listings = []
+        table = lambda: listings.append(1) or self.live(FUSE_ROW)
+        self.own()
+        WINDOW.persist(self.directory / "restore.intent.json", {"argv": []})
+        self.assertRegex(str(self.attempt(table, [])), "already dispatched")
+        (self.directory / "restore.intent.json").unlink()
+        changed = dict(self.plan, run_id="other")
+        with patch.object(WINDOW, "command", side_effect=host({}, table)):
+            with self.assertRaisesRegex(RuntimeError, "plan changed"):
+                WINDOW.restore(changed, self.directory, "/inspector")
+        with patch.object(WINDOW, "inspect", return_value=descriptor(True, "changed")), \
+                patch.object(WINDOW, "command", side_effect=host({}, table)):
+            with self.assertRaisesRegex(RuntimeError, "FSID/profile changed"):
+                WINDOW.restore(self.plan, self.directory, "/inspector")
+        self.assertEqual(listings, [])
+        self.assertFalse((self.directory / "restore.intent.json").exists())
 
     def test_existing_mount_preserved(self):
         original = descriptor(True)
