@@ -7,7 +7,9 @@ series holds it (no kernel tree, no compiler): the fs/9p/hfs* files are new
 files in the series, so their text is their one hunk, and it is compared
 with source.json's digest before use. The unchanged text must pass, each
 mutant that breaks P-G must be refused with the message of its point, and
-edits that leave P-G alone must still pass.
+the listed edits that leave P-G alone must still pass. A third list
+(TRIPPED) pins harmless edits that the check refuses anyway, because it
+compares text.
 
 It is a text check. What it cannot see is listed in the linux9p README
 (zx4 section); this file pins only what it does refuse.
@@ -76,6 +78,8 @@ def edit(sources, name, old, new):
 
 # Anchors in the production text. Each is unique in its file.
 ASSERT = '\tlockdep_assert_held(&session->retirement);\n'
+CACHED = '\tif (cut && cut->response) {\n\t\t*reply = cut->response;\n\t\treturn 0;\n\t}\n'
+LOCK = '\tif (!try) {\n\t\tmutex_lock(&session->retirement);\n'
 LOOP = ('\tfor (index = 0; index < nr_families && !err; index++)\n'
         '\t\terr = hfs_view_retire_family(&round, view->retiring[index]);\n')
 ROUND_END = '\thfs_retirement_unlock(session);\n\thfs_view_put(view);\n\treturn err ?:'
@@ -135,11 +139,27 @@ MUTANTS = (
      FAULT + '\tif (err == -ETIMEDOUT)\n\t\tgoto unlock;\n'),
     # zx4: the same shapes in other spellings.
     ('assertion after the send', ONE_SENDER, 'hfs_lease.c',
-     ASSERT + '\tif (cut && cut->response) {\n\t\t*reply = cut->response;\n\t\treturn 0;\n\t}\n',
-     '\tif (cut && cut->response) {\n\t\t*reply = cut->response;\n\t\treturn 0;\n\t}\n'
-     '\terr = 0;\n' + ASSERT),
+     ASSERT + CACHED, CACHED + '\terr = 0;\n' + ASSERT),
     ('second caller of hfs_view_retire_send, spaced', ONLY_CALLER, 'hfs_lease.c', WRAPPER,
      SECOND_SENDER % 'hfs_view_retire_send (session, NULL, payload, reply)' + WRAPPER),
+    # zx4 review 1: a plain statement before the assertion. The first is the
+    # send itself, so the assertion would run after it.
+    ('send before the assertion', ONE_SENDER, 'hfs_lease.c',
+     ASSERT + CACHED + '\terr = hfs_control(session, "VIEW_RETIRE", '
+     'cut ? &cut->payload : payload, true, reply);\n',
+     '\terr = hfs_control(session, "VIEW_RETIRE", payload, true, reply);\n' + ASSERT),
+    ('helper call before the assertion', ONE_SENDER, 'hfs_lease.c', ASSERT,
+     '\tzx4_helper(session);\n' + ASSERT),
+    ('assignment before the assertion', ONE_SENDER, 'hfs_lease.c', ASSERT,
+     '\terr = 0;\n' + ASSERT),
+    ('call in a declaration before the assertion', ONE_SENDER, 'hfs_lease.c', ASSERT,
+     '\tint early = zx4_helper(session);\n\n' + ASSERT + '\t(void)early;\n'),
+    ('goto unlock after hfs_transport, with a tab', BLOCKS, 'hfs_session.c', SENT,
+     SENT + '\tif (err == -ETIMEDOUT)\n\t\tgoto\tunlock;\n'),
+    ('the lock only in a // comment', HELD, 'hfs_lease.c', LOCK,
+     '\tif (!try) {\n\t\t; // mutex_lock(&session->retirement);\n'),
+    # Not a pin of the tightening: the rx4 check refused this one already
+    # (the blocking text itself changes).
     ('the blocking skipped by a condition', BLOCKS, 'hfs_session.c',
      '\tif (allocate)\n\t\tWRITE_ONCE(session->allocation_uncertain, true);\n' + BLOCK,
      '\tif (err == -ETIMEDOUT)\n\t\t;\n\telse if (allocate)\n'
@@ -167,8 +187,53 @@ HARMLESS = (
      FAULT + '\tpr_debug("hfs: control fault %d\\n", err);\n'),
     ('another lock taken in the round', 'hfs_lease.c', LOOP,
      LOOP + '\tmutex_lock(&session->lock);\n\tmutex_unlock(&session->lock);\n'),
+    ('debug code under #ifdef before the blocking', 'hfs_session.c', FAULT,
+     FAULT + '#ifdef DEBUG\n\tif (err == -ETIMEDOUT)\n\t\tpr_debug("hfs: timeout\\n");\n#endif\n'),
     ('a declaration before the assertion', 'hfs_lease.c', ASSERT,
      '\tu32 unused = 0;\n\n' + ASSERT + '\t(void)unused;\n'),
+    # zx4 review 1.
+    ('a braced initializer before the assertion', 'hfs_lease.c', ASSERT,
+     '\tstruct hfs_buf none = { 0 };\n\n' + ASSERT + '\t(void)none;\n'),
+    ('a // comment naming the mutex in the round', 'hfs_lease.c', LOOP,
+     '\t// every family is offered under session->retirement.\n' + LOOP),
+    ('a comment after the fault label', 'hfs_session.c', FAULT,
+     FAULT.replace('fault:\n', 'fault: /* uncertain from here */\n')),
+)
+
+WHOLE_BLOCK = '\tif (allocate)\n\t\tWRITE_ONCE(session->allocation_uncertain, true);\n' + BLOCK
+
+# (name, message, file, old, new): zx4 review 1. These leave P-G alone and
+# are refused all the same, because the check compares text and does not
+# understand it. They are pinned so that the README's list of them stays
+# true; whoever makes such an edit must adapt the check, not work around it.
+TRIPPED = (
+    ('a second release on an early error path of the round', HELD, 'hfs_lease.c', LOOP,
+     '\tif (!nr_families) {\n\t\thfs_retirement_unlock(session);\n'
+     '\t\thfs_view_put(view);\n\t\treturn -EAGAIN;\n\t}\n' + LOOP),
+    ('a second assertion, in the round', HELD, 'hfs_lease.c', LOOP,
+     '\tlockdep_assert_held(&session->retirement);\n' + LOOP),
+    ('an argument check before the assertion', ONE_SENDER, 'hfs_lease.c', ASSERT,
+     '\tif (!reply)\n\t\treturn -EINVAL;\n' + ASSERT),
+    ('a declaration with sizeof before the assertion', ONE_SENDER, 'hfs_lease.c', ASSERT,
+     '\tsize_t size = sizeof(*cut);\n\n' + ASSERT + '\t(void)size;\n'),
+    ('braces around the blocking branches', BLOCKS, 'hfs_session.c', WHOLE_BLOCK,
+     '\tif (allocate) {\n\t\tWRITE_ONCE(session->allocation_uncertain, true);\n\t} else {\n'
+     '\t\thfs_session_block(session, "uncertain control result", operation, err);\n\t}\n'),
+    ('a comment inside the blocking branches', BLOCKS, 'hfs_session.c', BLOCK,
+     '\telse\n\t\t/* every operation but ALLOCATE */\n'
+     '\t\thfs_session_block(session, "uncertain control result", operation, err);\n'),
+    ('a reworded block reason', BLOCKS, 'hfs_session.c', BLOCK,
+     BLOCK.replace('uncertain control result', 'control result unknown')),
+    ('debug code with a return before the blocking', BLOCKS, 'hfs_session.c', FAULT,
+     FAULT + '#ifdef DEBUG\n\tif (!slot)\n\t\treturn -EIO;\n#endif\n'),
+)
+
+# (name, file, old, new): zx4 review 1. These break P-G and the check
+# ACCEPTS them: it does not follow data flow. Pinned so that the README's
+# "does not see" list is a tested statement, not a guess.
+UNSEEN = (
+    ('timeout takes the ALLOCATE branch, which does not block', 'hfs_session.c', FAULT,
+     FAULT + '\tif (err == -ETIMEDOUT)\n\t\tallocate = true;\n'),
 )
 
 
@@ -184,20 +249,27 @@ class RetirePreconditionTests(unittest.TestCase):
         self.check(self.sources)
 
     def test_mutants_are_refused(self):
-        for name, message, file, old, new in MUTANTS:
+        for name, message, file, old, new in MUTANTS + TRIPPED:
             with self.subTest(mutant=name):
                 mutant = edit(self.sources, file, old, new)
                 with self.assertRaises(ValueError) as caught:
                     self.check(mutant)
                 self.assertTrue(str(caught.exception).startswith(message), caught.exception)
+                # zx4 review 1: every refusal says where the cases are pinned.
+                self.assertIn('test_retire_precondition.py', str(caught.exception))
 
     def test_harmless_edits_pass(self):
         for name, file, old, new in HARMLESS:
             with self.subTest(edit=name):
                 self.check(edit(self.sources, file, old, new))
 
+    def test_unseen_mutants_are_accepted(self):
+        for name, file, old, new in UNSEEN:
+            with self.subTest(unseen=name):
+                self.check(edit(self.sources, file, old, new))
+
     def test_mutants_and_edits_have_distinct_names(self):
-        names = [m[0] for m in MUTANTS] + [h[0] for h in HARMLESS]
+        names = [m[0] for m in MUTANTS + TRIPPED] + [h[0] for h in HARMLESS]
         self.assertEqual(len(names), len(set(names)))
 
 

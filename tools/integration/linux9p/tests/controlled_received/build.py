@@ -70,8 +70,49 @@ def only_caller(text, callee, caller):
     call = r'\b' + callee + r'\s*\('
     calls = len(re.findall(call, text)) - 1  # its definition
     if calls < 1 or len(re.findall(call, body)) != calls:
-        raise ValueError(f'P-G: {callee} must be called only by {caller}')
+        raise ValueError(f'P-G: {callee} must be called only by {caller}' + RETIRE_HELP)
     return body
+
+
+# zx4 review 1: appended to every refusal. Some harmless edits trip this
+# text check too, so the message says where the pinned cases are.
+RETIRE_HELP = (' (text check of the production source; for what it refuses and which '
+               'harmless edits trip it, see tools/integration/linux9p/'
+               'test_retire_precondition.py and the README section "The P-G text check '
+               'has a test (zx4)")')
+
+
+def code_only(text):
+    """C text without comments, both /* */ and // (zx4 review 1: a commented
+    out mutex_lock must not count as the lock). String and character
+    literals are kept whole, so a // inside one is not taken for a comment."""
+    token = r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+    return re.sub(token, lambda item: '' if item.group().startswith('/') else item.group(),
+                  text, flags=re.S)
+
+
+def declarations_only(head):
+    """Whether head (the text before the assertion) only declares variables.
+
+    zx4 review 1: a statement before the assertion could be the send itself
+    or a helper that sends, so none is allowed. A declaration here is a
+    statement without a parenthesis (so without a call, also in its
+    initializer) whose text before any = names a type and a variable and
+    is no control-flow statement or member access. `int a = 0;` and
+    `struct hfs_buf b = { 0 };` pass. `err = 0;`, `f(x);`, `int a = f(x);`
+    and `*reply = NULL;` do not, and neither does a declaration that needs
+    a parenthesis (sizeof, __attribute__, a function pointer).
+    """
+    if not head:
+        return True
+    if not head.endswith(';') or head.count('{') != head.count('}'):
+        return False
+    for statement in head[:-1].split(';'):
+        left = statement.split('=', 1)[0]
+        if '(' in statement or len(re.findall(r'[A-Za-z_]\w*', left)) < 2 or \
+                re.search(r'->|\.|\b(?:if|else|for|while|do|switch|return|goto)\b', left):
+            return False
+    return True
 
 
 def squeeze(text):
@@ -86,10 +127,11 @@ RETIREMENT = r'->\s*retirement\b'
 def retire_sender(sources, send):
     """P-G point 1: one sender of VIEW_RETIRE, which asserts the mutex.
 
-    zx4: the assertion must be the first statement of hfs_view_retire_send,
-    after declarations only, so it cannot sit under a condition or after
-    the send; it is the function's only use of the mutex; and no source
-    redefines lockdep_assert_held.
+    zx4: the assertion must be the first statement of hfs_view_retire_send:
+    only declarations without a call may precede it (declarations_only), so
+    it cannot sit under a condition, after the send or after a helper call.
+    It is the function's only use of the mutex, and no source redefines
+    lockdep_assert_held.
     """
     named = (r'\b(?:hfs_control|hfs_control_flagged|hfs_control_request|hfs_view_exchange)'
              r'\s*\([^;]*"VIEW_RETIRE"')
@@ -98,12 +140,11 @@ def retire_sender(sources, send):
     head = send[send.index('{') + 1:asserted.start()].strip() if asserted else '{'
     if sum(len(re.findall(named, text)) for text in sources.values()) != 1 or \
             len(re.findall(named, send)) != 1 or \
-            re.search(r'[{}]|\b(?:if|else|for|while|do|switch|return|goto)\b', head) or \
-            (head and not head.endswith(';')) or len(re.findall(RETIREMENT, send)) != 1 or \
+            not declarations_only(head) or len(re.findall(RETIREMENT, send)) != 1 or \
             any(re.search(r'#\s*(?:define|undef)\s+lockdep_assert_held\b', text)
                 for text in sources.values()):
         raise ValueError('P-G: VIEW_RETIRE must be sent only by hfs_view_retire_send, '
-                         'which asserts session->retirement')
+                         'which asserts session->retirement first' + RETIRE_HELP)
 
 
 def retire_holder(lease):
@@ -125,7 +166,7 @@ def retire_holder(lease):
             len(re.findall(RETIREMENT, mode)) != 2 or \
             re.search(RETIREMENT + r'|\bhfs_retirement_unlock\b', family):
         raise ValueError('P-G: hfs_view_retire_mode must hold session->retirement across '
-                         'every hfs_view_retire_family call')
+                         'every hfs_view_retire_family call' + RETIRE_HELP)
 
 
 def retire_blocks(session):
@@ -135,23 +176,31 @@ def retire_blocks(session):
     label and it there is no goto or return, no label, no open brace or
     unfinished statement (an if or else that would make it conditional),
     and no preprocessor conditional left open or switched by #else/#elif.
+    Data flow is not followed: `allocate = true;` there would pass.
     """
+    refusal = ValueError('P-G: a VIEW_RETIRE that was sent and not answered must block '
+                         'the session before hfs_control_request returns' + RETIRE_HELP)
     request = function(session, 'hfs_control_request')
-    sent, fault = request.index('err = hfs_transport('), request.index('\nfault:\n')
-    path = request[fault + len('\nfault:\n'):request.index('\nunlock:\n')]
+    sent = request.find('err = hfs_transport(')
+    # zx4 review 1: a label may be followed by blanks (a stripped comment).
+    label, end = (re.search(r'^fault:[ \t]*$', request, re.M),
+                  re.search(r'^unlock:[ \t]*$', request, re.M))
+    if sent < 0 or not label or not end or not sent < label.start() < end.start():
+        raise refusal
+    fault, path = label.start(), request[label.end():end.start()]
     blocks = ('\tif (allocate)\n\t\tWRITE_ONCE(session->allocation_uncertain, true);\n'
               '\telse\n\t\thfs_session_block(session, "uncertain control result", operation, err);\n')
     before = path[:max(path.find(blocks), 0)]
     directives = re.findall(r'^[ \t]*#[ \t]*(\w+)', before, re.M)
     code = re.sub(r'^[ \t]*#.*$', '', before, flags=re.M).strip()
     if re.findall(r'\breturn\b[^;]*;', request[sent:fault]) != ['return 0;'] or \
-            re.search(r'\bgoto (?!fault;)', request[sent:fault]) or blocks not in path or \
+            re.search(r'\bgoto\s+(?!\s*fault\s*;)', request[sent:fault]) or \
+            blocks not in path or \
             re.search(r'\b(?:goto|return)\b|^\w+:', code, re.M) or \
             code.count('{') != code.count('}') or (code and code[-1] not in ';}') or \
             {'else', 'elif'} & set(directives) or \
             sum(name in ('if', 'ifdef', 'ifndef') for name in directives) != directives.count('endif'):
-        raise ValueError('P-G: a VIEW_RETIRE that was sent and not answered must block '
-                         'the session before hfs_control_request returns')
+        raise refusal
 
 
 def retire_precondition(sources):
@@ -181,12 +230,12 @@ def retire_precondition(sources):
 
     zx4: it is a text check of these three shapes, not a proof. It does not
     follow calls (a helper that releases the mutex, or sends through a
-    function pointer), macros that hide a name, or an operation name built
-    at run time. test_retire_precondition.py (linux9p) runs it on the
+    function pointer), data flow (a changed `allocate` in the fault path),
+    macros that hide a name, or an operation name built at run time. test_retire_precondition.py (linux9p) runs it on the
     series' text and pins what it refuses and what it still accepts.
     """
     # Comments name these functions too; only code counts.
-    sources = {name: re.sub(r'/\*.*?\*/', '', text, flags=re.S) for name, text in sources.items()}
+    sources = {name: code_only(text) for name, text in sources.items()}
     lease = sources['hfs_lease.c']
     retire_sender(sources, function(lease, 'hfs_view_retire_send'))
     retire_holder(lease)

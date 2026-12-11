@@ -6534,13 +6534,17 @@ tree or compiler). The test takes the production text from the patch
 series (the `fs/9p/hfs*` files are new files there, one hunk each) and
 compares each file with its digest in `source.json` first.
 - The unchanged text passes.
-- 18 mutants are refused, each with the message of its point: rx4's ten,
-  the four from the review, and four more of the same kind.
-- 7 edits that leave P-G alone still pass: a comment that names every
-  function and string, an unrelated function, a header that names
-  `"VIEW_RETIRE"`, a comment or a plain statement in the fault path before
-  the blocking, another lock taken in the round, a declaration before the
-  assertion.
+- 24 mutants are refused, each with the message of its point: rx4's ten,
+  the four from the review, four more of the same kind, and six from
+  review round 1 of zx4.
+- 11 edits that leave P-G alone still pass: a comment that names every
+  function and string (`/* */` or `//`), an unrelated function, a header
+  that names `"VIEW_RETIRE"`, a comment, a plain statement or `#ifdef`
+  debug code without a `goto` or `return` in the fault path before the
+  blocking, a comment after the `fault:` label, another lock taken in the
+  round, and a declaration before the assertion, also with a braced
+  initializer (`= { 0 }`).
+- 8 harmless edits are refused all the same (list `TRIPPED`), see below.
 
 **Red first.** With the rx4 check, seven mutants were not refused
 (`ValueError not raised`): the review's four and three of the new ones. The
@@ -6551,18 +6555,59 @@ check was then tightened (it is split into `retire_sender`,
 |---|---|
 | (a) a second `hfs_view_retire_family` call after `hfs_retirement_unlock` | every call in the round, not only the first, must lie between the lock and the release |
 | (b) `mutex_unlock( &session->retirement )` and a relock around the call | spacing is ignored; the round may name the mutex only in its `mutex_lock` and its `mutex_trylock` |
-| (c) `if (0) lockdep_assert_held(...)` | the assertion must be the first statement of `hfs_view_retire_send`, after declarations only |
+| (c) `if (0) lockdep_assert_held(...)` | the assertion must be the first statement of `hfs_view_retire_send`; only declarations without a parenthesis may precede it (see round 1 below) |
 | (d) `if (err == -ETIMEDOUT) goto unlock;` right after `fault:` | between `fault:` and the blocking statement there may be no `goto`, `return` or label, no open brace or unfinished `if`/`else`, and no open or switched preprocessor conditional |
 | the assertion moved after the send | as (c) |
 | a second caller written `hfs_view_retire_send (` | calls are counted with optional white space |
 | `#if 0` around the blocking statement | as (d) |
 
-All four review mutants are refused; none had to be left out.
+All four review mutants are refused; none had to be left out. The mutant
+"the blocking skipped by a condition" in the test was refused by the rx4
+check already (the blocking text itself changes), so it does not pin the
+tightening.
+
+**Review round 1 of zx4.** The first version claimed "after declarations
+only" and did not check it: any plain statement ending in `;` could
+precede the assertion, so the send itself could. Red first (`ValueError not
+raised`), now refused:
+
+| Mutant | Refused now because |
+|---|---|
+| the `hfs_control(... "VIEW_RETIRE" ...)` line before the assertion | before the assertion only declarations may stand: statements without a parenthesis whose text before any `=` names a type and a variable |
+| a helper call before the assertion | the same |
+| `err = 0;` before the assertion | the same (one name before the `=`: an assignment) |
+| `int early = helper(session);` before the assertion | the same (a call in the initializer) |
+| `goto<TAB>unlock;` between `hfs_transport` and `fault:` | any white space after `goto` |
+| `; // mutex_lock(&session->retirement);` as the round's lock | `//` comments are stripped like `/* */` ones (string literals are kept whole) |
+
+Two harmless edits were refused before and pass now: a braced initializer
+before the assertion, and a comment after the `fault:` label (it used to
+end in a bare `substring not found`; a missing label now gives the P-G
+message). A `//` comment that names `session->retirement` in the round
+passes too.
+
+**Harmless edits the check refuses.** It compares text and does not
+understand it. Every refusal message therefore ends with a pointer to the
+test and to this section. Pinned in the test as `TRIPPED`:
+- a second `hfs_retirement_unlock` on an early error path of the round;
+- a second `lockdep_assert_held(&session->retirement)`, in the round;
+- an argument check (`if (!reply) return -EINVAL;`) before the assertion;
+- a declaration that needs a parenthesis before the assertion (`sizeof`,
+  `__attribute__`, a function pointer);
+- braces around the blocking `if`/`else`, or a comment inside it;
+- a reworded block reason string;
+- debug code with a `return` or `goto` before the blocking statement, also
+  under `#ifdef`.
+
+Whoever needs one of these adapts the check and its test in the same
+change.
 
 **What the check still does not see.** It is a text check of three shapes,
 not a proof. It does not follow calls (a helper that releases the mutex, a
 send through a function pointer), macros that hide a name, or an operation
-name built at run time. The rx4 section said it "refuses to build the
+name built at run time. It does not follow data flow either: `if (err ==
+-ETIMEDOUT) allocate = true;` after `fault:` makes the timeout take the
+ALLOCATE branch, which does not block, and the check accepts it. The rx4 section said it "refuses to build the
 consumer when one changed"; that was stronger than the truth and now names
 the test instead. The run-time assertion covers a released mutex only in
 the `controlled_received` scenarios that send a VIEW_RETIRE.
@@ -6592,8 +6637,11 @@ not refused -EPROTO, stored 92`. Reverted.
 unchanged series the committed tests fail at compile time.
 
 **Proof**, on a tree prepared from the regenerated series:
-- `test_retire_precondition.py` (4 tests), `test_build.py` (31) and
-  `test_sweep.py` (25) pass.
+- `test_retire_precondition.py` (5 tests after review round 1),
+  `test_build.py` (31) and `test_sweep.py` (25) pass.
+- After review round 1 (only the check, its test and this text changed, not
+  the series): the three Python tests and `controlled_received --scenario
+  dirty` pass again; the other lines below are from before that round.
 - `build.py --module-objects`: both passes complete, no `warning:` line in
   either object log.
 - `mount_hello --sanitize` (31 cases, 0 failures) and `capture` pass.
