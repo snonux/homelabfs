@@ -1128,7 +1128,8 @@ Order matters; each step needs the previous one confirmed.
    before writing `restore.intent.json` or unmounting anything, as it does
    when the listing fails. Each kind of difference gets its own advice,
    rows joined by ` | `, kinds joined by `; ` when mixed, and every refusal
-   ends `; nothing dispatched` (task 4y4):
+   of a mount difference ends `; nothing dispatched` (task 4y4; a failed
+   listing refuses with the command's own error):
    - extra row: `mount not in the normal baseline still listed: <row> | <row>;
      unmount it normally first (never forced), then rerun restore`;
    - missing baseline row: `missing baseline row: <row>; a mount of the
