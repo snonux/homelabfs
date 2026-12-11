@@ -205,8 +205,10 @@ func (c *Controller) retirementBlocked(scope guestbridge.Context, r retirement, 
 
 // protectRetirement advances the family floor, replaces the family's latest
 // receipt, recycles what the new floor retired and saves all of it in one
-// protected write. A crash before the write keeps the old floor, receipt and
-// rows, and a replay of this exact request then retires them again.
+// protected write. In live mode that write also names fk as the session's
+// LastRetire (task vv4, recordLastRetire). A crash before the write keeps the
+// old floor, receipt and rows, and a replay of this exact request then
+// retires them again.
 func (c *Controller) protectRetirement(scope guestbridge.Context, r retirement, fk, receiptKey string) (json.RawMessage, error) {
 	f := c.state.Families[fk]
 	f.Floor = r.Through
@@ -224,6 +226,7 @@ func (c *Controller) protectRetirement(scope guestbridge.Context, r retirement, 
 	f.Receipt = receiptKey
 	c.state.Families[fk] = f
 	c.state.Retirements[receiptKey] = reply
+	c.recordLastRetire(scope.Session, fk)
 	c.compact()
 	if err = c.save(); err != nil {
 		return nil, err

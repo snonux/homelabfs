@@ -515,6 +515,20 @@ family costs 1393 ledger bytes (row and receipt), 5.7 MB per session at the
 bound. The `LedgerBytes` floor has no term for them yet; that is an open
 decision (see `family_bound.go` and `internal/runtimeprep/README.md`).
 
+Live families (task vv4, step S2 of `docs/design/vv4-family-retirement.md`).
+An optional signed `Bounds.LiveFamilies` (omitempty: every enrollment
+without it keeps its bytes, hashes and ledger) selects live mode. It must be
+0 or within [2, `MaxLiveFamilies`] = [2, 4095], and in live mode the
+`LedgerBytes` floor gains `domains × (LiveFamilies + 1) × (FamilyRowBytes +
+SealRowBytes)` (1536 + 1280 bytes: a row with its receipt, and its copy in a
+terminal seal snapshot). In live mode family and lease rows record their
+guest process (`Process`), the ledger records per session the family of its
+latest protected RETIRED VIEW_RETIRE (`LastRetire`), reopen checks those
+rows (fenced sessions exempt from the `Process` checks), and the family
+bound counts rows present against `LiveFamilies + 1`. Nothing drops rows
+yet (that is step S3), so a live session stops at that bound. No spec
+enrollment sets the field yet.
+
 Stalled recall participants (`participant_fence.go`, task 0a4 after zq3-r11
 R11-2). A recall waits for the exact ACKs of every participant and had no
 deadline: a guest session whose view worker stopped (it got STALE and

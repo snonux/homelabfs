@@ -41,6 +41,13 @@ type Bounds struct {
 	Tickets, ControlTickets, Reservations, Identities, Sources int
 	SourceBytes                                                int64
 	LedgerBytes                                                int
+	// LiveFamilies bounds the view ticket families a session's guest holds
+	// at once (the host keeps at most LiveFamilies + 1 rows) and turns on
+	// live mode (task vv4, family_bound.go). 0 is legacy mode: the lifetime
+	// bound MaxSessionFamilies. omitempty keeps every enrollment without it
+	// byte-identical, so its signatures, enrollment hash, profile hash and
+	// ledger stay valid.
+	LiveFamilies int `json:",omitempty"`
 }
 
 // TicketFamily is one signed monotone ticket identity lane.
@@ -219,6 +226,12 @@ type ledger struct {
 	// retirement (fenced_retirement.go, task fh4) keeps the row as a
 	// tombstone, so the ledger stays at that schema for good.
 	Fenced map[string]fencedSession `json:",omitempty"`
+	// LastRetire names, per session, the family key of the session's latest
+	// VIEW_RETIRE that protected a RETIRED floor (task vv4, protectRetirement).
+	// The family retirement of a later step never drops that family, so its
+	// receipt outlives the bridge's re-checks of the reply. Written only in
+	// live mode; omitempty keeps a legacy ledger byte-identical.
+	LastRetire map[string]string `json:",omitempty"`
 }
 
 // family is one ticket family's permanent counters: High is the highest
@@ -234,6 +247,10 @@ type family struct {
 	High, Floor uint64
 	Scope       *guestbridge.Context `json:",omitempty"`
 	Receipt     string               `json:",omitempty"`
+	// Process is the guest process id (Credentials.Process) of the family's
+	// credentials (task vv4), set by admitNew when it creates the row. Written
+	// only in live mode; omitempty keeps a legacy row byte-identical.
+	Process string `json:",omitempty"`
 }
 
 // lineageFence is where a lease lineage was minted: a lineage includes its
@@ -285,6 +302,11 @@ type leaseState struct {
 	Sharers       int  `json:",omitempty"`
 	Targeted      bool `json:",omitempty"`
 	Advance       bool `json:",omitempty"`
+	// Process is the guest process of the lease's credentials (task vv4):
+	// the lease names only their hash. Set by grantLease and carried to the
+	// next revision by renewLease; sharers have the same credentials. Written
+	// only in live mode; omitempty keeps a legacy lease row byte-identical.
+	Process string `json:",omitempty"`
 }
 type reservationState struct {
 	ClosureReply json.RawMessage
@@ -397,12 +419,7 @@ func New(ctx context.Context, c Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{config: c, db: db, file: actualFile, now: c.Clock, enrollmentHash: hash(raw), profileHash: digest(struct {
-		Domains  []controlledvalidation.Enrollment
-		Bounds   Bounds
-		Families []TicketFamilies
-		PageSize uint64
-	}{e.Domains, e.Bounds, e.TicketFamilies, e.PageSize})}
+	controller := &Controller{config: c, db: db, file: actualFile, now: c.Clock, enrollmentHash: hash(raw), profileHash: profileDigest(e)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -667,11 +684,27 @@ func (c *Controller) fail(name string) error {
 // validBounds checks every signed capacity. Sources must lie in
 // [MinSources(domains), MaxSources] (source_floor.go); the ledger preowns
 // three complete copies of each source plus fixed per-reservation, ticket and
-// identity bytes. The floor has no term for the family rows yet, although
-// their number is bounded since task uv4: adding it is an open decision
-// (family_bound.go), so families still use the slack above this floor.
+// identity bytes. In legacy mode the floor has no term for the family rows,
+// although their number is bounded since task uv4: adding it is an open
+// decision (family_bound.go), so families use the slack above this floor. In
+// live mode (task vv4) LiveFamilies must be within [2, MaxLiveFamilies] and
+// the floor gains LiveFamiliesLedgerBytes: the rows a session can hold and
+// their terminal seal copies.
 func validBounds(b Bounds, domains int) bool {
-	return b.Tickets > 0 && b.Tickets <= 65536 && b.ControlTickets >= 4 && b.ControlTickets <= 16384 && b.Reservations > 0 && b.Reservations <= 64 && b.Identities >= b.Tickets+b.ControlTickets && b.Identities <= 65536 && CheckSourceFloor(b, domains) == nil && b.SourceBytes >= 4096 && b.SourceBytes <= 16<<20 && b.LedgerBytes >= b.Reservations*(128<<10)+int(b.SourceBytes)*b.Sources*3+(b.Tickets+b.ControlTickets)*(128<<10)+b.Identities*(32<<10) && b.LedgerBytes <= 512<<20 && b.WorkBytes > 0 && b.WorkBytes <= 2<<30
+	floor := int64(b.Reservations*(128<<10)+int(b.SourceBytes)*b.Sources*3+(b.Tickets+b.ControlTickets)*(128<<10)+b.Identities*(32<<10)) + LiveFamiliesLedgerBytes(b, domains)
+	return b.Tickets > 0 && b.Tickets <= 65536 && b.ControlTickets >= 4 && b.ControlTickets <= 16384 && b.Reservations > 0 && b.Reservations <= 64 && b.Identities >= b.Tickets+b.ControlTickets && b.Identities <= 65536 && CheckSourceFloor(b, domains) == nil && b.SourceBytes >= 4096 && b.SourceBytes <= 16<<20 && b.LedgerBytes <= 512<<20 && b.WorkBytes > 0 && b.WorkBytes <= 2<<30 && ValidLiveFamilies(b.LiveFamilies) && int64(b.LedgerBytes) >= floor
+}
+
+// profileDigest is the controller's profile hash of enrollment e (the
+// ProfileHash of every LocalViewCut). Bounds.LiveFamilies is omitempty, so a
+// legacy enrollment keeps the digest it had before task vv4.
+func profileDigest(e Enrollment) string {
+	return digest(struct {
+		Domains  []controlledvalidation.Enrollment
+		Bounds   Bounds
+		Families []TicketFamilies
+		PageSize uint64
+	}{e.Domains, e.Bounds, e.TicketFamilies, e.PageSize})
 }
 
 func privateDirectory(path string) error {
@@ -830,9 +863,13 @@ func sameSource(a, b fsservice.ControlledViewSource) bool {
 // validateLedger checks a ledger's rows against the signed bounds before it
 // is served.
 //
-// It does not check the families of a session against MaxSessionFamilies
-// (task uv4), on purpose. A ledger written before uv4 may hold more: the
-// host did not count, and only the guest's own cap limited the rows.
+// In live mode (Bounds.LiveFamilies, task vv4) validLiveLedger adds the
+// live checks, among them the rows per session against LiveFamilies + 1.
+//
+// In legacy mode it does not check the families of a session against
+// MaxSessionFamilies (task uv4), on purpose. A ledger written before uv4 may
+// hold more: the host did not count, and only the guest's own cap limited
+// the rows.
 // Refusing it here would end every domain of the volume for
 // good, since no operation deletes a family row. Keeping it open costs
 // nothing: admitNew gives such a session no further family, and the ledger
@@ -883,7 +920,7 @@ func (c *Controller) validateLedger() error {
 			return fsapi.Stale
 		}
 	}
-	return nil
+	return c.validLiveLedger()
 }
 
 // newUUID allocates a recall or reservation provenance UUID that no retained

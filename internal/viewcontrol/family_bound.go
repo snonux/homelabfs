@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
 // The host's bound on ticket families (task uv4).
@@ -23,7 +24,7 @@ import (
 //     without a row is BLOCKED (the bridge's schema wants through >= 1 and
 //     the family's High is 0), and QUERY/CANCEL need an existing ticket.
 //
-// Open decision, not done in uv4: a family term in validBounds' LedgerBytes
+// Open decision for legacy mode, not done in uv4: a family term in validBounds' LedgerBytes
 // floor (domains x MaxSessionFamilies x FamilyRowBytes). The bound caps the
 // rows at 5.7 MB per session, but the floor does not reserve them, so a
 // ledger with little slack can still exceed LedgerBytes at save() before a
@@ -35,11 +36,32 @@ import (
 // to be regenerated, and every test rig's Bounds raised (enforcing the term
 // failed 202 tests in four packages). See internal/runtimeprep/README.md.
 //
-// The bound is a constant, not a Bounds field: the guest's enrollment
-// decoder accepts exactly the eight Bounds fields (hfs_go_bounds, patch
-// 0005), and a ninth would change every signed enrollment and need a guest
-// rebuild. It counts per session, like the guest's cap, and like it counts
-// families ever created: rows are never deleted.
+// In legacy mode (Bounds.LiveFamilies == 0) the bound is the constant
+// MaxSessionFamilies. It counts per session, like the guest's cap, and like
+// it counts families ever created: rows are never deleted. It is a constant
+// because the old guest's enrollment decoder accepts exactly eight Bounds
+// fields (hfs_go_bounds, patch 0005).
+//
+// Live mode (task vv4, docs/design/vv4-family-retirement.md) is the ninth,
+// optional field Bounds.LiveFamilies. With omitempty it changes only the
+// enrollments that set it: every enrollment without it keeps its signed
+// bytes, enrollment hash, profile hash and ledger. An old guest refuses an
+// enrollment that sets it, and an old host fails its operator signature
+// (the decoded bytes lack the field), so neither serves it by mistake. In
+// live mode:
+//
+//   - familyRoom counts the rows present against LiveFamilies + 1 (the
+//     guest counts places to LiveFamilies; the + 1 is the family of the
+//     session's latest protected VIEW_RETIRE, ledger.LastRetire, which the
+//     later sweep never drops);
+//   - admitNew writes family.Process, grantLease and renewLease write
+//     leaseState.Process, protectRetirement writes LastRetire;
+//   - validateLedger runs validLiveLedger;
+//   - validBounds adds liveFamiliesBytes to the LedgerBytes floor, so the
+//     rows a session can hold and their terminal seal copies are reserved.
+//
+// Step S2 drops nothing yet (the sweep of exited processes is step S3), so
+// until then a live session simply stops at LiveFamilies + 1 rows.
 //
 // The bound counts single families, not pairs. A guest that ignores its own
 // cap can therefore get an acquisition family as the last one and then have
@@ -62,21 +84,88 @@ const MaxSessionFamilies = 4096
 // row. The encoded pair is 1393 bytes with the largest counters; every scope
 // field is a UUID or a SHA-256, so it does not get longer
 // (TestFamilyRowBytesCoverTheEncodedRow measures it). 1536 makes a session's
-// families 6 MiB. Nothing enforces it yet (see the open decision above).
+// families 6 MiB. With live mode's family.Process the pair measures 1442.
+// Legacy mode does not reserve it (see the open decision above); live mode
+// does (liveFamiliesBytes).
 const FamilyRowBytes = 1536
 
-// ErrFamilyBound refuses the first ticket of a family beyond
-// MaxSessionFamilies. It wraps fsapi.NoSpace, the code of the controller's
+// MaxLiveFamilies is the largest Bounds.LiveFamilies (design 3.8): the host
+// keeps at most LiveFamilies + 1 rows, which stays within the guest's
+// compile-time HFS_VIEW_FAMILIES_MAX.
+const MaxLiveFamilies = MaxSessionFamilies - 1
+
+// SealRowBytes is the LedgerBytes share to plan for one family row's copy in
+// a terminal seal snapshot (SealTerminal copies every row of the scope into
+// ledger.Terminal while the real rows stay). The copy with the largest
+// counters, a Process and its key measures 1245 bytes in the ledger
+// (TestFamilyRowBytesCoverTheEncodedRow; the design's 1168 left out the key).
+const SealRowBytes = 1280
+
+// ErrFamilyBound refuses the first ticket of a family beyond the session's
+// bound (MaxSessionFamilies, or LiveFamilies + 1 rows in live mode). It wraps fsapi.NoSpace, the code of the controller's
 // other capacity refusals (ticketCapacity); nothing was allocated or saved,
 // and every existing family of the session and every other session keeps
 // working.
-var ErrFamilyBound = fmt.Errorf("%w: session reached its %d view ticket families", fsapi.NoSpace, MaxSessionFamilies)
+var ErrFamilyBound = fmt.Errorf("%w: session reached its view ticket family bound", fsapi.NoSpace)
 
-// familyRoom reports whether session may create one more family. A row
-// written before task q64 names no owner until its next use and is not
-// counted; such a ledger holds no more of them than it had when q64 landed.
+// familyRoom reports whether session may create one more family: below
+// MaxSessionFamilies rows in legacy mode, below LiveFamilies + 1 rows present
+// in live mode. A row written before task q64 names no owner until its next
+// use and is not counted; such a ledger holds no more of them than it had
+// when q64 landed, and is always legacy (a live ledger is written by vv4 code
+// from its first byte, since a ledger is bound to its enrollment hash).
 func (c *Controller) familyRoom(session string) bool {
+	if l := c.liveFamilies(); l > 0 {
+		return c.sessionFamilies(session) < l+1
+	}
 	return c.sessionFamilies(session) < MaxSessionFamilies
+}
+
+// liveFamilies is the signed Bounds.LiveFamilies: 0 in legacy mode.
+func (c *Controller) liveFamilies() int {
+	return c.config.Authorization.Enrollment.Bounds.LiveFamilies
+}
+
+// liveProcess is what a new family or lease row records as its process: the
+// credentials' process in live mode, nothing in legacy mode, whose rows stay
+// byte-identical to the layout before vv4.
+func (c *Controller) liveProcess(credentials guestbridge.Credentials) string {
+	if c.liveFamilies() > 0 {
+		return credentials.Process
+	}
+	return ""
+}
+
+// ValidLiveFamilies reports whether l is a valid Bounds.LiveFamilies: 0
+// (legacy mode) or within [2, MaxLiveFamilies]. A live bound of 1 could not
+// hold a lease-taking process's two families.
+func ValidLiveFamilies(l int) bool {
+	return l == 0 || (l >= 2 && l <= MaxLiveFamilies)
+}
+
+// LiveFamiliesLedgerBytes is live mode's term of the LedgerBytes floor:
+// every domain's LiveFamilies + 1 rows with their receipts, plus each row's
+// copy in a terminal seal snapshot. It is 0 in legacy mode, whose floor
+// keeps no family term (the open decision above).
+func LiveFamiliesLedgerBytes(b Bounds, domains int) int64 {
+	if b.LiveFamilies <= 0 {
+		return 0
+	}
+	return int64(domains) * int64(b.LiveFamilies+1) * (FamilyRowBytes + SealRowBytes)
+}
+
+// recordLastRetire remembers, in live mode, fk as the family of session's
+// latest VIEW_RETIRE that protected a RETIRED floor (design 3.5, rule N).
+// protectRetirement calls it in the same protected write as the floor and
+// receipt; a BLOCKED answer is not saved and does not move it.
+func (c *Controller) recordLastRetire(session, fk string) {
+	if c.liveFamilies() == 0 {
+		return
+	}
+	if c.state.LastRetire == nil {
+		c.state.LastRetire = map[string]string{}
+	}
+	c.state.LastRetire[session] = fk
 }
 
 // sessionFamilies counts the family rows that name session as their owner.
@@ -88,4 +177,52 @@ func (c *Controller) sessionFamilies(session string) int {
 		}
 	}
 	return n
+}
+
+// validLiveLedger runs live mode's reopen checks (design 3.6); legacy mode
+// keeps today's rules. A live ledger is written by vv4 code from its first
+// byte, so a failed check can only be corruption and is refused Stale:
+//
+//   - every family row has a Process and a Scope, and every lease row a
+//     Process, except in a Fenced session: RetireFenced rewrites its rows as
+//     {High, Floor, Scope} and drops its leases (fenced_retirement.go);
+//   - no session holds more than LiveFamilies + 1 rows (familyRoom);
+//   - every Retirements key is the Receipt of a family row (the row and its
+//     latest receipt go together; validRecycling checks the other way);
+//   - every LastRetire value names a family row of that session.
+func (c *Controller) validLiveLedger() error {
+	s := c.state
+	l := c.liveFamilies()
+	if l == 0 {
+		return nil
+	}
+	rows, receipts := map[string]int{}, map[string]bool{}
+	for _, f := range s.Families {
+		if f.Scope == nil {
+			return fsapi.Stale
+		}
+		if _, fenced := s.Fenced[f.Scope.Session]; f.Process == "" && !fenced {
+			return fsapi.Stale
+		}
+		if rows[f.Scope.Session]++; rows[f.Scope.Session] > l+1 {
+			return fsapi.Stale
+		}
+		receipts[f.Receipt] = true
+	}
+	for _, lease := range s.Leases {
+		if _, fenced := s.Fenced[lease.Lease.Scope.Session]; lease.Process == "" && !fenced {
+			return fsapi.Stale
+		}
+	}
+	for key := range s.Retirements {
+		if !receipts[key] {
+			return fsapi.Stale
+		}
+	}
+	for session, fk := range s.LastRetire {
+		if f, ok := s.Families[fk]; !ok || f.Scope.Session != session {
+			return fsapi.Stale
+		}
+	}
+	return nil
 }
