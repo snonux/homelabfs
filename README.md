@@ -73,7 +73,9 @@ Last updated 2026-12-11.
   design that is being implemented step by step behind an opt-in bound:
   [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).
   Enabling it in the zq3 spec (step S6) awaits Paul's decision and a lab run.
-  Only its step S2 is implemented: the optional signed
+  Step S1 is done (the test rig runs further guest processes with real
+  credentials and pins today's end state; no product change). Of the product
+  steps only S2 is implemented: the optional signed
   `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
   and reopen checks, and the bound on rows present; no spec sets it, and
   nothing drops rows yet (S3) or counts live on the guest (S4).

@@ -61,7 +61,10 @@ type sourceRig struct {
 	credentials        guestbridge.Credentials
 	credentialCaptures []guestbridge.Credentials
 	// processes are the credential sets of further guest processes that the
-	// rig's attestor admits (admitProcesses, task ox4). All peers share it.
+	// rig's attestor admits (admitProcesses, task ox4). The root rig creates
+	// the set and hands the same pointer to every peer, so admitProcesses
+	// works on any of them; the one bridge attestor applies the set to every
+	// enrolled scope.
 	processes             *processCredentials
 	key                   ed25519.PrivateKey
 	cells, claims         uint64
@@ -413,6 +416,8 @@ func newSourceRigDomainsOwnedSupervisor(t *testing.T, protocol guestbridge.Proto
 	for _, peer := range r.peers {
 		peer.bridge, peer.controller, peer.facts, peer.admission, peer.installed = r.bridge, r.controller, r.facts, r.admission, r.installed
 		peer.observationFile = r.observationFile
+		// Without this a peer's admitProcesses would dereference nil.
+		peer.processes = r.processes
 		if hello {
 			_, _, err = peer.execute("HELLO", protocol)
 			require(t, err)
