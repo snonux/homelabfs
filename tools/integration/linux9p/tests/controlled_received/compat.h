@@ -24,7 +24,9 @@ struct file_system_type;
 static inline void sort(void *p,size_t n,size_t s,int (*cmp)(const void *,const void *),void *swap) { (void)swap;qsort(p,n,s,cmp); }
 typedef int8_t s8;
 typedef pthread_mutex_t spinlock_t;
-struct mutex { pthread_mutex_t native; };
+/* rx4: holder is the pthread that holds the mutex, 0 when free, so that the
+ * production lockdep_assert_held is a real check here (below). */
+struct mutex { pthread_mutex_t native; _Atomic unsigned long holder; };
 struct list_head { struct list_head *next, *prev; };
 struct kref { atomic_int refcount; };
 typedef struct { int unused; } wait_queue_head_t;
@@ -94,16 +96,24 @@ static inline void list_add_tail(struct list_head *p,struct list_head *h) { p->p
 static inline void list_del(struct list_head *p) { p->prev->next=p->next;p->next->prev=p->prev; }
 static inline void list_move_tail(struct list_head *p,struct list_head *h) { list_del(p);list_add_tail(p,h); }
 static inline void list_del_init(struct list_head *p) { list_del(p);INIT_LIST_HEAD(p); }
-#define DEFINE_MUTEX(name) struct mutex name = { PTHREAD_MUTEX_INITIALIZER }
-#define mutex_init(m) assert(!pthread_mutex_init(&(m)->native,NULL))
+#define DEFINE_MUTEX(name) struct mutex name = { PTHREAD_MUTEX_INITIALIZER, 0 }
+#define mutex_init(m) do { assert(!pthread_mutex_init(&(m)->native,NULL)); atomic_store(&(m)->holder,0); } while(0)
 /* 9n4: every mutex_lock passes the consumer's primitive boundary, which can
  * start a concurrent retirement round before the caller waits (BUSY_RETIRE). */
 extern void primitive_mutex_lock(struct mutex *);
 #define mutex_lock(m) primitive_mutex_lock(m)
+/* rx4 (vv4 S4, precondition P-G): every mutex records its holder while it is
+ * held (primitive_mutex_lock, mutex_trylock; cleared before the unlock), and
+ * lockdep_assert_held aborts unless the calling thread is that holder. The
+ * kernel compiles the assertion away without lockdep; here it runs on every
+ * VIEW_RETIRE of every scenario (hfs_view_retire_send: the sender holds
+ * session->retirement). */
+#define primitive_mutex_held(m) atomic_store(&(m)->holder,(unsigned long)pthread_self())
+#define lockdep_assert_held(m) assert(atomic_load(&(m)->holder)==(unsigned long)pthread_self())
 /* re4: hfs_view_retire_try. */
-#define mutex_trylock(m) (!pthread_mutex_trylock(&(m)->native))
+#define mutex_trylock(m) (!pthread_mutex_trylock(&(m)->native)&&(primitive_mutex_held(m),1))
 extern void primitive_after_mutex_unlock(struct mutex *);
-#define mutex_unlock(m) do { assert(!pthread_mutex_unlock(&(m)->native)); primitive_after_mutex_unlock(m); } while(0)
+#define mutex_unlock(m) do { atomic_store(&(m)->holder,0); assert(!pthread_mutex_unlock(&(m)->native)); primitive_after_mutex_unlock(m); } while(0)
 #define spin_lock_init(m) assert(!pthread_mutex_init(m,NULL))
 /* at4: hfs_inode.c's hfs_grant_lock. */
 #define DEFINE_SPINLOCK(name) spinlock_t name = PTHREAD_MUTEX_INITIALIZER

@@ -63,6 +63,68 @@ def release_miss_hook(text):
                    '\telse if (credit)\n\t\tprimitive_release_miss(credit);\n}')
 
 
+def only_caller(text, callee, caller):
+    """Refuse unless every call of callee in text lies in caller's body."""
+    body = function(text, caller)
+    calls = len(re.findall(r'\b' + callee + r'\(', text)) - 1  # its definition
+    if calls < 1 or len(re.findall(r'\b' + callee + r'\(', body)) != calls:
+        raise ValueError(f'P-G: {callee} must be called only by {caller}')
+    return body
+
+
+def retire_precondition(sources):
+    """rx4 (vv4 S4): pin precondition P-G of the host's family retirement.
+
+    docs/design/vv4-family-retirement.md 3.5: every VIEW_RETIRE of a session
+    is sent by a holder of session->retirement, one at a time, and the
+    holder waits for its answer or blocks the session before it releases
+    the mutex. This reads the production text for that shape and refuses
+    the build when it changed; the comment at hfs_view_retire_send has the
+    reasoning, and the lockdep_assert_held there (compat.h) checks the
+    holder at run time. sources maps file names to their text.
+      1. Exactly one call of hfs_control, hfs_control_flagged,
+         hfs_control_request or hfs_view_exchange names
+         "VIEW_RETIRE", and it is in hfs_view_retire_send, which asserts
+         the mutex. (Their other callers pass other literals or, in
+         hfs_lease.c, VIEW_QUERY/VIEW_CANCEL and the exchange's own op.)
+      2. hfs_view_retire_send is called only by hfs_view_retire_family and
+         that only by hfs_view_retire_mode, between its lock and its one
+         release, hfs_retirement_unlock.
+      3. The timeout exception: once hfs_control_request called
+         hfs_transport, its only exits are the success return and the
+         fault path, which blocks the session for every operation but
+         ALLOCATE before it returns.
+    """
+    # Comments name these functions too; only code counts.
+    sources = {name: re.sub(r'/\*.*?\*/', '', text, flags=re.S) for name, text in sources.items()}
+    lease, session = sources['hfs_lease.c'], sources['hfs_session.c']
+    send = function(lease, 'hfs_view_retire_send')
+    named = (r'\b(?:hfs_control|hfs_control_flagged|hfs_control_request|hfs_view_exchange)'
+             r'\s*\([^;]*"VIEW_RETIRE"')
+    if sum(len(re.findall(named, text)) for text in sources.values()) != 1 or \
+            len(re.findall(named, send)) != 1 or \
+            'lockdep_assert_held(&session->retirement);' not in send:
+        raise ValueError('P-G: VIEW_RETIRE must be sent only by hfs_view_retire_send, '
+                         'which asserts session->retirement')
+    only_caller(lease, 'hfs_view_retire_send', 'hfs_view_retire_family')
+    mode = only_caller(lease, 'hfs_view_retire_family', 'hfs_view_retire_mode')
+    locked = mode.find('mutex_trylock(&session->retirement)')
+    call, unlock = mode.find('hfs_view_retire_family('), mode.find('hfs_retirement_unlock(session);')
+    if not 0 <= mode.find('mutex_lock(&session->retirement);') < locked < call < unlock or \
+            mode.count('hfs_retirement_unlock(') != 1 or 'mutex_unlock(&session->retirement)' in mode:
+        raise ValueError('P-G: hfs_view_retire_mode must hold session->retirement across '
+                         'every hfs_view_retire_family call')
+    request = function(session, 'hfs_control_request')
+    sent, fault = request.index('err = hfs_transport('), request.index('\nfault:\n')
+    blocks = ('\tif (allocate)\n\t\tWRITE_ONCE(session->allocation_uncertain, true);\n'
+              '\telse\n\t\thfs_session_block(session, "uncertain control result", operation, err);\n')
+    if re.findall(r'\breturn\b[^;]*;', request[sent:fault]) != ['return 0;'] or \
+            re.search(r'\bgoto (?!fault;)', request[sent:fault]) or \
+            blocks not in request[fault:request.index('\nunlock:\n')]:
+        raise ValueError('P-G: a VIEW_RETIRE that was sent and not answered must block '
+                         'the session before hfs_control_request returns')
+
+
 def portable(text):
     return '\n'.join(line for line in text.splitlines()
                      if not line.startswith(('#include <linux/', '#include <net/')))+'\n'
@@ -86,6 +148,11 @@ def main():
         data = (source/name).read_bytes()
         binding[name] = hashlib.sha256(data).hexdigest()
         return data.decode()
+    # rx4: the guest side of the host's family retirement, read before
+    # anything is compiled.
+    retire_precondition({path.name: path.read_text()
+                         for path in sorted((source/'fs/9p').glob('hfs*'))
+                         if path.is_file() and path.suffix in ('.h', '.inc', '.c')})
     for path in sorted((source/'fs/9p').glob('hfs*')):
         if path.is_file() and path.suffix in ('.h', '.inc', '.c'):
             text = portable(read(str(path.relative_to(source))))
@@ -115,7 +182,10 @@ def main():
     (out/'controlled_compat.h').write_text(admin)
     session = read('fs/9p/hfs_session.c')
     selected = ['hfs_field_u64', 'hfs_uuid', 'hfs_cred_write', 'hfs_cred_free',
-                'hfs_process_free', 'hfs_process_exit_work', 'hfs_session_abandon_queue',
+                # rx4: a record's view family places and the end of an
+                # answered PROCESS_EXIT, split out of hfs_process_exit_work.
+                'hfs_process_free', 'hfs_process_places_return', 'hfs_process_exit_answered',
+                'hfs_process_exit_work', 'hfs_session_abandon_queue',
                 'hfs_session_stop_wake', 'hfs_session_mark_blocked',
                 'hfs_session_block', 'hfs_session_fence', 'hfs_cred_equal', 'hfs_process_find',
                 'hfs_capture_owned', 'hfs_capture', 'hfs_capture_terminal',

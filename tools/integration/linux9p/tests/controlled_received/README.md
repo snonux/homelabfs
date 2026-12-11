@@ -745,6 +745,28 @@ fixture's credentials), so their records stay. `HFS_CT4_MEASURE=1` runs 600
 sets on the unfilled lanes and only logs where they stop. See the main
 README's ct4 section for the figures.
 
+`--scenario live-families` (rx4, vv4 step S4, a stage of `both`;
+`TestControlledReceivedActualLiveFamilyPlaces`, verb `PLACE_SETS` in
+`rx4_test.inc`) builds the same rig with an enrollment signed with
+`Bounds.LiveFamilies` 8 (`sourceRigLiveFamilies` in
+`internal/controlledruntime/producer_test.go`; every other rig keeps 0 and
+its old enrollment bytes). The guest must take the bound from the signed
+enrollment (the reply's `live_families`). 24 sets one after another, each
+exited and answered (the fixture calls the actual
+`hfs_process_exit_answered`), must all run and leave the baseline's
+families, records, places and slots. Live sets must then stop at 8 places
+with `-ENOSPC`, nothing charged and no block. The sets send no VIEW_ACQUIRE
+and no PROCESS_EXIT, so the host creates no rows for them: its
+`LiveFamilies + 1` row bound is not tested here.
+
+Since rx4 `build.py` also reads the production text for precondition P-G
+of the host's family retirement (`retire_precondition`: VIEW_RETIRE is sent
+only by `hfs_view_retire_send`, under `session->retirement`, and a sent,
+unanswered one blocks the session) and refuses to build when it changed.
+`compat.h` records each mutex's holder, so the production
+`lockdep_assert_held` in `hfs_view_retire_send` is a real check in every
+scenario. See the main README's rx4 section.
+
 `--scenario effected` (`TestControlledReceivedActualEffectedGapRefusal`)
 loses the reply of an admitted CREATE, which blocks the session (oc4+pc4).
 A blocked session polls only exempt operations, so the test no longer

@@ -5,6 +5,8 @@
  * dropping ratelimit and through kill_sb's stop/retain fences (m64), and so is
  * the enrollment Bounds Sources floor (hfs_go_bounds, m64). z84 adds the
  * unmount stop of a once-reopened LIVE view, after the superblock teardown.
+ * rx4 adds the optional Bounds.LiveFamilies: its range, its LedgerBytes term
+ * and the stored value, against the daemon's constants.
  *
  * mount.inc, validate.inc, before_send.inc, show_options.inc, stop.inc,
  * kill_sb.inc and bounds.inc are verbatim production definitions; bounds_fixtures.inc holds
@@ -816,15 +818,23 @@ static void run_reopened_stop_case(void)
 /* hfs_go_bounds on a Bounds JSON object for an enrollment of `domains`,
  * parsed as production parses the signed enrollment (original Go key order).
  */
-static int bounds_check(const char *text, u32 domains)
+/* rx4: *live is the LiveFamilies that hfs_go_bounds stores (0 without one). */
+static int bounds_check_live(const char *text, u32 domains, u32 *live)
 {
 	struct hfs_json *json;
 	int err;
 
 	CHECK(!hfs_json_parse_go_enrollment(text, strlen(text), &json));
-	err = hfs_go_bounds(json, 0, domains);
+	err = hfs_go_bounds(json, 0, domains, live);
 	hfs_json_free(json);
 	return err;
+}
+
+static int bounds_check(const char *text, u32 domains)
+{
+	u32 live;
+
+	return bounds_check_live(text, domains, &live);
 }
 
 /* The same Bounds with only Sources replaced. */
@@ -901,6 +911,159 @@ static void run_bounds_case(void)
 	}
 }
 
+/* rx4 (vv4 S4): the value of one unsigned Bounds field of a Bounds text. */
+static u64 bounds_field(const char *bounds, const char *name)
+{
+	char key[40];
+	const char *field;
+
+	CHECK(snprintf(key, sizeof(key), "\"%s\":", name) < (int)sizeof(key));
+	field = strstr(bounds, key);
+	CHECK(field);
+	return strtoull(field + strlen(key), NULL, 10);
+}
+
+/* The same eight-field Bounds with LedgerBytes replaced and, if tail is not
+ * NULL, tail put before the closing brace (LedgerBytes is Go's last field).
+ */
+static void with_ledger(char *out, size_t size, const char *bounds,
+			unsigned long long ledger, const char *tail)
+{
+	const char *field = strstr(bounds, "\"LedgerBytes\":");
+
+	CHECK(field && !strstr(bounds, "LiveFamilies"));
+	CHECK(snprintf(out, size, "%.*s\"LedgerBytes\":%llu%s}", (int)(field - bounds), bounds,
+		       ledger, tail ?: "") < (int)size);
+}
+
+/* viewcontrol.validBounds' LedgerBytes floor with LiveFamiliesLedgerBytes,
+ * from the Go constants run.py read (family_bound.go).
+ */
+static u64 go_ledger_floor(const char *bounds, u32 domains, u64 live)
+{
+	u64 floor = bounds_field(bounds, "Reservations") * (128ULL << 10) +
+		bounds_field(bounds, "SourceBytes") * bounds_field(bounds, "Sources") * 3 +
+		(bounds_field(bounds, "Tickets") + bounds_field(bounds, "ControlTickets")) *
+			(128ULL << 10) +
+		bounds_field(bounds, "Identities") * (32ULL << 10);
+
+	if (live)
+		floor += (u64)domains * (live + 1) * (GO_FAMILYROWBYTES + GO_SEALROWBYTES);
+	return floor;
+}
+
+/* The kernel accepts a signed LiveFamilies exactly when the daemon does:
+ * within [2, MaxLiveFamilies] and with LedgerBytes at or above the floor.
+ * An accepted value is what hfs_go_bounds stores.
+ */
+static void check_live(const char *name, const char *bounds, u32 domains,
+		       unsigned long long ledger, unsigned long long live)
+{
+	bool accept = live >= 2 && live <= GO_MAXSESSIONFAMILIES - 1 &&
+		ledger >= go_ledger_floor(bounds, domains, live);
+	char tail[48], text[512];
+	u32 stored = 77;
+	int err;
+
+	CHECK(snprintf(tail, sizeof(tail), ",\"LiveFamilies\":%llu", live) < (int)sizeof(tail));
+	with_ledger(text, sizeof(text), bounds, ledger, tail);
+	err = bounds_check_live(text, domains, &stored);
+	printf("bounds %s domains=%u LedgerBytes=%llu LiveFamilies=%llu: %s\n", name, domains,
+	       ledger, live, err ? "refused" : "accepted");
+	if ((accept ? err != 0 : err != -EPROTO) || stored != (accept ? live : 0)) {
+		fprintf(stderr, "bounds %s domains=%u LedgerBytes=%llu LiveFamilies=%llu: got %d, stored %u\n",
+			name, domains, ledger, live, err, stored);
+		_exit(1);
+	}
+}
+
+/* A Bounds text that is not what Go writes for a live enrollment: refused,
+ * by the enrollment parser (a repeated key) or by hfs_go_bounds.
+ */
+static void refuse_live(const char *bounds, const char *tail)
+{
+	struct hfs_json *json = NULL;
+	char text[512];
+	u32 stored = 77;
+
+	with_ledger(text, sizeof(text), bounds, bounds_field(bounds, "LedgerBytes"), tail);
+	if (hfs_json_parse_go_enrollment(text, strlen(text), &json)) {
+		printf("bounds tail %s: refused by the parser\n", tail);
+		return;
+	}
+	hfs_json_free(json);
+	CHECK(bounds_check_live(text, 2, &stored) == -EPROTO && !stored);
+	printf("bounds tail %s: refused\n", tail);
+}
+
+/* The kernel's copies of the Go constants (bounds.inc) and its compile-time
+ * family bound, which LiveFamilies + 1 must not exceed; then the real Bounds
+ * (the zq3 spec's and the guest artifacts'), which have no LiveFamilies and
+ * must be accepted as before, storing 0.
+ */
+static void live_bounds_inputs(const char **zq3, const char **artifacts)
+{
+	u32 stored = 77;
+	unsigned int i;
+
+	CHECK(KERNEL_VIEW_FAMILIES_MAX == GO_MAXSESSIONFAMILIES);
+	CHECK(HFS_GO_LIVE_FAMILIES_MIN == 2 &&
+	      HFS_GO_LIVE_FAMILIES_MAX == KERNEL_VIEW_FAMILIES_MAX - 1 &&
+	      HFS_GO_FAMILY_ROW_BYTES == GO_FAMILYROWBYTES &&
+	      HFS_GO_SEAL_ROW_BYTES == GO_SEALROWBYTES);
+	for (i = 0; i < ARRAY_SIZE(real_bounds); i++) {
+		CHECK(!bounds_check_live(real_bounds[i].bounds, real_bounds[i].domains, &stored) &&
+		      !stored);
+		stored = 77;
+		if (!strcmp(real_bounds[i].name, "zq3-spec"))
+			*zq3 = real_bounds[i].bounds;
+		else
+			*artifacts = real_bounds[i].bounds;
+	}
+	CHECK(*zq3 && *artifacts);
+}
+
+/* rx4 (vv4 S4, design 3.8): hfs_go_bounds accepts the eight Bounds fields or
+ * the eight plus LiveFamilies, with viewcontrol.ValidLiveFamilies' range and
+ * validBounds' LedgerBytes term. The zq3 spec (two domains, 524,288 bytes of
+ * slack) takes 92 and not 93 (design 3.6); an enrollment without the field
+ * is accepted as before and stores 0.
+ */
+static void run_live_bounds_case(void)
+{
+	static const u64 lives[] = { 0, 1, 2, 3, 64, 92, 93, 128, 4094, 4095, 4096, 65536 };
+	const char *zq3 = NULL, *artifacts = NULL;
+	u64 ledger, floor;
+	unsigned int i;
+
+	live_bounds_inputs(&zq3, &artifacts);
+	ledger = bounds_field(zq3, "LedgerBytes");
+	CHECK(ledger - go_ledger_floor(zq3, 2, 0) == 524288);
+	for (i = 0; i < ARRAY_SIZE(lives); i++) {
+		check_live("zq3-spec", zq3, 2, ledger, lives[i]);
+		/* With the largest LedgerBytes only the range decides. */
+		check_live("zq3-spec", zq3, 2, 512ULL << 20, lives[i]);
+	}
+	/* The term counts LiveFamilies + 1 rows per domain: exactly at the floor
+	 * is accepted, one byte below refused, for 1, 2 and 3 domains.
+	 */
+	for (i = 1; i <= 3; i++) {
+		floor = go_ledger_floor(artifacts, i, 8);
+		CHECK(floor == go_ledger_floor(artifacts, i, 0) + i * 9ULL * 2816);
+		check_live("guest-artifacts", artifacts, i, floor, 8);
+		check_live("guest-artifacts", artifacts, i, floor - 1, 8);
+		check_live("guest-artifacts", artifacts, i, floor - 1, 7);
+	}
+	/* Only Go's own text: the field last, once, a plain number in range. */
+	refuse_live(zq3, ",\"LiveFamilies\":\"92\"");
+	refuse_live(zq3, ",\"LiveFamilies\":-92");
+	refuse_live(zq3, ",\"LiveFamilies\":null");
+	refuse_live(zq3, ",\"LiveFamilie\":92");
+	refuse_live(zq3, ",\"LiveFamilies\":92,\"LiveFamilies\":92");
+	refuse_live(zq3, ",\"LiveFamilies\":92,\"More\":1");
+	refuse_live(zq3, ",\"Live\":1,\"LiveFamilies\":92");
+}
+
 /* Fork one child per case so a crash is reported without hiding the rest. */
 static bool run_child(const char *name, const struct mount_case *c, void (*body)(void))
 {
@@ -941,6 +1104,7 @@ int main(void)
 	failures += !run_child("unmount-fence-log", NULL, run_stop_block_case);
 	failures += !run_child("unmount-reopened-view", NULL, run_reopened_stop_case);
 	failures += !run_child("enrollment-sources-floor", NULL, run_bounds_case);
-	printf("mount_hello cases=%zu failures=%u\n", ARRAY_SIZE(cases) + 8, failures);
+	failures += !run_child("enrollment-live-families", NULL, run_live_bounds_case);
+	printf("mount_hello cases=%zu failures=%u\n", ARRAY_SIZE(cases) + 9, failures);
 	return failures ? 1 : 0;
 }

@@ -2456,7 +2456,7 @@ diff --git a/fs/9p/hfs_lease.h b/fs/9p/hfs_lease.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,185 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_LEASE_H
 +#define FS_9P_HFS_LEASE_H
@@ -2483,6 +2483,15 @@ new file mode 100644
 + * bound per session (viewcontrol/recycling.go), so a released family
 + * (hfs_view_families_reap) does not return its place here. The next new
 + * credential set after the last place is refused with ENOSPC.
++ *
++ * rx4 (vv4 S4): that is legacy mode, an enrollment without a signed
++ * Bounds.LiveFamilies. With one (enrollment.live_families, at most this
++ * constant minus one) the host drops the family rows of an exited process,
++ * and session->nr_view_families counts the places the session holds against
++ * live_families instead: a place is taken when a family is created and
++ * returns with the record of its process (hfs_process_places_return). This
++ * constant still sizes view->retiring: the families on the list are at most
++ * the places held.
 + */
 +#define HFS_VIEW_FAMILIES_MAX 4096U
 +#define HFS_DIRTY_PAGES_MAX 16U
@@ -2637,7 +2646,7 @@ diff --git a/fs/9p/hfs_lease.c b/fs/9p/hfs_lease.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.c
-@@ -0,0 +1,2637 @@
+@@ -0,0 +1,2738 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Exact bridge1.1 ticket/lease transport; no physical or source-proof defaults. */
 +#include <linux/slab.h>
@@ -3038,6 +3047,12 @@ new file mode 100644
 + * (hfs_process_exit_work left it for its families), and return it. The
 + * caller holds session->lock and has just unlinked the last family that
 + * named the process.
++ *
++ * rx4: this is the second of the two places where a record is released
++ * (the first is hfs_process_exit_answered), so in live mode the record's
++ * view family places return here (hfs_process_places_return): the
++ * PROCESS_EXIT is answered and no family of the process is left. A record
++ * that is not answered keeps them.
 + */
 +static struct hfs_process *hfs_view_family_record_take(struct hfs_session *session,
 +						       const uuid_t *id)
@@ -3051,6 +3066,7 @@ new file mode 100644
 +			if (process->answered) {
 +				list_del(&process->list);
 +				session->nr_processes--;
++				hfs_process_places_return(session, process);
 +				taken = process;
 +			}
 +			break;
@@ -3079,7 +3095,10 @@ new file mode 100644
 +		    family->prepared || family->floor != family->next - 1 ||
 +		    !hfs_view_family_process_gone(session, family))
 +			continue;
-+		/* nr_view_families stays: HFS_VIEW_FAMILIES_MAX is per session life. */
++		/* nr_view_families stays. Legacy mode: HFS_VIEW_FAMILIES_MAX is
++		 * per session life. Live mode (rx4): the place returns with the
++		 * process's record, below or in hfs_process_exit_answered.
++		 */
 +		list_del(&family->list);
 +		list_add_tail(&family->list, gone);
 +	}
@@ -3232,6 +3251,51 @@ new file mode 100644
 +	return err;
 +}
 +
++/* rx4 (vv4 step S4, docs/design/vv4-family-retirement.md 3.7): the bound
++ * that session->nr_view_families is checked against before a new family.
++ * Legacy mode (no signed LiveFamilies): the families the session ever
++ * created, HFS_VIEW_FAMILIES_MAX. Live mode: the places it holds,
++ * enrollment.live_families. The host keeps one row more than that (the
++ * family of the session's latest protected VIEW_RETIRE), so a guest that
++ * keeps this bound never meets the host's.
++ */
++static u32 hfs_view_families_bound(const struct hfs_session *session)
++{
++	return session->enrollment.live_families ?: HFS_VIEW_FAMILIES_MAX;
++}
++
++/* Link a new family into the session and count it, under session->lock,
++ * after the bound check and before the family's first ticket can be sent.
++ *
++ * rx4: in live mode the place is also recorded on the record of the
++ * family's process (family->process is hfs_cred.process), so that it
++ * returns when that record is released (hfs_process_places_return). Legacy
++ * mode records nothing, and its count never goes down.
++ *
++ * A process without a record gets no entry, so its family's place never
++ * returns before teardown (design 3.7: conservative). Captured credentials
++ * always have a record while a family can be created for them: the record
++ * outlives its families (hfs_process_exit_work), and an exited process gets
++ * no new capture. Only fixtures' credentials have none.
++ */
++static void hfs_view_family_link(struct hfs_session *session, struct hfs_view_family *family)
++{
++	struct hfs_process *process;
++	unsigned long flags;
++
++	list_add_tail(&family->list, &session->view_families);
++	session->nr_view_families++;
++	if (!session->enrollment.live_families)
++		return;
++	spin_lock_irqsave(&session->processes_lock, flags);
++	list_for_each_entry(process, &session->processes, list)
++		if (uuid_equal(&process->id, &family->process)) {
++			process->family_places++;
++			break;
++		}
++	spin_unlock_irqrestore(&session->processes_lock, flags);
++}
++
 +int hfs_view_ticket_prepare(struct hfs_session *session, const struct hfs_cred *cred,
 +			bool control, struct hfs_view_ticket **out)
 +{
@@ -3306,15 +3370,18 @@ new file mode 100644
 +		    !memcmp(family->credentials.data, candidate->credentials.data,
 +			    family->credentials.len))
 +			goto found;
-+	/* ct4: families ever created, not families held (hfs_lease.h). */
-+	if (session->nr_view_families == HFS_VIEW_FAMILIES_MAX) {
++	/* ct4: families ever created, not families held (hfs_lease.h). rx4:
++	 * in live mode the places held, against the signed LiveFamilies
++	 * (hfs_view_families_bound). Either way the family is counted here,
++	 * before its first ticket can be sent, and a refusal charges nothing.
++	 */
++	if (session->nr_view_families >= hfs_view_families_bound(session)) {
 +		err = -ENOSPC;
 +		goto unlock;
 +	}
 +	family = candidate;
 +	candidate = NULL;
-+	list_add_tail(&family->list, &session->view_families);
-+	session->nr_view_families++;
++	hfs_view_family_link(session, family);
 +found:
 +	/* Reserve finite number capacity without assigning a wire identity.
 +	 * Mandatory deferred controls cannot discover wrap only after dirtying.
@@ -4619,12 +4686,49 @@ new file mode 100644
 +
 +/* The VIEW_RETIRE reply of a cut (hfs1.4: a stored reply is reused, a new
 + * one is stored in the cut) or of the plain payload (hfs1.1).
++ *
++ * rx4 (vv4 step S4): precondition P-G of the host's family retirement
++ * (docs/design/vv4-family-retirement.md 3.5). The host keeps, per session,
++ * only the family of the latest VIEW_RETIRE that protected a RETIRED floor
++ * safe from its sweep, and its bridge checks and signs that reply after the
++ * controller answered. That is enough only because of what holds here:
++ *
++ *   Every VIEW_RETIRE of a session is sent by a holder of
++ *   session->retirement, one at a time. The holder waits for its answer, or
++ *   blocks the session before it releases the mutex.
++ *
++ * - This is the only hfs_control call with "VIEW_RETIRE". Its only caller is
++ *   hfs_view_retire_family, called only by hfs_view_retire_mode, which holds
++ *   session->retirement from before its first family to after its last
++ *   (lockdep_assert_held below; the harness builds check it for real).
++ * - hfs_control returns only with the answer, with an error before anything
++ *   was sent (a refused charge, no free cell), or with an error after the
++ *   send. The last case
++ *   includes the 30 s QUERY deadline (-ETIMEDOUT): the host may still hold
++ *   the VIEW_RETIRE in its retry ring then. hfs_control_request's fault
++ *   path blocks the session ("uncertain control result") before it
++ *   returns, so before the round can release the mutex. A later round may
++ *   then send another VIEW_RETIRE while the first is unchecked on the host
++ *   (VIEW_RETIRE stays allowed on a blocked session,
++ *   hfs_after_block_operation), and the host may answer the first Stale.
++ *   Nothing changes for this session: it was blocked already.
++ * - A-S: one host session (the scope's session) has exactly one guest
++ *   hfs_session, so this is the only such mutex. The controlled provider
++ *   (the only one that sets live_families) installs its registry once per
++ *   boot, refuses two mounts with the same
++ *   session in it (hfs_artifact_group), hands each mount's enrollment to
++ *   one hfs_session only (hfs_controlled_enroll: claimed is set once and
++ *   never cleared) and enrolls only domains of this boot.
++ * A change that sends VIEW_RETIRE from elsewhere, releases the mutex
++ * between a send and its answer without blocking, or lets two sessions
++ * share an enrolled session breaks the host's rule N.
 + */
 +static int hfs_view_retire_send(struct hfs_session *session, struct hfs_retirement_cut *cut,
 +				const struct hfs_buf *payload, struct hfs_json **reply)
 +{
 +	int err;
 +
++	lockdep_assert_held(&session->retirement);
 +	if (cut && cut->response) {
 +		*reply = cut->response;
 +		return 0;
@@ -4837,6 +4941,12 @@ new file mode 100644
 + * sends nothing. A round that released one returns 0 like one that advanced
 + * a floor, since it returned slot credits, so a refused charge retries
 + * (hfs_retire_shared).
++ *
++ * rx4: the host's family retirement relies on this function holding
++ * session->retirement across every VIEW_RETIRE it sends and each one's
++ * answer (precondition P-G, at hfs_view_retire_send). Do not drop the mutex
++ * inside the family loop. In live mode the reap at the end also returns the
++ * view family places of the records it releases.
 + */
 +static int hfs_view_retire_mode(struct hfs_session *session, bool try, bool *ran)
 +{

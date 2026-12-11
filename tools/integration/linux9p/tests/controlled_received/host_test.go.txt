@@ -5429,6 +5429,110 @@ func TestControlledReceivedActualFamilySlots(t *testing.T) {
 	s.c.close()
 }
 
+// rx4LiveFamilies is the signed Bounds.LiveFamilies of the live-mode rig: a
+// session may hold eight view family places, four lease-taking processes.
+const rx4LiveFamilies = 8
+
+// rx4ENOSPC is the guest's refusal of a family beyond its bound, as the
+// consumer replies it: -ENOSPC, in live mode as in legacy mode (ct4).
+const rx4ENOSPC = -28
+
+// placeReport is PLACE_SETS' reply (rx4_test.inc): the sets that ran, the
+// refusal that stopped them, the session's families and process records, the
+// places it holds, the places its records carry, the LiveFamilies it took
+// from the signed enrollment, and both lanes' slot use.
+type placeReport struct {
+	Sets, Err, Families, Processes, Held, Places, Slots int
+	LiveFamilies                                        int `json:"live_families"`
+	ControlSlots                                        int `json:"control_slots"`
+}
+
+func placeSets(t *testing.T, s *slotRig, sets int, live bool) placeReport {
+	t.Helper()
+	mode := 0
+	if live {
+		mode = 1
+	}
+	var report placeReport
+	require(t, json.Unmarshal(s.c.action("PLACE_SETS", 0, fmt.Sprintf("%d %d", sets, mode), 0), &report))
+	return report
+}
+
+// TestControlledReceivedActualLiveFamilyPlaces is rx4's guest test of live
+// counting (vv4 step S4, docs/design/vv4-family-retirement.md 3.7 and 3.8).
+// The rig's enrollment is signed with Bounds.LiveFamilies, so the whole
+// chain runs: the guest reads the field in hfs_go_bounds, agrees with the
+// host on the profile hash over it (every cut the consumer verifies carries
+// that hash), copies it into each mount's enrollment and counts the places
+// a session holds against it.
+//
+//   - More sets than the bound run one after another when each exits and
+//     its PROCESS_EXIT is answered: the round that releases its families
+//     releases its record, and both places come back (in legacy mode,
+//     TestControlledReceivedActualFamilySlots, they never do).
+//   - Live sets stop at the bound: the next new family is refused ENOSPC,
+//     the errno of the legacy bound, with nothing charged and no block.
+//
+// Guest-local in one respect: the sets send no VIEW_ACQUIRE and no
+// PROCESS_EXIT (PLACE_SETS says why), so the host creates no rows for them
+// and its LiveFamilies + 1 row bound is not what this test meets.
+func TestControlledReceivedActualLiveFamilyPlaces(t *testing.T) {
+	sourceRigLiveFamilies = rx4LiveFamilies
+	t.Cleanup(func() { sourceRigLiveFamilies = 0 })
+	s := newSlotRig(t, guestbridge.TerminalProtocol())
+	s.c.action("VIEW_NEW", 0, "", 0)
+	base := placeSets(t, s, 0, false)
+	t.Logf("rx4: baseline %+v", base)
+	if base.LiveFamilies != rx4LiveFamilies {
+		t.Fatalf("the guest session counts against LiveFamilies %d, want the signed %d", base.LiveFamilies, rx4LiveFamilies)
+	}
+	room := rx4LiveFamilies - base.Held
+	if room < 4 || base.Places != base.Held {
+		t.Fatalf("baseline %+v: want room for two sets and every held place on a record", base)
+	}
+	const sets = 3 * rx4LiveFamilies
+	got := placeSets(t, s, sets, false)
+	t.Logf("rx4: after %d of %d exited sets (error %d): %+v", got.Sets, sets, got.Err, got)
+	if got.Sets != sets || got.Err != 0 {
+		t.Fatalf("exited sets used one after another: %d of %d ran, then error %d with %d of %d places held (baseline %+v)", got.Sets, sets, got.Err, got.Held, rx4LiveFamilies, base)
+	}
+	if got != base.with(sets, 0) {
+		t.Fatalf("after %d exited and answered sets %+v, want the baseline %+v: families, records, places and slots all returned", sets, got, base)
+	}
+	fit := room / 2
+	kept := placeSets(t, s, rx4LiveFamilies, true)
+	t.Logf("rx4: live sets: %+v", kept)
+	if kept.Sets != fit || kept.Err != rx4ENOSPC || kept.Held != rx4LiveFamilies {
+		t.Fatalf("live sets: %d ran, then error %d with %d places held; want %d sets, ENOSPC at %d places", kept.Sets, kept.Err, kept.Held, fit, rx4LiveFamilies)
+	}
+	// Each live set holds what ct4 counted (8 ordinary and 2 control
+	// slots). The refused set holds its record and PROCESS_EXIT unit (1
+	// control, 7 ordinary) and, when one place was left, the acquisition
+	// family that took it (1 ordinary). The refused ticket holds nothing.
+	odd := room % 2
+	if kept.Slots != got.Slots+8*fit+7+odd || kept.ControlSlots != got.ControlSlots+2*fit+1 {
+		t.Fatalf("live sets hold %d ordinary and %d control slots, want %d and %d: a refused family charges nothing", kept.Slots-got.Slots, kept.ControlSlots-got.ControlSlots, 8*fit+7+odd, 2*fit+1)
+	}
+	if kept.Families != got.Families+2*fit+odd || kept.Processes != got.Processes+fit+1 || kept.Places != kept.Held {
+		t.Fatalf("live sets: %+v, want %d more families and %d more records than %+v, every place on a record", kept, 2*fit+odd, fit+1, got)
+	}
+	// Still refused while they live, and still not blocked.
+	if again := placeSets(t, s, 1, false); again.Sets != 0 || again.Err != rx4ENOSPC || again.Held != rx4LiveFamilies {
+		t.Fatalf("a further set beside the live ones: %+v, want ENOSPC at %d places", again, rx4LiveFamilies)
+	}
+	if stat := receivedUnitStats(t, s.c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	s.c.close()
+}
+
+// with is r as PLACE_SETS replies it after sets more sets ran and stopped
+// with err, everything else unchanged.
+func (r placeReport) with(sets, err int) placeReport {
+	r.Sets, r.Err = sets, err
+	return r
+}
+
 // bt4Held is what the ordinary lane and the claim window hold beyond a
 // DENTRY_NAMES baseline (bt4_test.inc).
 type bt4Held struct {

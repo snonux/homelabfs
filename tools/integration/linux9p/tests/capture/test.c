@@ -188,8 +188,120 @@ static void ct4_families(void)
  test_current=&task;hfs_cred_free(out);hfs_cred_free(ca);hfs_cred_free(cb);clean(&s);
  assert(!atomic_load(&credits) && !atomic_load(&test_units) && atomic_load(&a.refs)==1 && atomic_load(&b.refs)==1 && atomic_load(&c.refs)==1 && atomic_load(&base.refs)==1);
 }
+/* rx4 (vv4 step S4, design 3.7): live counting. With a signed LiveFamilies
+ * (enrollment.live_families) session->nr_view_families counts the places
+ * held, each recorded on its process's record (family_places), and a
+ * record's places come back when the record is released, at ct4's two
+ * release points. live_set is one process taking a lease's two families
+ * and giving the tickets back as answered and retired ones leave them. */
+static int live_set(struct hfs_session *s,struct pid *p,struct hfs_cred **cred)
+{
+ struct hfs_view_ticket *acquire=NULL,*release=NULL;*cred=capture_pid(s,p);
+ int err=hfs_view_ticket_prepare(s,*cred,false,&acquire);
+ if(!err)err=hfs_view_ticket_prepare(s,*cred,true,&release);
+ if(acquire){acquire->family->next=2;acquire->family->floor=1;}
+ if(release){release->family->next=2;release->family->floor=1;}
+ hfs_view_ticket_put(release);hfs_view_ticket_put(acquire);
+ return err;
+}
+/* The bound: live_families places, refused with legacy's errno, nothing
+ * charged; a refused set's process holds no place. */
+static void rx4_live_bound(void)
+{
+ struct hfs_session s;init(&s);s.enrollment.live_families=4;
+ struct pid p[3]={{.refs=ATOMIC_VAR_INIT(1),.number=41},{.refs=ATOMIC_VAR_INIT(1),.number=42},{.refs=ATOMIC_VAR_INIT(1),.number=43}};
+ struct hfs_cred *c[3];struct hfs_view_ticket *ticket=(void *)1;
+ assert(!live_set(&s,&p[0],&c[0]) && !live_set(&s,&p[1],&c[1]) && families(&s)==4 && s.nr_view_families==4);
+ /* L + 1 live families: the fifth is refused locally. */
+ c[2]=capture_pid(&s,&p[2]);int before=atomic_load(&credits);
+ assert(hfs_view_ticket_prepare(&s,c[2],false,&ticket)==-ENOSPC && !ticket && atomic_load(&credits)==before);
+ assert(hfs_view_ticket_prepare(&s,c[2],true,&ticket)==-ENOSPC && !ticket && atomic_load(&credits)==before);
+ assert(families(&s)==4 && s.nr_view_families==4);
+ /* An existing family is not a new place: its process still gets tickets. */
+ assert(!hfs_view_ticket_prepare(&s,c[0],false,&ticket) && ticket->family->next==2 && s.nr_view_families==4);hfs_view_ticket_put(ticket);
+ for(int i=0;i<3;i++)hfs_cred_free(c[i]);
+ clean(&s);assert(!atomic_load(&credits) && !atomic_load(&test_units));
+}
+/* The exit hook's mark and the answered PROCESS_EXIT's unit, as ct4_families. */
+static struct hfs_process *exited(struct hfs_session *s,struct pid *p)
+{
+ struct hfs_process *process=hfs_process_find(s,p);assert(process);
+ atomic_store(&process->exited,1);hfs_cleanup_reserve_put(process->exit_unit);process->exit_unit=NULL;return process;
+}
+/* One set through its whole life; the PROCESS_EXIT answer comes before the
+ * round that releases its families (reap_first false) or after it. Either
+ * way both places return exactly when the record is released, not before. */
+static void live_life(struct hfs_session *s,struct pid *p,bool reap_first,unsigned held)
+{
+ struct hfs_cred *cred;assert(!live_set(s,p,&cred));hfs_cred_free(cred);
+ struct hfs_process *process=exited(s,p);unsigned records=s->nr_processes;
+ assert(process->family_places==2 && s->nr_view_families==held+2);
+ if(reap_first){
+  /* Families released, PROCESS_EXIT not answered: the places stay. */
+  assert(hfs_view_families_reap(s)==2 && hfs_process_find(s,p)==process && process->family_places==2 && s->nr_view_families==held+2);
+  /* Answered, no family names the process: record and places go. */
+  assert(hfs_process_exit_answered(s,process) && !hfs_process_find(s,p) && s->nr_processes==records-1 && s->nr_view_families==held);
+  hfs_process_free(s,process);
+ }else{
+  /* Answered while families name the process: record and places stay. */
+  assert(!hfs_process_exit_answered(s,process) && process->answered && hfs_process_find(s,p)==process && s->nr_view_families==held+2);
+  /* The round releases the families and, with the last, the record. */
+  assert(hfs_view_families_reap(s)==2 && !hfs_process_find(s,p) && s->nr_processes==records-1 && s->nr_view_families==held);
+ }
+}
+/* Places come back: more than live_families sets run one after another,
+ * also beside a live set, and the bound holds again as soon as they stay. */
+static void rx4_live_places(void)
+{
+ struct hfs_session s;init(&s);s.enrollment.live_families=4;
+ static struct pid p[16];struct hfs_cred *live,*c;struct hfs_view_ticket *ticket=(void *)1;
+ for(int i=0;i<16;i++){atomic_init(&p[i].refs,1);p[i].number=60+i;}
+ for(int i=0;i<6;i++)live_life(&s,&p[i],i&1,0);
+ assert(!live_set(&s,&p[6],&live) && s.nr_view_families==2);
+ for(int i=7;i<13;i++)live_life(&s,&p[i],i&1,2);
+ assert(families(&s)==2 && s.nr_processes==1);
+ /* A released family alone returns nothing: of a set whose first family
+  * was released and whose record is not answered, both places are held. */
+ assert(!live_set(&s,&p[13],&c));hfs_cred_free(c);struct hfs_process *half=exited(&s,&p[13]);
+ assert(hfs_view_families_reap(&s)==2 && s.nr_view_families==4 && half->family_places==2);
+ c=capture_pid(&s,&p[14]);
+ assert(hfs_view_ticket_prepare(&s,c,false,&ticket)==-ENOSPC && !ticket && !hfs_process_find(&s,&p[14])->family_places);
+ assert(hfs_process_exit_answered(&s,half) && s.nr_view_families==2);hfs_process_free(&s,half);
+ /* A family whose process has no record takes a place that never returns:
+  * not when the family is released, not when a record of that id goes. */
+ struct hfs_process *record=hfs_process_find(&s,&p[14]);list_del(&record->list);
+ assert(!hfs_view_ticket_prepare(&s,c,false,&ticket) && s.nr_view_families==3 && !record->family_places);
+ ticket->family->next=2;ticket->family->floor=1;hfs_view_ticket_put(ticket);hfs_cred_free(c);
+ list_add_tail(&record->list,&s.processes);exited(&s,&p[14]);
+ assert(!hfs_process_exit_answered(&s,record) && hfs_view_families_reap(&s)==1 && !hfs_process_find(&s,&p[14]) && s.nr_view_families==3);
+ /* So one place is left beside the live set's two: the next set gets its
+  * acquisition family and is refused its release family. */
+ c=capture_pid(&s,&p[15]);
+ assert(!hfs_view_ticket_prepare(&s,c,false,&ticket) && s.nr_view_families==4 && hfs_process_find(&s,&p[15])->family_places==1);
+ hfs_view_ticket_put(ticket);ticket=(void *)1;
+ assert(hfs_view_ticket_prepare(&s,c,true,&ticket)==-ENOSPC && !ticket);
+ hfs_cred_free(c);hfs_cred_free(live);clean(&s);
+ assert(!atomic_load(&credits) && !atomic_load(&test_units));
+ for(int i=0;i<16;i++)assert(atomic_load(&p[i].refs)==1);
+}
+/* Legacy mode (no LiveFamilies) is unchanged: the same lives return no
+ * place, the records carry none, and ct4_families' lifetime bound stands. */
+static void rx4_legacy_places(void)
+{
+ struct hfs_session s;init(&s);
+ struct pid p[2]={{.refs=ATOMIC_VAR_INIT(1),.number=81},{.refs=ATOMIC_VAR_INIT(1),.number=82}};
+ for(int i=0;i<2;i++){
+  struct hfs_cred *cred;assert(!live_set(&s,&p[i],&cred));hfs_cred_free(cred);
+  struct hfs_process *process=exited(&s,&p[i]);assert(!process->family_places && s.nr_view_families==2*i+2);
+  if(i){assert(hfs_view_families_reap(&s)==2 && hfs_process_exit_answered(&s,process));hfs_process_free(&s,process);}
+  else assert(!hfs_process_exit_answered(&s,process) && hfs_view_families_reap(&s)==2);
+  assert(!hfs_process_find(&s,&p[i]) && !families(&s) && s.nr_view_families==2*i+2);
+ }
+ clean(&s);assert(!atomic_load(&credits) && !atomic_load(&test_units));
+}
 int main(void)
 {
+ rx4_live_bound();rx4_live_places();rx4_legacy_places();
  struct hfs_session s;init(&s);struct hfs_cred *old=capture(&s,&base);
  assert(old->revision==1 && s.nr_processes==1);
  struct hfs_process *process=hfs_process_find(&s,&pid);assert(process && process->last!=old);
@@ -274,6 +386,6 @@ int main(void)
  out=capture(&s,&base);hfs_cred_free(out);atomic_store(&test_deny_unit,false);
  assert(atomic_load(&test_units)==1);clean(&s);assert(!atomic_load(&test_units)&&!atomic_load(&credits));
  ct4_families();
- puts("PASS: actual stable capture4100 repeats+ticket families, numeric/group/namespace/idmap changes, A-B-A, immutable historical grants, concurrent captures, credits/refs/errors, ct4 family release (gone/live/held/unretired/racing, session bound, exiting group); no running-kernel identity proof");
+ puts("PASS: actual stable capture4100 repeats+ticket families, numeric/group/namespace/idmap changes, A-B-A, immutable historical grants, concurrent captures, credits/refs/errors, ct4 family release (gone/live/held/unretired/racing, session bound, exiting group), rx4 live family places (bound, return at both record releases, no record, legacy unchanged); no running-kernel identity proof");
  return 0;
 }

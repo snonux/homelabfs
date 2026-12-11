@@ -3146,7 +3146,7 @@ diff --git a/fs/9p/hfs_controlled_artifacts.c b/fs/9p/hfs_controlled_artifacts.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled_artifacts.c
-@@ -0,0 +1,687 @@
+@@ -0,0 +1,691 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Transactional signed local provisioning and complete boot-owned inventory. */
 +#include "hfs_controlled_internal.h"
@@ -3300,6 +3300,10 @@ new file mode 100644
 +	mount->enrollment.subject_len = subject_length;
 +	mount->enrollment.view_scope = HFS_SCOPE_CONTROLLED_LOCAL;
 +	mount->enrollment.protocol_features = domain->features;
++	/* rx4 (vv4 S4): the enrollment's signed LiveFamilies (0: legacy mode)
++	 * is one bound per session, so every mount of the group gets it.
++	 */
++	mount->enrollment.live_families = group->enrollment->live_families;
 +	mount->enrollment.acquisition_anchor = domain->acquisition_anchor;
 +	mount->enrollment.acquisition_nonce = domain->acquisition_nonce;
 +	mount->enrollment.control_anchor = domain->control_anchor;
@@ -4015,7 +4019,7 @@ diff --git a/fs/9p/hfs_enrollment.c b/fs/9p/hfs_enrollment.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_enrollment.c
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,542 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Exact original Go struct decoding, separate from canonical network JSON. */
 +#include "hfs_enrollment.h"
@@ -4271,18 +4275,46 @@ new file mode 100644
 +#define HFS_GO_SOURCES_MIN(domains) (1ULL + 2ULL * (domains) + 1ULL + 2ULL)
 +#define HFS_GO_SOURCES_MAX 128ULL
 +
-+/* domains is the enrolled Domains count, already parsed and nonzero. */
-+static int hfs_go_bounds(const struct hfs_json *json, int object, u32 domains)
++/* rx4 (vv4 step S4, docs/design/vv4-family-retirement.md 3.8): the optional
++ * ninth field Bounds.LiveFamilies. Go writes it last and only when it is
++ * not 0 (omitempty), so an enrollment either has exactly the eight fields
++ * or the eight and this one. Its range is viewcontrol.ValidLiveFamilies
++ * (internal/viewcontrol/family_bound.go): at least 2, a lease-taking
++ * process's two families, and at most MaxLiveFamilies, which is
++ * HFS_VIEW_FAMILIES_MAX - 1 so that the host's LiveFamilies + 1 rows stay
++ * within the guest's compile-time bound. With it the LedgerBytes floor gains
++ * viewcontrol.LiveFamiliesLedgerBytes: per domain LiveFamilies + 1 rows of
++ * FamilyRowBytes and their terminal seal copies of SealRowBytes. The guest
++ * must accept exactly what the daemon accepts, as for Sources (m64);
++ * tests/mount_hello compares these with the Go constants.
++ */
++#define HFS_GO_LIVE_FAMILIES_MIN 2ULL
++#define HFS_GO_LIVE_FAMILIES_MAX 4095ULL
++#define HFS_GO_FAMILY_ROW_BYTES 1536ULL
++#define HFS_GO_SEAL_ROW_BYTES 1280ULL
++
++/* domains is the enrolled Domains count, already parsed and nonzero.
++ * *live_families is the signed LiveFamilies, or 0 for an enrollment without
++ * the field (legacy mode) and after any refusal. An enrollment without the
++ * field passes exactly the checks it passed before rx4.
++ */
++static int hfs_go_bounds(const struct hfs_json *json, int object, u32 domains,
++			 u32 *live_families)
 +{
 +	static const char *const names[] = {
 +		"WorkBytes", "Tickets", "ControlTickets", "Reservations",
 +		"Identities", "Sources", "SourceBytes", "LedgerBytes",
 +	};
-+	u64 values[ARRAY_SIZE(names)], minimum;
++	u64 values[ARRAY_SIZE(names)], minimum, live = 0;
 +	u32 i;
 +
++	*live_families = 0;
 +	if (hfs_json_exact(json, object,
-+		"WorkBytes,Tickets,ControlTickets,Reservations,Identities,Sources,SourceBytes,LedgerBytes"))
++		"WorkBytes,Tickets,ControlTickets,Reservations,Identities,Sources,SourceBytes,LedgerBytes") &&
++	    (hfs_json_exact(json, object,
++		"WorkBytes,Tickets,ControlTickets,Reservations,Identities,Sources,SourceBytes,LedgerBytes,LiveFamilies") ||
++	     hfs_json_u64(json, hfs_json_field(json, object, "LiveFamilies"), &live) ||
++	     live < HFS_GO_LIVE_FAMILIES_MIN || live > HFS_GO_LIVE_FAMILIES_MAX))
 +		return -EPROTO;
 +	for (i = 0; i < ARRAY_SIZE(names); i++)
 +		if (hfs_json_u64(json, hfs_json_field(json, object, names[i]), &values[i]))
@@ -4299,8 +4331,15 @@ new file mode 100644
 +		return -EPROTO;
 +	minimum = values[3] * (128U << 10) + values[6] * values[5] * 3 +
 +		(values[1] + values[2]) * (128U << 10) + values[4] * (32U << 10);
++	/* Live mode's family term; live is 0 without the field. At most
++	 * 64 domains * 4096 rows * 2816 bytes, far below a u64.
++	 */
++	if (live)
++		minimum += (u64)domains * (live + 1) *
++			(HFS_GO_FAMILY_ROW_BYTES + HFS_GO_SEAL_ROW_BYTES);
 +	if (values[7] < minimum)
 +		return -EPROTO;
++	*live_families = live;
 +	return 0;
 +}
 +
@@ -4405,7 +4444,8 @@ new file mode 100644
 +}
 +
 +/* The top-level object: fixed fields, then the Domains/TicketFamilies counts,
-+ * then the Bounds, whose Sources floor depends on that count (m64).
++ * then the Bounds, whose Sources floor depends on that count (m64). rx4:
++ * the Bounds' optional LiveFamilies becomes enrollment->live_families.
 + */
 +static int hfs_go_header(struct hfs_signed_enrollment *enrollment,
 +			 int domains, int families)
@@ -4426,7 +4466,8 @@ new file mode 100644
 +	    hfs_enrollment_array(json, domains, HFS_ENROLLED_DOMAINS_MAX, &count) ||
 +	    !count || hfs_enrollment_array(json, families, count, &families_count) ||
 +	    count != families_count ||
-+	    hfs_go_bounds(json, hfs_json_field(json, 0, "Bounds"), count))
++	    hfs_go_bounds(json, hfs_json_field(json, 0, "Bounds"), count,
++			  &enrollment->live_families))
 +		return -EPROTO;
 +	enrollment->count = count;
 +	return 0;
@@ -4525,7 +4566,7 @@ diff --git a/fs/9p/hfs_enrollment.h b/fs/9p/hfs_enrollment.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_enrollment.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,48 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_ENROLLMENT_H
 +#define FS_9P_HFS_ENROLLMENT_H
@@ -4554,6 +4595,11 @@ new file mode 100644
 +	struct hfs_json *json;
 +	uuid_t id;
 +	u32 count;
++	/* rx4 (vv4 S4): the signed Bounds.LiveFamilies, 0 without the field.
++	 * One value for every domain of the enrollment; each local mount's
++	 * hfs_enrollment gets a copy (hfs_artifact_mount).
++	 */
++	u32 live_families;
 +	struct hfs_enrolled_domain domains[HFS_ENROLLED_DOMAINS_MAX];
 +	u8 enrollment_hash[32];
 +	u8 profile_hash[32];

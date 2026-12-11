@@ -90,9 +90,14 @@ struct hfs_session {
  /* Terminal capture (minor 4) and the minor-4 view anchors; this fixture
   * runs minor 1, so they stay zero and the legacy anchor is used. */
  struct hfs_completion *terminal_completion;
- struct { uuid_t nonce,view_control_nonce,anchor,acquisition_anchor,acquisition_nonce,control_anchor; u32 protocol_features; } enrollment;
+ /* rx4: live_families is the signed Bounds.LiveFamilies; 0 is legacy mode. */
+ struct { uuid_t nonce,view_control_nonce,anchor,acquisition_anchor,acquisition_nonce,control_anchor; u32 protocol_features,live_families; } enrollment;
 };
 static void hfs_process_exit_work(struct work_struct *work) { (void)work;abort(); }
+/* rx4: hfs_process_exit_answered (the end of an answered PROCESS_EXIT, in the
+ * hfs_session.c span) asks the family list in the hfs_lease.c span, which
+ * production.c places after it. */
+bool hfs_view_families_name(struct hfs_session *session, const uuid_t *process);
 /* 6m4: hfs_view_ticket_charge retires on ENOSPC; this fixture has no
  * requests to retire, so the charge's refusal stands (as before 6m4).
  * 9n4: and no round ever advances the retirement generation. */

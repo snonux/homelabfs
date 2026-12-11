@@ -271,6 +271,7 @@ void primitive_mutex_lock(struct mutex *lock) {
   for(unsigned i=0;atomic_load(&busy_retire_state)!=3;i++){assert(i<10000);usleep(1000);}
  }
  assert(!pthread_mutex_lock(&lock->native));
+ primitive_mutex_held(lock); /* rx4: for lockdep_assert_held (compat.h) */
  if(target&&busy_retire_self&&atomic_load(&busy_retire_state)==2)atomic_store(&busy_retire_state,3);
 }
 static Hfs9p *carrier;
@@ -1000,6 +1001,8 @@ static bool ct4_exit_answered(struct hfs_session *s,struct pid *pid) {
 #include "bt4_test.inc"
 /* ct4: credential sets used one after another (ct4_test.inc). */
 #include "ct4_test.inc"
+/* rx4: view family places in live mode, vv4 step S4 (rx4_test.inc). */
+#include "rx4_test.inc"
 static void command(char *line) {
  char operation[32];unsigned id,index;int consumed=0;
  assert(sscanf(line,"%31s %u %u %n",operation,&id,&index,&consumed)>=3&&index<(getenv("HFS_C6_BACKEND_ONLY")?carrier->session_count:hfs_controlled_registry->nr_mounts));
@@ -1478,6 +1481,7 @@ static void command(char *line) {
  if(at4_command(f,operation,id,line+consumed))return;
  if(bt4_command(f,operation,id,line+consumed))return;
  if(ct4_command(f,operation,id,line+consumed))return;
+ if(rx4_command(f,operation,id,line+consumed))return;
  if(!strcmp(operation,"CLEANUP_CALLER")){
   struct hfs_session *s=f->session;int err=0;u64 control=hfs_controlled_control_used;
   /* et4: the caller runs on its object's prepaid unit: no fresh ordinary
