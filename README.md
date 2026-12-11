@@ -83,7 +83,13 @@ Last updated 2026-12-11.
   steps only S2 is implemented: the optional signed
   `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
   and reopen checks, and the bound on rows present; no spec sets it, and
-  nothing drops rows yet (S3) or counts live on the guest (S4).
+  nothing drops rows yet (S3). Step S4, the guest side, is ready to merge
+  (task rx4) and enables nothing: the guest patch series reads the optional
+  bound from the signed enrollment, counts the view-family places a session
+  holds against it and gets a process's places back with its record, and
+  the guest precondition the host design relies on is stated and checked in
+  the harness. An enrollment without the bound is handled as before. A
+  candidate that uses it needs a rebuilt guest kernel.
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.

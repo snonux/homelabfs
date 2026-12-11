@@ -112,7 +112,7 @@ diff --git a/fs/9p/hfs.h b/fs/9p/hfs.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs.h
-@@ -0,0 +1,683 @@
+@@ -0,0 +1,702 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_H
 +#define FS_9P_HFS_H
@@ -203,6 +203,15 @@ new file mode 100644
 +	uuid_t control_anchor;
 +	u8 subject[1024];
 +	u32 subject_len;
++	/* rx4 (vv4 S4): the signed Bounds.LiveFamilies of the enrollment
++	 * (hfs_go_bounds), or 0 without one. Nonzero selects live mode: the
++	 * session counts the view family places it holds against this bound
++	 * (hfs_view_ticket_prepare) and gets a process's places back with its
++	 * record (hfs_process_places_return). 0 is legacy mode: families ever
++	 * created, against HFS_VIEW_FAMILIES_MAX. Only the controlled
++	 * provider sets it; every other provider leaves 0.
++	 */
++	u32 live_families;
 +};
 +
 +struct hfs_provider {
@@ -332,6 +341,15 @@ new file mode 100644
 +	 * such family. Under processes_lock.
 +	 */
 +	bool answered;
++	/* rx4 (vv4 S4): the view family places of the session that this
++	 * process holds in live mode (enrollment.live_families): one per
++	 * family created with its credentials (hfs_view_ticket_prepare). They
++	 * stay when a family is released and return to
++	 * session->nr_view_families only with this record
++	 * (hfs_process_places_return). Always 0 in legacy mode. Written and
++	 * read under session->lock and processes_lock.
++	 */
++	u32 family_places;
 +};
 +
 +struct hfs_cell {
@@ -684,6 +702,7 @@ new file mode 100644
 +		struct hfs_cred **out);
 +void hfs_cred_free(struct hfs_cred *cred);
 +void hfs_process_free(struct hfs_session *session, struct hfs_process *process);
++void hfs_process_places_return(struct hfs_session *session, struct hfs_process *process);
 +int hfs_request_allocate(struct hfs_session *session,
 +			 struct hfs_request *request, struct hfs_buf *payload);
 +int hfs_request_resolve_gap(struct hfs_session *session,
@@ -800,7 +819,7 @@ diff --git a/fs/9p/hfs_session.c b/fs/9p/hfs_session.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_session.c
-@@ -0,0 +1,4691 @@
+@@ -0,0 +1,4738 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Owned retained-9p guest session, request and credential lifetimes. */
 +#include "hfs.h"
@@ -880,6 +899,65 @@ new file mode 100644
 +	kfree(process);
 +}
 +
++/* rx4 (vv4 step S4, docs/design/vv4-family-retirement.md 3.7): give the
++ * view family places of a process back to the session. Live mode only
++ * (enrollment.live_families); in legacy mode nr_view_families counts
++ * families ever created and nothing returns.
++ *
++ * Called under session->lock, exactly where ct4 releases a record: by
++ * hfs_process_exit_answered when no family names the process, and by
++ * hfs_view_family_record_take (hfs_lease.c) with the last family that named
++ * an answered record. So a place is back only when the guest holds both the
++ * process's PROCESS_EXIT answer and, for every family of the process, the
++ * RETIRED answer that put its floor at its last number (a family is released
++ * only then, hfs_view_families_reap). That is what lets the host drop those
++ * family rows at any later time without being told (design 3.3, 3.7): the
++ * exit marker is committed, each row has Floor == High, and the process has
++ * no ticket, lease or reservation left.
++ *
++ * A record whose PROCESS_EXIT failed is never released before teardown, so
++ * its places stay held; the session is blocked then.
++ */
++void hfs_process_places_return(struct hfs_session *session, struct hfs_process *process)
++{
++	if (!session->enrollment.live_families)
++		return;
++	if (WARN_ON_ONCE(session->nr_view_families < process->family_places))
++		return;
++	session->nr_view_families -= process->family_places;
++	process->family_places = 0;
++}
++
++/* The end of an answered PROCESS_EXIT (hfs_process_exit_work): release the
++ * record unless a view family still names the process (ct4). Returns true
++ * when the record is off the session's list, for the caller to free after
++ * both locks; false when it stays, marked answered, for
++ * hfs_view_families_reap to release with the last family that names it.
++ *
++ * rx4: a released record gives its family places back in the same
++ * session->lock section (hfs_process_places_return). A record that stays
++ * keeps them: its families are still on the host.
++ */
++static bool hfs_process_exit_answered(struct hfs_session *session, struct hfs_process *process)
++{
++	unsigned long flags;
++	bool named;
++
++	mutex_lock(&session->lock);
++	named = hfs_view_families_name(session, &process->id);
++	spin_lock_irqsave(&session->processes_lock, flags);
++	if (named) {
++		process->answered = true;
++	} else {
++		list_del(&process->list);
++		session->nr_processes--;
++		hfs_process_places_return(session, process);
++	}
++	spin_unlock_irqrestore(&session->processes_lock, flags);
++	mutex_unlock(&session->lock);
++	return !named;
++}
++
 +/* Send the exited process's PROCESS_EXIT and, ct4, release its record.
 + *
 + * ct4: until now a record stayed until session teardown, with its control
@@ -904,7 +982,8 @@ new file mode 100644
 + * The record leaves the list under session->lock (the family list, and the
 + * terminal inventory's walk of the records) and processes_lock (capture and
 + * the exit hook). It is freed after both. The work item is inside the
-+ * record, which is freed last.
++ * record, which is freed last. rx4: that part is hfs_process_exit_answered,
++ * which in live mode also returns the record's view family places.
 + */
 +static void hfs_process_exit_work(struct work_struct *work)
 +{
@@ -913,8 +992,6 @@ new file mode 100644
 +	struct hfs_session *session = process->session;
 +	struct hfs_buf args;
 +	struct hfs_json *result = NULL;
-+	unsigned long flags;
-+	bool named;
 +	int err;
 +
 +	err = hfs_args_init(&args);
@@ -934,18 +1011,7 @@ new file mode 100644
 +	hfs_buf_free(&args);
 +	if (err)
 +		return;
-+	mutex_lock(&session->lock);
-+	named = hfs_view_families_name(session, &process->id);
-+	spin_lock_irqsave(&session->processes_lock, flags);
-+	if (named) {
-+		process->answered = true;
-+	} else {
-+		list_del(&process->list);
-+		session->nr_processes--;
-+	}
-+	spin_unlock_irqrestore(&session->processes_lock, flags);
-+	mutex_unlock(&session->lock);
-+	if (!named)
++	if (hfs_process_exit_answered(session, process))
 +		hfs_process_free(session, process);
 +}
 +

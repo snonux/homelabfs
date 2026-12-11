@@ -6301,3 +6301,205 @@ first (release and view retirement while the process lives, then the exit).
   those tests must be small.
 - No lab run.
 
+
+## The guest counts live view families under a signed bound (`rx4`, vv4 step S4)
+
+Step S4 of [the vv4 design](../../../docs/design/vv4-family-retirement.md)
+(3.7, 3.8, 3.5, 5.3): the guest side of host-side family retirement.
+**Nothing is enabled.** No enrollment sets `Bounds.LiveFamilies`, and an
+enrollment without it behaves as before, byte for byte in what it accepts
+and counts. The host drops no row before step S3, so live mode must not be
+enabled before S3 and S6.
+
+**What changed in the series.**
+
+| Patch | Where | Change |
+|---|---|---|
+| 0005 | `hfs_go_bounds` (`hfs_enrollment.c`) | accepts the eight Bounds fields, or the eight plus `LiveFamilies` as the last one; stores it in `hfs_signed_enrollment.live_families` |
+| 0005 | `hfs_artifact_mount` (`hfs_controlled_artifacts.c`) | copies it into each mount's `hfs_enrollment.live_families`, beside the protocol features |
+| 0003 | `struct hfs_enrollment`, `struct hfs_process` (`hfs.h`) | `live_families`; `family_places` on the process record |
+| 0003 | `hfs_process_places_return`, `hfs_process_exit_answered` (`hfs_session.c`) | a released record gives its places back; the end of `hfs_process_exit_work` is now its own function |
+| 0004 | `hfs_view_families_bound`, `hfs_view_family_link`, `hfs_view_ticket_prepare` (`hfs_lease.c`) | the bound is `live_families` in live mode; a new family's place is recorded on its process's record |
+| 0004 | `hfs_view_family_record_take` | the reap's record release gives the places back too |
+| 0004 | `hfs_view_retire_send`, `hfs_view_retire_mode` | the P-G comment and `lockdep_assert_held(&session->retirement)` |
+
+**Enrollment parsing (design 3.8).**
+- Go writes `LiveFamilies` last and only when it is not 0 (`omitempty`).
+  The guest accepts exactly the eight keys, or exactly the eight and
+  `LiveFamilies`. The eight-key check is the unchanged first test, so an
+  enrollment without the field passes the same checks as before.
+- Range, as `viewcontrol.ValidLiveFamilies`: 2 to 4095
+  (`HFS_VIEW_FAMILIES_MAX - 1`). A written `"LiveFamilies":0` is refused;
+  Go never writes it.
+- `LedgerBytes` floor, as `validBounds` with `LiveFamiliesLedgerBytes`:
+  `domains × (LiveFamilies + 1) × (1536 + 1280)` more.
+- Every refusal is `-EPROTO`, as for the other Bounds.
+- The profile hash covers the Bounds as signed (`hfs_go_canonical` sorts
+  any keys), so it follows the new field without a change.
+  `live-families` below checks that guest and host agree on it.
+
+**Live counting (design 3.7).**
+- Legacy mode (`live_families == 0`): `session->nr_view_families` counts
+  families ever created against `HFS_VIEW_FAMILIES_MAX`, and nothing
+  returns. `family_places` stays 0.
+- Live mode: `nr_view_families` counts places held against
+  `live_families`.
+  - A place is taken when a family is created, in the same `session->lock`
+    section as the bound check and before the family's first ticket can be
+    sent, and recorded on the record of the family's process.
+  - Places return only when that record is released. ct4 has two release
+    points, both under `session->lock`: `hfs_process_exit_answered` when no
+    family names the process, and `hfs_view_family_record_take` with the
+    last family that named an answered record.
+  - So a place is back only when the guest holds the process's
+    PROCESS_EXIT answer and the RETIRED answer of every family of the
+    process. That is what makes the host's rows eligible (design 3.3).
+  - A released family alone returns nothing. A record whose PROCESS_EXIT
+    failed stays until teardown, and so do its places.
+- **A family whose process has no record** takes a place that never
+  returns before teardown. The design says so (3.7, conservative). Only
+  fixtures' credentials have no record.
+- The refusal is `-ENOSPC` with nothing charged, in both modes.
+- The check is now `nr_view_families >= bound` (it was `==`). The count
+  never exceeds the bound, so legacy behaviour is the same.
+
+**P-G and its timeout exception (design 3.5).** The comment is at
+`hfs_view_retire_send`:
+
+> Every VIEW_RETIRE of a session is sent by a holder of
+> `session->retirement`, one at a time. The holder waits for its answer, or
+> blocks the session before it releases the mutex.
+
+Read in the series:
+- `hfs_view_retire_send` has the only `hfs_control` call that names
+  `"VIEW_RETIRE"`. The two calls that pass the operation in a variable are
+  in `hfs_view_query` (VIEW_QUERY or VIEW_CANCEL) and in
+  `hfs_view_exchange`'s round (`round->op`: its callers pass VIEW_ACQUIRE,
+  VIEW_RELEASE, DIRTY_RESERVE and DIRTY_FREEZE, and a retry sends
+  VIEW_QUERY).
+- Its only caller is `hfs_view_retire_family`, called only by
+  `hfs_view_retire_mode`, between taking `session->retirement` and
+  `hfs_retirement_unlock`.
+- `hfs_control_request` returns before it sent anything (a refused charge,
+  no free cell), with the answer, or through its `fault` path. Every exit
+  after `hfs_transport` was called is the success return or `goto fault`,
+  and `fault` blocks the session for every operation but ALLOCATE before
+  it returns. The 30 s QUERY deadline (`-ETIMEDOUT`) is one of these. So a
+  VIEW_RETIRE that was sent and not answered has blocked the session before
+  the round can release the mutex.
+
+**Pinned by the harness.**
+- `tests/controlled_received/build.py`, `retire_precondition`: reads the
+  production text for the three points above and refuses to build the
+  consumer when one changed. It is a text check: it cannot see an operation
+  name built at run time.
+- `tests/controlled_received/compat.h`: every mutex records its holder, and
+  `lockdep_assert_held` aborts unless the calling thread holds the mutex.
+  The kernel compiles the assertion away without lockdep. In the harness it
+  runs on every `hfs_view_retire_send` of every scenario that sends one.
+  A mutant that releases the mutex before the family loop and passes the
+  text check (other spacing) aborts there in `--scenario dirty`. The
+  default `provider` scenario does not kill it.
+
+**Assumption A-S: true for the controlled provider** (read, not run). One
+host session (`scope.Session`) has exactly one guest `hfs_session`, so
+there is one `session->retirement` per host session:
+- The session scope is the signed enrollment's domain `Scope`, copied
+  verbatim into the mount's `enrollment.context`
+  (`hfs_artifact_mount`); `enrollment.session` must equal that domain's
+  `session`.
+- A domain becomes a local mount only if its `guest_boot` is this boot's id
+  (`hfs_artifact_group`, `hfs_controlled_boot` from `get_boot_id`). A
+  rebooted guest needs a new enrollment, which is a new host scope.
+- The registry is installed once per boot (`-EALREADY` after that), and
+  `hfs_artifact_group` refuses a second mount with the same `session`,
+  device tag or device name, across all groups.
+- `hfs_controlled_enroll` gives a mount's enrollment to an `hfs_session`
+  only while `mount->claimed` is false, and sets it. Nothing clears it,
+  not a failed mount, not the terminal retirement (which only clears
+  `mount->session`). A second mount of the same device gets `-EACCES`.
+- `enroll` is called once per `hfs_session` (`hfs_mount_enroll`), and a
+  session has no other way to get an `enrollment.session`.
+- `guest_mount` is part of the scope text but not of the key: the guest
+  keys by `session`, and sessions are distinct per mount.
+- Limit: this is about the controlled provider, the only one that sets
+  `live_families`. Another provider's sessions stay in legacy mode.
+
+**Tests** (red first, on the unchanged series).
+- `capture` (ASan), red: `rx4_live_bound: Assertion
+  'hfs_view_ticket_prepare(&s,c[2],false,&ticket)==-ENOSPC ...' failed` (a
+  fifth live family was admitted under `live_families` 4).
+  - `rx4_live_bound`: L + 1 live families are refused `-ENOSPC` with no
+    credit taken; a process that has its families still gets tickets.
+  - `rx4_live_places` (L = 4): 6 sets one after another, then 6 more
+    beside a live set. Half answer PROCESS_EXIT before the round, half
+    after. Places return at both release points, not before the answer and
+    not while a family remains. A half-released set still holds both
+    places and the next set is refused. A family without a record keeps
+    its place after its release. With one place left a set gets its
+    acquisition family and is refused its release family.
+  - `rx4_legacy_places`: the same lives without `LiveFamilies` return
+    nothing and record nothing. `ct4_families` is unchanged and still stops
+    at 4096.
+- `mount_hello` (`enrollment-live-families`), red: `bounds zq3-spec
+  domains=2 LiveFamilies=2: got -71`. It compares `hfs_go_bounds` with the
+  Go constants read from `internal/viewcontrol/family_bound.go` and with
+  `HFS_VIEW_FAMILIES_MAX`:
+  - the zq3 spec Bounds take 92 and refuse 93 at their own `LedgerBytes`
+    (524,288 bytes of slack, design 3.6), and take 2 to 4095 at 512 MiB;
+    0, 1, 4096 and 65536 are refused;
+  - at exactly the floor accepted, one byte below refused, for 1, 2 and 3
+    domains; the stored value is the signed one, and 0 without the field;
+  - a string, a negative number, `null`, a misspelt key, a tenth key and a
+    key in front are refused.
+- `controlled_received --scenario live-families`
+  (`TestControlledReceivedActualLiveFamilyPlaces`, verb `PLACE_SETS` in
+  `rx4_test.inc`; a stage of `both`). The rig's enrollment is signed with
+  `LiveFamilies` 8 (`sourceRigLiveFamilies`), so the real chain runs: the
+  guest parses it, verifies cuts that carry the profile hash over it, and
+  counts against it. 24 sets one after another all run and leave the
+  baseline exactly (families, records, places, both lanes' slots). Then
+  live sets stop after 4 with `-ENOSPC` at 8 places, nothing charged for
+  the refused ticket, no block.
+  - **Guest-local in one respect:** as in ct4's `families`, the sets send
+    no VIEW_ACQUIRE and no PROCESS_EXIT, so the host creates no rows for
+    them. Their answered exit is the actual `hfs_process_exit_answered`
+    called by the fixture.
+- The same scenario, `TestControlledReceivedActualLiveProcessFamilies`:
+  **end to end with the real host**, on ox4's rig (`ox4_test.inc`,
+  `ox4Rig`), under the same signed `LiveFamilies` 8. Four real processes
+  one after another send their own VIEW_ACQUIRE, VIEW_RELEASE (through a
+  recall), VIEW_RETIRE and PROCESS_EXIT, alternating tv4's order (exit
+  while the lease is held) and views first. After every stage the guest
+  must hold both places of the process: after its VIEW_ACQUIRE, after its
+  answered PROCESS_EXIT with families left, after both families retired
+  with the process live. Only the round that releases the record returns
+  them. At the end the session is not blocked and the host's ledger has 8
+  family rows, all retired.
+  - **Stops at `LiveFamilies / 2` processes.** The design's 5.3 asks for
+    more sequential sets than the bound. Before S3 the host drops no row,
+    so a session can create only `LiveFamilies + 1` rows in its life; a
+    fifth process's second family would be refused by the host. That run
+    belongs to S3. The design also names the `families` scenario for it;
+    S1 was delivered as `process-families`, so this test is built on that
+    rig and `families` (ct4) is untouched.
+  - Killed by the mutant "the reap's record release returns no place"
+    (`Held:2` after process 0's releasing round, want 0).
+- `controlled_received --scenario families` (ct4, legacy) is unchanged and
+  passes.
+
+**Mutants** (all killed).
+
+| Mutant | Killed by |
+|---|---|
+| the bound ignores `live_families` | `capture`: the red result |
+| the reap's record release returns no place | `capture`, `live_life`: places after the round |
+| the exit work's record release returns no place | `capture`, `live_life`: places after the answer |
+| places return when the exit is answered while families remain | `capture`, `live_life`: `held+2` expected |
+| a released family returns its place (live mode) | `capture`: abort from the underflow `WARN_ON_ONCE` in `hfs_process_places_return` |
+| places are recorded and returned in legacy mode | `capture`, `rx4_legacy_places` |
+| `LiveFamilies` may be 4096 | `mount_hello`: the kernel constants differ from Go's |
+| the term counts `LiveFamilies` rows, not `LiveFamilies + 1` | `mount_hello`: 93 accepted for zq3 |
+| the value is not stored | `mount_hello`: stored 0 |
+| no lower range bound | `mount_hello`: a written 0 accepted |
+| a second `hfs_control` or `hfs_view_exchange` names VIEW_RETIRE; the lockdep assertion removed; the unlock before the family loop (added, or moved); a plain `mutex_unlock` in the round; a second caller of `hfs_view_retire_send`; the fault path does not block; a `return` or `goto unlock` after `hfs_transport` | `retire_precondition` (ten mutants, run on the text) |

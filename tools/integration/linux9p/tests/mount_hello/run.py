@@ -15,6 +15,10 @@ hfs_controlled_retain verbatim. The Bounds cases use the daemon's own
 Sources floor constants from internal/viewcontrol/source_floor.go and the
 real Bounds of the zq3 spec and the controlledruntime guest artifacts.
 
+Since rx4 (vv4 S4) the Bounds cases also cover the optional LiveFamilies
+field, against the range and row sizes of internal/viewcontrol/family_bound.go
+and the kernel's HFS_VIEW_FAMILIES_MAX.
+
 Since z84 it also copies hfs_controlled_view_idle: kill_sb stops after
 kill_anon_super and the control flush, and a once-reopened LIVE view with
 closed admission and no remaining owner stops silently.
@@ -66,10 +70,34 @@ def go_source_floor(repo):
             for name in names}
 
 
-def bounds_fixtures(repo, output):
+def go_live_families(repo):
+    """The daemon's LiveFamilies range and LedgerBytes term constants (rx4).
+
+    Read from viewcontrol/family_bound.go like the Sources floor, so the
+    kernel test compares hfs_go_bounds against the Go side, and a changed
+    formula or range there fails the harness instead of passing unnoticed.
+    """
+    text = (repo / 'internal/viewcontrol/family_bound.go').read_text()
+    for formula in ('const MaxLiveFamilies = MaxSessionFamilies - 1\n',
+                    '\treturn l == 0 || (l >= 2 && l <= MaxLiveFamilies)\n',
+                    '\treturn int64(domains) * int64(b.LiveFamilies+1) * '
+                    '(FamilyRowBytes + SealRowBytes)\n'):
+        if formula not in text:
+            raise ValueError('viewcontrol LiveFamilies rule changed; update the rx4 oracle')
+    names = ('MaxSessionFamilies', 'FamilyRowBytes', 'SealRowBytes')
+    return {name: int(re.search(r'^const ' + name + r' = (\d+)$', text, re.M).group(1))
+            for name in names}
+
+
+def bounds_fixtures(repo, output, kernel_families):
     """Real Bounds the daemon accepts: the zq3 spec Views (two sessions) and the
-    regenerated controlledruntime guest artifacts (3-domain groups)."""
+    regenerated controlledruntime guest artifacts (3-domain groups).
+
+    rx4: also the daemon's LiveFamilies constants and the kernel's
+    HFS_VIEW_FAMILIES_MAX (kernel_families), which the largest LiveFamilies
+    plus one must not exceed."""
     floor = go_source_floor(repo)
+    floor.update(go_live_families(repo))
     spec = json.loads((repo / 'internal/runtimeprep/testdata/zq3-spec.json').read_text())
     artifacts = json.loads(
         (repo / 'internal/controlledruntime/testdata/guest-artifacts.json').read_text())
@@ -85,6 +113,7 @@ def bounds_fixtures(repo, output):
     rows += [(f'guest-artifacts-{i}', len(group['Domains']), group['Bounds'])
              for i, group in enumerate(groups)]
     lines = [f'#define GO_{name.upper()} {value}' for name, value in floor.items()]
+    lines.append(f'#define KERNEL_VIEW_FAMILIES_MAX {kernel_families}')
     lines.append('static const struct { const char *name; u32 domains; const char *bounds; } '
                  'real_bounds[] = {')
     lines += [f'\t{{ "{name}", {domains}, {literal(bounds)} }},' for name, domains, bounds in rows]
@@ -128,7 +157,9 @@ def extract(source, output):
     # m64: the enrollment Bounds check with its Sources floor macros, and the
     # unmount path: kill_sb with the real controlled stop and retain fences.
     enrollment = texts['fs/9p/hfs_enrollment.c']
-    macros = re.findall(r'^#define HFS_GO_SOURCES_\w+.*$', enrollment, re.M)
+    # rx4: and the LiveFamilies range and row-size macros (HFS_GO_LIVE_*,
+    # HFS_GO_FAMILY_ROW_BYTES, HFS_GO_SEAL_ROW_BYTES): every HFS_GO_ macro.
+    macros = re.findall(r'^#define HFS_GO_\w+.*$', enrollment, re.M)
     (output / 'bounds.inc').write_text('\n'.join(macros) + '\n' +
                                        build.function(enrollment, 'hfs_go_bounds'))
     (output / 'stop.inc').write_text(''.join(
@@ -151,7 +182,10 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     runner = load('codec_runner', here.parent / 'codec/run.py')
     hashes = extract(source, output)
-    bounds_fixtures(here.parents[4], output)
+    # rx4: the kernel's compile-time family bound, from hfs_lease.h.
+    families = re.search(r'^#define HFS_VIEW_FAMILIES_MAX (\d+)U$',
+                         (source / 'fs/9p/hfs_lease.h').read_text(), re.M).group(1)
+    bounds_fixtures(here.parents[4], output, int(families))
     log = output / 'mount-hello.log'
     log.write_text(''.join(f'{name}_sha256={value}\n' for name, value in sorted(hashes.items())))
     command = ['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
