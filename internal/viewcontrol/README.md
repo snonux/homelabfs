@@ -505,42 +505,85 @@ can still be dropped by compaction, as before q64). The ledger only gains omitem
 before q64 opens unchanged, its tombstones still answer RETIRED_ID until the
 next VIEW_RETIRE recycles them, and lineages without a recorded fence keep
 their revision. Downgrading after recycling is unsupported. Ticket families
-themselves stay (per full credentials). Their number is bounded per session
+themselves stay in legacy mode, and live mode drops only exited processes'
+families (below). Both modes are chosen by the signed enrollment;
+sizing, failures and recovery for operators are in
+[`internal/runtimeprep/README.md`](../runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4).
+
+Legacy mode (no `Bounds.LiveFamilies`; every enrollment today). Family rows
+are kept for good (per full credentials). Their number is bounded per session
 by the guest's HFS_VIEW_FAMILIES_MAX and, since task uv4, by the controller
-itself (`MaxSessionFamilies`, 4096, `family_bound.go`): the first ticket of a
-further family is refused with `ErrFamilyBound` (NoSpace) before anything
-changes, and nothing else is affected. A reopened ledger above the bound is
-not refused, it only gets no further family for that session. One retired
-family costs 1393 ledger bytes (row and receipt), 5.7 MB per session at the
-bound. The `LedgerBytes` floor has no term for them yet; that is an open
-decision (see `family_bound.go` and `internal/runtimeprep/README.md`).
+itself (`MaxSessionFamilies`, 4096, `family_bound.go`): a lifetime bound,
+since rows are never deleted, so a session's 2049th lease-taking process is
+refused. The first ticket of a further family is refused with
+`ErrFamilyBound` (NoSpace) before anything changes, and nothing else is
+affected. A reopened ledger above the bound is not refused, it only gets no
+further family for that session. One retired family costs 1393 ledger bytes
+(row and receipt), 5.7 MB per session at the bound. The `LedgerBytes` floor
+has no term for them; that is an open decision (task 1x4; see
+`family_bound.go` and `internal/runtimeprep/README.md`). Legacy mode never
+reads exits, writes none of the live fields and stays byte-identical
+(`TestLegacyEnrollmentByteIdentical`, `TestLegacyModeNeverReadsExits`).
 
-Live families (task vv4, step S2 of `docs/design/vv4-family-retirement.md`).
-An optional signed `Bounds.LiveFamilies` (omitempty: every enrollment
-without it keeps its bytes, hashes and ledger) selects live mode. It must be
-0 or within [2, `MaxLiveFamilies`] = [2, 4095], and in live mode the
-`LedgerBytes` floor gains `domains × (LiveFamilies + 1) × (FamilyRowBytes +
-SealRowBytes)` (1536 + 1280 bytes: a row with its receipt, and its copy in a
-terminal seal snapshot). In live mode family and lease rows record their
-guest process (`Process`), the ledger records per session the family of its
-latest protected RETIRED VIEW_RETIRE (`LastRetire`), reopen checks those
-rows (fenced sessions exempt from the `Process` checks), and the family
-bound counts rows present against `LiveFamilies + 1`. No spec enrollment
-sets the field yet.
+Live mode (task vv4, steps S2 and S3 of
+[`docs/design/vv4-family-retirement.md`](../../docs/design/vv4-family-retirement.md);
+never run in the lab).
 
-Family retirement (task vv4, step S3, `family_retirement.go`). In live mode
-only, `admitNew` at the bound reads the session's exited processes from the
-provider's protected bridge snapshot (`ExitedProcesses`, cached per session
-by snapshot version) and drops every family whose process exited, whose
-`Floor == High`, and which has no ticket, lease or reservation row of that
-process and is not the session's `LastRetire` family; each drop takes the
-family's receipt with it and is saved before the new admission. A request
-that would create a row for an exited process is refused as `Stale` (the
-dropped-family gate), except a VIEW_RELEASE or DIRTY_FREEZE that matches an
-existing lease or reservation row of that process; a VIEW_RETIRE of a family
-without a row is `Stale` for an exited process. An exit read failure is an
-availability error, never `ErrFamilyBound`. Legacy mode never reads exits
-and stays byte-identical.
+- *The bound.* An optional signed `Bounds.LiveFamilies` L (omitempty: every
+  enrollment without it keeps its bytes, hashes and ledger) must be 0 or
+  within [2, `MaxLiveFamilies`] = [2, 4095] (`ValidLiveFamilies`), and the
+  `LedgerBytes` floor gains `domains × (L + 1) × (FamilyRowBytes +
+  SealRowBytes)` (1536 + 1280 bytes: a row with its receipt, and its copy in
+  a terminal seal snapshot; `LiveFamiliesLedgerBytes`). `New` refuses
+  bounds outside either with Permission, as for every other bound.
+  `familyRoom` counts rows present against L + 1: the guest counts places to
+  L, and the + 1 pays for rule N below.
+- *Ledger fields.* `family.Process` (written by `admitNew` on a new row),
+  `leaseState.Process` (written by `grantLease`, copied by `renewLease`) and
+  `ledger.LastRetire`, per session the family of its latest VIEW_RETIRE that
+  protected a RETIRED floor (written by `protectRetirement` in the same
+  write as the floor and receipt; a BLOCKED answer does not move it).
+- *Reopen checks* (`validLiveLedger`, each refused Stale): every family row
+  has a Scope and, outside a fenced session, a `Process`; every lease row
+  outside a fenced session has a `Process`; no session has more than L + 1
+  rows; every `Retirements` key is some row's `Receipt`; every `LastRetire`
+  value names a row of that session.
+- *The exit read* happens for every new family in live mode
+  (`liveNewFamily`: the gate needs it below the bound too) and for every
+  VIEW_RETIRE of a family without a row (`retireDroppedGate`), not only at
+  the bound.
+- *The sweep* (`family_retirement.go`, `sweepExitedFamilies`). Only in
+  `admitNew`, only for a new family of a session already at L + 1 rows, it
+  takes the session's exited processes from the provider's protected bridge
+  snapshot (`Provider.ExitedProcesses`, cached per session by snapshot
+  version) and drops, with its receipt, every row of the session whose
+  process exited (E), whose `Floor == High` (F), whose process has no
+  ticket (T), lease (L, active or not) or reservation (R, any status) row
+  of the session, and which is not the session's `LastRetire` family
+  (rule N). The drop is saved at once (failpoint `family-sweep-saved`),
+  even if the admission is then refused `ErrFamilyBound`. A sealed or fenced
+  session never gets there (`ExchangeView` refuses it first).
+- *The dropped-family gate* (`droppedFamilyGate`, before anything is
+  allocated): a first ticket of an exited process on a family without a row
+  is refused `Stale`, except a VIEW_RELEASE of that process's existing lease
+  row and a DIRTY_FREEZE of its existing reservation row (they serve a
+  process that exited while holding a lease). A VIEW_RETIRE of a family
+  without a row is `Stale` for an exited process (`retireGate`; legacy mode
+  answers BLOCKED). The gate covers only families without a row: for a kept
+  family (the `LastRetire` one) the controller relies on the bridge, which
+  refuses an exited process's VIEW_ACQUIRE, VIEW_RENEW and DIRTY_RESERVE.
+- *Errors.* An exit read failure (Unavailable when the provider is closed,
+  Permission without a provider for the session, Stale for undecodable
+  bytes) is returned as it is: an availability error, never
+  `ErrFamilyBound`, and nothing changes.
+- *Downgrade.* A binary without vv4 cannot serve a live enrollment: it drops
+  the field when it decodes, so the operator signature fails (Permission),
+  or its strict decoder refuses the unknown field (`TestLiveDowngradeRefused`
+  simulates the re-encoding).
+- *Not covered by a test:* a guest harness run end to end with the real
+  host and more processes than the bound (task 5y4); the B1 signing retry
+  through the real `controlledruntime` `viewFloor` (the unit tests hold the
+  controller's mutex instead).
 
 Stalled recall participants (`participant_fence.go`, task 0a4 after zq3-r11
 R11-2). A recall waits for the exact ACKs of every participant and had no

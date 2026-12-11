@@ -1,11 +1,107 @@
 # vv4: the host retires the view families of exited processes (design)
 
-Status: **design, revised after review rounds 1 and 2.** Implementation
-follows the steps of section 6, each as its own task (S1 ox4, S2 px4, S3 qx4,
-S4 rx4, S5 sx4, S6 tx4); `README.md` says which steps are merged. Nothing
-changes for an existing enrollment before S6, which needs Paul's decision and
-a lab run. This document itself changes no product code, test, patch or spec
-text.
+Status: **design, revised after review rounds 1 and 2; steps S1 to S4
+merged, S5 is the change that adds this status and the "As built" section,
+S6 open.** Implementation follows the steps of section 6, each as its own
+task: S1 ox4, S2 px4, S3 qx4 and S4 rx4 are merged; S5 sx4 (spec and docs
+text) is this change; S6 tx4 (enable in the zq3 spec, then a lab run) needs
+Paul's decision and a lab run and has not started. Nothing changes for an
+existing enrollment before S6: no spec sets `LiveFamilies`, and live mode has
+never run in the lab. Where the merged code differs from the body below,
+the code is the truth; the differences are listed under "As built". The
+body is the reviewed design and is not rewritten. Operator sizing and
+failure handling:
+[`internal/runtimeprep/README.md`](../../internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4).
+
+## As built (S1 to S4, recorded in S5)
+
+Each point names where the merged code differs from the design text below,
+with the code that shows it.
+
+- **S1 was delivered as the scenario `process-families`, not in
+  `families`** (5.2, 5.3). ox4 added `ox4_test.inc` (verbs
+  `PROCESS_START`, `PROCESS_EXIT`, `PROCESS_STATE`), the host rig's
+  `sourceRig.admitProcesses` and the Go model's `runLeaseProcesses`; the
+  record ids come from `consumer.c`'s shim of `uuid_gen`
+  (`primitive_process_uuid`). ct4's `families` scenario is unchanged and
+  stays guest-local. See the ox4 section of
+  `tools/integration/linux9p/README.md`.
+- **The exit read takes the caller's cached version.**
+  `Provider.ExitedProcesses(ctx, scope, known uint64)` returns a nil set
+  without decoding when the stored version equals a non-zero `known`
+  (3.3 has no `known` argument). The controller's cache (`exitedSet`,
+  `exitCache`) decodes version 0 (no snapshot) every time.
+- **No run-time refusal in `New` of live mode without an exit read.**
+  `Config.Providers` holds `*controlledvalidation.Provider`, so the
+  requirement is the compile-time assertion
+  `var _ ExitReader = (*controlledvalidation.Provider)(nil)`
+  (`family_retirement.go`). A session without a provider gets Permission
+  from the exit read (`readExits`) at its first new family.
+- **`SealRowBytes`: measured 1245 bytes, not 1168** (3.6). The round-1
+  figure left out the row's key in the seal snapshot. The constant stays
+  1280 (`family_bound.go`, `TestFamilyRowBytesCoverTheEncodedRow`), so the
+  margin is 35 bytes per seal row, not 112: with the 94 of
+  `FamilyRowBytes` (1536 − 1442), 129 bytes per row, about 12 KB per domain
+  at 93 rows, not 19 KB. The 3.6 table and its 92/93 edge are unchanged
+  (`TestValidBoundsLiveFamiliesTerm`).
+- **N3 was a real defect, fixed in the provider** (3.3, Q2). Before vv4,
+  `protectSnapshot` skipped an older snapshot and lost its `Exited`
+  marker on the recovery path; `TestExitMarkerCommittedOnRecoveryPath`
+  pins the fix. `mergeExited` (`controlledvalidation/ledger.go`) merges
+  more than 3.3 says: the older snapshot's markers and the credential rows
+  of processes the newer one has not marked exited, under a new version,
+  charged to the stored snapshot's owner entry and bounded by its
+  `RetainedCredit` (`mergedOwnerFits`). If that does not fit, a fallback
+  merges the markers plus only the newly exited processes' credential rows
+  (their claims must still retire; `TestMergeFallbackKeepsClaimsRetirable`).
+  If that does not fit either, it answers NoSpace and writes nothing: the
+  resumed exit stays PENDING, every CALL of the session answers
+  WouldBlock, nothing frees the credit, and the session has to be ended
+  (`TestExitMarkerOverCreditFailsClosed`). An owner entry that does not
+  hold the stored bytes is Stale (`TestMergeNeedsTheOwner`).
+- **The gate's exception conditions are a second layer** (3.2). Through
+  `ExchangeView` the schema decode already binds a quoted lease's
+  credential hash and a quoted reservation's credentials to the request,
+  so a foreign row is refused before the gate
+  (`TestDroppedGateForeignRowsAllocateNothing`); the conditions are kept so
+  the gate is sound on its own (`TestDroppedFamilyGateConditions`). The
+  outcome is the same as the design's.
+- **The controller's gate covers only families without a row** (3.2 says
+  the controller refuses the acquisition lane of an exited process "too").
+  For a family the sweep kept (the `LastRetire` one) the controller admits
+  by today's rules and relies on the bridge, which refuses an exited
+  process's VIEW_ACQUIRE, VIEW_RENEW and DIRTY_RESERVE
+  (`droppedFamilyGate` comment).
+- **Reopen checks** (3.6): `validLiveLedger` requires a Scope on every row,
+  fenced sessions included; only the `Process` checks exempt fenced
+  sessions. A fenced session's reduced rows keep their Scope, so this
+  refuses nothing the design accepts.
+- **Sweep save failpoint**: `family-sweep-saved`, after the save
+  (`liveNewFamily`, `TestSweepSaveFailpoint`).
+- **Guest (S4)**: the exit work's release point is now its own function,
+  `hfs_process_exit_answered`; both release points call
+  `hfs_process_places_return`; the place is recorded in
+  `hfs_view_family_link`; the check is `nr_view_families >=
+  hfs_view_families_bound(session)` (3.7 has `==`). `hfs_go_bounds`
+  accepts `LiveFamilies` only as the last of nine keys (zx4), which is
+  where Go writes it; 3.8 does not fix a position.
+- **Tests of 5.1 and 5.3 not built as named.** There is no
+  `TestRetireReplySignedWhileSweeping`: the signing retry is tested at the
+  controller (`TestSweepKeepsReceiptAcrossSigningRetry` holds `c.mu` to
+  force WouldBlock), not through the real `controlledruntime` `viewFloor`.
+  There is no `TestLateViewOpsBeforeSweep` and no
+  `TestLastRetireReplayAfterSweep`; I did not establish whether other tests
+  cover the same sequences. The 5.3 case "3 × `LiveFamilies` sets with real
+  exchanges in the guest harness" does not exist: the end-to-end
+  `live-families` case stops at `LiveFamilies / 2` processes (written
+  before S3); that is task 5y4. More processes than the bound run only in
+  Go (`TestManyExitedLeaseProcessesBeyondLiveBound`, 20 at L = 8, rows
+  read at the end).
+- **3.9's comment updates in Go** (`family_bound.go`, `recycling.go`) were
+  made in S2 and S3, so S5 changes no Go file. The S5 text describes both
+  modes in the three spec files, `internal/viewcontrol/README.md`,
+  `internal/runtimeprep/README.md` (sizing and failures, once) and a new
+  section of `tools/integration/linux9p/README.md`.
 
 **Revision 3.** Review round 2 (same file, section "Round 2") found the
 design sound with wording changes only. Revision 3 applies them, with no

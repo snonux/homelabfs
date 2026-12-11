@@ -92,43 +92,44 @@ Last updated 2026-12-11.
   mount table is not back to normal).
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
-  a term for the view-family rows in the controller's `LedgerBytes` floor (the
-  host bounds them at 4096 per session since uv4, but the example spec's host
-  budget lacks the 60 MiB the term costs; see
-  [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), and the
+  a term for legacy mode's view-family rows in the controller's
+  `LedgerBytes` floor (task 1x4: the host bounds them at 4096 per session
+  since uv4, but the example spec's host budget lacks the 60 MiB the term
+  costs; live mode reserves its own rows; see
+  [internal/runtimeprep/README.md](internal/runtimeprep/README.md#open-decision-legacy-mode-a-family-term-in-the-ledgerbytes-floor-tasks-uv4-1x4)), and the
   guest jiffies running slow under bhyve (HZ=250, periodic ticks; zq3-r30
   measured 68% of nominal under the cases' load and 85% to 95% idle), which
   makes guest deadlines outlast host bounds. The test kernel's config is
   changed to a one-shot tick (task 1y4, merged), but that stays unconfirmed
-  on f3 until the next candidate is built from it and measured. Lifting the per-session
-  view-family cap (2048 lease-taking processes per session) has a reviewed
-  design that is being implemented step by step behind an opt-in bound:
-  [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).
-  Enabling it in the zq3 spec (step S6) awaits Paul's decision and a lab run.
-  Step S1 is done (the test rig runs further guest processes with real
-  credentials and pins today's end state; no product change). Product steps
-  S2 and S3 are implemented on the host: the optional signed
-  `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
-  and reopen checks, the bound on rows present (S2), and the live-mode sweep
-  that drops exited processes' families at the bound, with the provider's
-  exit read (`ExitedProcesses`) and the dropped-family and retire gates (S3,
-  task qx4). The pre-existing loss of a PROCESS_EXIT's Exited marker on the
-  recovery path (review note N3) is fixed and pinned by
-  `TestExitMarkerCommittedOnRecoveryPath`; the merge stays within the
-  snapshot owner's retained credit. When the full merge does not fit, it
-  merges the markers plus the newly exited processes' credential rows, so
-  their claims still retire. When even that does not fit, it answers NO_SPACE
-  and leaves the exit PENDING: every CALL of the session is then blocked,
-  nothing frees the credit, and the session has to be ended. Step S4, the
-  guest side, is merged (task rx4): the guest patch series reads the optional
-  bound from the signed enrollment, counts the view-family places a session
-  holds against it and gets a process's places back with its record, and
-  the guest precondition the host design relies on is stated and checked in
-  the harness. An enrollment without the bound is handled as before. Live
-  mode is still not enabled anywhere: no spec sets `LiveFamilies` (S6, task
-  tx4, needs Paul's decision and a lab run), and a candidate that uses it
-  needs a rebuilt guest kernel. The lab candidates r30 and r31 were built from
-  `main` before this merge, so they contain neither S3 nor the N3 fix.
+  on f3 until the next candidate is built from it and measured.
+- **View-family retirement (vv4), opt-in and never run in the lab.** The
+  per-session view-family cap (4096 families, 2048 lease-taking processes
+  over a session's life) now holds only in *legacy mode*, an enrollment
+  without the optional signed `Bounds.LiveFamilies`, which is every
+  enrollment today. In *live mode* the guest counts the families a session
+  holds against L and gets a process's places back with its record, and the
+  host keeps at most L + 1 rows per session and drops exited processes'
+  retired families when a session needs room
+  ([design](docs/design/vv4-family-retirement.md), with an "As built" list
+  of where the code differs from it). Steps S1–S4 are merged: the rig with
+  real guest processes (ox4), the signed bound with its `LedgerBytes` term
+  and live ledger fields (px4), the host sweep, gates and exit read with the
+  fix of the lost exit marker on the recovery path (review note N3; when
+  even its fallback merge does not fit, the session stays blocked and has
+  to be ended) (qx4), and the guest count with the checked precondition P-G
+  (rx4). Step S5 (task sx4, docs only, reviewed) is done: the three retained-9p specs,
+  `internal/viewcontrol/README.md` and the guest README describe both modes,
+  and [internal/runtimeprep/README.md](internal/runtimeprep/README.md#view-families-legacy-and-live-mode-tasks-uv4-vv4)
+  says how to choose L (92 fits the zq3 spec's `LedgerBytes` today; 93 and
+  above need more; 128 costs 256 KiB of `LedgerBytes`) and what an operator
+  sees and does at each bound. Step S6 (task tx4: set `LiveFamilies` in the
+  zq3 spec, regenerate the bootstrap fixture, then a lab run) awaits Paul's
+  decision and a lab run; a candidate for it needs a rebuilt guest kernel
+  and host binaries with S3. The lab candidates r30 and r31 were built from
+  `main` before S3 and contain neither S3 nor the N3 fix. Open: task 1x4 (a
+  `LedgerBytes` reserve for legacy mode's family rows, the item above) and
+  task 5y4 (a guest-harness end-to-end test with more processes than the
+  bound; today only Go tests run more).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.
