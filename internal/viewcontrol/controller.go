@@ -244,8 +244,8 @@ type ledger struct {
 // family is one ticket family's permanent counters: High is the highest
 // admitted number and Floor the highest retired one; numbers are never
 // reused, so in legacy mode a family is never deleted (live mode drops the
-// families of exited processes, family_retirement.go). Scope names the owning session
-// (terminalSnapshot needs it once the family's retired tickets are
+// families of exited processes, family_retirement.go). Scope names the
+// owning session (terminalSnapshot needs it once the family's retired tickets are
 // recycled) and Receipt the Retirements key of its latest VIEW_RETIRE, the
 // only receipt the guest can still be waiting for (recycling.go). Both are
 // omitempty: a family written before task q64 keeps its exact bytes until it
