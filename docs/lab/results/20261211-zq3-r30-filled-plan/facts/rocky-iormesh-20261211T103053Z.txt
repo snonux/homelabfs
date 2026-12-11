@@ -1,0 +1,18 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== time
+Fri Dec 11 10:31:04 AM UTC 2026
+== dir
+drwxr-xr-x. 7 root root 4096 Dec 11 12:29 /opt/iormesh-zw4
+== processes
+no-iormesh-process
+== netns
+0
+0
+== bpf
+15
+      5 cgroup_device sd_devices
+      5 cgroup_skb sd_fw_egress
+      5 cgroup_skb sd_fw_ingress
+end

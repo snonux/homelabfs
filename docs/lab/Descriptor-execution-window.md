@@ -284,11 +284,17 @@ reads: before and after the builds it verifies the captured sysroot itself
 (`capture.json` must be `c16fdc1c…` and every listed file must match it),
 records that in `toolchain.sha256` and `sysroot-record.txt`, and hashes the
 archive only if it is still present. The r29 record above predates this.
+The r30 rebuild for zq3-r30 (`3b349df5…`, 2026-12-11) rebuilt them from
+`31e7803` with that recipe (exit 0, five `toolchain.sha256` lines): ou4,
+rt4, mv4, sv4, uv4, tv4 and px4 S2 changed packages the test binary links,
+so the test binary is now `e0516ce1…` and the cross-built daemon equals the
+new candidate daemon `26d1f3a7…`. The helper `a8deca4e…` differs only in DWARF
+(the new out_dir); stripped it is still `7872b1b4…`.
 Two things follow for the next fill (dv4). `toolchain.sha256` now has five
 lines (the cross wrapper, `go`, `clang`, `ld.lld` and `capture.json`), or
 six when the archive is still there, so the next fill's record maker must
 accept either count. And the helper's raw hash depends on `OUT_DIR`, because
-its DWARF records `OUT_DIR/src`: the `6be45a09…` pins are raw hashes, so a
+its DWARF records `OUT_DIR/src`: the `a8deca4e…` pins are raw hashes, so a
 rebuild must use the same `OUT_DIR/src` path or the pins must be replaced
 (the stripped hash `7872b1b4…` does not change with the path).
 Nothing used
@@ -296,7 +302,7 @@ SSH, the lab, a VM, a mount or a module. It grants no authority: the window is
 zq3 approval class A5 and still needs Paul's explicit yes at run time.
 
 **Rebuilt artifacts.** [`build-fdescfs-window-artifacts.sh`](../../tools/lab/build-fdescfs-window-artifacts.sh)
-exports the selected commit (now `3564a52`) as a source archive and builds each artifact twice with
+exports the selected commit (now `31e7803`) as a source archive and builds each artifact twice with
 fresh Go caches, using the pinned clang cross wrapper, the captured f3 sysroot
 (`c16fdc1c…`) and the candidate daemon's Go environment. Both builds were
 byte-identical. As a toolchain cross-check the same recipe reproduced the
@@ -305,9 +311,9 @@ ELF closure: [build record](zq3-fdescfs-window/build-record.json).
 
 | Artifact (staged under `/var/tmp/hfs-validation-xz3/zq3-r1/bin/`) | SHA256 | Bytes |
 |---|---|---|
-| `controlledruntime.test` (FreeBSD CGO test binary) | `7489e8f2f29816a3e10950d7cb86e58a7014cf7829a4b82a917372ceb301b3bb` | 15,378,304 |
-| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `6be45a0921941033b0e4cdf7290b25a6caf09169c9488d4dc7c96d32bb64789e` | 22,592 |
-| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `1ff46ea34772b8c683f3e74ef966a63c7fcf365cc44a2ee15eef675e77c7a47b` | 11,943,264 |
+| `controlledruntime.test` (FreeBSD CGO test binary) | `e0516ce188b7dd02a97656b7b65011c502f2ef43b4d1166c76e5aeeeae0f3a6b` | 15,570,056 |
+| `fdescfs-namespace` (helper, `-std=c11 -Wall -Wextra -Werror -O1 -g`) | `a8deca4e86fb67784afc1a4c0067f6935fde932547aeb1b25086b476311ba3ce` | 22,592 |
+| `hfs-controlled-runtime` (inspector, equals the candidate manifest) | `26d1f3a7b1fd1206611b0eb96b17f4d45470e0652ede07db67a886c63a19c5f5` | 12,002,872 |
 | `fdescfs-window.py` (controller) | SHA256 of the repository file at the reviewed commit | |
 
 All three binaries load through `/libexec/ld-elf.so.1` and need base

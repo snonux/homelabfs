@@ -1,5 +1,16 @@
 # xz3 r29 rebuild (2026-12-05): zq3-r29 candidate f4669d5f
 
+**Superseded on 2026-12-11** by the [r30 rebuild](../xz3-20261211-r30/README.md)
+(`3b349df5…`, source `31e7803`) for zq3-r30. zq3-r29 ran this candidate
+on 2026-12-06 ([record](../../../../../docs/lab/results/20261206-zq3-r29/README.md)).
+The daemon `1ff46ea3…` passed the f3 observer check, the exporter
+`4be8a0b9…` launched, and T1 passed, was correlated and released.
+T2's `msync(MS_SYNC)` then ended ETIMEDOUT behind an ALL-scope recall
+that stayed in DRAIN (R29-4; ou4 in the daemon). So r30 rebuilt the
+daemon and, for dt4, bu4, bt4, ct4 and sv4, the guest kernel; the
+exporter is reused. The tooling now refuses this manifest as
+superseded, and `FD_ATTR` holds `3b349df5…` instead.
+
 **Candidate manifest
 `f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5`**
 (194 files). Source checkout and repository baseline: **main
