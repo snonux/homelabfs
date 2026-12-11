@@ -1,9 +1,45 @@
 # vv4: the host retires the view families of exited processes (design)
 
-Status: **design only, for Paul's approval.** Nothing here is implemented.
-No product code, test, patch or spec text changes with this document.
+Status: **design, revised after review round 1, for Paul's approval.**
+Nothing here is implemented. No product code, test, patch or spec text
+changes with this document.
 
-**Verdict on option A.** Option A of the rv4 analysis is sound, with two
+**Revision 2.** Review round 1
+(`origin/vv4-design-review-1:REVIEW-vv4-design.md`) found revision 1
+(`0aff3d8`) unsound because of B1, and sound with changes once B1 is fixed.
+Revision 2 makes these changes:
+
+- **B1, the sweep raced the bridge's re-check of a RETIRED reply.**
+  `ExchangeView` returns and drops `c.mu`. Then the bridge calls
+  `CheckResponse`, and the mapped producer calls it again when it signs
+  (`controlledruntime/producer.go`, `viewFloor`). A sweep in between
+  dropped the family and its receipt, so the check answered `Stale` and a
+  conforming guest's session was blocked. Fix (3.5): per session, the
+  ledger remembers the family of the latest protected VIEW_RETIRE, and the
+  sweep never drops it. "All of P's rows go together" is gone. The host
+  bound becomes `LiveFamilies + 1` rows while the guest counts to
+  `LiveFamilies`. The 3.7 proof is redone with that. The guest-side
+  precondition is stated as something S3 and S4 must verify, and the
+  red-first test is added (5.1).
+- **B2, the `LedgerBytes` term left out the terminal seal snapshot.** The
+  term is now `domains × (L + 1) × (FamilyRowBytes + SealRowBytes)`, with
+  `SealRowBytes` planned at 1280. The zq3 table and proposal are redone:
+  L ≤ 92 fits today's slack, and I now propose **92**. The cost of 128 is
+  given. The same hole in legacy mode is noted as a separate matter (3.6).
+- **The four false claims** are corrected: I4 and 3.5 (B1); 3.6 "reserves
+  everything" (B2); the 5.1 mutant that `validRecycling` was said to kill
+  (N1, now a live-mode check); 3.3 named `Finalize` where the normal path is
+  `applyAndRecord` (N8).
+- **N1–N10** applied: orphan-receipt check in live mode (N1); fenced
+  sessions exempt from the live-mode row checks in 3.6 (N2); the recovery
+  path of the exit marker becomes an explicit pre-S6 test obligation (N3);
+  the exited set is cached per session, keyed by the bucket's snapshot
+  version (N4); missing files added to S2 and S6 (N5); 3.3 says condition L
+  is needed for I1 (N6); the transport retry rule is stated correctly (N7);
+  `applyAndRecord` named (N8); 3.2 says who can reach the new `Stale` (N9);
+  line numbers corrected (N10).
+
+**Verdict on option A.** Option A of the rv4 analysis is sound, with these
 changes to the shape rv4 sketched:
 
 - **The host learns of the exit by reading, not by being told.** The
@@ -13,19 +49,19 @@ changes to the shape rv4 sketched:
   cannot commit together. A read needs none (3.3).
 - **The host drops rows lazily, when a session needs room.** The drop runs
   inside `admitNew` when a new family would exceed the bound, not at
-  PROCESS_EXIT and not at VIEW_RETIRE. This makes the guest's rule simple
-  (3.7) and keeps the drop away from the VIEW_RETIRE whose receipt is still
-  being delivered (3.5).
-
-A third change is forced by compatibility: live counting must be negotiated.
-An old host never drops, so a new guest that counted live families would be
-refused by it. The negotiation is a new, optional signed bound,
-`Bounds.LiveFamilies` (3.8).
+  PROCESS_EXIT and not at VIEW_RETIRE (3.3).
+- **The family of the session's latest protected VIEW_RETIRE is never
+  dropped**, so a reply that the bridge is still checking or signing keeps
+  its receipt (3.5). This costs one row per session above the guest's count.
+- **Live counting is negotiated** by a new, optional signed bound,
+  `Bounds.LiveFamilies`. An old host never drops, so a new guest that
+  counted live families would be refused by it (3.8).
 
 **Where the facts come from.** Every claim about existing behaviour names a
 file and function. "Read, not run" means I read the code and did not execute
 it. Where I am unsure, I say so. Line numbers are those of `origin/main` at
-`fdef4d3`.
+`fdef4d3`. The row sizes 1393, 1119 and 1168 bytes were measured by the
+round-1 reviewer in scratch tests.
 
 ---
 
@@ -39,13 +75,17 @@ it. Where I am unsure, I say so. Line numbers are those of `origin/main` at
   `Receipt` (the key of its latest VIEW_RETIRE receipt).
 - One `Retirements` row: that latest receipt (`retirement.go`,
   `protectRetirement`, line 210). Older receipts are deleted.
+- After a terminal seal, one more copy of the row inside the seal snapshot
+  in `ledger.Terminal` (`terminal.go`, `SealTerminal` and
+  `terminalSnapshot`). The sealed session's real rows stay in `Families`.
 - The row key is a digest of scope, full credentials, anchor and nonce
   (`tickets.go`, `ticketKeys`, line 913). The credentials include
   `Process`, the guest's random process id (`guestbridge/types.go`,
   `Credentials`). The row itself does not name the process.
-- Size: 1393 bytes for row plus receipt with the largest counters, measured
-  by `TestFamilyRowBytesCoverTheEncodedRow`; planned at `FamilyRowBytes` =
-  1536 (`family_bound.go`).
+- Sizes: 1393 bytes for row plus receipt with the largest counters
+  (`TestFamilyRowBytesCoverTheEncodedRow`), planned at `FamilyRowBytes` =
+  1536 (`family_bound.go`). A row in a seal snapshot: 1119 bytes, 1168 with
+  the `Process` field of 3.1 (round-1 review, scratch test).
 
 **Why it grows for good today.** No code path deletes a family row.
 `compact` recycles tickets, leases, lineages, sources and UUIDs, not
@@ -61,7 +101,7 @@ themselves are kept"). A fenced retirement reduces rows but keeps them
   grows; ct4's reap releases the family's memory and slot credit but not
   its place (`hfs_view_families_collect`, comment "nr_view_families stays").
 - Host: `MaxSessionFamilies` = 4096 rows per session (`family_bound.go`;
-  checked in `admitNew`, `tickets.go` line 216). Rows are never deleted, so
+  checked in `admitNew`, `tickets.go` line 221). Rows are never deleted, so
   it is a lifetime bound too.
 - Ledger size: `save` refuses and poisons the controller above
   `Bounds.LedgerBytes` (`controller.go`, `save`, line 641). The
@@ -77,9 +117,10 @@ of a session is refused `-ENOSPC` for good, however many have exited. A
 build or cron host reaches that.
 
 **What vv4 changes.** Per session, the host keeps rows only for families
-whose process has not exited or still has view state. The guest counts
-places it holds, and gives a place back once the host can drop the row.
-Both bound the same live count, `Bounds.LiveFamilies`.
+whose process has not exited or still has view state, plus the family of the
+session's latest VIEW_RETIRE. The guest counts places it holds, and gives a
+place back once the host can drop the row. The guest's bound is
+`Bounds.LiveFamilies`; the host's is `LiveFamilies + 1`.
 
 ---
 
@@ -96,8 +137,9 @@ section of this design that keeps it.
   (`Retained-9p-view-leases.md`, "Identity recycling").
 - Risk: once a row is gone, the family reads as `High 0, Floor 0`, and
   number 1 would be admitted as new (rv4, point 2).
-- Kept by: the dropped-family gate (3.2). After a drop, no request of that
-  family can create a row, a ticket or a charge.
+- Kept by: the dropped-family gate (3.2) together with eligibility
+  condition L (3.3). After a drop, no request of that family can create a
+  row, a ticket or a charge.
 
 **I2. The terminal seal.**
 - Today: `terminalSnapshot` lists the scope's families and wants
@@ -114,44 +156,57 @@ section of this design that keeps it.
   `RetiredScopeClean` checks exactly that (`fenced_retirement_check.go`,
   line 87).
 - Kept by: a fenced session never reaches `admitNew` (`ExchangeView`
-  line 61, `ErrSessionFenced`), so it is never swept. fh4 code is unchanged.
-  `RetiredScopeClean` iterates the rows present, so it accepts the extra
-  `Process` field (3.1) and rows that are absent.
+  line 61, `ErrSessionFenced`), so it is never swept. fh4 code is
+  unchanged. `RetiredScopeClean` iterates the rows present, so it accepts
+  rows with or without the `Process` field (3.1). The live-mode ledger
+  checks exempt every fenced session (3.6).
 
-**I4. Replay of a protected last VIEW_RETIRE reply.**
+**I4. Replay and re-check of a protected last VIEW_RETIRE reply.**
 - Today: `retire` returns the stored receipt for an exact replay
   (`retirement.go`, `retire`, line 98). Only the latest receipt is kept.
-- Changes: a dropped family's receipt goes with its row. A replay after the
-  drop is refused `Stale`. Section 3.5 argues that only a guest that already
-  lost the reply can send it, that such a guest has already blocked its
-  session, and that the drop happens only after the guest has shown it holds
-  the reply.
+  After `ExchangeView` returns, the bridge checks the reply against the
+  ledger again: `guestbridge/view_response.go`, `exchangeView`, calls
+  `CheckResponse`, which compares it with `retirementReply`, and the mapped
+  producer calls `CheckResponse` once more when it signs
+  (`controlledruntime/producer.go`, `viewFloor`). Each is a new `c.mu`
+  acquisition.
+- Risk: a sweep between `ExchangeView` and either check drops the receipt,
+  `retirementReply` then answers BLOCKED floor 0, and the check returns
+  `Stale` (round-1 review, B1, reproduced in a scratch test).
+- Kept by: the sweep never drops the family named by the session's latest
+  protected VIEW_RETIRE (3.5). Its receipt therefore stays until the
+  session's next protected VIEW_RETIRE, which a conforming guest sends only
+  after it received this reply, i.e. after both checks passed. A replay
+  after the receipt did go is refused `Stale`; 3.5 shows that only a guest
+  that lost the reply sends one.
 
 **I5. Identity charges.**
 - Today: `Identities` counts ticket rows (`controller.go`, `ledger`
   comment). Families carry no identity charge. `admitNew` charges one
   identity per new ticket and keeps it even when the admission fails
   (`tickets.go` line 239, "Preserve the allocated ticket").
-- Kept by: the drop touches no ticket row (a process is eligible only when
-  it has none), so `Identities` does not change. The gate refuses a dropped
-  family's number 1 before `admitNew` allocates, so no charge is taken.
+- Kept by: the drop touches no ticket row (a family is eligible only when
+  its process has none), so `Identities` does not change. The gate refuses
+  a dropped family's number 1 before `admitNew` allocates, so no charge is
+  taken.
 
 **I6. The guest never has more live families than the host admits.**
 - Today: guest cap 4096 ever created equals host cap 4096 rows ever
   created (`family_bound.go`, `MaxSessionFamilies` comment). A host refusal
-  of a view exchange blocks the guest session: `hfs_control_request` takes
-  its fault path for every failed exchange that is not an ALLOCATE (tv4
-  section of `tools/integration/linux9p/README.md`, read, not run).
-- Kept by: section 3.7 proves that the host's rows of a session never
-  exceed the places the guest holds, so a conforming guest never meets the
-  host bound.
+  of a view exchange blocks the guest session. (I read that the guest's
+  `hfs_control_request` takes its fault path for every failed exchange that
+  is not an ALLOCATE in the tv4 section of
+  `tools/integration/linux9p/README.md`; I did not confirm it in the patch.)
+- Kept by: section 3.7 proves that after a sweep the host's rows of a
+  session never exceed the places the guest holds plus one, and the host
+  bound is `LiveFamilies + 1`, so a conforming guest never meets it.
 
 **I7. Credential rows of an exited process stay while it has view state
 (tv4).**
 - Today: `viewBusy` keeps them while `ViewProcesses` lists the process
   (`controlledvalidation/process_credentials.go`, line 106;
   `viewcontrol/view_processes.go`).
-- Kept by: a process is eligible for the family drop only when it has no
+- Kept by: a family is eligible for the drop only when its process has no
   ticket, lease or reservation at all. That is stricter than "not listed",
   so the drop never comes before a view operation the guest can still send
   (3.4).
@@ -163,14 +218,14 @@ section of this design that keeps it.
 ### 3.0 Two modes, chosen by the signed enrollment
 
 - **Legacy mode**: the enrollment has no `LiveFamilies` bound (3.8). The
-  host behaves exactly as today: no `Process` fields written, no gate, no
-  sweep, `MaxSessionFamilies` = 4096 rows. Ledger bytes stay byte-identical
-  to today's, so every replay test and digest keeps its value.
+  host behaves exactly as today: no new fields written, no gate, no sweep,
+  `MaxSessionFamilies` = 4096 rows. Ledger bytes stay byte-identical to
+  today's, so every replay test and digest keeps its value.
 - **Live mode**: `Bounds.LiveFamilies` > 0. Everything in 3.1 to 3.7
   applies.
 
 A ledger is bound to its enrollment hash (`controller.go`, `loadLedger`,
-line 815). So a live-mode ledger is always written by new code from its
+near line 815). So a live-mode ledger is always written by new code from its
 first byte, and a ledger written by old code is always legacy. No ledger
 ever needs migrating between modes.
 
@@ -194,9 +249,9 @@ type family struct {
 - Written: by `admitNew` when it creates the row, in live mode only.
 - Old rows (no field) decode as `Process == ""`. In legacy mode that is
   every row, and nothing reads the field. In live mode `validateLedger`
-  refuses a row without it (3.6), which can only be corruption, since live
-  mode ledgers are written by new code only.
-- Size: about 49 more bytes per row. 1393 + 49 = 1442 < 1536, so
+  refuses such a row outside a fenced session (3.6), which can only be
+  corruption, since live-mode ledgers are written by new code only.
+- Size: 49 more bytes per row (measured). 1393 + 49 = 1442 < 1536, so
   `FamilyRowBytes` stays. The extended row-size test must measure it.
 
 **`leaseState.Process`**, added to `type leaseState` (`controller.go`
@@ -215,22 +270,41 @@ line 280), not to the wire `guestbridge.ViewLease`:
   `sameLineage`).
 - Why it is needed: a lease row names only `CredentialHash`. Without
   `Process`, the sweep cannot tell which process a lingering lease row
-  belongs to (3.3, condition L).
+  belongs to, and condition L (3.3), which I1 needs, cannot be checked.
+- Size: about 49 bytes per lease, inside the 32 KiB per-identity term of
+  the `LedgerBytes` floor (round-1 review).
 - Reservations need nothing new: `DirtyReservation.Credentials.Process` is
   already there (`tickets.go`, `reserve`).
+
+**`ledger.LastRetire`**, new (B1):
+
+```go
+	// LastRetire names, per session, the family key of the session's latest
+	// VIEW_RETIRE that protected a RETIRED floor (task vv4). The sweep never
+	// drops that family, so its receipt outlives the bridge's re-checks of
+	// the reply. Written only in live mode.
+	LastRetire map[string]string `json:",omitempty"`
+```
+
+- Written by `protectRetirement`, in the same protected write as the new
+  floor and receipt: `LastRetire[scope.Session] = fk`. A BLOCKED answer is
+  not saved today and does not change it.
+- At most one entry per enrolled domain; about 150 bytes each. Covered by
+  the spare inside `FamilyRowBytes` (1536 − 1442 = 94 bytes per planned
+  row, times `L + 1` rows per domain).
 
 **No durable tombstone.** The controller keeps no per-family and no
 per-process marker. The per-process marker that makes I1 hold is the
 bridge's `Exited[process]`, which already exists, is protected in the
 provider's bridge snapshot, and is never removed (`credential_recycle.go`
 file comment: "the exited marker is never removed";
-`guestbridge/result.go`, `finishLifetime`, line 476). 3.2 argues why that is
-enough.
+`guestbridge/result.go`, `finishLifetime`, which starts at line 454 and sets
+the marker at line 478). 3.2 argues why that is enough.
 
 ### 3.2 What stops number 1 of a dropped family
 
 **The question.** After the rows of process P are dropped, `admitNew` sees
-`High == 0` for each of P's family keys. What stops number 1 of one of them?
+`High == 0` for each dropped family key. What stops number 1 of one of them?
 
 **Options weighed.**
 
@@ -247,8 +321,9 @@ enough.
    the bridge's `Exited` marker. **Not needed.**
 3. *The credential gate plus a controller-side check.* **Chosen.**
 
-**The mechanism.** P's rows are dropped only when P has exited (bridge
-marker) and P has no lease row and no reservation row (3.3). From then on:
+**The mechanism.** A family of P is dropped only when P has exited (bridge
+marker) and P has no ticket, lease row or reservation row (3.3). From then
+on:
 
 - **Acquisition lane** (VIEW_ACQUIRE, VIEW_RENEW, DIRTY_RESERVE): the bridge
   refuses an exited process `Stale` before the controller sees it
@@ -264,15 +339,15 @@ marker) and P has no lease row and no reservation row (3.3). From then on:
   reservation of P exists, and none can be created: DIRTY_RESERVE is
   refused for P.
 - **VIEW_QUERY, VIEW_CANCEL**: need an existing ticket row
-  (`ExchangeView` line 101, `Permission` when absent). Unchanged.
+  (`ExchangeView`, `Permission` when absent). Unchanged.
 - **VIEW_RETIRE**: a family with no row is always BLOCKED today
   (`retirementBlocked`: `Through > High`). In live mode it becomes `Stale`
   for an exited process (below).
 - **Numbers above 1**: `admitNew` refuses any number other than `High + 1`
-  with `Stale` (line 218). Unchanged.
+  with `Stale`. Unchanged.
 
-But the control-lane cases above would still allocate before refusing
-(I5). So the gate must run **before** `admitNew` allocates.
+The control-lane cases would still allocate before refusing (I5). So the
+gate must run **before** `admitNew` allocates.
 
 **The dropped-family gate** (live mode only). In `admitNew`, right after the
 `High + 1` check and before the bound check, when the family has no row
@@ -302,13 +377,22 @@ no row and `exited(r.Credentials.Process)`, return `fsapi.Stale`.
   holds a lease. Its first VIEW_RELEASE creates its control family on the
   host after the exit (the guest's cleanup worker sends it; tv4 section).
   That release finds its lease row and is admitted, as today. A dropped
-  process has no lease row, so the exception never applies to it.
+  family's process has no lease row (condition L), so the exception never
+  applies to it.
+- **The gate is per process, not per family.** The sweep may drop some of
+  P's families and keep one (3.5). The kept family has a row and is served
+  as today; the dropped ones meet the gate. Neither needs the other.
 - **What "harmless" means.** A replayed or malicious request on a dropped
   family is refused `Stale` with no family row, no ticket row, no identity
   charge, no receipt and no ledger write. The guest sees an exporter ERROR,
   which it maps to `-EPROTO` and treats as an uncertain result that blocks
-  the session (tv4 section, read, not run). Only a guest that misbehaved or
-  lost a reply gets there.
+  the session (tv4 section, read, not run).
+- **Who reaches the new `Stale` (N9).** The retire gate turns today's
+  BLOCKED into `Stale` for any family of an exited process that has no
+  row. With 3.5's rule a conforming guest never sends such a VIEW_RETIRE:
+  the only VIEW_RETIRE it can still owe is a re-send after a failed
+  exchange, i.e. from a session that is already blocked, or a misbehaving
+  guest's.
 - **Why `Stale`.** It is the bridge's code for the same refusal
   (`admitCredentials`), and the code rt4 chose for an exited issuer.
 - **A guest that reuses a family key.** The key contains the credentials,
@@ -331,34 +415,64 @@ New method on `*controlledvalidation.Provider`, file
 // bridge applied: the Exited markers of the protected bridge snapshot
 // (task vv4). It reads the committed snapshot in a bbolt read transaction
 // and takes no provider lock, so the view controller may call it while it
-// holds its own mutex. No snapshot yet means no exited process.
-func (p *Provider) ExitedProcesses(ctx context.Context, scope guestbridge.Context) (map[string]bool, error)
+// holds its own mutex. No snapshot yet means no exited process. version is
+// the snapshot version stored beside it, for the caller's cache.
+func (p *Provider) ExitedProcesses(ctx context.Context, scope guestbridge.Context) (exited map[string]bool, version uint64, err error)
 ```
 
-- Arguments: the domain's scope. Result: set of process ids.
+- Arguments: the domain's scope. Result: set of process ids and the
+  `<session>/version` value that `protectSnapshot` writes with the
+  snapshot (`controlledvalidation/ledger.go`, `protectSnapshot`, line 198).
 - Errors: `fsapi.Unavailable` when the provider is closed; `fsapi.Permission`
   when scope is not the provider's (as `Provider.Check` does); a decode error
   as `fsapi.Stale`. It does not call `Facts.Check` (it reads only protected
   bytes; the controller has already checked facts in `ExchangeView`).
-- Implementation: `p.db.View`, read `bucket("bridge")[scope.Session]`
-  (the bytes `Restore` returns, `state.go` line 56), decode only
-  `struct{ Exited map[string]uint64 }`.
+- Implementation: `p.db.View`, read the version, and decode only
+  `struct{ Exited map[string]uint64 }` from `bucket("bridge")[scope.Session]`
+  (the bytes `Restore` returns, `state.go` line 56) when the caller's
+  cached version differs.
 - Idempotent and side-effect free.
 - The controller reaches it as `c.config.Providers[scope.Session]`, which it
   already calls under `c.mu` (`EarmarkNumber`, `BindFrozen`,
   `CheckFrozenResult` in `tickets.go`).
 
-**Why the marker is visible early enough.** In the private controlled
-profile the bridge builds the result in a staged copy of the session,
-including `finishLifetime`'s `Exited[process] = ...`
-(`validation_state.go`, `prepareValidationResult`, line 173;
-`result.go` line 167). The provider's `Finalize` protects result and
-snapshot in one bbolt write before the reply is released (`state.go`,
-`Finalize`; `ValidationState` comment: "persisted atomically before
-reply"). So **when the guest holds a PROCESS_EXIT answer, the marker is
-committed**. This is the property 3.7 rests on. I read it; I did not run
-it. Step S3 adds a test for it, and if any profile with a view controller
-answers PROCESS_EXIT before `Finalize`, live mode must be refused there.
+**Cache (N4).** The gate needs `exited(P)` for the first ticket of every new
+family, not only at the bound. Decoding the snapshot under `c.mu` each time
+would make every other lane get WouldBlock meanwhile. So the controller
+keeps, in memory only, per session, the last exited set and the snapshot
+version it was decoded at. Each use reads the version (one key) and decodes
+again only when it changed. The cache is never part of the ledger. The
+marker set only grows, so a stale cache can only miss a new exit: then the
+gate admits by today's rules and the sweep drops less. Both are safe, and
+the version read makes the cache exact anyway.
+
+**Why the marker is visible early enough (corrected, N8).** On the normal
+path a PROCESS_EXIT reaches TERMINAL only through
+`controlledvalidation/execution.go`, `applyAndRecord` (line 337). It writes
+`Status = TERMINAL` and the bridge snapshot, which holds `Exited[P]` from
+`finishLifetime` (applied in the staged result,
+`guestbridge/validation_state.go`, `prepareValidationResult`, line 173), in
+one bbolt transaction. `guestbridge/service.go`, `executeCall`, holds
+`resultMu` across preparation and protection, and claim RETIRE takes
+`resultMu` too. `Finalize` (`state.go`) is the router/recovery path, not
+the normal one. The guest releases a record only after its QUERY sees
+TERMINAL with code OK, and `finishLifetime` runs only for an OK result
+(`encodeOK`). So **on the normal path, when the guest holds a PROCESS_EXIT
+answer, the marker is committed.** 3.7 rests on this. (Read, not run;
+confirmed by the round-1 reviewer by reading.)
+
+**The recovery path is unsettled (N3) and is a test obligation before S6.**
+`protectSnapshot` does not write a snapshot whose `SnapshotVersion` is older
+than the stored one. A PROCESS_EXIT left PENDING by an uncertain error, then
+a claim RETIRE whose `pruneRetiredSnapshot` writes a newer version, then a
+QUERY that resumes the exit through `Finalize`, might end TERMINAL OK with
+no marker in the bucket. If so, the guest gives P's places back and the
+host never sweeps P: a refusal of a conforming guest at the bound (and the
+bridge forgetting the exit, which is pre-existing). **S3 must add
+`TestExitMarkerCommittedOnRecoveryPath` for exactly this sequence, and S6
+must not start until it passes or the path is fixed.** If the marker can be
+lost, the fix belongs in the provider (merge `Exited` into the newer
+snapshot), not in vv4.
 
 **Why not a push from `guestbridge/result.go`.** The bridge sets the marker
 in the staged result, before the provider's write. A call into the
@@ -381,8 +495,9 @@ holding that file's write transaction: admissions take `c.mu` with
 `TryLock` (`Controller` comment, `controller.go` line 128), and the
 provider's RETIRE transaction calls `ViewProcesses`, which takes no lock
 (`view_processes.go`). A bbolt read transaction can wait only for a remap,
-which waits only for readers. So no cycle. (Read, not run; step S3 adds a
-test that calls it from inside a provider update on another goroutine.)
+which waits only for readers. So no cycle. (Read, not run, confirmed by the
+reviewer by reading; step S3 adds a test that calls it from inside a
+provider update on another goroutine.)
 
 **When rows are dropped: the sweep.**
 
@@ -390,7 +505,7 @@ New function `(c *Controller) sweepExitedFamilies(ctx, scope) (int, error)`
 in a new file `internal/viewcontrol/family_retirement.go`.
 
 - **Where**: only in `admitNew`, in live mode, when the family is new
-  (`!known`) and the session holds `LiveFamilies` rows or more. Nowhere
+  (`!known`) and the session holds `LiveFamilies + 1` rows or more. Nowhere
   else.
 - **Lock**: `c.mu`, already held by `ExchangeView`.
 - **Transaction**: if the sweep dropped anything, `admitNew` calls
@@ -403,24 +518,38 @@ in a new file `internal/viewcontrol/family_retirement.go`.
   before `admitNew`): not sealed, not fenced, not closed, not poisoned, not
   in `Recovery`.
 
-**The eligibility rule.** A process P of session S is eligible when all of
-these hold, and then **all** its rows go together:
+**The eligibility rule, per family.** A family row K of session S, with
+`K.Process == P`, is dropped when all of these hold:
 
-- **E. Exited.** `P` is in `ExitedProcesses(S)`.
-- **F. Floors.** Every row with `Scope.Session == S` and `Process == P` has
-  `Floor == High`.
-- **T. No ticket.** No ticket row has `Scope.Session == S` and
+- **E. Exited.** `P` is in the exited set of S.
+- **F. Floor.** `K.Floor == K.High`.
+- **T. No ticket of P.** No ticket row has `Scope.Session == S` and
   `Request.Credentials.Process == P`. (In live mode a retired ticket row is
   recycled in the same write that retires it, `recycleRetiredTickets`; the
   sealed-session exception cannot apply, by I2.)
-- **L. No lease.** No lease row has `Lease.Scope.Session == S` and
+- **L. No lease of P.** No lease row has `Lease.Scope.Session == S` and
   `Process == P`, active or not.
-- **R. No reservation.** No reservation row has `Reservation.Scope.Session
-  == S` and `Reservation.Credentials.Process == P`, in any status.
+- **R. No reservation of P.** No reservation row has
+  `Reservation.Scope.Session == S` and `Reservation.Credentials.Process ==
+  P`, in any status.
+- **N. Not the latest retirement.** `K`'s key is not
+  `LastRetire[S]` (3.5).
 
-Dropping means: for each such row, `delete(Retirements, row.Receipt)` if set,
-then `delete(Families, key)`. Nothing else changes: no ticket, lease,
+Dropping means: `delete(Retirements, K.Receipt)` if set, then
+`delete(Families, key)`. Nothing else changes: no ticket, lease,
 reservation, identity, UUID or source.
+
+E, T, L and R are about the process; F and N are about the family. The
+revision-1 rule "all of P's rows go together" is dropped: I1 does not need
+it, because the gate works per process (3.2), and keeping one of P's
+families while dropping the others is safe.
+
+**Condition L is needed for I1, not only for bookkeeping (N6).** Without L,
+a lease row of P left behind (for example one kept referenced by another
+process's reservation, which only a non-conforming guest creates) would let
+the gate's VIEW_RELEASE exception admit number 1 of P's dropped control
+family: a retired number admitted again. A later cleanup must not
+"simplify" L away; the mutant list in 5.1 pins it.
 
 **What the sweep deliberately does not look at.**
 
@@ -431,13 +560,14 @@ reservation, identity, UUID or source.
   reference. `compact` is not called by the sweep, so the unanalysed
   "compaction mid-recall" (`retirementBlocked` comment) does not arise.
 - **Families of a process with no `Process` field.** Cannot occur in live
-  mode (3.6).
+  mode outside a fenced session (3.6), and fenced sessions never sweep.
 
-**Why F, T, L and R hold for every process whose place the guest gave
-back.** See 3.7. In short: the guest gives the places back only when all of
+**Why E, F, T, L and R hold for every family whose place the guest gave
+back.** See 3.7. In short: the guest gives P's places back only when all of
 P's families are retired (each RETIRED reply protected before delivery) and
 its PROCESS_EXIT is answered. Then:
 
+- E holds: 3.3, normal path (and the N3 obligation).
 - F holds: each of P's families on the host got `Floor == High` from the
   protected VIEW_RETIRE whose RETIRED the guest saw.
 - T holds: that same write recycled the tickets.
@@ -446,10 +576,13 @@ its PROCESS_EXIT is answered. Then:
   that no unretired ticket names (`retirement.go`, line 296). Only P's own
   tickets name P's leases and reservations: `changeLease` checks the
   credential hash; `reserve` uses the lease issuer's credentials in a
-  conforming guest; a shared lease has one credential hash. An active lease
-  implies an unretired GRANTED ticket (`ViewProcesses` comment, relied on
-  by tv4), and an open reservation blocks every VIEW_RETIRE of its
-  credentials (`retirementBlocked`). So none survive.
+  conforming guest (`hfs_dirty_reserve` uses `entry->lease->issuer`); a
+  shared lease has one credential hash. An active lease implies an
+  unretired GRANTED ticket (`ViewProcesses` comment, relied on by tv4), and
+  an open reservation blocks every VIEW_RETIRE of its credentials
+  (`retirementBlocked`). So none survive.
+- N may fail for exactly one family per session. That is what the `+ 1`
+  in the host bound pays for.
 
 A non-conforming guest can break L or R (for example a DIRTY_RESERVE with
 Q's credentials on P's lease keeps P's lease row referenced). Then P is
@@ -464,7 +597,7 @@ Three things go, each by its own rule:
 |---|---|---|
 | P's view state on the host (tickets, leases, reservations) | its last VIEW_RETIRE's `compact` | `protectRetirement` |
 | P's credential rows in the bridge snapshot | the first claim RETIRE after P is no longer listed by `ViewProcesses` | `pruneSnapshot`, `viewBusy` |
-| P's family rows and their receipts | the first sweep after P is eligible | `sweepExitedFamilies` (new) |
+| P's family rows and their receipts | the first sweep after each is eligible | `sweepExitedFamilies` (new) |
 
 - `ViewProcesses` lists P while it has a ticket above its family's floor or
   a reservation that is not CLOSED (`view_processes.go`). Eligibility needs
@@ -479,103 +612,174 @@ Three things go, each by its own rule:
   - VIEW_QUERY and VIEW_CANCEL need a ticket row (blocks T);
   - VIEW_RETIRE of numbers above the floor needs those tickets (blocks T);
   - a guest-preowned release ticket that the host has not seen yet belongs
-    to a lease that is still on the host (blocks L).
+    to a lease that is still on the host (blocks L);
+  - the reply of P's latest VIEW_RETIRE that the bridge is still checking
+    or signing keeps its family by N (3.5), as long as it is the session's
+    latest protected VIEW_RETIRE, which it is until the guest has received
+    it (3.5).
   The same state keeps P listed, so its credential rows stay too (tv4).
 - Before the sweep runs, a late operation finds the rows and works as
   today. After it, by the list above, no legitimate operation remains.
 
 ### 3.5 The last VIEW_RETIRE receipt
 
-**When it is deleted.** With its row, in the sweep. Never by VIEW_RETIRE
-itself.
+**What the bridge does after the controller answers (corrected, B1, N7).**
+`ExchangeView` returns and `c.mu` is released. Then:
 
-**When the guest can still send that exact request again** (read from patch
-0004, not run):
+1. `guestbridge/view_response.go`, `exchangeView`, calls
+   `ViewProtocol.CheckResponse`, which takes `c.mu` again with `TryLock`
+   and compares the reply with `retirementReply`. That reads
+   `Retirements[retirementKey]`, and without it computes BLOCKED at the
+   family's current floor.
+2. In the mapped profile the transport signs the response;
+   `controlledruntime/producer.go`, `viewFloor`, calls `CheckResponse` a
+   third time. Signing can answer WouldBlock, "for example the view
+   controller's TryLock while another lane holds it"
+   (`guestbridge/transport_ledger.md`). The retry **reuses the retained
+   response base, but runs the check of it again** against the ledger as it
+   is then.
 
-- A VIEW_RETIRE goes out from `hfs_view_retire_family`, inside a round that
-  holds `session->retirement`. `hfs_view_retire_send` waits for the answer,
-  and the round sends one at a time (`hfs_view_retire_mode`, around line
-  4841).
-- A RETIRED or BLOCKED answer is consumed; the cut is freed
-  (`hfs_view_retire_family`, around line 4813). Only an exchange that
-  failed keeps the cut for a re-send. A failed control exchange blocks the
-  session (tv4 section). So **only a blocked session re-sends a last
-  VIEW_RETIRE**.
-- On the host, a worker retry of the same cell reuses its retained base and
-  does not run the operation again (`guestbridge/transport_ledger.md`,
-  "Signing can answer a transient WouldBlock").
-- After a host restart, guest RESUME stays blocked
-  (`transport_ledger.md`, first paragraph).
+VIEW_RETIRE runs on the control lane; VIEW_ACQUIRE and DIRTY_RESERVE on the
+acquisition lane (`guestbridge/endpoint.go`, `commandQueue`), each lane
+with its own worker (`startWorkers`). Only `c.mu` orders them. So an
+admission on the acquisition lane can sweep between steps, and a lock
+collision there is the documented common case.
 
-**Why the drop comes after delivery for a conforming guest.** The sweep runs
-only when the session is at its bound. By 3.7 the guest reaches the bound
-only with places that are its own; a family's place is given back only after
-its last RETIRED arrived. The rows the sweep finds eligible may include a
-family whose RETIRED is still in flight (another process, concurrent). For
-that family the receipt can be lost only if its reply is then also lost.
+**Rule N.** The sweep never drops the family `LastRetire[S]`: the family of
+the session's latest VIEW_RETIRE that protected a RETIRED floor.
+`protectRetirement` sets it in the same write as the floor and receipt.
 
-**What a replay after the drop gets.** `Stale`, from the gate in `retire`
-(3.2). The guest maps it to `-EPROTO` and keeps the session blocked; its
-family keeps its slot until teardown. Nothing on the host changes.
+**Why one family per session is enough.** This needs a guest-side
+precondition:
 
-**Accepted cost.** A blocked session whose reply was lost at the same time
-as a concurrent sweep ran keeps one family's memory until teardown. The
-host stays correct. C9's reconciliation of a cell that was executing a
-VIEW_RETIRE when the host stopped is not analysed here (open question Q3).
+> **P-G. Every VIEW_RETIRE of a session is sent by a holder of
+> `session->retirement`, one at a time, and the holder waits for its
+> answer before it sends the next.**
+
+What I read in patch 0004 supports it, but it is not proved:
+`hfs_view_retire_send` is called only from `hfs_view_retire_family`
+(around line 4803), inside `hfs_view_retire_mode`, which holds
+`session->retirement` (around line 4854); `hfs_control` waits for the
+answer; the comment at the 1611 hunk lists the holders ("Every holder
+(hfs_view_retire_mode, hfs_retire, hfs_session_destroy)"). **S3 must verify
+by reading that no other path sends VIEW_RETIRE, and S4 must keep it true
+and assert it in a comment beside `hfs_view_retire_send`.**
+
+Given P-G: the guest receives a VIEW_RETIRE reply only after the bridge's
+check and signing finished (both run before the transport exposes the
+response). It sends the session's next VIEW_RETIRE only after that. Only a
+protected RETIRED moves `LastRetire[S]`. So while the bridge is still
+checking or signing the reply of family K's VIEW_RETIRE, K is
+`LastRetire[S]` and the sweep keeps it and its receipt. When a later
+VIEW_RETIRE moves `LastRetire[S]` away from K, the guest has K's reply.
+
+- A later VIEW_RETIRE answered BLOCKED does not move it. That keeps K
+  longer, which is conservative.
+- A later VIEW_RETIRE of the same family K keeps K.
+
+**When a receipt is deleted.** With its row, in a sweep, and only once its
+family is no longer `LastRetire[S]`.
+
+**What a replay after that gets.** `Stale`, from the gate in `retire`
+(3.2). A conforming guest re-sends a VIEW_RETIRE only after the exchange
+failed: a RETIRED or BLOCKED answer is consumed and its cut freed
+(`hfs_view_retire_family`, around line 4813), and a failed control exchange
+blocks the session (tv4 section). So only a guest whose session is already
+blocked reaches this. After a host restart, guest RESUME stays blocked
+(`transport_ledger.md`, first paragraph). The guest keeps that family's
+memory until teardown; the host stays correct.
+
+**Accepted cost.** One family row per session above the guest's count, and
+its seal copy (3.6). C9's reconciliation of a cell that was executing a
+VIEW_RETIRE when the host stopped is not analysed here (Q3); rule N narrows
+it to a cell whose family is no longer the session's latest.
+
+**Rejected alternative.** `CheckResponse` could rebuild the RETIRED reply
+from the request, since `proof_hash` is deterministic. Then it would vouch
+for bytes it no longer holds as protected. Not chosen.
 
 ### 3.6 Host bound
 
 **The bound becomes a bound on rows present.**
 
 - In live mode, `familyRoom(session)` compares the rows with
-  `Scope.Session == session` against `Bounds.LiveFamilies`. In legacy
+  `Scope.Session == session` against `Bounds.LiveFamilies + 1`. In legacy
   mode it keeps `MaxSessionFamilies`.
 - `admitNew` order in live mode:
   1. `High + 1` check (unchanged);
   2. the dropped-family gate for a new family (3.2);
-  3. for a new family at the bound: sweep, save if it dropped anything,
-     then refuse `ErrFamilyBound` if still at the bound;
+  3. for a new family at `LiveFamilies + 1` rows: sweep, save if it dropped
+     anything, then refuse `ErrFamilyBound` if still at the bound;
   4. `ticketCapacity` and the rest (unchanged), with `f.Process` set on a
      new row.
-  Steps 2 and 3 share one `ExitedProcesses` read.
-- If `ExitedProcesses` fails, `admitNew` returns that error (an
+  Steps 2 and 3 share one exited-set lookup (cached, 3.3).
+- If the exited-set read fails, `admitNew` returns that error (an
   availability failure), not `ErrFamilyBound`, and changes nothing.
 
-**`validateLedger` in live mode** gains three checks, each refused `Stale`:
-every family row has a non-empty `Process` and a `Scope`; every lease row
-has a non-empty `Process`; per session, rows ≤ `LiveFamilies`. Legacy mode
-keeps today's rule (no family count check on reopen, `validateLedger`
-comment).
+**`validateLedger` in live mode** gains these checks, each refused `Stale`.
+Every session in `Fenced` is exempt from the first two, because
+`retireSessionFamilies` rewrites its rows as `{High, Floor, Scope}` without
+`Process` and drops its leases (N2):
 
-**The `LedgerBytes` floor.** In live mode `validBounds` adds:
+- every family row has a non-empty `Process` and a `Scope`;
+- every lease row has a non-empty `Process`;
+- per session, rows ≤ `LiveFamilies + 1`;
+- every `Retirements` key is the `Receipt` of some family row (N1; a live
+  ledger has no pre-q64 orphans, so this is exact, and it kills the mutant
+  "drop the row, keep the receipt", which `validRecycling` does not:
+  `validRecycling` checks only that each row's receipt exists);
+- every `LastRetire` value is the key of a family row of that session.
+
+Legacy mode keeps today's rule (no family count check on reopen,
+`validateLedger` comment).
+
+**The `LedgerBytes` floor (corrected, B2).** A sealed session never sweeps,
+and `SealTerminal` copies every family row of the scope into
+`ledger.Terminal` while the real rows stay. So a session's families can use
+their rows plus one seal copy each. In live mode `validBounds` adds:
 
 ```
-domains × LiveFamilies × FamilyRowBytes
+domains × (LiveFamilies + 1) × (FamilyRowBytes + SealRowBytes)
 ```
 
-The bound now caps rows present, so this term reserves everything the
-families can ever use. This closes open task 1x4's question for live mode.
-Legacy mode keeps today's floor; 1x4 stays open there.
+with `FamilyRowBytes` = 1536 (measured 1442 with `Process`) and a new
+constant `SealRowBytes` = 1280 (measured 1168 with `Process`, round-1
+review), checked by an extended row-size test. Fenced reduced rows have no
+receipt and are smaller than a row, so they are covered. This term covers
+everything family rows can use in live mode. Legacy mode keeps today's
+floor; open task 1x4 stays open there.
+
+**The same hole in legacy mode is a separate matter.** Today a seal also
+copies up to 4096 rows per session into `Terminal` with no reserve. That is
+not vv4's to fix; it belongs with 1x4.
 
 **Arithmetic for zq3** (two domains, slack 524,288 bytes above today's
-floor, from `internal/runtimeprep/README.md`):
+floor, from `internal/runtimeprep/README.md`; 1536 + 1280 = 2816 bytes per
+row):
 
-| `LiveFamilies` | term (2 × L × 1536) | fits in 524,288? | concurrent lease-taking processes per session |
-|---|---|---|---|
-| 128 | 393,216 | yes, 131,072 spare | 64 |
-| 170 | 522,240 | yes, 2,048 spare | 85 |
-| 256 | 786,432 | no, 262,144 short | 128 |
-| 4096 | 12,582,912 | no | 2048 |
+| `LiveFamilies` L | rows per domain L + 1 | term 2 × (L + 1) × 2816 | fits in 524,288? | lease-taking processes per session |
+|---|---|---|---|---|
+| 64 | 65 | 366,080 | yes, 158,208 spare | 32 |
+| 92 | 93 | 523,776 | yes, 512 spare | 46 |
+| 93 | 94 | 529,408 | no | 46 |
+| 128 | 129 | 726,528 | no, 202,240 short | 64 |
 
-**Proposal: `LiveFamilies = 128` for zq3.** It fits the existing
-`LedgerBytes` (188 MiB) without touching `WorkBytes`, `HostBytes` or any
-other budget. zq3-r28's ledger held 70 family rows over a whole run (same
-README), so 128 live per session is above what the lab has used. 256 would
-need `LedgerBytes` raised by 262,144 bytes, which at 5 host bytes per
-ledger byte costs 1.25 MiB of the 38.8 MiB spare; that is a budget change
-for Paul (Q1).
+The margin for L = 92 is small in the table, but the planned sizes already
+carry their own: 94 bytes per row in `FamilyRowBytes` and 112 per row in
+`SealRowBytes`, about 19 KB per domain at 93 rows.
 
-Changing the zq3 spec still changes its enrollment, so the bootstrap
+**Proposal: `LiveFamilies = 92` for zq3.** It fits today's `LedgerBytes`
+(188 MiB) without touching `WorkBytes`, `HostBytes` or any other budget.
+zq3-r28's ledger held 70 family rows over a whole run (same README), so 92
+live per session is above what the lab has used.
+
+**What 128 would cost.** `LedgerBytes` up by at least 202,240 bytes; in
+practice by 256 KiB, to 188.25 MiB. At 5 host bytes per ledger byte that is
+1.25 MiB of the 38.8 MiB spare in `HostBytes`. The `WorkBytes` rule
+(3 × `LedgerBytes` + …) then needs 728.75 MiB, still under the 736 MiB set.
+It is a budget change for Paul (Q1).
+
+Changing the zq3 spec changes its enrollment either way, so the bootstrap
 fixture (`tools/lab/retained9p/testdata/bootstrap/`) must be regenerated.
 
 ### 3.7 Guest
@@ -584,7 +788,8 @@ fixture (`tools/lab/retained9p/testdata/bootstrap/`) must be regenerated.
 held*: incremented when a family is created (as today, in
 `hfs_view_ticket_prepare`), decremented when a place is given back. The
 check becomes `nr_view_families == session->enrollment.live_families`
-→ `-ENOSPC`, nothing charged. In legacy mode nothing changes.
+→ `-ENOSPC`, nothing charged. In legacy mode nothing changes. The guest
+counts to `LiveFamilies`, not `LiveFamilies + 1`.
 
 **Where places are recorded.** Add `u32 family_places` to `struct
 hfs_process` (patch 0003, around line 315). In `hfs_view_ticket_prepare`,
@@ -605,41 +810,46 @@ Exactly at the two points where ct4 releases a record, both under
 
 At both, in live mode: `session->nr_view_families -= process->family_places`.
 
-**Why that is the right point.** The record is released only when (a) the
-guest has P's PROCESS_EXIT answer and (b) every family naming P has been
-reaped. A family is reaped only when its floor is at its last number
-(`hfs_view_families_collect`), which the guest sets only from a RETIRED
-answer. So the guest holds both answers. On the host:
+**What the host can drop once a place is back.** The record is released
+only when (a) the guest has P's PROCESS_EXIT answer and (b) every family
+naming P has been reaped. A family is reaped only when its floor is at its
+last number (`hfs_view_families_collect`), which the guest sets only from a
+RETIRED answer. So the guest holds both answers. On the host:
 
-- the `Exited[P]` marker was committed before the PROCESS_EXIT answer
-  (3.3), so E holds;
+- E holds (3.3, normal path; N3 obligation for recovery);
 - each of P's families got `Floor == High` in the protected write whose
   RETIRED the guest holds, so F holds; that write recycled the tickets, so
   T holds; the last one ran `compact`, so L and R hold (3.3).
 
 So **every family whose place the guest gave back is eligible at any later
-host operation.** The guest never needs a further message, and does not
-need to know whether the host has swept yet.
+host operation, except possibly the one family `LastRetire[S]`** (rule N).
+The guest needs no further message, and does not need to know whether the
+host has swept yet.
 
-**Why the host never refuses a conforming guest at its bound.**
+**Why the host never refuses a conforming guest at its bound (redone with
+rule N).**
 
 - Let N be a new family. The guest counts N before it sends N's first
   ticket. So when the host admits N's first ticket, the guest holds
-  G ≤ `LiveFamilies` places, N's included.
+  G ≤ L places, N's included (L = `LiveFamilies`).
 - Host rows of the session are created only by admitted tickets of guest
-  families. After the sweep, every row whose place the guest gave back is
-  gone (it was eligible). So the rows left belong to families whose places
-  the guest still holds, excluding N, which has no row yet: rows ≤ G − 1 <
-  `LiveFamilies`.
+  families. A sweep drops every row whose place the guest gave back,
+  except at most one: `LastRetire[S]`. The rows left are therefore:
+  rows of families whose places the guest still holds, other than N (which
+  has no row yet), at most G − 1; plus at most one more.
+- So after the sweep, rows ≤ (G − 1) + 1 ≤ L < L + 1, and `admitNew` finds
+  room.
 - The same holds for several new families in flight: each is counted on
   the guest before it is sent.
+- Without the sweep running (the session is below the bound) the check
+  passes trivially.
 
 **Host refuses although the guest believes it has room.** Impossible for a
-conforming guest, by the proof above. It needs a host-side condition the
-guest cannot see; the eligibility rule uses none (no recall, no budget). If
-it happens anyway (a guest bug), the guest gets an exchange error and blocks
-the session, which is today's behaviour for any host refusal of a view
-exchange.
+conforming guest, by the proof above, given P-G (3.5) and the N3
+obligation (3.3). The eligibility rule uses no host-side condition the
+guest cannot see (no recall, no budget). If it happens anyway (a guest bug),
+the guest gets an exchange error and blocks the session, which is today's
+behaviour for any host refusal of a view exchange.
 
 **Families that never reach the host.** A family whose tickets were never
 admitted has no row. Its place comes back with its record like any other.
@@ -675,20 +885,29 @@ type Bounds struct {
 	Tickets, ControlTickets, Reservations, Identities, Sources int
 	SourceBytes                                                int64
 	LedgerBytes                                                int
-	// LiveFamilies bounds the view ticket families a session holds at
-	// once, and turns on host-side family retirement (task vv4). 0 keeps
-	// the lifetime bound MaxSessionFamilies. omitempty keeps every
-	// enrollment without it byte-identical.
+	// LiveFamilies bounds the view ticket families a session's guest holds
+	// at once (the host keeps at most LiveFamilies + 1 rows), and turns on
+	// host-side family retirement (task vv4). 0 keeps the lifetime bound
+	// MaxSessionFamilies. omitempty keeps every enrollment without it
+	// byte-identical.
 	LiveFamilies int `json:",omitempty"`
 }
 ```
 
-- `validBounds`: `LiveFamilies == 0` or `2 ≤ LiveFamilies ≤ 4096`, plus
-  the floor term of 3.6.
+- `validBounds`: `LiveFamilies == 0` or `2 ≤ LiveFamilies ≤ 4095`, plus
+  the floor term of 3.6 (4095 so that `L + 1` stays within the guest's
+  compile-time 4096).
+- `internal/controlledruntime/guest_artifacts.go`, `guestViewBounds`,
+  mirrors `validBounds` and needs the same range and term (N5).
 - Guest `hfs_go_bounds`: accept the eight fields, or the eight plus
   `LiveFamilies`; apply the same range and term; store it as
   `enrollment.live_families` and copy it into each mount's enrollment where
   0005 copies the protocol features (around line 3302).
+- The strict Go decoders need no change: `runtimeprep/files.go` and
+  `retained9plab/operator.go` `exactSchema` refuse unknown keys, not
+  missing ones, so new code reads legacy enrollments unchanged, and old
+  binaries refuse a live enrollment there with "unknown field" (round-1
+  review, N5).
 - **Why not a protocol `features` bit.** Feature values are exact tuples
   (`ViewProtocol()`, `TerminalProtocol()`; `IsMappedProtocol` compares
   whole tuples), checked in HELLO and the binding. A new bit changes the
@@ -714,12 +933,15 @@ New:
 > family's row exists. Without a signed `LiveFamilies` bound a session
 > creates at most 4096 families over its lifetime; the guest refuses a
 > further one (`-ENOSPC`) and the host enforces the same bound itself
-> (NoSpace). With `LiveFamilies` the bound counts the places a session holds:
-> the guest gives a process's places back when it releases the process's
-> record (PROCESS_EXIT answered and every family of the process retired and
-> released), and the host drops the rows of an exited process without view
-> state when a session needs room. See
-> [identity recycling](Retained-9p-view-leases.md).
+> (NoSpace). With `LiveFamilies` the guest counts the places a session
+> holds, at most `LiveFamilies`: it gives a process's places back when it
+> releases the process's record (PROCESS_EXIT answered and every family of
+> the process retired and released). The host keeps at most
+> `LiveFamilies + 1` rows and drops the rows of an exited process without
+> view state when a session needs room, except the family of the session's
+> latest protected VIEW_RETIRE. Every VIEW_RETIRE of a session is sent by
+> the holder of its retirement lock, one at a time, after the previous one
+> was answered. See [identity recycling](Retained-9p-view-leases.md).
 
 **`docs/spec/Retained-9p-protocol.md`, lines 815 to 816.**
 
@@ -767,22 +989,26 @@ New:
 > refused NoSpace before anything is protected, and the session's existing
 > families and every other session are unaffected.
 >
-> With `LiveFamilies` (task vv4) a family row names its process. When a new
-> family would exceed `LiveFamilies` rows, the controller first drops, with
-> their latest receipts, all rows of every process of the session that the
-> bridge has marked exited and that has no ticket, lease or reservation left,
-> and only then refuses NoSpace. A dropped family's numbers stay unusable
-> without the row: the bridge refuses an exited process's VIEW_ACQUIRE,
-> VIEW_RENEW and DIRTY_RESERVE, and the controller refuses Stale, before
-> allocating anything, any other request on a family without a row of an
-> exited process unless it is a VIEW_RELEASE of an existing lease or a
-> DIRTY_FREEZE of an existing reservation of the same credentials (neither
-> exists once the rows were dropped). A replay of a dropped family's last
-> VIEW_RETIRE is refused Stale; only a guest that lost that reply sends it.
-> The guest counts places, not families ever created, and gives a process's
+> With `LiveFamilies` (task vv4) a family row names its process, and the
+> ledger remembers per session the family of its latest VIEW_RETIRE that
+> protected a RETIRED floor. When a new family would exceed
+> `LiveFamilies + 1` rows, the controller first drops, with their latest
+> receipts, the rows of every process of the session that the bridge has
+> marked exited and that has no ticket, lease or reservation left, except
+> that remembered family, and only then refuses NoSpace. The remembered
+> family keeps its receipt while the bridge still checks and signs that
+> reply. A dropped family's numbers stay unusable without the row: the
+> bridge refuses an exited process's VIEW_ACQUIRE, VIEW_RENEW and
+> DIRTY_RESERVE, and the controller refuses Stale, before allocating
+> anything, any other request on a family without a row of an exited process
+> unless it is a VIEW_RELEASE of an existing lease or a DIRTY_FREEZE of an
+> existing reservation of the same credentials (neither exists once the rows
+> were dropped). A replay of a dropped family's last VIEW_RETIRE is refused
+> Stale; only a guest that lost that reply sends it. The guest counts places,
+> at most `LiveFamilies`, not families ever created, and gives a process's
 > places back only when it holds both the process's PROCESS_EXIT answer and
-> the RETIRED answer of every family of it, so the host's rows never exceed
-> the places the guest holds.
+> the RETIRED answer of every family of it, so after a drop the host's rows
+> never exceed the places the guest holds plus one.
 
 Also update, in the same step (not spec files, but they state the old rule):
 `internal/viewcontrol/README.md` lines 509 to 510;
@@ -800,17 +1026,24 @@ Also update, in the same step (not spec files, but they state the old rule):
 | provider commits PROCESS_EXIT (marker), before reply | marker present, rows present | the next sweep drops them; no other store involved |
 | sweep in memory, before `save` | rows present | the sweep is a pure function of protected state; it drops them again |
 | sweep `save`, before the ticket's own admission | rows dropped, no new ticket | a retry of the same admission finds room and admits as new |
-| VIEW_RETIRE's protected write, before its reply is committed in the transport | receipt present unless a sweep ran in between | see 3.5; a sweep needs a new-family admission at the bound in that window |
+| VIEW_RETIRE's protected write (floor, receipt, `LastRetire`), before its reply is committed in the transport | receipt present: its family is `LastRetire` and no sweep drops it | C9's handling of the executing cell is Q3 |
 
 **Lost replies.**
 
 - Lost PROCESS_EXIT reply: the guest's exit work fails, blocks the session
   and keeps the record (`hfs_process_exit_work`). Places are not given back.
   The host may drop rows; the guest stays conservative.
-- Lost last VIEW_RETIRE reply: 3.5.
+- Lost last VIEW_RETIRE reply: the session is blocked by the failed
+  exchange; a later re-send gets the receipt while the family is still
+  `LastRetire`, else `Stale` (3.5).
 - Lost reply of a new family's first ticket: the guest's place stays held
   until the record goes; the host row exists or not; both are within the
   bound.
+
+**A reply re-checked while a sweep runs (B1).** `CheckResponse` in the
+bridge and in `viewFloor`, before or after a WouldBlock retry, always finds
+the receipt of the session's latest protected VIEW_RETIRE, because rule N
+keeps it (3.5). Test in 5.1.
 
 **A guest that lies about exit.** PROCESS_EXIT must come from the exiting
 process's own credentials with a newer sequence (`dispatch.go`,
@@ -824,21 +1057,25 @@ granted. The harm stays inside the lying guest's session.
 
 **A guest that claims a place back early** (a buggy guest). The host
 refuses its admission at the bound with `ErrFamilyBound`; the guest blocks
-the session. The ledger stays within `LiveFamilies` rows, and the
-`LedgerBytes` term covers that, so other sessions are unaffected.
+the session. The ledger stays within `LiveFamilies + 1` rows per session,
+and the `LedgerBytes` term covers that, so other sessions are unaffected.
+
+**A guest that breaks P-G** (two VIEW_RETIREs in flight). Only the later
+one's family is kept by rule N; the earlier one's re-check may fail `Stale`
+and block that guest's session. The host ledger stays correct.
 
 **Seal during retirement.** `SealTerminal` and the sweep both run under
 `c.mu`, so they are ordered. A sweep before the seal removes rows from the
 snapshot it is about to take; after the seal, `ExchangeView` refuses the
 session (`tickets.go` line 58), so no sweep runs. `VerifyTerminalSeal`
-compares the same rows.
+compares the same rows. The seal copy is reserved by the B2 term.
 
 **Fence during retirement.** The fence is set under `c.mu`; afterwards the
 session is refused before `admitNew`. `RetireFenced` is unchanged. Its
 `retireSessionFamilies` rewrites rows as `{High, Floor, Scope}` without
-`Process`; that is fine, since a fenced session never sweeps, and
-`validateLedger`'s live-mode `Process` check must therefore exempt rows of
-a session in `Fenced` with a `Retired` tombstone.
+`Process`; that is fine, since a fenced session never sweeps, and the
+live-mode ledger checks exempt fenced sessions (3.6). Its `LastRetire`
+entry, if any, still names a present row.
 
 **Reopen of a ledger written by old code.** Its enrollment has no
 `LiveFamilies` (the old code cannot write one), so it is legacy. Nothing
@@ -846,19 +1083,20 @@ reads or writes the new fields. It may hold more than 4096 rows per session;
 it opens as today.
 
 **Reopen of a ledger written by new code.** Legacy enrollment: byte-identical
-to old code's ledger. Live enrollment: `validateLedger` checks `Process`
-on rows and leases and the per-session count (3.6).
+to old code's ledger. Live enrollment: `validateLedger` runs the checks of
+3.6.
 
 A binary without vv4 cannot serve a live enrollment. Its `Bounds` has no
 `LiveFamilies`, so decoding the enrollment drops the field, and `New`
 verifies the operator signature over `json.Marshal` of what it decoded
 (`controller.go` line 328 and line 338). Those bytes lack the field, so the
 signature fails and `New` returns `Permission` before it opens the ledger.
+The strict decoders refuse it even earlier with "unknown field" (3.8).
 (Read, not run.) **Downgrading a live-mode ledger is therefore refused, not
 silently served**; step S2 adds a test that pins it.
 
-**Provider unavailable during the sweep.** `admitNew` returns the error.
-The guest's exchange fails and blocks the session. Same class as any
+**Provider unavailable during the sweep or gate.** `admitNew` returns the
+error. The guest's exchange fails and blocks the session. Same class as any
 provider failure.
 
 ---
@@ -868,43 +1106,65 @@ provider failure.
 ### 5.1 Red-first Go tests
 
 `internal/viewcontrol` (new file `family_retirement_test.go`, using the
-controller test rig with a fake `ExitedProcesses` source where needed):
+controller test rig with a fake exited-set source where needed):
 
-- `TestLiveFamiliesDropExitedProcesses` (red before S3): `LiveFamilies` = 4.
-  Ten processes in turn acquire, release, retire both families and are
-  marked exited. All ten are admitted. Rows present never exceed 4. Each
-  dropped row's receipt is gone. `Identities` is unchanged by every sweep.
-- `TestLiveFamiliesRefuseLiveProcesses`: four live processes with idle
-  families; a fifth new family is `ErrFamilyBound`, and the saved ledger
-  bytes are unchanged.
+- `TestSweepKeepsReceiptBetweenExchangeAndCheck` (B1; red against
+  revision 1's rule, i.e. with rule N disabled): the guest's sequence of the
+  round-1 review with L = 4. P.ctl's VIEW_RETIRE is protected by
+  `ExchangeView`; before `CheckResponse` runs, a second goroutine admits a
+  new family at the bound, which sweeps. Then `CheckResponse` on the
+  RETIRED reply returned earlier must vouch for it, and a re-run of the same
+  VIEW_RETIRE must return the same receipt. A's rows and P.acq are dropped;
+  P.ctl is kept.
+- `TestSweepKeepsReceiptAcrossSigningRetry` (B1): the same, with the sweep
+  run while `CheckResponse` is held off by a `c.mu` collision (the
+  producer's WouldBlock), and `CheckResponse` run again afterwards, as the
+  signing retry does. It must vouch for RETIRED. The `controlledruntime`
+  variant below drives the real `viewFloor`.
+- `TestLastRetireMovesOnlyOnRetired`: a later BLOCKED VIEW_RETIRE leaves
+  `LastRetire` unchanged; a later RETIRED of another family moves it, and
+  the next sweep then drops the earlier family.
+- `TestLiveFamiliesDropExitedProcesses` (red before S3): L = 4. Ten
+  processes in turn acquire, release, retire both families and are marked
+  exited. All ten are admitted. Rows present never exceed 5. Each dropped
+  row's receipt is gone. `Identities` is unchanged by every sweep.
+- `TestLiveFamiliesRefuseLiveProcesses`: five live processes' rows; a new
+  family is `ErrFamilyBound`, and the saved ledger bytes are unchanged.
 - `TestDroppedFamilyRequestsRefused`: after a drop, VIEW_ACQUIRE 1,
   VIEW_RELEASE 1 (the old lease id), DIRTY_FREEZE 1 and VIEW_RETIRE through
   1 are `Stale`; VIEW_QUERY and VIEW_CANCEL are `Permission`; no family,
   ticket or receipt row appears; `Identities` and the saved bytes are
   unchanged.
 - `TestExitedHolderFirstReleaseAdmitted`: a process exits while holding a
-  lease; its first VIEW_RELEASE (a new control family) is RELEASED; the
-  process is dropped only after both families retired.
-- `TestSweepWaitsForEveryFamily`: acquisition family at `Floor == High`,
-  release ticket unretired: nothing of the process is dropped; after the
-  release retires, both go.
+  lease; its first VIEW_RELEASE (a new control family) is RELEASED; its
+  families are dropped only after both retired, and not the one that is
+  `LastRetire`.
+- `TestSweepPerFamily`: P's acquisition family is dropped while its control
+  family is kept as `LastRetire`; requests on the dropped family meet the
+  gate, requests on the kept one are served as today.
 - `TestSweepKeepsLeaseAndReservation`: a lease row (inactive, referenced) or
-  a reservation row of the process blocks the drop.
+  a reservation row of the process blocks the drop of all its families.
 - `TestSweepRunsDuringRecall`: a recall in progress does not stop the sweep.
 - `TestSweepNeedsExit`: `Floor == High`, no state, not exited: kept.
 - `TestSweepProviderError`: the exit read fails; `ExchangeView` returns that
   error, not `ErrFamilyBound`; nothing changes.
+- `TestExitedSetCacheFollowsVersion`: the gate decodes the snapshot once per
+  snapshot version; a new PROCESS_EXIT (new version) is seen at once.
 - `TestSweepSaveFailpoint`: crash after the sweep's save and before the
   admission; reopen has the rows dropped and no ticket; the retry admits.
 - `TestLegacyEnrollmentByteIdentical`: an enrollment without `LiveFamilies`
   runs a fixed scenario and produces exactly the ledger bytes of `main`
   (record the digest before S2).
-- `TestLiveLedgerReopenChecks`: live ledger with a row without `Process`,
-  a lease without `Process`, or more rows than `LiveFamilies`: `Stale`. A
-  legacy ledger with 4097 rows in a session still opens.
-- `TestValidBoundsLiveFamiliesTerm`: the zq3 bounds pass with 128 and 170
-  and fail with 171 and 256 at today's `LedgerBytes`.
-- `TestFamilyRowBytesCoverTheEncodedRow`: extend with `Process`.
+- `TestLiveLedgerReopenChecks`: live ledger with a row without `Process`, a
+  lease without `Process`, more than L + 1 rows, an orphan `Retirements`
+  key, or a `LastRetire` naming no row: `Stale`. The same rows in a fenced
+  session: accepted. A legacy ledger with 4097 rows in a session still
+  opens.
+- `TestValidBoundsLiveFamiliesTerm`: the zq3 bounds pass with 64 and 92
+  and fail with 93 and 128 at today's `LedgerBytes`; 128 passes with
+  `LedgerBytes` raised by 256 KiB.
+- `TestFamilyRowBytesCoverTheEncodedRow`: extend with `Process`, and add
+  the seal-snapshot row measured against `SealRowBytes`.
 - `TestNoSweepAfterSeal` and `TestNoSweepFencedSession`: seal and fence
   each prevent the drop; `VerifyTerminalSeal` and `RetiredScopeClean` stay
   true.
@@ -915,27 +1175,44 @@ controller test rig with a fake `ExitedProcesses` source where needed):
 `internal/controlledvalidation`:
 
 - `TestExitedProcessesReadsCommittedSnapshot`: empty without a snapshot;
-  contains the process after a PROCESS_EXIT `Finalize`; `Unavailable` when
-  closed; callable from another goroutine while a provider update is open.
+  contains the process after a PROCESS_EXIT on the normal path
+  (`applyAndRecord`); returns the stored snapshot version; `Unavailable`
+  when closed; callable from another goroutine while a provider update is
+  open.
+- `TestExitMarkerCommittedOnRecoveryPath` (N3, **must pass before S6**):
+  PROCESS_EXIT left PENDING by an uncertain error, then a claim RETIRE that
+  writes a newer snapshot version, then the QUERY that resumes the exit
+  through `Finalize`. If the exit ends TERMINAL OK, the bucket must hold its
+  marker.
 
 `internal/controlledruntime` (assembled runtime, real bridge, provider and
 controller; extends the rig of `TestExitedLeaseHolderViewOpsAfterCredentialPrune`):
 
-- `TestManyExitedLeaseProcessesBeyondLiveBound` (red before S3):
-  `LiveFamilies` = 8; twenty processes in turn take a lease, release it,
-  retire both families, send PROCESS_EXIT and a claim RETIRE. All succeed;
-  at most 8 rows; credential rows pruned as tv4 says. Mutant "sweep never
-  runs": the fifth process fails.
+- `TestManyExitedLeaseProcessesBeyondLiveBound` (red before S3): L = 8;
+  twenty processes in turn take a lease, release it, retire both families,
+  send PROCESS_EXIT and a claim RETIRE. All succeed; at most 9 rows;
+  credential rows pruned as tv4 says. Mutant "sweep never runs": the fifth
+  process fails.
+- `TestRetireReplySignedWhileSweeping` (B1, mapped profile): a VIEW_RETIRE
+  whose signing in `viewFloor` hits WouldBlock while an acquisition-lane
+  admission sweeps; the retried signing succeeds and the guest-side read of
+  the cell returns RETIRED.
 - `TestExitMarkerCommittedBeforeReply`: the provider snapshot holds the
   marker before the PROCESS_EXIT reply is visible on the transport (3.3).
 - `TestLateViewOpsBeforeSweep`: tv4's order with a sweep forced in between:
   the late VIEW_RELEASE and VIEW_RETIREs are still answered.
-- `TestLastRetireReplayAfterSweep`: documents `Stale` for 3.5.
+- `TestLastRetireReplayAfterSweep`: once its family is no longer
+  `LastRetire` and was swept, a replay of the VIEW_RETIRE is `Stale` (3.5).
 
-**Mutants** (each must be killed): the sweep ignores E, F, T, L or R (one
-mutant each); the gate is skipped; the gate admits a VIEW_RELEASE without a
-lease row; the sweep runs in legacy mode; the sweep saves nothing; the sweep
-drops a row but keeps its receipt (`validRecycling` refuses on reopen).
+**Mutants** (each must be killed): the sweep ignores E, F, T, L, R or N
+(one mutant each; the L mutant must be killed by a test that admits number
+1 of a dropped control family, not only by a row count); the gate is
+skipped; the gate admits a VIEW_RELEASE without a lease row; the sweep runs
+in legacy mode; the sweep saves nothing; `protectRetirement` does not set
+`LastRetire`; the sweep drops a row but keeps its receipt (killed by the N1
+check in `validateLedger` and asserted in `TestLiveFamiliesDropExitedProcesses`);
+the host bound is `LiveFamilies` instead of `LiveFamilies + 1` (killed by
+`TestSweepKeepsReceiptBetweenExchangeAndCheck` at the bound).
 
 ### 5.2 What the rig lacks, and the smallest extension
 
@@ -957,7 +1234,8 @@ passes them to the consumer as `capture_tuples`.
 - Consumer: `FAMILY_SETS` takes its sets' process ids from that list
   instead of generating them. The worker must check how `consumer.c`
   assigns `hfs_process.id`; if it comes from `uuid_gen`, shim that call to
-  return the next id from the list. I have not checked this.
+  return the next id from the list. Not checked (neither by me nor by the
+  round-1 reviewer).
 - Consumer: for each set, send one real VIEW_ACQUIRE and its VIEW_RELEASE,
   run a retirement round, then let the exit work send the real
   PROCESS_EXIT (the hook's mark already queues it).
@@ -970,11 +1248,15 @@ passes them to the consumer as `capture_tuples`.
   mode never gives a place back (the ct4 mutant "a released family returns
   its place" must still be killed in legacy mode); at the live bound a new
   set is `-ENOSPC` with nothing charged.
+- `capture` or a code-reading check for P-G: no path calls `hfs_control`
+  with `"VIEW_RETIRE"` except `hfs_view_retire_send`, and every caller of
+  that holds `session->retirement` (a lockdep-style assertion in the
+  harness build).
 - `controlled_received --scenario families` in live mode with the S1
   extension: 3 × `LiveFamilies` sets run with real exchanges; host rows ≤
-  `LiveFamilies` throughout (read from the controller); no `-ENOSPC`, no
-  blocked session. Red before the guest step: legacy counting stops at the
-  bound.
+  `LiveFamilies + 1` throughout (read from the controller); no `-ENOSPC`,
+  no blocked session. Red before the guest step: legacy counting stops at
+  the bound.
 - `test_build.py` / policy tests: `hfs_go_bounds` accepts eight fields and
   eight plus `LiveFamilies`; refuses out-of-range values and a `LedgerBytes`
   below the new term.
@@ -984,9 +1266,10 @@ passes them to the consumer as `capture_tuples`.
 - Real processes, a real exit hook and real timing, for example a parallel
   build in the zq3 workloads: peak places held per session, rows present,
   and no `-ENOSPC` beyond the bound.
-- Whether 128 live families per session are enough for the lab's
+- Whether 92 live families per session are enough for the lab's
   workloads (Q1).
-- The ledger size and save time with the sweep under load.
+- The ledger size and save time with the sweep under load, and how often
+  the exited-set cache misses.
 
 ---
 
@@ -998,11 +1281,11 @@ existing enrollment until step S6.
 | Step | What | Files |
 |---|---|---|
 | S1 | Rig extension: extra credential sets for `controlled_received`; real VIEW_ACQUIRE and PROCESS_EXIT in `families`; the controlledruntime helper for K processes | `tools/integration/linux9p/tests/controlled_received/host_test.go.txt`, `consumer.c`, `ct4_test.inc`, `run.py`; `internal/controlledruntime/*_test.go` |
-| S2 | `Bounds.LiveFamilies` (omitempty), `validBounds` range and term, `family.Process` and `leaseState.Process` written in live mode, `validateLedger` live checks, byte-identity and downgrade tests. In live mode the bound already counts rows present, but nothing drops yet | `internal/viewcontrol/controller.go`, `tickets.go` (`admitNew`, `grantLease`, `renewLease`), `family_bound.go`, new tests |
-| S3 | `Provider.ExitedProcesses`; the gate in `admitNew` and `retire`; `sweepExitedFamilies`; all red-first host tests of 5.1 | `internal/controlledvalidation/process_credentials.go`; `internal/viewcontrol/family_retirement.go` (new), `tickets.go`, `retirement.go`, `family_bound.go`, `recycling.go` comments; `internal/controlledruntime` tests |
-| S4 | Guest: parse `LiveFamilies`; `family_places` on the record; give places back at record release; live check in `hfs_view_ticket_prepare`; harness tests of 5.3 | patches `0005` (`hfs_go_bounds`, mount enrollment copy), `0003` (`struct hfs_process`, `hfs_process_exit_work`), `0004` (`hfs_lease.h` comment, `hfs_view_ticket_prepare`, `hfs_view_family_record_take`); `tests/capture`, `tests/controlled_received` |
+| S2 | Record the legacy byte-identity digest first. Then `Bounds.LiveFamilies` (omitempty), `validBounds` range and term with `SealRowBytes`, `family.Process`, `leaseState.Process` and `LastRetire` written in live mode, `validateLedger` live checks, byte-identity, row-size and downgrade tests. In live mode the bound already counts rows present, but nothing drops yet | `internal/viewcontrol/controller.go`, `tickets.go` (`admitNew`, `grantLease`, `renewLease`), `retirement.go` (`protectRetirement`), `family_bound.go`; `internal/controlledruntime/guest_artifacts.go` (`guestViewBounds`); new tests |
+| S3 | `Provider.ExitedProcesses` and the per-session cache; the gate in `admitNew` and `retire`; `sweepExitedFamilies` with rule N; verify P-G by reading the series; all red-first host tests of 5.1, including the N3 recovery-path test | `internal/controlledvalidation/process_credentials.go`; `internal/viewcontrol/family_retirement.go` (new), `tickets.go`, `retirement.go`, `family_bound.go`, `recycling.go` comments; `internal/controlledruntime` tests |
+| S4 | Guest: parse `LiveFamilies`; `family_places` on the record; give places back at record release; live check in `hfs_view_ticket_prepare`; P-G comment and harness assertion; harness tests of 5.3 | patches `0005` (`hfs_go_bounds`, mount enrollment copy), `0003` (`struct hfs_process`, `hfs_process_exit_work`), `0004` (`hfs_lease.h` comment, `hfs_view_ticket_prepare`, `hfs_view_family_record_take`, `hfs_view_retire_send`); `tests/capture`, `tests/controlled_received` |
 | S5 | Spec and docs text of 3.9 | the three spec files; `internal/viewcontrol/README.md`; `tools/integration/linux9p/README.md` (new vv4 section); `README.md` status |
-| S6 | Enable in the lab: zq3 spec `LiveFamilies = 128`, regenerated bootstrap fixture, runtimeprep README; then a lab run | `internal/runtimeprep/spec.go` and README; `tools/lab/retained9p/testdata/bootstrap/` |
+| S6 | Enable in the lab, only after `TestExitMarkerCommittedOnRecoveryPath` passes and Q1 is decided: zq3 spec `LiveFamilies = 92` (or 128 with `LedgerBytes` raised), regenerated bootstrap fixture, runtimeprep README; then a lab run | `internal/runtimeprep/spec.go`, `internal/runtimeprep/testdata/zq3-spec.json` (where `LedgerBytes` lives), `internal/runtimeprep/README.md`; `tools/lab/retained9p/testdata/bootstrap/` |
 
 S4 needs a guest kernel rebuild. S6 must come after S3 and S4 are both in
 the candidate, because an old guest refuses an enrollment with the field.
@@ -1011,19 +1294,22 @@ the candidate, because an old guest refuses an enrollment with the field.
 
 ## 7. Open questions
 
-**Q1. The zq3 live bound.** 128 fits today's `LedgerBytes`; 256 needs
-262,144 more bytes (1.25 MiB of host budget). *Default: 128; measure peak
-places in the next lab run; raise only if a workload meets it.*
+**Q1. The zq3 live bound.** 92 fits today's `LedgerBytes` with the seal
+term and the `+ 1` row; 128 needs `LedgerBytes` raised by 256 KiB (1.25 MiB
+of host budget). *Default: 92; measure peak places in the next lab run;
+raise only if a workload meets it. Decide before S6.*
 
-**Q2. Is the exit marker committed before the reply in every profile that
-has a view controller?** I read it for the private validation profile
-(3.3). *Default: S3's `TestExitMarkerCommittedBeforeReply`; `viewcontrol.New`
-refuses live mode if the provider does not implement the read.*
+**Q2. Is the exit marker committed before the reply on every path?** True
+on the normal path (`applyAndRecord`, 3.3). The recovery path through
+`Finalize` is unsettled (N3). *Default: `TestExitMarkerCommittedOnRecoveryPath`
+in S3, passing before S6; if it fails, fix the provider's snapshot merge.*
 
 **Q3. C9 reconciliation of a VIEW_RETIRE cell that was executing at a host
-stop, when a sweep then dropped its family.** Not analysed. Guest RESUME is
-blocked after a restart today, so no live guest sees it. *Default: accept;
-record it in the C9 notes; revisit when guest RESUME is designed.*
+stop.** Rule N keeps the receipt of the session's latest one; an older one
+can only be outstanding after a guest exchange failed. Not analysed
+further. Guest RESUME is blocked after a restart today, so no live guest
+sees it. *Default: accept; record it in the C9 notes; revisit when guest
+RESUME is designed.*
 
 **Q4. The next lifetime bound.** The bridge keeps every `Exited` marker for
 the session (`credential_recycle.go`), about 64 bytes each, inside the
@@ -1036,20 +1322,23 @@ needed for vv4.*
 **Q5. A pre-existing allocation leak, not checked.** For a family that
 already has a row, `admitNew` saves a new ticket and its identity charge
 even when `changeLease` then refuses (for example a VIEW_RELEASE naming no
-lease). Such a ticket has no terminal reply and cannot be retired. I did
-not check whether `Facts.Authorize` or the bridge stops such a request
-earlier. vv4's gate covers only families without a row. *Default: a
-separate task to check and, if real, move the lease and reservation
-pre-checks of 3.2 in front of every allocation.*
+lease). Such a ticket has no terminal reply and cannot be retired. In live
+mode it also keeps its process from ever being eligible (condition T).
+Only a misbehaving guest is affected. I did not check whether
+`Facts.Authorize` or the bridge stops such a request earlier. vv4's gate
+covers only families without a row. *Default: a separate task to check
+and, if real, move the lease and reservation pre-checks of 3.2 in front of
+every allocation.*
 
 **Q6. Should a fenced retirement in live mode delete the families
 outright?** *Default: no; fh4's reduced rows stay, covered by the
-`LedgerBytes` term (one session's worth per domain).*
+`LedgerBytes` term.*
 
-**Q7. Cost of the exit read.** It decodes the session's bridge snapshot
-(up to a few MiB) once per new family. *Default: decode into a struct with
-only `Exited`; measure in S3; cache per controller lock hold if it shows
-up.*
+**Q7. Cost of the exit read.** Settled by the version-keyed cache (3.3,
+N4). *Default: as designed; measure the miss rate in the lab.*
+
+**Q8. The seal reserve in legacy mode.** Today's legacy floor reserves
+neither the rows nor their seal copies. *Default: leave to task 1x4.*
 
 ---
 
