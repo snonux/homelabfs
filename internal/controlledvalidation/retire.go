@@ -45,7 +45,7 @@ func (p *Provider) Retire(ctx context.Context, scope guestbridge.Context, raw js
 		if err != nil || !covered {
 			return err
 		}
-		if floor, err = p.advanceFloor(tx, scope, claim, ps, req.Through); err != nil {
+		if floor, err = p.advanceFloor(ctx, tx, scope, claim, ps, req.Through); err != nil {
 			return err
 		}
 		status = "RETIRED"
@@ -136,9 +136,9 @@ func (p *Provider) coverageHash(tx *bolt.Tx, scope guestbridge.Context, claim gu
 // advanceFloor moves the family's floor to through, prunes the bridge
 // snapshot's tombstones released at or below it and recycles the retired
 // numbers, all in the retirement's own transaction.
-func (p *Provider) advanceFloor(tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, ps principal, through uint64) (uint64, error) {
+func (p *Provider) advanceFloor(ctx context.Context, tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, ps principal, through uint64) (uint64, error) {
 	ps.Floor = through
-	if err := p.pruneRetiredSnapshot(tx, scope, claim, through); err != nil {
+	if err := p.pruneRetiredSnapshot(ctx, tx, scope, claim, through); err != nil {
 		return 0, err
 	}
 	if err := p.recycleRetired(tx, scope, claim, &ps); err != nil {

@@ -1,6 +1,7 @@
 package controlledvalidation
 
 import (
+	"context"
 	"encoding/json"
 
 	"git.buetow.org/homelabfs/internal/guestbridge"
@@ -9,10 +10,11 @@ import (
 
 // Exited credential recycling, provider side (task rt4). The bridge snapshot
 // keeps an exited process's credential rows only while an unretired claim
-// or earmark still carries that process's credentials, or a live PATH or
+// or earmark still carries that process's credentials, a live PATH or
 // DESCRIPTION grant is bound to them (guestbridge.PruneExitedCredentials
-// gives the rule and its spec basis). Only the provider knows which numbers
-// are unretired, so the rows are dropped here, in the Retire transaction that advances a floor
+// gives the rule and its spec basis), or the process still has view state
+// (viewBusy, task tv4). Only the provider knows which numbers are unretired,
+// so the rows are dropped here, in the Retire transaction that advances a floor
 // (pruneRetiredSnapshot), where the protected snapshot changes exactly once.
 
 // busyProcesses lists the processes that still have an unretired claim entry
@@ -70,9 +72,57 @@ func (p *Provider) busyEarmarks(tx *bolt.Tx, retired func(guestbridge.Claim) (bo
 	})
 }
 
+// ViewProcesses is the optional Admission seam (the view controller) that
+// lists the processes with view state in scope: an unretired view ticket,
+// which every active lease implies, or an open reservation (task tv4).
+type ViewProcesses interface {
+	ViewProcesses(ctx context.Context, scope guestbridge.Context) (map[string]bool, error)
+}
+
+// viewBusy reports whether a process still has view state in scope (tv4).
+//
+// The guest sends VIEW_RELEASE, VIEW_RETIRE, DIRTY_FREEZE, VIEW_QUERY and
+// VIEW_CANCEL with the credentials of the process that issued the lease or
+// ticket, from its cleanup worker, so they can arrive after that process's
+// PROCESS_EXIT, and it sends the claim RETIRE before the VIEW_RETIREs. The
+// bridge admits those operations of an exited process only against its
+// retained row. A holder with no grant of its own (an inherited descriptor,
+// a page-fault lease) had nothing else that kept the row: the RETIRE of its
+// exit dropped it, the view operations got Stale, the lease stayed active
+// and its tickets were never retired. So view state keeps the rows, and the
+// first RETIRE after the last view ticket retired drops them.
+//
+// The controller is asked at most once, and only when a process is not busy
+// otherwise, i.e. for an exited process that would be recycled. It reads its
+// committed ledger without a lock, so asking inside the retirement
+// transaction cannot deadlock. If it cannot answer, every process counts as
+// busy: pruning only reclaims space and the next RETIRE tries again. Without
+// a controller (no views) nothing is busy.
+//
+// An exited process cannot gain view state it does not already have: the
+// bridge refuses its VIEW_ACQUIRE, VIEW_RENEW and DIRTY_RESERVE, and the
+// other operations need an existing ticket, lease or reservation. So a
+// process that is not listed here stays unlisted.
+func (p *Provider) viewBusy(ctx context.Context, scope guestbridge.Context) func(string) bool {
+	var asked, failed bool
+	var busy map[string]bool
+	return func(process string) bool {
+		if !asked {
+			asked = true
+			if views, ok := p.currentAdmission().(ViewProcesses); ok && !nilValue(views) {
+				var err error
+				busy, err = views.ViewProcesses(ctx, scope)
+				failed = err != nil
+			}
+		}
+		return failed || busy[process]
+	}
+}
+
 // pruneSnapshot applies the grant tombstone prune and the exited credential
-// prune to snapshot and reports whether either removed anything.
-func (p *Provider) pruneSnapshot(tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, floor uint64, snapshot json.RawMessage) (json.RawMessage, bool, error) {
+// prune to snapshot and reports whether either removed anything. A process
+// keeps its rows while busyProcesses or viewBusy names it.
+func (p *Provider) pruneSnapshot(ctx context.Context, tx *bolt.Tx, scope guestbridge.Context, claim guestbridge.Claim, floor uint64, snapshot json.RawMessage) (json.RawMessage, bool, error) {
 	retired := guestbridge.ClaimNumber{Realm: claim.Realm, Subject: claim.Subject, Anchor: claim.Anchor, Nonce: claim.Nonce, Number: floor}
 	updated, grants, err := guestbridge.PruneRetiredGrants(scope, snapshot, retired)
 	if err != nil {
@@ -82,7 +132,8 @@ func (p *Provider) pruneSnapshot(tx *bolt.Tx, scope guestbridge.Context, claim g
 	if err != nil {
 		return nil, false, err
 	}
-	updated, credentials, err := guestbridge.PruneExitedCredentials(scope, updated, func(process string) bool { return busy[process] })
+	views := p.viewBusy(ctx, scope)
+	updated, credentials, err := guestbridge.PruneExitedCredentials(scope, updated, func(process string) bool { return busy[process] || views(process) })
 	if err != nil {
 		return nil, false, nil
 	}

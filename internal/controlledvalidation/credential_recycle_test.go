@@ -326,6 +326,69 @@ func TestBusyProcessesKeepUnretiredUses(t *testing.T) {
 	}
 }
 
+// viewHolders is an Admission that answers ViewProcesses from a fixed set.
+// The tests bind it only around a RETIRE, so Admit is never asked.
+type viewHolders struct {
+	busy  map[string]bool
+	err   error
+	calls int
+}
+
+func (v *viewHolders) Admit(context.Context, guestbridge.Binding) (Admitted, error) {
+	return nil, fsapi.Permission
+}
+
+func (v *viewHolders) ViewProcesses(context.Context, guestbridge.Context) (map[string]bool, error) {
+	v.calls++
+	return v.busy, v.err
+}
+
+// TestExitedCredentialsKeptWhileViewState (tv4): an exited process that the
+// view controller still lists (an unretired view ticket or open reservation)
+// keeps its credential rows through the RETIRE of its exit, so the bridge can
+// still admit its VIEW_RELEASE and VIEW_RETIRE. A process without view state
+// is recycled by that RETIRE as before. A controller that cannot answer keeps
+// every exited process's rows, and the first RETIRE after the view state
+// ended drops them all. The controller is not asked while no exited process
+// would be recycled.
+func TestExitedCredentialsKeptWhileViewState(t *testing.T) {
+	h := newCredentialRecycleHarness(t)
+	holder, plain, unknown, last := processID(1), processID(2), processID(3), processID(4)
+	views := &viewHolders{busy: map[string]bool{holder: true}}
+	exitAndRetire := func(process string, number uint64) {
+		t.Helper()
+		exit := h.callAs(process, number, "PROCESS_EXIT", map[string]any{"process": process, "exit_sequence": uint64(1)})
+		requireCode(t, h.allocateAndCall(exit), "OK")
+		h.f.provider.admission = views
+		defer func() { h.f.provider.admission = nil }()
+		h.retireOne(exit)
+	}
+	requireCode(t, h.allocateAndCall(h.original), "OK")
+	h.f.provider.admission = views
+	h.retireOne(h.original)
+	h.f.provider.admission = nil
+	if views.calls != 0 {
+		t.Fatalf("the controller was asked %d times by a RETIRE with no exited process", views.calls)
+	}
+	exitAndRetire(holder, 2)
+	requireRows(t, h, holder, 1, "the holder's exit retired while it has view state")
+	exitAndRetire(plain, 3)
+	requireRows(t, h, plain, 0, "a process without view state")
+	requireRows(t, h, holder, 1, "another process's RETIRE while the holder has view state")
+	views.busy, views.err = nil, fsapi.Unavailable
+	exitAndRetire(unknown, 4)
+	requireRows(t, h, unknown, 1, "the controller could not answer")
+	requireRows(t, h, holder, 1, "the controller could not answer")
+	views.err = nil
+	exitAndRetire(last, 5)
+	for _, process := range []string{holder, unknown, last} {
+		requireRows(t, h, process, 0, "the first RETIRE after the view state ended")
+	}
+	if views.calls != 4 {
+		t.Fatalf("the controller was asked %d times by 4 RETIREs with an exited process, want 4", views.calls)
+	}
+}
+
 // rawPayload returns a reply envelope's payload bytes as sent.
 func rawPayload(t *testing.T, raw []byte) []byte {
 	t.Helper()

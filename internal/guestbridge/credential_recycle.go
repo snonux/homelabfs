@@ -30,7 +30,15 @@ import (
 //     continuation of a RESERVED claim, and DRAIN_WRITE of a dirty earmark
 //     the process wrote while live: kept while any unretired claim or
 //     earmark carries the process's credentials. Only the provider knows
-//     that, so it supplies busy.
+//     that, so it supplies busy;
+//   - VIEW_RELEASE, VIEW_RETIRE, DIRTY_FREEZE, VIEW_QUERY and VIEW_CANCEL,
+//     which exchangeView admits for an exited issuer against its retained
+//     row, and which the guest sends with the credentials of the process
+//     that issued the lease or ticket, also after that process exited: kept
+//     while the view controller holds an unretired view ticket (every active
+//     lease has one) or an open reservation of the process. The provider
+//     asks its controller, so busy covers this too (tv4; rt4 missed it and
+//     an exited lease holder without a grant of its own got Stale).
 //
 // "Every other exited-issuer ALLOCATE ... and any fresh credential revision,
 // refuses STALE", and the exited marker is never removed ("never removes the

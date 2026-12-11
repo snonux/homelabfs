@@ -70,10 +70,13 @@ keeps its entry.
 
 The same Retire transaction also drops the bridge snapshot's credential rows
 of exited processes that nothing can use any more: no unretired claim or
-earmark carries their credentials and no live PATH or DESCRIPTION grant is
+earmark carries their credentials, no live PATH or DESCRIPTION grant is
 bound to them (ROOT and DOMAIN grants keep no rows; task
 rt4, `process_credentials.go`; rule and spec basis in
-`guestbridge/credential_recycle.go`). Their `Exited` markers stay.
+`guestbridge/credential_recycle.go`) and the view controller lists no
+unretired view ticket or open reservation of the process (task tv4,
+`viewBusy`: the guest sends VIEW_RELEASE and VIEW_RETIRE with the lease
+holder's credentials after its exit). Their `Exited` markers stay.
 `checkRestoredSnapshot` accepts a bridge row saved before that prune by
 dropping, from the row only, the rows of processes the snapshot recycled.
 
