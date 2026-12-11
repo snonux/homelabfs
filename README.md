@@ -134,10 +134,16 @@ Last updated 2026-12-11.
   zq3 spec, regenerate the bootstrap fixture, then a lab run) awaits Paul's
   decision and a lab run; a candidate for it needs a rebuilt guest kernel
   and host binaries with S3. The lab candidates r30 and r31 were built from
-  `main` before S3 and contain neither S3 nor the N3 fix. Open: task 1x4 (a
-  `LedgerBytes` reserve for legacy mode's family rows, the item above) and
-  task 5y4 (a guest-harness end-to-end test with more processes than the
-  bound; today only Go tests run more).
+  `main` before S3 and contain neither S3 nor the N3 fix. S3 and S4 also run together
+  past the bound in the guest harness (task 5y4, `controlled_received
+  --scenario live-bound`, test only): 20 real processes one after another
+  under `LiveFamilies` 8 keep the host within 9 rows while it drops 31, and
+  both sides' bounds and the refusal of a dropped family's requests are
+  shown from the guest. It found what the design does not say: a family
+  beyond the host's bound gets no error reply (the host retries the cell
+  every 10 ms and the guest blocks only after its 30 s deadline); task 6y4
+  investigates that before tx4. Open: task 1x4 (a `LedgerBytes` reserve
+  for legacy mode's family rows, the item above).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.

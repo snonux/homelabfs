@@ -5553,6 +5553,10 @@ type ox4Rig struct {
 	root   guestbridge.Capability
 	domain guestbridge.Capability
 	sets   []guestbridge.Credentials
+	// observe, if set, is called after each stage whose places the test
+	// checks (requireHeld). The live-bound tests (5y4) read the host's
+	// family rows there.
+	observe func(stage string)
 }
 
 // newOx4Rig adopts session 0's root, retires that request and makes the host
@@ -5771,16 +5775,29 @@ func (o *ox4Rig) places() rx4Places {
 	return rx4Places{r.Families, r.Processes, r.Held, r.Places}
 }
 
-// requirePlaces checks the session's live counting after stage against base
-// with held more places, families and (if record) one more record.
+// requirePlaces checks the session's live counting after stage of process n
+// against base with held more places and families and, if it holds any, one
+// more record.
 func (o *ox4Rig) requirePlaces(stage string, n int, base rx4Places, held int) {
 	o.t.Helper()
-	want := rx4Places{base.Families + held, base.Processes, base.Held + held, base.Places + held}
+	records := 0
 	if held > 0 {
-		want.Processes++
+		records = 1
 	}
+	o.requireHeld(fmt.Sprintf("process %d after %s", n, stage), base, records, held)
+}
+
+// requireHeld checks the session's live counting at stage: records more
+// process records than base and places more places, each place a family and
+// each on a record. Then it lets the test's observer look at the host.
+func (o *ox4Rig) requireHeld(stage string, base rx4Places, records, places int) {
+	o.t.Helper()
+	want := rx4Places{base.Families + places, base.Processes + records, base.Held + places, base.Places + places}
 	if got := o.places(); got != want {
-		o.t.Fatalf("process %d after %s: the guest counts %+v, want %+v", n, stage, got, want)
+		o.t.Fatalf("%s: the guest counts %+v, want %+v", stage, got, want)
+	}
+	if o.observe != nil {
+		o.observe(stage)
 	}
 }
 
@@ -5797,8 +5814,10 @@ func (o *ox4Rig) liveLife(n int, base rx4Places) {
 		o.claimRetire()
 		o.requirePlaces("its answered PROCESS_EXIT, the lease still held", n, base, 2)
 		o.recall()
+		o.requirePlaces("its release after its exit, before the round", n, base, 2)
 	} else {
 		o.recall()
+		o.requirePlaces("its release, before the round", n, base, 2)
 		if code := o.round(); code != 0 {
 			o.t.Fatalf("process %d: the round after its release = %d, want 0", n, code)
 		}
@@ -5819,13 +5838,19 @@ func (o *ox4Rig) liveLife(n int, base rx4Places) {
 // VIEW_ACQUIRE, VIEW_RELEASE, VIEW_RETIRE and PROCESS_EXIT the real host
 // answers, under an enrollment signed with Bounds.LiveFamilies.
 //
-// It runs LiveFamilies/2 processes one after another, which is as far as the
-// host goes before S3: its rows are not dropped yet, so a session may create
-// LiveFamilies + 1 rows in its life and the next process's second family
-// would be refused there. The guest has all its places back after every
+// It runs LiveFamilies/2 processes one after another, which stays below the
+// host's bound of LiveFamilies + 1 rows: the host's sweep (S3, qx4) runs
+// only when a new family meets that bound, so here it never runs and every
+// row is still there at the end. That is this test's host half: below the
+// bound nothing is dropped. The guest has all its places back after every
 // process (in legacy mode the count would stand at LiveFamilies at the end).
-// More sequential processes than the bound, end to end, is S3's test;
-// TestControlledReceivedActualLiveFamilyPlaces shows it for the guest alone.
+//
+// When rx4 wrote it, this was also as far as the host went: before S3 no row
+// was ever dropped, so the next process's second family would have been
+// refused. With S3 merged, more processes than the bound run end to end:
+// TestControlledReceivedActualLiveBoundSequential (5y4, scenario
+// live-bound). TestControlledReceivedActualLiveFamilyPlaces shows it for
+// the guest alone.
 func TestControlledReceivedActualLiveProcessFamilies(t *testing.T) {
 	sourceRigLiveFamilies = rx4LiveFamilies
 	t.Cleanup(func() { sourceRigLiveFamilies = 0 })
@@ -5845,14 +5870,686 @@ func TestControlledReceivedActualLiveProcessFamilies(t *testing.T) {
 		t.Fatalf("session blocked: %+v", stat)
 	}
 	o.c.close()
-	// The host admitted every family and still has every row (no sweep
-	// before S3): LiveFamilies rows, within its LiveFamilies + 1.
+	// The host admitted every family and still has every row: LiveFamilies
+	// rows are below its bound of LiveFamilies + 1, so no sweep ran.
 	require(t, o.r.controller.Close())
 	rows := readViewLedger(t, o.r.controllerConfig.Directory).sessionFamilies(o.r.peers[0].scope.Session)
 	if want := (sessionFamilies{Rows: rx4LiveFamilies, Retired: rx4LiveFamilies, Receipts: rx4LiveFamilies}); rows != want {
 		t.Fatalf("host family rows after %d processes %+v, want %+v", processes, rows, want)
 	}
 	t.Logf("rx4: %d real processes under LiveFamilies %d; guest back at %+v; host rows %+v", processes, rx4LiveFamilies, base, rows)
+}
+
+// liveLedger is the view controller's ledger as the live-bound tests (5y4)
+// read it: viewLedgerRows and the family of each session's latest protected
+// VIEW_RETIRE, which the sweep must keep (rule N, design 3.5).
+type liveLedger struct {
+	viewLedgerRows
+	LastRetire map[string]string
+}
+
+// readOpenViewLedger decodes the committed ledger of a view controller that
+// is still OPEN. The controller holds its bbolt file exclusively
+// (readViewLedger), so this copies the file's bytes into scratch and opens
+// the copy. The copy is a committed state when nothing writes meanwhile, and
+// nothing does between two guest actions: the consumer is single-threaded
+// behind this test's IPC loop, and a reply reaches it only after every
+// protected write of its exchange. That premise is the whole guarantee: a
+// copy taken during a commit does NOT fail, because bbolt writes the meta
+// page last and Open picks the newest meta with a valid checksum, so such a
+// copy opens as the previous committed state, stale and without an error.
+// The three tries only cover a copy that is corrupt (fails to open or
+// decode); a third failure fails the test.
+func readOpenViewLedger(t *testing.T, directory, scratch string) liveLedger {
+	t.Helper()
+	var err error
+	for range 3 {
+		var rows liveLedger
+		if rows, err = copiedViewLedger(directory, scratch); err == nil {
+			return rows
+		}
+	}
+	t.Fatalf("copy of the open view controller ledger: %v", err)
+	return liveLedger{}
+}
+
+func copiedViewLedger(directory, scratch string) (rows liveLedger, err error) {
+	raw, err := os.ReadFile(filepath.Join(directory, "viewcontrol-v1.db"))
+	if err != nil {
+		return rows, err
+	}
+	path := filepath.Join(scratch, "viewcontrol-v1.db")
+	if err = os.WriteFile(path, raw, 0600); err != nil {
+		return rows, err
+	}
+	db, err := bolt.Open(path, 0600, &bolt.Options{ReadOnly: true, Timeout: time.Second})
+	if err != nil {
+		return rows, err
+	}
+	err = db.View(func(tx *bolt.Tx) error {
+		bucket := tx.Bucket([]byte(viewcontrol.EnrollmentVersion))
+		if bucket == nil {
+			return errors.New("no ledger bucket in the copy")
+		}
+		return json.Unmarshal(bucket.Get([]byte("state")), &rows)
+	})
+	return rows, errors.Join(err, db.Close())
+}
+
+// liveBoundWatch follows the host's family rows of session 0 through a
+// live-bound test (5y4): it reads the open controller's ledger after every
+// stage the rig checks (ox4Rig.observe) and compares it with the reading
+// before. So "the rows never exceed LiveFamilies + 1" and "only eligible rows
+// are dropped" are checked at every stage, not only at the end.
+type liveBoundWatch struct {
+	o       *ox4Rig
+	session string
+	scratch string
+	last    liveLedger
+	// trace is the row count after each stage that changed it. created and
+	// dropped count rows over the whole run, sweeps the stages that dropped
+	// any, peak the highest row count seen.
+	trace                          []int
+	created, dropped, sweeps, peak int
+}
+
+// newLiveBoundRig is ox4's rig for k further processes under an enrollment
+// signed with LiveFamilies rx4LiveFamilies, with a watch on the host's rows.
+// A cell the host refuses reads as a definitive error in the consumer
+// (passReadErrors), so a refusal is the failed guest action's error code
+// and not a failure inside the carrier.
+func newLiveBoundRig(t *testing.T, k int) (*ox4Rig, *liveBoundWatch) {
+	sourceRigLiveFamilies = rx4LiveFamilies
+	t.Cleanup(func() { sourceRigLiveFamilies = 0 })
+	o := newOx4Rig(t, k)
+	o.c.passReadErrors = true
+	if got := placeSets(t, &slotRig{t: t, c: o.c}, 0, false).LiveFamilies; got != rx4LiveFamilies {
+		t.Fatalf("the guest session counts against LiveFamilies %d, want the signed %d", got, rx4LiveFamilies)
+	}
+	w := &liveBoundWatch{o: o, session: o.r.peers[0].scope.Session, scratch: t.TempDir()}
+	w.last = readOpenViewLedger(t, o.r.controllerConfig.Directory, w.scratch)
+	if rows := w.last.sessionFamilies(w.session); rows != (sessionFamilies{}) {
+		t.Fatalf("host rows of session 0 before any process: %+v, want none", rows)
+	}
+	o.observe = func(stage string) { w.look(stage) }
+	return o, w
+}
+
+// look reads the host's ledger after stage and checks what holds at every
+// stage in live mode:
+//   - session 0 has at most LiveFamilies + 1 family rows (design 3.6);
+//   - the family of its latest protected VIEW_RETIRE has its row (rule N);
+//   - every row that went since the last reading was eligible (requireDrop).
+func (w *liveBoundWatch) look(stage string) liveLedger {
+	t := w.o.t
+	t.Helper()
+	now := readOpenViewLedger(t, w.o.r.controllerConfig.Directory, w.scratch)
+	rows := now.sessionFamilies(w.session).Rows
+	if rows > rx4LiveFamilies+1 {
+		t.Fatalf("%s: the host holds %d family rows of session 0, above LiveFamilies + 1 = %d", stage, rows, rx4LiveFamilies+1)
+	}
+	if key, set := now.LastRetire[w.session]; set {
+		if _, kept := now.Families[key]; !kept {
+			t.Fatalf("%s: the family of session 0's latest VIEW_RETIRE has no row any more (rule N): %s", stage, key)
+		}
+	}
+	gone := 0
+	for key, f := range w.last.Families {
+		if _, kept := now.Families[key]; kept || f.Scope == nil || f.Scope.Session != w.session {
+			continue
+		}
+		w.requireDrop(stage, key, now)
+		gone++
+	}
+	for key, f := range now.Families {
+		if _, old := w.last.Families[key]; !old && f.Scope != nil && f.Scope.Session == w.session {
+			w.created++
+		}
+	}
+	if gone > 0 {
+		w.sweeps++
+		w.dropped += gone
+	}
+	if len(w.trace) == 0 || w.trace[len(w.trace)-1] != rows || gone > 0 {
+		w.trace = append(w.trace, rows)
+	}
+	w.peak = max(w.peak, rows)
+	w.last = now
+	return now
+}
+
+// requireDrop checks one family row of the last reading that now has gone:
+// the sweep may drop it only if (design 3.3) its process exited (E, the
+// provider's protected marker), its floor was at its last number (F), the
+// process has no ticket left (T) and it was not the family of the session's
+// latest VIEW_RETIRE (N). Its receipt must have gone with it. Between two
+// readings the guest ran one stage, so the last reading's LastRetire is the
+// one the sweep saw: a stage that creates a family (a VIEW_ACQUIRE or a
+// VIEW_RELEASE) sends no VIEW_RETIRE before it.
+func (w *liveBoundWatch) requireDrop(stage, key string, now liveLedger) {
+	o := w.o
+	o.t.Helper()
+	f := w.last.Families[key]
+	if key == w.last.LastRetire[w.session] {
+		o.t.Fatalf("%s: the host dropped the family of session 0's latest VIEW_RETIRE (rule N): process %s", stage, f.Process)
+	}
+	if f.High == 0 || f.Floor != f.High {
+		o.t.Fatalf("%s: the host dropped a family of process %s with floor %d below its last number %d", stage, f.Process, f.Floor, f.High)
+	}
+	if !bridgeProcess(o.t, o.r.provider, o.r.peers[0].scope, f.Process).Exited {
+		o.t.Fatalf("%s: the host dropped a family of process %s, which has no exit marker", stage, f.Process)
+	}
+	if tickets := now.processTickets(w.session, f.Process); tickets != 0 {
+		o.t.Fatalf("%s: the host dropped a family of process %s, which has %d ticket rows", stage, f.Process, tickets)
+	}
+	if _, kept := now.Retirements[f.Receipt]; kept || f.Receipt == "" {
+		o.t.Fatalf("%s: the dropped family of process %s had receipt %q, which must have been stored and have gone with it", stage, f.Process, f.Receipt)
+	}
+}
+
+// requireBlockedCells closes the rig's host transport and requires its
+// protected ledger to hold exactly the blocked cells of want, each with its
+// error class. A cell is blocked when the host refused its command for
+// good, so an empty want says that the host did that to nothing in the whole
+// run. A cell of open may also be blocked with PERMISSION (see
+// TestControlledReceivedActualLiveBoundConcurrent). It returns the job
+// phase of every cell.
+func requireBlockedCells(t *testing.T, c *receivedCarrier, want map[uint64]string, open ...uint64) map[uint64]string {
+	t.Helper()
+	c.rig.mappingTransport.Close()
+	got, phases, ops := map[uint64]string{}, map[uint64]string{}, map[uint64]string{}
+	_, err := guestbridge.InspectTransport(c.rig.mappingDirectory, func(cell guestbridge.ProtectedTransportCell) error {
+		phases[cell.Header.Cell] = cell.JobPhase
+		if cell.JobPhase == "blocked" {
+			got[cell.Header.Cell] = cell.BlockedError
+			if d := c.commands[cell.Header.Cell].Delegation; d != nil {
+				ops[cell.Header.Cell] = d.GuestOp
+			}
+		}
+		return nil
+	})
+	require(t, err)
+	for _, cell := range open {
+		if got[cell] == fsapi.Permission.Error() {
+			delete(got, cell)
+		}
+	}
+	if len(got)+len(want) > 0 && !sameJSON(got, want) {
+		t.Fatalf("cells the host refused for good, with the class of each refusal: %v (their operations: %v), want %v", got, ops, want)
+	}
+	return phases
+}
+
+// liveBoundProcesses is how many processes the sequential test runs one
+// after another under LiveFamilies 8: 40 families, more than four times the
+// host's bound of 9 rows, so the sweep has to run several times.
+const liveBoundProcesses = 20
+
+// TestControlledReceivedActualLiveBoundSequential (5y4) runs vv4's steps S3
+// (the host's sweep, qx4) and S4 (the guest's live counting, rx4) together
+// past the bound, which neither step's own test did: liveBoundProcesses real
+// processes one after another on ox4's rig under a signed LiveFamilies of 8.
+// Each sends its own VIEW_ACQUIRE, VIEW_RELEASE, VIEW_RETIREs and
+// PROCESS_EXIT (liveLife). The even ones exit while they hold their lease,
+// so the host creates their control family after their exit, through the
+// dropped-family gate's lease-row exception (design 3.2); the odd ones
+// release and retire first.
+//
+// Guest: every process gets both its places (no -ENOSPC) and holds them
+// until its record is released, when the session is back at its floor.
+// Host, at every stage (liveBoundWatch): at most LiveFamilies + 1 rows; only
+// rows of exited processes without tickets go, never the family of the
+// latest VIEW_RETIRE, and each with its receipt. No command is refused: no
+// action fails and the transport's ledger has no blocked cell, so no
+// admission met ErrFamilyBound.
+func TestControlledReceivedActualLiveBoundSequential(t *testing.T) {
+	o, w := newLiveBoundRig(t, liveBoundProcesses)
+	base := o.places()
+	if base.Held != 0 || base.Places != 0 {
+		t.Fatalf("baseline %+v: the fixture's own process holds places", base)
+	}
+	for n := range liveBoundProcesses {
+		o.liveLife(n, base)
+	}
+	if stat := receivedUnitStats(t, o.c, 0); stat.Blocked {
+		t.Fatalf("session blocked: %+v", stat)
+	}
+	if o.c.nativeErrors != 0 {
+		t.Fatalf("the host refused %d native reads; want none", o.c.nativeErrors)
+	}
+	o.c.close()
+	require(t, o.r.controller.Close())
+	ledger := readViewLedger(t, o.r.controllerConfig.Directory)
+	w.requireSwept(ledger)
+	requireBlockedCells(t, o.c, map[uint64]string{})
+	t.Logf("5y4: %d real processes under LiveFamilies %d; guest back at %+v after each; host rows over time %v (peak %d, %d created, %d dropped in %d sweeps); at the end %+v",
+		liveBoundProcesses, rx4LiveFamilies, base, w.trace, w.peak, w.created, w.dropped, w.sweeps, ledger.sessionFamilies(w.session))
+}
+
+// requireSwept checks the closed ledger and the watch's counts after the
+// sequential run.
+//   - Every process created two rows and the host dropped all but the ones
+//     left, in more than one sweep.
+//   - The rows reached LiveFamilies + 1 and no more: the sweep runs at the
+//     bound, not before it, and the + 1 row is used.
+//   - What is left belongs to the latest processes: after a sweep only the
+//     family of the latest VIEW_RETIRE is left of the exited ones, and at
+//     most four processes fit before the next sweep.
+//   - No ticket or lease row is left, and no identity is charged for one.
+func (w *liveBoundWatch) requireSwept(ledger viewLedgerRows) {
+	t := w.o.t
+	t.Helper()
+	left := ledger.sessionFamilies(w.session)
+	if left.Rows > rx4LiveFamilies+1 || left.Retired != left.Rows || left.Receipts != left.Rows || left.Tickets != 0 || left.Leases != 0 {
+		t.Fatalf("host rows of session 0 at the end %+v, want at most %d rows, all retired with their receipts, no tickets and no leases", left, rx4LiveFamilies+1)
+	}
+	if w.created != 2*liveBoundProcesses || w.dropped != w.created-left.Rows || w.sweeps < 2 {
+		t.Fatalf("the host created %d rows and dropped %d in %d sweeps, %d are left; want %d created, the rest dropped in several sweeps", w.created, w.dropped, w.sweeps, left.Rows, 2*liveBoundProcesses)
+	}
+	if w.peak != rx4LiveFamilies+1 {
+		t.Fatalf("the host's rows peaked at %d (over time %v), want LiveFamilies + 1 = %d: the sweep runs at the bound", w.peak, w.trace, rx4LiveFamilies+1)
+	}
+	for n, set := range w.o.sets[:liveBoundProcesses-(rx4LiveFamilies/2+1)] {
+		if rows := ledger.processFamilies(w.session, set.Process); rows != 0 {
+			t.Fatalf("exited process %d still has %d family rows on the host", n, rows)
+		}
+	}
+	if ledger.Identities != len(ledger.Tickets) {
+		t.Fatalf("identity charge %d for %d ticket rows", ledger.Identities, len(ledger.Tickets))
+	}
+}
+
+// The processes of TestControlledReceivedActualLiveBoundConcurrent, by their
+// PROCESS_START number. liveBoundLive processes fill the guest's places.
+const (
+	liveBoundLive    = rx4LiveFamilies / 2 // processes 0 to 3 hold all places
+	liveBoundRefused = liveBoundLive       // refused by the guest at its bound
+	liveBoundNext    = liveBoundLive + 1   // runs once a place is free again
+	liveBoundExited  = liveBoundLive + 2   // exits; owns the latest VIEW_RETIRE
+	liveBoundLast    = liveBoundLive + 3   // takes the last two places
+	liveBoundOver    = liveBoundLive + 4   // refused by the host at its bound
+	liveBoundSets    = liveBoundLive + 5
+)
+
+// liveBoundEPROTO is what the guest returns for an exchange the host
+// refused for good: the blocked cell reads as a definitive error, which the
+// guest maps to -EPROTO (and blocks its session). liveBoundETIMEDOUT is what
+// it returns for a cell the host never answers: its 30 s deadline, after
+// which it blocks its session too.
+const (
+	liveBoundEPROTO    = -71
+	liveBoundETIMEDOUT = -110
+)
+
+// TestControlledReceivedActualLiveBoundConcurrent (5y4) is the bound itself,
+// on both sides, with processes that are live at the same time (they stay
+// live after their lease is released and its tickets are retired, and keep
+// their families, ct4).
+//
+//  1. liveBoundGuestRefusal: LiveFamilies places held live; the next
+//     process's lease is refused -ENOSPC by the guest, nothing reaches the
+//     host, and the session keeps working: once a live process has exited, a
+//     new one runs.
+//  2. liveBoundWorstCase: the state design 3.7 counts with. The guest holds
+//     all LiveFamilies places and the host needs LiveFamilies + 1 rows,
+//     because the family of the latest VIEW_RETIRE belongs to an exited
+//     process whose places the guest has back. Every exchange succeeds.
+//  3. liveBoundHostRefusal: a guest that ignores its bound (PLACE_BOUND)
+//     sends one more family. The host does not admit it at LiveFamilies + 1
+//     rows and changes nothing. ErrFamilyBound is a NoSpace, which the
+//     host's lane worker takes for transient (guestbridge worker.go): it
+//     keeps the cell and tries it again every 10 ms, so the guest gets no
+//     answer, gives up at its 30 s deadline (-ETIMEDOUT) and blocks its
+//     session. Design section 4 ("a guest that claims a place back early")
+//     says only that the guest blocks.
+//
+// TestControlledReceivedActualLiveBoundReplay sends requests of the dropped
+// family again.
+func TestControlledReceivedActualLiveBoundConcurrent(t *testing.T) {
+	o, w := newLiveBoundRig(t, liveBoundSets)
+	base := o.places()
+	if base.Held != 0 || base.Places != 0 {
+		t.Fatalf("baseline %+v: the fixture's own process holds places", base)
+	}
+	o.liveBoundGuestRefusal(base, w)
+	o.leave(1)
+	o.requireHeld("the exit of live process 1", base, liveBoundLive-1, rx4LiveFamilies-2)
+	full := o.liveBoundWorstCase(base, w)
+	unanswered := o.liveBoundHostRefusal(w, full)
+	o.c.close()
+	// The family beyond the bound was never answered. Its cell is either
+	// still the lane worker's to try again (pending) or, in about half of
+	// the runs, blocked with PERMISSION: one of the worker's further tries
+	// after the guest had given up was refused for good. Which check
+	// answers PERMISSION then was not found out (5y4's report). It is never
+	// an answer, and no row, ticket or identity is left either way.
+	phases := o.requireRefusedLedger(full, nil, unanswered)
+	if phase := phases[unanswered]; phase != "pending" && phase != "blocked" {
+		t.Fatalf("the VIEW_ACQUIRE beyond the host's bound: cell %d has phase %q, want a pending or a blocked cell", unanswered, phase)
+	}
+	t.Logf("5y4: host rows over time %v (peak %d, %d created, %d dropped in %d sweeps); the family beyond the bound ended %s", w.trace, w.peak, w.created, w.dropped, w.sweeps, phases[unanswered])
+}
+
+// TestControlledReceivedActualLiveBoundReplay (5y4) sends requests of a
+// dropped family again from the guest (liveBoundReplays), in the state of
+// liveBoundWorstCase: an exited process has one family row left, the one
+// rule N keeps, and its other row was dropped. It has its own rig: the
+// first refusal blocks the guest's session, as the host's bound does in the
+// concurrent test, and a blocked session sends no VIEW_ACQUIRE.
+func TestControlledReceivedActualLiveBoundReplay(t *testing.T) {
+	o, w := newLiveBoundRig(t, liveBoundSets)
+	base := o.places()
+	for n := range liveBoundLive - 1 {
+		o.hold(n)
+		o.requireHeld(fmt.Sprintf("live process %d, its lease released and retired", n), base, n+1, 2*(n+1))
+	}
+	full := o.liveBoundWorstCase(base, w)
+	refused := map[uint64]string{}
+	for _, cell := range o.liveBoundReplays(w, full) {
+		refused[cell] = fsapi.Stale.Error()
+	}
+	o.c.close()
+	o.requireRefusedLedger(full, refused)
+	t.Logf("5y4: host rows over time %v (peak %d, %d created, %d dropped in %d sweeps); cells refused for good %v", w.trace, w.peak, w.created, w.dropped, w.sweeps, refused)
+}
+
+// requireRefusedLedger closes the host and requires that the requests it
+// did not serve left nothing: the closed controller's ledger has the family
+// and ticket rows and the identity charge of full, and the transport's
+// ledger has exactly the blocked cells of refused, apart from the cells of
+// open, which may be blocked with PERMISSION or not blocked at all. It
+// returns every cell's job phase (requireBlockedCells).
+func (o *ox4Rig) requireRefusedLedger(full liveLedger, refused map[uint64]string, open ...uint64) map[uint64]string {
+	t := o.t
+	t.Helper()
+	// The transport first: its lane workers would go on trying a pending
+	// cell against the closed controller, which refuses it for good.
+	o.r.mappingTransport.Close()
+	require(t, o.r.controller.Close())
+	ledger := readViewLedger(t, o.r.controllerConfig.Directory)
+	if !sameJSON(ledger.Families, full.Families) || !sameJSON(ledger.Tickets, full.Tickets) || ledger.Identities != full.Identities {
+		t.Fatalf("the refused requests changed the host's ledger: families %v, tickets %v, identities %d; want %v, %v, %d",
+			ledger.Families, ledger.Tickets, ledger.Identities, full.Families, full.Tickets, full.Identities)
+	}
+	return requireBlockedCells(t, o.c, refused, open...)
+}
+
+// hold starts process n and releases and retires its lease: the process
+// stays live and keeps its two families and places on the guest, and its two
+// retired rows on the host, which the sweep must keep (it has not exited).
+func (o *ox4Rig) hold(n int) {
+	o.t.Helper()
+	o.start(n)
+	o.recall()
+	if code := o.round(); code != 0 {
+		o.t.Fatalf("process %d: the round after its release = %d, want 0 (both floors advanced)", n, code)
+	}
+}
+
+// leave is the exit of a process that hold left live: its PROCESS_EXIT, a
+// claim RETIRE, and the round that releases its families, its record and
+// both places.
+func (o *ox4Rig) leave(n int) {
+	o.t.Helper()
+	o.exit(n)
+	o.claimRetire()
+	if code := o.round(); code != 0 {
+		o.t.Fatalf("process %d: the round after its exit = %d, want 0 (families released)", n, code)
+	}
+}
+
+// guestState is PROCESS_STATE of process n.
+func (o *ox4Rig) guestState(n int) ox4ProcessState {
+	o.t.Helper()
+	var got ox4ProcessState
+	require(o.t, json.Unmarshal(o.c.action("PROCESS_STATE", 0, strconv.Itoa(n), 0), &got))
+	return got
+}
+
+// liveBoundGuestRefusal fills the guest's places with live processes and
+// shows its bound: the next process's lease is refused -ENOSPC before
+// anything is sent, the session is not blocked, the refused process exits
+// with an answered PROCESS_EXIT, and after a live process has exited a new
+// one takes its places.
+func (o *ox4Rig) liveBoundGuestRefusal(base rx4Places, w *liveBoundWatch) {
+	t := o.t
+	t.Helper()
+	for n := range liveBoundLive {
+		o.hold(n)
+		o.requireHeld(fmt.Sprintf("live process %d, its lease released and retired", n), base, n+1, 2*(n+1))
+	}
+	before, cell := w.last, o.c.lastCell()
+	code, _ := o.c.attempt("PROCESS_START", 0, fmt.Sprintf("%d %s", liveBoundRefused, o.sets[liveBoundRefused].Process))
+	if code != rx4ENOSPC {
+		t.Fatalf("a lease beyond %d live places = %d, want -ENOSPC (%d)", rx4LiveFamilies, code, rx4ENOSPC)
+	}
+	// Its capture made a record; the refused tickets took no place.
+	o.requireHeld("the lease refused at the guest's bound", base, liveBoundLive+1, rx4LiveFamilies)
+	if got, want := o.guestState(liveBoundRefused), (ox4ProcessState{Record: true, ExitUnit: true}); got != want {
+		t.Fatalf("the refused process: guest keeps %+v, want %+v", got, want)
+	}
+	if sent := o.c.lastCell(); sent != cell || !sameJSON(w.last.Families, before.Families) {
+		t.Fatalf("the guest's refusal reached the host: cells %d to %d, family rows %v, were %v", cell, sent, w.last.Families, before.Families)
+	}
+	if stat := receivedUnitStats(t, o.c, 0); stat.Blocked {
+		t.Fatalf("session blocked by the guest's own refusal: %+v", stat)
+	}
+	// No family names the refused process, so its answered exit releases
+	// its record at once.
+	o.exit(liveBoundRefused)
+	if got := o.guestState(liveBoundRefused); got != (ox4ProcessState{}) {
+		t.Fatalf("the refused process after its PROCESS_EXIT: guest keeps %+v, want nothing", got)
+	}
+	o.requireHeld("the refused process's answered exit", base, liveBoundLive, rx4LiveFamilies)
+	o.leave(0)
+	o.requireHeld("the exit of live process 0", base, liveBoundLive-1, rx4LiveFamilies-2)
+	o.hold(liveBoundNext)
+	o.requireHeld("a new live process in the freed places", base, liveBoundLive, rx4LiveFamilies)
+}
+
+// liveBoundWorstCase brings both sides to their bounds at once, with a guest
+// that keeps its own. It starts with three live processes and two free
+// places: liveBoundExited takes
+// them, exits while it holds its lease and is retired, so the session's
+// latest VIEW_RETIRE names a family of an exited process whose places the
+// guest has back; liveBoundLast takes them and releases its lease, and is
+// not retired, so that VIEW_RETIRE stays the latest. The guest then holds
+// LiveFamilies places and the host LiveFamilies + 1 rows: eight of live
+// processes and the one rule N keeps. The host admitted every family, which
+// it could not with a bound of LiveFamilies rows. No claim RETIRE follows
+// the exited process's, so the bridge still has its credential row (tv4) and
+// liveBoundReplays reaches the view controller. It returns the host's
+// ledger in that state.
+func (o *ox4Rig) liveBoundWorstCase(base rx4Places, w *liveBoundWatch) liveLedger {
+	t := o.t
+	t.Helper()
+	x := liveBoundExited
+	o.start(x)
+	o.exit(x)
+	o.claimRetire()
+	o.recall()
+	if code := o.round(); code != 0 {
+		t.Fatalf("process %d: the releasing round = %d, want 0", x, code)
+	}
+	o.requireHeld("the process that exited holding its lease, released and retired", base, liveBoundLive-1, rx4LiveFamilies-2)
+	o.start(liveBoundLast)
+	o.recall()
+	o.requireHeld("the last live process, its lease released and not retired", base, liveBoundLive, rx4LiveFamilies)
+	full := w.last
+	process := o.sets[x].Process
+	kept := full.Families[full.LastRetire[w.session]]
+	if rows := full.sessionFamilies(w.session).Rows; rows != rx4LiveFamilies+1 || kept.Process != process || full.processFamilies(w.session, process) != 1 {
+		t.Fatalf("host with %d places held on the guest: %d rows, %d of the exited process, the latest VIEW_RETIRE's family of process %q; want %d rows, one of them the exited process %s's, kept by rule N",
+			rx4LiveFamilies, rows, full.processFamilies(w.session, process), kept.Process, rx4LiveFamilies+1, process)
+	}
+	if got, want := bridgeProcess(t, o.r.provider, o.r.peers[0].scope, process), (bridgeProcessState{CredentialRows: 1, Exited: true}); got != want {
+		t.Fatalf("the exited process before the replays: bridge snapshot %+v, want %+v", got, want)
+	}
+	return full
+}
+
+// refusedCell runs one guest action the host must not serve and returns the
+// native cell of its op command: the action fails with want, exactly one
+// such command was sent, and the host's ledger still is full.
+func (o *ox4Rig) refusedCell(w *liveBoundWatch, full liveLedger, want int, what, op, verb, tail string) uint64 {
+	t := o.t
+	t.Helper()
+	before := o.c.lastCell()
+	if code, body := o.c.attempt(verb, 0, tail); code != want {
+		t.Fatalf("%s = %d %s, want %d: the host must not serve it", what, code, body, want)
+	}
+	var cells []uint64
+	for cell, command := range o.c.commands {
+		if cell > before && command.Delegation.GuestOp == op {
+			cells = append(cells, cell)
+		}
+	}
+	if len(cells) != 1 {
+		t.Fatalf("%s: the guest sent %d %s commands, want one", what, len(cells), op)
+	}
+	now := w.look(what)
+	if !sameJSON(now.Families, full.Families) || !sameJSON(now.Tickets, full.Tickets) || now.Identities != full.Identities {
+		t.Fatalf("%s changed the host's ledger: families %v, tickets %v, identities %d; want %v, %v, %d", what, now.Families, now.Tickets, now.Identities, full.Families, full.Tickets, full.Identities)
+	}
+	return cells[0]
+}
+
+// liveBoundHostRefusal lets the guest count against LiveFamilies + 2, as a
+// guest that ignores its bound would, and starts one more process. Its
+// VIEW_ACQUIRE is a tenth family for the host, whose sweep finds nothing to
+// drop (eight rows of live processes and the latest VIEW_RETIRE's), so the
+// host does not admit it; the guest waits out its deadline and blocks its
+// session. It returns the unanswered VIEW_ACQUIRE's cell.
+func (o *ox4Rig) liveBoundHostRefusal(w *liveBoundWatch, full liveLedger) uint64 {
+	t := o.t
+	t.Helper()
+	if stat := receivedUnitStats(t, o.c, 0); stat.Blocked {
+		t.Fatalf("session blocked before the host's refusal: %+v", stat)
+	}
+	o.c.action("PLACE_BOUND", 0, strconv.Itoa(rx4LiveFamilies+2), 0)
+	over := liveBoundOver
+	cell := o.refusedCell(w, full, liveBoundETIMEDOUT, "the VIEW_ACQUIRE of a family beyond LiveFamilies + 1 rows", "VIEW_ACQUIRE", "PROCESS_START", fmt.Sprintf("%d %s", over, o.sets[over].Process))
+	if stat := receivedUnitStats(t, o.c, 0); !stat.Blocked {
+		t.Fatalf("the guest did not block its session after the host's refusal: %+v", stat)
+	}
+	return cell
+}
+
+// liveBoundSent is one command the guest sent: its native cell and payload.
+type liveBoundSent struct {
+	cell    uint64
+	payload json.RawMessage
+}
+
+func (s liveBoundSent) String() string { return fmt.Sprintf("cell %d %s", s.cell, s.payload) }
+
+// sent lists the guest's op commands that carry process's credentials, in
+// the order it sent them.
+func (o *ox4Rig) sent(op, process string) []liveBoundSent {
+	o.t.Helper()
+	var list []liveBoundSent
+	for cell, command := range o.c.commands {
+		if command.Delegation.GuestOp != op {
+			continue
+		}
+		// VIEW_RETIRE names its credentials itself, a ticket operation in
+		// its request ticket.
+		var payload struct {
+			Credentials guestbridge.Credentials `json:"credentials"`
+			Request     guestbridge.Ticket      `json:"request"`
+		}
+		require(o.t, json.Unmarshal(command.Payload, &payload))
+		if payload.Credentials.Process == process || payload.Request.Credentials.Process == process {
+			list = append(list, liveBoundSent{cell, command.Payload})
+		}
+	}
+	slices.SortFunc(list, func(a, b liveBoundSent) int { return int(a.cell) - int(b.cell) })
+	// The guest may send the same request in more than one cell; the test
+	// wants each distinct request once, at its first cell.
+	return slices.CompactFunc(list, func(a, b liveBoundSent) bool { return bytes.Equal(a.payload, b.payload) })
+}
+
+// liveBoundReplays sends requests of the exited process again, byte for
+// byte as the guest sent them (RUN), and returns the cells the host refused.
+// The process has two families. The guest retired the acquisition family
+// first and the control family last (requireReplayFamilies), so the control
+// family is the session's latest VIEW_RETIRE, kept by rule N, and the
+// acquisition family's row was dropped.
+//
+// The kept control family still answers, from its row and receipt:
+//   - its VIEW_RETIRE again: RETIRED, the stored receipt (design 3.5);
+//   - its VIEW_RELEASE number 1 again: RETIRED_ID, a retired number that is
+//     not admitted again.
+//
+// The dropped acquisition family is refused STALE, and nothing is left of
+// either request (refusedCell):
+//   - its number 1, the VIEW_ACQUIRE: design 3.2's acquisition lane. The
+//     bridge refuses an exited process's VIEW_ACQUIRE before the controller
+//     sees it; without the row's High the controller alone would admit a
+//     number 1. The guest blocks its session.
+//   - its VIEW_RETIRE: the gate in retire (design 3.2 and 3.5). Before vv4,
+//     and with the row, the receipt would have answered it. A blocked
+//     session may still send VIEW_RETIRE, so this one reaches the host too.
+//
+// What this rig cannot send is number 1 of a dropped CONTROL family (the
+// controller's dropped-family gate in admitNew): the guest always retires
+// the control family last, so in a session the rig can still use it is the
+// kept one. TestDroppedFamilyRequestsRefused and TestDroppedFamilyGateConditions
+// (internal/viewcontrol) and TestLiveFamiliesDropExitedLeaseProcesses
+// (internal/controlledruntime) cover that gate on the host.
+func (o *ox4Rig) liveBoundReplays(w *liveBoundWatch, full liveLedger) []uint64 {
+	t := o.t
+	t.Helper()
+	process := o.sets[liveBoundExited].Process
+	retires, releases, acquires := o.sent("VIEW_RETIRE", process), o.sent("VIEW_RELEASE", process), o.sent("VIEW_ACQUIRE", process)
+	if len(retires) != 2 || len(releases) != 1 || len(acquires) != 1 {
+		t.Fatalf("the exited process sent %d different VIEW_RETIREs, %d VIEW_RELEASEs and %d VIEW_ACQUIREs, want 2, 1 and 1: %s %s %s", len(retires), len(releases), len(acquires), retires, releases, acquires)
+	}
+	run := func(lane int, op string, payload json.RawMessage) string {
+		return fmt.Sprintf("%d %s %s", lane, op, hex.EncodeToString(payload))
+	}
+	dropped, kept := retires[0], retires[1]
+	o.requireReplayFamilies(dropped, kept, acquires[0], releases[0])
+	var reply struct {
+		Payload struct{ Status string }
+	}
+	for _, served := range []struct {
+		op, want string
+		sent     liveBoundSent
+	}{{"VIEW_RETIRE", "RETIRED", kept}, {"VIEW_RELEASE", "RETIRED_ID", releases[0]}} {
+		raw := o.c.action("RUN", 0, run(1, served.op, served.sent.payload), 0)
+		require(t, json.Unmarshal(raw, &reply))
+		if reply.Payload.Status != served.want {
+			t.Fatalf("the replayed %s of the family rule N kept: %s, want %s", served.op, raw, served.want)
+		}
+	}
+	cells := []uint64{
+		o.refusedCell(w, full, liveBoundEPROTO, "the replayed VIEW_ACQUIRE, number 1 of the dropped family", "VIEW_ACQUIRE", "RUN", run(0, "VIEW_ACQUIRE", acquires[0].payload)),
+		o.refusedCell(w, full, liveBoundEPROTO, "the replayed VIEW_RETIRE of the dropped family", "VIEW_RETIRE", "RUN", run(1, "VIEW_RETIRE", dropped.payload)),
+	}
+	if stat := receivedUnitStats(t, o.c, 0); !stat.Blocked {
+		t.Fatalf("the guest did not block its session after the host's refusals: %+v", stat)
+	}
+	return cells
+}
+
+// requireReplayFamilies checks which of the exited process's two families
+// is which: the guest retired its acquisition family first and its control
+// family last, so the control family is the session's latest VIEW_RETIRE
+// (kept) and the acquisition family is the dropped one.
+func (o *ox4Rig) requireReplayFamilies(dropped, kept, acquire, release liveBoundSent) {
+	o.t.Helper()
+	nonce := func(sent liveBoundSent) string {
+		var payload struct {
+			guestbridge.Ticket
+			Request guestbridge.Ticket `json:"request"`
+		}
+		require(o.t, json.Unmarshal(sent.payload, &payload))
+		return payload.Nonce + payload.Request.Nonce
+	}
+	if nonce(dropped) != nonce(acquire) || nonce(kept) != nonce(release) || nonce(dropped) == nonce(kept) {
+		o.t.Fatalf("the exited process's VIEW_RETIREs: first %s, last %s; want its acquisition family (%s) first and its control family (%s) last", dropped, kept, acquire, release)
+	}
 }
 
 // bt4Held is what the ordinary lane and the claim window hold beyond a

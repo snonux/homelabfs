@@ -4,7 +4,8 @@
  * mode because the rig's signed enrollment carries Bounds.LiveFamilies
  * (sourceRigLiveFamilies on the Go side): the guest read it with
  * hfs_go_bounds, checked the profile hash over it and copied it into this
- * mount's enrollment. Nothing here sets session->enrollment.live_families.
+ * mount's enrollment. Nothing here sets session->enrollment.live_families,
+ * except PLACE_BOUND below, which a test uses to play a guest that ignores it.
  *
  * PLACE_SETS <n> <live>: n new processes, one at a time, as ct4's
  * FAMILY_SETS. Each is captured and prepares the two tickets of a lease,
@@ -29,8 +30,23 @@
  * process records, the places it holds (nr_view_families), the places its
  * records carry (family_places; a family without a record carries none),
  * the session's live_families, and both lanes' slots.
+ *
+ * PLACE_BOUND <n> (5y4): the session counts its places against n from now on
+ * instead of the signed LiveFamilies. It is the one place where the rig
+ * sets session->enrollment.live_families, and it makes this guest a
+ * non-conforming one on purpose: a guest that ignores its bound (design
+ * section 4, "a guest that claims a place back early") is the only one that
+ * can meet the host's LiveFamilies + 1 row bound, so the host's refusal
+ * cannot be shown from the guest without it. Only the count's limit
+ * changes; the mode stays live (n > 0) and the host's enrollment is
+ * untouched.
  */
 static bool rx4_command(struct fixture_session *f,const char *operation,unsigned id,const char *tail) {
+ if(!strcmp(operation,"PLACE_BOUND")){
+  unsigned bound=0;assert(sscanf(tail,"%u",&bound)==1&&bound>0&&f->session->enrollment.live_families);
+  mutex_lock(&f->session->lock);f->session->enrollment.live_families=bound;mutex_unlock(&f->session->lock);
+  done(id,0,NULL,0);return true;
+ }
  if(strcmp(operation,"PLACE_SETS"))return false;
  static struct pid pids[1024];static unsigned nr_pids;
  struct hfs_session *s=f->session;unsigned want=0,live=0,sets=0,families=0,processes=0,places=0;int err=0;
