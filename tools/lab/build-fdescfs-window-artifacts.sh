@@ -9,7 +9,7 @@
 # Usage: build-fdescfs-window-artifacts.sh OUT_DIR [COMMIT]
 #
 # OUT_DIR must not exist yet; its parent must. COMMIT defaults to the zq3 candidate source
-# 31e780378c347a9d33e0f2abdc4f292dcf5b180a (r30 rebuild for zq3-r30, ou4, rt4, mv4, sv4, uv4 and tv4; earlier 3564a52 for the r29 rebuild, jt4/kt4 and the module path move; 64a9e58 for the r28 rebuild, 1q4/7q4; 0795549 for the r27 rebuild, zp4; 9994339 for the r26 rebuild, hp4; e9ae706 for the r25 rebuild, gn4; 21d8478 for the r23 rebuild, km4, reused by r24; 3081d31 for the second r21 rebuild, Fedora 45 go1.27.4, reused by r22; 91b9ee1 for the first r21 rebuild, d71ae02 for r20, e160370 for r19, 633509e for r18, 3430758 for r17, 2f34b60 for r15, b7d107b for xc4, 1b0a306 for 5a4, dfdcdd9 for b94, cc6beed for r84, e92eaa1 for l84, b869710 for
+# bf7cfd28af69b52c5dd5f767adf7d9e68061a3e6 (r31 rebuild for zq3-r31, the same daemon bytes as r30; earlier 31e7803 for the r30 rebuild, ou4, rt4, mv4, sv4, uv4 and tv4; 3564a52 for the r29 rebuild, jt4/kt4 and the module path move; 64a9e58 for the r28 rebuild, 1q4/7q4; 0795549 for the r27 rebuild, zp4; 9994339 for the r26 rebuild, hp4; e9ae706 for the r25 rebuild, gn4; 21d8478 for the r23 rebuild, km4, reused by r24; 3081d31 for the second r21 rebuild, Fedora 45 go1.27.4, reused by r22; 91b9ee1 for the first r21 rebuild, d71ae02 for r20, e160370 for r19, 633509e for r18, 3430758 for r17, 2f34b60 for r15, b7d107b for xc4, 1b0a306 for 5a4, dfdcdd9 for b94, cc6beed for r84, e92eaa1 for l84, b869710 for
 # y64, 060dea0 for c64+d64, a20aca1 for z54, defd974 for f44 and e0cca0c). The source is exported with
 # `git archive`, so no worktree state or VCS metadata reaches the build.
 # Every artifact is built twice with separate fresh Go caches; the script
@@ -25,7 +25,7 @@
 # was unpacked from, is what toolchain.sha256 and sysroot-record.txt record.
 set -euo pipefail
 
-readonly CANDIDATE=31e780378c347a9d33e0f2abdc4f292dcf5b180a
+readonly CANDIDATE=bf7cfd28af69b52c5dd5f767adf7d9e68061a3e6
 readonly TOOLROOT=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn
 readonly CC_WRAPPER=$TOOLROOT/freebsd-cc
 readonly SYSROOT=$TOOLROOT/sysroot-capture/root

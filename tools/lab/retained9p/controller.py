@@ -210,7 +210,11 @@ QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b
 #   ALL-scope recall stayed in DRAIN and T2's msync(MS_SYNC) ended
 #   ETIMEDOUT (zq3-r29 R29-4, fixed by ou4), and the guest kernel without
 #   bu4's poll retry, bt4's dentry rule, ct4's family release and dt4's
-#   Received credits in the charge-pressure lines.
+#   Received credits in the charge-pressure lines;
+# - 3b349df5 (the r30 rebuild, 31e7803, run in zq3-r30: T1 to T4 passed)
+#   has the guest kernel with the periodic tick, whose jiffies ran at
+#   0.68 to 0.95 of HZ under bhyve, so every `N * HZ` guest deadline was
+#   stretched (zq3-r30 R30-3, fixed by 1y4's one-shot tick).
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -240,29 +244,29 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "80cd01bbfafdbf98361d0103d898c277af48350d9fe291d04da8a8f1f3789e30",
               "63b9060b0022767ed5ebb340da12348958e91dafcd775fb43107a6bdb28b9128",
               "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788",
-              "f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5"}
-# The only candidate this controller pins: the xz3 r30 rebuild for zq3-r30
-# (built 2026-12-11 from 31e7803, which is also the repository baseline).
-# The guest kernel and the daemon were rebuilt. The kernel carries dt4
-# (the charge-pressure lines show Received credits), bu4 (the poll worker
-# retries a VIEW_WAIT refused before sending), bt4 (an unused dentry is
-# not kept), ct4 (idle view families and exited process records are
-# released at each retirement round) and sv4's guest part (a FORGET
-# refused NoSpace does not block the mount) in patches 0003, 0004 and
-# 0005 (c64 recipe,
-# g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4+dt4+bu4+bt4+ct4+sv4
-# series, binutils 2.47, build ID d121fed2). The CGO daemon 26d1f3a7
-# (go1.27.4) adds ou4 (a bound DRAIN_WRITE parked on would-block resumes
-# under QUERY, zq3-r29 R29-4), rt4/8u4 (exited processes' credential rows
-# recycle), mv4/sv4 (SourceBytes keeps a reserve for pin releases), uv4
-# (the host bounds a session's view families), tv4 and px4's optional
-# LiveFamilies bound (not set by any zq3 spec: legacy enrollments are
-# byte-identical); the window artifacts were rebuilt with it. The br4
-# exporter 4be8a0b9 is reused byte for byte from f4669d5f (no owned lib9p
-# input changed), so it is in FD_ATTR too.
-# The new daemon bytes still need the f3 observer check.
+              "f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5",
+              "3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6"}
+# The only candidate this controller pins: the xz3 r31 rebuild for zq3-r31
+# (built 2026-12-11 from bf7cfd2, which is also the repository baseline).
+# The guest kernel and the daemon were rebuilt. The kernel is built from
+# 1y4's kernel.config (NO_HZ_IDLE and HIGH_RES_TIMERS: a one-shot tick, so
+# jiffies follow the clocksource, zq3-r30 R30-3) and carries rx4 (the
+# guest parses an optional LiveFamilies bound and counts live families)
+# and zx4 (hfs_artifact_mount split) in patches 0003, 0004 and 0005 (c64
+# recipe with 1y4's TICK_REQUIRED,
+# g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4+dt4+bu4+bt4+ct4+sv4+rx4+zx4
+# series, binutils 2.47, build ID feefd6ba). No zq3 spec sets
+# LiveFamilies: enrollments stay legacy and byte-identical, and the fill
+# checks that the name occurs nowhere in it. The CGO daemon 26d1f3a7
+# (go1.27.4) was rebuilt from bf7cfd2 and came out byte-identical to the
+# r30 rebuild's (no Go code it links changed), and the window artifacts
+# were rebuilt with it. The br4 exporter 4be8a0b9 is reused byte for byte
+# from 3b349df5 and f4669d5f (no owned lib9p input changed), so it is in
+# FD_ATTR too.
+# The daemon bytes passed the f3 observer check in zq3-r30; each run
+# checks them again.
 # Admission here is a dispatch precondition, never deployment eligibility.
-ADMITTED = {"3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6"}
+ADMITTED = {"b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291"}
 # Admitted candidates that may mount with `hfs_fdattr` (s64, bl4): GETATTR and
 # SETATTR through the open file description, so fstat/fchmod/fchown/futimens
 # work after a rename or unlink. All three parts must carry s64: the guest
@@ -273,20 +277,21 @@ ADMITTED = {"3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6"}
 # (docs/design/s64-fd-attr.md, "Version negotiation"). A pre-s64 guest kernel
 # would not even print the option. So the option is never derived from the
 # tooling's own version: a plan asks for it (`fd_attr`, below) and only a
-# digest listed here may grant it. The r30 rebuild carries s64 in all three
+# digest listed here may grant it. The r31 rebuild carries s64 in all three
 # parts (guest and lib9p 7f204dc, host 157a132; its exporter is the r29
-# rebuild's br4 bytes, its daemon adds ou4, rt4, mv4, sv4, uv4 and tv4 on
-# top of jt4, kt4, 1q4/7q4, zp4, hp4, gn4 and km4). The second r21 rebuild
-# f21450ec, the r22 rebuild 2c85b230, the r23 rebuild 21c49a55, the r24
-# rebuild c9500232, the r25 rebuild a3eac923, the r26 rebuild 80cd01bb, the
-# r27 rebuild 63b9060b, the r28 rebuild 86bc0cb7 and the r29 rebuild
-# f4669d5f also carried s64 but are superseded (R21-1, R22-1, R23-1, R24-1,
-# R25-1, R26-1, R27-2, R28-1, R29-4), so
+# rebuild's br4 bytes, its daemon is the r30 rebuild's bytes: ou4, rt4,
+# mv4, sv4, uv4 and tv4 on top of jt4, kt4, 1q4/7q4, zp4, hp4, gn4 and
+# km4). The second r21 rebuild f21450ec, the r22 rebuild 2c85b230, the r23
+# rebuild 21c49a55, the r24 rebuild c9500232, the r25 rebuild a3eac923, the
+# r26 rebuild 80cd01bb, the r27 rebuild 63b9060b, the r28 rebuild 86bc0cb7,
+# the r29 rebuild f4669d5f and the r30 rebuild 3b349df5 also carried s64
+# but are superseded (R21-1, R22-1, R23-1, R24-1, R25-1, R26-1, R27-2,
+# R28-1, R29-4, R30-3), so
 # require_candidate
 # refuses them before this set is consulted; each left FD_ATTR with
 # ADMITTED. Every older superseded candidate, the first r21 rebuild 1428d4db
 # included, predates s64 and must never be added.
-FD_ATTR = frozenset({"3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6"})
+FD_ATTR = frozenset({"b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291"})
 CASES = ["credentials", "sync", "metadata", "namespace", "mapped-pressure"]
 # Cases a plan may defer (z64). Only T5 mapped-pressure: its full 4 MiB
 # canary needs more view lifetimes (tickets, UUIDs, revisions, ack archive)
@@ -506,9 +511,9 @@ def require_candidate(manifest_hash):
         # returned completion slots, kt4/et4 cleanup reserves, at4 PATH
         # tokens, jt4 lock-owner recycling and br4 UNAVAILABLE answer, or
         # the r30 ou4 DRAIN_WRITE resume under QUERY, bu4 poll retry, bt4
-        # dentry rule and ct4 family release); the comment at SUPERSEDED
-        # says which.
-        raise Refused("superseded xz3 candidate: use the r30 rebuild (3b349df5; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release)")
+        # dentry rule and ct4 family release, or the r31 1y4 one-shot
+        # tick); the comment at SUPERSEDED says which.
+        raise Refused("superseded xz3 candidate: use the r31 rebuild (b30c2d27; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick)")
     if manifest_hash not in ADMITTED:
         # Fail closed: an unknown digest is not a qualified candidate.
         raise Refused("candidate manifest is not the pinned admitted xz3 candidate")

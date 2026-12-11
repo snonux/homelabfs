@@ -427,8 +427,19 @@ hold slots (bt4), finished processes' records are released (ct4) and a
 refused wait is retried (bu4). So on 2026-12-11 the kernel and the
 daemon were rebuilt for zq3-r30 (`3b349df5…`, kernel build ID
 `d121fed2…`, daemon `26d1f3a7…`); bhyve (`4be8a0b9…`) is the same file as
-before. The new daemon must pass the f3 self-check. It is the package
-now allowed to mount with `hfs_fdattr`.
+before. That daemon passed the f3 self-check in zq3-r30.
+
+zq3-r30 (2026-12-11) passed T1 to T4 and released them, T2 among them.
+A mistake in the run's prepared files then left three later tests
+without their request files, so T6 to T11 did not run. The run also
+measured the test kernel's timer ticks: they came at only 68 to 95
+percent of the expected rate, so every guest timeout lasted longer than
+written (R30-3). 1y4 changed the kernel's configuration so that it
+computes its time from the clock instead of counting ticks. So on
+2026-12-11 the kernel was rebuilt for zq3-r31 (`b30c2d27…`, kernel build
+ID `feefd6ba…`). The daemon was rebuilt too and came out as the same
+file as before (`26d1f3a7…`); bhyve (`4be8a0b9…`) is also the same file.
+It is the package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

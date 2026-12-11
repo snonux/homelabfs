@@ -1,5 +1,17 @@
 # xz3 r30 rebuild (2026-12-11): zq3-r30 candidate 3b349df5
 
+**Superseded on 2026-12-11** by the [r31 rebuild](../xz3-20261211-r31/README.md)
+(`b30c2d27…`, source `bf7cfd2`) for zq3-r31. zq3-r30 ran this candidate
+on 2026-12-11 ([record](../../../../../docs/lab/results/20261211-zq3-r30/README.md)).
+The daemon `26d1f3a7…` passed the f3 observer check, and T1 to T4
+passed, were correlated and released (T2 `sync` among them). A fill
+defect left T6 to T11 unrun (R30-1), and the guest's ticks measured
+slow (R30-3; 1y4's kernel config). So r31 rebuilt the guest kernel;
+its daemon is this one byte for byte, and the exporter is reused. The
+tooling now refuses this manifest as superseded, and `FD_ATTR` holds
+`b30c2d27…` instead. The text below is the record as written before
+zq3-r30 ran.
+
 **Candidate manifest
 `3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6`**
 (194 files), at `/home/paul/tmp/claude/hfs-xz3-20261211-r30/package`.
