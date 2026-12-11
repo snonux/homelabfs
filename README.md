@@ -69,9 +69,10 @@ Last updated 2026-12-11.
   [internal/runtimeprep/README.md](internal/runtimeprep/README.md)), and the
   guest jiffies running at roughly 75% of nominal under bhyve (HZ=250), which
   makes guest deadlines outlast host bounds. Lifting the per-session
-  view-family cap (2048 lease-taking processes per session) has a design
-  awaiting Paul's approval:
+  view-family cap (2048 lease-taking processes per session) has a reviewed
+  design that is being implemented step by step behind an opt-in bound:
   [vv4 host-side family retirement](docs/design/vv4-family-retirement.md).
+  Enabling it in the zq3 spec (step S6) awaits Paul's decision and a lab run.
   Only its step S2 is implemented: the optional signed
   `Bounds.LiveFamilies` with its `LedgerBytes` term, live-mode ledger fields
   and reopen checks, and the bound on rows present; no spec sets it, and

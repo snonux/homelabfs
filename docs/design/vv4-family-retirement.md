@@ -1,8 +1,11 @@
 # vv4: the host retires the view families of exited processes (design)
 
-Status: **design, revised after review rounds 1 and 2, for Paul's
-approval.** Nothing here is implemented. No product code, test, patch or
-spec text changes with this document.
+Status: **design, revised after review rounds 1 and 2.** Implementation
+follows the steps of section 6, each as its own task (S1 ox4, S2 px4, S3 qx4,
+S4 rx4, S5 sx4, S6 tx4); `README.md` says which steps are merged. Nothing
+changes for an existing enrollment before S6, which needs Paul's decision and
+a lab run. This document itself changes no product code, test, patch or spec
+text.
 
 **Revision 3.** Review round 2 (same file, section "Round 2") found the
 design sound with wording changes only. Revision 3 applies them, with no
