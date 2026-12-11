@@ -154,6 +154,9 @@ MUTANTS = (
      '\terr = 0;\n' + ASSERT),
     ('call in a declaration before the assertion', ONE_SENDER, 'hfs_lease.c', ASSERT,
      '\tint early = zx4_helper(session);\n\n' + ASSERT + '\t(void)early;\n'),
+    # zx4 review 2: the assertion compiled out, behind a declaration.
+    ('assertion under #ifdef after a declaration', ONE_SENDER, 'hfs_lease.c', ASSERT,
+     '#ifdef ZX4_DEBUG\n\tint unused;\n' + ASSERT + '#endif\n'),
     ('goto unlock after hfs_transport, with a tab', BLOCKS, 'hfs_session.c', SENT,
      SENT + '\tif (err == -ETIMEDOUT)\n\t\tgoto\tunlock;\n'),
     ('the lock only in a // comment', HELD, 'hfs_lease.c', LOCK,
@@ -232,6 +235,9 @@ TRIPPED = (
 # ACCEPTS them: it does not follow data flow. Pinned so that the README's
 # "does not see" list is a tested statement, not a guess.
 UNSEEN = (
+    # zx4 review 2: text inside a string literal counts as code.
+    ('the lock only inside a string literal', 'hfs_lease.c', LOCK,
+     '\tif (!try) {\n\t\tpr_debug("mutex_lock(&session->retirement);");\n'),
     ('timeout takes the ALLOCATE branch, which does not block', 'hfs_session.c', FAULT,
      FAULT + '\tif (err == -ETIMEDOUT)\n\t\tallocate = true;\n'),
 )

@@ -6534,9 +6534,9 @@ tree or compiler). The test takes the production text from the patch
 series (the `fs/9p/hfs*` files are new files there, one hunk each) and
 compares each file with its digest in `source.json` first.
 - The unchanged text passes.
-- 24 mutants are refused, each with the message of its point: rx4's ten,
-  the four from the review, four more of the same kind, and six from
-  review round 1 of zx4.
+- 25 mutants are refused, each with the message of its point: rx4's ten,
+  the four from the review, four more of the same kind, six from
+  review round 1 of zx4 and one from round 2.
 - 11 edits that leave P-G alone still pass: a comment that names every
   function and string (`/* */` or `//`), an unrelated function, a header
   that names `"VIEW_RETIRE"`, a comment, a plain statement or `#ifdef`
@@ -6555,7 +6555,7 @@ check was then tightened (it is split into `retire_sender`,
 |---|---|
 | (a) a second `hfs_view_retire_family` call after `hfs_retirement_unlock` | every call in the round, not only the first, must lie between the lock and the release |
 | (b) `mutex_unlock( &session->retirement )` and a relock around the call | spacing is ignored; the round may name the mutex only in its `mutex_lock` and its `mutex_trylock` |
-| (c) `if (0) lockdep_assert_held(...)` | the assertion must be the first statement of `hfs_view_retire_send`; only declarations without a parenthesis may precede it (see round 1 below) |
+| (c) `if (0) lockdep_assert_held(...)` | the assertion must be the first statement of `hfs_view_retire_send`; only declarations without a parenthesis may precede it, and no preprocessor line (see rounds 1 and 2 below) |
 | (d) `if (err == -ETIMEDOUT) goto unlock;` right after `fault:` | between `fault:` and the blocking statement there may be no `goto`, `return` or label, no open brace or unfinished `if`/`else`, and no open or switched preprocessor conditional |
 | the assertion moved after the send | as (c) |
 | a second caller written `hfs_view_retire_send (` | calls are counted with optional white space |
@@ -6577,6 +6577,7 @@ raised`), now refused:
 | a helper call before the assertion | the same |
 | `err = 0;` before the assertion | the same (one name before the `=`: an assignment) |
 | `int early = helper(session);` before the assertion | the same (a call in the initializer) |
+| review round 2: `#ifdef ZX4_DEBUG`, a declaration, the assertion, `#endif` | no preprocessor line (`#`) may stand before the assertion; `#ifdef X int unused;` used to read as one declaration, so the assertion could be compiled out |
 | `goto<TAB>unlock;` between `hfs_transport` and `fault:` | any white space after `goto` |
 | `; // mutex_lock(&session->retirement);` as the round's lock | `//` comments are stripped like `/* */` ones (string literals are kept whole) |
 
@@ -6607,7 +6608,10 @@ not a proof. It does not follow calls (a helper that releases the mutex, a
 send through a function pointer), macros that hide a name, or an operation
 name built at run time. It does not follow data flow either: `if (err ==
 -ETIMEDOUT) allocate = true;` after `fault:` makes the timeout take the
-ALLOCATE branch, which does not block, and the check accepts it. The rx4 section said it "refuses to build the
+ALLOCATE branch, which does not block, and the check accepts it. Text
+inside a string literal counts as code: the round's lock only inside
+`pr_debug("mutex_lock(&session->retirement);")` is accepted. The test pins
+both as accepted (list `UNSEEN`). The rx4 section said it "refuses to build the
 consumer when one changed"; that was stronger than the truth and now names
 the test instead. The run-time assertion covers a released mutex only in
 the `controlled_received` scenarios that send a VIEW_RETIRE.

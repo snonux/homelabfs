@@ -102,10 +102,14 @@ def declarations_only(head):
     `struct hfs_buf b = { 0 };` pass. `err = 0;`, `f(x);`, `int a = f(x);`
     and `*reply = NULL;` do not, and neither does a declaration that needs
     a parenthesis (sizeof, __attribute__, a function pointer).
+
+    zx4 review 2: no preprocessor line either. `#ifdef X` followed by a
+    declaration read as one declaration, so the assertion could be compiled
+    out behind it; any # before the assertion is refused.
     """
     if not head:
         return True
-    if not head.endswith(';') or head.count('{') != head.count('}'):
+    if '#' in head or not head.endswith(';') or head.count('{') != head.count('}'):
         return False
     for statement in head[:-1].split(';'):
         left = statement.split('=', 1)[0]
@@ -129,7 +133,8 @@ def retire_sender(sources, send):
 
     zx4: the assertion must be the first statement of hfs_view_retire_send:
     only declarations without a call may precede it (declarations_only), so
-    it cannot sit under a condition, after the send or after a helper call.
+    it cannot sit under a condition (an if, or a preprocessor conditional
+    opened before it), after the send or after a helper call.
     It is the function's only use of the mutex, and no source redefines
     lockdep_assert_held.
     """
@@ -231,8 +236,10 @@ def retire_precondition(sources):
     zx4: it is a text check of these three shapes, not a proof. It does not
     follow calls (a helper that releases the mutex, or sends through a
     function pointer), data flow (a changed `allocate` in the fault path),
-    macros that hide a name, or an operation name built at run time. test_retire_precondition.py (linux9p) runs it on the
-    series' text and pins what it refuses and what it still accepts.
+    macros that hide a name, or an operation name built at run time. Text
+    inside a string literal counts as code. test_retire_precondition.py
+    (linux9p) runs it on the series' text and pins what it refuses and what
+    it still accepts.
     """
     # Comments name these functions too; only code counts.
     sources = {name: code_only(text) for name, text in sources.items()}
