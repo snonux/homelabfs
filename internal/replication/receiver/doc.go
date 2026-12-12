@@ -8,9 +8,14 @@
 // replica-quarantine-v3/ and ingest stopped, hole reported, reject before
 // append) and keeps one durable checkpoint per foreign stream as a top-level
 // NormalFrontier in r's own origin stream, under the D7 write rule, batching
-// interval and per-instance budget. A pinned base for a stream whose prefix is
-// gone is staged only under replica-gated-v3/ behind an explicit
-// resynchronization approval (8r3).
+// interval and per-instance budget.
+//
+// Resync (RC21, Checkpoints.md E5): AdvanceResync stages a pinned closure
+// checkpoint D in verified, resumable chunks under replica-gated-v3/ for a
+// durable BASELINE_REQUIRED policy, installs it (install root, install-time
+// seals and RESYNC anchors in the copies, atomic root pointer) and leaves
+// the suffix to ordinary Ingest. ResyncPhase derives the phase from files
+// alone. Nothing staged is visible before the root pointer names D.
 //
 // A copy that fails to open or verify (a torn final frame, a stray name)
 // blocks only that stream (StateFailed); stray names in v's copy tree are
@@ -20,5 +25,5 @@
 //
 // Pre-zq3: nothing here is wired into transport, the daemon or serving. It
 // grants no serving, selection, release or GC rights; discharge and source
-// release stay with the sender (R16) and 8r3.
+// release stay with the sender (R16) and RC20.
 package receiver
