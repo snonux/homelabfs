@@ -22,6 +22,11 @@ import (
 // sealed evidence.
 var ErrTornRefused = errors.New("origin torn tail release refused")
 
+// ErrAnchoredInspection reports an anchored stream whose verified suffix is
+// empty: its last verified ref (at the anchor's first-1) was released, so
+// LOCAL_VERIFY cannot describe it. Nothing was changed.
+var ErrAnchoredInspection = errors.New("origin inspection of an anchored stream with an empty verified suffix")
+
 // OriginChoice values (record.OriginChoice.Choice).
 const (
 	originChoiceCommit  uint8 = 1
@@ -56,31 +61,37 @@ func InspectOriginSource(ctx context.Context, backend Backend, stream record.Ori
 	if err != nil {
 		return out, err
 	}
-	s := &OriginSource{backend: backend, stream: stream, next: 1, limit: limit.Instance, instances: limit.Instances}
-	frames, sealCount, err := s.discover(ctx)
+	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances}
+	layout, err := s.discover(ctx)
 	if err != nil {
 		return out, err
 	}
-	seals, err := s.readSeals(ctx, sealCount, frames)
+	p, err := s.plan(ctx, layout)
 	if err != nil {
 		return out, err
 	}
-	verified := frames
-	if frames > 0 {
+	frames, verified := layout.highFrame, layout.highFrame
+	if frames >= p.first {
 		torn, err := s.classifyFinal(ctx, frames)
 		if err != nil {
 			return out, err
 		}
 		// A seal is written only after its frames are durable, so a partial
 		// frame it covers is corruption, never a torn write.
-		if torn != nil && len(seals) > 0 && seals[len(seals)-1].last >= frames {
+		if torn != nil && len(p.top) > 0 && p.top[len(p.top)-1].last >= frames {
 			return out, fmt.Errorf("origin source partial frame %d inside a sealed instance: %w", frames, ErrCorrupt)
 		}
 		if torn != nil {
 			out.Torn, verified = torn, frames-1
 		}
 	}
-	if err := s.verify(ctx, verified, seals, false); err != nil {
+	// The exact ref at first-1 of an anchored stream is gone, so an empty
+	// verified suffix has no Last to report: fail closed rather than report a
+	// prefix without its ref.
+	if len(p.anchors) > 0 && verified < p.first {
+		return OriginInspection{}, ErrAnchoredInspection
+	}
+	if err := s.adopt(ctx, p, verified, false); err != nil {
 		return out, err
 	}
 	out.VerifiedThrough = verified

@@ -16,14 +16,15 @@ type OriginStream struct {
 }
 
 // NormalRef names exact immutable creator bytes; it never names a forwarder.
-// Kind is one of NormalOpen through NormalLifetimeSealKind. Since 3.1 a 3.0
-// frame or HFSNCTL body may name kind 14/15, which a 3.0-only reader rejects
-// (an rr3 upgrade-order note).
+// Kind is one of NormalOpen through NormalLifetimeSealKind, or one of the RC05
+// kinds 32/33; the holes 16..31 are unknown until their codecs land. Since 3.1
+// a 3.0 frame or HFSNCTL body may name kind 14/15 (since 3.2, 32/33), which an
+// older reader rejects (an rr3 upgrade-order note).
 type NormalRef struct {
 	Stream   OriginStream
 	Sequence uint64 `wire:"min=1"`
 	Creator  Launch
-	Kind     uint16 `wire:"enum=1:15"`
+	Kind     uint16 `wire:"enum=1:33"`
 	SHA256   Hash
 }
 

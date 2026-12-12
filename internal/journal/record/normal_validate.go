@@ -16,7 +16,7 @@ func validateNormal(value any) error {
 	valid := true
 	switch v := value.(type) {
 	case NormalRef:
-		valid = v.Creator.Node == v.Stream.Origin
+		valid = v.Creator.Node == v.Stream.Origin && knownNormalKind(v.Kind)
 	case NormalAuthority:
 		valid = validNormalAuthority(v)
 	case SelectedRef:
@@ -47,6 +47,12 @@ func validateNormal(value any) error {
 		return validateLifetimeReport(v)
 	case LifetimeSeal:
 		return validateLifetimeSeal(v)
+	case CategoryFloor:
+		valid = validCategoryFloor(v)
+	case SourceRelease:
+		return validateSourceRelease(v)
+	case ReplicaPolicy:
+		return validateReplicaPolicy(v)
 	case NormalBarrier:
 		valid = v.Origin.Cluster == v.Authority.Cluster && contains(v.Authority.Admitted, v.Origin.Origin) && validRecipient(v.Authority, v.Origin.Origin, v.Recipient)
 	case OriginOpen:

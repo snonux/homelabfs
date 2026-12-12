@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"math"
 )
 
 // MaxOriginInstances is the hard number of instances one rolling origin source
@@ -67,40 +68,12 @@ func decodeOriginSeal(b []byte) (originSeal, error) {
 	return s, nil
 }
 
-// readSeals reads seals 0..count-1 and checks their exact contiguity over the
-// discovered frame prefix 1..frames. Frame bytes are verified by the caller.
-func (s *OriginSource) readSeals(ctx context.Context, count int, frames uint64) ([]originSeal, error) {
-	seals := make([]originSeal, 0, count)
-	next := uint64(1)
-	for i := range count {
-		data, err := s.readFile(ctx, originSealName(i), originSealSize, originSealSize)
-		if err != nil {
-			return nil, err
-		}
-		seal, err := decodeOriginSeal(data)
-		if err != nil {
-			return nil, err
-		}
-		if seal.index != uint64(i) || seal.first != next || seal.last > frames {
-			return nil, fmt.Errorf("origin source seal contiguity: %w", ErrCorrupt)
-		}
-		// The seal was written after its frames were synced; resync only the
-		// seal itself, which an uncertain earlier attempt may have left unsynced.
-		if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+originSealName(i), nil); err != nil {
-			return nil, err
-		}
-		seals = append(seals, seal)
-		next = seal.last + 1
-	}
-	return seals, nil
-}
-
 // sealOpen seals the current open instance before a rollover. Any failure is
 // uncertain and poisons the source; a partial seal blocks reopen.
 func (s *OriginSource) sealOpen(ctx context.Context) error {
-	seal := originSeal{index: uint64(len(s.sealed)), first: s.openFirst, last: s.next - 1, bytes: uint64(s.openBytes)}
+	seal := originSeal{index: s.base + uint64(len(s.sealed)), first: s.openFirst, last: s.next - 1, bytes: uint64(s.openBytes)}
 	copy(seal.sha256[:], s.openHash.Sum(nil))
-	if err := s.write(ctx, originSealName(len(s.sealed)), seal.encode()); err != nil {
+	if err := s.write(ctx, originSealName(int(seal.index)), seal.encode()); err != nil {
 		return err
 	}
 	s.sealed = append(s.sealed, seal)
@@ -110,20 +83,44 @@ func (s *OriginSource) sealOpen(ctx context.Context) error {
 
 func originSealName(index int) string { return fmt.Sprintf("x%020d.seal", index) }
 
-// parseOriginName classifies one directory entry as a frame or a seal.
-func parseOriginName(name string) (frame bool, number uint64, err error) {
+// Origin directory file kinds (parseOriginName).
+const (
+	originFrameFile = iota
+	originSealFile
+	originAnchorFile
+)
+
+// parseOriginName classifies one directory entry as a frame, a seal or an
+// anchor. Seal and anchor indexes are absolute instance indexes: after a
+// release they may exceed MaxOriginInstances, which bounds the retained
+// instance count, not the index.
+func parseOriginName(name string) (kind int, number uint64, err error) {
 	var n uint64
 	switch {
 	case len(name) == 26 && name[0] == 's' && name[21:] == ".hfsn":
 		_, err = fmt.Sscanf(name[1:21], "%020d", &n)
-		frame = true
+		kind = originFrameFile
 	case len(name) == 26 && name[0] == 'x' && name[21:] == ".seal":
 		_, err = fmt.Sscanf(name[1:21], "%020d", &n)
+		kind = originSealFile
+	case len(name) == 28 && name[0] == 'a' && name[21:] == ".anchor":
+		_, err = fmt.Sscanf(name[1:21], "%020d", &n)
+		kind = originAnchorFile
 	default:
-		return false, 0, fmt.Errorf("origin source foreign filename: %w", ErrCorrupt)
+		return 0, 0, fmt.Errorf("origin source foreign filename: %w", ErrCorrupt)
 	}
-	if err != nil || (frame && (n == 0 || name != originName(n))) || (!frame && (n >= MaxOriginInstances || name != originSealName(int(n)))) {
-		return false, 0, fmt.Errorf("origin source foreign filename: %w", ErrCorrupt)
+	if err != nil || n > math.MaxInt64 || kind == originFrameFile && n == 0 || name != canonicalOriginName(kind, n) {
+		return 0, 0, fmt.Errorf("origin source foreign filename: %w", ErrCorrupt)
 	}
-	return frame, n, nil
+	return kind, n, nil
+}
+
+func canonicalOriginName(kind int, n uint64) string {
+	switch kind {
+	case originFrameFile:
+		return originName(n)
+	case originSealFile:
+		return originSealName(int(n))
+	}
+	return OriginAnchorName(n)
 }

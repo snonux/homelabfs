@@ -8,6 +8,9 @@ func normalMinor(magic string, kind uint16) uint16 {
 	if magic == "HFSNREC\x00" && (kind == NormalLifetimeReportKind || kind == NormalLifetimeSealKind) {
 		return normalLifetimeMinor
 	}
+	if magic == "HFSNREC\x00" && (kind == NormalSourceReleaseKind || kind == NormalReplicaPolicyKind) {
+		return normalRetentionMinor
+	}
 	return 0
 }
 

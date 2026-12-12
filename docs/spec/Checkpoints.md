@@ -109,8 +109,8 @@ is supplied by the local implementation or seeded AllOrigin graphs.
 ## Release, anchored suffix, resync and closure layout (RC05 addendum)
 
 Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
-2026-12-12. Nothing here is implemented. The codecs and anchored opener belong to
-RC18, the retention calculator to RC19, delivery base awareness and the v3 trim
+2026-12-12. The codecs and anchored opener belong to RC18 (implemented by task
+`oz4`), the retention calculator to RC19, delivery base awareness and the v3 trim
 executor to RC20, the resync transition and staging to RC21, and the closure
 manifest codec and verifier to RC22. Daemon GC and resync are post-zq3 (W3);
 `fsservice` keeps its genesis-only no-trim rule. Every decision below is
@@ -201,6 +201,34 @@ unanchored gap still does. A cursor starts at f_m (or resumes after an exact
 ref at or above f_m); lower runs are never streamed as part of the suffix. A `SourceRelease` basis in
 the same stream must be present in the retained suffix; a foreign basis (copy
 release, resync) is checked by the caller against the basis stream or manifest.
+
+**RC18 implementation decisions** (`segment.OpenRollingOriginSource`,
+`segment/origin_source_anchor.go`; each decided 2026-12-12 under the owner's
+delegation; the owner may override):
+
+- RESYNC boundary (rule 4): the lower run must end at or below f-1, so it never
+  overlaps the suffix. Reading "strictly below f-1" literally would refuse a
+  copy that happened to hold exactly 1..f-1, which is contiguous and harmless.
+- A same-stream `SourceRelease` basis is checked whenever its frame is retained
+  (suffix or a lower run). The authoritative anchor's basis must be retained; a
+  lower anchor's basis may be absent only if it lies below the authoritative
+  anchor's first sequence (a later release removed it).
+- Lower runs are retained bytes but not suffix: `Read`, `Cursor` and `Append`
+  refuse them; they are listed read-only (`LowerInstances`) for RC20/RC21.
+- Seal and anchor indexes are absolute instance indexes and may exceed 1024;
+  the 1024 bound applies to retained instances (lower runs plus suffix). Anchors
+  are never unlinked, so a stream with more than 4096 anchor files fails closed
+  (`ErrLimit`) until a later task defines anchor compaction.
+- A RELEASE anchor has index at least 1; a RESYNC anchor may have index 0 (an
+  empty old copy).
+- LOCAL_VERIFY (`InspectOriginSource`) of an anchored stream whose verified
+  suffix is empty fails closed (`ErrAnchoredInspection`): the ref at f-1 is gone,
+  so there is no `Last` to report.
+- `VerifyOriginAnchorBasis` is the caller's check for a foreign basis: RELEASE
+  needs the `SourceRelease` fields to equal the anchor (stream, `Through = f-1`,
+  `Index = k-1`, seal hash, last hash, checkpoint); RESYNC needs a
+  `BASELINE_REQUIRED` policy naming the anchor's checkpoint and
+  `StreamStart{s, f}`.
 
 **Trim order (RC20).** Fresh lease (E4) → durable release frame → discharge
 check → `reclaim-<uuid>` intent naming the anchor and the instance list → anchor

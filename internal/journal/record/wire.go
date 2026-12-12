@@ -366,6 +366,10 @@ func sortKey(value any) ([]byte, error) {
 		}{v.Stream, v.Sequence})
 	case RecoveryNode:
 		return sortKey(v.Frame)
+	case CategoryFloor:
+		return marshal(v.Category)
+	case StreamStart:
+		return marshal(v.Stream)
 	case SourceCoverage:
 		return marshal(struct {
 			Stream OriginStream

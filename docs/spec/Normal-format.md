@@ -212,7 +212,7 @@ The bounded `segment.OriginSource` seam uses exclusive immutable files at
 `origin-v3/<cluster>/<volume>/<generation>/<configuration>/e<epoch20>/
 <origin>/<journal-incarnation>/s<sequence20>.hfsn`. It starts at 1 (or at its
 [anchor](#release-anchor-policy-and-staging-rc05-addendum) once a prefix was
-released, RC05; not implemented yet), checks exact
+released, RC05; implemented by RC18), checks exact
 contiguity and creator bytes, syncs each file and its parent before successful
 append, and on restart verifies the entire bounded prefix and resyncs seals
 and the open instance (details below). Identical
@@ -231,7 +231,7 @@ recomputed from the frame bytes and must match exactly. Seals must be
 contiguous from index 0 and frames from sequence 1, and any other filename
 fails closed. RC05 replaces this with the anchored-suffix rule: without an
 anchor file the rule is unchanged; with one, contiguity starts at the anchor's
-instance and sequence (RC18 implements it). Sealed-instance frames are not resynced, because their seal
+instance and sequence (implemented by RC18, task oz4). Sealed-instance frames are not resynced, because their seal
 was written only after they were synced; seals and open-instance frames are
 resynced. A forward cursor streams the exact original frames across instances
 within the verified prefix. It starts at sequence 1 (the anchor's first sequence once anchored) or resumes
@@ -569,14 +569,21 @@ and are refused only at the hard cap.
 
 ## Release, anchor, policy and staging (RC05 addendum)
 
-Status: spec addendum, task `hz4` (RC05), 2026-12-12; not implemented. The
+Status: spec addendum, task `hz4` (RC05), 2026-12-12. Kinds 32/33 and the
+anchor file are implemented by RC18 (task `oz4`, `record/normal_retention*.go`,
+`segment/origin_source_anchor.go`); the closure checkpoint object and staging
+bodies are not (RC21, RC22). The
 reasons and the protocol are in
 [Checkpoints](Checkpoints.md#release-anchored-suffix-resync-and-closure-layout-rc05-addendum)
 (E1–E6). Each choice is **decided 2026-12-12 under the owner's delegation; the
 owner may override.** Existing 3.0/3.1 kinds, bytes and goldens are unchanged.
 
 **Numbering.** The two record kinds below are added as `HFSNREC` kinds in the
-next free minor when RC18 lands (minor 2 unless another task claimed it). Tags
+next free minor when RC18 lands (minor 2 unless another task claimed it).
+RC18 took minor 2 and kept tags 32 and 33; another kind landing in the same
+release (for example RC04's kind 19) may share minor 2. `NormalRef.Kind` is
+`enum=1:33` and validation rejects the undefined holes 16..31 as unknown
+kinds, as the RC04 numbering rule requires. Tags
 32 and 33, control kinds 32 and 33, and object kind 2 are provisional and chosen
 clear of the tags that parallel RC tasks assign from 16 up; if one is taken
 first, RC18/RC22 take the next free number. `NormalRef.Kind` widens to cover the
@@ -591,6 +598,19 @@ tags are the E4 table. `StreamStart = Stream:OriginStream || Start:u64 min=1`.
 | ---: | --- | --- |
 | 32 `SourceRelease` | `Authority Hash`; `Stream OriginStream` (released stream: the creator's own or a copy it holds); `Through u64 min=1`; `Last NormalRef` (exact ref at `Through`); `Index u64` (instance whose seal ends at `Through`); `Seal Hash` (SHA-256 of that 80-byte seal file); `Checkpoint Hash` (closure checkpoint digest); `Lease uuid`; `Floors []CategoryFloor` (exactly 11, sort by category) | `Stream.Volume` equals the record stream's volume; `Last.Stream == Stream`, `Last.Sequence == Through`; every Floor is NONE or FLOOR with `Floor > Through`, none UNKNOWN; if `Stream` is the record's own stream, record sequence `> Through` |
 | 33 `ReplicaPolicy` | `Authority Hash`; `Volume uuid`; `Replica uuid` (node); `Serial u64 min=1`; `Previous *NormalRef`; `Policy u8 enum=1:2` (INCREMENTAL=1, BASELINE_REQUIRED=2); `Reason u8 enum=1:5` (OPERATOR=1, CAPACITY_POLICY=2, ADDED_REPLICA=3, RESYNC_COMPLETE=4, REASSERT=5); `Approval Hash`; `Checkpoint *Hash`; `Suffix []StreamStart` (max 4096, sort by stream) | Record stream origin is the authority's sequencer and its volume equals `Volume`; `Previous` absent iff `Serial == 1` and then `Reason != REASSERT`; REASSERT keeps `Serial` and every policy field of `Previous`, otherwise `Serial` is the previous serial + 1 (checked by RC18's chain verifier, not the codec); `Checkpoint` present and `Suffix` nonempty exactly for BASELINE_REQUIRED; `Previous` is a policy ref |
+
+RC18 clarifications (decided 2026-12-12 under the owner's delegation; the owner
+may override): `Previous` is absent exactly when `Serial == 1` and `Reason !=
+REASSERT`, so a REASSERT of a serial-1 policy keeps serial 1 and names its
+predecessor. REASSERT's "every policy field" is `Policy`, `Approval`,
+`Checkpoint` and `Suffix`. The codec sees only the authority hash, so "record
+stream origin is the authority's sequencer" is checked by the chain verifier
+(`record.VerifyReplicaPolicyChain`), which takes the complete chain oldest
+first and a map from authority hash to sequencer launch, and requires each
+frame's creator to be the sequencer of the authority it names. In
+`VerifyNormalGraph` `SourceRelease.Last` stays an ordinary typed dependency
+(fail closed: a graph holding a release must carry the released frame); RC20/RC22
+may relax this for released frames.
 
 **Anchor file.** `a<index20>.anchor` in an `origin-v3/` or `replica-v3/` stream
 directory, exactly 346 bytes, big endian: `HFSNANCH`, version:u32=1,
