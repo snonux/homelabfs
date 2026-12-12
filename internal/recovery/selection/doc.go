@@ -1,0 +1,58 @@
+// Package selection is the SELECTING phase of the all-origin crash
+// transition (task RC11; docs/spec/Takeover.md, "All-origin transition state
+// machine" and the slot rules after it). Select is a pure function: it reads
+// verified survey evidence and returns one ordered, contiguous cut with its
+// source coverage, or typed block reasons. It never reads a disk, a clock or
+// the network, and it never verifies hashes, signatures or storage sync: the
+// caller passes only evidence it has already verified, and the adapters
+// (GrantOf, ChoiceOf, CloseReport, SealReport, EquivalentOf, ...) only change
+// representation.
+//
+// Select applies, in this order:
+//
+//   - Frontier. The complete issued-grant frontier needs a positive basis
+//     (A's continuously retained sealed ledger, a complete durable closure
+//     manifest, or a complete sealed survey of every used sequencer/partner
+//     ledger). A selected-cut maximum is no basis. Every serial in
+//     (Base, Through] needs exactly one exact grant whose predecessor is the
+//     previous serial; a gap is an unknown frontier.
+//   - Origins. Every listed old origin lifetime, and every origin of a grant
+//     in range, needs a sealed close report (OriginCloseReport SEALED_EMPTY or
+//     COMPLETE from the origin itself, or A's LifetimeSeal that names the
+//     successor's reports) or an accepted equivalent (Takeover.md:88-97):
+//     positive exclusion plus a proven frontier that covers all its grants. A
+//     placement majority, silence or an archive without a frontier proof is
+//     never an equivalent.
+//   - Slots, in predecessor order (Takeover.md:99-114), through
+//     recovery.Classify: a selected or exact durable COMMIT is adopted with
+//     the grant's fixed result; an exact durable DECLINE gives NO_EFFECT; an
+//     unchosen grant gives NO_EFFECT only when its origin's own sealed report
+//     closes the lifetime. An equivalent never proves absence. Anything else
+//     is an unknown choice.
+//   - Sources. Each chosen slot's choice and fragment frames, and a COMMIT's
+//     dependencies, must lie inside a durable prefix some holder preserved.
+//
+// Contradictions quarantine the whole closure: two different bytes for one
+// position, two grants for one serial, COMMIT and DECLINE for one grant, a
+// selection against the durable choice, a choice from another creator than
+// the grant's origin, or a sealed report contradicted by a choice or by the
+// frontier.
+//
+// Decisions taken here (decided 2026-12-12 under the owner's delegation; the
+// owner may override):
+//
+//   - A sealed report closes its origin lifetime as a whole. Its IssuedThrough
+//     above the verified frontier, or a choice above its IssuedThrough, is a
+//     contradiction, never an extension of the frontier.
+//   - Publication and reply are not inputs: the er3 cut is always published as
+//     a fresh view (Takeover.md, worked check 2), so Classify sees them as No.
+//     Within a complete survey a missing selection or result is No as well.
+//   - Grant bytes come from the verified ledger/survey evidence and are not
+//     origin source frames; only choices, fragments and dependencies need
+//     holder coverage.
+//
+// Not covered: the forwarded close-report kind (RC02) plugs in through the
+// Report interface; protected transaction prepare/decision rules have no
+// marker in the normal codec yet, so Select cannot tell a transaction grant
+// from an ordinary one (an open gap for the transaction work).
+package selection
