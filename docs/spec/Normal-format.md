@@ -182,6 +182,21 @@ complete admitted-node reports, transition-promise monotonicity against external
 history, positive exclusion, publication, checkpoint coverage or safe GC.
 Recovery/source-pin/checkpoint integration remains gated downstream.
 
+**Promise graph rules (RC01, not yet implemented).** It does not yet check
+any promise relation inside the graph either. RC07 adds the rules G-P1 to G-P5
+of the [RC01 addendum](Takeover.md#graph-rule-for-promise-monotonicity-p4):
+one transition per `NormalRecovery` with one promise per listed predecessor
+authority (all sharing transition and counters), every predecessor closed,
+successor epochs equal to the common promise epoch and above each
+predecessor's, one recovery generation per graph, strict order between
+promises of one counter lineage (shared volume or recovery chain), and
+chained recoveries rising. These cover only promises inside the supplied
+graph. Monotonicity against external history
+stays with the participant's control-root store of promise and etcd-derived
+counter floors (P1–P3), which is not a normal record: RC01 adds no record
+kind for promises.
+Decided 2026-12-12 under the owner's delegation; the owner may override.
+
 The exact successor2PC phase/grant/source schemas follow the `hz3` transaction
 contract in `8w3` transaction API/shared-home/closure integration, including its
 transaction-specific checkpoint/GC extensions. General retention/checkpoint/
