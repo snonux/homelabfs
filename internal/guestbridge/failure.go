@@ -53,8 +53,9 @@ const (
 // TransportFailure is the inert record of the first fence of a transport.
 // Site is the code location that fenced it (for a failed protection, the
 // caller of the protection), Cells the native cells it was protecting or
-// publishing, Class the closed error class (as BlockedError: GUEST_PROBE:<reason>,
-// fsapi errno name or UNCLASSIFIED:<Go type>) and Error the bounded error text. Time is the host UTC time of the fence.
+// publishing, Class the closed error class (as BlockedError:
+// GUEST_PROBE:<reason>, fsapi errno name or UNCLASSIFIED:<Go type>) and Error
+// the bounded error text. Time is the host UTC time of the fence.
 // It grants no authority and is never used for restoration.
 type TransportFailure struct {
 	Site  string

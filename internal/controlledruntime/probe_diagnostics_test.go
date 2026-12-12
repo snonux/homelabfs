@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/guestbridge"
@@ -102,6 +103,12 @@ func TestProbeStderrExcerptIsBoundedAndEscaped(t *testing.T) {
 	if len(long) > probeStderrLimit || !strings.HasPrefix(long, `\x01`) || strings.HasSuffix(long, `\`) {
 		t.Fatalf("unbounded or split excerpt %q (%d bytes)", long, len(long))
 	}
+	// One printable byte first puts the 4-byte escapes off the 256-byte grid,
+	// so the last escape that would overrun the bound must be dropped whole.
+	offset := probeStderrExcerpt([]byte("a" + strings.Repeat("\x01", 1000)))
+	if len(offset) > probeStderrLimit || offset != "a"+strings.Repeat(`\x01`, (probeStderrLimit-1)/4) {
+		t.Fatalf("unbounded or split offset excerpt %q (%d bytes)", offset, len(offset))
+	}
 	if got := probeStderrExcerpt(nil); got != "" {
 		t.Fatalf("empty stderr excerpt %q", got)
 	}
@@ -112,6 +119,42 @@ func TestProbeStderrExcerptIsBoundedAndEscaped(t *testing.T) {
 	_, _ = tail.Write([]byte("ValueError: unstable observation\n"))
 	if tail.Len() > probeStderrTailBytes || probeStderrExcerpt(tail.Bytes()) != "ValueError: unstable observation" {
 		t.Fatalf("tail kept %d bytes, excerpt %q", tail.Len(), probeStderrExcerpt(tail.Bytes()))
+	}
+}
+
+// os/exec copies stderr in writes of up to 32 KiB, so one write can exceed the
+// tail bound on its own: only its last probeStderrTailBytes are kept, and
+// nothing written before it.
+func TestProbeStderrTailKeepsTailOfOneLargeWrite(t *testing.T) {
+	var tail probeStderrTail
+	_, _ = tail.Write([]byte("earlier\n"))
+	last := "ValueError: running kernel mismatch\n"
+	large := strings.Repeat("y", 32<<10) + "\n" + last
+	if n, err := tail.Write([]byte(large)); n != len(large) || err != nil {
+		t.Fatalf("large write returned %d, %v", n, err)
+	}
+	if tail.Len() > probeStderrTailBytes || !strings.HasSuffix(large, tail.String()) || !strings.HasSuffix(tail.String(), last) {
+		t.Fatalf("large write kept %d bytes ending %q", tail.Len(), tail.String()[max(0, tail.Len()-64):])
+	}
+	if got := probeStderrExcerpt(tail.Bytes()); got != "ValueError: running kernel mismatch" {
+		t.Fatalf("excerpt %q", got)
+	}
+}
+
+// When execProbe's bounded context really ends before the run finishes, the
+// reason is TIMEOUT, not the killed process's exit or a start failure.
+func TestRunProbeReportsTimeoutWhenItsContextEnds(t *testing.T) {
+	observer := scriptedSSHObserver(t, "import sys,time\nsys.stderr.write('waiting\\n')\nsys.stderr.flush()\ntime.sleep(30)\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err := observer.observePhase(ctx)
+	var failure *guestbridge.GuestProbeError
+	if !errors.As(err, &failure) || failure.Reason != guestbridge.GuestProbeTimeout || guestbridge.ErrorClass(err) != "GUEST_PROBE:TIMEOUT" {
+		t.Fatalf("expired probe: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("expired probe took %v", elapsed)
 	}
 }
 
@@ -142,9 +185,15 @@ func TestRunProbeReportsExitStatusAndStderr(t *testing.T) {
 
 func failingSSHObserver(t *testing.T, status int, stderr string) GuestObserver {
 	t.Helper()
-	directory := t.TempDir()
 	quoted, _ := json.Marshal(stderr)
-	script := "#!" + fixturePython(t) + "\nimport sys\nsys.stderr.write(" + string(quoted) + ")\nsys.exit(" + strconv.Itoa(status) + ")\n"
+	return scriptedSSHObserver(t, "import sys\nsys.stderr.write("+string(quoted)+")\nsys.exit("+strconv.Itoa(status)+")\n")
+}
+
+// scriptedSSHObserver pins a Python fixture with body as its ssh executable.
+func scriptedSSHObserver(t *testing.T, body string) GuestObserver {
+	t.Helper()
+	directory := t.TempDir()
+	script := "#!" + fixturePython(t) + "\n" + body
 	path := filepath.Join(directory, "ssh-primitive")
 	require(t, os.WriteFile(path, []byte(script), 0500))
 	hosts, identity := filepath.Join(directory, "known_hosts"), filepath.Join(directory, "identity")
