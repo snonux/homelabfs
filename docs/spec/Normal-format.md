@@ -210,7 +210,9 @@ sync/retention assertions and publication integration; none is active here.
 
 The bounded `segment.OriginSource` seam uses exclusive immutable files at
 `origin-v3/<cluster>/<volume>/<generation>/<configuration>/e<epoch20>/
-<origin>/<journal-incarnation>/s<sequence20>.hfsn`. It starts at 1, checks exact
+<origin>/<journal-incarnation>/s<sequence20>.hfsn`. It starts at 1 (or at its
+[anchor](#release-anchor-policy-and-staging-rc05-addendum) once a prefix was
+released, RC05; not implemented yet), checks exact
 contiguity and creator bytes, syncs each file and its parent before successful
 append, and on restart verifies the entire bounded prefix and resyncs seals
 and the open instance (details below). Identical
@@ -227,11 +229,13 @@ its parent are synced before the rolled frame is written. On restart, every
 frame of every instance is re-read and its identity re-checked. Every seal is
 recomputed from the frame bytes and must match exactly. Seals must be
 contiguous from index 0 and frames from sequence 1, and any other filename
-fails closed. Sealed-instance frames are not resynced, because their seal
+fails closed. RC05 replaces this with the anchored-suffix rule: without an
+anchor file the rule is unchanged; with one, contiguity starts at the anchor's
+instance and sequence (RC18 implements it). Sealed-instance frames are not resynced, because their seal
 was written only after they were synced; seals and open-instance frames are
 resynced. A forward cursor streams the exact original frames across instances
-within the verified prefix. It starts at sequence 1 or resumes after an exact
-`NormalRef` (stream, sequence and hash), and returns end-of-stream when it has
+within the verified prefix. It starts at sequence 1 (the anchor's first sequence once anchored) or resumes
+after an exact `NormalRef` (stream, sequence and hash), and returns end-of-stream when it has
 caught up. It never advances any delivery, durability or retention frontier.
 Private synced parents and exclusive external access are preconditions. A
 failed or partial frame or seal write is preserved, poisons that writer, and
@@ -495,7 +499,7 @@ streams of volume v under a separate root in its journal dataset:
 <origin>/<journal-incarnation>/s<sequence20>.hfsn`. The path suffix is the
 original stream identity; `<origin>` is the creator, never r. Each copy follows
 the `segment.OriginSource` file rules above: exclusive immutable frame files,
-contiguity from sequence 1, the creator check (creator node equals the stream
+contiguity from sequence 1 or from the copy's anchor (RC05), the creator check (creator node equals the stream
 origin), frame file and parent directory synced before ingest succeeds,
 identical re-delivery a no-op, changed bytes at one key a failure that
 preserves both byte sets, and a partial ingest that blocks that copy only.
@@ -562,3 +566,61 @@ new own-stream instance exists (R13 rollover); `8r3` release reclaims only
 closed segments and does not lower an open instance's checkpoint count. So in every instance
 frames other than checkpoints can always use at least 3584 frames and 56 MiB,
 and are refused only at the hard cap.
+
+## Release, anchor, policy and staging (RC05 addendum)
+
+Status: spec addendum, task `hz4` (RC05), 2026-12-12; not implemented. The
+reasons and the protocol are in
+[Checkpoints](Checkpoints.md#release-anchored-suffix-resync-and-closure-layout-rc05-addendum)
+(E1–E6). Each choice is **decided 2026-12-12 under the owner's delegation; the
+owner may override.** Existing 3.0/3.1 kinds, bytes and goldens are unchanged.
+
+**Numbering.** The two record kinds below are added as `HFSNREC` kinds in the
+next free minor when RC18 lands (minor 2 unless another task claimed it). Tags
+32 and 33, control kinds 32 and 33, and object kind 2 are provisional and chosen
+clear of the tags that parallel RC tasks assign from 16 up; if one is taken
+first, RC18/RC22 take the next free number. `NormalRef.Kind` widens to cover the
+new record kinds. A reader that predates the minor rejects the frames, as the
+strict version rules require.
+
+`CategoryFloor = Category:u16 enum=1:11 || State:u8 enum=1:3 || Floor:u64`, with
+State NONE=1, FLOOR=2, UNKNOWN=3 and Floor nonzero exactly for FLOOR. Category
+tags are the E4 table. `StreamStart = Stream:OriginStream || Start:u64 min=1`.
+
+| Kind | Fields (declaration order is byte order) | Validation |
+| ---: | --- | --- |
+| 32 `SourceRelease` | `Authority Hash`; `Stream OriginStream` (released stream: the creator's own or a copy it holds); `Through u64 min=1`; `Last NormalRef` (exact ref at `Through`); `Index u64` (instance whose seal ends at `Through`); `Seal Hash` (SHA-256 of that 80-byte seal file); `Checkpoint Hash` (closure checkpoint digest); `Lease uuid`; `Floors []CategoryFloor` (exactly 11, sort by category) | `Stream.Volume` equals the record stream's volume; `Last.Stream == Stream`, `Last.Sequence == Through`; every Floor is NONE or FLOOR with `Floor > Through`, none UNKNOWN; if `Stream` is the record's own stream, record sequence `> Through` |
+| 33 `ReplicaPolicy` | `Authority Hash`; `Volume uuid`; `Replica uuid` (node); `Serial u64 min=1`; `Previous *NormalRef`; `Policy u8 enum=1:2` (INCREMENTAL=1, BASELINE_REQUIRED=2); `Reason u8 enum=1:5` (OPERATOR=1, CAPACITY_POLICY=2, ADDED_REPLICA=3, RESYNC_COMPLETE=4, REASSERT=5); `Approval Hash`; `Checkpoint *Hash`; `Suffix []StreamStart` (max 4096, sort by stream) | Record stream origin is the authority's sequencer and its volume equals `Volume`; `Previous` absent iff `Serial == 1` and then `Reason != REASSERT`; REASSERT keeps `Serial` and every policy field of `Previous`, otherwise `Serial` is the previous serial + 1 (checked by RC18's chain verifier, not the codec); `Checkpoint` present and `Suffix` nonempty exactly for BASELINE_REQUIRED; `Previous` is a policy ref |
+
+**Anchor file.** `a<index20>.anchor` in an `origin-v3/` or `replica-v3/` stream
+directory, exactly 346 bytes, big endian: `HFSNANCH`, version:u32=1,
+reserved:u32=0, index:u64 (first retained instance), first:u64 (first retained
+sequence, at least 2), previous-seal:bytes[32], last-hash:bytes[32] (SHA-256 of
+the frame at first-1), basis-kind:u8 (RELEASE=1, RESYNC=2), reserved:bytes[7]
+zero, basis:bytes[178] (the encoded `NormalRef` of the `SourceRelease` for
+RELEASE or of the `ReplicaPolicy` for RESYNC), checkpoint:bytes[32] (closure
+checkpoint digest), then SHA-256 of the preceding 314 bytes. For RESYNC,
+previous-seal is unused and must be zero; the discriminant, not the value, marks
+the absence. The file and its directory are synced before the first unlink
+(RELEASE) or before the first suffix frame is ingested (RESYNC). Anchors are
+written exclusively and never replaced; a later anchor has a higher index and a
+higher first sequence. The opener rules (segments between anchors, RELEASE and
+RESYNC boundaries) are in
+[Checkpoints E2](Checkpoints.md#e2-source-release-record-and-stream-anchor).
+Before a RESYNC anchor, the copy's open nonempty last instance is sealed with the
+ordinary 80-byte seal even though it is not full; this install-time seal is the
+only seal of a short instance and is checked like any other.
+
+**Closure checkpoint object.** `HFSNOBJ` version 3.0, object kind 2, same
+length/CRC envelope as the authority object. The payload is the E6 field list in
+order, with `VolumeCut`, `SourceCut`, `SlotMapping`, `ArtifactRef`, `ArchiveRef`
+and `RetentionPin` encoded as their listed fields; `Name` is 1–64 bytes of
+`[a-z0-9-]`; `ChunkSize` is 4,194,304; `ChunkRoot` is SHA-256 of the
+concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload.
+
+**Staging control bodies** (`HFSNCTL`, after `ControlHeader`):
+
+| Kind | Body | Rules |
+| ---: | --- | --- |
+| 32 `StageRequest` | `Checkpoint Hash`; `Part u8 enum=1:3` (MANIFEST=1, TABLE=2, CHUNK=3); `Artifact string` (empty for MANIFEST); `Index u64`; `Count u32 min=1 max=16` | Receiver must hold a durable BASELINE_REQUIRED policy naming `Checkpoint` |
+| 33 `StageChunk` | `Checkpoint Hash`; `Part u8 enum=1:3`; `Artifact string`; `Index u64`; `Length u64` (whole part length); `Code u16 enum=0:2` (OK=0, NOT_HELD=1, BUSY=2); `Data bytes max=4194304` | `Data` empty unless OK. MANIFEST and TABLE parts are cut into 4 MiB pieces like artifacts; the assembled manifest must hash to D and the table to `ChunkRoot`; a CHUNK must hash to its table entry. Replies are idempotent and carry no holder state |
