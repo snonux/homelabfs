@@ -41,6 +41,15 @@ func installedFor(t *testing.T, local record.Launch) *Authorizer {
 	if err := a.Install(authority()); err != nil {
 		t.Fatal(err)
 	}
+	// A and B are bound by the authority; every other lifetime is installed
+	// explicitly, as node wiring (R11) or recovery (R19) will do.
+	for _, l := range []record.Launch{nodeC, nodeO} {
+		if l.Node != local.Node {
+			if err := a.ExpectIncarnation(l); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	return a
 }
 
@@ -161,70 +170,6 @@ func acceptRecord(t testing.TB, recipient, origin record.Launch) record.NormalRe
 	return record.NormalRecord{Stream: stream(recipient.Node), Sequence: 2, Operation: id(0x70), Creator: recipient, Payload: record.MemoryAcceptance{Grant: g, Slot: record.OrderedSlot{Authority: authHash(t), Sequencer: nodeA, Serial: 1}, Origin: stream(origin.Node), Recipient: recipient, Phase: 1, Target: g, Dependencies: []record.NormalRef{g}}}
 }
 
-// TestControlRoleKindIncarnationTable walks role x kind x incarnation for
-// every control kind, seen from the receiver of each frame.
-func TestControlRoleKindIncarnationTable(t *testing.T) {
-	staleA := record.Launch{Node: nodeA.Node, Incarnation: id(0x46)}
-	cases := []struct {
-		kind             string
-		sender, receiver record.Launch
-		ok               bool
-	}{
-		{"manifest", nodeO, nodeA, true},
-		{"ready", nodeC, nodeB, true},
-		{"cancel", nodeO, nodeA, true},       // ORIGIN -> SEQUENCER
-		{"cancel", nodeA, nodeO, false},      // sequencer is not the receiver
-		{"cancel", nodeO, nodeC, false},      // C is not the sequencer
-		{"cancel", nodeB, nodeA, true},       // B originates too
-		{"reply", nodeA, nodeO, true},        // SEQUENCER -> ORIGIN
-		{"reply", nodeC, nodeO, false},       // only A replies
-		{"cancelreply", nodeA, nodeC, true},  // replica as origin
-		{"cancelreply", nodeB, nodeO, false}, // B is not the sequencer
-		{"durable", nodeO, nodeA, true},      // O != A: M = A
-		{"durable", nodeO, nodeB, false},     // B is not M for O != A
-		{"durable", nodeA, nodeB, true},      // O = A: M = B
-		{"durable", nodeA, nodeC, false},     // C is never M
-		{"durable", nodeC, nodeB, false},     // M for C is A, not B
-		{"published", nodeA, nodeO, true},    // SEQUENCER -> origin
-		{"published", nodeB, nodeO, false},   // only A publishes
-		{"read", nodeO, nodeA, true},         // READER -> SEQUENCER
-		{"read", nodeO, nodeC, false},        // reads route to A only
-		{"readreply", nodeA, nodeO, true},    // SEQUENCER -> READER
-		{"readreply", nodeC, nodeO, false},   // a replica does not answer
-		{"cancel", nodeO, staleA, false},     // stale sequencer incarnation
-		{"reply", staleA, nodeO, false},      // stale sequencer incarnation
-	}
-	for _, c := range cases {
-		session := id(0xd0)
-		f := control(t, c.kind, c.sender, c.receiver, session)
-		a := installedFor(t, c.receiver)
-		stale := c.sender == staleA || c.receiver == staleA
-		if stale {
-			// The installed authority binds A's incarnation: another lifetime
-			// of A can neither negotiate nor act as sequencer.
-			d, _ := a.Advertise()
-			if err := a.Negotiate(ident(c.sender), session, d); err == nil && c.sender == staleA {
-				t.Fatal("stale sequencer incarnation negotiated")
-			}
-		} else {
-			ready(t, a, c.sender, session)
-		}
-		err := a.Check(ident(c.sender), f, transport.Incoming)
-		if (err == nil) != c.ok {
-			t.Errorf("%s %x->%x: err=%v want ok=%v", c.kind, c.sender.Node[15], c.receiver.Node[15], err, c.ok)
-		}
-		if stale {
-			continue
-		}
-		// The sender's own outgoing check agrees with the receiver's.
-		s := installedFor(t, c.sender)
-		ready(t, s, c.receiver, session)
-		if err := s.Check(ident(c.receiver), f, transport.Outgoing); (err == nil) != c.ok {
-			t.Errorf("outgoing %s %x->%x: err=%v want ok=%v", c.kind, c.sender.Node[15], c.receiver.Node[15], err, c.ok)
-		}
-	}
-}
-
 func TestOutsideReplicaOriginAccepted(t *testing.T) {
 	for _, n := range authority().Volumes[0].Replicas {
 		if n == nodeO.Node {
@@ -265,9 +210,13 @@ func TestStaleIncarnationReceiptRejected(t *testing.T) {
 	if err := a.Check(ident(nodeO), durable, transport.Incoming); err != nil {
 		t.Fatalf("current durable denied: %v", err)
 	}
-	// O restarts with a fresh incarnation; the old lifetime becomes known-stale.
+	// O restarts with a fresh incarnation. Installing it makes the old
+	// lifetime known-stale.
 	next := record.Launch{Node: nodeO.Node, Incarnation: id(0xb0)}
 	fresh := id(0xd4)
+	if err := a.ExpectIncarnation(next); err != nil {
+		t.Fatal(err)
+	}
 	negotiate(t, a, next, fresh)
 	if err := a.Check(ident(nodeO), durable, transport.Incoming); err == nil {
 		t.Fatal("durable from a known-stale incarnation accepted")

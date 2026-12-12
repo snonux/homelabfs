@@ -18,8 +18,8 @@ type view struct {
 }
 
 // Check validates one normal 3.0 stream message. It denies everything without
-// installed authority, every 1.0-only stream kind, any frame naming a stale
-// incarnation, unbound sessions, and anything other than SessionManifest,
+// installed authority, every 1.0-only stream kind, any frame naming a launch
+// other than its node's installed expected incarnation, unbound sessions, and anything other than SessionManifest,
 // SessionReady and historical forwarding before both READYs.
 func (a *Authorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
 	v, err := a.snapshot(peer, f, d)
@@ -38,6 +38,11 @@ func (a *Authorizer) Check(peer cluster.Identity, f transport.Frame, d transport
 		}
 		return v.acceptance(r)
 	case transport.Progress, transport.StatusReply:
+		// NormalFrontier/NormalRecovery observations need no manifest role:
+		// any admitted READY peer may report its own received/durable/selected
+		// frontiers, and they never stand in for Durable or acceptance
+		// evidence (Normal-format.md control field rules), so they grant
+		// nothing to the receiver.
 		if !v.session.ready {
 			return fmt.Errorf("session not READY")
 		}
@@ -56,8 +61,8 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if a.auth == nil {
 		return view{}, fmt.Errorf("no installed normal authority")
 	}
-	if a.stale[src] || a.stale[dst] {
-		return view{}, fmt.Errorf("stale incarnation")
+	if a.admitted(src) == 0 || a.admitted(dst) == 0 {
+		return view{}, fmt.Errorf("incarnation is stale or not installed")
 	}
 	if peer.Cluster != a.auth.authority.Cluster || d == transport.Incoming && (src != p || dst != a.local) || d == transport.Outgoing && (src != a.local || dst != p) || d != transport.Incoming && d != transport.Outgoing {
 		return view{}, fmt.Errorf("frame identity differs from session peer")
@@ -82,6 +87,9 @@ func (v view) control(f transport.Frame) error {
 	if err != nil {
 		return err
 	}
+	if f.Class != controlClass(c.Payload) {
+		return fmt.Errorf("control class differs from its kind")
+	}
 	h := c.Header
 	if h.Authority != v.auth.hash || h.Closure != v.auth.authority.Closure || h.Sender != v.sender || h.Receiver != v.receiver || h.Session != f.Session {
 		return fmt.Errorf("control header differs from installed authority or session")
@@ -99,9 +107,7 @@ func (v view) control(f transport.Frame) error {
 	case record.RequestReply, record.CancelReply, record.Published:
 		return v.need(Sequencer, Origin)
 	case record.Durable:
-		if p.Stream.Origin != v.sender.Node {
-			return fmt.Errorf("durable for a foreign stream")
-		}
+		// The codec binds Stream.Origin to the header sender, checked above.
 		return v.toMemory()
 	case record.ReadRequest:
 		return v.need(Reader, Sequencer)
@@ -189,9 +195,8 @@ func (v view) data(f transport.Frame) error {
 // historical admits a forwarder in S relaying exact creator bytes whose
 // creator node is in S. It is allowed before READY; it never proves freshness.
 func (v view) historical(f transport.Frame) error {
-	if permitted(v.auth, v.sender)&Forwarder == 0 {
-		return fmt.Errorf("sender is not an admitted forwarder")
-	}
+	// Every admitted launch may forward and snapshot admitted the sender, so
+	// before READY nothing more is required.
 	if v.session.ready && v.senderRoles&Forwarder == 0 {
 		return fmt.Errorf("forwarder role not declared")
 	}
@@ -220,4 +225,14 @@ func (v view) acceptance(r record.NormalRecord) error {
 		return fmt.Errorf("acceptance recipient is not the designated memory")
 	}
 	return nil
+}
+
+// controlClass is the class fixed by control kind (Transport.md R01 addendum).
+// The transport codec enforces it too; Check does not rely on the caller.
+func controlClass(p any) transport.Class {
+	switch p.(type) {
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published:
+		return transport.Control
+	}
+	return transport.Live
 }

@@ -4,12 +4,16 @@
 // (M=A for O!=A, M=B for O=A) and the historical forwarder. Any O in the
 // admitted set S may originate, including nodes outside replica placement R.
 //
-// Each session binds both live incarnations at capability negotiation. A node
-// renegotiating with a new incarnation makes its old lifetime known-stale; any
-// frame naming a stale incarnation is rejected. Readiness belongs to exactly one
-// session and is never carried to a successor. Without installed authority,
-// everything is denied. Check is bounded, nonblocking and side-effect free;
-// state changes only through Install, Negotiate, Declare, MarkReady and Drop.
+// Each node has exactly one expected incarnation, and it is only ever
+// installed explicitly: A and B by the installed authority, every other node in
+// S by ExpectIncarnation (called by node wiring, R11, or recovery, R19). Arrival
+// order never installs or replaces one. Any other incarnation is stale or not
+// yet installed: it cannot negotiate and every frame naming it is rejected.
+// Each session binds both live incarnations at negotiation. Readiness belongs to
+// exactly one session and is never carried to a successor. Without installed
+// authority, everything is denied. Check is bounded, nonblocking and side-effect
+// free; state changes only through Install, ExpectIncarnation, Negotiate,
+// Declare, MarkReady and Drop.
 package authz
 
 import (
@@ -59,8 +63,9 @@ type Authorizer struct {
 	local    record.Launch
 	auth     *installed
 	sessions map[fsapi.UUID]*binding
-	current  map[fsapi.UUID]fsapi.UUID // node -> incarnation bound last
-	stale    map[record.Launch]bool
+	// expected holds the installed incarnation of each node in S other than
+	// A, B and the local node; at most one entry per node in S.
+	expected map[fsapi.UUID]fsapi.UUID
 }
 
 var _ interface {
@@ -74,12 +79,12 @@ func New(local record.Launch) (*Authorizer, error) {
 	if !local.Node.Valid() || !local.Incarnation.Valid() {
 		return nil, fmt.Errorf("invalid local launch")
 	}
-	return &Authorizer{local: local, sessions: map[fsapi.UUID]*binding{}, current: map[fsapi.UUID]fsapi.UUID{}, stale: map[record.Launch]bool{}}, nil
+	return &Authorizer{local: local, sessions: map[fsapi.UUID]*binding{}, expected: map[fsapi.UUID]fsapi.UUID{}}, nil
 }
 
 // Install replaces the installed authority after canonical validation. Every
 // session binding is dropped: sessions renegotiate under the new authority.
-// Known-stale incarnations stay stale.
+// Expectations for nodes that left S, or that are now A or B, are pruned.
 func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	b, err := record.EncodeNormalAuthority(auth)
 	if err != nil {
@@ -97,16 +102,86 @@ func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	defer a.mu.Unlock()
 	a.auth = &installed{auth, h}
 	a.sessions = map[fsapi.UUID]*binding{}
+	for node := range a.expected {
+		if !slices.Contains(auth.Admitted, node) || node == auth.Sequencer.Node || node == auth.OwnerPartner.Node || node == a.local.Node {
+			delete(a.expected, node)
+		}
+	}
 	return nil
 }
 
-// Permitted returns the roles the installed authority allows a launch. Nodes
-// outside S get none. A and B are bound to their installed incarnations; any
-// other lifetime of those nodes gets none.
+// Permitted returns the roles of a launch: none unless it is the installed
+// expected incarnation of its node (see Expected) and permitted by authority.
 func (a *Authorizer) Permitted(l record.Launch) Role {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.admitted(l)
+}
+
+// ExpectIncarnation installs the expected incarnation of a node in S other
+// than A, B (bound by the authority) and the local node. It is the only way a
+// changed incarnation becomes acceptable. The previous lifetime becomes stale
+// and its sessions are dropped. It does not fence that lifetime or certify
+// retention; the caller must have reconciled it (Replication-protocol.md).
+func (a *Authorizer) ExpectIncarnation(l record.Launch) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.auth == nil {
+		return fmt.Errorf("no installed normal authority")
+	}
+	auth := a.auth.authority
+	if !l.Incarnation.Valid() || !slices.Contains(auth.Admitted, l.Node) || l.Node == auth.Sequencer.Node || l.Node == auth.OwnerPartner.Node || l.Node == a.local.Node {
+		return fmt.Errorf("incarnation expectation outside this authorizer's scope")
+	}
+	if a.expected[l.Node] != l.Incarnation {
+		a.dropNodeLocked(l.Node)
+	}
+	a.expected[l.Node] = l.Incarnation
+	return nil
+}
+
+// Expected returns the installed expected launch of a node, if any.
+func (a *Authorizer) Expected(node fsapi.UUID) (record.Launch, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.expectedLocked(node)
+}
+
+func (a *Authorizer) expectedLocked(node fsapi.UUID) (record.Launch, bool) {
+	switch {
+	case a.auth == nil:
+		return record.Launch{}, false
+	case node == a.local.Node:
+		return a.local, true
+	case node == a.auth.authority.Sequencer.Node:
+		return a.auth.authority.Sequencer, true
+	case node == a.auth.authority.OwnerPartner.Node:
+		return a.auth.authority.OwnerPartner, true
+	}
+	inc, ok := a.expected[node]
+	return record.Launch{Node: node, Incarnation: inc}, ok
+}
+
+// admitted is permitted() restricted to the installed expected incarnation.
+func (a *Authorizer) admitted(l record.Launch) Role {
+	if want, ok := a.expectedLocked(l.Node); !ok || want != l {
+		return 0
+	}
 	return permitted(a.auth, l)
+}
+
+func (a *Authorizer) dropNodeLocked(node fsapi.UUID) {
+	for id, b := range a.sessions {
+		if b.peer.Node == node {
+			delete(a.sessions, id)
+		}
+	}
+}
+
+func (a *Authorizer) expectations() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.expected)
 }
 
 func permitted(in *installed, l record.Launch) Role {
@@ -148,8 +223,9 @@ func (a *Authorizer) Advertise() ([]byte, error) {
 }
 
 // Negotiate requires the exact runtime descriptor and binds session to both
-// live incarnations. A new incarnation of a node marks its previous one stale;
-// any earlier session of that node is dropped, so readiness is never imported.
+// live incarnations. Only the installed expected incarnation may negotiate; a
+// late or unknown lifetime is refused and changes nothing. Any earlier session
+// of the same node is dropped, so readiness is never imported.
 func (a *Authorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
 	want, err := transport.EncodeNormalCapability(runtimeCapability)
 	if err != nil {
@@ -166,22 +242,14 @@ func (a *Authorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return fmt.Errorf("no installed normal authority")
 	case peer.Cluster != a.auth.authority.Cluster || !session.Valid():
 		return fmt.Errorf("foreign cluster or invalid session")
-	case a.stale[l] || a.stale[a.local]:
-		return fmt.Errorf("stale incarnation")
-	case permitted(a.auth, a.local) == 0 || permitted(a.auth, l) == 0 || l.Node == a.local.Node:
-		return fmt.Errorf("launch not admitted by installed authority")
+	case a.admitted(a.local) == 0 || l.Node == a.local.Node:
+		return fmt.Errorf("local launch not admitted by installed authority")
+	case a.admitted(l) == 0:
+		return fmt.Errorf("incarnation is stale or not installed")
 	case a.sessions[session] != nil:
 		return fmt.Errorf("session already bound")
 	}
-	if inc, ok := a.current[l.Node]; ok && inc != l.Incarnation {
-		a.stale[record.Launch{Node: l.Node, Incarnation: inc}] = true
-	}
-	for id, b := range a.sessions {
-		if b.peer.Node == l.Node {
-			delete(a.sessions, id)
-		}
-	}
-	a.current[l.Node] = l.Incarnation
+	a.dropNodeLocked(l.Node)
 	a.sessions[session] = &binding{peer: l}
 	return nil
 }
@@ -195,7 +263,7 @@ func (a *Authorizer) Declare(session fsapi.UUID, local, peer Role) error {
 	if b == nil || a.auth == nil {
 		return fmt.Errorf("session not bound")
 	}
-	if local == 0 || peer == 0 || local&^permitted(a.auth, a.local) != 0 || peer&^permitted(a.auth, b.peer) != 0 {
+	if local == 0 || peer == 0 || local&^a.admitted(a.local) != 0 || peer&^a.admitted(b.peer) != 0 {
 		return fmt.Errorf("declared roles not permitted")
 	}
 	b.localRoles, b.peerRoles, b.declared, b.ready = local, peer, true, false
