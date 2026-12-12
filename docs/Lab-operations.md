@@ -377,3 +377,15 @@ This completes native execution for the first half of single-node acceptance;
 `zq3` still must validate the real daemon through Rocky/9p before replication
 implementation. These results do not validate distributed behavior or authorize
 production migration or NFS retirement.
+
+## Retained-9p zq3 runs: latest state
+
+The zq3 runs (Rocky, virtio-9p, the real daemon on f3) follow
+[the run plan](lab/zq3-run-plan.md); each has a record under
+[lab/results](lab/results/). The latest is
+[zq3-r31](lab/results/20261212-zq3-r31/README.md) (2026-12-12): T1 passed,
+T2 failed (R31-1), T3 to T11 did not run, and the guest tick rate measured
+1.0000. Pinned state at its end, to be observed again before any later
+window: Rocky PID 9454 running its stock `5.14.0-741.33.1.el9_9` (boot
+`bdc47857-…`), all other VMs stopped, f3 swap 0 used, and `fdescfs.ko`
+(id 26) and `fusefs.ko` (id 27) loaded with no fuse or fdesc mount.

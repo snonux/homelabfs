@@ -5352,12 +5352,21 @@ clocksource was `hpet`, and every CPU's tick device was `lapic` with
 that run with ou4's daemon fix, so the stretched windows did not fail a
 case there; they are still longer than the host bounds sized against 30 s.
 
+**Measured again in zq3-r31 (2026-12-12), on the one-shot tick kernel
+(1y4): fixed.** The same three lines read 1.0000 before T1, 1.0001 after
+T2 and 1.0000 over the 725.8 s between them
+([record](../../../docs/lab/results/20261212-zq3-r31/README.md#guest-tick-rate-and-clocks)),
+so a "30 s" guest bound is 30 s of the guest's clock again, and the
+guest's clock agreed with the workstation's to 0.13 s over 695.7 s.
+
 ### Measuring it in the next lab run (`fv4`)
 
 Measured in zq3-r30 with this tool (the note above has the three ratios):
 confirmed. The decision rule below was applied and option (b) taken; the
 config change and the deadline audit are in
 [the 1y4 section](#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3).
+zq3-r31 ran the same lines on the 1y4 kernel: ratios 1.0000, 1.0001 and
+1.0000, `verdict=ok` (results in that section).
 The rest of this section is as written before that run. This part adds the
 tool, the run-sheet step and the decision rule, and scopes the follow-up. No
 patch, kernel config or Go code changed.
@@ -5516,6 +5525,28 @@ ev4's inference is confirmed. The 931 s between the two idle samples ran
 at 0.663, so the rate falls with load, and shorter stretches under load
 were slower than any of these figures. Nothing measured the slowest 30 s.
 
+**Measured in zq3-r31 on the kernel built from this config** (2026-12-12,
+candidate `b30c2d27…`, GNU build ID `feefd6ba…`, same tool and lines;
+[record](../../../docs/lab/results/20261212-zq3-r31/README.md#guest-tick-rate-and-clocks)):
+
+| Sample | Span | Jiffies per second | Ratio |
+|---|---|---|---|
+| after READY, before T1 (guest idle) | 30.061 s | 249.995 | 1.0000 |
+| Phase 11 step 1c, after T2's failure | 30.038 s | 250.017 | 1.0001 |
+| joined, first sample to last (T1 and T2 between them) | 725.829 s | 250.004 | 1.0000 |
+
+All three `verdict=ok`. The guest switched as expected: every CPU's tick
+device `lapic` with `mode=1` and `handler=hrtimer_interrupt`, the
+broadcast device `pit` with `tick_handle_oneshot_broadcast`,
+`hres_active=1` and `nohz_mode=2` on every CPU, clocksource `hpet`. The
+clock check that the ratio cannot give: the workstation's two
+`date +%s.%N` readings were 695.661 s apart, the guest's two `t0_ns`
+695.791 s, so `hpet` under bhyve kept the workstation's time to 0.13 s
+(within the lines' ssh start delay). The matrix stopped at T2, so the join
+covers T1 and T2 under load, not T1 to T4. The deadline audit below was
+written for the periodic kernel; at a ratio of 1.0000 every "real" column
+equals the nominal one.
+
 **Decision: option (b).**
 [`kernel.config`](../artifacts/kernel.config) now sets
 `CONFIG_NO_HZ_IDLE=y` and `CONFIG_HIGH_RES_TIMERS=y` and switches
@@ -5581,7 +5612,7 @@ wants a clocksource valid for high resolution
 So no clocksource or clock event option had to be added. Whether bhyve's
 lapic one-shot timer and the switch behave on f3 is not known before the
 next run: the tool's `# tick-device` lines must then show `mode=1` and
-`handler=hrtimer_interrupt`.
+`handler=hrtimer_interrupt`. (zq3-r31 showed exactly that, above.)
 
 **What this does not fix.**
 
@@ -5659,7 +5690,8 @@ outside the harness (scratch scripts, not kept):
   late and merged interrupts, not that bhyve's are of that kind, nor that
   bhyve's lapic one-shot timer is sound. The guest here ran no hfs code,
   no Rocky userland and no 9p. **The effect on f3 can only be measured at
-  the next lab run**, with the same three sheet lines.
+  the next lab run**, with the same three sheet lines. zq3-r31 measured
+  it: 1.0000 (above).
 
 **Deadline audit: every guest deadline counted in jiffies, on the r30
 kernel as it runs in the lab today.** "Real" is nominal / ratio. Sleeping
