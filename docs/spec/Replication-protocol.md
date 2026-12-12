@@ -11,7 +11,9 @@ owns anchored identities, two-phase decisions and affinity. This document owns
 normal ordering, origin durability, memory protection and publication. The
 ordinary [normal 3.0 representation](Normal-format.md) provides separate codec
 and source-storage foundations, without serving or publication authority. Its
-wire/storage schemas are not defined by the semantic message names below.
+wire/storage schemas are not defined by the semantic message names below,
+except where the [R01 addendum](#message-schema-addendum-r01-gaps-g-01-and-g-13)
+names them.
 Do not encode them by weakening the v1 owner/reporter role rules in
 [Journal format](Journal-format.md) or [Transport](Transport.md).
 
@@ -219,6 +221,175 @@ it certifies the earlier publication, not a new serving lifetime. A restarted
 node stays gated until recovery. If O's durable source is then also lost before
 a durable replacement exists, this is the explicitly accepted durability gap,
 including the delayed-receipt schedule; no finite RPO or loss-free proof follows.
+
+### Message schema addendum (R01, gaps G-01 and G-13)
+
+Status: spec addendum, task `ny4`/R01, 2026-12-12. Not implemented: R02 owns the
+codec and carriage. Byte schemas are in
+[Normal-format control bodies](Normal-format.md#control-bodies-r01-addendum);
+carriage and classes are in [Transport](Transport.md#normal-control-carriage-r01-addendum).
+v1, E2 and normal3 record goldens and the 13 closed `HFSNREC` 3.0 kinds stay
+unchanged.
+
+**Decision 1: messages that are not journal records become transport-only control
+bodies.** Decided 2026-12-12 under the owner's delegation; the owner may override.
+The options were:
+
+- *New closed kinds (normal 3.1).* One codec, and the creator prefix and
+  `NormalRef` hashing come free. But every `HFSNREC` record carries an origin
+  stream position, and that position must be contiguous and is consumed by
+  storage. A read request, a READY or a PUBLISHED that takes a journal position
+  either forces a sync on the read path or leaves a hole in the stream. A minor
+  bump also makes every 3.0 reader reject the new bytes, and it widens the
+  `NormalRef.Kind` enum that existing refs already encode.
+- *Transport-only control bodies (chosen).* A separate `HFSNCTL` 3.0 envelope
+  with its own closed kind set, following the `HFSNOBJ` authority precedent. It
+  has no creator prefix and no stream position, and it is never stored as
+  journal history or named by a `NormalRef`. It is carried on the normal
+  transport under one new tag that a capability feature bit gates.
+- *Overload existing transport tags* (READY, STATUS, ACCEPT_REQUEST). Rejected:
+  their 1.0 bodies and roles would get a second meaning, and the typed-frame
+  seam would lose its one body kind per tag.
+
+The rule that splits the two is evidence. Anything recovery, retention or
+selection must later verify by exact bytes stays an existing `HFSNREC` kind:
+grants, choices, fragments, acceptances, selections and results. Anything that
+is only a request, a reply or a session fact becomes a control body. A control
+body is never evidence for selection, recovery or retention release, and losing
+one changes no durable state. This follows the multiwriter review: keep the
+literal goldens and strict unsupported-version behaviour, and do not cast an
+existing ref or silently extend a closed 3.0 kind (`Normal-format.md`, sources
+section).
+
+**Decision 2 (G-13): A creates and installs the grant before sending it, and
+makes it durable asynchronously.** Decided 2026-12-12 under the owner's
+delegation; the owner may override. The options were:
+
+- *(a) A appends and syncs the grant frame in its own stream before sending it.*
+  A's disk then holds a durable issued-grant frontier. But this adds an A fsync
+  to every remote write and makes A's disk a synchronous dependency of remote
+  writes. The contract says the required hosts for O != A are "O durable + A
+  retained RAM", and that A serves before its own disk persistence
+  (Architecture; multiwriter review).
+- *(b) Chosen.* A assigns the next position in its own origin stream for the
+  volume history and builds the exact `NormalGrant` frame, which fixes the bytes
+  and the `NormalRef` hash. It installs that frame in its owned RAM ledger
+  (line 140), then sends it. The frame goes on a FIFO append queue to A's
+  `OriginSource`. Its sync is **not** a precondition for sending, staging,
+  selecting, publishing or replying.
+- *(c) RAM-only grant with no stream position.* Rejected: the grant's creator
+  is A in A's origin stream (`Normal-format.md`, order section), and every
+  `NormalRef` needs a stream position and a hash of frame bytes.
+
+Under (b) the grant becomes durable at these points:
+
+1. **First durable copy.** O's `OriginFragment` holds the complete original
+   grant bytes and is synced at GRANTED/STAGED. That fragment is the grant's
+   critical-path durable copy. M retains the bytes in RAM.
+2. **A's stream.** A's grant frame is durable once A's prefix sync covers it.
+   It must be durable before:
+   - any later A frame is synced (this is the existing contiguous-prefix rule,
+     so an owner-origin COMMIT on A also syncs every earlier grant);
+   - A seals a close report or voluntarily drains or hands off (a sealed ledger
+     must cover A's whole issued frontier);
+   - A releases a retention obligation whose only durable coverage was the
+     grant frame itself.
+3. **Append failure.** A failed grant append poisons A's writer and gates new
+   grants for the closure. Grants already sent stay valid and keep their slots.
+
+A lost, unsynced grant frame means only this:
+
+- A's durable stream tail is never an issued-grant frontier and never proves a
+  grant absent. The frontier comes from A's ledger while A's lifetime is
+  continuously retained, or else from the complete survey of S or its verified
+  equivalents (recovery section, step 2).
+- The grant's exact bytes stay recoverable from any O fragment or M copy as
+  historical creator bytes. R13 and R19 decide where recovery keeps them. No
+  later lifetime may write different bytes at a lost position. G-04 (R17/R18)
+  decides whether the old A journal incarnation is continued or closed.
+- A grant whose bytes reached no durable fragment and no retained copy can
+  carry no durable choice, because a choice names a staged fragment. It still
+  resolves NO_EFFECT only through the complete survey, never because the bytes
+  are missing.
+
+This matches the dz3 model: `Grant(i)` writes no A disk state, `Stage(i)` writes
+O's disk first, and recovery needs `CompleteSurvey` or `frontier`.
+
+**Handshake phases mapped to named messages.** "DATA" and "ACCEPTED" mean the
+existing normal typed-frame seam with an `HFSNREC` body. Names in capitals
+without a record name are the new control bodies. M = A when O != A, and M = B
+when O = A.
+
+| Phase (above) | Message, sender → receiver | Body | dz3 action |
+|---|---|---|---|
+| Submission | REQUEST O → A; A answers REQUEST_REPLY only when no grant follows (QUEUED, BUSY, DENIED, BOUND, ID_CONFLICT, RETIRED_ID, UNSUPPORTED) | control | precondition of `Grant` |
+| Grant | DATA A → O: A's `NormalGrant` frame. For O = A, DATA A → B with the same frame | kind 3 | `Grant` |
+| 1 GRANTED/STAGED | O syncs its `OriginFragment`. DATA O → M: fragment frame (and for O = A, the grant bytes and dependencies). DURABLE O → M once synced | kind 11, control | `Stage` |
+| 1 PREPARED_ACCEPT | ACCEPTED M → O: `MemoryAcceptance` phase PREPARED | kind 5 | `Retain(i,1)`, `Emit`, `Deliver` |
+| 2 ORIGIN_COMMIT | DATA O → M: `OriginChoice` COMMIT frame. DURABLE O → M through that frame (the authenticated durable-coverage assertion) | kind 4, control | `Commit` |
+| 3 COMMIT_ACCEPT | ACCEPTED M → O: phase CHOICE (for O = A, B → A) | kind 5 | `Retain(i,2)`, `Deliver` |
+| 3 SELECTED | A installs `SlotSelection` in its stream. DATA A → O: the certificate frame | kind 6 | `Select` |
+| 4 RESULT_PROTECTED | O syncs `NormalResult`. DATA O → M: result frame. DURABLE O → M | kind 7, control | `Result` |
+| 4 RESULT_ACCEPT | ACCEPTED M → O: phase RESULT (for O = A, B → A) | kind 5 | `Retain(i,3)`, `Deliver` |
+| 5 VISIBLE | PUBLISHED A → O, after every publication condition holds | control | `ViewBarrier`, `Publish` |
+| 6 REPLIED | No peer message. O's frontend reply after it has verified PUBLISHED, its durable result and the RESULT_ACCEPT evidence | n/a | `Reply` |
+
+The NO_EFFECT path uses the same rows with an `OriginChoice` DECLINE in row
+ORIGIN_COMMIT, a `SlotSelection` NO_EFFECT, and the grant's no-effect result.
+
+**Cancellation (lines 289-291).** CANCEL O → A withdraws a request. Only the
+original origin sends it: a retry or interrupt through another origin only
+detaches waiting (line 283). A answers CANCEL_REPLY with one state:
+
+- WITHDRAWN: the request was queued but never granted. There is no reservation,
+  and A will never grant that operation.
+- GRANTED: a grant ref follows.
+- UNKNOWN: A holds neither a queued request nor a grant for that operation.
+
+REQUEST, CANCEL, their replies and grant DATA share one ordered live connection
+per direction. So a grant that A sent before CANCEL_REPLY GRANTED arrives
+first. Closing a session withdraws its queued ungranted requests.
+
+The DECLINE itself is not a new message. On GRANTED, or when a grant arrives
+for a cancelled request, O stages the grant (if it has not already) and syncs
+an `OriginChoice` DECLINE that names its fragment, unless it has already chosen
+COMMIT. It then sends it as ORIGIN_COMMIT-row DATA plus DURABLE. M retains it
+with ACCEPTED phase CHOICE, and A resolves NO_EFFECT. A cancel that finds a
+durable COMMIT changes nothing; the client is detached and the slot completes
+normally.
+
+**Read routing (lines 225-227).** READ_REQUEST N → A and READ_REPLY A → N, on the
+live class, for LOOKUP, GETATTR, READDIR, READ, ACCESS and READLINK. A captures V
+under the closure gate when the request arrives and answers from its committed
+logical view at a cut at least as new as that capture. A read that follows a
+completed write passes the PUBLISHED cut as `AtLeast`. If A's V is older than
+`AtLeast`, A refuses with an error and gates; it never answers older. READ_REPLY
+names the exact selected cut and view generation it observed. The view barrier
+interface (qz3, R20) and generation-bound handles add fields in a later version;
+this message carries no cache rights.
+
+**Session READY (lines 53-61).** After transport authentication and capability
+negotiation, each side sends SESSION_MANIFEST on control. It binds:
+
+- both launches and the session;
+- the closure authority hash;
+- the exact negotiated `HFSNCAP` descriptor;
+- the permitted roles (ORIGIN, SEQUENCER, MEMORY, FORWARDER, READER);
+- source coverage and the selected and visible cuts;
+- unresolved grants and retained acceptances;
+- missing dependencies and offered credits.
+
+The peer answers a non-empty missing list by forwarding the exact original
+frames as historical DATA. Each side then sends a fresh manifest. When a side
+has verified the peer's manifest and has nothing missing, it sends READY with
+the SHA-256 of both manifests. The session is READY for the declared roles only
+after both matching READYs arrive on the current control session. A new
+session, a restart, a revocation or a changed manifest clears READY. Readiness is
+never imported from a predecessor session.
+
+**Out of scope here:** the BARRIER submission and result schema, transaction
+phases (`8w3`), public-document grants (G-09, R05/R06), and where O durably
+keeps A's selection certificate bytes rather than only its ref (G-03, R13).
 
 ## Committed reads, caches and barriers
 
