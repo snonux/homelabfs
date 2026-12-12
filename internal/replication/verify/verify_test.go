@@ -3,6 +3,7 @@ package verify_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"testing"
 
@@ -56,8 +57,19 @@ func mutation() record.Mutation {
 // options alter one honest chain to model a specific forged or missing fact.
 type options struct {
 	owner, decline bool
-	acceptBy       *record.Launch // COMMIT_ACCEPT creator/recipient instead of M
-	prev           *chain         // selected predecessor slot sharing frames
+	acceptBy       *record.Launch             // COMMIT_ACCEPT creator/recipient instead of M
+	prev           *chain                     // selected predecessor slot sharing frames
+	choiceBy       *record.Launch             // choice creator instead of O's launch
+	resultBy       *record.Launch             // result creator instead of O's launch
+	tweak          func(*record.NormalRecord) // edits each record before encoding
+}
+
+// claimFor derives a distinct operation identity per slot serial, because
+// normal3 allows one grant per operation.
+func claimFor(serial uint64) record.UUID {
+	id := uuid(0xad)
+	binary.BigEndian.PutUint64(id[8:], serial)
+	return id
 }
 
 type chain struct {
@@ -65,14 +77,21 @@ type chain struct {
 	stage                                      logicalview.Stage
 	frames                                     verify.FrameMap
 	choice, prepared, accepted, result, resAcc record.NormalRef
+	fragment                                   record.NormalRef
 	evidence                                   logicalview.Evidence
 	sequences                                  map[record.UUID]uint64
+	own                                        []record.NormalRef // frames this slot created
+	tweak                                      func(*record.NormalRecord)
 }
 
 func (c *chain) add(t *testing.T, creator record.Launch, payload any) record.NormalRef {
 	t.Helper()
 	c.sequences[creator.Node]++
-	raw, err := record.EncodeNormal(record.NormalRecord{Stream: stream(c.authority, creator.Node), Sequence: c.sequences[creator.Node], Operation: c.stage.Claim, Creator: creator, Payload: payload})
+	r := record.NormalRecord{Stream: stream(c.authority, creator.Node), Sequence: c.sequences[creator.Node], Operation: c.stage.Claim, Creator: creator, Payload: payload}
+	if c.tweak != nil {
+		c.tweak(&r)
+	}
+	raw, err := record.EncodeNormal(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +100,7 @@ func (c *chain) add(t *testing.T, creator record.Launch, payload any) record.Nor
 		t.Fatal(err)
 	}
 	c.frames[ref] = raw
+	c.own = append(c.own, ref)
 	return ref
 }
 
@@ -91,23 +111,31 @@ func build(t *testing.T, o options) *chain {
 	if o.owner {
 		origin, recipient = launchA, launchB
 	}
-	c := &chain{authority: a, frames: verify.FrameMap{}, sequences: map[record.UUID]uint64{}}
-	c.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: h, Sequencer: launchA, Serial: 1}, Origin: stream(a, origin.Node), OriginLaunch: origin, Recipient: recipient, Claim: uuid(0xad), Intent: []byte("intent")}
+	c := &chain{authority: a, frames: verify.FrameMap{}, sequences: map[record.UUID]uint64{}, tweak: o.tweak}
+	c.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: h, Sequencer: launchA, Serial: 1}, Origin: stream(a, origin.Node), OriginLaunch: origin, Recipient: recipient, Intent: []byte("intent")}
 	if o.prev != nil {
 		c.frames, c.sequences = o.prev.frames, o.prev.sequences
-		c.stage.Slot.Serial, c.stage.Previous, c.stage.Claim = o.prev.stage.Slot.Serial+1, &o.prev.evidence.Selected, uuid(0xae)
+		c.stage.Slot.Serial, c.stage.Previous = o.prev.stage.Slot.Serial+1, &o.prev.evidence.Selected
 	}
+	c.stage.Claim = claimFor(c.stage.Slot.Serial)
 	m := mutation()
 	document := record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, ID: record.RequestID{Session: fsapi.SessionID{Principal: record.Principal{Realm: uuid(0x11), Subject: "u"}, Anchor: uuid(0x22), Nonce: uuid(0x33)}, Number: c.stage.Slot.Serial}, NamespaceVolume: uuid(0x11), View: uuid(0x55), Intent: m.Intent}}
 	g := record.NormalGrant{Authority: a, Slot: c.stage.Slot, Predecessor: c.stage.Previous, Baseline: sha256.Sum256([]byte("baseline")), Origin: c.stage.Origin, OriginLaunch: origin, Recipient: recipient, Operation: c.stage.Claim, Document: document, Credentials: m.Authorizations[0].Credentials, Mutation: m, Result: record.GrantResult{AcceptedBytes: 3}, NoEffectResult: record.GrantResult{Code: 1}}
 	grant := c.add(t, launchA, g)
-	fragment := c.add(t, origin, record.OriginFragment{GrantBytes: c.frames[grant]})
+	c.fragment = c.add(t, origin, record.OriginFragment{GrantBytes: c.frames[grant]})
 	c.prepared = c.add(t, recipient, record.MemoryAcceptance{Grant: grant, Slot: g.Slot, Origin: g.Origin, Recipient: recipient, Phase: 1, Target: grant, Dependencies: []record.NormalRef{grant}})
 	outcome, prepared, value := uint8(1), &c.prepared, g.Result
 	if o.decline {
 		outcome, prepared, value = 2, nil, g.NoEffectResult
 	}
-	c.choice = c.add(t, origin, record.OriginChoice{Grant: grant, Slot: g.Slot, Choice: outcome, Prepared: prepared, Fragment: []record.NormalRef{fragment}})
+	chooser, resulter := origin, origin
+	if o.choiceBy != nil {
+		chooser = *o.choiceBy
+	}
+	if o.resultBy != nil {
+		resulter = *o.resultBy
+	}
+	c.choice = c.add(t, chooser, record.OriginChoice{Grant: grant, Slot: g.Slot, Choice: outcome, Prepared: prepared, Fragment: []record.NormalRef{c.fragment}})
 	acceptor := recipient
 	if o.acceptBy != nil {
 		acceptor = *o.acceptBy
@@ -115,7 +143,7 @@ func build(t *testing.T, o options) *chain {
 	c.accepted = c.add(t, acceptor, record.MemoryAcceptance{Grant: grant, Slot: g.Slot, Origin: g.Origin, Recipient: acceptor, Phase: 2, Target: c.choice, DurableThrough: c.choice.Sequence, Dependencies: []record.NormalRef{c.choice}})
 	selection := c.add(t, launchA, record.SlotSelection{Grant: grant, Slot: g.Slot, Predecessor: g.Predecessor, Outcome: outcome, Choice: c.choice, Acceptance: c.accepted, Volumes: []record.UUID{g.Origin.Volume}})
 	cut := record.SelectedRef{Slot: g.Slot, Certificate: selection}
-	c.result = c.add(t, origin, record.NormalResult{Grant: grant, Selected: cut, Value: value})
+	c.result = c.add(t, resulter, record.NormalResult{Grant: grant, Selected: cut, Value: value})
 	c.resAcc = c.add(t, recipient, record.MemoryAcceptance{Grant: grant, Slot: g.Slot, Origin: g.Origin, Recipient: recipient, Phase: 3, Target: c.result, DurableThrough: c.result.Sequence, Dependencies: []record.NormalRef{c.result}})
 	c.evidence = logicalview.Evidence{NoEffect: o.decline, Digest: sha256.Sum256([]byte("digest")), Selected: cut,
 		Sources:     []record.SourceCoverage{{Stream: g.Origin, Holder: origin, Through: c.result.Sequence, Last: c.result}},
@@ -125,7 +153,7 @@ func build(t *testing.T, o options) *chain {
 
 func (c *chain) verifier(t *testing.T) *verify.Verifier {
 	t.Helper()
-	v, err := verify.New(verify.Config{Authority: c.authority, Frames: c.frames})
+	v, err := verify.New(verify.Config{Authority: c.authority, Frames: c.frames, Trusted: c.stage.Previous})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,10 +301,14 @@ func TestPredecessorClosureFromRetainedFrames(t *testing.T) {
 			t.Fatalf("serial 2 phase %d: %v", phase, err)
 		}
 	}
-	// The predecessor's COMMIT_ACCEPT is part of the typed closure.
-	delete(second.frames, first.accepted)
-	if err := second.check(t, logicalview.Selection); !errors.Is(err, fsapi.Unavailable) {
-		t.Fatalf("missing predecessor evidence: %v", err)
+	// Frames behind the trusted cut are not needed.
+	for _, ref := range first.own {
+		delete(second.frames, ref)
+	}
+	for _, phase := range []logicalview.Phase{logicalview.Candidate, logicalview.Selection, logicalview.Publication} {
+		if err := second.check(t, phase); err != nil {
+			t.Fatalf("serial 2 phase %d without predecessor frames: %v", phase, err)
+		}
 	}
 	third := build(t, options{})
 	third.stage.Previous = &first.evidence.Selected
@@ -292,5 +324,201 @@ func TestTamperedCreatorBytesRejected(t *testing.T) {
 	c.frames[c.choice] = raw
 	if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
 		t.Fatalf("tampered choice bytes: %v", err)
+	}
+}
+
+func TestLongChainStaysBoundedByTrustedCut(t *testing.T) {
+	// One verifier follows 1100 slots, recording each verified selection as
+	// the next trusted cut, while frames two slots back are deleted.
+	first := build(t, options{})
+	v, err := verify.New(verify.Config{Authority: first.authority, Frames: first.frames})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older *chain
+	c := first
+	for serial := uint64(1); serial <= 1100; serial++ {
+		if serial > 1 {
+			older, c = c, build(t, options{prev: c, decline: serial%7 == 0})
+		}
+		for _, phase := range []logicalview.Phase{logicalview.Candidate, logicalview.Selection, logicalview.Publication} {
+			if err := v.Check(context.Background(), logicalview.Check{Phase: phase, Authority: c.authority, Stage: c.stage, Evidence: c.evidence}); err != nil {
+				t.Fatalf("serial %d phase %d: %v", serial, phase, err)
+			}
+		}
+		if older != nil && older.stage.Previous != nil {
+			for _, ref := range older.own {
+				delete(c.frames, ref)
+			}
+		}
+	}
+	if n := len(c.frames); n > 40 {
+		t.Fatalf("test retained %d frames; older frames were expected to be gone", n)
+	}
+}
+
+func TestForgedPredecessorRefused(t *testing.T) {
+	first := build(t, options{})
+	fork := build(t, options{decline: true}) // a self-consistent other slot 1
+	forged := build(t, options{prev: fork})
+	for _, phase := range []logicalview.Phase{logicalview.Candidate, logicalview.Selection, logicalview.Publication} {
+		v, err := verify.New(verify.Config{Authority: forged.authority, Frames: forged.frames, Trusted: &first.evidence.Selected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = v.Check(context.Background(), logicalview.Check{Phase: phase, Authority: forged.authority, Stage: forged.stage, Evidence: forged.evidence})
+		if !errors.Is(err, fsapi.Stale) {
+			t.Fatalf("phase %d accepted a predecessor that is not the trusted cut: %v", phase, err)
+		}
+	}
+	// A verifier with no trusted cut (genesis) refuses any predecessor.
+	v, err := verify.New(verify.Config{Authority: forged.authority, Frames: forged.frames})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Check(context.Background(), logicalview.Check{Phase: logicalview.Selection, Authority: forged.authority, Stage: forged.stage, Evidence: forged.evidence}); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("genesis verifier accepted serial 2: %v", err)
+	}
+	// Trust re-seeds the cut, for example from the Store's Selected frontier.
+	if err := v.Trust(fork.evidence.Selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Check(context.Background(), logicalview.Check{Phase: logicalview.Selection, Authority: forged.authority, Stage: forged.stage, Evidence: forged.evidence}); err != nil {
+		t.Fatalf("trusted cut set by Trust: %v", err)
+	}
+	foreign := fork.evidence.Selected
+	foreign.Slot.Authority[0] ^= 1
+	if err := v.Trust(foreign); !errors.Is(err, fsapi.Invalid) {
+		t.Fatalf("Trust accepted a cut from another authority: %v", err)
+	}
+}
+
+func TestGrantMustMatchStage(t *testing.T) {
+	// A grant created by a node other than A cannot be encoded (the codec
+	// binds grant creator to the sequencer), so only stage mismatches remain.
+	for _, prev := range []bool{false, true} {
+		for name, mutate := range map[string]func(*logicalview.Stage){
+			"claim":         func(g *logicalview.Stage) { g.Claim[0] ^= 1 },
+			"origin launch": func(g *logicalview.Stage) { g.OriginLaunch.Incarnation = uuid(0xe1) },
+		} {
+			c := build(t, options{})
+			if prev {
+				c = build(t, options{prev: c})
+			}
+			mutate(&c.stage)
+			if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+				t.Fatalf("prev=%v stage %s differs from grant: %v", prev, name, err)
+			}
+		}
+	}
+}
+
+func TestChoiceAndResultFromOtherOriginIncarnationRejected(t *testing.T) {
+	other := record.Launch{Node: nodeO, Incarnation: uuid(0xe2)}
+	for _, prev := range []bool{false, true} {
+		for name, o := range map[string]options{"choice": {choiceBy: &other}, "result": {resultBy: &other}} {
+			c := build(t, options{})
+			if prev {
+				o.prev = c
+			}
+			c = build(t, o)
+			phase := logicalview.Selection
+			if name == "result" {
+				phase = logicalview.Publication
+			}
+			if err := c.check(t, phase); !errors.Is(err, fsapi.Invalid) {
+				t.Fatalf("prev=%v %s from another origin incarnation: %v", prev, name, err)
+			}
+		}
+	}
+}
+
+func TestCandidateZeroDigestRejected(t *testing.T) {
+	c := build(t, options{})
+	c.evidence.Digest = record.Hash{}
+	if err := c.check(t, logicalview.Candidate); !errors.Is(err, fsapi.Invalid) {
+		t.Fatalf("candidate with zero digest: %v", err)
+	}
+}
+
+func TestSelectionBeforeResultInRealisticOrder(t *testing.T) {
+	// Spec order: SELECTED precedes RESULT_PROTECTED, so Selection may see
+	// only the COMMIT_ACCEPT and coverage through the choice.
+	for _, prev := range []bool{false, true} {
+		c := build(t, options{})
+		if prev {
+			c = build(t, options{prev: c})
+		}
+		c.evidence.Result = nil
+		c.evidence.Acceptances = []record.NormalRef{c.accepted}
+		c.evidence.Sources[0].Through, c.evidence.Sources[0].Last = c.choice.Sequence, c.choice
+		if err := c.check(t, logicalview.Selection); err != nil {
+			t.Fatalf("prev=%v selection before result: %v", prev, err)
+		}
+	}
+}
+
+func TestBoundedSlotLinksRejected(t *testing.T) {
+	// These links are what VerifyNormalGraph checks at serial 1; after it the
+	// verifier checks them itself, so each case runs with and without a
+	// predecessor.
+	cases := map[string]func(*record.NormalRecord){
+		"choice operation": func(r *record.NormalRecord) {
+			if _, ok := r.Payload.(record.OriginChoice); ok {
+				r.Operation = uuid(0xe3)
+			}
+		},
+		"foreign selection volume": func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.SlotSelection); ok {
+				p.Volumes = append(p.Volumes, uuid(0x12))
+				r.Payload = p
+			}
+		},
+		"result value": func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.NormalResult); ok {
+				p.Value.AcceptedBytes++
+				r.Payload = p
+			}
+		},
+	}
+	for _, prev := range []bool{false, true} {
+		for name, tweak := range cases {
+			o := options{tweak: tweak}
+			if prev {
+				o.prev = build(t, options{})
+			}
+			c := build(t, o)
+			if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+				t.Fatalf("prev=%v %s: %v", prev, name, err)
+			}
+		}
+		c := build(t, options{})
+		if prev {
+			c = build(t, options{prev: c})
+		}
+		c.evidence.Result = nil // RESULT_ACCEPT without the result it targets
+		if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+			t.Fatalf("prev=%v stray RESULT_ACCEPT: %v", prev, err)
+		}
+	}
+}
+
+func TestChoiceMustNameThisSlotsFragmentAndPrepared(t *testing.T) {
+	// Point the choice at the previous slot's fragment or PREPARED_ACCEPT:
+	// well-formed frames of another grant, which only the bounded check sees.
+	for name, edit := range map[string]func(*record.OriginChoice, *chain){
+		"fragment": func(p *record.OriginChoice, prev *chain) { p.Fragment = []record.NormalRef{prev.fragment} },
+		"prepared": func(p *record.OriginChoice, prev *chain) { p.Prepared = &prev.prepared },
+	} {
+		prev := build(t, options{})
+		c := build(t, options{prev: prev, tweak: func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.OriginChoice); ok {
+				edit(&p, prev)
+				r.Payload = p
+			}
+		}})
+		if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+			t.Fatalf("choice names the previous slot's %s: %v", name, err)
+		}
 	}
 }

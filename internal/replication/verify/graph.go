@@ -13,19 +13,33 @@ import (
 // maxGraphNodes matches the normal3 recovery graph bound.
 const maxGraphNodes = 4096
 
-// decode loads exact creator bytes for ref into out, which must point to the
-// payload type the reference's kind promises.
-func (f facts) decode(ref record.NormalRef, out any) error {
+// load returns the decoded creator record for ref after checking its exact
+// bytes, and remembers it as part of the slot being verified.
+func (f *facts) load(ref record.NormalRef) (record.NormalRecord, error) {
+	if r, ok := f.loaded[ref]; ok {
+		return r, nil
+	}
 	raw, ok := f.lookup(ref)
 	if !ok {
-		return reject(fsapi.Unavailable, "missing creator bytes")
+		return record.NormalRecord{}, reject(fsapi.Unavailable, "missing creator bytes")
 	}
 	if got, err := record.NormalReference(raw); err != nil || got != ref {
-		return reject(fsapi.Invalid, "creator bytes differ from reference")
+		return record.NormalRecord{}, reject(fsapi.Invalid, "creator bytes differ from reference")
 	}
 	r, err := record.DecodeNormal(raw)
 	if err != nil {
-		return reject(fsapi.Invalid, "creator bytes do not decode")
+		return record.NormalRecord{}, reject(fsapi.Invalid, "creator bytes do not decode")
+	}
+	f.loaded[ref] = r
+	return r, nil
+}
+
+// decode loads ref into out, which must point to the payload type the
+// reference's kind promises.
+func (f *facts) decode(ref record.NormalRef, out any) error {
+	r, err := f.load(ref)
+	if err != nil {
+		return err
 	}
 	target, payload := reflect.ValueOf(out).Elem(), reflect.ValueOf(r.Payload)
 	if payload.Type() != target.Type() {
@@ -36,7 +50,9 @@ func (f facts) decode(ref record.NormalRef, out any) error {
 }
 
 // verifyGraph collects the transitive typed closure of roots and checks it
-// with record.VerifyNormalGraph. Any missing frame leaves the evidence unknown.
+// with record.VerifyNormalGraph. It is used only for a slot without
+// predecessor, whose closure is bounded; a missing frame leaves the evidence
+// unknown.
 func (v *Verifier) verifyGraph(lookup func(record.NormalRef) ([]byte, bool), roots []record.NormalRef, selected record.SelectedRef) error {
 	frames := map[record.NormalRef][]byte{}
 	var graph []record.RecoveryNode

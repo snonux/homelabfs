@@ -9,16 +9,40 @@
 // additionally requires the protected result and its RESULT_ACCEPT, and is
 // limited to the empty cache-domain inventory until gap G-08 is decided.
 //
-// The verifier checks exact creator bytes and their typed graph through
-// record.VerifyNormalGraph. It does not authenticate sessions, prove physical
-// sync, or prove current RAM retention: source coverage and acceptance
-// references are taken as the caller's already authenticated assertions. It is
-// not wired into fsservice or the daemon.
+// # Trusted cut
+//
+// Every check is bounded by one slot. The verifier never walks the selection
+// chain back to serial 1: it trusts the last verified SelectedRef (the trusted
+// cut) and requires the stage's predecessor to be exactly that cut, or it
+// refuses with fsapi.Stale. Older frames need not be retained. The trusted
+// cut comes from Config.Trusted or Trust, which the caller seeds from the
+// logical view's Selected frontier (logicalview.Store.Frontiers), or from the
+// verifier itself: a Selection it accepts makes that cut, and the predecessor
+// it was built on, the allowed predecessors. The assumption is the logical
+// view's own invariant: it only stages on a selected cut whose evidence was
+// already verified. A wrong seed is therefore a caller bug that this package
+// cannot detect.
+//
+// record.VerifyNormalGraph cannot stop at a cut: every SelectedRef in a frame
+// must resolve inside the graph, so a slot after serial 1 drags in the whole
+// chain. For serial 1 (no predecessor) the verifier runs VerifyNormalGraph on
+// the slot's typed closure. For every slot it also checks the one-slot
+// sub-graph itself (exact bytes, operation and history binding, fragment,
+// prepared, acceptance, selection and result links) and the cut edge: grant
+// and selection predecessors and every grant cut must equal the trusted cut.
+// Cross-slot uniqueness (one grant per slot, operation and claim) stays with
+// the sequencer and the logical view's permanent identity ledger.
+//
+// The verifier does not authenticate sessions, prove physical sync, or prove
+// current RAM retention: source coverage and acceptance references are taken
+// as the caller's already authenticated assertions. It is not wired into
+// fsservice or the daemon.
 package verify
 
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -42,20 +66,27 @@ func (m FrameMap) Frame(ref record.NormalRef) ([]byte, bool) {
 
 // Config binds a verifier to one installed authority and its retained frames.
 // Delegate, when set, handles every phase this package does not implement;
-// otherwise those phases fail closed with fsapi.Unsupported.
+// otherwise those phases fail closed with fsapi.Unsupported. Trusted is the
+// last verified selected cut (nil: none yet, so only serial 1 is accepted).
 type Config struct {
 	Authority record.NormalAuthority
 	Frames    Frames
 	Delegate  logicalview.Verifier
+	Trusted   *record.SelectedRef
 }
 
-// Verifier checks Candidate, Selection and Publication evidence. It keeps no
-// mutable state and is safe for concurrent use if Frames is.
+// Verifier checks Candidate, Selection and Publication evidence. Its only
+// mutable state is the trusted cut; it is safe for concurrent use if Frames is.
 type Verifier struct {
 	authority record.NormalAuthority
 	hash      record.Hash
 	frames    Frames
 	delegate  logicalview.Verifier
+
+	mu sync.Mutex
+	// allowed holds the predecessors a stage may name: the trusted cut and,
+	// after an accepted Selection, that selected cut. A nil entry is genesis.
+	allowed []*record.SelectedRef
 }
 
 var _ logicalview.Verifier = (*Verifier)(nil)
@@ -69,7 +100,52 @@ func New(c Config) (*Verifier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("replication verify: installed authority: %w", err)
 	}
-	return &Verifier{authority: c.Authority, hash: hash, frames: c.Frames, delegate: c.Delegate}, nil
+	v := &Verifier{authority: c.Authority, hash: hash, frames: c.Frames, delegate: c.Delegate}
+	if c.Trusted != nil {
+		if err := v.Trust(*c.Trusted); err != nil {
+			return nil, err
+		}
+		return v, nil
+	}
+	v.allowed = []*record.SelectedRef{nil}
+	return v, nil
+}
+
+// Trust replaces the trusted cut, for example with the logical view's Selected
+// frontier after Restore. The cut must belong to the installed authority.
+func (v *Verifier) Trust(cut record.SelectedRef) error {
+	if cut.Slot.Authority != v.hash || cut.Slot.Sequencer != v.authority.Sequencer || cut.Slot.Serial == 0 ||
+		cut.Certificate.Kind != record.NormalSelectionKind || cut.Certificate.Creator != v.authority.Sequencer {
+		return reject(fsapi.Invalid, "trusted cut not selected under the installed authority")
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.allowed = []*record.SelectedRef{&cut}
+	return nil
+}
+
+// trusted reports whether previous is an allowed predecessor.
+func (v *Verifier) trusted(previous *record.SelectedRef) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, cut := range v.allowed {
+		if samePredecessor(cut, previous) {
+			return true
+		}
+	}
+	return false
+}
+
+// advance records an accepted selection. Its predecessor stays allowed so a
+// candidate the logical view failed to install can be retried.
+func (v *Verifier) advance(previous *record.SelectedRef, selected record.SelectedRef) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if previous != nil {
+		p := *previous
+		previous = &p
+	}
+	v.allowed = []*record.SelectedRef{previous, &selected}
 }
 
 // Check implements logicalview.Verifier.
@@ -91,6 +167,10 @@ func (v *Verifier) Check(ctx context.Context, c logicalview.Check) error {
 	if err := v.candidate(c.Stage); err != nil {
 		return err
 	}
+	if !v.trusted(c.Stage.Previous) {
+		return reject(fsapi.Stale, "predecessor is not the trusted selected cut")
+	}
+	var err error
 	switch c.Phase {
 	case logicalview.Candidate:
 		if c.Evidence.Digest == (record.Hash{}) {
@@ -98,11 +178,14 @@ func (v *Verifier) Check(ctx context.Context, c logicalview.Check) error {
 		}
 		return nil
 	case logicalview.Selection:
-		_, err := v.selection(c.Stage, c.Evidence)
-		return err
+		_, err = v.selection(c.Stage, c.Evidence)
 	default:
-		return v.publication(c.Stage, c.Evidence, c.Domains)
+		err = v.publication(c.Stage, c.Evidence, c.Domains)
 	}
+	if err == nil {
+		v.advance(c.Stage.Previous, c.Evidence.Selected)
+	}
+	return err
 }
 
 // memoryRecipient returns M for an origin node: B when O=A, otherwise A.

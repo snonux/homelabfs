@@ -69,7 +69,14 @@ Last updated 2026-12-12.
   Covered by Go tests (review round 1 found a timing-doc error, fixed);
   the kernel harness sweep passes with it (22 passed, 2 skipped); no lab
   run has exercised it.
-- **Replication evidence verifier (task qy4, R04, 2026-12-12)**: `internal/replication/verify` implements `logicalview.Verifier` for Candidate, Selection (grant + O durable COMMIT/fragment + distinct M's COMMIT_ACCEPT; NO_EFFECT only from a durable DECLINE) and Publication (protected result + RESULT_ACCEPT, empty domains only until G-08); unit tests only, not wired into fsservice or the daemon.
+- **Replication evidence verifier (task qy4, R04, 2026-12-12)**:
+  `internal/replication/verify` implements `logicalview.Verifier` for
+  Candidate, Selection (grant + O durable COMMIT/fragment + distinct M's
+  COMMIT_ACCEPT; NO_EFFECT only from a durable DECLINE) and Publication
+  (protected result + RESULT_ACCEPT, empty domains only until G-08); each
+  check covers one slot and trusts the last verified selected cut, so older
+  frames are not needed (1100-slot chain tested); unit tests only, not wired
+  into fsservice or the daemon.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a

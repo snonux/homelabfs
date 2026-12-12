@@ -6,17 +6,30 @@ import (
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
-// facts are the decoded frames a verified selection is built from.
+// Normal3 enum values (docs/spec/Normal-format.md; record.OriginChoice,
+// record.MemoryAcceptance and record.SlotSelection).
+const (
+	phasePrepared uint8 = 1
+	phaseChoice   uint8 = 2
+	phaseResult   uint8 = 3
+
+	outcomeNoEffect uint8 = 2
+)
+
+// facts are the decoded frames of the one slot a check verifies.
 type facts struct {
 	lookup    func(record.NormalRef) ([]byte, bool)
+	loaded    map[record.NormalRef]record.NormalRecord
 	grant     record.NormalGrant
 	selection record.SlotSelection
+	choice    record.OriginChoice
 }
 
 // selection verifies `valid grant + O durable COMMIT/fragment + M retained
 // COMMIT_ACCEPT`, or NO_EFFECT from a durable DECLINE, for the exact stage.
-func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (facts, error) {
-	f := facts{lookup: v.lookup(g, e)}
+// The caller has already checked that the predecessor is the trusted cut.
+func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*facts, error) {
+	f := &facts{lookup: v.lookup(g, e), loaded: map[record.NormalRef]record.NormalRecord{}}
 	if e.Selected.Slot != g.Slot || e.Selected.Certificate.Creator != v.authority.Sequencer {
 		return f, reject(fsapi.Invalid, "selected certificate not issued for this slot by the sequencer")
 	}
@@ -33,18 +46,22 @@ func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (facts
 	if err := v.checkGrant(g, s.Grant, f.grant); err != nil {
 		return f, err
 	}
-	if err := v.checkChoice(g, e, &f); err != nil {
+	if err := checkChoice(g, e, f); err != nil {
 		return f, err
 	}
 	if err := checkAcceptances(g, e.Acceptances, s.Acceptance); err != nil {
 		return f, err
 	}
+	if err := v.checkSlot(g, e, f); err != nil {
+		return f, err
+	}
+	if g.Previous != nil {
+		return f, nil
+	}
+	// Genesis: the typed closure is one slot, so the full graph check is bounded.
 	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
 	if len(e.Result) != 0 {
-		ref, err := record.NormalReference(e.Result)
-		if err != nil {
-			return f, reject(fsapi.Invalid, "result bytes do not decode")
-		}
+		ref, _ := record.NormalReference(e.Result) // decoded by checkSlot
 		roots = append(roots, ref)
 	}
 	return f, v.verifyGraph(f.lookup, roots, e.Selected)
@@ -64,16 +81,16 @@ func (v *Verifier) checkGrant(g logicalview.Stage, ref record.NormalRef, grant r
 
 // checkChoice requires O's own choice and its durable coverage on O. NO_EFFECT
 // is accepted only from DECLINE, and DECLINE never yields effects.
-func (v *Verifier) checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
+func checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
 	s := f.selection
-	var choice record.OriginChoice
-	if err := f.decode(s.Choice, &choice); err != nil {
+	if err := f.decode(s.Choice, &f.choice); err != nil {
 		return err
 	}
+	choice := f.choice
 	if s.Choice.Creator != g.OriginLaunch || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
 		return reject(fsapi.Invalid, "choice not made by the origin for this grant")
 	}
-	if e.NoEffect != (s.Outcome == 2) {
+	if e.NoEffect != (s.Outcome == outcomeNoEffect) {
 		return reject(fsapi.Invalid, "NO_EFFECT requires a selected DECLINE and COMMIT forbids it")
 	}
 	if !originDurable(g, e.Sources, s.Choice.Sequence) {
@@ -92,7 +109,7 @@ func checkAcceptances(g logicalview.Stage, refs []record.NormalRef, commitAccept
 		}
 		found = found || ref == commitAccept
 	}
-	if !found || commitAccept.Creator != g.Recipient {
+	if !found {
 		return reject(fsapi.Unavailable, "missing COMMIT_ACCEPT from the memory recipient")
 	}
 	return nil
@@ -127,7 +144,7 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 	}
 	for _, accepted := range e.Acceptances {
 		var a record.MemoryAcceptance
-		if f.decode(accepted, &a) == nil && a.Phase == 3 && a.Target == ref {
+		if f.decode(accepted, &a) == nil && a.Phase == phaseResult && a.Target == ref {
 			return nil
 		}
 	}
@@ -149,7 +166,7 @@ func samePredecessor(a, b *record.SelectedRef) bool {
 }
 
 // lookup prefers caller-owned bytes (result, stage dependencies) over the
-// retained store; every frame is still hash-checked by VerifyNormalGraph.
+// retained store; every frame is hash-checked when it is loaded.
 func (v *Verifier) lookup(g logicalview.Stage, e logicalview.Evidence) func(record.NormalRef) ([]byte, bool) {
 	owned := map[record.NormalRef][]byte{}
 	if ref, err := record.NormalReference(e.Result); err == nil {
