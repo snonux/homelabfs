@@ -75,7 +75,7 @@ func TestBarrierSecondRefusalWithDifferentCode(t *testing.T) {
 	if err := o.HandleBarrierDone(w.Ctx, id, nil, fsapi.Busy); err != nil {
 		t.Fatalf("identical refusal: %v", err)
 	}
-	st, err := o.WaitBarrier(w.Ctx, id)
+	st, err := waitBounded(w, o, id)
 	if st.State != origin.BarrierRefused || st.Code != fsapi.Busy || !errors.Is(err, origin.ErrBarrierRefused) || !errors.Is(err, fsapi.Busy) {
 		t.Fatalf("status %+v err %v", st, err)
 	}
@@ -93,10 +93,10 @@ func TestBarrierFirstGateWinsRevokeAndUncertainSync(t *testing.T) {
 			t.Fatalf("failing sync: %v", err)
 		}
 		o.Revoke(errors.New("revoked later"))
-		if _, err := o.WaitBarrier(w.Ctx, synced); !errors.Is(err, origin.ErrUncertain) {
+		if _, err := waitBounded(w, o, synced); !errors.Is(err, origin.ErrUncertain) {
 			t.Fatalf("uncertain barrier: %v", err)
 		}
-		st, err := o.WaitBarrier(w.Ctx, waiting)
+		st, err := waitBounded(w, o, waiting)
 		if st.State != origin.BarrierBlocked || !errors.Is(err, origin.ErrBlocked) || !errors.Is(err, origin.ErrUncertain) || strings.Contains(err.Error(), "revoked later") {
 			t.Fatalf("waiting barrier %+v: %v", st, err)
 		}
@@ -111,7 +111,7 @@ func TestBarrierFirstGateWinsRevokeAndUncertainSync(t *testing.T) {
 			t.Fatalf("barrier body after revoke: %v", err)
 		}
 		for _, id := range []record.UUID{first, second} {
-			st, err := o.WaitBarrier(w.Ctx, id)
+			st, err := waitBounded(w, o, id)
 			if st.State != origin.BarrierBlocked || !errors.Is(err, origin.ErrBlocked) || errors.Is(err, origin.ErrUncertain) || !strings.Contains(err.Error(), "revoked first") {
 				t.Fatalf("barrier %+v: %v", st, err)
 			}

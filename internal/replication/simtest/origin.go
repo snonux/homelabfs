@@ -134,6 +134,10 @@ func (p originPeer) Data(_ context.Context, to record.Launch, frame []byte) erro
 	if err != nil {
 		return err
 	}
+	if ref.Kind == record.NormalBarrierKind {
+		p.barrierFrame(frame)
+		return nil
+	}
 	label := map[uint16]string{record.NormalFragmentKind: "fragment", record.NormalChoiceKind: "choice", record.NormalResultKind: "result"}[ref.Kind]
 	from, f := p.o.n, append([]byte(nil), frame...)
 	w.Bus.send(from, NodeA, label, transport.Data, transport.Live, f, func() error { return w.A.data(from, f) })

@@ -199,11 +199,16 @@ func (b *Bus) deliver(m *Message) {
 }
 
 // check runs the sender's outgoing and the receiver's incoming normal-role
-// authorization. A crashed sender's queued bytes still arrive (Crash keeps
+// authorization. The sender checks against the lifetime the frame addresses,
+// not the receiver's current one: a frame queued for an incarnation that
+// since restarted is the sender's legitimate send, and only the new lifetime
+// may refuse it. A crashed sender's queued bytes still arrive (Crash keeps
 // queued frames); only the receiver's view decides then.
 func (b *Bus) check(from, to *machine, m *Message) error {
 	if !from.down && from.launch().Incarnation == m.Frame.SourceIncarnation {
-		if err := from.auth.Check(to.identity(), m.Frame, transport.Outgoing); err != nil {
+		peer := to.identity()
+		peer.Incarnation = m.Frame.DestinationIncarnation
+		if err := from.auth.Check(peer, m.Frame, transport.Outgoing); err != nil {
 			return fmt.Errorf("sender %s: %w", from.name, err)
 		}
 	}

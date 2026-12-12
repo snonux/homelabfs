@@ -78,8 +78,9 @@
 // sequencer runtime, fsservice, normalnode or the daemon (pre-zq3). The
 // sequencer still binds an outstanding slot to the old launch and accepts
 // only the grant origin's choice, so adopting a pending slot or a successor
-// DECLINE there is future work. Replica catch-up (CATCHING_UP through R15/R16
-// delivery) runs outside this machine; R16's sender is not on this branch's
-// base. The sim tests drive A as a ledger model over real frames, a real
+// DECLINE there is future work. Replica catch-up (CATCHING_UP through the
+// R15 receiver and the R16 delivery.Sender) is a background activity after
+// SERVING that does not gate it, and is not wired to this machine yet. The
+// sim tests drive A as a ledger model over real frames, a real
 // OriginSource on a crashable disk and A's real authorizer.
 package recovery
