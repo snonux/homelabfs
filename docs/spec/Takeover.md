@@ -1510,12 +1510,21 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
   The first step that sends anything to a participant is `D3`, after `D2`
   committed, so an attempt that loses the reserve race has sent nothing and
   simply ends (SUPERSEDED in its own log). The gate that must hold before the
-  reservation is not a controller action: every node closes its own grants,
-  publication and owner-origin completions for the closure locally when it
-  enters `WAITING(sequencer-transition)` or `WAITING(partner-transition)`
-  ([restart scope](#restart-scope-for-7r3-g-12)), and on a cold start nothing
-  is open yet. `D3` then extends that gate to every reachable participant
-  under the reservation.
+  reservation is not a controller action, and its scope depends on the entry
+  hold, as in the [restart scope](#restart-scope-for-7r3-g-12):
+  - `WAITING(sequencer-transition)` and a cold start (`COLD`): **all** closure
+    gates (grants, publication, completions) are closed locally by each node
+    when it enters the hold; on a cold start nothing is open yet. `D3` extends
+    that full gate to every reachable participant under the reservation.
+  - `WAITING(partner-transition)`: only owner-origin completions are gated,
+    plus every later slot when the head slot is unretained, by the
+    [head-slot rule](#losing-b-while-a-stays-continuous). A keeps granting,
+    selecting and publishing W+A slots, before the reservation and through
+    `D3`, whose gate for a `PARTNER` attempt is exactly that head-slot scope.
+    A stops all grants only at the profile's `INSTALLING`. This is safe
+    because A is continuous: W+A slots need only W durable plus A RAM, and a
+    loss of A's continuity abandons the profile for the crash path
+    (`SEQUENCER`), which closes all gates.
 - **Losing after the reservation.** An attempt X can still be superseded after
   `D3` (by a larger closure, or by a successor controller after X's node
   failed). Its effects are safe to leave and are adopted, never undone:
@@ -1566,12 +1575,19 @@ with no symlink, the file and its directory synced before the step continues,
 contiguous ordinals from 1, no rewrite, no deletion. Any other name, a hole or
 a bad record fails closed and preserves the files. A log holds at most 4096
 records; reaching the cap is `NEEDS_OPERATOR(step-log-full)`. Retries reuse
-the existing intent and add no record. Holds are coalesced: a HOLD is written
-only when the step's hold or reason differs from its last written HOLD, and
-RESUME only when the step then completes or enters a different hold. A
-prerequisite that flaps (a participant going up and down) therefore writes at
-most one HOLD per distinct reason per step, so a step writes at most its
-INTENT, its COMPLETE and one HOLD and RESUME per distinct reason.
+the existing intent and add no record. Holds are deduplicated per step: a
+HOLD is written only if no HOLD with the same (`Hold`, `Reason`) was written
+for this step (and instance) in this attempt, whatever happened in between.
+RESUME is written at most once per step, immediately before its COMPLETE, and
+only if the step wrote a HOLD. A reason that alternates or a participant that
+flaps (`report:<L1>`, `report:<L2>`, `report:<L1>`, …) therefore adds nothing
+after the first occurrence of each pair. A step writes at most its INTENT, one
+HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
+reasons a step can produce are bounded by its inputs (the closure's
+participants, domains and launches), and the 4096-record cap stays as the
+backstop. The log does not say which hold is current: after a restart the
+controller re-runs the step's check and derives the current hold (and the admin
+`wait_reason`) from that, never from the last HOLD record.
 
 Each file holds one record. All integers are big-endian; a UUID is 16 bytes;
 a `Launch` is node then incarnation (32 bytes); a `Hash` is 32 bytes.
@@ -1677,7 +1693,7 @@ instance): a retry sends the same request, never a new one.
 | --- | ---: | --- | :-: | --- | --- |
 | `D1` | 17 | `discover.closure` | | None (reads only): transitive closure from manifests, joins, transactions, homes, pins and folded 7r3 evidence. | Closure members and predecessor authorities (2); any unknown dependency is `WAITING(discovery)`. |
 | `D2` | 18 | `discover.reserve` | | Closure reservation transaction in etcd. | Linearizable read of `transitions/<attempt>` and every `reservations/<volume>` naming this attempt (5). A failed compare is a lost race: the attempt has sent nothing to participants and ends, or supersedes by the coord rule. |
-| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close new grants and publication for the closure (closure-scoped, monotonic); mark all destinations non-serving. | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
+| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close the closure's gates at the trigger's scope (closure-scoped, monotonic): for `SEQUENCER` and `COLD` all new grants and publication, marking all destinations non-serving; for `PARTNER` the head-slot scope only (see entry). | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
 | `D4` | 20 | `discover.preserve-ram` | P | Each live holder of owned RAM (A, B, M ledgers): flush its pending grant and acceptance frames durably. | Refs of the flushed frames (1), or the holder's explicit lost-RAM statement. Never a voluntary stop before this. |
 | `D5` | 21 | `discover.recheck` | | None: discovery again under the reservation and the gates. | Same members as `D1`. A larger closure writes SUPERSEDED and starts a new attempt that supersedes this one. |
 | `C1` | 33 | `close.promise` | P | Send the attempt's `TransitionPromise`; the participant persists it before it acknowledges (RC01). | Acknowledgement binding the exact promise (6). A participant with a higher promise ends this attempt (SUPERSEDED). |
