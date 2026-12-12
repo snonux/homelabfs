@@ -1,8 +1,11 @@
 package simtest
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -21,6 +24,24 @@ func (w *World) fsync(n Node, name string) record.UUID {
 	}
 	w.RunUntil(func() bool { return w.A.issued(id) })
 	return id
+}
+
+// waitBarrier waits for a barrier with a short deadline. The world is
+// synchronous, so after Run a barrier is finished or never will be; a
+// regression then fails with the barrier's status instead of hanging.
+func (w *World) waitBarrier(n Node, id record.UUID) (origin.BarrierStatus, error) {
+	return waitBounded(w, w.O[n].Origin, id)
+}
+
+func waitBounded(w *World, o *origin.Origin, id record.UUID) (origin.BarrierStatus, error) {
+	ctx, cancel := context.WithTimeout(w.Ctx, time.Second)
+	defer cancel()
+	st, err := o.WaitBarrier(ctx, id)
+	if errors.Is(err, context.DeadlineExceeded) {
+		st, _ = o.BarrierStatus(id)
+		err = fmt.Errorf("barrier still unfinished (state %d): %w", st.State, err)
+	}
+	return st, err
 }
 
 func (s *Sequencer) issued(id record.UUID) bool {
@@ -53,17 +74,20 @@ func TestTraceBarrierAfterOutsideWrite(t *testing.T) {
 		id := w.fsync(NodeD, "fsync")
 		e := w.Submit(NodeE, "e", write("f", 2, "EE"))
 		w.Run()
-		st, err := w.O[NodeD].Origin.WaitBarrier(w.Ctx, id)
-		if err != nil || st.State != origin.BarrierDone || st.Barrier == nil {
-			t.Fatalf("fsync: %+v %v", st, err)
-		}
 		if len(w.A.Dones) != 1 {
-			t.Fatalf("dones %+v", w.A.Dones)
+			t.Fatalf("dones %+v (E granted at event %d)", w.A.Dones, w.A.grantedAt(e.ID))
 		}
 		done := w.A.Dones[0]
 		at := w.A.grantedAt(e.ID)
-		if done.Done.Barrier != *st.Barrier || done.Done.Code != 0 || done.Done.Empty || at < done.AtEvent {
-			t.Fatalf("DONE %+v at event %d, E granted at event %d", done.Done, done.AtEvent, at)
+		if at < done.AtEvent {
+			t.Fatalf("E granted at event %d, before DONE at event %d", at, done.AtEvent)
+		}
+		st, err := w.waitBarrier(NodeD, id)
+		if err != nil || st.State != origin.BarrierDone || st.Barrier == nil {
+			t.Fatalf("fsync: %+v %v", st, err)
+		}
+		if done.Done.Barrier != *st.Barrier || done.Done.Code != 0 || done.Done.Empty {
+			t.Fatalf("DONE %+v, fsync frame %v", done.Done, *st.Barrier)
 		}
 		later := w.A.Events[at].Slot.Serial
 		for _, c := range done.Done.Cuts {
@@ -87,7 +111,10 @@ func TestTraceBarrierAfterOutsideWrite(t *testing.T) {
 func requireBarrierFrame(t *testing.T, w *World, n Node, ref record.NormalRef) {
 	t.Helper()
 	frames := w.O[n].Frames()
-	if _, ok := frames[ref.Sequence-1].(record.NormalBarrier); !ok || len(frames) != int(ref.Sequence) {
+	if len(frames) != int(ref.Sequence) {
+		t.Fatalf("%s's stream holds %d durable frames, barrier is frame %d", n, len(frames), ref.Sequence)
+	}
+	if _, ok := frames[ref.Sequence-1].(record.NormalBarrier); !ok {
 		t.Fatalf("barrier frame not last durable in %s's stream: %T", n, frames[ref.Sequence-1])
 	}
 	raw, ok := w.A.Memory.Barrier(ref)
@@ -118,7 +145,7 @@ func TestTraceBarrierGatedErrorSurfaces(t *testing.T) {
 			id := w.fsync(NodeD, "fsync")
 			e := w.Submit(NodeE, "e", write("f", 2, "EE"))
 			w.Run()
-			st, err := w.O[NodeD].Origin.WaitBarrier(w.Ctx, id)
+			st, err := w.waitBarrier(NodeD, id)
 			if !errors.Is(err, origin.ErrUncertain) || st.State != origin.BarrierUncertain || len(w.A.Dones) != 0 {
 				t.Fatalf("uncertain fsync: %+v %v dones %d", st, err, len(w.A.Dones))
 			}
@@ -142,7 +169,7 @@ func TestTraceBarrierGatedErrorSurfaces(t *testing.T) {
 			w.Bus.ClearFaults()
 			w.Bus.Release(all)
 			w.Run()
-			st, err := w.O[NodeD].Origin.WaitBarrier(w.Ctx, id)
+			st, err := w.waitBarrier(NodeD, id)
 			if !errors.Is(err, origin.ErrBlocked) || st.State != origin.BarrierBlocked {
 				t.Fatalf("revoked fsync: %+v %v", st, err)
 			}
