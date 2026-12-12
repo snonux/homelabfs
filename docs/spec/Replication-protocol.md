@@ -554,10 +554,16 @@ volume never reaches all-CURRENT and every stream eventually fills. Options:
 (b) define CURRENT modulo trailing checkpoint frames but keep them owed; (c) keep
 checkpoints outside origin streams. (b) still delivers and checkpoints every
 checkpoint frame, so the streams keep growing. (c) needs a new store or record
-location and loses D4's reuse. **Chosen: (a)** (the orchestrator's stated
-preference); decided 2026-12-12 under the owner's delegation, review round 1;
-the owner may override. Every top-level `NormalFrontier` frame in an origin stream is a
-receiver checkpoint; no other use writes one there.
+location and loses D4's reuse. **Chosen: (a)**; decided 2026-12-12 under the
+owner's delegation (review round 1); the owner may override.
+
+**Checkpoint definition (used in all three files).** Every top-level
+`NormalFrontier` (kind 9) frame in an origin stream is a receiver checkpoint,
+and no other use writes one there. A kind-9 frame that breaks the checkpoint
+shape rules in [Normal format](Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12)
+(including the `Durable=0` form with empty `Sources`) is still a checkpoint for
+the owed-tail and budget rules, but it is invalid: r must not write it and R15
+rejects it as coverage evidence.
 
 - **Owed tail.** The owed tail of s is the sequence of its last durable frame of
   any other kind (0 when there is none). r is owed s's prefix 1..owed tail.
@@ -571,23 +577,49 @@ receiver checkpoint; no other use writes one there.
   so r can ask for sequence 1, and one re-assertion per new launch after re-
   verification. Ingesting only checkpoint frames never triggers a checkpoint.
   r may batch: at most one checkpoint per s per interval that R15 configures.
+- **Liveness of deferred checkpoints.** A checkpoint is pending for s once r's
+  verified copy has advanced past the last checkpoint's `Through` over a frame
+  that is not a checkpoint (or a `Durable=0` or per-launch checkpoint is due). A
+  pending checkpoint is written by the end of the next interval, unless it is
+  CHECKPOINT_BLOCKED. A blocked one stays pending and is written as soon as the
+  budget below allows it again. Batching may coalesce several advances into one
+  checkpoint but may not drop one.
+- **Amplification.** In steady state each frame that is not a checkpoint can
+  cause up to |R|-1 checkpoints per interval (one at each other replica), and
+  each of those becomes owed to |R|-1 peers once its own stream next writes such
+  a frame. This is bounded, coalesced by batching and settles as above; R15
+  picks the interval with it in mind.
 - **Why it settles.** With no new client work, each stream holds a fixed finite
   set of non-checkpoint frames. Every checkpoint needs a copy to advance over
   one of them, so only finitely many checkpoints are written, and none of them
   creates an obligation. All obligations then discharge and writing stops.
   r's own `OriginOpen` is owed and causes one checkpoint at each other replica,
   which is itself a checkpoint and stops there.
-- **Own stream at the cap before R13.** Until R13's rollover lands, r's own
-  stream has the 4096-frame / 64 MiB cap. Checkpoints fail closed: r writes one
-  only if its stream keeps at least a reserve of frames and bytes below the cap
-  afterwards. R15 fixes the reserve, and it is never zero. A refused checkpoint
-  writes nothing. Ingest into the `replica-v3/` copies continues, the sending
-  duty stays, and lag stays at the last durable checkpoint with cause
-  CHECKPOINT_BLOCKED, charged to `CatchUp` like any other lag. Origin work
+- **Checkpoint budget per own-stream instance.** Checkpoints and origin work
+  share one own-stream instance, so checkpoints get their own ceiling (option
+  (b) of review round 2, decided 2026-12-12 under the owner's delegation; the
+  owner may override). In each instance of r's own stream, checkpoint frames
+  number at most **X = 512 frames** and total at most **Y = 8 MiB**, one eighth
+  of the 4096-frame / 64 MiB instance cap. A checkpoint that would exceed X or Y
+  is refused and writes nothing. Ingest into the `replica-v3/` copies continues,
+  the sending duty stays, and lag stays at the last durable checkpoint with cause
+  CHECKPOINT_BLOCKED, charged to `CatchUp` like any other lag. The block lasts
+  until a new own-stream instance exists (R13 rollover) or `8r3` releases space;
+  each new instance gets a fresh budget.
+  **Property.** In every own-stream instance, frames other than checkpoints
   (`OriginOpen`/`OriginSeal`, fragments, choices, results, barriers, A's grants
-  and selections, M's acceptances) is never refused because of checkpoints. It
-  meets only the existing hard cap. After R13, the same reserve rule applies to
-  whatever limit remains (journal quota).
+  and selections, M's acceptances) can always use at least cap - X = 3584
+  frames and cap - Y = 56 MiB, and such a frame is refused only at the
+  instance's hard cap. The budget is a ceiling for checkpoints, not a
+  reservation taken from origin work.
+  **Why one eighth.** A checkpoint is roughly 1.7 KiB (a 172-byte creator prefix,
+  four selected cuts and one `SourceCoverage`), so 512 of them use under 1 MiB
+  and the frame ceiling binds; Y is a loose backstop. With three or four nodes a
+  receiver writes about three checkpoints per interval of steady progress, so
+  512 frames last roughly 170 busy intervals before blocking. That fits the
+  pre-R13 store, which has no rotation and is test-scale anyway, while origin
+  work keeps seven eighths. One quarter would take too much from origin work;
+  one sixteenth would block after roughly 85 intervals.
 
 Coverage of the 5r3 clauses:
 
@@ -606,7 +638,7 @@ Coverage of the 5r3 clauses:
 | Missing progress record is unknown (Journal storage) | D6 UNKNOWN state |
 | Duplicate or conflicting bytes (`:61`, `:348`) | D5 table |
 | Missing coverage throttles admission; slow replica backpressures (`:403`; the resource paragraph that follows this addendum) | D6 `CatchUp` charge |
-| Delivery settles on an idle volume; bookkeeping never blocks origin writes | D7 owed tail, write rule, own-stream reserve |
+| Delivery settles on an idle volume; checkpoints use at most X = 512 frames / Y = 8 MiB of each own-stream instance, so origin frames always keep cap - X / cap - Y and are refused only at the hard cap | D7 owed tail, write rule, liveness, checkpoint budget |
 | Replica copy usable as recovery source (dz3 `AsyncPersist`) | D3 copies plus `SourceCoverage` |
 
 Model check: [AllOrigin.tla](../../spec/tla/AllOrigin.tla) abstracts delivery as

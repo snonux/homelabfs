@@ -310,8 +310,11 @@ originates. The frame must satisfy:
   Lost copy bytes end that launch's assertions for s; coverage resumes only
   under a new launch after re-verification.
 
-Only a top-level frame in r's own stream whose single source holder equals the
-frame's creator is a checkpoint. A `NormalFrontier` inside an
+Every top-level `NormalFrontier` (kind 9) frame in an origin stream is a
+checkpoint (the single definition, D7). One that breaks the rules above, the
+`Durable=0` form included, is still a checkpoint for the owed-tail and budget
+rules but is invalid: r must not write it and R15 rejects it as coverage
+evidence. A `NormalFrontier` inside an
 `OriginCloseReport`, or in the admin observation, stays an observation. The
 existing codec checks (`source.Stream == Stream`, `Durable <= Received`,
 `Through == Last.Sequence`) already hold for this use. `VerifyNormalGraph` does
@@ -323,8 +326,10 @@ stream's last frame of another kind is owed, so a checkpoint is delivered only
 when a later owed frame follows it (D7). Checkpoints never count as operation
 fragments. r writes a checkpoint only when its copy of s has advanced over a
 frame that is not a checkpoint, plus one `Durable=0` checkpoint and one re-
-assertion per launch. Until R13 lands, r writes no checkpoint that would leave
-its own stream with less than the R15-configured nonzero reserve below the
-4096-frame / 64 MiB cap. A refused checkpoint is reported as lag cause
-CHECKPOINT_BLOCKED and never blocks r's own origin frames, which meet only the
-hard cap.
+assertion per launch. A pending checkpoint is written by the end of the next
+interval unless blocked. In each instance of r's own stream, checkpoints use at
+most X = 512 frames and Y = 8 MiB, one eighth of the 4096-frame / 64 MiB cap. A
+checkpoint over that budget is refused (lag cause CHECKPOINT_BLOCKED) until a
+new instance exists (R13 rollover) or `8r3` releases space. So in every instance
+frames other than checkpoints can always use at least 3584 frames and 56 MiB,
+and are refused only at the hard cap.
