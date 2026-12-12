@@ -53,7 +53,7 @@ follows them, and they are written only when a copy advances over real frames,
 so delivery settles on an idle volume. In each own-stream instance checkpoints
 use at most X = 512 frames and Y = 8 MiB (one eighth of the 4096-frame / 64 MiB
 cap); beyond that they are refused (lag cause CHECKPOINT_BLOCKED) until R13
-rollover or `8r3` release. Origin frames therefore always keep at least 3584
+rollover (an `8r3` release does not reset an open instance's count). Origin frames therefore always keep at least 3584
 frames and 56 MiB of each instance and are refused only at the hard cap. A checkpoint discharges sending duty; it does not by itself
 release any source segment (see below). Copies count toward journal quota and
 the capacity reserves.

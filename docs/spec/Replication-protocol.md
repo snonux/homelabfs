@@ -561,9 +561,10 @@ owner's delegation (review round 1); the owner may override.
 `NormalFrontier` (kind 9) frame in an origin stream is a receiver checkpoint,
 and no other use writes one there. A kind-9 frame that breaks the checkpoint
 shape rules in [Normal format](Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12)
-(including the `Durable=0` form with empty `Sources`) is still a checkpoint for
-the owed-tail and budget rules, but it is invalid: r must not write it and R15
-rejects it as coverage evidence.
+is still a checkpoint for the owed-tail and budget rules, but it is invalid: r
+must not write it and R15 rejects it as coverage evidence. The `Durable=0` form
+with empty `Sources` is a valid checkpoint (it lets a fresh replica ask for
+sequence 1) and counts for the owed-tail and budget rules like any other.
 
 - **Owed tail.** The owed tail of s is the sequence of its last durable frame of
   any other kind (0 when there is none). r is owed s's prefix 1..owed tail.
@@ -582,7 +583,7 @@ rejects it as coverage evidence.
   that is not a checkpoint (or a `Durable=0` or per-launch checkpoint is due). A
   pending checkpoint is written by the end of the next interval, unless it is
   CHECKPOINT_BLOCKED. A blocked one stays pending and is written as soon as the
-  budget below allows it again. Batching may coalesce several advances into one
+  next own-stream instance gives a fresh budget. Batching may coalesce several advances into one
   checkpoint but may not drop one.
 - **Amplification.** In steady state each frame that is not a checkpoint can
   cause up to |R|-1 checkpoints per interval (one at each other replica), and
@@ -600,12 +601,15 @@ rejects it as coverage evidence.
   (b) of review round 2, decided 2026-12-12 under the owner's delegation; the
   owner may override). In each instance of r's own stream, checkpoint frames
   number at most **X = 512 frames** and total at most **Y = 8 MiB**, one eighth
-  of the 4096-frame / 64 MiB instance cap. A checkpoint that would exceed X or Y
+  of the 4096-frame / 64 MiB instance cap. If an own stream is opened with a
+  smaller configured limit, X and Y are one eighth of that limit (rounded down,
+  at least one frame). A checkpoint that would exceed X or Y
   is refused and writes nothing. Ingest into the `replica-v3/` copies continues,
   the sending duty stays, and lag stays at the last durable checkpoint with cause
   CHECKPOINT_BLOCKED, charged to `CatchUp` like any other lag. The block lasts
-  until a new own-stream instance exists (R13 rollover) or `8r3` releases space;
-  each new instance gets a fresh budget.
+  until a new own-stream instance exists (R13 rollover); each new instance gets
+  a fresh budget. An `8r3` release reclaims only closed segments, so it cannot
+  lower the open instance's checkpoint count.
   **Property.** In every own-stream instance, frames other than checkpoints
   (`OriginOpen`/`OriginSeal`, fragments, choices, results, barriers, A's grants
   and selections, M's acceptances) can always use at least cap - X = 3584

@@ -311,10 +311,10 @@ originates. The frame must satisfy:
   under a new launch after re-verification.
 
 Every top-level `NormalFrontier` (kind 9) frame in an origin stream is a
-checkpoint (the single definition, D7). One that breaks the rules above, the
-`Durable=0` form included, is still a checkpoint for the owed-tail and budget
-rules but is invalid: r must not write it and R15 rejects it as coverage
-evidence. A `NormalFrontier` inside an
+checkpoint (the single definition, D7). Every one, the valid `Durable=0` form
+included, counts for the owed-tail and budget rules. One that breaks the rules
+above is still counted but is invalid: r must not write it and R15 rejects it as
+coverage evidence. A `NormalFrontier` inside an
 `OriginCloseReport`, or in the admin observation, stays an observation. The
 existing codec checks (`source.Stream == Stream`, `Durable <= Received`,
 `Through == Last.Sequence`) already hold for this use. `VerifyNormalGraph` does
@@ -330,6 +330,7 @@ assertion per launch. A pending checkpoint is written by the end of the next
 interval unless blocked. In each instance of r's own stream, checkpoints use at
 most X = 512 frames and Y = 8 MiB, one eighth of the 4096-frame / 64 MiB cap. A
 checkpoint over that budget is refused (lag cause CHECKPOINT_BLOCKED) until a
-new instance exists (R13 rollover) or `8r3` releases space. So in every instance
+new own-stream instance exists (R13 rollover); `8r3` release reclaims only
+closed segments and does not lower an open instance's checkpoint count. So in every instance
 frames other than checkpoints can always use at least 3584 frames and 56 MiB,
 and are refused only at the hard cap.
