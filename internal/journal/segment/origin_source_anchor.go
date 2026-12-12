@@ -197,7 +197,8 @@ func (s *OriginSource) plan(ctx context.Context, l originLayout, sync bool) (ori
 }
 
 // planLower applies rules 2-4 to every lower segment below the authoritative
-// anchor, splits off a remnant at the start of each run, and returns how many
+// anchor, splits off a remnant at the start of the first non-empty run, and
+// returns how many
 // frame files the lower runs account for.
 func (s *OriginSource) planLower(ctx context.Context, seals map[uint64]originSeal, p *originPlan) (uint64, error) {
 	expected := uint64(0)
@@ -213,7 +214,11 @@ func (s *OriginSource) planLower(ctx context.Context, seals map[uint64]originSea
 		if err := p.boundary(run, p.anchors[j]); err != nil {
 			return 0, err
 		}
-		if len(run) > 0 {
+		// Instances are reclaimed ascending across all anchors, so only the
+		// first non-empty run (no lower instance below it) may start with a
+		// remnant, and there is at most one. A missing frame in any later run
+		// leaves the exact file count short and fails closed.
+		if len(run) > 0 && len(p.lower) == 0 && len(p.remnants) == 0 {
 			remnant, err := s.remnant(ctx, run[0])
 			if err != nil {
 				return 0, err

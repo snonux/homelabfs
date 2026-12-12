@@ -285,6 +285,22 @@ func TestOriginSourceRefusesOutOfOrderTrim(t *testing.T) {
 			}
 		})
 	}
+	// Two anchors (review oz4 round 2): a remnant is allowed only at the first
+	// non-empty lower run. Instances 0 and 1 are whole, so the trim cannot have
+	// reached instance 2 in the run below the second anchor.
+	for name, frames := range map[string][]uint64{"frame 7": {7}, "frames 7-8": {7, 8}, "frames 7-9": {7, 8, 9}} {
+		t.Run("second run remnant with first run whole, "+name, func(t *testing.T) {
+			f := newAnchorFixture(t)
+			f.twoAnchors(t)
+			for _, n := range frames {
+				f.unlink(t, originName(n))
+			}
+			f.sim.Crash()
+			if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("want ErrCorrupt, got %v", err)
+			}
+		})
+	}
 	// A remnant frame is still identity-checked.
 	f := newAnchorFixture(t)
 	f.writeAnchor(t, f.released(t))
@@ -293,6 +309,36 @@ func TestOriginSourceRefusesOutOfOrderTrim(t *testing.T) {
 	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("misplaced remnant frame accepted: %v", err)
 	}
+}
+
+// twoAnchors builds frames 1..15 in 3-frame instances: frame 9 releases 1..6
+// (instance 1) under anchor {2, 7}, frame 15 releases 1..12 (instance 3)
+// under anchor {4, 13}. Nothing is unlinked.
+func (f *anchorFixture) twoAnchors(t *testing.T) {
+	t.Helper()
+	a0 := f.released(t)
+	f.writeAnchor(t, a0)
+	s := f.mustOpen(t)
+	f.append(t, s, 10, 14)
+	basis := f.appendFrame(t, s, f.releaseFrame(t, 15, 12, 3))
+	f.writeAnchor(t, OriginAnchor{Index: 4, First: 13, PreviousSeal: f.sealHash(t, 3), LastHash: f.ref(t, 12).SHA256, Basis: AnchorRelease, Ref: basis, Checkpoint: anchorCheckpoint})
+}
+
+// TestOriginSourceRemnantInSecondRun: with run 0 fully reclaimed, the first
+// non-empty lower run (below the second anchor) may start with a remnant.
+func TestOriginSourceRemnantInSecondRun(t *testing.T) {
+	f := newAnchorFixture(t)
+	f.twoAnchors(t)
+	f.unlinkFrames(t, 1, 6)
+	f.unlink(t, originSealName(0), originSealName(1))
+	f.unlink(t, originName(7))
+	f.sim.Crash()
+	s, err := f.open()
+	if err != nil {
+		t.Fatalf("remnant at the first non-empty run refused: %v", err)
+	}
+	assertInstances(t, s.LowerInstances(), []OriginInstance{{Index: 3, First: 10, Last: 12, Sealed: true}})
+	assertInstances(t, s.Instances(), []OriginInstance{{Index: 4, First: 13, Last: 15}})
 }
 
 // copyReleased builds a copy holding frames 1..9 (instances 0:[1-3], 1:[4-6],
