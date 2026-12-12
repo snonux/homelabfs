@@ -1520,8 +1520,9 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
     plus every later slot when the head slot is unretained, by the
     [head-slot rule](#losing-b-while-a-stays-continuous). A keeps granting,
     selecting and publishing W+A slots, before the reservation and through
-    `D3`, whose gate for a `PARTNER` attempt is exactly that head-slot scope.
-    A stops all grants only at the profile's `INSTALLING`. This is safe
+    the `WAITING(partner-steps)` hold of the `PARTNER` attempt (see Trigger).
+    A stops all grants only at the profile's `INSTALLING`, once RC02b defines
+    its steps. This is safe
     because A is continuous: W+A slots need only W durable plus A RAM, and a
     loss of A's continuity abandons the profile for the crash path
     (`SEQUENCER`), which closes all gates.
@@ -1542,13 +1543,21 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
     below Y's (Y's reservation allocated higher epochs and terms), so a
     participant that has Y's promise refuses every later X request.
 - **Trigger.** The attempt header records `SEQUENCER` (1), `PARTNER` (2) or
-  `COLD` (3). All three use the same step list. For `PARTNER` and for the pair
-  choice in general, the rules are RC03's; until they exist the controller
-  holds at `M1` with `WAITING(pair-rule)`. A `PARTNER` attempt still closes
-  and surveys the whole closure, because installing a new B incarnation needs
-  the complete transition ([Replication protocol](Replication-protocol.md):
-  "installing a replacement B incarnation … uses the complete transition
-  requirements"; the [B row of the restart scope](#restart-scope-for-7r3-g-12)).
+  `COLD` (3). The step list below is defined for `SEQUENCER` and `COLD` only.
+  **`PARTNER` is not yet runnable (decided 2026-12-12 under the owner's
+  delegation; the owner may override).** RC03's
+  [partner replacement profile](#losing-b-while-a-stays-continuous) keeps A's
+  sequencer rights and domains open and seals only A's owner-origin ledger, but
+  rows `C2`, `C3` and `S1` close and survey the whole closure, and the
+  profile's `INSTALLING` actions (A stops grants of all origins; waits for an
+  outstanding W head slot) have no step yet. Per-trigger scoping of those rows
+  is follow-up work (task "RC02b", required before RC14). Until it lands, a
+  `PARTNER` attempt writes its header and `D1`, then holds with
+  `WAITING(partner-steps)` before `D2`, so it takes no reservation. This is fail-closed: the participants
+  stay under the `WAITING(partner-transition)` gate above (owner-origin
+  completions, plus the head-slot scope), A keeps W+A service, and nothing is
+  closed or revoked. If A loses continuity meanwhile, the hold is abandoned for
+  a `SEQUENCER` attempt, which uses the full step list.
 - **Folding a 7r3 attempt.** A restart machine that went to WAITING keeps its
   exclusion attestation and scans as evidence. The controller lists them as
   inputs of `D1` and `S3`; they are re-verified, never trusted as current
@@ -1693,7 +1702,7 @@ instance): a retry sends the same request, never a new one.
 | --- | ---: | --- | :-: | --- | --- |
 | `D1` | 17 | `discover.closure` | | None (reads only): transitive closure from manifests, joins, transactions, homes, pins and folded 7r3 evidence. | Closure members and predecessor authorities (2); any unknown dependency is `WAITING(discovery)`. |
 | `D2` | 18 | `discover.reserve` | | Closure reservation transaction in etcd. | Linearizable read of `transitions/<attempt>` and every `reservations/<volume>` naming this attempt (5). A failed compare is a lost race: the attempt has sent nothing to participants and ends, or supersedes by the coord rule. |
-| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close the closure's gates at the trigger's scope (closure-scoped, monotonic): for `SEQUENCER` and `COLD` all new grants and publication, marking all destinations non-serving; for `PARTNER` the head-slot scope only (see entry). | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
+| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close the closure's gates at the trigger's scope (closure-scoped, monotonic): for `SEQUENCER` and `COLD` all new grants and publication, marking all destinations non-serving; `PARTNER` does not reach `D3` until RC02b (see Trigger). | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
 | `D4` | 20 | `discover.preserve-ram` | P | Each live holder of owned RAM (A, B, M ledgers): flush its pending grant and acceptance frames durably. | Refs of the flushed frames (1), or the holder's explicit lost-RAM statement. Never a voluntary stop before this. |
 | `D5` | 21 | `discover.recheck` | | None: discovery again under the reservation and the gates. | Same members as `D1`. A larger closure writes SUPERSEDED and starts a new attempt that supersedes this one. |
 | `C1` | 33 | `close.promise` | P | Send the attempt's `TransitionPromise`; the participant persists it before it acknowledges (RC01). | Acknowledgement binding the exact promise (6). A participant with a higher promise ends this attempt (SUPERSEDED). |

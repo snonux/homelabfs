@@ -165,7 +165,7 @@ additive fields when it wires the
 
 | Field | JSON | Meaning |
 | --- | --- | --- |
-| `wait_reason` | string | Existing field. During a transition: the phase name (`DISCOVERED` … `INSTALLING`) while it runs, or the hold reason while held (for example `report:<launch>`, `close:<domain>`, `pair-rule`, `quarantined:<object>`). Empty when `SERVING` with no catch-up. |
+| `wait_reason` | string | Existing field. During a transition: the phase name (`DISCOVERED` … `INSTALLING`) while it runs, or the hold reason while held (for example `report:<launch>`, `close:<domain>`, `pair-rule`, `partner-steps`, `quarantined:<object>`). Empty when `SERVING` with no catch-up. |
 | `transition` | object or `null` | `attempt` (UUID), `phase`, `step` (step ID such as `S4`), `hold` (`""`, `WAITING`, `NEEDS_OPERATOR`, `QUARANTINED`). `null` when no transition holds the volume. |
 | `source_replica` | object or `null` | `node` and `incarnation` of the node whose bytes the current step is copying or verifying (a survey reporter, a materialization source, a catch-up sender). `null` when the step copies nothing. |
 | `bytes_remaining` | integer or `null` | Bytes the current step still needs to make durable at its destination, summed from verified frame sizes. `null` when any size is unknown; never 0 for unknown. A bound for the current step only, not a time estimate. |
