@@ -12,7 +12,7 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-11.
+Last updated 2026-12-12.
 
 **Implemented and under test**
 
@@ -44,7 +44,7 @@ Last updated 2026-12-11.
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
   real kernel-mount Linux FUSE matrix.
-- **zq3 acceptance campaign**: 30 run-sheet rounds on the real lab so far.
+- **zq3 acceptance campaign**: 31 run-sheet rounds on the real lab so far.
   [zq3-r28](docs/lab/results/20261130-zq3-r28/README.md) (2026-11-30) was the
   first run in which T1–T4 passed, were correlated and released; T6 then
   blocked on a guest ordinary-lane charge (R28-1).
@@ -72,22 +72,23 @@ Last updated 2026-12-11.
   `HIGH_RES_TIMERS`), which computes jiffies from the clock (task 1y4). No
   guest deadline is unsafe at the measured rates
   ([audit](tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
-  **zq3-r31 has Paul's GO (2026-12-11 21:19 UTC) and is planned to run
-  on 2026-12-12; it has not run yet** ([filled plan](docs/lab/results/20261211-zq3-r31-filled-plan/README.md),
-  2026-12-11; [run-day update](docs/lab/results/20261211-zq3-r31-filled-plan/README.md#run-day-update)).
-  The GO confirmed both proposed rules, extended the memory rule to the
-  swap-skip path, and asks for a fresh review of the run-day update
-  before the run. The run-day facts after Rocky's nightly dnf run
-  (23:10Z) match the fill (dnf still #78), so no pin changed. Its candidate `b30c2d27…` is built from `main` `bf7cfd2`
-  (before the qx4 merge, which it does not contain):
-  the guest kernel is rebuilt with the one-shot tick (never booted on the
-  lab so far), the daemon is zq3-r30's byte for byte and the exporter is
-  reused. The fill passes the helper-pin check, carries the sheet rule for
-  a helper that refuses inside the window and a rule for a short Phase 5
-  re-estimate (both confirmed by Paul's GO),
-  words the Phase 11 native unmount as required and pins the new restore
-  tool. It plans the whole matrix (T1–T4, T6, T7, T9–T11, T8; T5
-  deferred) for 2026-12-12 or later.
+  [zq3-r31](docs/lab/results/20261212-zq3-r31/README.md) (2026-12-12, under
+  Paul's GO of 2026-12-11 21:19 UTC;
+  [filled plan](docs/lab/results/20261211-zq3-r31-filled-plan/README.md))
+  ran on candidate `b30c2d27…` (built from `main` `bf7cfd2`, before qx4;
+  legacy family mode; the guest kernel rebuilt with the one-shot tick, the
+  daemon zq3-r30's bytes, the exporter reused). **T1 passed, was
+  correlated and released. T2 `sync` failed** (R31-1): in the run's only
+  ALL-scope recall the host refused both sessions' DRAINED VIEW_ACKs, both
+  guest sessions blocked with `-71, exporter ERROR 1`, and `msync` got
+  EPROTO. The host's transport ledger and code point to a failed guest
+  phase probe, which fences the guest admission for good; why the probe
+  failed is not recorded. **T3, T4, T6, T7, T9–T11 and T8 did not run**;
+  T5 stays deferred. **The guest tick rate is now 1.0000** (1.0000 before
+  T1, 1.0001 after T2, 1.0000 across both; zq3-r30 measured 0.68 to 0.95),
+  and the guest clock agrees with the workstation's (695.661 s against
+  695.791 s). Rocky is back on its stock kernel (PID 9454, new boot ID).
+  zq3 acceptance is not complete.
 
 **Not implemented / open**
 
@@ -95,23 +96,30 @@ Last updated 2026-12-11.
   ordering, fencing, read coherence and crash failover are specified but not
   implemented. `internal/replication` and `internal/recovery` are reserved
   package boundaries; no node can serve cluster I/O yet.
-- **zq3 matrix completion**: T6–T11 and T8 have not run on the current
-  zq3-r30 candidate or its successor (T1–T4 passed in zq3-r30); T5 needs
-  re-planning. The zq3-r31 fill plans them; it has Paul's GO, its
-  run-day update waits for its review, and the run is planned for
-  2026-12-12.
+- **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
+  r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
+  in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
+  needs re-planning. Before the next run: R31-1's tasks by4 and cy4 and a new
+  fill.
+- **R31-1, a host fail-closed path that ends runs**: one failed guest
+  phase probe during a VIEW_ACK fences the guest admission for the rest
+  of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
+  refused cell, and the probe's stderr is discarded, so the cause is
+  unknown ([record](docs/lab/results/20261212-zq3-r31/README.md#r31-1-t2-failed-on-a-view_ack-the-host-answered-with-an-error)).
+  No change merged since the candidate's `bf7cfd2` touches this path.
+  Filed as tasks by4 (diagnostics, an `installed.py` retry, a guest.py
+  terminal line; fail-closed kept) and cy4 (parked for Paul: whether a
+  probe that did not run should still fence permanently).
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for legacy mode's view-family rows in the controller's
   `LedgerBytes` floor (task 1x4: the host bounds them at 4096 per session
   since uv4, but the example spec's host budget lacks the 60 MiB the term
   costs; live mode reserves its own rows; see
-  [internal/runtimeprep/README.md](internal/runtimeprep/README.md#open-decision-legacy-mode-a-family-term-in-the-ledgerbytes-floor-tasks-uv4-1x4)), and the
-  guest jiffies running slow under bhyve (HZ=250, periodic ticks; zq3-r30
-  measured 68% of nominal under the cases' load and 85% to 95% idle), which
-  makes guest deadlines outlast host bounds. The test kernel's config is
-  changed to a one-shot tick (task 1y4, merged), but that stays unconfirmed
-  on f3 until the next candidate is built from it and measured.
+  [internal/runtimeprep/README.md](internal/runtimeprep/README.md#open-decision-legacy-mode-a-family-term-in-the-ledgerbytes-floor-tasks-uv4-1x4)).
+  The slow guest jiffies of the periodic test kernel (zq3-r30: 68% of
+  nominal under load) are fixed by the one-shot tick config (task 1y4):
+  zq3-r31 measured a ratio of 1.0000 on f3.
 - **View-family retirement (vv4), enabled in the zq3 spec, never run in the
   lab.** The per-session view-family cap (4096 families, 2048 lease-taking
   processes over a session's life) now holds only in *legacy mode*, an

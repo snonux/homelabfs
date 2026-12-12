@@ -800,7 +800,11 @@ That was inferred. zq3-r30 measured it with the lines below
 ([record](results/20261211-zq3-r30/README.md#guest-tick-rate)): ratio
 0.8490 before T1, 0.9484 after T4 and 0.6776 across T1 to T4, so the
 inference is confirmed (task 1y4). **Every fill keeps the measurement
-below** until a run measures 0.98 or more, with
+below** until a run measures 0.98 or more. zq3-r31 did, on the one-shot
+tick kernel: 1.0000, 1.0001 and 1.0000
+([record](results/20261212-zq3-r31/README.md#guest-tick-rate-and-clocks)),
+so from the fill after zq3-r31 on the lines are optional. They are run
+with
 [`guest-tick-rate.sh`](../../tools/lab/guest-tick-rate.sh). The tool only
 reads `/proc` and `/sys` in the guest. It is sent on stdin, so nothing is
 staged on Rocky; the fill pins its SHA256 in the tools snapshot `$S` like
@@ -879,6 +883,14 @@ numbers compare with r30's. On a candidate built from the new config expect:
   as slow as in r30;
 - `cpu0_ticks_per_s` and `loc0_per_s` no longer equal `ticks_per_s`: an
   idle CPU stops its tick. They are not a check any more.
+
+**zq3-r31 (2026-12-12) met every point above:** all three `verdict=ok`
+(1.0000, 1.0001, 1.0000; the join 1.0000), the `# kernel` fields as
+listed, every `# tick-device cpu=N` line `mode=1` with
+`handler=hrtimer_interrupt`, and `cpu0_ticks_per_s`/`loc0_per_s` apart
+from `ticks_per_s`. The workstation pair below gave 695.661 s against the
+guest's 695.791 s. Its second line ran in Phase 11 step 1c, because T2's
+failure stopped the matrix before T4.
 
 A `slow` verdict on the new candidate is a finding (R-numbered), still not
 a gate. **What `ok` does not show:** both sides of the ratio now come from

@@ -16,6 +16,12 @@ merged as `a67be66` later on 2026-12-11. That merge changes daemon
 source, so a candidate built from it would have another daemon; it
 changes nothing under `tools/`, so the tools snapshot is unaffected.
 
+**The run took place on 2026-12-12: [zq3-r31 record](../20261212-zq3-r31/README.md).**
+T1 passed; T2 `sync` failed on a refused VIEW_ACK (R31-1), so T3 to T11
+and T8 did not run; the guest tick rate measured 1.0000. See the
+[addendum after the run](#addendum-after-the-run-2026-12-12). The text
+below is the fill as it was reviewed and updated for the run day.
+
 **Paul gave the GO for zq3-r31 on 2026-12-11 21:19 UTC**, after this
 fill's review. It confirmed both proposals of the sheet and extended
 one of them ([below](#proposals-confirmed-by-pauls-go)). The sheet and
@@ -615,3 +621,33 @@ rc=0
 13. **Run-day refresh:** the table above matches the sheet's header
     rules.
 14. **No key material** in the commit; `operator/` was never opened.
+
+## Addendum after the run (2026-12-12)
+
+Added with the [run record](../20261212-zq3-r31/README.md); the sheet,
+pins and facts are unchanged.
+
+- **The run was partial.** T1 `credentials` passed, was correlated and
+  released. T2 `sync` failed as `dispatching-uncertain` (R31-1): the host
+  refused both DRAINED VIEW_ACKs of the run's only ALL-scope recall. T3,
+  T4, T6, T7, T9, T10, T11 and T8 did not run. Rocky was down from
+  06:11:42Z to 06:28:27Z.
+- **The fill's lines that ran worked as written.** Phase 0's helper-pin
+  lines, the iormesh check, Phase 0b's skip path, Phase 1a's unloads with
+  three `p1ok` lines, the six-absent-file check, the tick-rate and clock
+  lines (`-p11` written, `-p10` correctly not), step 8 and the key copy
+  removal. The helper-refusal rule and GO condition 3 / rule (b) were not
+  exercised: no helper refused and both Phase 5 estimates reached the
+  bar, so neither GO answer (a) nor (b) was needed.
+- **R31-1's follow-up** is filed as tasks by4 (diagnostics, an
+  `installed.py` retry, a guest.py terminal line; the fail-closed rule is
+  kept) and cy4 (parked for Paul: whether a probe that did not run should
+  still fence permanently).
+- **The new kernel's ticks follow the clock:** ratio 1.0000, 1.0001 and
+  1.0000, every tick device `mode=1` with `hrtimer_interrupt`.
+- **One sheet defect:** the Phase 9 pattern `LSM: initializing` cannot
+  match Linux 6.1.190, which prints `LSM: Security Framework
+  initializing` (R31-4).
+- **Do not reuse this fill.** Rocky's boot, PID and start time changed,
+  and f3's modules are loaded again as `fdescfs.ko` id 26 and `fusefs.ko`
+  id 27.
