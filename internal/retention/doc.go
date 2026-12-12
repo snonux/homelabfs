@@ -36,7 +36,9 @@
 //     minimum over replicas that could release an origin: release is the
 //     union above, and a CURRENT replica never lowers what an unreleased
 //     origin or a pin keeps (RC05 may reword the prose accordingly).
-//   - UNAVAILABLE is not derived (no holder survey exists). A replica whose
+//   - UNAVAILABLE is not derived here: Calculate passes no holder survey
+//     (delivery.Derive takes one since RC20; an UNAVAILABLE entry would keep
+//     from its Through+1 like BEHIND). A replica whose
 //     lag is UNKNOWN, CONFLICT or LOST, or that has no lag entry at all
 //     (for example a node listed with two launches), blocks the stream. A
 //     HOLE or BEHIND replica keeps everything after its Through without
@@ -50,7 +52,11 @@
 //     RAM queue reaches its high water or limit. A full queue throttles
 //     rather than pauses because the journal, not RAM, buffers the backlog.
 //
-// Known gaps: delivery.Derive still expects frames from sequence 1, so after
-// a real trim its checkpoint verification needs RC20's base awareness; the
-// D05 simulation therefore keeps reclaimed frames' metadata in its evidence.
+// Known gaps: Calculate passes no retained bases or holder survey to
+// delivery.Derive (RC20 added both inputs), so after a real trim its caller
+// must still list the reclaimed frames' metadata; the D05 simulation does.
+//
+// Trim (trim.go, RC20) is the v3 trim executor that acts on such a result
+// under a fresh lease: whole sealed instances only, release frame, discharge
+// check, reclaim intent, anchor and the decided per-instance unlink order.
 package retention

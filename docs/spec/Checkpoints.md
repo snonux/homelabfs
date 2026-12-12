@@ -111,9 +111,9 @@ is supplied by the local implementation or seeded AllOrigin graphs.
 Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
 2026-12-12. Implemented: the codecs and anchored opener (RC18, task `oz4`),
 the retention calculator (RC19, `internal/retention`) and the closure checkpoint
-codec and verifier (RC22, E6, `internal/checkpoint/closure`). Open: delivery
-base awareness and the v3 trim executor (RC20), and the resync transition and
-staging (RC21). Daemon GC and resync are post-zq3 (W3);
+codec and verifier (RC22, E6, `internal/checkpoint/closure`), delivery base
+awareness and the v3 trim executor (RC20, task `sz4`; "RC20 implementation
+decisions" below). Open: the resync transition and staging (RC21). Daemon GC and resync are post-zq3 (W3);
 `fsservice` keeps its genesis-only no-trim rule. Every decision below is
 **decided 2026-12-12 under the owner's delegation; the owner may override.**
 Exact byte layouts are in
@@ -280,6 +280,67 @@ the same trim order without the anchor step: the RESYNC anchor already lets the
 opener accept any run missing from its start (rule 2). The E1 bounds still apply;
 the anchor's closure checkpoint covers the run because its `Through` for s is at
 least f-1.
+
+**RC20 implementation decisions** (task `sz4`; `internal/retention/trim.go`,
+`trim_files.go` and `internal/replication/delivery/base.go`). Each is
+**decided 2026-12-12 under the owner's delegation; the owner may override.**
+
+- *Grant.* `retention.Grant` binds the lease UUID, the authority hash and the
+  closure checkpoint digest, and per stream the checkpoint's `Sources[s].Through`
+  and the eleven E4 floors. A missing or duplicate stream entry, a floor count
+  other than eleven, an `UNKNOWN` or malformed floor, or a zero lease or digest
+  refuses the trim before anything is written. N is the highest seal end of a
+  retained sealed instance (lower runs and sealed suffix instances) at or below
+  `Sources[s].Through`, below every FLOOR and within an optional caller cap; an
+  open instance is never trimmed. Floors come from the caller (the RC19
+  calculator, later the daemon); Trim does not derive them.
+- *Release reuse.* A retry reuses the newest `SourceRelease` in H's retained
+  suffix whose stream, `Through`, checkpoint, `Index`, `Seal` and last-frame hash
+  all equal the instance ending at N (or, once that instance is partly gone,
+  the anchor starting at N+1). Any other release frame is ignored, never
+  reused. When the anchor exists, the frame at N is gone and no matching
+  release exists under the grant's checkpoint, the trim is refused (a new
+  release would need the frame's full ref).
+- *Discharge.* Trim takes a `Discharger`; `retention.Undischarged` reads a
+  `delivery` lag vector: a replica discharges the release when its entry for
+  H's stream has `Through` at or past the release frame and is not CONFLICT or
+  LOST; a missing entry blocks. Which replicas are `INCREMENTAL` is the
+  caller's input (the E3 chain; RC21).
+- *Reclaim intent.* `reclaim-<lease uuid>` lives in a caller-owned private
+  intent directory outside every stream directory (the anchored opener refuses
+  unknown names in a stream directory). Layout: `HFSNRCLM`, u32 version 1, u32
+  instance count, lease uuid, `NormalRef` of the frame at N, `NormalRef` of the
+  release frame, an anchor flag byte and 7 zero bytes, the 346-byte anchor (zero
+  when none is written), per instance u64 index, first and last, and a trailing
+  SHA-256 of all preceding bytes. It is created exclusively and synced with its
+  directory; an existing name means the lease is not fresh and refuses the trim.
+  Trim never reads an intent back and never unlinks one (retiring old intents
+  belongs to daemon GC, W3).
+- *Remnant and stale view.* Before planning, Trim checks the Target's verified
+  view against its directory: every reported instance must be whole and the
+  anchor files must match, else `ErrStale` (reopen after every trim or crash).
+  The one remnant the opener allows (a present seal below the lowest retained
+  instance) is finished first, from its seal's range.
+- *Anchor writes.* The anchor is written as a new file, file sync, then
+  directory sync, like seals. A filesystem that keeps an unsynced new name while
+  losing its bytes leaves an unreadable anchor that fails closed, exactly as an
+  unreadable seal does today (crash tests cover data loss Lose, Keep and Tear
+  with namespace Lose, and Keep/Keep).
+- *Delivery base.* `delivery.Input.Bases` carries each holder's retained base
+  (its authoritative anchor's `First` and `LastHash`). A stream's base is the
+  highest `First` among them: gaps below it are released, not holes. A
+  checkpoint at `First-1` is checked against `LastHash`; one further below (or a
+  zero `LastHash`, as RESYNC) is kept unverified, so it reads BEHIND or
+  UNAVAILABLE, never CONFLICT, and only lowers that replica's floor. The owed
+  set is unchanged. `SourceRelease` and `ReplicaPolicy` frames (kinds 32, 33)
+  are owed like any other non-checkpoint frame (Derive used to reject them).
+- *Survey and sender.* `delivery.Input.Survey` is the D9 holder survey; nil
+  derives no UNAVAILABLE. The sender scans a held source from its anchor, passes
+  its base to Derive, passes no survey (it sees only its own holdings) and
+  reports an obligation whose next frame lies below its base as `Released`
+  without sending; a trim of a held source needs the source reopened and a new
+  sender. A copy trim (Target other than Own) uses the same order; its foreign
+  basis is the caller's to check (`VerifyOriginAnchorBasis`).
 
 ### E3. Replica policy record, persisted across promotions
 

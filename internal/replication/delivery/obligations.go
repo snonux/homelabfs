@@ -11,6 +11,9 @@
 // current lifetime discharges, never a RAM receipt, Received, a transport ACK
 // or an empty send queue (Discharge); holes are reported, never skipped (D5);
 // and lag is a per (r, s) vector with CHECKPOINT_BLOCKED as a cause (D6, D7).
+// Since RC20 it takes each holder's retained base (Bases) so a released
+// prefix is neither a hole nor a conflict (D8), and an optional holder survey
+// (Survey) from which it derives UNAVAILABLE (D9); see base.go.
 package delivery
 
 import (
@@ -71,6 +74,8 @@ type Instance struct {
 // lifetime of every node in R(v), one launch per node; a node listed with two
 // different launches is rejected and gets no lag. A checkpoint counts only if
 // its Frame is also among Frames, at that position of the holder's stream.
+// Bases are the holders' retained bases after a release or resync (D8);
+// Survey, when set, is the D9 holder survey.
 type Input struct {
 	Volume      record.UUID
 	Replicas    []record.Launch
@@ -78,12 +83,14 @@ type Input struct {
 	Checkpoints []Checkpoint
 	Reports     []Report
 	Instances   []Instance
+	Bases       []Base
+	Survey      *Survey
 }
 
 // State classifies one (replica, stream) lag entry (D6).
 type State uint8
 
-// Lag states. UNAVAILABLE needs a holder survey and is not derived here.
+// Lag states. UNAVAILABLE is derived only from a holder survey (D9).
 const (
 	StateUnknown State = iota + 1
 	StateBehind
@@ -91,6 +98,7 @@ const (
 	StateHole
 	StateConflict
 	StateLost
+	StateUnavailable
 )
 
 // Cause qualifies a lag entry.
@@ -185,6 +193,7 @@ func Derive(in Input) Derivation {
 			}
 			key := pairKey{r, s.stream}
 			lag := deriveLag(r, s, cps[key], reports[key], blocked)
+			applySurvey(&lag, in.Survey)
 			d.Lag = append(d.Lag, lag)
 			if lag.Through < lag.OwedTail {
 				d.Obligations = append(d.Obligations, Obligation{
@@ -294,6 +303,8 @@ type inventory struct {
 	frames        map[uint64]Frame
 	firstConflict uint64
 	owedTail      uint64
+	base          uint64
+	baseHash      [32]byte
 	holes         []Hole
 	launches      map[record.Launch]bool
 }
@@ -316,7 +327,7 @@ func buildInventory(in Input, d *Derivation) []*inventory {
 		}
 		s := byStream[f.Ref.Stream]
 		if s == nil {
-			s = &inventory{stream: f.Ref.Stream, seen: map[uint64][]Frame{}, launches: map[record.Launch]bool{}}
+			s = &inventory{stream: f.Ref.Stream, seen: map[uint64][]Frame{}, launches: map[record.Launch]bool{}, base: 1}
 			byStream[f.Ref.Stream] = s
 		}
 		copies[f.Ref]++
@@ -327,6 +338,7 @@ func buildInventory(in Input, d *Derivation) []*inventory {
 			d.Duplicates = append(d.Duplicates, Duplicate{Ref: ref, Copies: n})
 		}
 	}
+	applyBases(in, byStream, d)
 	out := make([]*inventory, 0, len(byStream))
 	for _, s := range byStream {
 		d.Conflicts = append(d.Conflicts, s.finish()...)
@@ -349,7 +361,7 @@ func (s *inventory) add(f Frame) {
 }
 
 // finish splits positions into unambiguous frames and conflicts, and records
-// the holes below the highest known frame.
+// the holes below the highest known frame and at or above the retained base.
 func (s *inventory) finish() []Conflict {
 	s.frames = map[uint64]Frame{}
 	var top uint64
@@ -365,7 +377,7 @@ func (s *inventory) finish() []Conflict {
 		}
 		conflicts = append(conflicts, Conflict{Stream: s.stream, Sequence: seq, Frames: slices.Clone(fs)})
 	}
-	for seq := uint64(1); seq <= top; seq++ {
+	for seq := s.base; seq <= top; seq++ {
 		if s.knownAt(seq) {
 			continue
 		}
@@ -378,14 +390,22 @@ func (s *inventory) finish() []Conflict {
 	return conflicts
 }
 
+// ownedKind reports a defined record kind that may sit in an origin stream:
+// normal 3.0 (1-13), 3.1 lifetime (14-15) and the RC05 release and policy
+// kinds (32-33), which are owed like any other non-checkpoint frame (D8).
+func ownedKind(k uint16) bool {
+	return k >= record.NormalOpen && k <= record.NormalLifetimeSealKind ||
+		k == record.NormalSourceReleaseKind || k == record.NormalReplicaPolicyKind
+}
+
 func frameProblem(volume record.UUID, r record.NormalRef) string {
 	switch {
 	case r.Stream.Volume != volume:
 		return "frame belongs to another volume"
 	case r.Sequence == 0:
 		return "frame sequence is zero"
-	case r.Kind < record.NormalOpen || r.Kind > record.NormalPromiseKind:
-		return "frame kind outside normal 3.0"
+	case !ownedKind(r.Kind):
+		return "frame kind outside normal 3.0-3.2"
 	case r.Creator.Node != r.Stream.Origin:
 		return "frame creator is not the stream origin"
 	}
@@ -437,7 +457,7 @@ func currentCheckpointProblem(volume record.UUID, c *Checkpoint, byStream map[re
 	if holder == nil || holder.frames[c.Frame.Sequence].Ref != c.Frame {
 		return "checkpoint frame is not in the holder's durable stream"
 	}
-	if c.Frontier.Durable > 0 && !byStream[c.Frontier.Stream].knownAt(c.Frontier.Durable) {
+	if s := byStream[c.Frontier.Stream]; c.Frontier.Durable > 0 && !s.knownAt(c.Frontier.Durable) && (s == nil || !s.released(c.Frontier.Durable)) {
 		return "checkpoint covers a frame unknown at its creator"
 	}
 	return ""
@@ -549,6 +569,9 @@ func verifiedThrough(s *inventory, c *Checkpoint) (uint64, *record.NormalRef, bo
 		return through, nil, false
 	}
 	last := c.Frontier.Sources[0].Last
+	if _, ok := s.frames[durable]; !ok && s.released(durable) {
+		return s.verifyBelowBase(durable, last)
+	}
 	if s.frames[durable].Ref != last {
 		return 0, nil, true
 	}
