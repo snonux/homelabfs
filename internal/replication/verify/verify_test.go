@@ -682,3 +682,54 @@ func TestTrustRejectsWrongKindOrCreator(t *testing.T) {
 		}
 	}
 }
+
+// An acceptance dependency that no other slot check loads is resolved only by
+// checkDependencies, so that check alone must hash the retained bytes (R04
+// review mutant M3).
+func TestRetainedDependencyBytesHashChecked(t *testing.T) {
+	for _, tamper := range []bool{false, true} {
+		prev := build(t, options{})
+		c := build(t, options{prev: prev, tweak: func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.MemoryAcceptance); ok && p.Phase == 2 {
+				p.Dependencies = append([]record.NormalRef{prev.result}, p.Dependencies...) // sorted: lower sequence
+				r.Payload = p
+			}
+		}})
+		if tamper {
+			raw := append([]byte(nil), c.frames[prev.result]...)
+			raw[len(raw)-1] ^= 1
+			c.frames[prev.result] = raw
+		}
+		err := c.check(t, logicalview.Selection)
+		if !tamper && err != nil || tamper && !errors.Is(err, fsapi.Invalid) {
+			t.Fatalf("tamper=%v retained dependency of COMMIT_ACCEPT: %v", tamper, err)
+		}
+	}
+}
+
+// Trust after an accepted Selection replaces both allowed predecessors: the
+// accepted cut no longer admits its successor (R04 review mutant M9).
+func TestTrustAfterAcceptedSelectionForgetsIt(t *testing.T) {
+	first := build(t, options{})
+	second := build(t, options{prev: first})
+	third := build(t, options{prev: second})
+	fork := build(t, options{decline: true})
+	for _, reseed := range []bool{false, true} {
+		v := second.verifier(t)
+		check := func(c *chain, phase logicalview.Phase) error {
+			return v.Check(context.Background(), logicalview.Check{Phase: phase, Authority: c.authority, Stage: c.stage, Evidence: c.evidence})
+		}
+		if err := check(second, logicalview.Selection); err != nil {
+			t.Fatal(err)
+		}
+		if reseed {
+			if err := v.Trust(fork.evidence.Selected); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := check(third, logicalview.Candidate)
+		if !reseed && err != nil || reseed && !errors.Is(err, fsapi.Stale) {
+			t.Fatalf("reseed=%v successor of the accepted selection: %v", reseed, err)
+		}
+	}
+}

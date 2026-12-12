@@ -1,0 +1,290 @@
+package sequencer
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// RequestReply and CancelReply states (record.RequestReply, record.CancelReply).
+const (
+	replyDenied        uint8 = 2
+	replyBusy          uint8 = 6
+	replyUnsupported   uint8 = 7
+	cancelWithdrawn    uint8 = 1
+	cancelGranted      uint8 = 2
+	cancelUnknown      uint8 = 3
+	choiceDecline      uint8 = 2
+	maxReplyCode             = 15
+	errPrefix                = "replication sequencer"
+	defaultNoEffect          = fsapi.Unavailable
+	defaultCostOps           = 1
+	defaultCostWorkers       = 1
+)
+
+// ErrPoisoned reports that A's ledger refused an install; no grant follows.
+var ErrPoisoned = errors.New(errPrefix + ": ledger poisoned")
+
+type phase uint8
+
+const (
+	idle     phase = iota // dispatched; planning failed transiently and is retried
+	planned               // planned (candidate staged once staged is set); grant not yet installed
+	granted               // grant installed; waiting for O's choice and M's COMMIT_ACCEPT
+	selected              // certificate installed; waiting for the protected result
+	finished              // published in the view; PUBLISHED not yet handed to the network
+)
+
+// outstanding is the single serial slot of the closure.
+type outstanding struct {
+	phase     phase
+	request   Request
+	lease     *admission.Lease
+	stage     logicalview.Stage
+	digest    record.Hash
+	staged    bool
+	grantRaw  []byte
+	grant     record.NormalRef
+	choice    Choice
+	selRaw    []byte
+	evidence  logicalview.Evidence
+	published record.Published
+}
+
+// Machine is the per-closure serial-grant state machine. It is not safe for
+// concurrent use; the caller serializes every method.
+type Machine struct {
+	config   Config
+	hash     record.Hash
+	queued   map[*admission.Lease]Request
+	slot     *outstanding
+	poisoned bool
+}
+
+// New validates the configuration and installed authority.
+func New(c Config) (*Machine, error) {
+	if c.Planner == nil || c.View == nil || c.Verifier == nil || c.Ledger == nil || c.Frames == nil || c.Network == nil || c.Budget == nil || c.Closure == "" {
+		return nil, reject(fsapi.Invalid, "incomplete configuration")
+	}
+	hash, err := record.NormalAuthorityHash(c.Authority)
+	if err != nil {
+		return nil, fmt.Errorf("%s: installed authority: %w", errPrefix, err)
+	}
+	if c.Stream.Origin != c.Authority.Sequencer.Node || c.Stream.Cluster != c.Authority.Cluster || !c.Stream.Journal.Valid() {
+		return nil, reject(fsapi.Invalid, "stream is not the sequencer's own origin stream")
+	}
+	if c.Baseline == (record.Hash{}) {
+		return nil, reject(fsapi.Invalid, "missing baseline hash")
+	}
+	if c.NoEffect.Code == 0 {
+		c.NoEffect.Code = uint16(defaultNoEffect)
+	}
+	if c.Cost == (admission.Resources{}) {
+		c.Cost = admission.Resources{Operations: defaultCostOps, Workers: defaultCostWorkers}
+	}
+	return &Machine{config: c, hash: hash, queued: map[*admission.Lease]Request{}}, nil
+}
+
+// Submit queues one origin request fairly by origin peer. A duplicate
+// operation identity, queued or outstanding, is refused with fsapi.Exists.
+func (m *Machine) Submit(r Request) error {
+	if !r.Wire.Operation.Valid() || r.Launch.Node != r.Wire.Origin.Origin || !r.Launch.Incarnation.Valid() {
+		return reject(fsapi.Invalid, "request without operation or origin launch")
+	}
+	if !slices.Contains(m.config.Authority.Admitted, r.Launch.Node) {
+		return reject(fsapi.Permission, "origin not admitted")
+	}
+	if m.find(r.Wire.Operation) != nil || m.slot != nil && m.slot.request.Wire.Operation == r.Wire.Operation {
+		return reject(fsapi.Exists, "operation already submitted")
+	}
+	if r.Wire.Document.Internal == nil || r.Wire.Document.Original != nil {
+		return reject(fsapi.Unsupported, "only internal request documents can be granted (G-09)")
+	}
+	if !sameCredentials(r.Wire.Credentials, r.Cred) {
+		return reject(fsapi.Invalid, "credentials differ from the submitted claim")
+	}
+	lease, err := m.config.Budget.Enqueue(admission.Request{Peer: hex.EncodeToString(r.Launch.Node[:]), Volume: hex.EncodeToString(r.Wire.Origin.Volume[:]),
+		Closure: m.config.Closure, Class: admission.Live, Cost: m.config.Cost, Mutating: true})
+	if err != nil {
+		return fmt.Errorf("%s: admission: %w", errPrefix, err)
+	}
+	r.Command = r.Command.Clone()
+	r.Cred = r.Cred.Clone()
+	m.queued[lease] = r
+	return nil
+}
+
+// Cancel answers CANCEL from the original origin: WITHDRAWN removes a queued,
+// never-granted request; GRANTED names the outstanding grant (only a durable
+// DECLINE can resolve it); otherwise UNKNOWN.
+func (m *Machine) Cancel(origin record.OriginStream, operation fsapi.UUID) record.CancelReply {
+	reply := record.CancelReply{Operation: operation, State: cancelUnknown}
+	if lease := m.find(operation); lease != nil && m.queued[lease].Wire.Origin == origin {
+		if lease.Release() == nil {
+			delete(m.queued, lease)
+			reply.State = cancelWithdrawn
+		}
+		return reply
+	}
+	if s := m.slot; s != nil && s.phase >= granted && s.request.Wire.Operation == operation && s.request.Wire.Origin == origin {
+		grant := s.grant
+		reply.State, reply.Grant = cancelGranted, &grant
+	}
+	return reply
+}
+
+// Step dispatches the next queued request when no slot is outstanding. It
+// plans on the committed visible cut, stages the candidate, installs the
+// exact grant in A's ledger and then sends it. With a slot outstanding it
+// reports Waiting and changes nothing, however long the slot has waited.
+func (m *Machine) Step(ctx context.Context) (Event, error) {
+	if err := ctx.Err(); err != nil {
+		return Event{}, err
+	}
+	if m.poisoned {
+		return Event{}, ErrPoisoned
+	}
+	if s := m.slot; s != nil {
+		if s.phase <= planned {
+			return m.issue(ctx)
+		}
+		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot, Grant: s.grant}, nil
+	}
+	lease, ok := m.config.Budget.Next()
+	if !ok {
+		return Event{Kind: Idle}, nil
+	}
+	r, ok := m.queued[lease]
+	if !ok {
+		return Event{}, reject(fsapi.Invalid, "budget dispatched a lease this machine did not queue")
+	}
+	delete(m.queued, lease)
+	m.slot = &outstanding{phase: planned, request: r, lease: lease}
+	if err := m.plan(ctx); err != nil {
+		return m.deny(ctx, err)
+	}
+	return m.issue(ctx)
+}
+
+// plan resolves the request at one pinned committed cut and builds the stage.
+func (m *Machine) plan(ctx context.Context) error {
+	s := m.slot
+	r := s.request
+	o, err := m.config.View.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	p, err := m.config.Planner.Plan(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation)
+	if closeErr := o.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	serial := uint64(1)
+	if p.Cut != nil {
+		serial = p.Cut.Slot.Serial + 1
+	}
+	s.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: m.hash, Sequencer: m.config.Authority.Sequencer, Serial: serial}, Previous: p.Cut,
+		Origin: r.Wire.Origin, OriginLaunch: r.Launch, Recipient: m.recipient(r.Launch.Node), Claim: p.Claim, Intent: p.Intent, Operations: []storage.Operation{p.Operation}}
+	s.grantRaw, s.grant, err = m.grantFrame(s.stage, r, p)
+	return err
+}
+
+// deny answers a planning refusal. A refused request was never granted, so it
+// consumes no slot and its lease is released. A transient failure (context,
+// or an error outside the reply code range) keeps the request at the head of
+// the closure for the next Step.
+func (m *Machine) deny(ctx context.Context, err error) (Event, error) {
+	s := m.slot
+	var code fsapi.Errno
+	if !errors.As(err, &code) || code == fsapi.OK || int(code) > maxReplyCode && code != fsapi.Busy {
+		s.phase = idle
+		return Event{}, fmt.Errorf("%s: planning: %w", errPrefix, err)
+	}
+	m.slot = nil
+	if releaseErr := s.lease.Release(); releaseErr != nil {
+		return Event{}, fmt.Errorf("%s: release denied lease: %w", errPrefix, releaseErr)
+	}
+	reply := record.RequestReply{Operation: s.request.Wire.Operation, State: replyDenied, Code: uint16(code)}
+	switch code {
+	case fsapi.Busy:
+		reply.State, reply.Code = replyBusy, 0
+	case fsapi.Unsupported:
+		reply.State = replyUnsupported
+	}
+	event := Event{Kind: Denied, Operation: reply.Operation, Code: code}
+	if err := m.config.Network.Reply(ctx, s.request.Launch, reply); err != nil {
+		return event, fmt.Errorf("%s: deny reply: %w", errPrefix, err)
+	}
+	return event, nil
+}
+
+// issue stages the candidate (once), installs the grant and sends it.
+func (m *Machine) issue(ctx context.Context) (Event, error) {
+	s := m.slot
+	if s.phase == idle {
+		// A transient planning failure: plan again on the unchanged cut.
+		s.phase = planned
+		if err := m.plan(ctx); err != nil {
+			return m.deny(ctx, err)
+		}
+	}
+	if !s.staged {
+		digest, err := m.config.View.Stage(ctx, s.stage)
+		if err != nil {
+			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
+		}
+		s.digest, s.staged = digest, true
+	}
+	if err := m.install(ctx, s.grant, s.grantRaw); err != nil {
+		return Event{}, err
+	}
+	s.phase = granted
+	event := Event{Kind: Granted, Operation: s.request.Wire.Operation, Slot: s.stage.Slot, Grant: s.grant}
+	if err := m.config.Network.Grant(ctx, s.request.Launch, s.grantRaw); err != nil {
+		return event, fmt.Errorf("%s: send grant: %w", errPrefix, err)
+	}
+	return event, nil
+}
+
+// install records one own frame in retained frames and A's ledger.
+func (m *Machine) install(ctx context.Context, ref record.NormalRef, raw []byte) error {
+	if err := m.config.Frames.Retain(ref, raw); err != nil {
+		return fmt.Errorf("%s: retain own frame: %w", errPrefix, err)
+	}
+	if err := m.config.Ledger.Install(ctx, ref, raw); err != nil {
+		m.poisoned = true
+		return fmt.Errorf("%w: %v", ErrPoisoned, err)
+	}
+	return nil
+}
+
+func (m *Machine) find(operation fsapi.UUID) *admission.Lease {
+	for lease, r := range m.queued {
+		if r.Wire.Operation == operation {
+			return lease
+		}
+	}
+	return nil
+}
+
+// recipient returns M: B when O=A, otherwise A.
+func (m *Machine) recipient(origin record.UUID) record.Launch {
+	if origin == m.config.Authority.Sequencer.Node {
+		return m.config.Authority.OwnerPartner
+	}
+	return m.config.Authority.Sequencer
+}
+
+func reject(code fsapi.Errno, reason string) error {
+	return fmt.Errorf("%s: %s: %w", errPrefix, reason, code)
+}

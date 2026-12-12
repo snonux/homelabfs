@@ -144,8 +144,10 @@ Last updated 2026-12-12.
 - **The distributed filesystem core**: replication, multi-origin commit
   ordering, fencing, read coherence and crash failover are specified but not
   implemented. `internal/replication` holds only the pure delivery-obligation
-  derivation (`delivery`, R14) and `internal/recovery` is a reserved package
-  boundary; no node can serve cluster I/O yet.
+  derivation (`delivery`, R14), the evidence verifier (`verify`, R04), the
+  sequencer (`sequencer`, R05) and origin (`origin`, R06) state machines; `internal/recovery` is a reserved
+  package boundary; no node can serve cluster I/O yet.
+- **Sequencer (A) state machine (ry4/R05, 2026-12-12, code, sim-only)**: `internal/replication/sequencer` runs one closure's serial grants (fair admission queue → plan on the committed cut → install → grant → R04-verified selection → protected result → publish → next grant) with no timer that frees a slot and NO_EFFECT only from a durable DECLINE; unit traces cover append/append offsets 0/2, chmod-before-write denial, a paused-grant hole and DECLINE→NO_EFFECT; not wired into fsservice, normalnode or the daemon.
 - **Replication message schemas (ny4/R01, spec only, 2026-12-12)**: every handshake phase now has a named message. The missing requests, replies and session facts become `HFSNCTL` control bodies on transport tag 22. A makes its grant frame durable asynchronously (G-13). The codec exists since oy4/R02 (2026-12-12): `EncodeControl`/`DecodeControl` for all ten kinds with a Python-built literal vector, tag 22 and the runtime greeting in `transport/normal_codec.go`; no Endpoint, role or runtime uses them yet.
 - **R12 async-delivery spec addendum (yy4, 2026-12-12, spec only)**: the stream creator owns and sends each delivery obligation, verified durable copies may forward, replicas keep `replica-v3/` copies, a `NormalFrontier` frame is the receiver checkpoint (kept out of the owed set so delivery settles, and capped at 512 frames / 8 MiB per own-stream instance so origin frames keep the rest; review rounds 1–2), and gaps, duplicates and lag vectors are defined ([addendum](docs/spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)); R13–R16 implement it.
 - **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3; needs two new 3.1 kinds, a follow-up to R02); not implemented.
