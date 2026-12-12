@@ -69,6 +69,17 @@ func (l *Ledger) Durable() int { return l.flushed }
 // Installed reports how many frames are in RAM.
 func (l *Ledger) Installed() int { return len(l.refs) }
 
+// Frames returns owned copies of the installed frames in stream order; the
+// first Durable() of them are synced (a closure checkpoint capture reads
+// only those, RC22).
+func (l *Ledger) Frames() [][]byte {
+	out := make([][]byte, len(l.frames))
+	for i, f := range l.frames {
+		out[i] = slices.Clone(f)
+	}
+	return out
+}
+
 func (l *Ledger) installed(ref record.NormalRef) bool { return slices.Contains(l.refs, ref) }
 
 // nextFor allocates for memory.Stream: A's acceptances share A's stream.
