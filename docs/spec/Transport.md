@@ -178,7 +178,9 @@ fresh reporter evidence. No default permissive protocol implementation exists.
 
 ## Normal control carriage (R01 addendum)
 
-Status: specified by task `ny4`/R01 on 2026-12-12; not implemented (R02).
+Status: specified by task `ny4`/R01 on 2026-12-12. The representation is
+implemented by task `oy4`/R02 in `internal/transport/normal_codec.go`
+(`NormalControl`, `NormalGreeting`); no Endpoint negotiates or sends it.
 Decided under the owner's delegation; the owner may override. The 1.0 envelope,
 tags 1–21, the HELLO body and every existing golden are unchanged.
 
@@ -192,8 +194,19 @@ Tag 22 is gated by a capability feature. `HFSNCAP` with `features` = 1 stays the
 representation-only descriptor of the ez3 helpers. A runtime normal Endpoint
 requires `features` = 3 exactly (bit 0 is normal records, bit 1 is normal
 control). Any other value, or a peer without bit 1, fails before stream traffic.
-R02 defines how HELLO carries the descriptor. `SessionManifest` repeats the
-exact negotiated bytes so that READY binds them.
+`SessionManifest` repeats the exact negotiated bytes so that READY binds them.
+
+R02 fixes the carriage (decided 2026-12-12 under the owner's delegation; the
+owner may override). A runtime HELLO and HELLO_OK use the protocol 3.0 envelope
+on the control class with a 72-byte body: the 48-byte HELLO layout above with
+journal major 3 and minor 0, then the exact 24-byte `HFSNCAP` descriptor with
+`features` = 3. The limits must admit this 216-byte HELLO. The 1.0 HELLO body
+and its decoder are unchanged and reject journal 3.0. The codec helpers accept
+`features` 1 or 3 for the `HFSNREC` typed-frame seam; tag 22 and the runtime
+HELLO require 3. A tag 22 frame follows DATA's identity rules (session,
+destination incarnation and stream binding required), and the codec rejects a
+control header whose sender, receiver or session differs from the frame's
+source, destination (with incarnations) or session.
 
 The class is fixed by control kind, and any other class fails:
 

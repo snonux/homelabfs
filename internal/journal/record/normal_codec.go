@@ -299,3 +299,122 @@ func normalRecordContext(r NormalRecord) error {
 	}
 	return nil
 }
+
+const controlHeaderBytes = 128
+
+// EncodeControl returns one canonical transport-only HFSNCTL 3.0 body. It
+// checks representation only: no session, authority or READY state is proven.
+func EncodeControl(c NormalControl) ([]byte, error) {
+	kind := controlKind(c.Payload)
+	if kind == 0 {
+		return nil, &Error{Unsupported, "normal control payload type"}
+	}
+	header, err := marshal(c.Header)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := marshal(c.Payload)
+	if err != nil {
+		return nil, err
+	}
+	if err := controlContext(c); err != nil {
+		return nil, err
+	}
+	return normalEnvelope("HFSNCTL\x00", kind, append(header, payload...))
+}
+
+// DecodeControl validates one exact HFSNCTL 3.0 body and owns decoded slices.
+// It rejects HFSNREC creator records, and DecodeNormal rejects control bodies.
+func DecodeControl(data []byte) (NormalControl, error) {
+	var c NormalControl
+	kind, body, err := normalBody(data, "HFSNCTL\x00")
+	if err != nil {
+		return c, err
+	}
+	p := controlPayload(kind)
+	if p == nil {
+		return c, &Error{Unsupported, "normal control kind"}
+	}
+	if len(body) < controlHeaderBytes {
+		return c, failure("normal control header size")
+	}
+	if err := unmarshal(body[:controlHeaderBytes], &c.Header, false); err != nil {
+		return NormalControl{}, err
+	}
+	v := reflect.New(reflect.TypeOf(p))
+	if err := unmarshal(body[controlHeaderBytes:], v.Interface(), false); err != nil {
+		return NormalControl{}, err
+	}
+	c.Payload = v.Elem().Interface()
+	if err := controlContext(c); err != nil {
+		return NormalControl{}, err
+	}
+	return c, nil
+}
+
+func controlPayload(kind uint16) any {
+	switch kind {
+	case ControlManifestKind:
+		return SessionManifest{}
+	case ControlReadyKind:
+		return SessionReady{}
+	case ControlRequestKind:
+		return Request{}
+	case ControlRequestReplyKind:
+		return RequestReply{}
+	case ControlCancelKind:
+		return Cancel{}
+	case ControlCancelReplyKind:
+		return CancelReply{}
+	case ControlDurableKind:
+		return Durable{}
+	case ControlPublishedKind:
+		return Published{}
+	case ControlReadRequestKind:
+		return ReadRequest{}
+	case ControlReadReplyKind:
+		return ReadReply{}
+	}
+	return nil
+}
+
+func controlKind(payload any) uint16 {
+	for kind := ControlManifestKind; kind <= ControlReadReplyKind; kind++ {
+		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
+			return kind
+		}
+	}
+	return 0
+}
+
+// controlContext checks the body against its own header: who may originate it.
+func controlContext(c NormalControl) error {
+	h := c.Header
+	valid := true
+	switch p := c.Payload.(type) {
+	case Request:
+		valid = p.Origin.Origin == h.Sender.Node
+	case Durable:
+		valid = p.Stream.Origin == h.Sender.Node
+	case Published:
+		valid = p.Selected.Slot.Sequencer == h.Sender && p.Selected.Slot.Authority == h.Authority && p.Grant.Creator == h.Sender && p.Result.Stream.Origin == h.Receiver.Node
+	}
+	if !valid {
+		return failure("normal control sender/body binding")
+	}
+	return nil
+}
+
+// request walks a Request so its internal intent carries no selected
+// metadata: A selects it. Every other Intent rule still applies.
+func (w *wire) request(v reflect.Value) {
+	t := v.Type()
+	for i := 0; i < v.NumField(); i++ {
+		w.unselected = t.Field(i).Name == "Document"
+		w.value(v.Field(i), t.Field(i).Tag.Get("wire"))
+	}
+	w.unselected = false
+	if w.err == nil {
+		w.err = validate(v.Interface())
+	}
+}

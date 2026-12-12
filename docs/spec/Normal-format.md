@@ -232,7 +232,9 @@ Any missing/unknown version or feature fails. This is an indivisible future
 upgrade binding; no current Endpoint advertises, negotiates or installs it.
 The R01 addendum keeps `features` = 1 for these representation helpers and
 requires `features` = 3 for a runtime Endpoint
-([control bodies](#control-bodies-r01-addendum)).
+([control bodies](#control-bodies-r01-addendum)). Since R02 the transport codec
+helpers accept 1 or 3 for this typed-frame seam; tag 22 and the runtime HELLO
+require 3 ([Transport](Transport.md#normal-control-carriage-r01-addendum)).
 
 The opt-in normal transport representation uses the existing144-byte envelope
 field layout with protocol3.0 and exact normal creator bytes as its body.
@@ -250,7 +252,9 @@ noncanonical spellings. It is not emitted by the current admin1.0 server.
 
 ## Control bodies (R01 addendum)
 
-Status: specified by task `ny4`/R01 on 2026-12-12; not implemented (R02).
+Status: specified by task `ny4`/R01 on 2026-12-12. Representation codec
+implemented by task `oy4`/R02 (`EncodeControl`/`DecodeControl` in
+`internal/journal/record`); no runtime sends or acts on these bodies.
 Decided 2026-12-12 under the owner's delegation; the owner may override. The
 reasons and the phase mapping are in
 [Replication protocol](Replication-protocol.md#message-schema-addendum-r01-gaps-g-01-and-g-13).
@@ -296,6 +300,68 @@ The per-kind field rules:
   exist after an unknown crash.
 - `NormalFrontier` progress reports stay observations; they never stand in for
   `Durable`.
+
+**Encoding details fixed by R02** (narrowest canonical choice where the table
+left one open; decided 2026-12-12 under the owner's delegation, the owner may
+override). The header is 128 bytes and the kind tags are 1–10 in table order.
+
+- `ControlHeader`: `Sender.Node` differs from `Receiver.Node`.
+- `SessionManifest`: `Capability` is exactly the runtime descriptor (`features`
+  = 3), never the representation descriptor. `Visible` is no newer than
+  `Selected` (the `NormalFrontier` cut rule). `Unresolved` holds only grant refs
+  and `Retained` only acceptance refs. Ref sets sort by (stream, sequence).
+- `SessionReady`: `Local` differs from `Peer`. `CheckSessionReady(ready, local,
+  peer)` checks the "valid only when" rule against the exact manifest frames:
+  both hashes, the same authority, closure and session in opposite directions,
+  the sender's empty `Missing` and the peer's minimum credit offer.
+- `Request`: `Origin.Origin` equals `Sender.Node`. The document is walked with
+  every intent rule except the selected-afterimage requirement, and
+  `Internal.Intent.SelectedMetadata` must be empty. A class 1 document still
+  encodes, so that A can answer `UNSUPPORTED`.
+- `RequestReply`: `Code` is nonzero exactly for DENIED. `Grant` and
+  `Observation` are present exactly for BOUND, `Grant` is a grant ref and
+  `Observation.Grant` equals it. `Result` requires a terminal (state 3)
+  observation.
+- `CancelReply`: `Grant` is a grant ref.
+- `Durable`: `Last.Stream` equals `Stream`, `Last.Sequence` equals `Through`,
+  and `Stream.Origin` equals `Sender.Node`.
+- `Published`: `Grant` is a grant ref and `Result` a result ref. `Visible` is
+  the same authority and sequencer as `Selected` at an equal or later serial.
+  `Selected.Slot.Sequencer` and `Grant.Creator` equal `Sender`,
+  `Selected.Slot.Authority` equals the header `Authority`, and
+  `Result.Stream.Origin` equals `Receiver.Node`.
+- `ReadRequest` uses per kind: LOOKUP `Name`; READDIR `Cookie`; READ `Offset`
+  and a nonzero `Length`; ACCESS `Mask`; GETATTR and READLINK none. Every other
+  of these fields is zero or absent.
+- `ReadReply`: a nonzero `Code` leaves `Object`, `Attr`, `Entries`, `Data` and
+  `EOF` empty. `Entries` cookies strictly increase. The reply carries no read
+  kind, so `CheckReadReply(request, reply)` checks the rest against the exact
+  request: the same `Read`, opposite headers, `Cut` no older than `AtLeast`, and
+  on success LOOKUP `Object`+`Attr`; GETATTR `Attr`; READDIR `Entries`/`EOF`
+  with every cookie after the request cookie; READ `Data` no longer than
+  `Length` and `EOF`; ACCESS nothing; READLINK nonempty `Data`.
+
+These checks are representation only. They prove no installed authority, no
+authenticated session, no READY state and no sync.
+
+`internal/journal/record/testdata/normal3_control_durable.hex` is an
+independent 446-byte `Durable` literal built with Python `struct.pack` and a
+bitwise CRC32C, without the Go codec. SHA-256 is
+`38340798280955b502a04ac1306f52dddcba3c03ebb24819cfaded118bafc672`. It uses
+the `normal3_open` stream, authority bytes `a1`, closure 11, sender (5,8),
+receiver (9,10), session 12, `Through` 3 and a kind 4 `Last` with hash bytes
+`f1`:
+
+```python
+import struct
+u = lambda n: bytes([n]) * 16
+stream = u(1)+u(2)+u(3)+u(4)+struct.pack('>Q',7)+u(5)+u(6)
+header = bytes([0xa1])*32 + u(11) + u(5)+u(8) + u(9)+u(10) + u(12)
+last = stream+struct.pack('>Q',3)+u(5)+u(8)+struct.pack('>H',4)+bytes([0xf1])*32
+body = header+stream+struct.pack('>Q',3)+last
+frame = struct.pack('>8sHHHHII',b'HFSNCTL\0',3,0,7,0,28+len(body),len(body))+body
+# then the same bitwise CRC32C loop as the normal3_open generator
+```
 
 **Grant durability (G-13).** As decided in the protocol addendum, A builds and
 installs the grant frame in RAM before sending it, and appends it to its own

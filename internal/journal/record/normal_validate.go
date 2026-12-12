@@ -7,6 +7,12 @@ import (
 )
 
 func validateNormal(value any) error {
+	if valid, ok := validateControl(value); ok {
+		if !valid {
+			return failure("normal control field/state invariant")
+		}
+		return nil
+	}
 	valid := true
 	switch v := value.(type) {
 	case NormalRef:
@@ -231,6 +237,140 @@ func validateNormalRecovery(v NormalRecovery) error {
 		if !visit(result.Grant) || result.Result != nil && !visit(*result.Result) {
 			return failure("normal recovery missing result graph")
 		}
+	}
+	return nil
+}
+
+// runtimeCapability is the exact negotiated HFSNCAP with normal records and
+// normal control (features 3). SessionManifest binds exactly these bytes.
+var runtimeCapability = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 3}
+
+// validateControl reports whether value is a control body type and, if so,
+// whether its context-free field rules hold. Unused fields are zero/absent.
+func validateControl(value any) (valid, ok bool) {
+	switch v := value.(type) {
+	case ControlHeader:
+		return v.Sender.Node != v.Receiver.Node, true
+	case SessionManifest:
+		valid = v.Capability == runtimeCapability && cutBefore(v.Visible, v.Selected)
+		return valid && refKinds(v.Unresolved, NormalGrantKind) && refKinds(v.Retained, NormalAcceptanceKind), true
+	case SessionReady:
+		return v.Local != v.Peer, true
+	case RequestReply:
+		return validRequestReply(v), true
+	case CancelReply:
+		return (v.State == 2) == (v.Grant != nil) && (v.Grant == nil || v.Grant.Kind == NormalGrantKind), true
+	case Durable:
+		return v.Last.Stream == v.Stream && v.Last.Sequence == v.Through, true
+	case Published:
+		return v.Grant.Kind == NormalGrantKind && v.Result.Kind == NormalResultKind && cutBefore(&v.Selected, &v.Visible), true
+	case ReadRequest:
+		return validReadRequest(v), true
+	case ReadReply:
+		return v.Code == 0 || v.Object == nil && v.Attr == nil && len(v.Entries) == 0 && len(v.Data) == 0 && !v.EOF, true
+	}
+	return false, false
+}
+
+func refKinds(refs []NormalRef, kind uint16) bool {
+	for _, ref := range refs {
+		if ref.Kind != kind {
+			return false
+		}
+	}
+	return true
+}
+
+// validRequestReply: Code only for DENIED (and required there); Grant and
+// Observation exactly for BOUND; Result only for a BOUND terminal observation.
+func validRequestReply(v RequestReply) bool {
+	bound := v.State == 3
+	valid := (v.Code != 0) == (v.State == 2) && (v.Grant != nil) == bound && (v.Observation != nil) == bound
+	if bound {
+		valid = valid && v.Grant.Kind == NormalGrantKind && v.Observation.Grant == *v.Grant
+	}
+	return valid && (v.Result == nil || bound && v.Observation.State == 3)
+}
+
+// validReadRequest: LOOKUP uses Name, READDIR Cookie, READ Offset and a
+// nonzero Length, ACCESS Mask; GETATTR and READLINK use none of them.
+func validReadRequest(v ReadRequest) bool {
+	name, offset, length, cookie, mask := v.Name != nil, v.Offset != 0, v.Length != 0, v.Cookie != 0, v.Mask != 0
+	switch v.Kind {
+	case 1:
+		return name && !offset && !length && !cookie && !mask
+	case 3:
+		return !name && !offset && !length && !mask
+	case 4:
+		return !name && length && !cookie && !mask
+	case 5:
+		return !name && !offset && !length && !cookie
+	}
+	return !name && !offset && !length && !cookie && !mask
+}
+
+// CheckSessionReady verifies that ready names the exact local and peer
+// manifest frames, that they belong to the same session in opposite
+// directions, that the sender misses nothing and that the peer offered at
+// least one complete grant cycle of credit. It does not install READY.
+func CheckSessionReady(ready NormalControl, local, peer []byte) error {
+	r, ok := ready.Payload.(SessionReady)
+	if !ok || r.Local != sha256.Sum256(local) || r.Peer != sha256.Sum256(peer) {
+		return failure("session ready manifest hashes")
+	}
+	l, err := DecodeControl(local)
+	if err != nil {
+		return err
+	}
+	p, err := DecodeControl(peer)
+	if err != nil {
+		return err
+	}
+	lm, lok := l.Payload.(SessionManifest)
+	pm, pok := p.Payload.(SessionManifest)
+	if !lok || !pok || l.Header != ready.Header || !reversedHeaders(l.Header, p.Header) {
+		return failure("session ready manifest binding")
+	}
+	if len(lm.Missing) != 0 || pm.CreditMessages < 1 || pm.CreditOperations < 1 || pm.CreditBytes < MaxFrame {
+		return failure("session ready missing dependencies or credit")
+	}
+	return nil
+}
+
+func reversedHeaders(a, b ControlHeader) bool {
+	return a.Authority == b.Authority && a.Closure == b.Closure && a.Session == b.Session && a.Sender == b.Receiver && a.Receiver == b.Sender
+}
+
+// CheckReadReply verifies a reply against the exact request it answers: the
+// read ID, reversed session headers, a cut no older than AtLeast, and the
+// per-kind reply fields. It does not prove the cut was ever visible at A.
+func CheckReadReply(request, reply NormalControl) error {
+	q, qok := request.Payload.(ReadRequest)
+	p, pok := reply.Payload.(ReadReply)
+	if !qok || !pok || q.Read != p.Read || !reversedHeaders(request.Header, reply.Header) || !cutBefore(q.AtLeast, &p.Cut) {
+		return failure("read reply binding")
+	}
+	if p.Code != 0 {
+		return nil
+	}
+	object, attr, entries, data := p.Object != nil, p.Attr != nil, len(p.Entries) != 0, len(p.Data) != 0
+	valid := false
+	switch q.Kind {
+	case 1:
+		valid = object && attr && !entries && !data && !p.EOF
+	case 2:
+		valid = !object && attr && !entries && !data && !p.EOF
+	case 3:
+		valid = !object && !attr && !data && (!entries || p.Entries[0].Cookie > q.Cookie)
+	case 4:
+		valid = !object && !attr && !entries && len(p.Data) <= int(q.Length)
+	case 5:
+		valid = !object && !attr && !entries && !data && !p.EOF
+	case 6:
+		valid = !object && !attr && !entries && data && !p.EOF
+	}
+	if !valid {
+		return failure("read reply fields for request kind")
 	}
 	return nil
 }
