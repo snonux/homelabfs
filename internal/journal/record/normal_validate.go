@@ -18,33 +18,15 @@ func validateNormal(value any) error {
 	case NormalRef:
 		valid = v.Creator.Node == v.Stream.Origin
 	case NormalAuthority:
-		valid = v.Sequencer.Node != v.OwnerPartner.Node && contains(v.Admitted, v.Sequencer.Node) && contains(v.Admitted, v.OwnerPartner.Node)
-		for _, volume := range v.Volumes {
-			valid = valid && contains(volume.Replicas, v.Sequencer.Node) && contains(volume.Replicas, v.OwnerPartner.Node)
-			for _, node := range volume.Replicas {
-				valid = valid && contains(v.Admitted, node)
-			}
-		}
+		valid = validNormalAuthority(v)
 	case SelectedRef:
 		valid = v.Certificate.Kind == NormalSelectionKind && v.Certificate.Creator == v.Slot.Sequencer
 	case NormalGrant:
 		return validateNormalGrant(v)
 	case OriginChoice:
-		valid = v.Grant.Kind == NormalGrantKind && (v.Choice == 1) == (v.Prepared != nil)
-		if v.Prepared != nil {
-			valid = valid && v.Prepared.Kind == NormalAcceptanceKind
-		}
+		valid = v.Grant.Kind == NormalGrantKind && (v.Choice == 1) == (v.Prepared != nil) && (v.Prepared == nil || v.Prepared.Kind == NormalAcceptanceKind)
 	case MemoryAcceptance:
-		valid = v.Grant.Kind == NormalGrantKind && v.Recipient.Node != v.Origin.Origin
-		if v.Phase == 1 {
-			valid = valid && v.Target == v.Grant && v.DurableThrough == 0
-		}
-		if v.Phase == 2 {
-			valid = valid && v.Target.Kind == NormalChoiceKind && v.Target.Stream == v.Origin && v.DurableThrough >= v.Target.Sequence
-		}
-		if v.Phase == 3 {
-			valid = valid && v.Target.Kind == NormalResultKind && v.Target.Stream == v.Origin && v.DurableThrough >= v.Target.Sequence
-		}
+		valid = validMemoryAcceptance(v)
 	case SlotSelection:
 		valid = v.Grant.Kind == NormalGrantKind && v.Choice.Kind == NormalChoiceKind && v.Acceptance.Kind == NormalAcceptanceKind && validPredecessor(v.Slot, v.Predecessor)
 	case NormalResult:
@@ -52,32 +34,11 @@ func validateNormal(value any) error {
 	case SourceCoverage:
 		valid = v.Stream == v.Last.Stream && v.Through == v.Last.Sequence
 	case NormalFrontier:
-		valid = v.Durable <= v.Received && cutBefore(v.Visible, v.Selected) && cutBefore(v.Installed, v.Selected) && cutBefore(v.Checkpoint, v.Installed)
-		for _, source := range v.Sources {
-			valid = valid && source.Stream == v.Stream
-		}
-		for _, ref := range v.Acceptances {
-			valid = valid && ref.Kind == NormalAcceptanceKind
-		}
+		valid = validNormalFrontier(v)
 	case ResultObservation:
-		valid = v.Grant.Kind == NormalGrantKind && (v.State == 3) == (v.Result != nil)
-		if v.Result != nil {
-			valid = valid && v.Result.Kind == NormalResultKind
-		}
+		valid = v.Grant.Kind == NormalGrantKind && (v.State == 3) == (v.Result != nil) && (v.Result == nil || v.Result.Kind == NormalResultKind)
 	case OriginCloseReport:
-		valid = (!v.Continuity || !v.LostRAM) && v.Reporter.Node == v.Origin.Node
-		if v.State == 1 {
-			valid = valid && !v.Continuity
-		}
-		if v.State == 2 {
-			valid = valid && len(v.Unresolved)+len(v.Frontiers)+len(v.Retained)+len(v.Obligations) == 0
-		}
-		for _, f := range v.Frontiers {
-			valid = valid && f.Stream.Origin == v.Origin.Node
-		}
-		for _, ref := range v.Unresolved {
-			valid = valid && ref.Kind == NormalGrantKind
-		}
+		valid = validCloseReport(v)
 	case ReportEquivalent:
 		valid = v.Report == nil || v.Report.Kind == NormalCloseKind && v.Report.Creator.Node == v.Missing.Node
 	case NormalRecovery:
@@ -93,6 +54,53 @@ func validateNormal(value any) error {
 		return failure("normal 3.0 identity/role/order invariant")
 	}
 	return nil
+}
+
+func validNormalAuthority(v NormalAuthority) bool {
+	valid := v.Sequencer.Node != v.OwnerPartner.Node && contains(v.Admitted, v.Sequencer.Node) && contains(v.Admitted, v.OwnerPartner.Node)
+	for _, volume := range v.Volumes {
+		valid = valid && contains(volume.Replicas, v.Sequencer.Node) && contains(volume.Replicas, v.OwnerPartner.Node)
+		for _, node := range volume.Replicas {
+			valid = valid && contains(v.Admitted, node)
+		}
+	}
+	return valid
+}
+
+func validMemoryAcceptance(v MemoryAcceptance) bool {
+	valid := v.Grant.Kind == NormalGrantKind && v.Recipient.Node != v.Origin.Origin
+	if v.Phase == 1 {
+		valid = valid && v.Target == v.Grant && v.DurableThrough == 0
+	}
+	if v.Phase == 2 {
+		valid = valid && v.Target.Kind == NormalChoiceKind && v.Target.Stream == v.Origin && v.DurableThrough >= v.Target.Sequence
+	}
+	if v.Phase == 3 {
+		valid = valid && v.Target.Kind == NormalResultKind && v.Target.Stream == v.Origin && v.DurableThrough >= v.Target.Sequence
+	}
+	return valid
+}
+
+func validNormalFrontier(v NormalFrontier) bool {
+	valid := v.Durable <= v.Received && cutBefore(v.Visible, v.Selected) && cutBefore(v.Installed, v.Selected) && cutBefore(v.Checkpoint, v.Installed)
+	for _, source := range v.Sources {
+		valid = valid && source.Stream == v.Stream
+	}
+	return valid && refKinds(v.Acceptances, NormalAcceptanceKind)
+}
+
+func validCloseReport(v OriginCloseReport) bool {
+	valid := (!v.Continuity || !v.LostRAM) && v.Reporter.Node == v.Origin.Node
+	if v.State == 1 {
+		valid = valid && !v.Continuity
+	}
+	if v.State == 2 {
+		valid = valid && len(v.Unresolved)+len(v.Frontiers)+len(v.Retained)+len(v.Obligations) == 0
+	}
+	for _, f := range v.Frontiers {
+		valid = valid && f.Stream.Origin == v.Origin.Node
+	}
+	return valid && refKinds(v.Unresolved, NormalGrantKind)
 }
 
 func validateNormalGrant(v NormalGrant) error {
@@ -261,7 +269,8 @@ func validateControl(value any) (valid, ok bool) {
 	case CancelReply:
 		return (v.State == 2) == (v.Grant != nil) && (v.Grant == nil || v.Grant.Kind == NormalGrantKind), true
 	case Durable:
-		return v.Last.Stream == v.Stream && v.Last.Sequence == v.Through, true
+		// Last.Creator.Node == Stream.Origin restates the NormalRef rule here.
+		return v.Last.Stream == v.Stream && v.Last.Sequence == v.Through && v.Last.Creator.Node == v.Stream.Origin, true
 	case Published:
 		return v.Grant.Kind == NormalGrantKind && v.Result.Kind == NormalResultKind && cutBefore(&v.Selected, &v.Visible), true
 	case ReadRequest:
