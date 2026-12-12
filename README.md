@@ -14,6 +14,14 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 Last updated 2026-12-12.
 
+**Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
+R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,
+R17), the normal3 control and lifetime codecs (R02, R02b), the OriginSource
+rollover, cursor and torn-tail repair (R13, R18), and the role machines and
+harness in `internal/replication` and `internal/recovery` (R03–R09, R14–R16,
+R19). They are Go and sim tests only; nothing is wired into fsservice or the
+daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
+
 **Implemented and under test**
 
 - **Local single-node Go core**: shared filesystem types and lifetime primitives,
