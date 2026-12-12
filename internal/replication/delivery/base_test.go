@@ -170,3 +170,44 @@ func TestSurveyLeavesOtherStatesAndNilSurveyAlone(t *testing.T) {
 		t.Fatalf("no survey must not derive UNAVAILABLE: %+v", l)
 	}
 }
+
+// Two bases at one First with different hashes cannot both be right: the
+// checkpoint at First-1 is kept unverified (BEHIND), in either input order.
+func TestTiedBasesWithDifferentHashesAreUnverified(t *testing.T) {
+	good := ref(sO, 4, lifeO, record.NormalChoiceKind)
+	other := good
+	other.SHA256[9] = 0xEE
+	for _, last := range []record.NormalRef{good, other} {
+		in := trimmedInput(checkpoint(lifeR1, 1, sO, 4, last))
+		in.Bases = append(in.Bases, Base{Holder: lifeR2, Stream: sO, First: 5, LastHash: other.SHA256})
+		for range 2 {
+			if l := lagFor(t, Derive(in), lifeR1, sO); l.State != StateBehind || l.Through != 4 {
+				t.Fatalf("tied bases: %+v", l)
+			}
+			slices.Reverse(in.Bases)
+		}
+	}
+}
+
+// If every retained frame above the base is a receiver checkpoint, the owed
+// tail is at least First-1: the released prefix was owed, so no replica reads
+// CURRENT without a checkpoint that reaches it and matches the anchor hash.
+func TestOwedTailNeverBelowBase(t *testing.T) {
+	var frames []Frame
+	for n := uint64(5); n <= 8; n++ {
+		frames = append(frames, frame(sO, n, lifeO, record.NormalFrontierKind))
+	}
+	h4 := ref(sO, 4, lifeO, record.NormalChoiceKind)
+	in := Input{Volume: volV, Replicas: []record.Launch{lifeR1, lifeR2, lifeR3}, Frames: frames,
+		Bases: []Base{{Holder: lifeO, Stream: sO, First: 5, LastHash: h4.SHA256}}}
+	at4 := checkpoint(lifeR1, 1, sO, 4, h4)
+	at2 := checkpoint(lifeR2, 1, sO, 2, ref(sO, 2, lifeO, record.NormalFragmentKind))
+	in.Checkpoints = []Checkpoint{at4, at2}
+	in.Frames = append(in.Frames, Frame{Ref: at4.Frame, Bytes: 100}, Frame{Ref: at2.Frame, Bytes: 100})
+	d := Derive(in)
+	for r, want := range map[record.Launch]State{lifeR1: StateCurrent, lifeR2: StateBehind, lifeR3: StateUnknown} {
+		if l := lagFor(t, d, r, sO); l.State != want || l.OwedTail != 4 {
+			t.Fatalf("replica %x: %+v, want %v with owed tail 4", r.Node[0], l, want)
+		}
+	}
+}

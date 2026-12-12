@@ -390,22 +390,16 @@ func (s *inventory) finish() []Conflict {
 	return conflicts
 }
 
-// ownedKind reports a defined record kind that may sit in an origin stream:
-// normal 3.0 (1-13), 3.1 lifetime (14-15) and the RC05 release and policy
-// kinds (32-33), which are owed like any other non-checkpoint frame (D8).
-func ownedKind(k uint16) bool {
-	return k >= record.NormalOpen && k <= record.NormalLifetimeSealKind ||
-		k == record.NormalSourceReleaseKind || k == record.NormalReplicaPolicyKind
-}
-
 func frameProblem(volume record.UUID, r record.NormalRef) string {
 	switch {
 	case r.Stream.Volume != volume:
 		return "frame belongs to another volume"
 	case r.Sequence == 0:
 		return "frame sequence is zero"
-	case !ownedKind(r.Kind):
-		return "frame kind outside normal 3.0-3.2"
+	case !record.KnownNormalKind(r.Kind):
+		// Every defined kind is owed like any other non-checkpoint frame,
+		// the RC05 release and policy kinds included (D8).
+		return "frame kind is not a defined normal record kind"
 	case r.Creator.Node != r.Stream.Origin:
 		return "frame creator is not the stream origin"
 	}

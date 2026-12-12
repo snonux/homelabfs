@@ -20,6 +20,12 @@ package delivery
 //     byte-checked: it is kept unverified, so its lag reads BEHIND (or
 //     UNAVAILABLE through the survey), never CONFLICT. Keeping it only lowers
 //     the replica's floor, which retains more.
+//   - The owed tail is at least First-1. The released prefix was owed (only
+//     receiver checkpoints are not, and a release frame normally sits in the
+//     creator's own suffix), so even when every retained frame above the base
+//     is a checkpoint no replica reads CURRENT without a checkpoint at
+//     First-1 or later; at First-1 that checkpoint is hash-checked. Counting
+//     First-1 as owed when it was in fact a checkpoint only overstates lag.
 //   - The owed set is unchanged (D1): a replica behind the base is still owed
 //     every frame after its checkpoint; who can serve it is the survey's
 //     question, and staging (RC21) is the only way past a RELEASED need.
@@ -65,7 +71,8 @@ const (
 )
 
 // applyBases records each stream's retained base: the highest valid First,
-// with its LastHash (zeroed when two bases at that First disagree).
+// with its LastHash (zeroed when two bases at that First disagree), and
+// raises the owed tail to at least First-1.
 func applyBases(in Input, byStream map[record.OriginStream]*inventory, d *Derivation) {
 	for _, b := range in.Bases {
 		if reason := baseProblem(in.Volume, b); reason != "" {
@@ -82,6 +89,9 @@ func applyBases(in Input, byStream map[record.OriginStream]*inventory, d *Deriva
 		case b.First == s.base && b.LastHash != s.baseHash:
 			s.baseHash = [sha256.Size]byte{}
 		}
+	}
+	for _, s := range byStream {
+		s.owedTail = max(s.owedTail, s.base-1)
 	}
 }
 

@@ -151,6 +151,9 @@ func (t *trim) findRemnant(ctx context.Context, l listing, reported []segment.Or
 		}
 	}
 	for seq := range l.frames {
+		if seq >= lowFirst && len(reported) == 0 {
+			return fmt.Errorf("%w: frame %d above an anchor with no retained instance", ErrStale, seq)
+		}
 		if seq >= lowFirst {
 			continue
 		}

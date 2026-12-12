@@ -331,11 +331,19 @@ least f-1.
   highest `First` among them: gaps below it are released, not holes. A
   checkpoint at `First-1` is checked against `LastHash`; one further below (or a
   zero `LastHash`, as RESYNC) is kept unverified, so it reads BEHIND or
-  UNAVAILABLE, never CONFLICT, and only lowers that replica's floor. The owed
-  set is unchanged. `SourceRelease` and `ReplicaPolicy` frames (kinds 32, 33)
-  are owed like any other non-checkpoint frame (Derive used to reject them).
+  UNAVAILABLE, never CONFLICT, and only lowers that replica's floor. Two bases
+  at the same `First` with different hashes leave the checkpoint at `First-1`
+  unverified. The owed set is unchanged, and the owed tail is at least
+  `First-1` (review sz4 round 1): if every retained frame above the base is a
+  receiver checkpoint, no replica reads CURRENT without a checkpoint that
+  reaches `First-1`, and that one is hash-checked. Every defined record kind
+  (`record.KnownNormalKind`, so `SourceRelease` and `ReplicaPolicy` included)
+  is owed like any other non-checkpoint frame (Derive used to reject kinds
+  above 13).
 - *Survey and sender.* `delivery.Input.Survey` is the D9 holder survey; nil
-  derives no UNAVAILABLE. The sender scans a held source from its anchor, passes
+  derives no UNAVAILABLE. `delivery.Holder` has no `Last`: the D9 rule needs
+  only `Anchor`, `Through` and `Reachable`, and the survey never discharges,
+  so a holder's last ref would be carried without being checked. The sender scans a held source from its anchor, passes
   its base to Derive, passes no survey (it sees only its own holdings) and
   reports an obligation whose next frame lies below its base as `Released`
   without sending; a trim of a held source needs the source reopened and a new

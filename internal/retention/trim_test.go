@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,11 +31,12 @@ var (
 // fakeLeases hands out fresh leases with one configurable grant and counts
 // the leases still held.
 type fakeLeases struct {
-	next   byte
-	held   int
-	floors []record.CategoryFloor
-	cover  uint64
-	stream *record.OriginStream // nil: the trim stream
+	next       byte
+	held       int
+	floors     []record.CategoryFloor
+	cover      uint64
+	stream     *record.OriginStream // nil: the trim stream
+	checkpoint *record.Hash         // nil: trimCP
 }
 
 type fakeLease struct {
@@ -50,7 +52,11 @@ func (f *fakeLeases) Acquire(context.Context, record.UUID) (Lease, error) {
 	if f.stream != nil {
 		s = *f.stream
 	}
-	g := Grant{Lease: uid(0x90 + f.next), Authority: sha256.Sum256([]byte("authority")), Checkpoint: trimCP,
+	cp := trimCP
+	if f.checkpoint != nil {
+		cp = *f.checkpoint
+	}
+	g := Grant{Lease: uid(0x90 + f.next), Authority: sha256.Sum256([]byte("authority")), Checkpoint: cp,
 		Streams: []StreamGrant{{Stream: s, Checkpoint: f.cover, Floors: slices.Clone(f.floors)}}}
 	return &fakeLease{l: f, g: g}, nil
 }
@@ -395,32 +401,40 @@ func TestTrimSecondReleaseWritesHigherAnchor(t *testing.T) {
 
 // faultFS fails every mutating step once left reaches zero: exclusive
 // creates, file syncs, unlinks and directory syncs. left < 0 never fails.
+// Every step it lets through is recorded in ops as "create <path>",
+// "sync <path>", "unlink <path>" or "syncdir <dir>".
 type faultFS struct {
 	segment.Backend
 	left *int
+	ops  *[]string
 }
 
 type faultFile struct {
 	vfs.File
-	left *int
+	b    faultFS
+	name string
 }
 
 var errInjected = errors.New("injected crash")
 
-func step(left *int) error {
-	if *left < 0 {
-		return nil
-	}
-	if *left == 0 {
+func newFaultFS(b segment.Backend, left int) faultFS {
+	return faultFS{Backend: b, left: &left, ops: &[]string{}}
+}
+
+func (b faultFS) step(op string) error {
+	if *b.left == 0 {
 		return errInjected
 	}
-	*left--
+	if *b.left > 0 {
+		*b.left--
+	}
+	*b.ops = append(*b.ops, op)
 	return nil
 }
 
 func (b faultFS) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
 	if flag&os.O_CREATE != 0 {
-		if err := step(b.left); err != nil {
+		if err := b.step("create " + name); err != nil {
 			return nil, err
 		}
 	}
@@ -428,30 +442,115 @@ func (b faultFS) Open(ctx context.Context, name string, flag int, perm fs.FileMo
 	if err != nil {
 		return nil, err
 	}
-	return faultFile{File: f, left: b.left}, nil
+	return faultFile{File: f, b: b, name: name}, nil
 }
 
 func (f faultFile) Stat(ctx context.Context) (vfs.Info, error) { return f.File.(vfs.Statter).Stat(ctx) }
 
 func (f faultFile) Sync(ctx context.Context) error {
-	if err := step(f.left); err != nil {
+	if err := f.b.step("sync " + f.name); err != nil {
 		return err
 	}
 	return f.File.Sync(ctx)
 }
 
 func (b faultFS) Unlink(ctx context.Context, name string) error {
-	if err := step(b.left); err != nil {
+	if err := b.step("unlink " + name); err != nil {
 		return err
 	}
 	return b.Backend.Unlink(ctx, name)
 }
 
 func (b faultFS) SyncDir(ctx context.Context, name string) error {
-	if err := step(b.left); err != nil {
+	if err := b.step("syncdir " + name); err != nil {
 		return err
 	}
 	return b.Backend.SyncDir(ctx, name)
+}
+
+// TestTrimExactOperationOrder pins the decided order operation by operation
+// (Checkpoints.md E2 trim order and RC18 per-instance unlink order): release
+// frame, intent, anchor, then per instance ascending: its frames, directory
+// sync, its seal, directory sync. Nothing else is written or unlinked.
+func TestTrimExactOperationOrder(t *testing.T) {
+	f := newTrimFixture(t, vfs.Lose)
+	rec := newFaultFS(f.sim, -1)
+	f.src = f.open(rec)
+	*rec.ops = nil
+	if _, err := Trim(f.ctx, f.config(rec)); err != nil {
+		t.Fatal(err)
+	}
+	d := segment.OriginDirectory(trimStream)
+	intent := trimIntentDir + "/reclaim-" + uid(0x91).String()
+	want := []string{
+		"create " + d + "/" + segmentFrameName(9), "sync " + d + "/" + segmentFrameName(9), "syncdir " + d,
+		"create " + intent, "sync " + intent, "syncdir " + trimIntentDir,
+		"create " + d + "/" + segment.OriginAnchorName(2), "sync " + d + "/" + segment.OriginAnchorName(2), "syncdir " + d,
+	}
+	for i := uint64(0); i < 2; i++ {
+		for n := 3*i + 1; n <= 3*i+3; n++ {
+			want = append(want, "unlink "+d+"/"+segmentFrameName(n))
+		}
+		want = append(want, "syncdir "+d, "unlink "+d+"/"+segmentSealName(i), "syncdir "+d)
+	}
+	if !slices.Equal(*rec.ops, want) {
+		t.Fatalf("operations\n got  %q\n want %q", *rec.ops, want)
+	}
+}
+
+// checkUnlinkOrder checks one trim attempt's operations against the decided
+// order, for attempts that may start from a crash remnant or stop early:
+// intent before anchor before any unlink; a directory sync immediately
+// before and after every seal unlink; no frame unlinked after the seal of its
+// own or a later instance, and no seal unlinked after a frame of a later
+// instance (instances go strictly one after another). Fixture instances hold three frames: frame n is in
+// instance (n-1)/3.
+func checkUnlinkOrder(t *testing.T, ops []string) {
+	t.Helper()
+	dir := segment.OriginDirectory(trimStream)
+	sync, sealPrefix, framePrefix := "syncdir "+dir, "unlink "+dir+"/x", "unlink "+dir+"/s"
+	intentAt, anchorAt, firstUnlink, maxSeal, maxFrame := -1, -1, -1, int64(-1), int64(-1)
+	for i, op := range ops {
+		switch {
+		case strings.HasPrefix(op, "create "+trimIntentDir+"/reclaim-"):
+			intentAt = i
+		case strings.HasPrefix(op, "create "+dir+"/a"):
+			anchorAt = i
+		case strings.HasPrefix(op, sealPrefix):
+			idx := orderNumber(t, op, sealPrefix)
+			if i == 0 || ops[i-1] != sync || i+1 < len(ops) && ops[i+1] != sync {
+				t.Fatalf("seal %d unlink without a directory sync right before and after: %q", idx, ops)
+			}
+			if int64(idx) < maxFrame {
+				t.Fatalf("seal %d unlinked after a frame of a later instance: %q", idx, ops)
+			}
+			maxSeal = max(maxSeal, int64(idx))
+		case strings.HasPrefix(op, framePrefix):
+			seq := orderNumber(t, op, framePrefix)
+			if int64((seq-1)/3) <= maxSeal {
+				t.Fatalf("frame %d unlinked after the seal of its own or a later instance: %q", seq, ops)
+			}
+			maxFrame = max(maxFrame, int64((seq-1)/3))
+		}
+		if strings.HasPrefix(op, "unlink ") && firstUnlink < 0 {
+			firstUnlink = i
+		}
+	}
+	if anchorAt >= 0 && (intentAt < 0 || intentAt > anchorAt) {
+		t.Fatalf("anchor before intent: %q", ops)
+	}
+	if firstUnlink >= 0 && (intentAt < 0 || intentAt > firstUnlink || anchorAt > firstUnlink) {
+		t.Fatalf("unlink before intent or anchor: %q", ops)
+	}
+}
+
+func orderNumber(t *testing.T, op, prefix string) uint64 {
+	t.Helper()
+	n, err := strconv.ParseUint(op[len(prefix):len(prefix)+20], 10, 64)
+	if err != nil {
+		t.Fatalf("operation %q: %v", op, err)
+	}
+	return n
 }
 
 // TestTrimCrashAtEveryBoundary crashes the trim before every mutating step
@@ -459,18 +558,19 @@ func (b faultFS) SyncDir(ctx context.Context, name string) error {
 // sync) under each data-loss mode, and with unsynced namespace changes kept
 // (so any subset of an instance's unsynced unlinks survives). After every
 // crash the stream reopens, and a retry under a fresh lease converges on one
-// release frame and one anchor.
+// release frame and one anchor. Both the crashed attempt and the retry are
+// checked against the decided operation order.
 func TestTrimCrashAtEveryBoundary(t *testing.T) {
 	type loss struct{ data, namespace vfs.LossMode }
 	for _, mode := range []loss{{vfs.Lose, vfs.Lose}, {vfs.Keep, vfs.Lose}, {vfs.Tear, vfs.Lose}, {vfs.Keep, vfs.Keep}} {
 		boundaries := 0
 		for k := 0; ; k++ {
 			f := newTrimFixtureNS(t, mode.data, mode.namespace)
-			left := -1
-			faulty := faultFS{Backend: f.sim, left: &left}
+			faulty := newFaultFS(f.sim, -1)
 			f.src = f.open(faulty)
-			left = k
+			*faulty.left, *faulty.ops = k, nil
 			_, err := Trim(f.ctx, f.config(faulty))
+			checkUnlinkOrder(t, *faulty.ops)
 			if err == nil {
 				f.wantTrimmed()
 				break
@@ -480,13 +580,16 @@ func TestTrimCrashAtEveryBoundary(t *testing.T) {
 			}
 			boundaries++
 			f.sim.Crash()
-			f.src = f.open(f.sim) // every crash point must reopen
+			retry := newFaultFS(f.sim, -1)
+			f.src = f.open(retry) // every crash point must reopen
 			if f.leases.held != 0 {
 				t.Fatalf("mode %v step %d: crashed trim kept its lease", mode, k)
 			}
-			if _, err := f.trim(); err != nil {
+			*retry.ops = nil
+			if _, err := Trim(f.ctx, f.config(retry)); err != nil {
 				t.Fatalf("mode %v step %d: retry: %v", mode, k, err)
 			}
+			checkUnlinkOrder(t, *retry.ops)
 			f.sim.Crash()
 			f.wantTrimmed()
 		}
