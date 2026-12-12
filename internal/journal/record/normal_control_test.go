@@ -44,6 +44,44 @@ func (f controlFixture) request() Request {
 	return Request{Operation: f.g.Operation, Origin: f.g.Origin, Document: d, Credentials: f.g.Credentials}
 }
 
+// foreignResult is a result ref in a third node's stream, not O's.
+func (f controlFixture) foreignResult() NormalRef {
+	r := f.result
+	r.Stream.Origin, r.Creator = fixtureUUID(0x88), Launch{fixtureUUID(0x88), fixtureUUID(0x89)}
+	return r
+}
+
+// otherAuthority is the A->O header under a different installed authority.
+func (f controlFixture) otherAuthority() ControlHeader {
+	h := f.ao
+	h.Authority = sha256.Sum256([]byte("other authority"))
+	return h
+}
+
+// staleGrant is a grant ref created by an earlier incarnation of A's node.
+func (f controlFixture) staleGrant() NormalRef {
+	g := f.grant
+	g.Creator.Incarnation = fixtureUUID(0x56)
+	return g
+}
+
+// foreignCreator is a ref whose creator node is not its stream origin.
+func (f controlFixture) foreignCreator() NormalRef {
+	r := f.result
+	r.Creator = f.g.Authority.Sequencer
+	return r
+}
+
+func (f controlFixture) crossHomeCreate() Request {
+	q := f.request()
+	internal := *q.Document.Internal
+	object := fixtureObject()
+	object.Home = fixtureUUID(0x99)
+	internal.Intent = Intent{Kind: 1, Arguments: Create{Parent: fixtureParent(), Name: "x", Object: object, RequestedMode: 0644}}
+	q.Document.Internal = &internal
+	return q
+}
+
 func (f controlFixture) manifest() SessionManifest {
 	return SessionManifest{Capability: f.capability, Roles: 1 | 16, Selected: &f.selected, Visible: &f.visible, Unresolved: []NormalRef{f.grant}, Retained: []NormalRef{}, CreditMessages: 4, CreditBytes: MaxFrame, CreditOperations: 1}
 }
@@ -51,6 +89,13 @@ func (f controlFixture) manifest() SessionManifest {
 func (f controlFixture) read() ReadRequest {
 	name := "file"
 	return ReadRequest{Read: fixtureUUID(0xd0), Volume: f.g.Origin.Volume, View: fixtureUUID(0x88), Credentials: f.g.Credentials, Kind: 1, Object: fixtureParent(), Name: &name, AtLeast: &f.selected}
+}
+
+// kindRead is a valid request of a kind that uses no optional field.
+func (f controlFixture) kindRead(kind uint16) ReadRequest {
+	v := f.read()
+	v.Kind, v.Name = kind, nil
+	return v
 }
 
 func (f controlFixture) all() []NormalControl {
@@ -102,6 +147,23 @@ func TestControlRoundTripEveryKind(t *testing.T) {
 	}
 	if _, err := EncodeControl(NormalControl{f.oa, f.g}); err == nil {
 		t.Fatal("record payload encoded as control")
+	}
+	public := f.request()
+	public.Document = RequestDocument{Class: 1, Original: &OriginalRequest{Version: 1, ID: fixtureRequestID(), Operation: 1, Source: Endpoint{Volume: f.g.Origin.Volume, View: fixtureUUID(1), Components: []string{"a"}}, Destination: Endpoint{Volume: f.g.Origin.Volume, View: fixtureUUID(1), Components: []string{"b"}}, Replacement: 1}}
+	if _, err := EncodeControl(NormalControl{f.oa, public}); err != nil {
+		t.Fatal("class 1 request must encode so A can answer UNSUPPORTED:", err)
+	}
+	sameHome := f.crossHomeCreate()
+	create := sameHome.Document.Internal.Intent.Arguments.(Create)
+	create.Object = fixtureObject()
+	sameHome.Document.Internal.Intent.Arguments = create
+	if _, err := EncodeControl(NormalControl{f.oa, sameHome}); err != nil {
+		t.Fatal("same-home create request rejected:", err)
+	}
+	access := f.read()
+	access.Kind, access.Name, access.Mask = 5, nil, 4
+	if _, err := EncodeControl(NormalControl{f.oa, access}); err != nil {
+		t.Fatal("ACCESS request rejected:", err)
 	}
 }
 
@@ -191,6 +253,16 @@ func TestControlRejectsAmbiguousBodies(t *testing.T) {
 		{"unknown read kind", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind = 7 })}},
 		{"readdir offset", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Name, v.Offset = 3, nil, 1 })}},
 		{"error reply data", NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Code: 2, Data: []byte{1}}}},
+		{"published result outside receiver stream", NormalControl{f.ao, Published{Grant: f.grant, Selected: f.selected, Result: f.foreignResult(), Visible: f.visible, Generation: 1}}},
+		{"published slot under other authority", NormalControl{f.otherAuthority(), Published{Grant: f.grant, Selected: f.selected, Result: f.result, Visible: f.visible, Generation: 1}}},
+		{"published grant from other incarnation", NormalControl{f.ao, Published{Grant: f.staleGrant(), Selected: f.selected, Result: f.result, Visible: f.visible, Generation: 1}}},
+		{"granted with result ref", NormalControl{f.ao, CancelReply{Operation: f.g.Operation, State: 2, Grant: &f.result}}},
+		{"durable foreign creator", NormalControl{f.oa, Durable{Stream: f.g.Origin, Through: 4, Last: f.foreignCreator()}}},
+		{"request cross-home create", NormalControl{f.oa, f.crossHomeCreate()}},
+		{"access with offset", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Name, v.Mask, v.Offset = 5, nil, 4, 1 })}},
+		{"access with name", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Mask = 5, 4 })}},
+		{"readlink with cookie", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Name, v.Cookie = 6, nil, 1 })}},
+		{"getattr with length", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Name, v.Length = 2, nil, 1 })}},
 		{"unsorted entries", NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Entries: []ReadEntry{{Name: name, Object: fixtureObject(), EntryRevision: 1, Cookie: 2}, {Name: "y", Object: fixtureObject(), EntryRevision: 1, Cookie: 2}}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -281,6 +353,11 @@ func TestCheckSessionReadyBindsBothManifests(t *testing.T) {
 	if err := CheckSessionReady(NormalControl{f.oa, SessionReady{sha256.Sum256(local), sha256.Sum256(stale)}}, local, stale); err == nil {
 		t.Fatal("manifest from another session accepted")
 	}
+	foreignReady := f.oa
+	foreignReady.Session = fixtureUUID(0xc3)
+	if err := CheckSessionReady(NormalControl{foreignReady, ready.Payload}, local, peer); err == nil {
+		t.Fatal("READY header differs from its local manifest header")
+	}
 }
 
 func TestCheckReadReplyPerKind(t *testing.T) {
@@ -308,6 +385,8 @@ func TestCheckReadReplyPerKind(t *testing.T) {
 		{"same direction", req, NormalControl{f.oa, ok}},
 		{"older than requested", NormalControl{f.oa, atLeast}, NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: older, Generation: 1, Object: &object, Attr: &attr}}},
 		{"lookup without attr", req, NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Object: &object}}},
+		{"getattr without attr", NormalControl{f.oa, f.kindRead(2)}, NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1}}},
+		{"readlink without data", NormalControl{f.oa, f.kindRead(6)}, NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1}}},
 		{"lookup with data", req, NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Object: &object, Attr: &attr, Data: []byte{1}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

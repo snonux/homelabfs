@@ -37,6 +37,9 @@ requires one exact authority and recovered view for the full closure. CSI and
 workload publication consume that final predicate. Expose source vectors, missing
 slots/choices/results/dependencies, wait reason, continuity/fence state, bytes and
 progress; a long recovery must not cause liveness kills that destroy useful RAM.
+The [R17 addendum](spec/Takeover.md#restart-phases-and-readiness-mapping-g-05)
+maps these three conditions onto every all-origin and restart phase, and onto
+the admin states `RECOVERING`, `SERVING` and `BLOCKED`.
 
 ## Takeover sequence
 
@@ -94,7 +97,9 @@ work; handoff never moves one member out of an affinity closure.
 | --- | --- |
 | B fails while A and remote W are healthy | Gate new owner-origin completion. Eligible W+A operations may continue under unchanged installed authority and complete dependency/barrier coverage; changing B incarnation requires a closure transition. |
 | A crashes with interleaved origin fragments | Collect all S and used ledgers or proven equivalents, including outside R. Recover the exact ordered chain; A's old disk need not contain its published suffix. |
-| One origin restarts with surviving disk and continuously valid A | Positively exclude its old lifetime/cache rights, reconcile issued grants/choices/results/source pins with A's complete retained ledger and explicitly install its new incarnation. A new UUID or shorter disk does not establish readiness. |
+| One origin or replica restarts with surviving disk and continuously valid A | `7r3` path ([addendum](spec/Takeover.md#origin-only-and-replica-only-reconciliation)). Positively exclude its old lifetime/cache rights first; only a read of its old journal completed after full exclusion feeds reconciliation (a read taken on a hint miss is discarded and repeated). Reconcile issued grants/choices/results/source pins: the successor's `LifetimeReport` must match A's ledger, and A writes a durable `LifetimeSeal`. Then explicitly install the new incarnation, which continues the same journal stream under its new launch. Old frames are never rewritten. A new UUID or shorter disk does not establish readiness. The two record kinds are an R02 codec dependency. |
+| Torn final frame at sequence n in an old origin stream | Treat it as no durable choice only if no acceptance A retains for that stream, in any phase that carries it, has `DurableThrough >= n` (the target sequence does not decide this). A then lists the frame in the seal, and the successor renames the partial file unchanged into the `origin-v3/torn-evidence/` tree, outside the stream directory, and continues the stream. Otherwise quarantine ([G-04](spec/Takeover.md#old-journal-stream-continuation-and-torn-tails-g-04-stream-route)). |
+| A or B restarts | The closure waits (`WAITING(sequencer-transition)` or `WAITING(partner-transition)`) for the full transition (`er3`/`fr3`). `7r3` cannot readmit a new A or B incarnation. |
 | Transport reconnect without restart | Reconcile exact retained ledger/source/session continuity. Socket loss releases no candidate, source or result obligation. |
 | Offline origin lacks report or equivalent complete frontier/coverage | Wait, even if no selected write from it is known. A potentially unique unresolved choice cannot be excluded by silence. A fully covered dead origin may retire after protected release. |
 | A RAM is lost and W's unique durable fragment is also lost | If no verified durable equivalent remains, the affected chosen/replied history is unavailable under the accepted durability gap. Report it explicitly and preserve evidence; wait/recover data or request separate whole-closure loss recovery. |

@@ -210,50 +210,61 @@ func validateIntent(v Intent) error {
 		}
 		return nil
 	}
-	var object ObjectID
-	var requiredType uint8
-	var creation bool
+	object, requiredType, creation, err := intentTarget(v)
+	if err != nil {
+		return err
+	}
+	return validateAfterimage(v, object, requiredType, creation)
+}
+
+// intentTarget applies the argument-only intent rules (creation home) and
+// names the target object, its required type and whether it is created.
+func intentTarget(v Intent) (object ObjectID, requiredType uint8, creation bool, err error) {
 	switch a := v.Arguments.(type) {
 	case Create:
-		object = a.Object
-		requiredType = 1
-		creation = true
+		object, requiredType, creation = a.Object, 1, true
 		if a.Parent.Home != a.Object.Home {
-			return failure("creation home")
+			err = failure("creation home")
 		}
 	case Mkdir:
-		object = a.Object
-		requiredType = 2
-		creation = true
+		object, requiredType, creation = a.Object, 2, true
 		if a.Parent.Home != a.Object.Home {
-			return failure("creation home")
+			err = failure("creation home")
 		}
 	case Symlink:
-		object = a.Object
-		requiredType = 3
-		creation = true
+		object, requiredType, creation = a.Object, 3, true
 		if a.Parent.Home != a.Object.Home {
-			return failure("creation home")
+			err = failure("creation home")
 		}
 	case Write:
-		object = a.Object
-		requiredType = 1
+		object, requiredType = a.Object, 1
 	case Truncate:
-		object = a.Object
-		requiredType = 1
+		object, requiredType = a.Object, 1
 	case Setattr:
 		object = a.Object
 	case Link:
-		object = a.Source
-		requiredType = 1
+		object, requiredType = a.Source, 1
 	case Unlink:
 		object = a.Removed
 	case Rmdir:
-		object = a.Removed
-		requiredType = 2
+		object, requiredType = a.Removed, 2
 	case Rename:
 		object = a.Source
 	}
+	return object, requiredType, creation, err
+}
+
+// validateUnselectedIntent checks an intent before A selects afterimages: the
+// argument-only rules hold and SelectedMetadata is empty.
+func validateUnselectedIntent(v Intent) error {
+	if len(v.SelectedMetadata) != 0 {
+		return failure("request selected metadata")
+	}
+	_, _, _, err := intentTarget(v)
+	return err
+}
+
+func validateAfterimage(v Intent, object ObjectID, requiredType uint8, creation bool) error {
 	var chosen *ObjectEdit
 	for i := range v.SelectedMetadata {
 		if v.SelectedMetadata[i].Object == object {

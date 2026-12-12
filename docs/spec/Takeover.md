@@ -169,7 +169,9 @@ of its old lifetime/cache rights, complete reconciliation with A's retained gran
 ledger and surviving origin disk, and explicit new-incarnation installation.
 It need not change preferred owner. Changing A or bound B uses the full closure
 transition. Pure transport reconnect requires exact retained continuity and no
-new lifetime; socket loss releases no acceptance or source pin.
+new lifetime; socket loss releases no acceptance or source pin. The
+[restart addendum](#all-origin-restart-and-readiness-addendum-r17) defines the
+mechanisms for this restart and its readiness phases.
 
 The [AllOrigin model](../../spec/tla/README.md#successor-all-origin-commitment-model-dz3)
 and [recorded results](../../spec/tla/AllOrigin-results.md) check separate bounded
@@ -196,6 +198,574 @@ proof. Runtime refinement, authenticated reports, crash-safe manifests, complete
 codec/stream validation, source equivalence, checkpoint/GC, frontend cache/dirty
 mapping barriers and guarded native broker implementation remain acceptance gates.
 No new model or runtime test was run to establish this document.
+
+## All-origin restart and readiness addendum (R17)
+
+Status: specification addendum, task `3z4` (R17 of the replication split),
+2026-12-12, revised after review rounds 1 and 2. **Unimplemented.** It closes planning
+gaps G-04, G-05, G-06, G-10 and G-12 for restart task `7r3`. Each decision
+below was **Decided 2026-12-12 under the owner's delegation; the owner may
+override.** It follows [Architecture](../Architecture.md),
+[Cluster and ownership](../Cluster-and-ownership.md), the
+[multi-writer review](../reviews/20261030-multiwriter-review.md) and the
+[task reconciliation](../reviews/20261030-task-reconciliation.md). It changes
+no v1/E2 golden, no existing normal 3.0 byte and no serving-path code.
+
+It does **need codec additions that do not exist yet**: two new record kinds
+and one narrow graph-rule change, specified exactly in
+[Codec dependency for R02](#codec-dependency-for-r02). The existing 3.0 kinds
+cannot carry them: `OriginCloseReport` requires `Reporter.Node == Origin.Node`
+and its `Promise` is a transition promise. This section claims no encoding
+that the current codec rejects. The R01 addendum (`ny4`) adds `HFSNCTL` control
+bodies, which have no stream position, so they cannot hold durable evidence.
+
+### Restart scope for 7r3 (G-12)
+
+A daemon restart is classified **per closure**. One process can be A for one
+closure and a plain origin for another, so each closure takes its own path:
+
+| Restarting node's role in the closure | Path |
+| --- | --- |
+| Neither A nor B; it may be an origin (any admitted node is), a member of R, or both | `7r3` origin-only or replica-only restart, defined below, if A is continuous. |
+| A (sequencer) | `WAITING(sequencer-transition)`. All closure gates close when the A incarnation change becomes known. Resume only through the full crash transition above (`er3`). |
+| B (owner-origin partner) | `WAITING(partner-transition)`. The node stays RECOVERING. Owner-origin completions are gated. Remote O+A operations may continue under the unchanged binding ([Recovery](../Recovery.md#failure-policy)). A replacement B incarnation is installed only by `fr3`. |
+| Whole cluster, or A and the origin together | `gr3`, or `er3`, through the full transition. |
+
+"Continuous A" means: the same A incarnation named in the installed authority,
+with an unbroken RAM grant ledger since it issued every grant to the restarting
+node's old lifetime, and an unchanged B binding. If A's continuity is lost
+during a `7r3` attempt, the attempt stops. Its evidence is kept and folded into
+`er3`; a `7r3` attempt never finishes under a changed A.
+
+Options considered: (1) `7r3` also covers A and B restarts. That duplicates
+`er3`/`fr3`, and `Replication-protocol.md:63-72` forbids it: changing A's
+incarnation or installing a new B needs the complete transition. (2) `7r3`
+covers only origin-only restarts. That leaves replica restart catch-up without
+an owner. (3) **Chosen:** origin-only and replica-only restarts under a
+continuous A; A and B restarts go to WAITING until `er3`/`fr3` exist. This
+follows `Takeover.md:167-172`. Dependencies: the reconciliation table lists
+`gz3`+`fz3` for `7r3`. The tracker's `5r3` edge is **kept**, because a
+replica-only restart catches up through persistent async delivery. The
+origin-only half does not need `5r3`. `7r3` also needs the normal-path roles
+from `4r3`, and the R02 codec additions below.
+
+### Restart phases and readiness mapping (G-05)
+
+Three conditions stay independent (definitions in the
+[v1 appendix](#durable-controller-state-and-resumable-steps), now normative for
+all-origin too). **Alive**: the event loop can report health; waiting is not a
+liveness failure. **RecoveryReady**: authenticated identity, verified local
+storage, bounded capacity and gated staging; no workload access. **ServingReady**:
+every activation or readmission predicate holds for the exact current closure
+authority and incarnation. CSI and workload publication use only this one.
+Alive is per process; the other two are per closure.
+
+A `7r3` restart goes through these node-local phases, in this order. Each one
+persists its intent before side effects and records completion only from
+verified evidence, as the v1 step rule says. **Positive exclusion comes before
+any inspection of the old lifetime's disk that feeds reconciliation, and before
+authority discovery** (`Takeover.md:83-85`; in dz3, `FenceOrigin` precedes
+`RestartOrigin`). Only a `LOCAL_VERIFY` that completes after all four exclusion
+facts hold at the verified A may feed a `LifetimeReport`.
+
+| Restart phase | Completion predicate (mechanism) |
+| --- | --- |
+| `STARTING` | `cluster.Load` registry, then `cluster.Start` takes the exclusive lifetime lock and persists a fresh incarnation ([Static cluster](Static-cluster.md#exclusive-durable-local-lifetime)). The private control root is verified. The two **peer hints** are verified and loaded: the control-root installed-authority candidate (a) and the etcd pointer (b) (see G-06 and fact 4). Nothing from the old lifetime's journal is read yet, and the new incarnation takes no protocol role. |
+| `EXCLUDING` | Positive exclusion of the old lifetime's write, choice and cache rights, including revocation through the recovery-only handshake. It waits only for the peers that the hints name as possible A for a closure ([below](#positive-exclusion-excluding)). |
+| `LOCAL_VERIFY` | Every local origin stream is verified read-only, and torn tails are classified (G-04). Received replica copies are verified in the layout R13 chooses. The local installed-authority candidate is loaded. Completion sets RecoveryReady. |
+| `DISCOVERING` | The current authority and sequencer are verified from the discovery source (G-06), over the sessions opened in `EXCLUDING`. Each closure is classified by the scope table. If the verified A has not confirmed revocation (because the hints did not name it), that closure goes back to `WAITING(exclusion)` for that one peer; after that A confirms, the closure discards its earlier `LOCAL_VERIFY` result and repeats `LOCAL_VERIFY` (with its torn classification) before `RECONCILING`. |
+| `RECONCILING` | A verifies the successor's `LifetimeReport` for each old stream against A's ledger. A appends its `LifetimeSeal` (G-10). Every incoming boundary class is then resolved or gated as listed below. |
+| `INSTALLING` | The seal is durable at A and A has sent it to the successor. A accepts the successor incarnation's protocol messages and rejects the old one's. The successor appends its reports to the continued streams and registers its fresh frontend/cache domain generation with A's barrier set. |
+| `SERVING` | The node is an eligible origin. Its reads route to A's committed view. `CATCHING_UP` runs in the background for R placement, without gating origin serving. |
+
+Readiness by phase. The all-origin transition phases are the ones in the
+[transition table](#all-origin-transition-state-machine). The admin `state`
+values are the ones in [Administration](Administration.md):
+
+| Phase | Alive | RecoveryReady | ServingReady | Admin `state` / `wait_reason` |
+| --- | --- | --- | --- | --- |
+| `STARTING`, `EXCLUDING`, `LOCAL_VERIFY` | yes | no | no | `RECOVERING` / phase name |
+| `DISCOVERING` … `INSTALLING`; transition `DISCOVERED` … `INSTALLING` | yes | yes | no | `RECOVERING` / phase name |
+| `SERVING` (restart or transition), with or without `CATCHING_UP` | yes | yes | yes, for that closure only | `SERVING` / empty, or catch-up lag |
+| `WAITING(reason)` in any phase | yes | unchanged from the phase that entered it | no | `RECOVERING` / the reason |
+| `NEEDS_OPERATOR(reason)` | yes | yes, unless the reason is local storage | no | `BLOCKED` / the reason |
+| `QUARANTINED` | yes | no if local evidence is quarantined; yes if only remote evidence is | no | `BLOCKED` / `quarantined:<object>` |
+
+**Combining closures into one admin value.** Admin `state` is reported per
+volume ([Administration](Administration.md)), and a volume belongs to exactly
+one dependency closure, so the volume's value is its closure's row. A node-wide
+summary, if one is ever shown, is `BLOCKED` if any closure is `BLOCKED`, else
+`RECOVERING` if any closure is `RECOVERING`, else `SERVING`. Its `wait_reason`
+names the first non-serving closure by UUID order.
+
+The v1 state names map onto the all-origin phases like this: `RECOVERING` →
+`STARTING`/`EXCLUDING`/`LOCAL_VERIFY`, `ACQUIRING` → `DISCOVERED`,
+`PROMISING`+`FENCING` → `CLOSING`, no v1 state → `SURVEYING`, `SELECTING` →
+`SELECTING`, `PERSISTING`+`APPLYING` → `MATERIALIZING`, `ACTIVATING` →
+`INSTALLING`, `SERVING` → `SERVING`, and `CATCHING_UP` stays a background
+activity after `SERVING`. A v1 name must not stand for an all-origin phase that
+has extra predicates (in particular `SURVEYING`). The admin server keeps its
+current `RECOVERING`/`SERVING`/`BLOCKED` vocabulary. `normal_publication` stays
+`false` until a later task wires these conditions into the serving path.
+
+Options considered: (1) keep the v1 list as authoritative. Rejected: it has no
+survey phase and it encodes storage-majority promises. (2) A new readiness
+vocabulary in admin. Rejected: it churns the admin 1.0 surface for no safety
+gain. (3) **Chosen:** keep the three conditions, map every all-origin and
+restart phase onto them, and map them onto the existing admin states, as above.
+
+### Owner and authority discovery (G-06)
+
+Options considered:
+
+1. **etcd only.** It can be read at startup without touching normal I/O. But an
+   allocation is not authority (`Replication-protocol.md:36-43`), so etcd alone
+   cannot be enough.
+2. **Peers only.** Ask any admitted peer. Rejected: two peers cannot prove the
+   current authority, and a stale peer could hand out an older one.
+3. **Local copy only.** Rejected: a restored or old control root would revive
+   an old authority (see the promise rollback rule below).
+4. **Chosen: a three-part check, run once at startup, never per I/O.**
+
+The chosen check:
+
+- (a) The node's own durable installed-authority candidate: the exact
+  `NormalAuthority` bytes and activation evidence. They are kept in the control
+  root, outside payload directories.
+- (b) The current activation-authorization registration in etcd, as allocated
+  in [Allocation is separate from activation](#allocation-is-separate-from-activation).
+  It is read once, in `STARTING`, to learn the current closure-authority hash
+  and lineage, together with the sequencer and partner nodes of the activated
+  vector. It is a pointer, not authority. If etcd is unreachable in
+  `STARTING`, the hint from (b) is missing; `DISCOVERING` then reads it again
+  and waits for it.
+- (c) The sequencer A named by that authority, over the session opened in
+  `EXCLUDING`. A returns the exact `NormalAuthority` bytes, whose
+  `NormalAuthorityHash` must equal (b), and states that its incarnation is
+  continuous.
+
+The installed authority is the exact `NormalAuthority` that satisfies (b) and
+(c) and is consistent with the loaded registry revision and S. The owner is its
+`Sequencer` launch. When (a) differs from it, the verified current authority
+replaces the local candidate only if it descends from the candidate's lineage.
+Otherwise the closure goes to `QUARANTINED`. If etcd is unreachable, the result
+is `WAITING(coordination)`. This follows
+[Cluster and ownership](../Cluster-and-ownership.md#coordination-without-per-operation-etcd-access):
+stop when authority cannot be established, and allow no transfers without
+quorum. If A is unreachable or not continuous, the closure takes the A row of
+the scope table. R11/R19 implement the installer. This section fixes only the
+source and the checks.
+
+### Positive exclusion (`EXCLUDING`)
+
+The old lifetime's rights end only with all four of these facts:
+
+1. **Lifetime lock.** The successor holds the `cluster.Start` lock. The lock is
+   free only when no live `Lifetime` holds it: the old process exited, or it
+   called `Lifetime.Close`. By the [Static cluster](Static-cluster.md#exclusive-durable-local-lifetime)
+   contract, `Close` comes only after every service and socket of that identity
+   has stopped and drained. The lock alone does not prove the old process is
+   gone; facts 2 and 4 cover what it does not.
+2. **Local cache domains.** Either a changed guest boot identity, or a local
+   mount-table proof that every FUSE mount of the old session is unmounted
+   normally (wait while it is busy; never force).
+3. **Non-local client domains** (retained 9p, other guests): positive exclusion
+   through the frontend barrier contract, or the
+   [native fence policy](#approved-isolated-fence-policy-native-vm-stop-v1).
+4. **Revocation at the sequencer.** This needs a channel before discovery,
+   defined here as the **recovery-only handshake**. Only A needs to revoke: for
+   an origin O that is not A, M = A, so A is the only peer that acts on O's
+   messages and holds acceptances for O's grants. B is never M for O's grants.
+   For a replica-only restart, the other stream creators (delivery senders under
+   R12) need no revocation: the successor still opens sessions to every
+   reachable peer, a session shows the new incarnation before any receipt, and
+   a restarted receiver's coverage counts again only under its new launch
+   (R12 D2), so no sender can act on the old lifetime's checkpoints as current.
+   The handshake:
+   - The successor opens an authenticated transport session to every reachable
+     admitted node in S, using the registry addresses. The existing session
+     establishment binds the live daemon incarnation of each endpoint
+     (`Replication-protocol.md:53-56`).
+   - A peer that sees a newer incarnation of node O, before it answers anything
+     else on that session, records the known discontinuity for every older O
+     incarnation in each closure it sequences or serves as M. Late
+     old-incarnation messages and receipts are refused from then on
+     (`Replication-protocol.md:212-216`). It treats the new session as
+     recovery-only (RecoveryReady traffic, no grants and no acceptances) until
+     `INSTALLING`, and confirms the revocation on that session.
+
+   This uses no new message: the incarnation is already in the handshake, and
+   the confirmation is the session reaching recovery-only state.
+
+   **Whom `EXCLUDING` waits for.** The successor knows A only after discovery,
+   so before full exclusion it narrows the peer set from **hints that do not
+   come from the old journal**. Both are verified in `STARTING`:
+   - (a) the control-root installed-authority candidate, which names A and B
+     per closure;
+   - (b) the etcd pointer, which names the activated vector's sequencer and
+     partner.
+
+   For each closure, the wait set is every node that (a) or (b) names as A; if
+   they disagree, both. A node with neither hint (no candidate, and etcd
+   unreachable) cannot yet tell which closures it belongs to, because it reads
+   no old journal before exclusion; its wait set is all of S. The hints only narrow whom to wait for; they are never authority.
+   A peer that no hint names as A or M for a closure does not block that
+   closure, even when it is unreachable. Example: while B is down, a restart of
+   remote origin O still gets through `EXCLUDING`, because B is never M for
+   O's grants. Safety does not depend on the hints: `DISCOVERING` verifies the
+   real A, and if that A has not confirmed revocation, the closure goes back to
+   `WAITING(exclusion)` for that peer. Once that A confirms, the closure
+   discards the `LOCAL_VERIFY` result it took before full exclusion and repeats
+   `LOCAL_VERIFY`, so no disk read made before all four facts held feeds
+   `RECONCILING` or a `LifetimeReport`. A peer in the wait
+   set that cannot be reached gives `WAITING(exclusion)` for that closure only.
+
+The successor keeps an **exclusion attestation** in its control root. It holds
+the facts above, the new incarnation, the boot identity and the per-peer
+revocation confirmations. Its SHA-256 goes into the `LifetimeReport` and the
+`LifetimeSeal` (field `Exclusion`). The attestation codec is R18 work; it is
+not a normal record and no `NormalRef` names it. If any fact cannot be proven,
+the result is `WAITING(exclusion)`. A deadline, a dead socket or an unanswered
+ping is not exclusion.
+
+### Old journal stream continuation and torn tails (G-04, stream route)
+
+**Route (redone after review).** After positive exclusion and A's seal, the
+successor **continues the old journal stream** for every volume. The
+`OriginStream` identity (including its journal incarnation) stays the same;
+only the frame creator `Launch` changes to the successor's daemon incarnation.
+This is the route that [Normal format](Normal-format.md) already describes
+("writing under a later daemon lifetime requires external reconciliation and
+does not change old refs", `Normal-format.md:76-77`), and the `OriginStream`
+doc comment states it too (`normal_types.go:10-11`). The external
+reconciliation is `RECONCILING` plus the `LifetimeSeal`. Continuing the stream
+keeps the existing graph rules for results (`normal_graph.go:165`) and fragments
+(stream equals the grant's origin stream) valid. The new incarnation is carried
+at the session level and by the frame creator, not by a new stream.
+
+Old frames are never rewritten. The first frame the successor appends to each
+continued stream is its `LifetimeReport` for that stream.
+
+Options considered for a crash during an append (`segment.OriginSource` writes
+one exclusive file per frame and syncs the file and its directory before
+`Append` returns, so the last file can be complete but unacknowledged, or
+partial):
+
+1. **Fail closed forever (status quo).** Safe, but every crash during an append
+   would need an operator. That contradicts automatic recovery of ordinary
+   failures ([Recovery](../Recovery.md)).
+2. **The origin truncates or repairs on reopen by itself** (like the v1
+   `Repair` callback). Rejected. It contradicts `Normal-format.md:202-205` and
+   `Filesystem-service.md:44-46`, and the origin alone cannot know whether its
+   bytes were asserted durable to M.
+3. **A fresh journal incarnation per lifetime** (round-1 choice). Rejected: a
+   successor DECLINE or result in a new stream breaks `normal_graph.go:105` and
+   `:165`.
+4. **Chosen: an evidence-preserving tail release that A authorizes.** It is the
+   all-origin form of the v1 rule ([Journal format](Journal-format.md#torn-tails-corruption-and-recovery)):
+   ignore an incomplete tail only after authority proves that no protected or
+   accepted record is discarded, keeping the original as evidence.
+
+The rules:
+
+- A **complete, decodable, creator-matching** final frame counts as present. Its
+  file and directory are resynced, and the stream continues after it. A COMMIT
+  in it is a durable COMMIT that may have been synced, and is adopted (boundary
+  class `pending`).
+- A **partial** final frame (sequence n) is not a durable choice. `LOCAL_VERIFY`
+  records it as torn-tail evidence (stream, n, length, SHA-256) in the
+  successor's report, and leaves it in place. A classifies it against its
+  continuous ledger:
+  - The test is on **what O asserted durable, not on which frame an acceptance
+    targets.** An acceptance may target an earlier frame and still carry
+    `DurableThrough >= n` (`normal_validate.go:37,40` require only
+    `DurableThrough >= Target.Sequence`). So A checks **every retained
+    acceptance for that stream, in every phase that carries `DurableThrough`**:
+    CHOICE (2) and RESULT (3). PREPARED (1) always carries 0. The same test
+    applies to any other durable-prefix assertion A holds from O for that
+    stream: the R01 `Durable.Through` control body
+    ([Replication protocol](Replication-protocol.md), R01 message-schema
+    addendum), `NormalFrontier.Durable`, the `Sources` of a `NormalRecovery`,
+    and the `SourceCoverage.Through` of a retained barrier or frontier. The list
+    is not exhaustive: any durable-prefix assertion counts.
+  - If every such value is below n, nothing at or past n was ever asserted
+    durable. A lists the evidence in the `LifetimeSeal`'s `Torn` field. Only
+    after the seal is durable does the successor **release** the tail
+    ([path and order below](#torn-evidence-release)). The stream then continues
+    at sequence n.
+  - If any value is n or more, bytes that were asserted durable are missing.
+    That is corruption, not a torn write. The closure goes to `QUARANTINED`,
+    M's retained bytes are preserved as evidence, and only `er3` or explicit
+    loss recovery may proceed.
+- A missing or bad frame **before** a later frame is corruption, as in
+  [Journal format](Journal-format.md#torn-tails-corruption-and-recovery).
+- When A is not continuous (`er3`/`gr3`), the same classification uses the
+  sealed survey's acceptance evidence in place of A's ledger.
+
+#### Torn-evidence release
+
+The released evidence lives **outside the stream directory**, so
+`OpenOriginSource` stays truly unchanged. Its `discover` (with the R13 rolling
+source, together with the frame-size check in `readFile`) rejects any entry in
+`OriginDirectory(stream)` that is not a mode-0600, single-link frame or seal
+file, so a subdirectory or foreign name there would break every later reopen. The
+evidence path is a sibling tree under the same `origin-v3` root:
+
+```text
+origin-v3/torn-evidence/<cluster>/<volume>/<generation>/<configuration>/e<epoch20>/<origin>/<journal-incarnation>/s<sequence20>.<sha256-hex>.partial
+```
+
+It mirrors `OriginDirectory(stream)` after the `torn-evidence` component.
+`torn-evidence` cannot collide with a cluster UUID, and no code scans the
+`origin-v3` root. The tree is on the same filesystem as the stream, so the
+rename is atomic.
+
+Permissions: every evidence directory is mode 0700, owned by the daemon UID,
+with no symlink component (the same private-parent rule as the stream
+directories). The evidence file keeps the frame file's own inode: mode 0600,
+link count 1, bytes unchanged.
+
+Order (R18 implements it; any failure stops and keeps state for retry):
+
+1. Verify the partial file's length and SHA-256 against the sealed `Torn`
+   entry. On a mismatch, refuse and go to `QUARANTINED`.
+2. Create each missing evidence directory with mode 0700, fsyncing its parent
+   after each creation.
+3. fsync the partial file, so its bytes are durable as they are.
+4. If the target name already exists: if its bytes match the sealed hash and
+   the stream file is gone, the release is already done (continue at step 6).
+   Otherwise refuse and go to `QUARANTINED`. The target name includes the
+   hash, so a match proves identity.
+5. `rename` the stream file to the target name.
+6. fsync the evidence directory, then fsync the stream directory.
+7. `OpenOriginSource` the stream. It now sees a contiguous prefix through n-1
+   and resyncs it.
+
+After a crash, the file is in exactly one of the two places, because the rename
+is atomic. Retry repeats from step 1 for whichever copy exists, and steps 6 and
+7 are idempotent. The bytes are never modified or deleted.
+
+R18 adds the read-only inspection (verified prefix plus torn evidence) and this
+sealed release operation. Neither is an automatic repair: each release needs a
+matching durable `LifetimeSeal`. `origin_source_test.go:97` stays valid, and
+`fsservice` v1 behaviour is untouched.
+
+### Ledger persistence for reconciliation (G-10)
+
+**A's grant ledger.** Options considered:
+
+1. RAM only. Enough while A is continuous, but nothing durable is left for a
+   later survey.
+2. Durable before every send. That is G-13; R01 decided A appends grant frames
+   asynchronously and O's synced fragment is the first durable copy.
+3. **Chosen:** keep the RAM ledger, plus one **durable per-lifetime seal**
+   written at reconciliation: the new kind `LifetimeSeal`
+   ([R02 dependency](#codec-dependency-for-r02)).
+
+Before A installs the successor of node O for a closure, A appends and syncs
+one `LifetimeSeal` to its own origin stream for the closure member with the
+lowest volume UUID. Every ref in it must resolve to durable bytes, so A first
+flushes its pending asynchronous grant and acceptance frames for O's old
+lifetime. The seal is the "continuously retained and now durably sealed grant
+ledger" that `Takeover.md:88-93` accepts as frontier evidence. It is not a
+transition promise and carries none: a restart under continuous A allocates no
+epoch or term, so the rule that a new proposal exceeds every validated promise
+is untouched.
+
+**M's acceptance ledger.** Options considered:
+
+1. RAM only.
+2. Synchronous persistence before emitting. Rejected: it adds a disk wait to
+   every normal acceptance, against "initially RAM"
+   (`Replication-protocol.md:206-210`).
+3. A separate side store or format. Rejected: new format and storage, for no
+   gain.
+4. **Chosen:** M persists each acceptance it emitted **asynchronously, as the
+   exact existing `MemoryAcceptance` frame (creator M), in M's own origin
+   stream** for that volume, under `origin-v3/.../<M node>/<M journal
+   incarnation>/`. The creator equals the stream origin (G-03). The existing
+   3.0 codec accepts this; nothing new is needed.
+
+A durable acceptance records that it was emitted. It is evidence for seals and
+surveys. It never proves current retention, never satisfies a protocol phase
+and never releases retention. B does the same, for use as evidence by
+`er3`/`fr3`. The 4096-frame source cap applies, and rotation is R13/R15 work.
+
+### Codec dependency for R02
+
+**This is a dependency for R02 (the implementation of the R01 format
+additions), not something the existing codec carries.** R17 asks R02 (or the
+task the orchestrator assigns it to) to add the following as **normal 3.1
+`HFSNREC` record kinds** (minor 1). Existing 3.0 kinds, bytes and goldens stay
+unchanged. A 3.0-only reader rejects a minor-1 frame, as the strict
+version rules already require, and upgrade order is `rr3` work. Kind numbers 14
+and 15 are provisional. If R12 or R13 claims them first, R02 assigns the next
+free numbers. `NormalRef.Kind` widens from `enum=1:13` to cover them.
+
+`TornTail = Stream:OriginStream || Sequence:u64 min=1 || Length:u64 ||
+SHA256:Hash`.
+
+| Kind | Fields (declaration order is byte order) | Validation (`validateNormal`) |
+| ---: | --- | --- |
+| 14 `LifetimeReport` | `Authority Hash`; `Old, Successor Launch`; `Attempt uuid`; `VerifiedThrough u64` (last verified frame of this stream; 0 if none); `Last *NormalRef` (exact ref at `VerifiedThrough`); `Torn *TornTail`; `Fragments, Choices, Results []NormalRef` (frames of the `Old` launch in this stream; a grant appears here as its `OriginFragment`, since `NormalGrant` frames live in A's stream; max 4096, sort); `Exclusion Hash` | Creator == `Successor`; `Successor.Node == Old.Node == Stream.Origin`; `Successor != Old`; record `Sequence == VerifiedThrough+1`; `Last` present iff `VerifiedThrough > 0`, with `Last.Stream == Stream` and `Last.Sequence == VerifiedThrough`; if `Torn` is present, `Torn.Stream == Stream` and `Torn.Sequence == VerifiedThrough+1`; ref kinds are fragment / choice / result, each with `Stream == ` this stream and creator `Old`. |
+| 15 `LifetimeSeal` | `Authority Hash`; `Old, Successor Launch`; `Attempt uuid`; `State u8 enum=1:2` (EMPTY=1, COMPLETE=2); `IssuedThrough u64`; `Grants, Unresolved []NormalRef` (grant refs; max 4096, sort); `Retained []NormalRef` (acceptances A emitted to `Old`; max 4096, sort); `Reports []NormalRef` (one `LifetimeReport` per continued stream; max 4096, sort); `Torn []TornTail` (max 4096, sort); `Exclusion Hash` | `Successor.Node == Old.Node != ` creator node; `Successor != Old`; `Unresolved ⊆ Grants`; EMPTY means `Grants`, `Unresolved` and `Retained` are empty (`Reports` and `Torn` may be non-empty); every `Torn` entry equals the `Torn` of one listed report; ref kinds as named. |
+
+Graph rules (`VerifyNormalGraph`):
+
+- **`LifetimeSeal`:** its creator equals the `Sequencer` of the `NormalAuthority`
+  whose hash is `Authority`. The verifier gets those authority bytes as an
+  **explicit input**, not from the graph: the exact `HFSNOBJ` authority object
+  (object kind 1) of the installed authority. The node holds it in its control
+  root, verified in `DISCOVERING` (G-06). This matters for an EMPTY seal, whose
+  graph may hold no record that embeds the authority. If the input is missing
+  or its hash differs, verification fails as missing evidence. Every listed ref resolves to actual bytes. Every
+  listed report has the same `Old`, `Successor`, `Attempt`, `Authority` and
+  `Exclusion`.
+- **Narrow change to the `OriginChoice` rule at `normal_graph.go:105`.** Today
+  it requires `r.Creator == g.OriginLaunch`. Also accept `r.Creator !=
+  g.OriginLaunch` when **all** of these hold:
+  - `p.Choice == DECLINE` (which already implies `p.Prepared == nil`,
+    `normal_validate.go:27`);
+  - the graph contains a `LifetimeSeal` S with `S.Old == g.OriginLaunch`,
+    `S.Successor == r.Creator`, `S.Authority == NormalAuthorityHash(g.Authority)`,
+    and `p.Grant ∈ S.Unresolved`;
+  - S lists a `LifetimeReport` in stream `r.Stream` whose sequence is below the
+    choice's sequence.
+
+  `r.Stream == g.Origin` and the fragment rule stay as they are. A successor
+  COMMIT of an old-lifetime grant stays rejected.
+- **No change** for `NormalResult` (`:165` checks only the stream, which is
+  continued) or `MemoryAcceptance`: a result written by the successor in the
+  continued stream already passes.
+
+**Owners.** The codec, validation and graph work is R02's (`ny4`'s
+implementation task), or the task the orchestrator assigns. The sealed tail
+release, the read-only inspection, the exclusion attestation and the restart
+runtime are R18's. Until R02 lands, `7r3` cannot encode the `staged` and
+torn-tail classes, and any implementation must hold them in
+`WAITING(codec-3.1)`.
+
+### Origin-only and replica-only reconciliation
+
+These phase rules cover the restart of node O under a continuous A.
+
+**Report and seal (`RECONCILING`).** For each continued stream, the successor
+acts as a recovery-only reporter on its intact disk (`Takeover.md:83-85`). It
+builds the exact `LifetimeReport` frame for the next sequence of that stream,
+which is n when a tail will be released. It sends the bytes to A as a normal3
+record over the recovery-only session, without appending them yet. A checks
+every report against its ledger. Any difference between grants, choices or
+bytes sends the closure to `QUARANTINED`, with both versions kept. A then
+appends the `LifetimeSeal`, which names the reports by their exact refs. In
+`INSTALLING` the successor releases sealed tails and appends the identical
+report bytes. Appending the same bytes again is a no-op, so a retry after a
+crash is safe. Between the seal and that append, the seal's report refs have
+no bytes yet. Graph verification then reports them missing, as it does for any
+absent ref, and the reports count as not yet durable. If the successor crashes
+in that window, the next lifetime starts again at `STARTING`. A writes new
+seals with a new `Attempt`: one per earlier launch that still has unresolved
+grants or frames in the stream, each naming the new `Successor`, each with its
+own report. The old seal stays as evidence. A seal whose report refs never
+come to exist is void: the DECLINE rule needs a listed report that is actually
+present. While O is unreconciled, A issues no grant to O. The closure's
+single outstanding grant still blocks other origins while an O grant is
+unresolved, as normal operation does (`Replication-protocol.md:159-160`).
+
+**Worked example: re-seal after a successor crash.** Node O, one stream S.
+
+1. `launch0` holds grant g1, staged as an `OriginFragment` at S:5, with no
+   choice. Its last frame is S:6 (complete). `launch0` crashes.
+2. `launch1` restarts. It builds report R1 at S:7 (`Old=launch0`,
+   `Successor=launch1`, `VerifiedThrough=6`, `Fragments=[S:5]`). A writes seal
+   Σ1 (`Old=launch0`, `Successor=launch1`, COMPLETE, `Unresolved=[g1]`,
+   `Reports=[R1]`). `launch1` appends R1 at S:7, then crashes before it
+   appends the DECLINE.
+3. `launch2` restarts and verifies S through S:7. Two earlier launches now need
+   seals, so `launch2` builds two reports, each at the next sequence:
+   - R2a at S:8: `Old=launch1`, `VerifiedThrough=7`, `Fragments=[]`. It covers
+     R1, the only frame `launch1` wrote.
+   - R2b at S:9: `Old=launch0`, `VerifiedThrough=8`, `Fragments=[S:5]`.
+
+   If S had ended in a torn file, only the first report (R2a, at the torn
+   sequence) would carry `Torn`.
+4. A writes Σ2a (`Old=launch1`, `Successor=launch2`, EMPTY, because `launch1`
+   had no grants; `Reports=[R2a]`) and Σ2b (`Old=launch0`, `Successor=launch2`,
+   COMPLETE, `Unresolved=[g1]`, `Reports=[R2b]`), both with the new `Attempt`.
+   Σ1 stays as evidence.
+5. `launch2` appends R2a and R2b, then the DECLINE for g1 at S:10. The graph
+   rule accepts it through Σ2b: `Old == g1.OriginLaunch == launch0`, creator
+   `launch2 == Successor`, g1 is in `Unresolved`, and R2b (S:9) is below S:10.
+
+Variant: if `launch1` had crashed **before** appending R1, S ends at S:6.
+`launch1` wrote no frames and held no grants, so only `launch0` needs a seal.
+R2 goes at S:7 with creator `launch2`, and Σ1 is void because R1 never exists.
+A still records `launch1` as revoked.
+
+**Incoming boundary classes** ([table above](#loss-restart-and-composition-boundaries))
+under an origin-only restart:
+
+| Class (seed) | Origin-only restart treatment |
+| --- | --- |
+| Grant, candidate or PREPARED_ACCEPT; no durable choice (`staged`) | If the grant is durably staged in the old stream: after `INSTALLING`, the successor appends a DECLINE for it in the continued stream (allowed only by the R02 graph rule above), and A resolves NO_EFFECT by the ordinary rule. The successor never COMMITs an old-lifetime grant, and acceptances sent to the old incarnation are void. If the grant is **not** durably staged at O, the result is `WAITING(origin-grant-not-durable)`. The dz3 model blocks there too, see the model check below. |
+| Partial final frame (torn tail) | Classified by G-04. If no retained acceptance (or other durable-prefix assertion) for the stream has `DurableThrough >= n`, the tail is released under the seal to the `torn-evidence` tree, and the grant is then treated as `staged`. Otherwise `QUARANTINED`. |
+| Durable DECLINE; NO_EFFECT/result incomplete (`decline`) | A completes the NO_EFFECT selection. The successor appends the result to the continued stream, and M retains it. |
+| Durable COMMIT; COMMIT_ACCEPT, selection or result unknown (`pending`) | The successor resends the exact commit fragment from its verified disk. M accepts again over the successor's session. No `MemoryAcceptance` field names the origin incarnation, so the new incarnation is bound at the session level, not in the acceptance bytes. A selects, if it has not yet. RESULT_PROTECTED continues with the result appended to the continued stream. No re-execution. |
+| Selected and result protected; publication barrier incomplete (`result`) | A finishes publication. The old frontend domains count as excluded through `EXCLUDING`; their acknowledgement is never assumed. |
+| Published with lost or unobserved reply (`published`) | Nothing changes at A. The result stays the stable answer for the claim, and the old frames stay pinned. |
+| External reply completed (`replied`) | Preserved. The old frames stay pinned until a verified replacement and protected release exist. |
+
+A's committed view does not change during any of this. A restarted non-owner
+never serves its local applied tree; its reads route to A. Unknown results are
+rebuilt from the immutable grant and selected evidence, never by re-execution.
+Old frames stay pinned as sources (`pin`) until `8r3` replaces them.
+
+**Replica-only restart.** This is an R member whose old lifetime had no
+unresolved grants: the seal is EMPTY, or COMPLETE with an empty `Unresolved`.
+It goes through the same phases and then `CATCHING_UP`. Catch-up replays exact
+source frames, or installs a pinned verified checkpoint plus suffix, into gated
+private roots, by `5r3` delivery and the receiver checkpoint record of R12. A
+trimmed-history start without that checkpoint path is
+`WAITING(checkpoint-bootstrap)`. Current genesis-only replay is not
+checkpoint-aware startup.
+
+### 7r3 clause-to-mechanism check
+
+| 7r3 clause (reconciliation table) | Mechanism |
+| --- | --- |
+| Restart under installed multi-origin authority | Scope table plus authority discovery (G-06). |
+| Reconcile origin journals | `EXCLUDING` before any read, `LOCAL_VERIFY` read-only verification, `LifetimeReport` against A's ledger, `LifetimeSeal` (G-10), sealed tail release and continuation of the old stream (G-04). |
+| Unknown slots | The boundary-class table: DECLINE by the successor under the R02 rule, adopted COMMIT, or WAITING/QUARANTINED. |
+| Unknown results | Rebuilt from the immutable grant and selected evidence, and reprotected through RESULT_PROTECTED in the continued stream. |
+| Committed logical cut | A's continuous view is unchanged. Non-owner reads route to A. Replica backing catches up through `CATCHING_UP`. |
+| Preserve incarnation fencing | Fresh lifetime, revocation in the recovery-only handshake, `EXCLUDING`, the seal's `Successor` binding and the explicit `INSTALLING`. |
+| Checkpoint-aware trimmed startup | `CATCHING_UP` through a pinned checkpoint plus suffix. Otherwise `WAITING(checkpoint-bootstrap)`. |
+
+### Consistency with the dz3 model
+
+[AllOrigin.tla](../../spec/tla/AllOrigin.tla) profile `AllOriginRestart`
+(remote origin X, `Transition="none"`) maps onto this addendum like this:
+
+- `STARTING` is local and below the model: the new incarnation takes no
+  protocol role until exclusion completes.
+- `FenceOrigin` → `EXCLUDING`. It precedes the next step, as in the model.
+- `RestartOrigin` (needs `OldActive /\ OwnerRunning`, which is continuous A, an
+  intact disk, and `originFenced`) → `LOCAL_VERIFY`+`DISCOVERING`.
+- `ReconcileOrigin` → `RECONCILING`+`INSTALLING`. It needs every grant to X to
+  have `disk>0`; that is why a grant that is not durably staged leads to
+  WAITING. It resets X's `learned` (old-incarnation acceptances are void) and
+  sets `pin` (old sources stay pinned).
+- `Grant` refuses `known` origins, which matches "no grant to an unreconciled O".
+- The successor's DECLINE is the model's post-reconcile `Decline`. The model
+  does not tell launches apart; the R02 graph rule is what lets the successor
+  launch make that choice in the bytes.
+- Re-accepting a durable COMMIT is `Emit`/`Deliver` with the new `stamp`.
+
+The successor never COMMITs an old grant, although the model allows it. That
+only removes behaviours, so safety is kept. Torn tails and their release,
+exclusion facts, authority discovery and the stage-then-DECLINE route for a
+grant that was never staged are **outside** the model. Runtime acceptance of
+that route needs a model extension; until it exists, the route stays WAITING.
+No model or runtime check was run for this addendum.
 
 ## Appendix: scoped fixed-owner v1 design and evidence
 
@@ -415,7 +985,8 @@ still require the approvals in
 
 ## Durable controller state and resumable steps
 
-Expose three independent readiness conditions:
+Expose three independent readiness conditions. Their mapping to the all-origin
+phases is in the [R17 addendum](#restart-phases-and-readiness-mapping-g-05):
 
 | Condition | Meaning |
 |---|---|

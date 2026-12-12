@@ -224,22 +224,43 @@ blocks reopen. No automatic repair, deletion, retention, GC (owned by `8r3`)
 or production path is implemented. Existing v1 segment files and readers
 remain untouched.
 
+### Gap: no cut-bounded graph verification (task qy4, R04)
+
+Normal3 has no way to verify one slot's graph against an already verified
+selected cut. `VerifyNormalGraph` requires every `SelectedRef` in any frame
+to resolve to a `SlotSelection` inside the graph, and each selection to bring
+its grant, choice and acceptance, so after serial 1 the graph closes over the
+whole selection chain. Its cost grows with history, every frame must stay
+retained, and the 4096-node recovery bound is reached after a few hundred
+slots. The pre-zq3 evidence verifier (`internal/replication/verify`) therefore
+runs `VerifyNormalGraph` only for serial 1. For later slots it checks the
+one-slot sub-graph itself, resolves one hop of grant and acceptance
+dependencies, requires grant dependencies to be pinned by the stage, and
+trusts the predecessor cut supplied by the logical view. That trust is a
+caller invariant, not a format proof. A format-level answer (for example a
+trusted-boundary form of `VerifyNormalGraph`, or a checkpoint record that
+recovery can verify) is open for the recovery and wiring tasks (R10, R19).
+
 ## Transport and observation seams
 
-`HFSNCAP` plus NUL, then journal/protocol/control/recovery:u16 each exactly3,
-then features:u64 exactly1 forms the exact24-byte normal capability descriptor.
-Any missing/unknown version or feature fails. This is an indivisible future
-upgrade binding; no current Endpoint advertises, negotiates or installs it.
-The R01 addendum keeps `features` = 1 for these representation helpers and
-requires `features` = 3 for a runtime Endpoint
-([control bodies](#control-bodies-r01-addendum)). Since R02 the transport codec
-helpers accept 1 or 3 for this typed-frame seam; tag 22 and the runtime HELLO
-require 3 ([Transport](Transport.md#normal-control-carriage-r01-addendum)).
+`HFSNCAP` plus NUL, then journal/protocol/control/recovery:u16 each exactly 3,
+then features:u64 forms the exact 24-byte normal capability descriptor. Two
+`features` values exist: 1 (normal records only, the representation descriptor
+of the ez3 helpers) and 3 (normal records plus normal control, required by a
+runtime Endpoint; [control bodies](#control-bodies-r01-addendum)). Any missing
+or unknown version, and any other `features` value, fails. This is an
+indivisible future upgrade binding; no current Endpoint advertises, negotiates
+or installs it. The transport codec helpers accept 1 or 3 for the `HFSNREC`
+typed-frame seam below; tag 22 and the runtime HELLO require 3
+([Transport](Transport.md#normal-control-carriage-r01-addendum)).
 
 The opt-in normal transport representation uses the existing144-byte envelope
 field layout with protocol3.0 and exact normal creator bytes as its body.
-DATA uses live/bulk classes; ACCEPTED/PROGRESS/STATUS_REPLY use control. Other
-tags are rejected by this typed-frame seam. Its source/source-incarnation remain
+DATA uses live/bulk classes; ACCEPTED/PROGRESS/STATUS_REPLY use control. These
+four are the only tags that carry `HFSNREC` bodies. The same 3.0 envelope also
+carries tag 22 CONTROL with `HFSNCTL` bodies and the runtime HELLO/HELLO_OK
+([Transport](Transport.md#normal-control-carriage-r01-addendum)); every other
+tag is rejected. Its source/source-incarnation remain
 the authenticated forwarder identities; original creator refs stay in the body.
 Actual socket authentication, current-incarnation/authority checks, ordered
 protocol dispatch and full graph retention remain mandatory runtime gates.
@@ -315,8 +336,9 @@ override). The header is 128 bytes and the kind tags are 1–10 in table order.
   both hashes, the same authority, closure and session in opposite directions,
   the sender's empty `Missing` and the peer's minimum credit offer.
 - `Request`: `Origin.Origin` equals `Sender.Node`. The document is walked with
-  every intent rule except the selected-afterimage requirement, and
-  `Internal.Intent.SelectedMetadata` must be empty. A class 1 document still
+  every field rule and the argument-only intent rules (the creation home of
+  CREATE, MKDIR and SYMLINK). `Internal.Intent.SelectedMetadata` must be empty,
+  so the rules that check a selected afterimage do not apply. A class 1 document still
   encodes, so that A can answer `UNSUPPORTED`.
 - `RequestReply`: `Code` is nonzero exactly for DENIED. `Grant` and
   `Observation` are present exactly for BOUND, `Grant` is a grant ref and
@@ -324,7 +346,8 @@ override). The header is 128 bytes and the kind tags are 1–10 in table order.
   observation.
 - `CancelReply`: `Grant` is a grant ref.
 - `Durable`: `Last.Stream` equals `Stream`, `Last.Sequence` equals `Through`,
-  and `Stream.Origin` equals `Sender.Node`.
+  `Last.Creator.Node` equals `Stream.Origin` (as for every `NormalRef`), and
+  `Stream.Origin` equals `Sender.Node`.
 - `Published`: `Grant` is a grant ref and `Result` a result ref. `Visible` is
   the same authority and sequencer as `Selected` at an equal or later serial.
   `Selected.Slot.Sequencer` and `Grant.Creator` equal `Sender`,

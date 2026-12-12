@@ -131,6 +131,15 @@ func TestNormalGreetingCarriesRuntimeCapability(t *testing.T) {
 			t.Fatalf("bad normal greeting accepted %x", bad)
 		}
 	}
+	small := g
+	small.Limits.Message = HeaderSize + helloSize // admits a 1.0 HELLO, not this one
+	if _, err := EncodeNormalGreeting(small); err == nil {
+		t.Fatal("limits that cannot carry the 216-byte normal HELLO accepted")
+	}
+	small.Limits.Message = HeaderSize + normalGreetingSize
+	if _, err := EncodeNormalGreeting(small); err != nil {
+		t.Fatal("exact normal HELLO limit rejected:", err)
+	}
 	if _, err := DecodeNormalGreeting(append(bytes.Clone(body), 0)); err == nil {
 		t.Fatal("trailing greeting byte accepted")
 	}

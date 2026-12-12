@@ -144,7 +144,7 @@ func (c *Cursor) rawMatches(ctx context.Context, base string, v verifiedSegment)
 	for offset := int64(0); offset < v.size; {
 		chunk := buffer[:min(int64(len(buffer)), v.size-offset)]
 		n, err := f.ReadAt(ctx, chunk, offset)
-		if err != nil && !(errors.Is(err, io.EOF) && n == len(chunk)) || n != len(chunk) {
+		if err != nil && (!errors.Is(err, io.EOF) || n != len(chunk)) || n != len(chunk) {
 			return false
 		}
 		_, _ = digest.Write(chunk)
