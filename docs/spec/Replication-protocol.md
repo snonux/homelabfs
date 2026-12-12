@@ -423,7 +423,9 @@ costs a few more control frames. **Chosen: (b).** For volume v under the
 installed authority, every r in placement R(v) is owed the contiguous durable
 prefix of every origin stream of v created by any node in S: outside origins,
 A's stream (grants, selections), B's and M's streams (acceptances) and every
-other replica's stream. The selected-source manifest, carried by those same
+other replica's stream, through that stream's **owed tail**: its last durable
+frame that is not a receiver checkpoint (D7). Trailing checkpoint frames are
+never owed. The selected-source manifest, carried by those same
 delivered frames, decides only what r may *install*: P stays selected-only and
 contiguous, and r installs a slot only when its complete graph (grant, choice,
 acceptances, selection, result, dependencies) is present in r's verified
@@ -476,14 +478,19 @@ with `SourceCoverage` ("an actual durable prefix on one named storage node").
 **Chosen: (a).** The checkpoint for stream s at receiver r is a durable
 `NormalFrontier` frame in r's own origin stream for v, with the exact rules in
 [Normal format](Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12).
-No new kind and no codec change; R15 adds the semantic check.
+No new kind and no codec change; R15 adds the semantic check. Checkpoints are
+kept out of the owed set and are written only on real progress (D7), so they
+cannot feed back into new obligations.
 
 **Discharge.** The obligation for (s, r) is discharged through sequence n
 only by r's checkpoint for s, under r's current lifetime, whose `Last` ref
 equals the creator's frame at n, once that checkpoint frame is itself durable
-and has reached the obligation owner (PROGRESS carrying its exact bytes, or the
-frame read from r's delivered stream). Discharge ends the sending duty and zeros
-that lag entry. It is **not** source release: GC still needs the protected
+and its exact bytes have reached the obligation owner in PROGRESS (directly or
+relayed by a forwarder). Because trailing checkpoints are not owed (D7), they
+are never read back from r's delivered stream for this purpose. The obligation
+is fully discharged when n reaches s's owed tail; checkpoint frames after the
+owed tail are ignored in that comparison. Discharge ends the sending duty and
+zeros that lag entry. It is **not** source release: GC still needs the protected
 release and fresh coverage of [Checkpoints](Checkpoints.md) (`8r3`). Transport
 delivery, a RAM receipt, `Received`, backing apply, a file timestamp or an empty
 send queue never discharge. A checkpoint's `Through` is a lower bound on what r
@@ -499,7 +506,7 @@ forwarding distinguished from a fresh proposal), applies:
 |---|---|
 | n <= t, identical bytes | No-op; reply PROGRESS with the current checkpoint. |
 | n <= t, different bytes | **Conflict.** Stop ingest for s, preserve both byte sets, report CONFLICT, gate the closure for the recovery quarantine rule (step 3 above). Never overwrite. |
-| n = t+1, valid frame | Append and sync the frame file and its directory (the existing per-frame rule), then periodically write a checkpoint. |
+| n = t+1, valid frame | Append and sync the frame file and its directory (the existing per-frame rule). Write a checkpoint later under the D7 write rule. |
 | n > t+1 | **Hole.** Do not store it in the copy; a bounded RAM buffer may hold it but never counts. Report HOLE at t+1 and reply PROGRESS with the current checkpoint. |
 | s unknown to v, r not in R(v), or bad creator/CRC | Reject before append; no state change. |
 
@@ -516,17 +523,20 @@ remain historical evidence, and its coverage counts again only after it re-
 verifies its copies and writes a checkpoint under its new launch (when it may
 write its stream again is R17's restart rule).
 If a needed prefix is no longer available from any durable holder, ordinary
-delivery does not jump: the explicit baseline policy transition below installs a
-pinned verified closure checkpoint into a private gated destination (`8r3`,
-R15). Until `8r3` defines release, no source is released, so every prefix stays
+delivery does not jump. Only the explicit checkpoint-resynchronization policy
+transition of [Journal storage](../Journal-storage.md#long-outages-and-bounded-storage)
+and [Checkpoints](Checkpoints.md) (`8r3`) may install a pinned verified closure
+checkpoint into a private gated destination (receiver side in R15). Until `8r3` defines release, no source is released, so every prefix stays
 available from sequence 1 at its origin, or is UNAVAILABLE while that origin is
 offline and no verified copy exists.
 
 **D6. Lag as source vectors.** Report per (r, s), never a scalar maximum:
-the owner's durable tail ref; r's checkpoint `Through`/`Last` and holder launch;
+the owner's owed-tail ref (D7); r's checkpoint `Through`/`Last` and holder launch;
 r's RAM `Received`; first hole; frames and bytes behind; state UNKNOWN (no
 checkpoint under the current lifetimes, which is never caught up), BEHIND,
-CURRENT, HOLE, CONFLICT, LOST or UNAVAILABLE. Per r, also report the selected
+CURRENT (checkpoint `Through` at or past the owed tail, with matching `Last`),
+HOLE, CONFLICT, LOST or UNAVAILABLE, plus the cause CHECKPOINT_BLOCKED when D7
+refused a checkpoint. Per r, also report the selected
 view: K, the highest selected slot r could install from its verified copies,
 its installed P and its backing-durable cut. CURRENT for every stream is the
 only zero lag. Undelivered bytes per closure are charged to the `CatchUp`
@@ -535,6 +545,49 @@ exhausting it throttles new grants for that closure and never drops an
 obligation. A change of R is a gated membership transition: a removed replica
 keeps its copies until protected release; an added one is owed every prefix from
 sequence 1 or receives an explicit baseline transition.
+
+**D7. Quiescence and the receiver's own stream.** Without a rule, checkpoints
+never settle: r1's checkpoint grows r1's stream, which r2 and r3 are then owed;
+their checkpoints grow their streams, which r1 is owed, and so on, so an idle
+volume never reaches all-CURRENT and every stream eventually fills. Options:
+(a) keep checkpoints out of the owed set and write them only on real progress;
+(b) define CURRENT modulo trailing checkpoint frames but keep them owed; (c) keep
+checkpoints outside origin streams. (b) still delivers and checkpoints every
+checkpoint frame, so the streams keep growing. (c) needs a new store or record
+location and loses D4's reuse. **Chosen: (a)** (the orchestrator's stated
+preference); decided 2026-12-12 under the owner's delegation, review round 1;
+the owner may override. Every top-level `NormalFrontier` frame in an origin stream is a
+receiver checkpoint; no other use writes one there.
+
+- **Owed tail.** The owed tail of s is the sequence of its last durable frame of
+  any other kind (0 when there is none). r is owed s's prefix 1..owed tail.
+  Checkpoint frames *inside* that prefix are delivered, because copies are
+  contiguous. Checkpoint frames after the owed tail are not owed; a sender may
+  send them but nothing waits for them. Discharge, CURRENT and the frames and
+  bytes behind are computed against the owed tail.
+- **Write rule.** r writes a new checkpoint for s only when its verified copy has
+  advanced past the last checkpoint's `Through` over at least one frame that is
+  not a checkpoint. The exceptions are one `Durable=0` checkpoint per (s, launch)
+  so r can ask for sequence 1, and one re-assertion per new launch after re-
+  verification. Ingesting only checkpoint frames never triggers a checkpoint.
+  r may batch: at most one checkpoint per s per interval that R15 configures.
+- **Why it settles.** With no new client work, each stream holds a fixed finite
+  set of non-checkpoint frames. Every checkpoint needs a copy to advance over
+  one of them, so only finitely many checkpoints are written, and none of them
+  creates an obligation. All obligations then discharge and writing stops.
+  r's own `OriginOpen` is owed and causes one checkpoint at each other replica,
+  which is itself a checkpoint and stops there.
+- **Own stream at the cap before R13.** Until R13's rollover lands, r's own
+  stream has the 4096-frame / 64 MiB cap. Checkpoints fail closed: r writes one
+  only if its stream keeps at least a reserve of frames and bytes below the cap
+  afterwards. R15 fixes the reserve, and it is never zero. A refused checkpoint
+  writes nothing. Ingest into the `replica-v3/` copies continues, the sending
+  duty stays, and lag stays at the last durable checkpoint with cause
+  CHECKPOINT_BLOCKED, charged to `CatchUp` like any other lag. Origin work
+  (`OriginOpen`/`OriginSeal`, fragments, choices, results, barriers, A's grants
+  and selections, M's acceptances) is never refused because of checkpoints. It
+  meets only the existing hard cap. After R13, the same reserve rule applies to
+  whatever limit remains (journal quota).
 
 Coverage of the 5r3 clauses:
 
@@ -549,17 +602,20 @@ Coverage of the 5r3 clauses:
 | Checkpoints (5r3); per-source received/durable/selected/installed coverage and holes (`:397-398`) | D4 receiver checkpoint; D5 HOLE; D6 |
 | RAM receipt never authorizes trimming (5r3; `:400-401`; Journal storage) | Discharge rule; discharge is not release |
 | Reconnect sends exact original frames (`:398-399`) | D2 durable-only, byte-exact forwarding; D5 |
-| Unknown suffix/base: pinned verified checkpoint, private gated destination (`:399-400`) | D5 baseline transition (`8r3`, R15) |
+| Unknown suffix/base: pinned verified checkpoint, private gated destination (`:399-400`) | D5 reference to the checkpoint-resynchronization transition (`8r3`, R15) |
 | Missing progress record is unknown (Journal storage) | D6 UNKNOWN state |
 | Duplicate or conflicting bytes (`:61`, `:348`) | D5 table |
-| Missing coverage throttles admission; slow replica backpressures (`:403`, `:411`) | D6 `CatchUp` charge |
+| Missing coverage throttles admission; slow replica backpressures (`:403`; the resource paragraph that follows this addendum) | D6 `CatchUp` charge |
+| Delivery settles on an idle volume; bookkeeping never blocks origin writes | D7 owed tail, write rule, own-stream reserve |
 | Replica copy usable as recovery source (dz3 `AsyncPersist`) | D3 copies plus `SourceCoverage` |
 
 Model check: [AllOrigin.tla](../../spec/tla/AllOrigin.tla) abstracts delivery as
-`AsyncPersist(i,"C")`, enabled only once some durable holder has the complete
-fragment (`HasSource(i,3)`); that is D2's durable-only rule, and C's copy then
+`AsyncPersist(i,"C")`. Among other guards (it is enabled only for node C, only
+while a transition or loss is in progress and before activation), it requires
+that some durable holder has the complete fragment (`HasSource(i,3)`). That
+necessary condition is D2's durable-only rule, and C's copy then
 counts toward `AllSources` and `EquivalentSource`, which is D3. The model has no
-per-stream prefixes, holes, duplicates, checkpoints or lag, so D4-D6 are not
+per-stream prefixes, holes, duplicates, checkpoints or lag, so D4-D7 are not
 model-checked; R14-R16 tests carry them. None of the traces below changes:
 replica copies add coverage and never decide a slot.
 

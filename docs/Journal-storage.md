@@ -47,7 +47,12 @@ own `origin-v3/` streams, with the same per-frame rules
 The creator of a stream owns its delivery obligation and is its default sender;
 any verified durable copy may forward it, and only durable frames are delivered.
 A replica's durable checkpoint per stream is a `NormalFrontier` frame in its
-own stream. That checkpoint discharges sending duty; it does not by itself
+own stream. Checkpoint frames are not owed to other replicas unless a later
+owed frame follows them, and they are written only when a copy advances over
+real frames, so delivery settles on an idle volume. Until R13's rollover, a
+checkpoint that would eat into a nonzero reserve below the own stream's cap is
+refused (lag cause CHECKPOINT_BLOCKED) and origin frames are never blocked by
+checkpoints. A checkpoint discharges sending duty; it does not by itself
 release any source segment (see below). Copies count toward journal quota and
 the capacity reserves.
 
@@ -103,7 +108,7 @@ Unlimited downtime, unlimited writes, finite storage, and literal replay of ever
 
 Checkpoint resynchronization must be a defined policy transition, not silently skipping a gap. Emergency mode retains the history required for manually admitted peers unless an explicit baseline/archive policy replaces it. Persist that obligation across promotions and restarts.
 
-Alert on oldest retained sequence/age, bytes awaiting each replica (reported per replica and stream as the R12 lag vector, including HOLE, CONFLICT, LOST and UNAVAILABLE states), reclaimable bytes, blocked cleanup reason, active transfer pins, dataset/pool free space, and snapshot-held space. Run bounded housekeeping in the background, and pause admission before space exhaustion prevents checkpoint or recovery metadata writes.
+Alert on oldest retained sequence/age, bytes awaiting each replica (reported per replica and stream as the R12 lag vector, including HOLE, CONFLICT, LOST and UNAVAILABLE states and the CHECKPOINT_BLOCKED cause), reclaimable bytes, blocked cleanup reason, active transfer pins, dataset/pool free space, and snapshot-held space. Run bounded housekeeping in the background, and pause admission before space exhaustion prevents checkpoint or recovery metadata writes.
 
 ## Snapshots of separate datasets
 
