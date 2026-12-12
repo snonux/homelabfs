@@ -75,7 +75,7 @@ answers:
   still at #78, so no pin changed.
 - **(d) The candidate as built (`b30c2d27…`): used.**
 
-The GO was used at run-day step 6, after the second Phase 0 at 06:04:50Z,
+The GO was used at run-day step 6, after the second Phase 0 (its last block ended at 06:04:51Z),
 and was not asked again.
 
 Before the first step `origin/main` was `d6cd8e3`. The private
@@ -91,7 +91,9 @@ Also met: Rocky's `systemd-tmpfiles-clean` timer was not touched, no host
 key was accepted, the backuprestoretest VM and the hfs-test guests were
 not touched, and nothing was forced.
 
-**The operator key.** The orchestrator placed the key copy at 06:00:41Z,
+**The operator key.** The orchestrator placed the key copy at 06:00:41Z
+(a time relayed by the orchestrator and written into the run log; no
+transcript block records the placement),
 after the GO. The operator's log records only a `stat` of it (mode 600)
 and both bootstrap signatures as signed through `sign_watch.py`. Phase 12
 block 3, new in this sheet, removed it at 06:29:16Z (`rm` rc 0; the
@@ -101,38 +103,47 @@ directory.
 **iormesh.** The iormesh session (iormesh-fb, relayed by the
 orchestrator) agreed not to use f3's bhyve, Rocky, fusefs, fdescfs or swap
 from 06:00 to 21:25 UTC. The repository's `rocky-iormesh-check.sh` ran
-three times (06:03:50Z, 06:04:49Z and 06:11:00Z), each rc 0 with
+three times (Rocky's `date` in its output: 06:03:50Z, 06:04:49Z and
+06:11:00Z), each rc 0 with
 `iormesh-check: clean`. Telling the iormesh session that Rocky is back was
 left to the orchestrator; the evidence holds no record of that message.
 
 ## Timeline
 
+Times of run steps come from RUN-TRANSCRIPT.txt: each row runs from the
+first block's `### <start>` line to the last block's `### end <end>` line.
+RUN-LOG.md write times are later and are not used for those rows. The
+pre-run checks and run-day steps 1, 3 and 4 have no shell block of their
+own; their times are RUN-LOG.md entry times.
+
 | UTC | Step | Result |
 |---|---|---|
 | 06:03:15 | Pre-run checks | `origin/main` `d6cd8e3`; sheet, pins and README identical to the published copies; drift tests, docs and one comment |
 | 06:03:20 | Run-day step 1 | stamp 2026-12-12, dnf newest #78 (from the 23:10:04Z run-day facts; Phase 1 checks both again) |
-| 06:03:18 to 06:03:50 | Run-day step 2 (Phase 0) | all lines passed; `fill-helper-pins.py check` 24 helpers, 4 pins, 0 findings; `requests` pass with the three request names; iormesh check clean |
+| 06:03:18 to 06:03:53 | Run-day step 2 (Phase 0) | all lines passed; `fill-helper-pins.py check` 24 helpers, 4 pins, 0 findings; `requests` pass with the three request names; iormesh check clean |
 | 06:04:15 | Run-day steps 3 and 4 | the 23:10:04Z read-only facts show no difference; nothing to update |
-| 06:04:27 to 06:04:50 | Run-day step 5 (Phase 0 again) | all lines passed again |
+| 06:04:27 to 06:04:51 | Run-day step 5 (Phase 0 again) | all lines passed again |
 | 06:05:00 | Run-day step 6 | Paul's GO used |
-| 06:05:10 to 06:05:25 | Phase 0b | skip path: 1 swap device, 0 KiB used; cycle not run |
+| 06:05:00 to 06:05:25 | Phase 0b | skip path: 1 swap device, 0 KiB used; cycle not run |
 | 06:05:32 to 06:06:10 | Phase 1 | all checks passed; memgate `mem-ok` |
-| 06:06:23 to 06:06:56 | Phase 1a | `fusefs.ko` (26) and `fdescfs.ko` (25) unloaded; `p1a-unloaded` granted |
-| 06:07:03 to 06:07:16 | Phase 2 | 17 hashes passed; staging prefix and guard root absent before |
-| 06:08:07 to 06:08:37 | Phase 3 | test kernel entry installed, stock stays default; pod manifest `add5bdcc…` (as expected); pod build 82 entries |
-| 06:08:38 to 06:10:32 | Phase 4 | window plan `1f45fc5a…`; unsupported-before PASS; daemon `26d1f3a7…` qualified; window set up; `fdescfs.ko` id 26 and `fusefs.ko` id 27 loaded; observer enrolled |
-| 06:10:41 to 06:11:34 | Phase 5 | estimate +354,006,648 B; drained once; re-estimate +481,678,464 B; Checklist A passed; `select`; Checklist B passed |
+| 06:06:23 to 06:06:36 | Phase 1a | `fusefs.ko` (26) and `fdescfs.ko` (25) unloaded; `p1a-unloaded` granted |
+| 06:06:44 to 06:06:56 | Phase 2 | 17 hashes passed; staging prefix and guard root absent before |
+| 06:07:03 to 06:08:26 | Phase 3 | test kernel entry installed, stock stays default; pod manifest `add5bdcc…` (as expected); pod build 82 entries |
+| 06:08:37 to 06:10:10 | Phase 4 | window plan `1f45fc5a…`; unsupported-before PASS; daemon `26d1f3a7…` qualified; window set up; `fdescfs.ko` id 26 and `fusefs.ko` id 27 loaded; observer enrolled |
+| 06:10:22 to 06:11:34 | Phase 5 | estimate +354,006,648 B; drained once; re-estimate +481,678,464 B; Checklist A passed; `select`; Checklist B passed |
 | 06:11:42 | **Window opens:** `stop-rocky` | ACPI shutdown; `Stopped`, rc 0 at 06:11:46Z |
-| 06:11:55 to 06:12:26 | Phases 6 and 7 | hard gate passed (+417,359,664 B); host set up; volume initialised |
-| 06:12:33 to 06:14:08 | Phase 8 | launch 06:12:34Z; READY 06:13:09Z, 35 s after launch; batch plan `78e6c2ab…`; requests written |
-| 06:14:08 to 06:15:36 | Phase 9 | budget GO; OBSERVE sequence 3 passed; 2 mounts with `hfs_fdattr`; Enforcing; tick rate before T1: 1.0000 |
+| 06:11:55 to 06:11:56 | Phase 5, after the stop | `p5-stopped` granted |
+| 06:12:04 to 06:12:19 | Phases 6 and 7 | hard gate passed (+417,359,664 B); host set up; volume initialised |
+| 06:12:26 to 06:14:09 | Phase 8 | launch line 06:12:33Z, driver launch 06:12:34Z; READY 06:13:09Z, 35 s after launch; batch plan `78e6c2ab…`; requests written |
+| 06:14:17 to 06:15:05 | Phase 9 | budget GO; OBSERVE sequence 3 passed; 2 mounts with `hfs_fdattr`; Enforcing; tick rate before T1: 1.0000 |
 | 06:15:36 to 06:22:20 | **T1 `credentials`: PASS** | probe 193.5 s; correlator accepted (`99710441…`); release 176.4 s |
-| 06:22:20 to 06:24:27 | **T2 `sync`: FAILED** | `MS_SYNC` errno 71 at about 06:23:58Z; `dispatching-uncertain` (R31-1) |
-| 06:24:35 to 06:25:11 | Case-failure blocks 2 and 2b | failure OBSERVE (sequence 7), live and after owner snapshots, fence record |
-| 06:25:18 to 06:28:15 | Phase 11 | guard SIGTERM 06:25:18Z; archives complete; tick rate 1.0001 and join 1.0000; guest unmounts rc 0; poweroff 06:27:39Z; host cleanup; step 8 unmount; window restored |
-| 06:28:26 | `start-rocky` | bhyve start 06:28:27Z; SSH at 06:28:48Z; `--expect stock` ok |
-| 06:28:48 to 06:29:16 | Phase 12 | U2 kernel removal; final state checks; key copy removed 06:29:16Z |
+| 06:22:20 to 06:23:59 | **T2 `sync`: FAILED** | `MS_SYNC` errno 71 at about 06:23:58Z; `dispatching-uncertain` (R31-1) |
+| 06:24:27 to 06:24:56 | Case-failure blocks 2 and 2b | failure OBSERVE (sequence 7), live and after owner snapshots, fence record |
+| 06:25:11 to 06:28:16 | Phase 11 | guard SIGTERM 06:25:18Z; archives complete; tick rate 1.0001 and join 1.0000; guest unmounts rc 0; poweroff 06:27:39Z; host cleanup; step 8 unmount; window restored |
+| 06:28:25 to 06:28:26 | Phase 12: `start-rocky` | bhyve start 06:28:27Z; SSH at 06:28:48Z; `--expect stock` ok |
+| 06:28:32 to 06:29:16 | Phase 12, rest | `rockywait` to 06:28:48Z; U2 kernel removal; final state checks; key copy removed 06:29:16Z |
 | 06:29:16 | **Window closed** | |
+| 06:29:23 | After the window (not a sheet line) | read-only f3 swap and `/var/log/messages` pkg/restart check |
 
 ## Results by phase
 
@@ -214,8 +225,9 @@ retry) were taken; the runtime's stderr was empty; `p11-fence.py` reported
 
 **Phase 11.**
 
-- **Guard:** exactly one root guard (PID 3502), stopped by one SIGTERM at
-  06:25:18Z and gone at the first recheck, 06:25:34Z. No
+- **Guard:** exactly one root guard (PID 3502), sent one SIGTERM at
+  06:25:18Z. The check right after the kill, also 06:25:18Z, still listed
+  the guard; it was gone at the first 10 s recheck, 06:25:34Z. No
   `stop-uncertain.json` (an extra read-only check).
 - **Receipt:** `runtime_exit` 0, `runtime_running_at_guard_exit` false,
   the exporter (PID 3513) alive at exit, guard time 765.3 s. Peaks:
@@ -238,7 +250,8 @@ retry) were taken; the runtime's stderr was empty; `p11-fence.py` reported
   went to 0; no new block line after them.
 - **Observer removal:** `restored_pre_run` true (`48ca9084…`).
 - **Guest state before poweroff:** `next_entry` empty; `ausearch` found no
-  AVC; dmesg 455 lines; the tmpfiles journal had no entries this boot.
+  AVC; dmesg 452 lines (the file has 455: 3 are ssh post-quantum warnings
+  captured by `2>&1`); the tmpfiles journal had no entries this boot.
 - **Poweroff:** 06:27:39Z; the child was gone after 2 tries, at 06:27:50Z.
 - **Host cleanup with `--child-pid 3513`:** tap and vmm destroyed, no
   nmdm, the original UEFI vars file unchanged (`f14ad925…`), the copy kept.
@@ -436,8 +449,10 @@ nothing is fixed here):
   failed in the guest phase probe.** The class is the Go type of the error
   when its chain holds no `fsapi` errno (`blockedErrorClass`). The view
   controller's own VIEW_ACK refusals (`viewcontrol` `acknowledge` and
-  `ackRefusal`) are `fsapi` errnos, `guestbridge.Final` wraps (which would
-  show as `guestbridge.FinalError`) or library errors of other types. On a
+  `ackRefusal`) are `fsapi` errnos or `guestbridge.Final` wraps of them.
+  `FinalError` has an `Unwrap`, so a `Final` around an `fsapi` errno shows
+  as that errno's class, not as `UNCLASSIFIED`. None of them yields
+  `UNCLASSIFIED:*fmt.wrapError`. On a
   live VIEW_ACK the remaining source is the verification step before the
   controller: `Producer.Prepare` (`internal/controlledruntime/producer.go`)
   refreshes the guest admission for a VIEW_ACK whose bytes no recent probe
@@ -459,10 +474,13 @@ nothing is fixed here):
   failure OBSERVE's installed observation still shows both domains at
   INSTALLED_DRAIN: the DRAINED phase that the guest had published (`view
   phase DRAINED`) was never measured.
-- **Verified: the failing probe was fast.** It ran between the start of
-  INSTALL_DRAIN (about 06:23:56.1Z, when the first DRAINED could be sent)
-  and the guest's block (about 06:23:58.3Z), so it ended within about
-  2.3 s: neither the probe's 10 s timeout nor its 8 s alarm.
+- **Verified only if a probe failed (the point above): that probe was
+  fast.** The timing itself is verified: the failure fell between the
+  start of INSTALL_DRAIN (about 06:23:56.1Z, when the first DRAINED could
+  be sent) and the guest's block (about 06:23:58.3Z). So if the first cell
+  failed in a probe, that probe ended within about 2.3 s, which rules out
+  the probe's 10 s timeout and its 8 s alarm. Whether a probe failed at
+  all is itself strongly supported, not proven.
 - **Hypothesis: why the probe failed.** The runtime sends the probe's
   stderr to `io.Discard` and keeps only the error type, so the cause is not
   in the evidence. Candidates: (a) the guest-side probe raised and exited
@@ -489,11 +507,15 @@ nothing is fixed here):
 | 8y4 (`admitMapping` answers Unavailable when the transport is closed) | **no** | mapped (minor 4) admission only (`guestbridge/mapping.go`); the transport here was open and had no failure row |
 | sx4 | **no** | docs and specs only |
 | tx4 | **no** | the zq3 spec signs `LiveFamilies` 92, plus a comment in `controller.py`; it changes the family mode of the next candidate, not the probe |
+| 5y4 (vv4 S3 and S4 past the bound in the guest harness) | **no** | guest harness tests and docs only (`tools/integration/linux9p/tests/controlled_received/`, `tools/integration/linux9p/README.md`, `README.md`) |
+| ay4 (legacy-mode smoke at the zq3 spec bounds) | **no** | `viewcontrol` tests only (`read_open_test.go`, `recycling_test.go`, `zq3_bounds_test.go`) |
 
-**Follow-up:** a new task (not created by this record) to make a
-transient probe failure distinguishable from an identity change, record
-the probe's exit status and stderr, and let guest.py write its terminal
-line after a failed close.
+**Follow-up:** R31-1 is filed as two tasks. **by4:** diagnostics (record
+the probe's exit status and stderr), a retry in `probe/installed.py` so a
+transient unstable read is not taken as an identity change, and a
+guest.py terminal line after a failed close; the fail-closed rule is
+kept. **cy4:** parked for Paul: whether a probe that did not run should
+still fence the admission permanently.
 
 ### R31-2: the failure OBSERVE says `fenced` true, `p11-fence.py` says `fenced` false
 
@@ -630,9 +652,11 @@ verdict and check files (9r4), and everything in T7 and T9 to T11.
 - The one-shot tick kernel (1y4) keeps the guest's jiffies at the
   clock's rate under bhyve (1.0000 idle and across T1 and T2), and the
   guest clock follows the workstation's to 0.13 s over 11.6 minutes.
-- A VIEW_ACK in an ALL-scope recall can fail on the host's verification
-  step, and one such failure fences the guest admission for the rest of
-  the runtime (R31-1, read from evidence and code).
+- A VIEW_ACK in an ALL-scope recall failed on the host, and once the
+  guest admission was fenced it stayed fenced for the rest of the runtime
+  (R31-1; the fence and its effects are verified). That the failure came
+  from the host's verification step, the guest phase probe, is read from
+  the code: strongly supported, not proven.
 - Phase 0's helper-pin lines, the iormesh check, Phase 0b's skip path,
   the clock lines, the required step 8 and the key removal work on the
   real hosts.
@@ -668,9 +692,11 @@ verdict and check files (9r4), and everything in T7 and T9 to T11.
 
 ## Next steps (not started; each needs its own review)
 
-1. **A new task for R31-1:** read and fix the probe failure path (see the
-   follow-up above). Without it, a VIEW_ACK in an ALL-scope recall can end
-   a run again.
+1. **R31-1's tasks by4 and cy4** (see the follow-up above): by4 adds the
+   diagnostics, the `installed.py` retry and the guest.py terminal line
+   and keeps the fail-closed rule; cy4 is parked for Paul's decision on
+   whether a probe that did not run should still fence permanently.
+   Without by4, a VIEW_ACK in an ALL-scope recall can end a run again.
 2. **A new fill** for the next run. It must take new facts (Rocky's boot,
    PID and lstart changed; f3's modules are loaded as ids 26 and 27), fix
    the Phase 9 LSM pattern, and choose the candidate: the next candidate

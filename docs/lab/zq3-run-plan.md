@@ -1002,12 +1002,18 @@ refused both sessions' DRAINED VIEW_ACKs, both guest sessions blocked with
 a failed guest phase probe, which fences the guest admission for good).
 The matrix stopped there: T3, T4, T6, T7, T9, T10, T11 and T8 did not run;
 T5 stays deferred. zq3 is not complete. The r30 fill's list above was
-carried out by the r31 fill and its lines worked as written (helper pins,
-Phase 1a unloads, the tick-rate and clock lines, the helper-refusal rule,
-GO condition 3, step 8, the iormesh check). The fill after zq3-r31 must
-also:
+carried out by the r31 fill. The lines that ran worked as written (helper
+pins, Phase 1a unloads, the tick-rate and clock lines, step 8, the iormesh
+check). The helper-refusal rule and GO condition 3 / rule (b) were in the
+sheet but were not exercised: no helper refused and both Phase 5
+estimates reached the bar, so neither triggered. The fill after zq3-r31
+must also:
 
-- **wait for R31-1's task**, or say why the run is worth it without it: a
+- **wait for R31-1's tasks by4 and cy4**, or say why the run is worth it
+  without them: by4 adds the probe diagnostics, a retry in
+  `probe/installed.py` and a guest.py terminal line after a failed close,
+  and keeps the fail-closed rule; cy4 is parked for Paul (whether a probe
+  that did not run should still fence permanently). Without them a
   VIEW_ACK in an ALL-scope recall can end the run again the same way, and
   the evidence cannot say why the probe failed (the runtime discards its
   stderr);

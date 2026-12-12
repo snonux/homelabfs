@@ -99,13 +99,17 @@ Last updated 2026-12-12.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
-  needs re-planning. Before the next run: a task for R31-1 and a new fill.
+  needs re-planning. Before the next run: R31-1's tasks by4 and cy4 and a new
+  fill.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
   refused cell, and the probe's stderr is discarded, so the cause is
   unknown ([record](docs/lab/results/20261212-zq3-r31/README.md#r31-1-t2-failed-on-a-view_ack-the-host-answered-with-an-error)).
   No change merged since the candidate's `bf7cfd2` touches this path.
+  Filed as tasks by4 (diagnostics, an `installed.py` retry, a guest.py
+  terminal line; fail-closed kept) and cy4 (parked for Paul: whether a
+  probe that did not run should still fence permanently).
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for legacy mode's view-family rows in the controller's
