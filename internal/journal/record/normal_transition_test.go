@@ -401,8 +401,11 @@ func manifestMutations() map[string]func(*testing.T, *manifestCase) {
 			m := c.w.manifest(c.recoveries(), []NormalRef{})
 			c.graph.A, c.graph.B = c.w.manifestAt(t, c.w.a, 6, m), c.w.manifestAt(t, c.w.b, 6, m)
 		},
+		// Successor, predecessor and promise share one epoch: only the
+		// "exceeds the predecessor" rule can refuse it (review round 1).
 		"epoch does not exceed predecessor": func(t *testing.T, c *manifestCase) {
 			c.w.succ.Volumes[0].Epoch = c.w.pred.Volumes[0].Epoch
+			c.w.promise.Epoch = c.w.pred.Volumes[0].Epoch
 			c.rebuild(t)
 		},
 	}

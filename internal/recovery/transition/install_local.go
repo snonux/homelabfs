@@ -50,7 +50,10 @@ type Roles struct {
 // cut, which exists only when the successor already selected slots (a fresh
 // successor starts at serial 1 with none; a predecessor's cut is refused).
 // It returns the acknowledgement digest. A retry repeats the same calls,
-// which are idempotent for the same installation.
+// which are idempotent for the same installation: authz.Install of the same
+// authority only drops session bindings again, ExpectIncarnation of the same
+// launch keeps it, and sequencer.SeedReplacedA accepts an identical re-seed
+// while the Machine holds nothing else (tested with a real Machine).
 func InstallLocal(r Roles, inst Installation) (record.Hash, error) {
 	if r.Authz == nil || !slices.Contains(inst.Expected, r.Local) {
 		return record.Hash{}, fmt.Errorf("%w: installation does not name launch %v", ErrInstallLocal, r.Local)
@@ -72,7 +75,7 @@ func InstallLocal(r Roles, inst Installation) (record.Hash, error) {
 			return record.Hash{}, err
 		}
 	}
-	return InstallationDigest(inst), nil
+	return InstallationDigest(inst)
 }
 
 func replaced(a record.NormalAuthority, preds []record.NormalAuthority) bool {
@@ -107,14 +110,21 @@ func seedReplaced(r Roles, inst Installation) error {
 }
 
 // InstallationDigest binds every field of an installation; the participant
-// returns it and the controller checks it (I3 evidence).
-func InstallationDigest(inst Installation) record.Hash {
+// returns it and the controller checks it (I3 evidence). An authority or
+// promise that does not encode is an error, never a zero hash.
+func InstallationDigest(inst Installation) (record.Hash, error) {
 	b := append([]byte("hfs-rc12-install\x00"), inst.Attempt[:]...)
 	for _, a := range append([]record.NormalAuthority{inst.Authority}, inst.Predecessors...) {
-		h, _ := record.NormalAuthorityHash(a)
+		h, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return record.Hash{}, fmt.Errorf("%w: installation authority: %v", ErrInstallLocal, err)
+		}
 		b = append(b, h[:]...)
 	}
-	p, _ := record.EncodeTransitionPromise(inst.Promise)
+	p, err := record.EncodeTransitionPromise(inst.Promise)
+	if err != nil {
+		return record.Hash{}, fmt.Errorf("%w: installation promise: %v", ErrInstallLocal, err)
+	}
 	b = appendBytes(b, p)
 	for _, ref := range sortedRefs(inst.Manifests) {
 		b = append(b, encodeRef(ref)...)
@@ -133,5 +143,5 @@ func InstallationDigest(inst Installation) record.Hash {
 		b = append(append(b, t.Slot.Authority[:]...), encodeRef(t.Certificate)...)
 		b = binary.BigEndian.AppendUint64(append(b, launchBytes(t.Slot.Sequencer)...), t.Slot.Serial)
 	}
-	return sha256.Sum256(b)
+	return sha256.Sum256(b), nil
 }

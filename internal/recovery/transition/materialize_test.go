@@ -181,3 +181,28 @@ func TestRefLocatorRoundTrip(t *testing.T) {
 		t.Fatal("short locator decoded")
 	}
 }
+
+// Review round 1: a receipt whose Holder is another incarnation is refused
+// even when its recovery frame names the chosen launch as creator.
+func TestM2RefusesReceiptHolderMismatch(t *testing.T) {
+	n := newNodes(t)
+	other := record.Launch{Node: nodeA, Incarnation: fill[record.UUID](0x68)}
+	m := newMat(t, n, pairLog(Pair{launchA, launchB}), nil)
+	r := Request{Attempt: testAttempt, Step: stepOf(t, codeM2), Instance: &nodeA}
+	out, err := m.Perform(context.Background(), r)
+	if err != nil || out.Hold != Running {
+		t.Fatal(err, out)
+	}
+	rc := n.receipts[keyFor(r)]
+	if rc.Recovery.Creator != launchA {
+		t.Fatal("fixture: recovery not created by A")
+	}
+	rc.Holder = other
+	n.receipts[keyFor(r)] = rc
+	if out, err := m.Perform(context.Background(), r); err != nil || out.Hold != Waiting || out.Reason != "receipt:M2" {
+		t.Fatalf("holder mismatch accepted: %v %+v", err, out)
+	}
+	if ok, _ := m.Verify(context.Background(), r, SortEvidence(out.Evidence)); ok {
+		t.Fatal("holder mismatch verified")
+	}
+}

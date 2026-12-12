@@ -2116,7 +2116,9 @@ under the owner's delegation; the owner may override.**
   `authz.ExpectIncarnation` for every other expected launch outside A and B.
   At a replaced A (no predecessor names its launch as sequencer) it calls
   `sequencer.SeedReplacedA` with the recovery's sources (only origin-held
-  prefixes count; the longest per stream; a fresh Machine only) and
+  prefixes count; the longest per stream; a fresh Machine only, except that
+  an identical re-seed while the Machine holds nothing else is a no-op, so
+  an `I3` retry after a lost answer completes; review round 1) and
   re-seeds `verify.Trust` only with a cut of the successor authority. A
   fresh successor's grants start at serial 1 without predecessor, so its
   verifier starts with no trusted cut, and a predecessor's cut is refused.

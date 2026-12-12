@@ -297,7 +297,8 @@ func answerEvidence(code uint16, to record.Launch, req InstallRequest, a Answer)
 		}
 		return []Evidence{{Class: ClassFrame, Digest: a.Ref.SHA256, Locator: encodeRef(*a.Ref)}}, true
 	case codeI3:
-		return []Evidence{ack}, a.Digest == InstallationDigest(*req.Installation)
+		d, err := InstallationDigest(*req.Installation)
+		return []Evidence{ack}, err == nil && a.Digest == d
 	case codeI5:
 		ok := a.Digest == frontendDigest(*req.Frontend, to) && a.Attestation != (record.Hash{})
 		return []Evidence{{Class: ClassExclusion, Digest: a.Attestation}, ack}, ok

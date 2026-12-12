@@ -70,6 +70,7 @@ type Machine struct {
 	barriers map[*admission.Lease]BarrierRequest           // queued barriers
 	barrier  *barrier                                      // the dispatched barrier
 	covered  map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
+	replaced *replacedSeed                                 // the accepted SeedReplacedA, for an identical retry
 }
 
 // New validates the configuration and installed authority.

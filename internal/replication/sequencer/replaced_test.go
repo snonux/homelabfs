@@ -132,3 +132,50 @@ func TestSeedReplacedARequiresFreshMachine(t *testing.T) {
 		t.Fatalf("seed of a running machine: %v", err)
 	}
 }
+
+// Review round 1: an identical re-seed on the same Machine (an I3 retry after
+// a lost answer) is accepted and changes nothing; a different re-seed, or one
+// after the Machine has history of its own, stays STALE.
+func TestSeedReplacedAIdenticalReseedIsIdempotent(t *testing.T) {
+	f := newFixture(t)
+	preds := []record.NormalAuthority{predecessorOf(f.authority, record.Launch{Node: uid(22), Incarnation: uid(23)})}
+	seed := []record.SourceCoverage{originCoverage(f, launchO2, 4)}
+	if err := f.machine.SeedReplacedA(preds, seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.machine.SeedReplacedA(preds, seed); err != nil {
+		t.Fatalf("identical re-seed: %v", err)
+	}
+	longer := []record.SourceCoverage{originCoverage(f, launchO2, 5)}
+	if err := f.machine.SeedReplacedA(preds, longer); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("different re-seed: %v", err)
+	}
+	h := f.appendHandle()
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Write, Handle: h, Data: []byte("ab")})
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+	if err := f.machine.SeedReplacedA(preds, seed); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("re-seed after the machine granted: %v", err)
+	}
+}
+
+// Longest-wins does not depend on order: [longer, shorter] keeps the longer.
+func TestSeedReplacedALongestWinsInAnyOrder(t *testing.T) {
+	f := newFixture(t)
+	preds := []record.NormalAuthority{predecessorOf(f.authority, record.Launch{Node: uid(22), Incarnation: uid(23)})}
+	o2 := originCoverage(f, launchO2, 4)
+	if err := f.machine.SeedReplacedA(preds, []record.SourceCoverage{o2, originCoverage(f, launchO2, 2)}); err != nil {
+		t.Fatal(err)
+	}
+	h := f.appendHandle()
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Write, Handle: h, Data: []byte("ab")})
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+	f.submitBarrier(launchO1, 2)
+	f.step(sequencer.BarrierIssued)
+	for _, s := range f.net.barriers[len(f.net.barriers)-1].body.Sources {
+		if s.Stream == o2.Stream && s.Through != 4 {
+			t.Fatalf("shorter entry won: %+v", s)
+		}
+	}
+}

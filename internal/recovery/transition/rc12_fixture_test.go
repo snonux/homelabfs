@@ -186,7 +186,7 @@ func (n *nodes) answer(to record.Launch, r InstallRequest) Answer {
 		ref := n.append(to, *r.Manifest)
 		a.Ref = &ref
 	case r.Installation != nil:
-		a.Digest = InstallationDigest(*r.Installation)
+		a.Digest, _ = InstallationDigest(*r.Installation) // an error leaves a zero digest, which never verifies
 	case r.Frontend != nil:
 		a.Digest, a.Attestation = frontendDigest(*r.Frontend, to), sha256.Sum256([]byte("exclusion attestation"))
 	case r.Serve != nil:

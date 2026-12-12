@@ -125,7 +125,10 @@ func TestRC12ParticipantCrashAfterPersist(t *testing.T) {
 
 func TestI1RefusesEpochNotAbovePredecessor(t *testing.T) {
 	w := newRC12World(t)
+	// Successor == predecessor == promise epoch (7), so only the "exceeds
+	// the predecessor" rule can refuse it (review round 1).
 	w.nodes.succ.Authority.Volumes[0].Epoch = 7
+	w.nodes.succ.Promise.Epoch = 7
 	c := w.begin()
 	s, err := c.Run(context.Background())
 	if err != nil || s.Transition.Hold != "NEEDS_OPERATOR" || s.Transition.Step != "I1" || w.nodes.count(nodeA, record.NormalTransitionManifestKind) != 0 {
@@ -206,7 +209,8 @@ func TestInstallLocalReseedsReplacedA(t *testing.T) {
 	}
 	seq, ver := &seeder{}, &truster{}
 	d, err := InstallLocal(Roles{Local: launchA, Authz: az, Sequencer: seq, Verifier: ver}, inst)
-	if err != nil || d != InstallationDigest(inst) {
+	want, _ := InstallationDigest(inst)
+	if err != nil || d != want {
 		t.Fatal(err)
 	}
 	if seq.calls != 1 || len(seq.preds) != 1 || len(seq.sources) != 1 || len(ver.cuts) != 0 {
@@ -224,7 +228,7 @@ func TestInstallLocalReseedsReplacedA(t *testing.T) {
 	// A continuous A (its launch was the predecessor's sequencer) is not
 	// re-seeded here.
 	inst = rc12Installation(t)
-	inst.Predecessors[0].Sequencer = launchA
+	inst.Predecessors[0].Sequencer, inst.Predecessors[0].OwnerPartner = launchA, launchOld
 	seq = &seeder{}
 	if _, err := InstallLocal(Roles{Local: launchA, Authz: mustAuthz(t, launchA), Sequencer: seq, Verifier: ver}, inst); err != nil || seq.calls != 0 {
 		t.Fatalf("continuous A re-seeded: %v %d", err, seq.calls)
@@ -262,5 +266,35 @@ func TestInstallLocalExpectsIncarnationsAndRefusesNewLaunch(t *testing.T) {
 	// The replaced A without its sequencer or verifier refuses.
 	if _, err := InstallLocal(Roles{Local: launchA, Authz: mustAuthz(t, launchA)}, inst); !errors.Is(err, ErrInstallLocal) {
 		t.Fatalf("replaced A installed without re-seed: %v", err)
+	}
+}
+
+// Review round 1: an activation read naming an owner other than M1's A never
+// completes I4 (Install.Verify's owner check).
+func TestI4RefusesActivationOfAnotherOwner(t *testing.T) {
+	w := newRC12World(t)
+	w.nodes.activated = &EtcdRead{Key: []byte("/hfs/activations/x"), Revision: 7, Value: record.Hash{7}, Owner: launchB}
+	c := w.begin()
+	s, err := stepUntilHold(c)
+	if err != nil || s.Transition.Hold != "WAITING" || s.Transition.Step != "I4" || s.WaitReason != "evidence:I4" {
+		t.Fatalf("%v %+v", err, s)
+	}
+}
+
+// Review round 1: InstallationDigest refuses an installation it cannot
+// encode instead of binding a silent zero hash.
+func TestInstallationDigestRefusesUnencodable(t *testing.T) {
+	inst := rc12Installation(t)
+	if _, err := InstallationDigest(inst); err != nil {
+		t.Fatal(err)
+	}
+	inst.Authority = record.NormalAuthority{}
+	if _, err := InstallationDigest(inst); err == nil {
+		t.Fatal("digest of an unencodable authority")
+	}
+	inst = rc12Installation(t)
+	inst.Promise.Exclusions = nil
+	if _, err := InstallationDigest(inst); err == nil {
+		t.Fatal("digest of an unencodable promise")
 	}
 }
