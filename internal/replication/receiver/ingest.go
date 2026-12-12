@@ -57,8 +57,10 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		}
 		return Duplicate, err
 	case n > c.through+1:
-		if c.state == StateOK || c.state == StateHole {
-			c.state, c.holeAt = StateHole, c.through+1
+		// HoleAt is recorded in every state (LOST included) for the need.
+		c.holeAt = c.through + 1
+		if c.state == StateOK {
+			c.state = StateHole
 		}
 		return Hole, nil
 	case c.state == StateCapped:
@@ -74,8 +76,11 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		return 0, err
 	}
 	c.through, c.last = ref.Sequence, ref
-	if c.state == StateHole {
-		c.state, c.holeAt = StateOK, 0
+	if c.holeAt != 0 && c.holeAt <= c.through {
+		c.holeAt = 0
+		if c.state == StateHole {
+			c.state = StateOK
+		}
 	}
 	if ref.Kind != record.NormalFrontierKind && ref.Sequence > c.checkpointThrough() {
 		c.pending = true

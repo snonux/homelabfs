@@ -138,6 +138,7 @@ type Receiver struct {
 	ckBytes   int64
 	maxFrames int
 	maxBytes  int64
+	strays    []string
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -162,10 +163,10 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	for s := range r.streams {
 		found = append(found, s)
 	}
+	// A copy that fails to open or verify blocks only that copy: load keeps
+	// the error in the stream's state (StateFailed) and Open continues.
 	for _, s := range found {
-		if _, err := r.load(ctx, s); err != nil {
-			return nil, err
-		}
+		_, _ = r.load(ctx, s)
 	}
 	return r, nil
 }
@@ -220,12 +221,14 @@ func (r *Receiver) discover(ctx context.Context) ([]record.OriginStream, error) 
 	for _, o := range origins {
 		journals, err := listNames(ctx, r.cfg.Backend, dir+"/"+o)
 		if err != nil {
-			return nil, err
+			r.strays = append(r.strays, dir+"/"+o)
+			continue
 		}
 		for _, j := range journals {
 			s, err := parseStream(base, o, j)
 			if err != nil || replicaDirectory(s) != dir+"/"+o+"/"+j {
-				return nil, fmt.Errorf("receiver: foreign copy directory %s/%s: %w", o, j, segment.ErrCorrupt)
+				r.strays = append(r.strays, dir+"/"+o+"/"+j)
+				continue
 			}
 			// A copy of an origin no longer in S stays on disk untouched.
 			if r.authorize(r.cfg.Self.Node, s) == nil {
@@ -254,6 +257,7 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 		return c, c.err
 	}
 	if err := mkdirAll(ctx, r.cfg.Backend, replicaDirectory(s)); err != nil {
+		c.state, c.err = StateFailed, err
 		return c, err
 	}
 	src, err := segment.OpenRollingOriginSource(ctx, r.copies, s, r.cfg.CopyLimits)
@@ -268,6 +272,7 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	}
 	q, err := listNames(ctx, r.cfg.Backend, quarantineRoot+"/"+streamSuffix(s))
 	if err != nil {
+		c.state, c.err = StateFailed, err
 		return c, err
 	}
 	if len(q) > 0 {
@@ -337,4 +342,12 @@ func (r *Receiver) scanCopy(ctx context.Context, c *copyState, after *record.Nor
 		c.through, c.last = ref.Sequence, ref
 		advanced = advanced || ref.Kind != record.NormalFrontierKind
 	}
+}
+
+// Strays lists entries under v's copy tree that name no stream copy. They are
+// left untouched and block nothing; repairing them belongs to R17/R18.
+func (r *Receiver) Strays() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.strays)
 }

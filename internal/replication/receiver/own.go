@@ -59,6 +59,10 @@ func (r *Receiver) noteCheckpoint(data []byte) {
 		return
 	}
 	c := r.state(f.Stream)
+	if c.ck != nil && c.ck.launch == rec.Creator && f.Durable < c.ck.through {
+		// Durable is monotone per launch: a decreasing frame is no evidence.
+		return
+	}
 	info := &checkpointInfo{data: bytes.Clone(data), through: f.Durable, launch: rec.Creator}
 	if f.Durable > 0 {
 		info.last = f.Sources[0].Last

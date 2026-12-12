@@ -103,6 +103,11 @@ type lab struct {
 	self  record.Launch
 	rcv   *Receiver
 	clock time.Time
+	// step is how far each Now call advances the clock; zero freezes it so a
+	// test controls the batching interval with advance.
+	step      time.Duration
+	copyLimit segment.OriginLimits
+	cuts      func(record.OriginStream) (*record.SelectedRef, *record.SelectedRef, *record.SelectedRef)
 }
 
 func ownStream() record.OriginStream { return streamOf(selfNode) }
@@ -129,7 +134,7 @@ func newLab(t *testing.T, limit segment.OriginLimits) *lab {
 		t.Fatal(err)
 	}
 	mkdirs(t, sim, segment.OriginDirectory(ownStream()))
-	l := &lab{t: t, sim: sim, limit: limit, self: launchOf(selfNode), clock: time.Unix(1000, 0)}
+	l := &lab{t: t, sim: sim, limit: limit, self: launchOf(selfNode), clock: time.Unix(1000, 0), step: time.Hour}
 	l.open()
 	return l
 }
@@ -145,8 +150,8 @@ func (l *lab) open() {
 	l.own = own
 	rcv, err := Open(ctx, Config{
 		Backend: l.sim, Self: l.self, Authority: authority(), Volume: id(2),
-		Own: own, OwnStream: ownStream(), OwnLimits: l.limit,
-		Interval: time.Second, Now: l.now,
+		Own: own, OwnStream: ownStream(), OwnLimits: l.limit, CopyLimits: l.copyLimit,
+		Cuts: l.cuts, Interval: time.Second, Now: l.now,
 	})
 	if err != nil {
 		l.t.Fatal(err)
@@ -154,7 +159,9 @@ func (l *lab) open() {
 	l.rcv = rcv
 }
 
-func (l *lab) now() time.Time { l.clock = l.clock.Add(time.Hour); return l.clock }
+func (l *lab) now() time.Time { l.clock = l.clock.Add(l.step); return l.clock }
+
+func (l *lab) advance(d time.Duration) { l.clock = l.clock.Add(d) }
 
 func (l *lab) ingest(frame []byte) Reply {
 	l.t.Helper()
@@ -293,6 +300,9 @@ func TestGapLeadsToNeed(t *testing.T) {
 	if rep := l.ingest(f.frames[1]); rep.Action != Appended || rep.Through != 2 {
 		t.Fatalf("fill: %+v", rep)
 	}
+	if st := l.rcv.Status(f.stream); st.State != StateOK || st.HoleAt != 0 {
+		t.Fatalf("fill left hole state: %+v", st)
+	}
 	if rep := l.ingest(three); rep.Action != Appended || rep.Through != 3 {
 		t.Fatalf("after fill: %+v", rep)
 	}
@@ -384,18 +394,31 @@ func TestLostCopyStopsAssertingCoverage(t *testing.T) {
 	if st := l.rcv.Status(f.stream); st.State != StateLost || st.Through != 0 {
 		t.Fatalf("lost coverage not reported: %+v", st)
 	}
+	// A hole while LOST is still recorded for the need.
+	if rep := l.ingest(f.frames[1]); rep.Action != Hole {
+		t.Fatalf("hole while lost: %+v", rep)
+	}
+	if st := l.rcv.Status(f.stream); st.State != StateLost || st.HoleAt != 1 {
+		t.Fatalf("hole not recorded while lost: %+v", st)
+	}
+	// Lost bytes end this launch's assertions for s, even past the old Through.
 	before := len(l.ownFrames())
 	l.ingest(f.frames[0])
+	l.ingest(f.frames[1])
+	l.ingest(f.next())
 	l.flush()
+	if st := l.rcv.Status(f.stream); st.Through != 3 || st.HoleAt != 0 {
+		t.Fatalf("refill status %+v", st)
+	}
 	if len(l.ownFrames()) != before {
-		t.Fatal("same launch wrote a decreasing checkpoint")
+		t.Fatal("lost launch asserted coverage again")
 	}
 	// A new launch re-verifies and re-asserts.
 	l.self.Incarnation = id(61)
 	l.open()
 	l.flush()
 	rep, _ := l.rcv.Need(context.Background(), f.stream)
-	if rec, fr := frontierOf(t, rep.Checkpoint); rec.Creator != l.self || fr.Durable != 1 {
+	if rec, fr := frontierOf(t, rep.Checkpoint); rec.Creator != l.self || fr.Durable != 3 {
 		t.Fatalf("re-assertion %+v %+v", rec, fr)
 	}
 }

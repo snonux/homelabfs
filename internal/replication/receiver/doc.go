@@ -12,6 +12,12 @@
 // gone is staged only under replica-gated-v3/ behind an explicit
 // resynchronization approval (8r3).
 //
+// A copy that fails to open or verify (a torn final frame, a stray name)
+// blocks only that stream (StateFailed); stray names in v's copy tree are
+// reported by Strays. A torn frame in r's own stream, a checkpoint included,
+// makes the caller's OpenRollingOriginSource fail closed (R13) before Open
+// runs; repairing either belongs to R17/R18, never to this package.
+//
 // Pre-zq3: nothing here is wired into transport, the daemon or serving. It
 // grants no serving, selection, release or GC rights; discharge and source
 // release stay with the sender (R16) and 8r3.
