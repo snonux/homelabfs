@@ -22,6 +22,9 @@ def main():
     parser.add_argument("profiles", nargs="*", help="AllOrigin configuration names without .cfg")
     parser.add_argument("--group", choices=("safety", "negative", "witness", "all"))
     parser.add_argument("--seconds", type=int, default=180, help="per-check wall limit; expiry is a failure")
+    parser.add_argument("--unpinned-jar", type=Path,
+                        help="development only: run this TLC jar instead of the pinned 1.8.0 jar; "
+                             "every receipt records pinned=false and its actual SHA-256")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("--seconds must be positive")
@@ -39,9 +42,18 @@ def main():
     for profile in profiles:
         if not re.fullmatch(r"AllOrigin[A-Za-z]+", profile) or not (MODELS / (profile + ".cfg")).is_file():
             parser.error("unknown profile: " + profile)
-    jar = CACHE / "tla2tools-1.8.0.jar"
-    if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() != SHA256:
-        sys.exit("Pinned TLC 1.8.0 jar absent or hash mismatch; use the existing Mage download/pin setup first")
+    if args.unpinned_jar:
+        jar = args.unpinned_jar.resolve()
+        if not jar.is_file():
+            parser.error("unpinned jar not found: " + str(jar))
+        jar_sha256 = hashlib.sha256(jar.read_bytes()).hexdigest()
+        pinned = jar_sha256 == SHA256
+        print("WARNING: unpinned TLC jar", jar_sha256, "- development evidence only", flush=True)
+    else:
+        jar = CACHE / "tla2tools-1.8.0.jar"
+        if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() != SHA256:
+            sys.exit("Pinned TLC 1.8.0 jar absent or hash mismatch; use the existing Mage download/pin setup first")
+        jar_sha256, pinned = SHA256, True
     if not shutil.which("java"):
         sys.exit("Java is required")
     evidence = Path(tempfile.mkdtemp(prefix="AllOrigin-", dir=CACHE))
@@ -58,7 +70,7 @@ def main():
                    "-lncheck", "final", "-metadir", str(run / "states"), "-config",
                    str(run / (profile + ".cfg")), str(run / "AllOrigin.tla")]
         (run / "argv.json").write_text(json.dumps(command, indent=2) + "\n")
-        meta = dict(profile=profile, jar_sha256=SHA256,
+        meta = dict(profile=profile, jar_sha256=jar_sha256, pinned=pinned,
                     runner_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), heap_mib=1024, workers=1,
                     timeout_seconds=args.seconds, state_cutoff=None, depth_cutoff=None,
                     source_sha256=hashlib.sha256((run / "AllOrigin.tla").read_bytes()).hexdigest(),
