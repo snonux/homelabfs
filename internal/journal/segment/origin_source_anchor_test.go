@@ -83,7 +83,11 @@ func (f *anchorFixture) read(t *testing.T, name string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	b := make([]byte, 4096)
 	n, err := file.ReadAt(f.ctx, b, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -298,6 +302,64 @@ func TestOriginSourceRefusesOutOfOrderTrim(t *testing.T) {
 			f.sim.Crash()
 			if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
 				t.Fatalf("want ErrCorrupt, got %v", err)
+			}
+		})
+	}
+	// Review oz4 round 3: once an earlier run contributed an instance, every
+	// later run must be complete from its start, also after the trim removed
+	// the out-of-order instance's seal (P3) or the whole run.
+	type trimStep struct {
+		frames []uint64
+		seals  []int
+	}
+	for _, test := range []struct {
+		name  string
+		steps []trimStep
+	}{
+		{"a: instance 2 fully reclaimed, run 0 whole", []trimStep{{[]uint64{7, 8, 9}, []int{2}}}},
+		{"b: whole second run reclaimed, run 0 whole", []trimStep{{[]uint64{7, 8, 9, 10, 11, 12}, []int{2, 3}}}},
+		{"c: instance 0 reclaimed, then instance 2", []trimStep{{[]uint64{1, 2, 3}, []int{0}}, {[]uint64{7, 8, 9}, []int{2}}}},
+		{"two remnants: instance 1 remnant, then frame 7", []trimStep{{[]uint64{1, 2, 3}, []int{0}}, {[]uint64{4}, nil}, {[]uint64{7}, nil}}},
+	} {
+		t.Run("out-of-order reclaim refused, "+test.name, func(t *testing.T) {
+			f := newAnchorFixture(t)
+			f.twoAnchors(t)
+			for _, step := range test.steps {
+				for _, n := range step.frames {
+					f.unlink(t, originName(n))
+				}
+				for _, i := range step.seals {
+					f.unlink(t, originSealName(i))
+				}
+			}
+			f.sim.Crash()
+			if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("want ErrCorrupt, got %v", err)
+			}
+		})
+	}
+	// Control: the decided ascending order (instances 0..2 fully reclaimed)
+	// still opens, and so does run 0 fully reclaimed with run 1 starting at a
+	// remnant.
+	for name, step := range map[string]struct {
+		frames []uint64
+		seals  []int
+	}{
+		"instances 0-2 reclaimed":            {[]uint64{1, 2, 3, 4, 5, 6, 7, 8, 9}, []int{0, 1, 2}},
+		"run 0 reclaimed, remnant of inst 2": {[]uint64{1, 2, 3, 4, 5, 6, 7}, []int{0, 1}},
+	} {
+		t.Run("ascending reclaim opens, "+name, func(t *testing.T) {
+			f := newAnchorFixture(t)
+			f.twoAnchors(t)
+			for _, n := range step.frames {
+				f.unlink(t, originName(n))
+			}
+			for _, i := range step.seals {
+				f.unlink(t, originSealName(i))
+			}
+			f.sim.Crash()
+			if _, err := f.open(); err != nil {
+				t.Fatalf("legal trim state refused: %v", err)
 			}
 		})
 	}

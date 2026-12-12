@@ -198,8 +198,7 @@ func (s *OriginSource) plan(ctx context.Context, l originLayout, sync bool) (ori
 
 // planLower applies rules 2-4 to every lower segment below the authoritative
 // anchor, splits off a remnant at the start of the first non-empty run, and
-// returns how many
-// frame files the lower runs account for.
+// returns how many frame files the lower runs account for.
 func (s *OriginSource) planLower(ctx context.Context, seals map[uint64]originSeal, p *originPlan) (uint64, error) {
 	expected := uint64(0)
 	for j := range p.anchors {
@@ -212,6 +211,9 @@ func (s *OriginSource) planLower(ctx context.Context, seals map[uint64]originSea
 			return 0, err
 		}
 		if err := p.boundary(run, p.anchors[j]); err != nil {
+			return 0, err
+		}
+		if err := laterRunComplete(run, lo, start, len(p.lower) > 0 || len(p.remnants) > 0); err != nil {
 			return 0, err
 		}
 		// Instances are reclaimed ascending across all anchors, so only the
@@ -288,6 +290,22 @@ func (s *OriginSource) readSealSet(ctx context.Context, indexes []uint64, p *ori
 		out[index], p.sealBytes[index] = seal, data
 	}
 	return out, nil
+}
+
+// laterRunComplete enforces the ascending reclaim order across anchors
+// (Checkpoints.md, decided unlink order): once an earlier lower run still holds
+// an instance, the trim cannot have reached this run, so it must be present
+// and complete from its first instance lo and first sequence start. Missing
+// instances at a run's start are allowed only while every earlier run is
+// empty.
+func laterRunComplete(run []originSeal, lo, start uint64, earlierPresent bool) error {
+	if !earlierPresent {
+		return nil
+	}
+	if len(run) == 0 || run[0].index != lo || run[0].first != start {
+		return fmt.Errorf("origin source out-of-order reclaim below instance %d: %w", lo, ErrCorrupt)
+	}
+	return nil
 }
 
 // lowerRun returns the present seals of lower segment [lo, hi): one run that

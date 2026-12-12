@@ -220,18 +220,22 @@ delegation; the owner may override):
   reached disk), (2) sync the directory, (3) unlink the instance's seal,
   (4) sync the directory; only then start the next instance. The crash
   points are: P0 anchor durable, nothing unlinked; P1 the lowest present
-  instance of the run has its seal and a nonempty proper subset of its
+  instance of all lower runs (across anchors) has its seal and a nonempty proper subset of its
   frames (in any positions) gone; P2 its seal present and every frame gone;
   P3 the instance gone entirely, which is P0 for the next instance. The
-  opener accepts all of them: the **lowest** present instance of a lower run
-  may be a *remnant*, a present seal whose frames are partly or wholly
+  opener accepts all of them: the **lowest** present instance of all lower
+  runs (across anchors) may be a *remnant*, a present seal whose frames are partly or wholly
   missing. A remnant's digest cannot be checked, so its present frames are
   identity-checked one by one, the RELEASE boundary rules (seal hash, seal
   end at f-1, and the hash of the frame at f-1 when that frame is present)
   still apply to it, and it is not reported as a retained instance. Any
   other missing frame (a second partial instance, a frame missing above a
   present seal that is not the lowest, or frames present after their seal
-  was unlinked) still fails closed. The same order applies to reclaiming
+  was unlinked) still fails closed. Because instances are reclaimed ascending
+  across anchors, once an earlier lower run still holds an instance, every
+  later run must be present and complete from its first instance; a later
+  run that misses instances at its start while an earlier one is not empty
+  fails closed (review oz4 round 3). The same order applies to reclaiming
   below a RESYNC anchor. Retrying RC20 finishes a remnant by continuing the
   same order; the reclaim intent stays evidence only.
 - Lower runs are retained bytes but not suffix: `Read`, `Cursor` and `Append`
