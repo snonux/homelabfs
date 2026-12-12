@@ -1,0 +1,167 @@
+package verify
+
+import (
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+)
+
+// facts are the decoded frames a verified selection is built from.
+type facts struct {
+	lookup    func(record.NormalRef) ([]byte, bool)
+	grant     record.NormalGrant
+	selection record.SlotSelection
+}
+
+// selection verifies `valid grant + O durable COMMIT/fragment + M retained
+// COMMIT_ACCEPT`, or NO_EFFECT from a durable DECLINE, for the exact stage.
+func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (facts, error) {
+	f := facts{lookup: v.lookup(g, e)}
+	if e.Selected.Slot != g.Slot || e.Selected.Certificate.Creator != v.authority.Sequencer {
+		return f, reject(fsapi.Invalid, "selected certificate not issued for this slot by the sequencer")
+	}
+	if err := f.decode(e.Selected.Certificate, &f.selection); err != nil {
+		return f, err
+	}
+	s := f.selection
+	if s.Slot != g.Slot || !samePredecessor(s.Predecessor, g.Previous) {
+		return f, reject(fsapi.Invalid, "selection slot/predecessor differs from stage")
+	}
+	if err := f.decode(s.Grant, &f.grant); err != nil {
+		return f, err
+	}
+	if err := v.checkGrant(g, s.Grant, f.grant); err != nil {
+		return f, err
+	}
+	if err := v.checkChoice(g, e, &f); err != nil {
+		return f, err
+	}
+	if err := checkAcceptances(g, e.Acceptances, s.Acceptance); err != nil {
+		return f, err
+	}
+	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
+	if len(e.Result) != 0 {
+		ref, err := record.NormalReference(e.Result)
+		if err != nil {
+			return f, reject(fsapi.Invalid, "result bytes do not decode")
+		}
+		roots = append(roots, ref)
+	}
+	return f, v.verifyGraph(f.lookup, roots, e.Selected)
+}
+
+// checkGrant binds the A-issued grant to every stage role.
+func (v *Verifier) checkGrant(g logicalview.Stage, ref record.NormalRef, grant record.NormalGrant) error {
+	if ref.Creator != v.authority.Sequencer || ref.Kind != record.NormalGrantKind {
+		return reject(fsapi.Invalid, "grant not issued by the installed sequencer")
+	}
+	if grant.Slot != g.Slot || grant.Origin != g.Origin || grant.OriginLaunch != g.OriginLaunch || grant.Recipient != g.Recipient ||
+		grant.Operation != g.Claim || !samePredecessor(grant.Predecessor, g.Previous) {
+		return reject(fsapi.Invalid, "grant differs from staged slot, origin, recipient or claim")
+	}
+	return nil
+}
+
+// checkChoice requires O's own choice and its durable coverage on O. NO_EFFECT
+// is accepted only from DECLINE, and DECLINE never yields effects.
+func (v *Verifier) checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
+	s := f.selection
+	var choice record.OriginChoice
+	if err := f.decode(s.Choice, &choice); err != nil {
+		return err
+	}
+	if s.Choice.Creator != g.OriginLaunch || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
+		return reject(fsapi.Invalid, "choice not made by the origin for this grant")
+	}
+	if e.NoEffect != (s.Outcome == 2) {
+		return reject(fsapi.Invalid, "NO_EFFECT requires a selected DECLINE and COMMIT forbids it")
+	}
+	if !originDurable(g, e.Sources, s.Choice.Sequence) {
+		return reject(fsapi.Unavailable, "origin choice is not durable on the origin")
+	}
+	return nil
+}
+
+// checkAcceptances rejects any acceptance not made by M, including the origin
+// counting its own frames, and requires the selection's COMMIT_ACCEPT.
+func checkAcceptances(g logicalview.Stage, refs []record.NormalRef, commitAccept record.NormalRef) error {
+	found := false
+	for _, ref := range refs {
+		if ref.Creator != g.Recipient || ref.Creator.Node == g.Origin.Origin || ref.Kind != record.NormalAcceptanceKind {
+			return reject(fsapi.Invalid, "acceptance not retained by the distinct memory recipient")
+		}
+		found = found || ref == commitAccept
+	}
+	if !found || commitAccept.Creator != g.Recipient {
+		return reject(fsapi.Unavailable, "missing COMMIT_ACCEPT from the memory recipient")
+	}
+	return nil
+}
+
+// publication rechecks selection, then requires the exact result durable on O
+// with M's RESULT_ACCEPT. Mounted domains wait for gap G-08 (view barriers).
+func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, domains []logicalview.Domain) error {
+	if len(domains) != 0 || len(e.Acks) != 0 {
+		return reject(fsapi.Unsupported, "cache-domain barriers are not implemented (G-08); only empty-domain publication")
+	}
+	if len(e.Result) == 0 {
+		return reject(fsapi.Unavailable, "publication without protected result")
+	}
+	f, err := v.selection(g, e)
+	if err != nil {
+		return err
+	}
+	ref, err := record.NormalReference(e.Result)
+	if err != nil {
+		return reject(fsapi.Invalid, "result bytes do not decode")
+	}
+	var result record.NormalResult
+	if err := f.decode(ref, &result); err != nil {
+		return err
+	}
+	if ref.Creator != g.OriginLaunch || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
+		return reject(fsapi.Invalid, "result not protected by the origin for this selection")
+	}
+	if !originDurable(g, e.Sources, ref.Sequence) {
+		return reject(fsapi.Unavailable, "result is not durable on the origin")
+	}
+	for _, accepted := range e.Acceptances {
+		var a record.MemoryAcceptance
+		if f.decode(accepted, &a) == nil && a.Phase == 3 && a.Target == ref {
+			return nil
+		}
+	}
+	return reject(fsapi.Unavailable, "missing RESULT_ACCEPT from the memory recipient")
+}
+
+// originDurable requires coverage held by O itself through sequence.
+func originDurable(g logicalview.Stage, sources []record.SourceCoverage, sequence uint64) bool {
+	for _, s := range sources {
+		if s.Stream == g.Origin && s.Holder == g.OriginLaunch && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= sequence {
+			return true
+		}
+	}
+	return false
+}
+
+func samePredecessor(a, b *record.SelectedRef) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+// lookup prefers caller-owned bytes (result, stage dependencies) over the
+// retained store; every frame is still hash-checked by VerifyNormalGraph.
+func (v *Verifier) lookup(g logicalview.Stage, e logicalview.Evidence) func(record.NormalRef) ([]byte, bool) {
+	owned := map[record.NormalRef][]byte{}
+	if ref, err := record.NormalReference(e.Result); err == nil {
+		owned[ref] = e.Result
+	}
+	for _, d := range g.Dependencies {
+		owned[d.Ref] = d.Bytes
+	}
+	return func(ref record.NormalRef) ([]byte, bool) {
+		if b, ok := owned[ref]; ok {
+			return b, true
+		}
+		return v.frames.Frame(ref)
+	}
+}
