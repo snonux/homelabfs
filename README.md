@@ -32,6 +32,7 @@ Last updated 2026-12-12.
 - Task 1z4 (R15, 2026-12-12, pre-zq3): `internal/replication/receiver` ingests exact foreign frames into `replica-v3/` copies (duplicate no-op, conflict quarantined, hole answered with a need) and writes the R12 receiver checkpoint into r's own stream with the 512-frame/8 MiB budget; Go tests only, not wired into transport or serving.
 - Task 0z4 (R14, 2026-12-12, pre-zq3): `internal/replication/delivery.Derive` is a pure derivation of per-replica async delivery obligations (creator-owned, through each stream's owed tail excluding trailing checkpoints), holes, duplicates, conflicts and CURRENT/BEHIND/HOLE/UNKNOWN/CONFLICT/LOST lag vectors with the CHECKPOINT_BLOCKED cause from durable frames, persisted receiver checkpoints and R; RAM receipts never discharge; Go tests only, no sender/receiver (R15/R16) and not wired into serving.
 - Task 9z4 (R02b, 2026-12-12, pre-zq3): normal 3.1 codec (minor 1) for the R17 `LifetimeReport` (kind 14) and `LifetimeSeal` (kind 15) with a hand-assembled hex vector, validation, seal graph rules against an explicit installed-authority input and the successor-DECLINE exception; Go tests and fuzz only, no runtime use (R18).
+- Task py4 (R03, 2026-12-12, pre-zq3): `internal/replication/authz` is the normal-role `transport.Authorizer` under an installed `NormalAuthority` (origin incl. outside R, sequencer, designated memory M=A/B, historical forwarder, reader), advertises and requires exact `HFSNCAP` features 3 via a new Endpoint `Negotiator` hook, binds both incarnations per session, admits a changed incarnation only after an explicit `ExpectIncarnation` install (A/B from the authority, never by arrival order), rejects every other lifetime and never imports READY; so the R02 control bodies now have a checker, but the Endpoint handshake still sends no normal greeting and nothing is wired into serving.
 - **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
   (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
   (immutable credential capture, retained claims, bounded credits, view leases,
@@ -147,7 +148,8 @@ Last updated 2026-12-12.
 - **The distributed filesystem core**: replication, multi-origin commit
   ordering, fencing, read coherence and crash failover are specified but not
   implemented. `internal/replication` holds only the pure delivery-obligation
-  derivation (`delivery`, R14), the evidence verifier (`verify`, R04), the
+  derivation (`delivery`, R14), the normal-role authorizer (`authz`, R03), the
+  evidence verifier (`verify`, R04), the
   sequencer (`sequencer`, R05), origin (`origin`, R06) and memory-recipient
   (`memory`, R07) state machines, and the replica receiver (`receiver`, R15); `internal/recovery` is a reserved
   package boundary; no node can serve cluster I/O yet.

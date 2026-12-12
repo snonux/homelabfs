@@ -1,0 +1,238 @@
+package authz
+
+import (
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// view is an immutable snapshot of the state one Check needs.
+type view struct {
+	auth             *installed
+	session          binding
+	sender, receiver record.Launch
+	// senderRoles and receiverRoles are the declared roles (zero before READY).
+	senderRoles, receiverRoles Role
+}
+
+// Check validates one normal 3.0 stream message. It denies everything without
+// installed authority, every 1.0-only stream kind, any frame naming a launch
+// other than its node's installed expected incarnation, unbound sessions, and anything other than SessionManifest,
+// SessionReady and historical forwarding before both READYs.
+func (a *Authorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	v, err := a.snapshot(peer, f, d)
+	if err != nil {
+		return err
+	}
+	switch f.Kind {
+	case transport.NormalControl:
+		return v.control(f)
+	case transport.Data:
+		return v.data(f)
+	case transport.Accepted:
+		r, err := v.record(f, true)
+		if err != nil {
+			return err
+		}
+		return v.acceptance(r)
+	case transport.Progress, transport.StatusReply:
+		// NormalFrontier/NormalRecovery observations need no manifest role:
+		// any admitted READY peer may report its own received/durable/selected
+		// frontiers, and they never stand in for Durable or acceptance
+		// evidence (Normal-format.md control field rules), so they grant
+		// nothing to the receiver.
+		if !v.session.ready {
+			return fmt.Errorf("session not READY")
+		}
+		_, err := v.record(f, true)
+		return err
+	}
+	return fmt.Errorf("kind %d is not a normal 3.0 stream message", f.Kind)
+}
+
+func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transport.Direction) (view, error) {
+	src := record.Launch{Node: f.Source, Incarnation: f.SourceIncarnation}
+	dst := record.Launch{Node: f.Destination, Incarnation: f.DestinationIncarnation}
+	p := record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.auth == nil {
+		return view{}, fmt.Errorf("no installed normal authority")
+	}
+	if a.admitted(src) == 0 || a.admitted(dst) == 0 {
+		return view{}, fmt.Errorf("incarnation is stale or not installed")
+	}
+	if peer.Cluster != a.auth.authority.Cluster || d == transport.Incoming && (src != p || dst != a.local) || d == transport.Outgoing && (src != a.local || dst != p) || d != transport.Incoming && d != transport.Outgoing {
+		return view{}, fmt.Errorf("frame identity differs from session peer")
+	}
+	b := a.sessions[f.Session]
+	if b == nil || b.peer != p {
+		return view{}, fmt.Errorf("session not negotiated for this incarnation")
+	}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst}
+	if b.ready {
+		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
+		if d == transport.Outgoing {
+			v.senderRoles, v.receiverRoles = b.localRoles, b.peerRoles
+		}
+	}
+	return v, nil
+}
+
+// control applies the R01 kind/role table to one tag 22 body.
+func (v view) control(f transport.Frame) error {
+	c, err := record.DecodeControl(f.Body)
+	if err != nil {
+		return err
+	}
+	if f.Class != controlClass(c.Payload) {
+		return fmt.Errorf("control class differs from its kind")
+	}
+	h := c.Header
+	if h.Authority != v.auth.hash || h.Closure != v.auth.authority.Closure || h.Sender != v.sender || h.Receiver != v.receiver || h.Session != f.Session {
+		return fmt.Errorf("control header differs from installed authority or session")
+	}
+	switch p := c.Payload.(type) {
+	case record.SessionManifest:
+		if Role(p.Roles)&^permitted(v.auth, v.sender) != 0 {
+			return fmt.Errorf("manifest claims unpermitted roles")
+		}
+		return nil
+	case record.SessionReady:
+		return nil
+	case record.Request, record.Cancel:
+		return v.need(Origin, Sequencer)
+	case record.RequestReply, record.CancelReply, record.Published:
+		return v.need(Sequencer, Origin)
+	case record.Durable:
+		// The codec binds Stream.Origin to the header sender, checked above.
+		return v.toMemory()
+	case record.ReadRequest:
+		return v.need(Reader, Sequencer)
+	case record.ReadReply:
+		return v.need(Sequencer, Reader)
+	}
+	return fmt.Errorf("unknown control body")
+}
+
+// need requires READY and the declared sender/receiver roles. The sequencer
+// role is additionally bound to the installed sequencer launch.
+func (v view) need(sender, receiver Role) error {
+	if !v.session.ready {
+		return fmt.Errorf("session not READY")
+	}
+	if v.senderRoles&sender == 0 || v.receiverRoles&receiver == 0 {
+		return fmt.Errorf("roles not declared for this message")
+	}
+	seq := v.auth.authority.Sequencer
+	if sender == Sequencer && v.sender != seq || receiver == Sequencer && v.receiver != seq {
+		return fmt.Errorf("not the installed sequencer")
+	}
+	return nil
+}
+
+// toMemory requires the receiver to be the designated memory recipient of the
+// sending origin: A for O!=A, B for O=A. Self-counting is impossible.
+func (v view) toMemory() error {
+	if err := v.need(Origin, Memory); err != nil {
+		return err
+	}
+	if v.receiver != memoryFor(v.auth, v.sender) {
+		return fmt.Errorf("receiver is not the designated memory recipient")
+	}
+	return nil
+}
+
+// record decodes one HFSNREC body and checks its history is this cluster's.
+// A fresh record must be created by the sending launch itself.
+func (v view) record(f transport.Frame, fresh bool) (record.NormalRecord, error) {
+	r, err := record.DecodeNormal(f.Body)
+	if err != nil {
+		return r, err
+	}
+	if r.Stream.Cluster != v.auth.authority.Cluster {
+		return r, fmt.Errorf("record outside installed authority")
+	}
+	if fresh && r.Creator != v.sender {
+		return r, fmt.Errorf("fresh record not created by the sender")
+	}
+	return r, nil
+}
+
+// data separates historical forwarding (bulk) from fresh live proposals.
+func (v view) data(f transport.Frame) error {
+	if f.Class == transport.Bulk {
+		return v.historical(f)
+	}
+	if f.Class != transport.Live {
+		return fmt.Errorf("DATA class")
+	}
+	r, err := v.record(f, true)
+	if err != nil {
+		return err
+	}
+	switch p := r.Payload.(type) {
+	case record.NormalGrant:
+		if err := v.need(Sequencer, Origin); err != nil {
+			return err
+		}
+		if h, err := record.NormalAuthorityHash(p.Authority); err != nil || h != v.auth.hash || p.OriginLaunch != v.receiver {
+			return fmt.Errorf("grant authority or origin differs")
+		}
+		return nil
+	case record.SlotSelection:
+		return v.need(Sequencer, Origin)
+	case record.MemoryAcceptance:
+		return v.acceptance(r)
+	case record.OriginOpen, record.OriginSeal, record.OriginChoice, record.OriginFragment, record.NormalResult:
+		return v.toMemory()
+	}
+	return fmt.Errorf("record kind is not live normal-path traffic")
+}
+
+// historical admits a forwarder in S relaying exact creator bytes whose
+// creator node is in S. It is allowed before READY; it never proves freshness.
+func (v view) historical(f transport.Frame) error {
+	// Every admitted launch may forward and snapshot admitted the sender, so
+	// before READY nothing more is required.
+	if v.session.ready && v.senderRoles&Forwarder == 0 {
+		return fmt.Errorf("forwarder role not declared")
+	}
+	r, err := v.record(f, false)
+	if err != nil {
+		return err
+	}
+	for _, n := range v.auth.authority.Admitted {
+		if n == r.Creator.Node {
+			return nil
+		}
+	}
+	return fmt.Errorf("historical creator outside S")
+}
+
+// acceptance is a fresh M -> O receipt for that origin's own stream.
+func (v view) acceptance(r record.NormalRecord) error {
+	p, ok := r.Payload.(record.MemoryAcceptance)
+	if !ok {
+		return fmt.Errorf("ACCEPTED without a memory acceptance")
+	}
+	if err := v.need(Memory, Origin); err != nil {
+		return err
+	}
+	if p.Recipient != v.sender || p.Origin.Origin != v.receiver.Node || memoryFor(v.auth, v.receiver) != v.sender {
+		return fmt.Errorf("acceptance recipient is not the designated memory")
+	}
+	return nil
+}
+
+// controlClass is the class fixed by control kind (Transport.md R01 addendum).
+// The transport codec enforces it too; Check does not rely on the caller.
+func controlClass(p any) transport.Class {
+	switch p.(type) {
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published:
+		return transport.Control
+	}
+	return transport.Live
+}

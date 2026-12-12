@@ -1,0 +1,291 @@
+// Package authz implements the normal-role transport.Authorizer (R03). It
+// admits normal 3.0 traffic only under an installed record.NormalAuthority and
+// distinguishes the origin, the sequencer A, the designated memory recipient
+// (M=A for O!=A, M=B for O=A) and the historical forwarder. Any O in the
+// admitted set S may originate, including nodes outside replica placement R.
+//
+// Each node has exactly one expected incarnation, and it is only ever
+// installed explicitly: A and B by the installed authority, every other node in
+// S by ExpectIncarnation (called by node wiring, R11, or recovery, R19). Arrival
+// order never installs or replaces one. Any other incarnation is stale or not
+// yet installed: it cannot negotiate and every frame naming it is rejected.
+// Each session binds both live incarnations at negotiation. Readiness belongs to
+// exactly one session and is never carried to a successor. Without installed
+// authority, everything is denied. Check is bounded, nonblocking and side-effect
+// free; state changes only through Install, ExpectIncarnation, Negotiate,
+// Declare, MarkReady and Drop.
+package authz
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// Role is the SessionManifest roles bitset.
+type Role uint8
+
+const (
+	Origin Role = 1 << iota
+	Sequencer
+	Memory
+	Forwarder
+	Reader
+)
+
+// runtimeCapability is the only descriptor advertised and required: normal
+// records plus normal control (features 3).
+var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 3}
+
+type installed struct {
+	authority record.NormalAuthority
+	hash      record.Hash
+}
+
+// binding is one negotiated session. Declared roles are empty until both
+// manifests are verified; ready is set only by MarkReady on this session.
+type binding struct {
+	peer                  record.Launch
+	localRoles, peerRoles Role
+	declared, ready       bool
+}
+
+// Authorizer is a concurrency-safe normal-role transport.Authorizer and
+// transport.Negotiator for one local daemon lifetime.
+type Authorizer struct {
+	mu       sync.Mutex
+	local    record.Launch
+	auth     *installed
+	sessions map[fsapi.UUID]*binding
+	// expected holds the installed incarnation of each node in S other than
+	// A, B and the local node; at most one entry per node in S.
+	expected map[fsapi.UUID]fsapi.UUID
+}
+
+var _ interface {
+	transport.Authorizer
+	transport.Negotiator
+} = (*Authorizer)(nil)
+
+// New returns an Authorizer for the local launch with no installed authority;
+// it denies all traffic until Install.
+func New(local record.Launch) (*Authorizer, error) {
+	if !local.Node.Valid() || !local.Incarnation.Valid() {
+		return nil, fmt.Errorf("invalid local launch")
+	}
+	return &Authorizer{local: local, sessions: map[fsapi.UUID]*binding{}, expected: map[fsapi.UUID]fsapi.UUID{}}, nil
+}
+
+// Install replaces the installed authority after canonical validation. Every
+// session binding is dropped: sessions renegotiate under the new authority.
+// Expectations for nodes that left S, or that are now A or B, are pruned.
+func (a *Authorizer) Install(auth record.NormalAuthority) error {
+	b, err := record.EncodeNormalAuthority(auth)
+	if err != nil {
+		return err
+	}
+	auth, err = record.DecodeNormalAuthority(b) // owned copy
+	if err != nil {
+		return err
+	}
+	h, err := record.NormalAuthorityHash(auth)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.auth = &installed{auth, h}
+	a.sessions = map[fsapi.UUID]*binding{}
+	for node := range a.expected {
+		if !slices.Contains(auth.Admitted, node) || node == auth.Sequencer.Node || node == auth.OwnerPartner.Node || node == a.local.Node {
+			delete(a.expected, node)
+		}
+	}
+	return nil
+}
+
+// Permitted returns the roles of a launch: none unless it is the installed
+// expected incarnation of its node (see Expected) and permitted by authority.
+func (a *Authorizer) Permitted(l record.Launch) Role {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.admitted(l)
+}
+
+// ExpectIncarnation installs the expected incarnation of a node in S other
+// than A, B (bound by the authority) and the local node. It is the only way a
+// changed incarnation becomes acceptable. The previous lifetime becomes stale
+// and its sessions are dropped. It does not fence that lifetime or certify
+// retention; the caller must have reconciled it (Replication-protocol.md).
+func (a *Authorizer) ExpectIncarnation(l record.Launch) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.auth == nil {
+		return fmt.Errorf("no installed normal authority")
+	}
+	auth := a.auth.authority
+	if !l.Incarnation.Valid() || !slices.Contains(auth.Admitted, l.Node) || l.Node == auth.Sequencer.Node || l.Node == auth.OwnerPartner.Node || l.Node == a.local.Node {
+		return fmt.Errorf("incarnation expectation outside this authorizer's scope")
+	}
+	if a.expected[l.Node] != l.Incarnation {
+		a.dropNodeLocked(l.Node)
+	}
+	a.expected[l.Node] = l.Incarnation
+	return nil
+}
+
+// Expected returns the installed expected launch of a node, if any.
+func (a *Authorizer) Expected(node fsapi.UUID) (record.Launch, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.expectedLocked(node)
+}
+
+func (a *Authorizer) expectedLocked(node fsapi.UUID) (record.Launch, bool) {
+	switch {
+	case a.auth == nil:
+		return record.Launch{}, false
+	case node == a.local.Node:
+		return a.local, true
+	case node == a.auth.authority.Sequencer.Node:
+		return a.auth.authority.Sequencer, true
+	case node == a.auth.authority.OwnerPartner.Node:
+		return a.auth.authority.OwnerPartner, true
+	}
+	inc, ok := a.expected[node]
+	return record.Launch{Node: node, Incarnation: inc}, ok
+}
+
+// admitted is permitted() restricted to the installed expected incarnation.
+func (a *Authorizer) admitted(l record.Launch) Role {
+	if want, ok := a.expectedLocked(l.Node); !ok || want != l {
+		return 0
+	}
+	return permitted(a.auth, l)
+}
+
+func (a *Authorizer) dropNodeLocked(node fsapi.UUID) {
+	for id, b := range a.sessions {
+		if b.peer.Node == node {
+			delete(a.sessions, id)
+		}
+	}
+}
+
+func (a *Authorizer) expectations() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.expected)
+}
+
+func permitted(in *installed, l record.Launch) Role {
+	if in == nil || !slices.Contains(in.authority.Admitted, l.Node) || !l.Incarnation.Valid() {
+		return 0
+	}
+	s, b := in.authority.Sequencer, in.authority.OwnerPartner
+	if l.Node == s.Node && l != s || l.Node == b.Node && l != b {
+		return 0
+	}
+	roles := Origin | Forwarder | Reader
+	if l == s {
+		roles |= Sequencer | Memory
+	}
+	if l == b {
+		roles |= Memory
+	}
+	return roles
+}
+
+// memoryFor names the designated memory recipient of origin o.
+func memoryFor(in *installed, o record.Launch) record.Launch {
+	if o == in.authority.Sequencer {
+		return in.authority.OwnerPartner
+	}
+	return in.authority.Sequencer
+}
+
+// Advertise returns the exact runtime HFSNCAP descriptor (features 3). Without
+// installed authority nothing is offered.
+func (a *Authorizer) Advertise() ([]byte, error) {
+	a.mu.Lock()
+	ok := a.auth != nil
+	a.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("no installed normal authority")
+	}
+	return transport.EncodeNormalCapability(runtimeCapability)
+}
+
+// Negotiate requires the exact runtime descriptor and binds session to both
+// live incarnations. Only the installed expected incarnation may negotiate; a
+// late or unknown lifetime is refused and changes nothing. Any earlier session
+// of the same node is dropped, so readiness is never imported.
+func (a *Authorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
+	want, err := transport.EncodeNormalCapability(runtimeCapability)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(descriptor, want) {
+		return fmt.Errorf("peer lacks the runtime normal capability")
+	}
+	l := record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case a.auth == nil:
+		return fmt.Errorf("no installed normal authority")
+	case peer.Cluster != a.auth.authority.Cluster || !session.Valid():
+		return fmt.Errorf("foreign cluster or invalid session")
+	case a.admitted(a.local) == 0 || l.Node == a.local.Node:
+		return fmt.Errorf("local launch not admitted by installed authority")
+	case a.admitted(l) == 0:
+		return fmt.Errorf("incarnation is stale or not installed")
+	case a.sessions[session] != nil:
+		return fmt.Errorf("session already bound")
+	}
+	a.dropNodeLocked(l.Node)
+	a.sessions[session] = &binding{peer: l}
+	return nil
+}
+
+// Declare records both verified manifests' roles for a bound session. Each set
+// must be nonzero and permitted for its launch. A new declaration clears READY.
+func (a *Authorizer) Declare(session fsapi.UUID, local, peer Role) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := a.sessions[session]
+	if b == nil || a.auth == nil {
+		return fmt.Errorf("session not bound")
+	}
+	if local == 0 || peer == 0 || local&^a.admitted(a.local) != 0 || peer&^a.admitted(b.peer) != 0 {
+		return fmt.Errorf("declared roles not permitted")
+	}
+	b.localRoles, b.peerRoles, b.declared, b.ready = local, peer, true, false
+	return nil
+}
+
+// MarkReady records that both matching READYs arrived on this session. The
+// caller verifies them (record.CheckSessionReady); this only gates traffic.
+func (a *Authorizer) MarkReady(session fsapi.UUID) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := a.sessions[session]
+	if b == nil || !b.declared {
+		return fmt.Errorf("session has no declared manifests")
+	}
+	b.ready = true
+	return nil
+}
+
+// Drop unbinds a closed or revoked session.
+func (a *Authorizer) Drop(session fsapi.UUID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.sessions, session)
+}

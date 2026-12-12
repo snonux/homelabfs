@@ -29,6 +29,16 @@ type Authorizer interface {
 	Check(cluster.Identity, Frame, Direction) error
 }
 
+// Negotiator is the optional normal 3.0 capability hook of an Authorizer. The
+// Endpoint advertises only what the installed Authorizer offers and passes each
+// peer descriptor, with the authenticated peer identity and current session, to
+// Negotiate. An Authorizer without it has no normal capability. Negotiation binds
+// a session; it grants no readiness and never imports a predecessor's state.
+type Negotiator interface {
+	Advertise() ([]byte, error)
+	Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error
+}
+
 // Config supplies fixed addresses and finite transport resources. Ports may be
 // zero only for a local disposable listener. Identity must come from a held
 // durable cluster.Lifetime in a normal node; use normalnode.Start to enforce it.
@@ -358,13 +368,47 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	if f.Kind == Hello || f.Kind == HelloOK {
 		return fmt.Errorf("handshake on established connection")
 	}
-	if f.Kind >= OpenStream && f.Kind <= StatusReply {
+	if f.Kind >= OpenStream && f.Kind <= StatusReply || f.Kind == NormalControl {
 		if a == nil {
 			return fmt.Errorf("stream authorization unavailable")
 		}
 		if err := a.Check(cluster.Identity{Cluster: e.cfg.Identity.Cluster, Node: c.peer, Incarnation: c.peerInc}, f, d); err != nil {
 			return fmt.Errorf("stream denied: %w", err)
 		}
+	}
+	if !e.current(c) {
+		return net.ErrClosed
+	}
+	return nil
+}
+
+// AdvertiseNormal returns the exact HFSNCAP descriptor the installed Authorizer
+// offers. Without a Negotiator the Endpoint offers no normal capability.
+func (e *Endpoint) AdvertiseNormal() ([]byte, error) {
+	e.mu.Lock()
+	n, ok := e.cfg.Authorizer.(Negotiator)
+	e.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("normal capability unavailable")
+	}
+	return n.Advertise()
+}
+
+// NegotiateNormal hands a peer's HFSNCAP descriptor for c's current session to
+// the installed Negotiator. A stale or closed connection, or no Negotiator, fails.
+func (e *Endpoint) NegotiateNormal(c *Conn, descriptor []byte) error {
+	e.mu.Lock()
+	valid := e.currentLocked(c)
+	n, ok := e.cfg.Authorizer.(Negotiator)
+	e.mu.Unlock()
+	if !valid {
+		return net.ErrClosed
+	}
+	if !ok {
+		return fmt.Errorf("normal capability unavailable")
+	}
+	if err := n.Negotiate(cluster.Identity{Cluster: e.cfg.Identity.Cluster, Node: c.peer, Incarnation: c.peerInc}, c.session, descriptor); err != nil {
+		return fmt.Errorf("normal capability refused: %w", err)
 	}
 	if !e.current(c) {
 		return net.ErrClosed
