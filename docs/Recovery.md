@@ -76,6 +76,15 @@ defines the following seven resumable phases:
    verified checkpoint plus suffix. Preserve offline and backup obligations;
    returning nodes remain recovering until reconciled, without automatic failback.
 
+The prospective pair A'/B' is chosen at step 1 from nodes in the installed R of
+every closure member; an explicit preference recorded in the allocation
+(reserved, test-only for now) wins, otherwise the former B is preferred as A'.
+The replaced A can
+only become B' after its old frames are classified. A returning former A or B
+classifies each old frame as required source, covered, divergent suffix or
+conflict, and can become A again only through `kz3` demand handoff after
+tenure and cooldown. See [Promotion, partner replacement and returning owner](spec/Takeover.md#promotion-partner-replacement-and-returning-owner-fr3).
+
 A close is not instantaneous remote crash knowledge. An origin not yet closed may
 still durably choose an already granted operation; late acceptances and PUBLISHED
 replies survive a sequencer crash. The survey must cover those phases, not infer
@@ -95,7 +104,7 @@ work; handoff never moves one member out of an affinity closure.
 
 | Situation | Required behavior |
 | --- | --- |
-| B fails while A and remote W are healthy | Gate new owner-origin completion. Eligible W+A operations may continue under unchanged installed authority and complete dependency/barrier coverage; changing B incarnation requires a closure transition. |
+| B fails while A and remote W are healthy | Gate new owner-origin grants. A's unchosen owner-origin head slot is durably DECLINEd by A; an owner-origin head slot that B had not retained (DECLINE, COMMIT without B's CHOICE, or result without B's RESULT) blocks every later slot until B' retains it. Otherwise W+A operations and reads at A continue under unchanged installed authority; A's guest is not restarted. B' (from the installed R of every closure member) is installed by the [partner replacement profile](spec/Takeover.md#losing-b-while-a-stays-continuous), which resolves the head slot and pauses all grants at install (longer only while an outstanding W slot waits for its choice or close). |
 | A crashes with interleaved origin fragments | Collect all S and used ledgers or proven equivalents, including outside R. Recover the exact ordered chain; A's old disk need not contain its published suffix. |
 | One origin or replica restarts with surviving disk and continuously valid A | `7r3` path ([addendum](spec/Takeover.md#origin-only-and-replica-only-reconciliation)). Positively exclude its old lifetime/cache rights first; only a read of its old journal completed after full exclusion feeds reconciliation (a read taken on a hint miss is discarded and repeated). Reconcile issued grants/choices/results/source pins: the successor's `LifetimeReport` must match A's ledger, and A writes a durable `LifetimeSeal`. Then explicitly install the new incarnation, which continues the same journal stream under its new launch. Old frames are never rewritten. A new UUID or shorter disk does not establish readiness. The two record kinds are an R02 codec dependency. |
 | Torn final frame at sequence n in an old origin stream | Treat it as no durable choice only if no acceptance A retains for that stream, in any phase that carries it, has `DurableThrough >= n` (the target sequence does not decide this). A then lists the frame in the seal, and the successor renames the partial file unchanged into the `origin-v3/torn-evidence/` tree, outside the stream directory, and continues the stream. Otherwise quarantine ([G-04](spec/Takeover.md#old-journal-stream-continuation-and-torn-tails-g-04-stream-route)). |

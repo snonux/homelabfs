@@ -26,9 +26,9 @@ See [Motivation and goals](Motivation-and-goals.md) for the problem HomelabFS ai
 - Async delivery is mandatory and retryable, including metadata operations. Offline replicas retain catch-up obligations; asynchronous means outside the client acknowledgement path, not best-effort delivery.
 - A returning node must recover and establish the authority and readiness needed for its serving role. It does not automatically reclaim preferred ownership; normal admitted non-owner writers remain supported.
 - Periodic ZFS snapshots are required as an additional recovery layer. Scheduling, retention, and snapshot administration are managed by external FreeBSD-level tools, not HomelabFS.
-- Normal f3s operation with HomelabFS requires at least two mutually reachable, usable storage nodes. Each successful normal-mode write requires a durable local journal entry and a synchronous partner's in-memory acknowledgement. There is no automatic single-node write mode. Explicit emergency mode is the controlled exception.
-- Local persistence and transmission to the synchronous partner run in parallel.
-- The synchronous partner may acknowledge receipt in memory and persist afterward. This is an intentional durability tradeoff.
+- Normal f3s operation with HomelabFS requires at least two mutually reachable, usable storage nodes. Each successful normal-mode write requires two distinct hosts: the origin's durable journal entry and a second host's in-memory retention (A's RAM for a remote origin, B's RAM for an owner-origin write). B is not a dependency of remote-origin writes. There is no automatic single-node write mode. Explicit emergency mode is the controlled exception.
+- Local persistence and transmission to the memory recipient (A or B) run in parallel.
+- The memory recipient may acknowledge receipt in memory and persist afterward. This is an intentional durability tradeoff.
 - A replication log lets a node recover changes missed while offline.
 - Concurrent writers on different nodes must not create conflicting file versions.
 - Require an explicit admitted-node list. WireGuard membership alone grants no HomelabFS access; volume roles and emergency restrictions are authorized separately.
