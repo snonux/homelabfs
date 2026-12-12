@@ -50,7 +50,10 @@ quarantine the whole affected closure and preserve both versions.
 
 ## All-origin transition state machine
 
-All records below are conceptual successor evidence. A valid codec alone does not
+All records below are conceptual successor evidence; the
+[RC02 addendum](#crash-transition-controller-addendum-rc02) fixes the controller
+record, the step list and two codecs (forwarded report, transition manifest).
+A valid codec alone does not
 provide authentication, storage sync, source completeness or serving authority.
 No old v1 TAIL_REPORT/RECOVERY_SELECT may be treated as if it already carries this
 manifest. Persist step intent and verified completion so retries resume the same
@@ -252,8 +255,9 @@ from `4r3`, and the R02 codec additions below.
 ### Restart phases and readiness mapping (G-05)
 
 Three conditions stay independent (definitions in the
-[v1 appendix](#durable-controller-state-and-resumable-steps), now normative for
-all-origin too). **Alive**: the event loop can report health; waiting is not a
+[v1 appendix](#durable-controller-state-and-resumable-steps); which of its rules
+are normative for all-origin is fixed in
+[RC02](#which-v1-controller-rules-stay-normative)). **Alive**: the event loop can report health; waiting is not a
 liveness failure. **RecoveryReady**: authenticated identity, verified local
 storage, bounded capacity and gated staging; no workload access. **ServingReady**:
 every activation or readmission predicate holds for the exact current closure
@@ -1444,6 +1448,365 @@ identity namespace. RC06 adds them; until then, order independence and the
 `L0`–`L7` sequence rest on this text only.
 
 No model or runtime check was run for this addendum.
+## Crash-transition controller addendum (RC02)
+
+Status: specification addendum, task `ez4` (RC02 of the recovery split),
+2026-12-12, revised after review round 1. **Unimplemented.** It fixes, for `er3`, the durable controller
+record, the step list that R10 enumerates, the closure-wide coordination key
+codec, two new normal record kinds and the admin status fields. Every decision
+below is **decided 2026-12-12 under the owner's delegation; the owner may
+override.** It changes no existing normal 3.0/3.1 byte, no golden, no coord
+key that exists today and no serving-path code. RC09 implements the controller,
+RC10 the coordination reservation, RC12 the two codecs and RC13 the R10 crash
+harness.
+
+### Which v1 controller rules stay normative
+
+The restart addendum calls the [v1 controller section](#durable-controller-state-and-resumable-steps)
+normative for all-origin, while the appendix header calls the appendix
+historical. Decision: the v1 section is normative **only** for the rules
+listed here; everything else in it is historical.
+
+| v1 rule (`Durable controller state and resumable steps`) | All-origin status |
+| --- | --- |
+| Alive / RecoveryReady / ServingReady | Normative, mapped by the [readiness table](#restart-phases-and-readiness-mapping-g-05). |
+| Field list of the controller record | Normative as a list of facts. Their location is fixed by the [field map](#controller-record-field-map) below. |
+| Resumable state outside payload; no dependence on a HomelabFS mount; replicated journal evidence beats a local progress file | Normative. |
+| State list RECOVERING … SERVING | Historical. The phases are the seven [transition phases](#all-origin-transition-state-machine); the v1 names map onto them as in the readiness section. |
+| WAITING(reason), NEEDS_OPERATOR(reason), QUARANTINED; WAITING retries automatically; no deadline turns missing data into success | Normative. |
+| Step rule: intent before side effect, same recovery identity on retry, completion only from verified evidence, a lost reply is uncertainty, no compensation by an old promise, a successor carries everything forward, epochs never reused | Normative. The [step list](#transition-step-list-r10) is its exact all-origin form. |
+| Bounded transport attempts, queues and backoff; the exposed status list | Normative. The admin fields are in [Administration](Administration.md#transition-status-fields-rc02). |
+
+| v1 step row (`Recovery.md` steps) | All-origin status |
+| --- | --- |
+| 1. Stop admissions; obtain authority | Normative as `DISCOVERED`, except "register by predecessor CAS": it is the [closure reservation](Coordination.md#closure-reservation-rc02-addendum), not the per-volume `Allocate`. |
+| 2. Persist promises and preserve tails | **Historical**: the old-configuration storage majority and PROMISE/TAIL_REPORT. Kept: a promise is persisted before the reply, and partial completion is not activation. Replaced by `CLOSING` plus `SURVEYING`; where a participant persists the promise is RC01's decision. |
+| 3. Revoke old read/cache paths | Normative as the domain closes of `CLOSING` and the exclusion step of `SURVEYING`. |
+| 4. Select authoritative history | **Historical**: RECOVERY_SELECT and the "intersecting fenced majority". Kept: holes, lost continuity or incompatible histories stop selection, and no newest timestamp or largest position decides. Replaced by `SELECTING` and the [slot rules](#all-origin-transition-state-machine). |
+| 5. Persist recovered pair | Normative as `MATERIALIZING`: both prospective A and distinct B hold the complete selected graph durably, verified by actual-incarnation receipts. |
+| 6. Apply and activate | Normative as `INSTALLING`, except the v1 CONFIGURATION record: it is the [transition manifest](Normal-format.md#transition-kinds-17-and-18-rc02-addendum) (kind 18) plus the successor `NormalAuthority` object. |
+| 7. Catch up remainder | Normative as background `CATCHING_UP` after `SERVING`. Release of replaced pins belongs to `8r3`/RC05. |
+
+The v1 promise rules (`Promise and history-selection rules`) are outside this
+decision; RC01 fixes their all-origin form.
+
+Options considered: (1) the whole v1 section is normative. Rejected: rows 2
+and 4 encode storage-majority evidence that all-origin forbids. (2) The whole
+section is historical. Rejected: the step rule and holds are the only written
+crash rule and R19 already relies on them. (3) **Chosen:** a row-by-row split.
+
+### Entry into the transition
+
+The controller is a role of a node daemon, not a separate process. It starts
+for a closure when a node holds that closure in `WAITING(sequencer-transition)`
+or `WAITING(partner-transition)` ([Recovery](../Recovery.md#failure-policy)),
+or on a cold all-node start that cannot prove a continuous A (`gr3`).
+
+- **Who.** Any admitted node in the closure's current S may try. The closure
+  reservation (step `D2`) serializes them: exactly one attempt holds the
+  reservation, and the others stay in their WAITING hold and watch the
+  `reservations/<volume>` keys.
+- **Nothing reaches a participant before the reservation.** `D1` only reads.
+  The first step that sends anything to a participant is `D3`, after `D2`
+  committed, so an attempt that loses the reserve race has sent nothing and
+  simply ends (SUPERSEDED in its own log). The gate that must hold before the
+  reservation is not a controller action, and its scope depends on the entry
+  hold, as in the [restart scope](#restart-scope-for-7r3-g-12):
+  - `WAITING(sequencer-transition)` and a cold start (`COLD`): **all** closure
+    gates (grants, publication, completions) are closed locally by each node
+    when it enters the hold; on a cold start nothing is open yet. `D3` extends
+    that full gate to every reachable participant under the reservation.
+  - `WAITING(partner-transition)`: only owner-origin completions are gated,
+    plus every later slot when the head slot is unretained, by the
+    [head-slot rule](#losing-b-while-a-stays-continuous). A keeps granting,
+    selecting and publishing W+A slots, before the reservation and through
+    the `WAITING(partner-steps)` hold of the `PARTNER` attempt (see Trigger).
+    A stops all grants only at the profile's `INSTALLING`, once RC02b defines
+    its steps. This is safe
+    because A is continuous: W+A slots need only W durable plus A RAM, and a
+    loss of A's continuity abandons the profile for the crash path
+    (`SEQUENCER`), which closes all gates.
+- **Losing after the reservation.** An attempt X can still be superseded after
+  `D3` (by a larger closure, or by a successor controller after X's node
+  failed). Its effects are safe to leave and are adopted, never undone:
+  - `D3` gates and `D4` flush requests are **closure-scoped and monotonic** at
+    the participant: the participant keys a gate by (closure members, reason)
+    and a flush by its own ledger position, not by the attempt. Closing an
+    already closed gate or flushing an already flushed ledger is a no-op that
+    returns the same acknowledgement. No step after `D3` ever reopens a gate
+    except `V1` of the attempt that installs the manifest.
+  - The superseding attempt Y runs its own `D3` and `D4` under its own
+    idempotency keys. A participant answers them from the state X left, so Y
+    adopts X's gates and flushed frames through ordinary evidence.
+  - Any later X effect (promise, close, forwarded report, materialized frame)
+    is evidence Y carries forward, as the step rule requires. X's promise is
+    below Y's (Y's reservation allocated higher epochs and terms), so a
+    participant that has Y's promise refuses every later X request.
+- **Trigger.** The attempt header records `SEQUENCER` (1), `PARTNER` (2) or
+  `COLD` (3). The step list below is defined for `SEQUENCER` and `COLD` only.
+  **`PARTNER` is not yet runnable (decided 2026-12-12 under the owner's
+  delegation; the owner may override).** RC03's
+  [partner replacement profile](#losing-b-while-a-stays-continuous) keeps A's
+  sequencer rights and domains open and seals only A's owner-origin ledger, but
+  rows `C2`, `C3` and `S1` close and survey the whole closure, and the
+  profile's `INSTALLING` actions (A stops grants of all origins; waits for an
+  outstanding W head slot) have no step yet. Per-trigger scoping of those rows
+  is follow-up work (task "RC02b", required before RC14). Until it lands, a
+  `PARTNER` attempt writes its header and `D1`, then holds with
+  `WAITING(partner-steps)` before `D2`, so it takes no reservation. This is fail-closed: the participants
+  stay under the `WAITING(partner-transition)` gate above (owner-origin
+  completions, plus the head-slot scope), A keeps W+A service, and nothing is
+  closed or revoked. If A loses continuity meanwhile, the hold is abandoned for
+  a `SEQUENCER` attempt, which uses the full step list.
+- **Folding a 7r3 attempt.** A restart machine that went to WAITING keeps its
+  exclusion attestation and scans as evidence. The controller lists them as
+  inputs of `D1` and `S3`; they are re-verified, never trusted as current
+  ([restart scope](#restart-scope-for-7r3-g-12), "continuous A").
+- **A returning old A** that finds a newer activation pointer is not an entry:
+  it rejoins as a replica (`fr3`/RC15) and never resumes as A.
+
+### Controller record layout
+
+The record lives in the controller node's private control root, outside every
+payload, journal and replica directory, in its own tree:
+
+```text
+<control_dir>/transition-v1/<cluster>/attempts/<attempt>/r<ordinal20>.hfsntrx
+<control_dir>/transition-v1/<cluster>/volumes/<volume>/r<ordinal20>.hfsntrx
+```
+
+`<attempt>` is the attempt UUID (the recovery UUID of the v1 list). The
+`attempts/` log is the step record of one attempt. The `volumes/` log is the
+per-volume entry the v1 section asks for: each record names the attempt that
+currently owns the volume on this node. Both logs follow the `OriginSource`
+file rules: exclusive create, mode 0600, single link, private 0700 parents
+with no symlink, the file and its directory synced before the step continues,
+contiguous ordinals from 1, no rewrite, no deletion. Any other name, a hole or
+a bad record fails closed and preserves the files. A log holds at most 4096
+records; reaching the cap is `NEEDS_OPERATOR(step-log-full)`. Retries reuse
+the existing intent and add no record. Holds are deduplicated per step: a
+HOLD is written only if no HOLD with the same (`Hold`, `Reason`) was written
+for this step (and instance) in this attempt, whatever happened in between.
+RESUME is written at most once per step, immediately before its COMPLETE, and
+only if the step wrote a HOLD. A reason that alternates or a participant that
+flaps (`report:<L1>`, `report:<L2>`, `report:<L1>`, …) therefore adds nothing
+after the first occurrence of each pair. A step writes at most its INTENT, one
+HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
+reasons a step can produce are bounded by its inputs (the closure's
+participants, domains and launches), and the 4096-record cap stays as the
+backstop. The log does not say which hold is current: after a restart the
+controller re-runs the step's check and derives the current hold (and the admin
+`wait_reason`) from that, never from the last HOLD record.
+
+Each file holds one record. All integers are big-endian; a UUID is 16 bytes;
+a `Launch` is node then incarnation (32 bytes); a `Hash` is 32 bytes.
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNTRX\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + body + 4; at most 1 MiB |
+| 20 | 4 | body length | |
+| 24 | body | body | below |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+The body uses the [normal canonical field rules](Normal-format.md#canonical-field-encoding)
+(declaration order is byte order, pointers are present:u8 then value, arrays
+are count:u32 then elements, strings are length:u32 then bytes):
+
+`TransitionRecord = Cluster uuid || Attempt uuid || Ordinal u64 min=1 ||
+Previous *Hash || Controller Launch || Type u8 enum=1:7 || Step u16 ||
+Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
+*AttemptHeader || Evidence []Evidence max=4096 sort`.
+
+- `Ordinal` equals the file ordinal. `Previous` is absent exactly at ordinal
+  1; otherwise it is present and is the SHA-256 of the exact bytes of record
+  `Ordinal-1` in the same log. (A pointer, because an all-zero hash is a
+  value, never an absence marker.)
+- `Type`: ATTEMPT=1, INTENT=2, COMPLETE=3, HOLD=4, RESUME=5, SUPERSEDED=6,
+  FINISHED=7. In an `attempts/` log, ordinal 1 is the only ATTEMPT and the only
+  record with `Header`. A `volumes/` log holds only INTENT records with
+  `Step == 0` (this attempt now owns the volume) and SUPERSEDED records.
+- `Step` is 0 for ATTEMPT, SUPERSEDED, FINISHED and for every record of a
+  `volumes/` log (whose INTENT records also use 0). Every other record in an
+  `attempts/` log carries a step code from the
+  [step list](#transition-step-list-r10); any other value is rejected.
+- `Instance` is present exactly for the per-participant steps, and is the
+  node UUID of that participant. For `C3` it is the node that hosts the
+  domains being closed (its frontend barrier set and, under
+  `native-vm-stop-v1`, its enrolled guest); one instance closes all of that
+  node's domains. For `M2`/`M3` it is the prospective A or B node.
+- `Hold`: 0 none, 1 WAITING, 2 NEEDS_OPERATOR, 3 QUARANTINED. A HOLD record
+  must have `Hold` 1 to 3 and a nonempty `Reason` of printable ASCII (the
+  admin `wait_reason` text, for example `report:<launch>`); every other type
+  must have `Hold` 0 and an empty `Reason`. Anything else is rejected. RESUME
+  clears the hold.
+- `AttemptHeader = Trigger u8 enum=1:3 || Members []uuid min=1 max=32 sort ||
+  Predecessors []Hash min=1 max=32 sort || Supersedes []uuid max=32 sort`.
+  `Members` are the discovered volumes, `Predecessors` the
+  `NormalAuthorityHash` of each predecessor authority, `Supersedes` every
+  earlier attempt whose reservation this one replaces (one per merged closure;
+  the [supersession rule](Coordination.md#closure-reservation-rc02-addendum)
+  is checked against this set).
+- `Evidence = Class u8 enum=1:6 || Digest Hash || Locator bytes max=1024`,
+  sorted by class then digest:
+
+| Class | Digest | Locator |
+| ---: | --- | --- |
+| 1 normal frame | the ref's SHA-256 | the canonical `NormalRef` bytes |
+| 2 authority object | `NormalAuthorityHash` | empty |
+| 3 exclusion attestation (`HFSNEXA`) | SHA-256 of the exact bytes | empty |
+| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 16-byte broker request nonce |
+| 5 etcd value | SHA-256 of the exact value bytes | key bytes, then revision u64 |
+| 6 participant acknowledgement | SHA-256 of the exact control body | the acknowledging `Launch` |
+
+The record holds **digests and locators, never facts**. After a restart the
+controller re-reads every referenced byte string from journals, participants,
+etcd or the broker and re-verifies it; a digest whose bytes cannot be found is
+missing evidence, never completion. The log is a resume aid and a diagnostic.
+A superseding attempt on another node does not need it: it rebuilds from etcd
+(`transitions/<attempt>`), participants' promises and journal evidence.
+RC09 pins the codec with a hand-assembled golden vector.
+
+#### Controller record field map
+
+| v1 field ([v1 controller section](#durable-controller-state-and-resumable-steps)) | Where it lives |
+| --- | --- |
+| Recovery UUID | `Attempt`; etcd `transitions/<attempt>`. |
+| Predecessor vectors, closure/predecessor manifests | `AttemptHeader.Members`/`Predecessors`; the authority objects as class-2 evidence of `D1`. |
+| Allocation identity | etcd attempt record with its reserved per-member histories, class-5 evidence of `D2`; the successor grants, class-5 evidence of `I4`. |
+| Intended roles | Class-6 evidence of `M1`; final in the transition manifest fields `Sequencer` and `Partner`. |
+| Highest promises | Participants' durable promises (RC01); acknowledgements as class-6 evidence of `C1`. |
+| Source/checkpoint and selected-cut vectors, acceptances/dependencies | Journal frames: the `NormalRecovery` of `M2`/`M3` (class 1). |
+| Fence references | Class-3 and class-4 evidence of `C3` and `S3`. |
+| Pins/retention obligations | Inside `NormalRecovery`/`OriginCloseReport`; never only local. |
+| Durable transfer/apply progress | Class-1/6 evidence of `M2`–`M4`. |
+| Visibility generation, activation authorization | Transition manifest `Frontend`; etcd `activations/<volume>` as class-5 evidence of `I4`. |
+| State/step completion and wait reason | INTENT/COMPLETE/HOLD records. |
+
+### Transition step list (R10)
+
+Each row is one step type. The code is `phase × 16 + n` (u16), the phase
+numbers are `DISCOVERED`=1 … `SERVING`=7. Steps run in table order. Steps
+marked **P** are per-participant: they run once per instance (`Instance` =
+node UUID, as defined in the record layout) and complete when every required
+instance completed. Unmarked steps have no participant side: they read, decide
+or talk only to etcd or the broker. An INTENT record is
+synced before the side effect; a COMPLETE record is written only from the
+listed evidence. The idempotency key of every side effect is (attempt, code,
+instance): a retry sends the same request, never a new one.
+
+| ID | Code | Step | P | Side effect after INTENT | COMPLETE evidence |
+| --- | ---: | --- | :-: | --- | --- |
+| `D1` | 17 | `discover.closure` | | None (reads only): transitive closure from manifests, joins, transactions, homes, pins and folded 7r3 evidence. | Closure members and predecessor authorities (2); any unknown dependency is `WAITING(discovery)`. |
+| `D2` | 18 | `discover.reserve` | | Closure reservation transaction in etcd. | Linearizable read of `transitions/<attempt>` and every `reservations/<volume>` naming this attempt (5). A failed compare is a lost race: the attempt has sent nothing to participants and ends, or supersedes by the coord rule. |
+| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close the closure's gates at the trigger's scope (closure-scoped, monotonic): for `SEQUENCER` and `COLD` all new grants and publication, marking all destinations non-serving; `PARTNER` does not reach `D3` until RC02b (see Trigger). | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
+| `D4` | 20 | `discover.preserve-ram` | P | Each live holder of owned RAM (A, B, M ledgers): flush its pending grant and acceptance frames durably. | Refs of the flushed frames (1), or the holder's explicit lost-RAM statement. Never a voluntary stop before this. |
+| `D5` | 21 | `discover.recheck` | | None: discovery again under the reservation and the gates. | Same members as `D1`. A larger closure writes SUPERSEDED and starts a new attempt that supersedes this one. |
+| `C1` | 33 | `close.promise` | P | Send the attempt's `TransitionPromise`; the participant persists it before it acknowledges (RC01). | Acknowledgement binding the exact promise (6). A participant with a higher promise ends this attempt (SUPERSEDED). |
+| `C2` | 34 | `close.rights` | P | Each node in each old S: positively close sequencer, origin-choice and used partner rights, serialized after pending appends and syncs. | Close acknowledgement (6) carrying the participant's last old-authority frame ref (1). |
+| `C3` | 35 | `close.domains` | P | Each node hosting old domains: frontend barrier close, or a `native-vm-stop-v1` broker request with a nonce fixed in the INTENT. | Barrier acknowledgement (6) or verified fence attestation (4). Unknown or failed is `WAITING(close:<node>)`. |
+| `C4` | 36 | `close.verify` | | None. | Every old sequencer, origin, partner and domain right in the closure inventory has a `C2` or `C3` completion. |
+| `S1` | 49 | `survey.request` | P | Each node in each old S and each used A/B ledger: return its sealed close report. | The report frame (1): `OriginCloseReport` or `LifetimeSeal`, verified; an `OriginCloseReport` must carry this attempt's promise. |
+| `S2` | 50 | `survey.preserve` | P | Each reachable member of R: append each received report as a forwarded report (kind 17) and keep the bytes it references. `M2`/`M3` add any report the pair does not hold yet. | Durable refs of the forwarded frames (1). A report too large to forward is `NEEDS_OPERATOR(report-too-large:<launch>)`. |
+| `S3` | 51 | `survey.exclusion` | | None beyond `C3`: collect positive exclusion of every old access and choice domain. | Exclusion or fence attestations (3, 4) for every old launch. A fence never stands in for a report. |
+| `S4` | 52 | `survey.equivalents` | | None: build a `ReportEquivalent` for each missing report under the rules above. | Verified equivalents (1); otherwise `WAITING(report:<launch>)`. |
+| `S5` | 53 | `survey.close` | | None. | Every predecessor S member and used ledger has a report or equivalent. |
+| `L1` | 65 | `select.frontier` | | None: verify the complete issued-grant frontier. | Frontier digest; unknown frontier is `WAITING(frontier)`. |
+| `L2` | 66 | `select.resolve` | | None: resolve every slot (RC11). | Digest of the ordered cut with source coverage; a contradiction is `QUARANTINED`. |
+| `M1` | 81 | `materialize.pair` | | None: choose prospective A and distinct B (RC03); a read-only status query of each. | Both actual incarnations, RecoveryReady (6). |
+| `M2` | 82 | `materialize.write-a` | P | Prospective A (one instance): write the complete selected graph, payload bases, closed-frontier evidence, claims/results and retention obligations, then the `NormalRecovery` (kind 10), durably. | A's durable receipt of the exact refs from its actual incarnation (1, 6); never an applied maximum. |
+| `M3` | 83 | `materialize.write-b` | P | Prospective B (one instance): the same. | B's durable receipt (1, 6). |
+| `M4` | 84 | `materialize.verify` | P | A and B: verify replayability and build the logical view behind gates. | Matching view digests from A and B (6). |
+| `I1` | 97 | `install.authority` | | None: build the successor `NormalAuthority` with the epochs and terms reserved in `D2`, which exceed every validated promise. | The authority object (2). |
+| `I2` | 98 | `install.manifest` | P | A and B: append the transition manifest (kind 18). | Durable manifest refs at A and B (1). |
+| `I3` | 99 | `install.participants` | P | Each node in the new S: install the authority object, matching promise and expected incarnations (`authz.ExpectIncarnation`). | Installation acknowledgement (6). |
+| `I4` | 100 | `install.activate` | | Activation transaction in etcd: successor grants and `activations/<volume>` for every member. | Linearizable read (5). |
+| `I5` | 101 | `install.barriers` | P | Each node hosting a new frontend domain: re-verify old-domain exclusion and guard continuity, then register the fresh frontend generation and cache barriers. | Current attestation re-check (3, 4) and barrier acknowledgements (6). |
+| `V1` | 113 | `serve.open` | P | A and B: open observations and grants for the manifest. | A reports `SERVING` for the exact manifest ref (6). Then FINISHED. |
+
+**Failpoints (for RC13).** Every step has exactly four controller failpoints,
+named `<ID>.before-intent`, `<ID>.after-intent`, `<ID>.after-effect` and
+`<ID>.after-complete`. Steps without a side effect use the same names; their
+`after-effect` point lies after the evaluation. Each per-participant step adds
+two participant failpoints on the participant's side,
+`<ID>.participant-after-persist` (persisted, not yet acknowledged) and
+`<ID>.participant-after-ack`. A restart at each point does this:
+
+| Point | Resume |
+| --- | --- |
+| `before-intent` | Nothing happened; run the step from the start with fresh reads. |
+| `after-intent`, `after-effect` | The outcome is uncertain. Query actual state (etcd linearizable read, participant query by the idempotency key, broker query by nonce) and complete from that evidence or resend the identical request. Never assume rollback. |
+| `after-complete` | Re-verify the evidence, then go to the next step. |
+| participant points | The participant answers the resent request from its persisted state; a second persist of the same request is a no-op. |
+
+RC13 asserts at every point: no double activation, no second etcd allocation
+for the attempt, no repeated completed side effect, no lost history, and a
+bounded number of restarts. 26 steps give 104 controller failpoints. The 14
+per-participant steps (`D3`, `D4`, `C1`, `C2`, `C3`, `S1`, `S2`, `M2`, `M3`,
+`M4`, `I2`, `I3`, `I5`, `V1`) add two participant failpoints per instance; in
+particular `M2.participant-after-persist` is "A durably holds the graph and
+crashed before its receipt". The other 12 steps (`D1`, `D2`, `D5`, `C4`,
+`S3`, `S4`, `S5`, `L1`, `L2`, `M1`, `I1`, `I4`) have none.
+
+**Holds.** Any step can enter a hold without losing progress. WAITING retries
+with bounded backoff; NEEDS_OPERATOR and QUARANTINED stop until an explicit
+action. A hold never skips a step and no wait deadline completes one.
+
+### Closure-wide coordination key codec
+
+The exact keys, values and transactions are in
+[Coordination](Coordination.md#closure-reservation-rc02-addendum). Summary:
+reserve (`D2`) is one transaction that compares the policy revision and, for
+every member volume, the grant revision, the reservation revision and
+configuration absence, plus the absence of `transitions/<attempt>`. It writes
+each member's reserved successor history (fresh configuration UUID, both
+counters incremented) into `configurations/<uuid>` and `reservations/<volume>`,
+and the immutable attempt record. It writes **no grant**: the prospective A is
+not known until `M1`. Activation (`I4`) is one transaction that compares the
+attempt's reservations and the unchanged grant revisions, then writes each
+member's successor grant (owner = the manifest's `Sequencer`, history = the
+reserved one) and `activations/<volume>`. The
+G-06 pointer (b) is `activations/<volume>`. A reservation still authorizes
+starting the transition only.
+
+### Forwarded report and transition manifest
+
+`OriginCloseReport` requires `Reporter.Node == Origin.Node`, and a frame's
+creator node equals its stream origin, so a recovery participant cannot store
+another node's report in its own stream. Kind 17 `ForwardedReport` encloses the
+exact original report frame, as `OriginFragment` encloses a grant, and keeps the
+original creator bytes. Kind 18 `TransitionManifest` is the authenticated
+recovery manifest of the [evidence table](#all-origin-recovery-unit-and-evidence):
+it binds the successor authority, the promise, the reservation, both
+`NormalRecovery` copies, the reports and the exclusions. Exact fields and
+validation are in [Normal format](Normal-format.md#transition-kinds-17-and-18-rc02-addendum).
+
+Options considered for the forwarded report: (1) copy the reporter's stream
+into `replica-v3/`. Rejected: a copy must be contiguous from sequence 1, and a
+report deep in a stream would drag the whole prefix. (2) Relax
+`Reporter.Node == Origin.Node`. Rejected: it changes a 3.0 rule and loses who
+created the bytes. (3) **Chosen:** an enclosing kind.
+
+### Admin status fields
+
+The transition exposes `wait_reason`, `source_replica`, `bytes_remaining` and
+`operator_needed`, defined in
+[Administration](Administration.md#transition-status-fields-rc02). Admin 1.0
+emits none of them today; W1 wires RC09's `Status`.
+
+### Open after RC02
+
+Not decided here: promise persistence and the per-domain close handshake
+(RC01), including the promise content at `C1`: `TransitionPromise.Exclusions`
+is `min=1` in the 3.0 codec, but `C1` sends the promise before any `C2`/`C3`
+close or exclusion exists, so RC01 must define what it lists at that point
+(for example the predecessor attempts' exclusions, or a revised promise after
+`C4`); the pair rule and returning owner (RC03), loss and evidence reports
+(RC04), retention and closure checkpoints (RC05), and G-08 (mounted cache
+domains). No model or runtime check was run for this addendum.
 
 ## Promise persistence and positive domain close addendum (RC01)
 
@@ -1862,6 +2225,8 @@ historical scope, not exceptions to the all-origin contract above. The narrow
 native fence policy is retained as an applicable policy constraint; its controller
 and broker remain unimplemented. Record names and v1 model results below must not
 be advertised as all-origin report/selection implementations or proofs.
+Exception: the controller rules that
+[RC02](#which-v1-controller-rules-stay-normative) lists as normative.
 
 Status: design contract for `eq3`, 2026-10-28. Paul approved the narrow graceful
 native VM-only `native-vm-stop-v1` fence policy below. Policy approval does not
@@ -1932,8 +2297,9 @@ transition reserves the affected closure and its predecessor vector. Concurrent
 closure joins or proposals with overlapping member sets must serialize using
 their registered predecessor manifests; retry from discovery if the set grows.
 No controller may acquire a subset and activate it while another reserves the
-rest. The exact etcd key codec is implementation work; it must support this
-atomic predecessor check and durable attempt identity.
+rest. The exact etcd key codec is the
+[closure reservation](Coordination.md#closure-reservation-rc02-addendum) (RC02);
+it supports this atomic predecessor check and durable attempt identity.
 
 An etcd grant authorizes **starting takeover**, never file I/O. Replica promises,
 history selection, positive old-path fencing, durable recovery and verified

@@ -104,8 +104,10 @@ most one winner. Both keys record the exact cluster/volume/candidate/incarnation
 history and policy revision. Every successful allocation, including one whose
 reply is lost, leaves its UUID reservation and full attempt history intact.
 Policy changes cannot reset allocated counters. Reservations are never deleted.
-The API is per volume: a future takeover controller must also serialize and
-reconcile the entire dependent closure before activation.
+`Allocate` is per volume. A crash transition uses the
+[closure reservation](#closure-reservation-rc02-addendum) instead, which applies
+the same per-volume history rules to every member in one transaction and
+writes the grants only at activation.
 
 An RPC failure or deadline may follow a committed transaction. Do not treat it
 as proof of rejection or blindly increment/retry with an invented predecessor.
@@ -113,6 +115,117 @@ Read the grant using quorum-backed linearizable `GetGrant` and reconcile the
 attempt. Reusing the old exact predecessor cannot create a second grant. There
 is no automatic retry of failed transactions inside this package. An existing
 allocation does not imply continuing authority during coordination failure.
+
+## Closure reservation (RC02 addendum)
+
+Status: specification, task `ez4` (RC02), 2026-12-12, revised after review
+round 1. **Unimplemented**; RC10 implements it in both backends. Every decision
+here is decided 2026-12-12 under the owner's delegation; the owner may
+override. It closes `Takeover.md` "Allocation is separate from activation",
+which left the closure-wide key codec open. The
+[transition controller](Takeover.md#crash-transition-controller-addendum-rc02)
+uses it in steps `D2` (reserve) and `I4` (activate). Existing keys keep their
+meaning; the only change to the per-volume `Allocate` is the extra compare
+below.
+
+New keys under the same root:
+
+| Suffix | Meaning | Daemon | Controller | Operator |
+|---|---|---|---|---|
+| `transitions/<attempt-uuid>` | Immutable attempt record, created once | read | read/write | read |
+| `reservations/<volume-uuid>` | The attempt that currently reserves the volume, with its reserved history | read | read/write | read |
+| `activations/<volume-uuid>` | The activated closure authority for the volume (G-06 pointer (b)) | read | read/write | read |
+
+Values use the package's canonical versioned JSON (format 1, exact
+re-encoding, unknown or duplicate fields refused). Size bounds keep every
+transaction under etcd's default 1.5 MiB request limit: an attempt value is at
+most 64 KiB, a reservation or activation value at most 8 KiB, so a 32-member
+reserve sends at most 64 KiB + 32 × 2 × 8 KiB = 576 KiB and an activation at
+most 32 × 2 × 8 KiB = 512 KiB (grant values are already far smaller).
+
+- **Attempt** (`transitions/`): `Format`, `Cluster`, `Attempt`, `Controller`
+  (node and incarnation), `Trigger` (1 sequencer, 2 partner, 3 cold),
+  `Members` (volume UUIDs, ascending, 1 to 32), `Predecessors` (lowercase hex
+  `NormalAuthorityHash` of each predecessor authority, ascending),
+  `Supersedes` (attempt UUIDs, ascending, 0 to 32), `PolicyRevision`, and
+  `Reserved`: per member, ascending by volume, the expected predecessor grant
+  revision and the reserved successor `History` (generation, configuration,
+  epoch, coordinator term).
+- **Reservation** (`reservations/` and the member's `configurations/<uuid>`,
+  same bytes): `Format`, `Cluster`, `Volume`, `Attempt`, `Members` (copy of
+  the attempt's set), `History` (that member's reserved history).
+- **Activation** (`activations/`): `Format`, `Cluster`, `Volume`, `Attempt`,
+  `Authority` (hex hash of the successor `NormalAuthority`), `Manifest` (hex
+  SHA-256 of the transition manifest payload), `Sequencer` and `Partner` (node
+  and incarnation), `Lineage` (predecessor authority hashes, ascending).
+
+**Reserved history.** Per member, the successor history follows the
+`Allocate` rules: recovery generation kept, fresh random configuration UUID not
+colliding with an installed one, epoch and coordinator term each one above the
+largest of the policy floor, the current grant, and the reserved history of
+every attempt named in `Supersedes` that reserved this member. Counter
+exhaustion fails closed.
+
+**No grant at reserve.** `Allocate` binds an owner, which must be an admitted
+member of the volume's placement, and a fresh incarnation. The prospective A
+is chosen only at `M1`, so reserve writes **no** `grants/<volume>`: the
+allocation that authorizes the recovery is the attempt record plus its
+reservations (`Controller` names who runs it; that is not an owner). The
+grant is written at activation, naming the activated sequencer.
+
+**Reserve** is one transaction. It compares the policy modification revision;
+for every member, the exact `grants/<volume>` revision (zero only without
+history), the exact `reservations/<volume>` revision (zero if absent) and the
+absence of the member's new `configurations/<uuid>`; and the absence of
+`transitions/<attempt>`. On success it writes, per member,
+`configurations/<uuid>` and `reservations/<volume>`; and once, the attempt
+record. A closure has at most 32 members, so a transaction stays within
+etcd's default 128 operations per branch (3 × 32 + 2 compares, 2 × 32 + 1
+writes); a larger closure is `NEEDS_OPERATOR(closure-too-large)`.
+
+**Allocate while reserved.** The per-volume `Allocate` additionally compares
+`reservations/<volume>` absent. A volume that has ever had a closure
+reservation can therefore only change through closure transitions, and no
+per-volume allocation can interleave an epoch between reserve and activation.
+
+**Supersession.** Before building the transaction, the client reads, for every
+member with an existing reservation, the immutable `transitions/<X>` of the
+reserving attempt X. The new attempt Y may proceed only if, for each such X:
+X is in Y's `Supersedes`, and X's `Members` are all in Y's `Members`. Every
+attempt in `Supersedes` must reserve at least one of Y's members at the
+compared revision (no stale names). Otherwise the client returns a typed
+"rediscover" error and writes nothing. Because the transaction compares each
+`reservations/<volume>` revision that was read, the check is against current
+state. **RC10 enforces this in the coord client's reserve call**, not in
+controller code, so no caller can skip it.
+
+A merge of several reserved closures X1 … Xk is thus one legal reserve: Y's
+members include all of theirs and Y lists every Xi. A racing subset and
+superset leave exactly one winner: both compare the same revision of a shared
+volume, one commits, and the loser either supersedes the winner by the rule
+above (the superset) or rediscovers (the subset). The rule is the same after X
+activated: a later transition reserves at least the whole activated closure,
+because closures never split implicitly. Y carries forward the promises and
+evidence of every attempt it supersedes.
+
+**Activate** is one transaction. It compares, for every member, that
+`reservations/<volume>` still has the revision this attempt wrote, that
+`grants/<volume>` still has the revision recorded in the attempt's `Reserved`,
+and that `activations/<volume>` has the revision the controller read (zero if
+absent). It writes, per member, the successor grant (`Owner` and
+`Incarnation` = the manifest's `Sequencer`, `History` = the reserved history,
+`PolicyRevision` = the attempt's; the sequencer must pass the `Allocate`
+candidate check against that policy) and `activations/<volume>`. A superseded
+attempt can never activate. 3 × 32 compares and 2 × 32 writes fit the
+operation limit.
+
+An unknown outcome is reconciled by linearizable reads, as for `Allocate`:
+`transitions/<attempt>` exists exactly when reserve committed, and every
+`activations/<volume>` names the attempt exactly when activate committed. No
+retry invents a predecessor revision, and nothing is deleted. A reservation or
+activation key authorizes starting or continuing the transition only; every
+gate in Takeover still applies. A daemon reads `activations/<volume>` once in
+`STARTING` as a hint, never per operation.
 
 ## Reads, notifications and simulation
 
