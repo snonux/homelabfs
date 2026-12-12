@@ -1825,9 +1825,18 @@ under the owner's delegation; the owner may override.**
   writes nothing; after a restart the action is asked again.
 - **Decision steps with no listed evidence class.** `C4`, `S4`, `S5`, `L1` and
   `L2` may complete with empty evidence (for example `S4` when no report is
-  missing), but only after the action's `Verify` accepts it. Every other step
-  needs at least one item, all of the classes in its table row (`D4` accepts
-  class 1 or 6 for the lost-RAM statement; `D5` class 2).
+  missing), but only after the action's `Verify` accepts it. Every other
+  step's row is read as evidence groups: every item must be of a class the row
+  names, and every group needs at least one item. Classes joined by "or" form
+  one group; a row that needs several kinds of evidence has one group per
+  kind. So `C2` needs an acknowledgement (6) and the old-authority frame ref
+  (1); `M2` and `M3` need a frame ref (1) and the receipt acknowledgement (6);
+  `I5` needs an attestation (3 or 4) and a barrier acknowledgement (6). `C3`
+  (6 or 4), `D4` (1 or 6, the lost-RAM statement) and `S3` (3 or 4) are single
+  groups of alternatives; `D5` needs class 2. Each item's locator must also
+  have the shape of the evidence table: class 1 nonempty, classes 2 and 3
+  empty, class 4 exactly 16 bytes, class 5 at least one key byte plus the
+  8-byte revision, class 6 exactly 32 bytes.
 - **Evidence check before COMPLETE.** The controller rejects evidence outside
   the step's classes as an action defect (not a hold, not retried) and calls
   `Verify` before writing COMPLETE. Fresh evidence that does not verify is
@@ -1845,11 +1854,21 @@ under the owner's delegation; the owner may override.**
   `Load` completes a claim interrupted by a crash.
 - **D1 membership.** `D1`, like `D5`, compares the discovered members with the
   header written at ordinal 1; any difference supersedes the attempt (the
-  caller starts a new attempt with the discovered closure).
+  caller starts a new attempt with the discovered closure). The
+  comparison runs only on a completing answer: a held `D1` or `D5` (for
+  example `WAITING(discovery)`) carries no members and stays held; duplicate
+  members in an answer are ignored.
 - **PARTNER hold record.** The `WAITING(partner-steps)` HOLD carries step `D2`
   and no INTENT is written for `D2`.
 - **Log full.** The hold `NEEDS_OPERATOR(step-log-full)` is in memory only,
   since its HOLD record would exceed the cap.
+- **Torn tail.** A crash inside a record write (file and directory entry
+  synced, body not) leaves a torn last record, and the log then fails closed
+  as the layout requires. RC09's crash test crashes only between records, so
+  RC13 must exercise this path.
+- **In-memory supersession.** Supersession by another attempt on the same
+  node is noticed at `Load`; a still-running attempt learns it from a
+  participant's refusal of its lower promise.
 - **Status.** A finished attempt reports `state` `SERVING` with phase
   `SERVING` and step `V1`; a superseded attempt reports `transition` `null`
   and `wait_reason` `superseded`.

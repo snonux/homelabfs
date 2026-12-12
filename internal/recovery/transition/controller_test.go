@@ -301,3 +301,48 @@ func TestStatusShape(t *testing.T) {
 		t.Fatalf("status %+v", s)
 	}
 }
+
+// Review round 1, BLOCKING 1: a D1 or D5 hold has no Members and must wait,
+// not supersede.
+func TestDiscoveryHoldWaitsInsteadOfSuperseding(t *testing.T) {
+	for _, step := range []string{"D1", "D5"} {
+		w := newWorld(t)
+		w.fake.scripts[step] = script{{Hold: Waiting, Reason: "discovery"}}
+		c := w.begin(TriggerSequencer)
+		c.cfg.Backoff.Retries = 0
+		s, err := c.Run(context.Background())
+		if err != nil || c.Result() != Active || s.WaitReason != "discovery" || s.Transition.Step != step {
+			t.Fatalf("%s: %v result %v status %+v", step, err, c.Result(), s)
+		}
+	}
+}
+
+// Review round 1, BLOCKING 3: steps whose row needs several evidence
+// classes complete only when each group is covered.
+func TestMultiClassStepsNeedEveryGroup(t *testing.T) {
+	ack := Evidence{Class: ClassAcknowledge, Digest: fill[record.Hash](1), Locator: make([]byte, 32)}
+	frame := Evidence{Class: ClassFrame, Digest: fill[record.Hash](2), Locator: []byte{1}}
+	att := Evidence{Class: ClassExclusion, Digest: fill[record.Hash](3)}
+	for step, ev := range map[string]Evidence{"M2": ack, "M3": frame, "C2": ack, "I5": att} {
+		w := newWorld(t)
+		w.fake.scripts[step] = script{{Evidence: []Evidence{ev}}}
+		c := w.begin(TriggerSequencer)
+		c.cfg.Backoff.Retries = 0
+		if _, err := c.Run(context.Background()); !errors.Is(err, ErrEvidence) {
+			t.Errorf("%s completed with one class: %v", step, err)
+		}
+		st := Steps[stepIndex(mustStep(step).Code)]
+		if countType(c.cfg.Log, TypeComplete, st.Code) != 0 {
+			t.Errorf("%s wrote COMPLETE", step)
+		}
+	}
+}
+
+func mustStep(id string) Step {
+	for _, s := range Steps {
+		if s.ID == id {
+			return s
+		}
+	}
+	panic(id)
+}

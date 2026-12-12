@@ -16,7 +16,10 @@
 // completed side effect. WAITING retries with bounded backoff on the
 // injected clock; NEEDS_OPERATOR and QUARANTINED stop the controller.
 // There is no automatic failback: a superseded or finished attempt never
-// resumes, and nothing here reopens an old authority.
+// resumes, and nothing here reopens an old authority. Supersession by
+// another attempt on the same node is detected when an attempt is loaded
+// (Store.Load); an attempt still running in memory learns it only from a
+// participant's refusal of its lower promise (C1), which is the real guard.
 //
 // The phase actions (Discoverer, Closer, Surveyor, Selector, Materializer,
 // Installer) are interfaces. This package wires no real participant, etcd or

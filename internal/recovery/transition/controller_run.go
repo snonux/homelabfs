@@ -20,16 +20,7 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 		s.instance = *instance
 	}
 	req := c.request(st, instance)
-	if err := c.failpoint(st, PointBeforeIntent); err != nil {
-		return err
-	}
-	if !c.intents[s] {
-		if err := c.cfg.Log.append(ctx, Record{Type: TypeIntent, Step: st.Code, Instance: req.Instance}); err != nil {
-			return err
-		}
-		c.intents[s] = true
-	}
-	if err := c.failpoint(st, PointAfterIntent); err != nil {
+	if err := c.intent(ctx, st, s, req); err != nil {
 		return err
 	}
 	act := c.action(st.Phase())
@@ -40,14 +31,18 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 	if err := c.failpoint(st, PointAfterEffect); err != nil {
 		return err
 	}
-	if out.Superseded || ((st.ID == "D1" || st.ID == "D5") && !sameMembers(out.Members, c.header.Members)) {
-		// A higher promise, a lost race or a different closure: this attempt
-		// ends; a new attempt supersedes it.
+	if out.Superseded {
+		// A higher promise or a lost race: this attempt ends.
 		return c.supersede(ctx)
 	}
 	c.source, c.bytes = out.Source, out.BytesRemaining
 	if out.Hold != Running {
+		// A hold carries no Members (for example D1 WAITING(discovery)).
 		return c.holdSlot(ctx, s, out.Hold, out.Reason)
+	}
+	if (st.ID == "D1" || st.ID == "D5") && !sameMembers(out.Members, c.header.Members) {
+		// A different closure: a new attempt supersedes this one.
+		return c.supersede(ctx)
 	}
 	ev := SortEvidence(out.Evidence)
 	if err := checkEvidence(st, ev); err != nil {
@@ -63,14 +58,29 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 	return c.complete(ctx, st, s, req, ev)
 }
 
+// intent syncs the slot's INTENT once, between its two failpoints, before
+// any side effect.
+func (c *Controller) intent(ctx context.Context, st Step, s slot, req Request) error {
+	if err := c.failpoint(st, PointBeforeIntent); err != nil {
+		return err
+	}
+	if !c.intents[s] {
+		if err := c.cfg.Log.commit(ctx, Record{Type: TypeIntent, Step: st.Code, Instance: req.Instance}); err != nil {
+			return err
+		}
+		c.intents[s] = true
+	}
+	return c.failpoint(st, PointAfterIntent)
+}
+
 func (c *Controller) complete(ctx context.Context, st Step, s slot, req Request, ev []Evidence) error {
 	if c.held[s] && !c.resumed[s] {
-		if err := c.cfg.Log.append(ctx, Record{Type: TypeResume, Step: st.Code, Instance: req.Instance}); err != nil {
+		if err := c.cfg.Log.commit(ctx, Record{Type: TypeResume, Step: st.Code, Instance: req.Instance}); err != nil {
 			return err
 		}
 		c.resumed[s] = true
 	}
-	if err := c.cfg.Log.append(ctx, Record{Type: TypeComplete, Step: st.Code, Instance: req.Instance, Evidence: ev}); err != nil {
+	if err := c.cfg.Log.commit(ctx, Record{Type: TypeComplete, Step: st.Code, Instance: req.Instance, Evidence: ev}); err != nil {
 		return err
 	}
 	c.completes[s] = ev
@@ -91,7 +101,7 @@ func (c *Controller) holdSlot(ctx context.Context, s slot, h Hold, reason string
 			id := s.instance
 			r.Instance = &id
 		}
-		if err := c.cfg.Log.append(ctx, r); err != nil {
+		if err := c.cfg.Log.commit(ctx, r); err != nil {
 			return err
 		}
 		c.holds[k], c.held[s] = true, true
@@ -126,15 +136,17 @@ func checkEvidence(st Step, ev []Evidence) error {
 	if err := validateEvidence(ev); err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrEvidence, st.ID, err)
 	}
-	if len(st.Classes) == 0 {
+	if st.Classes == nil {
 		return nil
 	}
-	if len(ev) == 0 {
-		return fmt.Errorf("%w: %s: no evidence", ErrEvidence, st.ID)
-	}
 	for _, e := range ev {
-		if !slices.Contains(st.Classes, e.Class) {
+		if !slices.ContainsFunc(st.Classes, func(g []uint8) bool { return slices.Contains(g, e.Class) }) {
 			return fmt.Errorf("%w: %s: class %d", ErrEvidence, st.ID, e.Class)
+		}
+	}
+	for _, g := range st.Classes {
+		if !slices.ContainsFunc(ev, func(e Evidence) bool { return slices.Contains(g, e.Class) }) {
+			return fmt.Errorf("%w: %s: no evidence of class %v", ErrEvidence, st.ID, g)
 		}
 	}
 	return nil
@@ -143,7 +155,7 @@ func checkEvidence(st Step, ev []Evidence) error {
 func sameMembers(got, want []record.UUID) bool {
 	g := slices.Clone(got)
 	slices.SortFunc(g, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
-	return slices.Equal(g, want)
+	return slices.Equal(slices.Compact(g), want)
 }
 
 // Run steps until FINISHED, SUPERSEDED, an operator hold, a failpoint, an

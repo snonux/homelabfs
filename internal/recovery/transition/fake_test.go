@@ -61,6 +61,8 @@ type fake struct {
 	attempts  map[record.UUID]bool
 	verifyBad map[string]bool
 	order     []string
+	// onDisk reports whether the vfs already holds the INTENT for a key.
+	onDisk func(key) bool
 }
 
 func newFake(t *testing.T) *fake {
@@ -85,6 +87,9 @@ func (f *fake) Perform(_ context.Context, r Request) (Outcome, error) {
 	if f.forbidden[k] {
 		f.t.Errorf("completed side effect repeated: %s %v", r.Step.ID, r.Instance)
 	}
+	if f.onDisk != nil && !f.onDisk(k) {
+		f.t.Errorf("side effect of %s %v before its INTENT is on disk", r.Step.ID, r.Instance)
+	}
 	f.attempts[r.Attempt] = true
 	f.performs[k]++
 	f.effects[k] = true
@@ -101,15 +106,35 @@ func (f *fake) Perform(_ context.Context, r Request) (Outcome, error) {
 	return f.evidence(r), nil
 }
 
-// evidence answers with one item of the step's first class, bound to the key.
+// evidence answers with one item per evidence group of the step, of the
+// group's first class and with that class's locator shape. The first item's
+// digest is bound to the key, which Verify checks.
 func (f *fake) evidence(r Request) Outcome {
 	out := Outcome{Members: r.Header.Members}
-	class := ClassAcknowledge
-	if len(r.Step.Classes) > 0 {
-		class = r.Step.Classes[0]
+	groups := r.Step.Classes
+	if groups == nil {
+		groups = [][]uint8{{ClassAcknowledge}}
 	}
-	out.Evidence = []Evidence{{Class: class, Digest: digestOf(keyOf(r))}}
+	for i, g := range groups {
+		d := digestOf(keyOf(r))
+		d[0] ^= byte(i)
+		out.Evidence = append(out.Evidence, Evidence{Class: g[0], Digest: d, Locator: locatorFor(g[0])})
+	}
 	return out
+}
+
+func locatorFor(class uint8) []byte {
+	switch class {
+	case ClassAuthority, ClassExclusion:
+		return nil
+	case ClassFence:
+		return make([]byte, 16)
+	case ClassEtcd:
+		return make([]byte, 9)
+	case ClassAcknowledge:
+		return make([]byte, 32)
+	}
+	return []byte{1}
 }
 
 func digestOf(k key) record.Hash {
@@ -133,6 +158,7 @@ type world struct {
 	fake  *fake
 	store *Store
 	fail  string
+	disk0 []Record // attempts-log records already read by intentOnDisk
 }
 
 func newWorld(t *testing.T) *world {
@@ -142,8 +168,34 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w := &world{t: t, disk: disk, clock: sim.NewClock(), fake: newFake(t)}
+	w.fake.onDisk = w.intentOnDisk
 	w.open()
 	return w
+}
+
+// intentOnDisk reads the attempts log straight from the simulator (only the
+// records not read yet; the log is append-only) and looks for the INTENT.
+func (w *world) intentOnDisk(k key) bool {
+	ctx := context.Background()
+	s := &Store{backend: w.disk, cluster: testCluster}
+	dir := s.attemptDir(testAttempt)
+	for {
+		raw, err := s.readFile(ctx, dir+"/"+recordName(uint64(len(w.disk0))+1))
+		if err != nil {
+			break
+		}
+		r, err := Decode(raw)
+		if err != nil {
+			w.t.Fatalf("log record: %v", err)
+		}
+		w.disk0 = append(w.disk0, r)
+	}
+	for _, r := range w.disk0 {
+		if r.Type == TypeIntent && r.Step == k.code && (r.Instance == nil || *r.Instance == k.instance) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *world) open() {

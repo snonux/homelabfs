@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -18,35 +19,45 @@ import (
 // log-level type rules hold. A missing attempts log is fs.ErrNotExist; a
 // missing volumes log is empty.
 func (s *Store) read(ctx context.Context, dir string, attempts bool) ([]Record, error) {
+	recs, _, err := s.readLog(ctx, dir, attempts)
+	return recs, err
+}
+
+// readLog is read plus the SHA-256 of the exact bytes of the last record.
+func (s *Store) readLog(ctx context.Context, dir string, attempts bool) ([]Record, record.Hash, error) {
 	if _, err := s.backend.Stat(ctx, dir); errors.Is(err, fs.ErrNotExist) && !attempts {
-		return nil, nil
+		return nil, record.Hash{}, nil
 	} else if err != nil {
-		return nil, err
+		return nil, record.Hash{}, err
 	}
 	n, err := s.scan(ctx, dir)
 	if err != nil {
-		return nil, err
+		return nil, record.Hash{}, err
 	}
 	if attempts && n == 0 {
-		return nil, fmt.Errorf("%w: empty attempts log", ErrCorrupt)
+		return nil, record.Hash{}, fmt.Errorf("%w: empty attempts log", ErrCorrupt)
 	}
 	out := make([]Record, 0, n)
 	var prev []byte
 	for i := uint64(1); i <= n; i++ {
 		raw, err := s.readFile(ctx, dir+"/"+recordName(i))
 		if err != nil {
-			return nil, err
+			return nil, record.Hash{}, err
 		}
 		r, err := Decode(raw)
 		if err != nil {
-			return nil, err
+			return nil, record.Hash{}, err
 		}
 		if err := s.checkLink(r, i, prev, attempts); err != nil {
-			return nil, err
+			return nil, record.Hash{}, err
 		}
 		out, prev = append(out, r), raw
 	}
-	return out, nil
+	var last record.Hash
+	if prev != nil {
+		last = sha256.Sum256(prev)
+	}
+	return out, last, nil
 }
 
 func (s *Store) checkLink(r Record, ordinal uint64, prev []byte, attempts bool) error {

@@ -121,7 +121,7 @@ func (s *Store) Load(ctx context.Context, attempt record.UUID, ctrl record.Launc
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := &Log{store: s, dir: s.attemptDir(attempt), attempt: attempt, launch: ctrl}
-	recs, err := s.read(ctx, l.dir, true)
+	recs, last, err := s.readLog(ctx, l.dir, true)
 	if err != nil {
 		return nil, err
 	}
@@ -130,10 +130,7 @@ func (s *Store) Load(ctx context.Context, attempt record.UUID, ctrl record.Launc
 			return nil, fmt.Errorf("%w: foreign attempt in log", ErrCorrupt)
 		}
 	}
-	l.records = recs
-	if raw, err := Encode(recs[len(recs)-1]); err == nil {
-		l.last = sha256.Sum256(raw)
-	}
+	l.records, l.last = recs, last
 	if terminal(recs) {
 		return l, nil
 	}
@@ -218,7 +215,7 @@ func lost(recs []Record, attempt record.UUID) bool {
 
 func (s *Store) volumeLog(ctx context.Context, v record.UUID, ctrl record.Launch) (*Log, error) {
 	l := &Log{store: s, dir: s.volumeDir(v), launch: ctrl}
-	recs, err := s.read(ctx, l.dir, false)
+	recs, last, err := s.readLog(ctx, l.dir, false)
 	if err != nil {
 		return nil, err
 	}
@@ -226,11 +223,8 @@ func (s *Store) volumeLog(ctx context.Context, v record.UUID, ctrl record.Launch
 		if err := s.ensureDir(ctx, l.dir); err != nil {
 			return nil, err
 		}
-	} else {
-		raw, _ := Encode(recs[len(recs)-1])
-		l.last = sha256.Sum256(raw)
 	}
-	l.records = recs
+	l.records, l.last = recs, last
 	return l, nil
 }
 
@@ -238,6 +232,15 @@ func (l *Log) appendFor(ctx context.Context, attempt record.UUID, r Record) erro
 	saved := l.attempt
 	l.attempt = attempt
 	defer func() { l.attempt = saved }()
+	return l.append(ctx, r)
+}
+
+// commit is append under the store lock, so a concurrent Create or Owner
+// never reads a record file that is being written. The controller uses it;
+// store methods already hold the lock and call append.
+func (l *Log) commit(ctx context.Context, r Record) error {
+	l.store.mu.Lock()
+	defer l.store.mu.Unlock()
 	return l.append(ctx, r)
 }
 

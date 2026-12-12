@@ -368,7 +368,7 @@ func validateEvidence(ev []Evidence) error {
 		return fmt.Errorf("%w: evidence count", ErrCorrupt)
 	}
 	for i, e := range ev {
-		if e.Class < ClassFrame || e.Class > ClassAcknowledge || len(e.Locator) > maxLocator {
+		if e.Class < ClassFrame || e.Class > ClassAcknowledge || len(e.Locator) > maxLocator || !locatorShape(e) {
 			return fmt.Errorf("%w: evidence", ErrCorrupt)
 		}
 		if i > 0 && compareEvidence(ev[i-1], e) >= 0 {
@@ -376,6 +376,25 @@ func validateEvidence(ev []Evidence) error {
 		}
 	}
 	return nil
+}
+
+// locatorShape checks the locator column of the RC02 evidence table: a
+// NormalRef (nonempty), none for authority and exclusion digests, the
+// 16-byte broker nonce, an etcd key (at least one byte) then revision u64,
+// and the acknowledging 32-byte Launch.
+func locatorShape(e Evidence) bool {
+	switch n := len(e.Locator); e.Class {
+	case ClassFrame:
+		return n > 0
+	case ClassAuthority, ClassExclusion:
+		return n == 0
+	case ClassFence:
+		return n == 16
+	case ClassEtcd:
+		return n >= 9
+	default:
+		return n == 32
+	}
 }
 
 func compareEvidence(a, b Evidence) int {

@@ -191,7 +191,7 @@ func (c *Controller) next() {
 }
 
 func (c *Controller) finish(ctx context.Context) error {
-	if err := c.cfg.Log.append(ctx, Record{Type: TypeFinished}); err != nil {
+	if err := c.cfg.Log.commit(ctx, Record{Type: TypeFinished}); err != nil {
 		return err
 	}
 	c.result = Finished
@@ -199,7 +199,7 @@ func (c *Controller) finish(ctx context.Context) error {
 }
 
 func (c *Controller) supersede(ctx context.Context) error {
-	if err := c.cfg.Log.append(ctx, Record{Type: TypeSuperseded}); err != nil {
+	if err := c.cfg.Log.commit(ctx, Record{Type: TypeSuperseded}); err != nil {
 		return err
 	}
 	c.result = Superseded

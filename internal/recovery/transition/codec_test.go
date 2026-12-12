@@ -122,3 +122,22 @@ func TestCodecRejects(t *testing.T) {
 		t.Error("unsorted members accepted")
 	}
 }
+
+// Review round 1: per-class locator shapes of the RC02 evidence table.
+func TestCodecRejectsBadLocators(t *testing.T) {
+	_, c := goldenRecords()
+	for _, e := range []Evidence{
+		{Class: ClassFrame},
+		{Class: ClassAuthority, Locator: []byte{1}},
+		{Class: ClassExclusion, Locator: []byte{1}},
+		{Class: ClassFence, Locator: make([]byte, 15)},
+		{Class: ClassEtcd, Locator: make([]byte, 8)},
+		{Class: ClassAcknowledge, Locator: make([]byte, 31)},
+	} {
+		r := c
+		r.Evidence = []Evidence{e}
+		if _, err := Encode(r); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("class %d locator of %d bytes accepted", e.Class, len(e.Locator))
+		}
+	}
+}
