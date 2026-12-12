@@ -75,7 +75,7 @@ func (s *Store) checkLink(r Record, ordinal uint64, prev []byte, attempts bool) 
 		return fmt.Errorf("%w: ATTEMPT must be exactly ordinal 1", ErrCorrupt)
 	case attempts && r.Type == TypeIntent && r.Step == 0:
 		return fmt.Errorf("%w: volume intent in attempts log", ErrCorrupt)
-	case !attempts && !(r.Type == TypeIntent && r.Step == 0) && r.Type != TypeSuperseded:
+	case !attempts && (r.Type != TypeIntent || r.Step != 0) && r.Type != TypeSuperseded:
 		return fmt.Errorf("%w: type %d in volumes log", ErrCorrupt, r.Type)
 	}
 	return nil
