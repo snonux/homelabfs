@@ -350,16 +350,33 @@ is idempotent and stateless.
 
 **Install.** In `INSTALLING`, r (1) copies the verified baseline into fresh empty
 private gated roots, as `apply.Resume` does, (2) for each stream s in the
-manifest whose copy at r holds t < `Through` frames: if the copy's last instance
-j is open and nonempty, writes its seal `x<j>.seal` over frames already there
-and syncs the directory (a seal of a short instance uses the same 80-byte
-layout); then writes a RESYNC anchor at the next free index (j+1, or 0 when
-the copy holds no frames) with first sequence `Through+1` and basis (D,
-policy ref), and syncs the directory. The old frames stay as a sealed lower run
-(opener rule 4) that r may later reclaim ("Reclaiming below a RESYNC anchor"), (3) atomically
-publishes the new root pointer with ordered syncs. A crash before (3) leaves the
-old state and the complete stage; (2) is idempotent because anchors are
-immutable and checked against D. Then `REPLAYING` ingests from each anchor
+manifest, with t = the copy's **last retained sequence** (the last frame of the
+top segment; f_m-1 when the copy has an anchor and an empty top segment; 0 when
+it has neither frames nor anchors), and only when t < `Through`:
+
+   - if the highest anchor of the copy already has basis (D, this policy ref),
+     step (2) is already done for s and is skipped (crash retry);
+   - otherwise, if the top segment's last instance j is open and nonempty, r
+     writes its seal `x<j>.seal` over frames already there and syncs the
+     directory (a seal of a short instance uses the same 80-byte layout);
+   - then r writes a RESYNC anchor with index k = 1 + max(highest present
+     instance index, highest anchor index), or 0 when the copy has neither,
+     first sequence `Through+1` and basis (D, policy ref), and syncs the
+     directory.
+
+   Because t >= f_m-1 for any existing anchor and `Through` > t, the new anchor
+   increases in both index and first sequence, so a second resync of the same
+   copy (a superseding policy after an earlier install, even before any frame
+   was ingested above the earlier anchor, or after its run was reclaimed) never
+   collides with or undercuts an existing anchor. The earlier top segment
+   becomes a lower segment: a sealed run ending at t < f-1, or empty (opener
+   rules 2 and 4). Old frames may later be reclaimed ("Reclaiming below a
+   RESYNC anchor").
+
+(3) r atomically publishes the new root pointer with ordered syncs. A crash
+before (3) leaves the old state and the complete stage; a retry of (2) finds a
+present seal (nothing to seal) or the anchor with this basis (skip), so it
+writes neither a second seal nor a second anchor. Then `REPLAYING` ingests from each anchor
 through the ordinary receiver (D5) and installs slots after K.
 
 ### E6. Closure checkpoint field layout
@@ -435,7 +452,16 @@ outside origin W, oracle = `sim.CheckConcurrentHistory`.
    copy still reopens and no new anchor is written.
 9. Promote a new A mid-step 6 (second seed): the new A re-asserts the policy
    (`REASSERT`, same serial) before any release; staging continues against D2.
-10. Add a fourth replica q after step 5: check the membership transition
+10. Superseded stage after install (second seed): after step 6's install at
+    D2 has published its root pointer and before r ingests any frame above its
+    RESYNC anchors, partition r,
+    publish D3 and approve a new `BASELINE_REQUIRED` naming D3. Install at D3,
+    crashing after each seal and each anchor: check every new anchor has index
+    1 + max(instance, anchor index) and a higher first sequence, retries write
+    no duplicate anchor, every copy reopens with the empty segment between the
+    D2 and D3 anchors, and replay completes. Third seed: supersede the same way
+    after step 8, once r has reclaimed the old runs below the D2 anchors.
+11. Add a fourth replica q after step 5: check the membership transition
     writes `BASELINE_REQUIRED` reason `ADDED_REPLICA` and q enters by staging,
     never as `INCREMENTAL`; in a second seed add q before any release and check
     it enters `INCREMENTAL` and blocks the next trim until it catches up.
