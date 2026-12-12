@@ -13,8 +13,8 @@ const (
 	// reads (a boot ID or inventory change at once, admission_v1 only after
 	// three attempts).
 	GuestProbeUnstable = "UNSTABLE"
-	// GuestProbeRefused: the probe exited 1 for any other refusal (kernel,
-	// module, manifest, bound or shape mismatch).
+	// GuestProbeRefused: the probe exited 1 for any other refusal (for
+	// example a kernel, module, manifest, bound or shape mismatch).
 	GuestProbeRefused = "REFUSED"
 	// GuestProbeSSH: ssh exited 255 (connection, authentication or a remote
 	// exit by signal).

@@ -191,7 +191,7 @@ most 256 bytes, with bytes outside printable ASCII, `"` and `\` written as
 `\xNN`). Its closed reason is `UNSTABLE` (exit 1 after `unstable observation`:
 boot ID, module inventory or `admission_v1` changed between reads,
 `admission_v1` only after three attempts), `REFUSED` (any other exit-1
-refusal: kernel, module, manifest, bound or shape mismatch),
+refusal, e.g. a kernel, module, manifest, bound or shape mismatch),
 `SSH` (exit 255), `TIMEOUT` (the probe's own bounded context ended), `EXIT`
 (any other status or a signal) or `START` (ssh could not start). The refused
 cell records it as class `GUEST_PROBE:<reason>`. The failure still fences the
