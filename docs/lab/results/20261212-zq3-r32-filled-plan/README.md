@@ -369,8 +369,8 @@ rc=0
 - **csh lint (cu4):** `f3-csh-lint.py run-sheet.md session.sh` exits 0
   with no finding.
 - **Tools at the pin commit:** `tools/lab/retained9p` 465 OK,
-  `tools/lab` 595 OK (3 skipped), `tools/lab/directlaunch` 64 OK,
-  `tools/integration/artifacts` 26 OK, `test_fdescfs_window_plan` 16 OK,
+  `tools/lab` 595 OK (3 skipped), `tools/lab/directlaunch` 26 OK,
+  `tools/integration/artifacts` 64 OK, `test_fdescfs_window_plan` 16 OK,
   and `go test -p 1 ./internal/runtimeprep/... ./cmd/hfs-runtime-prep/...`
   ok (in a clone of the pin commit).
 - **Plans and negatives:** `argv.py verify` and `check-argv` pass on the
@@ -408,7 +408,10 @@ rc=0
   two `generic-api-key` hits, both in the candidate's `reuse.json` (lines
   94 and 95), both SHA-256 digests of package files (`freebsd/libvmmapi.a`,
   `freebsd/libvmmapi_pie.a`) that earlier evidence on `main` already
-  lists. The fill commit is scanned the same way before the push.
+  lists. The branch scan (`origin/main..origin/zq3-r32-fill1`) gives five
+  hits: these two plus `pins.json` lines 421, 589 and 878, each the
+  SHA-256 of the public `tools/lab/retained9p/observer_key.py`
+  (`b941600d…`); the fill review recomputed all five.
 
 ## Open risks
 

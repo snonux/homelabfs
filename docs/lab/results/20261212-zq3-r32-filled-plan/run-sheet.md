@@ -583,7 +583,7 @@ them into those lines (Phase 10 T8 and T10, Phase 11 before step 0 and steps
 
   ```bash
   # ==== BEGIN Execution-notes-from-the-zq3-r5-run-2026-11-09 block 1 (run each line on its own) ====
-  f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r31/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r31/observer/id_ed25519.pub"
+  f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r32/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r32/observer/id_ed25519.pub"
   # ==== END Execution-notes-from-the-zq3-r5-run-2026-11-09 block 1 ====
   ```
 
@@ -592,7 +592,7 @@ them into those lines (Phase 10 T8 and T10, Phase 11 before step 0 and steps
   `p11-window-restore.txt` is empty). An `rc` reported through `| tee` or any
   other output filter is the filter's status, not the restore's. Phase 11
   step 10 therefore reads
-  `/var/tmp/hfs-fdescfs-windows/zq3-r31/restoration-summary.json`: the restore
+  `/var/tmp/hfs-fdescfs-windows/zq3-r32/restoration-summary.json`: the restore
   succeeded only if it exists with `"mount_restored": true`.
 - **Rocky's first boot after `start-rocky` rebooted itself after about
   5 minutes** in zq3-r1 to zq3-r6. The zq3-r6 record explains it (R6-3): a
@@ -609,7 +609,7 @@ These notes are written into the lines they name:
   prints rockyt's own exit status (124 = bound expired), not tee's (Phase 10
   T8, Phase 11 step 2).
 - **Window restore:** judged only by
-  `/var/tmp/hfs-fdescfs-windows/zq3-r31/restoration-summary.json` (Phase 11
+  `/var/tmp/hfs-fdescfs-windows/zq3-r32/restoration-summary.json` (Phase 11
   step 10), as in the zq3-r5 notes. zq3-r6 to zq3-r13 all restored with
   `"mount_restored": true`.
 - **f3 observer key deletion:** the plain literal-path line of Phase 11
@@ -1780,8 +1780,10 @@ stay loaded on f3 until it reboots.
   cells, PENDING exits) are read from read-only copies of the view ledger
   in the case owner snapshots and `f3-evidence.tar`, as
   `internal/runtimeprep/README.md` ("Live mode in the lab") lists; the
-  run-log template has the lines. A run that never passes 93 families in
-  a session shows no sweep and claims none.
+  run-log template has the lines. A passing run keeps only one ledger
+  checkpoint (f3-evidence.tar) and family keys are digests, so whether a
+  sweep happened is "not determinable from one checkpoint" unless a
+  failure path took owner snapshots; the record must not claim "no sweep".
 - **Facts (`20261212T100531Z`, read-only):** Rocky PID 9454 (started
   2026-12-12 06:28:27Z, boot `bdc47857-…`) on the stock 741.33.1 = grub
   default = `saved_entry`; dnf newest #78 (2026-12-11 00:55); stamp
@@ -2449,13 +2451,13 @@ UTC are the proposal; each needs his confirmation again for zq3-r32):
 - **(c) live family mode** (tx4, LiveFamilies 92): the first lab run in
   this mode. The watcher refuses to sign an enrollment without the bound,
   and Phase 8 checks the proposal and the signed enrollment, so the run
-  stops rather than run legacy. **Confirm that this run uses it?**
+  stops rather than run legacy. **Confirm that this run uses it?** If not: no run; a new fill in legacy mode.
 - **(d) the candidate as built** (`349e7ec8…`: the new daemon
   `b7b884b6…` with by4's diagnostics and cy4's probe retry, whose retry
   path has never run in the lab; the kernel and exporter reused).
-  **Confirm?**
+  **Confirm?** If not: no run; a new candidate and fill.
 - **(e)** whether a fresh reviewer reviews a run-day update, if the run
-  day needs one (zq3-r31's answer (c) was yes).
+  day needs one (zq3-r31's answer (c) was yes). Default if unanswered: yes.
 
 The orchestrator uses this GO at step 6 only after the second Phase 0 is
 clean; a difference at step 7 still stops the run.
@@ -2927,7 +2929,7 @@ f3 doas -n sha256 -r /usr/local/bin/python3.12 /boot/kernel/kernel /sbin/mount /
 f3 'ldd /usr/local/bin/python3.12' > $E/p4-python-ldd.txt
 f3 sh -s < $D/sh/p4-libs.sh > $E/p4-python-libs.sha256
 cat $E/p4-python-libs.sha256 >> $E/p4-host.sha256
-pgrant p4-libs same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261212T100531Z.sha256   # R29-1 (local, read-only): pass p4-libs required (blocks 2 and 3 need it); no pass: a python3.12 library changed after the 2026-12-11 10:05Z facts: stop, a fact change to review
+pgrant p4-libs same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261212T100531Z.sha256   # R29-1 (local, read-only): pass p4-libs required (blocks 2 and 3 need it); no pass: a python3.12 library changed after the 2026-12-12 10:05Z facts: stop, a fact change to review
 f3 "stat -f '%Sp %Su %Sg %N' /usr/local/bin/python3.12 /usr/local/bin /usr/local /usr /" > $E/p4-python-stat.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime; date -u +%s" > $E/p4-facts-and-now.txt
 f3 'sha256 -r /usr/bin/ssh' > $E/p4-f3-ssh.sha256r
@@ -5631,7 +5633,7 @@ probe-retry and Phase 9 lines:
 - <UTC> lv4: fresh volume (p2-absent pass, Phase 7 status initialised) yes|no; T5 not run yes|no.
 - <UTC> Phase 3: kernel install BLS .. for build ID feefd6ba (bzImage c95c5de8); pod manifest PM=.. (expected zq3-r31's add5bdcc… yes|no; if no: explained by dnf transaction #.., files ..); pod build ..; observer stage probe a9854c20 (by4) yes|no
 - <UTC> Phase 4 step 1a process observer (new daemon bytes, first qualification): PASS|FAIL for b7b884b6 (uid/gid .., groups .., pid ..).
-- <UTC> Live family mode (tx4): Phase 0 runtime-config LiveFamilies 92 true|..; watcher refusals none|.. (a refused sign-enroll: legacy or another bound, run stopped); Phase 8 proposal Bounds.LiveFamilies 92 true|.., signed enrollment 92 true|..; after the run, from read-only copies of the view ledger (`runtime/owner/controller/viewcontrol-v1.db`) in each case's owner snapshots and in f3-evidence.tar (never in the window; internal/runtimeprep/README.md, "Live mode in the lab"): Families rows per session at each checkpoint, highest m0 .. m1 .. (at most 93 each), distinct families seen across checkpoints m0 .. m1 .., created above rows present (a sweep dropped rows) yes|no (no: the run never passed 93 families in a session, so it shows no sweep and claims none); provider Exited markers per session m0 .. m1 ..; failure paths: a transport cell of class NO_SPACE (ErrFamilyBound) none|.., an exit read answered Unavailable/Permission/Stale none|.., a PROCESS_EXIT left PENDING none|.., LedgerBytes NoSpace none|.. (each a finding).
+- <UTC> Live family mode (tx4): Phase 0 runtime-config LiveFamilies 92 true|..; watcher refusals none|.. (a refused sign-enroll: legacy or another bound, run stopped); Phase 8 proposal Bounds.LiveFamilies 92 true|.., signed enrollment 92 true|..; after the run, from read-only copies of the view ledger (`runtime/owner/controller/viewcontrol-v1.db`) in each case's owner snapshots and in f3-evidence.tar (never in the window; internal/runtimeprep/README.md, "Live mode in the lab"): Families rows per session at each checkpoint, highest m0 .. m1 .. (at most 93 each), distinct families seen across checkpoints m0 .. m1 .., created above rows present (a sweep dropped rows) yes|no|not determinable (family keys are digests and a passing run has one ledger checkpoint, f3-evidence.tar; with one checkpoint write "not determinable from one checkpoint", never "no sweep"); provider Exited markers per session m0 .. m1 ..; failure paths: a transport cell of class NO_SPACE (ErrFamilyBound) none|.., an exit read answered Unavailable/Permission/Stale none|.., a PROCESS_EXIT left PENDING none|.., LedgerBytes NoSpace none|.. (each a finding).
 - <UTC> Probe retries (by4, cy4): p9-probe-retries.txt probe_retries .., last_probe_retry ..; p11-probe-retries.txt highest probe_retries .. (in ..), fenced true in any OBSERVE none|..; p11-guest-probe.classes none|.. (class and count; a :RETRY class is the retry's own failure); guest.py terminal line after a failed close (by4) seen|not needed.
 - <UTC> Phase 8: launch ..Z (journal launch intent); exporter 4be8a0b9 (third run, br4): exporter.stderr empty|..; mount-0 ok|.., mount-1 ok|.., hfs_fdattr once right after cache=mmap on both rows yes|no; transport fence (p8-fence.json / runtime.stderr): none|Site .. Cells .. Class .. Error ..; READY .. s after launch; usable ok|failed: first .., baseline .., final .., claims .., observe_sequence_last L=..; usable_note: none|..; guest block / worker-stopped / ETIMEDOUT lines (with errno and exporter ERROR n): none|..
 - <UTC> Phase 8 block 2a: driver started in the background at ..Z; ready-wait rc .. at ..Z (p8-ready-seen.txt); summary-wait rc ..; outcome ..; no task notification waited for: yes|no (R22-2 check).
@@ -5677,7 +5679,7 @@ probe-retry and Phase 9 lines:
 # ==== END Run-log-template block 1 ====
 ```
 
-**zq3-r15 review round 1 (2026-11-19), kept:** tool-timeout comments on every $CTL, lock-probe (>= 300 s) and T7 pod run (>= 420 s) line; the D1 module state (zq3-r32: both modules loaded at the 10:05Z facts, ids 25 and 26); the facts time in EET.
+**zq3-r15 review round 1 (2026-11-19), kept:** tool-timeout comments on every $CTL, lock-probe (>= 300 s) and T7 pod run (>= 420 s) line; the D1 module state (zq3-r32: both modules loaded at the 10:05Z facts, ids 26 and 27); the facts time in EET.
 
 **zq3-r16 review round 1 (2026-11-20), kept:** the zq3-r14 note's boot ID (`b4d9ee31`), the git-diff scope wording, a tool-timeout comment on `$CTL status`.
 
