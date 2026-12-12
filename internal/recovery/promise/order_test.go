@@ -198,3 +198,50 @@ func TestDuplicateOnlyAtTop(t *testing.T) {
 		t.Fatalf("superseded floor (%d,%d)", r.Epoch, r.Term)
 	}
 }
+
+// TestCombinePrecedence pins CONFLICT > NEEDS_OPERATOR > SUPERSEDED across
+// volumes (RC07 note "All or nothing"; review round 1, NON-BLOCKING 1).
+func TestCombinePrecedence(t *testing.T) {
+	pred1, pred3 := authority(5, vol1), authority(5, vol2)
+	pred2 := authority(5, vol1, vol2)
+	for name, c := range map[string]struct {
+		e1, t1 uint64
+		cand   uint64
+		want   Outcome
+	}{
+		"conflict over superseded":       {10, 10, 10, Conflict},
+		"needs operator over superseded": {math.MaxUint64, 20, 11, NeedsOperator},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openReady(t, newSim(t, 0, 1), noGrants(), vol1, vol2)
+			mustPromise(t, s, pred1, promiseFor(t, pred1, 7, c.e1, c.t1, 1), nil, Accepted)
+			mustPromise(t, s, pred3, promiseFor(t, pred3, 6, 12, 12, 1), nil, Accepted)
+			mustPromise(t, s, pred2, promiseFor(t, pred2, 8, c.cand, c.cand, 1), nil, c.want)
+		})
+	}
+}
+
+// TestCounterMatchSkipsPromiseTop: a volume whose top is a promise above an
+// older counter file is not checked against that counter's configuration
+// (review round 1, NON-BLOCKING 2).
+func TestCounterMatchSkipsPromiseTop(t *testing.T) {
+	ctx := context.Background()
+	sim := newSim(t, 0, 1)
+	s, err := Open(ctx, sim, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := noGrants()
+	g.set(vol1, id(0x50), 9, 9)
+	g.set(vol2, id(0x60), 7, 7)
+	for _, v := range []([16]byte){vol1, vol2} {
+		if st, err := s.Startup(ctx, Lineage{cluster1, gen1, v}, nil, g); err != nil || st != StartupRecoveryOnly {
+			t.Fatalf("startup %v %v", st, err)
+		}
+	}
+	pv2 := authority(5, vol2)
+	mustPromise(t, s, pv2, promiseFor(t, pv2, 6, 8, 8, 1), nil, Accepted)
+	g.set(vol2, id(0x61), 9, 9) // the new allocation's fresh configuration
+	pred := authority(5, vol1, vol2)
+	mustPromise(t, s, pred, promiseFor(t, pred, 9, 9, 9, 1), g, Accepted)
+}

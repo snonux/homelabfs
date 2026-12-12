@@ -2415,11 +2415,23 @@ delegation; the owner may override**:
 - **Write path.** An entry is written to `<name>.tmp`, synced, renamed to
   its final name, and the directory is synced; each directory level is
   created and its parent synced first. A crash therefore leaves no entry or
-  the complete one. A leftover `.tmp` is an unacknowledged write: load
-  ignores it and a later write of the same name truncates it. It never
-  quarantines. A torn final-name file can then arise only from damage, so the
-  quarantine rule stays as written. No lower file is deleted (the optional
-  deletion in P1 is not used).
+  the complete one. A leftover `<valid entry name>.tmp` regular file is an
+  unacknowledged write: load ignores it and a later write of the same name
+  truncates it. It never quarantines. Any other stray entry, including a
+  `.tmp` name that does not parse or is not a regular file, quarantines. A
+  torn final-name file can then arise only from damage, so the quarantine
+  rule stays as written. The rename is exclusive: an existing final name
+  refuses the write and fails the store. No lower file is deleted (the
+  optional deletion in P1 is not used).
+- **No lock across coordination reads (review round 1).** `Promise` and
+  `Startup` decide and write under one per-store serialization, but release
+  it for every `GetGrant`. After the read they decide again against the
+  current floor, so a floor raised or quarantined meanwhile wins (the
+  promise gets `SUPERSEDED`, the startup `QUARANTINED`). `Closed` and
+  `Floor` take no lock at all: they read an immutable snapshot that is
+  published only after each entry and its directory are synced. So the
+  authorizer's per-frame check is never delayed by a write, a sync or an
+  unreachable etcd.
 - **All or nothing across volumes.** Every volume of the predecessor is
   decided first. If any volume refuses, nothing is written, and the answer is
   the strongest refusal: `CONFLICT`, then `NEEDS_OPERATOR`, then
@@ -2444,7 +2456,10 @@ delegation; the owner may override**:
   counters must be byte-identical to the top promise file. Different bytes,
   or a counter file at the top, quarantine like a stream above the root.
 - **Grant reads.** In P3, `ErrNotFound` from `GetGrant` (no allocation ever)
-  completes the floor unchanged. Any other error, or no reader, is
+  completes the floor unchanged. **Owner flag (review round 1):** when the
+  floor is already non-empty, P1a implies etcd lost an allocation (an
+  S02-like etcd restore), and quarantining would be the more conservative
+  rule; it is not adopted here. Any other error, or no reader, is
   `WAITING(coordination)`. A grant naming another cluster, volume or
   generation quarantines. In the counter-floor row of P2, a missing grant
   for any volume refuses with `SUPERSEDED`.

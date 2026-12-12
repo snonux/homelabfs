@@ -8,9 +8,12 @@ import (
 
 // PromiseFloor reports whether an authority is closed by the node's durable
 // promise floor (RC07, Takeover.md RC01 P2 and P5; implemented by
-// recovery/promise.Store). Closed must be bounded, nonblocking and must not
-// call back into the Authorizer. A non-nil error means closed or not yet
-// known (an incomplete or quarantined floor): both refuse.
+// recovery/promise.Store). The Authorizer calls Closed with its own lock held,
+// on every Check, so Closed must be bounded, must never wait for a write, a
+// sync or a coordination read, and must not call back into the Authorizer.
+// promise.Store meets this by reading an immutable snapshot published after
+// each durable change. A non-nil error means closed or not yet known (an
+// incomplete or quarantined floor): both refuse.
 type PromiseFloor interface {
 	Closed(record.NormalAuthority) error
 }

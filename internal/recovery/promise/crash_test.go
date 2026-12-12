@@ -31,7 +31,7 @@ func (c *crashFS) step() error {
 	c.n++
 	if c.n == c.at {
 		c.fired = true
-		c.Simulator.Crash()
+		c.Crash()
 		return errCrash
 	}
 	return nil
@@ -158,7 +158,7 @@ func TestCrashAtEverySyncBoundary(t *testing.T) {
 				t.Fatalf("startup %v: %v %v", v, st, err)
 			}
 			e, term := effective(t, s, v)
-			if !(e == 6 && term == 6) && !(e == 8 && term == 8) {
+			if (e != 6 || term != 6) && (e != 8 || term != 8) {
 				t.Fatalf("floor (%d,%d)", e, term)
 			}
 			if acked && e != 8 {

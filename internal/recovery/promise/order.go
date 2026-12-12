@@ -67,33 +67,64 @@ type decision struct {
 // authority pred, which the caller resolved from retained HFSNOBJ bytes (or a
 // verified supplied object). If any volume refuses, nothing is written. On
 // Accepted every needed file and its directory are synced. grants is used
-// only for the counter-floor row; nil means etcd is unreachable.
+// only for the counter-floor row; nil means etcd is unreachable. The grant
+// reads run without the store lock; the floors are then decided again, so a
+// floor raised meanwhile is honoured.
 func (s *Store) Promise(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, grants GrantReader) (Result, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var allocs map[fsapi.UUID]*coord.Allocation
+	for {
+		s.mu.Lock()
+		r, done, needGrants, err := s.promiseLocked(ctx, pred, p, allocs)
+		s.mu.Unlock()
+		if done || err != nil {
+			return r, err
+		}
+		if !needGrants || allocs != nil {
+			return Result{}, fmt.Errorf("%w: grant reads did not settle", ErrInvalid) // unreachable
+		}
+		if grants == nil {
+			return Result{Outcome: WaitingCoordination}, nil
+		}
+		var ok bool
+		if allocs, ok = readGrants(ctx, pred, grants); !ok {
+			return Result{Outcome: WaitingCoordination}, nil
+		}
+	}
+}
+
+// promiseLocked decides every volume against the current floors and, when no
+// grant read is missing, persists. done reports a final answer; needGrants
+// asks the caller to read the grants without the lock and call again.
+func (s *Store) promiseLocked(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, allocs map[fsapi.UUID]*coord.Allocation) (Result, bool, bool, error) {
 	if err := s.usable(); err != nil {
-		return Result{}, err
+		return Result{}, true, false, err
 	}
 	body, err := s.admit(pred, p)
 	if err != nil {
-		return Result{}, err
+		return Result{}, true, false, err
 	}
 	decisions := make([]decision, 0, len(pred.Volumes))
 	for _, nv := range pred.Volumes {
 		l := Lineage{pred.Cluster, pred.RecoveryGeneration, nv.Volume}
 		v, err := s.ready(l)
 		if err != nil {
-			return Result{}, err
+			return Result{}, true, false, err
 		}
 		decisions = append(decisions, decide(l, v.floor, p, body))
 	}
 	if r, refused := combine(decisions); refused {
-		return r, nil
+		return r, true, false, nil
 	}
-	if r, ok, err := s.matchGrants(ctx, pred, p, decisions, grants); !ok || err != nil {
-		return r, err
+	if needsGrant(decisions) {
+		if allocs == nil {
+			return Result{}, false, true, nil
+		}
+		if r, ok := matchGrants(pred, p, decisions, allocs); !ok {
+			return r, true, false, nil
+		}
 	}
-	return s.persist(ctx, decisions, p, body)
+	r, err := s.persist(ctx, decisions, p, body)
+	return r, true, false, err
 }
 
 // admit validates the candidate against its predecessor and the node lineage
@@ -162,39 +193,57 @@ func combine(ds []decision) (Result, bool) {
 	return r, true
 }
 
+func needsGrant(ds []decision) bool {
+	for _, d := range ds {
+		if d.grant {
+			return true
+		}
+	}
+	return false
+}
+
+// readGrants reads a fresh grant for every volume of pred, without any store
+// lock. A volume without an allocation maps to nil. Any other error means
+// etcd is unreachable (ok false).
+func readGrants(ctx context.Context, pred record.NormalAuthority, grants GrantReader) (map[fsapi.UUID]*coord.Allocation, bool) {
+	out := make(map[fsapi.UUID]*coord.Allocation, len(pred.Volumes))
+	for _, nv := range pred.Volumes {
+		a, err := grants.GetGrant(ctx, nv.Volume)
+		switch {
+		case errors.Is(err, coord.ErrNotFound):
+			out[nv.Volume] = nil
+		case err != nil:
+			return nil, false
+		default:
+			out[nv.Volume] = &a
+		}
+	}
+	return out, true
+}
+
 // matchGrants implements the counter-floor row: if any volume sits exactly
 // at a counter floor, every volume of pred needs a fresh grant at exactly the
 // promise counters, and each counter-floored volume's grant configuration
 // must equal that counter file's.
-func (s *Store) matchGrants(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, ds []decision, grants GrantReader) (Result, bool, error) {
-	need := false
+func matchGrants(pred record.NormalAuthority, p record.TransitionPromise, ds []decision, allocs map[fsapi.UUID]*coord.Allocation) (Result, bool) {
 	for _, d := range ds {
-		need = need || d.grant
-	}
-	if !need {
-		return Result{}, true, nil
-	}
-	if grants == nil {
-		return Result{Outcome: WaitingCoordination}, false, nil
-	}
-	for _, d := range ds {
-		a, err := grants.GetGrant(ctx, d.l.Volume)
-		if err != nil && !errors.Is(err, coord.ErrNotFound) {
-			return Result{Outcome: WaitingCoordination}, false, nil
-		}
-		h := a.Grant.History
-		ok := err == nil && a.Grant.Cluster == pred.Cluster && a.Grant.Volume == d.l.Volume && h.Generation == pred.RecoveryGeneration &&
-			h.Epoch == p.Epoch && h.CoordinatorTerm == p.Term
-		if ok && d.floor.Counter != nil && !d.floor.promiseAtTop() {
-			ok = h.Configuration == d.floor.Counter.Configuration
+		a := allocs[d.l.Volume]
+		ok := a != nil
+		if ok {
+			h := a.Grant.History
+			ok = a.Grant.Cluster == pred.Cluster && a.Grant.Volume == d.l.Volume && h.Generation == pred.RecoveryGeneration &&
+				h.Epoch == p.Epoch && h.CoordinatorTerm == p.Term
+			if ok && d.floor.Counter != nil && !d.floor.promiseAtTop() {
+				ok = h.Configuration == d.floor.Counter.Configuration
+			}
 		}
 		if !ok {
 			r := Result{Outcome: Superseded}
 			r.Epoch, r.Term = d.floor.Effective()
-			return r, false, nil
+			return r, false
 		}
 	}
-	return Result{}, true, nil
+	return Result{}, true
 }
 
 // persist writes every non-duplicate volume's promise file.
@@ -213,7 +262,9 @@ func (s *Store) persist(ctx context.Context, ds []decision, p record.TransitionP
 		}
 		v := s.volume(d.l)
 		pc := p
+		pc.Exclusions = append([]record.NormalRef(nil), p.Exclusions...)
 		v.floor.Promise, v.floor.PromiseBytes = &pc, append([]byte(nil), body...)
+		s.publish() // this volume's file and directory are synced
 		wrote = true
 	}
 	if !wrote {

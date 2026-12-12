@@ -112,9 +112,6 @@ func TestStartupStreamAboveRoot(t *testing.T) {
 
 func TestStartupGrantRules(t *testing.T) {
 	pred := authority(5, vol1)
-	sim := newSim(t, vfs.Lose, 5)
-	s := openReady(t, sim, noGrants(), vol1)
-	mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Accepted)
 	for name, c := range map[string]struct {
 		e, term uint64
 		want    StartupState
@@ -123,6 +120,10 @@ func TestStartupGrantRules(t *testing.T) {
 		"crossed": {7, 5, StartupQuarantined}, "higher": {7, 7, StartupRecoveryOnly},
 	} {
 		t.Run(name, func(t *testing.T) {
+			// A fresh root per case: "higher" writes a counter file.
+			sim := newSim(t, vfs.Lose, 5)
+			s := openReady(t, sim, noGrants(), vol1)
+			mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Accepted)
 			s2, err := Open(context.Background(), sim, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -151,7 +152,7 @@ func TestLoadQuarantinesDamage(t *testing.T) {
 			if err := f.Truncate(ctx, 30); err != nil {
 				t.Fatal(err)
 			}
-			f.Close()
+			_ = f.Close()
 		},
 		"misnamed": func(t *testing.T, sim *vfs.Simulator) {
 			if err := sim.Rename(ctx, dir+"/"+promiseName(6, 6), dir+"/"+promiseName(7, 7)); err != nil {
@@ -196,5 +197,46 @@ func writeRaw(t *testing.T, sim *vfs.Simulator, name string, b []byte) {
 	if _, err := f.WriteAt(ctx, b, 0); err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	_ = f.Close()
+}
+
+// TestStrayTemporaryQuarantines: only a regular file whose name is a valid
+// entry name plus ".tmp" is skipped (review round 1, NON-BLOCKING 4).
+func TestStrayTemporaryQuarantines(t *testing.T) {
+	ctx := context.Background()
+	pred := authority(5, vol1)
+	dir := lineageDir(l1)
+	for name, damage := range map[string]func(t *testing.T, sim *vfs.Simulator){
+		"unparsable": func(t *testing.T, sim *vfs.Simulator) {
+			writeRaw(t, sim, dir+"/x0000000000000000000000000000000000000000000000.tmp", []byte("x"))
+		},
+		"directory": func(t *testing.T, sim *vfs.Simulator) {
+			if err := sim.Mkdir(ctx, dir+"/"+promiseName(7, 7)+tmpSuffix, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sim := newSim(t, vfs.Lose, 6)
+			s := openReady(t, sim, noGrants(), vol1)
+			mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Accepted)
+			damage(t, sim)
+			s2, err := Open(ctx, sim, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s2.Floor(l1); !isQuarantined(err) {
+				t.Fatalf("stray entry not quarantined: %v", err)
+			}
+		})
+	}
+	// A genuine leftover temporary is still ignored.
+	sim := newSim(t, vfs.Lose, 7)
+	s := openReady(t, sim, noGrants(), vol1)
+	mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Accepted)
+	writeRaw(t, sim, dir+"/"+promiseName(7, 7)+tmpSuffix, []byte("partial"))
+	s2, _ := Open(ctx, sim, cfg)
+	if _, err := s2.Floor(l1); err != nil {
+		t.Fatalf("leftover temporary quarantined: %v", err)
+	}
 }

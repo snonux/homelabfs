@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -76,13 +78,34 @@ type volumeState struct {
 }
 
 // Store is one daemon lifetime's view of the promise store. It is safe for
-// concurrent use; every Promise and Startup is serialized.
+// concurrent use. Promise and Startup serialize their decisions and writes on
+// mu, but never hold it across a grant read. Closed and Floor never take mu:
+// they read an immutable snapshot published after every durable change, so
+// they never wait for a sync or for etcd.
 type Store struct {
 	mu      sync.Mutex
 	root    Root
 	cfg     Config
 	volumes map[Lineage]*volumeState
 	failed  error
+	snap    atomic.Pointer[snapshot]
+}
+
+// snapshot is an immutable copy of every volume state. Floor pointers and
+// byte slices in it are never mutated after publication.
+type snapshot struct {
+	volumes map[Lineage]volumeState
+	failed  error
+}
+
+// publish replaces the snapshot. Callers hold mu and call it after every
+// change to volumes or failed, and only after the change is durable.
+func (s *Store) publish() {
+	m := make(map[Lineage]volumeState, len(s.volumes))
+	for l, v := range s.volumes {
+		m[l] = *v
+	}
+	s.snap.Store(&snapshot{volumes: m, failed: s.failed})
 }
 
 // Open loads every floor in the control root. It fails closed on an
@@ -95,41 +118,68 @@ func Open(ctx context.Context, root Root, cfg Config) (*Store, error) {
 	if err := s.loadTree(ctx); err != nil {
 		return nil, err
 	}
+	s.publish()
 	return s, nil
 }
 
-// Floor returns a volume's loaded floor.
+// view returns the current snapshot, or an error for an unusable store.
+func (s *Store) view() (*snapshot, error) {
+	if s.root == nil {
+		return nil, fmt.Errorf("%w: store not opened", ErrInvalid)
+	}
+	v := s.snap.Load()
+	if v.failed != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFailed, v.failed)
+	}
+	return v, nil
+}
+
+// Floor returns a copy of a volume's published floor. It never blocks.
 func (s *Store) Floor(l Lineage) (Floor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.usable(); err != nil {
+	v, err := s.view()
+	if err != nil {
 		return Floor{}, err
 	}
-	v := s.volume(l)
-	if v.quarantined != nil {
-		return Floor{}, v.quarantined
+	st := v.volumes[l]
+	if st.quarantined != nil {
+		return Floor{}, st.quarantined
 	}
-	return v.floor, nil
+	f := Floor{PromiseBytes: bytes.Clone(st.floor.PromiseBytes)}
+	if st.floor.Promise != nil {
+		p := *st.floor.Promise
+		p.Exclusions = append([]record.NormalRef(nil), p.Exclusions...)
+		f.Promise = &p
+	}
+	if st.floor.Counter != nil {
+		c := *st.floor.Counter
+		f.Counter = &c
+	}
+	return f, nil
 }
 
 // Closed returns nil only if auth belongs to the node's lineage and every one
 // of its volumes has a complete, unquarantined floor whose effective epoch is
-// at most the volume's epoch. Anything else refuses (fail closed).
+// at most the volume's epoch. Anything else refuses (fail closed). It reads
+// the published snapshot only: bounded by the authority's volumes, it never
+// waits for a write, a sync or a grant read.
 func (s *Store) Closed(auth record.NormalAuthority) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.usable(); err != nil {
+	v, err := s.view()
+	if err != nil {
 		return err
 	}
 	if auth.Cluster != s.cfg.Cluster || auth.RecoveryGeneration != s.cfg.Generation {
 		return ErrForeignGeneration
 	}
 	for _, nv := range auth.Volumes {
-		v, err := s.ready(Lineage{auth.Cluster, auth.RecoveryGeneration, nv.Volume})
-		if err != nil {
-			return err
+		l := Lineage{auth.Cluster, auth.RecoveryGeneration, nv.Volume}
+		st, ok := v.volumes[l]
+		switch {
+		case ok && st.quarantined != nil:
+			return st.quarantined
+		case !ok || !st.complete:
+			return fmt.Errorf("%w: volume %v", ErrIncomplete, nv.Volume)
 		}
-		if e, _ := v.floor.Effective(); nv.Epoch < e {
+		if e, _ := st.floor.Effective(); nv.Epoch < e {
 			return fmt.Errorf("%w: volume %v epoch %d below floor %d", ErrClosed, nv.Volume, nv.Epoch, e)
 		}
 	}
@@ -156,12 +206,13 @@ func (s *Store) volume(l Lineage) *volumeState {
 }
 
 // ready returns a volume whose startup floor is complete and unquarantined.
+// It never inserts a state for an unknown volume.
 func (s *Store) ready(l Lineage) (*volumeState, error) {
-	v := s.volume(l)
+	v := s.volumes[l]
 	switch {
-	case v.quarantined != nil:
+	case v != nil && v.quarantined != nil:
 		return nil, v.quarantined
-	case !v.complete:
+	case v == nil || !v.complete:
 		return nil, fmt.Errorf("%w: volume %v", ErrIncomplete, l.Volume)
 	}
 	return v, nil
@@ -223,7 +274,7 @@ func (s *Store) list(ctx context.Context, dir string) ([]vfs.Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	var out []vfs.Entry
 	for {
 		page, err := d.ReadDir(ctx, vfs.MaxReadDir)
@@ -247,7 +298,7 @@ func (s *Store) loadVolume(ctx context.Context, l Lineage) (Floor, error) {
 	var f Floor
 	var seen [][2]uint64
 	for _, e := range entries {
-		if len(e.Name) == 47+len(tmpSuffix) && e.Name[47:] == tmpSuffix {
+		if isTemporary(e) {
 			continue // an unacknowledged write: never renamed into place
 		}
 		kind, ep, t, ok := parseName(e.Name)
@@ -267,6 +318,17 @@ func (s *Store) loadVolume(ctx context.Context, l Lineage) (Floor, error) {
 		}
 	}
 	return f, nil
+}
+
+// isTemporary accepts only a regular file named by a valid entry name plus
+// ".tmp"; any other stray entry quarantines.
+func isTemporary(e vfs.Entry) bool {
+	base, ok := strings.CutSuffix(e.Name, tmpSuffix)
+	if !ok || !e.Info.Mode.IsRegular() {
+		return false
+	}
+	_, _, _, ok = parseName(base)
+	return ok
 }
 
 func (s *Store) loadEntry(ctx context.Context, l Lineage, name string, kind entryKind, e, t uint64, f *Floor) error {
@@ -306,7 +368,7 @@ func (s *Store) read(ctx context.Context, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b := make([]byte, info.Size)
 	if _, err := f.ReadAt(ctx, b, 0); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -349,15 +411,19 @@ func (s *Store) writeEntry(ctx context.Context, l Lineage, name string, b []byte
 		return err
 	}
 	if n, err := f.WriteAt(ctx, b, 0); err != nil || n != len(b) {
-		f.Close()
+		_ = f.Close()
 		return errors.Join(err, io.ErrShortWrite)
 	}
 	if err := f.Sync(ctx); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
+	}
+	// Exclusive: Rename would replace an existing entry, so refuse one.
+	if _, err := s.root.Stat(ctx, dir+"/"+name); !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(fmt.Errorf("promise store: entry %s already exists", name), err)
 	}
 	if err := s.root.Rename(ctx, tmp, dir+"/"+name); err != nil {
 		return err
@@ -368,6 +434,7 @@ func (s *Store) writeEntry(ctx context.Context, l Lineage, name string, b []byte
 // fail poisons the store after a write error.
 func (s *Store) fail(err error) error {
 	s.failed = err
+	s.publish()
 	return fmt.Errorf("%w: %v", ErrFailed, err)
 }
 

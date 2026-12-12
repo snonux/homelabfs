@@ -30,36 +30,56 @@ const (
 // floor, the Promise of every close report and equivalent in the node's own
 // verified origin streams (stream), and one linearizable grant read. Only
 // after StartupReady or StartupRecoveryOnly do Promise and Closed admit the
-// volume. It may be called again (for example after WAITING).
+// volume. It may be called again (for example after WAITING). The grant read
+// runs without the store lock; the floor checks are repeated after it.
 func (s *Store) Startup(ctx context.Context, l Lineage, stream []record.TransitionPromise, grants GrantReader) (StartupState, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.usable(); err != nil {
-		return StartupWaiting, err
-	}
-	if l.Cluster != s.cfg.Cluster || l.Generation != s.cfg.Generation || !l.valid() {
-		return StartupWaiting, ErrForeignGeneration
-	}
-	v := s.volume(l)
-	if v.quarantined != nil {
-		return StartupQuarantined, v.quarantined
-	}
-	if err := streamAboveRoot(l, v.floor, stream); err != nil {
-		v.quarantined, v.complete = err, false
-		return StartupQuarantined, err
+	_, st, err := s.startupCheckLocked(l, stream)
+	s.mu.Unlock()
+	if st != 0 || err != nil {
+		return st, err
 	}
 	if grants == nil {
 		return StartupWaiting, nil
 	}
 	a, err := grants.GetGrant(ctx, l.Volume)
-	if errors.Is(err, coord.ErrNotFound) {
-		v.complete = true
-		return StartupReady, nil
-	}
-	if err != nil {
+	missing := errors.Is(err, coord.ErrNotFound)
+	if err != nil && !missing {
 		return StartupWaiting, nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, st, err := s.startupCheckLocked(l, stream)
+	if st != 0 || err != nil {
+		return st, err
+	}
+	if missing {
+		v.complete = true
+		s.publish()
+		return StartupReady, nil
+	}
 	return s.applyGrant(ctx, l, v, a)
+}
+
+// startupCheckLocked validates the lineage and the stream evidence. A
+// nonzero state is a final answer.
+func (s *Store) startupCheckLocked(l Lineage, stream []record.TransitionPromise) (*volumeState, StartupState, error) {
+	if err := s.usable(); err != nil {
+		return nil, StartupWaiting, err
+	}
+	if l.Cluster != s.cfg.Cluster || l.Generation != s.cfg.Generation || !l.valid() {
+		return nil, StartupWaiting, ErrForeignGeneration
+	}
+	v := s.volume(l)
+	if v.quarantined != nil {
+		return nil, StartupQuarantined, v.quarantined
+	}
+	if err := streamAboveRoot(l, v.floor, stream); err != nil {
+		v.quarantined, v.complete = err, false
+		s.publish()
+		return nil, StartupQuarantined, err
+	}
+	return v, 0, nil
 }
 
 // streamAboveRoot quarantines when a stream evidence copy is above the root,
@@ -87,15 +107,18 @@ func (s *Store) applyGrant(ctx context.Context, l Lineage, v *volumeState, a coo
 	g, h := a.Grant, a.Grant.History
 	if g.Cluster != l.Cluster || g.Volume != l.Volume || h.Generation != l.Generation || a.Revision <= 0 || g.PolicyRevision < 0 {
 		v.quarantined = quarantine(l, "grant names another lineage")
+		s.publish()
 		return StartupQuarantined, v.quarantined
 	}
 	ef, tf := v.floor.Effective()
 	switch {
 	case h.Epoch <= ef && h.CoordinatorTerm <= tf:
 		v.complete = true
+		s.publish()
 		return StartupReady, nil
 	case h.Epoch <= ef || h.CoordinatorTerm <= tf:
 		v.quarantined = quarantine(l, "grant counters crossed with the floor")
+		s.publish()
 		return StartupQuarantined, v.quarantined
 	}
 	c := Counter{Lineage: l, Configuration: h.Configuration, Epoch: h.Epoch, Term: h.CoordinatorTerm,
@@ -103,11 +126,13 @@ func (s *Store) applyGrant(ctx context.Context, l Lineage, v *volumeState, a coo
 	b, err := encodeCounterFile(c)
 	if err != nil {
 		v.quarantined = quarantine(l, err.Error())
+		s.publish()
 		return StartupQuarantined, v.quarantined
 	}
 	if err := s.writeEntry(ctx, l, counterName(c.Epoch, c.Term), b); err != nil {
 		return StartupWaiting, s.fail(err)
 	}
 	v.floor.Counter, v.complete = &c, true
+	s.publish() // the counter file and its directory are synced
 	return StartupRecoveryOnly, nil
 }

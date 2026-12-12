@@ -128,7 +128,7 @@ func encodeCounterFile(c Counter) ([]byte, error) {
 	if !c.valid() {
 		return nil, codecError("invalid counter")
 	}
-	body := c.Lineage.append(make([]byte, 0, counterBodyBytes))
+	body := c.append(make([]byte, 0, counterBodyBytes))
 	body = append(body, c.Configuration[:]...)
 	for _, v := range []uint64{c.Epoch, c.Term, c.GrantRevision, c.PolicyRevision} {
 		body = binary.BigEndian.AppendUint64(body, v)
