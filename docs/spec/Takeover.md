@@ -1451,7 +1451,8 @@ No model or runtime check was run for this addendum.
 ## Crash-transition controller addendum (RC02)
 
 Status: specification addendum, task `ez4` (RC02 of the recovery split),
-2026-12-12, revised after review round 1. **Unimplemented.** It fixes, for `er3`, the durable controller
+2026-12-12, revised after review round 1; the `PARTNER` scoping was added by
+task RC02b (see [Partner-trigger step scoping](#partner-trigger-step-scoping-rc02b)). **Unimplemented.** It fixes, for `er3`, the durable controller
 record, the step list that R10 enumerates, the closure-wide coordination key
 codec, two new normal record kinds and the admin status fields. Every decision
 below is **decided 2026-12-12 under the owner's delegation; the owner may
@@ -1520,9 +1521,8 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
     plus every later slot when the head slot is unretained, by the
     [head-slot rule](#losing-b-while-a-stays-continuous). A keeps granting,
     selecting and publishing W+A slots, before the reservation and through
-    the `WAITING(partner-steps)` hold of the `PARTNER` attempt (see Trigger).
-    A stops all grants only at the profile's `INSTALLING`, once RC02b defines
-    its steps. This is safe
+    the `PARTNER` attempt's steps up to `M4`. A stops grants of all origins
+    only at step `I6` (`install.quiesce`), the profile's `INSTALLING`. This is safe
     because A is continuous: W+A slots need only W durable plus A RAM, and a
     loss of A's continuity abandons the profile for the crash path
     (`SEQUENCER`), which closes all gates.
@@ -1543,21 +1543,15 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
     below Y's (Y's reservation allocated higher epochs and terms), so a
     participant that has Y's promise refuses every later X request.
 - **Trigger.** The attempt header records `SEQUENCER` (1), `PARTNER` (2) or
-  `COLD` (3). The step list below is defined for `SEQUENCER` and `COLD` only.
-  **`PARTNER` is not yet runnable (decided 2026-12-12 under the owner's
-  delegation; the owner may override).** RC03's
-  [partner replacement profile](#losing-b-while-a-stays-continuous) keeps A's
-  sequencer rights and domains open and seals only A's owner-origin ledger, but
-  rows `C2`, `C3` and `S1` close and survey the whole closure, and the
-  profile's `INSTALLING` actions (A stops grants of all origins; waits for an
-  outstanding W head slot) have no step yet. Per-trigger scoping of those rows
-  is follow-up work (task "RC02b", required before RC14). Until it lands, a
-  `PARTNER` attempt writes its header and `D1`, then holds with
-  `WAITING(partner-steps)` before `D2`, so it takes no reservation. This is fail-closed: the participants
-  stay under the `WAITING(partner-transition)` gate above (owner-origin
-  completions, plus the head-slot scope), A keeps W+A service, and nothing is
-  closed or revoked. If A loses continuity meanwhile, the hold is abandoned for
-  a `SEQUENCER` attempt, which uses the full step list.
+  `COLD` (3). `SEQUENCER` and `COLD` run the step list below as written.
+  `PARTNER` runs the scoped step set of
+  [Partner-trigger step scoping](#partner-trigger-step-scoping-rc02b) (RC02b),
+  which follows RC03's [partner replacement profile](#losing-b-while-a-stays-continuous):
+  A keeps its sequencer rights and domains, only A's owner-origin ledger is
+  sealed, and no guest is stopped. If A loses continuity at any point, the
+  `PARTNER` attempt is abandoned (SUPERSEDED) for a `SEQUENCER` attempt that
+  supersedes it and uses the full step list. (The earlier fail-closed
+  `WAITING(partner-steps)` hold is withdrawn.)
 - **Folding a 7r3 attempt.** A restart machine that went to WAITING keeps its
   exclusion attestation and scans as evidence. The controller lists them as
   inputs of `D1` and `S3`; they are re-verified, never trusted as current
@@ -1634,7 +1628,8 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
   `attempts/` log carries a step code from the
   [step list](#transition-step-list-r10); any other value is rejected.
 - `Instance` is present exactly for the per-participant steps, and is the
-  node UUID of that participant. For `C3` it is the node that hosts the
+  node UUID of that participant (exception: an `I7` with no instance,
+  [RC02b](#partner-trigger-step-scoping-rc02b)). For `C3` it is the node that hosts the
   domains being closed (its frontend barrier set and, under
   `native-vm-stop-v1`, its enrolled guest); one instance closes all of that
   node's domains. For `M2`/`M3` it is the prospective A or B node.
@@ -1689,7 +1684,12 @@ RC09 pins the codec with a hand-assembled golden vector.
 ### Transition step list (R10)
 
 Each row is one step type. The code is `phase × 16 + n` (u16), the phase
-numbers are `DISCOVERED`=1 … `SERVING`=7. Steps run in table order. Steps
+numbers are `DISCOVERED`=1 … `SERVING`=7. Each trigger runs its own step set in
+table order: `SEQUENCER` and `COLD` every row except `I6`–`I10`, `PARTNER` the
+set of [RC02b](#partner-trigger-step-scoping-rc02b). The rows `I6`–`I10` sit
+before `I1` in the table but keep codes 102–106, so the codes of `I1`–`I5` do
+not change. A step outside its trigger's set is never run and writes no
+record; a record with such a step code fails closed. Steps
 marked **P** are per-participant: they run once per instance (`Instance` =
 node UUID, as defined in the record layout) and complete when every required
 instance completed. Unmarked steps have no participant side: they read, decide
@@ -1702,7 +1702,7 @@ instance): a retry sends the same request, never a new one.
 | --- | ---: | --- | :-: | --- | --- |
 | `D1` | 17 | `discover.closure` | | None (reads only): transitive closure from manifests, joins, transactions, homes, pins and folded 7r3 evidence. | Closure members and predecessor authorities (2); any unknown dependency is `WAITING(discovery)`. |
 | `D2` | 18 | `discover.reserve` | | Closure reservation transaction in etcd. | Linearizable read of `transitions/<attempt>` and every `reservations/<volume>` naming this attempt (5). A failed compare is a lost race: the attempt has sent nothing to participants and ends, or supersedes by the coord rule. |
-| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close the closure's gates at the trigger's scope (closure-scoped, monotonic): for `SEQUENCER` and `COLD` all new grants and publication, marking all destinations non-serving; `PARTNER` does not reach `D3` until RC02b (see Trigger). | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
+| `D3` | 19 | `discover.gate` | P | Every reachable node of the closure: close the closure's gates at the trigger's scope (closure-scoped, monotonic): for `SEQUENCER` and `COLD` all new grants and publication, marking all destinations non-serving; for `PARTNER` only A, at the head-slot scope ([RC02b](#partner-trigger-step-scoping-rc02b)). | Acknowledgements of the reachable nodes (6). An unreachable node is closed in `CLOSING`, not here. |
 | `D4` | 20 | `discover.preserve-ram` | P | Each live holder of owned RAM (A, B, M ledgers): flush its pending grant and acceptance frames durably. | Refs of the flushed frames (1), or the holder's explicit lost-RAM statement. Never a voluntary stop before this. |
 | `D5` | 21 | `discover.recheck` | | None: discovery again under the reservation and the gates. | Same members as `D1`. A larger closure writes SUPERSEDED and starts a new attempt that supersedes this one. |
 | `C1` | 33 | `close.promise` | P | Send the attempt's `TransitionPromise`; the participant persists it before it acknowledges (RC01). | Acknowledgement binding the exact promise (6). A participant with a higher promise ends this attempt (SUPERSEDED). |
@@ -1720,6 +1720,11 @@ instance): a retry sends the same request, never a new one.
 | `M2` | 82 | `materialize.write-a` | P | Prospective A (one instance): write the complete selected graph, payload bases, closed-frontier evidence, claims/results and retention obligations, then the `NormalRecovery` (kind 10), durably. | A's durable receipt of the exact refs from its actual incarnation (1, 6); never an applied maximum. |
 | `M3` | 83 | `materialize.write-b` | P | Prospective B (one instance): the same. | B's durable receipt (1, 6). |
 | `M4` | 84 | `materialize.verify` | P | A and B: verify replayability and build the logical view behind gates. | Matching view digests from A and B (6). |
+| `I6` | 102 | `install.quiesce` | P | `PARTNER` only, instance A: stop grants of all origins ([RC02b](#partner-trigger-step-scoping-rc02b)). | A's acknowledgement with its issued frontier and head slot (6). |
+| `I7` | 103 | `install.origin-close` | P | `PARTNER` only, instance W of an unpublished W head slot (none otherwise): the close request of RC02b, sent only after A reports no live session to W's launch. | A's publication of the head slot (1, 6), or W's sealed report carrying this attempt's promise (1); otherwise `WAITING(origin-close)`. |
+| `I8` | 104 | `install.promise` | P | `PARTNER` only, instances A and B': send the attempt's `TransitionPromise`; persisted before the acknowledgement (RC01). | Acknowledgement binding the exact promise (6), as `C1`. |
+| `I9` | 105 | `install.seal` | P | `PARTNER` only, instance A: append A's sealed `OriginCloseReport` for its owner-origin lifetime. | The verified report frame (1) carrying this attempt's promise. |
+| `I10` | 106 | `install.recovery` | P | `PARTNER` only, instances A and B': append forwarded reports (kind 17) and the `NormalRecovery` (kind 10) of RC02b. | Durable refs at A and B' (1). |
 | `I1` | 97 | `install.authority` | | None: build the successor `NormalAuthority` with the epochs and terms reserved in `D2`, which exceed every validated promise. | The authority object (2). |
 | `I2` | 98 | `install.manifest` | P | A and B: append the transition manifest (kind 18). | Durable manifest refs at A and B (1). |
 | `I3` | 99 | `install.participants` | P | Each node in the new S: install the authority object, matching promise and expected incarnations (`authz.ExpectIncarnation`). | Installation acknowledgement (6). |
@@ -1744,16 +1749,192 @@ two participant failpoints on the participant's side,
 
 RC13 asserts at every point: no double activation, no second etcd allocation
 for the attempt, no repeated completed side effect, no lost history, and a
-bounded number of restarts. 26 steps give 104 controller failpoints. The 14
-per-participant steps (`D3`, `D4`, `C1`, `C2`, `C3`, `S1`, `S2`, `M2`, `M3`,
-`M4`, `I2`, `I3`, `I5`, `V1`) add two participant failpoints per instance; in
-particular `M2.participant-after-persist` is "A durably holds the graph and
-crashed before its receipt". The other 12 steps (`D1`, `D2`, `D5`, `C4`,
-`S3`, `S4`, `S5`, `L1`, `L2`, `M1`, `I1`, `I4`) have none.
+bounded number of restarts. Failpoints are enumerated per trigger, over the
+steps that trigger runs. `SEQUENCER` and `COLD` run 26 steps (all rows except
+`I6`–`I10`), giving 104 controller failpoints. Their 14 per-participant steps
+(`D3`, `D4`, `C1`, `C2`, `C3`, `S1`, `S2`, `M2`, `M3`, `M4`, `I2`, `I3`,
+`I5`, `V1`) add two participant failpoints per instance; in particular
+`M2.participant-after-persist` is "A durably holds the graph and crashed
+before its receipt". Their other 12 steps (`D1`, `D2`, `D5`, `C4`, `S3`,
+`S4`, `S5`, `L1`, `L2`, `M1`, `I1`, `I4`) have none. `PARTNER` runs 23 steps
+(92 controller failpoints); its per-participant and participant-free steps
+are listed in [RC02b](#partner-trigger-step-scoping-rc02b).
 
 **Holds.** Any step can enter a hold without losing progress. WAITING retries
 with bounded backoff; NEEDS_OPERATOR and QUARANTINED stop until an explicit
 action. A hold never skips a step and no wait deadline completes one.
+
+### Partner-trigger step scoping (RC02b)
+
+Status: specification, task RC02b of the recovery split, 2026-12-12.
+**Unimplemented.** Every decision in this subsection is **decided 2026-12-12
+under the owner's delegation; the owner may override.** It scopes the
+[step list](#transition-step-list-r10) for a `PARTNER` attempt so that the
+attempt follows RC03's
+[partner replacement profile](#losing-b-while-a-stays-continuous). It changes
+no codec byte and no `SEQUENCER`/`COLD` row. RC09 implements it with the
+controller, RC13 adds its failpoints, and RC14 simulates it.
+
+**The ordering problem.** RC01 makes a persisted promise refuse every later
+acceptance under the predecessor authority at that node
+([P2](#where-a-participant-persists-its-promise-p1)), and it makes the floor
+come before any close report, equivalent or recovery record that embeds the
+promise (write order, P1). If A persisted the promise at `CLOSING`, as the
+profile's `CLOSING` row says, A would at once refuse the W+A acceptances that
+the profile keeps running until `INSTALLING`. The same holds for any W node
+that received the promise. Options considered:
+
+1. Persist the promise at `CLOSING` and let it refuse only owner-origin work.
+   Rejected: it needs a scoped promise, which the 3.0 `TransitionPromise`
+   cannot express, and it changes RC01's P2 rule.
+2. Gate all origins from `CLOSING` on. Rejected: it turns every B loss into a
+   closure-wide stall for the length of the bulk copy to B', which the profile
+   rules out.
+3. **Chosen:** before A quiesces, the `PARTNER` attempt persists no promise
+   and appends no frame that embeds one. `CLOSING` revokes the old B
+   incarnation through A's authz alone. The promise, A's sealed owner-origin
+   report, the equivalent for the old B ledger and both `NormalRecovery`
+   records are written only after `I6` (A stops grants of all origins) and
+   `I7` (the head slot is resolved), when refusing every predecessor
+   acceptance is exactly what is wanted. This amends the timing in the
+   profile's `CLOSING` row ("the transition promise is persisted before the
+   revocation counts") and in its `SURVEYING` row ("now durably sealed") for
+   the controller. The profile's text is read with this amendment; the
+   exclusion and equivalent it names are unchanged. RC01's P6 inventory,
+   positive-close and gate rules are amended for `PARTNER` in
+   [Amendment of RC01 P6 for PARTNER](#amendment-of-rc01-p6-for-partner)
+   below.
+
+**Step set.** A `PARTNER` attempt runs these 23 steps in table order. The
+rows `C1`, `C3`, `S1`, `S2`, `S4`, `S5`, `L1` and `I5` are not run: their
+work is done by `I6`–`I10` or is not needed because A is continuous.
+
+| ID | `PARTNER` scope (replaces the row's side effect and evidence where it differs) |
+| --- | --- |
+| `D1` | As written (reads only; nothing is sent to A before the reservation). |
+| `D2` | As written. The reservation writes no grant, so A's grant and every W node's floor are unchanged and W+A service continues. |
+| `D3` | One instance, A: A confirms its partner gate, keyed by (closure members, `partner`) and monotonic: owner-origin grants stopped, plus grants of all origins when the head slot is unretained. No other node is contacted, no destination is marked non-serving, publication continues. Evidence: A's acknowledgement (6) naming its launch, which must be the predecessor's `Sequencer`, its intact continuity, the scope, and the head-slot class of the [head-slot table](#losing-b-while-a-stays-continuous). A changed launch or lost continuity ends the attempt for a `SEQUENCER` attempt. |
+| `D4` | One instance, A: flush A's pending owner-origin frames (the head slot's DECLINE or COMMIT, the B acceptances A retains). RAM of W slots is not flushed: A stays continuous, and those slots keep running under the ordinary slot rules. Evidence: refs (1). |
+| `D5` | As written, plus a status query of A (same launch, continuity intact). |
+| `C2` | One instance, A: A revokes the old B incarnation's partner memory right for the closure. It records the known discontinuity of the old B launch, as the [recovery-only handshake](#positive-exclusion-excluding) does, persists it in its participant answer state for the key (attempt, `C2`, A) before it acknowledges, and its authz refuses every later **partner-role** message from that launch: `MemoryAcceptance` frames and CHOICE or RESULT acceptance receipts for owner-origin slots. Origin-role traffic of the same launch (its requests, choices and fragments as an origin W) keeps the ordinary origin path until install, after which RC03's authority mismatch refuses it. No promise is persisted, and no other right is closed. The revocation is bound to the attempt's promise later, at `I8` (see the [P6 amendment](#amendment-of-rc01-p6-for-partner)). Evidence: A's acknowledgement naming the revoked launch and A's owner-origin issued frontier (6). |
+| `C4` | Checks the part of the [amended P6 inventory](#amendment-of-rc01-p6-for-partner) that can close before quiescing: the old B incarnation's partner right, by `C2`. The other entries (A's sequencer grant gate, every origin choice right, every view domain) get their close or carry records at `I8`, and the serving gate checks them before `V1`. Complete when `C2` completed. |
+| `S3` | Exclusion of the old B partner role is the `C2` acknowledgement (6). No fence is requested, and the old B node's guest is not stopped. The old B node's origin role is not surveyed here: a crash is its `7r3` restart, a partition is the ordinary origin path whose outstanding grant `I7` resolves, and its choice right closes by issuer exhaustion at `I8` ([P6 amendment](#amendment-of-rc01-p6-for-partner)). |
+| `L2` | Resolve only an unretained owner-origin head slot, from A's durable choice: a DECLINE gives NO_EFFECT, a COMMIT gives that COMMIT with its fixed result, a head already selected keeps its selection and carries its result. Every other slot is already selected and published by A and is not touched. A W head slot is resolved in `I7`. Evidence: digest of the head resolution (the grant, fragment, choice and result refs), or of the empty resolution. |
+| `M1` | A' is A (not ranked; the same launch as `D1`). B' is chosen by the [B' ranking](#choosing-the-prospective-pair-a-b), excluding A and the replaced old B launch; none eligible is `WAITING(partner-unavailable)`. The **boundary slot** is the last slot A has selected and published in its `M1` status reply; with an unretained head it is the slot just before the head. A retained owner-origin head (B's RESULT acceptance arrived) is published normally first, so the boundary is never below it; until then `M1` waits. The same reply carries the SHA-256 view digest of A's committed view at the boundary, which A computes when it answers (its view is exactly at the boundary then) and keeps in its participant answer state for the key (attempt, `M1`, A). No record kind carries a view digest; RC09 defines the digest function, the same one `M4` uses for `SEQUENCER`. Evidence: both incarnations, the boundary and A's digest (6). |
+| `M2` | A (one instance): make the selected cut up to the boundary, and the head slot's grant, fragment, choice and result, durable locally. **No `NormalRecovery` yet** (it embeds the equivalent and so the promise). A keeps serving W+A slots meanwhile. Evidence: A's durable receipt of the exact refs (1, 6). |
+| `M3` | B' (one instance): the same frames, through the R15 receiver and R16 sender. This durable copy is the retention the head slot was missing. No `NormalRecovery` yet. Evidence: B''s durable receipt (1, 6). |
+| `M4` | B' only rebuilds: it verifies replayability up to the boundary and reports the view digest at the boundary. A, which is continuous, does not rebuild; its digest is the one from its `M1` reply. Evidence: B''s digest (6) equal to A's `M1` digest. |
+| `I6` | A (one instance): stop grants of all origins under the predecessor, keyed by (closure members, `quiesce`), monotonic above the `D3` gate. Selection and publication of already granted slots continue, so an outstanding W head slot can still finish. A's own frontend requests get `QUEUED` or `BUSY`. Evidence: A's acknowledgement with its **issued frontier** (the last granted slot) and the head slot, if granted but not published (6). The issued frontier is the frontier `L1` would verify; A is continuous, so A's ledger proves it. |
+| `I7` | Instance W only if the head slot at `I6` is an unpublished W slot; otherwise no instance and the step completes at once. First route: A reports the head selected and published (W chose durably and A published it), or W's restart under `7r3` resolved it through A. Second route, used only after A reports no live session to W's launch: send W the attempt's promise and ask for its sealed `OriginCloseReport`; W persists the promise first (RC01), serializes after its in-flight append, and reports; the slot then follows the ordinary slot rules (durable DECLINE gives NO_EFFECT, durable COMMIT is adopted, sealed closed absence gives NO_EFFECT). A report from a recovery-only reporter on W's intact disk after W's own positive exclusion counts the same. Both routes may race; the first verified one wins and the other is answered from it. Closing or fencing W alone never resolves the slot, no fence is requested, and no timeout frees it: a partitioned W leaves the step in `WAITING(origin-close)`, with all grants of the closure stopped. With no instance, the step writes one INTENT and one COMPLETE without `Instance`, the only per-participant step allowed to; its COMPLETE evidence is then the `I6` acknowledgement (6), whose head slot is absent or owner-origin. |
+| `I8` | Instances A and B': send the attempt's `TransitionPromise` (the `C1` exchange, with this step's key); each persists it before it acknowledges (RC01 P1, P2). A then replies `CLOSED(P)` carrying the close and carry records of the [P6 amendment](#amendment-of-rc01-p6-for-partner): the issued frontier from `I6` with every slot up to it published (an unretained head excepted), the old B launch revoked at `C2`, and its carry statement for the view domains. From here A refuses every grant, acceptance and choice under the predecessor. What `Exclusions` (`min=1`) lists stays the open `C1` question under [Open after RC02](#open-after-rc02): `Exclusions` holds frame refs, and the `C2` revocation is a control acknowledgement, not a frame, so `PARTNER` cannot settle it alone. Evidence: acknowledgements binding the exact promise (6), A's naming the records above. |
+| `I9` | A (one instance), after the floor of `I8`: append A's sealed `OriginCloseReport` for its owner-origin lifetime under the predecessor (`Continuity` true), then one `NormalFrontier` (kind 9) per member volume whose `Selected` is the last published slot at `I7`'s end. Evidence: the verified frames (1). |
+| `I10` | Instances A and B': append, as forwarded reports (kind 17), A's report and any W report from `I7` that the node does not hold in its own stream; then append the `NormalRecovery` (kind 10). Its `Equivalents` hold exactly one `ReportEquivalent` for the old B launch, covering both roles of that launch: its partner ledger and its origin lifetime as a W. `Missing` is the old B launch. `Report` is that launch's own sealed report when `I7` obtained one (it then covers the origin lifetime and is checked as a report); otherwise it is absent. No second entry is written for the same launch. `FrontierProof` is A's `I9` report and frontier frames. `Promise` is `P`. `IssuedThrough` is A's issued frontier from `I6`, so it is at or above every grant the old B launch received. `Sources` is the `SourceCoverage` of the durable prefixes holding that launch's chosen slots and the owner-origin records B held only in RAM: A's own origin stream up to its `I9` report, the copies at A and B' from `M2`/`M3` (the boundary covers every slot the old B launch published, because a lost B publishes nothing new after its loss), and, for a head slot of that launch published through `I7`'s first route, the launch's own stream. Positive exclusion is the `C2` revocation bound to `P` by A's `I8` `CLOSED(P)`. Its `Selected` is the last slot published at `I7`'s end; its `Graph` covers up to the boundary plus the head slot with its recovery selection; the W slots published after the boundary are covered by `Sources` naming the W origin streams that hold them durably (W durable is their durable copy under the W+A rule), and B' fetches them as catch-up after `SERVING`. There are no owner-origin slots after the boundary: owner-origin grants stopped at the entry hold, and `M1` put the boundary at or above any retained owner-origin head. Evidence: durable refs at A and B' (1). |
+| `I1` | As written; the successor binds the same A launch and B'. |
+| `I2` | As written, at A and B'. The manifest's `Trigger` is `PARTNER` (2), `Fences` is empty, and `Frontend` is A's existing frontend generation. |
+| `I3` | A and B' are required. Every other reachable node in the new S is installed as written (it persists the matching promise and the authority). An unreachable node other than A and B' does not block the step: it installs the successor through its own restart and discovery path (G-06) when it returns. It cannot act under the predecessor meanwhile, because A refuses every predecessor acceptance after `I8` and no outstanding grant exists after `I7`. |
+| `I4` | As written; each successor grant names A's unchanged launch. |
+| `V1` | A and B', only after the serving gate of the [P6 amendment](#amendment-of-rc01-p6-for-partner) holds for the manifest: A opens grants of all origins, publishes an unretained head slot with its recorded selection and sends its reply, then serves owner-origin work with A durable plus B' RAM. The view domains were carried, not closed, so no `I5` barrier is needed. |
+
+#### Amendment of RC01 P6 for PARTNER
+
+**Decided 2026-12-12 under the owner's delegation; the owner may override.**
+This amends RC01's [per-domain close handshake (P6)](#per-domain-close-handshake-p6)
+for a `PARTNER` attempt only. The P6 text itself is unchanged and stays in
+force for `SEQUENCER` and `COLD`. P6 decides three things: the inventory, what
+counts as a positive close, and when the successor serving gate opens. A
+`PARTNER` attempt keeps the same A launch, the same published history and the
+same frontend generation. So P6 as written would close domains the successor
+keeps serving from unchanged state, and its gate could never open. The
+amendment keeps P6's two safety rules for every entry: the close is positive,
+and it is bound to `P` and persisted before it is acknowledged. It adds one
+outcome besides "closed": **carried**.
+
+**Inventory.** It is taken per predecessor at `D1`, as P6 says, with the same
+entries: A's sequencer grant gate, the origin choice right of every O in S
+(A's own origin role and the old B node's origin role included), the old B
+incarnation's partner memory right, and every enrolled reader/cache view
+domain. A larger inventory found later restarts discovery, as in P6. Each
+entry gets exactly one of these records:
+
+| Entry | Record | Mechanism | Bound to `P` by |
+| --- | --- | --- | --- |
+| A's sequencer grant gate | Close | P6's cooperative close, split in time: `I6` stops grants and serializes after every grant handed to A's append pipeline; `I7` drains the head slot; at `I8` A persists `P` and only then replies `CLOSED(P)` with the issued frontier. | A's `I8` `CLOSED(P)`. |
+| Old B partner memory right | Close by revocation at the only consumer | The old B launch's partner right has no effect except through A: B is M only for owner-origin slots, A is their only origin and their only sequencer, and an acceptance counts only when A takes it (RC03, "revoked by A alone"). `C2` persists A's refusal of that launch's partner-role traffic. B's own `CLOSED(P)` or a fence is therefore not needed; B's lost RAM is covered by A's continuous owner-origin ledger in the `I10` equivalent, never treated as absence. | A's `I8` `CLOSED(P)` names the revoked launch, after `P` is persisted; the `I10` equivalent for that launch embeds `P`. |
+| Origin choice right of each O in S | Close by issuer exhaustion | A choice right can be exercised only on an outstanding grant, and A is the only issuer. After `I6` A issues nothing more, after `I7` every slot up to the issued frontier is selected and published (except an unretained owner-origin head, whose origin is A and whose selection `L2` fixed from A's durable choice; it is published at `V1`), and after `I8` A refuses every grant, acceptance and choice under the predecessor. A later choice under the predecessor therefore names a slot that is already selected, which the slot rules ignore (or, if it contradicts the selection, quarantine as P6's contradiction rule says). This is a positive statement by the issuer, persisted with `P`; it is not silence or a timeout. A node reached by `I3` also persists `P` itself (P6's cooperative close), and a W closed through `I7`'s second route has its own `CLOSED(P)`. | A's `I8` `CLOSED(P)` (issued frontier, all published). |
+| Each reader/cache view domain (at A or any other node) | Carry | P6 closes a view so that no old view serves after the successor changes the history or its sequencer. Here neither changes: the successor's selected cut (`I10` `Selected`) extends A's published history at `I7` without rewriting any slot, the only slot whose selection is new (an unretained head) was never published or visible, and the manifest's `Frontend` keeps A's generation. A view of a prefix of the successor history stays correct. Its pending writes are origin requests, which `I6` holds as `QUEUED` or `BUSY` and the successor grants. A view at a node that cannot reach A keeps reading its prefix, and its writes are refused after install by authority mismatch (RC03). | A's `I8` `CLOSED(P)` carries the statement "published history through the issued frontier is a prefix of the successor cut; frontend generation unchanged"; the gate checks it against `I10` and `I2`. |
+
+**Positive close.** P6's "positive only" rule holds: every record above is a
+persisted acknowledgement bound to `P` (A's `CLOSED(P)`, a W's `CLOSED(P)`, or
+an `I3` acknowledgement), never silence, a dead socket or a deadline. "Close by
+revocation" and "close by issuer exhaustion" are new forms of positive close,
+allowed only for `PARTNER` and only while the same A launch stays continuous;
+a lost continuity abandons the attempt for `SEQUENCER`, which uses P6 as
+written. "Persist before acknowledge" holds: A sends `CLOSED(P)` only after
+`P` is synced for every volume (RC01 P1).
+
+**Serving gate.** For `PARTNER`, the successor's serving gate opens (`V1`)
+only when every inventory entry has its close or carry record bound to `P`,
+all `P_k` share one `Transition`, A's carry statement matches the installed
+manifest (`Frontend` unchanged, `I10` `Selected` at or above A's published
+slot at `I7`), and `INSTALLING` completed for the same manifest. As in P6,
+nothing else opens it.
+
+**Per-participant steps and failpoints.** The 14 per-participant steps of
+`PARTNER` are `D3`, `D4`, `C2`, `M2`, `M3`, `M4`, `I6`, `I7`, `I8`, `I9`,
+`I10`, `I2`, `I3` and `V1`; they add the two participant failpoints per
+instance. The other 9 (`D1`, `D2`, `D5`, `C4`, `S3`, `L2`, `M1`, `I1`, `I4`)
+have none. Each of `I6`–`I10` has the four controller failpoints like any
+step. In particular `I6.participant-after-persist` is "A stopped all grants
+and crashed before the acknowledgement": A lost continuity, so a `SEQUENCER`
+attempt supersedes, and its `D3` gate is monotonic above A's `quiesce` gate.
+
+**Supersession.** A superseding attempt adopts every `PARTNER` effect as
+written under "Losing after the reservation": A's `partner` and `quiesce`
+gates, the `C2` revocation and any `I8` promises stay, and only `V1` of the
+installing attempt reopens grants. A superseding `PARTNER` attempt after `I6`
+therefore runs with all grants of the closure already stopped. A `SEQUENCER`
+attempt reserves above every superseded reservation, so its promises exceed
+any `I8` promise.
+
+**Walk-through 1: B crashes, A continuous, no unretained head slot** (the
+review round-3 scenario). The head slot at B's loss is none, a W slot, or an
+owner-origin slot whose RESULT acceptance B had already sent. A enters
+`WAITING(partner-transition)` with owner-origin grants stopped; W+A slots keep
+running. `D1` finds the closure; `D2` reserves without a grant; `D3`
+confirms A's owner-origin gate, A's continuity and the head class "none or
+retained"; `D4` flushes
+A's owner-origin frames; `D5` rechecks. `C2` makes A refuse the crashed B's
+launch; `C4` and `S3` complete from that acknowledgement; `L2` resolves
+nothing. `M1` picks A and B' (C in the lab) with boundary k; `M2`, `M3` and
+`M4` make the cut up to k durable on A and C while W+A slots k+1 … keep being
+published. `I6` stops all grants with issued frontier f. `I7` has no instance,
+or waits for an outstanding W slot f to be chosen and published. `I8` raises
+A's and C's floors, and A's `CLOSED(P)` closes its grant gate, binds B's
+revocation to `P`, closes every choice right by issuer exhaustion and carries
+the views; `I9` seals A's owner-origin report; `I10` writes the
+equivalent for B's ledger and both recoveries, with slots k+1 … f covered by
+their W sources. `I1`–`I4` install and activate; the crashed B node does not
+block `I3`. `V1` reopens all grants. All grants stop only from `I6` to `V1`,
+no guest is stopped and no view is invalidated; A's grant gate and the choice rights close only at `I8`, when nothing is outstanding.
+
+**Walk-through 2: unretained head slot.** B is lost while the head slot h is
+owner-origin and unretained: A has no durable choice (A appends a DECLINE), or
+A's COMMIT has no B CHOICE acceptance, or h is selected but B's RESULT
+acceptance is missing. A stops grants of all origins at entry. `D3` reports
+the head class and the all-origin scope; `D4` flushes h's choice. `C2`, `C4`
+and `S3` as in walk-through 1. `L2` resolves h from A's durable choice
+(NO_EFFECT, the COMMIT with its fixed result, or the kept selection with its
+result). `M1` sets the boundary to h − 1, since nothing was published after
+it; `M2` and `M3` make the cut up to h − 1 and h's grant, fragment, choice and
+result durable on A and B'. `I6` is a no-op above the existing gate (issued
+frontier h); `I7` has no instance because h is owner-origin. `I8`–`I10`
+persist the promises, seal A's report and write both recoveries with h's
+recovery selection. After `I1`–`I4`, `V1` publishes h with that selection,
+sends its reply (and the replies of same-ID retries), and resumes. If no B' is
+eligible, `M1` waits in `WAITING(partner-unavailable)` with all grants stopped,
+as the head-slot rule says.
+
+No model or runtime check was run for this subsection.
 
 ### Closure-wide coordination key codec
 
@@ -1806,7 +1987,9 @@ close or exclusion exists, so RC01 must define what it lists at that point
 (for example the predecessor attempts' exclusions, or a revised promise after
 `C4`); the pair rule and returning owner (RC03), loss and evidence reports
 (RC04), retention and closure checkpoints (RC05), and G-08 (mounted cache
-domains). No model or runtime check was run for this addendum.
+domains). The `PARTNER` scoping is decided in
+[RC02b](#partner-trigger-step-scoping-rc02b). No model or runtime check was run
+for this addendum.
 
 ## Promise persistence and positive domain close addendum (RC01)
 
