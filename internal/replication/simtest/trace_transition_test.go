@@ -32,8 +32,8 @@ func served(t *testing.T, tw *TransitionWorld, s transition.Status, err error, m
 	if v, ok := tw.SuccessorRead("after"); !ok || v.Objects == nil {
 		t.Fatal("successor does not serve")
 	}
-	if tw.Reserves != 1 || tw.Activates != 1 || tw.Servings != 1 || tw.Stops != 1 {
-		t.Fatalf("reserves %d activations %d servings %d stops %d", tw.Reserves, tw.Activates, tw.Servings, tw.Stops)
+	if tw.Reserves != 1 || tw.Activates != 1 || tw.Activated != 1 || tw.Servings != 1 || tw.Stops != 1 {
+		t.Fatalf("reserves %d activations %d/%d servings %d stops %d", tw.Reserves, tw.Activates, tw.Activated, tw.Servings, tw.Stops)
 	}
 	if len(tw.Problems) != 0 {
 		t.Fatalf("problems: %q", tw.Problems)
@@ -41,7 +41,7 @@ func served(t *testing.T, tw *TransitionWorld, s transition.Status, err error, m
 	if got := tw.HistoryCheck(); len(got) != 0 {
 		t.Fatalf("lost history: %q", got)
 	}
-	if tw.Restarts > maxRestarts || tw.Waits > 8*(tw.Restarts+1) {
+	if tw.Restarts > maxRestarts || tw.Waits > TransitionBackoff.Retries*(tw.Restarts+1) {
 		t.Fatalf("restarts %d waits %d", tw.Restarts, tw.Waits)
 	}
 	if r := tw.History.Check(); r.Verdict != sim.ConcurrentPass {
@@ -104,8 +104,13 @@ func TestTransitionCrashControllerAtEveryFailpoint(t *testing.T) {
 // persisted state and applies nothing twice.
 func TestTransitionCrashParticipantAtEveryFailpoint(t *testing.T) {
 	points := ParticipantPoints()
-	if len(points) != 74 {
-		t.Fatalf("%d participant failpoints, want 74", len(points))
+	if len(points) != 76 {
+		t.Fatalf("%d participant failpoints, want 76", len(points))
+	}
+	// S1 and C2 both run at "each node in each old S" (Takeover.md R10):
+	// old S is Authority.Admitted, every node but the crashed A answers.
+	if !slices.Equal(instances("S1")[1:], instances("C2")) || instances("S1")[0] != NodeA {
+		t.Fatalf("S1 instances %v, want A plus %v", instances("S1"), instances("C2"))
 	}
 	for _, trigger := range runnable {
 		for i, p := range points {
@@ -124,12 +129,17 @@ func TestTransitionCrashParticipantAtEveryFailpoint(t *testing.T) {
 }
 
 // TestTransitionTornTailFailsClosed crashes the controller inside a record
-// write at the first step of every phase: the torn last record makes the
+// write at the first step of every phase (D1, C1, S1, L1, M1, I1, V1): the
+// torn last record makes the
 // log fail closed, the attempt does not continue, nothing new is activated
 // or served, and the recorded history (gated reads at B) passes the oracle.
 func TestTransitionTornTailFailsClosed(t *testing.T) {
-	for i, p := range []string{"D2.after-intent", "C2.after-effect", "S1.after-complete", "L2.after-intent", "M2.after-effect", "I4.before-intent", "V1.after-intent"} {
+	points := []string{"D1.after-intent", "C1.after-effect", "S1.after-complete", "L1.after-intent", "M1.after-effect", "I1.before-intent", "V1.after-intent"}
+	for i, p := range points {
 		t.Run(p, func(t *testing.T) {
+			if !firstOfPhase(strings.Split(p, ".")[0]) {
+				t.Fatalf("%s is not the first step of its phase", p)
+			}
 			tw := atPoint(t, i, transition.TriggerSequencer)
 			tw.Begin()
 			tw.TearAt = p
@@ -154,8 +164,19 @@ func TestTransitionTornTailFailsClosed(t *testing.T) {
 	}
 }
 
-// TestTransitionPartnerTriggerHolds: the controller still holds PARTNER at
-// WAITING(partner-steps) (I6-I10 are not implemented): no reservation, no
+// firstOfPhase reports whether id is the first step of its phase in the
+// SEQUENCER/COLD step list.
+func firstOfPhase(id string) bool {
+	for i, s := range transition.Steps {
+		if s.ID == id {
+			return i == 0 || transition.Steps[i-1].Phase() != s.Phase()
+		}
+	}
+	return false
+}
+
+// TestTransitionPartnerTriggerHolds: until the controller implements RC02b
+// (I6-I10) it holds PARTNER at WAITING(partner-steps): no reservation, no
 // activation, B never serves.
 func TestTransitionPartnerTriggerHolds(t *testing.T) {
 	tw := NewTransition(New(t, 1), "pending", transition.TriggerPartner)
@@ -200,8 +221,28 @@ func TestTransitionNegatives(t *testing.T) {
 		tw.Begin()
 		tw.CrashAt = "I4.after-effect"
 		s, _ := tw.Drive(3)
-		if s.State == "SERVING" || !slices.ContainsFunc(tw.Problems, func(p string) bool { return strings.HasPrefix(p, "second activation") }) {
-			t.Fatalf("second activation not flagged: %+v %q", s, tw.Problems)
+		// Exactly one blind resend: coordination refuses it (Activated
+		// stays 1) and the check flags the second attempt.
+		if tw.Activates != 2 || tw.Activated != 1 || !slices.ContainsFunc(tw.Problems, func(p string) bool { return strings.HasPrefix(p, "second activation attempted") }) {
+			t.Fatalf("second activation not flagged: %+v activations %d/%d %q", s, tw.Activates, tw.Activated, tw.Problems)
+		}
+	})
+	t.Run("serve-without-activation", func(t *testing.T) {
+		tw := NewTransition(New(t, 13), "staged", transition.TriggerSequencer)
+		tw.Begin()
+		tw.openServing() // B's V1 effect before any I4 activation
+		if !slices.ContainsFunc(tw.Problems, func(p string) bool { return strings.HasPrefix(p, "serving opened without") }) {
+			t.Fatalf("serving without activation not flagged: %q", tw.Problems)
+		}
+	})
+	t.Run("missing-answer-never-verifies", func(t *testing.T) {
+		tw := NewTransition(New(t, 21), "pending", transition.TriggerSequencer)
+		tw.Begin()
+		b := tw.machines[NodeB].id
+		r := transition.Request{Attempt: tw.Attempt, Header: tw.header(), Step: mustStep("D3"), Instance: &b}
+		ev := participantEvidence(r.Step, NodeB, make([]byte, 32))
+		if ok, err := (transitionDriver{tw}).Verify(t.Context(), r, ev); ok || err != nil {
+			t.Fatalf("evidence without a persisted answer verified: %v %v", ok, err)
 		}
 	})
 }

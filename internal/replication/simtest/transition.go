@@ -59,6 +59,9 @@ import (
 // AllOriginRecovery* graphs' seeds (recovery.Class names).
 var SeedClasses = []string{"staged", "decline", "pending", "result", "published", "replied"}
 
+// TransitionBackoff is the controller's backoff in every run.
+var TransitionBackoff = transition.Backoff{Initial: time.Second, Max: 4 * time.Second, Retries: 8}
+
 // Transition errors.
 var (
 	errControllerCrash  = errors.New("simtest: controller crashed at a failpoint")
@@ -90,17 +93,20 @@ type TransitionWorld struct {
 	TearAt string
 	// RePersist is the assume-rollback bug: participants ignore their
 	// persisted answers and apply a resent request again. BlindActivate is
-	// the no-query bug: a resent I4 activates again without reading
-	// activations/<volume> first.
+	// the no-query bug: one resent I4 calls Activate again without reading
+	// activations/<volume> first (the knob clears after that call).
 	RePersist, BlindActivate bool
 
-	Restarts, Waits     int
-	Reserves, Activates int
-	Stops, Servings     int
-	ParticipantCrashes  int
-	Problems            []string
-	clockNow            time.Time
-	serving             bool
+	Restarts, Waits int
+	Reserves        int
+	// Activates counts Activate calls (attempts); Activated counts the
+	// ones coordination committed.
+	Activates, Activated int
+	Stops, Servings      int
+	ParticipantCrashes   int
+	Problems             []string
+	clockNow             time.Time
+	serving              bool
 }
 
 // NewTransition seeds the workload for class, crashes A and prepares the
@@ -218,7 +224,7 @@ func (tw *TransitionWorld) config(log *transition.Log) transition.Config {
 	d := transitionDriver{tw}
 	tw.log = log
 	return transition.Config{Log: log, Discoverer: d, Closer: d, Surveyor: d, Selector: d, Materializer: d, Installer: d,
-		Clock: skipClock{tw}, Backoff: transition.Backoff{Initial: time.Second, Max: 4 * time.Second, Retries: 8},
+		Clock: skipClock{tw}, Backoff: TransitionBackoff,
 		Failpoint: func(p string) error {
 			switch p {
 			case tw.CrashAt:
@@ -350,7 +356,8 @@ func (c skipClock) WithTimeout(ctx context.Context, _ time.Duration) (context.Co
 
 // instances are the required instances of each per-participant step: old S
 // is {A..E} with A crashed, R = {A, B, C}, and the successor pair is A' = B,
-// B' = C. The fence broker answers for the crashed A.
+// B' = C. The fence broker answers C3 for the crashed A; S1 at A is the
+// report from A's intact disk.
 func instances(id string) []Node {
 	switch id {
 	case "D3", "C1", "C2", "I3":
@@ -360,7 +367,7 @@ func instances(id string) []Node {
 	case "C3":
 		return []Node{NodeA, NodeB, NodeC, NodeD, NodeE}
 	case "S1":
-		return []Node{NodeA, NodeC, NodeD, NodeE}
+		return []Node{NodeA, NodeB, NodeC, NodeD, NodeE}
 	case "S2", "M4", "I2", "V1":
 		return []Node{NodeB, NodeC}
 	case "M3":
@@ -484,7 +491,7 @@ func (tw *TransitionWorld) effect(n Node, id string) []byte {
 		tw.Bus.Fault(holding(func(m *Message) bool { return tw.closed[m.To] }))
 	case id == "C3" && n == NodeA:
 		tw.Stops++
-	case id == "S1" && n != NodeA:
+	case id == "S1" && n != NodeA && n != NodeB:
 		return tw.report(n)
 	case id == "M2" || id == "M3" || id == "M4":
 		return tw.cutDigest()
@@ -686,7 +693,11 @@ func (tw *TransitionWorld) successorAuthority(ctx context.Context) (transition.O
 // attempt has not activated yet. A second activation is a problem.
 func (tw *TransitionWorld) activate(ctx context.Context, effect bool) (transition.Outcome, error) {
 	act, err := tw.ctl.GetActivation(ctx, tw.volume)
-	if (errors.Is(err, coord.ErrNotFound) || err == nil && (act.Activation.Attempt != tw.Attempt || tw.BlindActivate)) && effect {
+	blind := err == nil && act.Activation.Attempt == tw.Attempt && tw.BlindActivate
+	if (errors.Is(err, coord.ErrNotFound) || err == nil && act.Activation.Attempt != tw.Attempt || blind) && effect {
+		if blind {
+			tw.BlindActivate = false
+		}
 		if err = tw.activateOnce(ctx, act.Revision); err == nil {
 			act, err = tw.ctl.GetActivation(ctx, tw.volume)
 		}
@@ -711,13 +722,16 @@ func (tw *TransitionWorld) activateOnce(ctx context.Context, revision int64) err
 		return err
 	}
 	if tw.Activates++; tw.Activates > 1 {
-		tw.problem("second activation of attempt %v", tw.Attempt)
+		tw.problem("second activation attempted for attempt %v", tw.Attempt)
 	}
 	manifest := sha256.Sum256(fmt.Appendf(nil, "rc13 manifest/%x", tw.Attempt[:]))
 	b, c := tw.Launch(NodeB), tw.Launch(NodeC)
 	_, err = tw.ctl.Activate(ctx, coord.ActivateRequest{Attempt: tw.Attempt, Authority: hexHash(h), Manifest: hexHash(manifest),
 		Sequencer: coord.Launch{Node: b.Node, Incarnation: b.Incarnation}, Partner: coord.Launch{Node: c.Node, Incarnation: c.Incarnation},
 		Activations: []coord.MemberRevision{{Volume: tw.volume, Revision: revision}}})
+	if err == nil {
+		tw.Activated++
+	}
 	return err
 }
 

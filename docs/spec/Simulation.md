@@ -500,30 +500,45 @@ publication. An owner read at A is recorded, then A crashes (RAM lost, disks
 intact). The controller runs on B's node with its own crashable control root,
 one `SEQUENCER` or `COLD` attempt for the closure's one volume, to the
 successor A' = B, B' = C. Instances: `D3`, `C1`, `C2`, `I3` at B–E; `D4`, `M2`,
-`I5` at B; `C3` at A (the broker) and B–E; `S1` at A and C–E; `S2`, `M4`, `I2`,
-`V1` at B and C; `M3` at C (37 instances).
+`I5` at B; `C3` at A (the broker) and B–E; `S1` at A (its report from the
+intact disk) and B–E, since S1 and C2 both cover each node of old S
+(`Authority.Admitted` = A–E); `S2`, `M4`, `I2`, `V1` at B and C; `M3` at C
+(38 instances).
 
 **Runs.** (1) Every class over the eight seeds without a crash, for both
 triggers. (2) A crash at each of the 104 controller failpoints, for both
 triggers: control root crashed, attempt loaded under a new controller launch,
-run to `SERVING`. (3) A crash at each of the 74 participant failpoints, for
+run to `SERVING`. (3) A crash at each of the 76 participant failpoints, for
 both triggers. (4) A torn last record (file and directory entry synced, body
-torn) at the first step of each phase must fail closed. (5) `PARTNER` stays at
-`WAITING(partner-steps)`.
+torn) at the first step of each phase (`D1`, `C1`, `S1`, `L1`, `M1`, `I1`, `V1`)
+must fail closed. (5) Until the controller implements RC02b (`I6`–`I10`),
+`PARTNER` stays at `WAITING(partner-steps)`; the RC02b withdrawal of that hold
+in Takeover.md is not yet implemented, and `PARTNER` crash coverage is still
+owed.
 
 **Oracle at every run.** `CheckConcurrentHistory` passes on the whole trace
 (the owner read before the crash, an unavailable read at B at every restart and
 before serving, the successor's reads); exactly one D2 reservation, one I4
-activation, one simulated stop and one opening of service at B (and that only
+`Activate` call that coordination commits, one simulated stop and one opening of service at B (and that only
 with this attempt's activation in coordination); no participant persists one
 idempotency key twice; no lost history (a slot whose origin holds a durable
 COMMIT is committed in the cut, every other slot is `NO_EFFECT`, every slot
 appears once); at most one controller restart per injected crash and at most
 `Backoff.Retries` waits per run. Negatives that must be caught: a committed last
 slot missing after transfer (`published` and `replied`, oracle FAIL), the
-assume-rollback participant (repeated side effect flagged), and an I4 resend
-that activates without reading `activations/<volume>` (second activation
-flagged, attempt does not serve).
+assume-rollback participant (repeated side effect flagged), an I4 resend
+that calls `Activate` without reading `activations/<volume>` (exactly one
+blind resend: the second activation attempt is flagged and coordination
+refuses it), B opening service without this attempt's activation (flagged),
+and evidence whose participant answer is missing (never verifies).
+
+**Limits of the oracle.** The successor's view and the no-lost-history check
+are both derived from the harness's own RC11 selection over the survey, not
+from bytes the controller produced: the oracle shows the RC11 cut is right
+and that the controller opens service only after activation, but a
+controller completing `L2`/`M2` with a wrong cut digest would not be caught
+here. The workload's slots come from rotating origins but run one after
+another; no two origins have slots in flight at the same time.
 
 Decisions (each **decided 2026-12-12 under the owner's delegation; the owner
 may override**):
