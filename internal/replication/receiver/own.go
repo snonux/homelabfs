@@ -1,0 +1,191 @@
+package receiver
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// scanOwn advances the own-stream cursor over every frame appended since the
+// last scan. It tracks the open instance's checkpoint count and bytes for the
+// budget, and the latest valid checkpoint per foreign stream. Every top-level
+// NormalFrontier counts for the budget; only valid ones become evidence.
+func (r *Receiver) scanOwn(ctx context.Context) error {
+	instances := r.cfg.Own.Instances()
+	for {
+		data, ref, err := r.ownCursor.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		r.ownNext = ref.Sequence + 1
+		if idx := instanceOf(instances, ref.Sequence); idx != r.ownIndex {
+			r.ownIndex, r.ckFrames, r.ckBytes = idx, 0, 0
+		}
+		if ref.Kind != record.NormalFrontierKind {
+			continue
+		}
+		r.ckFrames++
+		r.ckBytes += int64(len(data))
+		r.noteCheckpoint(data)
+	}
+}
+
+func instanceOf(instances []segment.OriginInstance, sequence uint64) int {
+	for _, in := range instances {
+		if in.First <= sequence && sequence <= in.Last {
+			return in.Index
+		}
+	}
+	return -1
+}
+
+// noteCheckpoint records one own-stream checkpoint as the latest evidence for
+// its foreign stream when it passes the shape check and the stream is in v.
+func (r *Receiver) noteCheckpoint(data []byte) {
+	rec, err := record.DecodeNormal(data)
+	if err != nil || rec.Creator.Node != r.cfg.Self.Node {
+		return
+	}
+	f, err := ValidateCheckpoint(rec)
+	if err != nil || r.authorize(r.cfg.Self.Node, f.Stream) != nil {
+		return
+	}
+	c := r.state(f.Stream)
+	if c.ck != nil && c.ck.launch == rec.Creator && f.Durable < c.ck.through {
+		// Durable is monotone per launch: a decreasing frame is no evidence.
+		return
+	}
+	info := &checkpointInfo{data: bytes.Clone(data), through: f.Durable, launch: rec.Creator}
+	if f.Durable > 0 {
+		info.last = f.Sources[0].Last
+	}
+	c.ck = info
+}
+
+// Flush writes every pending checkpoint whose interval has elapsed. A
+// checkpoint over the per-instance budget is refused, writes nothing and stays
+// pending as CHECKPOINT_BLOCKED; ingest continues meanwhile.
+func (r *Receiver) Flush(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.scanOwn(ctx); err != nil {
+		return err
+	}
+	streams := make([]*copyState, 0, len(r.streams))
+	for _, c := range r.streams {
+		streams = append(streams, c)
+	}
+	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
+	now := r.cfg.Now()
+	for _, c := range streams {
+		due := (c.pending || c.zeroDue) && !c.lostLaunch && c.src != nil && c.err == nil
+		if !due || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
+			continue
+		}
+		if err := r.writeCheckpoint(ctx, c); err != nil {
+			return err
+		}
+		if !c.blocked {
+			c.lastWrite = now
+		}
+	}
+	return nil
+}
+
+func streamKey(s record.OriginStream) []byte {
+	var b []byte
+	for _, u := range []record.UUID{s.Origin, s.Journal} {
+		b = append(b, u[:]...)
+	}
+	return b
+}
+
+// writeCheckpoint appends one checkpoint for c into r's own stream, opening
+// the stream with OriginOpen first if r has never written it. The copy frames
+// through c.through are already synced (OriginSource syncs before Append
+// returns), and Own.Append syncs the checkpoint before it becomes the reply.
+func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState) error {
+	if r.ownNext == 1 {
+		if err := r.openOwn(ctx); err != nil {
+			return err
+		}
+	}
+	data, err := record.EncodeNormal(r.checkpointRecord(c))
+	if err != nil {
+		return err
+	}
+	if !r.budgetAllows(int64(len(data))) {
+		c.blocked = true
+		return nil
+	}
+	if _, err := r.cfg.Own.Append(ctx, data); err != nil {
+		return err
+	}
+	if err := r.scanOwn(ctx); err != nil {
+		return err
+	}
+	c.pending, c.zeroDue, c.blocked = false, false, false
+	c.zeroDone = c.zeroDone || c.through == 0
+	if c.state == StateLost {
+		c.state = StateOK
+	}
+	return nil
+}
+
+func (r *Receiver) openOwn(ctx context.Context) error {
+	maxBytes := r.cfg.OwnLimits.Instance.Bytes
+	if maxBytes == 0 {
+		maxBytes = 64 << 20
+	}
+	open := record.NormalRecord{Stream: r.cfg.OwnStream, Sequence: 1, Operation: operationID(r.cfg.OwnStream, 1), Creator: r.cfg.Self, Payload: record.OriginOpen{Segment: r.cfg.OwnStream.Journal, MaximumBytes: uint64(max(maxBytes, 1024))}}
+	data, err := record.EncodeNormal(open)
+	if err != nil {
+		return err
+	}
+	if _, err := r.cfg.Own.Append(ctx, data); err != nil {
+		return err
+	}
+	return r.scanOwn(ctx)
+}
+
+func (r *Receiver) checkpointRecord(c *copyState) record.NormalRecord {
+	f := record.NormalFrontier{Stream: c.stream, Received: c.through, Durable: c.through}
+	if c.through > 0 {
+		f.Sources = []record.SourceCoverage{{Stream: c.stream, Holder: r.cfg.Self, Through: c.through, Last: c.last}}
+	}
+	if r.cfg.Cuts != nil {
+		f.Selected, f.Installed, f.Checkpoint = normalizeCuts(r.cfg.Cuts(c.stream))
+	}
+	seq := r.ownNext
+	return record.NormalRecord{Stream: r.cfg.OwnStream, Sequence: seq, Operation: operationID(r.cfg.OwnStream, seq), Creator: r.cfg.Self, Observed: timestamp(r.cfg.Now()), Payload: f}
+}
+
+// budgetAllows reports whether a checkpoint of size bytes fits the open
+// instance's checkpoint ceiling. A frame that will roll into a new instance
+// meets a fresh budget.
+func (r *Receiver) budgetAllows(size int64) bool {
+	instances := r.cfg.Own.Instances()
+	frames, used := r.ckFrames, r.ckBytes
+	if n := len(instances); n > 0 {
+		open := instances[n-1]
+		segs, limitBytes := r.cfg.OwnLimits.Instance.Segments, r.cfg.OwnLimits.Instance.Bytes
+		if segs == 0 {
+			segs = 4096
+		}
+		if limitBytes == 0 {
+			limitBytes = 64 << 20
+		}
+		if open.Sealed || open.Last-open.First+1 >= uint64(segs) || size > limitBytes-open.Bytes {
+			frames, used = 0, 0
+		}
+	}
+	return frames+1 <= r.maxFrames && used+size <= r.maxBytes
+}
