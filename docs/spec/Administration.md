@@ -154,6 +154,26 @@ failed replay preserves resources and returns an error without a status socket.
 No replica source, lag estimate, remaining bytes or distributed recovery promise
 is fabricated when that subsystem is absent.
 
+## Transition status fields (RC02)
+
+Status: specification, task `ez4` (RC02), 2026-12-12. Decided under the
+owner's delegation; the owner may override. **Not emitted by admin 1.0.**
+RC09 builds these values in its `Status`; W1 adds them to `VolumeStatus` as
+additive fields when it wires the
+[transition controller](Takeover.md#crash-transition-controller-addendum-rc02).
+`state` keeps its `RECOVERING`/`SERVING`/`BLOCKED` vocabulary.
+
+| Field | JSON | Meaning |
+| --- | --- | --- |
+| `wait_reason` | string | Existing field. During a transition: the phase name (`DISCOVERED` … `INSTALLING`) while it runs, or the hold reason while held (for example `report:<launch>`, `close:<domain>`, `pair-rule`, `quarantined:<object>`). Empty when `SERVING` with no catch-up. |
+| `transition` | object or `null` | `attempt` (UUID), `phase`, `step` (step ID such as `S4`), `hold` (`""`, `WAITING`, `NEEDS_OPERATOR`, `QUARANTINED`). `null` when no transition holds the volume. |
+| `source_replica` | object or `null` | `node` and `incarnation` of the node whose bytes the current step is copying or verifying (a survey reporter, a materialization source, a catch-up sender). `null` when the step copies nothing. |
+| `bytes_remaining` | integer or `null` | Bytes the current step still needs to make durable at its destination, summed from verified frame sizes. `null` when any size is unknown; never 0 for unknown. A bound for the current step only, not a time estimate. |
+| `operator_needed` | boolean | `true` exactly when the hold is `NEEDS_OPERATOR` or `QUARANTINED`; then `wait_reason` names the action needed. |
+
+These are observations, not authority: no field opens a gate, and a client
+must not infer readiness from `bytes_remaining == 0`.
+
 ## Explicit test fault
 
 The optional version-1 configuration field `enable_test_hooks` defaults to

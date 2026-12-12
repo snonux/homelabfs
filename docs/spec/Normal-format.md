@@ -547,3 +547,42 @@ new own-stream instance exists (R13 rollover); `8r3` release reclaims only
 closed segments and does not lower an open instance's checkpoint count. So in every instance
 frames other than checkpoints can always use at least 3584 frames and 56 MiB,
 and are refused only at the hard cap.
+
+## Transition kinds 17 and 18 (RC02 addendum)
+
+Status: specification, task `ez4` (RC02), 2026-12-12. **Unimplemented**; RC12
+adds the codec with a hand-assembled golden vector. Decided 2026-12-12 under
+the owner's delegation; the owner may override. Use is defined by the
+[crash-transition controller](Takeover.md#crash-transition-controller-addendum-rc02).
+
+Both kinds are normal 3.1 `HFSNREC` kinds (minor 1), like kinds 14 and 15:
+existing 3.0 kinds, bytes and goldens are unchanged and a 3.0-only reader
+rejects them. Kind 16 is reserved for RC01. If a kind number is taken first
+when the codec lands, RC12 takes the next free numbers and updates this
+section. `NormalRef.Kind` widens to cover them.
+
+| Kind | Fields (declaration order is byte order) | Validation (`validateNormal`) |
+| ---: | --- | --- |
+| 17 `ForwardedReport` | `Transition uuid`; `Promise TransitionPromise`; `Original NormalRef`; `Frame bytes max=8384512` (the exact complete original frame, including its envelope and CRC) | `Original.Kind` is 12 (`OriginCloseReport`) or 15 (`LifetimeSeal`); the enclosed kind is checked before recursive decode, so a nested 17 is rejected; `Frame` decodes and validates fully under its own rules; its creator prefix equals `Original` (stream, sequence, creator, kind) and `SHA-256(Frame) == Original.SHA256`; for kind 12, `Promise` equals the enclosed report's `Promise`. The outer creator may be any admitted node (the normal rule creator node == stream origin applies to the outer frame only). |
+| 18 `TransitionManifest` | `Transition uuid`; `Trigger u8 enum=1:3` (SEQUENCER=1, PARTNER=2, COLD=3); `Predecessors []Hash min=1 max=32 sort`; `Successor Hash`; `Promise TransitionPromise`; `Reservation Hash` (SHA-256 of the exact etcd attempt value); `ReservationRevision u64 min=1`; `Sequencer, Partner Launch`; `Recoveries []NormalRef min=2 max=2 sort`; `Reports []NormalRef max=4096 sort`; `Fences []Hash max=4096 sort`; `Frontend uuid` | `Sequencer.Node != Partner.Node`; creator is `Sequencer` or `Partner`; `Successor` is not in `Predecessors`; `Promise.Transition == Transition`; each `Recoveries` ref has kind 10, one in a stream of `Sequencer` with that creator and one in a stream of `Partner` with that creator; `Reports` refs have kind 12, 15 or 17. |
+
+Graph rules (`VerifyNormalGraph`):
+
+- **`ForwardedReport`:** the enclosed frame stands for its `Original` ref, so a
+  graph that names `Original` resolves it through the forwarded bytes. The
+  enclosed creator is kept; the forwarder never becomes the report's creator.
+- **`TransitionManifest`:** the verifier gets the successor `NormalAuthority`
+  object (kind 1) as an **explicit input**, as for `LifetimeSeal`; a missing
+  input or a hash different from `Successor` fails as missing evidence. Its
+  sequencer and partner equal `Sequencer` and `Partner`, and every member's
+  epoch and term exceed those of every predecessor authority (also explicit
+  inputs); how they relate to `Promise` is RC01's rule. Both `Recoveries` refs resolve to
+  actual bytes and their typed `NormalRecovery` payloads are byte-equal, with
+  `Authority` equal to the successor and `Predecessors` hashing to
+  `Predecessors`. Every `Reports` ref resolves, and every report embedded in
+  the recovery's `Reports` equals the payload of one listed report (direct or
+  forwarded). The two manifest
+  frames at A and B carry byte-equal payloads.
+
+Passing these rules proves byte-graph consistency only, as for every other
+kind: not sync, not retention, not positive exclusion and not serving rights.
