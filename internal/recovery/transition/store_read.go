@@ -1,0 +1,129 @@
+package transition
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// read verifies one log directory in full: names exactly r1..rN, private
+// single-link files, every record decodes, the hash chain holds and the
+// log-level type rules hold. A missing attempts log is fs.ErrNotExist; a
+// missing volumes log is empty.
+func (s *Store) read(ctx context.Context, dir string, attempts bool) ([]Record, error) {
+	if _, err := s.backend.Stat(ctx, dir); errors.Is(err, fs.ErrNotExist) && !attempts {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	n, err := s.scan(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if attempts && n == 0 {
+		return nil, fmt.Errorf("%w: empty attempts log", ErrCorrupt)
+	}
+	out := make([]Record, 0, n)
+	var prev []byte
+	for i := uint64(1); i <= n; i++ {
+		raw, err := s.readFile(ctx, dir+"/"+recordName(i))
+		if err != nil {
+			return nil, err
+		}
+		r, err := Decode(raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkLink(r, i, prev, attempts); err != nil {
+			return nil, err
+		}
+		out, prev = append(out, r), raw
+	}
+	return out, nil
+}
+
+func (s *Store) checkLink(r Record, ordinal uint64, prev []byte, attempts bool) error {
+	if r.Cluster != s.cluster || r.Ordinal != ordinal {
+		return fmt.Errorf("%w: cluster or ordinal %d", ErrCorrupt, ordinal)
+	}
+	if prev != nil {
+		h := sha256.Sum256(prev)
+		if !bytes.Equal(r.Previous[:], h[:]) {
+			return fmt.Errorf("%w: hash chain at %d", ErrCorrupt, ordinal)
+		}
+	}
+	switch {
+	case attempts && (ordinal == 1) != (r.Type == TypeAttempt):
+		return fmt.Errorf("%w: ATTEMPT must be exactly ordinal 1", ErrCorrupt)
+	case attempts && r.Type == TypeIntent && r.Step == 0:
+		return fmt.Errorf("%w: volume intent in attempts log", ErrCorrupt)
+	case !attempts && !(r.Type == TypeIntent && r.Step == 0) && r.Type != TypeSuperseded:
+		return fmt.Errorf("%w: type %d in volumes log", ErrCorrupt, r.Type)
+	}
+	return nil
+}
+
+// scan counts record files and checks names, metadata and contiguity.
+func (s *Store) scan(ctx context.Context, dir string) (n uint64, retErr error) {
+	d, err := s.backend.OpenDir(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { retErr = errors.Join(retErr, d.Close()) }()
+	var high uint64
+	for {
+		entries, err := d.ReadDir(ctx, 64)
+		for _, e := range entries {
+			ord, ok := parseName(e.Name)
+			if !ok || e.Info.Mode != 0o600 || e.Info.Links != 1 || e.Info.Size > MaxRecordBytes {
+				return 0, fmt.Errorf("%w: file %q", ErrCorrupt, e.Name)
+			}
+			n++
+			high = max(high, ord)
+			if n > uint64(recordCap) {
+				return 0, fmt.Errorf("%w: more than %d records", ErrCorrupt, recordCap)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	if high != n {
+		return 0, fmt.Errorf("%w: hole in %s", ErrCorrupt, dir)
+	}
+	return n, nil
+}
+
+func (s *Store) readFile(ctx context.Context, name string) (_ []byte, retErr error) {
+	f, err := s.backend.Open(ctx, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	st, ok := f.(vfs.Statter)
+	if !ok {
+		return nil, errors.New("transition: backend lacks descriptor metadata")
+	}
+	info, err := st.Stat(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode != 0o600 || info.Links != 1 || info.Size < headerBytes+4 || info.Size > MaxRecordBytes {
+		return nil, fmt.Errorf("%w: %s metadata", ErrCorrupt, name)
+	}
+	b := make([]byte, info.Size)
+	if k, err := f.ReadAt(ctx, b, 0); k != len(b) {
+		return nil, errors.Join(io.ErrUnexpectedEOF, err)
+	}
+	return b, nil
+}

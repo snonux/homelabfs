@@ -1808,6 +1808,52 @@ close or exclusion exists, so RC01 must define what it lists at that point
 (RC04), retention and closure checkpoints (RC05), and G-08 (mounted cache
 domains). No model or runtime check was run for this addendum.
 
+### RC09 controller skeleton decisions
+
+Status: task `mz4` (RC09), 2026-12-12. `internal/recovery/transition`
+implements the controller record codec (pinned by hand-assembled golden
+vectors), the `attempts/` and `volumes/` logs on `vfs`, and a controller that
+runs the step list above against six phase-action interfaces (Discoverer,
+Closer, Surveyor, Selector, Materializer, Installer). No participant, etcd,
+broker or serving path is wired; `Status` is not emitted (W1). RC09 found
+these gaps in the addendum and decided them; each is **decided 2026-12-12
+under the owner's delegation; the owner may override.**
+
+- **Completion of a per-participant step.** No instance-less record marks it:
+  it is complete when every instance the action names at that moment has a
+  COMPLETE. A step whose action names no instance is vacuously complete and
+  writes nothing; after a restart the action is asked again.
+- **Decision steps with no listed evidence class.** `C4`, `S4`, `S5`, `L1` and
+  `L2` may complete with empty evidence (for example `S4` when no report is
+  missing), but only after the action's `Verify` accepts it. Every other step
+  needs at least one item, all of the classes in its table row (`D4` accepts
+  class 1 or 6 for the lost-RAM statement; `D5` class 2).
+- **Evidence check before COMPLETE.** The controller rejects evidence outside
+  the step's classes as an action defect (not a hold, not retried) and calls
+  `Verify` before writing COMPLETE. Fresh evidence that does not verify is
+  `WAITING(evidence:<ID>)`. Recorded evidence that no longer verifies after a
+  restart is `QUARANTINED(evidence:<ID>)`, because the step cannot be redone.
+- **Re-verification on resume.** A restarted controller re-verifies every
+  COMPLETE of the log, in log order, before it runs any step.
+- **Volume ownership.** `Create` writes the ATTEMPT record, then one volume
+  INTENT (`Attempt` = this attempt) per member. A member whose current owner is
+  live is refused unless the header lists the owner in `Supersedes`; then a
+  SUPERSEDED record naming the old attempt precedes the new INTENT. The owner
+  is the attempt of the last volume INTENT, unless that attempt's own log ends
+  in FINISHED or SUPERSEDED. A loaded attempt that finds a SUPERSEDED naming
+  it in a member's volume log writes SUPERSEDED in its own log and never acts.
+  `Load` completes a claim interrupted by a crash.
+- **D1 membership.** `D1`, like `D5`, compares the discovered members with the
+  header written at ordinal 1; any difference supersedes the attempt (the
+  caller starts a new attempt with the discovered closure).
+- **PARTNER hold record.** The `WAITING(partner-steps)` HOLD carries step `D2`
+  and no INTENT is written for `D2`.
+- **Log full.** The hold `NEEDS_OPERATOR(step-log-full)` is in memory only,
+  since its HOLD record would exceed the cap.
+- **Status.** A finished attempt reports `state` `SERVING` with phase
+  `SERVING` and step `V1`; a superseded attempt reports `transition` `null`
+  and `wait_reason` `superseded`.
+
 ## Promise persistence and positive domain close addendum (RC01)
 
 Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3
