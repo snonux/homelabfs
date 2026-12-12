@@ -86,7 +86,8 @@ func (r *Receiver) Flush(ctx context.Context) error {
 	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
 	now := r.cfg.Now()
 	for _, c := range streams {
-		due := (c.pending || c.zeroDue) && !c.lostLaunch && c.src != nil && c.err == nil
+		// A RESYNC copy whose base ref is unknown has no exact Last to name.
+		due := (c.pending || c.zeroDue) && !c.lostLaunch && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
 		if !due || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
 			continue
 		}

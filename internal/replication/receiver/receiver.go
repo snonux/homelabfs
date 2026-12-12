@@ -92,12 +92,6 @@ type Status struct {
 	Pending, Blocked bool
 }
 
-// ResyncApproval is the explicit checkpoint-resynchronization transition
-// (8r3) that alone may stage a pinned base for a stream whose prefix is gone.
-type ResyncApproval interface {
-	ApproveResync(record.OriginStream, record.Hash) error
-}
-
 // checkpointInfo is the latest valid checkpoint for one stream in r's stream.
 type checkpointInfo struct {
 	data    []byte
@@ -126,7 +120,11 @@ type copyState struct {
 // Receiver ingests exact foreign frames into replica-v3/ copies and keeps
 // their durable checkpoints in r's own stream. It is safe for concurrent use.
 type Receiver struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// resyncMu serializes the resync transition (resync.go); install also
+	// takes mu while it changes copies.
+	resyncMu  sync.Mutex
+	installed *installedRoot
 	cfg       Config
 	copies    replicaBackend
 	vol       record.NormalVolume
@@ -154,6 +152,10 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 		return nil, err
 	}
 	if err := r.scanOwn(ctx); err != nil {
+		return nil, err
+	}
+	// A corrupt root pointer fails closed: it is written atomically.
+	if r.installed, err = r.readPointer(ctx); err != nil {
 		return nil, err
 	}
 	found, err := r.discover(ctx)
@@ -295,13 +297,18 @@ func (r *Receiver) state(s record.OriginStream) *copyState {
 // a checkpoint claiming more than the copy holds is LOST coverage.
 func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 	var after *record.NormalRef
-	if c.ck != nil && c.ck.through > 0 {
+	base, superseded := r.resyncBase(c)
+	if superseded {
+		// The checkpoint names a frame at or below the RESYNC anchor's base:
+		// it is replaced by one at the anchored base, never LOST.
+		c.pending = true
+	} else if c.ck != nil && c.ck.through > base {
 		if _, err := c.src.Read(ctx, c.ck.last); err == nil {
 			after, c.through, c.last = &c.ck.last, c.ck.through, c.ck.last
 		} else {
 			c.state = StateLost
 		}
-	} else if c.ck != nil && c.ck.launch == r.cfg.Self {
+	} else if c.ck != nil && c.ck.through == 0 && c.ck.launch == r.cfg.Self {
 		c.zeroDone = true
 	}
 	advanced, err := r.scanCopy(ctx, c, after)
@@ -309,6 +316,9 @@ func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 		return err
 	}
 	switch {
+	case superseded:
+		// Writable only once the exact ref at through is known.
+		c.pending = c.last.Sequence == c.through
 	case c.state == StateLost:
 		c.lostLaunch = c.ck.launch == r.cfg.Self
 		c.pending = !c.lostLaunch
@@ -321,6 +331,31 @@ func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 		c.pending = advanced
 	}
 	return nil
+}
+
+// resyncBase starts a copy whose authoritative anchor is a RESYNC anchor at
+// its anchored base First-1, with the exact ref at First-1 taken from the
+// installed manifest the root pointer names (unknown when the pointer names
+// another checkpoint). It reports whether the latest checkpoint lies at or
+// below that base and is not exactly the base ref (superseded). RELEASE
+// anchors keep the R15 rules (RC20 adds their base awareness).
+func (r *Receiver) resyncBase(c *copyState) (uint64, bool) {
+	anchors := c.src.Anchors()
+	if len(anchors) == 0 || anchors[len(anchors)-1].Basis != segment.AnchorResync {
+		return 0, false
+	}
+	top := anchors[len(anchors)-1]
+	base := top.First - 1
+	c.through, c.last = base, record.NormalRef{}
+	if root := r.installed; root != nil && root.d == top.Checkpoint {
+		if sc, ok := root.cuts[c.stream]; ok && sc.Through == base && sc.Last != nil {
+			c.last = *sc.Last
+		}
+	}
+	if c.ck == nil || c.ck.through > base {
+		return base, false
+	}
+	return base, c.ck.through != base || c.ck.last != c.last || c.last.Sequence != base
 }
 
 // scanCopy walks the copy after the given exact ref and reports whether any

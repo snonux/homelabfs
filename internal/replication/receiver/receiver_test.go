@@ -540,36 +540,3 @@ func TestValidateCheckpointShape(t *testing.T) {
 		}
 	}
 }
-
-type approval struct{ ok bool }
-
-func (a approval) ApproveResync(record.OriginStream, record.Hash) error {
-	if !a.ok {
-		return errors.New("not approved")
-	}
-	return nil
-}
-
-func TestUnknownBaseGoesToGatedDestination(t *testing.T) {
-	l := newLab(t, segment.OriginLimits{})
-	ctx := context.Background()
-	f := newForeign(t, origins[0])
-	l.ingest(f.next())
-	base := []byte("pinned verified closure checkpoint")
-	if _, err := l.rcv.StageGatedBase(ctx, f.stream, base, nil); err == nil {
-		t.Fatal("ungated base accepted without a transition")
-	}
-	if _, err := l.rcv.StageGatedBase(ctx, f.stream, base, approval{}); err == nil {
-		t.Fatal("refused transition accepted")
-	}
-	name, err := l.rcv.StageGatedBase(ctx, f.stream, base, approval{ok: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(name, "replica-gated-v3/") {
-		t.Fatalf("gated base outside private destination: %s", name)
-	}
-	if st := l.rcv.Status(f.stream); st.Through != 1 || st.Pending != true {
-		t.Fatalf("gated base changed copy or coverage: %+v", st)
-	}
-}

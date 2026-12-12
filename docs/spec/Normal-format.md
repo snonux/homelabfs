@@ -572,8 +572,10 @@ and are refused only at the hard cap.
 
 Status: spec addendum, task `hz4` (RC05), 2026-12-12. Kinds 32/33 and the
 anchor file are implemented by RC18 (task `oz4`, `record/normal_retention*.go`,
-`segment/origin_source_anchor.go`); the closure checkpoint object and staging
-bodies are not (RC21, RC22). The
+`segment/origin_source_anchor.go`); the closure checkpoint object is
+implemented by RC22. RC21 implements the staging bodies as Go values
+(`receiver.StageRequest`/`StageChunk`); their `HFSNCTL` codec is not
+implemented. The
 reasons and the protocol are in
 [Checkpoints](Checkpoints.md#release-anchored-suffix-resync-and-closure-layout-rc05-addendum)
 (E1–E6). Each choice is **decided 2026-12-12 under the owner's delegation; the

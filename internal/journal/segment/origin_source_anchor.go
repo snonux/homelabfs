@@ -213,7 +213,12 @@ func (s *OriginSource) planLower(ctx context.Context, seals map[uint64]originSea
 		if err := p.boundary(run, p.anchors[j]); err != nil {
 			return 0, err
 		}
-		if err := laterRunComplete(run, lo, start, len(p.lower) > 0 || len(p.remnants) > 0); err != nil {
+		// A superseding resync install before any frame was ingested above
+		// the earlier anchor leaves one empty index directly below the new
+		// RESYNC anchor (Checkpoints.md E5, RC21); that segment never held an
+		// instance, so the ascending reclaim rule does not apply to it.
+		emptyResync := len(run) == 0 && j > 0 && p.anchors[j].Basis == AnchorResync && p.anchors[j].Index == lo+1
+		if err := laterRunComplete(run, lo, start, !emptyResync && (len(p.lower) > 0 || len(p.remnants) > 0)); err != nil {
 			return 0, err
 		}
 		// Instances are reclaimed ascending across all anchors, so only the

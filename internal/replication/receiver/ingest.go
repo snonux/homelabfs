@@ -2,7 +2,6 @@ package receiver
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -165,25 +164,4 @@ func (r *Receiver) Quarantined(ctx context.Context, s record.OriginStream) ([][]
 		out = append(out, b)
 	}
 	return out, nil
-}
-
-// StageGatedBase is the receiver side of the checkpoint-resynchronization
-// transition for a stream whose needed prefix no durable holder still has. It
-// writes the pinned base only into a private gated destination after the
-// explicit transition approves its exact hash. The base never enters the copy,
-// never advances Through, never counts as coverage and leaves the hole open;
-// installing it belongs to the transition (8r3). It returns the path.
-func (r *Receiver) StageGatedBase(ctx context.Context, s record.OriginStream, base []byte, approval ResyncApproval) (string, error) {
-	if err := r.authorize(r.cfg.Self.Node, s); err != nil {
-		return "", err
-	}
-	if approval == nil || len(base) == 0 {
-		return "", fmt.Errorf("receiver: gated base requires an explicit resynchronization transition")
-	}
-	if err := approval.ApproveResync(s, sha256.Sum256(base)); err != nil {
-		return "", fmt.Errorf("receiver: gated base refused: %w", err)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return preserve(ctx, r.cfg.Backend, gatedRoot+"/"+streamSuffix(s), "base", base)
 }
