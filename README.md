@@ -27,6 +27,7 @@ Last updated 2026-12-12.
   journal ledger, durable normal-node startup ordering, and the local daemon
   CLI. None of these grant cluster serving authority.
 - Task zy4 (R13, 2026-12-12, pre-zq3): `segment.OriginSource` rolls into sealed instances past the 4096-frame/64 MiB instance cap (up to 1024 instances), re-verifies every instance on restart and has a forward catch-up cursor that resumes after an exact `NormalRef`; Go tests only, no deletion/GC (8r3), not wired into serving.
+- Task ty4 (R07, 2026-12-12, pre-zq3): `internal/replication/memory` is the memory recipient M (A for a remote origin, B for owner-origin): it verifies installed authority/sequencer, role, predecessor/slot, dependencies and each phase's bindings, reserves Memory-pool credits before emitting PREPARED/CHOICE/RESULT `MemoryAcceptance` frames, and releases only on verified durable coverage or a protected transfer; RAM ledger only (G-10 persistence open), Go tests only, not wired to transport or serving.
 - **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
   (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
   (immutable credential capture, retained claims, bounded credits, view leases,
