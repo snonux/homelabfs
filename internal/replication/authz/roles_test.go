@@ -122,8 +122,13 @@ func dat(name string, sender, receiver record.Launch, build func(testing.TB) rec
 	}, ok}
 }
 
-// TestDataRoleKindIncarnationTable walks the live DATA kinds: grant and
-// selection from A to an origin, origin records to that origin's M.
+// TestDataRoleKindIncarnationTable walks the live (Live class) DATA kinds by
+// role and incarnation: a grant goes only from A to the origin it names, under
+// the installed authority; a selection only from A (B is refused); each
+// origin record only from its creator to that origin's M (A for O != A, B for
+// O = A). Every row is checked on both sides, and a stale B incarnation is
+// refused as receiver. Bulk historical forwarding is covered in
+// TestDataRules and TestHistoricalNeedsDeclaredForwarderAfterReady.
 func TestDataRoleKindIncarnationTable(t *testing.T) {
 	grantO := func(t testing.TB) record.NormalRecord { return grantRecord(t, authority(), nodeO) }
 	grantA := func(t testing.TB) record.NormalRecord { return grantRecord(t, authority(), nodeA) }
