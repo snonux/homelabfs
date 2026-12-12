@@ -294,8 +294,10 @@ func (o *Origin) BarrierStatus(id record.UUID) (BarrierStatus, bool) {
 	return b.status(), true
 }
 
-// WaitBarrier blocks until the barrier is done or uncertain. Cancelling ctx
-// only detaches the waiter.
+// WaitBarrier blocks until the barrier is done, uncertain, refused or
+// blocked. Uncertain returns ErrUncertain, refused ErrBarrierRefused wrapping
+// A's code, and blocked the origin's first gating error (a later Revoke or
+// uncertain sync never replaces it). Cancelling ctx only detaches the waiter.
 func (o *Origin) WaitBarrier(ctx context.Context, id record.UUID) (BarrierStatus, error) {
 	o.mu.Lock()
 	b := o.barriers[id]
