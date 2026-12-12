@@ -2,6 +2,7 @@ package simtest
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -102,4 +103,17 @@ func state(w *World, c *Call) origin.State { return w.Status(c).State }
 
 func write(name string, offset int64, data string) Intent {
 	return Intent{Kind: "write", Name: name, Offset: offset, Data: []byte(data)}
+}
+
+// requireRefusedBy requires exactly one refused message, with label, and
+// that the named side's authorizer refused it ("sender A", "receiver C").
+func requireRefusedBy(t *testing.T, w *World, label, side string) {
+	t.Helper()
+	if len(w.Bus.Rejected) != 1 {
+		t.Fatalf("rejected %v, want one %s refused by the %s", w.Bus.Rejected, label, side)
+	}
+	r := w.Bus.Rejected[0]
+	if r.Message.Label != label || !strings.HasPrefix(r.Err.Error(), side+":") {
+		t.Fatalf("%s refused with %v, want the %s", r.Message.Label, r.Err, side)
+	}
 }

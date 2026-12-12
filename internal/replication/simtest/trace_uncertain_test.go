@@ -1,7 +1,11 @@
 package simtest
 
 import (
+	"errors"
+	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -12,10 +16,16 @@ import (
 // Trace 5: O1 receives slot 1 and pauses before any durable choice; O2
 // cannot leap the hole however long A steps. O1's exact durable DECLINE
 // permits protected NO_EFFECT; its delayed PREPARED_ACCEPT and a redelivered
-// original grant cannot later COMMIT.
+// original grant cannot later COMMIT. On odd seeds they arrive inside the
+// window where O1 is Declined but SELECTED (NO_EFFECT) has not arrived yet;
+// on even seeds after the NO_EFFECT reply.
 func TestTraceHoleThenDecline(t *testing.T) {
 	each(t, func(t *testing.T, w *World) {
+		window := w.Seed%2 == 1
 		w.Bus.Fault(hold(to("PREPARED_ACCEPT", NodeC)))
+		if window {
+			w.Bus.Fault(hold(to("selected", NodeC)))
+		}
 		paused := w.Submit(NodeC, "paused", write("f", 0, "PP"))
 		w.RunUntil(func() bool { return w.A.granted(paused.ID) })
 		next := w.Submit(NodeD, "next", write("f", 2, "NN"))
@@ -27,25 +37,14 @@ func TestTraceHoleThenDecline(t *testing.T) {
 			t.Fatalf("hole leapt: last event %+v, O2 granted %v, O1 %v", last, w.A.granted(next.ID), state(w, paused))
 		}
 		w.History.Read("hole")
-		grant := w.grantFrame(paused)
 		w.History.Abort(paused)
 		if _, err := w.O[NodeC].Origin.Cancel(w.Ctx, paused.ID); err != nil {
 			t.Fatal(err)
 		}
 		w.Run()
-		w.Bus.ClearFaults()
-		w.Bus.Release(all)                              // the delayed PREPARED_ACCEPT
-		if err := w.O[NodeC].grant(grant); err != nil { // the delayed original grant
-			t.Fatal(err)
-		}
-		w.Run()
+		w.deliverLateCommitEvidence(t, paused, window)
 		if st := w.Status(paused); st.State != origin.Replied || !st.NoEffect {
 			t.Fatalf("paused origin %+v, want NO_EFFECT reply", st)
-		}
-		for _, f := range w.O[NodeC].Frames() {
-			if c, ok := f.(record.OriginChoice); ok && c.Choice == 1 {
-				t.Fatal("a COMMIT followed the durable DECLINE")
-			}
 		}
 		if got := content(w.History.Read("final"), w.File()); got != "abNN" {
 			t.Fatalf("final %q", got)
@@ -55,6 +54,32 @@ func TestTraceHoleThenDecline(t *testing.T) {
 		caught(t, w, "declined write visible", func(tr *sim.ConcurrentTrace) { setContent(tr, 1, w.File(), "PPNN") })
 		caught(t, w, "O2 visible across the hole", func(tr *sim.ConcurrentTrace) { setContent(tr, 0, w.File(), "abNN"); tr.Calls[0].AbortRequested = false })
 	})
+}
+
+// deliverLateCommitEvidence hands O1 its delayed PREPARED_ACCEPT and the
+// original grant again. In the window O1 must still be Declined afterwards;
+// SELECTED is released last. No COMMIT may ever follow the DECLINE.
+func (w *World) deliverLateCommitEvidence(t *testing.T, paused *Call, window bool) {
+	t.Helper()
+	if window && state(w, paused) != origin.Declined {
+		t.Fatalf("not in the Declined window: %v", state(w, paused))
+	}
+	w.Bus.ClearFaults()
+	w.Bus.Release(func(m *Message) bool { return m.Label == "PREPARED_ACCEPT" })
+	if err := w.O[NodeC].grant(w.grantFrame(paused)); err != nil {
+		t.Fatal(err)
+	}
+	w.Run()
+	if window && state(w, paused) != origin.Declined {
+		t.Fatalf("late evidence moved a Declined origin to %v", state(w, paused))
+	}
+	w.Bus.Release(all)
+	w.Run()
+	for _, f := range w.O[NodeC].Frames() {
+		if c, ok := f.(record.OriginChoice); ok && c.Choice == 1 {
+			t.Fatal("a COMMIT followed the durable DECLINE")
+		}
+	}
 }
 
 // grantFrame returns the exact grant A sent for a call.
@@ -139,11 +164,14 @@ func TestTraceLostReceiptsResend(t *testing.T) {
 	}
 }
 
-// A lost PUBLISHED leaves the client reply unknown: A already opened the
-// next grant and the effect is visible, but O defers REPLIED and nothing
-// re-announces a released slot (Machine.Resend has no slot left). The
-// history stays linearizable with that call pending.
-func TestTraceLostPublishedLeavesReplyUnknown(t *testing.T) {
+// Current behaviour, not a required outcome: a lost PUBLISHED leaves the
+// client reply unknown. A already opened the next grant and the effect is
+// visible, but O defers REPLIED and nothing re-announces a released slot
+// (Machine.Resend has no slot left). The spec allows PUBLISHED "replayed
+// after a reconnect"; that liveness gap is filed as a follow-up (R05/R19).
+// When a replay exists, this test must change to expect REPLIED. Safety
+// holds either way: the history is linearizable with the call pending.
+func TestTraceLostPublishedCurrentlyLeavesReplyUnknown(t *testing.T) {
 	each(t, func(t *testing.T, w *World) {
 		w.Bus.Fault(dropFirst(to("published", NodeC)))
 		c := w.Submit(NodeC, "lost", write("f", 0, "LL"))
@@ -195,11 +223,34 @@ func TestTraceDuplicatedMessages(t *testing.T) {
 		if len(w.Bus.Rejected) != 0 {
 			t.Fatalf("rejected %v", w.Bus.Rejected)
 		}
+		requireDuplicateRefusals(t, w)
 		linearizable(t, w)
 		caught(t, w, "duplicate applied twice", func(tr *sim.ConcurrentTrace) {
 			setContent(tr, 0, w.File(), content(tr.Reads[0].View, w.File())+"11")
 		})
 	})
+}
+
+// requireDuplicateRefusals requires every handler failure to be the
+// expected refusal of a copy: exactly one duplicate REQUEST per origin
+// refused EXISTS, and duplicate DURABLEs that arrive after A moved on
+// refused STALE. Any other failure means a duplicate broke something.
+func requireDuplicateRefusals(t *testing.T, w *World) {
+	t.Helper()
+	exists := map[string]int{}
+	for _, err := range w.Bus.Failed {
+		msg := err.Error()
+		switch {
+		case strings.HasPrefix(msg, "request ") && errors.Is(err, fsapi.Exists):
+			exists[msg[:len("request C->A")]]++
+		case strings.HasPrefix(msg, "durable ") && errors.Is(err, fsapi.Stale):
+		default:
+			t.Fatalf("unexpected duplicate failure: %v", err)
+		}
+	}
+	if len(exists) != 2 || exists["request C->A"] != 1 || exists["request D->A"] != 1 {
+		t.Fatalf("duplicate REQUEST refusals %v, want one per origin", exists)
+	}
 }
 
 // An origin restarts between phases (after COMMIT, before SELECTED). Its
@@ -225,9 +276,7 @@ func TestTraceOriginRestartBetweenPhases(t *testing.T) {
 		w.Bus.Release(all)
 		next := w.Submit(NodeD, "next", write("f", 2, "DD"))
 		w.Run()
-		if len(w.Bus.Rejected) == 0 {
-			t.Fatal("SELECTED for the old incarnation was accepted by the new lifetime")
-		}
+		requireRefusedBy(t, w, "selected", "receiver C")
 		if w.A.granted(next.ID) || state(w, c) == origin.Replied {
 			t.Fatal("a restart resolved the selected slot")
 		}

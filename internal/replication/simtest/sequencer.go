@@ -124,8 +124,10 @@ type Sequencer struct {
 	// OwnGrants holds grants A issued to itself (O = A); the owner-origin
 	// glue (owner.go) acts on them.
 	OwnGrants [][]byte
-	owner     *owner
-	early     map[record.NormalRef]parked
+	// Dones lists every barrier DONE A handed to its network (barrier.go).
+	Dones []BarrierDone
+	owner *owner
+	early map[record.NormalRef]parked
 }
 
 // parked is a DURABLE that overtook its DATA frame.
@@ -310,6 +312,8 @@ func (s *Sequencer) durable(from Node, d record.Durable) error {
 			return err
 		}
 		return s.Machine.Protect(s.w.Ctx, sequencer.Protected{Result: raw, ResultAccept: a.Ref, Sources: sources})
+	case record.NormalBarrier:
+		return s.barrier(raw, r.Operation, d)
 	}
 	return nil
 }
