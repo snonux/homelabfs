@@ -137,6 +137,7 @@ Last updated 2026-12-12.
   package boundaries; no node can serve cluster I/O yet.
 - **Replication message schemas (ny4/R01, spec only, 2026-12-12)**: every handshake phase now has a named message. The missing requests, replies and session facts become `HFSNCTL` control bodies on transport tag 22. A makes its grant frame durable asynchronously (G-13). Not implemented; R02 owns the codec.
 - **R12 async-delivery spec addendum (yy4, 2026-12-12, spec only)**: the stream creator owns and sends each delivery obligation, verified durable copies may forward, replicas keep `replica-v3/` copies, a `NormalFrontier` frame is the receiver checkpoint (kept out of the owed set so delivery settles, and capped at 512 frames / 8 MiB per own-stream instance so origin frames keep the rest; review rounds 1–2), and gaps, duplicates and lag vectors are defined ([addendum](docs/spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)); R13–R16 implement it.
+- **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3; needs two new 3.1 kinds, a follow-up to R02); not implemented.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
