@@ -118,6 +118,15 @@ Last updated 2026-12-12.
   and the guest clock agrees with the workstation's (695.661 s against
   695.791 s). Rocky is back on its stock kernel (PID 9454, new boot ID).
   zq3 acceptance is not complete.
+  **zq3-r32 is filled and under review; there is no GO for it yet**
+  ([filled plan](docs/lab/results/20261212-zq3-r32-filled-plan/README.md),
+  2026-12-12). Its candidate `349e7ec8…` is built from `main` `e3440e6`:
+  a new daemon (`b7b884b6…`) with by4's probe diagnostics, cy4's one probe
+  retry, qx4 and tx4's live family retirement; the guest kernel and the
+  exporter are reused byte for byte from r31. It is the first run planned
+  in live family mode (`LiveFamilies` 92): the signing watcher and Phase 8
+  stop the run rather than run legacy. The probe retry has never run in
+  the lab. Paul's GO decides five questions, listed in the filled plan.
 
 **Not implemented / open**
 

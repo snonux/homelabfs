@@ -1,0 +1,15 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== authorized_keys
+-rw-------. 1 root root system_u:object_r:ssh_home_t:s0 657 Dec 12 08:27 /root/.ssh/authorized_keys
+48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7  /root/.ssh/authorized_keys
+2
+== fingerprints
+3072 SHA256:rzvwz15PkOvKZWtqfwMuwoug+zNTSILwFnXpejrn/Zk paul@computer (RSA)
+256 SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc paul@zen (ED25519)
+2026-12-12 08:27:20.965528116 +0200 657
+== dir
+-rw-------. 1 root root  657 Dec 12 08:27 authorized_keys
+-rw-------. 1 root root  567 Nov 30 10:57 authorized_keys.bak-zen-20261206
+-rw-------. 1 root root 1129 Dec  6 10:54 authorized_keys.bak-zen2-20261206

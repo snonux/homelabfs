@@ -13,11 +13,17 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r31 rebuild for
-zq3-r31 (built 2026-12-11), manifest `b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291`
-(source and repository baseline `bf7cfd2`; see its
-[evidence](../../integration/artifacts/evidence/xz3-20261211-r31/README.md)).
-Only its guest kernel has new bytes (build ID `feefd6ba…`): 1y4's
+**The controller pins exactly one candidate:** the xz3 r32 rebuild for
+zq3-r32 (built 2026-12-12), manifest `349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9`
+(source and repository baseline `e3440e6`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261212-r32/README.md)).
+Only its CGO daemon has new bytes (`b7b884b6…`: qx4, by4's guest probe
+diagnostics, cy4's one probe retry, tx4's live families); the zq3 spec
+at `e3440e6` signs `LiveFamilies` 92, so zq3-r32 runs live family mode.
+Its guest kernel and exporter are the r31 rebuild's (`b30c2d27…`, source
+`bf7cfd2`, now superseded, ran in zq3-r31: T1 passed, T2 failed on
+R31-1), reused byte for byte. In the r31 rebuild only the guest kernel
+had new bytes (build ID `feefd6ba…`): 1y4's
 `kernel.config` gives it a one-shot tick (`NO_HZ_IDLE`,
 `HIGH_RES_TIMERS`; zq3-r30 R30-3), and rx4 and zx4 changed guest patches
 0003, 0004 and 0005 (an optional `LiveFamilies` bound that no zq3 spec

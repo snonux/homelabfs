@@ -36,8 +36,9 @@ def module(name):
 rk = module("rocky_kernel")
 REPOSITORY = Path(__file__).resolve().parents[3]
 PROBE = REPOSITORY / "internal/controlledruntime/probe/installed.py"
-# The admitted xz3 r31 rebuild for zq3-r31 (manifest b30c2d27..., built
-# 2026-12-11). Its kernel was rebuilt from 1y4's kernel.config (one-shot
+# The admitted xz3 r32 rebuild for zq3-r32 (manifest 349e7ec8..., built
+# 2026-12-12) reuses the r31 rebuild's kernel and modules byte for byte
+# (b30c2d27..., built 2026-12-11). That kernel was rebuilt from 1y4's kernel.config (one-shot
 # tick) and for rx4 and zx4 (patches 0003, 0004 and 0005; Fedora 45
 # binutils); its modules were
 # rebuilt with the new config and differ from the 3b349df5 ones, which were
@@ -45,7 +46,7 @@ PROBE = REPOSITORY / "internal/controlledruntime/probe/installed.py"
 # a3eac923, c9500232,
 # 21c49a55, 2c85b230, f21450ec, 1428d4db, r20, r19, r18, r17, r16, xd4, xc4,
 # 5a4, b94, r84 and y64 ones and to the w54 bytes of 89c928d5.
-REAL_PACKAGE = Path("/home/paul/tmp/claude/hfs-xz3-20261211-r31/package")
+REAL_PACKAGE = Path("/home/paul/tmp/claude/hfs-xz3-20261212-r32/package")
 RELEASE = "6.1.190-hfs-xz3"
 STOCK = "5.14.0-687.66.1.el9_8.x86_64"
 MID = "b26c0ac534534d7fb81b3e0698558bc3"
@@ -470,12 +471,13 @@ class PlanTests(Rig):
     @unittest.skipUnless((REAL_PACKAGE / "manifest.json").exists(), "candidate package absent")
     def test_real_candidate_package_plan(self):
         """Read-only: the pinned xz3 package yields the build IDs readelf reports."""
-        sha = "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291"
+        sha = "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9"
         with mock.patch.object(rk, "ADMITTED", {sha}):
             plan = json.loads(rk.build_plan(REAL_PACKAGE, sha, "zq3-r1",
                                             "/boot/vmlinuz-" + STOCK, 64 << 20))
         self.assertEqual(plan["kernel_release"], RELEASE)
-        # The r31 rebuild (1y4 changed kernel.config, rx4 and zx4 patches
+        # The r32 rebuild reuses the r31 kernel byte for byte. The r31
+        # rebuild (1y4 changed kernel.config, rx4 and zx4 patches
         # 0003, 0004 and 0005) gave vmlinux a new build ID (feefd6ba; before
         # it 3b349df5's d121fed2 for dt4, bu4, bt4, ct4 and sv4,
         # f4669d5f's 162a8334 for 8r4, kt4/et4 and at4,

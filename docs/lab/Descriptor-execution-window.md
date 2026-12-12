@@ -296,6 +296,12 @@ Go test files changed in the packages the test binary links, so the test
 binary is now `f4def3d3…`, and the cross-built daemon is still `26d1f3a7…`.
 The helper `ac0c3bbb…` again differs only in DWARF; stripped it is still
 `7872b1b4…`.
+The r32 rebuild for zq3-r32 (`349e7ec8…`, 2026-12-12) rebuilt them from
+`e3440e6` (exit 0, five `toolchain.sha256` lines). qx4, by4, cy4 and tx4
+changed packages the test binary links, so the test binary is now
+`0d59d871…` and the cross-built daemon equals the new candidate daemon
+`b7b884b6…`. The helper `5fc9aff8…` again differs only in DWARF; stripped
+it is still `7872b1b4…`.
 Two things follow for the next fill (dv4). `toolchain.sha256` now has five
 lines (the cross wrapper, `go`, `clang`, `ld.lld` and `capture.json`), or
 six when the archive is still there, so the next fill's record maker must
