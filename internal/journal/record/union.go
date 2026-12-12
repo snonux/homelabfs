@@ -192,9 +192,7 @@ func (w *wire) intent(v reflect.Value) {
 	w.value(v.Field(2), "max=256,sort")
 	if w.err == nil && w.unselected {
 		// A control Request carries the claim before A selects afterimages.
-		if v.Field(2).Len() != 0 {
-			w.bad("request selected metadata")
-		}
+		w.err = validateUnselectedIntent(v.Interface().(Intent))
 		return
 	}
 	if w.err == nil {
