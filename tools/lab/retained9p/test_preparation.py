@@ -448,7 +448,8 @@ class PreparationTests(unittest.TestCase):
             for changes in [{"acceptance": True}, {"publication": {}},
                             {"uncertain_children": [123]}, {"syscall_success": False},
                             {"event": "reply"}, {"action": "release"},
-                            {"payload_retained": False}, {"payload_released": True}]:
+                            {"payload_retained": False}, {"payload_released": True},
+                            {"root_close_errors": [{"domain": 0, "error": "PermissionError", "errno": 13}]}]:
                 path.write_text(json.dumps(events[0]) + "\n" + json.dumps({**events[1], **changes}) + "\n")
                 with self.subTest(changes=changes), self.assertRaises(controller.Refused):
                     controller.check_terminal(path, "sync")

@@ -12,7 +12,7 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-11.
+Last updated 2026-12-12.
 
 **Implemented and under test**
 
@@ -40,6 +40,16 @@ Last updated 2026-12-11.
   covered by Go tests only: the zq3-r30 candidate's daemon (`26d1f3a7…`)
   carries it and ran T1–T4 in zq3-r30, but that run's record did not
   look for this path in the evidence.
+  Host and guest-tool fix after zq3-r31 (task by4, R31-1, 2026-12-12): a
+  failed guest phase probe now carries its exit status and last stderr line
+  in its error, and its refused cell records the named class
+  `GUEST_PROBE:<reason>` instead of `UNCLASSIFIED:*fmt.wrapError`; the probe
+  retries an unstable `admission_v1` double read up to three times (new
+  probe pin `a9854c20…`, was `c824b183…`); `guest.py` writes its terminal
+  even when a root close raises and records the error. The failure still
+  fences the admission permanently (task cy4 waits for Paul's decision).
+  Covered by Go and Python tests only; the kernel harness and the lab have
+  not run it.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
@@ -72,8 +82,9 @@ Last updated 2026-12-11.
   `HIGH_RES_TIMERS`), which computes jiffies from the clock (task 1y4). No
   guest deadline is unsafe at the measured rates
   ([audit](tools/integration/linux9p/README.md#the-test-kernel-computes-jiffies-from-the-clock-1y4-zq3-r30-r30-3)).
-  **zq3-r31 has Paul's GO (2026-12-11 21:19 UTC) and is planned to run
-  on 2026-12-12; it has not run yet** ([filled plan](docs/lab/results/20261211-zq3-r31-filled-plan/README.md),
+  **zq3-r31 had Paul's GO (2026-12-11 21:19 UTC) and ran on 2026-12-12;
+  its run record is not in the repository yet (its ALL-scope recall
+  failed on a guest phase probe, R31-1, see above)** ([filled plan](docs/lab/results/20261211-zq3-r31-filled-plan/README.md),
   2026-12-11; [run-day update](docs/lab/results/20261211-zq3-r31-filled-plan/README.md#run-day-update)).
   The GO confirmed both proposed rules, extended the memory rule to the
   swap-skip path, and asks for a fresh review of the run-day update
@@ -97,9 +108,8 @@ Last updated 2026-12-11.
   package boundaries; no node can serve cluster I/O yet.
 - **zq3 matrix completion**: T6–T11 and T8 have not run on the current
   zq3-r30 candidate or its successor (T1–T4 passed in zq3-r30); T5 needs
-  re-planning. The zq3-r31 fill plans them; it has Paul's GO, its
-  run-day update waits for its review, and the run is planned for
-  2026-12-12.
+  re-planning. The zq3-r31 fill planned them; the run on 2026-12-12
+  ended at its ALL-scope recall (R31-1) and its record is pending.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for legacy mode's view-family rows in the controller's

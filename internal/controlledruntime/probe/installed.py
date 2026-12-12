@@ -1,6 +1,6 @@
 # Read-only installed-byte/boot probe. Executed with python3 -I through the
 # pinned SSH channel; no caller arguments, shell expansion or mutable output file.
-import hashlib, json, os, pathlib, struct, sys, signal
+import hashlib, json, os, pathlib, struct, sys, signal, time
 signal.alarm(8)
 phase_only = sys.argv[1:] == ["phase"]
 if sys.argv[1:] not in ([], ["phase"]):
@@ -66,11 +66,27 @@ for name in names:
     if set(module) != {'path', 'sha256', 'build_id'} or (not phase_only and file_hash(module['path']) != module['sha256']) or build_id('/sys/module/' + name + '/notes/.note.gnu.build-id') != module['build_id']:
         raise ValueError('loaded module mismatch')
     modules[name] = module['build_id']
-boot = read('/proc/sys/kernel/random/boot_id', 64).decode('ascii').strip()
-admission_raw = read('/sys/kernel/homelabfs/admission_v1', 131072)
-admission = json.loads(admission_raw)
-# Repeat the complete observations to reject a concurrent boot/module/inventory
-# transition; module/session lifetime guarantees are independently mandatory.
-if boot != read('/proc/sys/kernel/random/boot_id', 64).decode('ascii').strip() or admission_raw != read('/sys/kernel/homelabfs/admission_v1', 131072) or names != sorted(line.split()[0] for line in read('/proc/modules', 65536).decode('ascii').splitlines()):
+def boot_id():
+    return read('/proc/sys/kernel/random/boot_id', 64).decode('ascii').strip()
+
+def stable_observation():
+    # Repeat the complete observations to reject a concurrent boot/module/inventory
+    # transition; module/session lifetime guarantees are independently mandatory.
+    # A changed boot ID or module inventory fails at once. Only admission_v1 may
+    # differ between the reads (both domains of an ALL-scope recall rewrite it at
+    # nearly the same time), so the whole observation is retried, bounded far
+    # inside the alarm above, before refusing.
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.05)
+        boot = boot_id()
+        admission_raw = read('/sys/kernel/homelabfs/admission_v1', 131072)
+        if boot != boot_id() or names != sorted(line.split()[0] for line in read('/proc/modules', 65536).decode('ascii').splitlines()):
+            raise ValueError('unstable observation')
+        if admission_raw == read('/sys/kernel/homelabfs/admission_v1', 131072):
+            return boot, admission_raw
     raise ValueError('unstable observation')
+
+boot, admission_raw = stable_observation()
+admission = json.loads(admission_raw)
 __import__('sys').stdout.write(json.dumps({'version':'homelabfs-installed-observation/1', 'manifest_hash':hashlib.sha256(manifest_raw).hexdigest(), 'boot_id':boot, 'kernel_build_id':kernel['build_id'], 'modules':modules, 'abi':manifest['abi'], 'admission':admission}, separators=(',', ':'), sort_keys=True))

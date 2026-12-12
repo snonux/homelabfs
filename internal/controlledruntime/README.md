@@ -184,6 +184,24 @@ verified host/key copies during each probe. Each process has a ten-second bound,
 256KiB output bound, and no shell interpolation of configured guest bytes.
 No observation command has been run against a lab guest by this implementation.
 
+A failed probe run (task by4, zq3-r31 R31-1) returns a
+`guestbridge.GuestProbeError`. Its text carries the exit status and the last
+non-blank stderr line (only the last 4KiB of stderr is kept; the excerpt is at
+most 256 bytes, with bytes outside printable ASCII, `"` and `\` written as
+`\xNN`). Its closed reason is `UNSTABLE` (exit 1 after `unstable observation`),
+`REFUSED` (any other exit-1 refusal: kernel, module, manifest or bound),
+`SSH` (exit 255), `TIMEOUT` (the probe's own bounded context ended), `EXIT`
+(any other status or a signal) or `START` (ssh could not start). The refused
+cell records it as class `GUEST_PROBE:<reason>`. The failure still fences the
+admission permanently, exactly as before; every later cell is `UNAVAILABLE`.
+
+The probe double-reads boot ID, admission record and module inventory. A
+changed boot ID or module inventory fails at once. Only a changed
+`admission_v1` (both domains of an ALL-scope recall rewrite it at nearly the
+same time) retries the whole observation, at most three attempts 50 ms apart,
+before `unstable observation`; kernel and module identity mismatches never
+retry. The output format is unchanged.
+
 Initial admission measures the actual Linux `boot_id`, running kernel GNU build
 ID, complete loaded-module inventory and each module's running build ID. It
 hashes the real installed kernel/module files and matches the operator-pinned

@@ -889,10 +889,15 @@ func retryableExecuteError(e error) bool {
 	return errors.Is(e, fsapi.WouldBlock) || errors.Is(e, fsapi.NoSpace)
 }
 
-// blockedErrorClass returns a bounded, content-free error class: the semantic
-// fsapi errno name when one is wrapped, otherwise the Go error type. Error text
-// is never stored because it may echo request bytes and is unbounded.
+// blockedErrorClass returns a bounded, content-free error class from a closed
+// set: GUEST_PROBE:<reason> for a failed guest phase probe (checked first, so a
+// wrapped errno cannot hide why the admission fenced), the semantic fsapi errno
+// name when one is wrapped, otherwise the Go error type. Error text is never
+// stored because it may echo request bytes and is unbounded.
 func blockedErrorClass(e error) string {
+	if class, ok := guestProbeClass(e); ok {
+		return class
+	}
 	var code fsapi.Errno
 	if errors.As(e, &code) {
 		return code.Error()

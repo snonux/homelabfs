@@ -48,10 +48,11 @@ TRUSTED_UID = 0
 # this is its source address; the pre-migration alias is deliberately not
 # accepted (fail closed rather than one key valid from two routes).
 OBSERVER_FROM = "10.20.0.133"
-# internal/controlledruntime/probe/installed.py, unchanged since source e0cca0c
-# of the pinned xz3 candidate: the runtime embeds and sends exactly these bytes,
-# and observer.py admits only that command.
-PROBE_SHA256 = "c824b183288fb7b1c9e550aad785c147446748d1a6aa39ded613cc621dfcc321"
+# internal/controlledruntime/probe/installed.py as changed by by4 (bounded retry
+# of an unstable admission_v1 double read; it was c824b183… from source e0cca0c
+# of the pinned xz3 candidate until then): the runtime embeds and sends exactly
+# these bytes, and observer.py admits only that command.
+PROBE_SHA256 = "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8"
 STAGED_OBSERVER, STAGED_PROBE = "observer.py", "installed-probe.py"
 RECEIPT, REMOVED = "observer-key.json", "observer-key-removed.json"
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")

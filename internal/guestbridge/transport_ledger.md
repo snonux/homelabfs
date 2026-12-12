@@ -89,9 +89,14 @@ Rbridge ERROR to the guest) instead of WouldBlock, so the guest's FETCH fails at
 once rather than retrying AGAIN until its 30 s deadline. A successful Execute
 whose bytes cannot be framed is blocked the same way with class
 `RESPONSE_EMPTY`, `RESPONSE_TOO_LARGE` or `FRAME_ENCODE`; no cell stays
-`executing` without a reply. The row records `BlockedError`, the semantic fsapi
-errno name (for example `PERMISSION`), one of those response classes or
-`UNCLASSIFIED:<Go type>`, bounded to 96 bytes and never the error text. The field is omitted for every other phase, so older rows and
+`executing` without a reply. The row records `BlockedError` from a closed set:
+`GUEST_PROBE:<reason>` when the controlled runtime's guest phase probe failed
+(reason `UNSTABLE`, `REFUSED`, `SSH`, `TIMEOUT`, `EXIT` or `START`, any other
+value recorded as `OTHER`; checked before the errno so a wrapped errno cannot
+hide it; task by4, zq3-r31 R31-1), the semantic fsapi errno name (for example
+`PERMISSION`), one of those response classes or `UNCLASSIFIED:<Go type>`,
+bounded to 96 bytes and never the error text. A transport failure record uses
+the same class. The field is omitted for every other phase, so older rows and
 non-blocked rows keep their exact bytes, and a legacy blocked row without it
 still validates. Readers built before the field existed decode rows strictly
 and refuse only rows that carry it (blocked cells, which are never restorable).

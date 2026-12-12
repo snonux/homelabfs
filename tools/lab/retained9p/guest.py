@@ -1316,19 +1316,40 @@ def main():
              errno=getattr(failure, "errno", None))
     finally:
         signal.alarm(0)
-        for fd in roots:
+        close_errors = close_roots(roots)
+        terminal(kind, step, success, p, close_errors)
+    return 0 if success and not p.children and not close_errors else 1
+
+
+def close_roots(roots):
+    """Close every root descriptor; return one record per close that raised.
+
+    A close on a blocked mount can raise (zq3-r31: EACCES) after the kernel
+    already released the descriptor. Raising here would lose the terminal line,
+    so each error is recorded for the terminal instead and the remaining roots
+    are still closed.
+    """
+    errors = []
+    for domain, fd in enumerate(roots):
+        try:
             os.close(fd)
-        terminal(kind, step, success, p)
-    return 0 if success and not p.children else 1
+        except OSError as failure:
+            errors.append({"domain": domain, "error": type(failure).__name__,
+                           "errno": failure.errno})
+    return errors
 
 
-def terminal(kind, step, success, p):
+def terminal(kind, step, success, p, close_errors=()):
     """A case success retains its payload; only a release success removes it.
 
     A step terminal also names its step; its syscall_success means the step ran
     to completion and recorded its observation, whatever errno the kernel gave.
+    root_close_errors appears only when a root close raised; the controller
+    refuses such a terminal, so a lost close is never accepted silently.
     """
     fields = {"step": step} if kind == "step" else {}
+    if close_errors:
+        fields["root_close_errors"] = list(close_errors)
     emit("terminal", action=kind if kind in {"release", "step"} else "case",
          syscall_success=success, payload_retained=success and kind == "case",
          payload_released=success and kind == "release",

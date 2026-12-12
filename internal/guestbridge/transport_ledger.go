@@ -86,7 +86,8 @@ type ProtectedTransportCell struct {
 	Command      *Command
 	Native       Native
 	JobPhase     string
-	// BlockedError is the error class (fsapi errno name or UNCLASSIFIED:<type>)
+	// BlockedError is the error class (GUEST_PROBE:<reason>, fsapi errno name,
+	// a response class or UNCLASSIFIED:<type>; see transport_ledger.md)
 	// that left JobPhase "blocked". It is omitted otherwise, so rows written
 	// before it existed and rows of non-blocked cells keep their exact bytes.
 	BlockedError   string `json:",omitempty"`
