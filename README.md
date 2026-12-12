@@ -51,6 +51,10 @@ Last updated 2026-12-12.
   Covered by Go and Python tests (reviewed); the kernel harness sweep
   passes with it (22 passed, 2 skipped) but no harness provokes a probe
   failure, and the lab has not run it.
+  Task dy4 closed by4's review test gaps (tests and comments only): the
+  stderr excerpt bound off the escape grid, one large stderr write, a
+  really expired probe context (TIMEOUT) and a successful guest case whose
+  root close raises; five surviving mutants are now killed.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a

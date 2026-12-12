@@ -275,6 +275,42 @@ class AdmissionTests(AlarmTestCase):
         self.assertEqual(len(fake.opened), 2)
         self.assert_all_closed(fake)
 
+    def test_successful_case_fails_when_root_close_raises(self):
+        """A case that ran to completion still exits non-zero when a root
+        close raised, and its terminal records the close error."""
+        fake = AlarmingOpen(trigger=lambda path: False, redirect=self.redirect)
+        refused = []
+
+        def close(fd):
+            REAL_CLOSE(fd)
+            if not refused:
+                refused.append(fd)
+                raise PermissionError(errno.EACCES, "Permission denied")
+
+        done = types.SimpleNamespace(children=set())
+        with mock.patch.object(guest, "run_case", return_value=done):
+            code, events = self.run_main(fake, close)
+        self.assertEqual(code, 1)
+        self.assertNotIn("failure", [event["event"] for event in events])
+        terminal = events[-1]
+        self.assertEqual((terminal["event"], terminal["syscall_success"], terminal["payload_retained"]),
+                         ("terminal", True, True))
+        self.assertEqual(terminal["root_close_errors"],
+                         [{"domain": 0, "error": "PermissionError", "errno": errno.EACCES}])
+        self.assertEqual(len(fake.opened), 2)
+        self.assert_all_closed(fake)
+
+    def test_successful_case_without_close_errors_exits_zero(self):
+        """Negative: the same successful case with clean closes exits 0."""
+        fake = AlarmingOpen(trigger=lambda path: False, redirect=self.redirect)
+        done = types.SimpleNamespace(children=set())
+        with mock.patch.object(guest, "run_case", return_value=done):
+            code, events = self.run_main(fake, REAL_CLOSE)
+        self.assertEqual(code, 0)
+        self.assertEqual((events[-1]["event"], events[-1]["syscall_success"]), ("terminal", True))
+        self.assertNotIn("root_close_errors", events[-1])
+        self.assert_all_closed(fake)
+
     def test_terminal_without_close_errors_keeps_its_fields(self):
         """A terminal whose roots all closed carries exactly the prior fields."""
         printed = io.StringIO()

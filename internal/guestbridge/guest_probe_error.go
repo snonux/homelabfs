@@ -8,11 +8,13 @@ import (
 // Closed reasons of a failed guest phase probe. They are the only values
 // GuestProbeError's class can carry; anything else is recorded as OTHER.
 const (
-	// GuestProbeUnstable: the probe exited 1 after "unstable observation" (its
-	// bounded double reads never agreed).
+	// GuestProbeUnstable: the probe exited 1 after "unstable observation": the
+	// boot ID, module inventory or admission_v1 changed between its double
+	// reads (a boot ID or inventory change at once, admission_v1 only after
+	// three attempts).
 	GuestProbeUnstable = "UNSTABLE"
 	// GuestProbeRefused: the probe exited 1 for any other refusal (kernel,
-	// module, boot or manifest mismatch, bound, shape).
+	// module, manifest, bound or shape mismatch).
 	GuestProbeRefused = "REFUSED"
 	// GuestProbeSSH: ssh exited 255 (connection, authentication or a remote
 	// exit by signal).
