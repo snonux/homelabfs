@@ -152,7 +152,8 @@ func validArtifact(a ArtifactRef) bool {
 		return false
 	}
 	for _, c := range []byte(a.Name) {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+		// Names are [a-z0-9-] only (Normal-format.md closure checkpoint object).
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
 			return false
 		}
 	}
