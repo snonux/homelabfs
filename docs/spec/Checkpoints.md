@@ -169,30 +169,61 @@ instance index and sequence, the SHA-256 of the last released instance's seal
 file, the hash of the frame at N and its **basis**: the `SourceRelease` ref
 (release) or the closure checkpoint digest plus policy ref (resync install,
 E5). Anchors are immutable, never unlinked by trim, and strictly increase in
-index; the highest valid anchor is authoritative.
+index; the highest valid anchor is authoritative. A release whose whole range
+lies below an existing anchor writes no new anchor (see "Reclaiming below a
+RESYNC anchor").
 
 **Anchored suffix.** This replaces "contiguous from sequence 1" everywhere a v3
 stream or copy is opened. With no anchor file a stream is contiguous from
-sequence 1 and instance 0, exactly as today. With an anchor at index k and first
-sequence f, the opener requires instances k.. contiguous with frames f.. and
-re-verifies every retained frame and seal as before. Below k it accepts any
-**leading** subset of the released instances still present (ordered unlink can
-leave a tail of them after a crash); each present one must still match its seal,
-and a present seal for the instance ending at f-1 must hash to the anchor's
-previous-seal value. An interior gap below k, any gap at or above k, a second
-anchor that does not increase, any anchor without a verifiable basis, or an
-unknown file name fails closed, as an unanchored gap still does. A cursor starts
-at f (or resumes after an exact ref at or above f). A `SourceRelease` basis in
+sequence 1 and instance 0, exactly as today. Otherwise the anchors, in index
+order k_1 < … < k_m, split the instance indexes into segments: segment 0 is
+[0, k_1), segment i is [k_i, k_{i+1}), and the top segment [k_m, …) begins at the
+authoritative anchor with first sequence f_m. The opener requires:
+
+1. **Top segment.** Instances k_m.. contiguous with frames f_m.., every frame and
+   seal re-verified as before; the last instance may be open.
+2. **Lower segments.** In each lower segment the present instances form one run
+   that ends at the segment's last index and may miss only instances at the
+   segment's start (ordered unlink removes ascending); the run may be empty.
+   Every present instance is sealed and matches its seal, and frames are
+   contiguous within the run, starting at 1 in segment 0 or at f_i in segment i.
+3. **Boundary at a RELEASE anchor** k_{i+1}: if instance k_{i+1}-1 is present, its
+   seal hashes to the anchor's previous-seal value and its last frame is
+   f_{i+1}-1, and the frame at f_{i+1}-1 hashes to the anchor's last-hash.
+4. **Boundary at a RESYNC anchor** k_{i+1}: the lower run, if nonempty, ends
+   strictly below f_{i+1}-1 (no contiguity to f_{i+1} is required; the gap is
+   covered by the anchor's closure checkpoint) and its last instance is sealed.
+
+Any other gap, a present but unsealed instance outside the top segment, a
+second anchor that does not increase in index and first sequence, any anchor
+without a verifiable basis, or an unknown file name fails closed, as an
+unanchored gap still does. A cursor starts at f_m (or resumes after an exact
+ref at or above f_m); lower runs are never streamed as part of the suffix. A `SourceRelease` basis in
 the same stream must be present in the retained suffix; a foreign basis (copy
 release, resync) is checked by the caller against the basis stream or manifest.
 
-**Trim order (RC20).** Fresh lease (E4) held throughout → durable release frame
-→ discharge check → `reclaim-<uuid>` intent naming the anchor and the instance
-list → anchor file and directory sync → unlink frames and seal of the lowest
-released instance, directory sync, then the next instance, ascending. A crash at
-any point leaves either no anchor (nothing unlinked) or an anchor plus a leading
-subset of released instances, which the opener accepts. A stale reclaim intent is
-evidence, never permission.
+**Trim order (RC20).** Fresh lease (E4) → durable release frame → discharge
+check → `reclaim-<uuid>` intent naming the anchor and the instance list → anchor
+file and directory sync → unlink frames and seal of the lowest released
+instance, directory sync, then the next instance, ascending → drop the lease. If
+the discharge check fails (an `INCREMENTAL` replica has not yet discharged the
+release frame), the trim **aborts and drops the lease at once**, so an offline
+replica never keeps membership, recovery or checkpoint transitions excluded. A
+retry acquires a fresh lease; when that grant still admits the same `Through`
+under the same checkpoint it reuses the newest durable `SourceRelease` for that
+(stream, `Through`, checkpoint) instead of writing a new frame, so retries
+converge on one release frame that replicas can discharge. A crash at any point
+leaves either no anchor (nothing unlinked) or an anchor plus a run of released
+instances missing only from its start, which the opener accepts. A stale
+reclaim intent is evidence, never permission.
+
+**Reclaiming below a RESYNC anchor.** After a resync install (E5) the instances
+below the RESYNC anchor are r's old copy, sealed at install. r may release them
+with an ordinary `SourceRelease` (N = the last frame of that run, a seal end) and
+the same trim order without the anchor step: the RESYNC anchor already lets the
+opener accept any run missing from its start (rule 2). The E1 bounds still apply;
+the anchor's closure checkpoint covers the run because its `Through` for s is at
+least f-1.
 
 ### E3. Replica policy record, persisted across promotions
 
@@ -203,12 +234,31 @@ The checkpoint-resynchronization transition of
 REPLICA floor is its current-lifetime checkpoint `Through+1` per stream, or 1
 with no checkpoint) and `BASELINE_REQUIRED` (the floor is the frozen per-stream
 suffix start listed in the frame, which equals the pinned closure checkpoint's
-`Sources[s].Through+1`). Each frame names its predecessor frame and a strictly
-increasing policy serial, the reason (`OPERATOR`, `CAPACITY_POLICY`,
-`ADDED_REPLICA`, `RESYNC_COMPLETE`) and an approval digest. `BASELINE_REQUIRED`
+`Sources[s].Through+1`). Each frame names its predecessor frame, a policy
+serial, the reason (`OPERATOR`, `CAPACITY_POLICY`, `ADDED_REPLICA`,
+`RESYNC_COMPLETE`, `REASSERT`) and an approval digest. Every reason except
+`REASSERT` raises the serial by one; `REASSERT` (promotion, below) keeps the
+serial and every policy field of its predecessor. `BASELINE_REQUIRED`
 needs an operator approval or a configured capacity policy whose digest is in
 the installed policy snapshot; there is none by default, so retention pressure
 throttles admission rather than drops history.
+
+**Added replica.** The membership transition that adds r to R(v) runs under
+the MEMBERSHIP exclusion of the lease (E4), so no release can interleave. In it A
+checks, for every stream s of v, whether s's creator has a durable
+`SourceRelease` for its own stream (its anchor is above 1). A decides from its
+own verified copies: a creator unlinks only after every `INCREMENTAL` replica,
+A included, has discharged its release frame, so any release that unlinked
+anything is in A's copy. If A is itself not `INCREMENTAL` or lacks a current
+checkpoint for some s, A takes the `ADDED_REPLICA` path below. If none has, r enters
+`INCREMENTAL` with no policy frame and is owed every stream from sequence 1; its
+REPLICA floor of 1 then blocks every later release until r catches up. If any
+has, the same transition writes `BASELINE_REQUIRED` with reason `ADDED_REPLICA`
+naming the newest published closure checkpoint (no extra approval: adding the
+replica is the approved act), and r is not counted in R(v) for delivery or
+install until that frame is durable. r then enters through E5. This keeps D9's
+RELEASED invariant: an `INCREMENTAL` replica never needs a frame its creator has
+released.
 
 Safety does not depend on finding the newest frame: under `BASELINE_REQUIRED`
 the floor is the frozen suffix start, and after `RESYNC_COMPLETE` the floor is
@@ -225,7 +275,7 @@ releases anything or accepts a new policy request, it re-asserts every latest
 policy in its own stream, naming the old frame as predecessor and keeping the
 serial. Until that re-assertion is durable, the REPLICA category is `UNKNOWN`
 for that volume. Emergency mode keeps its own retention rules; this record does
-not reinterpret E2 namespaces.
+not reinterpret the emergency (v1/E2) namespaces.
 
 ### E4. All-origin retention grant categories
 
@@ -300,9 +350,13 @@ is idempotent and stateless.
 
 **Install.** In `INSTALLING`, r (1) copies the verified baseline into fresh empty
 private gated roots, as `apply.Resume` does, (2) for each stream s in the
-manifest whose copy at r holds fewer than `Through` frames, writes an anchor at
-the next free instance index with first sequence `Through+1` and basis (D,
-policy ref), leaving older copy frames as an anchored-off prefix, (3) atomically
+manifest whose copy at r holds t < `Through` frames: if the copy's last instance
+j is open and nonempty, writes its seal `x<j>.seal` over frames already there
+and syncs the directory (a seal of a short instance uses the same 80-byte
+layout); then writes a RESYNC anchor at the next free index (j+1, or 0 when
+the copy holds no frames) with first sequence `Through+1` and basis (D,
+policy ref), and syncs the directory. The old frames stay as a sealed lower run
+(opener rule 4) that r may later reclaim ("Reclaiming below a RESYNC anchor"), (3) atomically
 publishes the new root pointer with ordered syncs. A crash before (3) leaves the
 old state and the complete stage; (2) is idempotent because anchors are
 immutable and checked against D. Then `REPLAYING` ingests from each anchor
@@ -332,7 +386,7 @@ exact object payload, like the authority hash. Fields, in byte order:
 | `Decisions []NormalRef` | Transaction refs; empty until `8w3` |
 | `Baseline ArtifactRef` | `Name string, Length u64, SHA256 Hash, ChunkSize u32, ChunkRoot Hash` |
 | `Catalog, Payload, Ledgers Hash` | Digests inside the baseline: catalog, payload set, claim/ID/home/handle ledgers |
-| `Archive []ArtifactRef` | Archived source instances, one per (stream, instance range) |
+| `Archive []ArchiveRef` | `Stream OriginStream, FirstIndex, LastIndex u64, First, Last u64, Artifact ArtifactRef`: one per (stream, contiguous instance range) the archive holds, `First..Last` the frame sequences, ranges of one stream disjoint and ascending; sort by (stream, `FirstIndex`) |
 | `Pins []RetentionPin` | `Category u16 enum=1:11, Stream OriginStream, From u64, Holder *Launch, Reference Hash`; protected obligations kept outside the baseline |
 | `Policies []NormalRef` | Latest `ReplicaPolicy` per (volume, replica) |
 | `Evidence bytes max=65536` | External authority evidence |
@@ -354,23 +408,37 @@ outside origin W, oracle = `sim.CheckConcurrentHistory`.
 1. Run a workload through W and A until v's streams roll at least three
    instances each; publish closure checkpoint D1 at K1.
 2. Partition r. Continue the workload two more instances. Publish D2 at K2.
-3. Check: no holder can release past r's floor (r is `INCREMENTAL`); a trim
-   attempt is refused with blocker `REPLICA`.
-4. Operator approves `BASELINE_REQUIRED` for r naming D2. Trim at A, W and B to
-   D2's cuts; check the anchors, that r's lag reads RESYNC, and that a second
-   replica left `INCREMENTAL` and offline would read UNAVAILABLE cause OFFLINE
-   and still block the trim.
-5. Reconnect r. For every staging boundary (after `INTENT`, after `manifest`,
+3. Check: every (r, s) lag entry reads BEHIND (A, B and W are up, so D9 finds
+   a holder for each need); no holder can release past r's floor (r is
+   `INCREMENTAL`); a trim attempt at A, B and W aborts with blocker `REPLICA`
+   and drops its lease (a concurrent membership change is not excluded).
+4. OFFLINE case: hold Bulk DATA of W's stream from W to A and B for a few
+   frames, so only W holds W's frames n..m; reconnect r with n beyond r's copy,
+   then partition W. Check (r, W's stream) reads UNAVAILABLE cause OFFLINE,
+   other streams stay BEHIND or catch up, and a trim at A and B still aborts
+   with `REPLICA`. Heal W and the held DATA; partition r again.
+5. Operator approves `BASELINE_REQUIRED` for r naming D2. Trim at A, W and B to
+   the last sealed instance at or below each stream's D2 cut; check the
+   anchors, the opener after each trim crash, and that r's lag reads RESYNC.
+6. Reconnect r. For every staging boundary (after `INTENT`, after `manifest`,
    after each chunk's tmp write, link and directory sync, after `STAGED`, after
-   each anchor and before and after the root pointer): crash r with data
+   each old-copy seal, after each RESYNC anchor and before and after the root
+   pointer): crash r with data
    Lose/Keep/Tear, restart, and resume. Repeat with a holder crash mid-chunk and
    a corrupted final chunk (expects `STAGING_BLOCKED`, preserved).
-6. Check after each restart: no partial stage visible to reads; no chunk
-   re-fetched that was final and valid; lag never `CURRENT` before replay.
-7. Finish `REPLAYING`; check r's installed state equals the oracle at the
-   newest K, every copy opens anchored, and A writes `RESYNC_COMPLETE`.
-8. Promote a new A mid-step 5 (second seed): the new A re-asserts the policy
-   before any release; staging continues against D2.
+7. Check after each restart: no partial stage visible to reads; no chunk
+   re-fetched that was final and valid; lag never `CURRENT` before replay;
+   every copy of r reopens (old run sealed below its RESYNC anchor, rule 4).
+8. Finish `REPLAYING`; check r's installed state equals the oracle at the
+   newest K, every copy opens anchored, and A writes `RESYNC_COMPLETE`. Then r
+   releases its old runs below the RESYNC anchors, crashing at each unlink; each
+   copy still reopens and no new anchor is written.
+9. Promote a new A mid-step 6 (second seed): the new A re-asserts the policy
+   (`REASSERT`, same serial) before any release; staging continues against D2.
+10. Add a fourth replica q after step 5: check the membership transition
+    writes `BASELINE_REQUIRED` reason `ADDED_REPLICA` and q enters by staging,
+    never as `INCREMENTAL`; in a second seed add q before any release and check
+    it enters `INCREMENTAL` and blocks the next trim until it catches up.
 
 **D05: slow async disk, full queue, exhausted reserve (RC19).**
 

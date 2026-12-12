@@ -588,12 +588,18 @@ checkpoint digest), then SHA-256 of the preceding 314 bytes. For RESYNC,
 previous-seal is unused and must be zero; the discriminant, not the value, marks
 the absence. The file and its directory are synced before the first unlink
 (RELEASE) or before the first suffix frame is ingested (RESYNC). Anchors are
-written exclusively and never replaced; a later anchor has a higher index.
+written exclusively and never replaced; a later anchor has a higher index and a
+higher first sequence. The opener rules (segments between anchors, RELEASE and
+RESYNC boundaries) are in
+[Checkpoints E2](Checkpoints.md#e2-source-release-record-and-stream-anchor).
+Before a RESYNC anchor, the copy's open nonempty last instance is sealed with the
+ordinary 80-byte seal even though it is not full; this install-time seal is the
+only seal of a short instance and is checked like any other.
 
 **Closure checkpoint object.** `HFSNOBJ` version 3.0, object kind 2, same
 length/CRC envelope as the authority object. The payload is the E6 field list in
-order, with `VolumeCut`, `SourceCut`, `SlotMapping`, `ArtifactRef` and
-`RetentionPin` encoded as their listed fields; `Name` is 1–64 bytes of
+order, with `VolumeCut`, `SourceCut`, `SlotMapping`, `ArtifactRef`, `ArchiveRef`
+and `RetentionPin` encoded as their listed fields; `Name` is 1–64 bytes of
 `[a-z0-9-]`; `ChunkSize` is 4,194,304; `ChunkRoot` is SHA-256 of the
 concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload.
 
