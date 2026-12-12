@@ -1,0 +1,79 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Transaction ID : 78
+Begin time     : Fri 11 Dec 2026 12:55:17 AM EET
+Packages Altered:
+    Install       kernel-5.14.0-741.33.1.el9_9.x86_64                 @baseos
+    Install       kernel-core-5.14.0-741.33.1.el9_9.x86_64            @baseos
+    Install       kernel-modules-5.14.0-741.33.1.el9_9.x86_64         @baseos
+    Install       kernel-modules-core-5.14.0-741.33.1.el9_9.x86_64    @baseos
+    Install       kernel-devel-5.14.0-741.33.1.el9_9.x86_64           @appstream
+    Upgrade       cups-libs-1:2.3.3op2-42.el9_9.x86_64                @baseos
+    Upgraded      cups-libs-1:2.3.3op2-39.el9_8.x86_64                @@System
+    Upgrade       glibc-2.34-290.el9_9.2.x86_64                       @baseos
+    Upgraded      glibc-2.34-290.el9_9.x86_64                         @@System
+    Upgrade       glibc-all-langpacks-2.34-290.el9_9.2.x86_64         @baseos
+    Upgraded      glibc-all-langpacks-2.34-290.el9_9.x86_64           @@System
+    Upgrade       glibc-common-2.34-290.el9_9.2.x86_64                @baseos
+    Upgraded      glibc-common-2.34-290.el9_9.x86_64                  @@System
+    Upgrade       glibc-gconv-extra-2.34-290.el9_9.2.x86_64           @baseos
+    Upgraded      glibc-gconv-extra-2.34-290.el9_9.x86_64             @@System
+    Upgrade       kernel-tools-5.14.0-741.33.1.el9_9.x86_64           @baseos
+    Upgraded      kernel-tools-5.14.0-741.32.1.el9_9.x86_64           @@System
+    Upgrade       kernel-tools-libs-5.14.0-741.33.1.el9_9.x86_64      @baseos
+    Upgraded      kernel-tools-libs-5.14.0-741.32.1.el9_9.x86_64      @@System
+    Upgrade       openssl-1:3.5.10-1.el9_9.x86_64                     @baseos
+    Upgraded      openssl-1:3.5.9-1.el9_9.x86_64                      @@System
+    Upgrade       openssl-libs-1:3.5.10-1.el9_9.x86_64                @baseos
+    Upgraded      openssl-libs-1:3.5.9-1.el9_9.x86_64                 @@System
+    Upgrade       python3-rpm-4.16.1.3-45.el9_9.x86_64                @baseos
+    Upgraded      python3-rpm-4.16.1.3-43.el9_9.x86_64                @@System
+    Upgrade       rpm-4.16.1.3-45.el9_9.x86_64                        @baseos
+    Upgraded      rpm-4.16.1.3-43.el9_9.x86_64                        @@System
+    Upgrade       rpm-build-libs-4.16.1.3-45.el9_9.x86_64             @baseos
+    Upgraded      rpm-build-libs-4.16.1.3-43.el9_9.x86_64             @@System
+    Upgrade       rpm-libs-4.16.1.3-45.el9_9.x86_64                   @baseos
+    Upgraded      rpm-libs-4.16.1.3-43.el9_9.x86_64                   @@System
+    Upgrade       rpm-plugin-audit-4.16.1.3-45.el9_9.x86_64           @baseos
+    Upgraded      rpm-plugin-audit-4.16.1.3-43.el9_9.x86_64           @@System
+    Upgrade       rpm-plugin-selinux-4.16.1.3-45.el9_9.x86_64         @baseos
+    Upgraded      rpm-plugin-selinux-4.16.1.3-43.el9_9.x86_64         @@System
+    Upgrade       rpm-sign-4.16.1.3-45.el9_9.x86_64                   @baseos
+    Upgraded      rpm-sign-4.16.1.3-43.el9_9.x86_64                   @@System
+    Upgrade       rpm-sign-libs-4.16.1.3-45.el9_9.x86_64              @baseos
+    Upgraded      rpm-sign-libs-4.16.1.3-43.el9_9.x86_64              @@System
+    Upgrade       glibc-devel-2.34-290.el9_9.2.x86_64                 @appstream
+    Upgraded      glibc-devel-2.34-290.el9_9.x86_64                   @@System
+    Upgrade       glibc-headers-2.34-290.el9_9.2.x86_64               @appstream
+    Upgraded      glibc-headers-2.34-290.el9_9.x86_64                 @@System
+    Upgrade       kernel-headers-5.14.0-741.33.1.el9_9.x86_64         @appstream
+    Upgraded      kernel-headers-5.14.0-741.32.1.el9_9.x86_64         @@System
+    Upgrade       openssl-devel-1:3.5.10-1.el9_9.x86_64               @appstream
+    Upgraded      openssl-devel-1:3.5.9-1.el9_9.x86_64                @@System
+    Upgrade       rpm-build-4.16.1.3-45.el9_9.x86_64                  @appstream
+    Upgraded      rpm-build-4.16.1.3-43.el9_9.x86_64                  @@System
+    Upgrade       rpm-devel-4.16.1.3-45.el9_9.x86_64                  @appstream
+    Upgraded      rpm-devel-4.16.1.3-43.el9_9.x86_64                  @@System
+    Upgrade       rpm-plugin-systemd-inhibit-4.16.1.3-45.el9_9.x86_64 @appstream
+    Upgraded      rpm-plugin-systemd-inhibit-4.16.1.3-43.el9_9.x86_64 @@System
+    Upgrade       glibc-static-2.34-290.el9_9.2.x86_64                @crb
+    Upgraded      glibc-static-2.34-290.el9_9.x86_64                  @@System
+    Reason Change kernel-5.14.0-741.29.1.el9_9.x86_64                 @baseos
+    Removed       kernel-5.14.0-741.28.1.el9_9.x86_64                 @@System
+    Reason Change kernel-core-5.14.0-741.29.1.el9_9.x86_64            @baseos
+    Removed       kernel-core-5.14.0-741.28.1.el9_9.x86_64            @@System
+    Reason Change kernel-devel-5.14.0-741.29.1.el9_9.x86_64           @appstream
+    Removed       kernel-devel-5.14.0-741.28.1.el9_9.x86_64           @@System
+    Reason Change kernel-modules-5.14.0-741.29.1.el9_9.x86_64         @baseos
+    Removed       kernel-modules-5.14.0-741.28.1.el9_9.x86_64         @@System
+    Reason Change kernel-modules-core-5.14.0-741.29.1.el9_9.x86_64    @baseos
+    Removed       kernel-modules-core-5.14.0-741.28.1.el9_9.x86_64    @@System
+== needs-restarting
+No core libraries or services have been updated since boot-up.
+Reboot should not be necessary.
+rc=0
+== systemd
+running
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+  0 bdc47857cc9f461bbbd62d2bc866929d Sat 2026-12-12 08:28:35 EET Sat 2026-12-12 12:05:38 EET

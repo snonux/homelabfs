@@ -1045,6 +1045,17 @@ must also:
   observations in
   [internal/runtimeprep/README.md](../../internal/runtimeprep/README.md#live-mode-in-the-lab-what-the-first-run-must-observe-vv4-s6).
 
+**zq3-r32 fill** (2026-12-12,
+[filled plan](results/20261212-zq3-r32-filled-plan/README.md)): under
+review, **no GO yet**. It carries out the list above: candidate
+`349e7ec8…` from `e3440e6` (new daemon `b7b884b6…` with by4, cy4, qx4
+and tx4; kernel and exporter reused), Phase 1a with ids 26 and 27,
+Rocky's facts taken anew (PID 9454), the R31-4 LSM pattern, and live
+family mode with its observations (the view ledger copies the sheet
+already archives). The tick-rate and clock lines stay, as the brief for
+this fill asked. Paul's GO decides the helper-refusal rule, GO condition
+3 on both Phase 0b paths, live mode, the candidate and a run-day review.
+
 Mid-release failure (T1-T5): the guest consumes the retention record before
 its first unlink. If an unlink or the deadline then fails, part of the payload
 can remain, `released-CASE.json` exists and the controller stays at
