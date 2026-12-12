@@ -561,9 +561,20 @@ rejects them. Kind 16 is reserved for RC01. If a kind number is taken first
 when the codec lands, RC12 takes the next free numbers and updates this
 section. `NormalRef.Kind` widens to cover them.
 
+**Size bound of kind 17.** The outer frame is at most 8,388,608 bytes. Its
+fixed overhead is the 24-byte envelope, the 4-byte CRC, the 172-byte creator
+prefix, `Transition` (16), `Original` (178: stream 104, sequence 8, creator 32,
+kind 2, hash 32) and the 4-byte length of `Frame`, 398 bytes in all, so
+`Frame` is at most 8,388,210 bytes. A kind-17 frame carries no promise for
+this reason; the controller checks the enclosed report's own promise against
+the attempt (step `S1`). A report frame larger than 8,388,210 bytes cannot be
+forwarded: step `S2` holds `NEEDS_OPERATOR(report-too-large:<launch>)` and
+the report stays only at its reporter. Writers of kinds 12 and 15 should keep
+reports below this bound; RC04/RC12 may split oversized reports later.
+
 | Kind | Fields (declaration order is byte order) | Validation (`validateNormal`) |
 | ---: | --- | --- |
-| 17 `ForwardedReport` | `Transition uuid`; `Promise TransitionPromise`; `Original NormalRef`; `Frame bytes max=8384512` (the exact complete original frame, including its envelope and CRC) | `Original.Kind` is 12 (`OriginCloseReport`) or 15 (`LifetimeSeal`); the enclosed kind is checked before recursive decode, so a nested 17 is rejected; `Frame` decodes and validates fully under its own rules; its creator prefix equals `Original` (stream, sequence, creator, kind) and `SHA-256(Frame) == Original.SHA256`; for kind 12, `Promise` equals the enclosed report's `Promise`. The outer creator may be any admitted node (the normal rule creator node == stream origin applies to the outer frame only). |
+| 17 `ForwardedReport` | `Transition uuid`; `Original NormalRef`; `Frame bytes max=8388210` (the exact complete original frame, including its envelope and CRC) | `Original.Kind` is 12 (`OriginCloseReport`) or 15 (`LifetimeSeal`); the enclosed envelope kind is checked against it before recursive decode, so a nested 17 is rejected; `Frame` decodes and validates fully under its own rules; its creator prefix equals `Original` in stream, sequence and creator, its envelope kind equals `Original.Kind`, and `SHA-256(Frame) == Original.SHA256`. The outer creator may be any admitted node (the normal rule creator node == stream origin applies to the outer frame only). |
 | 18 `TransitionManifest` | `Transition uuid`; `Trigger u8 enum=1:3` (SEQUENCER=1, PARTNER=2, COLD=3); `Predecessors []Hash min=1 max=32 sort`; `Successor Hash`; `Promise TransitionPromise`; `Reservation Hash` (SHA-256 of the exact etcd attempt value); `ReservationRevision u64 min=1`; `Sequencer, Partner Launch`; `Recoveries []NormalRef min=2 max=2 sort`; `Reports []NormalRef max=4096 sort`; `Fences []Hash max=4096 sort`; `Frontend uuid` | `Sequencer.Node != Partner.Node`; creator is `Sequencer` or `Partner`; `Successor` is not in `Predecessors`; `Promise.Transition == Transition`; each `Recoveries` ref has kind 10, one in a stream of `Sequencer` with that creator and one in a stream of `Partner` with that creator; `Reports` refs have kind 12, 15 or 17. |
 
 Graph rules (`VerifyNormalGraph`):
