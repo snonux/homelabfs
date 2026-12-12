@@ -104,3 +104,50 @@ func TestExpectationsBoundedByAuthority(t *testing.T) {
 		t.Fatal("expectation for a node still in S lost")
 	}
 }
+
+// A node promoted to A by a new authority loses its explicit expectation (A is
+// bound by the authority). When a later authority demotes it again it is
+// denied until ExpectIncarnation installs its lifetime afresh: the old
+// expectation never revives.
+func TestDemotedNodeNeedsFreshExpectation(t *testing.T) {
+	demotionNeedsFreshExpectation(t, func(a *record.NormalAuthority) { a.Sequencer = nodeC })
+}
+
+// TestDemotedPartnerNeedsFreshExpectation is the B-promotion variant. It
+// kills mutant M6, an Install that keeps the expectation of a node that
+// became B.
+func TestDemotedPartnerNeedsFreshExpectation(t *testing.T) {
+	demotionNeedsFreshExpectation(t, func(a *record.NormalAuthority) { a.OwnerPartner = nodeC })
+}
+
+func demotionNeedsFreshExpectation(t *testing.T, promote func(*record.NormalAuthority)) {
+	t.Helper()
+	a := installedFor(t, nodeO)
+	promoted := authority()
+	promoted.ManifestVersion = 2
+	promote(&promoted)
+	if err := a.Install(promoted); err != nil {
+		t.Fatal(err)
+	}
+	if a.Permitted(nodeC) == 0 {
+		t.Fatal("promoted C has no roles under the authority that binds it")
+	}
+	demoted := authority()
+	demoted.ManifestVersion = 3
+	if err := a.Install(demoted); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := a.Expected(nodeC.Node); ok || a.Permitted(nodeC) != 0 {
+		t.Fatalf("demoted C kept its pre-promotion expectation %v", got)
+	}
+	d, _ := a.Advertise()
+	if err := a.Negotiate(ident(nodeC), id(0xd0), d); err == nil {
+		t.Fatal("demoted C negotiated without a fresh expectation")
+	}
+	if err := a.ExpectIncarnation(nodeC); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Negotiate(ident(nodeC), id(0xd0), d); err != nil {
+		t.Fatalf("freshly installed C refused: %v", err)
+	}
+}
