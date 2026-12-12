@@ -27,6 +27,7 @@ Last updated 2026-12-12.
   journal ledger, durable normal-node startup ordering, and the local daemon
   CLI. None of these grant cluster serving authority.
 - Task zy4 (R13, 2026-12-12, pre-zq3): `segment.OriginSource` rolls into sealed instances past the 4096-frame/64 MiB instance cap (up to 1024 instances), re-verifies every instance on restart and has a forward catch-up cursor that resumes after an exact `NormalRef`; Go tests only, no deletion/GC (8r3), not wired into serving.
+- Task 0z4 (R14, 2026-12-12, pre-zq3): `internal/replication/delivery.Derive` is a pure derivation of per-replica async delivery obligations (creator-owned, through each stream's owed tail excluding trailing checkpoints), holes, duplicates, conflicts and CURRENT/BEHIND/HOLE/UNKNOWN/CONFLICT/LOST lag vectors with the CHECKPOINT_BLOCKED cause from durable frames, persisted receiver checkpoints and R; RAM receipts never discharge; Go tests only, no sender/receiver (R15/R16) and not wired into serving.
 - **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
   (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
   (immutable credential capture, retained claims, bounded credits, view leases,
@@ -70,6 +71,14 @@ Last updated 2026-12-12.
   Covered by Go tests (review round 1 found a timing-doc error, fixed);
   the kernel harness sweep passes with it (22 passed, 2 skipped); no lab
   run has exercised it.
+- **Replication evidence verifier (task qy4, R04, 2026-12-12)**:
+  `internal/replication/verify` implements `logicalview.Verifier` for
+  Candidate, Selection (grant + O durable COMMIT/fragment + distinct M's
+  COMMIT_ACCEPT; NO_EFFECT only from a durable DECLINE) and Publication
+  (protected result + RESULT_ACCEPT, empty domains only until G-08); each
+  check covers one slot and trusts the last verified selected cut, so older
+  frames are not needed (1100-slot chain tested); unit tests only, not wired
+  into fsservice or the daemon.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
@@ -133,10 +142,12 @@ Last updated 2026-12-12.
 
 - **The distributed filesystem core**: replication, multi-origin commit
   ordering, fencing, read coherence and crash failover are specified but not
-  implemented. `internal/replication` and `internal/recovery` are reserved
-  package boundaries; no node can serve cluster I/O yet.
+  implemented. `internal/replication` holds only the pure delivery-obligation
+  derivation (`delivery`, R14) and `internal/recovery` is a reserved package
+  boundary; no node can serve cluster I/O yet.
 - **Replication message schemas (ny4/R01, spec only, 2026-12-12)**: every handshake phase now has a named message. The missing requests, replies and session facts become `HFSNCTL` control bodies on transport tag 22. A makes its grant frame durable asynchronously (G-13). The codec exists since oy4/R02 (2026-12-12): `EncodeControl`/`DecodeControl` for all ten kinds with a Python-built literal vector, tag 22 and the runtime greeting in `transport/normal_codec.go`; no Endpoint, role or runtime uses them yet.
 - **R12 async-delivery spec addendum (yy4, 2026-12-12, spec only)**: the stream creator owns and sends each delivery obligation, verified durable copies may forward, replicas keep `replica-v3/` copies, a `NormalFrontier` frame is the receiver checkpoint (kept out of the owed set so delivery settles, and capped at 512 frames / 8 MiB per own-stream instance so origin frames keep the rest; review rounds 1–2), and gaps, duplicates and lag vectors are defined ([addendum](docs/spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)); R13–R16 implement it.
+- **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3; needs two new 3.1 kinds, a follow-up to R02); not implemented.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
@@ -251,9 +262,10 @@ simulation backends, `internal/cluster` validates static membership, placement
 and node lifetimes, `internal/transactions` validates commit decisions against
 the journal ledger, and `internal/normalnode` owns durable normal-node startup
 ordering with the `internal/normalpublic` wire codec; none of them grant
-serving authority. `internal/replication` and `internal/recovery` are reserved
-package boundaries: the distributed replication, commit, fencing and failover
-protocol is not implemented. The host side of the retained-9p guest bridge
+serving authority. `internal/replication/delivery` derives async delivery
+obligations and lag from durable evidence (R14, pure, not wired into serving);
+`internal/recovery` is a reserved package boundary. The distributed
+replication, commit, fencing and failover protocol is not implemented. The host side of the retained-9p guest bridge
 lives in `internal/guestbridge`, `internal/viewcontrol`, `internal/controlledruntime`,
 `internal/logicalview` and `internal/retained9plab`; the guest
 side is the five-patch Linux 6.1.190 series under
