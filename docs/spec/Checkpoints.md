@@ -109,14 +109,11 @@ is supplied by the local implementation or seeded AllOrigin graphs.
 ## Release, anchored suffix, resync and closure layout (RC05 addendum)
 
 Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
-2026-12-12. Only the closure checkpoint codec and verifier (RC22, E6) are implemented.
-The codecs and anchored opener belong to
-RC18, the retention calculator to RC19, delivery base awareness and the v3 trim
-
-2026-12-12. The codecs and anchored opener belong to RC18 (implemented by task
-`oz4`), the retention calculator to RC19, delivery base awareness and the v3 trim
-executor to RC20, the resync transition and staging to RC21, and the closure
-manifest codec and verifier to RC22. Daemon GC and resync are post-zq3 (W3);
+2026-12-12. Implemented: the codecs and anchored opener (RC18, task `oz4`),
+the retention calculator (RC19, `internal/retention`) and the closure checkpoint
+codec and verifier (RC22, E6, `internal/checkpoint/closure`). Open: delivery
+base awareness and the v3 trim executor (RC20), and the resync transition and
+staging (RC21). Daemon GC and resync are post-zq3 (W3);
 `fsservice` keeps its genesis-only no-trim rule. Every decision below is
 **decided 2026-12-12 under the owner's delegation; the owner may override.**
 Exact byte layouts are in
