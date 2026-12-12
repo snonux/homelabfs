@@ -26,8 +26,10 @@ import (
 //     without a row is BLOCKED (the bridge's schema wants through >= 1 and
 //     the family's High is 0), and QUERY/CANCEL need an existing ticket.
 //
-// Open decision for legacy mode, not done in uv4: a family term in validBounds' LedgerBytes
-// floor (domains x MaxSessionFamilies x FamilyRowBytes). The bound caps the
+// Decided for legacy mode (task 1x4, 2026-12-12): no family term in
+// validBounds' LedgerBytes floor (domains x MaxSessionFamilies x
+// FamilyRowBytes) and no budget change; live mode is the fix, and the zq3
+// spec runs it. Legacy mode keeps the risk described here. The bound caps the
 // rows at 5.7 MB per session, but the floor does not reserve them, so a
 // ledger with little slack can still exceed LedgerBytes at save() before a
 // session reaches the bound. The zq3 example spec has 524,288 bytes of
@@ -90,7 +92,7 @@ const MaxSessionFamilies = 4096
 // field is a UUID or a SHA-256, so it does not get longer
 // (TestFamilyRowBytesCoverTheEncodedRow measures it). 1536 makes a session's
 // families 6 MiB. With live mode's family.Process the pair measures 1442.
-// Legacy mode does not reserve it (see the open decision above); live mode
+// Legacy mode does not reserve it (decided, see above); live mode
 // does (liveFamiliesBytes).
 const FamilyRowBytes = 1536
 
@@ -162,7 +164,7 @@ func ValidLiveFamilies(l int) bool {
 // LiveFamiliesLedgerBytes is live mode's term of the LedgerBytes floor:
 // every domain's LiveFamilies + 1 rows with their receipts, plus each row's
 // copy in a terminal seal snapshot. It is 0 in legacy mode, whose floor
-// keeps no family term (the open decision above).
+// keeps no family term (decided by task 1x4, see above).
 func LiveFamiliesLedgerBytes(b Bounds, domains int) int64 {
 	if b.LiveFamilies <= 0 {
 		return 0

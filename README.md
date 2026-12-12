@@ -125,14 +125,21 @@ Last updated 2026-12-12.
   class, retries an unstable `installed.py` double read and keeps the
   guest terminal; the permanent fence stays. Task cy4 is parked for
   Paul: whether a probe that did not run should still fence permanently.
-- **Open correctness items** (see
+- **Legacy mode's view-family rows in the `LedgerBytes` floor: decided,
+  no term (task 1x4, 2026-12-12).** No budget change (the term would cost
+  52 to 60 MiB of host budget the example spec does not have). Live mode
+  is the fix: its floor term bounds the rows and their seal copies, and
+  the zq3 spec runs live mode (`LiveFamilies` 92). A legacy-mode
+  enrollment keeps the documented risk that a low-slack ledger overflows
+  `LedgerBytes` before a session reaches its 4096-family bound
+  ([decision](internal/runtimeprep/README.md#decided-legacy-mode-no-family-term-in-the-ledgerbytes-floor-tasks-uv4-1x4)).
+  1x4 also pinned that the family bound refuses before `ticketCapacity`
+  and what a reopen does with a ledger above the bound (Go tests), and
+  corrected the docs' "zq3-r28 held 70 family rows over a whole run": the
+  source (8r4) counted 70 rows in one ledger copy after R28-1's T6 block.
+- **Guest clock** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
-  a term for legacy mode's view-family rows in the controller's
-  `LedgerBytes` floor (task 1x4: the host bounds them at 4096 per session
-  since uv4, but the example spec's host budget lacks the 60 MiB the term
-  costs; live mode reserves its own rows; see
-  [internal/runtimeprep/README.md](internal/runtimeprep/README.md#open-decision-legacy-mode-a-family-term-in-the-ledgerbytes-floor-tasks-uv4-1x4)).
-  The slow guest jiffies of the periodic test kernel (zq3-r30: 68% of
+  the slow guest jiffies of the periodic test kernel (zq3-r30: 68% of
   nominal under load) are fixed by the one-shot tick config (task 1y4):
   zq3-r31 measured a ratio of 1.0000 on f3.
 - **View-family retirement (vv4), enabled in the zq3 spec, never run in the
@@ -182,8 +189,8 @@ Last updated 2026-12-12.
   label): a cell that Close interrupts during mapped admission now records
   class `UNAVAILABLE`, not `PERMISSION`. Go tests now pin the bound's
   `NO_SPACE` class in transport.db and that a capacity NoSpace really is
-  retried. Open: task 1x4 (a `LedgerBytes` reserve
-  for legacy mode's family rows, the item above).
+  retried. Task 1x4 decided against a `LedgerBytes` reserve for legacy
+  mode's family rows (the item above).
 - **Downstream gates**: native FreeBSD adapter readiness, packaging and
   rollout (xz3), canary publication on k3s, distributed integration and live
   Rocky smoke tests.
