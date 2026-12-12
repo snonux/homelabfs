@@ -236,7 +236,7 @@ themselves are kept"). A fenced retirement reduces rows but keeps them
   `validBounds` floor has no family term (`controller.go` line 673), so
   families live in the slack. The zq3 example spec has 524,288 bytes of
   slack, 376 rows at 1393 bytes, 188 per session
-  (`internal/runtimeprep/README.md`, "Open decision").
+  (`internal/runtimeprep/README.md`, "Decided (legacy mode)").
 
 **The consequence.** A process that takes a lease creates two families, one
 per lane (acquisition and control; ct4 table in
@@ -1517,7 +1517,7 @@ outright?** *Default: no; fh4's reduced rows stay, covered by the
 N4). *Default: as designed; measure the miss rate in the lab.*
 
 **Q8. The seal reserve in legacy mode.** Today's legacy floor reserves
-neither the rows nor their seal copies. *Default: leave to task 1x4.*
+neither the rows nor their seal copies. *Default was: leave to task 1x4.*
 *Decided by 1x4 (2026-12-12):* no legacy reserve; legacy mode keeps the
 overflow risk, live mode reserves both.
 

@@ -6267,10 +6267,12 @@ analysis above, which describes the code before it):
   sessions keep working. A guest that keeps its own cap never sees it.
 - Measured, not estimated: one retired family is 1393 ledger bytes (row
   and receipt), 5.7 MB per session at the bound.
-- Still open: the family term in the `LedgerBytes` floor. It needs 60 MiB
-  of the example spec's host budget and only 38.8 MiB are spare
-  (`internal/runtimeprep/README.md`, "Open decision"). Until then a ledger
-  with little slack can still fill before a session reaches 4096.
+- Decided (task 1x4, 2026-12-12): no family term in the legacy
+  `LedgerBytes` floor. It would need 60 MiB of the example spec's host
+  budget and only 38.8 MiB are spare (`internal/runtimeprep/README.md`,
+  "Decided (legacy mode)"). So in legacy mode a ledger with little slack
+  can still fill before a session reaches 4096; live mode (vv4) reserves
+  the rows, and the zq3 spec runs it.
 - A reopened ledger above the bound is served; it gets no further family.
 
 **What a safe host forget needs.** ct4 showed that a released family's
