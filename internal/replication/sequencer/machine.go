@@ -67,6 +67,9 @@ type Machine struct {
 	queued   map[*admission.Lease]Request
 	slot     *outstanding
 	poisoned bool
+	barriers map[*admission.Lease]BarrierRequest           // queued barriers
+	barrier  *barrier                                      // the dispatched barrier
+	covered  map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
 }
 
 // New validates the configuration and installed authority.
@@ -102,7 +105,7 @@ func (m *Machine) Submit(r Request) error {
 	if !slices.Contains(m.config.Authority.Admitted, r.Launch.Node) {
 		return reject(fsapi.Permission, "origin not admitted")
 	}
-	if m.find(r.Wire.Operation) != nil || m.slot != nil && m.slot.request.Wire.Operation == r.Wire.Operation {
+	if m.inUse(r.Wire.Operation) {
 		return reject(fsapi.Exists, "operation already submitted")
 	}
 	if r.Wire.Document.Internal == nil || r.Wire.Document.Original != nil {
@@ -158,9 +161,15 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 		}
 		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot, Grant: s.grant}, nil
 	}
+	if e, ok, err := m.stepBarrier(ctx, nil); ok {
+		return e, err
+	}
 	lease, ok := m.config.Budget.Next()
 	if !ok {
 		return Event{Kind: Idle}, nil
+	}
+	if e, ok, err := m.stepBarrier(ctx, lease); ok {
+		return e, err
 	}
 	r, ok := m.queued[lease]
 	if !ok {

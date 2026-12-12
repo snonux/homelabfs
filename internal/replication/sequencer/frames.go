@@ -46,7 +46,9 @@ func (m *Machine) encode(operation fsapi.UUID, payload any) ([]byte, record.Norm
 	raw, err := record.EncodeNormal(record.NormalRecord{Stream: m.config.Stream, Sequence: m.config.Ledger.Next(), Operation: operation,
 		Creator: m.config.Authority.Sequencer, Payload: payload})
 	if err != nil {
-		return nil, record.NormalRef{}, fmt.Errorf("%s: encode own frame: %w", errPrefix, err)
+		// Deterministic: the same input never encodes, so it is INVALID,
+		// never a transient failure that would hold the closure head.
+		return nil, record.NormalRef{}, fmt.Errorf("%s: encode own frame: %w: %w", errPrefix, fsapi.Invalid, err)
 	}
 	ref, err := record.NormalReference(raw)
 	if err != nil {

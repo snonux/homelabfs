@@ -205,8 +205,9 @@ type sent struct {
 }
 
 type recordingPeer struct {
-	mu   sync.Mutex
-	sent []sent
+	mu       sync.Mutex
+	sent     []sent
+	barriers []barrierCall
 }
 
 func (p *recordingPeer) Data(_ context.Context, to record.Launch, frame []byte) error {

@@ -20,6 +20,17 @@
 //     slot in the logical view, sends PUBLISHED and only then opens the next
 //     grant.
 //
+// A BARRIER (fsync, fdatasync, directory fsync; barrier.go) enters the same
+// queue. When dispatched it captures the visible selected cut and the durable
+// coverage of every origin stream behind it (recorded since this Machine
+// started; complete from genesis), sends the NormalBarrier body to
+// O, and on O's synced frame plus M's retention sends DONE and only then
+// opens the next grant. It is nonmutating: it consumes no serial.
+//
+// Publish never sets logicalview.Evidence.Acks: positive frontend view
+// barriers are unimplemented (G-08), so publication here is internal and
+// sim-only, with no mounted-frontend capability.
+//
 // No timer, deadline, disconnect or missing message frees an outstanding slot:
 // there is no API that drops one. NO_EFFECT is selected only from an exact
 // durable DECLINE choice frame that the verifier accepts. A denied request is
@@ -140,14 +151,17 @@ type Protected struct {
 type EventKind uint8
 
 const (
-	Idle    EventKind = iota + 1 // Idle: no queued request is runnable.
-	Waiting                      // Waiting: an outstanding slot holds the closure.
-	Granted                      // Granted: a grant was installed and sent.
-	Denied                       // Denied: the request was refused before any grant.
+	Idle             EventKind = iota + 1 // Idle: no queued request is runnable.
+	Waiting                               // Waiting: an outstanding slot or barrier holds the closure.
+	Granted                               // Granted: a grant was installed and sent.
+	Denied                                // Denied: the request was refused before any grant.
+	BarrierIssued                         // BarrierIssued: a barrier captured the cut and was sent to O.
+	BarrierCompleted                      // BarrierCompleted: a barrier was answered without a frame.
 )
 
-// Event reports one Step. Code is set for Denied; Slot and Grant for Granted
-// and Waiting.
+// Event reports one Step. Code is set for Denied and a refused barrier; Slot
+// for Granted, Waiting and BarrierIssued; Grant for Granted and a Waiting
+// grant.
 type Event struct {
 	Kind      EventKind
 	Operation fsapi.UUID

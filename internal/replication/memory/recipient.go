@@ -7,7 +7,11 @@
 // The acceptance ledger is RAM. Its asynchronous persistence format is not
 // specified yet (gap G-10), so nothing here writes a durable source. Retained
 // bytes are released only by verified durable coverage or a protected
-// transfer; reply, disconnect, timeout and buffer reuse cannot release them.
+// transfer (or a receipt never emitted, which leaves no obligation); reply,
+// disconnect, timeout and buffer reuse cannot release them.
+//
+// M also retains O's synced BARRIER frames (barrier.go) under the same
+// release rule; a barrier receipt is a session fact, not a frame.
 // No transport, session or serving path is wired to this package.
 package memory
 
@@ -125,6 +129,7 @@ type Recipient struct {
 	last        *record.SelectedRef // last selected slot this M retained
 	transferred map[record.NormalRef]record.Launch
 	handedOff   *record.OrderedSlot // unresolved slot transferred away; stays reserved
+	barriers    map[record.NormalRef]*barrierHolding
 }
 
 // New validates the installed authority and M's role in it.

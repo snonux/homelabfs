@@ -35,19 +35,34 @@ func (f *fixture) origin(l record.Launch) *origin {
 // own appends and syncs one frame in O's stream.
 func (o *origin) own(payload any) (record.NormalRef, []byte) {
 	o.f.t.Helper()
+	if o.launch == launchA { // O=A: one stream shared with A's own frames
+		f := o.f
+		ref, raw := f.encode(o.stream, o.launch, f.ledger.Next(), o.g.Operation, payload)
+		if err := f.ledger.Install(f.t.Context(), ref, raw); err != nil {
+			f.t.Fatal(err)
+		}
+		o.durable = ref.Sequence
+		return ref, raw
+	}
 	o.sequence++
 	ref, raw := o.f.encode(o.stream, o.launch, o.sequence, o.g.Operation, payload)
 	o.durable = o.sequence
 	return ref, raw
 }
 
-// accept creates M=A's acceptance in A's own stream through A's ledger.
+// accept creates M's acceptance: for O!=A in A's own stream through A's
+// ledger, for O=A in B's stream.
 func (o *origin) accept(phase uint8, target record.NormalRef) record.NormalRef {
 	o.f.t.Helper()
 	f := o.f
-	a := record.MemoryAcceptance{Grant: o.grant, Slot: o.g.Slot, Origin: o.g.Origin, Recipient: launchA, Phase: phase, Target: target, Dependencies: []record.NormalRef{target}}
+	a := record.MemoryAcceptance{Grant: o.grant, Slot: o.g.Slot, Origin: o.g.Origin, Recipient: o.g.Recipient, Phase: phase, Target: target, Dependencies: []record.NormalRef{target}}
 	if phase > 1 {
 		a.DurableThrough = target.Sequence
+	}
+	if o.g.Recipient == launchB {
+		f.bSequence++
+		ref, _ := f.encode(f.stream(launchB.Node), launchB, f.bSequence, o.g.Operation, a)
+		return ref
 	}
 	ref, raw := f.encode(f.stream(launchA.Node), launchA, f.ledger.Next(), o.g.Operation, a)
 	if err := f.ledger.Install(f.t.Context(), ref, raw); err != nil {
