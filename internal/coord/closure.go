@@ -315,6 +315,11 @@ func (c *Client) currentReservations(ctx context.Context, req ReserveRequest) (m
 		if err != nil {
 			return nil, err
 		}
+		if r.Reservation.Attempt == req.Attempt {
+			// A retry of an attempt whose reserve already committed (lost
+			// reply): reconcile with GetAttempt, do not rediscover.
+			return nil, fmt.Errorf("%w: attempt %s already reserves volume %s", ErrConflict, req.Attempt, m.Volume)
+		}
 		if err := c.checkSuperseded(ctx, req, r.Reservation); err != nil {
 			return nil, err
 		}
@@ -348,9 +353,11 @@ func (c *Client) checkSuperseded(ctx context.Context, req ReserveRequest, r Rese
 	return nil
 }
 
-// buildAttempt computes each member's successor history: generation kept,
-// fresh configuration, both counters one above the policy floor, the current
-// grant and the superseded reservation of that member.
+// buildAttempt computes the successor histories under Takeover.md P1a: each
+// member keeps its recovery generation and gets a fresh configuration, and
+// every member gets the same common counters E = 1 + max(Epoch) and
+// T = 1 + max(CoordinatorTerm) over the whole closure (policy floors, current
+// grants and every superseded reservation).
 func (c *Client) buildAttempt(ctx context.Context, req ReserveRequest, p Policy, current map[fsapi.UUID]ReservationRecord) (Attempt, error) {
 	if p.Mode != Normal {
 		return Attempt{}, ErrDenied
@@ -360,7 +367,7 @@ func (c *Client) buildAttempt(ctx context.Context, req ReserveRequest, p Policy,
 		return Attempt{}, err
 	}
 	a := Attempt{Format: 1, Cluster: c.cluster, Attempt: req.Attempt, Controller: req.Controller, Trigger: req.Trigger, Predecessors: slices.Clone(req.Predecessors), Supersedes: slices.Clone(req.Supersedes), PolicyRevision: req.PolicyRevision}
-	fresh := make(map[fsapi.UUID]bool)
+	var epoch, term uint64
 	for _, m := range req.Members {
 		volume, ok := registry.Volume(m.Volume)
 		if !ok {
@@ -370,15 +377,23 @@ func (c *Client) buildAttempt(ctx context.Context, req ReserveRequest, p Policy,
 		if r, ok := current[m.Volume]; ok {
 			floors = append(floors, r.Reservation.History)
 		}
+		// Each member's own floor plus one; the maximum over all members is
+		// then exactly the common counter pair.
 		history, err := c.nextHistory(ctx, m.Volume, m.Revision, volume.History, floors...)
 		if err != nil {
 			return Attempt{}, err
 		}
-		if history.Configuration, err = c.freshConfiguration(p, fresh); err != nil {
-			return Attempt{}, err
-		}
+		epoch, term = max(epoch, history.Epoch), max(term, history.CoordinatorTerm)
 		a.Members = append(a.Members, m.Volume)
 		a.Reserved = append(a.Reserved, MemberReservation{Volume: m.Volume, ExpectedGrant: m.Revision, History: history})
+	}
+	fresh := make(map[fsapi.UUID]bool)
+	for i := range a.Reserved {
+		h := &a.Reserved[i].History
+		h.Epoch, h.CoordinatorTerm = epoch, term
+		if h.Configuration, err = c.freshConfiguration(p, fresh); err != nil {
+			return Attempt{}, err
+		}
 	}
 	return a, nil
 }

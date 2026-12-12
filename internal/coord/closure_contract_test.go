@@ -50,6 +50,8 @@ func runClosureContract(t *testing.T, newFixture factory) {
 		}
 	})
 	t.Run("ClosureValidation", func(t *testing.T) { testClosureValidation(t, newFixture(t)) })
+	t.Run("ClosureCommonCounters", func(t *testing.T) { testCommonCounters(t, newFixture(t)) })
+	t.Run("ClosureIntegrityGuards", func(t *testing.T) { testIntegrityGuards(t, newFixture(t)) })
 }
 
 func testReserveAndActivate(t *testing.T, f fixture) {
@@ -151,8 +153,12 @@ func testLargerInvalidatesSubset(t *testing.T, f fixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if y.Attempt.Reserved[0].History.Epoch != 3 || y.Attempt.Reserved[1].History.Epoch != 2 {
-		t.Fatalf("superseding history must exceed superseded reservation: %+v", y.Attempt.Reserved)
+	// P1a common counters: every member gets the closure maximum plus one,
+	// including the superseded reservation of id(5).
+	for _, r := range y.Attempt.Reserved {
+		if r.History.Epoch != 3 || r.History.CoordinatorTerm != 3 {
+			t.Fatalf("superseding attempt must use common counters above the superseded reservation: %+v", y.Attempt.Reserved)
+		}
 	}
 	if _, err := f.controller.Activate(ctx, activateRequest(x)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("superseded subset activated: %v", err)
@@ -313,8 +319,10 @@ func TestMemoryClosureUnknownReserveOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("committed attempt not reconcilable: %v", err)
 	}
-	if _, err := control.Reserve(ctx, reserveRequest(40, s.Revision, closureVolumes...)); err == nil {
-		t.Fatal("blind retry duplicated the reservation")
+	// A blind retry must not read as "rediscover, nothing written": the
+	// attempt itself already holds the reservation.
+	if _, err := control.Reserve(ctx, reserveRequest(40, s.Revision, closureVolumes...)); !errors.Is(err, ErrConflict) || errors.Is(err, ErrRediscover) {
+		t.Fatalf("blind retry of a committed attempt: %v", err)
 	}
 	control.LoseNextCommitReply()
 	if _, err := control.Activate(ctx, activateRequest(x)); !errors.Is(err, ErrUnavailable) {
@@ -324,5 +332,115 @@ func TestMemoryClosureUnknownReserveOutcome(t *testing.T) {
 		if a, err := control.GetActivation(ctx, v); err != nil || a.Activation.Attempt != id(40) {
 			t.Fatalf("activation not reconcilable: %+v %v", a, err)
 		}
+	}
+}
+
+// testCommonCounters pins Takeover.md P1a: one transition gives every member
+// E = 1 + max(Epoch) and T = 1 + max(CoordinatorTerm) over the closure, even
+// when the maxima come from different members.
+func testCommonCounters(t *testing.T, f fixture) {
+	ctx := t.Context()
+	p := closurePolicy(f.operator.cluster)
+	p.Registry.Volumes[0].History.Epoch, p.Registry.Volumes[0].History.CoordinatorTerm = 7, 2
+	p.Registry.Volumes[1].History.Epoch, p.Registry.Volumes[1].History.CoordinatorTerm = 4, 9
+	s, err := f.operator.PutPolicy(ctx, 0, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := f.controller.Reserve(ctx, reserveRequest(40, s.Revision, closureVolumes...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.Attempt.Reserved[0].History.Configuration == x.Attempt.Reserved[1].History.Configuration {
+		t.Fatal("members share a configuration UUID")
+	}
+	for _, r := range x.Attempt.Reserved {
+		if r.History.Epoch != 8 || r.History.CoordinatorTerm != 10 {
+			t.Fatalf("member %s: want common (8, 10), got %+v", r.Volume, r.History)
+		}
+	}
+	a, err := f.controller.Activate(ctx, activateRequest(x))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range a.Grants {
+		if g.Grant.History.Epoch != 8 || g.Grant.History.CoordinatorTerm != 10 {
+			t.Fatalf("activated grant without common counters: %+v", g.Grant)
+		}
+	}
+}
+
+// testIntegrityGuards covers the guards no other case reaches: repeated
+// configuration UUIDs inside one attempt, a reservation that disagrees with
+// its attempt record, and reuse of an attempt UUID on a disjoint member set.
+func testIntegrityGuards(t *testing.T, f fixture) {
+	ctx := t.Context()
+	s, err := f.operator.PutPolicy(ctx, 0, closurePolicy(f.operator.cluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.controller.newConfiguration = func() (fsapi.UUID, error) { return id(60), nil }
+	if _, err := f.controller.Reserve(ctx, reserveRequest(40, s.Revision, closureVolumes...)); err == nil {
+		t.Fatal("one configuration UUID reserved for two members")
+	}
+	f.controller.newConfiguration = nil
+	x, err := f.controller.Reserve(ctx, reserveRequest(40, s.Revision, id(5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The immutable attempt record must not be overwritten by a disjoint reuse.
+	if _, err := f.controller.Reserve(ctx, reserveRequest(40, s.Revision, id(20))); !errors.Is(err, ErrConflict) {
+		t.Fatalf("attempt UUID reused on a disjoint closure: %v", err)
+	}
+	if got, err := f.controller.GetAttempt(ctx, id(40)); err != nil || got.Revision != x.Revision || len(got.Attempt.Members) != 1 {
+		t.Fatalf("attempt record changed: %+v %v", got, err)
+	}
+	// Tamper with reservations/<id(5)>: same attempt, different history.
+	tampered := Reservation{Format: 1, Cluster: f.controller.cluster, Volume: id(5), Attempt: id(40), Members: []fsapi.UUID{id(5)}, History: x.Attempt.Reserved[0].History}
+	tampered.History.Epoch++
+	data, err := encode(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.controller.store.commit(ctx, nil, []update{{f.controller.reservationKey(id(5)), data}}); err != nil {
+		t.Fatal(err)
+	}
+	superset := reserveRequest(41, s.Revision, closureVolumes...)
+	superset.Supersedes = []fsapi.UUID{id(40)}
+	if _, err := f.controller.Reserve(ctx, superset); err == nil || errors.Is(err, ErrRediscover) {
+		t.Fatalf("inconsistent reservation accepted or misreported: %v", err)
+	}
+}
+
+// TestMemoryClosureReserveCompare forces the interleaving in which another
+// attempt reserves a shared member between this attempt's reads and its
+// commit, so the reserve transaction's reservation compare alone decides.
+func TestMemoryClosureReserveCompare(t *testing.T) {
+	m, _ := NewMemory(id(1))
+	op, _ := m.Connect(Operator)
+	first, _ := m.Connect(Controller)
+	second, _ := m.Connect(Controller)
+	t.Cleanup(func() { _ = op.Close(); _ = first.Close(); _ = second.Close() })
+	ctx := t.Context()
+	s, err := op.PutPolicy(ctx, 0, closurePolicy(id(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subErr error
+	second.connection.beforeCommit = func() {
+		second.connection.beforeCommit = nil
+		_, subErr = first.Reserve(ctx, reserveRequest(40, s.Revision, id(5)))
+	}
+	if _, err := second.Reserve(ctx, reserveRequest(41, s.Revision, closureVolumes...)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("superset committed over an interleaved subset: %v", err)
+	}
+	if subErr != nil {
+		t.Fatal(subErr)
+	}
+	if r, err := first.GetReservation(ctx, id(5)); err != nil || r.Reservation.Attempt != id(40) {
+		t.Fatalf("winner: %+v %v", r, err)
+	}
+	if _, err := first.GetReservation(ctx, id(20)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("loser wrote a reservation: %v", err)
 	}
 }
