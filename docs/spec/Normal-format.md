@@ -211,6 +211,9 @@ readers remain untouched.
 then features:u64 exactly1 forms the exact24-byte normal capability descriptor.
 Any missing/unknown version or feature fails. This is an indivisible future
 upgrade binding; no current Endpoint advertises, negotiates or installs it.
+The R01 addendum keeps `features` = 1 for these representation helpers and
+requires `features` = 3 for a runtime Endpoint
+([control bodies](#control-bodies-r01-addendum)).
 
 The opt-in normal transport representation uses the existing144-byte envelope
 field layout with protocol3.0 and exact normal creator bytes as its body.
@@ -256,7 +259,7 @@ destination and session; any mismatch fails before dispatch.
 | Kind | Body after `ControlHeader` (declaration order is byte order) |
 | ---: | --- |
 | 1 `SessionManifest` | `Capability bytes[24]` (exact negotiated `HFSNCAP`); `Roles u8` (bitset ORIGIN=1, SEQUENCER=2, MEMORY=4, FORWARDER=8, READER=16; nonzero, other bits zero); `Selected, Visible *SelectedRef`; `Sources []SourceCoverage` (max 4096, sort); `Unresolved []NormalRef` (grants without a selected result); `Retained []NormalRef` (acceptances held for the peer); `Missing []NormalRef` (all max 4096, sort); `CreditMessages u32 max=1024`; `CreditBytes u64 max=67108864`; `CreditOperations u32 max=1024` |
-| 2 `SessionReady` | `Local Hash` (SHA-256 of the sender's complete manifest frame); `Peer Hash` (SHA-256 of the exact peer manifest frame it verified). Valid only when the sender's own `Missing` was empty |
+| 2 `SessionReady` | `Local Hash` (SHA-256 of the sender's complete manifest frame); `Peer Hash` (SHA-256 of the exact peer manifest frame it verified). Valid only when the sender's own `Missing` was empty and the peer offered at least 1 message, 1 operation and 8,388,608 bytes |
 | 3 `Request` | `Operation uuid`; `Origin OriginStream` (O's stream for the target history); `Document RequestDocument`; `Credentials Credentials`. Only document classes that a grant admits are accepted (internal ordinary single-home today); others get `UNSUPPORTED`. `Internal.Intent.SelectedMetadata` must be empty: A selects it. The grant's `Document` must equal the request in every other field, and O checks this before staging |
 | 4 `RequestReply` | `Operation uuid`; `State u8 enum=1:7` (QUEUED=1, DENIED=2, BOUND=3, ID_CONFLICT=4, RETIRED_ID=5, BUSY=6, UNSUPPORTED=7); `Code u16 max=15` (nonzero only for DENIED); `Grant *NormalRef` and `Observation *ResultObservation` (both present exactly for BOUND); `Result *GrantResult` (only for BOUND with a terminal, published result) |
 | 5 `Cancel` | `Operation uuid` |

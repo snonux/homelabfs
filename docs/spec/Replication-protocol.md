@@ -274,7 +274,8 @@ delegation; the owner may override. The options were:
 - *(b) Chosen.* A assigns the next position in its own origin stream for the
   volume history and builds the exact `NormalGrant` frame, which fixes the bytes
   and the `NormalRef` hash. It installs that frame in its owned RAM ledger
-  (line 140), then sends it. The frame goes on a FIFO append queue to A's
+  ("A installs the exact grant reservation in its owned ledger before sending
+  it", [Serial grants](#serial-grants-and-conflict-resolution)), then sends it. The frame goes on a FIFO append queue to A's
   `OriginSource`. Its sync is **not** a precondition for sending, staging,
   selecting, publishing or replying.
 - *(c) RAM-only grant with no stream position.* Rejected: the grant's creator
@@ -313,7 +314,9 @@ A lost, unsynced grant frame means only this:
   are missing.
 
 This matches the dz3 model: `Grant(i)` writes no A disk state, `Stage(i)` writes
-O's disk first, and recovery needs `CompleteSurvey` or `frontier`.
+O's disk first, and activation needs `CompleteSurvey`. Inside it, `Covered(n)`
+lets a missing report be covered by `frontier` plus exclusion and equivalent
+sources; `frontier` is not an alternative to the survey.
 
 **Handshake phases mapped to named messages.** "DATA" and "ACCEPTED" mean the
 existing normal typed-frame seam with an `HFSNREC` body. Names in capitals
@@ -322,7 +325,7 @@ when O = A.
 
 | Phase (above) | Message, sender → receiver | Body | dz3 action |
 |---|---|---|---|
-| Submission | REQUEST O → A; A answers REQUEST_REPLY only when no grant follows (QUEUED, BUSY, DENIED, BOUND, ID_CONFLICT, RETIRED_ID, UNSUPPORTED) | control | precondition of `Grant` |
+| Submission | REQUEST O → A; A answers REQUEST_REPLY when it does not grant at once. QUEUED may later be followed by grant DATA; BUSY, DENIED, BOUND, ID_CONFLICT, RETIRED_ID and UNSUPPORTED are final for that submission | control | precondition of `Grant` |
 | Grant | DATA A → O: A's `NormalGrant` frame. For O = A, DATA A → B with the same frame | kind 3 | `Grant` |
 | 1 GRANTED/STAGED | O syncs its `OriginFragment`. DATA O → M: fragment frame (and for O = A, the grant bytes and dependencies). DURABLE O → M once synced | kind 11, control | `Stage` |
 | 1 PREPARED_ACCEPT | ACCEPTED M → O: `MemoryAcceptance` phase PREPARED | kind 5 | `Retain(i,1)`, `Emit`, `Deliver` |
@@ -337,12 +340,20 @@ when O = A.
 The NO_EFFECT path uses the same rows with an `OriginChoice` DECLINE in row
 ORIGIN_COMMIT, a `SlotSelection` NO_EFFECT, and the grant's no-effect result.
 
-**Cancellation (lines 289-291).** CANCEL O → A withdraws a request. Only the
+**Cancellation** ("Cancellation can request the mutually exclusive durable
+DECLINE only before O has chosen COMMIT",
+[Claims](#claims-unknown-results-and-transaction-composition)). CANCEL O → A withdraws a request. Only the
 original origin sends it: a retry or interrupt through another origin only
-detaches waiting (line 283). A answers CANCEL_REPLY with one state:
+detaches waiting ("interruption/cancel/client death detaches response waiting
+only", same section). A answers CANCEL_REPLY with one state:
 
-- WITHDRAWN: the request was queued but never granted. There is no reservation,
-  and A will never grant that operation.
+- WITHDRAWN: the request was queued but never granted. A removes it; no
+  reservation or claim was ever installed. This is scoped to that queued
+  submission and needs no permanent per-operation tombstone at A: an
+  unreserved claim gets no RETIRED_ID floor. O records the operation as
+  cancelled in its own state, never resubmits it, and DECLINEs any grant that
+  still arrives for it. (Decided 2026-12-12 under the owner's delegation; the
+  owner may override.)
 - GRANTED: a grant ref follows.
 - UNKNOWN: A holds neither a queued request nor a grant for that operation.
 
@@ -358,7 +369,8 @@ with ACCEPTED phase CHOICE, and A resolves NO_EFFECT. A cancel that finds a
 durable COMMIT changes nothing; the client is detached and the slot completes
 normally.
 
-**Read routing (lines 225-227).** READ_REQUEST N → A and READ_REPLY A → N, on the
+**Read routing** ("Initially nonowners route the observation to A's committed
+logical view", [Committed reads](#committed-reads-caches-and-barriers)). READ_REQUEST N → A and READ_REPLY A → N, on the
 live class, for LOOKUP, GETATTR, READDIR, READ, ACCESS and READLINK. A captures V
 under the closure gate when the request arrives and answers from its committed
 logical view at a cut at least as new as that capture. A read that follows a
@@ -368,7 +380,8 @@ names the exact selected cut and view generation it observed. The view barrier
 interface (qz3, R20) and generation-bound handles add fields in a later version;
 this message carries no cache rights.
 
-**Session READY (lines 53-61).** After transport authentication and capability
+**Session READY** ("missing dependencies/credits gate READY",
+[Session establishment](#session-establishment-and-reconnect)). After transport authentication and capability
 negotiation, each side sends SESSION_MANIFEST on control. It binds:
 
 - both launches and the session;
@@ -380,12 +393,33 @@ negotiation, each side sends SESSION_MANIFEST on control. It binds:
 - missing dependencies and offered credits.
 
 The peer answers a non-empty missing list by forwarding the exact original
-frames as historical DATA. Each side then sends a fresh manifest. When a side
-has verified the peer's manifest and has nothing missing, it sends READY with
+frames as historical DATA. Each side then sends a fresh manifest. Credits gate
+READY too: a side withholds READY while the peer's offer is below one complete
+grant cycle, that is at least one message, one operation and 8,388,608 bytes
+(one maximum normal frame). Above that minimum, credits only throttle traffic
+(BUSY). Decided 2026-12-12 under the owner's delegation, following the quoted
+sentence; the owner may override. When a side has verified the peer's
+manifest, has nothing missing and holds a sufficient offer, it sends READY with
 the SHA-256 of both manifests. The session is READY for the declared roles only
 after both matching READYs arrive on the current control session. A new
 session, a restart, a revocation or a changed manifest clears READY. Readiness is
 never imported from a predecessor session.
+
+**PUBLISHED and its certificate.** PUBLISHED travels on control and the
+`SlotSelection` DATA travels on live, so a PUBLISHED could arrive first (for
+example a duplicate, or one replayed after a reconnect). Causally A sends it
+only after RESULT_ACCEPT, which needs O's result frame. O still treats a
+PUBLISHED as pending until it holds the certificate, has synced its
+`NormalResult` and holds the RESULT_ACCEPT evidence, and it defers REPLIED until
+then. A PUBLISHED that never matches is discarded and changes nothing.
+
+**Not a control body: A's per-lifetime origin seal (3z4/R17).** R17's seal of an
+old origin lifetime is durable evidence that a later survey reads by exact bytes.
+By Decision 1 it cannot be a control body. The existing `OriginCloseReport`
+kind does not carry it either: the codec requires `Reporter.Node ==
+Origin.Node`, and a SEALED_EMPTY report has no obligations. So the seal needs a
+new versioned record kind (or a deliberate codec change), not an overload.
+This addendum does not define it. R19 owns its schema and R02 owns the codec.
 
 **Out of scope here:** the BARRIER submission and result schema, transaction
 phases (`8w3`), public-document grants (G-09, R05/R06), and where O durably
