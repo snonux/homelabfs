@@ -813,6 +813,151 @@ grant that was never staged are **outside** the model. Runtime acceptance of
 that route needs a model extension; until it exists, the route stays WAITING.
 No model or runtime check was run for this addendum.
 
+## Promotion, partner replacement and returning owner (fr3)
+
+Status: specification addendum, task `fz4` (RC03 of the recovery split),
+2026-12-12. **Unimplemented.** Every decision below was **decided 2026-12-12
+under the owner's delegation; the owner may override.** It restates the `fr3`
+part of the v1 appendix ([Activation, partner changes and rejoin](#activation-partner-changes-and-rejoin))
+in all-origin terms and **supersedes that appendix section for all-origin
+operation**. It changes no codec byte and no serving-path code. The sim work
+is RC14 (pair choice, promotions, B replacement) and RC15 (returning owner);
+the model work is RC06. No model or runtime check was run for this addendum.
+
+### Vocabulary
+
+| v1 term | All-origin term |
+| --- | --- |
+| Primary, owner | A, the sequencer and preferred owner of the closure |
+| Synchronous partner | B, A's distinct memory partner **for owner-origin operations only** |
+| Asynchronous replica | A member of the installed placement R other than A and B (C in a three-node lab) |
+| Writer, client node | Origin W: any member of the admitted origin set S, possibly outside R |
+| Partner memory, volatile tail | The retained RAM of the memory recipient M: M = B when the origin is A, M = A when the origin is W ≠ A ([Replication protocol](Replication-protocol.md)) |
+
+"The partner's volatile tail" only exists for owner-origin work. For a remote
+W the RAM copy is A's own view, which is lost with A; the surviving source of
+W's operation is **W's durable origin stream**, collected through W's sealed
+report. A recovery never treats B as holding W's operations.
+
+### Choosing the prospective pair (A', B')
+
+The controller chooses the prospective pair once per attempt, at `DISCOVERED`,
+and records it in the allocation as the attempt's intended roles. A changed
+pair needs a successor attempt with fresh allocation and higher epochs/terms;
+the allocated vector is never edited in place (see
+[Allocation is separate from activation](#allocation-is-separate-from-activation)).
+
+1. **Eligible set.** A node is eligible for A' or B' only if it is in the
+   installed R of **every** closure member, is an admitted normal member of S,
+   is Alive and RecoveryReady in a launch the controller has verified, holds a
+   compatible configuration/incarnation lineage and can reserve the transition
+   reserve plus the complete projection, sources, claims, results and pins. A
+   node outside R (including the hottest outside writer W) is never eligible;
+   moving it into R is a separate placement transition (`nr3`).
+2. **The replaced node.** The node whose loss caused the transition is not
+   eligible as A' in that transition. A former A that returns in a new
+   recovery-only launch may become **B' only**, and only after its
+   classification below is complete and it meets the same `MATERIALIZING`
+   predicate as any B'. This keeps a two-survivor closure recoverable without
+   giving the old owner back its role.
+3. **A' ranking.** An explicit preference recorded in the allocation request
+   (by an operator or a test, for example R04's "lagging replica as A") wins
+   among eligible nodes. Otherwise prefer the former B when it is eligible and
+   its RAM continuity is intact, because it already holds the owner-origin
+   tail. Otherwise prefer the eligible node with the longest verified durable
+   coverage of the predecessor's selected cut, compared per volume on selected
+   serials only, never on local stream positions. Ties go to the smallest node
+   UUID.
+4. **B' ranking.** Choose the distinct eligible node with the same order,
+   excluding A'. If none exists, the closure waits in
+   `WAITING(partner-unavailable)`. There is no automatic single-node mode; only
+   explicit [emergency mode](../Emergency-mode.md) can run without B.
+5. **Ranking is an efficiency rule, never a history rule.** History is chosen
+   only by the slot rules of the [state machine](#all-origin-transition-state-machine).
+   A' and B' both stay gated until `MATERIALIZING` holds for the complete
+   selected graph; neither the ranking, a larger sequence, a smaller UUID nor
+   an etcd answer waives a fetch backlog.
+
+### Losing B while A stays continuous
+
+**Decision: the gate covers owner-origin work only.** This replaces the v1
+rule (stop all protected completions and possibly restart the owner's guest).
+
+- A immediately stops issuing new owner-origin grants and stops completing
+  owner-origin operations that lack a current-incarnation B acceptance. Their
+  records stay as recovery obligations; nothing is declined by timeout.
+- W+A operations of every other admitted origin continue under the unchanged
+  installed authority: their required hosts are W durable plus A RAM, and B is
+  not one of them. Reads at A continue. A's serving generation, view and cache
+  domains are **not** closed, and A's guest is not restarted.
+- A refuses every later receipt from the old B incarnation (authz plus the
+  stored promise). A crash of the old B's node as an origin is handled as that
+  origin's restart (`7r3`); its partner rights are revoked by A alone, so no
+  physical fence of the old B is needed for the partner role.
+- If no B' is eligible, owner-origin stays gated in
+  `WAITING(partner-unavailable)` while W+A continues.
+
+**Partner replacement profile.** Installing B' changes the authority's B
+binding, so it is a closure transition with the seven phases, specialized
+because A is continuous:
+
+| Phase | Partner replacement profile |
+| --- | --- |
+| `DISCOVERED` | Reserve the closure and record B'. W+A grants are not gated. |
+| `CLOSING` | A durably revokes the old B incarnation (promise persisted before the revocation counts). No guest stop. |
+| `SURVEYING` | Old B's report is replaced by A's continuously retained, now durably sealed owner-origin ledger: B only ever accepts records A sent, and A's owner-origin choices are on A's disk. If A's continuity is lost at any point, abandon the profile and use the crash path. |
+| `SELECTING` | No slot changes: A's selected history is continuous. |
+| `MATERIALIZING` | B' durably holds the selected cut up to a recorded boundary slot, verified by its current-incarnation durable receipt (R15 receiver, R16 sender). |
+| `INSTALLING` | A briefly stops issuing grants of **all** origins, waits until every grant bound to the predecessor authority is chosen, declined or held by A's continuous ledger, installs the new authority with B', and resumes. This is a bounded drain, not a gate for the whole B absence. |
+| `SERVING` | Owner-origin grants resume with A durable plus B' RAM. |
+
+### Replacement B membership
+
+**Decision: B' comes from the installed placement R of every closure member.**
+In the lab that is the fixed three `hfs-test0`–`hfs-test2`, so B' is one of the
+fixed members. A newly admitted node extends S and may originate writes, but it
+is not in R and cannot become B' (or A') until a separate placement transition
+(`nr3`) puts it in R for every closure member. The fourth-node rules of the
+v1 appendix stay in force: no implicit membership change, and two arbitrary
+reachable nodes never form an authorized pair.
+
+### Returning former A or B
+
+A former A or B always boots `RECOVERING` in a new launch, with workloads and
+publication inhibited. Its old launch stays revoked. Before it holds any role,
+each frame of its old local streams is classified against the **installed
+successor manifest**:
+
+| Class | Condition | Treatment |
+| --- | --- | --- |
+| `REQUIRED_SOURCE` | The successor manifest references the frame as a durable source (for example an adopted durable COMMIT), or a retained obligation still needs it (offline replica, checkpoint, transaction, result or snapshot pin). | Keep it in place and pinned. The stream continues under the new launch ([G-04 route](#old-journal-stream-continuation-and-torn-tails-g-04-stream-route)). Release only through the protected release rules (8r3). |
+| `COVERED` | Byte-identical to a selected fragment that a verified durable source elsewhere already holds. | Keep it; it may serve as a further source. Release only through protected release. |
+| `DIVERGENT_SUFFIX` | No durable choice that the successor adopted: candidate, PREPARED or staged frames whose grants the successor resolved NO_EFFECT by durable DECLINE or sealed closed absence; a torn tail; and the node's own derived state past the selected cut (applied tree, published view). | Preserve read-only with original identities in an evidence tree (the RC15 generalization of `torn-evidence`), never replay it, never concatenate it into the successor stream. |
+| `CONFLICT` | Durable COMMIT, DECLINE, grant or same-key bytes that contradict the successor manifest, for example a durable COMMIT where the successor proved closed absence. | The existing contradictory-evidence rule applies: preserve both copies and quarantine the affected closure. The selected history is never rewritten automatically. |
+
+After classification, the node catches up from current authority (R15
+receiver, R16 sender, or a pinned checkpoint plus suffix) and installs the
+current configuration in its new incarnation. Only then is it a passive
+eligible replica, or B' under the pair rules above.
+
+### No automatic failback
+
+A returning former A never reclaims A by itself. It can become A again only
+through [`kz3` demand handoff](Preferred-owner.md): it must be an eligible
+placement host, win the demand evaluation, and wait out the minimum tenure of
+the current A and the cooldown after the last transfer attempt. That is a full
+cooperative transition, not a resumption. A takeover attempt that names the
+former A as A' only because it was the former owner is refused.
+
+### Restated scenarios
+
+| ID | Restated fault | Required result | Model evidence |
+| --- | --- | --- | --- |
+| R01 | Kill A after its durable owner-origin append and B's RAM acceptance, before B persists. Variant: kill A while remote W's durable fragment is held only in A's RAM view. | Owner-origin: A's intact disk (read by a recovery-only reporter after exclusion) and B's sealed RAM tail are both sources; the tail is persisted durably on A'/B' during `MATERIALIZING`. Remote W: the source is W's disk via W's sealed report, never B. Acknowledged operations survive. | W variant: existing `AllOriginRecovery*` seeds (`OwnerOrigin = FALSE`, `LossNode = "A"`, `Transition = "crash"`). Owner-origin variant: new RC06 cfg `AllOriginRecoveryOwnerOrigin`. |
+| R04 | Choose lagging C as A' (by allocation preference). | All workload I/O on C stays gated until the complete selected graph is fetched from the survey sources and durable on C and a distinct B', and C has applied it. | Existing seeds model the pair {B, C} unordered (`AllOrigin.tla:572`); new RC06 cfg `AllOriginPairChoice` plus negative `AllOriginNegativeLaggingServe`. |
+| R06 | Fail one VM while three closures have different A. | Per closure: lost A takes the crash path; lost B takes the partner replacement profile (owner-origin gated only); lost C only keeps its delivery obligations. No unrelated stall beyond declared whole-VM collateral. | Composition of the per-role cfgs: `AllOriginRecovery*`, new RC06 `AllOriginPartnerReplace`, existing `AllOriginRestart` for a replica-only restart. No multi-closure cfg. |
+| R07 | Return the former A with a divergent uncommitted suffix after activation. | `RECOVERING`, per-frame classification above, divergent suffix preserved, catch-up from current authority, no failback except `kz3`. | New RC06 cfg `AllOriginReturn` plus negative `AllOriginNegativeFailback`. |
+
 ## Appendix: scoped fixed-owner v1 design and evidence
 
 The remainder records the `eq3`/`gq3`/transaction-composition design in its original
@@ -1152,6 +1297,11 @@ contract. Recovered result reconstruction does not invent an exactly-once
 guarantee for arbitrary application syscalls after process restart.
 
 ## Activation, partner changes and rejoin
+
+For all-origin operation, the pair choice, partner loss, replacement
+membership and returning-owner rules in this section are superseded by
+[Promotion, partner replacement and returning owner](#promotion-partner-replacement-and-returning-owner-fr3).
+The text below is the historical v1 form.
 
 Before ServingReady can become true, verify all of these against one immutable
 activation vector:
