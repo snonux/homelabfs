@@ -5,11 +5,13 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // NormalCapability names the indivisible normal all-origin representation.
-// No live Endpoint negotiates this capability yet. Emergency 2.0 is separate;
+// Features 1 is representation only; features 3 adds tag 22 CONTROL and the
+// runtime greeting. No live Endpoint negotiates this capability yet. Emergency 2.0 is separate;
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -39,6 +41,55 @@ func DecodeNormalCapability(b []byte) (NormalCapability, error) {
 	return c, validateNormalCapability(c)
 }
 
+// NormalControl is tag 22 CONTROL. It exists only in the protocol 3.0 normal
+// envelope with the runtime capability; the closed 1.0 set rejects it.
+const NormalControl Kind = 22
+
+// normalGreetingSize is the 48-byte 1.0 greeting layout with journal 3.0,
+// followed by the exact 24-byte negotiated HFSNCAP descriptor.
+const normalGreetingSize = helloSize + 24
+
+// NormalGreeting is the HELLO/HELLO_OK body of a runtime normal 3.0 session.
+// It is a representation helper: no current Endpoint sends or accepts it.
+type NormalGreeting struct {
+	Revision   uint64
+	Limits     Limits
+	Cluster    fsapi.UUID
+	Capability NormalCapability
+}
+
+// EncodeNormalGreeting returns the exact 72-byte runtime greeting body.
+func EncodeNormalGreeting(g NormalGreeting) ([]byte, error) {
+	descriptor, err := EncodeNormalCapability(g.Capability)
+	if err != nil {
+		return nil, err
+	}
+	b := append(encodeGreeting(greeting{g.Revision, g.Limits, g.Cluster}), descriptor...)
+	binary.BigEndian.PutUint16(b, record.NormalMajor)
+	if _, err := DecodeNormalGreeting(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// DecodeNormalGreeting accepts only journal 3.0 with the runtime features 3.
+func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
+	if len(b) != normalGreetingSize || binary.BigEndian.Uint16(b) != record.NormalMajor || binary.BigEndian.Uint16(b[2:]) != 0 {
+		return NormalGreeting{}, fmt.Errorf("normal greeting version or length")
+	}
+	legacy := bytes.Clone(b[:helloSize])
+	binary.BigEndian.PutUint16(legacy, 1) // reuse the 1.0 field checks only
+	g, err := decodeGreeting(legacy)
+	if err != nil {
+		return NormalGreeting{}, err
+	}
+	c, err := DecodeNormalCapability(b[helloSize:])
+	if err != nil || c.Features != 3 || g.limits.Message < HeaderSize+normalGreetingSize {
+		return NormalGreeting{}, fmt.Errorf("normal greeting capability or limits")
+	}
+	return NormalGreeting{g.revision, g.limits, g.cluster, c}, nil
+}
+
 // EncodeNormalFrame represents a 3.0 transport envelope. Source is always the
 // authenticated forwarder; creator identities inside Body are preserved exactly.
 // Capability validation is mandatory but is not peer authentication/readiness.
@@ -46,20 +97,19 @@ func EncodeNormalFrame(f Frame, limit uint32, c NormalCapability) ([]byte, error
 	if err := validateNormalCapability(c); err != nil {
 		return nil, err
 	}
-	if err := validateNormalBody(f); err != nil {
+	if err := validateNormalMessage(f, c); err != nil {
 		return nil, err
 	}
-	if f.Kind != Data && f.Kind != Accepted && f.Kind != Progress && f.Kind != StatusReply {
-		return nil, fmt.Errorf("normal typed-frame envelope kind")
+	stand := f
+	if f.Kind == NormalControl {
+		stand.Kind = Data // same identity and stream-binding rules as DATA
 	}
-	if f.Kind == Data && f.Class != Live && f.Class != Bulk || f.Kind != Data && f.Class != Control {
-		return nil, fmt.Errorf("normal message class")
-	}
-	b, err := Encode(f, limit)
+	b, err := Encode(stand, limit)
 	if err != nil {
 		return nil, err
 	}
 	binary.BigEndian.PutUint16(b[8:], 3)
+	binary.BigEndian.PutUint16(b[12:], uint16(f.Kind))
 	return b, nil
 }
 
@@ -74,25 +124,72 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 	}
 	owned := bytes.Clone(b)
 	binary.BigEndian.PutUint16(owned[8:], 1)
+	control := Kind(binary.BigEndian.Uint16(owned[12:])) == NormalControl
+	if control {
+		binary.BigEndian.PutUint16(owned[12:], uint16(Data))
+	}
 	f, err := Decode(owned, limit)
 	if err != nil {
 		return Frame{}, err
 	}
-	if f.Kind != Data && f.Kind != Accepted && f.Kind != Progress && f.Kind != StatusReply {
-		return Frame{}, fmt.Errorf("normal typed-frame envelope kind")
+	if control {
+		f.Kind = NormalControl
 	}
-	if f.Kind == Data && f.Class != Live && f.Class != Bulk || f.Kind != Data && f.Class != Control {
-		return Frame{}, fmt.Errorf("normal message class")
-	}
-	if err := validateNormalBody(f); err != nil {
+	if err := validateNormalMessage(f, c); err != nil {
 		return Frame{}, err
 	}
 	return f, nil
 }
 
+// validateNormalCapability accepts the representation-only descriptor
+// (features 1) and the runtime descriptor (features 3, records and control).
 func validateNormalCapability(c NormalCapability) error {
-	if c != (NormalCapability{3, 3, 3, 3, 1}) {
+	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 {
 		return fmt.Errorf("unsupported normal component version/features")
+	}
+	return nil
+}
+
+func validateNormalMessage(f Frame, c NormalCapability) error {
+	switch f.Kind {
+	case Hello, HelloOK:
+		g, err := DecodeNormalGreeting(f.Body)
+		if err != nil || f.Class != Control || g.Capability != c {
+			return fmt.Errorf("normal greeting/capability")
+		}
+		return nil
+	case NormalControl:
+		if c.Features != 3 {
+			return fmt.Errorf("normal control without the control feature")
+		}
+		return validateControlBody(f)
+	case Data, Accepted, Progress, StatusReply:
+		if f.Kind == Data && f.Class != Live && f.Class != Bulk || f.Kind != Data && f.Class != Control {
+			return fmt.Errorf("normal message class")
+		}
+		return validateNormalBody(f)
+	}
+	return fmt.Errorf("normal typed-frame envelope kind")
+}
+
+// validateControlBody fixes the class by control kind and binds the control
+// header to the frame's transport source, destination and session.
+func validateControlBody(f Frame) error {
+	c, err := record.DecodeControl(f.Body)
+	if err != nil {
+		return err
+	}
+	class := Live
+	switch c.Payload.(type) {
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published:
+		class = Control
+	}
+	if f.Class != class {
+		return fmt.Errorf("normal control class")
+	}
+	h := c.Header
+	if h.Sender != (record.Launch{Node: f.Source, Incarnation: f.SourceIncarnation}) || h.Receiver != (record.Launch{Node: f.Destination, Incarnation: f.DestinationIncarnation}) || h.Session != f.Session {
+		return fmt.Errorf("normal control header differs from transport identity")
 	}
 	return nil
 }

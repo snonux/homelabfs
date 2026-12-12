@@ -279,3 +279,129 @@ const (
 	NormalCloseKind
 	NormalPromiseKind
 )
+
+// ControlHeader binds a transport-only control body to the installed closure
+// authority and the authenticated transport session. It is never evidence.
+type ControlHeader struct {
+	Authority        Hash
+	Closure          UUID
+	Sender, Receiver Launch
+	Session          UUID
+}
+
+// NormalControl is one HFSNCTL 3.0 body. It has no creator prefix, occupies
+// no stream position and is never named by a NormalRef.
+type NormalControl struct {
+	Header  ControlHeader
+	Payload any
+}
+
+// SessionManifest declares one side's roles, coverage and credits for READY.
+type SessionManifest struct {
+	Capability                    [24]byte
+	Roles                         uint8 `wire:"min=1,max=31"`
+	Selected, Visible             *SelectedRef
+	Sources                       []SourceCoverage `wire:"max=4096,sort"`
+	Unresolved, Retained, Missing []NormalRef      `wire:"max=4096,sort"`
+	CreditMessages                uint32           `wire:"max=1024"`
+	CreditBytes                   uint64           `wire:"max=67108864"`
+	CreditOperations              uint32           `wire:"max=1024"`
+}
+
+// SessionReady names the exact SHA-256 of both verified manifest frames.
+type SessionReady struct{ Local, Peer Hash }
+
+// Request submits one immutable claim from O to A. A selects the metadata.
+type Request struct {
+	Operation   UUID
+	Origin      OriginStream
+	Document    RequestDocument
+	Credentials Credentials
+}
+
+// RequestReply states QUEUED (1), DENIED (2), BOUND (3), ID_CONFLICT (4),
+// RETIRED_ID (5), BUSY (6) or UNSUPPORTED (7) for one submission.
+type RequestReply struct {
+	Operation   UUID
+	State       uint8  `wire:"enum=1:7"`
+	Code        uint16 `wire:"max=15"`
+	Grant       *NormalRef
+	Observation *ResultObservation
+	Result      *GrantResult
+}
+
+// Cancel withdraws one queued submission; it is never a durable DECLINE.
+type Cancel struct{ Operation UUID }
+
+// CancelReply states WITHDRAWN (1), GRANTED (2) or UNKNOWN (3).
+type CancelReply struct {
+	Operation UUID
+	State     uint8 `wire:"enum=1:3"`
+	Grant     *NormalRef
+}
+
+// Durable is O's authenticated assertion of its synced prefix, not a proof.
+type Durable struct {
+	Stream  OriginStream
+	Through uint64 `wire:"min=1"`
+	Last    NormalRef
+}
+
+// Published tells O that A published the selected slot at Visible.
+type Published struct {
+	Grant      NormalRef
+	Selected   SelectedRef
+	Result     NormalRef
+	Visible    SelectedRef
+	Generation uint64 `wire:"min=1"`
+}
+
+// ReadRequest routes one committed observation to A. Kind is LOOKUP (1),
+// GETATTR (2), READDIR (3), READ (4), ACCESS (5) or READLINK (6).
+type ReadRequest struct {
+	Read, Volume, View UUID
+	Credentials        Credentials
+	Kind               uint16 `wire:"enum=1:6"`
+	Object             ObjectID
+	Name               *string `wire:"name"`
+	Offset             uint64
+	Length             uint32 `wire:"max=1048576"`
+	Cookie             uint64
+	Mask               uint8 `wire:"max=7"`
+	AtLeast            *SelectedRef
+}
+
+// ReadEntry is one directory entry of a READDIR reply.
+type ReadEntry struct {
+	Name          string `wire:"name"`
+	Object        ObjectID
+	EntryRevision uint64 `wire:"min=1"`
+	Cookie        uint64
+}
+
+// ReadReply names the exact selected cut and view generation it observed.
+type ReadReply struct {
+	Read       UUID
+	Cut        SelectedRef
+	Generation uint64 `wire:"min=1"`
+	Code       uint16 `wire:"max=15"`
+	Object     *ObjectID
+	Attr       *Metadata
+	Entries    []ReadEntry `wire:"max=1024,sort"`
+	Data       []byte      `wire:"max=1048576"`
+	EOF        bool
+}
+
+// Control kinds have meaning only in the HFSNCTL 3.0 envelope.
+const (
+	ControlManifestKind uint16 = iota + 1
+	ControlReadyKind
+	ControlRequestKind
+	ControlRequestReplyKind
+	ControlCancelKind
+	ControlCancelReplyKind
+	ControlDurableKind
+	ControlPublishedKind
+	ControlReadRequestKind
+	ControlReadReplyKind
+)

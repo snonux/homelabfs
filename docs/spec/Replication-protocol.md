@@ -224,8 +224,9 @@ including the delayed-receipt schedule; no finite RPO or loss-free proof follows
 
 ### Message schema addendum (R01, gaps G-01 and G-13)
 
-Status: spec addendum, task `ny4`/R01, 2026-12-12. Not implemented: R02 owns the
-codec and carriage. Byte schemas are in
+Status: spec addendum, task `ny4`/R01, 2026-12-12. The codec and carriage
+representation exist since task `oy4`/R02 (2026-12-12); no Endpoint, role or
+runtime sends, accepts or acts on them. Byte schemas are in
 [Normal-format control bodies](Normal-format.md#control-bodies-r01-addendum);
 carriage and classes are in [Transport](Transport.md#normal-control-carriage-r01-addendum).
 v1, E2 and normal3 record goldens and the 13 closed `HFSNREC` 3.0 kinds stay

@@ -148,6 +148,9 @@ func (w *wire) special(v reflect.Value) bool {
 	case reflect.TypeFor[Evidence]():
 		w.evidence(v)
 		return true
+	case reflect.TypeFor[Request]():
+		w.request(v)
+		return true
 	case reflect.TypeFor[Decision]():
 		// DECISION has a deliberately provisional TerminalResult. Walk it explicitly
 		// to avoid incorrectly requiring the self-referential final decision/visibility.
@@ -187,6 +190,11 @@ func (w *wire) intent(v reflect.Value) {
 		w.value(a.Elem(), "")
 	}
 	w.value(v.Field(2), "max=256,sort")
+	if w.err == nil && w.unselected {
+		// A control Request carries the claim before A selects afterimages.
+		w.err = validateUnselectedIntent(v.Interface().(Intent))
+		return
+	}
 	if w.err == nil {
 		w.err = validate(v.Interface())
 	}

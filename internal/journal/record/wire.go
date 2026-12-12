@@ -44,6 +44,7 @@ type wire struct {
 	offset, budget int
 	decoding       bool
 	embedded       bool
+	unselected     bool // inside a control Request document
 	err            error
 }
 type limits struct {
@@ -378,6 +379,8 @@ func sortKey(value any) ([]byte, error) {
 		return marshal(v.Missing)
 	case NormalFrontier:
 		return marshal(v.Stream)
+	case ReadEntry:
+		return marshal(v.Cookie)
 	case Position:
 		return marshal(v)
 	case FrameRef:
