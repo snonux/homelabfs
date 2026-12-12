@@ -1009,11 +1009,17 @@ sheet but were not exercised: no helper refused and both Phase 5
 estimates reached the bar, so neither triggered. The fill after zq3-r31
 must also:
 
-- **wait for R31-1's tasks by4 and cy4**, or say why the run is worth it
+- **include R31-1's tasks by4 and cy4 (both merged)**, or say why the run is worth it
   without them: by4 adds the probe diagnostics, a retry in
   `probe/installed.py` and a guest.py terminal line after a failed close,
-  and keeps the fail-closed rule; cy4 is parked for Paul (whether a probe
-  that did not run should still fence permanently). Without them a
+  and keeps the fail-closed rule; cy4 (decided on 2026-12-12 under Paul's delegation)
+  retries a probe that did not complete an observation (SSH, TIMEOUT,
+  START, UNSTABLE) once, 200 ms later, inside the caller's remaining
+  deadline (at least 5 s left, the retry bounded by min(10 s, what
+  remains)), and fences on a second failure with class
+  `GUEST_PROBE:<reason>:RETRY`. Inside a bridge `Prepare`'s shared 10 s
+  bound the VIEW_ACK of R31-1 (first failure after about 2.3 s) retries
+  when at least 5.2 s are left. Without them a
   VIEW_ACK in an ALL-scope recall can end the run again the same way, and
   the evidence cannot say why the probe failed (the runtime discards its
   stderr);

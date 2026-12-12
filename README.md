@@ -46,15 +46,29 @@ Last updated 2026-12-12.
   `GUEST_PROBE:<reason>` instead of `UNCLASSIFIED:*fmt.wrapError`; the probe
   retries an unstable `admission_v1` double read up to three times (new
   probe pin `a9854c20…`, was `c824b183…`); `guest.py` writes its terminal
-  even when a root close raises and records the error. The failure still
-  fences the admission permanently (task cy4 waits for Paul's decision).
-  Covered by Go and Python tests (reviewed); the kernel harness sweep
+  even when a root close raises and records the error. by4 is
+  covered by Go and Python tests (reviewed); the kernel harness sweep
   passes with it (22 passed, 2 skipped) but no harness provokes a probe
   failure, and the lab has not run it.
   Task dy4 closed by4's review test gaps (tests and comments only): the
   stderr excerpt bound off the escape grid, one large stderr write, a
   really expired probe context (TIMEOUT) and a successful guest case whose
   root close raises; five surviving mutants are now killed.
+  Task cy4 (2026-12-12, decided by the orchestrator under Paul's delegation): a probe that did not complete an
+  observation (`SSH`, `TIMEOUT`, `START`, `UNSTABLE`) is run once more after
+  200 ms, and only the second result commits through the unchanged checks;
+  a second failure fences with class `GUEST_PROBE:<reason>:RETRY`; `REFUSED`,
+  `EXIT` and other errors fence at once. The retry runs in what remains
+  of the caller's deadline (at least 5 s after the pause, bounded by the
+  10 s probe timeout), so inside a bridge `Prepare`'s shared 10 s bound the
+  R31-1 VIEW_ACK path retries when its first failure left at least 5.2 s;
+  a retry that runs out of time fences as `GUEST_PROBE:TIMEOUT:RETRY`. A
+  `Prepare` queued behind a long-deadline refresh can now wait about 22.2 s
+  (was 11 s), still under the guest's 30 s rule. A recovered retry shows
+  in lifecycle OBSERVE evidence (`probe_retries`, `last_probe_retry`).
+  Covered by Go tests (review round 1 found a timing-doc error, fixed);
+  the kernel harness sweep passes with it (22 passed, 2 skipped); no lab
+  run has exercised it.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
@@ -114,8 +128,8 @@ Last updated 2026-12-12.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
-  needs re-planning. Before the next run: Paul's decision on cy4, a new
-  candidate (by4 is merged) and a new fill.
+  needs re-planning. Before the next run: a new candidate (by4 and cy4)
+  and a new fill.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
@@ -123,8 +137,11 @@ Last updated 2026-12-12.
   is unknown ([record](docs/lab/results/20261212-zq3-r31/README.md#r31-1-t2-failed-on-a-view_ack-the-host-answered-with-an-error)).
   Task by4 (merged) now records the probe's exit status, stderr line and
   class, retries an unstable `installed.py` double read and keeps the
-  guest terminal; the permanent fence stays. Task cy4 is parked for
-  Paul: whether a probe that did not run should still fence permanently.
+  guest terminal. Task cy4 retries a probe that did not run once (SSH,
+  TIMEOUT, START, UNSTABLE) within the caller's remaining deadline: inside
+  a bridge `Prepare`'s 10 s bound the VIEW_ACK retries when its first
+  failure left at least 5.2 s. A second failure, a refusal or any
+  identity change still fences for good.
 - **Legacy mode's view-family rows in the `LedgerBytes` floor: decided,
   no term (task 1x4, 2026-12-12).** No budget change (the term would cost
   52 to 60 MiB of host budget the example spec does not have). Live mode

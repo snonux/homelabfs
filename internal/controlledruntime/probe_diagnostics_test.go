@@ -34,8 +34,9 @@ func exitError(t *testing.T, status int) error {
 
 // A failed phase probe (zq3-r31 R31-1) must say why: its exit status and the
 // last stderr line reach the error text, and its closed reason reaches the
-// refused cell's class. The admission still fences for good (task cy4 owns
-// that rule): the next refresh is Unavailable without another probe.
+// refused cell's class. UNSTABLE is retried once (task cy4); when the retry
+// fails too the admission still fences for good, with the retry's class, and
+// the next refresh is Unavailable without another probe.
 func TestPhaseProbeFailureCarriesStatusStderrAndClass(t *testing.T) {
 	stderr := []byte("Traceback (most recent call last):\n  File \"<string>\", line 75\nValueError: unstable observation\n")
 	failure := probeFailure(exitError(t, 1), false, stderr)
@@ -43,24 +44,24 @@ func TestPhaseProbeFailureCarriesStatusStderrAndClass(t *testing.T) {
 	a := &Admission{probe: func(context.Context) (installedObservation, error) {
 		probes.Add(1)
 		return installedObservation{}, failure
-	}}
+	}, pause: func(context.Context, time.Duration) error { return nil }}
 	err := a.Refresh(t.Context())
 	if err == nil {
 		t.Fatal("failed probe admitted")
 	}
-	for _, part := range []string{"exit status 1", `"ValueError: unstable observation"`, "GUEST_PROBE:UNSTABLE"} {
+	for _, part := range []string{"exit status 1", `"ValueError: unstable observation"`, "GUEST_PROBE:UNSTABLE:RETRY"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Fatalf("probe error %q lacks %q", err, part)
 		}
 	}
-	if got := guestbridge.ErrorClass(err); got != "GUEST_PROBE:UNSTABLE" {
+	if got := guestbridge.ErrorClass(err); got != "GUEST_PROBE:UNSTABLE:RETRY" {
 		t.Fatalf("refused cell class %q", got)
 	}
 	// Negative: diagnostics do not soften the fail-closed rule.
 	if !a.fenced {
 		t.Fatal("failed probe did not fence the admission")
 	}
-	if err = a.Refresh(t.Context()); !errors.Is(err, fsapi.Unavailable) || probes.Load() != 1 {
+	if err = a.Refresh(t.Context()); !errors.Is(err, fsapi.Unavailable) || probes.Load() != 2 {
 		t.Fatalf("fenced admission refreshed again: %v after %d probes", err, probes.Load())
 	}
 	if got := guestbridge.ErrorClass(err); got != "UNAVAILABLE" {

@@ -30,25 +30,38 @@ const (
 var guestProbeReasons = map[string]bool{GuestProbeUnstable: true, GuestProbeRefused: true, GuestProbeSSH: true, GuestProbeTimeout: true, GuestProbeExit: true, GuestProbeStart: true}
 
 // GuestProbeError is a failed guest phase probe (the controlled runtime's SSH
-// observation). Its row class is GUEST_PROBE:<Reason>; Status and Stderr reach
-// only the error text, never a protected row.
+// observation). Its row class is GUEST_PROBE:<Reason>, or
+// GUEST_PROBE:<Reason>:RETRY for the failure of the single retry; Status and
+// Stderr reach only the error text, never a protected row.
 type GuestProbeError struct {
 	Reason string // one of the GuestProbe* reasons
 	Status int    // the process exit status, or -1 when there is none
 	Stderr string // a bounded, sanitized excerpt of the probe's stderr
 	Err    error
+	// Attempt is 2 when this is the failure of the controlled runtime's single
+	// retry (task cy4); 0 or 1 is the first probe.
+	Attempt int
 }
 
-// Class is the bounded, closed row class of this probe failure.
+// Class is the bounded, closed row class of this probe failure:
+// GUEST_PROBE:<reason>, with the suffix :RETRY when it is the retry's failure.
 func (e *GuestProbeError) Class() string {
+	class := "GUEST_PROBE:OTHER"
 	if guestProbeReasons[e.Reason] {
-		return "GUEST_PROBE:" + e.Reason
+		class = "GUEST_PROBE:" + e.Reason
 	}
-	return "GUEST_PROBE:OTHER"
+	if e.Attempt > 1 {
+		class += ":RETRY"
+	}
+	return class
 }
 
 func (e *GuestProbeError) Error() string {
-	return fmt.Sprintf("installed guest observation failed (%s, exit status %d, stderr %q): %v", e.Class(), e.Status, e.Stderr, e.Err)
+	what := "failed"
+	if e.Attempt > 1 {
+		what = fmt.Sprintf("retry failed (attempt %d)", e.Attempt)
+	}
+	return fmt.Sprintf("installed guest observation %s (%s, exit status %d, stderr %q): %v", what, e.Class(), e.Status, e.Stderr, e.Err)
 }
 
 func (e *GuestProbeError) Unwrap() error { return e.Err }

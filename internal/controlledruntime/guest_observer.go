@@ -94,6 +94,11 @@ type Admission struct {
 	observedAt time.Time
 	fenced     bool
 	stopped    map[string]uint64
+	// probeRetries counts refreshes recovered by the single probe retry
+	// (task cy4) and lastProbeRetry is the latest one's first-failure class;
+	// lifecycle OBSERVE evidence reports both.
+	probeRetries   uint64
+	lastProbeRetry string
 	// probe is a private test seam for the guest observation; nil (every
 	// runtime constructor) runs the pinned observer's phase probe.
 	probe func(context.Context) (installedObservation, error)
@@ -102,6 +107,13 @@ type Admission struct {
 	// recall workload model drives it on modelled time, so a loaded test host
 	// cannot change which requests reuse an observation (i84).
 	now func() time.Time
+	// pause is a private test seam for the pause before a probe retry; nil
+	// (every runtime constructor) sleeps on a timer, honouring ctx.
+	pause func(context.Context, time.Duration) error
+	// wall is a private test seam for the wall clock the retry compares ctx's
+	// deadline against; nil (every runtime constructor) reads time.Now. It is
+	// separate from now, which may run on modelled time.
+	wall func() time.Time
 }
 
 // clock is the time the reuse and freshness rules compare against.
@@ -208,11 +220,19 @@ func (a *Admission) refreshIfOlder(ctx context.Context, maxAge time.Duration) er
 // and commit one ordered step, so commit compares against exactly the
 // observation the snapshot saw.
 //
-// Waiting for refreshMu is not cancellable: a caller queued behind an in-flight
-// probe waits for it (each probe is bounded by its own ten-second timeout). If
-// ctx expired meanwhile, the caller returns ctx's error without probing; a probe
-// started on a dead context would fail and its commit would fence a healthy
-// guest.
+// A probe that failed without completing an observation (SSH, TIMEOUT, START
+// or UNSTABLE) is run once more after probeRetryPause, still under refreshMu,
+// when ctx allows it; only the second result reaches commit (phaseProbe and
+// probe_retry.go state the rule and its timing budget, task cy4).
+//
+// A retry that commits is counted in probeRetries, with its first failure's
+// class in lastProbeRetry, for the lifecycle OBSERVE evidence.
+//
+// Waiting for refreshMu is not cancellable: a caller queued behind an
+// in-flight refresh waits for it, up to about 22.2 s behind a refresh with a
+// long or no deadline (probe_retry.go states the budget). If ctx expired
+// meanwhile, the caller returns ctx's error without probing; a probe started
+// on a dead context would fail and its commit would fence a healthy guest.
 func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error {
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
@@ -228,11 +248,14 @@ func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	started := a.clock()
-	observed, err := a.runPhaseProbe(ctx)
+	started, observed, retried, err := a.phaseProbe(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.commit(observed, err, started)
+	if err = a.commit(observed, err, started); err == nil && retried != "" {
+		a.probeRetries++
+		a.lastProbeRetry = retried
+	}
+	return err
 }
 
 // runPhaseProbe runs the guest phase observation; no admission lock is held.
@@ -245,7 +268,10 @@ func (a *Admission) runPhaseProbe(ctx context.Context) (installedObservation, er
 
 // commit validates one probe result against the installed observation and
 // installs it; mu is held. Any failure, identity change, high-water regression
-// or native change fences the admission permanently.
+// or native change fences the admission permanently. The result is the final
+// one of a refresh: when phaseProbe retried, it is the retry's observation or
+// its error (a GuestProbeError with Attempt 2), never the first failure, and a
+// retried observation passes exactly the same checks.
 func (a *Admission) commit(observed installedObservation, err error, started time.Time) error {
 	if a.fenced {
 		return fsapi.Unavailable
@@ -399,7 +425,7 @@ func (o GuestObserver) stagePinnedInputs() (string, error) {
 func (o GuestObserver) execProbe(ctx context.Context, ssh *os.File, stage, phaseArgument string) ([]byte, error) {
 	args := []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=2", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
 	args = append(args, "--", "root@"+o.Host, "python3 -I -c '"+strings.ReplaceAll(installedProbe, "'", "'\\''")+"'"+phaseArgument)
-	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, phaseProbeTimeout)
 	defer cancel()
 	command := exec.CommandContext(bounded, "/dev/fd/3", args...)
 	command.ExtraFiles = []*os.File{ssh}
