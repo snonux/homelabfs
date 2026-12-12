@@ -2062,7 +2062,10 @@ Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3
 scope), 2026-12-12, revised after review round 1 (common transition counters
 P1a, one promise per predecessor P1b, etcd counter floors P1c, predecessor
 resolution, floor-before-report order, fence request withdrawal in P7).
-**Unimplemented.** Every decision below, including those revisions, was
+**Partly implemented:** P1, P1c, P2, P3 and the P5 authorizer gate by RC07
+(`internal/recovery/promise`, `authz.SetPromiseFloor`; see
+[RC07 implementation notes](#rc07-implementation-notes)); P4, P6 and P7
+are unimplemented. Every decision below, including those revisions, was
 **decided 2026-12-12 under the owner's delegation; the owner may override.** It follows
 [Architecture](../Architecture.md),
 [Cluster and ownership](../Cluster-and-ownership.md#coordination-without-per-operation-etcd-access),
@@ -2466,6 +2469,73 @@ is unavailable.
 No model or runtime check was run for this addendum. The AllOrigin model has
 no returning owner after activation and no coordination loss; RC06 owns the
 returning-owner extension.
+
+### RC07 implementation notes
+
+Task `lz4` (RC07), 2026-12-12. `internal/recovery/promise` implements the
+store (P1, P1c), the order (P2) and the startup floor (P3) on `vfs`;
+`authz.SetPromiseFloor` refuses an authority the floor closes (P5). Go and
+`vfs.Simulator` crash tests only; nothing is wired into a daemon. The
+following gaps in P1–P3 were **decided 2026-12-12 under the owner's
+delegation; the owner may override**:
+
+- **Write path.** An entry is written to `<name>.tmp`, synced, renamed to
+  its final name, and the directory is synced; each directory level is
+  created and its parent synced first. A crash therefore leaves no entry or
+  the complete one. A leftover `<valid entry name>.tmp` regular file is an
+  unacknowledged write: load ignores it and a later write of the same name
+  truncates it. It never quarantines. Any other stray entry, including a
+  `.tmp` name that does not parse or is not a regular file, quarantines. A
+  torn final-name file can then arise only from damage, so the quarantine
+  rule stays as written. The rename is exclusive: an existing final name
+  refuses the write and fails the store. No lower file is deleted (the
+  optional deletion in P1 is not used).
+- **No lock across coordination reads (review round 1).** `Promise` and
+  `Startup` decide and write under one per-store serialization, but release
+  it for every `GetGrant`. After the read they decide again against the
+  current floor, so a floor raised or quarantined meanwhile wins (the
+  promise gets `SUPERSEDED`, the startup `QUARANTINED`). `Closed` and
+  `Floor` take no lock at all: they read an immutable snapshot that is
+  published only after each entry and its directory are synced. So the
+  authorizer's per-frame check is never delayed by a write, a sync or an
+  unreachable etcd.
+- **All or nothing across volumes.** Every volume of the predecessor is
+  decided first. If any volume refuses, nothing is written, and the answer is
+  the strongest refusal: `CONFLICT`, then `NEEDS_OPERATOR`, then
+  `SUPERSEDED`. Volumes that already hold the identical bytes are skipped.
+  The answer is `ACCEPTED` if anything was written, and `DUPLICATE` if not.
+- **Duplicate only at the top.** "Byte-identical to the highest promise
+  file" counts as a duplicate only while that file is also at the effective
+  counters. Below a later counter floor, the retry gets `SUPERSEDED(Ef, Tf)`,
+  so an allocation made in the meantime is never answered with a stale
+  acknowledgement.
+- **The predecessor must be below the promise.** A promise whose `Epoch` is
+  not strictly above every predecessor `NormalVolume.Epoch` is malformed and
+  is refused (G-P3 on the participant side). So a promise accepted under
+  predecessor `H` always closes `H` by the epoch rule.
+- **Closed authority.** An authority is closed for a node when any of its
+  volumes has `NormalVolume.Epoch < Ef`, or the volume's floor is incomplete
+  or quarantined, or the authority is of another cluster or generation. The
+  authorizer then grants no role to any launch: `Install`,
+  `ExpectIncarnation`, `Negotiate`, `Declare`, `Advertise` and every `Check`
+  refuse. A floor raised after READY closes live sessions at the next frame.
+- **Stream evidence at equal counters.** A stream promise at the effective
+  counters must be byte-identical to the top promise file. Different bytes,
+  or a counter file at the top, quarantine like a stream above the root.
+- **Grant reads.** In P3, `ErrNotFound` from `GetGrant` (no allocation ever)
+  completes the floor unchanged. **Owner flag (review round 1):** when the
+  floor is already non-empty, P1a implies etcd lost an allocation (an
+  S02-like etcd restore), and quarantining would be the more conservative
+  rule; it is not adopted here. Any other error, or no reader, is
+  `WAITING(coordination)`. A grant naming another cluster, volume or
+  generation quarantines. In the counter-floor row of P2, a missing grant
+  for any volume refuses with `SUPERSEDED`.
+- **Not in RC07.** No kind-16 codec (P1 rejects a stream site). The
+  `VerifyNormalGraph` rules G-P1 to G-P5 (P4) are **not implemented** here:
+  they change the record graph verifier, outside this task's files. They need
+  a follow-up task (proposed `RC07b`). Predecessor resolution from retained
+  `HFSNOBJ` bytes and `UNKNOWN_PREDECESSOR` belong to the caller, which
+  passes the resolved authority to `Store.Promise`.
 
 ## Appendix: scoped fixed-owner v1 design and evidence
 
