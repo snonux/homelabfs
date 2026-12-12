@@ -607,6 +607,259 @@ send queue authorizes GC. Checkpoints bind a global cut, all origin source cuts
 and exact dependency graph. External snapshots/holds and backup source pins
 remain authoritative. Missing coverage preserves data and throttles admission.
 
+### Async delivery obligations (R12 addendum)
+
+Status: spec addendum, task `yy4` (R12 of the 4r3/5r3/7r3 split), 2026-12-12.
+Nothing here is implemented. Obligation derivation is R14, the receiver and its
+checkpoint validation R15, the sender R16, daemon wiring and admin lag R21.
+Source release and GC stay with `8r3`; restart and readiness with R17. Each
+decision below is **Decided 2026-12-12 under the owner's delegation; the owner
+may override.** It follows [Architecture](../Architecture.md) ("asynchronous
+means outside the client acknowledgement path, not best-effort delivery"),
+[Cluster and ownership](../Cluster-and-ownership.md), the
+[multi-writer review](../reviews/20261030-multiwriter-review.md) and the 5r3 row
+of the [task reconciliation](../reviews/20261030-task-reconciliation.md).
+
+**D1. What is owed (G-02).** Options: (a) only frames referenced by the selected-
+source manifest through K; (b) the complete durable prefix of every origin
+stream of the volume. (a) needs the sender to know K and the dependency graph
+before it may send, and leaves unresolved grants and DECLINEs on one disk. (b)
+costs a few more control frames. **Chosen: (b).** For volume v under the
+installed authority, every r in placement R(v) is owed the contiguous durable
+prefix of every origin stream of v created by any node in S: outside origins,
+A's stream (grants, selections), B's and M's streams (acceptances) and every
+other replica's stream, through that stream's **owed tail**: its last durable
+frame that is not a receiver checkpoint (D7). Trailing checkpoint frames are
+never owed. The selected-source manifest, carried by those same
+delivered frames, decides only what r may *install*: P stays selected-only and
+contiguous, and r installs a slot only when its complete graph (grant, choice,
+acceptances, selection, result, dependencies) is present in r's verified
+copies. r never installs from A's RAM. Unresolved or NO_EFFECT fragments are
+delivered like any others and never count as selected.
+
+**D2. Who owns and sends (G-02).** Options: (a) each origin sends its own
+stream; (b) A forwards every fragment as historical forwarder; (c) the obligation
+belongs to the stream, its origin is the default sender, and any verified
+durable holder may forward. (b) concentrates load on A, and before A persists
+it would forward from RAM or force A to hold durable copies of every origin's
+fragments, which is a new synchronous duty the protocol rejects. (a) stalls
+catch-up whenever an outside origin is offline although a replica already holds
+its bytes. **Chosen: (c).** The node that created a stream owns that stream's
+obligation to every r in R(v) and is its default sender: O for its fragments, A
+for its grants and selections, M for its acceptances. Any node holding a
+verified durable byte-exact copy (normally another replica) may serve it as an
+authenticated historical forwarder under the existing rule that the forwarder
+identity is separate from the creator bytes
+([Transport](Transport.md#bounds-revocation-and-protocol-integration)).
+Forwarding never moves the obligation and never permits the origin to release
+anything. **A frame is
+deliverable only after it is durable at its creator** (or comes from a verified
+durable copy that was): a RAM frame's stream position could still be lost and
+later reused under reconciliation, so sending it would plant bytes the origin
+cannot stand behind. The delivery obligation is derived (R14) from durable
+streams, receiver checkpoints and R(v); it is not a field of fsservice's
+`Protocol` and not a send queue. That is how the `Protocol`'s "async delivery
+obligations" duty ([Filesystem service](Filesystem-service.md)) is met: no
+per-request hook is added and client completion never waits on delivery.
+
+**D3. How a replica stores foreign streams (G-03).** Options: (a) in the
+replica's own `origin-v3/` tree; (b) in a separate copy tree with the same path
+suffix and the same per-frame rules; (c) apply-only, keeping no frames. (a)
+lets a writer open someone else's stream as its own. (c) loses the replica as a
+recovery source: the bounded model counts a replica's durable copy as source
+coverage (`AsyncPersist`, `HasSource`, `EquivalentSource` in
+[AllOrigin.tla](../../spec/tla/AllOrigin.tla)). **Chosen: (b)**, specified in
+[Normal format](Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12).
+Copies keep every original byte, so creator node still equals stream origin
+and refs verify unchanged; the holder is recorded only in `SourceCoverage`.
+
+**D4. Receiver durable checkpoint.** Options: (a) a defined use of the existing
+`NormalFrontier` (kind 9); (b) a new versioned record kind; (c) an unframed
+local metadata file. (c) is unauthenticated and cannot be shown to a sender or
+a recovery survey. (b) gives an atomic multi-stream vector, but obligations and
+lag are per stream, so atomicity buys nothing, and it would add a version and a
+kind tag while R01 is assigning tags. `NormalFrontier` already pairs one stream
+with `SourceCoverage` ("an actual durable prefix on one named storage node").
+**Chosen: (a).** The checkpoint for stream s at receiver r is a durable
+`NormalFrontier` frame in r's own origin stream for v, with the exact rules in
+[Normal format](Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12).
+No new kind and no codec change; R15 adds the semantic check. Checkpoints are
+kept out of the owed set and are written only on real progress (D7), so they
+cannot feed back into new obligations.
+
+**Discharge.** The obligation for (s, r) is discharged through sequence n
+only by r's checkpoint for s, under r's current lifetime, whose `Last` ref
+equals the creator's frame at n, once that checkpoint frame is itself durable
+and its exact bytes have reached the obligation owner in PROGRESS (directly or
+relayed by a forwarder). Because trailing checkpoints are not owed (D7), they
+are never read back from r's delivered stream for this purpose. The obligation
+is fully discharged when n reaches s's owed tail; checkpoint frames after the
+owed tail are ignored in that comparison. Discharge ends the sending duty and
+zeros that lag entry. It is **not** source release: GC still needs the protected
+release and fresh coverage of [Checkpoints](Checkpoints.md) (`8r3`). Transport
+delivery, a RAM receipt, `Received`, backing apply, a file timestamp or an empty
+send queue never discharge. A checkpoint's `Through` is a lower bound on what r
+holds, never evidence that a later frame does not exist: two replica disks still
+cannot declare an outside origin's slot absent (trace 4 below).
+
+**D5. Gaps and duplicates.** DATA on the Bulk class carries one exact original
+frame. The receiver, after transport and protocol authorization (r in R(v),
+forwarder in S, stream in v's history under the installed authority, historical
+forwarding distinguished from a fresh proposal), applies:
+
+| Arriving frame at (s, n), copy holds 1..t | Action |
+|---|---|
+| n <= t, identical bytes | No-op; reply PROGRESS with the current checkpoint. |
+| n <= t, different bytes | **Conflict.** Stop ingest for s, preserve both byte sets, report CONFLICT, gate the closure for the recovery quarantine rule (step 3 above). Never overwrite. |
+| n = t+1, valid frame | Append and sync the frame file and its directory (the existing per-frame rule). Write a checkpoint later under the D7 write rule. |
+| n > t+1 | **Hole.** Do not store it in the copy; a bounded RAM buffer may hold it but never counts. Report HOLE at t+1 and reply PROGRESS with the current checkpoint. |
+| s unknown to v, r not in R(v), or bad creator/CRC | Reject before append; no state change. |
+
+A "need" is a PROGRESS carrying r's latest durable checkpoint frame (a
+checkpoint with `Durable=0` and no sources when r holds nothing): the sender
+resumes at `Through+1`. No new message kind is needed. Reconnect and restart
+re-derive the resume point from the durable copy and checkpoint; nothing depends
+on remembered queue state. After a crash between a frame sync and its
+checkpoint, the verified copy wins and a new checkpoint is written. A checkpoint
+claiming more than the verified copy holds (lost disk, rollback) is a loss of
+coverage: r stops asserting it, reports LOST, and the obligation reopens for that
+range. A restarted receiver is a new holder lifetime: its earlier checkpoints
+remain historical evidence, and its coverage counts again only after it re-
+verifies its copies and writes a checkpoint under its new launch (when it may
+write its stream again is R17's restart rule).
+If a needed prefix is no longer available from any durable holder, ordinary
+delivery does not jump. Only the explicit checkpoint-resynchronization policy
+transition of [Journal storage](../Journal-storage.md#long-outages-and-bounded-storage)
+and [Checkpoints](Checkpoints.md) (`8r3`) may install a pinned verified closure
+checkpoint into a private gated destination (receiver side in R15). Until `8r3` defines release, no source is released, so every prefix stays
+available from sequence 1 at its origin, or is UNAVAILABLE while that origin is
+offline and no verified copy exists.
+
+**D6. Lag as source vectors.** Report per (r, s), never a scalar maximum:
+the owner's owed-tail ref (D7); r's checkpoint `Through`/`Last` and holder launch;
+r's RAM `Received`; first hole; frames and bytes behind; state UNKNOWN (no
+checkpoint under the current lifetimes, which is never caught up), BEHIND,
+CURRENT (checkpoint `Through` at or past the owed tail, with matching `Last`),
+HOLE, CONFLICT, LOST or UNAVAILABLE, plus the cause CHECKPOINT_BLOCKED when D7
+refused a checkpoint. Per r, also report the selected
+view: K, the highest selected slot r could install from its verified copies,
+its installed P and its backing-durable cut. CURRENT for every stream is the
+only zero lag. Undelivered bytes per closure are charged to the `CatchUp`
+admission pool ([Admission](Admission.md)) with fair per-stream dispatch;
+exhausting it throttles new grants for that closure and never drops an
+obligation. A change of R is a gated membership transition: a removed replica
+keeps its copies until protected release; an added one is owed every prefix from
+sequence 1 or receives an explicit baseline transition.
+
+**D7. Quiescence and the receiver's own stream.** Without a rule, checkpoints
+never settle: r1's checkpoint grows r1's stream, which r2 and r3 are then owed;
+their checkpoints grow their streams, which r1 is owed, and so on, so an idle
+volume never reaches all-CURRENT and every stream eventually fills. Options:
+(a) keep checkpoints out of the owed set and write them only on real progress;
+(b) define CURRENT modulo trailing checkpoint frames but keep them owed; (c) keep
+checkpoints outside origin streams. (b) still delivers and checkpoints every
+checkpoint frame, so the streams keep growing. (c) needs a new store or record
+location and loses D4's reuse. **Chosen: (a)**; decided 2026-12-12 under the
+owner's delegation (review round 1); the owner may override.
+
+**Checkpoint definition (used in all three files).** Every top-level
+`NormalFrontier` (kind 9) frame in an origin stream is a receiver checkpoint,
+and no other use writes one there. A kind-9 frame that breaks the checkpoint
+shape rules in [Normal format](Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12)
+is still a checkpoint for the owed-tail and budget rules, but it is invalid: r
+must not write it and R15 rejects it as coverage evidence. The `Durable=0` form
+with empty `Sources` is a valid checkpoint (it lets a fresh replica ask for
+sequence 1) and counts for the owed-tail and budget rules like any other.
+
+- **Owed tail.** The owed tail of s is the sequence of its last durable frame of
+  any other kind (0 when there is none). r is owed s's prefix 1..owed tail.
+  Checkpoint frames *inside* that prefix are delivered, because copies are
+  contiguous. Checkpoint frames after the owed tail are not owed; a sender may
+  send them but nothing waits for them. Discharge, CURRENT and the frames and
+  bytes behind are computed against the owed tail.
+- **Write rule.** r writes a new checkpoint for s only when its verified copy has
+  advanced past the last checkpoint's `Through` over at least one frame that is
+  not a checkpoint. The exceptions are one `Durable=0` checkpoint per (s, launch)
+  so r can ask for sequence 1, and one re-assertion per new launch after re-
+  verification. Ingesting only checkpoint frames never triggers a checkpoint.
+  r may batch: at most one checkpoint per s per interval that R15 configures.
+- **Liveness of deferred checkpoints.** A checkpoint is pending for s once r's
+  verified copy has advanced past the last checkpoint's `Through` over a frame
+  that is not a checkpoint (or a `Durable=0` or per-launch checkpoint is due). A
+  pending checkpoint is written by the end of the next interval, unless it is
+  CHECKPOINT_BLOCKED. A blocked one stays pending and is written as soon as the
+  next own-stream instance gives a fresh budget. Batching may coalesce several advances into one
+  checkpoint but may not drop one.
+- **Amplification.** In steady state each frame that is not a checkpoint can
+  cause up to |R|-1 checkpoints per interval (one at each other replica), and
+  each of those becomes owed to |R|-1 peers once its own stream next writes such
+  a frame. This is bounded, coalesced by batching and settles as above; R15
+  picks the interval with it in mind.
+- **Why it settles.** With no new client work, each stream holds a fixed finite
+  set of non-checkpoint frames. Every checkpoint needs a copy to advance over
+  one of them, so only finitely many checkpoints are written, and none of them
+  creates an obligation. All obligations then discharge and writing stops.
+  r's own `OriginOpen` is owed and causes one checkpoint at each other replica,
+  which is itself a checkpoint and stops there.
+- **Checkpoint budget per own-stream instance.** Checkpoints and origin work
+  share one own-stream instance, so checkpoints get their own ceiling (option
+  (b) of review round 2, decided 2026-12-12 under the owner's delegation; the
+  owner may override). In each instance of r's own stream, checkpoint frames
+  number at most **X = 512 frames** and total at most **Y = 8 MiB**, one eighth
+  of the 4096-frame / 64 MiB instance cap. If an own stream is opened with a
+  smaller configured limit, X and Y are one eighth of that limit (rounded down,
+  at least one frame). A checkpoint that would exceed X or Y
+  is refused and writes nothing. Ingest into the `replica-v3/` copies continues,
+  the sending duty stays, and lag stays at the last durable checkpoint with cause
+  CHECKPOINT_BLOCKED, charged to `CatchUp` like any other lag. The block lasts
+  until a new own-stream instance exists (R13 rollover); each new instance gets
+  a fresh budget. An `8r3` release reclaims only closed segments, so it cannot
+  lower the open instance's checkpoint count.
+  **Property.** In every own-stream instance, frames other than checkpoints
+  (`OriginOpen`/`OriginSeal`, fragments, choices, results, barriers, A's grants
+  and selections, M's acceptances) can always use at least cap - X = 3584
+  frames and cap - Y = 56 MiB, and such a frame is refused only at the
+  instance's hard cap. The budget is a ceiling for checkpoints, not a
+  reservation taken from origin work.
+  **Why one eighth.** A checkpoint is roughly 1.7 KiB (a 172-byte creator prefix,
+  four selected cuts and one `SourceCoverage`), so 512 of them use under 1 MiB
+  and the frame ceiling binds; Y is a loose backstop. With three or four nodes a
+  receiver writes about three checkpoints per interval of steady progress, so
+  512 frames last roughly 170 busy intervals before blocking. That fits the
+  pre-R13 store, which has no rotation and is test-scale anyway, while origin
+  work keeps seven eighths. One quarter would take too much from origin work;
+  one sixteenth would block after roughly 85 intervals.
+
+Coverage of the 5r3 clauses:
+
+| 5r3 clause (source) | Mechanism |
+|---|---|
+| Mandatory, persistent, retryable delivery including metadata (5r3; Architecture) | D1 owed set derived from durable streams (D2), every frame kind included |
+| Offline replicas keep catch-up obligations (Architecture) | D2 derivation has no expiry; D6 throttling |
+| Outside origin does not silently become a replica (`:33-34`) | D2: the origin owns and sends its stream; R(v) comes only from authority |
+| Track every durable origin source (5r3) | D1 inventory of all streams of S for v; D6 per-stream vector |
+| Track selected global history (5r3) | D1 install rule; D6 selected view (K, installable, P) |
+| Disconnect backlog (5r3) | D5 resume at `Through+1`; D6 frames/bytes behind |
+| Checkpoints (5r3); per-source received/durable/selected/installed coverage and holes (`:397-398`) | D4 receiver checkpoint; D5 HOLE; D6 |
+| RAM receipt never authorizes trimming (5r3; `:400-401`; Journal storage) | Discharge rule; discharge is not release |
+| Reconnect sends exact original frames (`:398-399`) | D2 durable-only, byte-exact forwarding; D5 |
+| Unknown suffix/base: pinned verified checkpoint, private gated destination (`:399-400`) | D5 reference to the checkpoint-resynchronization transition (`8r3`, R15) |
+| Missing progress record is unknown (Journal storage) | D6 UNKNOWN state |
+| Duplicate or conflicting bytes (`:61`, `:348`) | D5 table |
+| Missing coverage throttles admission; slow replica backpressures (`:403`; the resource paragraph that follows this addendum) | D6 `CatchUp` charge |
+| Delivery settles on an idle volume; checkpoints use at most X = 512 frames / Y = 8 MiB of each own-stream instance, so origin frames always keep cap - X / cap - Y and are refused only at the hard cap | D7 owed tail, write rule, liveness, checkpoint budget |
+| Replica copy usable as recovery source (dz3 `AsyncPersist`) | D3 copies plus `SourceCoverage` |
+
+Model check: [AllOrigin.tla](../../spec/tla/AllOrigin.tla) abstracts delivery as
+`AsyncPersist(i,"C")`. Among other guards (it is enabled only for node C, only
+while a transition or loss is in progress and before activation), it requires
+that some durable holder has the complete fragment (`HasSource(i,3)`). That
+necessary condition is D2's durable-only rule, and C's copy then
+counts toward `AllSources` and `EquivalentSource`, which is D3. The model has no
+per-stream prefixes, holes, duplicates, checkpoints or lag, so D4-D7 are not
+model-checked; R14-R16 tests carry them. None of the traces below changes:
+replica copies add coverage and never decide a slot.
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and

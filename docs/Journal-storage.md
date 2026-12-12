@@ -38,6 +38,26 @@ Use bounded append-only segments per origin stream, identified by the full volum
 
 The journal serves both local crash recovery and remote catch-up. A successful memory ACK is not permission to delete its data. Neither file age, an empty send queue, nor application to files without a durable checkpoint proves the segment is unnecessary.
 
+Async delivery (R12 addendum, 2026-12-12, unimplemented; [protocol
+addendum](spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)):
+each assigned replica keeps byte-exact copies of every origin stream of the
+volume under a separate `replica-v3/` root in its journal dataset, next to its
+own `origin-v3/` streams, with the same per-frame rules
+([layout](spec/Normal-format.md#async-delivery-replica-copies-and-receiver-checkpoints-r12)).
+The creator of a stream owns its delivery obligation and is its default sender;
+any verified durable copy may forward it, and only durable frames are delivered.
+A replica's durable checkpoint per stream is a `NormalFrontier` frame in its
+own stream; every top-level kind-9 frame in an origin stream is a checkpoint.
+Checkpoint frames are not owed to other replicas unless a later owed frame
+follows them, and they are written only when a copy advances over real frames,
+so delivery settles on an idle volume. In each own-stream instance checkpoints
+use at most X = 512 frames and Y = 8 MiB (one eighth of the 4096-frame / 64 MiB
+cap); beyond that they are refused (lag cause CHECKPOINT_BLOCKED) until R13
+rollover (an `8r3` release does not reset an open instance's count). Origin frames therefore always keep at least 3584
+frames and 56 MiB of each instance and are refused only at the hard cap. A checkpoint discharges sending duty; it does not by itself
+release any source segment (see below). Copies count toward journal quota and
+the capacity reserves.
+
 The [ordered closure checkpoint contract](spec/Checkpoints.md#ordered-closure-checkpoint)
 requires:
 
@@ -73,7 +93,7 @@ Delete only closed segments wholly below a verified safe boundary. Check all of 
 - Every origin source/choice/grant obligation has verified complete durable
   replacement and protected release; an outside origin cannot be removed from
   the inventory merely because it is not an assigned replica.
-- Every assigned replica that still relies on incremental replay has durable coverage of that prefix, through retained journal data or a recoverable applied checkpoint. Receipt in RAM is insufficient.
+- Every assigned replica that still relies on incremental replay has durable coverage of that prefix, through retained journal data or a recoverable applied checkpoint. Receipt in RAM is insufficient. For async delivery that coverage is the replica's verified stream copy and its current-lifetime receiver checkpoint; a missing checkpoint is unknown, not caught up.
 - No active catch-up stream, snapshot installation/capture, backup/point-in-time plan, promotion, emergency admission, checkpoint operation, home/handle or transaction dependency pins the segment. External holds require explicit acknowledged release.
 - Retained point-in-time recovery plans have a baseline plus required suffix; log deletion does not silently break an advertised recovery point.
 
@@ -90,7 +110,7 @@ Unlimited downtime, unlimited writes, finite storage, and literal replay of ever
 
 Checkpoint resynchronization must be a defined policy transition, not silently skipping a gap. Emergency mode retains the history required for manually admitted peers unless an explicit baseline/archive policy replaces it. Persist that obligation across promotions and restarts.
 
-Alert on oldest retained sequence/age, bytes awaiting each replica, reclaimable bytes, blocked cleanup reason, active transfer pins, dataset/pool free space, and snapshot-held space. Run bounded housekeeping in the background, and pause admission before space exhaustion prevents checkpoint or recovery metadata writes.
+Alert on oldest retained sequence/age, bytes awaiting each replica (reported per replica and stream as the R12 lag vector, including HOLE, CONFLICT, LOST and UNAVAILABLE states and the CHECKPOINT_BLOCKED cause), reclaimable bytes, blocked cleanup reason, active transfer pins, dataset/pool free space, and snapshot-held space. Run bounded housekeeping in the background, and pause admission before space exhaustion prevents checkpoint or recovery metadata writes.
 
 ## Snapshots of separate datasets
 

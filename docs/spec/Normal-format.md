@@ -328,3 +328,85 @@ for byte in frame:
 frame += struct.pack('>I',crc ^ 0xffffffff)
 print(frame.hex())
 ```
+
+## Async delivery: replica copies and receiver checkpoints (R12)
+
+Status: spec addendum, task `yy4` (R12), 2026-12-12; not implemented. The
+choices and their alternatives are in the
+[protocol addendum](Replication-protocol.md#async-delivery-obligations-r12-addendum)
+(D3, D4, D7), each **decided 2026-12-12 under the owner's delegation; the owner may
+override.** No record kind, field or golden byte changes here.
+
+**Replica copies.** A receiver r stores byte-exact copies of foreign origin
+streams of volume v under a separate root in its journal dataset:
+`replica-v3/<cluster>/<volume>/<generation>/<configuration>/e<epoch20>/
+<origin>/<journal-incarnation>/s<sequence20>.hfsn`. The path suffix is the
+original stream identity; `<origin>` is the creator, never r. Each copy follows
+the `segment.OriginSource` file rules above: exclusive immutable frame files,
+contiguity from sequence 1, the creator check (creator node equals the stream
+origin), frame file and parent directory synced before ingest succeeds,
+identical re-delivery a no-op, changed bytes at one key a failure that
+preserves both byte sets, and a partial ingest that blocks that copy only.
+Repairing a blocked copy belongs to R17/R18, not to automatic deletion. A copy
+is never opened as r's own origin writer, r never writes a frame it created
+under `replica-v3/`, and no file moves between the two trees. Copies are meant
+to use whatever rollover R13 defines for origin sources; this sentence must be
+cross-checked when R13 merges. Until then a copy at
+the cap stops ingest for that stream (reported as lag) and never skips a frame.
+A verified copy is source coverage held by r: `SourceCoverage` with `Holder` set
+to r's launch.
+
+**Receiver durable checkpoint.** The checkpoint for foreign stream s at r is a
+top-level `NormalFrontier` (kind 9) frame in r's own origin stream for v. r opens
+that stream with `OriginOpen` before its first checkpoint, even if it never
+originates. The frame must satisfy:
+
+- `Stream` is s. `Durable` is t, the length of r's verified contiguous copy of s.
+  `Received >= Durable` is a RAM observation only and asserts nothing durable.
+- `Sources` is exactly one `SourceCoverage{Stream: s, Holder: <this frame's
+  creator launch>, Through: t, Last: <ref of s's frame t>, Dependencies: empty}`
+  when t >= 1, and empty when t = 0 (r holds nothing yet, which still lets r ask
+  for sequence 1). The copy is a plain prefix, so the coverage names no
+  dependencies; dependency closure is checked when r installs, not here.
+- `Selected` is the highest selected slot r could install from its verified
+  copies; `Installed` and `Checkpoint` are r's backing-installed and backing-
+  durable cuts; `Visible` is absent because a replica publishes nothing; an
+  absent cut is unknown. `Acceptances` is empty: a checkpoint asserts no memory
+  retention.
+- The codec's `cutBefore` requires `Installed` and `Selected` (and `Checkpoint`
+  and `Installed`) to share authority hash and sequencer, with the earlier serial
+  not above the later one. When they differ, for example after a sequencer or
+  authority change while r's install still lags in the old history, `Selected`
+  wins: r writes `Installed` and `Checkpoint` absent until they reach the new
+  history, and reports them in the lag vector instead. When `Selected` is absent,
+  `Installed` and `Checkpoint` are absent too.
+- It is written only after s's frames through t and their parent directory are
+  synced, and it is synced itself before its bytes are sent as PROGRESS.
+- Under one holder launch, successive checkpoints for s never decrease `Durable`.
+  Lost copy bytes end that launch's assertions for s; coverage resumes only
+  under a new launch after re-verification.
+
+Every top-level `NormalFrontier` (kind 9) frame in an origin stream is a
+checkpoint (the single definition, D7). Every one, the valid `Durable=0` form
+included, counts for the owed-tail and budget rules. One that breaks the rules
+above is still counted but is invalid: r must not write it and R15 rejects it as
+coverage evidence. A `NormalFrontier` inside an
+`OriginCloseReport`, or in the admin observation, stays an observation. The
+existing codec checks (`source.Stream == Stream`, `Durable <= Received`,
+`Through == Last.Sequence`) already hold for this use. `VerifyNormalGraph` does
+not check checkpoints: R15 adds the semantic check (s belongs to v's history
+under the installed authority, the holder is the creator, `Last` equals the
+bytes in r's copy, and `Durable` is monotone per launch). Checkpoint frames are
+frames of r's stream but are never owed on their own: only the prefix through the
+stream's last frame of another kind is owed, so a checkpoint is delivered only
+when a later owed frame follows it (D7). Checkpoints never count as operation
+fragments. r writes a checkpoint only when its copy of s has advanced over a
+frame that is not a checkpoint, plus one `Durable=0` checkpoint and one re-
+assertion per launch. A pending checkpoint is written by the end of the next
+interval unless blocked. In each instance of r's own stream, checkpoints use at
+most X = 512 frames and Y = 8 MiB, one eighth of the 4096-frame / 64 MiB cap. A
+checkpoint over that budget is refused (lag cause CHECKPOINT_BLOCKED) until a
+new own-stream instance exists (R13 rollover); `8r3` release reclaims only
+closed segments and does not lower an open instance's checkpoint count. So in every instance
+frames other than checkpoints can always use at least 3584 frames and 56 MiB,
+and are refused only at the hard cap.
