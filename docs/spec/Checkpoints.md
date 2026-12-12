@@ -446,7 +446,10 @@ override**):
   chunks, `STAGED`) and every install-root artifact is written to `tmp-<random>`
   in its own directory, synced, verified, renamed only when the final name is
   absent, and the directory synced. So `INTENT` is never torn either. A
-  present final file that no longer verifies is `STAGING_BLOCKED`.
+  present final file that no longer verifies is `STAGING_BLOCKED`. "Only when
+  absent" is a Stat followed by a rename, which would replace; it holds
+  because each stage (and each copy, for the install-time seal and anchor) has
+  a single writer. A backend with a no-replace link may use it instead.
 - **Layouts** (big endian, each ending in SHA-256 of all bytes before it).
   `INTENT`: `HFSNSTGI`, version 1, reserved 0, D, r's launch (node,
   incarnation), u32 length, the exact policy frame. `STAGED`: `HFSNSTGD`,
@@ -477,14 +480,34 @@ override**):
   segment that spans exactly one index directly below a RESYNC anchor may be
   empty while an earlier run is present. A superseding install before any
   frame above the earlier anchor writes exactly that layout (step 10). Wider
-  gaps, and empty segments below a RELEASE anchor, still fail closed.
-- **Receiver base.** A copy whose authoritative anchor is RESYNC starts at
-  `First-1`, with the exact ref at `First-1` taken from the manifest that the
-  root pointer names. A receiver checkpoint at or below that base is replaced
-  by a fresh one at the base and is not LOST. If the pointer names another
-  checkpoint, the base ref is unknown and no checkpoint is written until a
-  suffix frame arrives. RELEASE-anchored copies keep the R15 rules; their base
-  awareness is RC20.
+  gaps, and empty segments below a RELEASE anchor, still fail closed. The
+  opener cannot tell this layout from a single instance k that really held
+  frames above the earlier anchor, was sealed at the later install and was
+  then reclaimed out of order (the case the oz4 round-3 rule fails closed
+  on). This is accepted: those frames are covered by the later anchor's
+  checkpoint. A marker in the newer anchor saying the previous top segment
+  was empty would remove the ambiguity; it would change the RC18 anchor
+  layout and is left to a later task.
+- **Receiver base** (amended in review round 1). The install of a copy's
+  authoritative RESYNC anchor counts as published only when the root pointer
+  exists and its manifest's cut for the stream reaches the anchor's base
+  `First-1`. This is the precise form of "the anchor names a checkpoint other
+  than the pointer's". An anchor of an older installed checkpoint is still
+  covered, because checkpoints only advance; a stream that did not move
+  between D2 and D3 keeps its D2 anchor under a D3 pointer.
+  - **Unpublished** (a crash between install steps (2) and (3)): the copy is
+    gated. It reports its pre-install Through (the end of its lower runs, or
+    of the anchored base below the anchor) and keeps its pre-install
+    checkpoint. `Ingest` refuses every frame (`ErrRejected` with
+    `ErrResyncPending`), and no checkpoint is written, not even `Durable=0`.
+    So nothing above an unpromoted install is covered or appended.
+  - **Published:** the copy starts at `First-1`. When the pointer's cut is
+    exactly the base, the exact ref at `First-1` comes from its manifest. A
+    receiver checkpoint at or below the base is replaced by a fresh one at the
+    base naming that ref, and is not LOST. If the pointer's cut lies above the
+    base, the base ref is unknown and no checkpoint is written until a suffix
+    frame arrives.
+  - RELEASE-anchored copies keep the R15 rules; their base awareness is RC20.
 - **Phase derivation.** `STAGED` versus `INSTALLING` is decided by whether the
   install root exists. `REPLAYING` versus `CURRENT` is decided by the root
   pointer plus the copies against the owed tails, which the caller supplies.
@@ -659,9 +682,13 @@ the owner may override). `simtest/trace_resync_test.go` runs steps 1, 2 and
 6-8 with r = B on its own crashable disk. Step 6 crashes r once at every
 durable staging and install boundary under Lose, Keep and Tear, with a holder
 crash mid-chunk and a corrupted final chunk. Step 7's checks run after each
-restart. Step 8 covers replay to `CURRENT`. Step 9 is covered on the receiver
+restart. They include the review round 1 assertions: before the pointer
+names D, no copy reports more than its pre-install Through or checkpoint, and
+the first frame above D's cut is never appended. Step 8 checks that each
+behind copy's checkpoint is re-asserted at D's cut with the manifest's exact
+Last, then covers replay to `CURRENT`. Step 9 is covered on the receiver
 side only: a `REASSERT` frame continues the stage. Step 10 is covered for its
-first seed. The world's history passes `sim.CheckConcurrentHistory`. Because
+first seed, including the exact anchor index 1 + max(instance, anchor index). The world's history passes `sim.CheckConcurrentHistory`. Because
 no baseline producer exists, the baseline is synthetic, so "installed state
 equals the oracle at K" is checked as copies equal to every origin's frames
 through the tail. Steps 3-5, the old-run release in step 8, a real promotion

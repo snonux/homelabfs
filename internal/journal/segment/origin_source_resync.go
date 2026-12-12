@@ -120,7 +120,9 @@ func failpoint(in ResyncInstall, point string) error {
 
 // publish writes data to a synced spool tmp file, renames it into the stream
 // directory under name (refusing to replace an existing name) and syncs the
-// stream directory. An identical existing file is accepted.
+// stream directory. An identical existing file is accepted. The refusal is
+// Stat then Rename, which holds only because s.mu and the caller's single
+// writer for the stream exclude any other creator of the name.
 func (s *OriginSource) publish(ctx context.Context, in ResyncInstall, name string, data []byte) error {
 	dir := OriginDirectory(s.stream)
 	target := dir + "/" + name

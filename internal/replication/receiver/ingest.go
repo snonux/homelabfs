@@ -38,6 +38,9 @@ func (r *Receiver) Ingest(ctx context.Context, forwarder record.UUID, frame []by
 	if err != nil {
 		return Reply{}, err
 	}
+	if c.gated {
+		return Reply{}, fmt.Errorf("%w: %w", ErrRejected, ErrResyncPending)
+	}
 	action, err := r.apply(ctx, c, ref, frame)
 	if err != nil {
 		return Reply{}, err

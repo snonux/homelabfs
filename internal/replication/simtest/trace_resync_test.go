@@ -48,6 +48,43 @@ type resyncFixture struct {
 	limit segment.OriginLimits
 	// frames is every foreign stream's complete frame list at the last refresh.
 	frames map[record.OriginStream][][]byte
+	// pre is every copy's status before the install under test started.
+	pre map[record.OriginStream]receiver.Status
+}
+
+// snapshot records every copy's status as the pre-install state.
+func (f *resyncFixture) snapshot() {
+	if err := f.r.Flush(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+	f.pre = map[record.OriginStream]receiver.Status{}
+	for s := range f.frames {
+		f.pre[s] = f.r.Status(s)
+	}
+}
+
+// checkPreInstall: before the root pointer names D, no copy reports more
+// than its pre-install Through or checkpoint, and the first suffix frame
+// above D's cut is never appended.
+func (f *resyncFixture) checkPreInstall(p *pinned) {
+	f.t.Helper()
+	for _, sc := range p.m.Sources {
+		pre, ok := f.pre[sc.Stream]
+		if !ok || sc.Through >= uint64(len(f.frames[sc.Stream])) {
+			continue
+		}
+		rep, err := f.r.Ingest(f.ctx, sc.Stream.Origin, f.frames[sc.Stream][sc.Through])
+		if err == nil && rep.Action == receiver.Appended {
+			f.t.Fatalf("copy %s appended frame %d before the pointer names D", sc.Stream.Origin, sc.Through+1)
+		}
+		if err := f.r.Flush(f.ctx); err != nil {
+			f.t.Fatal(err)
+		}
+		st := f.r.Status(sc.Stream)
+		if st.Through != pre.Through || st.CheckpointThrough != pre.CheckpointThrough {
+			f.t.Fatalf("copy %s status %+v before the pointer names D, pre-install %+v", sc.Stream.Origin, st, pre)
+		}
+	}
 }
 
 func newResyncFixture(t *testing.T, seed uint64, mode vfs.LossMode) *resyncFixture {
@@ -336,6 +373,7 @@ func (f *resyncFixture) crashEverywhere(p *pinned, flaky, good *countingHolder) 
 	f.t.Helper()
 	stops := 0
 	crashed := map[string]bool{}
+	f.snapshot()
 	for stop := 1; ; stop++ {
 		rs := f.resync(p, flaky, good)
 		rs.Failpoint = func(point string) error {
@@ -378,6 +416,9 @@ func (f *resyncFixture) checkRestart(p *pinned, holders ...*countingHolder) {
 	}
 	if ph == receiver.PhaseCurrent || ph == receiver.PhaseStagingBlocked {
 		f.t.Fatalf("phase %s during staging", ph)
+	}
+	if !installed || d != p.d {
+		f.checkPreInstall(p)
 	}
 	for _, h := range holders {
 		h.forbidden = f.finals(p)
@@ -434,11 +475,19 @@ func (b copyBackend) SyncDir(ctx context.Context, name string) error {
 // anchors opens r's copy of s read-only and returns its anchors.
 func (f *resyncFixture) anchors(s record.OriginStream) []segment.OriginAnchor {
 	f.t.Helper()
+	a, _ := f.anchorsAndLower(s)
+	return a
+}
+
+// anchorsAndLower also returns the copy's sealed instances below the
+// authoritative anchor.
+func (f *resyncFixture) anchorsAndLower(s record.OriginStream) ([]segment.OriginAnchor, []segment.OriginInstance) {
+	f.t.Helper()
 	src, err := segment.OpenRollingOriginSource(f.ctx, copyBackend{f.disk}, s, f.limit)
 	if err != nil {
 		f.t.Fatalf("copy %s: %v", s.Origin, err)
 	}
-	return src.Anchors()
+	return src.Anchors(), src.LowerInstances()
 }
 
 // checkAnchored: every copy that was behind D opens anchored at D's cut with
@@ -459,6 +508,41 @@ func (f *resyncFixture) checkAnchored(p *pinned, basis record.NormalRef, behind 
 		top := a[len(a)-1]
 		if top.Basis != segment.AnchorResync || top.First != sc.Through+1 || top.Ref != basis || top.Checkpoint != p.d {
 			f.t.Fatalf("copy %s anchors %+v, want RESYNC at %d", sc.Stream.Origin, a, sc.Through+1)
+		}
+	}
+}
+
+// checkBaseCheckpoints: after the pointer names D, every copy that was
+// behind has its pre-install checkpoint replaced by one at D's cut naming
+// the manifest's exact Last (Checkpoints.md "Receiver base").
+func (f *resyncFixture) checkBaseCheckpoints(p *pinned, behind map[record.OriginStream]uint64) {
+	f.t.Helper()
+	for _, sc := range p.m.Sources {
+		if _, ok := f.frames[sc.Stream]; !ok || behind[sc.Stream] >= sc.Through {
+			continue
+		}
+		if st := f.r.Status(sc.Stream); !st.Pending || st.CheckpointThrough != behind[sc.Stream] {
+			f.t.Fatalf("copy %s before re-assertion: %+v", sc.Stream.Origin, st)
+		}
+	}
+	if err := f.r.Flush(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+	for _, sc := range p.m.Sources {
+		if _, ok := f.frames[sc.Stream]; !ok || behind[sc.Stream] >= sc.Through {
+			continue
+		}
+		rep, err := f.r.Need(f.ctx, sc.Stream)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		rec, err := record.DecodeNormal(rep.Checkpoint)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		fr := rec.Payload.(record.NormalFrontier)
+		if fr.Durable != sc.Through || len(fr.Sources) != 1 || fr.Sources[0].Last != *sc.Last {
+			f.t.Fatalf("copy %s checkpoint %+v, want %d at %+v", sc.Stream.Origin, fr, sc.Through, *sc.Last)
 		}
 	}
 }
@@ -495,6 +579,7 @@ func TestTraceResyncD04(t *testing.T) {
 			}
 			f.checkAnchored(p, p.ref, before)
 			f.crash()
+			f.checkBaseCheckpoints(p, before)
 			f.replay(p)
 			f.crash()
 			if ph := f.phase(p); ph != receiver.PhaseCurrent {
@@ -661,14 +746,73 @@ func TestTraceResyncSuperseded(t *testing.T) {
 		if _, ok := f.frames[sc.Stream]; !ok {
 			continue
 		}
-		a := f.anchors(sc.Stream)
+		a, lower := f.anchorsAndLower(sc.Stream)
 		for i := 1; i < len(a); i++ {
 			if a[i].Index <= a[i-1].Index || a[i].First <= a[i-1].First {
 				t.Fatalf("copy %s anchors do not increase: %+v", sc.Stream.Origin, a)
+			}
+			// Step 10: index is exactly 1 + max(instance, anchor index) below it.
+			top := a[i-1].Index
+			for _, in := range lower {
+				if uint64(in.Index) < a[i].Index {
+					top = max(top, uint64(in.Index))
+				}
+			}
+			if a[i].Index != top+1 {
+				t.Fatalf("copy %s anchor %d index %d, want %d", sc.Stream.Origin, i, a[i].Index, top+1)
 			}
 		}
 	}
 	f.crash()
 	f.replay(p3)
 	f.final("e0")
+}
+
+// TestTraceResyncNoCoverageBeforePointer (review tz4 round 1, BLOCKING 1):
+// crash after every copy has its RESYNC anchor but before the root pointer
+// names D. Ingest of the first suffix frame is refused, Through and the
+// receiver checkpoint stay at the pre-install state across a crash, and the
+// phase stays INSTALLING; once the pointer names D the same frame appends.
+func TestTraceResyncNoCoverageBeforePointer(t *testing.T) {
+	f := newResyncFixture(t, 34, vfs.Lose)
+	p := f.behind()
+	f.snapshot()
+	flaky, good := f.holders(p, -1)
+	rs := f.resync(p, flaky, good)
+	rs.Failpoint = func(point string) error {
+		if point == "tmp:ROOT" {
+			return errCrash
+		}
+		return nil
+	}
+	if _, err := f.r.AdvanceResync(f.ctx, rs); !errors.Is(err, errCrash) {
+		t.Fatalf("install did not stop before the pointer: %v", err)
+	}
+	f.crash()
+	s := f.w.Stream(NodeC)
+	var cut uint64
+	for _, sc := range p.m.Sources {
+		if sc.Stream == s {
+			cut = sc.Through
+		}
+	}
+	if _, err := f.r.Ingest(f.ctx, s.Origin, f.frames[s][cut]); !errors.Is(err, receiver.ErrResyncPending) {
+		t.Fatalf("suffix frame %d before the pointer: %v", cut+1, err)
+	}
+	if err := f.r.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.crash()
+	if st, pre := f.r.Status(s), f.pre[s]; st.Through != pre.Through || st.CheckpointThrough != pre.CheckpointThrough {
+		t.Fatalf("status %+v before the pointer, pre-install %+v", st, pre)
+	}
+	if ph := f.phase(p); ph != receiver.PhaseInstalling {
+		t.Fatalf("phase %s", ph)
+	}
+	if ph, err := f.r.AdvanceResync(f.ctx, f.resync(p, good)); err != nil || ph != receiver.PhaseReplaying {
+		t.Fatalf("finish install: %s %v", ph, err)
+	}
+	if rep, err := f.r.Ingest(f.ctx, s.Origin, f.frames[s][cut]); err != nil || rep.Action != receiver.Appended {
+		t.Fatalf("suffix frame after the pointer: %+v %v", rep, err)
+	}
 }

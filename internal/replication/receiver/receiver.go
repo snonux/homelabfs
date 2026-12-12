@@ -112,9 +112,11 @@ type copyState struct {
 	zeroDone   bool
 	blocked    bool
 	lostLaunch bool
-	ck         *checkpointInfo
-	lastWrite  time.Time
-	err        error
+	// gated: the copy's RESYNC anchor belongs to an unpublished install.
+	gated     bool
+	ck        *checkpointInfo
+	lastWrite time.Time
+	err       error
 }
 
 // Receiver ingests exact foreign frames into replica-v3/ copies and keeps
@@ -297,7 +299,13 @@ func (r *Receiver) state(s record.OriginStream) *copyState {
 // a checkpoint claiming more than the copy holds is LOST coverage.
 func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 	var after *record.NormalRef
-	base, superseded := r.resyncBase(c)
+	base, superseded, gated := r.resyncBase(c)
+	if gated {
+		// Pre-install state until the root pointer names the anchor's
+		// checkpoint: no ingest, no coverage, no checkpoint.
+		c.gated, c.pending, c.zeroDue = true, false, false
+		return nil
+	}
 	if superseded {
 		// The checkpoint names a frame at or below the RESYNC anchor's base:
 		// it is replaced by one at the anchored base, never LOST.
@@ -335,27 +343,53 @@ func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 
 // resyncBase starts a copy whose authoritative anchor is a RESYNC anchor at
 // its anchored base First-1, with the exact ref at First-1 taken from the
-// installed manifest the root pointer names (unknown when the pointer names
-// another checkpoint). It reports whether the latest checkpoint lies at or
-// below that base and is not exactly the base ref (superseded). RELEASE
-// anchors keep the R15 rules (RC20 adds their base awareness).
-func (r *Receiver) resyncBase(c *copyState) (uint64, bool) {
+// manifest the root pointer names when its cut for the stream is exactly
+// the base. It reports whether the latest checkpoint lies at or below that
+// base and is not exactly the base ref (superseded). RELEASE anchors keep
+// the R15 rules (RC20 adds their base awareness).
+//
+// gated: the anchor belongs to an install whose root pointer is not
+// published, because no pointer exists or the pointer's manifest does not
+// cover the anchor's base (an anchor of an older installed checkpoint is
+// covered: checkpoints only advance). The copy then reports its pre-install
+// Through: the end of its lower runs or of the segment below the anchor.
+func (r *Receiver) resyncBase(c *copyState) (uint64, bool, bool) {
 	anchors := c.src.Anchors()
 	if len(anchors) == 0 || anchors[len(anchors)-1].Basis != segment.AnchorResync {
-		return 0, false
+		return 0, false, false
 	}
 	top := anchors[len(anchors)-1]
 	base := top.First - 1
+	sc, covered := record.SourceCut{}, false
+	if root := r.installed; root != nil {
+		sc, covered = root.cuts[c.stream]
+		covered = covered && sc.Through >= base
+	}
+	if !covered {
+		c.through, c.last = preInstallThrough(anchors, c.src.LowerInstances()), record.NormalRef{}
+		return base, false, true
+	}
 	c.through, c.last = base, record.NormalRef{}
-	if root := r.installed; root != nil && root.d == top.Checkpoint {
-		if sc, ok := root.cuts[c.stream]; ok && sc.Through == base && sc.Last != nil {
-			c.last = *sc.Last
-		}
+	if sc.Through == base && sc.Last != nil {
+		c.last = *sc.Last
 	}
 	if c.ck == nil || c.ck.through > base {
-		return base, false
+		return base, false, false
 	}
-	return base, c.ck.through != base || c.ck.last != c.last || c.last.Sequence != base
+	return base, c.ck.through != base || c.ck.last != c.last || c.last.Sequence != base, false
+}
+
+// preInstallThrough is the last retained sequence below the authoritative
+// anchor: the end of the highest lower run, or of the anchored base below it.
+func preInstallThrough(anchors []segment.OriginAnchor, lower []segment.OriginInstance) uint64 {
+	var t uint64
+	for _, a := range anchors[:len(anchors)-1] {
+		t = max(t, a.First-1)
+	}
+	for _, in := range lower {
+		t = max(t, in.Last)
+	}
+	return t
 }
 
 // scanCopy walks the copy after the given exact ref and reports whether any

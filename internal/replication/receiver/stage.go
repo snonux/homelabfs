@@ -31,6 +31,11 @@ var ErrStagingBlocked = errors.New("receiver: staging blocked")
 
 // ErrNoHolder means no configured holder returned a verified part this
 // round; staging stays STAGING and a later call resumes it.
+// ErrResyncPending refuses Ingest into a copy whose authoritative RESYNC
+// anchor belongs to an install whose root pointer is not yet published; the
+// copy keeps its pre-install Through and checkpoint until then.
+var ErrResyncPending = errors.New("receiver: resync install pending")
+
 var ErrNoHolder = errors.New("receiver: no holder served the stage part")
 
 // StagePart and StageCode are the Part and Code fields of the StageRequest /
@@ -368,8 +373,10 @@ func (f failFunc) at(point string) error {
 
 // publishVerified publishes data under dir/name: an existing final name must
 // hold exactly data (otherwise ErrStagingBlocked, untouched); a missing one
-// is written through a synced tmp file, renamed without replacing, and the
-// directory synced.
+// is written through a synced tmp file, renamed, and the directory synced.
+// "Without replacing" is Stat then Rename (the backend has no no-replace
+// link); it holds because the stage has a single writer, serialized by
+// resyncMu.
 func publishVerified(ctx context.Context, b segment.Backend, dir, name string, data []byte, fail failFunc) error {
 	target := dir + "/" + name
 	present, err := exists(ctx, b, target)

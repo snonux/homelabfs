@@ -86,8 +86,11 @@ func (r *Receiver) Flush(ctx context.Context) error {
 	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
 	now := r.cfg.Now()
 	for _, c := range streams {
-		// A RESYNC copy whose base ref is unknown has no exact Last to name.
-		due := (c.pending || c.zeroDue) && !c.lostLaunch && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
+		// A gated copy writes nothing until its install is published. The
+		// exact-Last guard is belt-and-braces: a RESYNC copy whose base ref is
+		// unknown (the pointer's cut lies above the base) and that has no
+		// checkpoint yet has no exact Last to name.
+		due := (c.pending || c.zeroDue) && !c.lostLaunch && !c.gated && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
 		if !due || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
 			continue
 		}

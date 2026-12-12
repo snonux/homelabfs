@@ -210,6 +210,8 @@ func (r *Receiver) ensureIntent(ctx context.Context, p *stagePlan, policy []byte
 	if err != nil || d != p.d || launch.Node != r.cfg.Self.Node || *first.Checkpoint != p.d {
 		return errors.Join(fmt.Errorf("receiver: stage intent does not bind this replica and D: %w", ErrStagingBlocked), err)
 	}
+	// Defence in depth: checkSuffix also binds the current policy's suffix
+	// to the manifest, so this equality is redundant with it.
 	if !equalSuffix(first.Suffix, p.policy.Suffix) {
 		return fmt.Errorf("receiver: policy suffix differs from the stage intent")
 	}
@@ -400,6 +402,8 @@ func (r *Receiver) ensureStaged(ctx context.Context, p *stagePlan, rs Resync) er
 	if !p.fetch {
 		return errMissing
 	}
+	// Defence in depth: each chunk matched its table entry and the table its
+	// ChunkRoot, so the whole-artifact SHA-256 is redundant with them.
 	for _, a := range p.refs {
 		h := sha256.New()
 		for i := range chunkCount(a) {
@@ -727,7 +731,7 @@ func (r *Receiver) reloadCopies(ctx context.Context, m record.ClosureCheckpoint)
 // re-derives it; the latest checkpoint evidence is kept.
 func (c *copyState) reset() {
 	c.src, c.err, c.state, c.through, c.last, c.holeAt = nil, nil, StateOK, 0, record.NormalRef{}, 0
-	c.pending, c.lostLaunch = false, false
+	c.pending, c.lostLaunch, c.gated = false, false, false
 }
 
 // ResyncPhase derives r's phase for policy from durable files alone. owed is
