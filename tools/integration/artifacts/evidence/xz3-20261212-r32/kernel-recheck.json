@@ -1,0 +1,23 @@
+{
+  "abi_negative_record_sha256": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+  "booted": false,
+  "bzImage_sha256": "c95c5de8c4eaad627ac8811c22bb2c35fdaf1b7de38b462638fb5f0c3f00aa15",
+  "compare_kernel_record_sha256": "88aa448ceb15e399e10f0eb9fcd6e3d2c178dd2a8602483b41745d8a4fd721b8",
+  "gnu_build_id": "feefd6ba43170c214290cd563bbc877e7b45edf3",
+  "installed": false,
+  "packaged_abi_negative_sha256": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+  "packaged_clean_repro_sha256": "88aa448ceb15e399e10f0eb9fcd6e3d2c178dd2a8602483b41745d8a4fd721b8",
+  "reason": "git diff bf7cfd2 e3440e6 is empty over tools/integration/linux9p outside tests/ and README.md, tools/integration/artifacts/kernel.config and every tools/integration/artifacts/*.py; the kernel inputs are byte-identical",
+  "reused_from_manifest": "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
+  "steps": {
+    "abi-negative": 0,
+    "abi-negative-record-equals-packaged": 0,
+    "admit-b30c2d27": 0,
+    "compare-record-equals-packaged": 0,
+    "compare-repro": 0,
+    "package-check-b30c2d27": 0
+  },
+  "tooling_commit": "e3440e6f1fe8027ffccb6d9e35484411b204498e",
+  "version": "homelabfs-kernel-recheck/1",
+  "vmlinux_sha256": "5d5eca9ce3dcdcff728c3d51cea0ebedc2fd4a5a7c7b1c46355ca2738a54f321"
+}

@@ -439,7 +439,16 @@ computes its time from the clock instead of counting ticks. So on
 2026-12-11 the kernel was rebuilt for zq3-r31 (`b30c2d27…`, kernel build
 ID `feefd6ba…`). The daemon was rebuilt too and came out as the same
 file as before (`26d1f3a7…`); bhyve (`4be8a0b9…`) is also the same file.
-It is the package now allowed to mount with `hfs_fdattr`.
+zq3-r31 (2026-12-12) passed T1; T2 failed because one failed check
+of the test machine's state (a guest phase probe) shut the test machine
+out for the rest of the run, and nothing recorded why the check failed
+(R31-1). by4 records why such a check fails and cy4 retries a check that
+did not run once, within the time left. So on 2026-12-12 only the
+daemon was rebuilt for zq3-r32 (`349e7ec8…`, daemon `b7b884b6…`); the
+kernel (`feefd6ba…`) and bhyve (`4be8a0b9…`) are the same files as in
+zq3-r31. The zq3 settings on `main` now also turn on the live
+view-family bound (92), so zq3-r32 is the first run in that mode. It is
+the package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

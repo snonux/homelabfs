@@ -254,6 +254,15 @@ rebuilt at `bf7cfd2`, the repository baseline, is byte-identical to the
 r30 build's (`26d1f3a7…`). No owned lib9p input changed (xx4 only
 refreshed two pins in `owned-inputs.json`), so the exporter
 `4be8a0b9…` was reused byte for byte with the r29 build's records.
+The r32 rebuild for zq3-r32 (candidate `349e7ec8…`,
+[evidence](evidence/xz3-20261212-r32/README.md)) uses the r15 method: only
+the daemon was rebuilt, at `e3440e6`, the repository baseline
+(`b7b884b6…`, two forced builds identical; qx4, by4, cy4, tx4). Nothing
+the guest kernel or the exporter is built from changed since `bf7cfd2`,
+so the r31 kernel (build ID `feefd6ba…`) and the exporter `4be8a0b9…` are
+reused byte for byte; the kernel checks were rerun under the `e3440e6`
+tooling (`compare_kernel.py` and `check_abi_mismatch.py` records equal the
+packaged ones).
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace
