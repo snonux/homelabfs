@@ -205,6 +205,23 @@ poisons that writer, and blocks reopen; no automatic repair, deletion, rotation,
 retention or production path is implemented. Existing v1 segment files and
 readers remain untouched.
 
+### Gap: no cut-bounded graph verification (task qy4, R04)
+
+Normal3 has no way to verify one slot's graph against an already verified
+selected cut. `VerifyNormalGraph` requires every `SelectedRef` in any frame
+to resolve to a `SlotSelection` inside the graph, and each selection to bring
+its grant, choice and acceptance, so after serial 1 the graph closes over the
+whole selection chain. Its cost grows with history, every frame must stay
+retained, and the 4096-node recovery bound is reached after a few hundred
+slots. The pre-zq3 evidence verifier (`internal/replication/verify`) therefore
+runs `VerifyNormalGraph` only for serial 1. For later slots it checks the
+one-slot sub-graph itself, resolves one hop of grant and acceptance
+dependencies, requires grant dependencies to be pinned by the stage, and
+trusts the predecessor cut supplied by the logical view. That trust is a
+caller invariant, not a format proof. A format-level answer (for example a
+trusted-boundary form of `VerifyNormalGraph`, or a checkpoint record that
+recovery can verify) is open for the recovery and wiring tasks (R10, R19).
+
 ## Transport and observation seams
 
 `HFSNCAP` plus NUL, then journal/protocol/control/recovery:u16 each exactly3,

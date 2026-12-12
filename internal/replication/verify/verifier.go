@@ -18,7 +18,10 @@
 // cut comes from Config.Trusted or Trust, which the caller seeds from the
 // logical view's Selected frontier (logicalview.Store.Frontiers), or from the
 // verifier itself: a Selection it accepts makes that cut, and the predecessor
-// it was built on, the allowed predecessors. The assumption is the logical
+// it was built on, the allowed predecessors. A retry on the old predecessor
+// (a candidate the logical view failed to install) must present the identical
+// selected certificate; a different certificate for that slot is STALE. The
+// assumption is the logical
 // view's own invariant: it only stages on a selected cut whose evidence was
 // already verified. A wrong seed is therefore a caller bug that this package
 // cannot detect.
@@ -28,7 +31,10 @@
 // chain. For serial 1 (no predecessor) the verifier runs VerifyNormalGraph on
 // the slot's typed closure. For every slot it also checks the one-slot
 // sub-graph itself (exact bytes, operation and history binding, fragment,
-// prepared, acceptance, selection and result links) and the cut edge: grant
+// prepared, acceptance, selection and result links, and one hop of
+// dependencies: every ref named by grant or acceptance Dependencies must
+// resolve to hash-checked bytes, and the grant's must be pinned by
+// Stage.Dependencies) and the cut edge: grant
 // and selection predecessors and every grant cut must equal the trusted cut.
 // Cross-slot uniqueness (one grant per slot, operation and claim) stays with
 // the sequencer and the logical view's permanent identity ledger.
@@ -76,7 +82,8 @@ type Config struct {
 }
 
 // Verifier checks Candidate, Selection and Publication evidence. Its only
-// mutable state is the trusted cut; it is safe for concurrent use if Frames is.
+// mutable state is the trusted cut; checks are serialized, and it is safe for
+// concurrent use if Frames is.
 type Verifier struct {
 	authority record.NormalAuthority
 	hash      record.Hash
@@ -84,9 +91,10 @@ type Verifier struct {
 	delegate  logicalview.Verifier
 
 	mu sync.Mutex
-	// allowed holds the predecessors a stage may name: the trusted cut and,
-	// after an accepted Selection, that selected cut. A nil entry is genesis.
-	allowed []*record.SelectedRef
+	// trusted is the predecessor a stage may name (nil: genesis). selected,
+	// when set, is the cut this verifier accepted on trusted; it is also an
+	// allowed predecessor, and the only certificate a retry at its slot may use.
+	trusted, selected *record.SelectedRef
 }
 
 var _ logicalview.Verifier = (*Verifier)(nil)
@@ -105,9 +113,7 @@ func New(c Config) (*Verifier, error) {
 		if err := v.Trust(*c.Trusted); err != nil {
 			return nil, err
 		}
-		return v, nil
 	}
-	v.allowed = []*record.SelectedRef{nil}
 	return v, nil
 }
 
@@ -120,32 +126,34 @@ func (v *Verifier) Trust(cut record.SelectedRef) error {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.allowed = []*record.SelectedRef{&cut}
+	v.trusted, v.selected = &cut, nil
 	return nil
 }
 
-// trusted reports whether previous is an allowed predecessor.
-func (v *Verifier) trusted(previous *record.SelectedRef) bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	for _, cut := range v.allowed {
-		if samePredecessor(cut, previous) {
-			return true
-		}
+// admit checks the cut edge against the trusted state; v.mu is held. A stage
+// on the trusted cut whose slot this verifier already selected may only
+// present that same certificate (certificate is nil for Candidate).
+func (v *Verifier) admit(g logicalview.Stage, certificate *record.SelectedRef) error {
+	if v.selected != nil && samePredecessor(v.selected, g.Previous) {
+		return nil
 	}
-	return false
+	if !samePredecessor(v.trusted, g.Previous) {
+		return reject(fsapi.Stale, "predecessor is not the trusted selected cut")
+	}
+	if certificate != nil && v.selected != nil && v.selected.Slot == g.Slot && *v.selected != *certificate {
+		return reject(fsapi.Stale, "slot already selected with another certificate")
+	}
+	return nil
 }
 
-// advance records an accepted selection. Its predecessor stays allowed so a
-// candidate the logical view failed to install can be retried.
+// advance records an accepted selection; v.mu is held. Its predecessor stays
+// allowed so a candidate the logical view failed to install can be retried.
 func (v *Verifier) advance(previous *record.SelectedRef, selected record.SelectedRef) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	if previous != nil {
 		p := *previous
 		previous = &p
 	}
-	v.allowed = []*record.SelectedRef{previous, &selected}
+	v.trusted, v.selected = previous, &selected
 }
 
 // Check implements logicalview.Verifier.
@@ -167,16 +175,22 @@ func (v *Verifier) Check(ctx context.Context, c logicalview.Check) error {
 	if err := v.candidate(c.Stage); err != nil {
 		return err
 	}
-	if !v.trusted(c.Stage.Previous) {
-		return reject(fsapi.Stale, "predecessor is not the trusted selected cut")
-	}
-	var err error
-	switch c.Phase {
-	case logicalview.Candidate:
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if c.Phase == logicalview.Candidate {
+		if err := v.admit(c.Stage, nil); err != nil {
+			return err
+		}
 		if c.Evidence.Digest == (record.Hash{}) {
 			return reject(fsapi.Invalid, "candidate without digest")
 		}
 		return nil
+	}
+	if err := v.admit(c.Stage, &c.Evidence.Selected); err != nil {
+		return err
+	}
+	var err error
+	switch c.Phase {
 	case logicalview.Selection:
 		_, err = v.selection(c.Stage, c.Evidence)
 	default:

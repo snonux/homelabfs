@@ -33,9 +33,41 @@ func (v *Verifier) checkSlot(g logicalview.Stage, e logicalview.Evidence, f *fac
 	if err := checkAcceptanceLinks(g, e.Acceptances, result, f); err != nil {
 		return err
 	}
+	if err := checkDependencies(g, f); err != nil {
+		return err
+	}
 	for _, r := range f.loaded {
 		if r.Operation != f.grant.Operation || !sameHistory(r.Stream, f.grant.Origin) {
 			return reject(fsapi.Invalid, "slot frame bound to another operation or history")
+		}
+	}
+	return nil
+}
+
+// checkDependencies resolves, one hop, every dependency ref a slot frame
+// names (grant and acceptance Dependencies) to hash-checked bytes, retained
+// or owned through Stage.Dependencies. The grant's dependencies must also be
+// pinned by the stage: logicalview stages carry actual replay bytes, never
+// fetch promises. Missing bytes are UNAVAILABLE, never absence.
+func checkDependencies(g logicalview.Stage, f *facts) error {
+	for _, ref := range f.grant.Dependencies {
+		if !slices.ContainsFunc(g.Dependencies, func(d logicalview.Dependency) bool { return d.Ref == ref }) {
+			return reject(fsapi.Unavailable, "grant dependency not pinned by the stage")
+		}
+	}
+	refs := slices.Clone(f.grant.Dependencies)
+	for _, r := range f.loaded {
+		if a, ok := r.Payload.(record.MemoryAcceptance); ok {
+			refs = append(refs, a.Dependencies...)
+		}
+	}
+	for _, ref := range refs {
+		raw, ok := f.lookup(ref)
+		if !ok {
+			return reject(fsapi.Unavailable, "missing creator bytes for a slot dependency")
+		}
+		if got, err := record.NormalReference(raw); err != nil || got != ref {
+			return reject(fsapi.Invalid, "slot dependency bytes differ from reference")
 		}
 	}
 	return nil

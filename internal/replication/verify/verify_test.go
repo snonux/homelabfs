@@ -522,3 +522,163 @@ func TestChoiceMustNameThisSlotsFragmentAndPrepared(t *testing.T) {
 		}
 	}
 }
+
+func TestGhostDependencyUnavailable(t *testing.T) {
+	ghost := record.NormalRef{Stream: stream(record.NormalAuthority{Cluster: uuid(1)}, nodeO), Sequence: 999, Creator: launchO, Kind: record.NormalFragmentKind, SHA256: sha256.Sum256([]byte("ghost"))}
+	for name, tweak := range map[string]func(*record.NormalRecord){
+		"grant": func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.NormalGrant); ok {
+				p.Dependencies = []record.NormalRef{ghost}
+				r.Payload = p
+			}
+		},
+		"COMMIT_ACCEPT": func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.MemoryAcceptance); ok && p.Phase == 2 {
+				p.Dependencies = append(p.Dependencies, ghost)
+				r.Payload = p
+			}
+		},
+	} {
+		for _, prev := range []bool{false, true} {
+			o := options{tweak: tweak}
+			if prev {
+				o.prev = build(t, options{})
+			}
+			c := build(t, o)
+			for _, phase := range []logicalview.Phase{logicalview.Selection, logicalview.Publication} {
+				if err := c.check(t, phase); !errors.Is(err, fsapi.Unavailable) {
+					t.Fatalf("prev=%v ghost dependency on %s, phase %d: %v", prev, name, phase, err)
+				}
+			}
+		}
+	}
+}
+
+// reselect issues a new selection certificate for c's slot from the original
+// fields after mutate, as Selection would see it before any result exists.
+func (c *chain) reselect(t *testing.T, mutate func(*record.SlotSelection)) {
+	t.Helper()
+	r, err := record.DecodeNormal(c.frames[c.evidence.Selected.Certificate])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Payload.(record.SlotSelection)
+	mutate(&s)
+	cert := c.add(t, launchA, s)
+	c.evidence.Selected = record.SelectedRef{Slot: s.Slot, Certificate: cert}
+	c.evidence.Result = nil
+	c.evidence.Acceptances = []record.NormalRef{s.Acceptance}
+	c.evidence.Sources[0].Through, c.evidence.Sources[0].Last = c.choice.Sequence, c.choice
+}
+
+func TestPinnedDependencyResolvesUnpinnedDoesNot(t *testing.T) {
+	for _, pinned := range []bool{true, false} {
+		prev := build(t, options{})
+		c := build(t, options{prev: prev, tweak: func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.NormalGrant); ok {
+				p.Dependencies = []record.NormalRef{prev.result}
+				r.Payload = p
+			}
+		}})
+		if pinned {
+			c.stage.Dependencies = []logicalview.Dependency{{Ref: prev.result, Bytes: c.frames[prev.result]}}
+			delete(c.frames, prev.result) // owned through the stage, not retained
+		}
+		err := c.check(t, logicalview.Publication)
+		if pinned && err != nil || !pinned && !errors.Is(err, fsapi.Unavailable) {
+			t.Fatalf("pinned=%v retained dependency: %v", pinned, err)
+		}
+	}
+}
+
+func TestRetryAtSelectedSlotNeedsSameCertificate(t *testing.T) {
+	prev := build(t, options{})
+	c := build(t, options{prev: prev})
+	v := c.verifier(t)
+	check := func(phase logicalview.Phase) error {
+		return v.Check(context.Background(), logicalview.Check{Phase: phase, Authority: c.authority, Stage: c.stage, Evidence: c.evidence})
+	}
+	if err := check(logicalview.Selection); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(logicalview.Selection); err != nil {
+		t.Fatalf("identical retry: %v", err)
+	}
+	c.reselect(t, func(*record.SlotSelection) {}) // same content, new certificate frame
+	if err := check(logicalview.Selection); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("second certificate for a selected slot: %v", err)
+	}
+	if err := check(logicalview.Candidate); err != nil {
+		t.Fatalf("candidate retry on the trusted cut: %v", err)
+	}
+}
+
+func TestSelectionCitingPreparedAcceptRejected(t *testing.T) {
+	for _, prev := range []bool{false, true} {
+		c := build(t, options{})
+		if prev {
+			c = build(t, options{prev: c})
+		}
+		c.reselect(t, func(s *record.SlotSelection) { s.Acceptance = c.prepared })
+		if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+			t.Fatalf("prev=%v selection cites PREPARED_ACCEPT: %v", prev, err)
+		}
+	}
+}
+
+func TestSelectionPredecessorDiffersFromGrant(t *testing.T) {
+	prev := build(t, options{})
+	fork := build(t, options{decline: true})
+	c := build(t, options{prev: prev})
+	c.reselect(t, func(s *record.SlotSelection) { s.Predecessor = &fork.evidence.Selected })
+	if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+		t.Fatalf("selection predecessor differs from grant: %v", err)
+	}
+}
+
+func TestGrantCutOlderThanPredecessorUnsupported(t *testing.T) {
+	first := build(t, options{})
+	second := build(t, options{prev: first})
+	c := build(t, options{prev: second, tweak: func(r *record.NormalRecord) {
+		if p, ok := r.Payload.(record.NormalGrant); ok {
+			p.Cuts = []record.NormalCut{{Volume: uuid(0x11), Selected: first.evidence.Selected}}
+			r.Payload = p
+		}
+	}})
+	if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Unsupported) {
+		t.Fatalf("grant cut older than the predecessor: %v", err)
+	}
+}
+
+func TestAcceptanceBoundToAnotherSlotRejected(t *testing.T) {
+	for _, prev := range []bool{false, true} {
+		o := options{tweak: func(r *record.NormalRecord) {
+			if p, ok := r.Payload.(record.MemoryAcceptance); ok && p.Phase == 2 {
+				p.Slot.Serial += 7
+				r.Payload = p
+			}
+		}}
+		if prev {
+			o.prev = build(t, options{})
+		}
+		c := build(t, o)
+		if err := c.check(t, logicalview.Selection); !errors.Is(err, fsapi.Invalid) {
+			t.Fatalf("prev=%v COMMIT_ACCEPT for another slot: %v", prev, err)
+		}
+	}
+}
+
+func TestTrustRejectsWrongKindOrCreator(t *testing.T) {
+	c := build(t, options{})
+	v := c.verifier(t)
+	for name, edit := range map[string]func(*record.SelectedRef){
+		"kind":    func(s *record.SelectedRef) { s.Certificate.Kind = record.NormalGrantKind },
+		"creator": func(s *record.SelectedRef) { s.Certificate.Creator = launchB },
+	} {
+		cut := c.evidence.Selected
+		edit(&cut)
+		if err := v.Trust(cut); !errors.Is(err, fsapi.Invalid) {
+			t.Fatalf("Trust accepted a cut with the wrong %s: %v", name, err)
+		}
+	}
+}
