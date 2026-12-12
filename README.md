@@ -40,6 +40,17 @@ Last updated 2026-12-12.
   covered by Go tests only: the zq3-r30 candidate's daemon (`26d1f3a7…`)
   carries it and ran T1–T4 in zq3-r30, but that run's record did not
   look for this path in the evidence.
+  Host and guest-tool fix after zq3-r31 (task by4, R31-1, 2026-12-12): a
+  failed guest phase probe now carries its exit status and last stderr line
+  in its error, and its refused cell records the named class
+  `GUEST_PROBE:<reason>` instead of `UNCLASSIFIED:*fmt.wrapError`; the probe
+  retries an unstable `admission_v1` double read up to three times (new
+  probe pin `a9854c20…`, was `c824b183…`); `guest.py` writes its terminal
+  even when a root close raises and records the error. The failure still
+  fences the admission permanently (task cy4 waits for Paul's decision).
+  Covered by Go and Python tests (reviewed); the kernel harness sweep
+  passes with it (22 passed, 2 skipped) but no harness provokes a probe
+  failure, and the lab has not run it.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a
@@ -99,17 +110,17 @@ Last updated 2026-12-12.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
-  needs re-planning. Before the next run: R31-1's tasks by4 and cy4 and a new
-  fill.
+  needs re-planning. Before the next run: Paul's decision on cy4, a new
+  candidate (by4 is merged) and a new fill.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
-  refused cell, and the probe's stderr is discarded, so the cause is
-  unknown ([record](docs/lab/results/20261212-zq3-r31/README.md#r31-1-t2-failed-on-a-view_ack-the-host-answered-with-an-error)).
-  No change merged since the candidate's `bf7cfd2` touches this path.
-  Filed as tasks by4 (diagnostics, an `installed.py` retry, a guest.py
-  terminal line; fail-closed kept) and cy4 (parked for Paul: whether a
-  probe that did not run should still fence permanently).
+  refused cell, and in r31 the probe's stderr was discarded, so the cause
+  is unknown ([record](docs/lab/results/20261212-zq3-r31/README.md#r31-1-t2-failed-on-a-view_ack-the-host-answered-with-an-error)).
+  Task by4 (merged) now records the probe's exit status, stderr line and
+  class, retries an unstable `installed.py` double read and keeps the
+  guest terminal; the permanent fence stays. Task cy4 is parked for
+  Paul: whether a probe that did not run should still fence permanently.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for legacy mode's view-family rows in the controller's

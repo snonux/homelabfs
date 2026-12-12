@@ -447,7 +447,7 @@ the stop (see [Boot selection and recovery](#boot-selection-and-recovery)).
      (root, `0700`, with empty `m0`, `m1`) on Rocky's local disk with
      [`observer_key.py`](../../tools/lab/retained9p/observer_key.py) `stage`
      (G6, implemented): copy `observer.py` and
-     `internal/controlledruntime/probe/installed.py` (`c824b183…`, the probe the
+     `internal/controlledruntime/probe/installed.py` (`a9854c20…`, the probe the
      runtime embeds) into a root-private incoming directory over the pinned
      channel, then run the tool from stdin, e.g.
      `/usr/bin/python3.9 -I -B - stage --run-id zq3-r1 --observer IN/observer.py
@@ -515,7 +515,7 @@ controller `tools/lab/fdescfs-window.py` with the explicit prefix
    --expect-sha256 <Phase 1 authorized_keys SHA256>` (G6, implemented; same
    stdin form). It re-verifies the staged files, writes a durable receipt, then
    atomically appends exactly one line to `/root/.ssh/authorized_keys`:
-   `restrict,from="10.20.0.133",command="/usr/bin/python3.9 -I /var/tmp/hfs-zq3-zq3-r1/observer.py --probe /var/tmp/hfs-zq3-zq3-r1/installed-probe.py --probe-sha256 c824b183… --python /usr/bin/python3.9 --python-sha256 …" ssh-ed25519 AAAA… hfs-zq3-zq3-r1-observer`,
+   `restrict,from="10.20.0.133",command="/usr/bin/python3.9 -I /var/tmp/hfs-zq3-zq3-r1/observer.py --probe /var/tmp/hfs-zq3-zq3-r1/installed-probe.py --probe-sha256 a9854c20… --python /usr/bin/python3.9 --python-sha256 …" ssh-ed25519 AAAA… hfs-zq3-zq3-r1-observer`,
    and prints the before/after SHA256 (after = SHA256(before + line)). The
    runtime's `GuestObserver.Host` is `10.20.0.123` and its `KnownHosts` is
    `rocky-known_hosts`.

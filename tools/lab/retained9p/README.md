@@ -258,7 +258,12 @@ minus 5 s (it runs hfs syscalls as another UID; the parent waits 1 s longer).
 The full mapped case dirties all4MiB; SIGBUS is a failure.
 
 The guest terminal record always says `acceptance:false` and requires host
-correlation. Syscall success cannot certify covering journal barriers, actual
+correlation. The terminal is written even when closing a root descriptor
+raises (task by4, zq3-r31 R31-1: EACCES on a blocked mount used to lose it, and
+the controller could only report remote state uncertain). Each such close adds
+`{domain, error, errno}` to a `root_close_errors` list, which appears only then,
+so a terminal whose roots all closed is byte-for-byte as before; the guest exits
+1 and the controller refuses the terminal as remote state uncertain. Syscall success cannot certify covering journal barriers, actual
 source ownership, funded drain progress, PTE/TLB exclusion or recovery. Missing
 correlations, pod cases or other required matrix entries keep `zq3` incomplete.
 
@@ -665,7 +670,7 @@ operator checks it before each invocation.
 
 - `stage`: checks the pinned interpreter (root-owned regular file, no symlink,
   SHA256), `observer.py` against `--observer-sha256` and the installed probe
-  against the built-in `c824b183…` (the bytes `hfs-controlled-runtime` embeds
+  against the built-in `a9854c20…` (the bytes `hfs-controlled-runtime` embeds
   from `internal/controlledruntime/probe/installed.py`). Creates
   `/var/tmp/hfs-zq3-RUN` (`0700`, empty `m0`, `m1`) if absent and writes
   `observer.py` and `installed-probe.py` exclusively, root-owned `0400`.

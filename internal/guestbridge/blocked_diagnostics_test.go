@@ -3,6 +3,7 @@ package guestbridge
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,5 +83,32 @@ func waitCellPhase(t *testing.T, tr *Transport, id uint64, phase string) {
 			t.Fatalf("cell %d phase %q, want %q", id, current, phase)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// A failed guest phase probe fences the admission, so its first refused cell
+// is the only place a run record can see why (zq3-r31 R31-1: the row said
+// UNCLASSIFIED:*fmt.wrapError). The class names the probe failure and its
+// closed reason, never the stderr text, even when an errno is also wrapped.
+func TestBlockedErrorClassNamesGuestProbeFailure(t *testing.T) {
+	for reason, want := range map[string]string{
+		GuestProbeUnstable: "GUEST_PROBE:UNSTABLE",
+		GuestProbeRefused:  "GUEST_PROBE:REFUSED",
+		GuestProbeSSH:      "GUEST_PROBE:SSH",
+		GuestProbeTimeout:  "GUEST_PROBE:TIMEOUT",
+		GuestProbeExit:     "GUEST_PROBE:EXIT",
+		GuestProbeStart:    "GUEST_PROBE:START",
+		"SECRET stderr":    "GUEST_PROBE:OTHER", // outside the closed set
+	} {
+		failure := &GuestProbeError{Reason: reason, Status: 1, Stderr: "ValueError: unstable observation", Err: fsapi.Unavailable}
+		if got := ErrorClass(fmt.Errorf("prepare: %w", failure)); got != want {
+			t.Fatalf("%q: class %q, want %q", reason, got, want)
+		}
+	}
+	text := (&GuestProbeError{Reason: GuestProbeUnstable, Status: 1, Stderr: "ValueError: unstable observation", Err: fmt.Errorf("exit status 1")}).Error()
+	for _, part := range []string{"GUEST_PROBE:UNSTABLE", "exit status 1", `"ValueError: unstable observation"`} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("probe error text %q lacks %q", text, part)
+		}
 	}
 }

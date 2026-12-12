@@ -399,6 +399,7 @@ class LifecycleDispatchTests(unittest.TestCase):
         for index, changes in [(-1, {"acceptance": True}), (-1, {"publication": {}}), (-1, {"step": "after-loss"}),
                                (-1, {"action": "case"}), (-1, {"payload_retained": True}),
                                (-1, {"uncertain_children": [7]}), (-2, {"step": "after-loss"}),
+                               (-1, {"root_close_errors": [{"domain": 1, "error": "PermissionError", "errno": 13}]}),
                                (-2, {"observation": "text"}), (-2, {"acceptance": True}),
                                (-2, {"event": "reply"})]:
             changed = [dict(event) for event in events]

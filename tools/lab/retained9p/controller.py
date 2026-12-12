@@ -885,6 +885,13 @@ def retained_event(events, run_case):
     return event
 
 
+def refuse_root_close_errors(terminal):
+    """A guest root close that raised (by4) leaves its mount state uncertain."""
+    if "root_close_errors" in terminal:
+        raise Refused("guest root descriptor close failed; remote state uncertain: " +
+                      json.dumps(terminal["root_close_errors"], sort_keys=True)[:512])
+
+
 def check_terminal(path, run_case, action="case", correlation=None):
     """Require a complete truthful terminal; a case must retain, a release remove."""
     raw = read(path, STREAM_LIMIT)
@@ -894,6 +901,7 @@ def check_terminal(path, run_case, action="case", correlation=None):
     terminal = events[-1]
     if terminal.get("uncertain_children"):
         raise Refused("guest child quiescence uncertain")
+    refuse_root_close_errors(terminal)
     if terminal.get("acceptance") is not False or terminal.get("publication", "missing") is not None:
         raise Refused("guest claims unauthorized acceptance/publication")
     if terminal.get("syscall_success") is not True:
@@ -928,6 +936,7 @@ def check_step_terminal(path, step):
     terminal = events[-1]
     if terminal.get("uncertain_children"):
         raise Refused("guest child quiescence uncertain")
+    refuse_root_close_errors(terminal)
     if terminal.get("acceptance") is not False or terminal.get("publication", "missing") is not None:
         raise Refused("guest claims unauthorized acceptance/publication")
     if terminal.get("action") != "step" or terminal.get("step") != step:

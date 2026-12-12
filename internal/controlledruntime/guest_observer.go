@@ -9,7 +9,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -320,6 +319,11 @@ func (o GuestObserver) observe(ctx context.Context) (installedObservation, error
 func (o GuestObserver) observePhase(ctx context.Context) (installedObservation, error) {
 	return o.runProbe(ctx, " phase")
 }
+
+// runProbe executes the embedded probe through the pinned SSH channel and
+// decodes its closed observation. A failed run returns a
+// guestbridge.GuestProbeError carrying the exit status, a bounded stderr
+// excerpt and a closed reason (probeFailure).
 func (o GuestObserver) runProbe(ctx context.Context, phaseArgument string) (installedObservation, error) {
 	var result installedObservation
 	if !validSSHHost(o.Host) || o.ManifestHash == ([32]byte{}) || !filepath.IsAbs(o.Identity) {
@@ -333,41 +337,67 @@ func (o GuestObserver) runProbe(ctx context.Context, phaseArgument string) (inst
 		return result, err
 	}
 	defer func() { _ = ssh.Close() }()
-	hosts, err := pinnedRead(o.KnownHosts, o.KnownHostsHash, 1<<20, true)
-	if err != nil {
-		return result, err
-	}
-	defer func() { _ = hosts.Close() }()
-	key, err := os.OpenFile(o.Identity, os.O_RDONLY|unix.O_NOFOLLOW, 0)
-	if err != nil {
-		return result, err
-	}
-	defer func() { _ = key.Close() }()
-	if err = checkOwned(key, false); err != nil {
-		return result, err
-	}
-	// OpenSSH closes inherited descriptors during startup. Copy the pinned
-	// host/key bytes into one private bounded run directory instead of relying
-	// on /dev/fd paths that would silently stop pinning after closefrom().
-	stage, err := os.MkdirTemp("/tmp", "hfs-observe-")
+	stage, err := o.stagePinnedInputs()
 	if err != nil {
 		return result, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
+	output, err := o.execProbe(ctx, ssh, stage, phaseArgument)
+	if err != nil {
+		return result, err
+	}
+	if err = strictJSON(output, &result); err != nil {
+		return result, err
+	}
+	if result.ManifestHash != hex.EncodeToString(o.ManifestHash[:]) {
+		return result, fsapi.Permission
+	}
+	return result, nil
+}
+
+// stagePinnedInputs copies the pinned known-hosts and identity bytes into one
+// private bounded run directory and returns it; the caller removes it.
+// OpenSSH closes inherited descriptors during startup, so /dev/fd paths would
+// silently stop pinning after closefrom().
+func (o GuestObserver) stagePinnedInputs() (string, error) {
+	hosts, err := pinnedRead(o.KnownHosts, o.KnownHostsHash, 1<<20, true)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = hosts.Close() }()
+	key, err := os.OpenFile(o.Identity, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = key.Close() }()
+	if err = checkOwned(key, false); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp("/tmp", "hfs-observe-")
+	if err != nil {
+		return "", err
+	}
 	for name, source := range map[string]*os.File{"known_hosts": hosts, "identity": key} {
 		data, err := io.ReadAll(io.LimitReader(source, (1<<20)+1))
+		if err == nil && len(data) > 1<<20 {
+			err = fsapi.NoSpace
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(stage, name), data, 0600)
+		}
 		if err != nil {
-			return result, err
-		}
-		if len(data) > 1<<20 {
-			return result, fsapi.NoSpace
-		}
-		if err = os.WriteFile(filepath.Join(stage, name), data, 0600); err != nil {
-			return result, err
+			_ = os.RemoveAll(stage)
+			return "", err
 		}
 	}
-	args := []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=2", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
+	return stage, nil
+}
 
+// execProbe runs the probe over the pinned ssh descriptor within its own
+// ten-second bound and returns its bounded stdout. Only the stderr tail is
+// kept, for the failure's excerpt.
+func (o GuestObserver) execProbe(ctx context.Context, ssh *os.File, stage, phaseArgument string) ([]byte, error) {
+	args := []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=2", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
 	args = append(args, "--", "root@"+o.Host, "python3 -I -c '"+strings.ReplaceAll(installedProbe, "'", "'\\''")+"'"+phaseArgument)
 	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -376,18 +406,12 @@ func (o GuestObserver) runProbe(ctx context.Context, phaseArgument string) (inst
 	command.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	command.WaitDelay = time.Second
 	var output boundedProbeOutput
-	command.Stdout = &output
-	command.Stderr = io.Discard
-	if err = command.Run(); err != nil {
-		return result, fmt.Errorf("installed guest observation: %w", err)
+	var stderr probeStderrTail
+	command.Stdout, command.Stderr = &output, &stderr
+	if err := command.Run(); err != nil {
+		return nil, probeFailure(err, bounded.Err() != nil, stderr.Bytes())
 	}
-	if err = strictJSON(output.Bytes(), &result); err != nil {
-		return result, err
-	}
-	if result.ManifestHash != hex.EncodeToString(o.ManifestHash[:]) {
-		return result, fsapi.Permission
-	}
-	return result, nil
+	return output.Bytes(), nil
 }
 
 type boundedProbeOutput struct{ bytes.Buffer }

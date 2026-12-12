@@ -11,6 +11,7 @@ progress events and (yf4) that every parent hfs syscall of a case is a
 recorded call naming itself. No guest, 9p, SSH or runtime.
 """
 import contextlib
+import errno
 import io
 import json
 import os
@@ -28,6 +29,7 @@ from test_lifecycle_steps import MOUNTS, boundary, mountinfo, step_request
 from test_preparation import guest
 
 REAL_OPEN = os.open
+REAL_CLOSE = os.close
 
 
 def is_open(fd):
@@ -232,6 +234,56 @@ class AdmissionTests(AlarmTestCase):
         self.assertEqual(len(fake.opened), 1)
         self.assert_all_closed(fake)
         self.assert_alarm_unblocked()
+
+
+    def run_main(self, fake, close):
+        stdin = io.TextIOWrapper(io.BytesIO(json.dumps(case_request()).encode()))
+        printed = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches:
+                stack.enter_context(patch)
+            stack.enter_context(mock.patch.object(guest.os, "open", self.remember(fake)))
+            stack.enter_context(mock.patch.object(guest.os, "close", close))
+            stack.enter_context(mock.patch.object(sys, "argv", ["guest"]))
+            stack.enter_context(mock.patch.object(sys, "stdin", stdin))
+            stack.enter_context(contextlib.redirect_stdout(printed))
+            code = guest.main()
+        return code, [json.loads(line) for line in printed.getvalue().splitlines()]
+
+    def test_main_writes_terminal_when_root_close_raises(self):
+        """by4 (zq3-r31 R31-1): closing a root on a blocked mount raised EACCES
+        in main's finally, so no terminal line was written and the controller
+        could only report remote state uncertain. The terminal is still the
+        last line, records the close error and every other root is closed."""
+        fake = AlarmingOpen(trigger=lambda path: path == MOUNTS[1]["path"], redirect=self.redirect)
+        refused = []
+
+        def close(fd):
+            REAL_CLOSE(fd)  # Linux releases the descriptor even when close fails.
+            if not refused:
+                refused.append(fd)
+                raise PermissionError(errno.EACCES, "Permission denied")
+
+        code, events = self.run_main(fake, close)
+        self.assertEqual(code, 1)
+        self.assertEqual((events[-2]["event"], events[-2]["error"]), ("failure", "Deadline"))
+        terminal = events[-1]
+        self.assertEqual((terminal["event"], terminal["syscall_success"]), ("terminal", False))
+        self.assertEqual(terminal["root_close_errors"],
+                         [{"domain": 0, "error": "PermissionError", "errno": errno.EACCES}])
+        self.assertEqual(refused, [fake.opened[0]])
+        self.assertEqual(len(fake.opened), 2)
+        self.assert_all_closed(fake)
+
+    def test_terminal_without_close_errors_keeps_its_fields(self):
+        """A terminal whose roots all closed carries exactly the prior fields."""
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            guest.terminal("case", None, True, types.SimpleNamespace(children=set()))
+        terminal = json.loads(printed.getvalue())
+        self.assertEqual(set(terminal), {"version", "event", "monotonic_ns", "action", "syscall_success",
+                                         "payload_retained", "payload_released", "uncertain_children",
+                                         "required_host_correlation", "acceptance", "publication"})
 
 
 class DeadlineBoundTests(unittest.TestCase):
