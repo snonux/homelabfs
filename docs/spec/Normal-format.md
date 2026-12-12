@@ -195,15 +195,34 @@ sync/retention assertions and publication integration; none is active here.
 
 The bounded `segment.OriginSource` seam uses exclusive immutable files at
 `origin-v3/<cluster>/<volume>/<generation>/<configuration>/e<epoch20>/
-<origin>/<journal-incarnation>/s<sequence20>.hfsn`. It starts at1, checks exact
+<origin>/<journal-incarnation>/s<sequence20>.hfsn`. It starts at 1, checks exact
 contiguity and creator bytes, syncs each file and its parent before successful
-append, and verifies/resyncs the entire bounded prefix on restart. Identical
-delivery is idempotent; changed bytes at one key fail. Limits default and cap
-at4096 frames/64MiB per source instance. Private synced parents and exclusive
-external access are preconditions. A failed/partial append is preserved,
-poisons that writer, and blocks reopen; no automatic repair, deletion, rotation,
-retention or production path is implemented. Existing v1 segment files and
-readers remain untouched.
+append, and on restart verifies the entire bounded prefix and resyncs seals
+and the open instance (details below). Identical
+delivery is idempotent; changed bytes at one key fail. Frames are grouped into
+instances. Per-instance limits default and cap at 4096 frames/64 MiB. The
+single-instance opener never rolls over. The rolling opener seals a full
+nonempty instance before the next frame rolls into a new instance, up to a
+default and hard maximum of 1024 instances. A seal is a storage-level manifest
+`x<index20>.seal` in the same directory, not a normal record, and it takes no
+source sequence. Its exact 80 big-endian bytes are `HFSNSEAL`, version:u32=1,
+reserved:u32=0, then index, first, last and bytes as u64, then the SHA-256 of
+the instance's concatenated exact frame bytes. The seal file and
+its parent are synced before the rolled frame is written. On restart, every
+frame of every instance is re-read and its identity re-checked. Every seal is
+recomputed from the frame bytes and must match exactly. Seals must be
+contiguous from index 0 and frames from sequence 1, and any other filename
+fails closed. Sealed-instance frames are not resynced, because their seal
+was written only after they were synced; seals and open-instance frames are
+resynced. A forward cursor streams the exact original frames across instances
+within the verified prefix. It starts at sequence 1 or resumes after an exact
+`NormalRef` (stream, sequence and hash), and returns end-of-stream when it has
+caught up. It never advances any delivery, durability or retention frontier.
+Private synced parents and exclusive external access are preconditions. A
+failed or partial frame or seal write is preserved, poisons that writer, and
+blocks reopen. No automatic repair, deletion, retention, GC (owned by `8r3`)
+or production path is implemented. Existing v1 segment files and readers
+remain untouched.
 
 ## Transport and observation seams
 
