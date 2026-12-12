@@ -205,6 +205,11 @@ func (s *Sender) Run(ctx context.Context, tick <-chan time.Time) error {
 // Pass scans the held journals, (re)connects to every replica lifetime,
 // refreshes PROGRESS where the last pass was not CURRENT, derives obligations,
 // sends what is owed and re-derives the lag from the replies.
+//
+// Note for R21 wiring: Pass holds s.mu across all peer I/O (Dial, Need,
+// Deliver), so Lag, SetReplicas and Close block until the pass ends and
+// cannot interrupt a hung peer. Bound each pass with ctx (a per-tick
+// deadline) and give Peer implementations their own I/O timeouts.
 func (s *Sender) Pass(ctx context.Context) (PassReport, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -438,7 +443,10 @@ func (s *Sender) deliver(ctx context.Context, ob Obligation, rep *PassReport) er
 		s.observe(sess, ob.Stream, p)
 		next++
 		if p.HoleAt != 0 && p.HoleAt < next {
-			next, cur = max(p.HoleAt, 1), nil
+			// Clamp at ob.From: frames below it are discharged by r's durable
+			// checkpoint. A hole there contradicts that checkpoint; it is a
+			// loss of coverage that Derive reopens as LOST, not a resend.
+			next, cur = max(p.HoleAt, ob.From), nil
 			sess.sent[ob.Stream] = next - 1
 		}
 	}

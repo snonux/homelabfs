@@ -180,6 +180,14 @@ type memPeer struct {
 	failAt         int // fail the failAt-th Deliver of this session (1-based); 0 never
 	delivered      [][]byte
 	closed         bool
+	// dropOnce loses that sequence once in transit: it is never ingested.
+	dropOnce uint64
+	// forgeHoleOnce replaces the HoleAt of the next Deliver reply once.
+	forgeHoleOnce uint64
+	// needHoleOnce makes the next Need report HoleAt = copy length + 1 (the
+	// receiver's own need value) instead of no hole.
+	needHoleOnce bool
+	needs        int
 }
 
 var errDisconnected = errors.New("session disconnected")
@@ -201,9 +209,16 @@ func (p *memPeer) Deliver(ctx context.Context, frame []byte) (delivery.Progress,
 		return delivery.Progress{}, errDisconnected
 	}
 	p.delivered = append(p.delivered, bytes.Clone(frame))
+	if ref, err := record.NormalReference(frame); err == nil && p.dropOnce != 0 && ref.Sequence == p.dropOnce {
+		p.dropOnce = 0
+		return delivery.Progress{}, nil // lost in transit; the socket send succeeded
+	}
 	rep, err := p.r.rcv.Ingest(ctx, originNode, frame)
 	if err != nil {
 		return delivery.Progress{}, err
+	}
+	if p.forgeHoleOnce != 0 {
+		rep.HoleAt, p.forgeHoleOnce = p.forgeHoleOnce, 0
 	}
 	if !p.flushOnDeliver {
 		return delivery.Progress{Checkpoint: rep.Checkpoint, Received: rep.Through, HoleAt: rep.HoleAt}, nil
@@ -219,7 +234,12 @@ func (p *memPeer) Need(ctx context.Context, s record.OriginStream) (delivery.Pro
 	if err != nil {
 		return delivery.Progress{}, err
 	}
-	rep.HoleAt = 0 // a need resumes at the checkpoint; it reports no hole
+	p.needs++
+	if p.needHoleOnce {
+		p.needHoleOnce = false
+	} else {
+		rep.HoleAt = 0 // a need resumes at the checkpoint; it reports no hole
+	}
 	return p.progress(ctx, s, rep)
 }
 

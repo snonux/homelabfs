@@ -33,8 +33,11 @@ import (
 // scheduler step taken by the scenario; nothing runs on its own. The wire
 // carries DATA (one exact original frame, Bulk) from the sender and PROGRESS
 // (the receiver's exact durable checkpoint frame, Control) back. A "need" is
-// the receiver pushing PROGRESS for a stream at the sender's request; there is
-// no 1.0 NEED message, so the fixture triggers that push on the replica side.
+// the receiver pushing PROGRESS for a stream (Replication-protocol.md D5). The
+// transport 1.0 kind set has a NEED kind, but the normal 3.0 seam does not
+// carry it: authz refuses every kind outside NormalControl, Data, Accepted,
+// Progress and StatusReply. So the fixture triggers that push on the replica
+// side.
 
 const simSeed = 16
 
