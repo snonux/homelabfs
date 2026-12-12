@@ -2056,6 +2056,81 @@ under the owner's delegation; the owner may override.**
   `SERVING` and step `V1`; a superseded attempt reports `transition` `null`
   and `wait_reason` `superseded`.
 
+### RC12 materialize and install decisions
+
+Status: task `rz4` (RC12), 2026-12-12, pre-zq3. `internal/recovery/transition`
+implements the `MATERIALIZING` and `INSTALLING` actions (`Materialize` for
+`M1`–`M4`, `Install` for `I1`–`I5` and `V1`, `InstallLocal` for the `I3`
+participant side) against participant interfaces; `internal/journal/record`
+implements kinds 17 and 18; `sequencer.SeedReplacedA` is the replaced-A seed.
+Nothing is wired to a real participant, etcd or broker, and the `PARTNER`
+steps `I6`–`I10` are not implemented. Each item below is **decided 2026-12-12
+under the owner's delegation; the owner may override.**
+
+- **Kind 16 hole.** `NormalRef.Kind` widens to 1–18; 16 (reserved by RC01)
+  stays undefined: no payload decodes as 16 and a ref naming it is refused.
+- **Graph rules as a separate entry point.** `VerifyTransitionManifest` takes
+  the two manifest frames, the successor and every predecessor authority and
+  the named frames as explicit inputs; `ResolveForwarded` lets a kind-17
+  frame stand for its `Original`. `VerifyNormalGraph` is unchanged.
+  `NormalAuthority` carries no term, so the manifest graph rule checks
+  epochs only (each common volume's successor epoch exceeds the
+  predecessor's and equals `Promise.Epoch`, RC01 G-P3); term order stays the
+  promise store's rule (P2).
+- **Actions read earlier evidence from the log.** The pair, the recovery
+  refs, the successor hash and the reservation are read from the attempt
+  log's COMPLETE evidence, so a restart rebuilds identical requests. `M1`
+  records the pair as two class-6 items, one per member: the locator is the
+  member's actual launch, the digest binds the role and both launches.
+- **`M1` eligibility.** A candidate (RC03 ranking, best first) is eligible
+  when its actual incarnation answers, it is RecoveryReady and it reports
+  every durable prefix the closure recorded for that node at least as long.
+  The recorded floor is keyed by node: a different disk identity never
+  resets it, so a shorter disk with a new UUID is never eligible; a new disk
+  identity with the recorded prefix intact stays eligible (`M2`/`M3` write
+  the complete graph anyway). The first two eligible candidates on distinct
+  nodes are A and B; otherwise `WAITING(pair-unavailable)`. A recorded pair
+  on one node is `QUARANTINED(pair-not-distinct)` at `M2`/`M3`.
+- **Durable receipt.** `M2`/`M3` complete only from a receipt of the exact
+  incarnation chosen at `M1` that lists every graph ref and the node's own
+  kind-10 frame as durable (read back). Received or applied maxima are never
+  consulted: a receipt without the refs is `WAITING(receipt:<ID>)`.
+  Verification re-reads the receipt by key; a missing receipt never verifies.
+- **`M4` digests.** The second member to complete must report the digest
+  the first recorded; otherwise `QUARANTINED(view-mismatch)`.
+- **`I1`.** The successor input (built by the caller from the `D2`
+  reservation with `M1`'s pair) must name `M1`'s A and B, keep the cluster
+  and recovery generation, list exactly the header's predecessors, have a
+  promise closing one of them, and pass the epoch rule above; otherwise
+  `NEEDS_OPERATOR(successor-authority)`.
+- **`I2` manifest content.** `Transition` is the promise's transition;
+  `Reservation` and `ReservationRevision` are the digest and locator
+  revision of the `D2` class-5 item whose key ends in
+  `transitions/<attempt>`; `Recoveries` are the `M2`/`M3` frame refs;
+  `Frontend` is derived from the attempt (`FrontendFor`), so every retry
+  names the same generation.
+- **`I3`.** `InstallLocal` refuses an installation that does not name the
+  node's exact launch (a restarted node is a new incarnation), then installs
+  the authority (the RC07 floor refuses one the node's durable promise
+  closes, which is how "matching promise" is checked), then calls
+  `authz.ExpectIncarnation` for every other expected launch outside A and B.
+  At a replaced A (no predecessor names its launch as sequencer) it calls
+  `sequencer.SeedReplacedA` with the recovery's sources (only origin-held
+  prefixes count; the longest per stream; a fresh Machine only) and
+  re-seeds `verify.Trust` only with a cut of the successor authority. A
+  fresh successor's grants start at serial 1 without predecessor, so its
+  verifier starts with no trusted cut, and a predecessor's cut is refused.
+- **`I4`/`I5`/`V1`.** The activation read must name `M1`'s A as owner. `I5`
+  holds `QUARANTINED(frontend-not-fresh)` if the derived generation equals a
+  predecessor's, and completes from a class-3 attestation plus an
+  acknowledgement binding the generation and launch. `V1` completes from an
+  acknowledgement binding the member's own `I2` manifest ref. An answer
+  from another incarnation is `WAITING(answer:<ID>)`; a new-S node without
+  an expected incarnation is `WAITING(incarnation:<node>)`.
+
+Open after RC12: wiring to real participants and the coord client (W1),
+`I6`–`I10`, splitting oversized reports, and `S2` writers of kind 17.
+
 ## Promise persistence and positive domain close addendum (RC01)
 
 Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3

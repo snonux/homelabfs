@@ -71,8 +71,8 @@
 //     (sequencer.SeedCoverage), never shrinking recorded coverage and, at an
 //     equal prefix, only re-seeding the same entry.
 //   - R04 leftover: under 7r3 A and its verifier are continuous, so the
-//     trusted cut is never re-seeded here; Trust after a replaced A belongs
-//     to er3.
+//     trusted cut is never re-seeded here; a replaced A is seeded by the er3
+//     install step (transition.InstallLocal, sequencer.SeedReplacedA).
 //
 // Not covered yet (gaps): nothing is wired into the real origin, memory or
 // sequencer runtime, fsservice, normalnode or the daemon (pre-zq3). The

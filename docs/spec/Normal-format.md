@@ -650,8 +650,11 @@ concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload. Implement
 
 ## Transition kinds 17 and 18 (RC02 addendum)
 
-Status: specification, task `ez4` (RC02), 2026-12-12. **Unimplemented**; RC12
-adds the codec with a hand-assembled golden vector. Decided 2026-12-12 under
+Status: specification, task `ez4` (RC02), 2026-12-12. Codec implemented by
+task `rz4` (RC12) in `internal/journal/record/normal_transition*.go` with
+hand-assembled golden vectors (`normal3_forwarded_report.hex`,
+`normal3_transition_manifest.hex`); see the
+[RC12 decisions](Takeover.md#rc12-materialize-and-install-decisions). Decided 2026-12-12 under
 the owner's delegation; the owner may override. Use is defined by the
 [crash-transition controller](Takeover.md#crash-transition-controller-addendum-rc02).
 
