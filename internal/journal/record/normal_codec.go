@@ -19,7 +19,7 @@ type normalHeader struct {
 }
 
 // EncodeNormal returns complete, owned, canonical normal creator bytes: 3.0,
-// or 3.1 for the lifetime kinds.
+// 3.1 for the lifetime kinds, or 3.2 for the RC05 release/policy kinds.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -40,7 +40,7 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	return normalEnvelope("HFSNREC\x00", kind, append(header, payload...))
 }
 
-// DecodeNormal validates one exact normal 3.0 or 3.1 frame and owns decoded
+// DecodeNormal validates one exact normal 3.0, 3.1 or 3.2 frame and owns decoded
 // slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
@@ -245,12 +245,16 @@ func normalPayload(kind uint16) any {
 		return LifetimeReport{}
 	case NormalLifetimeSealKind:
 		return LifetimeSeal{}
+	case NormalSourceReleaseKind:
+		return SourceRelease{}
+	case NormalReplicaPolicyKind:
+		return ReplicaPolicy{}
 	}
 	return nil
 }
 
 func normalKind(payload any) uint16 {
-	for kind := NormalOpen; kind <= NormalLifetimeSealKind; kind++ {
+	for _, kind := range normalKinds() {
 		if reflect.TypeOf(payload) == reflect.TypeOf(normalPayload(kind)) {
 			return kind
 		}
@@ -287,6 +291,8 @@ func normalRecordContext(r NormalRecord) error {
 		return originFragmentContext(r, p)
 	case LifetimeReport, LifetimeSeal:
 		return lifetimeContext(r)
+	case SourceRelease, ReplicaPolicy:
+		return retentionContext(r)
 	case OriginOpen:
 		if p.Previous == nil && r.Sequence != 1 {
 			return failure("normal initial OPEN sequence")

@@ -112,6 +112,9 @@ Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
 2026-12-12. Only the closure checkpoint codec and verifier (RC22, E6) are implemented.
 The codecs and anchored opener belong to
 RC18, the retention calculator to RC19, delivery base awareness and the v3 trim
+
+2026-12-12. The codecs and anchored opener belong to RC18 (implemented by task
+`oz4`), the retention calculator to RC19, delivery base awareness and the v3 trim
 executor to RC20, the resync transition and staging to RC21, and the closure
 manifest codec and verifier to RC22. Daemon GC and resync are post-zq3 (W3);
 `fsservice` keeps its genesis-only no-trim rule. Every decision below is
@@ -203,10 +206,65 @@ ref at or above f_m); lower runs are never streamed as part of the suffix. A `So
 the same stream must be present in the retained suffix; a foreign basis (copy
 release, resync) is checked by the caller against the basis stream or manifest.
 
+**RC18 implementation decisions** (`segment.OpenRollingOriginSource`,
+`segment/origin_source_anchor.go`; each decided 2026-12-12 under the owner's
+delegation; the owner may override):
+
+- RESYNC boundary (rule 4): the lower run must end at or below f-1, so it never
+  overlaps the suffix. Reading "strictly below f-1" literally would refuse a
+  copy that happened to hold exactly 1..f-1, which is contiguous and harmless.
+- A same-stream `SourceRelease` basis is checked whenever its frame is retained
+  (suffix or a lower run). The authoritative anchor's basis must be retained; a
+  lower anchor's basis may be absent only if it lies below the authoritative
+  anchor's first sequence (a later release removed it).
+- **Per-instance unlink order** (closes review oz4 round 1, item 1). An
+  instance takes several unlinks, so the trim order fixes them: for each
+  released instance, ascending by index, (1) unlink every frame of the
+  instance (in any order; before the directory sync any subset may have
+  reached disk), (2) sync the directory, (3) unlink the instance's seal,
+  (4) sync the directory; only then start the next instance. The crash
+  points are: P0 anchor durable, nothing unlinked; P1 the lowest present
+  instance of all lower runs (across anchors) has its seal and a nonempty proper subset of its
+  frames (in any positions) gone; P2 its seal present and every frame gone;
+  P3 the instance gone entirely, which is P0 for the next instance. The
+  opener accepts all of them: the **lowest** present instance of all lower
+  runs (across anchors) may be a *remnant*, a present seal whose frames are partly or wholly
+  missing. A remnant's digest cannot be checked, so its present frames are
+  identity-checked one by one, the RELEASE boundary rules (seal hash, seal
+  end at f-1, and the hash of the frame at f-1 when that frame is present)
+  still apply to it, and it is not reported as a retained instance. Any
+  other missing frame (a second partial instance, a frame missing above a
+  present seal that is not the lowest, or frames present after their seal
+  was unlinked) still fails closed. Because instances are reclaimed ascending
+  across anchors, once an earlier lower run still holds an instance, every
+  later run must be present and complete from its first instance; a later
+  run that misses instances at its start while an earlier one is not empty
+  fails closed (review oz4 round 3). The same order applies to reclaiming
+  below a RESYNC anchor. Retrying RC20 finishes a remnant by continuing the
+  same order; the reclaim intent stays evidence only.
+- Lower runs are retained bytes but not suffix: `Read`, `Cursor` and `Append`
+  refuse them; they are listed read-only (`LowerInstances`) for RC20/RC21.
+- Seal and anchor indexes are absolute instance indexes and may exceed 1024;
+  the 1024 bound applies to retained instances (lower runs plus suffix). Anchors
+  are never unlinked, so a stream with more than 4096 anchor files fails closed
+  (`ErrLimit`) until a later task defines anchor compaction.
+- A RELEASE anchor has index at least 1; a RESYNC anchor may have index 0 (an
+  empty old copy).
+- LOCAL_VERIFY (`InspectOriginSource`) is read-only: it syncs no frame, seal
+  or anchor file. On an anchored stream whose verified suffix is empty it
+  fails closed (`ErrAnchoredInspection`): the ref at f-1 is gone,
+  so there is no `Last` to report.
+- `VerifyOriginAnchorBasis` is the caller's check for a foreign basis: RELEASE
+  needs the `SourceRelease` fields to equal the anchor (stream, `Through = f-1`,
+  `Index = k-1`, seal hash, last hash, checkpoint); RESYNC needs a
+  `BASELINE_REQUIRED` policy naming the anchor's checkpoint and
+  `StreamStart{s, f}`.
+
 **Trim order (RC20).** Fresh lease (E4) → durable release frame → discharge
 check → `reclaim-<uuid>` intent naming the anchor and the instance list → anchor
 file and directory sync → unlink frames and seal of the lowest released
-instance, directory sync, then the next instance, ascending → drop the lease. If
+instance, directory sync, then the next instance, ascending (exact per-instance
+order under "RC18 implementation decisions" above) → drop the lease. If
 the discharge check fails (an `INCREMENTAL` replica has not yet discharged the
 release frame), the trim **aborts and drops the lease at once**, so an offline
 replica never keeps membership, recovery or checkpoint transitions excluded. A

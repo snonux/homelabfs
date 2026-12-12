@@ -17,13 +17,14 @@ type OriginCursor struct {
 	last   record.NormalRef
 }
 
-// Cursor returns a forward cursor. A nil after starts at sequence 1; otherwise
-// after must name an exact verified frame (stream, sequence and hash), and the
+// Cursor returns a forward cursor. A nil after starts at sequence 1, or at the
+// authoritative anchor's first sequence once anchored; otherwise after must
+// name an exact verified suffix frame (stream, sequence and hash), and the
 // cursor resumes at the following sequence.
 func (s *OriginSource) Cursor(ctx context.Context, after *record.NormalRef) (*OriginCursor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := &OriginCursor{source: s, next: 1}
+	c := &OriginCursor{source: s, next: s.first}
 	if after == nil {
 		return c, nil
 	}

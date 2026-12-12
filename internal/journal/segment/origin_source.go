@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -23,14 +24,20 @@ import (
 // verifies every byte of every instance behind closed external gates. The
 // caller must exclude concurrent other instances for this directory's complete
 // lifetime. It provides local sync only, never selection, serving, retention,
-// deletion or GC rights.
+// deletion or GC rights. Once a prefix was released or a copy resynced, the
+// stream opens from its authoritative anchor (RC05): the suffix starts at
+// instance base and sequence first, and sealed lower runs stay outside it.
 type OriginSource struct {
 	mu        sync.Mutex
 	backend   Backend
 	stream    record.OriginStream
 	next      uint64
+	first     uint64
+	base      uint64
 	limit     Limits
 	instances int
+	anchors   []OriginAnchor
+	lower     []originSeal
 	sealed    []originSeal
 	openFirst uint64
 	openBytes int64
@@ -56,7 +63,32 @@ func OpenOriginSource(ctx context.Context, backend Backend, stream record.Origin
 // OpenRollingOriginSource verifies every sealed instance and the open instance
 // of a source directory in full, then permits sealed rollover up to the
 // instance bound. It never formats, repairs, deletes or truncates history.
+// With anchor files it applies the anchored-suffix rule: lower runs are
+// verified against their seals and anchors, the suffix starts at the
+// authoritative anchor, and any unanchored gap still fails closed.
 func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits) (*OriginSource, error) {
+	s, err := newOriginSource(backend, stream, limit)
+	if err != nil {
+		return nil, err
+	}
+	layout, err := s.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.plan(ctx, layout, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.adopt(ctx, p, layout.highFrame, true); err != nil {
+		return nil, err
+	}
+	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func newOriginSource(backend Backend, stream record.OriginStream, limit OriginLimits) (*OriginSource, error) {
 	probe := record.NormalRecord{Stream: stream, Sequence: 1, Operation: stream.Journal, Creator: record.Launch{Node: stream.Origin, Incarnation: stream.Journal}, Payload: record.OriginOpen{Segment: stream.Journal, MaximumBytes: 1024}}
 	if _, err := record.EncodeNormal(probe); err != nil {
 		return nil, err
@@ -65,22 +97,20 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 	if err != nil {
 		return nil, err
 	}
-	s := &OriginSource{backend: backend, stream: stream, next: 1, limit: limit.Instance, instances: limit.Instances}
-	frames, seals, err := s.discover(ctx)
-	if err != nil {
-		return nil, err
+	return &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances}, nil
+}
+
+// adopt verifies a planned layout's frames through last (lower runs, the
+// suffix and same-stream anchor bases) and installs it as this source's state.
+func (s *OriginSource) adopt(ctx context.Context, p originPlan, last uint64, resync bool) error {
+	if err := s.verifyLower(ctx, p); err != nil {
+		return err
 	}
-	sealList, err := s.readSeals(ctx, seals, frames)
-	if err != nil {
-		return nil, err
+	s.base, s.first, s.anchors, s.lower = p.base, p.first, p.anchors, p.lower
+	if err := s.verify(ctx, last, p.top, resync); err != nil {
+		return err
 	}
-	if err := s.verify(ctx, frames, sealList, true); err != nil {
-		return nil, err
-	}
-	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return s.verifyBases(ctx, p, last)
 }
 
 func (l OriginLimits) normalize() (OriginLimits, error) {
@@ -99,22 +129,17 @@ func (l OriginLimits) normalize() (OriginLimits, error) {
 	return l, nil
 }
 
-// verify reads frames 1..frames in order, checks exact identity, instance
-// bounds and every seal digest. With resync it also resyncs open-instance
-// frames; without, it is strictly read-only (torn-tail inspection).
-func (s *OriginSource) verify(ctx context.Context, frames uint64, seals []originSeal, resync bool) error {
-	s.resetOpen(1)
-	for n := uint64(1); n <= frames; n++ {
-		data, err := s.readFile(ctx, originName(n), 200, record.MaxFrame)
+// verify reads suffix frames first..last in order, checks exact identity,
+// instance bounds and every seal digest. With resync it also resyncs
+// open-instance frames; without, it is strictly read-only (torn-tail
+// inspection).
+func (s *OriginSource) verify(ctx context.Context, last uint64, seals []originSeal, resync bool) error {
+	s.resetOpen(s.first)
+	s.next = s.first
+	for n := s.first; n <= last; n++ {
+		data, err := s.readFrame(ctx, n)
 		if err != nil {
 			return err
-		}
-		r, err := record.DecodeNormal(data)
-		if err != nil {
-			return err
-		}
-		if r.Stream != s.stream || r.Sequence != n {
-			return fmt.Errorf("origin source identity: %w", ErrCorrupt)
 		}
 		inSealed := len(s.sealed) < len(seals)
 		// A prior uncertain attempt may have left complete but unsynced bytes.
@@ -170,8 +195,8 @@ func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRe
 	if err != nil {
 		return record.NormalRef{}, err
 	}
-	if ref.Stream != s.stream || ref.Sequence > s.next {
-		return record.NormalRef{}, fmt.Errorf("origin source identity/gap")
+	if ref.Stream != s.stream || ref.Sequence > s.next || ref.Sequence < s.first {
+		return record.NormalRef{}, fmt.Errorf("origin source identity/gap/below anchored base")
 	}
 	if ref.Sequence < s.next {
 		old, err := s.readFile(ctx, originName(ref.Sequence), 200, record.MaxFrame)
@@ -205,7 +230,7 @@ func (s *OriginSource) rollIfFull(ctx context.Context, size int64) error {
 	if count < uint64(s.limit.Segments) && size <= s.limit.Bytes-s.openBytes {
 		return nil
 	}
-	if count == 0 || len(s.sealed)+1 >= s.instances || size > s.limit.Bytes {
+	if count == 0 || len(s.lower)+len(s.sealed)+1 >= s.instances || size > s.limit.Bytes {
 		return ErrLimit
 	}
 	if err := s.sealOpen(ctx); err != nil {
@@ -223,7 +248,7 @@ func (s *OriginSource) Read(ctx context.Context, ref record.NormalRef) ([]byte, 
 }
 
 func (s *OriginSource) readRef(ctx context.Context, ref record.NormalRef) ([]byte, error) {
-	if ref.Stream != s.stream || ref.Sequence == 0 || ref.Sequence >= s.next {
+	if ref.Stream != s.stream || ref.Sequence < s.first || ref.Sequence >= s.next {
 		return nil, fmt.Errorf("origin source reference outside verified prefix")
 	}
 	data, err := s.readFile(ctx, originName(ref.Sequence), 200, record.MaxFrame)
@@ -240,65 +265,68 @@ func (s *OriginSource) readRef(ctx context.Context, ref record.NormalRef) ([]byt
 	return data, nil
 }
 
-// Instances returns every verified instance in order; an empty open instance
-// is omitted.
+// Instances returns every verified suffix instance in order, with absolute
+// indexes from the anchored base; an empty open instance is omitted. Lower
+// runs below the authoritative anchor are in LowerInstances.
 func (s *OriginSource) Instances() []OriginInstance {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]OriginInstance, 0, len(s.sealed)+1)
 	for i, seal := range s.sealed {
-		out = append(out, OriginInstance{Index: i, First: seal.first, Last: seal.last, Bytes: int64(seal.bytes), Sealed: true})
+		out = append(out, OriginInstance{Index: int(s.base) + i, First: seal.first, Last: seal.last, Bytes: int64(seal.bytes), Sealed: true})
 	}
 	if s.next > s.openFirst {
-		out = append(out, OriginInstance{Index: len(s.sealed), First: s.openFirst, Last: s.next - 1, Bytes: s.openBytes})
+		out = append(out, OriginInstance{Index: int(s.base) + len(s.sealed), First: s.openFirst, Last: s.next - 1, Bytes: s.openBytes})
 	}
 	return out
 }
 
-// discover counts frame and seal files under the complete scan bound and checks
-// that they name exactly frames 1..N and seals 0..K-1.
-func (s *OriginSource) discover(ctx context.Context) (frames uint64, seals int, retErr error) {
+// discover counts frame, seal and anchor files under the complete scan bound.
+// The exact layout rule (frames 1..N and seals 0..K-1 without anchors, the
+// anchored-suffix rule with them) is applied by plan.
+func (s *OriginSource) discover(ctx context.Context) (l originLayout, retErr error) {
 	d, err := s.backend.OpenDir(ctx, OriginDirectory(s.stream))
 	if err != nil {
-		return 0, 0, err
+		return l, err
 	}
 	defer func() { retErr = errors.Join(retErr, d.Close()) }()
 	maxFrames, maxBytes := uint64(s.instances)*uint64(s.limit.Segments), int64(s.instances)*s.limit.Bytes
 	var size int64
-	var highFrame, highSeal uint64
 	for {
 		entries, err := d.ReadDir(ctx, 64)
 		for _, entry := range entries {
-			frame, n, perr := parseOriginName(entry.Name)
+			kind, n, perr := parseOriginName(entry.Name)
 			if perr != nil || entry.Info.Mode != 0o600 || entry.Info.Links != 1 {
-				return 0, 0, fmt.Errorf("origin source file metadata: %w", ErrCorrupt)
+				return l, fmt.Errorf("origin source file metadata: %w", ErrCorrupt)
 			}
-			if !frame {
-				seals++
-				highSeal = max(highSeal, n+1)
-				if seals >= s.instances {
-					return 0, 0, ErrLimit
+			switch kind {
+			case originSealFile:
+				if l.seals = append(l.seals, n); len(l.seals) >= s.instances {
+					return l, ErrLimit
 				}
-				continue
-			}
-			frames++
-			highFrame = max(highFrame, n)
-			size += entry.Info.Size
-			if frames > maxFrames || size > maxBytes {
-				return 0, 0, ErrLimit
+			case originAnchorFile:
+				if l.anchors = append(l.anchors, n); len(l.anchors) > maxOriginAnchors {
+					return l, ErrLimit
+				}
+			default:
+				l.frames++
+				l.highFrame = max(l.highFrame, n)
+				size += entry.Info.Size
+				if l.frames > maxFrames || size > maxBytes {
+					return l, ErrLimit
+				}
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return 0, 0, err
+			return l, err
 		}
 	}
-	if highFrame != frames || highSeal != uint64(seals) {
-		return 0, 0, fmt.Errorf("origin source gap/foreign filename: %w", ErrCorrupt)
-	}
-	return frames, seals, nil
+	slices.Sort(l.seals)
+	slices.Sort(l.anchors)
+	return l, nil
 }
 
 // readFile reads one exclusive private file whose size lies within [lo, hi].
