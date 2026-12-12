@@ -263,15 +263,17 @@ Alive is per process; the other two are per closure.
 A `7r3` restart goes through these node-local phases, in this order. Each one
 persists its intent before side effects and records completion only from
 verified evidence, as the v1 step rule says. **Positive exclusion comes before
-any inspection of the old lifetime's disk and before authority discovery**
-(`Takeover.md:83-85`; in dz3, `FenceOrigin` precedes `RestartOrigin`).
+any inspection of the old lifetime's disk that feeds reconciliation, and before
+authority discovery** (`Takeover.md:83-85`; in dz3, `FenceOrigin` precedes
+`RestartOrigin`). Only a `LOCAL_VERIFY` that completes after all four exclusion
+facts hold at the verified A may feed a `LifetimeReport`.
 
 | Restart phase | Completion predicate (mechanism) |
 | --- | --- |
 | `STARTING` | `cluster.Load` registry, then `cluster.Start` takes the exclusive lifetime lock and persists a fresh incarnation ([Static cluster](Static-cluster.md#exclusive-durable-local-lifetime)). The private control root is verified. The two **peer hints** are verified and loaded: the control-root installed-authority candidate (a) and the etcd pointer (b) (see G-06 and fact 4). Nothing from the old lifetime's journal is read yet, and the new incarnation takes no protocol role. |
 | `EXCLUDING` | Positive exclusion of the old lifetime's write, choice and cache rights, including revocation through the recovery-only handshake. It waits only for the peers that the hints name as possible A for a closure ([below](#positive-exclusion-excluding)). |
 | `LOCAL_VERIFY` | Every local origin stream is verified read-only, and torn tails are classified (G-04). Received replica copies are verified in the layout R13 chooses. The local installed-authority candidate is loaded. Completion sets RecoveryReady. |
-| `DISCOVERING` | The current authority and sequencer are verified from the discovery source (G-06), over the sessions opened in `EXCLUDING`. Each closure is classified by the scope table. If the verified A has not confirmed revocation (because the hints did not name it), that closure goes back to `WAITING(exclusion)` for that one peer before `RECONCILING`. |
+| `DISCOVERING` | The current authority and sequencer are verified from the discovery source (G-06), over the sessions opened in `EXCLUDING`. Each closure is classified by the scope table. If the verified A has not confirmed revocation (because the hints did not name it), that closure goes back to `WAITING(exclusion)` for that one peer; after that A confirms, the closure discards its earlier `LOCAL_VERIFY` result and repeats `LOCAL_VERIFY` (with its torn classification) before `RECONCILING`. |
 | `RECONCILING` | A verifies the successor's `LifetimeReport` for each old stream against A's ledger. A appends its `LifetimeSeal` (G-10). Every incoming boundary class is then resolved or gated as listed below. |
 | `INSTALLING` | The seal is durable at A and A has sent it to the successor. A accepts the successor incarnation's protocol messages and rejects the old one's. The successor appends its reports to the continued streams and registers its fresh frontend/cache domain generation with A's barrier set. |
 | `SERVING` | The node is an eligible origin. Its reads route to A's committed view. `CATCHING_UP` runs in the background for R placement, without gating origin serving. |
@@ -374,6 +376,11 @@ The old lifetime's rights end only with all four of these facts:
    defined here as the **recovery-only handshake**. Only A needs to revoke: for
    an origin O that is not A, M = A, so A is the only peer that acts on O's
    messages and holds acceptances for O's grants. B is never M for O's grants.
+   For a replica-only restart, the other stream creators (delivery senders under
+   R12) need no revocation: the successor still opens sessions to every
+   reachable peer, a session shows the new incarnation before any receipt, and
+   a restarted receiver's coverage counts again only under its new launch
+   (R12 D2), so no sender can act on the old lifetime's checkpoints as current.
    The handshake:
    - The successor opens an authenticated transport session to every reachable
      admitted node in S, using the registry addresses. The existing session
@@ -407,7 +414,10 @@ The old lifetime's rights end only with all four of these facts:
    remote origin O still gets through `EXCLUDING`, because B is never M for
    O's grants. Safety does not depend on the hints: `DISCOVERING` verifies the
    real A, and if that A has not confirmed revocation, the closure goes back to
-   `WAITING(exclusion)` for that peer before `RECONCILING`. A peer in the wait
+   `WAITING(exclusion)` for that peer. Once that A confirms, the closure
+   discards the `LOCAL_VERIFY` result it took before full exclusion and repeats
+   `LOCAL_VERIFY`, so no disk read made before all four facts held feeds
+   `RECONCILING` or a `LifetimeReport`. A peer in the wait
    set that cannot be reached gives `WAITING(exclusion)` for that closure only.
 
 The successor keeps an **exclusion attestation** in its control root. It holds
@@ -473,8 +483,11 @@ The rules:
     acceptance for that stream, in every phase that carries `DurableThrough`**:
     CHOICE (2) and RESULT (3). PREPARED (1) always carries 0. The same test
     applies to any other durable-prefix assertion A holds from O for that
-    stream: the R01 `Durable.Through` control body, and the
-    `SourceCoverage.Through` of a retained barrier or frontier.
+    stream: the R01 `Durable.Through` control body
+    ([Replication protocol](Replication-protocol.md), R01 message-schema
+    addendum), `NormalFrontier.Durable`, the `Sources` of a `NormalRecovery`,
+    and the `SourceCoverage.Through` of a retained barrier or frontier. The list
+    is not exhaustive: any durable-prefix assertion counts.
   - If every such value is below n, nothing at or past n was ever asserted
     durable. A lists the evidence in the `LifetimeSeal`'s `Torn` field. Only
     after the seal is durable does the successor **release** the tail
@@ -492,9 +505,10 @@ The rules:
 #### Torn-evidence release
 
 The released evidence lives **outside the stream directory**, so
-`OpenOriginSource` stays truly unchanged. Its `discover` rejects any entry in
-`OriginDirectory(stream)` that is not a mode-0600, single-link frame file of at
-least 200 bytes, so a subdirectory there would break every later reopen. The
+`OpenOriginSource` stays truly unchanged. Its `discover` (with the R13 rolling
+source, together with the frame-size check in `readFile`) rejects any entry in
+`OriginDirectory(stream)` that is not a mode-0600, single-link frame or seal
+file, so a subdirectory or foreign name there would break every later reopen. The
 evidence path is a sibling tree under the same `origin-v3` root:
 
 ```text

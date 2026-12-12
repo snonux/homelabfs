@@ -144,6 +144,7 @@ reconcile history, and establish readiness before fresh acceptance/serving.
 The [restart addendum](Takeover.md#all-origin-restart-and-readiness-addendum-r17)
 defines how a restart proceeds after `Start`. It covers the phases; positive
 exclusion of the old lifetime, which comes before any read of the old journal
+that feeds reconciliation
 (this lock is one of its facts: it proves no live `Lifetime` holds it, not that
 the old process is gone); authority discovery; and how the new lifetime
 continues the old journal stream after reconciliation.

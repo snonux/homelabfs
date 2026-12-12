@@ -134,7 +134,7 @@ Last updated 2026-12-12.
   ordering, fencing, read coherence and crash failover are specified but not
   implemented. `internal/replication` and `internal/recovery` are reserved
   package boundaries; no node can serve cluster I/O yet.
-- **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after review 1; needs two new 3.1 kinds from R02); not implemented.
+- **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3; needs two new 3.1 kinds, a follow-up to R02); not implemented.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
