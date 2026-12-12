@@ -693,8 +693,8 @@ func (c *Controller) fail(name string) error {
 // [MinSources(domains), MaxSources] (source_floor.go); the ledger preowns
 // three complete copies of each source plus fixed per-reservation, ticket and
 // identity bytes. In legacy mode the floor has no term for the family rows,
-// although their number is bounded since task uv4: adding it is an open
-// decision (family_bound.go), so families use the slack above this floor. In
+// although their number is bounded since task uv4: task 1x4 decided not to
+// add it (family_bound.go), so families use the slack above this floor. In
 // live mode (task vv4) LiveFamilies must be within [2, MaxLiveFamilies] and
 // the floor gains LiveFamiliesLedgerBytes: the rows a session can hold and
 // their terminal seal copies.

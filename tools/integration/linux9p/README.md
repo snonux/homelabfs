@@ -6959,7 +6959,8 @@ Design: [vv4](../../../docs/design/vv4-family-retirement.md).
 - Host: the family rows are kept for good, 4096 per session
   (`MaxSessionFamilies`), refusal `ErrFamilyBound` (NoSpace, final for its
   cell since 6y4: the guest gets `-EPROTO` at once). The
-  `LedgerBytes` floor reserves nothing for them (task 1x4).
+  `LedgerBytes` floor reserves nothing for them, by decision (task 1x4:
+  legacy mode keeps the overflow risk, live mode bounds it).
 
 **Live mode** (signed `LiveFamilies` L, 2 to 4095).
 - Enrollment (0005, `hfs_go_bounds`): the eight Bounds keys plus

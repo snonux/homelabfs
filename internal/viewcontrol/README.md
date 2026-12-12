@@ -528,8 +528,16 @@ VIEW_RETIREs), and the host kept the cell and could admit it later. A
 reopened ledger above the bound is not refused, it only gets no
 further family for that session. One retired family costs 1393 ledger bytes
 (row and receipt), 5.7 MB per session at the bound. The `LedgerBytes` floor
-has no term for them; that is an open decision (task 1x4; see
-`family_bound.go` and `internal/runtimeprep/README.md`). Legacy mode never
+has no term for them, by decision (task 1x4, 2026-12-12; see
+`family_bound.go` and `internal/runtimeprep/README.md`): no budget change,
+live mode is the fix and the zq3 spec runs it, and a legacy enrollment
+keeps the risk that a low-slack ledger overflows `LedgerBytes` before a
+session reaches the bound. Pinned since 1x4: the family bound refuses a
+VIEW_RELEASE before `ticketCapacity` binds its release credit
+(`TestFamilyBoundBeforeTicketCapacity`), and a legacy ledger above the
+bound passes a real reopen (`TestFamilyBoundOverfullLedgerReopens`), while
+a live one above L + 1 rows is refused Stale
+(`TestLiveLedgerOverBoundRefusedOnReopen`). Legacy mode never
 reads exits, writes none of the live fields and stays byte-identical
 (`TestLegacyEnrollmentByteIdentical`, `TestLegacyModeNeverReadsExits`).
 

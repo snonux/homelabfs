@@ -908,11 +908,16 @@ constant `SealRowBytes` = 1280 (measured 1168 with `Process`, round-1
 review), checked by an extended row-size test. Fenced reduced rows have no
 receipt and are smaller than a row, so they are covered. This term covers
 everything family rows can use in live mode. Legacy mode keeps today's
-floor; open task 1x4 stays open there.
+floor: task 1x4 decided (2026-12-12) to add no legacy term and change no
+budget, since live mode is the fix and the zq3 spec runs it
+(`LiveFamilies` 92). A legacy enrollment keeps the risk that a low-slack
+ledger overflows `LedgerBytes`
+([decision](../../internal/runtimeprep/README.md#decided-legacy-mode-no-family-term-in-the-ledgerbytes-floor-tasks-uv4-1x4)).
 
 **The same hole in legacy mode is a separate matter.** Today a seal also
 copies up to 4096 rows per session into `Terminal` with no reserve. That is
-not vv4's to fix; it belongs with 1x4.
+not vv4's to fix. Task 1x4 left it as it is: it is part of the accepted
+legacy-mode risk, and live mode reserves the seal copies.
 
 **Arithmetic for zq3** (two domains, slack 524,288 bytes above today's
 floor, from `internal/runtimeprep/README.md`; 1536 + 1280 = 2816 bytes per
@@ -931,8 +936,12 @@ carry their own: 94 bytes per row in `FamilyRowBytes` and 112 per row in
 
 **Proposal: `LiveFamilies = 92` for zq3.** It fits today's `LedgerBytes`
 (188 MiB) without touching `WorkBytes`, `HostBytes` or any other budget.
-zq3-r28's ledger held 70 family rows over a whole run (same README), so 92
-live per session is above what the lab has used.
+The one lab count is 70 family rows, both sessions together, in a ledger
+copy saved about 45 s after zq3-r28's R28-1 T6 block (task 8r4's analysis
+in tools/integration/linux9p/README.md, "What held the slots"). That is one
+moment of a run that stopped there, not a whole-run peak; 92 live per
+session is above it. *(Corrected by task 1x4: this used to say "over a
+whole run", which no record shows.)*
 
 **What 128 would cost.** `LedgerBytes` up by at least 202,240 bytes; in
 practice by 256 KiB, to 188.25 MiB. At 5 host bytes per ledger byte that is
@@ -1509,6 +1518,8 @@ N4). *Default: as designed; measure the miss rate in the lab.*
 
 **Q8. The seal reserve in legacy mode.** Today's legacy floor reserves
 neither the rows nor their seal copies. *Default: leave to task 1x4.*
+*Decided by 1x4 (2026-12-12):* no legacy reserve; legacy mode keeps the
+overflow risk, live mode reserves both.
 
 ---
 
