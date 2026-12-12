@@ -37,7 +37,11 @@ func TestAnchoredCopyLoads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer file.Close()
+		defer func() {
+			if err := file.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
 		b := make([]byte, 4096)
 		n, err := file.ReadAt(ctx, b, 0)
 		if err != nil && err != io.EOF {
@@ -61,7 +65,9 @@ func TestAnchoredCopyLoads(t *testing.T) {
 	if err := file.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	file.Close()
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.sim.SyncDir(ctx, dir); err != nil {
 		t.Fatal(err)
 	}
