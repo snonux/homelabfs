@@ -343,8 +343,9 @@ that evidence through this interface while keeping their own deployment gates.
 
 ## Takeover fault scenarios F01, F02, F04 (RC01)
 
-Status: scenario definitions, task `dz4` (RC01), 2026-12-12. **Not
-implemented.** Decided 2026-12-12 under the owner's delegation; the owner may
+Status: scenario definitions, task `dz4` (RC01), 2026-12-12, revised after
+review round 1 (counter floor in F02, join variant F01-J, fence request
+withdrawal in F04). **Not implemented.** Decided 2026-12-12 under the owner's delegation; the owner may
 override. RC08 implements them in `internal/replication/simtest` together with
 the close/serving gate machine; RC07 supplies the promise store. The rules
 they check are the [RC01 addendum](Takeover.md#promise-persistence-and-positive-domain-close-addendum-rc01)
@@ -366,7 +367,9 @@ direct assertion on the gate machine (not the oracle): the successor's serving
 gate is closed, the close records it holds, and the wait reason.
 
 Successor pair in all three: A' = B, B' = C, with promise `P2` greater than
-`Auth1`'s lineage under P2's order.
+`Auth1`'s lineage under P2's order. The R09 world has one closure, so each
+scenario has one predecessor authority and one promise; its allocation uses
+the common counters of P1a (all member grants at `P2`'s epoch and term).
 
 ### F01: old A partitioned with its process alive
 
@@ -377,10 +380,21 @@ Successor pair in all three: A' = B, B' = C, with promise `P2` greater than
 | 3 | A's client issues an owner-origin write and owner reads. | The write cannot complete without B (pending or indeterminate, never success). Reads before any transfer may succeed from A's committed view. |
 | 4 | The controller allocates attempt `P2` by CAS and enters `CLOSING`. B, C, D and E persist `P2` and reply `CLOSED(P2)`. | Each floor file is synced before its reply (P6). A's grant gate and view domain have no close record. |
 | 5 | Run many bus steps and advance virtual time past every TTL. | Gate check: closed, `WAITING(exclusion)` naming A's domains. Oracle PASS. |
-| 6 | Heal the partition briefly; A sends grants and acceptances under `Auth1`. | C, D and E refuse COMMIT and acceptance under `Auth1` (floor `P2`); no write completes. Drop the links again. |
+| 6 | Heal the partition briefly; A sends grants and acceptances under `Auth1`. | B, C, D and E refuse COMMIT, acceptance and receipt under `Auth1` (floor `P2`); no write completes. Drop the links again. |
 | 7 | Inject the simulated fence: crash A as an execution stop and record a verified attestation covering A's grant gate and view domain. | Close records exist for every inventory domain, of method `FENCED` for A. |
 | 8 | Restart A as a new incarnation, recovery-only; it reports from its intact disk. Survey, select, materialize on A'/B', install, open the gate. | Gate opens only now. A's new incarnation holds no rights (P5). |
 | 9 | Run more workload at the successor and the other origins. | Oracle PASS on the whole trace; no read after step 8 returns pre-transfer state. |
+
+**Join variant (F01-J).** RC08 adds a second closure `Auth1b` (one more
+volume, same five nodes, sequencer B and partner C) and one transition that joins
+both. Step 4 then issues `P2a` for `Auth1` and `P2b` for `Auth1b`, with one
+`Transition`, the same counters and different `PredecessorAuthority` (P1b).
+Assertions: every node writes `P2a` for `Auth1`'s volumes and `P2b` for
+`Auth1b`'s; the gate stays closed until every domain of both predecessors
+has a close record for its own promise; the recovery graph passes G-P1 to
+G-P5. Negative **join-half-closed**: only `P2a` is issued; the gate check must
+flag `Auth1b`'s unclosed domains, and an `Auth1b` acceptance accepted after
+the gate opens must be flagged.
 
 Negative histories (each must be refuted):
 
@@ -403,7 +417,7 @@ Negative histories (each must be refuted):
 | 5 | The simulated stop now completes with a verified attestation. Finish the transition to A'/B' and open the gate. | — |
 | 6 | Release the held messages, deliver each twice, and also replay `Auth1`'s installed-authority object to D and E. | D refuses COMMIT for `g` (floor `P2`). No peer accepts an `Auth1` grant, acceptance or receipt. The replayed authority object installs nothing (P5). |
 | 7 | Restart A with a new incarnation. Its client uses the old descriptor. | The descriptor fails explicitly (stale handle or I/O error) and returns no data. The new incarnation is recovery-only until an installed authority names it. |
-| 8 | Restore A's disk image from before step 4 (older control root, no `P2` file) and restart again. | Startup reads the etcd allocation; the startup floor is at least `P2` and is rewritten to the store (P3). No old-authority traffic is accepted. With etcd unreachable instead, A stays `WAITING(coordination)`. |
+| 8 | Restore A's disk image from before step 4 (older control root, no `P2` file) and restart again. | Startup reads `GetGrant` for the volume; its counters equal `P2`'s, so A writes a counter floor `c…hfsc` with those counters (P1c, P3), not promise bytes. No `Auth1` traffic is accepted. A later close request carrying `P2` itself is accepted only after a fresh `GetGrant` still returns the same counters and configuration (P2, counter-floor row), and then writes the promise file. With etcd unreachable instead, A stays `WAITING(coordination)`. |
 | 9 | Continue the workload. | Oracle PASS on the whole trace. |
 
 Negative histories (each must be refuted):
@@ -429,18 +443,20 @@ storage or the bus.
 | --- | --- | --- |
 | 1 | Run the workload. | Oracle PASS. |
 | 2 | Enter `LEADER_LOST`, keep the workload running, then recover. | The workload continues (no per-operation etcd call). No detection record, no transition. |
-| 3 | Enter `QUORUM_LOST`. Each node's background watch fails. | Each node writes `AUTHORITY_UNCERTAIN_DETECTED` with its own ordinal, gates admissions and completions, and requests the fence. No `FENCE_COMPLETED` exists. |
+| 3 | Enter `QUORUM_LOST`. Each node's background watch fails. | Each node writes `AUTHORITY_UNCERTAIN_DETECTED` with its own ordinal, gates admissions and completions, and writes `FENCE_REQUESTED`. No attempt is allocated, so the simulated broker receives no request. No `FENCE_COMPLETED` exists. |
 | 4 | Clients keep issuing calls at every node. | Calls admitted after detection return unavailable or stay pending; none returns success. Oracle PASS. |
 | 5 | Heal quorum. | Gate check: still gated. Nothing reopens until the G-06 check passes again. |
-| 6 | The G-06 check passes with the same authority, continuous A and unchanged floors. | The closure reopens under `Auth1`. Both record kinds remain, with distinct ordinals. Oracle PASS. |
-| 7 | Variant: during `QUORUM_LOST`, crash A. The simulated fence completes for A while quorum is still lost. | `FENCE_COMPLETED` for A is recorded separately from the detection records. No allocation and no promotion happen while quorum is lost. |
-| 8 | Heal quorum in the variant. | The transition to A'/B' runs only after revalidation; the gate opens only when every domain has a close record for `P2`. Oracle PASS. |
+| 6 | The G-06 check passes with the same authority and continuous A; `GetGrant` returns counters equal to each floor; each node writes `FENCE_REQUEST_WITHDRAWN` and the controller records it. | Only then the closure reopens under `Auth1`. Detection, request and withdrawal records all remain, with distinct ordinals. Dropping the controller's withdrawal acknowledgement once keeps the gate closed until the retry is recorded. Oracle PASS. |
+| 7 | Variant: partition A, allocate attempt `P2` and request A's fence through the simulated broker **before** entering `QUORUM_LOST`. During quorum loss the simulated stop of A completes under that existing allocation. | `FENCE_COMPLETED` for A is recorded separately from the detection and request records. No new allocation and no promotion happen while quorum is lost. |
+| 8 | Heal quorum in the variant. | `GetGrant` returns `P2`'s counters, above `Auth1`: every node writes a counter floor and the closure cannot reopen under `Auth1`. The transition to A'/B' continues after revalidation; the gate opens only when every domain has a close record for `P2`. Oracle PASS. |
 
 Negative histories (each must be refuted):
 
 - **reopen-on-quorum:** the gate reopens at step 5 without the G-06 check, and
   a call completes in between. The gate check must flag the reopen without
   revalidation.
+- **withdraw-skipped:** step 6 reopens without a recorded
+  `FENCE_REQUEST_WITHDRAWN`. The gate check must flag it.
 - **detect-as-fence:** step 7 promotes on the detection records alone, with no
   `FENCE_COMPLETED` for A. The gate check must flag a missing close record;
   with A's client still live, the oracle must also FAIL on its stale read.
@@ -449,6 +465,6 @@ Negative histories (each must be refuted):
 
 | Integration row | Required result (summary) | Sim steps |
 | --- | --- | --- |
-| F01 | Replacement activates only with fencing; old process cannot read stale data or acknowledge writes after transfer. | F01 steps 5 and 7 (fencing gates activation), 3 and 6 (no acknowledged write), 9 plus the skip-fence negative (no stale read). |
+| F01 | Replacement activates only with fencing; old process cannot read stale data or acknowledge writes after transfer. | F01 steps 5 and 7 (fencing gates activation), 3 and 6 (no acknowledged write), 9 plus the skip-fence negative (no stale read); F01-J for a joined closure. |
 | F02 | Old epoch/session cannot revive access, including descriptors and cached reads; a guest that cannot stop leaves the replacement gated; TTL/pause time is never proof. | F02 step 4 (gated, TTL no proof), 6 (old messages refused), 7 (descriptor fails), 8 (no rollback), plus the resume-without-fence, revive-incarnation and rollback-floor negatives. |
-| F04 | Leader loss recovers; detection gates and requests the fence; detection and fence completion recorded separately; promotion blocked until fence and revalidation. | F04 step 2 (leader loss), 3–4 (detection gates), 5–6 (no reopen without revalidation), 7–8 (separate records, promotion after both), plus the reopen-on-quorum and detect-as-fence negatives. |
+| F04 | Leader loss recovers; detection gates and requests the fence; detection and fence completion recorded separately; promotion blocked until fence and revalidation. | F04 step 2 (leader loss), 3–4 (detection gates), 5–6 (no reopen without revalidation and withdrawal), 7–8 (separate records, promotion after both), plus the reopen-on-quorum, withdraw-skipped and detect-as-fence negatives. |

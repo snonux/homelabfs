@@ -1448,8 +1448,11 @@ No model or runtime check was run for this addendum.
 ## Promise persistence and positive domain close addendum (RC01)
 
 Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3
-scope), 2026-12-12. **Unimplemented.** Every decision below was **decided
-2026-12-12 under the owner's delegation; the owner may override.** It follows
+scope), 2026-12-12, revised after review round 1 (common transition counters
+P1a, one promise per predecessor P1b, etcd counter floors P1c, predecessor
+resolution, floor-before-report order, fence request withdrawal in P7).
+**Unimplemented.** Every decision below, including those revisions, was
+**decided 2026-12-12 under the owner's delegation; the owner may override.** It follows
 [Architecture](../Architecture.md),
 [Cluster and ownership](../Cluster-and-ownership.md#coordination-without-per-operation-etcd-access),
 the [multi-writer review](../reviews/20261030-multiwriter-review.md) and the
@@ -1517,57 +1520,148 @@ accepts only exact canonical bytes. The file and its parent directory are
 synced before the participant acknowledges anything that depends on the
 promise. A partial or undecodable file, or a name that does not match its
 bytes, puts that volume in `QUARANTINED`; it is preserved and never repaired
-automatically. RC07 may delete a strictly lower file only after the higher file
-and its parent are synced. The **floor** of a volume is the highest valid file.
+automatically. RC07 may delete a strictly lower file of the same kind only
+after the higher file and its parent are synced. The volume's floor is defined
+in P1c below.
 
-**Volume scope.** A promise names one predecessor `NormalAuthority`; a
-participant applies it to every volume in that authority's `Volumes` and
-writes one file per volume. It acknowledges only after all files are synced.
-A crash between files leaves some volumes raised and others not; that is safe,
-because raising is monotonic, and a retry writes identical bytes (idempotent).
-Closures that merge each keep their own per-volume floors, and the merged
-promise must exceed all of them.
+**Transition counters (P1a).** A promise's `Epoch` and `Term` must be
+comparable with the per-volume etcd grants (`coord.Grant.History.Epoch` and
+`CoordinatorTerm`), because P3 learns floors from those grants. Today the
+allocator raises each volume by one from that volume's own floor, so the
+counters of the volumes of one closure can differ. A single promise counter
+pair can then not be checked against each volume. RC01 therefore fixes:
+
+- One transition allocates **common counters** for every volume of every
+  predecessor authority it closes: `E = 1 + max(History.Epoch)` and
+  `T = 1 + max(History.CoordinatorTerm)` over all those volumes' current
+  grants (and their policy floors). Every member's new grant records exactly
+  `(E, T)`, and every promise of the transition carries `Epoch = E` and
+  `Term = T`. Each successor `NormalVolume.Epoch` equals `E`.
+- Because every member is raised to the closure maximum, a later transition
+  over any subset or superset again exceeds every floor it meets.
+- **Obligation on RC10 (closure-wide reservation, spec gap 4) and the RC02
+  key codec:** the closure allocation must take this common floor as an input
+  and write all member grants in one etcd transaction. Until then, a
+  multi-volume transition cannot be allocated; single-volume transitions
+  already satisfy the rule with today's `Allocate`.
+
+**One promise per predecessor (P1b).** A transition may close several
+predecessor authorities at once (a closure join; `NormalRecovery.Predecessors`
+is a list). It then issues **one `TransitionPromise` per predecessor
+authority**. All of them share `Transition`, `Epoch`, `Term` and
+`RegistryRevision`; they differ in `PredecessorAuthority` and `Exclusions`.
+A volume belongs to exactly one predecessor authority, so every volume gets
+exactly one promise from the transition, and no two promises of one
+transition ever meet at the same volume floor.
+
+**Volume scope.** A participant applies a promise to every volume of its
+predecessor authority and writes one file per volume. It acknowledges only
+after all of these files are synced. A crash between files leaves some
+volumes raised and others not; that is safe, because raising is monotonic,
+and a retry writes identical bytes (idempotent).
+
+**Resolving the predecessor.** A `TransitionPromise` names neither a cluster
+nor a generation. The participant resolves `PredecessorAuthority` to a
+`NormalAuthority` it retains (its installed authority or a retained
+predecessor, as exact `HFSNOBJ` bytes in the control root) and takes
+`Cluster`, `RecoveryGeneration` and `Volumes` from it. If the hash is unknown
+locally, the participant refuses with `UNKNOWN_PREDECESSOR`, unless the close
+request carries the exact `HFSNOBJ` authority object. It accepts that object
+only if its payload hashes to `PredecessorAuthority`, its `Cluster` and
+`RecoveryGeneration` equal the node's own, and the node is in its `Admitted`;
+it then retains the object and proceeds. Supplying an authority can only
+raise floors, never lower them.
+
+**Counter floors from etcd (P1c).** etcd grants carry counters, not promise
+bytes, so the store holds a second entry kind. A counter floor is the file
+`c<epoch20>-<term20>.hfsc` in the same volume directory, written exclusively
+and synced like a promise file:
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNPRC\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + 112 + 4 |
+| 20 | 4 | body length | 112 |
+| 24 | 16 | `Cluster` | nonzero; equals the directory |
+| 40 | 16 | `RecoveryGeneration` | nonzero; equals the directory and `History.Generation` |
+| 56 | 16 | `Volume` | nonzero; equals the directory and `Grant.Volume` |
+| 72 | 16 | `Configuration` | `History.Configuration` of the grant |
+| 88 | 8 | `Epoch` | `History.Epoch`, at least 1 |
+| 96 | 8 | `Term` | `History.CoordinatorTerm`, at least 1 |
+| 104 | 8 | `GrantRevision` | etcd revision of the grant (`Allocation.Revision`), at least 1 |
+| 112 | 8 | `PolicyRevision` | `Grant.PolicyRevision` |
+| 120 | 16 | reserved | 0 |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+The same canonical-decode, naming and quarantine rules as for promise files
+apply. The volume's **floor** is the pair (highest promise file, highest
+counter file). Its **effective counters** are the larger `(Epoch, Term)` of
+the two; because both counters rise together in every allocation, the two
+pairs are never crossed in a valid store, and a crossed pair quarantines the
+volume.
 
 **Order (P2).** Promises are comparable only within one
-`(Cluster, RecoveryGeneration)` lineage. For a candidate `N` against floor `F`:
+`(Cluster, RecoveryGeneration)` lineage, resolved as above. For a candidate
+`N` against the floor of one volume, with effective counters `(Ef, Tf)`:
 
 | Relation | Outcome |
 | --- | --- |
-| `N` and `F` are byte-identical | Duplicate: succeed without a new file. |
-| `N.Epoch > F.Epoch` **and** `N.Term > F.Term` **and** `N.RegistryRevision >= F.RegistryRevision` | Accept: write and sync, then acknowledge. |
-| Same `Epoch` and `Term`, different bytes | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
-| Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(F)`; the proposer's attempt must rediscover. |
-| `F.Epoch` or `F.Term` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
-| `N` names a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
+| `N` is byte-identical to the highest promise file | Duplicate: succeed without a new file. |
+| `N.Epoch > Ef` **and** `N.Term > Tf`, and `N.RegistryRevision` is at least the promise file's | Accept: write and sync, then acknowledge. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a promise file, bytes differ | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Accept only if a fresh linearizable `GetGrant` for **every** volume of `N`'s predecessor authority returns a grant with exactly `(Ef, Tf)` and the counter file's `Configuration`. Then write the promise file. etcd serializes allocation, so only one attempt can hold those counters. Otherwise refuse with `SUPERSEDED`. |
+| Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
+| `Ef` or `Tf` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
+| `N` resolves to a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
 
 Both counters must rise strictly, matching "epochs/terms greater than every
 validated promise in that lineage" in the v1 text. Acceptance and promise
 persistence share one serialized state machine per node, as in v1: an
 acceptance that wins the race is in the report; a promise that wins refuses
-every later acceptance under the predecessor authority.
+every later acceptance under the predecessor authority. A counter floor has
+the same refusing effect: the node refuses every grant, acceptance, choice
+and receipt under any authority whose `NormalVolume.Epoch` for that volume is
+below `Ef`.
+
+**Write order.** The floor file and its parent are synced **before** a close
+report or equivalent that embeds the promise is appended to the node's
+stream. So a crash between the two leaves the root ahead of the stream, never
+behind it, and the stream-above-root check in P3 fires only on real damage.
 
 **Load before accept, and no rollback (P3).** At startup, before the
-recovery-only handshake or any session is admitted, the node loads every floor
-and computes the startup floor per volume as the maximum of:
+recovery-only handshake or any session is admitted, the node loads every
+floor and computes the startup floor per volume from:
 
-1. its control-root floor;
+1. its control-root floor (promise and counter files);
 2. the `Promise` of every close report and equivalent in its own verified
    origin streams (the evidence copies);
-3. the promise lineage of the closure's current allocation **and** activation
-   registration in etcd, read once in `STARTING` as G-06 (b) already does.
-   This adds the allocated-attempt record, not only the activated authority.
+3. the latest grant of that volume in etcd, read with linearizable
+   `GetGrant` once in `STARTING` (next to the G-06 (b) read). The grant is
+   never below the activated authority, because activation follows
+   allocation, so the activation registration adds nothing above it.
 
-If (2) exceeds (1), the control root was damaged or rolled back on its own.
-The volume goes to `QUARANTINED`, because the same root holds the installed
-authority. If (3) exceeds (1), the disk was restored to an older state or the
-node missed a transition while offline. The node writes (3) into the store as
-its new floor, treats every older authority as closed and continues only as a
-recovery-only participant. etcd is outside the storage rollback domain (an
-etcd snapshot restore is S02 and needs a new generation). If etcd is
-unreachable, the startup floor cannot be completed and the result is
-`WAITING(coordination)`. No old-authority grant, acceptance, choice or receipt
-is accepted while the floor is incomplete. So restoring an older local disk
-never establishes a lower promise, as the v1 rule requires.
+If (2) exceeds (1), the control root was damaged or rolled back on its own
+(the write order rules out a crash). The volume goes to `QUARANTINED`,
+because the same root holds the installed authority. If the counters of (3)
+exceed the effective counters of (1), the disk was restored to an older state
+or the node missed a transition while offline. The node writes a **counter
+floor** (P1c) from that grant, treats every older authority as closed and
+continues only as a recovery-only participant. It never invents promise
+bytes. etcd is outside the storage rollback domain (an etcd snapshot restore
+is S02 and needs a new generation). If etcd is unreachable, the startup floor
+cannot be completed and the result is `WAITING(coordination)`. No
+old-authority grant, acceptance, choice or receipt is accepted while the
+floor is incomplete. So restoring an older local disk never establishes a
+lower promise, as the v1 rule requires.
+
+**Checkpoints.** The v1 text has checkpoints and replacement catalogs retain
+promised floors. Here the control-root store is outside every checkpoint,
+trim and replacement domain: no checkpoint install, trim or restore reads,
+lowers or replaces it. Whether the all-origin closure checkpoint manifest
+also embeds floors as evidence is left to RC05 (closure checkpoint layout).
 
 ### Graph rule for promise monotonicity (P4)
 
@@ -1577,21 +1671,31 @@ RC07 adds these rules over every `TransitionPromise` value embedded anywhere
 in the graph (in `NormalRecovery` reports and equivalents, and in any later
 kind that embeds one):
 
-- **G-P1 One transition per recovery.** Inside one `NormalRecovery`, every
-  `Reports[i].Promise` and `Equivalents[j].Promise` is byte-identical.
-- **G-P2 Predecessor binding.** That promise's `PredecessorAuthority` equals
+- **G-P1 One transition, one promise per predecessor.** Inside one
+  `NormalRecovery`, every `Reports[i].Promise` and `Equivalents[j].Promise`
+  shares one `Transition`, `Epoch`, `Term` and `RegistryRevision` (P1b).
+  Promises with the same `PredecessorAuthority` are byte-identical. Every
+  entry of `Predecessors` is named by at least one report or equivalent
+  promise, so no predecessor is left unclosed.
+- **G-P2 Predecessor binding.** Each promise's `PredecessorAuthority` equals
   `NormalAuthorityHash` of one entry of the record's `Predecessors`, and its
-  `RegistryRevision` is at most `Authority.RegistryRevision`.
-- **G-P3 Successor exceeds predecessor.** For every volume present in both
-  `Authority.Volumes` and the bound predecessor's `Volumes`, the successor's
-  `NormalVolume.Epoch` is strictly greater than the predecessor's.
-- **G-P4 Pairwise order across the graph.** For any two embedded promises:
-  the same `Transition` UUID requires identical bytes; the same
-  `(Epoch, Term)` requires the same `Transition`; otherwise both `Epoch` and
-  `Term` are strictly ordered in the same direction. A crossing pair (one
-  higher epoch, the other higher term) fails.
+  `RegistryRevision` is at most `Authority.RegistryRevision`. Every
+  predecessor has the same `Cluster` and `RecoveryGeneration` as `Authority`.
+- **G-P3 Common counters.** For every volume of `Authority.Volumes` that is
+  also in a predecessor's `Volumes`, the successor's `NormalVolume.Epoch`
+  equals the promise `Epoch` (P1a) and is strictly greater than that
+  predecessor's `NormalVolume.Epoch`.
+- **G-P4 Pairwise order across the graph.** A normal graph never spans two
+  recovery generations: an embedded promise whose predecessor authority is in
+  the graph with another `RecoveryGeneration` fails. For any two embedded
+  promises: the same `Transition` and the same `PredecessorAuthority` require
+  identical bytes; the same `Transition` requires the same `Epoch`, `Term`
+  and `RegistryRevision`; the same `(Epoch, Term)` requires the same
+  `Transition`; otherwise both `Epoch` and `Term` are strictly ordered in the
+  same direction. A crossing pair (one higher epoch, the other higher term)
+  fails.
 - **G-P5 Chained recoveries.** If recovery R2 lists, in `Predecessors`, the
-  `Authority` of a recovery R1 that is also in the graph, R2's promise is
+  `Authority` of a recovery R1 that is also in the graph, R2's promises are
   strictly greater than R1's under the P2 order.
 
 Failure is a graph-verification error, like an absent edge. These rules prove
@@ -1632,11 +1736,16 @@ exact `(node, incarnation, installed authority hash)` it was issued under.
 
 ### Per-domain close handshake (P6)
 
-`CLOSING` is complete only when every domain in the closure inventory has one
-**close record** bound to the same transition promise `P`. The inventory is
-taken in `DISCOVERED` from the predecessor authority, every prior S, the
-used A/B incarnations and every enrolled reader/cache domain still carrying
-obligations. A larger inventory found later restarts discovery.
+The inventory is taken in `DISCOVERED`, **per predecessor authority**: for
+each predecessor `Auth_k` of the transition, its S, its used A/B incarnations
+and every enrolled reader/cache domain still carrying obligations under it.
+A larger inventory found later restarts discovery. A domain of `Auth_k` is
+closed with that predecessor's promise `P_k` (P1b); a node that serves under
+two predecessors (it is in both S sets) closes each of its domains with the
+matching `P_k`. `CLOSING` is complete only when every domain of every
+predecessor has one **close record** bound to its `P_k`, and all `P_k` share
+one `Transition`. Below, `P` stands for the `P_k` of the domain's
+predecessor.
 
 | Domain | Positive cooperative close | Close by exclusion |
 | --- | --- | --- |
@@ -1652,10 +1761,12 @@ Rules common to all rows:
   silence, TTL expiry, lease loss and "detected" records (P7) are never a
   close.
 - **Persist before acknowledge.** A participant replies `CLOSED(P)` only after
-  its floor `P` is synced. If the floor holds a higher `P'`, it replies
-  `SUPERSEDED(P')` and the attempt must rediscover; if it holds a conflicting
-  promise with the same counters, it replies `CONFLICT` and the attempt goes to
-  `QUARANTINED`.
+  `P` is synced for every volume of its predecessor (P1). The P2 table
+  decides the other answers: `SUPERSEDED(Ef, Tf)` when the floor's effective
+  counters are higher, so the attempt must rediscover; `CONFLICT` for a
+  different promise with the same counters, so the attempt goes to
+  `QUARANTINED`; `UNKNOWN_PREDECESSOR` when the predecessor authority cannot
+  be resolved.
 - **Idempotent retry.** A lost reply is retried with the same `P` and gets the
   same answer.
 - **Fence is an input, not data.** A fence attestation is verified as in the
@@ -1664,8 +1775,8 @@ Rules common to all rows:
   frontier. Only `native-vm-stop-v1` targets are approved; any other domain
   needs a cooperative close or a separately approved fence policy.
 - **Gate.** The successor's serving gate opens only when every inventory
-  domain has a close record for the same `P` and `INSTALLING` completed for
-  the same manifest. Nothing else reopens it: not etcd quorum returning, not a
+  domain of every predecessor has a close record for its `P_k`, all `P_k`
+  share one `Transition`, and `INSTALLING` completed for the same manifest. Nothing else reopens it: not etcd quorum returning, not a
   newer allocation, not elapsed time.
 
 The close messages are conceptual inputs. RC08 models them as typed Go inputs
@@ -1679,28 +1790,48 @@ They are two distinct durable records and are never merged:
 
 | Record | Written by and when | Effect | Not |
 | --- | --- | --- | --- |
-| `AUTHORITY_UNCERTAIN_DETECTED` | Each node, in its control root, when it detects loss or uncertainty of coordination authority (watch failure, quorum loss, failed registration read). Fields: closure, installed authority hash, node launch, cause, a monotonic local ordinal and a diagnostic time. | The node gates new admissions and completions for that closure at once, keeps accepted work and asks for the external fence. | Not a close, not exclusion, not fence evidence. A paused process or an isolated cache can bypass the local gate. |
+| `AUTHORITY_UNCERTAIN_DETECTED` | Each node, in its control root, when it detects loss or uncertainty of coordination authority (watch failure, quorum loss, failed registration read). Fields: closure, installed authority hash, node launch, cause, a monotonic local ordinal and a diagnostic time. | The node gates new admissions and completions for that closure at once, keeps accepted work and writes `FENCE_REQUESTED` (below). | Not a close, not exclusion, not fence evidence. A paused process or an isolated cache can bypass the local gate. |
+| `FENCE_REQUESTED` | Each node, in its control root, right after its detection record, and sent to the controller when reachable. Fields: closure, installed authority hash, node launch, the detection ordinal. | A request intent only. The controller can turn it into a broker request only under an **allocated attempt**, because a `native-vm-stop-v1` request binds a recovery UUID, the predecessor and successor vectors and controller authorization. Without quorum no attempt can be allocated, so no broker request can start from it. | Not a broker request, not a fence. |
 | `FENCE_COMPLETED` | The controller, in its durable record, after it verified a fence attestation (or a cooperative `CLOSED(P)`) for one domain. Fields: domain, `P`, method (`COOPERATIVE` or `FENCED`), attestation or reply reference, and a controller ordinal. | It contributes one close record (P6). | Never written because of a detection record, elapsed time or etcd recovery. |
 
 Lab and simulator reports print the two with their own ordinals and times.
 They never derive one from the other. Reestablishing etcd quorum erases
 neither. After quorum returns, a gated closure reopens under its **unchanged**
-authority only after the G-06 three-part check passes again with the same
-authority, continuous A and an unchanged floor; otherwise it continues
-through the full transition. No hard cached-read expiry is promised while
-management is unavailable.
+authority only when all of these hold:
+
+1. the G-06 three-part check passes again with the same authority and
+   continuous A;
+2. the floor is unchanged, and a fresh `GetGrant` of every member volume
+   returns exactly the volume's effective floor counters `(Ef, Tf)`, with
+   `Ef` equal to the installed authority's `NormalVolume.Epoch`. A grant above
+   that means an attempt was allocated meanwhile: the
+   node writes a counter floor (P1c), the old authority is closed, and the
+   closure continues only through the full transition;
+3. the node writes `FENCE_REQUEST_WITHDRAWN` (closure, authority hash, launch,
+   and the ordinal of the `FENCE_REQUESTED` it withdraws) to its control root
+   and the controller records the withdrawal before the gate reopens. By (2)
+   no attempt was allocated, so no broker request exists that could still
+   act; a withdrawal whose controller acknowledgement is lost is retried, and
+   the gate stays closed until it is recorded.
+
+A fence request that did reach the broker belongs to an allocated attempt.
+Its outcome (completed, failed or unknown) is reconciled by querying the same
+durable broker operation, as the native policy requires; a completed stop
+revokes that launch permanently, so such a closure never reopens under the
+unchanged authority. No hard cached-read expiry is promised while management
+is unavailable.
 
 ### RC01 decision summary
 
 | ID | Decision |
 | --- | --- |
-| P1 | Promise floor lives in the control root (`promise-v1/…/<volume>/p<epoch20>-<term20>.hfsp`, `HFSNPRM` envelope). Stream copies inside close reports are evidence only. No kind 16. |
-| P2 | Order within one `(Cluster, RecoveryGeneration)`: both counters strictly rise; equal counters with different bytes conflict; exhaustion needs an operator and a new generation. |
-| P3 | Startup floor is the maximum of control root, own-stream report promises and etcd allocation plus activation; a stream above the control root quarantines; etcd unreachable waits. |
-| P4 | `VerifyNormalGraph` rules G-P1 to G-P5; in-graph consistency only. |
+| P1 | Promise floor lives in the control root (`promise-v1/…/<volume>/`): promise files `p<epoch20>-<term20>.hfsp` (`HFSNPRM`) and etcd-derived counter files `c<epoch20>-<term20>.hfsc` (`HFSNPRC`). One transition uses common counters across all members (RC10/RC02 obligation) and issues one promise per predecessor authority. Floor synced before the report embedding it. Stream copies inside close reports are evidence only. No kind 16. |
+| P2 | Order within one `(Cluster, RecoveryGeneration)`, resolved from the retained predecessor authority: both counters strictly rise; equal counters with different promise bytes conflict; equal counters against a counter floor need a fresh `GetGrant` match; exhaustion needs an operator and a new generation. |
+| P3 | Startup floor from control root, own-stream report promises and a linearizable `GetGrant` per volume; a stream above the control root quarantines; a higher grant writes a counter floor; etcd unreachable waits. Checkpoints never touch the store; floor evidence in checkpoints is RC05's. |
+| P4 | `VerifyNormalGraph` rules G-P1 to G-P5, one promise per predecessor, one generation per graph; in-graph consistency only. |
 | P5 | Rights bind to node, incarnation and installed authority; a new incarnation starts with none; a resumed old one regains none. |
-| P6 | Four domain kinds, each closed by `CLOSED(P)` after a synced floor or by a covering fence attestation; the gate needs all of them for the same `P`. |
-| P7 | `AUTHORITY_UNCERTAIN_DETECTED` and `FENCE_COMPLETED` are separate records; quorum return reopens nothing by itself. |
+| P6 | Four domain kinds per predecessor, each closed by `CLOSED(P_k)` after a synced floor or by a covering fence attestation; the gate needs all of them, all `P_k` of one transition. |
+| P7 | `AUTHORITY_UNCERTAIN_DETECTED`, `FENCE_REQUESTED`, `FENCE_REQUEST_WITHDRAWN` and `FENCE_COMPLETED` are separate records; quorum return reopens nothing by itself; reopening under the unchanged authority needs G-06, equal grant counters and a recorded withdrawal. |
 
 No model or runtime check was run for this addendum. The AllOrigin model has
 no returning owner after activation and no coordination loss; RC06 owns the
