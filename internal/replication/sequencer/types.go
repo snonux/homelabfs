@@ -1,0 +1,195 @@
+// Package sequencer is the closure sequencer (role A) serial-grant state
+// machine of the all-origin commit handshake
+// (docs/spec/Replication-protocol.md, "Serial grants and conflict resolution"
+// and "Commit and publication handshake").
+//
+// One Machine serves one dependency closure. It is a pure, single-caller event
+// machine with no goroutines and no clock: the caller feeds origin
+// submissions and retained evidence, and the machine
+//
+//  1. dispatches the next request fairly from an admission.Budget queue
+//     (per origin peer, one mutating lease per closure);
+//  2. plans it with the Planner on the committed visible cut;
+//  3. stages the candidate in the logical view, builds the exact NormalGrant
+//     frame at the next position of A's own stream, installs it in A's ledger
+//     and only then sends it;
+//  4. on O's durable choice and M's COMMIT_ACCEPT, builds the SlotSelection
+//     certificate, verifies it with the evidence Verifier
+//     (internal/replication/verify), installs it and sends SELECTED;
+//  5. on O's protected result and M's RESULT_ACCEPT, selects and publishes the
+//     slot in the logical view, sends PUBLISHED and only then opens the next
+//     grant.
+//
+// No timer, deadline, disconnect or missing message frees an outstanding slot:
+// there is no API that drops one. NO_EFFECT is selected only from an exact
+// durable DECLINE choice frame that the verifier accepts. A denied request is
+// answered DENIED and consumes no slot.
+//
+// Network, A's ledger/disk, retained frames, planning and the logical view
+// sit behind interfaces. The machine is not wired into fsservice, normalnode
+// or the daemon.
+package sequencer
+
+import (
+	"context"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+)
+
+// Planner plans one request against a pinned committed observation without
+// appending anything. *fsservice.LogicalPlanner implements it.
+type Planner interface {
+	Plan(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (fsservice.Planned, error)
+}
+
+// View is the committed logical view of the closure. *logicalview.Store
+// implements it. The machine is its only mutator.
+type View interface {
+	Begin(context.Context) (*logicalview.Observation, error)
+	Stage(context.Context, logicalview.Stage) (record.Hash, error)
+	Select(context.Context, logicalview.Evidence) error
+	Publish(context.Context, logicalview.Evidence) error
+}
+
+// Ledger is A's owned grant ledger for its own origin stream: the RAM
+// installation plus the FIFO append queue to A's OriginSource (Decision 2,
+// G-13). Install must accept exactly position Next and fail closed otherwise;
+// its sync is not a precondition for sending. A failed Install poisons the
+// machine: no further grant is issued.
+type Ledger interface {
+	Next() uint64
+	Install(ctx context.Context, ref record.NormalRef, frame []byte) error
+}
+
+// Frames holds the exact creator bytes A retains: its own frames and the
+// origin and memory-recipient frames it received. The evidence Verifier must
+// read the same store. Retain of identical bytes is idempotent.
+type Frames interface {
+	Frame(record.NormalRef) ([]byte, bool)
+	Retain(record.NormalRef, []byte) error
+	Forget(record.NormalRef)
+}
+
+// Network carries A's messages to origin O (and, for O=A, to B). A send error
+// leaves the machine state unchanged; Resend repeats the exact message.
+type Network interface {
+	Reply(ctx context.Context, to record.Launch, r record.RequestReply) error
+	Grant(ctx context.Context, to record.Launch, frame []byte) error
+	Selected(ctx context.Context, to record.Launch, frame []byte) error
+	Published(ctx context.Context, to record.Launch, p record.Published) error
+}
+
+// Config binds a machine to one installed authority and closure.
+//
+// Stream is A's own origin stream for the closure history (Origin is the
+// sequencer node). Baseline is the hash of the verified baseline the view was
+// built from; it is copied into every grant. NoEffect is the fixed terminal
+// result a DECLINE resolves to. Budget queues mutating requests of this
+// closure; the machine must be its only Enqueue caller. Cost is charged per
+// queued request (zero selects one worker and one operation).
+type Config struct {
+	Authority record.NormalAuthority
+	Closure   string
+	Stream    record.OriginStream
+	Baseline  record.Hash
+	NoEffect  record.GrantResult
+	Planner   Planner
+	View      View
+	Verifier  logicalview.Verifier
+	Ledger    Ledger
+	Frames    Frames
+	Network   Network
+	Budget    *admission.Budget
+	Cost      admission.Resources
+}
+
+// Request is one immutable origin submission (REQUEST O -> A). Wire is the
+// claim as received; Command, Cred and Allocation are its decoded planning
+// input. Mapping the RequestDocument to a Command is the open gap G-09, so
+// the caller supplies both and the machine checks that the credentials agree.
+type Request struct {
+	Wire       record.Request
+	Launch     record.Launch
+	Command    fsapi.Command
+	Cred       fsapi.Cred
+	Allocation fsapi.ObjectID
+}
+
+// Choice is O's durable choice for the outstanding grant with M's retained
+// COMMIT_ACCEPT. Choice and Acceptance bytes must already be in Frames.
+// Sources are the authenticated durable-coverage assertions.
+type Choice struct {
+	Grant, Choice, Acceptance record.NormalRef
+	Sources                   []record.SourceCoverage
+}
+
+// Protected is O's synced result frame for the selected slot with M's
+// RESULT_ACCEPT. Result holds the exact NormalResult frame bytes.
+type Protected struct {
+	Result       []byte
+	ResultAccept record.NormalRef
+	Sources      []record.SourceCoverage
+}
+
+// EventKind classifies one Step.
+type EventKind uint8
+
+const (
+	Idle    EventKind = iota + 1 // Idle: no queued request is runnable.
+	Waiting                      // Waiting: an outstanding slot holds the closure.
+	Granted                      // Granted: a grant was installed and sent.
+	Denied                       // Denied: the request was refused before any grant.
+)
+
+// Event reports one Step. Code is set for Denied; Slot and Grant for Granted
+// and Waiting.
+type Event struct {
+	Kind      EventKind
+	Operation fsapi.UUID
+	Code      fsapi.Errno
+	Slot      record.OrderedSlot
+	Grant     record.NormalRef
+}
+
+// FrameStore is a concurrency-safe in-memory Frames that also satisfies
+// verify.Frames.
+type FrameStore struct {
+	mu     sync.Mutex
+	frames map[record.NormalRef][]byte
+}
+
+// NewFrameStore returns an empty store.
+func NewFrameStore() *FrameStore {
+	return &FrameStore{frames: map[record.NormalRef][]byte{}}
+}
+
+// Frame returns retained bytes; a miss is unknown evidence, never absence.
+func (s *FrameStore) Frame(ref record.NormalRef) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.frames[ref]
+	return b, ok
+}
+
+// Retain stores exact bytes after checking they hash to ref.
+func (s *FrameStore) Retain(ref record.NormalRef, raw []byte) error {
+	if got, err := record.NormalReference(raw); err != nil || got != ref {
+		return fsapi.Invalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.frames[ref] = append([]byte(nil), raw...)
+	return nil
+}
+
+// Forget drops a frame that was never installed or sent.
+func (s *FrameStore) Forget(ref record.NormalRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.frames, ref)
+}
