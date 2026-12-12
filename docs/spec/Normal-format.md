@@ -197,14 +197,15 @@ The bounded `segment.OriginSource` seam uses exclusive immutable files at
 `origin-v3/<cluster>/<volume>/<generation>/<configuration>/e<epoch20>/
 <origin>/<journal-incarnation>/s<sequence20>.hfsn`. It starts at 1, checks exact
 contiguity and creator bytes, syncs each file and its parent before successful
-append, and verifies/resyncs the entire bounded prefix on restart. Identical
+append, and on restart verifies the entire bounded prefix and resyncs seals
+and the open instance (details below). Identical
 delivery is idempotent; changed bytes at one key fail. Frames are grouped into
 instances. Per-instance limits default and cap at 4096 frames/64 MiB. The
 single-instance opener never rolls over. The rolling opener seals a full
 nonempty instance before the next frame rolls into a new instance, up to a
 default and hard maximum of 1024 instances. A seal is a storage-level manifest
 `x<index20>.seal` in the same directory, not a normal record, and it takes no
-source sequence. Its exact 72 big-endian bytes are `HFSNSEAL`, version:u32=1,
+source sequence. Its exact 80 big-endian bytes are `HFSNSEAL`, version:u32=1,
 reserved:u32=0, then index, first, last and bytes as u64, then the SHA-256 of
 the instance's concatenated exact frame bytes. The seal file and
 its parent are synced before the rolled frame is written. On restart, every

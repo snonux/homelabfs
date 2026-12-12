@@ -173,6 +173,12 @@ func TestOriginCursorResumesAtExactRef(t *testing.T) {
 	if c.Position() != mustRef(t, all[5]) {
 		t.Fatal("cursor position is not the last delivered exact ref")
 	}
+}
+
+func TestOriginCursorRejectsInexactResume(t *testing.T) {
+	ctx := context.Background()
+	_, s := rolledOrigin(t, vfs.Config{}, 2, 6)
+	after := mustRef(t, originFrame(t, 3))
 	bad := after
 	bad.SHA256[0] ^= 1
 	if _, err := s.Cursor(ctx, &bad); !errors.Is(err, ErrCorrupt) {

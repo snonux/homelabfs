@@ -46,7 +46,9 @@ func OriginDirectory(s record.OriginStream) string {
 // OpenOriginSource verifies an existing single-instance source directory in
 // full. Callers create and sync private parents explicitly; opening never
 // formats or repairs history. Zero limits select 4096 frames / 64 MiB, also the
-// hard maximum for one instance. It never rolls over.
+// hard maximum for one instance. It never rolls over. A directory that a
+// rolling source has already rolled holds at least one seal and fails to open
+// here with ErrLimit (still fail-closed); open it with OpenRollingOriginSource.
 func OpenOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit Limits) (*OriginSource, error) {
 	return OpenRollingOriginSource(ctx, backend, stream, OriginLimits{Instance: limit, Instances: 1})
 }
@@ -132,6 +134,9 @@ func (s *OriginSource) verify(ctx context.Context, frames uint64, seals []origin
 				return err
 			}
 		}
+	}
+	if len(s.sealed) != len(seals) {
+		return fmt.Errorf("origin source seal beyond last frame: %w", ErrCorrupt)
 	}
 	return nil
 }
