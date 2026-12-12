@@ -74,7 +74,7 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verify(ctx, frames, sealList); err != nil {
+	if err := s.verify(ctx, frames, sealList, true); err != nil {
 		return nil, err
 	}
 	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
@@ -100,8 +100,9 @@ func (l OriginLimits) normalize() (OriginLimits, error) {
 }
 
 // verify reads frames 1..frames in order, checks exact identity, instance
-// bounds and every seal digest, and resyncs open-instance frames.
-func (s *OriginSource) verify(ctx context.Context, frames uint64, seals []originSeal) error {
+// bounds and every seal digest. With resync it also resyncs open-instance
+// frames; without, it is strictly read-only (torn-tail inspection).
+func (s *OriginSource) verify(ctx context.Context, frames uint64, seals []originSeal, resync bool) error {
 	s.resetOpen(1)
 	for n := uint64(1); n <= frames; n++ {
 		data, err := s.readFile(ctx, originName(n), 200, record.MaxFrame)
@@ -118,7 +119,7 @@ func (s *OriginSource) verify(ctx context.Context, frames uint64, seals []origin
 		inSealed := len(s.sealed) < len(seals)
 		// A prior uncertain attempt may have left complete but unsynced bytes.
 		// Establish fresh local durability before exposing this verified prefix.
-		if !inSealed {
+		if !inSealed && resync {
 			if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+originName(n), nil); err != nil {
 				return err
 			}
@@ -319,6 +320,9 @@ func (s *OriginSource) readFile(ctx context.Context, name string, lo, hi int64) 
 		return nil, ErrCorrupt
 	}
 	b := make([]byte, int(st.Size))
+	if len(b) == 0 {
+		return b, nil
+	}
 	n, err := f.ReadAt(ctx, b, 0)
 	if err != nil || n != len(b) {
 		return nil, errors.Join(io.ErrUnexpectedEOF, err)

@@ -428,6 +428,52 @@ not a normal record and no `NormalRef` names it. If any fact cannot be proven,
 the result is `WAITING(exclusion)`. A deadline, a dead socket or an unanswered
 ping is not exclusion.
 
+#### Exclusion attestation encoding
+
+R18 (`4z4`) implements the attestation as `segment.ExclusionAttestation`
+(`internal/journal/segment/origin_source_exclusion.go`). The hand-assembled
+golden vector in `origin_source_exclusion_test.go` pins it. All integers are
+big-endian; a UUID is 16 bytes; a `Launch` is node UUID then incarnation UUID
+(32 bytes).
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNEXA\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + body + 4 |
+| 20 | 4 | body length | 100 + 32 × count |
+| 24 | 16 | `Cluster` | nonzero |
+| 40 | 32 | `Old` launch | nonzero node and incarnation |
+| 72 | 32 | `Successor` launch | same node as `Old`, different incarnation |
+| 104 | 16 | `Boot` identity | nonzero; the successor's guest boot identity |
+| 120 | 1 | fact 2, local cache | 1 = boot identity changed, 2 = every old FUSE mount unmounted normally |
+| 121 | 1 | fact 3, non-local clients | 1 = none enrolled, 2 = frontend barrier, 3 = native fence |
+| 122 | 2 | count | 1 to 1024 |
+| 124 | 32 × count | revocations (fact 4) | each a peer `Launch` that confirmed on a recovery-only session; nonzero, node differs from `Old.Node`, strictly ascending by node then incarnation |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+Decoding accepts only exact, canonical bytes: trailing bytes, a wrong length
+or count, an unknown version, nonzero reserved bits and a bad CRC are all
+rejected. `Exclusion` is the SHA-256 of these exact bytes. Fact 1 (the
+`cluster.Start` lock) has no field: only the successor `Lifetime` that holds
+the lock writes the attestation.
+
+Two encoding choices were decided under the owner's delegation (R18 review 1):
+
+- **`ClientsNone` is a fact-3 proof.** Fact 3 is about non-local client
+  domains (retained 9p, other guests). When the registry enrolls none for this
+  node, the fact holds vacuously, and value 1 records that. It is not a
+  shortcut. If a non-local domain is enrolled, only the frontend barrier (2)
+  or the native fence (3) satisfies fact 3.
+- **No encoding for an empty wait set.** An attestation needs at least one
+  revocation. Every restart that this addendum covers (an origin-only or
+  replica-only restart under a continuous A) has A in its wait set, and fact 4
+  needs A's confirmation. A restart of A itself needs the complete transition
+  (`er3`/`fr3`), which this attestation does not cover. A node whose wait set
+  is empty therefore cannot write an attestation; it stays `WAITING(exclusion)`.
+
 ### Old journal stream continuation and torn tails (G-04, stream route)
 
 **Route (redone after review).** After positive exclusion and A's seal, the
