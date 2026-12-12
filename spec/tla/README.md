@@ -1755,7 +1755,11 @@ python -B spec/tla/check_all_origin.py --group witness
 ```
 
 The standard-library runner requires the existing SHA-256-pinned TLC 1.8.0 jar
-above; it does not download or install anything. Each process uses one worker,
+above; it does not download or install anything. `--unpinned-jar PATH` runs
+another TLC jar for development only: every receipt then records `pinned:
+false` and the jar's actual SHA-256, and such a run is never pinned evidence.
+(On 2026-12-12 the upstream `v1.8.0` asset URL served a rolling nightly with a
+different hash, so the pinned jar could not be fetched in the cloud.) Each process uses one worker,
 one active processor and a 1 GiB heap. Its default 180-second wall limit is a
 failure bound, never a state/depth cutoff or successful partial result. The
 recorded three-origin and staged-recovery graphs need larger wall caps on this
@@ -1910,6 +1914,86 @@ before either configured fault occurs; it is not evidence that both faults
 actually happened or that all other reports had already arrived. The paired
 positive profile supplies exhaustive checking of that exact component fault
 scope, including missing X coverage and independently preserved equivalents.
+
+### RC06 extension (`kz4`): pair choice, partner replacement, return, cold boot, loss
+
+Task `kz4` (RC06 of the recovery split, 2026-12-12) adds two constants and five
+component graphs for the `fr3` and `gr3` addenda in
+[Takeover.md](../../docs/spec/Takeover.md#promotion-partner-replacement-and-returning-owner-fr3).
+Every pre-existing configuration sets `PairA = "atomic"` and `After = "none"`,
+which keeps its dz3 behavior exactly: the new actions are disabled and the
+modified guards reduce to the old ones. The regression runs reproduce the
+recorded distinct-state counts.
+
+- **`PairA`** is the prospective A'. `"atomic"` is the dz3 abstraction (B and
+  C receive the selected graph inside `Activate` and serve at once). `"B"` or
+  `"C"` orders the pair: `Activate` installs the selected graph but copies
+  nothing; `Materialize(n)` makes each of A' and B' durable from the surveyed
+  sources, and `ApplyNew` applies at A' from its own copy. Reads at the new
+  owner are gated on `ServeReady` (both pair members durable, A' applied) and
+  observe A''s applied tree, not the abstract view. The old A is never
+  eligible as A'. This replaces the fixed B/C write at the old line 572.
+- **`Transition = "partner"`** is the partner replacement profile with a
+  continuous A: B loses RAM, A gates owner-origin grants once it knows, and
+  `InstallPartner` installs B' = C only when every unpublished slot is
+  owner-origin with A's durable choice. B' receives A's durable ledger for the
+  head slot, and old-B acceptances (learned, emitted, stamp) stop counting, so
+  selection and publication of the head need B''s own retention. `Memory`
+  reads the `partner` variable for this reason only.
+- **`After = "return"`** lets the former A rejoin after activation:
+  `ReturnA` (RECOVERING), `ClassifyReturn` (records its divergent suffix: staged
+  owner-origin frames the successor resolved NO_EFFECT), `CatchUpReturn` (only
+  after the new pair is ready). It ends as a passive replica.
+- **`Transition = "reboot"`** is a cold boot of every node at once
+  (`RebootAll`: RAM lost everywhere, disks intact, A's grant frontier lost).
+  The restart order is the free interleaving of `Exclude`, `RecoverReporter`
+  and `Report`, recorded in `bootOrder`, so TLC checks all 24 orders and every
+  partial order of reports. Activation still needs the complete survey; the
+  cut is a function of the evidence only.
+- **`After = "loss"`** adds `AcceptLoss`: only from a survey that cannot
+  activate, with every old launch excluded. It selects the longest recoverable
+  prefix of the grant order, records the rest in `lostOps` without changing
+  their choices, resets any applied tree past the cut (preserved aside, fresh
+  root), and installs generation 1 in storage (`gen`) and in the registry
+  (`regGen`). `RestoreRegistry` rolls the registry back to generation 0, as an
+  etcd snapshot restore can. `OldRequest` presents an old-generation (tag-1)
+  identity; it must be refused for good.
+
+`ExtSafety` (part of `Safety`) adds: no old-generation identity admitted after
+a loss; lost slots only in generation 1 and never selected; after activation
+the old A never serves; the preserved divergent suffix stays on A's disk and
+unadopted. The read check additionally requires the pair to be durable.
+
+| Profile | Fixture | Checks |
+| --- | --- | --- |
+| `AllOriginRecoveryOwnerOrigin` | fresh, owner-origin A/X, A RAM loss, crash, A' = B | R01 owner-origin variant, ordered pair |
+| `AllOriginPairChoice` | published seed, A RAM loss, crash, A' = C | R04: lagging C as A' |
+| `AllOriginPartnerReplace` | fresh, owner-origin A/X, B RAM loss, partner profile | R06 lost-B part, unretained head slot |
+| `AllOriginReturn` | fresh, owner-origin A/X, A RAM loss, crash, A' = B, return | R07 |
+| `AllOriginReboot` | replied seed, cold boot, A' = C | R09 restart orders |
+| `AllOriginLossGeneration` | published seed, A RAM and X disk loss, crash, accept-loss | R08 shape, old-ID rejection after registry rollback |
+
+Witnesses (`WitnessAbsent` expected): `AllOriginWitnessPairChoice` (C lagged
+at activation, then served after both pair members were durable),
+`AllOriginWitnessPartner` (head slot unretained at install, then published
+through B'), `AllOriginWitnessReturn` (A lost RAM, returned, a divergent suffix
+preserved, caught up), `AllOriginWitnessReboot` (all four restarted, original A
+last, then served) and `AllOriginWitnessLossGeneration` (loss, registry
+rollback, old identity refused, read in the new generation).
+
+Mutations (`Safety` violation expected): `AllOriginNegativeLaggingServe` serves
+at A' before materialization and apply; `AllOriginNegativeFailback` lets the
+returned former A take the A role by itself; `AllOriginNegativeMaxSequence`
+promotes, after a cold boot, the first-two reporter with the longest durable
+coverage and serves its prefix; `AllOriginNegativeOldID` checks old identities
+against the registry instead of storage.
+
+Limits: one closure, one pair choice per profile, no multi-closure
+composition, no `kz3` (failback is simply absent), no evidence-report bytes, no
+approval/plan digests (approval is the `AcceptLoss` step itself), no
+controller crash between `L0`–`L7` steps, and the return path starts from A's
+recovery-only reporter launch because the model's grant frontier comes only
+from A's report. B' is fixed to C in the partner profile.
 
 The [recorded final checks](AllOrigin-results.md) contain all 51 exact-source
 outcomes: 21 completed finite safety graphs, 11 expected `Safety` violations and
