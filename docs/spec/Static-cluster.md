@@ -141,6 +141,10 @@ was absent. The registry contains no authoritative current remote incarnation;
 the [replication handshake](Replication-protocol.md#session-establishment-and-reconnect)
 must authenticate and bind both endpoints, sessions and current incarnations,
 reconcile history, and establish readiness before fresh acceptance/serving.
+The [restart addendum](Takeover.md#all-origin-restart-and-readiness-addendum-r17)
+defines how a restart proceeds after `Start`. It covers the phases, positive
+exclusion of the old lifetime (this lock is one of its facts), authority
+discovery and the fresh journal incarnation of each new lifetime.
 
 Historical journal creator incarnations remain unchanged in `record.Header`
 and `record.Authority`. A current authenticated forwarding node's `Identity`
