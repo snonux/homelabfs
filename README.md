@@ -26,6 +26,7 @@ Last updated 2026-12-12.
   membership/lifetime validation, commit-decision validation against the
   journal ledger, durable normal-node startup ordering, and the local daemon
   CLI. None of these grant cluster serving authority.
+- Task sy4 (R06, 2026-12-12, pre-zq3): `internal/replication/origin` implements the remote-origin (O != A) state machine: own-request grant check, durable `OriginFragment` overlapping the send to M, COMMIT only after PREPARED_ACCEPT, DECLINE only before COMMIT, uncertain sync gates without retry, reply only after verified PUBLISHED; Go traces only, owner-origin (O = A) and wiring not implemented.
 - Task zy4 (R13, 2026-12-12, pre-zq3): `segment.OriginSource` rolls into sealed instances past the 4096-frame/64 MiB instance cap (up to 1024 instances), re-verifies every instance on restart and has a forward catch-up cursor that resumes after an exact `NormalRef`; Go tests only, no deletion/GC (8r3), not wired into serving.
 - **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
   (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
