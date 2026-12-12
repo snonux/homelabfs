@@ -251,12 +251,18 @@ The v1 `LossRecovery` stays a v1 record; a normal3 reader keeps rejecting it.
 This adds a normal `HFSNREC` kind for RC17 (`normal_loss*.go`). Kind 19 is the
 number the recovery split reserved (16–18 for RC01/RC02, 20–22 for RC05).
 It is a new minor (provisionally 3.2, shared with whatever kinds land in the
-same release); `NormalRef.Kind` widens to cover it. Existing 3.0/3.1 bytes and
+same release); `NormalRef.Kind` widens to cover it. If 16–18 are still
+undefined when RC17 lands, they stay holes rather than the number changing:
+`NormalRef.Kind` becomes `enum=1:19`, the kind table and the codec's
+`NormalOpen..last` iteration skip reserved numbers, and a reserved kind fails
+validation as unknown until the task that owns it defines it. Existing 3.0/3.1 bytes and
 goldens do not change, and a 3.1-only reader rejects it.
 
 Helper types (declaration order is byte order):
 
-- `NormalNamespace = Registry:uuid || Serial:u64 min=1`.
+- `NormalNamespace = Registry:uuid || Generation:uuid || Serial:u64 min=1`.
+  Equality is over all three fields; `Generation` is the loss's fresh
+  recovery generation, so a reissued serial never repeats a namespace.
 - `NormalRequestID = Tag:u8 enum=1:2 || body`; tag 1 body is the existing
   `RequestID`; tag 2 body is `Cluster:uuid || Namespace:NormalNamespace ||
   ID:RequestID`. Grants keep the 3.0 `RequestDocument` until the serving-path
@@ -269,12 +275,14 @@ Helper types (declaration order is byte order):
 
 | Kind | Fields (declaration order is byte order) | Validation (`validateNormal`) |
 | ---: | --- | --- |
-| 19 `NormalLossRecovery` | `Transition, Closure, NewGeneration uuid`; `Predecessors []Hash` (authority hashes; min 1, max 4096, sort); `Cuts []NormalCut` (min 1, max 64, sort); `Baselines []Hash` (closure checkpoint digests; max 64, sort); `Excluded []LossSuffix` (max 4096, sort); `Uncertain []NormalRef` (known uncertain grants, not exhaustive; max 4096, sort); `UnknownOutcomes u8 enum=1:1`; `Floor NormalNamespace`; `Preserved []PreservedCopy` (min 1, max 4096, sort); `Exclusions []Hash` (exclusion attestations; min 1, max 4096, sort); `Evidence, Plan, Approval, Reservation Hash` | Record `Stream.Generation == NewGeneration`; the record directly follows the stream's first `OriginOpen`; `Cuts` volumes unique; every `Excluded`, `Uncertain` and `Preserved` stream has `Generation != NewGeneration`; `Uncertain` refs are grant kind; `Last` present iff `Through > 0`, then naming `Stream` at `Through`. |
+| 19 `NormalLossRecovery` | `Transition, Closure, NewGeneration uuid`; `Predecessors []Hash` (authority hashes; min 1, max 4096, sort); `Cuts []NormalCut` (min 1, max 64, sort); `Baselines []Hash` (closure checkpoint digests; max 64, sort); `Excluded []LossSuffix` (max 4096, sort); `Uncertain []NormalRef` (known uncertain grants, not exhaustive; max 4096, sort); `UnknownOutcomes u8 enum=1:1`; `Namespace NormalNamespace` (the newly allocated identity namespace); `Preserved []PreservedCopy` (min 1, max 4096, sort); `Exclusions []Hash` (exclusion attestations; min 1, max 4096, sort); `Evidence, Plan, Approval, Reservation Hash` | Record `Stream.Generation == NewGeneration`; the record directly follows the stream's first `OriginOpen` (kind 1, `NormalOpen`); `Namespace.Generation == NewGeneration`; `Cuts` volumes unique; every `Excluded`, `Uncertain` and `Preserved` stream has `Generation != NewGeneration`; `Uncertain` refs are grant kind; `Last` present iff `Through > 0`, then naming `Stream` at `Through`. |
 
 Graph rules (`VerifyNormalGraph`), with the new and every predecessor
 `NormalAuthority` as **explicit inputs** (the same pattern as `LifetimeSeal`):
 the creator equals the new authority's `Sequencer`; its `RecoveryGeneration ==
-NewGeneration` and `Closure == Closure`; every `Predecessors` hash matches an
+NewGeneration`, every one of its `NormalVolume.Generation` values equals
+`NewGeneration` (so the per-volume stream generation and the closure's
+recovery generation agree), and `Closure == Closure`; every `Predecessors` hash matches an
 input whose `RecoveryGeneration != NewGeneration`; every cut's
 `Selected.Slot.Authority` is in `Predecessors`. In any graph of the new
 lineage, a frame inside an `Excluded` suffix is refused, which is how normal

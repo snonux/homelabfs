@@ -158,7 +158,7 @@ uncertain anchored IDs from fresh execution. The
 [RC04 addendum](spec/Takeover.md#full-cluster-restart-evidence-report-and-accept-loss-rc04-gr3)
 specifies full-cluster restart, cold-reboot exclusion routes, the canonical
 evidence report (`homelabfs.recovery-evidence/1`), the `hfsctl recovery
-accept-loss` plan/approval/audit sequence, the identity floor and the normal3
+accept-loss` plan/approval/audit sequence, the identity namespace set and the normal3
 kind-19 loss record. All of it is unimplemented.
 
 The [AllOrigin results](../spec/tla/AllOrigin-results.md) include six seeded

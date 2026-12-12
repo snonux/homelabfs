@@ -687,9 +687,9 @@ Graph rules (`VerifyNormalGraph`):
 **Owners.** The codec, validation and graph work is R02's (`ny4`'s
 implementation task), or the task the orchestrator assigns. The sealed tail
 release, the read-only inspection, the exclusion attestation and the restart
-runtime are R18's. Until R02 lands, `7r3` cannot encode the `staged` and
-torn-tail classes, and any implementation must hold them in
-`WAITING(codec-3.1)`.
+runtime are R18's. R02b (`9z4`) implemented kinds 14 and 15, so `7r3` can
+encode the `staged` and torn-tail classes; the `WAITING(codec-3.1)` hold no
+longer applies.
 
 ### Origin-only and replica-only reconciliation
 
@@ -892,8 +892,24 @@ an older copy, the f2 replication sink, an unknown host boot ID or a guest
 outside the allowlist gives no route. The launch then stays unexcluded and the
 closure stays `BLOCKED` with `exclusion-unproven`. Accept-loss cannot approve
 that away: a loss generation still needs positive exclusion of every former
-serving domain ([all-node reboot](#all-node-reboot-and-exceptional-recovery)). Recording the host boot ID in the
-guard is broker work for `lv3`. It adds no stop, power or reset action.
+serving domain ([all-node reboot](#all-node-reboot-and-exceptional-recovery)).
+Recording the host boot ID in the guard is broker work for `lv3`. It adds no
+stop, power or reset action.
+
+**Simulation broker.** RC16 and RC17 run against a sim-only broker in
+`simtest` that enrolls **every** sim node, including an outside-R origin W.
+It implements `host-boot-succession` and `guard-recorded-stop` over a sim host
+boot ID and a sim launch guard. That enrollment exists only inside the
+simulator: it does not widen the lab allowlist. A lab run (W4) with a node
+outside `hfs-test0`–`hfs-test2` stays `BLOCKED` with `exclusion-unproven`
+unless the owner enrolls that node by a separate decision.
+
+**Owner attention.** `host-boot-succession` and `guard-recorded-stop` are new
+exclusion **evidence** routes. [Recovery](../Recovery.md#bootstrap-checkpoints-and-safe-publication)
+says additional fence targets or mechanisms need a separate user decision.
+These add no target and no stop action, only new evidence recorded by the
+existing broker. They are decided here under delegation, and the owner may
+override them independently of the rest of this addendum.
 
 ### Manual recovery evidence report
 
@@ -921,7 +937,7 @@ to W2.
 | `cluster`, `closure` | UUIDs. |
 | `observer` | Launch that built the report. |
 | `observed_at` | RFC 3339 UTC. Diagnostic only; never ordering or freshness. |
-| `state`, `wait_reason` | `RECOVERING` or `BLOCKED`; one of `missing-report`, `missing-source`, `exclusion-unproven`, `uncertain-result`, `contradiction`, `missing-dependency`, `emergency-active`. |
+| `state`, `wait_reason` | `RECOVERING` or `BLOCKED`; one of `missing-report`, `missing-source`, `exclusion-unproven`, `uncertain-result`, `contradiction`, `missing-dependency`, `emergency-active`, `registry-rollback`. |
 | `authorities` | Every predecessor authority: hash, `recovery_generation`, `registry_revision`, `admitted` S, volumes with `epoch` and `replicas` R, `sequencer`, `owner_partner`. Sorted by hash. |
 | `promise` | Highest known transition promise (registry revision, epoch, term, transition), or `null`. |
 | `issued` | Per sequencer launch, `issued_through` and whether its grant ledger is continuous; `null` when unknown. |
@@ -958,13 +974,16 @@ yet.
 
 **Plan.** Canonical JSON `homelabfs.loss-plan/1` with the evidence digest,
 cluster, closure, a fresh transition UUID, the expected coordination registry
-revision of the closure reservation, the observed emergency-registry state
+revision of the closure reservation and the expected policy revision, the
+observed emergency-registry state
 (must show no emergency intent or active generation for any member), the
 predecessor authority hashes, the per-volume loss cut, the baselines (RC05
 closure checkpoint digests), the excluded stream suffixes, the known
 uncertain grants, every holder and stream to preserve, every former launch
-with its exclusion route, the prospective A and B launches, and the identity
-floor to allocate (`next`, filled at reservation).
+with its exclusion route, the prospective A and B launches, and
+`observed_max_serial`: the largest identity-namespace serial found in the
+surveyed storage evidence (promise stores, transition manifests, kind-19
+records), `0` if none. The namespace itself is allocated at `L2`.
 
 **Approval token.** Canonical JSON `homelabfs.loss-approval/1`: `action`
 (exactly `"accept-loss"`), `plan_sha256`, `closure`, `transition`,
@@ -979,11 +998,32 @@ exclusions, prospective pair or registry revision needs a new plan and a new
 approval. The admin socket authenticates peers by kernel credentials only; the
 token is not a credential and grants nothing alone.
 
-**Audit.** Every recovery-level request, including refused ones, writes the
-existing admin audit events (`requested`, then `applied`, `rejected` or
-`uncertain`) with `plan_sha256`, `approval_sha256`, `transition` and the
-step reached. The audit is diagnostic. The authoritative record is the
-durable controller step store (RC02), the coordination reservation and the
+**Audit.** These operations use the existing admin audit outcomes
+([Administration](Administration.md#bounded-protocol-and-audit),
+`internal/admin/server.go`): `denied`, `requested`, `applied`, `rejected`.
+There is no `uncertain` event.
+
+- A Control- or Recovery-level request the server does not admit (unknown
+  operation, wrong UID, a policy that refuses the level, wrong expected
+  target) writes one `denied` event and has no effect. Today every operation
+  named here takes that path, because admin1.0 maps unknown operations to the
+  Recovery level and admits none.
+- An admitted `loss-approve`, `accept-loss` or `loss-resume` first writes
+  `requested`. Failed intent logging denies the effect. Then it verifies the
+  plan, approval, evidence digest, registry revision and emergency state. A
+  failed check writes `rejected` and has no effect. Otherwise it runs, and
+  writes `applied` with the step reached, or `rejected` with the step at which
+  it stopped (for example `L4` waiting on exclusion).
+- If the completion event cannot be written, the reply is an explicit
+  uncertainty error, as for test faults. Only `loss-status` and the durable
+  step store say what happened.
+- Each event adds `plan_sha256`, `approval_sha256`, `transition` and `step`
+  (null when not reached). Read-level `recovery-evidence`, `loss-preview` and
+  `loss-status` are never audited, admitted or refused, like `status` today;
+  a refused Read request only returns `permission denied`.
+
+The audit is diagnostic. The authoritative record is the durable controller
+step store (RC02), the coordination reservation and the
 [loss record](#normal3-loss-record).
 
 **Sequence (RC17).** Each step persists intent before acting and verified
@@ -993,12 +1033,19 @@ completion after it. A crash at any point resumes the same transition.
 | --- | --- |
 | `L0 PLANNED` | Preview only. No durable change. |
 | `L1 APPROVED` | Verify the token against the exact plan bytes, the current evidence digest and the expected registry revision; persist intent. A mismatch refuses with no change. |
-| `L2 RESERVED` | One coordination CAS reserves the closure (RC10), registers the transition, allocates a fresh random recovery-generation UUID linked to the predecessors, and allocates the next identity-namespace serial. From here the old generation can never be reopened. |
-| `L3 PRESERVED` | Preserve every listed holder's old streams, replica copies and control roots: rename into a `loss-preserved/<transition>/` tree on the same pool, sync, and record a manifest of exact file hashes. Re-verify the hashes. Nothing is deleted or rewritten. |
+| `L2 RESERVED` | One coordination transaction (RC10) compares the policy revision and requires a normal policy (no emergency policy installed, [Coordination](Coordination.md)); puts a `loss_hold{closure, transition}` into that policy, which bumps its revision; reserves the closure and registers the transition; allocates a fresh random recovery-generation UUID linked to the predecessors; and allocates the next identity-namespace serial. The controller then refuses to continue, with `registry-rollback`, unless the serial is above `observed_max_serial`; the reservation stays and the closure stays `BLOCKED`. Last, it re-reads the emergency registry (see below). From here the old generation can never be reopened. |
+| `L3 PRESERVED` | Emergency recheck, then preserve every listed holder's old streams, replica copies and control roots: rename into a `loss-preserved/<transition>/` tree on the same pool, sync, and record a manifest of exact file hashes. Re-verify the hashes. Nothing is deleted or rewritten. |
 | `L4 FENCED` | Re-verify positive exclusion of every former launch and serving generation in the plan. Persist the new promise (RC07) at the prospective A and B before any acknowledgement. Missing exclusion stops here, waiting. |
 | `L5 MATERIALIZED` | Install the baseline plus the selected cut into fresh private roots on prospective A and B; verify both durable receipts. |
-| `L6 RECORDED` | New A writes the kind-19 loss record as the first record after `NormalOpen` in its new-generation stream; B holds a verified durable copy. |
-| `L7 INSTALLED` | Install the new authority (new generation), the identity floor and the rejection mapping; verify cache barriers; then `SERVING`. |
+| `L6 RECORDED` | New A writes the kind-19 loss record as the record directly after the first `OriginOpen` (kind 1, `NormalOpen`) of its new-generation stream; B holds a verified durable copy. |
+| `L7 INSTALLED` | Install the new authority (new generation), the identity namespace set and the rejection mapping; verify cache barriers; remove `loss_hold` from the policy by CAS; then `SERVING`. |
+
+**Emergency recheck.** After the `L2` transaction commits, and again before
+each of `L3`–`L7`, the controller reads the emergency registry. If it cannot
+be read, the step waits. If it shows an emergency intent, activation or exit
+for any closure member, the step does not start: the closure is held at that
+step with `emergency-active`, the reservation and `loss_hold` stay, and only a
+superseding plan and approval (after the emergency workflow ends) continue it.
 
 Abandoning before `L2` leaves no effect. After `L2` the attempt can only
 finish, or be superseded by a new plan and approval with a fresh transition
@@ -1023,11 +1070,25 @@ in the same new lineage. It never returns to the old generation.
   approval, CAS against an expected predecessor, persisted intent, resume by
   transition UUID), but their approvals are not interchangeable. An
   emergency loss plan stays inside the emergency workflow.
-- Accept-loss refuses while any closure member has an emergency intent,
-  activation or exit in progress (`emergency-active`). If the emergency
-  registry cannot be read, accept-loss waits. The two generation sources
-  therefore never allocate for the same closure at once. `rw3` owns any later
-  composition that imports one lineage's sources into the other.
+- **Exclusion between the two flows.** The coordination registry and the
+  emergency host-side registry have no joint CAS, so RC04 uses three checks:
+  1. `L2`'s transaction requires a normal policy and puts `loss_hold` into it.
+     Coordination already blocks normal allocation while an emergency policy
+     is installed. Because `L2` bumps the policy revision, any emergency
+     policy install prepared against the earlier revision fails its CAS.
+  2. The emergency recheck after `L2` and before every later step stops the
+     loss at the next step boundary when an emergency intent appears.
+  3. Plan and approval bind the observed emergency state, and `L1` refuses
+     when it changed.
+
+  The matching check on the emergency side is **open** and owned by
+  `qw3`/`rw3`: emergency preview and apply must refuse while a `loss_hold`
+  names a member closure. Until then, an emergency intent registered in the
+  host-side registry after `L2` is caught only at the loss's next step
+  boundary, so a loss step already running (at most one) can overlap an
+  emergency intent. Activation of either flow still needs its own separate
+  approval. `rw3` owns any later composition that imports one lineage's
+  sources into the other.
 
 ### Generation-scoped request identity
 
@@ -1037,33 +1098,62 @@ This answers `Emergency.md` (Loss identities) and task `qw3` for normal3.
 Normal3 uses a **typed identity namespace**, the same idea as the emergency
 `RequestID2`, in its own normal3 types:
 
-- `NormalNamespace = Registry:uuid || Serial:u64 min=1`, where `Registry` is the
-  coordination registry UUID.
+- `NormalNamespace = Registry:uuid || Generation:uuid || Serial:u64 min=1`,
+  where `Registry` is the coordination registry UUID and `Generation` is the
+  fresh random recovery generation allocated by the same loss.
 - `NormalRequestID = Tag:u8 enum=1:2`, then for tag 1 the existing untyped
   `RequestID`, for tag 2 `Cluster:uuid || Namespace:NormalNamespace ||
   ID:RequestID`.
 
-The serial is a permanent, cluster-wide counter in the coordination registry.
-It starts at 0 (nothing allocated), grows only at `L2`, never wraps, and its
-exhaustion blocks accept-loss. Each closure has an **identity floor**, absent
-until its first loss. After a loss the floor is the newly allocated serial.
+**Uniqueness does not rest on etcd.** An etcd snapshot restore can roll back
+the coordination counter ([Coordination](Coordination.md)), so a serial alone
+could be issued twice. Two mechanisms close that:
+
+1. A namespace is compared as the whole triple. Its `Generation` is a fresh
+   random UUID, the same one installed as the new recovery generation, so a
+   restored registry that reissues serial n still yields a different
+   namespace. Validation rejects a namespace whose `Generation` is not a
+   recovery generation of that closure's lineage.
+2. `L2` refuses (`registry-rollback`) unless the allocated serial exceeds
+   `observed_max_serial`, the largest serial in the surveyed storage
+   evidence. A rollback is therefore detected and blocks, rather than being
+   relied on.
+
+The serial is a cluster-wide counter in the coordination registry. It starts
+at 0 (nothing allocated), grows only at `L2`, never wraps, and its exhaustion
+blocks accept-loss. It orders namespaces for diagnosis only; acceptance never
+compares serials.
+
+**Identity namespace set.** Each closure holds a set of accepted namespaces
+and a `tag1_allowed` flag in its storage-side durable state: the kind-19
+record, every later transition manifest (RC02) and the promise store (RC07).
+It survives checkpoints, snapshots and archives. An etcd restore cannot
+change it, because storage promises outrank a restored registry. Initially
+the set is empty and `tag1_allowed` is true. A loss replaces the set with
+exactly the namespace it allocated and sets `tag1_allowed` false.
+
 A request routed to a closure member is refused **before** session lookup or
 path resolution, with a barred-identity status that is never recorded as a
-grant, when it has tag 1 and the closure has a floor, or tag 2 with a serial
-below the floor or a different registry or cluster. Session registration
+grant, when it has tag 1 and `tag1_allowed` is false, or tag 2 with a
+namespace (or cluster) that is not exactly in the set. Session registration
 under a barred namespace is refused; absence of a claim never registers it.
-When closures merge, the merged floor is the maximum. The floor is carried
-by every later transition manifest (RC02) and the promise store (RC07), and
-survives checkpoints, snapshots and archives.
 
-A floor replaces an enumerated bar list, so there is no 64-namespace cap.
+When closures merge, the set is the union and `tag1_allowed` is the logical
+AND. That is safe: each member only ever accepted IDs from its own set, so
+no ID in the union occurs in the other member's lost history. It is
+intentional that the merge bars tag-1 requests on a member that never had a
+loss when the other member had one, because that member's lost history holds
+tag-1 IDs that route to the merged closure. Those clients must re-register
+under a namespace in the merged set. The set is capped at 64; a merge that
+would exceed it is refused and the closures stay separate.
+
 Emergency and normal namespaces are disjoint because their registries
 differ. Nothing here reinterprets the emergency tag-2 namespace.
 
 Until normal3 grants carry `NormalRequestID` (a request-document version that
 belongs to the serving path, W2), loss **activation** stays unsupported and
-gated, as `Emergency.md` requires. RC17 implements the floor, the rejection
-mapping and the loss record in simulation only.
+gated, as `Emergency.md` requires. RC17 implements the namespace set, the
+rejection mapping and the loss record in simulation only.
 
 ### Loss namespace in normal3
 
@@ -1073,7 +1163,7 @@ The `gr3` row of the [task reconciliation](../reviews/20261030-task-reconciliati
 says missing evidence "enters explicit loss namespace/unavailable state". In
 normal3 that means: missing evidence leaves the closure `BLOCKED`
 (unavailable) with an evidence report. Only an approved accept-loss creates a
-new recovery generation and a new identity floor. It does **not** mean the
+new recovery generation and a new identity namespace. It does **not** mean the
 emergency format's loss namespaces or protection tags, which normal3 still
 does not reinterpret ([Normal-format](Normal-format.md)).
 
@@ -1085,7 +1175,7 @@ The v1 `LossRecovery` (`payload.go:283`) is unreadable by a normal3 reader.
 Normal3 gets its own kind 19 `NormalLossRecovery`, specified exactly in
 [Normal-format](Normal-format.md#loss-recovery-record-rc04-addendum). It binds
 the predecessor authorities, new generation, loss cut, baselines, excluded
-suffixes, known uncertain grants, `unknown_outcomes`, identity floor, preserved
+suffixes, known uncertain grants, `unknown_outcomes`, the new identity namespace, preserved
 copies, exclusion attestations and the evidence, plan, approval and
 reservation digests. It never marks an excluded COMMIT as ABORT. Normal rejoin
 and catch-up refuse any frame from an excluded suffix into the new lineage.
@@ -1098,7 +1188,8 @@ the RC13 transition harness. They are step lists, not executed evidence.
 **R09: all nodes reboot, varied order, delayed original owner (RC16).**
 
 1. World: N0–N2 with R = {N0, N1, N2} and one outside origin W (S = {N0, N1,
-   N2, W}). Two closures, A = N0 for one and A = N1 for the other. A sim broker
+   N2, W}). Two closures, A = N0 for one and A = N1 for the other. The
+   [sim broker](#exclusion-after-a-cold-reboot) enrolls all four nodes and
    keeps a durable launch guard with host boot IDs.
 2. Run a seeded workload with interleaved origins. W holds the only durable
    fragment of at least one committed slot. Leave at least one slot in each of
@@ -1111,7 +1202,8 @@ the RC13 transition harness. They are step lists, not executed evidence.
    `BLOCKED` with the right `wait_reason`; no grant, publication or
    `ServingReady`; the first two nodes up never serve; the node with the
    largest sequence is not chosen for that reason.
-6. Once all reports and `host-boot-succession` exclusions are present, assert
+6. Once all reports and the sim broker's `host-boot-succession` exclusions
+   of all four old launches are present, assert
    automatic recovery without approval, and that the selected-cut digest is
    identical across all permutations. `sim.CheckConcurrentHistory` passes and
    every acknowledged operation is preserved.
@@ -1124,20 +1216,31 @@ the RC13 transition harness. They are step lists, not executed evidence.
 
 **R08: owner disk plus partner RAM lost before persistence (RC17).**
 
-1. World: N0–N2, one closure, A = N0, B = N1, C = N2 an async replica.
+1. World: N0–N2, one closure, A = N0, B = N1, C = N2 an async replica. The
+   sim broker enrolls N0–N2.
 2. Commit K1 and K2 through C's durable delivery. Commit owner-origin K3
    (A durable, B RAM). Reply to K3's client.
-3. Destroy A's disk and crash B before it persists K3.
-4. Restart all three (A with an empty disk, as a new launch).
+3. Destroy A's disk and crash B before it persists K3, as a sim host
+   restart: all three old launches end and the sim host boot ID changes.
+4. Restart all three (A with an empty disk, as a new launch). Old N0, N1 and
+   N2 launches are excluded by `host-boot-succession`, so exclusion is not
+   what blocks.
 5. Assert: old A's report `MISSING`, no equivalent possible, the closure
    `BLOCKED` with `missing-source`; C is not promoted and K3 is neither aborted
    nor dropped silently; the report offers `WAIT` and `ACCEPT_LOSS` with cut K2.
 6. Run for a bounded virtual time. Assert it stays `BLOCKED`: no automatic
    route exists.
-7. Negatives, each with no state change and a `rejected` audit event: apply
-   without an approval; with an approval for another plan digest; with wrong
-   `--confirm` text; with a generic `--approved-run`; with a stale registry
-   revision; with an emergency intent registered.
+7. Negatives, each with no state change. From a Read-level peer or with an
+   unknown operation: one `denied` audit event. From an admitted
+   Recovery-level peer, `requested` then `rejected`: apply without an
+   approval; with an approval for another plan digest; with wrong `--confirm`
+   text; with a generic `--approved-run`; with a stale registry revision; with
+   an emergency intent registered before `L1`.
+   Holds after `L2`, each with `requested` then `rejected` naming the step,
+   the reservation and `loss_hold` kept, and no preservation, fence, record or
+   install: an emergency intent registered after `L2` (held before `L3` with
+   `emergency-active`); a sim etcd rollback that reissues a serial not above
+   `observed_max_serial` (held at `L2` with `registry-rollback`).
 8. Approve the K2 plan. For each step `L1`–`L7`, run a seed that crashes the
    controller after that step's intent and another after its completion.
    Assert each resumes the same transition and never double-allocates a
@@ -1145,14 +1248,30 @@ the RC13 transition harness. They are step lists, not executed evidence.
 9. Assert: preserved copies are byte-identical to their pre-loss hashes; the
    new generation differs from the old; kind 19 is durable on new A and B;
    K3's old request ID (tag 1) is refused with barred identity before path
-   resolution; a tag-2 ID under the new floor runs as a new request; the
+   resolution; a tag-2 ID under the new namespace runs as a new request, and
+   one with the same serial but another generation is refused; the
    history oracle shows K1, K2 in the new generation and K3 reported excluded,
    never aborted.
 10. Variant: the old A disk reappears after `L7`. Assert it is quarantined as
     a returning former member and none of its excluded suffix is imported.
 
-No model or runtime check was run for this addendum. RC06 adds the TLA
-restart-order and loss-generation actions.
+### Consistency with the dz3 model
+
+[AllOrigin.tla](../../spec/tla/AllOrigin.tla) maps onto this addendum as
+follows. The survey predicate is `CompleteSurvey`: every node is `Covered`,
+either in `reports` or excluded with a closed `frontier` and an
+`EquivalentSource` for each of its chosen grants. That is the
+report-or-verified-equivalent rule of step 2. `FenceOrigin` and the
+`excluded` set stand for the exclusion routes; the model does not tell the
+routes apart. `Report`/`RecoverReporter` are the sealed report and the
+recovery-only reporter. `Activate` needs `CompleteSurvey` and
+`ClosedChoices`, which is step 4's automatic route.
+`AllOriginBlockedRecovery` is the blocked case of step 5. The model has no
+all-node reboot, no restart-order nondeterminism, no loss generation and no
+identity namespace. RC06 adds them; until then, order independence and the
+`L0`–`L7` sequence rest on this text only.
+
+No model or runtime check was run for this addendum.
 
 ## Appendix: scoped fixed-owner v1 design and evidence
 
