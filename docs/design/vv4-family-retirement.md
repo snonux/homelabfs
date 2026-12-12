@@ -1183,7 +1183,7 @@ New:
 Also update, in the same step (not spec files, but they state the old rule):
 `internal/viewcontrol/README.md` lines 509 to 510;
 `internal/viewcontrol/family_bound.go` and `recycling.go` file comments;
-`internal/runtimeprep/README.md` "Open decision" (live mode closes it).
+`internal/runtimeprep/README.md` "Decided (legacy mode)" (live mode closes it; task 1x4 decided no legacy term).
 
 ---
 
