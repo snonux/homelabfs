@@ -25,6 +25,7 @@ const (
 	RuleArchive    Rule = "archive"    // an archive range lies outside its listed source cut
 	RulePins       Rule = "pins"       // a pin names an unlisted stream
 	RulePolicies   Rule = "policies"   // a policy ref is not a ReplicaPolicy (kind 33 is not defined yet)
+	RulePromise    Rule = "promise"    // Promise is not the supplied latest promise of the authority lineage
 )
 
 // Refusal is a typed fail-closed verdict. A refused manifest grants nothing:
@@ -47,11 +48,14 @@ func refuse(rule Rule, format string, args ...any) error {
 // obligation inventory: every stream of a member volume created by a node in
 // S or still obligated (outside-R origins included); each must be listed.
 // Predecessor is the previous published checkpoint of this closure, needed
-// exactly when the manifest names one.
+// exactly when the manifest names one. Promise is the latest
+// TransitionPromise ref of the authority lineage (absent for a genesis
+// lineage); the verifier compares, it never consults a promise store.
 type Inputs struct {
 	Authority   record.NormalAuthority
 	Required    []record.OriginStream
 	Predecessor *record.ClosureCheckpoint
+	Promise     *record.NormalRef
 }
 
 // VerifyObject decodes one HFSNOBJ closure checkpoint, requires its payload
@@ -86,6 +90,7 @@ func Verify(m record.ClosureCheckpoint, in Inputs) error {
 	}
 	for _, check := range []func(record.ClosureCheckpoint, sourceIndex) error{
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkSlots(m, s, in.Predecessor) },
+		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkPromise(m, s, in.Promise) },
 		checkIssued, checkResults, checkGraph, checkArchive, checkPins, checkPolicies,
 	} {
 		if err := check(m, cuts); err != nil {

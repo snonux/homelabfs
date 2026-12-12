@@ -7,7 +7,9 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-func inputs() Inputs { return Inputs{Authority: authority()} }
+func inputs() Inputs {
+	return Inputs{Authority: authority(), Promise: ptr(ref(nodeA, 1, record.NormalPromiseKind))}
+}
 
 func requireRule(t *testing.T, err error, rule Rule) {
 	t.Helper()
@@ -96,9 +98,38 @@ func TestVerifyRefusals(t *testing.T) {
 		"last slot not K": {RuleSlots, func(m *record.ClosureCheckpoint) {
 			m.Slots[1].Selection = ref(nodeA, 5, record.NormalSelectionKind)
 		}},
-		"selection not by A": {RuleSlots, func(m *record.ClosureCheckpoint) {
+		"selection and grant in different streams": {RuleSlots, func(m *record.ClosureCheckpoint) {
 			m.Slots[0].Selection = ref(nodeC, 1, record.NormalSelectionKind)
 		}},
+		// Review round 1: both refs in one origin stream must not pass.
+		"selection and grant in W1's stream": {RuleSlots, func(m *record.ClosureCheckpoint) {
+			m.Slots[0].Selection = ref(nodeC, 1, record.NormalSelectionKind)
+			m.Slots[0].Grant = ref(nodeC, 1, record.NormalGrantKind)
+		}},
+		"selection and grant in outside-R W2's stream": {RuleSlots, func(m *record.ClosureCheckpoint) {
+			m.Slots[0].Selection = ref(nodeD, 1, record.NormalSelectionKind)
+			m.Slots[0].Grant = ref(nodeD, 1, record.NormalGrantKind)
+		}},
+		"selection by B": {RuleSlots, func(m *record.ClosureCheckpoint) {
+			m.Slots[0].Selection = ref(nodeB, 3, record.NormalSelectionKind)
+			m.Slots[0].Grant = ref(nodeB, 2, record.NormalGrantKind)
+			m.Sources = append(m.Sources[:1], append([]record.SourceCut{source(nodeB, 3, record.NormalSelectionKind)}, m.Sources[1:]...)...)
+		}},
+		"volume cut of another sequencer": {RuleCut, func(m *record.ClosureCheckpoint) { m.Volumes[0].Cut.Slot.Sequencer = launch(nodeB) }},
+		"volume cut of another authority": {RuleCut, func(m *record.ClosureCheckpoint) { m.Volumes[0].Cut.Slot.Authority = hash(0x98) }},
+		"source of another cluster": {RuleSources, func(m *record.ClosureCheckpoint) {
+			s := stream(nodeE)
+			s.Cluster = id(0xc9)
+			m.Sources = append(m.Sources, record.SourceCut{Stream: s, Anchor: 1})
+		}},
+		"archive below anchor": {RuleArchive, func(m *record.ClosureCheckpoint) {
+			m.Sources[2].Anchor = 2
+			m.Archive[0].First = 1
+		}},
+		"promise not the lineage's latest": {RulePromise, func(m *record.ClosureCheckpoint) {
+			m.Promise = ptr(ref(nodeA, 9, record.NormalPromiseKind))
+		}},
+		"promise missing": {RulePromise, func(m *record.ClosureCheckpoint) { m.Promise = nil }},
 		"choice and fragment split": {RuleSlots, func(m *record.ClosureCheckpoint) {
 			m.Slots[0].Choice = ref(nodeD, 3, record.NormalChoiceKind)
 		}},
@@ -184,4 +215,52 @@ func TestVerifyPredecessorChain(t *testing.T) {
 	second.Predecessor = &d
 	second.Slots = manifest(t).Slots // repeats the predecessor's slot 1
 	requireRule(t, Verify(second, in), RuleSlots)
+
+	// Empty Slots only when K is the predecessor's K.
+	same := first
+	same.Checkpoint = id(0x03)
+	same.Predecessor = &d
+	same.Slots = nil
+	if err := Verify(same, in); err != nil {
+		t.Fatalf("empty slots at the predecessor's K: %v", err)
+	}
+	same.Cut.Certificate = ref(nodeA, 6, record.NormalSelectionKind)
+	same.Volumes[0].Cut = same.Cut
+	requireRule(t, Verify(same, in), RuleSlots)
+
+	// A predecessor of another closure is refused.
+	other := first
+	other.Closure = id(0x99)
+	od, err := record.ClosureCheckpointDigest(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second = manifest(t)
+	second.Predecessor = &od
+	second.Slots = second.Slots[1:]
+	in.Predecessor = &other
+	requireRule(t, Verify(second, in), RuleSlots)
+}
+
+// A selection chain never crosses an authority or sequencer lifetime
+// (validPredecessor), so after a transition the new lineage restarts at
+// serial 1 even with a predecessor checkpoint of the old lineage.
+func TestVerifyPredecessorOfOldLineage(t *testing.T) {
+	old := manifest(t)
+	old.Cut.Slot.Authority = hash(0x31)
+	old.Volumes[0].Cut = old.Cut
+	d, err := record.ClosureCheckpointDigest(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manifest(t)
+	m.Checkpoint = id(0x02)
+	m.Predecessor = &d
+	in := inputs()
+	in.Predecessor = &old
+	if err := Verify(m, in); err != nil {
+		t.Fatalf("new lineage from serial 1: %v", err)
+	}
+	m.Slots = m.Slots[1:]
+	requireRule(t, Verify(m, in), RuleSlots)
 }

@@ -156,14 +156,19 @@ func TestClosureCheckpointRejectsMalformed(t *testing.T) {
 		"archive range":        func(m *ClosureCheckpoint) { m.Archive[0].First = 8 },
 		"archive index range":  func(m *ClosureCheckpoint) { m.Archive[0].FirstIndex = 1 },
 		"archive overlap":      func(m *ClosureCheckpoint) { m.Archive[1] = m.Archive[0] },
-		"decision before 8w3":  func(m *ClosureCheckpoint) { m.Decisions = []NormalRef{closureRef(0x0a, 2, NormalGrantKind)} },
-		"promise kind":         func(m *ClosureCheckpoint) { p := closureRef(0x0a, 1, NormalGrantKind); m.Promise = &p },
-		"slot selection kind":  func(m *ClosureCheckpoint) { m.Slots[0].Selection.Kind = NormalGrantKind },
-		"slot fragment kind":   func(m *ClosureCheckpoint) { m.Slots[0].Fragment.Kind = NormalChoiceKind },
-		"slot result kind":     func(m *ClosureCheckpoint) { m.Slots[0].Result.Kind = NormalChoiceKind },
-		"duplicate pin":        func(m *ClosureCheckpoint) { m.Pins = append(m.Pins, m.Pins[0]) },
-		"duplicate volume":     func(m *ClosureCheckpoint) { m.Volumes = append(m.Volumes, m.Volumes[0]) },
-		"pin category":         func(m *ClosureCheckpoint) { m.Pins[0].Category = 12 },
+		"archive sequence overlap": func(m *ClosureCheckpoint) {
+			m.Archive[1] = m.Archive[0]
+			m.Archive[1].FirstIndex, m.Archive[1].LastIndex, m.Archive[1].First = 1, 1, 7
+		},
+		"artifact name underscore": func(m *ClosureCheckpoint) { m.Baseline.Name = "base_line" },
+		"decision before 8w3":      func(m *ClosureCheckpoint) { m.Decisions = []NormalRef{closureRef(0x0a, 2, NormalGrantKind)} },
+		"promise kind":             func(m *ClosureCheckpoint) { p := closureRef(0x0a, 1, NormalGrantKind); m.Promise = &p },
+		"slot selection kind":      func(m *ClosureCheckpoint) { m.Slots[0].Selection.Kind = NormalGrantKind },
+		"slot fragment kind":       func(m *ClosureCheckpoint) { m.Slots[0].Fragment.Kind = NormalChoiceKind },
+		"slot result kind":         func(m *ClosureCheckpoint) { m.Slots[0].Result.Kind = NormalChoiceKind },
+		"duplicate pin":            func(m *ClosureCheckpoint) { m.Pins = append(m.Pins, m.Pins[0]) },
+		"duplicate volume":         func(m *ClosureCheckpoint) { m.Volumes = append(m.Volumes, m.Volumes[0]) },
+		"pin category":             func(m *ClosureCheckpoint) { m.Pins[0].Category = 12 },
 		"unsorted unresolved": func(m *ClosureCheckpoint) {
 			m.Unresolved = []NormalRef{closureRef(0x0a, 7, NormalGrantKind), closureRef(0x0a, 2, NormalGrantKind)}
 		},

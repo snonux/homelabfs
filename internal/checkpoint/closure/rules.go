@@ -4,6 +4,12 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
+// ResultObservation states (Normal-format.md).
+const (
+	resultPending  uint8 = 1
+	resultTerminal uint8 = 3
+)
+
 // sourceIndex maps each listed stream to its source cut.
 type sourceIndex map[record.OriginStream]record.SourceCut
 
@@ -49,8 +55,11 @@ func checkSources(m record.ClosureCheckpoint, in Inputs) (sourceIndex, error) {
 
 // checkSlots requires Slots to be exactly the selected serials after the
 // predecessor's K through K, the last one K's certificate, each slot's
-// selection and grant from one sequencer stream, its choice, fragment and
-// result from one origin stream, and every mapped frame covered.
+// selection and grant written by K's sequencer lifetime in one stream, its
+// choice, fragment and result from one origin stream, and every mapped frame
+// covered. A selection's predecessor always has the same authority and
+// sequencer (validPredecessor), so every slot of a chain ending at K is
+// written by K's sequencer; VerifyFrames binds this to the selection bytes.
 func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *record.ClosureCheckpoint) error {
 	start, err := firstSerial(m, pred)
 	if err != nil {
@@ -69,6 +78,9 @@ func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *record.Closu
 		if s.Selection.Stream != s.Grant.Stream || s.Choice.Stream != s.Fragment.Stream || s.Result != nil && s.Result.Stream != s.Choice.Stream {
 			return refuse(RuleSlots, "slot %d mixes streams", s.Serial)
 		}
+		if s.Selection.Creator != m.Cut.Slot.Sequencer || s.Grant.Creator != m.Cut.Slot.Sequencer {
+			return refuse(RuleSlots, "slot %d selection or grant is not written by K's sequencer", s.Serial)
+		}
 		refs := []record.NormalRef{s.Selection, s.Grant, s.Fragment, s.Choice}
 		if s.Result != nil {
 			refs = append(refs, *s.Result)
@@ -84,7 +96,8 @@ func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *record.Closu
 	return nil
 }
 
-// firstSerial is 1 from genesis, otherwise one past the predecessor's K;
+// firstSerial is 1 from genesis or when the predecessor's K is of another
+// authority or sequencer lifetime, otherwise one past the predecessor's K;
 // a named predecessor must be supplied and match the digest exactly.
 func firstSerial(m record.ClosureCheckpoint, pred *record.ClosureCheckpoint) (uint64, error) {
 	if m.Predecessor == nil {
@@ -100,7 +113,20 @@ func firstSerial(m record.ClosureCheckpoint, pred *record.ClosureCheckpoint) (ui
 	if err != nil || d != *m.Predecessor || pred.Closure != m.Closure || pred.Cluster != m.Cluster {
 		return 0, refuse(RuleSlots, "predecessor digest or closure differs")
 	}
+	if pred.Cut.Slot.Authority != m.Cut.Slot.Authority || pred.Cut.Slot.Sequencer != m.Cut.Slot.Sequencer {
+		return 1, nil // a new lineage: its chain restarts at serial 1
+	}
 	return pred.Cut.Slot.Serial + 1, nil
+}
+
+// checkPromise: Promise is evidence only (RC01 P1, P3): it must equal the
+// latest promise ref of the authority lineage that the caller supplies, and
+// it never raises or replaces a participant's promise floor.
+func checkPromise(m record.ClosureCheckpoint, _ sourceIndex, want *record.NormalRef) error {
+	if (m.Promise == nil) != (want == nil) || m.Promise != nil && *m.Promise != *want {
+		return refuse(RulePromise, "promise is not the supplied latest promise of the lineage")
+	}
+	return nil
 }
 
 // checkIssued: K is the newest selected slot when the capture gate closes,
@@ -131,7 +157,7 @@ func checkResults(m record.ClosureCheckpoint, _ sourceIndex) error {
 		return refuse(RuleResults, "%d observations for %d unresolved grants", len(m.Results), len(m.Unresolved))
 	}
 	for i, r := range m.Results {
-		if r.Grant != m.Unresolved[i] || r.State == 3 {
+		if r.Grant != m.Unresolved[i] || r.State == resultTerminal {
 			return refuse(RuleResults, "observation %d is not an open observation of unresolved grant %d", i, i)
 		}
 	}

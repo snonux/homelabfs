@@ -163,3 +163,119 @@ func TestCaptureRecordsUnresolvedGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// fork re-encodes the frame at ref after mutate (a new sequence or creator
+// gives a distinct ref with otherwise valid bytes) and adds it to frames.
+func fork(t *testing.T, frames map[record.NormalRef][]byte, ref record.NormalRef, mutate func(*record.NormalRecord)) record.NormalRef {
+	t.Helper()
+	r, err := record.DecodeNormal(frames[ref])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Sequence += 1000
+	r.Observed.Seconds++
+	mutate(&r)
+	raw, err := record.EncodeNormal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := record.NormalReference(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames[out] = raw
+	return out
+}
+
+func capturedTwoSlots(t *testing.T) (*simtest.World, record.ClosureCheckpoint, map[record.NormalRef][]byte) {
+	w := simtest.New(t, 1)
+	w.Submit(simtest.NodeC, "w1", write("XY"))
+	w.Run()
+	w.Submit(simtest.NodeD, "w2", write("ZW"))
+	w.Run()
+	v := simView(t, w)
+	m, err := Capture(v, simMeta())
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, err := v.Frames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, m, frames
+}
+
+func TestVerifyFramesBindsSlotsToSequencerChain(t *testing.T) {
+	w, m, frames := capturedTwoSlots(t)
+	if m.Slots[0].Result == nil || m.Slots[1].Result == nil {
+		t.Fatal("captured slots lack their results")
+	}
+	clone := func() record.ClosureCheckpoint {
+		c := m
+		c.Slots = append([]record.SlotMapping(nil), m.Slots...)
+		return c
+	}
+
+	// Choices swapped between slots.
+	c := clone()
+	c.Slots[0].Choice, c.Slots[1].Choice = m.Slots[1].Choice, m.Slots[0].Choice
+	c.Slots[0].Fragment, c.Slots[1].Fragment = m.Slots[1].Fragment, m.Slots[0].Fragment
+	requireRule(t, VerifyFrames(c, frames), RuleFrames)
+
+	// The same selection payload cannot even be encoded in W1's stream by
+	// W1: the record context binds a selection's creator to its sequencer,
+	// so decoded selection bytes are always the sequencer's.
+	r, err := record.DecodeNormal(frames[m.Slots[0].Selection])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Stream, r.Creator, r.Sequence = w.Stream(simtest.NodeC), w.Launch(simtest.NodeC), 500
+	if _, err := record.EncodeNormal(r); err == nil {
+		t.Fatal("a selection written by an origin encoded")
+	}
+
+	// A forked slot-1 selection with the right serial: slot 2's selection
+	// does not chain to it.
+	c = clone()
+	c.Slots[0].Selection = fork(t, frames, m.Slots[0].Selection, func(*record.NormalRecord) {})
+	c.Slots[0].Result = nil
+	requireRule(t, VerifyFrames(c, frames), RuleFrames)
+}
+
+func TestVerifyFramesUnresolvedSerials(t *testing.T) {
+	w := simtest.New(t, 1)
+	w.Submit(simtest.NodeC, "w1", write("XY"))
+	w.Run()
+	k := *w.A.Store.Frontiers().Selected
+	w.Bus.Fault(func(m *simtest.Message) simtest.Action {
+		if m.To == simtest.NodeD {
+			return simtest.Hold
+		}
+		return simtest.Deliver
+	})
+	w.Submit(simtest.NodeD, "w2", write("ZW"))
+	w.Run()
+	v := simView(t, w)
+	v.Cut = k
+	m, err := Capture(v, simMeta())
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, err := v.Frames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	below := m
+	below.IssuedThrough = k.Slot.Serial
+	requireRule(t, VerifyFrames(below, frames), RuleFrames)
+	atK := m
+	atK.Cut.Slot.Serial++
+	atK.Slots = nil
+	requireRule(t, VerifyFrames(atK, frames), RuleFrames)
+
+	// Two distinct grants with the same serial, another serial missing.
+	dup := m
+	dup.IssuedThrough++
+	dup.Unresolved = []record.NormalRef{m.Unresolved[0], fork(t, frames, m.Unresolved[0], func(*record.NormalRecord) {})}
+	requireRule(t, VerifyFrames(dup, frames), RuleFrames)
+}

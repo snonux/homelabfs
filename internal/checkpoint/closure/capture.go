@@ -2,6 +2,7 @@ package closure
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -143,7 +144,7 @@ func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
 }
 
 func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.ClosureCheckpoint) error {
-	in := Inputs{Authority: v.Authority, Predecessor: pred}
+	in := Inputs{Authority: v.Authority, Predecessor: pred, Promise: m.Promise}
 	for _, s := range v.Streams {
 		in.Required = append(in.Required, s.Stream)
 	}
@@ -257,20 +258,27 @@ func streamKey(s record.OriginStream) []byte {
 	return slices.Concat(b, s.Origin[:], s.Journal[:])
 }
 
-// unresolved records every grant of K's sequencer above K: IssuedThrough,
-// one PENDING observation and one dependency node each. Grants in one
-// stream are already in canonical ref order.
+// unresolved records every grant of K's lineage above K: IssuedThrough,
+// one PENDING observation and one dependency node each, in canonical ref
+// order (stream, then sequence) across every view stream.
 func (ix *index) unresolved(m *record.ClosureCheckpoint) {
 	k := m.Cut.Slot
 	m.IssuedThrough = k.Serial
-	for _, ref := range ix.order {
+	order := slices.Clone(ix.order)
+	slices.SortFunc(order, func(a, b record.NormalRef) int {
+		if c := bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Sequence, b.Sequence)
+	})
+	for _, ref := range order {
 		g := ix.grants[ref]
-		if ref.Creator != k.Sequencer || g.Slot.Serial <= k.Serial {
+		if ref.Creator != k.Sequencer || g.Slot.Authority != k.Authority || g.Slot.Serial <= k.Serial {
 			continue
 		}
 		m.IssuedThrough = max(m.IssuedThrough, g.Slot.Serial)
 		m.Unresolved = append(m.Unresolved, ref)
-		m.Results = append(m.Results, record.ResultObservation{Grant: ref, State: 1})
+		m.Results = append(m.Results, record.ResultObservation{Grant: ref, State: resultPending})
 		m.Graph = append(m.Graph, record.RecoveryNode{Frame: ref, Dependencies: g.Dependencies})
 	}
 }

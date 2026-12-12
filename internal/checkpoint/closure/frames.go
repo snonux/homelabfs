@@ -35,25 +35,43 @@ func decoded(frames map[record.NormalRef][]byte, ref record.NormalRef) (any, err
 // selection, and every unresolved grant's serial lies in (K, IssuedThrough].
 // Run Verify first; this adds byte evidence, not the structural rules.
 func VerifyFrames(m record.ClosureCheckpoint, frames map[record.NormalRef][]byte) error {
+	var previous *record.NormalRef
 	for _, s := range m.Slots {
-		if err := verifySlotFrames(s, frames); err != nil {
+		if err := verifySlotFrames(s, m.Cut.Slot, previous, frames); err != nil {
 			return err
 		}
+		previous = &s.Selection
 	}
+	return verifyUnresolvedFrames(m, frames)
+}
+
+// verifyUnresolvedFrames requires each unresolved grant to be K's
+// sequencer's grant at a distinct serial in (K, IssuedThrough]; with the
+// count rule of Verify the serials are then exactly K+1..IssuedThrough.
+func verifyUnresolvedFrames(m record.ClosureCheckpoint, frames map[record.NormalRef][]byte) error {
+	serials := map[uint64]bool{}
 	for _, u := range m.Unresolved {
 		p, err := decoded(frames, u)
 		if err != nil {
 			return err
 		}
 		g, ok := p.(record.NormalGrant)
-		if !ok || g.Slot.Serial <= m.Cut.Slot.Serial || g.Slot.Serial > m.IssuedThrough {
-			return refuse(RuleFrames, "unresolved %s:%d is not a grant in (K, IssuedThrough]", u.Stream.Origin, u.Sequence)
+		if !ok || g.Slot.Serial <= m.Cut.Slot.Serial || g.Slot.Serial > m.IssuedThrough || serials[g.Slot.Serial] ||
+			g.Slot.Authority != m.Cut.Slot.Authority || g.Slot.Sequencer != m.Cut.Slot.Sequencer {
+			return refuse(RuleFrames, "unresolved %s:%d is not a distinct grant of K's lineage in (K, IssuedThrough]", u.Stream.Origin, u.Sequence)
 		}
+		serials[g.Slot.Serial] = true
 	}
 	return nil
 }
 
-func verifySlotFrames(s record.SlotMapping, frames map[record.NormalRef][]byte) error {
+// verifySlotFrames binds one slot's bytes: the selection is at slot
+// (K's authority, K's sequencer, Serial) and chains to the previous slot's
+// selection, the grant is for the same slot, the choice names the grant and
+// lists the fragment, the fragment encloses the grant bytes, and the result
+// names grant and selection. The record codec already binds a selection's
+// creator to its slot's sequencer.
+func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *record.NormalRef, frames map[record.NormalRef][]byte) error {
 	payloads := make([]any, 0, 5)
 	refs := []record.NormalRef{s.Selection, s.Grant, s.Choice, s.Fragment}
 	if s.Result != nil {
@@ -70,9 +88,10 @@ func verifySlotFrames(s record.SlotMapping, frames map[record.NormalRef][]byte) 
 	grant, ok2 := payloads[1].(record.NormalGrant)
 	choice, ok3 := payloads[2].(record.OriginChoice)
 	fragment, ok4 := payloads[3].(record.OriginFragment)
-	ok := ok1 && ok2 && ok3 && ok4 && sel.Grant == s.Grant && sel.Choice == s.Choice && sel.Slot.Serial == s.Serial &&
-		grant.Slot.Serial == s.Serial && choice.Grant == s.Grant && slices.Contains(choice.Fragment, s.Fragment) &&
-		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256
+	want := record.OrderedSlot{Authority: k.Authority, Sequencer: k.Sequencer, Serial: s.Serial}
+	ok := ok1 && ok2 && ok3 && ok4 && sel.Grant == s.Grant && sel.Choice == s.Choice && sel.Slot == want &&
+		grant.Slot == want && choice.Grant == s.Grant && slices.Contains(choice.Fragment, s.Fragment) &&
+		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256 && chains(sel, previous)
 	if ok && s.Result != nil {
 		result, isResult := payloads[4].(record.NormalResult)
 		ok = isResult && result.Grant == s.Grant && result.Selected.Certificate == s.Selection
@@ -81,4 +100,11 @@ func verifySlotFrames(s record.SlotMapping, frames map[record.NormalRef][]byte) 
 		return refuse(RuleFrames, "slot %d frames do not bind one grant, choice, fragment and selection", s.Serial)
 	}
 	return nil
+}
+
+// chains requires the selection's predecessor certificate to be the
+// previous slot's selection. The first listed slot's predecessor is the
+// predecessor checkpoint's K, which Verify checks by serial and lineage.
+func chains(sel record.SlotSelection, previous *record.NormalRef) bool {
+	return previous == nil || sel.Predecessor != nil && sel.Predecessor.Certificate == *previous
 }
