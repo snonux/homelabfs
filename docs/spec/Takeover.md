@@ -1445,6 +1445,267 @@ identity namespace. RC06 adds them; until then, order independence and the
 
 No model or runtime check was run for this addendum.
 
+## Promise persistence and positive domain close addendum (RC01)
+
+Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3
+scope), 2026-12-12. **Unimplemented.** Every decision below was **decided
+2026-12-12 under the owner's delegation; the owner may override.** It follows
+[Architecture](../Architecture.md),
+[Cluster and ownership](../Cluster-and-ownership.md#coordination-without-per-operation-etcd-access),
+the [multi-writer review](../reviews/20261030-multiwriter-review.md) and the
+[task reconciliation](../reviews/20261030-task-reconciliation.md) row `dr3`
+("durable promises and positive fencing covering all admitted
+origin/reader/cache domains; etcd grant or timeout alone never stops stale
+local/cached I/O"). It changes no existing record kind, byte, golden or
+serving-path code. The v1 rules it replaces for all-origin use are
+[Promise and history-selection rules](#promise-and-history-selection-rules)
+(first two paragraphs) and the gating paragraph of
+[Explicit serving authority](#explicit-serving-authority-no-clock-lease-assumption);
+both stay as historical v1 text. The simulator definitions of F01, F02 and
+F04 are in [Simulation](Simulation.md#takeover-fault-scenarios-f01-f02-f04-rc01).
+The implementation owners are RC07 (promise store and stale-incarnation
+rejection) and RC08 (close/serving gate machine and the three sim scenarios).
+
+### Where a participant persists its promise (P1)
+
+The `CLOSING` row says "persist nondecreasing transition promises before
+acknowledging close" but names no site; the only exact rules are v1's.
+
+Options considered:
+
+1. **Own origin stream** as a new normal kind 16. Rejected. A promise covers
+   a closure, while a stream is per volume and per epoch directory, so the
+   promise would land in a stream of the authority it closes. Stream frames
+   are contiguous from 1, capped at 4096 per instance and cannot be released
+   until `8r3`; a node that holds no stream for some member would need one
+   just to promise. Replicating the frame gives no rollback protection either:
+   a restored pool rolls the stream back together with everything else.
+2. **Both, with the stream as the authoritative copy.** Rejected for the same
+   reasons.
+3. **Chosen: the node's control root is the acceptance site; the stream holds
+   evidence copies only.** The control root already holds the
+   installed-authority candidate (G-06) and the exclusion attestation, outside
+   payload directories, and the v1 rule "load the highest durable promise
+   before network acceptance" needs a local site read before any session
+   opens. The participant's sealed `OriginCloseReport` (and a
+   `ReportEquivalent` written for it) already embeds the exact
+   `TransitionPromise`; that copy is survey evidence, never the floor source.
+   RC07 therefore adds **no** kind-16 record.
+
+**Store layout.** One directory per volume and recovery lineage:
+`promise-v1/<cluster>/<recovery-generation>/<volume>/` in the control root.
+Each accepted promise is one exclusive, never-rewritten file
+`p<epoch20>-<term20>.hfsp`. Its bytes are a store-level envelope, not a
+normal record, in the style of `HFSNSEAL` and `HFSNEXA`:
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNPRM\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + body + 4 |
+| 20 | 4 | body length | 48 + promise length |
+| 24 | 16 | `Cluster` | nonzero; equals the directory |
+| 40 | 16 | `RecoveryGeneration` | nonzero; equals the directory |
+| 56 | 16 | `Volume` | nonzero; equals the directory |
+| 72 | n | promise | the exact canonical normal3 field encoding of `TransitionPromise` (same rules as a record body, no record envelope) |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+`Epoch` and `Term` in the file name must equal the decoded promise. Decoding
+accepts only exact canonical bytes. The file and its parent directory are
+synced before the participant acknowledges anything that depends on the
+promise. A partial or undecodable file, or a name that does not match its
+bytes, puts that volume in `QUARANTINED`; it is preserved and never repaired
+automatically. RC07 may delete a strictly lower file only after the higher file
+and its parent are synced. The **floor** of a volume is the highest valid file.
+
+**Volume scope.** A promise names one predecessor `NormalAuthority`; a
+participant applies it to every volume in that authority's `Volumes` and
+writes one file per volume. It acknowledges only after all files are synced.
+A crash between files leaves some volumes raised and others not; that is safe,
+because raising is monotonic, and a retry writes identical bytes (idempotent).
+Closures that merge each keep their own per-volume floors, and the merged
+promise must exceed all of them.
+
+**Order (P2).** Promises are comparable only within one
+`(Cluster, RecoveryGeneration)` lineage. For a candidate `N` against floor `F`:
+
+| Relation | Outcome |
+| --- | --- |
+| `N` and `F` are byte-identical | Duplicate: succeed without a new file. |
+| `N.Epoch > F.Epoch` **and** `N.Term > F.Term` **and** `N.RegistryRevision >= F.RegistryRevision` | Accept: write and sync, then acknowledge. |
+| Same `Epoch` and `Term`, different bytes | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
+| Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(F)`; the proposer's attempt must rediscover. |
+| `F.Epoch` or `F.Term` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
+| `N` names a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
+
+Both counters must rise strictly, matching "epochs/terms greater than every
+validated promise in that lineage" in the v1 text. Acceptance and promise
+persistence share one serialized state machine per node, as in v1: an
+acceptance that wins the race is in the report; a promise that wins refuses
+every later acceptance under the predecessor authority.
+
+**Load before accept, and no rollback (P3).** At startup, before the
+recovery-only handshake or any session is admitted, the node loads every floor
+and computes the startup floor per volume as the maximum of:
+
+1. its control-root floor;
+2. the `Promise` of every close report and equivalent in its own verified
+   origin streams (the evidence copies);
+3. the promise lineage of the closure's current allocation **and** activation
+   registration in etcd, read once in `STARTING` as G-06 (b) already does.
+   This adds the allocated-attempt record, not only the activated authority.
+
+If (2) exceeds (1), the control root was damaged or rolled back on its own.
+The volume goes to `QUARANTINED`, because the same root holds the installed
+authority. If (3) exceeds (1), the disk was restored to an older state or the
+node missed a transition while offline. The node writes (3) into the store as
+its new floor, treats every older authority as closed and continues only as a
+recovery-only participant. etcd is outside the storage rollback domain (an
+etcd snapshot restore is S02 and needs a new generation). If etcd is
+unreachable, the startup floor cannot be completed and the result is
+`WAITING(coordination)`. No old-authority grant, acceptance, choice or receipt
+is accepted while the floor is incomplete. So restoring an older local disk
+never establishes a lower promise, as the v1 rule requires.
+
+### Graph rule for promise monotonicity (P4)
+
+`VerifyNormalGraph` currently checks no promise relation
+([Normal format](Normal-format.md#sources-recovery-and-local-storage-seam)).
+RC07 adds these rules over every `TransitionPromise` value embedded anywhere
+in the graph (in `NormalRecovery` reports and equivalents, and in any later
+kind that embeds one):
+
+- **G-P1 One transition per recovery.** Inside one `NormalRecovery`, every
+  `Reports[i].Promise` and `Equivalents[j].Promise` is byte-identical.
+- **G-P2 Predecessor binding.** That promise's `PredecessorAuthority` equals
+  `NormalAuthorityHash` of one entry of the record's `Predecessors`, and its
+  `RegistryRevision` is at most `Authority.RegistryRevision`.
+- **G-P3 Successor exceeds predecessor.** For every volume present in both
+  `Authority.Volumes` and the bound predecessor's `Volumes`, the successor's
+  `NormalVolume.Epoch` is strictly greater than the predecessor's.
+- **G-P4 Pairwise order across the graph.** For any two embedded promises:
+  the same `Transition` UUID requires identical bytes; the same
+  `(Epoch, Term)` requires the same `Transition`; otherwise both `Epoch` and
+  `Term` are strictly ordered in the same direction. A crossing pair (one
+  higher epoch, the other higher term) fails.
+- **G-P5 Chained recoveries.** If recovery R2 lists, in `Predecessors`, the
+  `Authority` of a recovery R1 that is also in the graph, R2's promise is
+  strictly greater than R1's under the P2 order.
+
+Failure is a graph-verification error, like an absent edge. These rules prove
+only consistency **inside the supplied graph**. Monotonicity against promises
+outside the graph remains the participant store's job (P2, P3), and passing
+the rules proves no sync, exclusion or activation.
+
+### A new incarnation cannot revive old session rights (P5)
+
+Session rights are grants, choices, memory acceptances, receipts, M and B
+roles, frontend view domains and owner-read service. Each is bound to the
+exact `(node, incarnation, installed authority hash)` it was issued under.
+
+- A new incarnation starts with **no** rights. It gains them only when an
+  installed authority names that exact incarnation (`INSTALLING` here, or the
+  `7r3` install for a restart under continuous A). Until then it is
+  recovery-only, as the R17 handshake already requires.
+- Incarnation UUIDs are unordered. "Older" is defined by installation, not by
+  comparing UUIDs: a peer accepts normal traffic only from the incarnation
+  that its installed authority names for that node. Every other incarnation
+  of the node is recovery-only or refused, including one that comes back with
+  a restored control root and an old incarnation UUID. `cluster.Start` writes
+  a fresh incarnation on every lifetime, so a correct node never reuses one.
+- Promise floors are per node and persist across incarnations. A promise
+  accepted by incarnation I1 binds I2.
+- A grant issued to I1 can never be COMMITted by I2. I2 may DECLINE it only
+  through the R17 seal route.
+- Transport reconnect of the **same** incarnation keeps its rights only if
+  that incarnation is still the one installed and its RAM was continuous. A
+  paused process that resumes after a transfer (F02) still holds the same
+  incarnation, but its authority hash is no longer installed anywhere that
+  holds the higher promise. Its grants, choices and receipts are refused, and
+  its own local frontend is closed only by positive exclusion (P6). No elapsed
+  time, TTL or reconnect revives it.
+- An old descriptor, handle or cached mapping opened under I1 or under a
+  superseded authority fails explicitly after the transfer (stale handle or
+  I/O error). It never returns data from another authority's view.
+
+### Per-domain close handshake (P6)
+
+`CLOSING` is complete only when every domain in the closure inventory has one
+**close record** bound to the same transition promise `P`. The inventory is
+taken in `DISCOVERED` from the predecessor authority, every prior S, the
+used A/B incarnations and every enrolled reader/cache domain still carrying
+obligations. A larger inventory found later restarts discovery.
+
+| Domain | Positive cooperative close | Close by exclusion |
+| --- | --- | --- |
+| **Sequencer grant gate** (old A) | A persists `P` (P1), stops new grants, reservations and publication under the predecessor, serializes after every grant already handed to its async append, flushes those frames, and replies `CLOSED(P)` with its issued frontier. | A physical fence attestation covering A's execution domain. It closes the gate but supplies no frontier: the survey then needs A's report from a recovery-only reporter on its intact disk, or complete sealed reports of all S ([replacement rule](#all-origin-transition-state-machine)). |
+| **Origin choice right** (each O in every old S) | O persists `P`, waits for any in-flight local append or sync to finish (its outcome goes in the report), then refuses every later COMMIT under the predecessor. It may still write a DECLINE for a pending grant, which the report includes. It replies `CLOSED(P)`. | Fence attestation of O's execution domain, plus the replacement rule for its report. |
+| **Partner memory right** (used B incarnations) | B persists `P`, stops emitting acceptances under the predecessor, serializes after pending emissions and replies `CLOSED(P)` with its retained acceptances. | Fence attestation of B's domain. B's lost RAM is then reported as lost RAM, never as absent. |
+| **Reader/cache view domain** (each FUSE mount, retained-9p session or other frontend view) | The frontend barrier contract: new I/O gated, dirty mappings flushed into ordered origin requests or reported, descriptors and mappings revoked, caches invalidated, all bound to `P`, then `CLOSED(P)`. A disconnected client is still a domain to close. | Fence attestation whose coverage encloses the domain (for example the native VM stop for a mount and its clients inside one guest). |
+
+Rules common to all rows:
+
+- **Positive only.** A close counts only on `CLOSED(P)` received from the
+  domain, or a verified fence attestation covering it. Timeouts, dead sockets,
+  silence, TTL expiry, lease loss and "detected" records (P7) are never a
+  close.
+- **Persist before acknowledge.** A participant replies `CLOSED(P)` only after
+  its floor `P` is synced. If the floor holds a higher `P'`, it replies
+  `SUPERSEDED(P')` and the attempt must rediscover; if it holds a conflicting
+  promise with the same counters, it replies `CONFLICT` and the attempt goes to
+  `QUARANTINED`.
+- **Idempotent retry.** A lost reply is retried with the same `P` and gets the
+  same answer.
+- **Fence is an input, not data.** A fence attestation is verified as in the
+  native policy (signature, guard continuity, coverage of the exact launch and
+  views). It closes domains; it never supplies journal data, a report or a
+  frontier. Only `native-vm-stop-v1` targets are approved; any other domain
+  needs a cooperative close or a separately approved fence policy.
+- **Gate.** The successor's serving gate opens only when every inventory
+  domain has a close record for the same `P` and `INSTALLING` completed for
+  the same manifest. Nothing else reopens it: not etcd quorum returning, not a
+  newer allocation, not elapsed time.
+
+The close messages are conceptual inputs. RC08 models them as typed Go inputs
+to the close/serving gate machine. A wire encoding, if one is needed, is
+transition-manifest work (RC02), not part of this addendum.
+
+### Detected versus fence-completed records (P7)
+
+F04 asks to record detection and positive cache-fence completion separately.
+They are two distinct durable records and are never merged:
+
+| Record | Written by and when | Effect | Not |
+| --- | --- | --- | --- |
+| `AUTHORITY_UNCERTAIN_DETECTED` | Each node, in its control root, when it detects loss or uncertainty of coordination authority (watch failure, quorum loss, failed registration read). Fields: closure, installed authority hash, node launch, cause, a monotonic local ordinal and a diagnostic time. | The node gates new admissions and completions for that closure at once, keeps accepted work and asks for the external fence. | Not a close, not exclusion, not fence evidence. A paused process or an isolated cache can bypass the local gate. |
+| `FENCE_COMPLETED` | The controller, in its durable record, after it verified a fence attestation (or a cooperative `CLOSED(P)`) for one domain. Fields: domain, `P`, method (`COOPERATIVE` or `FENCED`), attestation or reply reference, and a controller ordinal. | It contributes one close record (P6). | Never written because of a detection record, elapsed time or etcd recovery. |
+
+Lab and simulator reports print the two with their own ordinals and times.
+They never derive one from the other. Reestablishing etcd quorum erases
+neither. After quorum returns, a gated closure reopens under its **unchanged**
+authority only after the G-06 three-part check passes again with the same
+authority, continuous A and an unchanged floor; otherwise it continues
+through the full transition. No hard cached-read expiry is promised while
+management is unavailable.
+
+### RC01 decision summary
+
+| ID | Decision |
+| --- | --- |
+| P1 | Promise floor lives in the control root (`promise-v1/…/<volume>/p<epoch20>-<term20>.hfsp`, `HFSNPRM` envelope). Stream copies inside close reports are evidence only. No kind 16. |
+| P2 | Order within one `(Cluster, RecoveryGeneration)`: both counters strictly rise; equal counters with different bytes conflict; exhaustion needs an operator and a new generation. |
+| P3 | Startup floor is the maximum of control root, own-stream report promises and etcd allocation plus activation; a stream above the control root quarantines; etcd unreachable waits. |
+| P4 | `VerifyNormalGraph` rules G-P1 to G-P5; in-graph consistency only. |
+| P5 | Rights bind to node, incarnation and installed authority; a new incarnation starts with none; a resumed old one regains none. |
+| P6 | Four domain kinds, each closed by `CLOSED(P)` after a synced floor or by a covering fence attestation; the gate needs all of them for the same `P`. |
+| P7 | `AUTHORITY_UNCERTAIN_DETECTED` and `FENCE_COMPLETED` are separate records; quorum return reopens nothing by itself. |
+
+No model or runtime check was run for this addendum. The AllOrigin model has
+no returning owner after activation and no coordination loss; RC06 owns the
+returning-owner extension.
+
 ## Appendix: scoped fixed-owner v1 design and evidence
 
 The remainder records the `eq3`/`gq3`/transaction-composition design in its original
