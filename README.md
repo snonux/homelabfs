@@ -27,6 +27,7 @@ Last updated 2026-12-12.
   journal ledger, durable normal-node startup ordering, and the local daemon
   CLI. None of these grant cluster serving authority.
 - Task zy4 (R13, 2026-12-12, pre-zq3): `segment.OriginSource` rolls into sealed instances past the 4096-frame/64 MiB instance cap (up to 1024 instances), re-verifies every instance on restart and has a forward catch-up cursor that resumes after an exact `NormalRef`; Go tests only, no deletion/GC (8r3), not wired into serving.
+- Task 1z4 (R15, 2026-12-12, pre-zq3): `internal/replication/receiver` ingests exact foreign frames into `replica-v3/` copies (duplicate no-op, conflict quarantined, hole answered with a need) and writes the R12 receiver checkpoint into r's own stream with the 512-frame/8 MiB budget; Go tests only, not wired into transport or serving.
 - **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
   (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
   (immutable credential capture, retained claims, bounded credits, view leases,
