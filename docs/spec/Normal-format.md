@@ -268,12 +268,13 @@ Semantics, command and step list are in
 [Takeover](Takeover.md#full-cluster-restart-evidence-report-and-accept-loss-rc04-gr3).
 The v1 `LossRecovery` stays a v1 record; a normal3 reader keeps rejecting it.
 This adds a normal `HFSNREC` kind for RC17 (`normal_loss*.go`). Kind 19 is the
-number the recovery split reserved (16–18 for RC01/RC02, 20–22 for RC05).
+number the recovery split reserved (16–18 for RC01/RC02; RC05's kinds were
+first planned as 20–22 and landed as 32/33 with RC18).
 It is a new minor (provisionally 3.2, shared with whatever kinds land in the
 same release); `NormalRef.Kind` widens to cover it. If 16–18 are still
 undefined when RC17 lands, they stay holes rather than the number changing:
-`NormalRef.Kind` becomes `enum=1:19`, the kind table and the codec's
-`NormalOpen..last` iteration skip reserved numbers, and a reserved kind fails
+`NormalRef.Kind` covers 19 (RC18 already made it `enum=1:33`), the kind
+table and the codec's kind iteration skip reserved numbers, and a reserved kind fails
 validation as unknown until the task that owns it defines it. Existing 3.0/3.1 bytes and
 goldens do not change, and a 3.1-only reader rejects it.
 

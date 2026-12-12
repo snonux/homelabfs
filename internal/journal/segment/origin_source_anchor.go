@@ -5,7 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -145,16 +148,28 @@ type originLayout struct {
 type originPlan struct {
 	base, first uint64
 	top, lower  []originSeal
+	remnants    []originRemnant
 	sealBytes   map[uint64][]byte
 	anchors     []OriginAnchor
+	sync        bool
+}
+
+// originRemnant is the lowest instance of a lower run caught part way through
+// the decided per-instance unlink order: its seal is still present and some or
+// all of its frames are already gone. Its digest can no longer be checked;
+// its present frames are identity-checked and it is not a retained instance.
+type originRemnant struct {
+	seal    originSeal
+	present []uint64
 }
 
 // plan applies the anchored-suffix rule (docs/spec/Checkpoints.md E2) to a
 // discovered layout. Without anchors it is the original rule: seals 0..K-1
 // and frames 1..N exactly. Frame bytes are verified by the caller; plan
-// checks seal files, anchors and that the file count matches exactly.
-func (s *OriginSource) plan(ctx context.Context, l originLayout) (originPlan, error) {
-	p := originPlan{base: 0, first: 1, sealBytes: map[uint64][]byte{}}
+// checks seal files, anchors and that the file count matches exactly. With
+// sync it resyncs each seal and anchor file; without, it is read-only.
+func (s *OriginSource) plan(ctx context.Context, l originLayout, sync bool) (originPlan, error) {
+	p := originPlan{base: 0, first: 1, sealBytes: map[uint64][]byte{}, sync: sync}
 	if err := s.readAnchors(ctx, l.anchors, &p); err != nil {
 		return p, err
 	}
@@ -162,23 +177,9 @@ func (s *OriginSource) plan(ctx context.Context, l originLayout) (originPlan, er
 	if err != nil {
 		return p, err
 	}
-	expected := uint64(0)
-	for j := range p.anchors {
-		lo, start := uint64(0), uint64(1)
-		if j > 0 {
-			lo, start = p.anchors[j-1].Index, p.anchors[j-1].First
-		}
-		run, err := lowerRun(seals, lo, p.anchors[j].Index, start)
-		if err != nil {
-			return p, err
-		}
-		if err := p.boundary(run, p.anchors[j]); err != nil {
-			return p, err
-		}
-		for _, seal := range run {
-			expected += seal.last - seal.first + 1
-		}
-		p.lower = append(p.lower, run...)
+	expected, err := s.planLower(ctx, seals, &p)
+	if err != nil {
+		return p, err
 	}
 	if n := len(p.anchors); n > 0 {
 		p.base, p.first = p.anchors[n-1].Index, p.anchors[n-1].First
@@ -193,6 +194,42 @@ func (s *OriginSource) plan(ctx context.Context, l originLayout) (originPlan, er
 		return p, fmt.Errorf("origin source gap/foreign filename: %w", ErrCorrupt)
 	}
 	return p, nil
+}
+
+// planLower applies rules 2-4 to every lower segment below the authoritative
+// anchor, splits off a remnant at the start of each run, and returns how many
+// frame files the lower runs account for.
+func (s *OriginSource) planLower(ctx context.Context, seals map[uint64]originSeal, p *originPlan) (uint64, error) {
+	expected := uint64(0)
+	for j := range p.anchors {
+		lo, start := uint64(0), uint64(1)
+		if j > 0 {
+			lo, start = p.anchors[j-1].Index, p.anchors[j-1].First
+		}
+		run, err := lowerRun(seals, lo, p.anchors[j].Index, start)
+		if err != nil {
+			return 0, err
+		}
+		if err := p.boundary(run, p.anchors[j]); err != nil {
+			return 0, err
+		}
+		if len(run) > 0 {
+			remnant, err := s.remnant(ctx, run[0])
+			if err != nil {
+				return 0, err
+			}
+			if remnant != nil {
+				p.remnants = append(p.remnants, *remnant)
+				expected += uint64(len(remnant.present))
+				run = run[1:]
+			}
+		}
+		for _, seal := range run {
+			expected += seal.last - seal.first + 1
+		}
+		p.lower = append(p.lower, run...)
+	}
+	return expected, nil
 }
 
 // readAnchors decodes every anchor file; index and first sequence must
@@ -210,8 +247,10 @@ func (s *OriginSource) readAnchors(ctx context.Context, indexes []uint64, p *ori
 		if n := len(p.anchors); a.Index != index || n > 0 && a.First <= p.anchors[n-1].First {
 			return fmt.Errorf("origin anchor order: %w", ErrCorrupt)
 		}
-		if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+OriginAnchorName(index), nil); err != nil {
-			return err
+		if p.sync {
+			if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+OriginAnchorName(index), nil); err != nil {
+				return err
+			}
 		}
 		p.anchors = append(p.anchors, a)
 	}
@@ -236,8 +275,10 @@ func (s *OriginSource) readSealSet(ctx context.Context, indexes []uint64, p *ori
 		}
 		// The seal was written after its frames were synced; resync only the
 		// seal itself, which an uncertain earlier attempt may have left unsynced.
-		if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+name, nil); err != nil {
-			return nil, err
+		if p.sync {
+			if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+name, nil); err != nil {
+				return nil, err
+			}
 		}
 		out[index], p.sealBytes[index] = seal, data
 	}
@@ -265,6 +306,31 @@ func lowerRun(seals map[uint64]originSeal, lo, hi, start uint64) ([]originSeal, 
 		run = append(run, seal)
 	}
 	return run, nil
+}
+
+// remnant probes the frames of the lowest instance of a lower run. All present
+// means an ordinary sealed instance (nil); otherwise it is a remnant of the
+// decided unlink order (frames first, in any order before the directory sync,
+// then the seal), and only its present frames remain.
+func (s *OriginSource) remnant(ctx context.Context, seal originSeal) (*originRemnant, error) {
+	r := &originRemnant{seal: seal}
+	for n := seal.first; n <= seal.last; n++ {
+		f, err := s.backend.Open(ctx, OriginDirectory(s.stream)+"/"+originName(n), os.O_RDONLY, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := f.Close(); err != nil {
+			return nil, err
+		}
+		r.present = append(r.present, n)
+	}
+	if uint64(len(r.present)) == seal.last-seal.first+1 {
+		return nil, nil
+	}
+	return r, nil
 }
 
 // boundary checks a lower run against the anchor above it. RELEASE: the run's
@@ -312,13 +378,25 @@ func topRun(seals map[uint64]originSeal, base, first, highFrame uint64) ([]origi
 }
 
 // verifyLower re-reads every frame of every lower sealed instance, checks its
-// identity and seal digest, and checks the frame at each RELEASE anchor's
-// First-1 against LastHash. Lower frames are sealed and never resynced.
+// identity and seal digest, identity-checks every present remnant frame, and
+// checks the frame at each RELEASE anchor's First-1 against LastHash when it
+// is present. Lower frames are sealed and never resynced.
 func (s *OriginSource) verifyLower(ctx context.Context, p originPlan) error {
 	lastHash := map[uint64][sha256.Size]byte{}
 	for _, a := range p.anchors {
 		if a.Basis == AnchorRelease {
 			lastHash[a.First-1] = a.LastHash
+		}
+	}
+	for _, r := range p.remnants {
+		for _, n := range r.present {
+			data, err := s.readFrame(ctx, n)
+			if err != nil {
+				return err
+			}
+			if want, ok := lastHash[n]; ok && sha256.Sum256(data) != want {
+				return fmt.Errorf("origin source release anchor last hash: %w", ErrCorrupt)
+			}
 		}
 	}
 	for _, seal := range p.lower {
@@ -355,6 +433,9 @@ func (s *OriginSource) verifyBases(ctx context.Context, p originPlan, highFrame 
 		retained := seq >= p.first && seq <= highFrame
 		for _, seal := range p.lower {
 			retained = retained || seq >= seal.first && seq <= seal.last
+		}
+		for _, r := range p.remnants {
+			retained = retained || slices.Contains(r.present, seq)
 		}
 		if !retained {
 			if j+1 < len(p.anchors) && seq < p.anchors[len(p.anchors)-1].First {

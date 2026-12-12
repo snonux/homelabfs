@@ -66,7 +66,7 @@ func InspectOriginSource(ctx context.Context, backend Backend, stream record.Ori
 	if err != nil {
 		return out, err
 	}
-	p, err := s.plan(ctx, layout)
+	p, err := s.plan(ctx, layout, false)
 	if err != nil {
 		return out, err
 	}

@@ -213,6 +213,27 @@ delegation; the owner may override):
   (suffix or a lower run). The authoritative anchor's basis must be retained; a
   lower anchor's basis may be absent only if it lies below the authoritative
   anchor's first sequence (a later release removed it).
+- **Per-instance unlink order** (closes review oz4 round 1, item 1). An
+  instance takes several unlinks, so the trim order fixes them: for each
+  released instance, ascending by index, (1) unlink every frame of the
+  instance (in any order; before the directory sync any subset may have
+  reached disk), (2) sync the directory, (3) unlink the instance's seal,
+  (4) sync the directory; only then start the next instance. The crash
+  points are: P0 anchor durable, nothing unlinked; P1 the lowest present
+  instance of the run has its seal and a nonempty proper subset of its
+  frames (in any positions) gone; P2 its seal present and every frame gone;
+  P3 the instance gone entirely, which is P0 for the next instance. The
+  opener accepts all of them: the **lowest** present instance of a lower run
+  may be a *remnant*, a present seal whose frames are partly or wholly
+  missing. A remnant's digest cannot be checked, so its present frames are
+  identity-checked one by one, the RELEASE boundary rules (seal hash, seal
+  end at f-1, and the hash of the frame at f-1 when that frame is present)
+  still apply to it, and it is not reported as a retained instance. Any
+  other missing frame (a second partial instance, a frame missing above a
+  present seal that is not the lowest, or frames present after their seal
+  was unlinked) still fails closed. The same order applies to reclaiming
+  below a RESYNC anchor. Retrying RC20 finishes a remnant by continuing the
+  same order; the reclaim intent stays evidence only.
 - Lower runs are retained bytes but not suffix: `Read`, `Cursor` and `Append`
   refuse them; they are listed read-only (`LowerInstances`) for RC20/RC21.
 - Seal and anchor indexes are absolute instance indexes and may exceed 1024;
@@ -221,8 +242,9 @@ delegation; the owner may override):
   (`ErrLimit`) until a later task defines anchor compaction.
 - A RELEASE anchor has index at least 1; a RESYNC anchor may have index 0 (an
   empty old copy).
-- LOCAL_VERIFY (`InspectOriginSource`) of an anchored stream whose verified
-  suffix is empty fails closed (`ErrAnchoredInspection`): the ref at f-1 is gone,
+- LOCAL_VERIFY (`InspectOriginSource`) is read-only: it syncs no frame, seal
+  or anchor file. On an anchored stream whose verified suffix is empty it
+  fails closed (`ErrAnchoredInspection`): the ref at f-1 is gone,
   so there is no `Last` to report.
 - `VerifyOriginAnchorBasis` is the caller's check for a foreign basis: RELEASE
   needs the `SourceRelease` fields to equal the anchor (stream, `Through = f-1`,
@@ -233,7 +255,8 @@ delegation; the owner may override):
 **Trim order (RC20).** Fresh lease (E4) → durable release frame → discharge
 check → `reclaim-<uuid>` intent naming the anchor and the instance list → anchor
 file and directory sync → unlink frames and seal of the lowest released
-instance, directory sync, then the next instance, ascending → drop the lease. If
+instance, directory sync, then the next instance, ascending (exact per-instance
+order under "RC18 implementation decisions" above) → drop the lease. If
 the discharge check fails (an `INCREMENTAL` replica has not yet discharged the
 release frame), the trim **aborts and drops the lease at once**, so an offline
 replica never keeps membership, recovery or checkpoint transitions excluded. A

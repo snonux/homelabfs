@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -212,38 +213,255 @@ func TestOriginSourceOpensAfterReleaseTrim(t *testing.T) {
 	assertInstances(t, f.mustOpen(t).Instances(), want)
 }
 
+// TestOriginSourceOpensMidTrim walks every crash point of the decided
+// per-instance unlink order (Checkpoints.md E2, "Per-instance unlink order"):
+// for each released instance, ascending, unlink its frames (any subset may be
+// gone before the directory sync), sync, unlink its seal, sync. Instance 0 is
+// 1..3 and instance 1 is 4..6; the RELEASE anchor is at index 2, first 7.
 func TestOriginSourceOpensMidTrim(t *testing.T) {
+	full0 := OriginInstance{Index: 0, First: 1, Last: 3, Sealed: true}
+	full1 := OriginInstance{Index: 1, First: 4, Last: 6, Sealed: true}
 	for _, test := range []struct {
 		name   string
-		frames uint64 // frames 1..frames are unlinked
-		seals  []uint64
+		frames []uint64 // unlinked frames
+		seals  []int    // unlinked seals
 		lower  []OriginInstance
 	}{
-		{"anchor only", 0, nil, []OriginInstance{{Index: 0, First: 1, Last: 3, Sealed: true}, {Index: 1, First: 4, Last: 6, Sealed: true}}},
-		{"first instance gone", 3, []uint64{0}, []OriginInstance{{Index: 1, First: 4, Last: 6, Sealed: true}}},
-		{"frames of first instance gone, seal left", 3, nil, nil},
-		{"partial first instance", 2, nil, nil},
+		{"P0 anchor written, nothing unlinked", nil, nil, []OriginInstance{full0, full1}},
+		{"P1 first frame of instance 0 gone", []uint64{1}, nil, []OriginInstance{full1}},
+		{"P1 unsynced subset of instance 0 gone", []uint64{2}, nil, []OriginInstance{full1}},
+		{"P1 all but last frame of instance 0 gone", []uint64{1, 2}, nil, []OriginInstance{full1}},
+		{"P2 frames of instance 0 gone, seal left", []uint64{1, 2, 3}, nil, []OriginInstance{full1}},
+		{"P3 instance 0 gone", []uint64{1, 2, 3}, []int{0}, []OriginInstance{full1}},
+		{"P1 boundary instance 1 partly gone", []uint64{1, 2, 3, 4}, []int{0}, []OriginInstance{}},
+		{"P1 boundary frame at first-1 gone", []uint64{1, 2, 3, 6}, []int{0}, []OriginInstance{}},
+		{"P2 frames of instance 1 gone, seal left", []uint64{1, 2, 3, 4, 5, 6}, []int{0}, []OriginInstance{}},
+		{"P3 instance 1 gone", []uint64{1, 2, 3, 4, 5, 6}, []int{0, 1}, []OriginInstance{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newAnchorFixture(t)
 			f.writeAnchor(t, f.released(t))
-			f.unlinkFrames(t, 1, test.frames)
+			for _, n := range test.frames {
+				f.unlink(t, originName(n))
+			}
 			for _, i := range test.seals {
-				f.unlink(t, originSealName(int(i)))
+				f.unlink(t, originSealName(i))
 			}
+			f.sim.Crash()
 			s, err := f.open()
-			if test.lower == nil {
-				if !errors.Is(err, ErrCorrupt) {
-					t.Fatalf("want ErrCorrupt for an unlink that is not whole-instance ascending, got %v", err)
-				}
-				return
-			}
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("crash point refused: %v", err)
 			}
 			assertInstances(t, s.LowerInstances(), test.lower)
 			assertInstances(t, s.Instances(), []OriginInstance{{Index: 2, First: 7, Last: 9}})
 		})
+	}
+}
+
+// TestOriginSourceRefusesOutOfOrderTrim keeps every state the decided order
+// cannot produce fail closed.
+func TestOriginSourceRefusesOutOfOrderTrim(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		frames []uint64
+		seals  []int
+	}{
+		{"seal before its frames", nil, []int{0}},
+		{"next instance before the previous seal", []uint64{1, 2, 3, 4}, nil},
+		{"two partial instances", []uint64{1, 4}, nil},
+		{"upper instance before the lower", []uint64{4, 5, 6}, []int{1}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAnchorFixture(t)
+			f.writeAnchor(t, f.released(t))
+			for _, n := range test.frames {
+				f.unlink(t, originName(n))
+			}
+			for _, i := range test.seals {
+				f.unlink(t, originSealName(i))
+			}
+			if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("want ErrCorrupt, got %v", err)
+			}
+		})
+	}
+	// A remnant frame is still identity-checked.
+	f := newAnchorFixture(t)
+	f.writeAnchor(t, f.released(t))
+	f.unlink(t, originName(1), originName(2))
+	f.write(t, originName(1), originFrame(t, 2))
+	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("misplaced remnant frame accepted: %v", err)
+	}
+}
+
+// copyReleased builds a copy holding frames 1..9 (instances 0:[1-3], 1:[4-6],
+// 2:[7-9]) whose RELEASE of 1..6 sits in the holder's own stream, so the copy
+// holds the anchor but not its basis frame. It returns the anchor and basis.
+func (f *anchorFixture) copyReleased(t *testing.T) (OriginAnchor, []byte) {
+	t.Helper()
+	s := f.mustOpen(t)
+	f.append(t, s, 1, 9)
+	holder := f.stream
+	holder.Origin, holder.Journal = id(0x51), id(0x52)
+	floors := make([]record.CategoryFloor, record.RetentionCategories)
+	for i := range floors {
+		floors[i] = record.CategoryFloor{Category: uint16(i + 1), State: record.FloorNone}
+	}
+	p := record.SourceRelease{Authority: sha256.Sum256([]byte("authority")), Stream: f.stream, Through: 6, Last: f.ref(t, 6), Index: 1, Seal: f.sealHash(t, 1), Checkpoint: anchorCheckpoint, Lease: id(0x31), Floors: floors}
+	basis, ref := foreignRelease(t, holder, p)
+	return OriginAnchor{Index: 2, First: 7, PreviousSeal: f.sealHash(t, 1), LastHash: f.ref(t, 6).SHA256, Basis: AnchorRelease, Ref: ref, Checkpoint: anchorCheckpoint}, basis
+}
+
+// foreignRelease encodes p as frame 2 of the holder stream.
+func foreignRelease(t *testing.T, holder record.OriginStream, p record.SourceRelease) ([]byte, record.NormalRef) {
+	t.Helper()
+	basis, err := record.EncodeNormal(record.NormalRecord{Stream: holder, Sequence: 2, Operation: id(7), Creator: record.Launch{Node: holder.Origin, Incarnation: id(0x53)}, Payload: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := record.NormalReference(basis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return basis, ref
+}
+
+func TestVerifyOriginAnchorReleaseFields(t *testing.T) {
+	f := newAnchorFixture(t)
+	a, basis := f.copyReleased(t)
+	r, err := record.DecodeNormal(basis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.stream
+	other.Origin, other.Journal = id(0x61), id(0x62)
+	for name, edit := range map[string]func(*record.SourceRelease){
+		"stream": func(p *record.SourceRelease) {
+			p.Stream, p.Last.Stream, p.Last.Creator.Node = other, other, other.Origin
+		},
+		// Last keeps frame 6's hash, so only the Through rule can catch it.
+		"through":    func(p *record.SourceRelease) { p.Through, p.Last.Sequence = 5, 5 },
+		"index":      func(p *record.SourceRelease) { p.Index = 0 },
+		"seal":       func(p *record.SourceRelease) { p.Seal[0] ^= 1 },
+		"last hash":  func(p *record.SourceRelease) { p.Last.SHA256[0] ^= 1 },
+		"checkpoint": func(p *record.SourceRelease) { p.Checkpoint[0] ^= 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := r.Payload.(record.SourceRelease)
+			p.Floors = slices.Clone(p.Floors)
+			edit(&p)
+			frame, ref := foreignRelease(t, r.Stream, p)
+			b := a
+			b.Ref = ref
+			if err := VerifyOriginAnchorBasis(b, f.stream, frame); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("mismatched %s accepted: %v", name, err)
+			}
+		})
+	}
+	if err := VerifyOriginAnchorBasis(a, other, basis); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("basis checked against another stream: %v", err)
+	}
+	b := a
+	b.Ref.SHA256[0] ^= 1
+	if err := VerifyOriginAnchorBasis(b, f.stream, basis); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("basis bytes that differ from the anchor ref accepted: %v", err)
+	}
+}
+
+func TestOriginSourceCopyReleaseAnchor(t *testing.T) {
+	for _, lowerRun := range []bool{true, false} {
+		f := newAnchorFixture(t)
+		a, basis := f.copyReleased(t)
+		f.writeAnchor(t, a)
+		if !lowerRun {
+			f.unlinkFrames(t, 1, 6)
+			f.unlink(t, originSealName(0), originSealName(1))
+		}
+		s, err := f.open()
+		if err != nil {
+			t.Fatalf("copy release (lower run %v): %v", lowerRun, err)
+		}
+		assertInstances(t, s.Instances(), []OriginInstance{{Index: 2, First: 7, Last: 9}})
+		if err := VerifyOriginAnchorBasis(s.Anchors()[0], f.stream, basis); err != nil {
+			t.Fatalf("foreign basis: %v", err)
+		}
+	}
+	// With the boundary instance present, the opener alone checks rule 3.
+	for name, edit := range map[string]func(*OriginAnchor){
+		"previous seal": func(a *OriginAnchor) { a.PreviousSeal[0] ^= 1 },
+		"last hash":     func(a *OriginAnchor) { a.LastHash[0] ^= 1 },
+		"first":         func(a *OriginAnchor) { a.First = 8 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAnchorFixture(t)
+			a, _ := f.copyReleased(t)
+			edit(&a)
+			f.writeAnchor(t, a)
+			if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("bad copy anchor accepted: %v", err)
+			}
+		})
+	}
+	// The last-hash check works on a remnant boundary instance too.
+	f := newAnchorFixture(t)
+	a, _ := f.copyReleased(t)
+	a.LastHash[0] ^= 1
+	f.writeAnchor(t, a)
+	f.unlinkFrames(t, 1, 5)
+	f.unlink(t, originSealName(0))
+	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("bad last hash on a remnant accepted: %v", err)
+	}
+}
+
+// TestOriginSourceRefusesBoundaryGap: the lower run must end exactly at
+// First-1 below a RELEASE anchor; here it ends at 3 and the suffix starts at 5,
+// with frame 4 missing and every other check consistent.
+func TestOriginSourceRefusesBoundaryGap(t *testing.T) {
+	f := newAnchorFixture(t)
+	for _, n := range []uint64{1, 2, 3, 5, 6} {
+		f.frames[n] = originFrame(t, n)
+		f.write(t, originName(n), f.frames[n])
+	}
+	sum := sha256.Sum256(bytes.Join([][]byte{f.frames[1], f.frames[2], f.frames[3]}, nil))
+	seal := originSeal{index: 0, first: 1, last: 3, bytes: uint64(len(f.frames[1]) + len(f.frames[2]) + len(f.frames[3])), sha256: sum}
+	f.write(t, originSealName(0), seal.encode())
+	foreign := record.NormalRef{Stream: f.stream, Sequence: 2, Creator: record.Launch{Node: id(0x51), Incarnation: id(0x53)}, Kind: record.NormalSourceReleaseKind}
+	foreign.Stream.Origin, foreign.Stream.Journal = id(0x51), id(0x52)
+	f.writeAnchor(t, OriginAnchor{Index: 1, First: 5, PreviousSeal: sha256.Sum256(seal.encode()), LastHash: sha256.Sum256(originFrame(t, 4)), Basis: AnchorRelease, Ref: foreign, Checkpoint: anchorCheckpoint})
+	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("gap between lower run and RELEASE suffix accepted: %v", err)
+	}
+}
+
+// TestOriginSourceRefusesBadSealLayout reaches two layout checks that other
+// checks would otherwise mask.
+func TestOriginSourceRefusesBadSealLayout(t *testing.T) {
+	// A lower run that starts late must not start at the segment's first
+	// sequence: here seal index 1 claims frames 1..3 with instance 0 absent.
+	f := newAnchorFixture(t)
+	for n := uint64(1); n <= 5; n++ {
+		f.frames[n] = originFrame(t, n)
+		f.write(t, originName(n), f.frames[n])
+	}
+	sum := sha256.Sum256(bytes.Join([][]byte{f.frames[1], f.frames[2], f.frames[3]}, nil))
+	seal := originSeal{index: 1, first: 1, last: 3, bytes: uint64(len(f.frames[1]) + len(f.frames[2]) + len(f.frames[3])), sha256: sum}
+	f.write(t, originSealName(1), seal.encode())
+	foreign := record.NormalRef{Stream: f.stream, Sequence: 2, Creator: record.Launch{Node: id(0x51), Incarnation: id(0x53)}, Kind: record.NormalSourceReleaseKind}
+	foreign.Stream.Origin, foreign.Stream.Journal = id(0x51), id(0x52)
+	f.writeAnchor(t, OriginAnchor{Index: 2, First: 4, PreviousSeal: sha256.Sum256(seal.encode()), LastHash: sha256.Sum256(f.frames[3]), Basis: AnchorRelease, Ref: foreign, Checkpoint: anchorCheckpoint})
+	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("late run starting at the segment start accepted: %v", err)
+	}
+	// A seal above the contiguous top run is a stray, even if no frame count
+	// disagrees.
+	f = newAnchorFixture(t)
+	f.append(t, f.mustOpen(t), 1, 8)
+	stray := originSeal{index: 5, first: 4, last: 6, bytes: 1000}
+	f.write(t, originSealName(5), stray.encode())
+	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("stray seal above the top run accepted: %v", err)
 	}
 }
 
@@ -382,7 +600,10 @@ func TestOriginSourceOpensResyncAnchor(t *testing.T) {
 }
 
 func TestOriginSourceResyncBoundary(t *testing.T) {
-	// A lower run that reaches the suffix start overlaps the suffix.
+	// A lower run that reaches the suffix start overlaps the suffix. The
+	// exact file count also rejects any overlap (the overlapping frames would
+	// be counted twice), so the explicit RESYNC boundary rule is redundant
+	// with it; this case passes through both and does not isolate the rule.
 	f := newAnchorFixture(t)
 	f.writeAnchor(t, f.resynced(t, 4))
 	if _, err := f.open(); !errors.Is(err, ErrCorrupt) {
@@ -434,6 +655,32 @@ func TestVerifyOriginAnchorBasis(t *testing.T) {
 	r.First = 11
 	if err := VerifyOriginAnchorBasis(r, f.stream, frame); err == nil {
 		t.Fatal("resync basis with another suffix start accepted")
+	}
+	r.First = 10
+	r.Checkpoint[0] ^= 1
+	if err := VerifyOriginAnchorBasis(r, f.stream, frame); err == nil {
+		t.Fatal("resync basis with another checkpoint accepted")
+	}
+	// An INCREMENTAL policy never justifies a RESYNC anchor. (The codec already
+	// forbids a checkpoint on INCREMENTAL, so the explicit policy check and the
+	// checkpoint check are equivalent here.)
+	policy.Policy, policy.Checkpoint, policy.Suffix = record.PolicyIncremental, nil, []record.StreamStart{}
+	frame, err = record.EncodeNormal(record.NormalRecord{Stream: seqStream, Sequence: 3, Operation: id(7), Creator: record.Launch{Node: id(0x41), Incarnation: id(0x43)}, Payload: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ref, err = record.NormalReference(frame); err != nil {
+		t.Fatal(err)
+	}
+	r.Checkpoint = anchorCheckpoint
+	if err := VerifyOriginAnchorBasis(r, f.stream, frame); err == nil {
+		t.Fatal("INCREMENTAL policy accepted as a RESYNC basis")
+	}
+	// A RELEASE anchor cannot be justified by a policy, nor RESYNC by a release.
+	rel := r
+	rel.Basis = AnchorRelease
+	if err := VerifyOriginAnchorBasis(rel, f.stream, frame); err == nil {
+		t.Fatal("policy accepted as a RELEASE basis")
 	}
 }
 
@@ -523,5 +770,19 @@ func TestInspectAnchoredOriginSource(t *testing.T) {
 	f.writeAnchor(t, f.resynced(t, 10))
 	if _, err := InspectOriginSource(f.ctx, f.sim, f.stream, f.limit); !errors.Is(err, ErrAnchoredInspection) {
 		t.Fatalf("empty anchored suffix: %v", err)
+	}
+}
+
+// TestInspectOriginSourceSyncsNothing: LOCAL_VERIFY is read-only, including
+// the seal and anchor files plan reads.
+func TestInspectOriginSourceSyncsNothing(t *testing.T) {
+	f := newAnchorFixture(t)
+	f.writeAnchor(t, f.released(t))
+	rec := &syncRecorder{Backend: f.sim, synced: map[string]int{}}
+	if _, err := InspectOriginSource(f.ctx, rec, f.stream, f.limit); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.synced) != 0 {
+		t.Fatalf("inspection synced %v", rec.synced)
 	}
 }

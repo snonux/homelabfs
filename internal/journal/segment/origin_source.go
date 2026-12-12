@@ -75,7 +75,7 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.plan(ctx, layout)
+	p, err := s.plan(ctx, layout, true)
 	if err != nil {
 		return nil, err
 	}

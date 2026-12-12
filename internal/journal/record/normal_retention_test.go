@@ -450,3 +450,40 @@ func TestNormalRefCodec(t *testing.T) {
 	_, err = EncodeNormalRef(ref)
 	requireError(t, err, Corrupt)
 }
+
+// TestRetentionGraphDependencies pins the RC18 clarification: in
+// VerifyNormalGraph, ReplicaPolicy.Previous and SourceRelease.Last are
+// ordinary typed dependencies.
+func TestRetentionGraphDependencies(t *testing.T) {
+	newGraph := func(t *testing.T) (*lifetimeFixture, retentionFixture) {
+		f := newLifetimeFixture(t)
+		r := newRetentionFixture(t)
+		return f, r
+	}
+	t.Run("policy chain resolves", func(t *testing.T) {
+		f, r := newGraph(t)
+		first := f.add(t, r.policy(1, 1, nil, PolicyIncremental, PolicyReasonOperator))
+		f.add(t, r.policy(2, 2, &first, PolicyBaselineRequired, PolicyReasonOperator))
+		if err := f.verify(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("policy omits previous", func(t *testing.T) {
+		f, r := newGraph(t)
+		first := f.add(t, r.policy(1, 1, nil, PolicyIncremental, PolicyReasonOperator))
+		second := f.add(t, r.policy(2, 2, &first, PolicyBaselineRequired, PolicyReasonOperator))
+		f.nodes[second] = RecoveryNode{second, []NormalRef{}}
+		requireMessage(t, f.verify(), "omitted typed dependency")
+	})
+	t.Run("release omits last", func(t *testing.T) {
+		f, r := newGraph(t)
+		release := f.add(t, r.release(9, 5))
+		f.nodes[release] = RecoveryNode{release, []NormalRef{}}
+		requireMessage(t, f.verify(), "omitted typed dependency")
+	})
+	t.Run("release names a frame missing from the graph", func(t *testing.T) {
+		f, r := newGraph(t)
+		f.add(t, r.release(9, 5))
+		requireMessage(t, f.verify(), "incomplete/cyclic graph")
+	})
+}
