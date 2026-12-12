@@ -110,6 +110,7 @@ type grantOptions struct {
 	serial       uint64
 	baseline     *record.Hash
 	dependencies []record.NormalRef
+	cuts         []record.NormalCut // overrides the default cut at the predecessor
 }
 
 func operation(serial uint64) record.UUID {
@@ -145,6 +146,9 @@ func (w *world) grant(o grantOptions) *slot {
 	if o.predecessor != nil {
 		g.Cuts = []record.NormalCut{{Volume: g.Origin.Volume, Selected: *o.predecessor}}
 	}
+	if o.cuts != nil {
+		g.Cuts = o.cuts
+	}
 	s := &slot{w: w, grant: g, sequencer: sequencer, origin: origin, recipient: recipient}
 	var grantRaw []byte
 	s.grantRef, grantRaw = w.add(sequencer, g.Operation, g)
@@ -168,7 +172,18 @@ func (s *slot) choose(outcome uint8, prepared *record.NormalRef) memory.Choice {
 
 func (s *slot) resolve(outcome uint8, accepted record.NormalRef) memory.Result {
 	s.w.t.Helper()
-	s.selectionRef, s.selection = s.w.add(s.sequencer, s.grant.Operation, record.SlotSelection{Grant: s.grantRef, Slot: s.grant.Slot, Predecessor: s.grant.Predecessor, Outcome: outcome, Choice: s.choiceRef, Acceptance: accepted, Volumes: []record.UUID{s.grant.Origin.Volume}})
+	return s.resolveWith(outcome, accepted, nil)
+}
+
+// resolveWith lets a test forge A's selection; O's result value still follows
+// the honest outcome, so only the selection binding differs.
+func (s *slot) resolveWith(outcome uint8, accepted record.NormalRef, tweak func(*record.SlotSelection)) memory.Result {
+	s.w.t.Helper()
+	selection := record.SlotSelection{Grant: s.grantRef, Slot: s.grant.Slot, Predecessor: s.grant.Predecessor, Outcome: outcome, Choice: s.choiceRef, Acceptance: accepted, Volumes: []record.UUID{s.grant.Origin.Volume}}
+	if tweak != nil {
+		tweak(&selection)
+	}
+	s.selectionRef, s.selection = s.w.add(s.sequencer, s.grant.Operation, selection)
 	value := s.grant.Result
 	if outcome == 2 {
 		value = s.grant.NoEffectResult
@@ -359,7 +374,7 @@ func TestCreditExhaustionRefusesBeforeAcceptance(t *testing.T) {
 	}
 }
 
-func TestReleaseRefusedOnDisconnectAndUnverifiedCoverage(t *testing.T) {
+func TestReleaseRefusedOnDisconnect(t *testing.T) {
 	w := newWorld(t)
 	cov := &verifier{}
 	r := recipient(t, w, options{coverage: cov})
@@ -375,6 +390,15 @@ func TestReleaseRefusedOnDisconnectAndUnverifiedCoverage(t *testing.T) {
 	if _, ok := r.Holding(s.grantRef); !ok {
 		t.Fatal("disconnect dropped the holding")
 	}
+}
+
+func TestReleaseRefusedOnUnverifiedCoverage(t *testing.T) {
+	w := newWorld(t)
+	cov := &verifier{}
+	r := recipient(t, w, options{coverage: cov})
+	s := w.grant(grantOptions{})
+	run(t, r, s, 1)
+	used := r.Usage()
 	short := s.coverage(launchC)
 	short.Through, short.Last = s.choiceRef.Sequence, s.choiceRef
 	foreign := s.coverage(launchC)

@@ -124,6 +124,7 @@ type Recipient struct {
 	pending     *holding            // the one reserved, not yet resolved slot
 	last        *record.SelectedRef // last selected slot this M retained
 	transferred map[record.NormalRef]record.Launch
+	handedOff   *record.OrderedSlot // unresolved slot transferred away; stays reserved
 }
 
 // New validates the installed authority and M's role in it.

@@ -46,9 +46,10 @@ func obligation(grant record.NormalRef, phase Phase) string {
 	return fmt.Sprintf("%s/%d", hex.EncodeToString(grant.SHA256[:]), phase)
 }
 
-// emit reserves credits for owned bytes, encodes the acceptance and only then
-// binds the lease to its obligation. Any failure before Accept destroys the
-// unaccepted reservation, so a refused phase leaves no credit or receipt.
+// emit reserves credits for owned bytes, binds the lease to its obligation and
+// only then allocates a stream position and encodes the acceptance. A refused
+// reservation or Accept therefore never burns a position; an encode failure
+// releases the accepted lease, since no receipt for it was emitted.
 func (r *Recipient) emit(h *holding, phase Phase, owned, dependencies uint64, a record.MemoryAcceptance) (Acceptance, *admission.Lease, error) {
 	lease, err := r.budget.Reserve(admission.Request{
 		Peer:   hex.EncodeToString(h.grant.OriginLaunch.Node[:]),
@@ -62,12 +63,16 @@ func (r *Recipient) emit(h *holding, phase Phase, owned, dependencies uint64, a 
 		}
 		return Acceptance{}, nil, err
 	}
-	out, err := r.encode(h, phase, a)
-	if err == nil {
-		err = lease.Accept(obligation(h.grantRef, phase))
-	}
-	if err != nil {
+	key := obligation(h.grantRef, phase)
+	if err := lease.Accept(key); err != nil {
 		_ = lease.Release()
+		return Acceptance{}, nil, err
+	}
+	out, err := r.encode(h, phase, a)
+	if err != nil {
+		if released := r.unemit(lease, key); released != nil {
+			return Acceptance{}, nil, errors.Join(err, released)
+		}
 		return Acceptance{}, nil, err
 	}
 	return out, lease, nil
@@ -110,8 +115,9 @@ func sameResult(a, b record.GrantResult) bool {
 	return a.Code == b.Code && a.AcceptedBytes == b.AcceptedBytes && slices.Equal(a.Objects, b.Objects) && bytes.Equal(a.Data, b.Data)
 }
 
-// checkDurable binds O's authenticated Durable assertion to target: it must
-// name O's stream and a synced prefix through at least target's position.
+// checkDurable binds O's Durable assertion to target: it must name O's stream
+// and a synced prefix through at least target's position. This is structural
+// only; authenticating the assertion is the session's job, not M's.
 func checkDurable(d record.Durable, stream record.OriginStream, target record.NormalRef) error {
 	if d.Stream != stream || d.Last.Stream != stream || d.Last.Sequence != d.Through || d.Through < target.Sequence || (d.Through == target.Sequence && d.Last != target) {
 		return fmt.Errorf("%w: durable assertion does not cover the frame", ErrInvalid)

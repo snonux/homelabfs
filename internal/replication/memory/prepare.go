@@ -98,11 +98,15 @@ func (r *Recipient) checkAuthority(h *holding) error {
 	return nil
 }
 
-// checkOrder allows exactly one outstanding reservation. Serial 1 names the
-// configured baseline; a successor names the slot this M last retained a
+// checkOrder allows exactly one outstanding reservation. A slot handed off
+// before its RESULT stays reserved for its grant, so no rival grant for it is
+// accepted here. Serial 1 names the configured baseline; a successor names the slot this M last retained a
 // RESULT for. Cuts must name that same trusted predecessor: older cuts would
 // need certificates M does not hold.
 func (r *Recipient) checkOrder(g record.NormalGrant) error {
+	if r.handedOff != nil && g.Slot == *r.handedOff {
+		return ErrTransferred
+	}
 	if r.pending != nil {
 		if r.pending.grant.Slot == g.Slot {
 			return ErrConflict

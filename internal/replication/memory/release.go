@@ -52,7 +52,8 @@ func (r *Recipient) checkCoverage(h *holding, c record.SourceCoverage) error {
 
 // Transfer retires an obligation in any phase after a protected handoff to
 // another admitted node that is neither this M nor the origin. Later phases
-// for the grant are then refused here with ErrTransferred.
+// for the grant, and any other grant for an unresolved transferred slot, are
+// then refused here with ErrTransferred.
 func (r *Recipient) Transfer(grant record.NormalRef, to record.Launch, evidence []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -76,9 +77,21 @@ func (r *Recipient) Transfer(grant record.NormalRef, to record.Launch, evidence 
 	delete(r.held, grant)
 	r.transferred[grant] = to
 	if r.pending == h {
-		r.pending = nil
+		// The slot stays reserved for its handed-off grant: M never learns its
+		// selection, so neither a rival grant nor a successor is accepted.
+		slot := h.grant.Slot
+		r.pending, r.handedOff = nil, &slot
 	}
 	return nil
+}
+
+// unemit releases a lease accepted for a receipt that was never emitted:
+// no peer can hold that acceptance, so no retention obligation exists.
+func (r *Recipient) unemit(lease *admission.Lease, key string) error {
+	evidence := "unemitted:" + key
+	r.gate.permit(key, evidence)
+	defer r.gate.revoke(key)
+	return lease.ReleaseAccepted(evidence)
 }
 
 // retire releases every accepted lease through the gate. On failure the
@@ -100,7 +113,8 @@ func (r *Recipient) retire(h *holding, evidence string) error {
 
 // gate is the admission Policy of M's private Memory budget. It authorizes
 // only a release the Recipient itself permitted after verifying coverage or
-// transfer, so no other caller of the lease can release an obligation.
+// transfer, or for a receipt it never emitted, so no other caller of the lease
+// can release an obligation.
 type gate struct {
 	mu      sync.Mutex
 	permits map[string]string

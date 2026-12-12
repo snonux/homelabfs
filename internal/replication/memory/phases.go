@@ -9,7 +9,8 @@ import (
 )
 
 // Choice is ORIGIN_COMMIT (or a durable DECLINE) as M receives it: O's exact
-// OriginChoice frame and O's authenticated durable-prefix assertion.
+// OriginChoice frame and O's durable-prefix assertion. M checks the assertion
+// structurally only; the caller's session must have authenticated it.
 type Choice struct {
 	Grant   record.NormalRef
 	Choice  []byte
@@ -17,7 +18,8 @@ type Choice struct {
 }
 
 // Result is RESULT_PROTECTED as M receives it: O's exact NormalResult frame,
-// A's SlotSelection certificate it names, and O's durable assertion.
+// A's SlotSelection certificate it names, and O's durable assertion, which M
+// checks structurally only (the caller's session authenticates it).
 type Result struct {
 	Grant             record.NormalRef
 	Result, Selection []byte
