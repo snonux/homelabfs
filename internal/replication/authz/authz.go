@@ -6,7 +6,9 @@
 //
 // Each node has exactly one expected incarnation, and it is only ever
 // installed explicitly: A and B by the installed authority, every other node in
-// S by ExpectIncarnation (called by node wiring, R11, or recovery, R19). Arrival
+// S by ExpectIncarnation (called by node wiring, R11, or recovery, R19). An
+// optional durable promise floor (RC07, SetPromiseFloor) closes an authority
+// below it for every launch, after any ExpectIncarnation. Arrival
 // order never installs or replaces one. Any other incarnation is stale or not
 // yet installed: it cannot negotiate and every frame naming it is rejected.
 // Each session binds both live incarnations at negotiation. Readiness belongs to
@@ -66,6 +68,8 @@ type Authorizer struct {
 	// expected holds the installed incarnation of each node in S other than
 	// A, B and the local node; at most one entry per node in S.
 	expected map[fsapi.UUID]fsapi.UUID
+	// floor is the durable promise floor (RC07), or nil before RC07 wiring.
+	floor PromiseFloor
 }
 
 var _ interface {
@@ -100,6 +104,9 @@ func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.closedLocked(auth); err != nil {
+		return err
+	}
 	a.auth = &installed{auth, h}
 	a.sessions = map[fsapi.UUID]*binding{}
 	for node := range a.expected {
@@ -130,6 +137,9 @@ func (a *Authorizer) ExpectIncarnation(l record.Launch) error {
 		return fmt.Errorf("no installed normal authority")
 	}
 	auth := a.auth.authority
+	if err := a.closedLocked(auth); err != nil {
+		return err
+	}
 	if !l.Incarnation.Valid() || !slices.Contains(auth.Admitted, l.Node) || l.Node == auth.Sequencer.Node || l.Node == auth.OwnerPartner.Node || l.Node == a.local.Node {
 		return fmt.Errorf("incarnation expectation outside this authorizer's scope")
 	}
@@ -162,9 +172,10 @@ func (a *Authorizer) expectedLocked(node fsapi.UUID) (record.Launch, bool) {
 	return record.Launch{Node: node, Incarnation: inc}, ok
 }
 
-// admitted is permitted() restricted to the installed expected incarnation.
+// admitted is permitted() restricted to the installed expected incarnation
+// of an authority the promise floor has not closed.
 func (a *Authorizer) admitted(l record.Launch) Role {
-	if want, ok := a.expectedLocked(l.Node); !ok || want != l {
+	if want, ok := a.expectedLocked(l.Node); !ok || want != l || a.closedLocked(a.auth.authority) != nil {
 		return 0
 	}
 	return permitted(a.auth, l)
@@ -214,7 +225,7 @@ func memoryFor(in *installed, o record.Launch) record.Launch {
 // installed authority nothing is offered.
 func (a *Authorizer) Advertise() ([]byte, error) {
 	a.mu.Lock()
-	ok := a.auth != nil
+	ok := a.auth != nil && a.closedLocked(a.auth.authority) == nil
 	a.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("no installed normal authority")
