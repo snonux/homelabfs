@@ -1,0 +1,269 @@
+// Package origin implements the origin (O) side of one normal3 ordinary
+// operation for a remote origin (O != A, so the memory recipient M is A):
+// submit the immutable claim to A, independently check A's grant, durably
+// stage the grant fragment while sending it to M, choose COMMIT only after a
+// matching PREPARED_ACCEPT (or DECLINE when cancelled first), durably record
+// the selected result and reply only after a verified PUBLISHED.
+//
+// It is a pre-integration state machine: no Endpoint, fsservice or daemon
+// drives it yet. Durable bytes go through the Source interface and peer
+// messages through Peer; both are supplied by the caller. A sync error or
+// timeout is uncertain: the operation and the whole origin are gated and
+// nothing is retried or reversed. No timer, cancelled wait or lost message
+// ever chooses for the origin.
+package origin
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+var (
+	// ErrRefused rejects a message or request without changing any state.
+	ErrRefused = errors.New("origin: refused")
+	// ErrUncertain reports a sync error/timeout whose durable outcome is unknown.
+	ErrUncertain = errors.New("origin: durable outcome uncertain")
+	// ErrBlocked reports that the origin gates new work after an uncertain
+	// sync or a revocation; only recovery can reopen it.
+	ErrBlocked = errors.New("origin: gated")
+	// ErrIDConflict reports a changed claim under an existing operation ID.
+	ErrIDConflict = errors.New("origin: operation ID conflict")
+	// ErrUnknown reports an operation this origin never admitted.
+	ErrUnknown = errors.New("origin: unknown operation")
+	// ErrCommitted reports a cancel after durable COMMIT: it only detaches.
+	ErrCommitted = errors.New("origin: already committed")
+)
+
+// Source is the origin's durable journal. Append returns only after the frame
+// and its whole contiguous prefix are synced; any error is uncertain.
+// *segment.OriginSource satisfies it.
+type Source interface {
+	Append(ctx context.Context, frame []byte) (record.NormalRef, error)
+}
+
+// Peer sends on the authenticated current session. Data carries exact
+// HFSNREC frames, Control HFSNCTL bodies. A send error loses no durable state.
+// Implementations must not call back into the Origin synchronously.
+type Peer interface {
+	Data(ctx context.Context, to record.Launch, frame []byte) error
+	Control(ctx context.Context, to record.Launch, c record.NormalControl) error
+}
+
+// Config binds one origin lifetime to the installed authority and its stream.
+type Config struct {
+	Authority record.NormalAuthority
+	Stream    record.OriginStream
+	Launch    record.Launch
+	Session   record.UUID
+	Next      uint64 // next free local sequence of Stream in Source
+	Source    Source
+	Peer      Peer
+	Now       func() record.Time
+}
+
+// State is one operation's origin-side phase.
+type State uint8
+
+const (
+	// Submitted means REQUEST was issued and no grant has been staged.
+	Submitted State = iota + 1
+	// Cancelled means cancelled before any grant; a later grant is DECLINEd.
+	Cancelled
+	// Staged means the grant fragment is durable and no choice is made.
+	Staged
+	// Committed means a durable COMMIT exists.
+	Committed
+	// Declined means a durable DECLINE exists.
+	Declined
+	// Resulted means the selected result is durable on O.
+	Resulted
+	// Replied means PUBLISHED, the durable result and RESULT_ACCEPT agree.
+	Replied
+	// Uncertain means a sync failed; only recovery resolves it.
+	Uncertain
+)
+
+// Status is the observable state of one operation. Result is present only
+// once Replied; NoEffect marks a NO_EFFECT selection.
+type Status struct {
+	State    State
+	Grant    *record.NormalRef
+	Result   *record.GrantResult
+	NoEffect bool
+}
+
+// Origin is one origin's state machine. Handlers serialize on one mutex, which
+// also keeps the local stream contiguous.
+type Origin struct {
+	mu      sync.Mutex
+	cfg     Config
+	hash    record.Hash
+	m       record.Launch
+	next    uint64
+	ops     map[record.UUID]*operation
+	grants  map[record.NormalRef]*operation
+	blocked error
+}
+
+// New checks the configuration. The owner-origin case (O = A, M = B) is
+// refused: it needs the sequencer's shared stream allocator (R10 wiring).
+func New(cfg Config) (*Origin, error) {
+	a := cfg.Authority
+	switch {
+	case cfg.Source == nil || cfg.Peer == nil || cfg.Next == 0:
+		return nil, fmt.Errorf("%w: incomplete origin config", ErrRefused)
+	case cfg.Launch.Node != cfg.Stream.Origin || cfg.Stream.Cluster != a.Cluster || !admitted(a, cfg.Launch.Node):
+		return nil, fmt.Errorf("%w: origin not admitted for stream", ErrRefused)
+	case cfg.Launch.Node == a.Sequencer.Node:
+		return nil, fmt.Errorf("%w: owner-origin (O = A) is not implemented", ErrRefused)
+	}
+	h, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRefused, err)
+	}
+	if cfg.Now == nil {
+		cfg.Now = func() record.Time {
+			now := time.Now()
+			return record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}
+		}
+	}
+	return &Origin{cfg: cfg, hash: h, m: a.Sequencer, next: cfg.Next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}, nil
+}
+
+func admitted(a record.NormalAuthority, node record.UUID) bool {
+	for _, n := range a.Admitted {
+		if n == node {
+			return true
+		}
+	}
+	return false
+}
+
+// Submit admits one immutable claim and sends REQUEST to A. A retry with the
+// identical claim returns the existing status (the original result once
+// replied) without a second submission; a changed claim is ErrIDConflict.
+func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
+	canon, err := o.canonical(req)
+	if err != nil {
+		return Status{}, err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op, ok := o.ops[req.Operation]
+	if ok && !bytes.Equal(op.request, canon) {
+		return Status{}, ErrIDConflict
+	}
+	if ok && (op.sent || op.state != Submitted) {
+		return op.status(), nil
+	}
+	if o.blocked != nil {
+		return Status{}, o.blocked
+	}
+	if !ok {
+		op = &operation{id: req.Operation, request: canon, state: Submitted, done: make(chan struct{})}
+		o.ops[req.Operation] = op
+	}
+	// The op is registered before sending: a REQUEST lost after delivery
+	// still lets its grant be checked and resolved.
+	if err := o.cfg.Peer.Control(ctx, o.cfg.Authority.Sequencer, o.control(o.cfg.Authority.Sequencer, req)); err != nil {
+		return op.status(), err
+	}
+	op.sent = true
+	return op.status(), nil
+}
+
+// Cancel requests DECLINE, which is possible only before COMMIT. Before any
+// grant it withdraws the request at A and DECLINEs any grant that still
+// arrives. After COMMIT it changes nothing and returns ErrCommitted.
+func (o *Origin) Cancel(ctx context.Context, id record.UUID) (Status, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op := o.ops[id]
+	if op == nil {
+		return Status{}, ErrUnknown
+	}
+	switch op.state {
+	case Submitted:
+		op.cancelled, op.state = true, Cancelled
+		a := o.cfg.Authority.Sequencer
+		return op.status(), o.cfg.Peer.Control(ctx, a, o.control(a, record.Cancel{Operation: id}))
+	case Cancelled, Declined:
+		return op.status(), nil
+	case Staged:
+		if o.blocked != nil {
+			return op.status(), o.blocked
+		}
+		op.cancelled = true
+		err := o.choose(ctx, op, choiceDecline, nil)
+		return op.status(), err
+	case Uncertain:
+		return op.status(), ErrUncertain
+	default:
+		return op.status(), ErrCommitted
+	}
+}
+
+// Status reports one operation's state.
+func (o *Origin) Status(id record.UUID) (Status, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op := o.ops[id]
+	if op == nil {
+		return Status{}, false
+	}
+	return op.status(), true
+}
+
+// Wait blocks until the operation is Replied or Uncertain. Cancelling ctx only
+// detaches the waiter; it never changes the operation.
+func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
+	o.mu.Lock()
+	op := o.ops[id]
+	o.mu.Unlock()
+	if op == nil {
+		return Status{}, ErrUnknown
+	}
+	select {
+	case <-op.done:
+	case <-ctx.Done():
+		return Status{}, ctx.Err()
+	}
+	st, _ := o.Status(id)
+	if st.State == Uncertain {
+		return st, ErrUncertain
+	}
+	return st, nil
+}
+
+// Revoke records a known loss of authority or session eligibility. Every
+// later submission, choice and reply is gated; durable state is kept.
+func (o *Origin) Revoke(reason error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.blocked == nil {
+		o.blocked = fmt.Errorf("%w: %v", ErrBlocked, reason)
+	}
+}
+
+func (o *Origin) control(to record.Launch, payload any) record.NormalControl {
+	return record.NormalControl{Header: record.ControlHeader{Authority: o.hash, Closure: o.cfg.Authority.Closure, Sender: o.cfg.Launch, Receiver: to, Session: o.cfg.Session}, Payload: payload}
+}
+
+// canonical returns the exact REQUEST body bytes that identify a claim. Both
+// the submitted request and the request part of a grant are compared this way.
+func (o *Origin) canonical(req record.Request) ([]byte, error) {
+	if req.Origin != o.cfg.Stream {
+		return nil, fmt.Errorf("%w: request for another origin stream", ErrRefused)
+	}
+	b, err := record.EncodeControl(o.control(o.m, req))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRefused, err)
+	}
+	return b, nil
+}
