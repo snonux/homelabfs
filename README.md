@@ -154,6 +154,8 @@ Last updated 2026-12-12.
   and what a reopen does with a ledger above the bound (Go tests), and
   corrected the docs' "zq3-r28 held 70 family rows over a whole run": the
   source (8r4) counted 70 rows in one ledger copy after R28-1's T6 block.
+  Task my4 added the live-mode twin of that order test (`LiveFamilies`
+  set): a live-only reorder of `ticketCapacity` now fails a test too.
 - **Guest clock** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   the slow guest jiffies of the periodic test kernel (zq3-r30: 68% of

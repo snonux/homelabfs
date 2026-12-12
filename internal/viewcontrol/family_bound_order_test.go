@@ -26,8 +26,14 @@ func (r *rig) releaseState(id string) string {
 // VIEW_RELEASE, whose control family is one more.
 func releaseAtBound(t *testing.T, filled int) (r *rig, lease *guestbridge.ViewLease, before, credit string, err error) {
 	r = newRig(t)
+	return releaseAtBoundOn(t, r, r.fillFamilies, filled)
+}
+
+// releaseAtBoundOn is releaseAtBound on a given rig, whose fill adds the
+// filled rows of domain 0 (legacy or live rows).
+func releaseAtBoundOn(t *testing.T, r *rig, fill func(i, n int), filled int) (_ *rig, lease *guestbridge.ViewLease, before, credit string, err error) {
 	_, description := r.create(0, "release-bound", false)
-	r.fillFamilies(0, filled)
+	fill(0, filled)
 	_, granted := r.acquire(0, page(description, 0), "READ")
 	if granted.Status != "GRANTED" || granted.Lease == nil {
 		t.Fatalf("lease below the bound: %+v", granted)
@@ -65,6 +71,36 @@ func TestFamilyBoundBeforeTicketCapacity(t *testing.T) {
 	}
 	if got := r.releaseState(lease.ID); got == credit {
 		t.Fatalf("admitted release left the release credit as it was: %s", got)
+	}
+}
+
+// TestLiveFamilyBoundBeforeTicketCapacity is the live-mode twin (task my4):
+// with Bounds.LiveFamilies set, liveNewFamily refuses the VIEW_RELEASE
+// whose control family would be row L + 2 before ticketCapacity runs, so
+// the lease's release credit stays unbound and the ledger is unchanged. The
+// filled rows name processes that have not exited, so the sweep drops
+// nothing. Negative: one row fewer and the same release is admitted and
+// spends the credit.
+func TestLiveFamilyBoundBeforeTicketCapacity(t *testing.T) {
+	r := newLiveRig(t, liveL)
+	r, lease, before, credit, err := releaseAtBoundOn(t, r, r.fillLiveFamilies, liveL)
+	if !errors.Is(err, ErrFamilyBound) {
+		t.Fatalf("live VIEW_RELEASE with row %d: %v, want ErrFamilyBound", liveL+2, err)
+	}
+	if after := r.ledgerShape(); after != before {
+		t.Fatalf("refused live release changed the ledger: %s, was %s", after, before)
+	}
+	if got := r.releaseState(lease.ID); got != credit {
+		t.Fatalf("refused live release touched the release credit: %s, was %s", got, credit)
+	}
+
+	r = newLiveRig(t, liveL)
+	r, lease, _, credit, err = releaseAtBoundOn(t, r, r.fillLiveFamilies, liveL-1)
+	if err != nil {
+		t.Fatalf("live VIEW_RELEASE with row %d: %v, want admitted", liveL+1, err)
+	}
+	if got := r.releaseState(lease.ID); got == credit {
+		t.Fatalf("admitted live release left the release credit as it was: %s", got)
 	}
 }
 
