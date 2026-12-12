@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -251,7 +252,8 @@ func TestOriginTornReleaseMovesEvidenceAndContinuesStream(t *testing.T) {
 	if _, err := OpenOriginSource(ctx, sim, stream, Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	// A repeated release after completion is idempotent and keeps the evidence.
+	// Once the stream has continued past n, a repeated release is refused (frame
+	// n is now complete) and the evidence stays unchanged.
 	if _, err := ReleaseOriginTornTail(ctx, sim, stream, TornRelease{Sealed: sealed, Authorize: allowRelease}); err == nil {
 		t.Fatal("release after the stream continued past n accepted")
 	}
@@ -319,15 +321,24 @@ func TestClassifyTornTailUsesAnyDurableAssertion(t *testing.T) {
 
 func commitFrame(t *testing.T, stream record.OriginStream, n uint64) []byte {
 	t.Helper()
+	return choiceFrame(t, stream, n, originChoiceCommit)
+}
+
+// choiceFrame is a validly encoded OriginChoice; its refs need not resolve.
+func choiceFrame(t *testing.T, stream record.OriginStream, n uint64, choice uint8) []byte {
+	t.Helper()
 	r := originFixture()
 	r.Sequence = n
 	grant := record.NormalRef{Stream: stream, Sequence: 1, Kind: record.NormalGrantKind, Creator: r.Creator}
 	sequencer := record.Launch{Node: id(20), Incarnation: id(21)}
 	other := stream
 	other.Origin, other.Journal = sequencer.Node, id(22)
-	prepared := record.NormalRef{Stream: other, Sequence: 1, Kind: record.NormalAcceptanceKind, Creator: sequencer}
 	fragment := record.NormalRef{Stream: stream, Sequence: 1, Kind: record.NormalFragmentKind, Creator: r.Creator}
-	r.Payload = record.OriginChoice{Grant: grant, Slot: record.OrderedSlot{Sequencer: r.Creator, Serial: 1}, Choice: 1, Prepared: &prepared, Fragment: []record.NormalRef{fragment}}
+	c := record.OriginChoice{Grant: grant, Slot: record.OrderedSlot{Sequencer: r.Creator, Serial: 1}, Choice: choice, Fragment: []record.NormalRef{fragment}}
+	if choice == originChoiceCommit {
+		c.Prepared = &record.NormalRef{Stream: other, Sequence: 1, Kind: record.NormalAcceptanceKind, Creator: sequencer}
+	}
+	r.Payload = c
 	b, err := record.EncodeNormal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -449,6 +460,284 @@ func (b readOnlyBackend) Unlink(_ context.Context, name string) error {
 func TestOriginInspectIsReadOnly(t *testing.T) {
 	sim, stream, _ := tornFixture(t, 2)
 	if _, err := InspectOriginSource(context.Background(), readOnlyBackend{sim, t}, stream, OriginLimits{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// releasedFixture releases the torn frame 2 and crashes, so a retry takes the
+// already-released path.
+func releasedFixture(t *testing.T) (*vfs.Simulator, record.OriginStream, record.TornTail, []byte) {
+	t.Helper()
+	sim, stream, partial := tornFixture(t, 1)
+	sealed := sealedTorn(stream, 2, partial)
+	if _, err := ReleaseOriginTornTail(context.Background(), sim, stream, TornRelease{Sealed: sealed, Authorize: allowRelease}); err != nil {
+		t.Fatal(err)
+	}
+	sim.Crash()
+	return sim, stream, sealed, partial
+}
+
+func TestOriginTornReleaseRetryVerifiesReleasedEvidence(t *testing.T) {
+	ctx := context.Background()
+	flipped := func(b []byte) []byte { c := append([]byte(nil), b...); c[len(c)-1] ^= 1; return c }
+	cases := map[string]func(*testing.T, Backend, string, []byte){
+		"same length other bytes": func(t *testing.T, b Backend, name string, p []byte) { writeRaw(t, b, name, flipped(p)) },
+		"other length":            func(t *testing.T, b Backend, name string, p []byte) { writeRaw(t, b, name, append(p, 0)) },
+		"public mode": func(t *testing.T, b Backend, name string, p []byte) {
+			if err := b.Unlink(ctx, name); err != nil {
+				t.Fatal(err)
+			}
+			writeRawMode(t, b, name, p, 0o644)
+		},
+	}
+	for name, tamper := range cases {
+		t.Run(name, func(t *testing.T) {
+			sim, stream, sealed, partial := releasedFixture(t)
+			tamper(t, sim, TornEvidencePath(sealed), partial)
+			called := false
+			authorize := func(context.Context, record.TornTail) error { called = true; return nil }
+			if _, err := ReleaseOriginTornTail(ctx, sim, stream, TornRelease{Sealed: sealed, Authorize: authorize}); !errors.Is(err, ErrTornRefused) {
+				t.Fatalf("tampered evidence accepted on retry: %v", err)
+			}
+			if called {
+				t.Fatal("callback consulted before released evidence matched")
+			}
+		})
+	}
+	sim, stream, sealed, partial := releasedFixture(t)
+	if _, err := ReleaseOriginTornTail(ctx, sim, stream, TornRelease{Sealed: sealed, Authorize: allowRelease}); err != nil {
+		t.Fatal("untampered retry refused:", err)
+	}
+	assertFrameBytes(t, sim, TornEvidencePath(sealed), partial)
+}
+
+func TestOriginInspectShortFinalFileWithoutMagicIsCorrupt(t *testing.T) {
+	ctx := context.Background()
+	for _, data := range [][]byte{[]byte("X"), []byte("HFSNREX"), []byte("HFSNOBJ\x00\x00\x03"), bytes.Repeat([]byte{0}, 23)} {
+		sim, stream, _ := tornFixture(t, 1)
+		writeRaw(t, sim, OriginDirectory(stream)+"/"+originName(2), data)
+		if got, err := InspectOriginSource(ctx, sim, stream, OriginLimits{}); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("%q classified %+v, %v", data, got, err)
+		}
+	}
+}
+
+func TestOriginInspectFinalDeclineIsNotCommit(t *testing.T) {
+	ctx := context.Background()
+	sim, stream, _ := tornFixture(t, 1)
+	decline := choiceFrame(t, stream, 2, originChoiceDecline)
+	writeRaw(t, sim, OriginDirectory(stream)+"/"+originName(2), decline)
+	got, err := InspectOriginSource(ctx, sim, stream, OriginLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := record.NormalReference(decline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Torn != nil || got.VerifiedThrough != 2 || got.Last == nil || *got.Last != ref || got.FinalCommit != nil {
+		t.Fatalf("final DECLINE: %+v", got)
+	}
+}
+
+// rollingTornFixture appends frames 1..4 into two-frame instances; frame 5
+// then rolls instance 1 into a seal before its append fails as fail directs.
+func rollingTornFixture(t *testing.T, fail Backend) (*vfs.Simulator, record.OriginStream, OriginLimits) {
+	t.Helper()
+	ctx := context.Background()
+	sim, err := vfs.NewSimulator(vfs.Config{DataLoss: vfs.Keep, NamespaceLoss: vfs.Keep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := originFixture().Stream
+	mkdirOrigin(t, sim, stream)
+	limits := OriginLimits{Instance: Limits{Segments: 2}}
+	var b Backend = sim
+	arm := func() {}
+	switch f := fail.(type) {
+	case *shortNamed:
+		f.Backend, b, arm = sim, f, func() { f.name = originName(5) }
+	case *failExclusive:
+		f.Backend, b, arm = sim, f, func() { f.name = originName(5) }
+	}
+	s, err := OpenRollingOriginSource(ctx, b, stream, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := uint64(1); n <= 4; n++ {
+		if _, err := s.Append(ctx, tornFrame(t, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arm()
+	if _, err := s.Append(ctx, tornFrame(t, 5)); err == nil {
+		t.Fatal("armed append succeeded")
+	}
+	sim.Crash()
+	return sim, stream, limits
+}
+
+func TestOriginTornRollingInstances(t *testing.T) {
+	ctx := context.Background()
+	sim, stream, limits := rollingTornFixture(t, &shortNamed{})
+	got, err := InspectOriginSource(ctx, sim, stream, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := tornFrame(t, 5)
+	want := sealedTorn(stream, 5, full[:len(full)/2])
+	if got.VerifiedThrough != 4 || got.Torn == nil || *got.Torn != want {
+		t.Fatalf("rolling inspection %+v", got)
+	}
+	s, err := ReleaseOriginTornTail(ctx, sim, stream, TornRelease{Limits: limits, Sealed: want, Authorize: allowRelease})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst := s.Instances(); len(inst) != 2 || !inst[0].Sealed || !inst[1].Sealed || inst[1].Last != 4 {
+		t.Fatalf("instances after release %+v", inst)
+	}
+	if _, err := s.Append(ctx, full); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOriginTornPartialFrameInsideSealedInstanceIsCorrupt(t *testing.T) {
+	ctx := context.Background()
+	sim, stream, limits := rollingTornFixture(t, &failExclusive{})
+	if got, err := InspectOriginSource(ctx, sim, stream, limits); err != nil || got.Torn != nil || got.VerifiedThrough != 4 {
+		t.Fatalf("sealed prefix without frame 5: %+v %v", got, err)
+	}
+	full := tornFrame(t, 4)
+	writeRaw(t, sim, OriginDirectory(stream)+"/"+originName(4), full[:len(full)/2])
+	if got, err := InspectOriginSource(ctx, sim, stream, limits); !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "inside a sealed instance") {
+		t.Fatalf("partial sealed frame classified %+v, %v", got, err)
+	}
+}
+
+// failExclusive refuses the exclusive creation of one named file.
+type failExclusive struct {
+	Backend
+	name string
+}
+
+func (b *failExclusive) Open(ctx context.Context, name string, flags int, mode fs.FileMode) (vfs.File, error) {
+	if b.name != "" && strings.HasSuffix(name, "/"+b.name) && flags&os.O_EXCL != 0 {
+		return nil, errors.New("injected create failure")
+	}
+	return b.Backend.Open(ctx, name, flags, mode)
+}
+
+// shortNamed writes only half of the bytes of one named file.
+type shortNamed struct {
+	Backend
+	name string
+}
+
+type shortNamedFile struct{ vfs.File }
+
+func (b *shortNamed) Open(ctx context.Context, name string, flags int, mode fs.FileMode) (vfs.File, error) {
+	f, err := b.Backend.Open(ctx, name, flags, mode)
+	if err != nil || b.name == "" || !strings.HasSuffix(name, "/"+b.name) {
+		return f, err
+	}
+	return shortNamedFile{f}, nil
+}
+
+func (f shortNamedFile) WriteAt(ctx context.Context, data []byte, offset int64) (int, error) {
+	return f.File.WriteAt(ctx, data[:len(data)/2], offset)
+}
+
+// recordingBackend logs every storage-changing call and file sync in order.
+type recordingBackend struct {
+	Backend
+	log *[]string
+}
+
+type recordingFile struct {
+	vfs.File
+	name string
+	log  *[]string
+}
+
+func (b recordingBackend) Open(ctx context.Context, name string, flags int, mode fs.FileMode) (vfs.File, error) {
+	f, err := b.Backend.Open(ctx, name, flags, mode)
+	if err != nil || flags&(os.O_WRONLY|os.O_RDWR) == 0 {
+		return f, err
+	}
+	return recordingFile{File: f, name: name, log: b.log}, nil
+}
+func (f recordingFile) Sync(ctx context.Context) error {
+	*f.log = append(*f.log, "fsync "+f.name)
+	return f.File.Sync(ctx)
+}
+func (b recordingBackend) Mkdir(ctx context.Context, name string, mode fs.FileMode) error {
+	*b.log = append(*b.log, fmt.Sprintf("mkdir %s %04o", name, mode))
+	return b.Backend.Mkdir(ctx, name, mode)
+}
+func (b recordingBackend) SyncDir(ctx context.Context, name string) error {
+	*b.log = append(*b.log, "syncdir "+name)
+	return b.Backend.SyncDir(ctx, name)
+}
+func (b recordingBackend) Rename(ctx context.Context, from, to string) error {
+	*b.log = append(*b.log, "rename "+from+" "+to)
+	return b.Backend.Rename(ctx, from, to)
+}
+
+// The R17 release order: each missing evidence directory 0700 then its parent
+// fsync, the partial file fsync, the rename, then evidence and stream dirs.
+func TestOriginTornReleaseDurabilityOrder(t *testing.T) {
+	ctx := context.Background()
+	sim, stream, partial := tornFixture(t, 1)
+	sealed := sealedTorn(stream, 2, partial)
+	var log []string
+	if _, err := ReleaseOriginTornTail(ctx, recordingBackend{sim, &log}, stream, TornRelease{Sealed: sealed, Authorize: allowRelease}); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	parent := "origin-v3"
+	for _, part := range strings.Split(strings.TrimPrefix(TornEvidenceDirectory(stream), "origin-v3/"), "/") {
+		next := parent + "/" + part
+		want = append(want, "mkdir "+next+" 0700", "syncdir "+parent)
+		parent = next
+	}
+	source := OriginDirectory(stream) + "/" + originName(2)
+	want = append(want, "fsync "+source, "rename "+source+" "+TornEvidencePath(sealed),
+		"syncdir "+TornEvidenceDirectory(stream), "syncdir "+OriginDirectory(stream))
+	if len(log) < len(want) || strings.Join(log[:len(want)], "\n") != strings.Join(want, "\n") {
+		t.Fatalf("release order:\n%s\nwant prefix:\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
+	}
+	for _, op := range log[len(want):] {
+		if strings.HasPrefix(op, "mkdir ") || strings.HasPrefix(op, "rename ") {
+			t.Fatalf("change after the release steps: %s", op)
+		}
+	}
+}
+
+func TestOriginTornReleaseRefusesPublicEvidenceDirectory(t *testing.T) {
+	ctx := context.Background()
+	sim, stream, partial := tornFixture(t, 1)
+	dir := TornEvidenceDirectory(stream)
+	mkdirAll(t, sim, dir[:strings.LastIndex(dir, "/")])
+	if err := sim.Mkdir(ctx, dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReleaseOriginTornTail(ctx, sim, stream, TornRelease{Sealed: sealedTorn(stream, 2, partial), Authorize: allowRelease}); !errors.Is(err, ErrTornRefused) {
+		t.Fatalf("public evidence directory used: %v", err)
+	}
+	assertFrameBytes(t, sim, OriginDirectory(stream)+"/"+originName(2), partial)
+}
+
+func writeRawMode(t *testing.T, b Backend, name string, data []byte, mode fs.FileMode) {
+	t.Helper()
+	ctx := context.Background()
+	f, err := b.Open(ctx, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(ctx, data, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Sync(ctx), f.Close(), b.SyncDir(ctx, name[:strings.LastIndex(name, "/")])); err != nil {
 		t.Fatal(err)
 	}
 }

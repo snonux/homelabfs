@@ -22,6 +22,12 @@ import (
 // sealed evidence.
 var ErrTornRefused = errors.New("origin torn tail release refused")
 
+// OriginChoice values (record.OriginChoice.Choice).
+const (
+	originChoiceCommit  uint8 = 1
+	originChoiceDecline uint8 = 2
+)
+
 // OriginInspection is the read-only LOCAL_VERIFY view of one origin stream
 // (docs/spec/Takeover.md, R17 addendum): the verified prefix 1..VerifiedThrough
 // and, when the final file is a provably partial frame, its torn evidence.
@@ -42,7 +48,8 @@ type OriginInspection struct {
 // InspectOriginSource verifies an origin stream read-only and classifies its
 // final file. It never syncs, renames, truncates or deletes. A partial frame
 // is torn only as the last file beyond every instance seal; a partial interior
-// frame or a complete final frame that fails to decode is ErrCorrupt.
+// or sealed frame, or a complete final frame that fails to decode, is
+// ErrCorrupt.
 func InspectOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits) (OriginInspection, error) {
 	var out OriginInspection
 	limit, err := limit.normalize()
@@ -59,10 +66,15 @@ func InspectOriginSource(ctx context.Context, backend Backend, stream record.Ori
 		return out, err
 	}
 	verified := frames
-	if frames > 0 && (len(seals) == 0 || seals[len(seals)-1].last < frames) {
+	if frames > 0 {
 		torn, err := s.classifyFinal(ctx, frames)
 		if err != nil {
 			return out, err
+		}
+		// A seal is written only after its frames are durable, so a partial
+		// frame it covers is corruption, never a torn write.
+		if torn != nil && len(seals) > 0 && seals[len(seals)-1].last >= frames {
+			return out, fmt.Errorf("origin source partial frame %d inside a sealed instance: %w", frames, ErrCorrupt)
 		}
 		if torn != nil {
 			out.Torn, verified = torn, frames-1
@@ -122,7 +134,7 @@ func (s *OriginSource) describeLast(ctx context.Context, n uint64, out *OriginIn
 		return err
 	}
 	out.Last = &ref
-	if c, ok := r.Payload.(record.OriginChoice); ok && c.Choice == 1 {
+	if c, ok := r.Payload.(record.OriginChoice); ok && c.Choice == originChoiceCommit {
 		out.FinalCommit = &ref
 	}
 	return nil

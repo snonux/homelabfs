@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"hash/crc32"
 	"strings"
 	"testing"
@@ -17,8 +18,8 @@ func attestationFixture() ExclusionAttestation {
 		Old:         record.Launch{Node: id(5), Incarnation: id(8)},
 		Successor:   record.Launch{Node: id(5), Incarnation: id(10)},
 		Boot:        id(11),
-		LocalCache:  CacheBootChanged,
-		Clients:     ClientsNone,
+		LocalCache:  CacheUnmounted,
+		Clients:     ClientsNativeFence,
 		Revocations: []record.Launch{{Node: id(20), Incarnation: id(21)}, {Node: id(30), Incarnation: id(31)}},
 	}
 }
@@ -127,4 +128,43 @@ func manyLaunches(n int) []record.Launch {
 		out[i] = record.Launch{Node: node, Incarnation: id(77)}
 	}
 	return out
+}
+
+// exclusionGolden is attestationFixture assembled by hand from the layout in
+// docs/spec/Takeover.md ("Exclusion attestation encoding"); only the CRC32C
+// was computed separately (Python, polynomial 0x82F63B78).
+var exclusionGolden = strings.Join([]string{
+	"4846534e45584100", "0001", "0000", "00000000", "000000c0", "000000a4", // header
+	"01000000000000000000000000000001",                                     // cluster
+	"05000000000000000000000000000005", "08000000000000000000000000000008", // old launch
+	"05000000000000000000000000000005", "0a00000000000000000000000000000a", // successor launch
+	"0b00000000000000000000000000000b", // boot identity
+	"02", "03", "0002",                 // local cache, clients, revocation count
+	"14000000000000000000000000000014", "15000000000000000000000000000015", // revocation 1
+	"1e00000000000000000000000000001e", "1f00000000000000000000000000001f", // revocation 2
+	"0e22f801", // CRC32C
+}, "")
+
+func TestExclusionAttestationGoldenVector(t *testing.T) {
+	want, err := hex.DecodeString(exclusionGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := EncodeExclusionAttestation(attestationFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("encoding\n got %x\nwant %x", got, want)
+	}
+	a, err := DecodeExclusionAttestation(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := attestationFixture()
+	if a.Cluster != fixture.Cluster || a.Old != fixture.Old || a.Successor != fixture.Successor || a.Boot != fixture.Boot ||
+		a.LocalCache != fixture.LocalCache || a.Clients != fixture.Clients || len(a.Revocations) != 2 ||
+		a.Revocations[0] != fixture.Revocations[0] || a.Revocations[1] != fixture.Revocations[1] {
+		t.Fatalf("decoded %+v", a)
+	}
 }
