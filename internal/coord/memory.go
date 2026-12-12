@@ -29,6 +29,9 @@ type MemoryClient struct {
 type memoryBackend struct {
 	memory                       *Memory
 	partition, closed, loseReply bool
+	// beforeCommit, when set by a test, runs once per commit before the
+	// lock is taken, to force a deterministic interleaving.
+	beforeCommit func()
 }
 type memoryWatch struct {
 	owner *memoryBackend
@@ -125,6 +128,9 @@ func (b *memoryBackend) get(ctx context.Context, key string) (value, error) {
 }
 
 func (b *memoryBackend) commit(ctx context.Context, checks []condition, updates []update) (int64, error) {
+	if b.beforeCommit != nil {
+		b.beforeCommit()
+	}
 	m := b.memory
 	m.mu.Lock()
 	defer m.mu.Unlock()

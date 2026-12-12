@@ -2154,7 +2154,9 @@ pair can then not be checked against each volume. RC01 therefore fixes:
   key codec:** the closure allocation must take this common floor as an input
   and write all member grants in one etcd transaction. Until then, a
   multi-volume transition cannot be allocated; single-volume transitions
-  already satisfy the rule with today's `Allocate`.
+  already satisfy the rule with today's `Allocate`. Task `nz4` (RC10)
+  meets this obligation: `coord.Reserve` gives every member the common
+  `(E, T)`, and `coord.Activate` writes all member grants in one transaction.
 
 **One promise per predecessor (P1b).** A transition may close several
 predecessor authorities at once (a closure join; `NormalRecovery.Predecessors`

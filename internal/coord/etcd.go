@@ -75,6 +75,10 @@ func Permissions(cluster fsapi.UUID, capability Capability) ([]Permission, error
 	policy := Permission{Start: p + "policy", Write: capability == Operator}
 	grants, configurations := p+"grants/", p+"configurations/"
 	out := []Permission{policy, {Start: grants, End: clientv3.GetPrefixRangeEnd(grants)}}
+	// Closure transition keys: every role reads, only the controller writes.
+	for _, name := range []string{"transitions/", "reservations/", "activations/"} {
+		out = append(out, Permission{Start: p + name, End: clientv3.GetPrefixRangeEnd(p + name), Write: capability == Controller})
+	}
 	if capability == Controller {
 		out[1].Write = true
 		out = append(out, Permission{Start: configurations, End: clientv3.GetPrefixRangeEnd(configurations), Write: true})

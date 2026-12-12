@@ -55,7 +55,7 @@ func TestEtcdTLSAndRBAC(t *testing.T) {
 	}
 	daemon := f.daemon.store.(*etcdBackend).client
 	// Server authorization is tested directly, independently of Client's local guard.
-	for _, key := range []string{f.daemon.prefix + "policy", f.daemon.grantKey(id(5)), f.daemon.prefix + "configurations/" + id(7).String(), keyPrefix(id(99)) + "policy", f.daemon.prefix + "policy-sibling"} {
+	for _, key := range []string{f.daemon.prefix + "policy", f.daemon.grantKey(id(5)), f.daemon.prefix + "configurations/" + id(7).String(), keyPrefix(id(99)) + "policy", f.daemon.prefix + "policy-sibling", f.daemon.attemptKey(id(40)), f.daemon.reservationKey(id(5)), f.daemon.activationKey(id(5))} {
 		if _, err := daemon.Put(ctx, key, "forbidden"); err == nil {
 			t.Fatalf("daemon wrote %s", key)
 		}

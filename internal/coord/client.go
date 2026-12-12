@@ -108,7 +108,7 @@ func (c *Client) Allocate(ctx context.Context, req Request) (Allocation, error) 
 	if err != nil {
 		return Allocation{}, err
 	}
-	history, err := c.nextHistory(ctx, req, volume.History)
+	history, err := c.nextHistory(ctx, req.Volume, req.ExpectedGrant, volume.History)
 	if err != nil {
 		return Allocation{}, err
 	}
@@ -135,7 +135,9 @@ func (c *Client) Allocate(ctx context.Context, req Request) (Allocation, error) 
 		return Allocation{}, err
 	}
 	key, reservation := c.grantKey(req.Volume), c.prefix+"configurations/"+history.Configuration.String()
-	checks := []condition{{c.prefix + "policy", snapshot.Revision}, {key, req.ExpectedGrant}, {reservation, 0}}
+	// A volume that ever had a closure reservation changes only through
+	// closure transitions (Coordination.md "Allocate while reserved").
+	checks := []condition{{c.prefix + "policy", snapshot.Revision}, {key, req.ExpectedGrant}, {reservation, 0}, {c.reservationKey(req.Volume), 0}}
 	revision, err := c.store.commit(ctx, checks, []update{{key, data}, {reservation, data}})
 	if err != nil {
 		return Allocation{}, err
@@ -181,20 +183,26 @@ func (c *Client) forwardWatch(ctx context.Context, changes <-chan change, out ch
 	}
 }
 
-func (c *Client) nextHistory(ctx context.Context, req Request, base cluster.History) (cluster.History, error) {
-	if req.ExpectedGrant > 0 {
-		old, err := c.GetGrant(ctx, req.Volume)
+// nextHistory advances epoch and term one above the policy floor, the grant
+// at the exact expected revision and any extra floors (superseded closure
+// reservations). The recovery generation never changes here.
+func (c *Client) nextHistory(ctx context.Context, volume fsapi.UUID, expected int64, base cluster.History, floors ...cluster.History) (cluster.History, error) {
+	if expected > 0 {
+		old, err := c.GetGrant(ctx, volume)
 		if err != nil {
 			return base, err
 		}
-		if old.Revision != req.ExpectedGrant {
+		if old.Revision != expected {
 			return base, ErrConflict
 		}
-		if old.Grant.History.Generation != base.Generation {
+		floors = append(floors, old.Grant.History)
+	}
+	for _, floor := range floors {
+		if floor.Generation != base.Generation {
 			return base, fmt.Errorf("generation changes require controlled recovery")
 		}
-		base.Epoch = max(base.Epoch, old.Grant.History.Epoch)
-		base.CoordinatorTerm = max(base.CoordinatorTerm, old.Grant.History.CoordinatorTerm)
+		base.Epoch = max(base.Epoch, floor.Epoch)
+		base.CoordinatorTerm = max(base.CoordinatorTerm, floor.CoordinatorTerm)
 	}
 	if base.Epoch == math.MaxUint64 || base.CoordinatorTerm == math.MaxUint64 {
 		return base, fmt.Errorf("coordination counter exhausted")
