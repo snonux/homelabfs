@@ -43,6 +43,10 @@ func validateNormal(value any) error {
 		valid = v.Report == nil || v.Report.Kind == NormalCloseKind && v.Report.Creator.Node == v.Missing.Node
 	case NormalRecovery:
 		return validateNormalRecovery(v)
+	case LifetimeReport:
+		return validateLifetimeReport(v)
+	case LifetimeSeal:
+		return validateLifetimeSeal(v)
 	case NormalBarrier:
 		valid = v.Origin.Cluster == v.Authority.Cluster && contains(v.Authority.Admitted, v.Origin.Origin) && validRecipient(v.Authority, v.Origin.Origin, v.Recipient)
 	case OriginOpen:

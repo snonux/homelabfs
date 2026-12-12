@@ -18,7 +18,8 @@ type normalHeader struct {
 	Observed  Time
 }
 
-// EncodeNormal returns complete, owned, canonical normal 3.0 creator bytes.
+// EncodeNormal returns complete, owned, canonical normal creator bytes: 3.0,
+// or 3.1 for the lifetime kinds.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -39,7 +40,8 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	return normalEnvelope("HFSNREC\x00", kind, append(header, payload...))
 }
 
-// DecodeNormal validates one exact normal 3.0 frame and owns decoded slices.
+// DecodeNormal validates one exact normal 3.0 or 3.1 frame and owns decoded
+// slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
 	var r NormalRecord
@@ -113,7 +115,12 @@ func NormalReference(data []byte) (NormalRef, error) {
 
 // VerifyNormalGraph checks actual complete bytes against every exact graph ref.
 // It proves byte presence, not storage sync, authenticated assertions or retention.
+// A graph holding a LifetimeSeal needs VerifyNormalGraphAuthorities.
 func VerifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error {
+	return verifyNormalGraph(recovery, frames, nil)
+}
+
+func verifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, installed map[Hash]NormalAuthority) error {
 	if _, err := marshal(recovery); err != nil {
 		return err
 	}
@@ -159,7 +166,7 @@ func VerifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) err
 	if err := verifyNormalUniqueness(decoded); err != nil {
 		return err
 	}
-	return nil
+	return verifyLifetimeSeals(decoded, installed)
 }
 
 func normalEnvelope(magic string, kind uint16, body []byte) ([]byte, error) {
@@ -169,6 +176,7 @@ func normalEnvelope(magic string, kind uint16, body []byte) ([]byte, error) {
 	b := make([]byte, 24, 28+len(body))
 	copy(b, magic)
 	binary.BigEndian.PutUint16(b[8:], NormalMajor)
+	binary.BigEndian.PutUint16(b[10:], normalMinor(magic, kind))
 	binary.BigEndian.PutUint16(b[12:], kind)
 	binary.BigEndian.PutUint32(b[16:], uint32(28+len(body)))
 	binary.BigEndian.PutUint32(b[20:], uint32(len(body)))
@@ -183,7 +191,7 @@ func normalBody(data []byte, magic string) (uint16, []byte, error) {
 	if !bytes.Equal(data[:8], []byte(magic)) {
 		return 0, nil, failure("normal magic")
 	}
-	if binary.BigEndian.Uint16(data[8:]) != NormalMajor || binary.BigEndian.Uint16(data[10:]) != 0 {
+	if binary.BigEndian.Uint16(data[8:]) != NormalMajor || binary.BigEndian.Uint16(data[10:]) != normalMinor(magic, binary.BigEndian.Uint16(data[12:])) {
 		return 0, nil, &Error{Unsupported, "normal version"}
 	}
 	if binary.BigEndian.Uint16(data[14:]) != 0 {
@@ -233,12 +241,16 @@ func normalPayload(kind uint16) any {
 		return OriginCloseReport{}
 	case NormalPromiseKind:
 		return TransitionPromise{}
+	case NormalLifetimeReportKind:
+		return LifetimeReport{}
+	case NormalLifetimeSealKind:
+		return LifetimeSeal{}
 	}
 	return nil
 }
 
 func normalKind(payload any) uint16 {
-	for kind := NormalOpen; kind <= NormalPromiseKind; kind++ {
+	for kind := NormalOpen; kind <= NormalLifetimeSealKind; kind++ {
 		if reflect.TypeOf(payload) == reflect.TypeOf(normalPayload(kind)) {
 			return kind
 		}
@@ -285,6 +297,8 @@ func normalRecordContext(r NormalRecord) error {
 		if !ok || r.Stream != g.Origin || r.Creator != g.OriginLaunch || r.Operation != g.Operation {
 			return failure("origin fragment grant/creator binding")
 		}
+	case LifetimeReport, LifetimeSeal:
+		return lifetimeContext(r)
 	case OriginOpen:
 		if p.Previous == nil && r.Sequence != 1 {
 			return failure("normal initial OPEN sequence")

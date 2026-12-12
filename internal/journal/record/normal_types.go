@@ -16,12 +16,12 @@ type OriginStream struct {
 }
 
 // NormalRef names exact immutable creator bytes; it never names a forwarder.
-// Kind is one of NormalOpen through NormalPromiseKind.
+// Kind is one of NormalOpen through NormalLifetimeSealKind.
 type NormalRef struct {
 	Stream   OriginStream
 	Sequence uint64 `wire:"min=1"`
 	Creator  Launch
-	Kind     uint16 `wire:"enum=1:13"`
+	Kind     uint16 `wire:"enum=1:15"`
 	SHA256   Hash
 }
 

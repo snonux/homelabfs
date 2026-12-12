@@ -102,7 +102,7 @@ func verifyNormalLinks(ref NormalRef, r NormalRecord, graph map[NormalRef]Normal
 	}
 	switch p := r.Payload.(type) {
 	case OriginChoice:
-		if r.Stream != g.Origin || r.Creator != g.OriginLaunch || p.Slot != g.Slot {
+		if r.Stream != g.Origin || p.Slot != g.Slot || r.Creator != g.OriginLaunch && !lifetimeDecline(ref, r, p, g, graph) {
 			return failure("normal choice origin/slot binding")
 		}
 		fragment := false
