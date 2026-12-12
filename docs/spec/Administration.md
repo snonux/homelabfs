@@ -173,6 +173,15 @@ Recovery requires the existing separately authorized restart/inspection process.
 Faults reset to disabled on each process start, even when hooks are configured.
 No shell/host/VM/fence/loss/restore hook or generic failpoint execution is exposed.
 
+Amended by RC04 (`gz4`, 2026-12-12; decided under the owner's delegation, the
+owner may override): the test-fault surface above stays free of loss hooks.
+Intentional loss is the separate recovery-level
+[accept-loss command](Takeover.md#accept-loss-command) (`recovery-evidence`,
+`loss-preview`, `loss-approve`, `accept-loss`, `loss-status`, `loss-resume`),
+with a plan, a separate approval token and the audit events defined there.
+It is unimplemented. Until W2 wires it, admin1.0 keeps denying and auditing
+these operations like any other unrecognized request.
+
 ## Validation boundaries
 
 The opt-in local Linux CLI integration passed on 2026-10-29 in 1.22 seconds,
