@@ -413,13 +413,14 @@ PUBLISHED as pending until it holds the certificate, has synced its
 `NormalResult` and holds the RESULT_ACCEPT evidence, and it defers REPLIED until
 then. A PUBLISHED that never matches is discarded and changes nothing.
 
-**Not a control body: A's per-lifetime origin seal (3z4/R17).** R17's seal of an
-old origin lifetime is durable evidence that a later survey reads by exact bytes.
-By Decision 1 it cannot be a control body. The existing `OriginCloseReport`
-kind does not carry it either: the codec requires `Reporter.Node ==
-Origin.Node`, and a SEALED_EMPTY report has no obligations. So the seal needs a
-new versioned record kind (or a deliberate codec change), not an overload.
-This addendum does not define it. R19 owns its schema and R02 owns the codec.
+**Not a control body: A's per-lifetime origin seal (R17 restart addendum).** The
+seal of an old origin lifetime is durable evidence that a later survey reads by
+exact bytes. By Decision 1 it cannot be a control body. The existing
+`OriginCloseReport` kind does not carry it either: the codec requires
+`Reporter.Node == Origin.Node`, and a SEALED_EMPTY report has no obligations.
+The [restart addendum](Takeover.md#all-origin-restart-and-readiness-addendum-r17)
+therefore defines two new versioned record kinds, `LifetimeReport` and
+`LifetimeSeal`; their codec is a follow-up to the R02 control-body codec.
 
 **Out of scope here:** the BARRIER submission and result schema, transaction
 phases (`8w3`), public-document grants (G-09, R05/R06), and where O durably
