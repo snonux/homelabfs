@@ -3,12 +3,13 @@ package segment
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math"
 	"os"
-	"sort"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -16,18 +17,25 @@ import (
 )
 
 // OriginSource is a bounded immutable v3 source-fragment store. Each complete
-// frame has a separate exclusive file. It preserves uncertain failed files;
-// restart verifies every byte behind closed external gates. The caller must
-// exclude concurrent other instances for this directory's complete lifetime.
-// It provides local sync only, never selection, serving, retention or GC rights.
+// frame has a separate exclusive file. Frames are grouped into instances; a
+// full instance is sealed by a storage-level manifest before the next frame
+// rolls into a new instance. It preserves uncertain failed files; restart
+// verifies every byte of every instance behind closed external gates. The
+// caller must exclude concurrent other instances for this directory's complete
+// lifetime. It provides local sync only, never selection, serving, retention,
+// deletion or GC rights.
 type OriginSource struct {
-	mu      sync.Mutex
-	backend Backend
-	stream  record.OriginStream
-	next    uint64
-	bytes   int64
-	limit   Limits
-	err     error
+	mu        sync.Mutex
+	backend   Backend
+	stream    record.OriginStream
+	next      uint64
+	limit     Limits
+	instances int
+	sealed    []originSeal
+	openFirst uint64
+	openBytes int64
+	openHash  hash.Hash
+	err       error
 }
 
 // OriginDirectory keeps all v3 bytes outside immutable v1/E2 segment paths.
@@ -35,53 +43,37 @@ func OriginDirectory(s record.OriginStream) string {
 	return fmt.Sprintf("origin-v3/%s/%s/%s/%s/e%020d/%s/%s", s.Cluster, s.Volume, s.Generation, s.Configuration, s.Epoch, s.Origin, s.Journal)
 }
 
-// OpenOriginSource verifies an existing source directory in full. Callers create
-// and sync private parents explicitly; opening never formats or repairs history.
-// Zero limits select 4096 frames / 64 MiB, also the hard maximum for this seam.
+// OpenOriginSource verifies an existing single-instance source directory in
+// full. Callers create and sync private parents explicitly; opening never
+// formats or repairs history. Zero limits select 4096 frames / 64 MiB, also the
+// hard maximum for one instance. It never rolls over.
 func OpenOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit Limits) (*OriginSource, error) {
+	return OpenRollingOriginSource(ctx, backend, stream, OriginLimits{Instance: limit, Instances: 1})
+}
+
+// OpenRollingOriginSource verifies every sealed instance and the open instance
+// of a source directory in full, then permits sealed rollover up to the
+// instance bound. It never formats, repairs, deletes or truncates history.
+func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits) (*OriginSource, error) {
 	probe := record.NormalRecord{Stream: stream, Sequence: 1, Operation: stream.Journal, Creator: record.Launch{Node: stream.Origin, Incarnation: stream.Journal}, Payload: record.OriginOpen{Segment: stream.Journal, MaximumBytes: 1024}}
 	if _, err := record.EncodeNormal(probe); err != nil {
 		return nil, err
 	}
-	if limit.Segments == 0 {
-		limit.Segments = 4096
-	}
-	if limit.Bytes == 0 {
-		limit.Bytes = 64 << 20
-	}
-	if limit.Segments < 1 || limit.Segments > 4096 || limit.Bytes < 1 || limit.Bytes > 64<<20 {
-		return nil, ErrLimit
-	}
-	s := &OriginSource{backend: backend, stream: stream, next: 1, limit: limit}
-	names, err := s.discover(ctx)
+	limit, err := limit.normalize()
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range names {
-		if name != originName(s.next) {
-			return nil, fmt.Errorf("origin source gap/foreign filename: %w", ErrCorrupt)
-		}
-		data, err := s.read(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		r, err := record.DecodeNormal(data)
-		if err != nil {
-			return nil, err
-		}
-		if r.Stream != stream || r.Sequence != s.next {
-			return nil, fmt.Errorf("origin source identity: %w", ErrCorrupt)
-		}
-		// A prior uncertain attempt may have left complete but unsynced bytes.
-		// Establish fresh local durability before exposing this verified prefix.
-		if err := syncExisting(ctx, backend, OriginDirectory(stream)+"/"+name, nil); err != nil {
-			return nil, err
-		}
-		s.bytes += int64(len(data))
-		if s.bytes > limit.Bytes || s.next == math.MaxUint64 {
-			return nil, ErrLimit
-		}
-		s.next++
+	s := &OriginSource{backend: backend, stream: stream, next: 1, limit: limit.Instance, instances: limit.Instances}
+	frames, seals, err := s.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sealList, err := s.readSeals(ctx, seals, frames)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.verify(ctx, frames, sealList); err != nil {
+		return nil, err
 	}
 	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
 		return nil, err
@@ -89,8 +81,77 @@ func OpenOriginSource(ctx context.Context, backend Backend, stream record.Origin
 	return s, nil
 }
 
+func (l OriginLimits) normalize() (OriginLimits, error) {
+	if l.Instance.Segments == 0 {
+		l.Instance.Segments = 4096
+	}
+	if l.Instance.Bytes == 0 {
+		l.Instance.Bytes = 64 << 20
+	}
+	if l.Instances == 0 {
+		l.Instances = MaxOriginInstances
+	}
+	if l.Instance.Segments < 1 || l.Instance.Segments > 4096 || l.Instance.Bytes < 1 || l.Instance.Bytes > 64<<20 || l.Instances < 1 || l.Instances > MaxOriginInstances {
+		return l, ErrLimit
+	}
+	return l, nil
+}
+
+// verify reads frames 1..frames in order, checks exact identity, instance
+// bounds and every seal digest, and resyncs open-instance frames.
+func (s *OriginSource) verify(ctx context.Context, frames uint64, seals []originSeal) error {
+	s.resetOpen(1)
+	for n := uint64(1); n <= frames; n++ {
+		data, err := s.readFile(ctx, originName(n), 200, record.MaxFrame)
+		if err != nil {
+			return err
+		}
+		r, err := record.DecodeNormal(data)
+		if err != nil {
+			return err
+		}
+		if r.Stream != s.stream || r.Sequence != n {
+			return fmt.Errorf("origin source identity: %w", ErrCorrupt)
+		}
+		inSealed := len(s.sealed) < len(seals)
+		// A prior uncertain attempt may have left complete but unsynced bytes.
+		// Establish fresh local durability before exposing this verified prefix.
+		if !inSealed {
+			if err := syncExisting(ctx, s.backend, OriginDirectory(s.stream)+"/"+originName(n), nil); err != nil {
+				return err
+			}
+		}
+		if n-s.openFirst >= uint64(s.limit.Segments) || int64(len(data)) > s.limit.Bytes-s.openBytes || n == math.MaxUint64 {
+			return ErrLimit
+		}
+		s.openBytes += int64(len(data))
+		s.openHash.Write(data)
+		s.next = n + 1
+		if inSealed && n == seals[len(s.sealed)].last {
+			if err := s.matchSeal(seals[len(s.sealed)]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *OriginSource) matchSeal(seal originSeal) error {
+	if seal.first != s.openFirst || seal.bytes != uint64(s.openBytes) || !bytes.Equal(seal.sha256[:], s.openHash.Sum(nil)) {
+		return fmt.Errorf("origin source sealed instance digest: %w", ErrCorrupt)
+	}
+	s.sealed = append(s.sealed, seal)
+	s.resetOpen(s.next)
+	return nil
+}
+
+func (s *OriginSource) resetOpen(first uint64) {
+	s.openFirst, s.openBytes, s.openHash = first, 0, sha256.New()
+}
+
 // Append syncs exact creator bytes before returning local durable coverage.
 // Identical duplicate positions are idempotent; conflicting bytes fail closed.
+// A full open instance is sealed first and the frame rolls into a new instance.
 // Cancellation or any uncertain I/O poisons this instance until full reopen.
 // The caller must not mutate data while Append is executing.
 func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRef, error) {
@@ -107,7 +168,7 @@ func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRe
 		return record.NormalRef{}, fmt.Errorf("origin source identity/gap")
 	}
 	if ref.Sequence < s.next {
-		old, err := s.read(ctx, originName(ref.Sequence))
+		old, err := s.readFile(ctx, originName(ref.Sequence), 200, record.MaxFrame)
 		if err != nil {
 			return record.NormalRef{}, err
 		}
@@ -116,26 +177,50 @@ func (s *OriginSource) Append(ctx context.Context, data []byte) (record.NormalRe
 		}
 		return ref, nil
 	}
-	if s.next > uint64(s.limit.Segments) || s.next == math.MaxUint64 || int64(len(data)) > s.limit.Bytes-s.bytes {
-		return record.NormalRef{}, ErrLimit
+	if err := s.rollIfFull(ctx, int64(len(data))); err != nil {
+		return record.NormalRef{}, err
 	}
 	if err := s.write(ctx, originName(s.next), data); err != nil {
 		s.err = err
 		return record.NormalRef{}, err
 	}
 	s.next++
-	s.bytes += int64(len(data))
+	s.openBytes += int64(len(data))
+	s.openHash.Write(data)
 	return ref, nil
+}
+
+// rollIfFull seals a nonempty open instance that cannot take size more bytes.
+func (s *OriginSource) rollIfFull(ctx context.Context, size int64) error {
+	if s.next == math.MaxUint64 {
+		return ErrLimit
+	}
+	count := s.next - s.openFirst
+	if count < uint64(s.limit.Segments) && size <= s.limit.Bytes-s.openBytes {
+		return nil
+	}
+	if count == 0 || len(s.sealed)+1 >= s.instances || size > s.limit.Bytes {
+		return ErrLimit
+	}
+	if err := s.sealOpen(ctx); err != nil {
+		s.err = err
+		return err
+	}
+	return nil
 }
 
 // Read returns owned exact bytes after complete identity and hash verification.
 func (s *OriginSource) Read(ctx context.Context, ref record.NormalRef) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.readRef(ctx, ref)
+}
+
+func (s *OriginSource) readRef(ctx context.Context, ref record.NormalRef) ([]byte, error) {
 	if ref.Stream != s.stream || ref.Sequence == 0 || ref.Sequence >= s.next {
 		return nil, fmt.Errorf("origin source reference outside verified prefix")
 	}
-	data, err := s.read(ctx, originName(ref.Sequence))
+	data, err := s.readFile(ctx, originName(ref.Sequence), 200, record.MaxFrame)
 	if err != nil {
 		return nil, err
 	}
@@ -149,38 +234,69 @@ func (s *OriginSource) Read(ctx context.Context, ref record.NormalRef) ([]byte, 
 	return data, nil
 }
 
-func (s *OriginSource) discover(ctx context.Context) (_ []string, retErr error) {
+// Instances returns every verified instance in order; an empty open instance
+// is omitted.
+func (s *OriginSource) Instances() []OriginInstance {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]OriginInstance, 0, len(s.sealed)+1)
+	for i, seal := range s.sealed {
+		out = append(out, OriginInstance{Index: i, First: seal.first, Last: seal.last, Bytes: int64(seal.bytes), Sealed: true})
+	}
+	if s.next > s.openFirst {
+		out = append(out, OriginInstance{Index: len(s.sealed), First: s.openFirst, Last: s.next - 1, Bytes: s.openBytes})
+	}
+	return out
+}
+
+// discover counts frame and seal files under the complete scan bound and checks
+// that they name exactly frames 1..N and seals 0..K-1.
+func (s *OriginSource) discover(ctx context.Context) (frames uint64, seals int, retErr error) {
 	d, err := s.backend.OpenDir(ctx, OriginDirectory(s.stream))
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, d.Close()) }()
-	names := []string{}
+	maxFrames, maxBytes := uint64(s.instances)*uint64(s.limit.Segments), int64(s.instances)*s.limit.Bytes
 	var size int64
+	var highFrame, highSeal uint64
 	for {
-		entries, err := d.ReadDir(ctx, min(64, s.limit.Segments+1-len(names)))
+		entries, err := d.ReadDir(ctx, 64)
 		for _, entry := range entries {
-			if entry.Info.Mode != 0o600 || entry.Info.Links != 1 || entry.Info.Size < 200 || entry.Info.Size > record.MaxFrame {
-				return nil, fmt.Errorf("origin source file metadata: %w", ErrCorrupt)
+			frame, n, perr := parseOriginName(entry.Name)
+			if perr != nil || entry.Info.Mode != 0o600 || entry.Info.Links != 1 {
+				return 0, 0, fmt.Errorf("origin source file metadata: %w", ErrCorrupt)
 			}
+			if !frame {
+				seals++
+				highSeal = max(highSeal, n+1)
+				if seals >= s.instances {
+					return 0, 0, ErrLimit
+				}
+				continue
+			}
+			frames++
+			highFrame = max(highFrame, n)
 			size += entry.Info.Size
-			names = append(names, entry.Name)
-			if len(names) > s.limit.Segments || size > s.limit.Bytes {
-				return nil, ErrLimit
+			if frames > maxFrames || size > maxBytes {
+				return 0, 0, ErrLimit
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return 0, 0, err
 		}
 	}
-	sort.Strings(names)
-	return names, nil
+	if highFrame != frames || highSeal != uint64(seals) {
+		return 0, 0, fmt.Errorf("origin source gap/foreign filename: %w", ErrCorrupt)
+	}
+	return frames, seals, nil
 }
 
-func (s *OriginSource) read(ctx context.Context, name string) (_ []byte, retErr error) {
+// readFile reads one exclusive private file whose size lies within [lo, hi].
+func (s *OriginSource) readFile(ctx context.Context, name string, lo, hi int64) (_ []byte, retErr error) {
 	f, err := s.backend.Open(ctx, OriginDirectory(s.stream)+"/"+name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
@@ -194,7 +310,7 @@ func (s *OriginSource) read(ctx context.Context, name string) (_ []byte, retErr 
 	if err != nil {
 		return nil, err
 	}
-	if st.Mode != 0o600 || st.Links != 1 || st.Size < 200 || st.Size > record.MaxFrame {
+	if st.Mode != 0o600 || st.Links != 1 || st.Size < lo || st.Size > hi {
 		return nil, ErrCorrupt
 	}
 	b := make([]byte, int(st.Size))
