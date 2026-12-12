@@ -119,7 +119,10 @@ allocation does not imply continuing authority during coordination failure.
 ## Closure reservation (RC02 addendum)
 
 Status: specification, task `ez4` (RC02), 2026-12-12, revised after review
-round 1. **Unimplemented**; RC10 implements it in both backends. Every decision
+round 1. Implemented by task `nz4` (RC10) in `internal/coord/closure.go`
+(`Reserve`, `Activate`, `GetAttempt`, `GetReservation`, `GetActivation`) for
+both the etcd and memory backends; the shared contract test covers both, see
+[RC10 implementation decisions](#rc10-implementation-decisions). Every decision
 here is decided 2026-12-12 under the owner's delegation; the owner may
 override. It closes `Takeover.md` "Allocation is separate from activation",
 which left the closure-wide key codec open. The
@@ -226,6 +229,45 @@ retry invents a predecessor revision, and nothing is deleted. A reservation or
 activation key authorizes starting or continuing the transition only; every
 gate in Takeover still applies. A daemon reads `activations/<volume>` once in
 `STARTING` as a hint, never per operation.
+
+### RC10 implementation decisions
+
+Each point below is decided 2026-12-12 under the owner's delegation; the owner
+may override. They fill gaps in the addendum above without changing a key or
+value layout.
+
+- **Who supplies which revision.** `ReserveRequest.Members` carries, per
+  member, the predecessor `grants/<volume>` revision the controller discovered
+  (zero only without history). The client itself reads every
+  `reservations/<volume>` and compares the revisions it read. `ActivateRequest`
+  carries, per member, the `activations/<volume>` revision the controller read.
+- **Activation compares the policy.** "The sequencer must pass the `Allocate`
+  candidate check against that policy" is enforced by requiring the current
+  policy revision to equal the attempt's `PolicyRevision` and by adding that
+  policy compare to the activation transaction (3 × 32 + 1 compares, still
+  within the operation limit). A policy change after reserve therefore fails
+  activation with a conflict, and the controller supersedes with a new attempt.
+- **Lineage is not caller input.** `Activation.Lineage` is copied from the
+  attempt's `Predecessors`.
+- **Partner check.** `Partner` must be a valid launch on a different node from
+  `Sequencer` (as kind 18 requires); only the sequencer takes the candidate
+  check, as the addendum says.
+- **PARTNER takes no reservation.** `Reserve` refuses `Trigger` 2 with a denial,
+  matching the fail-closed `WAITING(partner-steps)` hold until RC02b.
+- **Superseded reservation consistency.** Before superseding X, the client
+  checks that X's `reservations/<volume>` value matches X's attempt record
+  (same `Members`, same reserved history for that volume); a mismatch fails
+  closed as an error, not as "rediscover".
+- **Distinct configurations.** The fresh configuration UUIDs of one attempt are
+  pairwise distinct as well as distinct from every installed configuration.
+- **Typed errors.** `ErrRediscover` (nothing written) and `ErrClosureTooLarge`
+  (`NEEDS_OPERATOR(closure-too-large)`); a lost reply stays an unknown outcome
+  reconciled with `GetAttempt` and `GetActivation`.
+- **RBAC.** `Permissions` grants every role read access to the
+  `transitions/`, `reservations/` and `activations/` prefixes and only the
+  controller write access, as in the key table.
+- **Model.** `spec/tla/Coordination.tla` still models only the per-volume
+  grant CAS; the closure race is covered by the contract test, not a model.
 
 ## Reads, notifications and simulation
 
