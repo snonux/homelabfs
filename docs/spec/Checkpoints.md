@@ -109,7 +109,8 @@ is supplied by the local implementation or seeded AllOrigin graphs.
 ## Release, anchored suffix, resync and closure layout (RC05 addendum)
 
 Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
-2026-12-12. Nothing here is implemented. The codecs and anchored opener belong to
+2026-12-12. Only the closure checkpoint codec and verifier (RC22, E6) are implemented.
+The codecs and anchored opener belong to
 RC18, the retention calculator to RC19, delivery base awareness and the v3 trim
 executor to RC20, the resync transition and staging to RC21, and the closure
 manifest codec and verifier to RC22. Daemon GC and resync are post-zq3 (W3);
@@ -415,6 +416,55 @@ often (RC22 may revisit). Semantic rules for RC22: every `Slots` ref and every
 equals the grants issued through `IssuedThrough` without a selected result; and
 a `SourceCut` is not a selected cut. A manifest that omits an outside-R origin
 whose fragment K selects (the W2 case above) is refused.
+
+**RC22 implementation and decisions (task `pz4`, 2026-12-12).** The codec is
+`record.EncodeClosureCheckpoint`/`DecodeClosureCheckpoint`
+(`internal/journal/record/normal_closure*.go`, golden vector
+`testdata/normal3_closure_checkpoint.hex`); the verifier and a capture from a
+simulated committed view are `internal/checkpoint/closure`. Object kind 2 was
+still free and is kept. Each rule below that the table left open is
+**decided 2026-12-12 under the owner's delegation; the owner may override.**
+
+- *Sets.* `Volumes` (1–64) sort by volume, `Sources` (min 1) by stream, `Slots`
+  by serial, `Archive` by (stream, `FirstIndex`) with ranges of one stream
+  disjoint and ascending in both index and sequence, `Pins` by their complete
+  encoding; equal keys are refused. `IssuedThrough` is at least 1. The 4096
+  vector bound stays.
+- *Inputs.* The verifier takes the installed authority, the obligation
+  inventory (every stream that must be listed, outside-R origins included) and
+  the predecessor manifest as explicit inputs; it derives none of them. A named
+  predecessor that is not supplied, or whose digest or closure differs, is
+  refused.
+- *Volumes and K.* Exactly one cut per authority member volume, in authority
+  order, with the member's generation; every cut has K's authority hash and
+  sequencer and lies at or below K.
+- *Coverage.* A frame is covered when its stream is listed and its sequence is
+  in `[Anchor, Through]`; a frame below `Anchor` is in no archive of the chain
+  and is not covered. Every `Slots` ref, every `Unresolved` grant and every
+  `Graph` frame and dependency must be covered. An `Archive` range lies inside
+  its stream's `[Anchor, Through]`; streams still retained need no archive. A
+  pin names a listed stream.
+- *Slots.* Serials run without gaps from 1 (no predecessor) or the
+  predecessor's K+1 to K, and the last one is K's certificate. A slot's
+  selection and grant share one stream (the sequencer's) and its choice,
+  fragment and result share one (the origin's). `Slots` is empty only when K is
+  the predecessor's K.
+- *Issued frontier.* K is the newest selected slot when the capture gate
+  closes, so `Unresolved` holds exactly `IssuedThrough - K.Serial` grants, all
+  issued by K's sequencer and none a slot grant. `Results` holds one PENDING or
+  INDETERMINATE observation per unresolved grant (TERMINAL needs a selected
+  result, which the gate excludes), and every unresolved grant has a `Graph`
+  node.
+- *Policies.* A `Policies` ref must be a `ReplicaPolicy` (kind 33). No
+  `NormalRef` can name kind 33 until RC18 defines it, so a non-empty `Policies`
+  is refused today.
+- *Bytes.* A separate byte check binds each slot: the selection names its grant
+  and choice at its serial, the choice lists the fragment, the fragment
+  encloses exactly the grant bytes and the result names grant and selection;
+  each unresolved grant's serial lies in (K, `IssuedThrough`].
+- *Capture.* Capture reads only durable stream prefixes (A's synced ledger,
+  never its RAM overlay) and fails when K's chain is not in them. It produces
+  no baseline or archive and is not wired into any service.
 
 ### D04 and D05 simulation step lists
 

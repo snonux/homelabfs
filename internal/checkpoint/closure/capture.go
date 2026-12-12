@@ -1,0 +1,276 @@
+package closure
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// Stream is one verified durable contiguous prefix of an origin stream,
+// starting at sequence Anchor. Capture never reads RAM-only frames: owner
+// A's committed RAM overlay is capture input only once it is durable here.
+type Stream struct {
+	Stream record.OriginStream
+	Anchor uint64
+	Frames [][]byte
+}
+
+// View is a committed view of the closure at the capture gate: the
+// installed authority, K (the newest selected slot) and every stream of the
+// obligation inventory as its durable prefix.
+type View struct {
+	Authority record.NormalAuthority
+	Cut       record.SelectedRef
+	Streams   []Stream
+}
+
+// Meta carries the fields Capture does not derive from the view: the
+// baseline and archive artifacts are produced elsewhere (no service
+// integration, no semantic compaction here).
+type Meta struct {
+	Checkpoint                record.UUID
+	Promise                   *record.NormalRef
+	Predecessor               *record.ClosureCheckpoint
+	Baseline                  record.ArtifactRef
+	Catalog, Payload, Ledgers record.Hash
+	Archive                   []record.ArchiveRef
+	Pins                      []record.RetentionPin
+	Evidence                  []byte
+}
+
+// Frames indexes every frame of the view by its exact ref.
+func (v View) Frames() (map[record.NormalRef][]byte, error) {
+	out := map[record.NormalRef][]byte{}
+	for _, s := range v.Streams {
+		for i, raw := range s.Frames {
+			ref, err := record.NormalReference(raw)
+			if err != nil {
+				return nil, err
+			}
+			if ref.Stream != s.Stream || ref.Sequence != s.Anchor+uint64(i) {
+				return nil, fmt.Errorf("closure capture: frame %d of origin %s is not contiguous", i, s.Stream.Origin)
+			}
+			out[ref] = raw
+		}
+	}
+	return out, nil
+}
+
+// index holds the decoded payloads Capture needs, keyed for lookup.
+type index struct {
+	frames     map[record.NormalRef][]byte
+	selections map[record.NormalRef]record.SlotSelection
+	grants     map[record.NormalRef]record.NormalGrant
+	choices    map[record.NormalRef]record.OriginChoice
+	results    map[record.NormalRef]record.NormalRef // selection certificate -> result
+	order      []record.NormalRef                    // grants in stream order
+}
+
+func newIndex(v View) (*index, error) {
+	frames, err := v.Frames()
+	if err != nil {
+		return nil, err
+	}
+	ix := &index{frames: frames, selections: map[record.NormalRef]record.SlotSelection{}, grants: map[record.NormalRef]record.NormalGrant{},
+		choices: map[record.NormalRef]record.OriginChoice{}, results: map[record.NormalRef]record.NormalRef{}}
+	for _, s := range v.Streams {
+		for i, raw := range s.Frames {
+			r, err := record.DecodeNormal(raw)
+			if err != nil {
+				return nil, err
+			}
+			ref := record.NormalRef{Stream: s.Stream, Sequence: s.Anchor + uint64(i), Creator: r.Creator, SHA256: sha256.Sum256(raw)}
+			ix.add(ref, r.Payload)
+		}
+	}
+	return ix, nil
+}
+
+func (ix *index) add(ref record.NormalRef, payload any) {
+	switch p := payload.(type) {
+	case record.SlotSelection:
+		ref.Kind = record.NormalSelectionKind
+		ix.selections[ref] = p
+	case record.NormalGrant:
+		ref.Kind = record.NormalGrantKind
+		ix.grants[ref] = p
+		ix.order = append(ix.order, ref)
+	case record.OriginChoice:
+		ref.Kind = record.NormalChoiceKind
+		ix.choices[ref] = p
+	case record.NormalResult:
+		ref.Kind = record.NormalResultKind
+		ix.results[p.Selected.Certificate] = ref
+	}
+}
+
+// Capture builds the closure checkpoint manifest for K from a committed
+// view, then runs Verify (with every view stream as the obligation
+// inventory) and VerifyFrames, so a returned manifest has passed both.
+func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
+	ix, err := newIndex(v)
+	if err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
+	h, err := record.NormalAuthorityHash(v.Authority)
+	if err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
+	m := record.ClosureCheckpoint{Checkpoint: meta.Checkpoint, Cluster: v.Authority.Cluster, Closure: v.Authority.Closure, Authority: h,
+		Promise: meta.Promise, Cut: v.Cut, Baseline: meta.Baseline, Catalog: meta.Catalog, Payload: meta.Payload, Ledgers: meta.Ledgers,
+		Archive: meta.Archive, Pins: meta.Pins, Evidence: meta.Evidence}
+	if meta.Predecessor != nil {
+		d, err := record.ClosureCheckpointDigest(*meta.Predecessor)
+		if err != nil {
+			return record.ClosureCheckpoint{}, err
+		}
+		m.Predecessor = &d
+	}
+	if m.Slots, err = ix.chain(v.Cut, meta.Predecessor); err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
+	if m.Volumes, err = volumeCuts(v.Authority, ix, m.Slots, meta.Predecessor); err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
+	m.Sources = sourceCuts(v.Streams)
+	ix.unresolved(&m)
+	return m, verifyCaptured(m, v, ix, meta.Predecessor)
+}
+
+func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.ClosureCheckpoint) error {
+	in := Inputs{Authority: v.Authority, Predecessor: pred}
+	for _, s := range v.Streams {
+		in.Required = append(in.Required, s.Stream)
+	}
+	if err := Verify(m, in); err != nil {
+		return err
+	}
+	return VerifyFrames(m, ix.frames)
+}
+
+// chain walks the selection certificates from K back to the predecessor's
+// K (or serial 1) and maps each slot to its grant, choice, fragment and
+// result. A certificate missing from the durable view fails the capture.
+func (ix *index) chain(k record.SelectedRef, pred *record.ClosureCheckpoint) ([]record.SlotMapping, error) {
+	start := uint64(1)
+	if pred != nil {
+		start = pred.Cut.Slot.Serial + 1
+	}
+	var slots []record.SlotMapping
+	for cert := k.Certificate; k.Slot.Serial >= start; {
+		sel, ok := ix.selections[cert]
+		if !ok {
+			return nil, fmt.Errorf("closure capture: selection %s:%d is not in a durable source", cert.Stream.Origin, cert.Sequence)
+		}
+		slot, err := ix.slot(cert, sel)
+		if err != nil {
+			return nil, err
+		}
+		slots = append(slots, slot)
+		if sel.Slot.Serial == start {
+			break
+		}
+		if sel.Predecessor == nil {
+			return nil, errors.New("closure capture: selection chain ends before the predecessor's K")
+		}
+		cert = sel.Predecessor.Certificate
+	}
+	slices.Reverse(slots)
+	return slots, nil
+}
+
+func (ix *index) slot(cert record.NormalRef, sel record.SlotSelection) (record.SlotMapping, error) {
+	s := record.SlotMapping{Serial: sel.Slot.Serial, Selection: cert, Grant: sel.Grant, Choice: sel.Choice}
+	choice, ok := ix.choices[sel.Choice]
+	if !ok {
+		return s, fmt.Errorf("closure capture: slot %d choice is not in a durable source", s.Serial)
+	}
+	for _, f := range choice.Fragment {
+		raw, ok := ix.frames[f]
+		if !ok {
+			continue
+		}
+		if r, err := record.DecodeNormal(raw); err == nil {
+			if frag, isFragment := r.Payload.(record.OriginFragment); isFragment && sha256.Sum256(frag.GrantBytes) == sel.Grant.SHA256 {
+				s.Fragment = f
+			}
+		}
+	}
+	if s.Fragment == (record.NormalRef{}) {
+		return s, fmt.Errorf("closure capture: slot %d fragment is not in a durable source", s.Serial)
+	}
+	if r, ok := ix.results[cert]; ok {
+		s.Result = &r
+	}
+	return s, nil
+}
+
+// volumeCuts takes, per member volume, the newest captured selection that
+// affects it, else the predecessor's cut for it.
+func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping, pred *record.ClosureCheckpoint) ([]record.VolumeCut, error) {
+	var out []record.VolumeCut
+	for _, member := range a.Volumes {
+		cut := record.VolumeCut{Volume: member.Volume, Generation: member.Generation}
+		found := false
+		for _, s := range slots {
+			if sel := ix.selections[s.Selection]; slices.Contains(sel.Volumes, member.Volume) {
+				cut.Cut, found = record.SelectedRef{Slot: sel.Slot, Certificate: s.Selection}, true
+			}
+		}
+		for i := 0; !found && pred != nil && i < len(pred.Volumes); i++ {
+			if pred.Volumes[i].Volume == member.Volume {
+				cut.Cut, found = pred.Volumes[i].Cut, true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("closure capture: no selected cut for volume %s", member.Volume)
+		}
+		out = append(out, cut)
+	}
+	return out, nil
+}
+
+// sourceCuts lists every view stream at its durable end, sorted by stream.
+func sourceCuts(streams []Stream) []record.SourceCut {
+	out := make([]record.SourceCut, 0, len(streams))
+	for _, s := range streams {
+		c := record.SourceCut{Stream: s.Stream, Anchor: s.Anchor, Through: s.Anchor - 1 + uint64(len(s.Frames))}
+		if n := len(s.Frames); n > 0 {
+			ref, _ := record.NormalReference(s.Frames[n-1]) // checked by View.Frames
+			c.Last = &ref
+		}
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b record.SourceCut) int { return bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)) })
+	return out
+}
+
+// streamKey is the canonical OriginStream byte order (Normal-format.md).
+func streamKey(s record.OriginStream) []byte {
+	b := slices.Concat(s.Cluster[:], s.Volume[:], s.Generation[:], s.Configuration[:])
+	b = binary.BigEndian.AppendUint64(b, s.Epoch)
+	return slices.Concat(b, s.Origin[:], s.Journal[:])
+}
+
+// unresolved records every grant of K's sequencer above K: IssuedThrough,
+// one PENDING observation and one dependency node each. Grants in one
+// stream are already in canonical ref order.
+func (ix *index) unresolved(m *record.ClosureCheckpoint) {
+	k := m.Cut.Slot
+	m.IssuedThrough = k.Serial
+	for _, ref := range ix.order {
+		g := ix.grants[ref]
+		if ref.Creator != k.Sequencer || g.Slot.Serial <= k.Serial {
+			continue
+		}
+		m.IssuedThrough = max(m.IssuedThrough, g.Slot.Serial)
+		m.Unresolved = append(m.Unresolved, ref)
+		m.Results = append(m.Results, record.ResultObservation{Grant: ref, State: 1})
+		m.Graph = append(m.Graph, record.RecoveryNode{Frame: ref, Dependencies: g.Dependencies})
+	}
+}

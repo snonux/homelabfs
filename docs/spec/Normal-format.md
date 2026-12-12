@@ -616,7 +616,9 @@ length/CRC envelope as the authority object. The payload is the E6 field list in
 order, with `VolumeCut`, `SourceCut`, `SlotMapping`, `ArtifactRef`, `ArchiveRef`
 and `RetentionPin` encoded as their listed fields; `Name` is 1–64 bytes of
 `[a-z0-9-]`; `ChunkSize` is 4,194,304; `ChunkRoot` is SHA-256 of the
-concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload.
+concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload. Implemented by RC22
+(`internal/journal/record/normal_closure*.go`); its set rules are in
+[Checkpoints E6](Checkpoints.md#e6-closure-checkpoint-field-layout).
 
 **Staging control bodies** (`HFSNCTL`, after `ControlHeader`):
 
