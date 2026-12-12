@@ -1963,6 +1963,15 @@ recorded generated and distinct counts of all 21 old positive graphs.
 a loss; lost slots only in generation 1 and never selected; after activation
 the old A never serves; the preserved divergent suffix stays on A's disk and
 unadopted. The read check additionally requires the pair to be durable.
+`AcceptLoss` also records an oracle in `extOK`, separate from its guard:
+every old launch excluded (Takeover L4) and every selected slot recoverable
+(L5).
+
+**Model restriction (stricter than the spec).** `ExtSafety`'s "after
+activation the old A never serves" and the A' ranges {B, C} also apply under
+`Transition = "reboot"`. Takeover.md bars only the node whose loss caused the
+transition, and a cold boot replaces nobody, so the spec would allow the
+former A as A' after a cold boot. The model does not check that case.
 
 | Profile | Fixture | Checks |
 | --- | --- | --- |
@@ -1984,9 +1993,19 @@ rollback, old identity refused, read in the new generation).
 Mutations (`Safety` violation expected): `AllOriginNegativeLaggingServe` serves
 at A' before materialization and apply; `AllOriginNegativeFailback` lets the
 returned former A take the A role by itself; `AllOriginNegativeMaxSequence`
-promotes, after a cold boot, the first-two reporter with the longest durable
-coverage and serves its prefix; `AllOriginNegativeOldID` checks old identities
-against the registry instead of storage.
+promotes, after a cold boot, the first-two reporter (never A) with the longest
+durable coverage and serves its prefix; it uses `PairA = "atomic"`, so reads
+see the selected view and only the cut can fail (the same action with the
+full grant order as cut passes, see the results file); `AllOriginNegativeOldID` checks old identities
+against the registry instead of storage; `AllOriginNegativeLossUnexcluded`
+accepts loss without excluding every old launch; `AllOriginNegativeLossPastCut`
+selects past the recoverable prefix. `NegativeFailback` and `NegativeOldID` are
+smoke tests: each mutation writes the state its invariant forbids.
+
+Known gaps: no cfg shows that the partner profile's "A's durable choice"
+precondition or the owner-origin grant gate is necessary (removing either
+leaves `AllOriginPartnerReplace` green; the gate is vacuous in that fixture,
+because an ungated owner-origin grant can never be selected before B' exists).
 
 Limits: one closure, one pair choice per profile, no multi-closure
 composition, no `kz3` (failback is simply absent), no evidence-report bytes, no

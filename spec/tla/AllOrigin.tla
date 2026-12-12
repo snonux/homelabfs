@@ -419,6 +419,9 @@ Apply(n) ==
         publishOK, selectionOK, recoveryOK>>
     /\ UNCHANGED extVars
 
+(* serving="A" after activation is reachable only through the Failback
+   mutation; ExtSafety forbids it, the guard only lets
+   such a mutated owner answer reads. *)
 Read(d) ==
     /\ ((OldActive /\ OwnerRunning) \/ (activated /\ (~Ordered \/ ServeReady \/ Bug="lagging-serve" \/ serving="A"))) = TRUE
     /\ readOnNewOwner' = (IF Witness \in {"handoff","recovery","closed-absence","closed-decline","pair-choice","reboot","return","loss"} THEN readOnNewOwner \/ activated ELSE readOnNewOwner)
@@ -716,15 +719,17 @@ ApplyNew ==
         marker, extOK>>
 
 (* Mutation "max-sequence": once two nodes have reported, promote the reporter
-   with the longest durable coverage and serve its local prefix. *)
+   with the longest durable coverage and serve its local prefix. The promoted
+   node is never the old A, so the counterexample comes from the cut alone. *)
 PromoteMax ==
     /\ (Bug="max-sequence" /\ transition /\ ~activated /\ Cardinality(reports)>=2) = TRUE
-    /\ \E n \in reports:
-         /\ \A m \in reports: Coverage(m)<=Coverage(n)
+    /\ \E n \in reports \ {"A"}:
+         /\ \A m \in reports \ {"A"}: Coverage(m)<=Coverage(n)
          /\ LET cut == SubSeq(GrantOrder,1,PrefixWhere(LAMBDA i: disk[n][i]>=2))
             IN /\ selected' = cut
                /\ visible' = Len(cut)
                /\ view' = Oracle(cut)
+         /\ serving' = n
     /\ activated' = TRUE
     /\ transition' = FALSE
     /\ UNCHANGED <<grant, base, plan, status, choice, disk, ram, sent, emitted,
@@ -732,7 +737,7 @@ PromoteMax ==
         known, inc, pin, ramLost, diskLost, lossCut, lossSelected, originFenced,
         excluded, reports, archive, frontier, projection, dependencyReady, retrySeen,
         conflictSeen, lateAck, readBeforeApply, readCut, readOnNewOwner, readOK,
-        publishOK, selectionOK, recoveryOK, partner, held, serving, ret, divergent,
+        publishOK, selectionOK, recoveryOK, partner, held, ret, divergent,
         bootOrder, gen, regGen, lostOps, idRefused, marker, extOK>>
 
 (* Partner replacement profile (fr3): A stays continuous, B is lost, B' = C.
@@ -815,12 +820,18 @@ Failback ==
 (* Explicit accept-loss (gr3, RC04): only from a blocked survey with every old
    launch positively excluded. A fresh generation is installed in storage and
    in the registry; slots past the recoverable prefix are excluded, never
-   rewritten as NO_EFFECT. *)
+   rewritten as NO_EFFECT. extOK records the L4/L5 oracle independently of the
+   guard: every old launch excluded and every selected slot recoverable.
+   Mutations "loss-unexcluded" (skip the exclusion guard) and "loss-past-cut"
+   (select the whole grant order) break it. *)
 AcceptLoss ==
-    /\ (After="loss" /\ transition /\ ~activated /\ excluded=Nodes /\ ~Survivable) = TRUE
-    /\ LET cut == LossCut
+    /\ (After="loss" /\ transition /\ ~activated /\ ~Survivable) = TRUE
+    /\ (excluded=Nodes \/ Bug="loss-unexcluded") = TRUE
+    /\ LET cut == IF Bug="loss-past-cut" THEN GrantOrder ELSE LossCut
            closed == {i \in Range(cut): choice[i]="none"}
-       IN /\ choice' = [i \in Ops |-> IF i \in closed THEN "decline" ELSE choice[i]]
+       IN /\ extOK' = (extOK /\ excluded=Nodes /\ \A i \in Range(cut): Recoverable(i))
+          /\ disk' = IF Ordered THEN disk ELSE [n \in Nodes |-> IF n \in {"B","C"} THEN [i \in Ops |-> IF i \in Range(cut) THEN 3 ELSE disk[n][i]] ELSE disk[n]]
+          /\ choice' = [i \in Ops |-> IF i \in closed THEN "decline" ELSE choice[i]]
           /\ status' = [i \in Ops |-> IF i \in closed THEN "NO_EFFECT" ELSE status[i]]
           /\ selected' = cut
           /\ visible' = Len(cut)
@@ -835,12 +846,11 @@ AcceptLoss ==
     /\ gen' = 1
     /\ regGen' = 1
     /\ serving' = IF Ordered THEN PairA ELSE "B"
-    /\ disk' = IF Ordered THEN disk ELSE [n \in Nodes |-> IF n \in {"B","C"} THEN [i \in Ops |-> IF i \in Range(LossCut) THEN 3 ELSE disk[n][i]] ELSE disk[n]]
     /\ UNCHANGED <<grant, base, plan, ram, sent, emitted, learned, stamp, replied, acked, mapClosed, up, eligible, known, inc, pin, ramLost,
         diskLost, lossCut, lossSelected, originFenced, excluded, reports, archive,
         frontier, projection, dependencyReady, retrySeen, conflictSeen, lateAck,
         readBeforeApply, readCut, readOnNewOwner, readOK, publishOK, selectionOK,
-        recoveryOK, partner, held, ret, divergent, bootOrder, idRefused, marker, extOK>>
+        recoveryOK, partner, held, ret, divergent, bootOrder, idRefused, marker>>
 
 (* An etcd snapshot restore rolls the registry back to the old generation.
    The storage-side generation (promise store, kind-19 record) is unaffected. *)
