@@ -733,9 +733,10 @@ If a needed prefix is no longer available from any durable holder, ordinary
 delivery does not jump. Only the explicit checkpoint-resynchronization policy
 transition of [Journal storage](../Journal-storage.md#long-outages-and-bounded-storage)
 and [Checkpoints](Checkpoints.md) (`8r3`) may install a pinned verified closure
-checkpoint into a private gated destination (receiver side in R15). Until `8r3` defines release, no source is released, so every prefix stays
-available from sequence 1 at its origin, or is UNAVAILABLE while that origin is
-offline and no verified copy exists.
+checkpoint into a private gated destination (receiver side in R15). Release is defined by RC05 (D8 below): a prefix is
+released only after every `INCREMENTAL` replica has it, so ordinary delivery
+resumes from each holder's anchored suffix; otherwise the entry is UNAVAILABLE
+(D9) while no reachable verified holder has the frames.
 
 **D6. Lag as source vectors.** Report per (r, s), never a scalar maximum:
 the owner's owed-tail ref (D7); r's checkpoint `Through`/`Last` and holder launch;
@@ -751,7 +752,8 @@ admission pool ([Admission](Admission.md)) with fair per-stream dispatch;
 exhausting it throttles new grants for that closure and never drops an
 obligation. A change of R is a gated membership transition: a removed replica
 keeps its copies until protected release; an added one is owed every prefix from
-sequence 1 or receives an explicit baseline transition.
+sequence 1 (from the anchor where a holder released it, D8) or receives an
+explicit baseline transition.
 
 **D7. Quiescence and the receiver's own stream.** Without a rule, checkpoints
 never settle: r1's checkpoint grows r1's stream, which r2 and r3 are then owed;
@@ -831,6 +833,47 @@ sequence 1) and counts for the owed-tail and budget rules like any other.
   (merged) then opens a new instance with a fresh budget, while origin work
   keeps seven eighths of every instance. One quarter would take too much from origin work;
   one sixteenth would block after roughly 85 intervals.
+
+**D8. Release and anchored suffix (RC05 addendum, 2026-12-12).** Decided
+2026-12-12 under the owner's delegation; the owner may override. Full rules are
+[Checkpoints E1–E5](Checkpoints.md#release-anchored-suffix-resync-and-closure-layout-rc05-addendum).
+A holder releases a prefix of a stream only by a durable `SourceRelease` frame
+in its own stream, after a fresh all-category lease (union of floors, never a
+minimum over replica checkpoints), and only after every replica whose policy is
+`INCREMENTAL` has discharged the holder's stream through that release frame. The
+release frame is owed like any other non-checkpoint frame. Delivery effects:
+
+- The owed set is unchanged (D1). The sender (R16) scans from the holder's
+  anchor, not from sequence 1; frames below it are served by another holder or
+  by staging.
+- A trimmed prefix is never reported as HOLE or CONFLICT (R20): `Derive` takes
+  each holder's anchor as a retained base. A replica checkpoint at or above an
+  anchor's `first-1` is unaffected by the trim.
+- A replica under `BASELINE_REQUIRED` is owed each stream only from its policy's
+  suffix start; its earlier copy frames remain an anchored-off prefix that its
+  own later release may reclaim. It reports lag state RESYNC (staging or
+  replaying) until every stream is CURRENT, then A records `RESYNC_COMPLETE`.
+
+**D9. Holder survey for UNAVAILABLE (RC05 addendum, 2026-12-12).** Decided
+2026-12-12 under the owner's delegation; the owner may override. `Derive` gets a
+survey input: per stream s, one `Holder{Launch, Anchor, Through, Last,
+Reachable}` per node with a verifiable durable prefix of s: the creator from its
+own verified source (`Durable` messages or local open), and each replica from
+its current-lifetime checkpoint. `Anchor` comes from the holder's newest
+verified `SourceRelease` (or RESYNC anchor) for s, else 1. `Reachable` is true
+only for a READY session observed within the current interval; a stale
+observation is unreachable. A holder can serve n when
+`Anchor <= n <= Through` and it is reachable.
+
+For an entry (r, s) that would be BEHIND or HOLE at need n = t+1: UNAVAILABLE
+when no holder can serve n, with cause OFFLINE when some unreachable holder has
+`Anchor <= n <= Through`, or RELEASED when the creator is surveyed and it and every other surveyed holder
+have `Anchor > n` (any other case is OFFLINE).
+UNKNOWN, CURRENT, CONFLICT and LOST are not changed by the survey. RELEASED
+while r is `INCREMENTAL` is impossible by D8; seeing it is an invariant failure
+that gates the closure. The survey is an observation: it never discharges,
+releases, decides a slot or chooses a recovery source, and holders not reported
+count as absent, so it can only make lag look worse.
 
 Coverage of the 5r3 clauses:
 

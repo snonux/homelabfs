@@ -17,7 +17,8 @@ closes that frontier through the all-origin sealed survey or verified equivalent
 A sealed old authority cannot resume choices merely because capture ended; reopen
 only through the appropriate installed successor authority and view barriers.
 
-The manifest records authenticated baseline/catalog/payload digests, all original
+The manifest ([field layout](#e6-closure-checkpoint-field-layout)) records
+authenticated baseline/catalog/payload digests, all original
 origin stream identities/contiguous source cuts and slot-to-fragment predecessor
 mapping, every exact decision/result/claim, dependency edges, complete authority/
 promise/issued-frontier evidence and protected source/retention obligations. A
@@ -104,6 +105,287 @@ capture/release from timestamps or assume unlinked blocks are freed. The
 requires explicit holds and verified complete recovery sets before releasing
 capture pins. No distributed GC, semantic-history compaction or power-loss proof
 is supplied by the local implementation or seeded AllOrigin graphs.
+
+## Release, anchored suffix, resync and closure layout (RC05 addendum)
+
+Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
+2026-12-12. Nothing here is implemented. The codecs and anchored opener belong to
+RC18, the retention calculator to RC19, delivery base awareness and the v3 trim
+executor to RC20, the resync transition and staging to RC21, and the closure
+manifest codec and verifier to RC22. Daemon GC and resync are post-zq3 (W3);
+`fsservice` keeps its genesis-only no-trim rule. Every decision below is
+**decided 2026-12-12 under the owner's delegation; the owner may override.**
+Exact byte layouts are in
+[Normal format](Normal-format.md#release-anchor-policy-and-staging-rc05-addendum);
+delivery effects (D8, D9) are in the
+[R12 addendum](Replication-protocol.md#async-delivery-obligations-r12-addendum).
+
+### E1. Release is a union, not a minimum over replicas
+
+For a stream s at a holder H (the creator for its own `origin-v3/` stream, or a
+replica for its `replica-v3/` copy), each retention category c below yields a
+**floor** F_c(s): the lowest sequence c still needs from H, `NONE` when c needs
+nothing, or `UNKNOWN`. The retained set is the union of every category's needs,
+so H may release frames 1..N of s only when every floor is known and N < F_c for
+every c. Replica coverage is one category among eleven: replicas being caught
+up never releases an outside origin, a pinned result or an issued-frontier
+obligation, and a replica far behind blocks release only through its own floor
+(until its explicit policy transition, E3). Options were (a) the minimum over
+assigned replicas' checkpoints, as "slowest assigned replica" read, and (b) the
+union over categories. (a) can unlink the only durable copy of an outside
+origin's COMMIT once three replica disks have checkpoints; **chosen: (b).**
+
+Release is further bounded by:
+
+- a published closure checkpoint (E6) whose `Sources` entry for s has
+  `Through >= N` and whose baseline archives frames 1..N byte-exactly (the
+  archive keeps every prefix frame, as in v1: release moves bytes, it does not
+  compact semantics; any long-outage space claim stays bounded by this);
+- whole sealed instances: N is the `last` of a verified `x<index20>.seal`; open
+  instances and every later frame remain;
+- a durable `SourceRelease` frame (E2) in H's own stream naming exactly N, the
+  checkpoint and every floor, written before any unlink.
+
+### E2. Source release record and stream anchor
+
+**Release.** H writes a `SourceRelease` frame (new kind, layout in Normal format)
+in its own origin stream for the volume. It names the released stream, N, the
+exact ref and seal hash at N, the closure checkpoint digest, the lease digest
+and the eleven category floors, none `UNKNOWN`. For H's own stream the release
+frame is a later frame of s itself, so it survives in the retained suffix. The
+frame is an ordinary owed frame (not a receiver checkpoint) and is delivered by
+D1 like any other. Required participants before unlink: the frame is durable at
+H; and every replica whose policy (E3) is `INCREMENTAL` has discharged H's stream
+through the release frame. An offline `INCREMENTAL` replica therefore blocks
+deletion, which is the first half of the 8r3 Verify item.
+
+**Anchor.** Options were (a) a new record in the stream, (b) a storage-level
+manifest file beside the seals, (c) rewriting the first retained instance. (a)
+cannot be read before the stream is verified and cannot sit at sequence 1 of a
+trimmed stream. (c) breaks immutability. **Chosen: (b).** Before the first
+unlink, H writes and syncs `a<index20>.anchor` (layout in Normal format) in the
+stream directory, then syncs the directory. It records the first retained
+instance index and sequence, the SHA-256 of the last released instance's seal
+file, the hash of the frame at N and its **basis**: the `SourceRelease` ref
+(release) or the closure checkpoint digest plus policy ref (resync install,
+E5). Anchors are immutable, never unlinked by trim, and strictly increase in
+index; the highest valid anchor is authoritative.
+
+**Anchored suffix.** This replaces "contiguous from sequence 1" everywhere a v3
+stream or copy is opened. With no anchor file a stream is contiguous from
+sequence 1 and instance 0, exactly as today. With an anchor at index k and first
+sequence f, the opener requires instances k.. contiguous with frames f.. and
+re-verifies every retained frame and seal as before. Below k it accepts any
+**leading** subset of the released instances still present (ordered unlink can
+leave a tail of them after a crash); each present one must still match its seal,
+and a present seal for the instance ending at f-1 must hash to the anchor's
+previous-seal value. An interior gap below k, any gap at or above k, a second
+anchor that does not increase, any anchor without a verifiable basis, or an
+unknown file name fails closed, as an unanchored gap still does. A cursor starts
+at f (or resumes after an exact ref at or above f). A `SourceRelease` basis in
+the same stream must be present in the retained suffix; a foreign basis (copy
+release, resync) is checked by the caller against the basis stream or manifest.
+
+**Trim order (RC20).** Fresh lease (E4) held throughout → durable release frame
+→ discharge check → `reclaim-<uuid>` intent naming the anchor and the instance
+list → anchor file and directory sync → unlink frames and seal of the lowest
+released instance, directory sync, then the next instance, ascending. A crash at
+any point leaves either no anchor (nothing unlinked) or an anchor plus a leading
+subset of released instances, which the opener accepts. A stale reclaim intent is
+evidence, never permission.
+
+### E3. Replica policy record, persisted across promotions
+
+The checkpoint-resynchronization transition of
+[Journal storage](../Journal-storage.md#long-outages-and-bounded-storage) is a
+`ReplicaPolicy` frame (new kind) in the sequencer A's stream, one chain per
+(volume, replica node). Policies are `INCREMENTAL` (default; the replica's
+REPLICA floor is its current-lifetime checkpoint `Through+1` per stream, or 1
+with no checkpoint) and `BASELINE_REQUIRED` (the floor is the frozen per-stream
+suffix start listed in the frame, which equals the pinned closure checkpoint's
+`Sources[s].Through+1`). Each frame names its predecessor frame and a strictly
+increasing policy serial, the reason (`OPERATOR`, `CAPACITY_POLICY`,
+`ADDED_REPLICA`, `RESYNC_COMPLETE`) and an approval digest. `BASELINE_REQUIRED`
+needs an operator approval or a configured capacity policy whose digest is in
+the installed policy snapshot; there is none by default, so retention pressure
+throttles admission rather than drops history.
+
+Safety does not depend on finding the newest frame: under `BASELINE_REQUIRED`
+the floor is the frozen suffix start, and after `RESYNC_COMPLETE` the floor is
+the replica's checkpoint, which is never lower. So a lost newer frame only
+retains more. A policy frame may justify release only when it is durable at A and
+at least one other holder's checkpoint covers it.
+
+**Promotion.** Options were (a) a separate durable control file per node, (b)
+frames in A's stream carried through the transition. (a) is unauthenticated and
+is not in the recovery survey. **Chosen: (b).** The latest policy ref per
+(volume, replica) is part of the closure checkpoint (`Policies`) and of the
+recovery survey (A's stream is surveyed like every other). Before a new A
+releases anything or accepts a new policy request, it re-asserts every latest
+policy in its own stream, naming the old frame as predecessor and keeping the
+serial. Until that re-assertion is durable, the REPLICA category is `UNKNOWN`
+for that volume. Emergency mode keeps its own retention rules; this record does
+not reinterpret E2 namespaces.
+
+### E4. All-origin retention grant categories
+
+The v3 grant replaces the v1 four flags (`ReplicasKnown`, `PinsKnown`,
+`HoldsKnown`, `RecoveryPointsKnown`) for all-origin use; v1 `Grant` and its
+single-source scope are unchanged. A grant binds one closure checkpoint digest,
+one fresh lease UUID and, per stream, one floor for each category:
+
+| Tag | Category | Floor source |
+| ---: | --- | --- |
+| 1 | `ORIGIN` | Issued-frontier and source obligations: every unresolved grant, choice or fragment not covered by the checkpoint baseline, and any outside origin still listed in the obligation inventory |
+| 2 | `REPLICA` | Every replica in R(v) and every removed replica not yet protected-released, per its policy (E3); a missing checkpoint is 1 |
+| 3 | `CATCHUP` | Active delivery sessions, staging (E5), cooperative transfer |
+| 4 | `HOME` | Foreign homes, open-unlinked objects, handles and pins not materialized in the baseline |
+| 5 | `TRANSACTION` | Prepares, decisions, INSTALL/COMPLETE and barrier dependencies (`8w3`; until then none may exist) |
+| 6 | `RESULT` | Pending or indeterminate result observations, claims, session floors, retired-ID evidence not in the baseline |
+| 7 | `SNAPSHOT` | Snapshot capture or install and external hold handshakes |
+| 8 | `BACKUP` | Advertised point-in-time recovery and backup sets |
+| 9 | `RECOVERY` | Recovery holds, promotion, emergency admission, transitions and loss handling in progress |
+| 10 | `CHECKPOINT` | A checkpoint capture, publication or verification in progress |
+| 11 | `MEMBERSHIP` | Membership and closure joins or splits in progress |
+
+A grant is valid only with exactly one entry per category per stream. `UNKNOWN`
+in any entry, a missing implementation, an unknown tag or a binding to another
+checkpoint blocks every deletion. The lease excludes the transitions listed in
+"Retention and source release" through the final unlink directory sync. The
+floors written into the `SourceRelease` frame are the grant's floors for s.
+
+### E5. Resync transition and chunked, resumable staging
+
+A replica r moves `BEHIND` → `RESYNC_REQUIRED` (a durable `BASELINE_REQUIRED`
+policy names r and manifest digest D) → `STAGING` → `STAGED` → `INSTALLING` →
+`REPLAYING` → `CURRENT`, after which A writes `INCREMENTAL` with reason
+`RESYNC_COMPLETE`. r's state is never kept in RAM only: each step is derived on
+restart from the files below. Nothing in the stage is readable by any reader,
+service or serving path before `INSTALLING` completes, and r reports a
+`RESYNC` lag state, never `CURRENT`, until replay reaches the owed tail.
+
+**Stage root.** `replica-gated-v3/<cluster>/<volume>/<generation>/<D-hex>/`,
+private, mode 0700. This replaces R15's single-blob `StageGatedBase`. Files:
+
+1. `INTENT`: written exclusively and synced first. It binds D, the policy ref
+   and r's launch. A stage whose policy is superseded is abandoned (left intact)
+   and retired only after a newer stage reaches `INSTALLING`.
+2. `manifest`: the exact closure checkpoint object, fetched from any holder and
+   verified against D before anything else (RC22 verifier).
+3. Per artifact named in the manifest: `<name>.chunks` (the chunk hash table,
+   verified against the artifact's `ChunkRoot`) and `<name>/<index20>.chunk`.
+   Chunk i covers bytes `[i*C, min((i+1)*C, Length))`, C = the artifact's
+   `ChunkSize` (4 MiB; at most 8 MiB minus header so one chunk fits one Bulk
+   frame).
+4. A chunk is written to `tmp-<uuid>`, synced, verified against its table hash,
+   linked to its final name without replacing, and the directory synced. A
+   final name therefore exists only with verified, synced bytes. Leftover
+   `tmp-*` files count against the staging reserve and are removed only when the
+   stage is retired.
+5. `STAGED`: written after every chunk is present, each artifact is reassembled
+   and its whole SHA-256 checked, and the RC22 verifier accepts the complete
+   graph. It binds D and the artifact hashes.
+
+**Resume.** On restart r re-reads `INTENT`, re-verifies the manifest and every
+present final chunk against its hash, and requests only the missing indexes, in
+any order, from any holder of D. A present final chunk that fails verification
+is disk corruption: the stage is `STAGING_BLOCKED`, preserved, and needs the
+operator; it is never overwritten.
+
+**Holder side.** The pinned artifacts of D are covered by the CATCHUP and
+CHECKPOINT floors of every holder that advertises D; the suffix from each
+`Sources[s].Through+1` is covered by r's REPLICA floor (E3). Chunk transfer uses
+the `StageRequest` / `StageChunk` control bodies (Normal format); a chunk reply
+is idempotent and stateless.
+
+**Install.** In `INSTALLING`, r (1) copies the verified baseline into fresh empty
+private gated roots, as `apply.Resume` does, (2) for each stream s in the
+manifest whose copy at r holds fewer than `Through` frames, writes an anchor at
+the next free instance index with first sequence `Through+1` and basis (D,
+policy ref), leaving older copy frames as an anchored-off prefix, (3) atomically
+publishes the new root pointer with ordered syncs. A crash before (3) leaves the
+old state and the complete stage; (2) is idempotent because anchors are
+immutable and checked against D. Then `REPLAYING` ingests from each anchor
+through the ordinary receiver (D5) and installs slots after K.
+
+### E6. Closure checkpoint field layout
+
+The ordered closure checkpoint is an `HFSNOBJ` object of new kind 2
+(`ClosureCheckpoint`; layout in Normal format). Its digest D is SHA-256 of the
+exact object payload, like the authority hash. Fields, in byte order:
+
+| Field | Meaning |
+| --- | --- |
+| `Checkpoint uuid` | Fresh, never reused |
+| `Cluster, Closure uuid` | Must equal the authority's |
+| `Authority Hash` | Installed authority at capture |
+| `Promise *NormalRef` | Latest `TransitionPromise` of that authority lineage |
+| `Predecessor *Hash` | Previous published checkpoint digest of this closure |
+| `Cut SelectedRef` | K |
+| `Volumes []VolumeCut` | `Volume uuid, Generation uuid, Cut SelectedRef`, one per member volume, sort by volume |
+| `Sources []SourceCut` | `Stream OriginStream, Anchor u64 min=1, Through u64, Last *NormalRef` (`Anchor`: first sequence this checkpoint and its predecessor chain archive, 1 from genesis; `Last` absent iff `Through` is 0), every stream of every member volume created by any node in S or still in the obligation inventory, including outside-R origins; sort by stream |
+| `Slots []SlotMapping` | Per selected slot after the predecessor's K: `Serial u64, Selection, Grant, Fragment, Choice NormalRef, Result *NormalRef`; sort by serial |
+| `IssuedThrough u64` | Highest issued grant serial |
+| `Unresolved []NormalRef` | Issued grants without a selected result |
+| `Results []ResultObservation` | Observation per unresolved grant |
+| `Graph []RecoveryNode` | Dependency edges of every unresolved and archived-needed frame |
+| `Decisions []NormalRef` | Transaction refs; empty until `8w3` |
+| `Baseline ArtifactRef` | `Name string, Length u64, SHA256 Hash, ChunkSize u32, ChunkRoot Hash` |
+| `Catalog, Payload, Ledgers Hash` | Digests inside the baseline: catalog, payload set, claim/ID/home/handle ledgers |
+| `Archive []ArtifactRef` | Archived source instances, one per (stream, instance range) |
+| `Pins []RetentionPin` | `Category u16 enum=1:11, Stream OriginStream, From u64, Holder *Launch, Reference Hash`; protected obligations kept outside the baseline |
+| `Policies []NormalRef` | Latest `ReplicaPolicy` per (volume, replica) |
+| `Evidence bytes max=65536` | External authority evidence |
+
+All vectors are max 4096; a capture covering more new slots must checkpoint more
+often (RC22 may revisit). Semantic rules for RC22: every `Slots` ref and every
+`Unresolved`/`Graph` ref lies in a listed stream at or below its `Through`;
+`Anchor <= Through+1`; K equals the newest `Volumes` cut's slot; `Unresolved`
+equals the grants issued through `IssuedThrough` without a selected result; and
+a `SourceCut` is not a selected cut. A manifest that omits an outside-R origin
+whose fragment K selects (the W2 case above) is refused.
+
+### D04 and D05 simulation step lists
+
+**D04: receiver behind retention, repeated interrupted snapshot install (RC21).**
+Five sim nodes, seeded bus, crashable disks; volume v with R = {A, B, r}, an
+outside origin W, oracle = `sim.CheckConcurrentHistory`.
+
+1. Run a workload through W and A until v's streams roll at least three
+   instances each; publish closure checkpoint D1 at K1.
+2. Partition r. Continue the workload two more instances. Publish D2 at K2.
+3. Check: no holder can release past r's floor (r is `INCREMENTAL`); a trim
+   attempt is refused with blocker `REPLICA`.
+4. Operator approves `BASELINE_REQUIRED` for r naming D2. Trim at A, W and B to
+   D2's cuts; check the anchors, that r's lag reads RESYNC, and that a second
+   replica left `INCREMENTAL` and offline would read UNAVAILABLE cause OFFLINE
+   and still block the trim.
+5. Reconnect r. For every staging boundary (after `INTENT`, after `manifest`,
+   after each chunk's tmp write, link and directory sync, after `STAGED`, after
+   each anchor and before and after the root pointer): crash r with data
+   Lose/Keep/Tear, restart, and resume. Repeat with a holder crash mid-chunk and
+   a corrupted final chunk (expects `STAGING_BLOCKED`, preserved).
+6. Check after each restart: no partial stage visible to reads; no chunk
+   re-fetched that was final and valid; lag never `CURRENT` before replay.
+7. Finish `REPLAYING`; check r's installed state equals the oracle at the
+   newest K, every copy opens anchored, and A writes `RESYNC_COMPLETE`.
+8. Promote a new A mid-step 5 (second seed): the new A re-asserts the policy
+   before any release; staging continues against D2.
+
+**D05: slow async disk, full queue, exhausted reserve (RC19).**
+
+1. Same topology; give r a disk whose syncs take 50x the others.
+2. Run an open-loop workload until r's `CatchUp` credits are exhausted; check
+   new grants for the closure are throttled, admitted ones complete, nothing
+   is dropped, and every node's queued RAM stays under its configured bound.
+3. Shrink the journal reserve below the next instance; check admission pauses
+   before any checkpoint or recovery-metadata write fails, and the report shows
+   the oldest retained position and age, bytes behind per (r, s), reclaimable
+   bytes and blocker `REPLICA`.
+4. Check no release happens while r is `INCREMENTAL`, and the oracle passes.
+5. Restore r's disk speed; check lag drains to `CURRENT`, a release then
+   succeeds and admission resumes. Long-outage space claims stay bounded by the
+   archive rule in E1.
 
 ## Scoped v1 local implementation and evidence
 
