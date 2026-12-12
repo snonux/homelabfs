@@ -181,7 +181,8 @@ func captureSupervisor(s *Supervisor) supervisorEvidence {
 
 // captureAdmission refreshes one actual Admission through its pinned observer
 // and then reports the resulting installed inventory. A failed refresh fences
-// that Admission exactly as any other refresh would; nothing is retried here.
+// that Admission exactly as any other refresh would; beyond Refresh's own
+// single retry of a probe that did not run (task cy4), nothing is retried here.
 func captureAdmission(ctx context.Context, a *Admission) admissionEvidence {
 	refreshErr := a.Refresh(ctx)
 	a.mu.Lock()

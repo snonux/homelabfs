@@ -93,7 +93,8 @@ whose bytes cannot be framed is blocked the same way with class
 `GUEST_PROBE:<reason>` when the controlled runtime's guest phase probe failed
 (reason `UNSTABLE`, `REFUSED`, `SSH`, `TIMEOUT`, `EXIT` or `START`, any other
 value recorded as `OTHER`; checked before the errno so a wrapped errno cannot
-hide it; task by4, zq3-r31 R31-1), the semantic fsapi errno name (for example
+hide it; task by4, zq3-r31 R31-1), with the suffix `:RETRY` when it is the
+failure of the runtime's single probe retry (task cy4), the semantic fsapi errno name (for example
 `PERMISSION`), one of those response classes or `UNCLASSIFIED:<Go type>`,
 bounded to 96 bytes and never the error text. A transport failure record uses
 the same class. The field is omitted for every other phase, so older rows and

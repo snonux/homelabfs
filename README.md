@@ -46,8 +46,15 @@ Last updated 2026-12-12.
   `GUEST_PROBE:<reason>` instead of `UNCLASSIFIED:*fmt.wrapError`; the probe
   retries an unstable `admission_v1` double read up to three times (new
   probe pin `a9854c20…`, was `c824b183…`); `guest.py` writes its terminal
-  even when a root close raises and records the error. The failure still
-  fences the admission permanently (task cy4 waits for Paul's decision).
+  even when a root close raises and records the error. Task cy4
+  (2026-12-12, Paul's decision): a probe that did not complete an
+  observation (`SSH`, `TIMEOUT`, `START`, `UNSTABLE`) is run once more after
+  200 ms, and only the second result commits through the unchanged checks;
+  a second failure fences with class `GUEST_PROBE:<reason>:RETRY`; `REFUSED`,
+  `EXIT` and other errors fence at once. The retry needs the caller's
+  deadline to fit a whole 10 s probe, so a bridge `Prepare` (one shared
+  10 s bound) never retries: the R31-1 VIEW_ACK path still fences on one
+  failed probe (open decision). Go tests only; no lab run has exercised it.
   Covered by Go and Python tests (reviewed); the kernel harness sweep
   passes with it (22 passed, 2 skipped) but no harness provokes a probe
   failure, and the lab has not run it.
@@ -114,8 +121,9 @@ Last updated 2026-12-12.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
-  needs re-planning. Before the next run: Paul's decision on cy4, a new
-  candidate (by4 is merged) and a new fill.
+  needs re-planning. Before the next run: a decision on whether a bridge
+  `Prepare`'s 10 s bound should leave room for cy4's retry, a new
+  candidate (by4 and cy4) and a new fill.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
@@ -123,8 +131,11 @@ Last updated 2026-12-12.
   is unknown ([record](docs/lab/results/20261212-zq3-r31/README.md#r31-1-t2-failed-on-a-view_ack-the-host-answered-with-an-error)).
   Task by4 (merged) now records the probe's exit status, stderr line and
   class, retries an unstable `installed.py` double read and keeps the
-  guest terminal; the permanent fence stays. Task cy4 is parked for
-  Paul: whether a probe that did not run should still fence permanently.
+  guest terminal. Task cy4 retries a probe that did not run once (SSH,
+  TIMEOUT, START, UNSTABLE) when the caller's deadline fits a whole probe;
+  a second failure, a refusal or any identity change still fences for
+  good. A bridge `Prepare` bounds its probes by 10 s, so the R31-1
+  VIEW_ACK path does not retry yet (open decision).
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for legacy mode's view-family rows in the controller's

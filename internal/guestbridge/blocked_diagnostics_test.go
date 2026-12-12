@@ -112,3 +112,28 @@ func TestBlockedErrorClassNamesGuestProbeFailure(t *testing.T) {
 		}
 	}
 }
+
+// The failure of the controlled runtime's single retry (task cy4) keeps the
+// closed class set: GUEST_PROBE:<reason>:RETRY, and its text names the retry.
+// Attempt 0 or 1 is the first probe and keeps the plain class.
+func TestGuestProbeRetryClass(t *testing.T) {
+	for _, c := range []struct {
+		reason  string
+		attempt int
+		want    string
+	}{
+		{GuestProbeSSH, 0, "GUEST_PROBE:SSH"},
+		{GuestProbeSSH, 1, "GUEST_PROBE:SSH"},
+		{GuestProbeSSH, 2, "GUEST_PROBE:SSH:RETRY"},
+		{GuestProbeUnstable, 2, "GUEST_PROBE:UNSTABLE:RETRY"},
+		{"SECRET stderr", 2, "GUEST_PROBE:OTHER:RETRY"},
+	} {
+		failure := &GuestProbeError{Reason: c.reason, Status: 255, Attempt: c.attempt, Err: fsapi.Unavailable}
+		if got := ErrorClass(fmt.Errorf("prepare: %w", failure)); got != c.want {
+			t.Fatalf("%q attempt %d: class %q, want %q", c.reason, c.attempt, got, c.want)
+		}
+		if retry := strings.Contains(failure.Error(), "retry failed (attempt 2)"); retry != (c.attempt == 2) {
+			t.Fatalf("%q attempt %d: text %q", c.reason, c.attempt, failure.Error())
+		}
+	}
+}

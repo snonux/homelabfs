@@ -1012,8 +1012,13 @@ must also:
 - **wait for R31-1's tasks by4 and cy4**, or say why the run is worth it
   without them: by4 adds the probe diagnostics, a retry in
   `probe/installed.py` and a guest.py terminal line after a failed close,
-  and keeps the fail-closed rule; cy4 is parked for Paul (whether a probe
-  that did not run should still fence permanently). Without them a
+  and keeps the fail-closed rule; cy4 (decided by Paul on 2026-12-12)
+  retries a probe that did not complete an observation (SSH, TIMEOUT,
+  START, UNSTABLE) once, 200 ms later, when the caller's deadline fits a
+  whole 10 s probe, and fences on a second failure with class
+  `GUEST_PROBE:<reason>:RETRY`. A bridge `Prepare` bounds all its probes
+  by one 10 s context, so the VIEW_ACK of R31-1 still does not retry
+  until that bound is decided. Without them a
   VIEW_ACK in an ALL-scope recall can end the run again the same way, and
   the evidence cannot say why the probe failed (the runtime discards its
   stderr);
