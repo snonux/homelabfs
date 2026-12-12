@@ -16,6 +16,7 @@ package delivery
 import (
 	"bytes"
 	"cmp"
+	"reflect"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -67,7 +68,9 @@ type Instance struct {
 }
 
 // Input is the complete evidence for one volume. Replicas holds the current
-// lifetime of every node in R(v), one launch per node.
+// lifetime of every node in R(v), one launch per node; a node listed with two
+// different launches is rejected and gets no lag. A checkpoint counts only if
+// its Frame is also among Frames, at that position of the holder's stream.
 type Input struct {
 	Volume      record.UUID
 	Replicas    []record.Launch
@@ -94,7 +97,11 @@ const (
 type Cause uint8
 
 // CauseCheckpointBlocked marks lag held at the last checkpoint because the
-// receiver's own-stream checkpoint budget refused a newer one.
+// receiver's checkpoints are refused. It is attached to every entry of r that
+// is not CURRENT (UNKNOWN, BEHIND, HOLE, CONFLICT and LOST alike) when r's open
+// own-stream instance has used its checkpoint budget, and to the (r, s) entry
+// r reported as refused. It says r's next checkpoint would be refused, not
+// that one for this stream was pending.
 const CauseCheckpointBlocked Cause = 1
 
 // Obligation is an undischarged duty of Owner (the stream's creator) to
@@ -144,10 +151,12 @@ type Conflict struct {
 	Frames   []Frame
 }
 
-// Rejection is evidence excluded before derivation.
+// Rejection is evidence excluded before derivation: a frame or checkpoint
+// (Ref) or an ambiguous replica launch (Replica).
 type Rejection struct {
-	Ref    record.NormalRef
-	Reason string
+	Ref     record.NormalRef
+	Replica record.Launch
+	Reason  string
 }
 
 // Derivation is the deterministic result; every slice is sorted.
@@ -165,9 +174,10 @@ type Derivation struct {
 func Derive(in Input) Derivation {
 	var d Derivation
 	streams := buildInventory(in, &d)
-	cps := selectCheckpoints(in, streams, &d)
+	replicas := validReplicas(in.Replicas, &d)
+	cps := selectCheckpoints(in, replicas, streams, &d)
 	reports := currentReports(in)
-	for _, r := range uniqueReplicas(in.Replicas) {
+	for _, r := range replicas {
 		blocked := ownBudgetExhausted(r, streams, in.Instances)
 		for _, s := range streams {
 			if s.stream.Origin == r.Node {
@@ -176,7 +186,7 @@ func Derive(in Input) Derivation {
 			key := pairKey{r, s.stream}
 			lag := deriveLag(r, s, cps[key], reports[key], blocked)
 			d.Lag = append(d.Lag, lag)
-			if lag.State != StateCurrent {
+			if lag.Through < lag.OwedTail {
 				d.Obligations = append(d.Obligations, Obligation{
 					Owner: s.stream.Origin, Replica: r, Stream: s.stream,
 					From: lag.Through + 1, Through: lag.OwedTail,
@@ -253,36 +263,52 @@ func currentReports(in Input) map[pairKey]Report {
 	return out
 }
 
-func uniqueReplicas(rs []record.Launch) []record.Launch {
-	seen := make(map[record.Launch]bool, len(rs))
-	out := make([]record.Launch, 0, len(rs))
+// validReplicas drops exact repeats and rejects every launch of a node that
+// is listed with more than one launch: its current lifetime is ambiguous.
+func validReplicas(rs []record.Launch, d *Derivation) []record.Launch {
+	launches := map[record.UUID][]record.Launch{}
 	for _, r := range rs {
-		if !seen[r] {
-			seen[r] = true
-			out = append(out, r)
+		if !slices.Contains(launches[r.Node], r) {
+			launches[r.Node] = append(launches[r.Node], r)
+		}
+	}
+	out := make([]record.Launch, 0, len(launches))
+	for _, ls := range launches {
+		if len(ls) == 1 {
+			out = append(out, ls[0])
+			continue
+		}
+		for _, l := range ls {
+			d.Rejected = append(d.Rejected, Rejection{Replica: l, Reason: "node listed with more than one launch"})
 		}
 	}
 	return out
 }
 
-// inventory is the merged known durable frames of one stream.
+// inventory is the merged known durable frames of one stream. frames holds
+// only unambiguous positions; a position with differing frames has no
+// representative, and the first such position stops Through below it.
 type inventory struct {
-	stream   record.OriginStream
-	frames   map[uint64]Frame
-	conflict bool
-	owedTail uint64
-	holes    []Hole
-	launches map[record.Launch]bool
+	stream        record.OriginStream
+	seen          map[uint64][]Frame
+	frames        map[uint64]Frame
+	firstConflict uint64
+	owedTail      uint64
+	holes         []Hole
+	launches      map[record.Launch]bool
 }
 
 func (s *inventory) createdBy(l record.Launch) bool { return s.launches[l] }
 
+// knownAt reports whether some durable holder has a frame at seq.
+func (s *inventory) knownAt(seq uint64) bool { return s != nil && len(s.seen[seq]) > 0 }
+
 // buildInventory validates and merges frames per stream, recording
 // rejections, duplicates, conflicts and holes, and computes each owed tail.
+// Every step is independent of input order.
 func buildInventory(in Input, d *Derivation) []*inventory {
 	byStream := map[record.OriginStream]*inventory{}
 	copies := map[record.NormalRef]int{}
-	clash := map[pairSeq][]Frame{}
 	for _, f := range in.Frames {
 		if reason := frameProblem(in.Volume, f.Ref); reason != "" {
 			d.Rejected = append(d.Rejected, Rejection{Ref: f.Ref, Reason: reason})
@@ -290,22 +316,20 @@ func buildInventory(in Input, d *Derivation) []*inventory {
 		}
 		s := byStream[f.Ref.Stream]
 		if s == nil {
-			s = &inventory{stream: f.Ref.Stream, frames: map[uint64]Frame{}, launches: map[record.Launch]bool{}}
+			s = &inventory{stream: f.Ref.Stream, seen: map[uint64][]Frame{}, launches: map[record.Launch]bool{}}
 			byStream[f.Ref.Stream] = s
 		}
-		mergeFrame(s, f, copies, clash)
+		copies[f.Ref]++
+		s.add(f)
 	}
 	for ref, n := range copies {
 		if n > 1 {
 			d.Duplicates = append(d.Duplicates, Duplicate{Ref: ref, Copies: n})
 		}
 	}
-	for key, fs := range clash {
-		d.Conflicts = append(d.Conflicts, Conflict{Stream: key.stream, Sequence: key.seq, Frames: fs})
-	}
 	out := make([]*inventory, 0, len(byStream))
 	for _, s := range byStream {
-		s.finish()
+		d.Conflicts = append(d.Conflicts, s.finish()...)
 		d.Holes = append(d.Holes, s.holes...)
 		out = append(out, s)
 	}
@@ -313,29 +337,10 @@ func buildInventory(in Input, d *Derivation) []*inventory {
 	return out
 }
 
-type pairSeq struct {
-	stream record.OriginStream
-	seq    uint64
-}
-
-func mergeFrame(s *inventory, f Frame, copies map[record.NormalRef]int, clash map[pairSeq][]Frame) {
+func (s *inventory) add(f Frame) {
 	s.launches[f.Ref.Creator] = true
-	prev, ok := s.frames[f.Ref.Sequence]
-	switch {
-	case !ok:
-		s.frames[f.Ref.Sequence] = f
-		copies[f.Ref] = 1
-	case prev == f:
-		copies[f.Ref]++
-	default:
-		s.conflict = true
-		key := pairSeq{s.stream, f.Ref.Sequence}
-		if clash[key] == nil {
-			clash[key] = []Frame{prev}
-		}
-		if !containsFrame(clash[key], f) {
-			clash[key] = append(clash[key], f)
-		}
+	if !slices.Contains(s.seen[f.Ref.Sequence], f) {
+		s.seen[f.Ref.Sequence] = append(s.seen[f.Ref.Sequence], f)
 	}
 	if f.Ref.Kind != record.NormalFrontierKind {
 		// A conflicting position counts as owed if any version is owed.
@@ -343,23 +348,25 @@ func mergeFrame(s *inventory, f Frame, copies map[record.NormalRef]int, clash ma
 	}
 }
 
-func containsFrame(fs []Frame, f Frame) bool {
-	for _, g := range fs {
-		if g == f {
-			return true
-		}
-	}
-	return false
-}
-
-// finish records the holes below the highest known frame.
-func (s *inventory) finish() {
+// finish splits positions into unambiguous frames and conflicts, and records
+// the holes below the highest known frame.
+func (s *inventory) finish() []Conflict {
+	s.frames = map[uint64]Frame{}
 	var top uint64
-	for seq := range s.frames {
+	var conflicts []Conflict
+	for seq, fs := range s.seen {
 		top = max(top, seq)
+		if len(fs) == 1 {
+			s.frames[seq] = fs[0]
+			continue
+		}
+		if s.firstConflict == 0 || seq < s.firstConflict {
+			s.firstConflict = seq
+		}
+		conflicts = append(conflicts, Conflict{Stream: s.stream, Sequence: seq, Frames: slices.Clone(fs)})
 	}
 	for seq := uint64(1); seq <= top; seq++ {
-		if _, ok := s.frames[seq]; ok {
+		if s.knownAt(seq) {
 			continue
 		}
 		if n := len(s.holes); n > 0 && s.holes[n-1].Through == seq-1 {
@@ -368,6 +375,7 @@ func (s *inventory) finish() {
 			s.holes = append(s.holes, Hole{Stream: s.stream, From: seq, Through: seq})
 		}
 	}
+	return conflicts
 }
 
 func frameProblem(volume record.UUID, r record.NormalRef) string {
@@ -385,46 +393,74 @@ func frameProblem(volume record.UUID, r record.NormalRef) string {
 }
 
 // selectCheckpoints keeps, per (current replica launch, stream), the valid
-// verified checkpoint with the highest Durable. A checkpoint whose Last
-// differs from the creator's frame is kept and marks a conflict.
-func selectCheckpoints(in Input, streams []*inventory, d *Derivation) map[pairKey]*Checkpoint {
-	current := map[record.Launch]bool{}
-	for _, r := range in.Replicas {
-		current[r] = true
-	}
+// verified checkpoint with the highest Durable. A checkpoint must be persisted
+// in its holder's stream inventory; one whose Durable decreases under its
+// launch is rejected. A checkpoint whose Last differs from the creator's frame
+// is kept and marks a conflict.
+func selectCheckpoints(in Input, replicas []record.Launch, streams []*inventory, d *Derivation) map[pairKey]*Checkpoint {
 	byStream := map[record.OriginStream]*inventory{}
 	for _, s := range streams {
 		byStream[s.stream] = s
 	}
-	out := map[pairKey]*Checkpoint{}
+	candidates := map[pairKey][]*Checkpoint{}
 	for i := range in.Checkpoints {
 		c := &in.Checkpoints[i]
-		if reason := checkpointProblem(in.Volume, c); reason != "" {
+		if !slices.Contains(replicas, c.Frame.Creator) {
+			if reason := checkpointProblem(in.Volume, c); reason != "" {
+				d.Rejected = append(d.Rejected, Rejection{Ref: c.Frame, Reason: reason})
+			}
+			continue // historical evidence of an earlier holder lifetime
+		}
+		if reason := currentCheckpointProblem(in.Volume, c, byStream); reason != "" {
 			d.Rejected = append(d.Rejected, Rejection{Ref: c.Frame, Reason: reason})
 			continue
 		}
-		if !current[c.Frame.Creator] {
-			continue // historical evidence of an earlier holder lifetime
+		key := pairKey{c.Frame.Creator, c.Frontier.Stream}
+		if !slices.ContainsFunc(candidates[key], func(p *Checkpoint) bool { return reflect.DeepEqual(p, c) }) {
+			candidates[key] = append(candidates[key], c)
 		}
-		s := c.Frontier.Stream
-		if c.Frontier.Durable > 0 && !knownAt(byStream[s], c.Frontier.Durable) {
-			d.Rejected = append(d.Rejected, Rejection{Ref: c.Frame, Reason: "checkpoint covers a frame unknown at its creator"})
-			continue
-		}
-		key := pairKey{c.Frame.Creator, s}
-		if prev := out[key]; prev == nil || betterCheckpoint(c, prev) {
-			out[key] = c
-		}
+	}
+	out := map[pairKey]*Checkpoint{}
+	for key, cs := range candidates {
+		out[key] = monotoneBest(cs, d)
 	}
 	return out
 }
 
-func knownAt(s *inventory, seq uint64) bool {
-	if s == nil {
-		return false
+// currentCheckpointProblem checks shape, persistence in the holder's stream
+// and that the creator knows the frame at Durable.
+func currentCheckpointProblem(volume record.UUID, c *Checkpoint, byStream map[record.OriginStream]*inventory) string {
+	if reason := checkpointProblem(volume, c); reason != "" {
+		return reason
 	}
-	_, ok := s.frames[seq]
-	return ok
+	holder := byStream[c.Frame.Stream]
+	if holder == nil || holder.frames[c.Frame.Sequence].Ref != c.Frame {
+		return "checkpoint frame is not in the holder's durable stream"
+	}
+	if c.Frontier.Durable > 0 && !byStream[c.Frontier.Stream].knownAt(c.Frontier.Durable) {
+		return "checkpoint covers a frame unknown at its creator"
+	}
+	return ""
+}
+
+// monotoneBest walks one launch's checkpoints for one stream in holder-stream
+// order, rejects any whose Durable is below an earlier one, and returns the
+// best remaining.
+func monotoneBest(cs []*Checkpoint, d *Derivation) *Checkpoint {
+	slices.SortFunc(cs, func(a, b *Checkpoint) int { return compareRef(a.Frame, b.Frame) })
+	var best *Checkpoint
+	var high uint64
+	for _, c := range cs {
+		if c.Frontier.Durable < high {
+			d.Rejected = append(d.Rejected, Rejection{Ref: c.Frame, Reason: "checkpoint Durable decreases under one launch"})
+			continue
+		}
+		high = c.Frontier.Durable
+		if best == nil || betterCheckpoint(c, best) {
+			best = c
+		}
+	}
+	return best
 }
 
 // betterCheckpoint orders by Durable, then by checkpoint frame position so
@@ -479,26 +515,44 @@ func deriveLag(r record.Launch, s *inventory, c *Checkpoint, rep Report, blocked
 	mismatch := false
 	if c != nil && !rep.Lost {
 		l.Holder = c.Frame.Creator
-		if c.Frontier.Durable > 0 {
-			last := c.Frontier.Sources[0].Last
-			mismatch = s.frames[c.Frontier.Durable].Ref != last
-			if !mismatch {
-				l.Through, l.Last = c.Frontier.Durable, &last
-			}
-		}
+		l.Through, l.Last, mismatch = verifiedThrough(s, c)
 	}
 	l.FirstHole = firstHole(s, l.Through, rep.HoleAt)
 	if l.Through < l.OwedTail {
 		l.FramesBehind = l.OwedTail - l.Through
 		for seq := l.Through + 1; seq <= l.OwedTail; seq++ {
-			l.BytesBehind += s.frames[seq].Bytes
+			l.BytesBehind += s.frames[seq].Bytes // holes and conflicts add 0
 		}
 	}
-	l.State = classify(l, c != nil, mismatch || s.conflict || rep.Conflict, rep)
+	l.State = classify(l, c != nil, mismatch || s.firstConflict != 0 || rep.Conflict, rep)
 	if l.State != StateCurrent && (blocked || rep.CheckpointBlocked) {
 		l.Causes = []Cause{CauseCheckpointBlocked}
 	}
 	return l
+}
+
+// verifiedThrough returns the discharged prefix a checkpoint proves. At or
+// past the stream's first conflicting position it stops just before it, with
+// Last the unambiguous frame there (nil if unknown). Below it, a Last that
+// differs from the creator's frame is a mismatch and proves nothing.
+func verifiedThrough(s *inventory, c *Checkpoint) (uint64, *record.NormalRef, bool) {
+	durable := c.Frontier.Durable
+	if durable == 0 {
+		return 0, nil, false
+	}
+	if s.firstConflict != 0 && durable >= s.firstConflict {
+		through := s.firstConflict - 1
+		if f, ok := s.frames[through]; ok {
+			ref := f.Ref
+			return through, &ref, false
+		}
+		return through, nil, false
+	}
+	last := c.Frontier.Sources[0].Last
+	if s.frames[durable].Ref != last {
+		return 0, nil, true
+	}
+	return durable, &last, false
 }
 
 // firstHole is the lowest owed missing sequence above Through: an inventory
@@ -555,7 +609,7 @@ func sortDerivation(d *Derivation) {
 		return cmp.Or(compareStream(a.Stream, b.Stream), cmp.Compare(a.Sequence, b.Sequence))
 	})
 	slices.SortFunc(d.Rejected, func(a, b Rejection) int {
-		return cmp.Or(compareRef(a.Ref, b.Ref), cmp.Compare(a.Reason, b.Reason))
+		return cmp.Or(compareRef(a.Ref, b.Ref), compareLaunch(a.Replica, b.Replica), cmp.Compare(a.Reason, b.Reason))
 	})
 }
 
