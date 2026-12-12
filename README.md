@@ -134,6 +134,7 @@ Last updated 2026-12-12.
   ordering, fencing, read coherence and crash failover are specified but not
   implemented. `internal/replication` and `internal/recovery` are reserved
   package boundaries; no node can serve cluster I/O yet.
+- **Replication message schemas (ny4/R01, spec only, 2026-12-12)**: every handshake phase now has a named message. The missing requests, replies and session facts become `HFSNCTL` control bodies on transport tag 22. A makes its grant frame durable asynchronously (G-13). Not implemented; R02 owns the codec.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5

@@ -176,6 +176,54 @@ forwarder; that identity need not equal an immutable historical frame's creator.
 The callback must distinguish historical forwarding from fresh proposals and
 fresh reporter evidence. No default permissive protocol implementation exists.
 
+## Normal control carriage (R01 addendum)
+
+Status: specified by task `ny4`/R01 on 2026-12-12; not implemented (R02).
+Decided under the owner's delegation; the owner may override. The 1.0 envelope,
+tags 1–21, the HELLO body and every existing golden are unchanged.
+
+The normal transport envelope (144-byte layout, protocol 3.0) gains one tag:
+**22 CONTROL**. Its body is exactly one
+[`HFSNCTL` control body](Normal-format.md#control-bodies-r01-addendum). The
+existing DATA, ACCEPTED, PROGRESS and STATUS_REPLY seam with `HFSNREC` bodies
+stays as it is. A 1.0 envelope carrying tag 22 is rejected.
+
+Tag 22 is gated by a capability feature. `HFSNCAP` with `features` = 1 stays the
+representation-only descriptor of the ez3 helpers. A runtime normal Endpoint
+requires `features` = 3 exactly (bit 0 is normal records, bit 1 is normal
+control). Any other value, or a peer without bit 1, fails before stream traffic.
+R02 defines how HELLO carries the descriptor. `SessionManifest` repeats the
+exact negotiated bytes so that READY binds them.
+
+The class is fixed by control kind, and any other class fails:
+
+| Class | Control kinds |
+|---|---|
+| Control | `SessionManifest`, `SessionReady`, `Durable`, `Published` |
+| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply` |
+
+Ordering:
+
+- Grant DATA from A to O uses the same live connection as that pair's
+  REQUEST/CANCEL exchange, so each direction stays ordered.
+- `Durable` may overtake the DATA frames it covers. M binds it only once it
+  holds those frames.
+- Bulk carries only historical forwarding and catch-up.
+
+The future Authorizer checks each control kind against the roles that
+`SessionManifest` granted, and denies anything else:
+
+- `Request` and `Cancel` go from ORIGIN to SEQUENCER;
+- `Durable` goes from ORIGIN to MEMORY;
+- `Published` and the replies go from SEQUENCER;
+- `ReadRequest` goes from READER to SEQUENCER;
+- until both READYs arrive on the current session, only `SessionManifest`,
+  `SessionReady` and historical-forwarding DATA are allowed. Every other
+  stream message needs both READYs.
+
+A control body never authorizes historical forwarding: it is not a creator
+record.
+
 ## Normal-node lifetime
 
 `normalnode.Start` loads the static registry and validates local admission, then

@@ -211,6 +211,9 @@ readers remain untouched.
 then features:u64 exactly1 forms the exact24-byte normal capability descriptor.
 Any missing/unknown version or feature fails. This is an indivisible future
 upgrade binding; no current Endpoint advertises, negotiates or installs it.
+The R01 addendum keeps `features` = 1 for these representation helpers and
+requires `features` = 3 for a runtime Endpoint
+([control bodies](#control-bodies-r01-addendum)).
 
 The opt-in normal transport representation uses the existing144-byte envelope
 field layout with protocol3.0 and exact normal creator bytes as its body.
@@ -225,6 +228,60 @@ JSON fields `version:3`, `normal_publication:false`, `frontier:<base64 complete
 normal frontier record>` in that order. It has the existing16KiB admin bound and
 rejects duplicates, aliases, nulls, unknown keys, trailing values and alternate
 noncanonical spellings. It is not emitted by the current admin1.0 server.
+
+## Control bodies (R01 addendum)
+
+Status: specified by task `ny4`/R01 on 2026-12-12; not implemented (R02).
+Decided 2026-12-12 under the owner's delegation; the owner may override. The
+reasons and the phase mapping are in
+[Replication protocol](Replication-protocol.md#message-schema-addendum-r01-gaps-g-01-and-g-13).
+This section adds a separate namespace. It changes no `HFSNREC` kind, no
+`HFSNOBJ` object, no golden and no v1/E2 byte.
+
+A control body uses the `HFSNREC` envelope layout (24-byte envelope, body,
+CRC32C) with magic `HFSNCTL` plus NUL, major 3, minor 0, and a closed control
+kind. It has **no creator prefix**: it occupies no stream position, is never
+appended to an `OriginSource`, is never named by a `NormalRef`, and never
+satisfies a selection, recovery, retention or GC condition. The field encoding
+rules above apply unchanged. A normal3 record reader rejects `HFSNCTL` bytes,
+and the reverse holds too.
+
+Transport tag 22 CONTROL carries these bodies only when the negotiated
+capability has feature bit 1 (see [Transport](Transport.md#normal-control-carriage-r01-addendum)).
+The four-tag typed-frame seam above is unchanged for `HFSNREC` bodies.
+
+Every body starts with `ControlHeader = Authority:Hash || Closure:uuid ||
+Sender:Launch || Receiver:Launch || Session:uuid`. Authority is
+`NormalAuthorityHash` of the installed authority, and Closure equals its closure.
+Sender, Receiver and Session must equal the authenticated transport source,
+destination and session; any mismatch fails before dispatch.
+
+| Kind | Body after `ControlHeader` (declaration order is byte order) |
+| ---: | --- |
+| 1 `SessionManifest` | `Capability bytes[24]` (exact negotiated `HFSNCAP`); `Roles u8` (bitset ORIGIN=1, SEQUENCER=2, MEMORY=4, FORWARDER=8, READER=16; nonzero, other bits zero); `Selected, Visible *SelectedRef`; `Sources []SourceCoverage` (max 4096, sort); `Unresolved []NormalRef` (grants without a selected result); `Retained []NormalRef` (acceptances held for the peer); `Missing []NormalRef` (all max 4096, sort); `CreditMessages u32 max=1024`; `CreditBytes u64 max=67108864`; `CreditOperations u32 max=1024` |
+| 2 `SessionReady` | `Local Hash` (SHA-256 of the sender's complete manifest frame); `Peer Hash` (SHA-256 of the exact peer manifest frame it verified). Valid only when the sender's own `Missing` was empty and the peer offered at least 1 message, 1 operation and 8,388,608 bytes |
+| 3 `Request` | `Operation uuid`; `Origin OriginStream` (O's stream for the target history); `Document RequestDocument`; `Credentials Credentials`. Only document classes that a grant admits are accepted (internal ordinary single-home today); others get `UNSUPPORTED`. `Internal.Intent.SelectedMetadata` must be empty: A selects it. The grant's `Document` must equal the request in every other field, and O checks this before staging |
+| 4 `RequestReply` | `Operation uuid`; `State u8 enum=1:7` (QUEUED=1, DENIED=2, BOUND=3, ID_CONFLICT=4, RETIRED_ID=5, BUSY=6, UNSUPPORTED=7); `Code u16 max=15` (nonzero only for DENIED); `Grant *NormalRef` and `Observation *ResultObservation` (both present exactly for BOUND); `Result *GrantResult` (only for BOUND with a terminal, published result) |
+| 5 `Cancel` | `Operation uuid` |
+| 6 `CancelReply` | `Operation uuid`; `State u8 enum=1:3` (WITHDRAWN=1, GRANTED=2, UNKNOWN=3); `Grant *NormalRef` (present exactly for GRANTED) |
+| 7 `Durable` | `Stream OriginStream`; `Through u64 min=1`; `Last NormalRef` (exact ref at `Through`). Sent only after the sync completes; nondecreasing per stream and session |
+| 8 `Published` | `Grant NormalRef`; `Selected SelectedRef`; `Result NormalRef` (the result that M retained at RESULT_ACCEPT); `Visible SelectedRef` (no older than `Selected`); `Generation u64 min=1` |
+| 9 `ReadRequest` | `Read uuid` (fresh per observation, not a correlation ID); `Volume, View uuid`; `Credentials Credentials`; `Kind u16 enum=1:6` (LOOKUP, GETATTR, READDIR, READ, ACCESS, READLINK); `Object ObjectID`; `Name *string` (`name` rule, LOOKUP only); `Offset u64`; `Length u32 max=1048576`; `Cookie u64`; `Mask u8 max=7`; `AtLeast *SelectedRef` |
+| 10 `ReadReply` | `Read uuid`; `Cut SelectedRef`; `Generation u64 min=1`; `Code u16 max=15`; `Object *ObjectID`; `Attr *Metadata`; `Entries []ReadEntry` (max 1024, sorted by `Cookie`; `ReadEntry = Name string name, Object ObjectID, EntryRevision u64 min=1, Cookie u64`); `Data bytes max=1048576`; `EOF bool` |
+
+The per-kind field rules:
+
+- A field that a kind does not use must be zero or absent.
+- `Durable` is O's assertion and binds `MemoryAcceptance.DurableThrough`. Like
+  an acceptance, it is not proof that the sync happened or that bytes still
+  exist after an unknown crash.
+- `NormalFrontier` progress reports stay observations; they never stand in for
+  `Durable`.
+
+**Grant durability (G-13).** As decided in the protocol addendum, A builds and
+installs the grant frame in RAM before sending it, and appends it to its own
+source asynchronously. O's synced `OriginFragment` is the first durable copy. A's
+source tail is never an issued-grant frontier.
 
 ## Independent literal vector
 
