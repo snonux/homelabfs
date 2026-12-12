@@ -11,7 +11,8 @@ import (
 
 // Task 1x4 closes two test gaps of the uv4 review: the order of the family
 // bound and ticketCapacity in admitNew, and what a real reopen does with a
-// ledger whose session is over its family bound.
+// ledger whose session is over its family bound. Task my4 adds the live-mode
+// twin of the order test (the LiveFamilies bound before ticketCapacity).
 
 // releaseState is the lease's release credit as ticketCapacity sees it.
 func (r *rig) releaseState(id string) string {
