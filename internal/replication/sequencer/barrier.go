@@ -300,7 +300,7 @@ func (m *Machine) stepBarrier(ctx context.Context, lease *admission.Lease) (Even
 // as every pre-zq3 Machine does. A Machine started over existing selected
 // history has no coverage for it: its barriers then list only later streams,
 // or are refused INVALID when nothing is recorded (Sources needs one entry).
-// Seeding coverage from recovered history belongs to restart (R19).
+// Restart recovery (R19) seeds it from recovered history with SeedCoverage.
 func (m *Machine) cover(sources []record.SourceCoverage) {
 	if m.covered == nil {
 		m.covered = map[record.OriginStream]record.SourceCoverage{}
