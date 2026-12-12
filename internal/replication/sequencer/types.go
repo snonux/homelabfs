@@ -22,7 +22,8 @@
 //
 // A BARRIER (fsync, fdatasync, directory fsync; barrier.go) enters the same
 // queue. When dispatched it captures the visible selected cut and the durable
-// coverage of every origin stream behind it, sends the NormalBarrier body to
+// coverage of every origin stream behind it (recorded since this Machine
+// started; complete from genesis), sends the NormalBarrier body to
 // O, and on O's synced frame plus M's retention sends DONE and only then
 // opens the next grant. It is nonmutating: it consumes no serial.
 //

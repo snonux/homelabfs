@@ -1,11 +1,13 @@
 package origin
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -47,12 +49,23 @@ const (
 	BarrierDone
 	// BarrierUncertain means the barrier sync failed; recovery resolves it.
 	BarrierUncertain
+	// BarrierRefused means A refused the barrier with Code; fsync fails.
+	BarrierRefused
+	// BarrierBlocked means the origin was gated before A attested the
+	// barrier; fsync fails with the gate error.
+	BarrierBlocked
 )
 
-// BarrierStatus reports one barrier; Barrier names O's synced frame.
+// ErrBarrierRefused reports a barrier A refused; the error also wraps the
+// refusal code.
+var ErrBarrierRefused = errors.New("origin: barrier refused")
+
+// BarrierStatus reports one barrier; Barrier names O's synced frame and Code
+// is A's refusal code for BarrierRefused.
 type BarrierStatus struct {
 	State   BarrierState
 	Barrier *record.NormalRef
+	Code    fsapi.Errno
 }
 
 // barrierOp is one admitted BARRIER. It shares the operation identity space
@@ -62,14 +75,15 @@ type barrierOp struct {
 	scope    BarrierScope
 	state    BarrierState
 	sent     bool
-	body     *record.NormalBarrier
+	frame    []byte
 	ref      *record.NormalRef
+	code     fsapi.Errno
 	finished bool
 	done     chan struct{}
 }
 
 func (b *barrierOp) status() BarrierStatus {
-	st := BarrierStatus{State: b.state}
+	st := BarrierStatus{State: b.state, Code: b.code}
 	if b.ref != nil {
 		r := *b.ref
 		st.Barrier = &r
@@ -126,7 +140,8 @@ func (o *Origin) SubmitBarrier(ctx context.Context, id record.UUID, scope Barrie
 // HandleBarrier checks A's captured barrier body and durably records it in
 // O's stream. The append syncs O's whole prefix, so every frame O wrote
 // before is covered too. The frame and DURABLE then go to M. A redelivered
-// identical body writes nothing new.
+// body that encodes to the same bytes writes nothing new and resends the
+// frame and DURABLE to M, so a lost first send is recoverable.
 func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.NormalBarrier) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -137,10 +152,10 @@ func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.
 	switch {
 	case b == nil:
 		return refused("barrier for unknown operation")
-	case b.body != nil && reflect.DeepEqual(*b.body, body):
-		return nil
+	case b.frame != nil:
+		return o.redeliver(ctx, b, body)
 	case b.state != BarrierSubmitted:
-		return refused("second barrier body for operation")
+		return refused("barrier body for a finished operation")
 	}
 	if err := o.checkBarrier(body); err != nil {
 		return err
@@ -155,15 +170,52 @@ func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.
 	}
 	if err != nil {
 		b.finish(BarrierUncertain)
-		o.blocked = fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err)
+		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
 		return fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
 	o.next++
-	b.body, b.ref, b.state = &body, &ref, BarrierSynced
-	if err := o.cfg.Peer.Data(ctx, o.m, frame); err != nil {
+	b.frame, b.ref, b.state = frame, &ref, BarrierSynced
+	return o.sendBarrier(ctx, b)
+}
+
+// redeliver compares a repeated body by its encoding under the synced
+// frame's own header, so nil and empty sets are the same body. A match on a
+// synced barrier resends the frame and DURABLE to M.
+func (o *Origin) redeliver(ctx context.Context, b *barrierOp, body record.NormalBarrier) error {
+	rec, err := record.DecodeNormal(b.frame)
+	if err != nil {
+		return refused("%v", err)
+	}
+	rec.Payload = body
+	again, err := record.EncodeNormal(rec)
+	if err != nil || !bytes.Equal(again, b.frame) {
+		return refused("second barrier body for operation")
+	}
+	if b.state != BarrierSynced {
+		return nil
+	}
+	return o.sendBarrier(ctx, b)
+}
+
+// sendBarrier sends the synced frame and DURABLE to M.
+func (o *Origin) sendBarrier(ctx context.Context, b *barrierOp) error {
+	if err := o.cfg.Peer.Data(ctx, o.m, b.frame); err != nil {
 		return err
 	}
-	return o.durable(ctx, ref)
+	return o.durable(ctx, *b.ref)
+}
+
+// gate records the first gating error and finishes every barrier A has not
+// attested yet with BarrierBlocked, so no fsync waits on a gated origin.
+func (o *Origin) gate(err error) {
+	if o.blocked == nil {
+		o.blocked = err
+	}
+	for _, b := range o.barriers {
+		if !b.finished {
+			b.finish(BarrierBlocked)
+		}
+	}
 }
 
 // checkBarrier is O's independent check of A's body: installed authority,
@@ -193,11 +245,14 @@ func (o *Origin) checkBarrier(b record.NormalBarrier) error {
 	return nil
 }
 
-// HandleBarrierDone completes the barrier on A's DONE. barrier names the
+// HandleBarrierDone applies A's answer. With code OK, barrier names the
 // attested frame and must be O's own synced frame; nil means A found nothing
-// selected before the barrier, which is valid only before any body.
-// The caller authenticates the session to A.
-func (o *Origin) HandleBarrierDone(_ context.Context, id record.UUID, barrier *record.NormalRef) error {
+// selected before the barrier, which is valid only before any body. A
+// nonzero code is A's refusal, valid only before any body and with no frame:
+// the barrier ends BarrierRefused and WaitBarrier returns ErrBarrierRefused,
+// so a refused fsync never reports success. The caller authenticates the
+// session to A.
+func (o *Origin) HandleBarrierDone(_ context.Context, id record.UUID, barrier *record.NormalRef, code fsapi.Errno) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.blocked != nil {
@@ -207,6 +262,15 @@ func (o *Origin) HandleBarrierDone(_ context.Context, id record.UUID, barrier *r
 	switch {
 	case b == nil:
 		return refused("DONE for unknown barrier")
+	case code != fsapi.OK:
+		if barrier == nil && b.state == BarrierSubmitted {
+			b.code = code
+			b.finish(BarrierRefused)
+			return nil
+		}
+		if barrier == nil && b.state == BarrierRefused && b.code == code {
+			return nil
+		}
 	case b.state == BarrierDone && (barrier == nil) == (b.ref == nil) && (barrier == nil || *barrier == *b.ref):
 		return nil
 	case barrier == nil && b.state == BarrierSubmitted:
@@ -245,8 +309,15 @@ func (o *Origin) WaitBarrier(ctx context.Context, id record.UUID) (BarrierStatus
 		return BarrierStatus{}, ctx.Err()
 	}
 	st, _ := o.BarrierStatus(id)
-	if st.State == BarrierUncertain {
+	switch st.State {
+	case BarrierUncertain:
 		return st, ErrUncertain
+	case BarrierRefused:
+		return st, fmt.Errorf("%w: %w", ErrBarrierRefused, st.Code)
+	case BarrierBlocked:
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return st, o.blocked
 	}
 	return st, nil
 }

@@ -72,31 +72,8 @@ func TestBarrierCoversAllOriginsAndExcludesLaterWrite(t *testing.T) {
 
 	op := f.submitBarrier(launchO1, 3)
 	f.submit(launchO2, 4, fsapi.Command{Operation: fsapi.Write, Handle: h2, Data: []byte("ef")})
-	issued := f.step(sequencer.BarrierIssued)
-	if issued.Operation != op || issued.Slot != o2.cut.Slot {
-		t.Fatalf("barrier event %+v, want cut at %+v", issued, o2.cut.Slot)
-	}
-	b := f.net.barriers[len(f.net.barriers)-1].body
-	if len(b.Cuts) != 1 || b.Cuts[0] != (record.NormalCut{Volume: volume, Selected: o2.cut}) || b.Origin != o1.stream || b.Recipient != launchA {
-		t.Fatalf("barrier cut/binding %+v", b)
-	}
-	covered := map[record.UUID]uint64{}
-	for _, s := range b.Sources {
-		covered[s.Stream.Origin] = s.Through
-	}
-	if len(covered) != 2 || covered[launchO1.Node] != o1.durable || covered[launchO2.Node] != o2.durable {
-		t.Fatalf("barrier sources %+v do not cover both origin streams (O1 %d, O2 %d)", b.Sources, o1.durable, o2.durable)
-	}
-
-	grants := f.net.count("grant")
-	for range 3 {
-		if e := f.step(sequencer.Waiting); e.Operation != op {
-			t.Fatalf("waiting on %+v, want the barrier", e)
-		}
-	}
-	if f.net.count("grant") != grants {
-		t.Fatal("a later write was granted while the barrier held the queue cut")
-	}
+	requireAllOriginBarrier(t, f, op, o1, o2)
+	requireQueueHeld(t, f, op)
 
 	proof := o1.barrier(op)
 	requireBarrierRefused(t, f, proof)
@@ -104,7 +81,7 @@ func TestBarrierCoversAllOriginsAndExcludesLaterWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := f.net.dones[len(f.net.dones)-1]
-	if done.to != launchO1 || done.done.Barrier != proof.Retained.Barrier || done.done.Empty || len(done.done.Cuts) != 1 || done.done.Cuts[0].Selected != o2.cut {
+	if done.to != launchO1 || done.done.Barrier != proof.Retained.Barrier || done.done.Empty || done.done.Code != fsapi.OK || len(done.done.Cuts) != 1 || done.done.Cuts[0].Selected != o2.cut {
 		t.Fatalf("barrier done %+v", done)
 	}
 	if _, ok := f.frames.Frame(proof.Retained.Barrier); !ok {
@@ -123,6 +100,73 @@ func TestBarrierCoversAllOriginsAndExcludesLaterWrite(t *testing.T) {
 	}
 }
 
+// requireAllOriginBarrier issues barrier op and checks it names the cut at
+// o2's slot and durable coverage of both o1's and o2's streams.
+func requireAllOriginBarrier(t *testing.T, f *fixture, op record.UUID, o1, o2 *origin) {
+	t.Helper()
+	issued := f.step(sequencer.BarrierIssued)
+	if issued.Operation != op || issued.Slot != o2.cut.Slot {
+		t.Fatalf("barrier event %+v, want cut at %+v", issued, o2.cut.Slot)
+	}
+	b := f.net.barriers[len(f.net.barriers)-1].body
+	if len(b.Cuts) != 1 || b.Cuts[0] != (record.NormalCut{Volume: volume, Selected: o2.cut}) || b.Origin != o1.stream || b.Recipient != launchA {
+		t.Fatalf("barrier cut/binding %+v", b)
+	}
+	covered := map[record.UUID]uint64{}
+	for _, s := range b.Sources {
+		covered[s.Stream.Origin] = s.Through
+	}
+	if len(covered) != 2 || covered[launchO1.Node] != o1.durable || covered[launchO2.Node] != o2.durable {
+		t.Fatalf("barrier sources %+v do not cover both origin streams (O1 %d, O2 %d)", b.Sources, o1.durable, o2.durable)
+	}
+}
+
+// requireQueueHeld checks that the outstanding barrier holds the closure: no
+// grant is issued however often A steps.
+func requireQueueHeld(t *testing.T, f *fixture, op record.UUID) {
+	t.Helper()
+	grants := f.net.count("grant")
+	for range 3 {
+		if e := f.step(sequencer.Waiting); e.Operation != op {
+			t.Fatalf("waiting on %+v, want the barrier", e)
+		}
+	}
+	if f.net.count("grant") != grants {
+		t.Fatal("a later write was granted while the barrier held the queue cut")
+	}
+}
+
+// A barrier whose body O could not write is refused: DONE carries the code,
+// is not Empty and names no frame, no body goes to O, and the closure lease
+// is released so the next write is granted.
+func TestBarrierRefusalCarriesCodeAndReleasesLease(t *testing.T) {
+	f := newFixture(t)
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+
+	foreign := f.stream(launchO2.Node)
+	foreign.Cluster = uid(99) // the codec refuses a barrier for another cluster's stream
+	op := uid(120)
+	if err := f.machine.SubmitBarrier(sequencer.BarrierRequest{Operation: op, Origin: foreign, Launch: launchO2, Scope: sequencer.FileSync}); err != nil {
+		t.Fatal(err)
+	}
+	f.submit(launchO1, 2, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 1})
+	e := f.step(sequencer.BarrierCompleted)
+	if e.Operation != op || e.Code != fsapi.Invalid {
+		t.Fatalf("refused barrier event %+v", e)
+	}
+	if len(f.net.barriers) != 0 || len(f.net.dones) != 1 {
+		t.Fatalf("barriers %d dones %d", len(f.net.barriers), len(f.net.dones))
+	}
+	if d := f.net.dones[0]; d.to != launchO2 || d.done.Code != fsapi.Invalid || d.done.Empty || d.done.Barrier != (record.NormalRef{}) || d.done.Cuts != nil {
+		t.Fatalf("refusal %+v", d)
+	}
+	if g := f.step(sequencer.Granted); g.Slot.Serial != 2 {
+		t.Fatalf("grant after refusal %+v", g)
+	}
+}
+
 // requireBarrierRefused offers incomplete or altered proofs; each leaves the
 // barrier outstanding and sends no DONE.
 func requireBarrierRefused(t *testing.T, f *fixture, p sequencer.BarrierProof) {
@@ -137,10 +181,12 @@ func requireBarrierRefused(t *testing.T, f *fixture, p sequencer.BarrierProof) {
 	if err := f.machine.CompleteBarrier(t.Context(), wrongM); !errors.Is(err, fsapi.Unavailable) {
 		t.Fatalf("barrier retained by B instead of M=A: %v", err)
 	}
-	undurable := p
-	undurable.Durable.Through, undurable.Durable.Last = p.Durable.Through-1, record.NormalRef{}
-	if err := f.machine.CompleteBarrier(t.Context(), undurable); !errors.Is(err, fsapi.Unavailable) {
-		t.Fatalf("barrier not durable on O: %v", err)
+	stale := p
+	stale.Durable.Through = p.Retained.Barrier.Sequence - 1
+	stale.Durable.Last = p.Retained.Barrier
+	stale.Durable.Last.Sequence, stale.Durable.Last.Kind = stale.Durable.Through, record.NormalResultKind
+	if err := f.machine.CompleteBarrier(t.Context(), stale); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("DURABLE that stops before the barrier: %v", err)
 	}
 	altered := p
 	altered.Frame = append([]byte(nil), p.Frame...)

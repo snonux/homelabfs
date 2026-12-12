@@ -57,7 +57,9 @@ type BarrierProof struct {
 
 // BarrierDone answers BARRIER. Barrier and Cuts name the attested frame and
 // the captured all-origin cut. Empty means nothing was selected before the
-// barrier, so it was satisfied without a frame. A nonzero Code refuses it.
+// barrier, so it was satisfied without a frame. A nonzero Code refuses it:
+// no frame, not Empty, and O must surface it to fsync as an error
+// (origin.HandleBarrierDone with the code).
 type BarrierDone struct {
 	Operation record.UUID
 	Barrier   record.NormalRef
@@ -140,8 +142,9 @@ func (m *Machine) inUse(operation record.UUID) bool {
 }
 
 // issueBarrier captures the visible selected cut, which with no slot
-// outstanding is the queue cut, and the durable coverage of every origin
-// stream that produced it, then sends the NormalBarrier body to O. A failed
+// outstanding is the queue cut, and the recorded durable coverage of the
+// origin streams that produced it (see cover), then sends the NormalBarrier
+// body to O. A failed
 // capture keeps the dispatched barrier uncaptured for the next Step.
 func (m *Machine) issueBarrier(ctx context.Context) (Event, error) {
 	b := m.barrier
@@ -291,6 +294,13 @@ func (m *Machine) stepBarrier(ctx context.Context, lease *admission.Lease) (Even
 // cover records verified durable coverage of the origin streams behind the
 // published cut, keeping the longest prefix per stream. Every barrier lists
 // them, so it covers all origins, not only the caller's stream.
+//
+// Coverage comes only from slots this Machine published (Protect) and
+// barriers it attested. That is complete when the Machine starts at genesis,
+// as every pre-zq3 Machine does. A Machine started over existing selected
+// history has no coverage for it: its barriers then list only later streams,
+// or are refused INVALID when nothing is recorded (Sources needs one entry).
+// Seeding coverage from recovered history belongs to restart (R19).
 func (m *Machine) cover(sources []record.SourceCoverage) {
 	if m.covered == nil {
 		m.covered = map[record.OriginStream]record.SourceCoverage{}

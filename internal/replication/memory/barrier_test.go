@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 )
@@ -78,16 +79,36 @@ func TestBarrierRetainedUntilCovered(t *testing.T) {
 	}
 }
 
-// M refuses a barrier for another M, authority or sequencer, one not durable
-// on O, one older than its retained slot, and one while a slot is pending.
-// A refused barrier is neither held nor charged.
-func TestBarrierChecks(t *testing.T) {
-	w := newWorld(t)
-	r := recipient(t, w, options{})
+// twoSlots runs serials 1 and 2 through r and returns them.
+func twoSlots(t *testing.T, w *world, r *memory.Recipient) (*slot, *slot) {
+	t.Helper()
 	first := w.grant(grantOptions{})
 	run(t, r, first, 1)
-	s := w.grant(grantOptions{serial: 2, predecessor: ptr(first.selected())})
-	run(t, r, s, 1)
+	second := w.grant(grantOptions{serial: 2, predecessor: ptr(first.selected())})
+	run(t, r, second, 1)
+	return first, second
+}
+
+// requireNotHeld checks that no refused barrier is held and that the
+// Memory pool still shows used.
+func requireNotHeld(t *testing.T, r *memory.Recipient, used admission.Resources, refused []record.NormalRef) {
+	t.Helper()
+	for _, ref := range refused {
+		if _, ok := r.Barrier(ref); ok {
+			t.Fatal("a refused barrier is held")
+		}
+	}
+	if got := r.Usage().Used; got != used {
+		t.Fatalf("refused barriers charged %+v, want %+v", got, used)
+	}
+}
+
+// M refuses a barrier for another authority or sequencer and one older than
+// its retained slot; a refused barrier is neither held nor charged.
+func TestBarrierAuthorityAndOrderChecks(t *testing.T) {
+	w := newWorld(t)
+	r := recipient(t, w, options{})
+	first, s := twoSlots(t, w, r)
 	used := r.Usage().Used
 	stranger, _ := authorityFor(t, staleA)
 	var refused []record.NormalRef
@@ -108,38 +129,44 @@ func TestBarrierChecks(t *testing.T) {
 		}
 		refused = append(refused, ref)
 	}
-	ref, owner := w.barrier(launchA, s.selected(), nil)
-	if _, err := r.RetainBarrier(owner); !errors.Is(err, memory.ErrRole) {
+	requireNotHeld(t, r, used, refused)
+}
+
+// M refuses an owner-origin barrier at A (B is its M) and one whose DURABLE
+// stops before the frame.
+func TestBarrierRoleAndDurableChecks(t *testing.T) {
+	w := newWorld(t)
+	r := recipient(t, w, options{})
+	_, s := twoSlots(t, w, r)
+	used := r.Usage().Used
+	owner, ownerIn := w.barrier(launchA, s.selected(), nil)
+	if _, err := r.RetainBarrier(ownerIn); !errors.Is(err, memory.ErrRole) {
 		t.Fatalf("owner-origin barrier at A instead of B: %v", err)
 	}
-	refused = append(refused, ref)
-	ref, in := w.barrier(launchO, s.selected(), nil)
+	stale, in := w.barrier(launchO, s.selected(), nil)
 	in.Durable.Through, in.Durable.Last = in.Durable.Through-1, record.NormalRef{}
 	if _, err := r.RetainBarrier(in); !errors.Is(err, memory.ErrInvalid) {
 		t.Fatalf("barrier not durable on O: %v", err)
 	}
-	refused = append(refused, ref)
+	requireNotHeld(t, r, used, []record.NormalRef{owner, stale})
+}
 
+// M refuses a barrier while a slot is pending: A issues barriers only with
+// no outstanding slot.
+func TestBarrierRefusedWhileSlotPending(t *testing.T) {
+	w := newWorld(t)
+	r := recipient(t, w, options{})
+	_, s := twoSlots(t, w, r)
 	next := w.grant(grantOptions{serial: 3, predecessor: ptr(s.selected())})
 	if _, err := r.Prepare(next.prepare()); err != nil {
 		t.Fatal(err)
 	}
-	used.Bytes += uint64(len(next.fragment))
-	used.OwnerRAM += uint64(len(next.fragment))
-	used.Operations++
+	used := r.Usage().Used
 	ref, pending := w.barrier(launchO, s.selected(), nil)
 	if _, err := r.RetainBarrier(pending); !errors.Is(err, memory.ErrState) {
 		t.Fatalf("barrier while a slot is pending: %v", err)
 	}
-	refused = append(refused, ref)
-	for _, ref := range refused {
-		if _, ok := r.Barrier(ref); ok {
-			t.Fatal("a refused barrier is held")
-		}
-	}
-	if got := r.Usage().Used; got != used {
-		t.Fatalf("refused barriers charged %+v, want %+v", got, used)
-	}
+	requireNotHeld(t, r, used, []record.NormalRef{ref})
 }
 
 // For an owner-origin barrier B is M.

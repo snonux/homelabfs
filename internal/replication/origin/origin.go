@@ -19,7 +19,10 @@
 // BARRIER (barrier.go) serves fsync, fdatasync and directory fsync: O submits
 // it to A, durably records the all-origin cut A captured as a NormalBarrier
 // frame (syncing O's whole prefix), sends it with DURABLE to M and completes
-// only on A's DONE naming that frame.
+// only on A's DONE naming that frame. A's refusal ends it BarrierRefused and
+// a gated origin ends every unattested barrier BarrierBlocked; WaitBarrier
+// returns both as errors, so fsync never reports a refused barrier as success
+// and never hangs on a gated origin.
 package origin
 
 import (
@@ -259,9 +262,7 @@ func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
 func (o *Origin) Revoke(reason error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked == nil {
-		o.blocked = fmt.Errorf("%w: %v", ErrBlocked, reason)
-	}
+	o.gate(fmt.Errorf("%w: %v", ErrBlocked, reason))
 }
 
 func (o *Origin) control(to record.Launch, payload any) record.NormalControl {

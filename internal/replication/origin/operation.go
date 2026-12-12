@@ -73,7 +73,7 @@ func (o *Origin) append(ctx context.Context, op *operation, frame []byte) (recor
 	if err != nil {
 		op.state = Uncertain
 		op.finish()
-		o.blocked = fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err)
+		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
 		return record.NormalRef{}, fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
 	o.next++
