@@ -241,6 +241,46 @@ caller invariant, not a format proof. A format-level answer (for example a
 trusted-boundary form of `VerifyNormalGraph`, or a checkpoint record that
 recovery can verify) is open for the recovery and wiring tasks (R10, R19).
 
+### Loss recovery record (RC04 addendum)
+
+Status: specification, task `gz4` (RC04), 2026-12-12. **No codec exists.**
+*Decided 2026-12-12 under the owner's delegation; the owner may override.*
+Semantics, command and step list are in
+[Takeover](Takeover.md#full-cluster-restart-evidence-report-and-accept-loss-rc04-gr3).
+The v1 `LossRecovery` stays a v1 record; a normal3 reader keeps rejecting it.
+This adds a normal `HFSNREC` kind for RC17 (`normal_loss*.go`). Kind 19 is the
+number the recovery split reserved (16–18 for RC01/RC02, 20–22 for RC05).
+It is a new minor (provisionally 3.2, shared with whatever kinds land in the
+same release); `NormalRef.Kind` widens to cover it. Existing 3.0/3.1 bytes and
+goldens do not change, and a 3.1-only reader rejects it.
+
+Helper types (declaration order is byte order):
+
+- `NormalNamespace = Registry:uuid || Serial:u64 min=1`.
+- `NormalRequestID = Tag:u8 enum=1:2 || body`; tag 1 body is the existing
+  `RequestID`; tag 2 body is `Cluster:uuid || Namespace:NormalNamespace ||
+  ID:RequestID`. Grants keep the 3.0 `RequestDocument` until the serving-path
+  request-document version (W2) adopts this type.
+- `LossSuffix = Stream:OriginStream || After:u64`. Every frame of `Stream`
+  with sequence above `After` is excluded from the new lineage.
+- `PreservedCopy = Holder:Launch || Stream:OriginStream || Through:u64 ||
+  Last:*NormalRef || Manifest:Hash`. `Manifest` is the SHA-256 of the
+  preserved tree's file-hash manifest.
+
+| Kind | Fields (declaration order is byte order) | Validation (`validateNormal`) |
+| ---: | --- | --- |
+| 19 `NormalLossRecovery` | `Transition, Closure, NewGeneration uuid`; `Predecessors []Hash` (authority hashes; min 1, max 4096, sort); `Cuts []NormalCut` (min 1, max 64, sort); `Baselines []Hash` (closure checkpoint digests; max 64, sort); `Excluded []LossSuffix` (max 4096, sort); `Uncertain []NormalRef` (known uncertain grants, not exhaustive; max 4096, sort); `UnknownOutcomes u8 enum=1:1`; `Floor NormalNamespace`; `Preserved []PreservedCopy` (min 1, max 4096, sort); `Exclusions []Hash` (exclusion attestations; min 1, max 4096, sort); `Evidence, Plan, Approval, Reservation Hash` | Record `Stream.Generation == NewGeneration`; the record directly follows the stream's first `OriginOpen`; `Cuts` volumes unique; every `Excluded`, `Uncertain` and `Preserved` stream has `Generation != NewGeneration`; `Uncertain` refs are grant kind; `Last` present iff `Through > 0`, then naming `Stream` at `Through`. |
+
+Graph rules (`VerifyNormalGraph`), with the new and every predecessor
+`NormalAuthority` as **explicit inputs** (the same pattern as `LifetimeSeal`):
+the creator equals the new authority's `Sequencer`; its `RecoveryGeneration ==
+NewGeneration` and `Closure == Closure`; every `Predecessors` hash matches an
+input whose `RecoveryGeneration != NewGeneration`; every cut's
+`Selected.Slot.Authority` is in `Predecessors`. In any graph of the new
+lineage, a frame inside an `Excluded` suffix is refused, which is how normal
+rejoin and catch-up cannot import it. Encoding never proves the approval,
+exclusion or preservation; those are verified by the RC17 machine.
+
 ## Transport and observation seams
 
 `HFSNCAP` plus NUL, then journal/protocol/control/recovery:u16 each exactly 3,

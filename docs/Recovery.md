@@ -154,7 +154,12 @@ per-source durable coverage, missing/uncertain slots/results, old-domain fence
 coverage, retained snapshots/pins and possible recovery choices/loss. Preserve
 copies before changing history. Loss/rollback uses an explicitly authorized new
 recovery generation, never rewritten old COMMITs, and permanently excludes old
-uncertain anchored IDs from fresh execution.
+uncertain anchored IDs from fresh execution. The
+[RC04 addendum](spec/Takeover.md#full-cluster-restart-evidence-report-and-accept-loss-rc04-gr3)
+specifies full-cluster restart, cold-reboot exclusion routes, the canonical
+evidence report (`homelabfs.recovery-evidence/1`), the `hfsctl recovery
+accept-loss` plan/approval/audit sequence, the identity floor and the normal3
+kind-19 loss record. All of it is unimplemented.
 
 The [AllOrigin results](../spec/tla/AllOrigin-results.md) include six seeded
 recovery component graphs; they do not prove full ordinary-to-recovery composition
