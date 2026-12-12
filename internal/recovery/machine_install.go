@@ -258,7 +258,10 @@ func (m *Machine) declines() (map[record.OriginStream][][]byte, error) {
 	when := m.cfg.Observed()
 	for _, s := range m.seals {
 		for _, g := range s.payload.Unresolved {
-			f, _ := m.fragment(g) // checked by checkSeal
+			f, ok := m.fragment(g)
+			if !ok { // checkSeal refuses this; never decline a grant we did not stage
+				return nil, fmt.Errorf("recovery: sealed unresolved grant %v has no local fragment", g)
+			}
 			raw, err := declineFrame(f, g, next[f.Ref.Stream], m.cfg.Successor, when)
 			if err != nil {
 				return nil, err
@@ -272,7 +275,10 @@ func (m *Machine) declines() (map[record.OriginStream][][]byte, error) {
 }
 
 func declineFrame(fragment Frame, grant record.NormalRef, sequence uint64, successor record.Launch, when record.Time) ([]byte, error) {
-	p := fragment.Record.Payload.(record.OriginFragment)
+	p, ok := fragment.Record.Payload.(record.OriginFragment)
+	if !ok {
+		return nil, fmt.Errorf("recovery: frame %v is not an origin fragment", fragment.Ref)
+	}
 	g, err := record.DecodeNormal(p.GrantBytes)
 	if err != nil {
 		return nil, err

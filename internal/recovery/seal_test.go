@@ -2,6 +2,7 @@ package recovery_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -199,4 +200,67 @@ func TestSuccessorCrashBeforeReportSealsOnlyOldest(t *testing.T) {
 		t.Fatalf("history rejected: %v", err)
 	}
 	checkInstalled(t, w, launch1)
+}
+
+// The successor checks A's seal reply: a seal that differs from the
+// submission only in one identity field, or that lists an unresolved grant
+// this node never staged (it could not DECLINE it), quarantines before
+// anything is appended or installed.
+func TestSealReplyChecks(t *testing.T) {
+	cases := []struct {
+		name, reason string
+		tamper       func(s *record.LifetimeSeal, staged record.NormalRef)
+	}{
+		{"exclusion", "seal-identity", func(s *record.LifetimeSeal, _ record.NormalRef) { s.Exclusion[0] ^= 1 }},
+		{"attempt", "seal-identity", func(s *record.LifetimeSeal, _ record.NormalRef) { s.Attempt = uid(0x77) }},
+		{"unstaged-unresolved", "seal-unresolved", func(s *record.LifetimeSeal, staged record.NormalRef) {
+			other := staged // a later grant of A that O never staged
+			other.Sequence += 50
+			s.Grants = append(s.Grants, other) // Unresolved ⊆ Grants, both sorted
+			s.Unresolved = append(s.Unresolved, other)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, c := crashedAt(t, phasePrepared)
+			h := w.harness(recovery.Hints{Pointer: w.pointer()})
+			h.seq.tamper = func(s *record.LifetimeSeal) { tc.tamper(s, c.grantRef) }
+			s, err := h.machine.Run(w.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Hold != recovery.Quarantined || s.Reason != tc.reason || s.Phase != recovery.Reconciling {
+				t.Fatalf("status %+v, want quarantined %s", s, tc.reason)
+			}
+			if contains(w.log, "append") || contains(w.log, "intent:INSTALLING") {
+				t.Fatalf("installed after a forged seal: %v", w.log)
+			}
+		})
+	}
+}
+
+// A grant of Old on a stream that sent no report for Old (Old is already
+// closed there, BuildReports skips it) while A has not published it: the
+// successor proves nothing about its choice, so it waits on the unknown
+// boundary; it never becomes staged or eligible. The way out is A: once A
+// publishes the grant (its choice and result are already durable on the
+// closed stream), the next attempt keeps it as published and seals.
+func TestUnreportedStreamGrantWaitsForPublication(t *testing.T) {
+	w := newWorld(t)
+	w.crash()
+	s := w.submission()
+	closed := w.stream
+	closed.Origin = nodeC // another stream of this closure, Old closed there
+	l := w.ledger(w.previous())
+	grant := record.NormalRef{Stream: w.aStream, Sequence: 90, Creator: w.authority.Sequencer, Kind: record.NormalGrantKind}
+	l.Grants = append(l.Grants, recovery.LedgerGrant{Ref: grant, Origin: closed, Selected: recovery.Yes, ResultProtected: recovery.Yes, Published: recovery.No})
+	r := recovery.Reconcile(l, s)
+	if r.Hold != recovery.Waiting || r.Reason != recovery.ReasonUnknownBoundary {
+		t.Fatalf("unpublished grant on an unreported stream: %+v, want WAITING(%s)", r, recovery.ReasonUnknownBoundary)
+	}
+	l.Grants[len(l.Grants)-1].Published = recovery.Yes
+	r = recovery.Reconcile(l, s)
+	if r.Hold != recovery.Running || r.Verdicts[grant].Class != recovery.ClassPublished || slices.Contains(r.Seal.Unresolved, grant) {
+		t.Fatalf("after A published: %+v", r)
+	}
 }

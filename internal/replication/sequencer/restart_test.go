@@ -74,6 +74,39 @@ func TestSeedCoverageRefusals(t *testing.T) {
 	}
 }
 
+// At an equal prefix a seed must equal the recorded entry: a re-seed of the
+// same entry is accepted, a different holder or a different Last is STALE.
+func TestSeedCoverageSamePrefixMustMatch(t *testing.T) {
+	f := newFixture(t)
+	h := f.appendHandle()
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Write, Handle: h, Data: []byte("ab")})
+	f.step(sequencer.Granted)
+	o1 := f.origin(launchO1)
+	o1.complete(true)
+	successor := record.Launch{Node: launchO1.Node, Incarnation: uid(40)}
+	seed := func(holder record.Launch, seq uint64, kind uint16) record.SourceCoverage {
+		last := record.NormalRef{Stream: o1.stream, Sequence: seq, Creator: holder, Kind: kind}
+		return record.SourceCoverage{Stream: o1.stream, Holder: holder, Through: seq, Last: last}
+	}
+	// The successor at the old holder's own prefix: no report appended.
+	if err := f.machine.SeedCoverage([]record.SourceCoverage{seed(successor, o1.durable, record.NormalLifetimeReportKind)}); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("other holder at the recorded prefix: %v", err)
+	}
+	good := seed(successor, o1.durable+1, record.NormalLifetimeReportKind)
+	for i := 0; i < 2; i++ {
+		if err := f.machine.SeedCoverage([]record.SourceCoverage{good}); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	older := seed(launchO1, o1.durable+1, record.NormalLifetimeReportKind)
+	otherLast := seed(successor, o1.durable+1, record.NormalLifetimeSealKind)
+	for _, s := range []record.SourceCoverage{older, otherLast} {
+		if err := f.machine.SeedCoverage([]record.SourceCoverage{s}); !errors.Is(err, fsapi.Stale) {
+			t.Fatalf("seed %+v over %+v: %v", s, good, err)
+		}
+	}
+}
+
 // R19 decision for R08's leftover: a barrier of a revoked origin lifetime
 // can never complete (DONE to the old incarnation is refused and its fsync
 // already failed BarrierBlocked), so restart ends it without DONE and

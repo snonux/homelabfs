@@ -99,6 +99,10 @@ func TestUnhintedSequencerRepeatsLocalVerify(t *testing.T) {
 	if contains(w.log, "reconcile") {
 		t.Fatal("reconciled without exclusion at the verified A")
 	}
+	// Re-exclusion's Revoke opens sessions: DISCOVERING's intent comes first.
+	if i := lastIndex(w.log, "revoke"); i < 0 || !slices.Contains(w.log[:i], "intent:DISCOVERING") || countOf(w.log, "revoke") != 2 {
+		t.Fatalf("re-exclusion without a DISCOVERING intent: %v", w.log)
+	}
 	scans := countOf(w.log, "scan")
 	h.excl.reach[nodeA] = w.authority.Sequencer
 	if s, err = h.machine.Run(w.ctx); err != nil || s.Phase != recovery.Serving {

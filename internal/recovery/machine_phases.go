@@ -182,8 +182,12 @@ func (m *Machine) discover(ctx context.Context) error {
 }
 
 // reexclude asks the verified A for revocation; on its confirmation the scans
-// are discarded and LOCAL_VERIFY runs again.
+// are discarded and LOCAL_VERIFY runs again. Revoke opens sessions, so the
+// DISCOVERING intent is persisted first.
 func (m *Machine) reexclude(ctx context.Context, a record.Launch) error {
+	if err := m.intent(ctx, Discovering); err != nil {
+		return err
+	}
 	delete(m.revoked, a.Node)
 	if err := m.revoke(ctx, []record.UUID{a.Node}); err != nil {
 		return err

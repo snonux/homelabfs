@@ -26,7 +26,11 @@
 //   - SERVING. Resend lists the frames of pending grants for M; Coverage
 //     seeds A's barrier coverage (sequencer.SeedCoverage).
 //
-// Each phase persists its intent (Store) before its first side effect.
+// Each phase persists its intent (Store) before its first side effect:
+// EXCLUDING before Revoke, DISCOVERING before a re-exclusion's Revoke,
+// RECONCILING before the first submission and INSTALLING before the first
+// append. LOCAL_VERIFY and a DISCOVERING without re-exclusion only read and
+// record no intent.
 // Status.Readiness maps phases and holds onto Alive, RecoveryReady,
 // ServingReady and the admin RECOVERING/SERVING/BLOCKED states.
 //
@@ -47,6 +51,14 @@
 //     still reports the previous lifetime, as A's positive proof of its
 //     contents. Reports carry, unlisted, the stream's choices and results
 //     for the staged grants (a later launch's DECLINE) as context for A.
+//     Closure is per stream: if A's ledger lists an unpublished grant of the
+//     submitted Old on a stream where Old is already closed (no report), the
+//     successor proves nothing about it and reconciliation waits
+//     (unknown-boundary). The way out is A publishing the grant (its choice
+//     and result are durable on the closed stream); then the next attempt
+//     keeps it as published. If A cannot publish it (its result was never
+//     protected), the volume stays WAITING: a liveness gap, never a wrong
+//     result.
 //   - Install allows A's current expectation to be a sealed old launch, the
 //     attested previous lifetime (a successor that crashed before its report
 //     wrote nothing and needs no seal), or the successor. The submission
@@ -56,7 +68,8 @@
 //     stays BarrierBlocked. Its fsync failed, its frame is only verified
 //     prefix, and A ends it without DONE (sequencer.EndRevokedBarriers).
 //   - R05/R08 leftover: the successor's coverage seeds the sequencer
-//     (sequencer.SeedCoverage), never shrinking recorded coverage.
+//     (sequencer.SeedCoverage), never shrinking recorded coverage and, at an
+//     equal prefix, only re-seeding the same entry.
 //   - R04 leftover: under 7r3 A and its verifier are continuous, so the
 //     trusted cut is never re-seeded here; Trust after a replaced A belongs
 //     to er3.

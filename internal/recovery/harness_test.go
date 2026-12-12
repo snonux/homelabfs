@@ -237,17 +237,18 @@ type harness struct {
 	excl    *excluder
 	disc    *discovery
 	disk    *diskPort
+	seq     *seqPort
 	machine *recovery.Machine
 }
 
 func (w *world) harness(hints recovery.Hints) *harness {
 	w.t.Helper()
 	h := &harness{w: w, excl: &excluder{w: w, reach: map[record.UUID]record.Launch{nodeA: w.authority.Sequencer, nodeB: w.authority.OwnerPartner, nodeC: {Node: nodeC, Incarnation: uid(0x89)}}, local: true},
-		disc: &discovery{w: w, authority: w.authority, reachable: true, continuous: true}, disk: &diskPort{w: w, limit: -1}}
+		disc: &discovery{w: w, authority: w.authority, reachable: true, continuous: true}, disk: &diskPort{w: w, limit: -1}, seq: &seqPort{w: w}}
 	m, err := recovery.New(recovery.Config{Cluster: w.authority.Cluster, Closure: w.authority.Closure, Previous: w.previous(), Successor: w.current(),
 		Attempt: uid(byte(0xd0 + len(w.launches))), Streams: []record.OriginStream{w.stream}, Admitted: w.authority.Admitted, Hints: hints,
 		Observed: func() record.Time { return record.Time{Seconds: 3} }, Excluder: h.excl, Discovery: h.disc, Disk: h.disk,
-		Sequencer: &seqPort{w: w}, Frontend: frontend{w}, Store: store{w}})
+		Sequencer: h.seq, Frontend: frontend{w}, Store: store{w}})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -344,8 +345,13 @@ func (d *diskPort) Append(ctx context.Context, s record.OriginStream, frame []by
 
 // seqPort is A: Reconcile against the continuous ledger, append the seal to
 // A's stream (durable), install the successor explicitly, answer. Its seals
-// are A's durable seal history, shared across restarts.
-type seqPort struct{ w *world }
+// are A's durable seal history, shared across restarts. A non-nil tamper
+// makes A answer with a forged durable seal instead (nothing is appended or
+// installed), to test the successor's checks of A's reply.
+type seqPort struct {
+	w      *world
+	tamper func(*record.LifetimeSeal)
+}
 
 func (p *seqPort) Reconcile(_ context.Context, s recovery.Submission) (recovery.Sealed, error) {
 	w := p.w
@@ -353,6 +359,11 @@ func (p *seqPort) Reconcile(_ context.Context, s recovery.Submission) (recovery.
 	rec := recovery.Reconcile(w.ledger(s.Old), s)
 	if rec.Hold != recovery.Running {
 		return recovery.Sealed{Hold: rec.Hold, Reason: rec.Reason}, nil
+	}
+	if p.tamper != nil {
+		p.tamper(&rec.Seal)
+		raw, _, err := recovery.SealFrame(rec.Seal, w.aStream, w.aNext, w.authority.Sequencer, record.Time{Seconds: 1})
+		return recovery.Sealed{Seal: raw, Durable: true, Resend: rec.Resend}, err
 	}
 	raw, ref, err := recovery.SealFrame(rec.Seal, w.aStream, w.aNext, w.authority.Sequencer, record.Time{Seconds: 1})
 	if err != nil {
