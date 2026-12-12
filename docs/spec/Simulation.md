@@ -345,9 +345,14 @@ that evidence through this interface while keeping their own deployment gates.
 
 Status: scenario definitions, task `dz4` (RC01), 2026-12-12, revised after
 review round 1 (counter floor in F02, join variant F01-J, fence request
-withdrawal in F04). **Not implemented.** Decided 2026-12-12 under the owner's delegation; the owner may
-override. RC08 implements them in `internal/replication/simtest` together with
-the close/serving gate machine; RC07 supplies the promise store. The rules
+withdrawal in F04). Decided 2026-12-12 under the owner's delegation; the owner may
+override. **Implemented by RC08** (task `qz4`) in `internal/replication/simtest`
+(`fence.go`, `trace_fence_test.go`) on the close/serving gate machine
+`internal/recovery/fence`, over the eight R09 seeds; RC07 supplies the promise
+store. The harness glue (simulated broker, `LEADER_LOST` on the harness grant
+reader, a successor modelled as a copy of A's committed view, direct-store gate
+check) is listed in the
+[RC08 implementation notes](Takeover.md#rc08-implementation-notes). The rules
 they check are the [RC01 addendum](Takeover.md#promise-persistence-and-positive-domain-close-addendum-rc01)
 (P1–P7). These are simulator scenarios only: the "fence" below is a simulated
 execution stop with a simulated attestation, not `native-vm-stop-v1`, and
