@@ -11,6 +11,15 @@
 // timeout is uncertain: the operation and the whole origin are gated and
 // nothing is retried or reversed. No timer, cancelled wait or lost message
 // ever chooses for the origin.
+//
+// After Revoke, Cancel of a staged operation returns ErrBlocked and writes
+// no DECLINE: a revoked origin makes no new durable choice, so the slot stays
+// unresolved for recovery rather than resolved by an ineligible origin.
+//
+// BARRIER (barrier.go) serves fsync, fdatasync and directory fsync: O submits
+// it to A, durably records the all-origin cut A captured as a NormalBarrier
+// frame (syncing O's whole prefix), sends it with DURABLE to M and completes
+// only on A's DONE naming that frame.
 package origin
 
 import (
@@ -101,14 +110,15 @@ type Status struct {
 // Origin is one origin's state machine. Handlers serialize on one mutex, which
 // also keeps the local stream contiguous.
 type Origin struct {
-	mu      sync.Mutex
-	cfg     Config
-	hash    record.Hash
-	m       record.Launch
-	next    uint64
-	ops     map[record.UUID]*operation
-	grants  map[record.NormalRef]*operation
-	blocked error
+	mu       sync.Mutex
+	cfg      Config
+	hash     record.Hash
+	m        record.Launch
+	next     uint64
+	ops      map[record.UUID]*operation
+	grants   map[record.NormalRef]*operation
+	barriers map[record.UUID]*barrierOp
+	blocked  error
 }
 
 // New checks the configuration. The owner-origin case (O = A, M = B) is
@@ -155,6 +165,9 @@ func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if _, ok := o.barriers[req.Operation]; ok {
+		return Status{}, ErrIDConflict
+	}
 	op, ok := o.ops[req.Operation]
 	if ok && !bytes.Equal(op.request, canon) {
 		return Status{}, ErrIDConflict

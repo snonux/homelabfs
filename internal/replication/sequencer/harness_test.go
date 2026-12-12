@@ -58,6 +58,20 @@ func (l *ledger) Install(_ context.Context, ref record.NormalRef, _ []byte) erro
 	return nil
 }
 
+// flakyFrames is A's frame store with injectable Retain failures, as a
+// disk-backed store could fail.
+type flakyFrames struct {
+	*sequencer.FrameStore
+	fail func(record.NormalRef) bool
+}
+
+func (s *flakyFrames) Retain(ref record.NormalRef, raw []byte) error {
+	if s.fail != nil && s.fail(ref) {
+		return fsapi.IO
+	}
+	return s.FrameStore.Retain(ref, raw)
+}
+
 type message struct {
 	kind  string
 	to    record.Launch
@@ -67,8 +81,10 @@ type message struct {
 }
 
 type network struct {
-	sent []message
-	fail bool
+	sent     []message
+	barriers []barrierMessage
+	dones    []barrierMessage
+	fail     bool
 }
 
 func (n *network) record(m message) error {
@@ -119,10 +135,12 @@ type fixture struct {
 	view      *logicalview.Store
 	planner   *fsservice.LogicalPlanner
 	frames    *sequencer.FrameStore
+	flaky     *flakyFrames
 	ledger    *ledger
 	net       *network
 	machine   *sequencer.Machine
 	origins   map[record.UUID]*origin
+	bSequence uint64 // B's own stream, for owner-origin acceptances
 }
 
 func newAuthority() record.NormalAuthority {
@@ -145,6 +163,7 @@ func baseline() storage.Snapshot {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, authority: newAuthority(), frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
+	f.flaky = &flakyFrames{FrameStore: f.frames}
 	config := admission.DefaultConfig()
 	pool := &config.Pools[admission.Recovery]
 	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
@@ -170,7 +189,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.machine, err = sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: f.planner, View: f.view, Verifier: verifier, Ledger: f.ledger, Frames: f.frames, Network: f.net, Budget: budget})
+		Planner: f.planner, View: f.view, Verifier: verifier, Ledger: f.ledger, Frames: f.flaky, Network: f.net, Budget: budget})
 	if err != nil {
 		t.Fatal(err)
 	}

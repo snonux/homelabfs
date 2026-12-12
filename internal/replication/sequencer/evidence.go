@@ -106,16 +106,21 @@ func (m *Machine) Protect(ctx context.Context, p Protected) error {
 	e.Result = bytes.Clone(p.Result)
 	e.Sources = slices.Clone(p.Sources)
 	e.Acceptances = []record.NormalRef{s.choice.Acceptance, p.ResultAccept}
+	// Retain first: a failing store then leaves the slot selected and
+	// retryable instead of published without A's copy of the result.
+	if err := m.config.Frames.Retain(result, p.Result); err != nil {
+		return fmt.Errorf("%s: retain result: %w", errPrefix, err)
+	}
 	if err := m.config.View.Select(ctx, e); err != nil {
 		return fmt.Errorf("%s: view select: %w", errPrefix, err)
 	}
 	if err := m.config.View.Publish(ctx, e); err != nil {
 		return fmt.Errorf("%s: view publish: %w", errPrefix, err)
 	}
-	if err := m.config.Frames.Retain(result, p.Result); err != nil {
-		return fmt.Errorf("%s: retain result: %w", errPrefix, err)
-	}
 	s.evidence = e
+	m.cover(e.Sources)
+	// Generation is the visible view generation. This machine publishes one
+	// generation per slot, so it equals the published slot's serial.
 	s.published = record.Published{Grant: s.grant, Selected: e.Selected, Result: result, Visible: e.Selected, Generation: e.Selected.Slot.Serial}
 	s.phase = finished
 	return m.announce(ctx)
@@ -139,6 +144,9 @@ func (m *Machine) announce(ctx context.Context) error {
 func (m *Machine) Resend(ctx context.Context) error {
 	s := m.slot
 	if s == nil {
+		if m.barrier != nil {
+			return m.resendBarrier(ctx)
+		}
 		return nil
 	}
 	switch s.phase {

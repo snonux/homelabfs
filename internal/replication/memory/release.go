@@ -53,7 +53,9 @@ func (r *Recipient) checkCoverage(h *holding, c record.SourceCoverage) error {
 // Transfer retires an obligation in any phase after a protected handoff to
 // another admitted node that is neither this M nor the origin. Later phases
 // for the grant, and any other grant for an unresolved transferred slot, are
-// then refused here with ErrTransferred.
+// then refused here with ErrTransferred. After a pending-slot handoff M
+// becomes quiescent for the authority: it never learns that slot's selection,
+// so it accepts no successor grant or barrier under this authority.
 func (r *Recipient) Transfer(grant record.NormalRef, to record.Launch, evidence []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
