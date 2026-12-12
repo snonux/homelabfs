@@ -861,8 +861,11 @@ the allocated vector is never edited in place (see
    predicate as any B'. This keeps a two-survivor closure recoverable without
    giving the old owner back its role.
 3. **A' ranking.** An explicit preference recorded in the allocation request
-   (by an operator or a test, for example R04's "lagging replica as A") wins
-   among eligible nodes. Otherwise prefer the former B when it is eligible and
+   (for example R04's "lagging replica as A") wins among eligible nodes. No
+   admin command or allocation field carries it yet: the field is reserved
+   for the controller and closure-reservation work (RC10, RC14) and is
+   test-only until an admin command is specified.
+   An unknown or ineligible preferred node is refused, never substituted. Otherwise prefer the former B when it is eligible and
    its RAM continuity is intact, because it already holds the owner-origin
    tail. Otherwise prefer the eligible node with the longest verified durable
    coverage of the predecessor's selected cut, compared per volume on selected
@@ -880,22 +883,46 @@ the allocated vector is never edited in place (see
 
 ### Losing B while A stays continuous
 
-**Decision: the gate covers owner-origin work only.** This replaces the v1
-rule (stop all protected completions and possibly restart the owner's guest).
+**Decision: new owner-origin work is gated, and so is every slot after an
+owner-origin slot that B had not retained.** This replaces the v1 rule (stop
+all protected completions and possibly restart the owner's guest). Slots are
+strictly serialized: every grant names its exact predecessor selected-slot
+certificate ([Replication protocol](Replication-protocol.md)), A grants the
+next slot only after the current one is selected and published, and a
+NO_EFFECT needs M's retained durable DECLINE "before reply/next grant". A
+cannot count itself as M, and it publishes an owner-origin slot only after B
+retains its RESULT. So the gate scope depends on the **head slot**, the granted
+but not yet published slot at the moment A detects B's loss. The head slot is
+**unretained** when the B acceptance A needs for its next step (CHOICE to
+select, RESULT to publish) is missing:
 
-- A immediately stops issuing new owner-origin grants and stops completing
-  owner-origin operations that lack a current-incarnation B acceptance. Their
-  records stay as recovery obligations; nothing is declined by timeout.
-- W+A operations of every other admitted origin continue under the unchanged
-  installed authority: their required hosts are W durable plus A RAM, and B is
-  not one of them. Reads at A continue. A's serving generation, view and cache
-  domains are **not** closed, and A's guest is not restarted.
+| Head slot at B loss | Mechanism | Gate scope until B' is installed |
+| --- | --- | --- |
+| None, or a W slot (W ≠ A) | Nothing to resolve: M for that slot is A. | Owner-origin only. W+A slots keep being granted, selected and published under the unchanged installed authority. |
+| Owner-origin, A has **no** durable choice | A, as origin, serializes with its own append pipeline and durably appends an `OriginChoice` DECLINE for the grant. That irrevocably rules out COMMIT. The slot is **unretained**: no second host holds the DECLINE, so A cannot select NO_EFFECT yet. | Every later slot of every origin. A grants nothing until B' retains the DECLINE. |
+| Owner-origin, A has a durable COMMIT that B did not accept (no CHOICE acceptance) | The COMMIT cannot be declined. The slot is unretained. | Every later slot of every origin, until B' retains the COMMIT. Its client reply and same-ID retries wait. |
+| Owner-origin, selected after B's CHOICE acceptance, but B's RESULT acceptance missing | Publication needs B's retained RESULT (`ResultEvidence` in the [AllOrigin model](../../spec/tla/AllOrigin.tla)), so the slot stays selected but unpublished. Its result is unretained. | Every later slot of every origin, until B' retains the result. |
+| Owner-origin, B's RESULT acceptance arrived before loss | The slot is retained; A publishes it normally. | Owner-origin only, from the next slot on. |
+
+Further rules:
+
+- A immediately stops issuing new owner-origin grants. A's own frontend
+  requests get `REQUEST_REPLY` QUEUED or BUSY; none is declined by timeout.
+- While no head slot is unretained, W+A slots continue: their required
+  hosts are W durable plus A RAM. Reads at A continue in all cases. A's serving
+  generation, view and cache domains are **not** closed, and A's guest is not
+  restarted.
+- An unretained head slot is resolved only by the partner replacement profile
+  below (`SELECTING` to `INSTALLING`). If no B' is eligible, the closure waits
+  in `WAITING(partner-unavailable)`: owner-origin only with no unretained head,
+  **all** grants with one.
 - A refuses every later receipt from the old B incarnation (authz plus the
-  stored promise). A crash of the old B's node as an origin is handled as that
-  origin's restart (`7r3`); its partner rights are revoked by A alone, so no
-  physical fence of the old B is needed for the partner role.
-- If no B' is eligible, owner-origin stays gated in
-  `WAITING(partner-unavailable)` while W+A continues.
+  stored promise). The old B's partner rights are thereby revoked by A alone,
+  so no physical fence of the old B is needed for the partner role. The old B
+  node's **origin** role is separate: a crash is that origin's restart
+  (`7r3`); a partition is the ordinary origin-partition path, so its
+  outstanding grant is resolved before `INSTALLING` (see that row), and afterwards any frame or receipt it sends under the
+  predecessor authority is refused by authority mismatch.
 
 **Partner replacement profile.** Installing B' changes the authority's B
 binding, so it is a closure transition with the seven phases, specialized
@@ -903,12 +930,12 @@ because A is continuous:
 
 | Phase | Partner replacement profile |
 | --- | --- |
-| `DISCOVERED` | Reserve the closure and record B'. W+A grants are not gated. |
-| `CLOSING` | A durably revokes the old B incarnation (promise persisted before the revocation counts). No guest stop. |
-| `SURVEYING` | Old B's report is replaced by A's continuously retained, now durably sealed owner-origin ledger: B only ever accepts records A sent, and A's owner-origin choices are on A's disk. If A's continuity is lost at any point, abandon the profile and use the crash path. |
-| `SELECTING` | No slot changes: A's selected history is continuous. |
-| `MATERIALIZING` | B' durably holds the selected cut up to a recorded boundary slot, verified by its current-incarnation durable receipt (R15 receiver, R16 sender). |
-| `INSTALLING` | A briefly stops issuing grants of **all** origins, waits until every grant bound to the predecessor authority is chosen, declined or held by A's continuous ledger, installs the new authority with B', and resumes. This is a bounded drain, not a gate for the whole B absence. |
+| `DISCOVERED` | Reserve the closure and record B'. W+A grants are not gated beyond the head-slot rule above. |
+| `CLOSING` | A durably revokes the old B incarnation: the transition promise is persisted before the revocation counts, and A's authz refuses the old incarnation from then on. This revocation **is** the positive exclusion of the old B's partner role. No guest stop. |
+| `SURVEYING` | The missing-report rule needs both positive exclusion and durable equivalent evidence. Exclusion: the `CLOSING` revocation. Equivalent: A's continuously retained, now durably sealed owner-origin ledger, because B only ever accepts records A sent and A's owner-origin choices are on A's disk. If A's continuity is lost at any point, abandon the profile and use the crash path. |
+| `SELECTING` | All slots before the head are already selected and published by A. An unretained head slot is resolved from A's continuous ledger and its exact durable choice: a DECLINE gives NO_EFFECT, a COMMIT gives that COMMIT with its fixed result; a head already selected keeps its selection and only its result is carried. The resolution is recorded as a recovery selection that links the old grant, fragment, choice and result. No other slot changes. |
+| `MATERIALIZING` | B' durably holds the selected cut up to a recorded boundary slot, plus the unretained head slot's grant, fragment, choice, result and recovery selection, verified by its current-incarnation durable receipt (R15 receiver, R16 sender). This durable copy is the retention the head slot was missing. |
+| `INSTALLING` | A stops issuing grants of all origins. If the head slot is a W slot, A waits until W durably chooses and A publishes it, or until W's sealed close report (or a verified equivalent after W's positive exclusion) resolves it by the ordinary slot rules: a durable DECLINE gives NO_EFFECT, a durable COMMIT is adopted, sealed closed absence gives NO_EFFECT. Closing or fencing W alone does not resolve the slot, and a timeout never frees it, so a partitioned W makes this step wait in `WAITING(origin-close)`. A then installs the new authority with B' and the recorded selection of an unretained head, publishes that slot, sends its reply, and resumes. With no outstanding W slot this pause lasts only for the install itself. |
 | `SERVING` | Owner-origin grants resume with A durable plus B' RAM. |
 
 ### Replacement B membership
@@ -932,8 +959,8 @@ successor manifest**:
 | --- | --- | --- |
 | `REQUIRED_SOURCE` | The successor manifest references the frame as a durable source (for example an adopted durable COMMIT), or a retained obligation still needs it (offline replica, checkpoint, transaction, result or snapshot pin). | Keep it in place and pinned. The stream continues under the new launch ([G-04 route](#old-journal-stream-continuation-and-torn-tails-g-04-stream-route)). Release only through the protected release rules (8r3). |
 | `COVERED` | Byte-identical to a selected fragment that a verified durable source elsewhere already holds. | Keep it; it may serve as a further source. Release only through protected release. |
-| `DIVERGENT_SUFFIX` | No durable choice that the successor adopted: candidate, PREPARED or staged frames whose grants the successor resolved NO_EFFECT by durable DECLINE or sealed closed absence; a torn tail; and the node's own derived state past the selected cut (applied tree, published view). | Preserve read-only with original identities in an evidence tree (the RC15 generalization of `torn-evidence`), never replay it, never concatenate it into the successor stream. |
-| `CONFLICT` | Durable COMMIT, DECLINE, grant or same-key bytes that contradict the successor manifest, for example a durable COMMIT where the successor proved closed absence. | The existing contradictory-evidence rule applies: preserve both copies and quarantine the affected closure. The selected history is never rewritten automatically. |
+| `DIVERGENT_SUFFIX` | No durable choice that the successor adopted: candidate, PREPARED or staged frames whose grants the successor resolved NO_EFFECT by durable DECLINE or sealed closed absence; a torn final frame n **only if it passes the [G-04 test](#old-journal-stream-continuation-and-torn-tails-g-04-stream-route)**, run against the sealed survey's acceptance evidence: every retained durable-prefix assertion for that stream (CHOICE and RESULT `DurableThrough`, `Durable.Through`, `NormalFrontier.Durable`, `NormalRecovery` sources, barrier or frontier `SourceCoverage.Through`) is below n; and the node's own derived state past the selected cut (applied tree, published view). | Preserve read-only with original identities in an evidence tree (the RC15 generalization of `torn-evidence`), never replay it, never concatenate it into the successor stream. |
+| `CONFLICT` | Durable COMMIT, DECLINE, grant or same-key bytes that contradict the successor manifest, for example a durable COMMIT where the successor proved closed absence; or a missing or partial frame n where any retained durable-prefix assertion for that stream is n or more (bytes asserted durable are missing: corruption, not a torn write, per G-04); or a missing or bad frame before a later frame. | The existing contradictory-evidence rule applies: preserve both copies and quarantine the affected closure. The selected history is never rewritten automatically. |
 
 After classification, the node catches up from current authority (R15
 receiver, R16 sender, or a pinned checkpoint plus suffix) and installs the
@@ -953,9 +980,9 @@ former A as A' only because it was the former owner is refused.
 
 | ID | Restated fault | Required result | Model evidence |
 | --- | --- | --- | --- |
-| R01 | Kill A after its durable owner-origin append and B's RAM acceptance, before B persists. Variant: kill A while remote W's durable fragment is held only in A's RAM view. | Owner-origin: A's intact disk (read by a recovery-only reporter after exclusion) and B's sealed RAM tail are both sources; the tail is persisted durably on A'/B' during `MATERIALIZING`. Remote W: the source is W's disk via W's sealed report, never B. Acknowledged operations survive. | W variant: existing `AllOriginRecovery*` seeds (`OwnerOrigin = FALSE`, `LossNode = "A"`, `Transition = "crash"`). Owner-origin variant: new RC06 cfg `AllOriginRecoveryOwnerOrigin`. |
+| R01 | Kill A after its durable owner-origin append and B's RAM acceptance, before B persists. Variant: kill A while remote W's durable fragment is held only in A's RAM view. | Owner-origin: A's intact disk (read by a recovery-only reporter after exclusion) and B's sealed RAM tail are both sources; the tail is persisted durably on A'/B' during `MATERIALIZING`. Remote W: the source is W's disk via W's sealed report, never B's partner RAM. W may be B's node itself (in the existing seeds op 1's origin is B, `AllOrigin.tla:17`); then B's node supplies W's durable stream, not a partner tail. Acknowledged operations survive. | W variant: existing `AllOriginRecovery*` seeds (`OwnerOrigin = FALSE`, `LossNode = "A"`, `Transition = "crash"`). Owner-origin variant: new RC06 cfg `AllOriginRecoveryOwnerOrigin`. |
 | R04 | Choose lagging C as A' (by allocation preference). | All workload I/O on C stays gated until the complete selected graph is fetched from the survey sources and durable on C and a distinct B', and C has applied it. | Existing seeds model the pair {B, C} unordered (`AllOrigin.tla:572`); new RC06 cfg `AllOriginPairChoice` plus negative `AllOriginNegativeLaggingServe`. |
-| R06 | Fail one VM while three closures have different A. | Per closure: lost A takes the crash path; lost B takes the partner replacement profile (owner-origin gated only); lost C only keeps its delivery obligations. No unrelated stall beyond declared whole-VM collateral. | Composition of the per-role cfgs: `AllOriginRecovery*`, new RC06 `AllOriginPartnerReplace`, existing `AllOriginRestart` for a replica-only restart. No multi-closure cfg. |
+| R06 | Fail one VM while three closures have different A. | Per closure: lost A takes the crash path; lost B takes the partner replacement profile: owner-origin is gated, and if the head slot was an owner-origin slot B had not retained, every later slot of that closure is gated until B' retains it ([head-slot rule](#losing-b-while-a-stays-continuous)); lost C only keeps its delivery obligations. No unrelated stall beyond declared whole-VM collateral. | Composition of the per-role cfgs: `AllOriginRecovery*`; for lost B, existing `AllOriginOwner` and `AllOriginWitnessLate` (`OwnerOrigin = TRUE`, `LossNode = "B"`, `Transition = "none"`) as partial evidence plus new RC06 `AllOriginPartnerReplace` with an unretained head slot; existing `AllOriginRestart` for a replica-only restart. No multi-closure cfg. |
 | R07 | Return the former A with a divergent uncommitted suffix after activation. | `RECOVERING`, per-frame classification above, divergent suffix preserved, catch-up from current authority, no failback except `kz3`. | New RC06 cfg `AllOriginReturn` plus negative `AllOriginNegativeFailback`. |
 
 ## Appendix: scoped fixed-owner v1 design and evidence
