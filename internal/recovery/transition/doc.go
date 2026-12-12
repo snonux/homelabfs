@@ -22,7 +22,10 @@
 // participant's refusal of its lower promise (C1), which is the real guard.
 //
 // The phase actions (Discoverer, Closer, Surveyor, Selector, Materializer,
-// Installer) are interfaces. This package wires no real participant, etcd or
+// Installer) are interfaces. Materialize and Install (RC12) implement the
+// MATERIALIZING and INSTALLING actions against participant interfaces
+// (MaterializeNodes, InstallNodes, Activator), and InstallLocal is the I3
+// participant side. This package wires no real participant, etcd or
 // broker, touches no serving path, and its Status is shaped like
 // admin.VolumeStatus but is not emitted (W1 wires it). The PARTNER trigger is
 // a fail-closed WAITING(partner-steps) hold after D1 until RC02b defines its

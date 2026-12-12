@@ -53,6 +53,8 @@ func validateNormal(value any) error {
 		return validateSourceRelease(v)
 	case ReplicaPolicy:
 		return validateReplicaPolicy(v)
+	case TransitionManifest:
+		return validateTransitionManifest(v)
 	case NormalBarrier:
 		valid = v.Origin.Cluster == v.Authority.Cluster && contains(v.Authority.Admitted, v.Origin.Origin) && validRecipient(v.Authority, v.Origin.Origin, v.Recipient)
 	case OriginOpen:

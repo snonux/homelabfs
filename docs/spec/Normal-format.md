@@ -650,8 +650,11 @@ concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload. Implement
 
 ## Transition kinds 17 and 18 (RC02 addendum)
 
-Status: specification, task `ez4` (RC02), 2026-12-12. **Unimplemented**; RC12
-adds the codec with a hand-assembled golden vector. Decided 2026-12-12 under
+Status: specification, task `ez4` (RC02), 2026-12-12. Codec implemented by
+task `rz4` (RC12) in `internal/journal/record/normal_transition*.go` with
+hand-assembled golden vectors (`normal3_forwarded_report.hex`,
+`normal3_transition_manifest.hex`); see the
+[RC12 decisions](Takeover.md#rc12-materialize-and-install-decisions). Decided 2026-12-12 under
 the owner's delegation; the owner may override. Use is defined by the
 [crash-transition controller](Takeover.md#crash-transition-controller-addendum-rc02).
 
@@ -677,7 +680,10 @@ reports below this bound; RC04/RC12 may split oversized reports later.
 | 17 `ForwardedReport` | `Transition uuid`; `Original NormalRef`; `Frame bytes max=8388210` (the exact complete original frame, including its envelope and CRC) | `Original.Kind` is 12 (`OriginCloseReport`) or 15 (`LifetimeSeal`); the enclosed envelope kind is checked against it before recursive decode, so a nested 17 is rejected; `Frame` decodes and validates fully under its own rules; its creator prefix equals `Original` in stream, sequence and creator, its envelope kind equals `Original.Kind`, and `SHA-256(Frame) == Original.SHA256`. The outer creator may be any admitted node (the normal rule creator node == stream origin applies to the outer frame only). |
 | 18 `TransitionManifest` | `Transition uuid`; `Trigger u8 enum=1:3` (SEQUENCER=1, PARTNER=2, COLD=3); `Predecessors []Hash min=1 max=32 sort`; `Successor Hash`; `Promise TransitionPromise`; `Reservation Hash` (SHA-256 of the exact etcd attempt value); `ReservationRevision u64 min=1`; `Sequencer, Partner Launch`; `Recoveries []NormalRef min=2 max=2 sort`; `Reports []NormalRef max=4096 sort`; `Fences []Hash max=4096 sort`; `Frontend uuid` | `Sequencer.Node != Partner.Node`; creator is `Sequencer` or `Partner`; `Successor` is not in `Predecessors`; `Promise.Transition == Transition`; each `Recoveries` ref has kind 10, one in a stream of `Sequencer` with that creator and one in a stream of `Partner` with that creator; `Reports` refs have kind 12, 15 or 17. |
 
-Graph rules (`VerifyNormalGraph`):
+Graph rules (`VerifyNormalGraph`). RC12 implements the kind-18 rules in a
+separate entry point, `VerifyTransitionManifest`, which checks epochs only
+because `NormalAuthority` carries no term; see the
+[RC12 decisions](Takeover.md#rc12-materialize-and-install-decisions):
 
 - **`ForwardedReport`:** the enclosed frame stands for its `Original` ref, so a
   graph that names `Original` resolves it through the forwarded bytes. The

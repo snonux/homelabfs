@@ -3,9 +3,10 @@ package record
 import "math"
 
 // normalMinor is the only minor version a frame of this magic and kind may
-// carry: 1 for the HFSNREC lifetime kinds, 0 for everything else.
+// carry: 1 for the HFSNREC lifetime and transition kinds, 0 for everything
+// else.
 func normalMinor(magic string, kind uint16) uint16 {
-	if magic == "HFSNREC\x00" && (kind == NormalLifetimeReportKind || kind == NormalLifetimeSealKind) {
+	if magic == "HFSNREC\x00" && (kind == NormalLifetimeReportKind || kind == NormalLifetimeSealKind || transitionKind(kind)) {
 		return normalLifetimeMinor
 	}
 	if magic == "HFSNREC\x00" && (kind == NormalSourceReleaseKind || kind == NormalReplicaPolicyKind) {
