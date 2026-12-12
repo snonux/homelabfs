@@ -94,6 +94,11 @@ type Admission struct {
 	observedAt time.Time
 	fenced     bool
 	stopped    map[string]uint64
+	// probeRetries counts refreshes recovered by the single probe retry
+	// (task cy4) and lastProbeRetry is the latest one's first-failure class;
+	// lifecycle OBSERVE evidence reports both.
+	probeRetries   uint64
+	lastProbeRetry string
 	// probe is a private test seam for the guest observation; nil (every
 	// runtime constructor) runs the pinned observer's phase probe.
 	probe func(context.Context) (installedObservation, error)
@@ -220,11 +225,14 @@ func (a *Admission) refreshIfOlder(ctx context.Context, maxAge time.Duration) er
 // when ctx allows it; only the second result reaches commit (phaseProbe and
 // probe_retry.go state the rule and its timing budget, task cy4).
 //
-// Waiting for refreshMu is not cancellable: a caller queued behind an in-flight
-// refresh waits for it (each probe is bounded by its own ten-second timeout;
-// a retry only spends what remains of its caller's deadline). If ctx expired meanwhile, the caller
-// returns ctx's error without probing; a probe started on a dead context would
-// fail and its commit would fence a healthy guest.
+// A retry that commits is counted in probeRetries, with its first failure's
+// class in lastProbeRetry, for the lifecycle OBSERVE evidence.
+//
+// Waiting for refreshMu is not cancellable: a caller queued behind an
+// in-flight refresh waits for it, up to about 22.2 s behind a refresh with a
+// long or no deadline (probe_retry.go states the budget). If ctx expired
+// meanwhile, the caller returns ctx's error without probing; a probe started
+// on a dead context would fail and its commit would fence a healthy guest.
 func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error {
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
@@ -240,10 +248,14 @@ func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	started, observed, err := a.phaseProbe(ctx)
+	started, observed, retried, err := a.phaseProbe(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.commit(observed, err, started)
+	if err = a.commit(observed, err, started); err == nil && retried != "" {
+		a.probeRetries++
+		a.lastProbeRetry = retried
+	}
+	return err
 }
 
 // runPhaseProbe runs the guest phase observation; no admission lock is held.

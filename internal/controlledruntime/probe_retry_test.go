@@ -4,7 +4,12 @@ package controlledruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,6 +67,85 @@ func TestPhaseProbeRetryOnceThenCommits(t *testing.T) {
 		if a.fenced || probes.Load() != 2 || pauses.Load() != 1 {
 			t.Fatalf("%s then good: fenced %v after %d probes, %d pauses", reason, a.fenced, probes.Load(), pauses.Load())
 		}
+		// The recovered retry is recorded: the first failure's class and the
+		// count of recovered retries reach the admission's OBSERVE evidence
+		// (whose own refresh probes once more, successfully).
+		goodProbe(a)
+		e := captureAdmission(t.Context(), a)
+		if e.LastProbeRetry != "GUEST_PROBE:"+reason {
+			t.Fatalf("%s then good: evidence records last retry %q", reason, e.LastProbeRetry)
+		}
+	}
+	goodProbe(a)
+	if e := captureAdmission(t.Context(), a); e.ProbeRetries != 4 || e.Fenced {
+		t.Fatalf("evidence records %d recovered retries, fenced %v", e.ProbeRetries, e.Fenced)
+	}
+}
+
+// goodProbe makes every later probe of a return its installed observation.
+func goodProbe(a *Admission) {
+	good := a.installed
+	a.probe = func(context.Context) (installedObservation, error) { return good, nil }
+}
+
+// A refresh that needed no retry records none, and the evidence keeps its
+// old bytes (both fields are omitted).
+func TestPhaseProbeNoRetryRecordsNothing(t *testing.T) {
+	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	e := captureAdmission(t.Context(), r.admission)
+	raw, err := json.Marshal(e)
+	if err != nil || e.ProbeRetries != 0 || e.LastProbeRetry != "" || strings.Contains(string(raw), "probe_retr") {
+		t.Fatalf("no-retry evidence %s (%v)", raw, err)
+	}
+}
+
+// flakyObserverFixture is liveObserverFixture whose pinned ssh primitive
+// exits 255 (ssh's own failure status) on its first failures runs, then
+// prints o. runs reports how many times it ran.
+func flakyObserverFixture(t *testing.T, o installedObservation, failures int) (GuestObserver, func() int) {
+	t.Helper()
+	dir := t.TempDir()
+	file, count := filepath.Join(dir, "kernel-observation.json"), filepath.Join(dir, "runs")
+	raw, err := canonicalJSON(o)
+	require(t, err)
+	require(t, os.WriteFile(file, raw, 0600))
+	quotedFile, _ := json.Marshal(file)
+	quotedCount, _ := json.Marshal(count)
+	script := "#!" + fixturePython(t) + "\nimport sys,pathlib\nc=pathlib.Path(" + string(quotedCount) + ")\nn=len(c.read_text()) if c.exists() else 0\nc.write_text('x'*(n+1))\n" +
+		"if n < " + strconv.Itoa(failures) + ":\n    sys.stderr.write('kex_exchange_identification: Connection reset by peer\\n')\n    sys.exit(255)\n" +
+		"sys.stdout.write(pathlib.Path(" + string(quotedFile) + ").read_text())\n"
+	ssh := filepath.Join(dir, "pinned-ssh-primitive")
+	require(t, os.WriteFile(ssh, []byte(script), 0500))
+	hosts, key := filepath.Join(dir, "known_hosts"), filepath.Join(dir, "identity")
+	require(t, os.WriteFile(hosts, []byte("fixture host"), 0600))
+	require(t, os.WriteFile(key, []byte("fixture key"), 0600))
+	runs := func() int {
+		data, _ := os.ReadFile(count)
+		return len(data)
+	}
+	return GuestObserver{SSH: ssh, SSHHash: sha256.Sum256([]byte(script)), KnownHosts: hosts, KnownHostsHash: sha256.Sum256([]byte("fixture host")), Identity: key, Host: "guest.test", ManifestHash: sha256.Sum256([]byte("manifest"))}, runs
+}
+
+// The real observePhase/execProbe path: a pinned ssh that exits 255 once
+// yields the production GuestProbeError (SSH), which the retry recognises, so
+// the second, good run commits. Pins that runProbe does not wrap the error.
+func TestPhaseProbeRetryRealSSHFailure(t *testing.T) {
+	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	observer, runs := flakyObserverFixture(t, r.admission.installed, 1)
+	r.admission.observer, r.admission.probe = observer, nil
+	if err := r.admission.Refresh(t.Context()); err != nil || runs() != 2 || r.admission.fenced {
+		t.Fatalf("real ssh 255 then good: %v after %d runs, fenced %v", err, runs(), r.admission.fenced)
+	}
+	if e := captureAdmission(t.Context(), r.admission); e.LastProbeRetry != "GUEST_PROBE:SSH" {
+		t.Fatalf("evidence records last retry %q", e.LastProbeRetry)
+	}
+
+	r = newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	observer, runs = flakyObserverFixture(t, r.admission.installed, 2)
+	r.admission.observer, r.admission.probe = observer, nil
+	err := r.admission.Refresh(t.Context())
+	if guestbridge.ErrorClass(err) != "GUEST_PROBE:SSH:RETRY" || runs() != 2 || !r.admission.fenced || !strings.Contains(err.Error(), "Connection reset by peer") {
+		t.Fatalf("real ssh 255 twice: %v after %d runs, fenced %v", err, runs(), r.admission.fenced)
 	}
 }
 
@@ -88,6 +172,9 @@ func TestPhaseProbeRetryFailsClosedWithSecondError(t *testing.T) {
 	}
 	if second.Attempt != 0 {
 		t.Fatal("the probe's own error was mutated")
+	}
+	if a.probeRetries != 0 || a.lastProbeRetry != "" {
+		t.Fatalf("failed retry recorded as recovered: %d, %q", a.probeRetries, a.lastProbeRetry)
 	}
 	if err = a.Refresh(t.Context()); !errors.Is(err, fsapi.Unavailable) || probes.Load() != 2 {
 		t.Fatalf("fenced admission refreshed again: %v after %d probes", err, probes.Load())
@@ -140,6 +227,14 @@ func TestPhaseProbeRetryIdentityChangeFences(t *testing.T) {
 	}
 	if err := r.admission.Refresh(t.Context()); !errors.Is(err, fsapi.Unavailable) || probes.Load() != 2 {
 		t.Fatalf("fenced admission refreshed again: %v after %d probes", err, probes.Load())
+	}
+
+	r = newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	reloaded := r.admission.installed
+	reloaded.Modules = map[string]string{"hfs_extra": strings.Repeat("ef", 20)}
+	probes, _ = scriptedProbe(t, r.admission, probeResult{err: probeFailed(guestbridge.GuestProbeUnstable)}, probeResult{observed: reloaded})
+	if err := r.admission.Refresh(t.Context()); !errors.Is(err, fsapi.Stale) || !r.admission.fenced || probes.Load() != 2 {
+		t.Fatalf("changed-module retry: %v, fenced %v after %d probes", err, r.admission.fenced, probes.Load())
 	}
 }
 

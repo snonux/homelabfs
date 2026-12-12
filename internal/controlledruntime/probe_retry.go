@@ -38,28 +38,42 @@ const (
 // min(phaseProbeTimeout, ctx's remaining deadline); one that runs out of time
 // fails TIMEOUT and fences as GUEST_PROBE:TIMEOUT:RETRY.
 //
-// Timing budget: the retry spends only what is left of the caller's own
-// deadline, so a refresh never outlives it by more than exec's one-second
-// WaitDelay. Under the bridge's Prepare (one shared 10 s context for all its
-// guest probes) a refresh still takes at most 10 s + 1 s, well under the
-// guest's 30 s transport silence rule (viewcontrol.BlockedACKBound), and a
-// VIEW_ACK retries when its first failure left at least 5.2 s (R31-1's failed
-// after about 2.3 s). Without a deadline the retry gets its own full
-// phaseProbeTimeout: at most 2 x 11 s + 0.2 s = 22.2 s per refresh.
-func (a *Admission) phaseProbe(ctx context.Context) (time.Time, installedObservation, error) {
-	started := a.clock()
-	observed, err := a.runPhaseProbe(ctx)
+// Timing budget: a probe takes at most phaseProbeTimeout plus exec's
+// one-second WaitDelay (11 s), and the retry spends only what is left of
+// its caller's deadline, so a refresh never outlives that deadline by more
+// than the WaitDelay. Without a deadline (or with one of 16.2 s or more:
+// bootstrap, Restart.refresh, lifecycle OBSERVE 30 s, restart 90 s) a
+// refresh takes at most 11 s + 0.2 s + 11 s = 22.2 s.
+//
+// A bridge Prepare bounds all its guest probes by one shared 10 s context.
+// With refreshMu free its refresh takes at most 10 s + 1 s, and its VIEW_ACK
+// retries when the first failure left at least 5.2 s (R31-1's failed after
+// about 2.3 s). Waiting for refreshMu is not cancellable, so a Prepare queued
+// behind a long-deadline refresh can wait up to about 22.2 s (before cy4 at
+// most 11 s) and then returns its ctx's error without probing. That stays
+// under the guest's 30 s transport silence rule (viewcontrol.BlockedACKBound)
+// with about 7.8 s to spare because every long-deadline refresh is bounded
+// by 22.2 s whatever its deadline, the lifecycle runs OBSERVE and restart
+// under its own mutex (one such refresh at a time), and a Go mutex hands
+// itself to a waiter queued for over 1 ms, so the queued Prepare is next.
+//
+// retried is the first failure's class when the result is the retry's, and
+// empty otherwise; refreshSince records it once the retry commits.
+func (a *Admission) phaseProbe(ctx context.Context) (started time.Time, observed installedObservation, retried string, err error) {
+	started = a.clock()
+	observed, err = a.runPhaseProbe(ctx)
 	if err == nil || !probeDidNotObserve(err) || !a.retryFits(ctx, probeRetryPause+probeRetryMinimum) {
-		return started, observed, err
+		return started, observed, "", err
 	}
 	if a.retryPause(ctx, probeRetryPause) != nil || !a.retryFits(ctx, probeRetryMinimum) {
-		return started, observed, err
+		return started, observed, "", err
 	}
+	retried = guestbridge.ErrorClass(err)
 	retry, cancel := context.WithDeadline(ctx, a.wallNow().Add(phaseProbeTimeout))
 	defer cancel()
 	started = a.clock()
 	observed, err = a.runPhaseProbe(retry)
-	return started, observed, retryFailure(err)
+	return started, observed, retried, retryFailure(err)
 }
 
 // probeDidNotObserve reports whether err is a probe failure that completed no

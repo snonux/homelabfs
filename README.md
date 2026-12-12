@@ -46,8 +46,15 @@ Last updated 2026-12-12.
   `GUEST_PROBE:<reason>` instead of `UNCLASSIFIED:*fmt.wrapError`; the probe
   retries an unstable `admission_v1` double read up to three times (new
   probe pin `a9854c20…`, was `c824b183…`); `guest.py` writes its terminal
-  even when a root close raises and records the error. Task cy4
-  (2026-12-12, Paul's decision): a probe that did not complete an
+  even when a root close raises and records the error. by4 is
+  covered by Go and Python tests (reviewed); the kernel harness sweep
+  passes with it (22 passed, 2 skipped) but no harness provokes a probe
+  failure, and the lab has not run it.
+  Task dy4 closed by4's review test gaps (tests and comments only): the
+  stderr excerpt bound off the escape grid, one large stderr write, a
+  really expired probe context (TIMEOUT) and a successful guest case whose
+  root close raises; five surviving mutants are now killed.
+  Task cy4 (2026-12-12, Paul's decision): a probe that did not complete an
   observation (`SSH`, `TIMEOUT`, `START`, `UNSTABLE`) is run once more after
   200 ms, and only the second result commits through the unchanged checks;
   a second failure fences with class `GUEST_PROBE:<reason>:RETRY`; `REFUSED`,
@@ -55,15 +62,13 @@ Last updated 2026-12-12.
   of the caller's deadline (at least 5 s after the pause, bounded by the
   10 s probe timeout), so inside a bridge `Prepare`'s shared 10 s bound the
   R31-1 VIEW_ACK path retries when its first failure left at least 5.2 s;
-  a retry that runs out of time fences as `GUEST_PROBE:TIMEOUT:RETRY`.
-  Go tests only; no lab run has exercised it.
-  Covered by Go and Python tests (reviewed); the kernel harness sweep
-  passes with it (22 passed, 2 skipped) but no harness provokes a probe
-  failure, and the lab has not run it.
-  Task dy4 closed by4's review test gaps (tests and comments only): the
-  stderr excerpt bound off the escape grid, one large stderr write, a
-  really expired probe context (TIMEOUT) and a successful guest case whose
-  root close raises; five surviving mutants are now killed.
+  a retry that runs out of time fences as `GUEST_PROBE:TIMEOUT:RETRY`. A
+  `Prepare` queued behind a long-deadline refresh can now wait about 22.2 s
+  (was 11 s), still under the guest's 30 s rule. A recovered retry shows
+  in lifecycle OBSERVE evidence (`probe_retries`, `last_probe_retry`).
+  Covered by Go tests (review round 1 found a timing-doc error, fixed);
+  the kernel harness sweep passes with it (22 passed, 2 skipped); no lab
+  run has exercised it.
 - **Lab and tooling**: three FreeBSD bhyve guests (FUSE inside each guest on
   its own ZFS pool), the Rocky 9p path, VM lifecycle and run-sheet tooling
   with evidence archiving, and CI running vet, unit tests, cross-builds and a

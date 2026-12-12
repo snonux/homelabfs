@@ -74,6 +74,13 @@ type admissionEvidence struct {
 	KernelBuildID string                   `json:"kernel_build_id"`
 	Physical      string                   `json:"physical"`
 	Domains       []domainObservationProof `json:"domains"`
+	// ProbeRetries counts refreshes whose first phase probe failed without
+	// an observation and whose single retry then committed (task cy4);
+	// LastProbeRetry is the latest such first failure's class. Both are
+	// omitted while zero, so evidence without a recovered retry keeps its
+	// bytes.
+	ProbeRetries   uint64 `json:"probe_retries,omitempty"`
+	LastProbeRetry string `json:"last_probe_retry,omitempty"`
 }
 
 type domainObservationProof struct {
@@ -188,7 +195,7 @@ func captureAdmission(ctx context.Context, a *Admission) admissionEvidence {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	installed := a.installed
-	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID}
+	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID, ProbeRetries: a.probeRetries, LastProbeRetry: a.lastProbeRetry}
 	if raw, err := canonicalJSON(installed.Admission); err == nil {
 		e.Physical = hashBytes(raw)
 	}

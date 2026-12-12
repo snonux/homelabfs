@@ -211,13 +211,24 @@ still commit in order. It starts only when the caller's context is live and
 its deadline (if any) leaves the 200 ms pause plus a 5 s minimum, and the
 retry probe is bounded by the smaller of its ten-second bound and what remains
 of that deadline; a retry that runs out of time fails `TIMEOUT` and fences as
-`GUEST_PROBE:TIMEOUT:RETRY`. Timing: the retry never outlives its caller's
-deadline by more than exec's 1 s wait delay. One bridge `Prepare` bounds all
-its probes by a shared 10 s context, so a bridge cell still takes at most
-10 s + 1 s, well under the guest's 30 s transport rule, and a VIEW_ACK (the
-R31-1 path, whose probe failed after about 2.3 s) retries when its first
-failure left at least 5.2 s. Without a deadline the retry gets its own full
-ten-second bound: at most 22.2 s per refresh.
+`GUEST_PROBE:TIMEOUT:RETRY`. A retry that commits is recorded: the
+admission's lifecycle OBSERVE evidence carries `probe_retries` (recovered
+retries) and `last_probe_retry` (the latest first failure's class), both
+omitted while zero.
+
+Timing: a probe takes at most 10 s plus exec's 1 s wait delay, and the retry
+never outlives its caller's deadline by more than that wait delay. Without a
+deadline, or with a long one (bootstrap, restart, lifecycle OBSERVE), a
+refresh takes at most 22.2 s. One bridge `Prepare` bounds all its probes by a
+shared 10 s context: with the refresh lock free it takes at most 10 s + 1 s,
+and a VIEW_ACK (the R31-1 path, whose probe failed after about 2.3 s) retries
+when its first failure left at least 5.2 s. Waiting for the refresh lock is
+not cancellable, so a `Prepare` queued behind a long-deadline refresh can
+wait up to about 22.2 s (11 s before cy4), then returns without probing. That
+is still under the guest's 30 s transport rule, about 7.8 s to spare: a
+long-deadline refresh is bounded by 22.2 s whatever its deadline, the
+lifecycle runs OBSERVE and restart under one mutex, and Go's mutex hands
+itself to a waiter queued for over 1 ms.
 
 The probe double-reads boot ID, admission record and module inventory. A
 changed boot ID or module inventory fails at once. Only a changed
