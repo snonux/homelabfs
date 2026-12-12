@@ -27,6 +27,7 @@ Last updated 2026-12-12.
   journal ledger, durable normal-node startup ordering, and the local daemon
   CLI. None of these grant cluster serving authority.
 - Task zy4 (R13, 2026-12-12, pre-zq3): `segment.OriginSource` rolls into sealed instances past the 4096-frame/64 MiB instance cap (up to 1024 instances), re-verifies every instance on restart and has a forward catch-up cursor that resumes after an exact `NormalRef`; Go tests only, no deletion/GC (8r3), not wired into serving.
+- Task 0z4 (R14, 2026-12-12, pre-zq3): `internal/replication/delivery.Derive` is a pure derivation of per-replica async delivery obligations (creator-owned, through each stream's owed tail excluding trailing checkpoints), holes, duplicates, conflicts and CURRENT/BEHIND/HOLE/UNKNOWN/CONFLICT/LOST lag vectors with the CHECKPOINT_BLOCKED cause from durable frames, persisted receiver checkpoints and R; RAM receipts never discharge; Go tests only, no sender/receiver (R15/R16) and not wired into serving.
 - **Retained-9p guest bridge**: a five-patch series against Linux 6.1.190
   (`CONFIG_9P_FS_HOMELABFS`) implementing the controlled guest-kernel 9p client
   (immutable credential capture, retained claims, bounded credits, view leases,
