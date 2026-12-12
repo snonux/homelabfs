@@ -431,8 +431,9 @@ func TestLifetimeWorkedExampleGraph(t *testing.T) {
 	if err := f.verify(); err != nil {
 		t.Fatalf("successor DECLINE through sigma2b: %v", err)
 	}
-	if err := VerifyNormalGraph(f.recovery(), f.frames); err == nil {
-		t.Fatal("seal verified without the installed authority input")
+	const missing = "normal lifetime seal missing installed authority evidence"
+	if err := VerifyNormalGraph(f.recovery(), f.frames); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("seal without the installed authority input: %v", err)
 	}
 	other := f.g.Authority
 	other.ManifestVersion++
@@ -440,11 +441,11 @@ func TestLifetimeWorkedExampleGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyNormalGraphAuthorities(f.recovery(), f.frames, [][]byte{otherBytes}); err == nil {
-		t.Fatal("seal verified against a different authority")
+	if err := VerifyNormalGraphAuthorities(f.recovery(), f.frames, [][]byte{otherBytes}); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("seal against a different authority: %v", err)
 	}
-	if err := VerifyNormalGraphAuthorities(f.recovery(), f.frames, [][]byte{f.frames[w.grant]}); err == nil {
-		t.Fatal("non-object bytes accepted as authority input")
+	if err := VerifyNormalGraphAuthorities(f.recovery(), f.frames, [][]byte{f.frames[w.grant]}); err == nil || !strings.Contains(err.Error(), "normal magic") {
+		t.Fatalf("non-object bytes as authority input: %v", err)
 	}
 	// Void seal: R2b never written, so the DECLINE has no present report.
 	delete(f.frames, w.r2b)
