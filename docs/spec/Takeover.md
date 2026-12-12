@@ -1612,7 +1612,7 @@ volume.
 | `N` is byte-identical to the highest promise file | Duplicate: succeed without a new file. |
 | `N.Epoch > Ef` **and** `N.Term > Tf`, and `N.RegistryRevision` is at least the promise file's | Accept: write and sync, then acknowledge. |
 | `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a promise file, bytes differ | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
-| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Accept only if a fresh linearizable `GetGrant` for **every** volume of `N`'s predecessor authority returns a grant with exactly `(Ef, Tf)` and the counter file's `Configuration`. Then write the promise file. etcd serializes allocation, so only one attempt can hold those counters. Otherwise refuse with `SUPERSEDED`. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Each volume is checked against **its own** grant and floor entry: for every volume `v` of `N`'s predecessor authority, a fresh linearizable `GetGrant(v)` must return exactly `(N.Epoch, N.Term)` (the common counters of P1a), and, where `v`'s highest entry is a counter file, that grant's `Configuration` must equal **that** file's `Configuration`. Every allocation reserves a fresh configuration per volume, so configurations are never compared across volumes. If every volume passes, write the promise file for every volume. etcd serializes allocation, so only one attempt can hold those counters for those configurations. If any volume fails, refuse with `SUPERSEDED` and write nothing. Decided 2026-12-12 under the owner's delegation (review round 2); the owner may override. |
 | Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
 | `Ef` or `Tf` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
 | `N` resolves to a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
@@ -1685,15 +1685,32 @@ kind that embeds one):
   also in a predecessor's `Volumes`, the successor's `NormalVolume.Epoch`
   equals the promise `Epoch` (P1a) and is strictly greater than that
   predecessor's `NormalVolume.Epoch`.
-- **G-P4 Pairwise order across the graph.** A normal graph never spans two
-  recovery generations: an embedded promise whose predecessor authority is in
-  the graph with another `RecoveryGeneration` fails. For any two embedded
-  promises: the same `Transition` and the same `PredecessorAuthority` require
-  identical bytes; the same `Transition` requires the same `Epoch`, `Term`
-  and `RegistryRevision`; the same `(Epoch, Term)` requires the same
-  `Transition`; otherwise both `Epoch` and `Term` are strictly ordered in the
-  same direction. A crossing pair (one higher epoch, the other higher term)
-  fails.
+- **G-P4 Pairwise order within one counter lineage.** A normal graph never
+  spans two recovery generations: an embedded promise whose predecessor
+  authority is in the graph with another `RecoveryGeneration` fails. Counters
+  are per-volume lineages (P1a makes them common only inside one
+  transition), so order is required only between **related** promises:
+  - For **any** two embedded promises: the same `Transition` and the same
+    `PredecessorAuthority` require identical bytes; the same `Transition`
+    requires the same `Epoch`, `Term` and `RegistryRevision`.
+  - Two promises with different `Transition` are **related** when their
+    predecessor authorities (resolved in the graph) directly share a volume
+    UUID, or when the recovery of one is an **ancestor** of the recovery of
+    the other through G-P5 links: R1 is an ancestor of R2 when R1's
+    `Authority` is among R2's `Predecessors`, or among the `Predecessors` of
+    an ancestor of R2. Relatedness is not transitive beyond that: two
+    recoveries that are only both ancestors of one join (siblings) stay
+    unrelated.
+  - Related promises must have both `Epoch` and `Term` strictly ordered in the
+    same direction: equal counters or a crossing pair (one higher epoch, the
+    other higher term) fail.
+  - Unrelated promises are left unordered. Two independent closures may each
+    hold a promise at the same counters with different `Transition`, or at
+    crossing counters, exactly as their separate volume floors in the store
+    (P2) allow.
+
+  Decided 2026-12-12 under the owner's delegation (review round 2); the owner
+  may override.
 - **G-P5 Chained recoveries.** If recovery R2 lists, in `Predecessors`, the
   `Authority` of a recovery R1 that is also in the graph, R2's promises are
   strictly greater than R1's under the P2 order.

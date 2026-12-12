@@ -188,9 +188,10 @@ of the [RC01 addendum](Takeover.md#graph-rule-for-promise-monotonicity-p4):
 one transition per `NormalRecovery` with one promise per listed predecessor
 authority (all sharing transition and counters), every predecessor closed,
 successor epochs equal to the common promise epoch and above each
-predecessor's, one recovery generation per graph, pairwise strict order of
-all embedded promises, and chained recoveries rising. These cover only
-promises inside the supplied graph. Monotonicity against external history
+predecessor's, one recovery generation per graph, strict order between
+promises of one counter lineage (shared volume or recovery chain), and
+chained recoveries rising. These cover only promises inside the supplied
+graph. Monotonicity against external history
 stays with the participant's control-root store of promise and etcd-derived
 counter floors (P1–P3), which is not a normal record: RC01 adds no record
 kind for promises.
