@@ -8,8 +8,8 @@ composition, runtime refinement, arbitrary bounds or distributed readiness.
 
 ## RC06 rerun (`kz4`, 2026-12-12): unpinned TLC, development evidence
 
-Task `kz4` extended the model ([README](README.md#rc06-extension-kz4-pair-choice-partner-replacement-return-cold-boot-loss))
-and reran every profile on one source.
+Task `kz4` extended the model ([README](README.md#rc06-extension-kz4-pair-choice-partner-replacement-return-cold-boot-loss)).
+After review round 1 every profile was rerun on one source.
 **These runs used an unpinned TLC jar.** The pinned 1.8.0 jar could not be
 fetched in the cloud, because the upstream `v1.8.0` asset URL now serves a rolling build
 (`TLC2 Version 2026.12.11.044615`, rev `308bdb6`, SHA-256
@@ -19,13 +19,15 @@ until they are repeated with the pinned jar. The runner command was
 `check_all_origin.py --unpinned-jar <jar>` with one worker, one active processor and a
 1 GiB heap, with no state or depth cutoffs.
 
-Module SHA-256: `182e88d17c2d714de6b59c6c3ee7ba2762a6d1f36b193a69430f672bb5a760ac`.
-Evidence sets (cloud container, not retained in git): `.cache/tla/AllOrigin-a52nntw4`,
-`AllOrigin-ktdyk_fm`, `AllOrigin-uw8p4wyk`, `AllOrigin-c2er2hvn`,
-`AllOrigin-ndvewew0`, `AllOrigin-oieug37h`.
+Module SHA-256: `45605f961880d4b8975ffaeb0a451131ddd395eaeb3aae2acbbfb322900a61eb`.
+Evidence sets (cloud container, not retained in git): `.cache/tla/AllOrigin-3ln4nylw`,
+`AllOrigin-_zwfo79l`, `AllOrigin-4wopos4d`, `AllOrigin-9p3umdn1`,
+`AllOrigin-n4ikds6l`. The first RC06 run (module `182e88d1…`, evidence
+`AllOrigin-a52nntw4`, `-ktdyk_fm`, `-uw8p4wyk`, `-c2er2hvn`, `-ndvewew0`,
+`-oieug37h`) gave identical counts for every profile the two runs share.
 
 **Regression.** All 21 pre-existing positive profiles completed with exactly
-the generated and distinct counts recorded below for the dz3 source, so
+the generated and distinct counts of the dz3 record below, so
 `PairA = "atomic"`, `After = "none"` leaves their graphs unchanged. Expected
 counterexamples were found again for all 11 old mutations and 19 old
 witnesses. Two mutation stop points moved slightly: `NegativeFence` stopped at
@@ -38,48 +40,51 @@ distinct states on both the old and the new module.
 
 | Profile | Generated | Distinct | Depth | Seconds | Wall cap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| AllOriginAppend | 376,800 | 36,414 | 38 | 8.234 | 3600 |
-| AllOriginBlockedRecovery | 3,444,145 | 410,040 | 23 | 51.39 | 3600 |
-| AllOriginChmod | 376,800 | 36,414 | 38 | 8.623 | 3600 |
-| AllOriginCreate | 376,800 | 36,414 | 38 | 7.045 | 3600 |
-| AllOriginEquivalent | 558,769 | 69,984 | 22 | 11.386 | 3600 |
-| AllOriginHandoff | 167,953 | 20,736 | 20 | 4.743 | 3600 |
-| AllOriginLossGeneration (new) | 3,998,905 | 469,368 | 25 | 58.848 | 3600 |
-| AllOriginOutsideLoss | 12,859,057 | 1,469,256 | 45 | 159.853 | 3600 |
-| AllOriginOverwrite | 376,800 | 36,414 | 38 | 6.092 | 3600 |
-| AllOriginOwner | 959,192 | 88,154 | 44 | 12.734 | 3600 |
-| AllOriginOwnerLoss | 2,144,578 | 254,598 | 46 | 26.377 | 3600 |
-| AllOriginPairChoice (new) | 1,005,505 | 125,424 | 23 | 16.149 | 3600 |
-| AllOriginPartnerReplace (new) | 2,644,399 | 236,472 | 47 | 37.691 | 3600 |
-| AllOriginReboot (new) | 256,945 | 39,780 | 22 | 5.896 | 3600 |
-| AllOriginRecovery | 925,873 | 110,808 | 21 | 13.427 | 3600 |
-| AllOriginRecoveryDecline | 8,351,334 | 992,480 | 29 | 94.851 | 3600 |
-| AllOriginRecoveryPending | 8,351,334 | 992,480 | 29 | 96.693 | 3600 |
-| AllOriginRecoveryReplied | 225,421 | 27,702 | 19 | 4.243 | 3600 |
-| AllOriginRecoveryResult | 2,752,921 | 332,280 | 24 | 33.831 | 3600 |
-| AllOriginRecoveryStaged | 34,119,575 | 4,024,264 | 31 | 386.097 | 3600 |
-| AllOriginRename | 376,800 | 36,414 | 38 | 5.458 | 3600 |
-| AllOriginRestart | 10,945,820 | 942,730 | 46 | 115.718 | 3600 |
-| AllOriginThird | 48,438,489 | 3,550,148 | 56 | 662.036 | 3600 |
-| AllOriginTransaction | 376,885 | 36,428 | 39 | 5.652 | 3600 |
-| AllOriginTruncate | 8,075,391 | 592,012 | 56 | 96.82 | 3600 |
+| AllOriginAppend | 376,800 | 36,414 | 38 | 7.329 | 3600 |
+| AllOriginBlockedRecovery | 3,444,145 | 410,040 | 23 | 46.386 | 3600 |
+| AllOriginChmod | 376,800 | 36,414 | 38 | 5.936 | 3600 |
+| AllOriginCreate | 376,800 | 36,414 | 38 | 6.352 | 3600 |
+| AllOriginEquivalent | 558,769 | 69,984 | 22 | 10.214 | 3600 |
+| AllOriginHandoff | 167,953 | 20,736 | 20 | 4.648 | 3600 |
+| AllOriginLossGeneration (new) | 3,998,905 | 469,368 | 25 | 64.799 | 3600 |
+| AllOriginOutsideLoss | 12,859,057 | 1,469,256 | 45 | 149.476 | 3600 |
+| AllOriginOverwrite | 376,800 | 36,414 | 38 | 6.394 | 3600 |
+| AllOriginOwner | 959,192 | 88,154 | 44 | 12.37 | 3600 |
+| AllOriginOwnerLoss | 2,144,578 | 254,598 | 46 | 25.979 | 3600 |
+| AllOriginPairChoice (new) | 1,005,505 | 125,424 | 23 | 13.11 | 3600 |
+| AllOriginPartnerReplace (new) | 2,644,399 | 236,472 | 47 | 29.064 | 3600 |
+| AllOriginReboot (new) | 256,945 | 39,780 | 22 | 4.743 | 3600 |
+| AllOriginRecovery | 925,873 | 110,808 | 21 | 12.394 | 3600 |
+| AllOriginRecoveryDecline | 8,351,334 | 992,480 | 29 | 96.652 | 3600 |
+| AllOriginRecoveryPending | 8,351,334 | 992,480 | 29 | 95.259 | 3600 |
+| AllOriginRecoveryReplied | 225,421 | 27,702 | 19 | 4.184 | 3600 |
+| AllOriginRecoveryResult | 2,752,921 | 332,280 | 24 | 33.386 | 3600 |
+| AllOriginRecoveryStaged | 34,119,575 | 4,024,264 | 31 | 380.785 | 3600 |
+| AllOriginRename | 376,800 | 36,414 | 38 | 5.494 | 3600 |
+| AllOriginRestart | 10,945,820 | 942,730 | 46 | 117.438 | 3600 |
+| AllOriginThird | 48,438,489 | 3,550,148 | 56 | 651.984 | 3600 |
+| AllOriginTransaction | 376,885 | 36,428 | 39 | 5.54 | 3600 |
+| AllOriginTruncate | 8,075,391 | 592,012 | 56 | 96.376 | 3600 |
 
 ### Incomplete: stopped at the time cap
 
-The orchestrator stopped these at 19:04 UTC (a 10-minute final allowance), so they are
-**incomplete, time cap: not passes.** The process exit was 143 (SIGTERM).
-The counts are from the last TLC progress line. Both graphs were still
-growing: the fresh owner-origin crash pipeline has far more interleavings than
-the seeded fixtures.
+These two new graphs are **incomplete, time cap: not passes.** The counts are
+from the last TLC progress line, and both graphs were still growing. The fresh
+owner-origin crash pipeline has far more interleavings than the seeded
+fixtures. A smaller fixture or a long local run is still open.
 
-| Profile | Generated | Distinct | Queued | Depth reached | Seconds |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| AllOriginRecoveryOwnerOrigin (new) | 214,879,063 | 29,321,791 | 2,135,927 | 44 | 2563.756 |
-| AllOriginReturn (new) | 160,736,957 | 23,161,243 | 3,185,792 | 40 | 1820.5 |
+| Profile | Source | Exit | Generated | Distinct | Queued | Depth reached | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AllOriginRecoveryOwnerOrigin | current `45605f96…`, 600 s cap | 124 | 46,096,423 | 6,955,490 | 1,324,578 | 34 | 600.033 |
+| AllOriginReturn | current `45605f96…`, 600 s cap | 124 | 49,738,921 | 7,703,549 | 1,448,942 | 34 | 600.044 |
+| AllOriginRecoveryOwnerOrigin | first run `182e88d1…`, stopped by orchestrator | 143 | 214,879,063 | 29,321,791 | 2,135,927 | 44 | 2563.756 |
+| AllOriginReturn | first run `182e88d1…`, stopped by orchestrator | 143 | 160,736,957 | 23,161,243 | 3,185,792 | 40 | 1820.5 |
 
-No invariant violation was reported in either explored prefix. Their
-reachability witness `AllOriginWitnessReturn` did complete. `AllOriginRecoveryOwnerOrigin`
-has no separate witness.
+The round-1 changes touch only PromoteMax and AcceptLoss, both disabled in
+these two fixtures (Bug "none", After "none" or "return"). No invariant
+violation was reported in any explored prefix. The reachability witness
+`AllOriginWitnessReturn` completed; `AllOriginRecoveryOwnerOrigin` has no
+separate witness.
 
 ### Expected counterexamples (exit 12)
 
@@ -91,6 +96,8 @@ has no separate witness.
 | AllOriginNegativeFence | Safety | 29,887 | 5,841 | 3,595 | 7 |
 | AllOriginNegativeHole | Safety | 8 | 6 | 3 | 3 |
 | AllOriginNegativeLaggingServe (new) | Safety | 188,949 | 30,804 | 12,519 | 10 |
+| AllOriginNegativeLossPastCut (new) | Safety | 183,758 | 33,678 | 17,525 | 9 |
+| AllOriginNegativeLossUnexcluded (new) | Safety | 144 | 57 | 46 | 3 |
 | AllOriginNegativeMajority | Safety | 183,743 | 33,667 | 17,514 | 9 |
 | AllOriginNegativeMaxSequence (new) | Safety | 13,892 | 3,372 | 1,587 | 9 |
 | AllOriginNegativeOldID (new) | Safety | 368,539 | 62,479 | 28,726 | 10 |
@@ -128,9 +135,28 @@ has no separate witness.
 New counterexample traces (checked by hand):
 
 - `NegativeLaggingServe`: crash, survey, `Activate` with A' = C at backing 0, then a read at C → `readOK` false.
-- `NegativeFailback`: crash, `Activate`, `ReturnA`, `Failback` → the old A serves (`ExtSafety`).
-- `NegativeMaxSequence`: `RebootAll`, C and B restart and report, `PromoteMax` serves B's prefix → replied slot 2 dropped.
-- `NegativeOldID`: A RAM and X disk loss, exclusions, `AcceptLoss`, `RestoreRegistry`, `OldRequest(1)` admitted → `extOK` false.
+- `NegativeFailback`: crash, `Activate`, `ReturnA`, `Failback` → the old A serves (`ExtSafety`). Smoke test: the mutation writes the forbidden state.
+- `NegativeMaxSequence`: `RebootAll`, B and C restart and report, `PromoteMax` with B. In the last state serving = "B", selected = ⟨1⟩, visible = 1, replied = {1, 2}, and `readOK`, `recoveryOK`, `extOK` are TRUE. Only the replied clause of `Safety` fails.
+- `NegativeOldID`: A RAM and X disk loss, exclusions, `AcceptLoss`, `RestoreRegistry`, `OldRequest(1)` admitted → `extOK` false. Smoke test.
+- `NegativeLossUnexcluded`: `AcceptLoss` before every old launch is excluded → the L4 oracle in `extOK` fails.
+- `NegativeLossPastCut`: `AcceptLoss` selects an unrecoverable slot → the L5 oracle in `extOK` fails.
+
+### Review round 1 controls for `PromoteMax`
+
+Each control used the profile `AllOriginNegativeMaxSequence` (cfg unchanged) on a copy of the module
+above with one line changed, run with the same TLC and one worker. The cut
+alone decides the outcome:
+
+| Control | Change to PromoteMax | Module SHA-256 | Exit | Generated | Distinct | Result |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| Negative as committed | max-sequence cut, `serving' = n` (n ≠ A) | `45605f96…` | 12 | 13,892 | 3,372 | Safety violated (replied slot dropped) |
+| M1 | full cut `LET cut == GrantOrder`, `serving' = n` | `f98d804e…` | 0 | 437,845 | 65,160 | No error; queue empty |
+| M1c | max-sequence cut, `serving' = "C"` | `d79eda05…` | 12 | 13,892 | 3,372 | Safety violated |
+
+Before the fix (module `182e88d1…`, `PairA = "C"`), the reviewer's M1 still
+exited 12. PromoteMax left `serving = "A"`, so `activated => serving#"A"`
+failed whatever the cut. With the ordered pair, the promoted B would also
+read its own unapplied tree, so the negative now uses `PairA = "atomic"`.
 
 The dz3 record below is unchanged history for the earlier module bytes.
 

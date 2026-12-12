@@ -2015,8 +2015,8 @@ recovery-only reporter launch because the model's grant frontier comes only
 from A's report. B' is fixed to C in the partner profile.
 
 The [RC06 rerun](AllOrigin-results.md#rc06-rerun-kz4-2026-12-12-unpinned-tlc-development-evidence)
-covers all 66 profiles on one source with an unpinned TLC build: 25 completed
-safety graphs, 15 expected `Safety` violations, 24 expected `WitnessAbsent`
+covers all 68 profiles on one source with an unpinned TLC build: 25 completed
+safety graphs, 17 expected `Safety` violations, 24 expected `WitnessAbsent`
 controls, and two new graphs (`AllOriginRecoveryOwnerOrigin`,
 `AllOriginReturn`) stopped incomplete at the time cap. The dz3
 [recorded final checks](AllOrigin-results.md) contain all 51 exact-source
