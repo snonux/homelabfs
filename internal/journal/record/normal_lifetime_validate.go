@@ -16,6 +16,9 @@ func normalMinor(magic string, kind uint16) uint16 {
 // and listed refs that are Old's frames of their kind within the verified prefix,
 // all in a single stream.
 func validateLifetimeReport(v LifetimeReport) error {
+	// For a record, VerifiedThrough == MaxUint64 is also rejected by the
+	// context rule Sequence == VerifiedThrough+1; the guard keeps the payload
+	// rule free of wraparound on its own.
 	valid := v.Successor.Node == v.Old.Node && v.Successor != v.Old && v.VerifiedThrough < math.MaxUint64
 	valid = valid && (v.Last != nil) == (v.VerifiedThrough > 0)
 	var stream *OriginStream

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -14,8 +15,9 @@ import (
 type lifetimeFixture struct {
 	g                         NormalGrant
 	launch0, launch1, launch2 Launch
-	authority                 Hash
+	authority, other          Hash // other: same Sequencer, next ManifestVersion
 	authorityBytes            []byte
+	installed                 [][]byte
 	frames                    map[NormalRef][]byte
 	nodes                     map[NormalRef]RecoveryNode
 }
@@ -31,7 +33,25 @@ func newLifetimeFixture(t testing.TB) *lifetimeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &lifetimeFixture{g: g, launch0: g.OriginLaunch, launch1: Launch{g.OriginLaunch.Node, fixtureUUID(0xc1)}, launch2: Launch{g.OriginLaunch.Node, fixtureUUID(0xc2)}, authority: h, authorityBytes: b, frames: map[NormalRef][]byte{}, nodes: map[NormalRef]RecoveryNode{}}
+	a2 := g.Authority
+	a2.ManifestVersion++
+	h2, err := NormalAuthorityHash(a2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := EncodeNormalAuthority(a2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &lifetimeFixture{g: g, launch0: g.OriginLaunch, launch1: Launch{g.OriginLaunch.Node, fixtureUUID(0xc1)}, launch2: Launch{g.OriginLaunch.Node, fixtureUUID(0xc2)}, authority: h, other: h2, authorityBytes: b, installed: [][]byte{b, b2}, frames: map[NormalRef][]byte{}, nodes: map[NormalRef]RecoveryNode{}}
+}
+
+// requireMessage fails unless err is non-nil and names the expected rule.
+func requireMessage(t testing.TB, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want error %q, got %v", want, err)
+	}
 }
 
 func sortedRefs(refs []NormalRef) []NormalRef {
@@ -94,7 +114,7 @@ func (f *lifetimeFixture) recovery() NormalRecovery {
 }
 
 func (f *lifetimeFixture) verify() error {
-	return VerifyNormalGraphAuthorities(f.recovery(), f.frames, [][]byte{f.authorityBytes})
+	return VerifyNormalGraphAuthorities(f.recovery(), f.frames, f.installed)
 }
 
 // workedExample builds steps 1-5 of the R17 re-seal example, compressed to
@@ -253,9 +273,8 @@ func TestLifetimeReportValidation(t *testing.T) {
 			p := r.Payload.(LifetimeReport)
 			test.edit(&r, &p)
 			r.Payload = p
-			if _, err := EncodeNormal(r); err == nil {
-				t.Fatal("invalid lifetime report accepted")
-			}
+			_, err := EncodeNormal(r)
+			requireMessage(t, err, test.want)
 		})
 	}
 	// The boundary that VerifiedThrough+1 must not wrap.
@@ -278,9 +297,16 @@ func TestLifetimeReportValidation(t *testing.T) {
 }
 
 type reportCase struct {
-	name string
-	edit func(*NormalRecord, *LifetimeReport)
+	name, want string
+	edit       func(*NormalRecord, *LifetimeReport)
 }
+
+const (
+	errContext = "normal lifetime record creator/stream binding"
+	errReport  = "normal lifetime report launch/prefix/ref invariant"
+	errSeal    = "normal lifetime seal launch/state/ref invariant"
+	errSorted  = "duplicate or unsorted set key"
+)
 
 func lifetimeReportCases(f *lifetimeFixture, w workedExample, torn TornTail) []reportCase {
 	foreign := w.fragment
@@ -288,34 +314,34 @@ func lifetimeReportCases(f *lifetimeFixture, w workedExample, torn TornTail) []r
 	future := w.fragment
 	future.Sequence = 4
 	return []reportCase{
-		{"creator not successor", func(r *NormalRecord, p *LifetimeReport) { r.Creator = f.launch1 }},
-		{"successor equals old", func(r *NormalRecord, p *LifetimeReport) { p.Old = f.launch2 }},
-		{"successor other node", func(r *NormalRecord, p *LifetimeReport) { p.Old.Node = fixtureUUID(0x88) }},
-		{"sequence not through+1", func(r *NormalRecord, p *LifetimeReport) { r.Sequence = 5 }},
-		{"last absent", func(r *NormalRecord, p *LifetimeReport) { p.Last = nil }},
-		{"last without frames", func(r *NormalRecord, p *LifetimeReport) {
+		{"creator not successor", errContext, func(r *NormalRecord, p *LifetimeReport) { r.Creator = f.launch1 }},
+		{"successor equals old", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Old = f.launch2 }},
+		{"successor other node", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Old.Node = fixtureUUID(0x88) }},
+		{"sequence not through+1", errContext, func(r *NormalRecord, p *LifetimeReport) { r.Sequence = 5 }},
+		{"last absent", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Last = nil }},
+		{"last without frames", errReport, func(r *NormalRecord, p *LifetimeReport) {
 			r.Sequence, p.VerifiedThrough, p.Fragments = 1, 0, []NormalRef{}
 		}},
-		{"last wrong sequence", func(r *NormalRecord, p *LifetimeReport) { p.Last = &w.r1 }},
-		{"last other stream", func(r *NormalRecord, p *LifetimeReport) {
+		{"last wrong sequence", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Last = &w.r1 }},
+		{"last other stream", errContext, func(r *NormalRecord, p *LifetimeReport) {
 			l := *p.Last
 			l.Stream.Journal = fixtureUUID(0xee)
 			p.Last = &l
 		}},
-		{"torn wrong sequence", func(r *NormalRecord, p *LifetimeReport) { tt := torn; tt.Sequence = 5; p.Torn = &tt }},
-		{"torn other stream", func(r *NormalRecord, p *LifetimeReport) {
+		{"torn wrong sequence", errReport, func(r *NormalRecord, p *LifetimeReport) { tt := torn; tt.Sequence = 5; p.Torn = &tt }},
+		{"torn other stream", errContext, func(r *NormalRecord, p *LifetimeReport) {
 			tt := torn
 			tt.Stream.Journal = fixtureUUID(0xee)
 			p.Torn = &tt
 		}},
-		{"torn zero sequence", func(r *NormalRecord, p *LifetimeReport) { tt := torn; tt.Sequence = 0; p.Torn = &tt }},
-		{"fragment kind", func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{w.r1} }},
-		{"choice kind", func(r *NormalRecord, p *LifetimeReport) { p.Choices = []NormalRef{w.fragment} }},
-		{"result kind", func(r *NormalRecord, p *LifetimeReport) { p.Results = []NormalRef{w.fragment} }},
-		{"fragment by successor", func(r *NormalRecord, p *LifetimeReport) { p.Old = f.launch1 }},
-		{"fragment other stream", func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{foreign} }},
-		{"fragment past verified", func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{future} }},
-		{"duplicate fragments", func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{w.fragment, w.fragment} }},
+		{"torn zero sequence", "numeric bound", func(r *NormalRecord, p *LifetimeReport) { tt := torn; tt.Sequence = 0; p.Torn = &tt }},
+		{"fragment kind", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{w.r1} }},
+		{"choice kind", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Choices = []NormalRef{w.fragment} }},
+		{"result kind", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Results = []NormalRef{w.fragment} }},
+		{"fragment by successor", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Old = f.launch1 }},
+		{"fragment other stream", errContext, func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{foreign} }},
+		{"fragment past verified", errReport, func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{future} }},
+		{"duplicate fragments", errSorted, func(r *NormalRecord, p *LifetimeReport) { p.Fragments = []NormalRef{w.fragment, w.fragment} }},
 	}
 }
 
@@ -335,9 +361,8 @@ func TestLifetimeSealValidation(t *testing.T) {
 			p := r.Payload.(LifetimeSeal)
 			test.edit(&r, &p)
 			r.Payload = p
-			if _, err := EncodeNormal(r); err == nil {
-				t.Fatal("invalid lifetime seal accepted")
-			}
+			_, err := EncodeNormal(r)
+			requireMessage(t, err, test.want)
 		})
 	}
 	r := base()
@@ -355,42 +380,44 @@ func TestLifetimeSealValidation(t *testing.T) {
 }
 
 type sealCase struct {
-	name string
-	edit func(*NormalRecord, *LifetimeSeal)
+	name, want string
+	edit       func(*NormalRecord, *LifetimeSeal)
 }
 
 func lifetimeSealCases(f *lifetimeFixture, w workedExample, torn TornTail) []sealCase {
 	otherGrant := w.grant
 	otherGrant.Sequence = 9
 	return []sealCase{
-		{"successor equals old", func(r *NormalRecord, p *LifetimeSeal) { p.Old = f.launch2 }},
-		{"successor other node", func(r *NormalRecord, p *LifetimeSeal) { p.Old.Node = fixtureUUID(0x88) }},
-		{"self seal", func(r *NormalRecord, p *LifetimeSeal) {
-			p.Old, p.Successor = f.g.Authority.Sequencer, Launch{f.g.Authority.Sequencer.Node, fixtureUUID(0xc9)}
+		{"successor equals old", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Old = f.launch2 }},
+		{"successor other node", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Old.Node = fixtureUUID(0x88) }},
+		// Only the creator node changes: O itself writes the seal of its own
+		// old launch. Old, Successor and the report stay valid.
+		{"self seal", errContext, func(r *NormalRecord, p *LifetimeSeal) {
+			r.Stream, r.Creator = f.g.Origin, Launch{f.launch0.Node, fixtureUUID(0xc9)}
 		}},
-		{"unknown state", func(r *NormalRecord, p *LifetimeSeal) { p.State = 3 }},
-		{"zero state", func(r *NormalRecord, p *LifetimeSeal) { p.State = 0 }},
-		{"unresolved not granted", func(r *NormalRecord, p *LifetimeSeal) { p.Unresolved = []NormalRef{otherGrant} }},
-		{"empty with grants", func(r *NormalRecord, p *LifetimeSeal) { p.State = 1 }},
-		{"empty with retained", func(r *NormalRecord, p *LifetimeSeal) {
+		{"unknown state", "unknown enum", func(r *NormalRecord, p *LifetimeSeal) { p.State = 3 }},
+		{"zero state", "unknown enum", func(r *NormalRecord, p *LifetimeSeal) { p.State = 0 }},
+		{"unresolved not granted", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Unresolved = []NormalRef{otherGrant} }},
+		{"empty with grants", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.State = 1 }},
+		{"empty with retained", errSeal, func(r *NormalRecord, p *LifetimeSeal) {
 			accepted := w.grant
 			accepted.Kind = NormalAcceptanceKind
 			p.State, p.Grants, p.Unresolved, p.Retained = 1, []NormalRef{}, []NormalRef{}, []NormalRef{accepted}
 		}},
-		{"grant kind", func(r *NormalRecord, p *LifetimeSeal) {
+		{"grant kind", errSeal, func(r *NormalRecord, p *LifetimeSeal) {
 			p.Grants, p.Unresolved = []NormalRef{w.fragment}, []NormalRef{}
 		}},
-		{"retained kind", func(r *NormalRecord, p *LifetimeSeal) { p.Retained = []NormalRef{w.grant} }},
-		{"report kind", func(r *NormalRecord, p *LifetimeSeal) { p.Reports = []NormalRef{w.fragment} }},
-		{"report by other launch", func(r *NormalRecord, p *LifetimeSeal) { p.Reports = []NormalRef{w.r1} }},
-		{"two reports one stream", func(r *NormalRecord, p *LifetimeSeal) { p.Reports = []NormalRef{w.r2a, w.r2b} }},
-		{"torn without report", func(r *NormalRecord, p *LifetimeSeal) {
+		{"retained kind", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Retained = []NormalRef{w.grant} }},
+		{"report kind", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Reports = []NormalRef{w.fragment} }},
+		{"report by other launch", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Reports = []NormalRef{w.r1} }},
+		{"two reports one stream", errSeal, func(r *NormalRecord, p *LifetimeSeal) { p.Reports = []NormalRef{w.r2a, w.r2b} }},
+		{"torn without report", errSeal, func(r *NormalRecord, p *LifetimeSeal) {
 			tt := torn
 			tt.Stream.Journal = fixtureUUID(0xee)
 			p.Torn = []TornTail{tt}
 		}},
-		{"torn other sequence", func(r *NormalRecord, p *LifetimeSeal) { tt := torn; tt.Sequence = 3; p.Torn = []TornTail{tt} }},
-		{"duplicate grants", func(r *NormalRecord, p *LifetimeSeal) { p.Grants = []NormalRef{w.grant, w.grant} }},
+		{"torn other sequence", errSeal, func(r *NormalRecord, p *LifetimeSeal) { tt := torn; tt.Sequence = 3; p.Torn = []TornTail{tt} }},
+		{"duplicate grants", errSorted, func(r *NormalRecord, p *LifetimeSeal) { p.Grants = []NormalRef{w.grant, w.grant} }},
 	}
 }
 
@@ -427,56 +454,75 @@ func TestLifetimeWorkedExampleGraph(t *testing.T) {
 }
 
 func TestLifetimeGraphRejectsMismatchedEvidence(t *testing.T) {
-	for _, test := range lifetimeGraphCases() {
+	for _, test := range append(lifetimeGraphCases(), lifetimeDeclineCases()...) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newLifetimeFixture(t)
 			w := f.workedExample(t)
 			test.build(t, f, w)
-			if err := f.verify(); err == nil {
-				t.Fatal("mismatched lifetime evidence accepted")
-			}
+			requireMessage(t, f.verify(), test.want)
 		})
 	}
 }
 
 type graphCase struct {
-	name  string
-	build func(*testing.T, *lifetimeFixture, workedExample)
+	name, want string
+	build      func(*testing.T, *lifetimeFixture, workedExample)
 }
+
+const (
+	errSealReport = "normal lifetime seal report differs from seal"
+	errChoice     = "normal choice origin/slot binding"
+)
 
 func lifetimeGraphCases() []graphCase {
 	return []graphCase{
-		{"report attempt differs", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"report exclusion differs", errSealReport, func(t *testing.T, f *lifetimeFixture, w workedExample) {
+			s := f.seal(f.launch0, f.launch2, fixtureUUID(0xe2), 2, []NormalRef{w.grant}, []NormalRef{w.grant}, []NormalRef{w.r2b})
+			s.Exclusion = sha256.Sum256([]byte("other exclusion"))
+			f.add(t, normalRecord(f.g, false, 5, s))
+		}},
+		{"report authority differs", errSealReport, func(t *testing.T, f *lifetimeFixture, w workedExample) {
+			s := f.seal(f.launch0, f.launch2, fixtureUUID(0xe2), 2, []NormalRef{w.grant}, []NormalRef{w.grant}, []NormalRef{w.r2b})
+			s.Authority = f.other
+			f.add(t, normalRecord(f.g, false, 5, s))
+		}},
+		{"report attempt differs", errSealReport, func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			f.add(t, normalRecord(f.g, false, 5, f.seal(f.launch0, f.launch2, fixtureUUID(0xe9), 2, []NormalRef{w.grant}, []NormalRef{w.grant}, []NormalRef{w.r2b})))
 		}},
-		{"report old differs", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"report old differs", errSealReport, func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			f.add(t, normalRecord(f.g, false, 5, f.seal(f.launch0, f.launch2, fixtureUUID(0xe2), 2, []NormalRef{w.grant}, []NormalRef{w.grant}, []NormalRef{w.r2a})))
 		}},
-		{"torn differs from report", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"torn differs from report", "normal lifetime seal torn evidence differs from report", func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			s := f.seal(f.launch0, f.launch2, fixtureUUID(0xe2), 2, []NormalRef{w.grant}, []NormalRef{w.grant}, []NormalRef{w.r2b})
 			s.Torn = []TornTail{{f.g.Origin, w.r2b.Sequence, 10, sha256.Sum256([]byte("torn"))}}
 			f.add(t, normalRecord(f.g, false, 5, s))
 		}},
-		{"grant for another launch", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"grant for another launch", "normal lifetime seal grant is not the old launch's", func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			f.add(t, normalRecord(f.g, false, 5, f.seal(f.launch1, f.launch2, fixtureUUID(0xe2), 2, []NormalRef{w.grant}, []NormalRef{}, []NormalRef{w.r2a})))
 		}},
-		{"seal not by sequencer", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"seal not by sequencer", "normal lifetime seal creator is not the sequencer", func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			r := normalRecord(f.g, false, 1, f.seal(f.launch1, f.launch2, fixtureUUID(0xe2), 1, nil, nil, []NormalRef{w.r2a}))
 			r.Stream.Origin, r.Stream.Journal, r.Creator = f.g.Authority.OwnerPartner.Node, fixtureUUID(0xb1), f.g.Authority.OwnerPartner
 			f.add(t, r)
 		}},
-		{"decline not unresolved", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+	}
+}
+
+// lifetimeDeclineCases break the narrow successor-DECLINE exception.
+func lifetimeDeclineCases() []graphCase {
+	return []graphCase{
+		{"decline not unresolved", errChoice, func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			delete(f.nodes, w.sigma2b)
 			delete(f.frames, w.sigma2b)
 			f.add(t, normalRecord(f.g, false, 4, f.seal(f.launch0, f.launch2, fixtureUUID(0xe2), 2, []NormalRef{w.grant}, []NormalRef{}, []NormalRef{w.r2b})))
 			f.add(t, w.decline)
 		}},
-		{"decline by other successor", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"decline by other successor", errChoice, func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			d := w.decline
 			d.Creator = Launch{f.launch0.Node, fixtureUUID(0xc7)}
 			f.add(t, d)
 		}},
-		{"successor commit", func(t *testing.T, f *lifetimeFixture, w workedExample) {
+		{"successor commit", errChoice, func(t *testing.T, f *lifetimeFixture, w workedExample) {
 			prepared := f.add(t, normalRecord(f.g, false, 5, MemoryAcceptance{Grant: w.grant, Slot: f.g.Slot, Origin: f.g.Origin, Recipient: f.g.Recipient, Phase: 1, Target: w.grant, Dependencies: []NormalRef{w.grant}}))
 			d := w.decline
 			p := d.Payload.(OriginChoice)
@@ -485,6 +531,87 @@ func lifetimeGraphCases() []graphCase {
 			f.add(t, d)
 		}},
 	}
+}
+
+// declineGraph builds a successor (launch1) DECLINE of g1 at S:3 after a seal
+// under sealAuthority and its report. The report is at S:2, or, when
+// otherStream is set, at sequence 1 of another continued stream of node O.
+func declineGraph(t *testing.T, sealAuthority Hash, otherStream bool) error {
+	f := newLifetimeFixture(t)
+	g := f.g
+	grant := f.add(t, normalRecord(g, false, 1, g))
+	fragment := f.add(t, f.origin(1, f.launch0, OriginFragment{f.frames[grant]}))
+	report := f.report(f.launch0, f.launch1, fixtureUUID(0xe1), 1, &fragment, []NormalRef{fragment})
+	r := f.origin(2, f.launch1, report)
+	if otherStream {
+		report.VerifiedThrough, report.Last, report.Fragments = 0, nil, []NormalRef{}
+		r = f.origin(1, f.launch1, report)
+		r.Stream.Journal = fixtureUUID(0xee)
+	}
+	report.Authority = sealAuthority
+	r.Payload = report
+	reportRef := f.add(t, r)
+	seal := f.seal(f.launch0, f.launch1, fixtureUUID(0xe1), 2, []NormalRef{grant}, []NormalRef{grant}, []NormalRef{reportRef})
+	seal.Authority = sealAuthority
+	f.add(t, normalRecord(g, false, 2, seal))
+	f.add(t, f.origin(3, f.launch1, OriginChoice{Grant: grant, Slot: g.Slot, Choice: 2, Fragment: []NormalRef{fragment}}))
+	return f.verify()
+}
+
+// TestLifetimeDeclineBindsSealAuthorityAndStream: the DECLINE exception needs
+// a seal under the grant's own authority and a report in the choice's stream,
+// even when another installed authority has the same Sequencer.
+func TestLifetimeDeclineBindsSealAuthorityAndStream(t *testing.T) {
+	f := newLifetimeFixture(t)
+	if err := declineGraph(t, f.authority, false); err != nil {
+		t.Fatalf("control: %v", err)
+	}
+	requireMessage(t, declineGraph(t, f.other, false), errChoice)
+	requireMessage(t, declineGraph(t, f.authority, true), errChoice)
+}
+
+// retainedGraph lists one acceptance in a COMPLETE seal of old. The grant and
+// its acceptance come from A launch 0x44/0x5f under authority a3. The seal is
+// created by a3's Sequencer when sealUnderA3, else by the fixture Sequencer
+// (0x44/0x55), which then differs from the acceptance's creator.
+func retainedGraph(t *testing.T, sealUnderA3 bool, old Launch) error {
+	f := newLifetimeFixture(t)
+	g := normalFixture(t)
+	g.Authority.Sequencer.Incarnation = fixtureUUID(0x5f)
+	h3, err := NormalAuthorityHash(g.Authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b3, err := EncodeNormalAuthority(g.Authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.installed = append(f.installed, b3)
+	g.Slot, g.Recipient = OrderedSlot{h3, g.Authority.Sequencer, 1}, g.Authority.Sequencer
+	grant := f.add(t, normalRecord(g, false, 1, g))
+	accepted := f.add(t, normalRecord(g, false, 2, MemoryAcceptance{Grant: grant, Slot: g.Slot, Origin: g.Origin, Recipient: g.Recipient, Phase: 1, Target: grant, Dependencies: []NormalRef{grant}}))
+	sealer, authority := f.g, f.authority
+	if sealUnderA3 {
+		sealer, authority = g, h3
+	}
+	report := f.report(old, f.launch2, fixtureUUID(0xe1), 0, nil, nil)
+	report.Authority = authority
+	reportRef := f.add(t, f.origin(1, f.launch2, report))
+	seal := f.seal(old, f.launch2, fixtureUUID(0xe1), 2, nil, nil, []NormalRef{reportRef})
+	seal.Authority, seal.Retained = authority, []NormalRef{accepted}
+	f.add(t, normalRecord(sealer, false, 3, seal))
+	return f.verify()
+}
+
+// TestLifetimeSealRetainedAcceptances: a retained acceptance is the seal
+// creator's own, for a grant of the Old launch.
+func TestLifetimeSealRetainedAcceptances(t *testing.T) {
+	f := newLifetimeFixture(t)
+	if err := retainedGraph(t, true, f.launch0); err != nil {
+		t.Fatalf("control: %v", err)
+	}
+	requireMessage(t, retainedGraph(t, false, f.launch0), "normal lifetime seal acceptance is not the seal creator's")
+	requireMessage(t, retainedGraph(t, true, f.launch1), "normal lifetime seal acceptance is not for the old launch")
 }
 
 // TestLifetimeDeclineNeedsEarlierReport: the seal's report must precede the
@@ -497,9 +624,7 @@ func TestLifetimeDeclineNeedsEarlierReport(t *testing.T) {
 	decline := f.add(t, f.origin(2, f.launch1, OriginChoice{Grant: grant, Slot: g.Slot, Choice: 2, Fragment: []NormalRef{fragment}}))
 	report := f.add(t, f.origin(3, f.launch1, f.report(f.launch0, f.launch1, fixtureUUID(0xe1), 2, &decline, []NormalRef{fragment})))
 	f.add(t, normalRecord(g, false, 2, f.seal(f.launch0, f.launch1, fixtureUUID(0xe1), 2, []NormalRef{grant}, []NormalRef{grant}, []NormalRef{report})))
-	if err := f.verify(); err == nil {
-		t.Fatal("DECLINE before its lifetime report accepted")
-	}
+	requireMessage(t, f.verify(), errChoice)
 }
 
 func FuzzDecodeNormalLifetime(f *testing.F) {

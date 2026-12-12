@@ -284,19 +284,7 @@ func normalRecordContext(r NormalRecord) error {
 			return failure("normal close report issuer binding")
 		}
 	case OriginFragment:
-		// Inspect the closed kind before recursive decoding. A fragment cannot
-		// contain a fragment, even temporarily while validating hostile bytes.
-		if len(p.GrantBytes) < 24 || !bytes.Equal(p.GrantBytes[:8], []byte("HFSNREC\x00")) || binary.BigEndian.Uint16(p.GrantBytes[12:]) != NormalGrantKind {
-			return failure("origin fragment requires a grant frame")
-		}
-		grant, err := DecodeNormal(p.GrantBytes)
-		if err != nil {
-			return err
-		}
-		g, ok := grant.Payload.(NormalGrant)
-		if !ok || r.Stream != g.Origin || r.Creator != g.OriginLaunch || r.Operation != g.Operation {
-			return failure("origin fragment grant/creator binding")
-		}
+		return originFragmentContext(r, p)
 	case LifetimeReport, LifetimeSeal:
 		return lifetimeContext(r)
 	case OriginOpen:
@@ -310,6 +298,24 @@ func normalRecordContext(r NormalRecord) error {
 		if p.Last == ^uint64(0) || p.Last+1 != r.Sequence {
 			return failure("normal SEAL sequence")
 		}
+	}
+	return nil
+}
+
+// originFragmentContext binds a fragment to the exact grant frame it encloses.
+func originFragmentContext(r NormalRecord, p OriginFragment) error {
+	// Inspect the closed kind before recursive decoding. A fragment cannot
+	// contain a fragment, even temporarily while validating hostile bytes.
+	if len(p.GrantBytes) < 24 || !bytes.Equal(p.GrantBytes[:8], []byte("HFSNREC\x00")) || binary.BigEndian.Uint16(p.GrantBytes[12:]) != NormalGrantKind {
+		return failure("origin fragment requires a grant frame")
+	}
+	grant, err := DecodeNormal(p.GrantBytes)
+	if err != nil {
+		return err
+	}
+	g, ok := grant.Payload.(NormalGrant)
+	if !ok || r.Stream != g.Origin || r.Creator != g.OriginLaunch || r.Operation != g.Operation {
+		return failure("origin fragment grant/creator binding")
 	}
 	return nil
 }
