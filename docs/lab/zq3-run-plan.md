@@ -1014,11 +1014,12 @@ must also:
   `probe/installed.py` and a guest.py terminal line after a failed close,
   and keeps the fail-closed rule; cy4 (decided by Paul on 2026-12-12)
   retries a probe that did not complete an observation (SSH, TIMEOUT,
-  START, UNSTABLE) once, 200 ms later, when the caller's deadline fits a
-  whole 10 s probe, and fences on a second failure with class
-  `GUEST_PROBE:<reason>:RETRY`. A bridge `Prepare` bounds all its probes
-  by one 10 s context, so the VIEW_ACK of R31-1 still does not retry
-  until that bound is decided. Without them a
+  START, UNSTABLE) once, 200 ms later, inside the caller's remaining
+  deadline (at least 5 s left, the retry bounded by min(10 s, what
+  remains)), and fences on a second failure with class
+  `GUEST_PROBE:<reason>:RETRY`. Inside a bridge `Prepare`'s shared 10 s
+  bound the VIEW_ACK of R31-1 (first failure after about 2.3 s) retries
+  when at least 5.2 s are left. Without them a
   VIEW_ACK in an ALL-scope recall can end the run again the same way, and
   the evidence cannot say why the probe failed (the runtime discards its
   stderr);

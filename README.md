@@ -51,10 +51,12 @@ Last updated 2026-12-12.
   observation (`SSH`, `TIMEOUT`, `START`, `UNSTABLE`) is run once more after
   200 ms, and only the second result commits through the unchanged checks;
   a second failure fences with class `GUEST_PROBE:<reason>:RETRY`; `REFUSED`,
-  `EXIT` and other errors fence at once. The retry needs the caller's
-  deadline to fit a whole 10 s probe, so a bridge `Prepare` (one shared
-  10 s bound) never retries: the R31-1 VIEW_ACK path still fences on one
-  failed probe (open decision). Go tests only; no lab run has exercised it.
+  `EXIT` and other errors fence at once. The retry runs in what remains
+  of the caller's deadline (at least 5 s after the pause, bounded by the
+  10 s probe timeout), so inside a bridge `Prepare`'s shared 10 s bound the
+  R31-1 VIEW_ACK path retries when its first failure left at least 5.2 s;
+  a retry that runs out of time fences as `GUEST_PROBE:TIMEOUT:RETRY`.
+  Go tests only; no lab run has exercised it.
   Covered by Go and Python tests (reviewed); the kernel harness sweep
   passes with it (22 passed, 2 skipped) but no harness provokes a probe
   failure, and the lab has not run it.
@@ -121,9 +123,8 @@ Last updated 2026-12-12.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
-  needs re-planning. Before the next run: a decision on whether a bridge
-  `Prepare`'s 10 s bound should leave room for cy4's retry, a new
-  candidate (by4 and cy4) and a new fill.
+  needs re-planning. Before the next run: a new candidate (by4 and cy4)
+  and a new fill.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
@@ -132,10 +133,10 @@ Last updated 2026-12-12.
   Task by4 (merged) now records the probe's exit status, stderr line and
   class, retries an unstable `installed.py` double read and keeps the
   guest terminal. Task cy4 retries a probe that did not run once (SSH,
-  TIMEOUT, START, UNSTABLE) when the caller's deadline fits a whole probe;
-  a second failure, a refusal or any identity change still fences for
-  good. A bridge `Prepare` bounds its probes by 10 s, so the R31-1
-  VIEW_ACK path does not retry yet (open decision).
+  TIMEOUT, START, UNSTABLE) within the caller's remaining deadline: inside
+  a bridge `Prepare`'s 10 s bound the VIEW_ACK retries when its first
+  failure left at least 5.2 s. A second failure, a refusal or any
+  identity change still fences for good.
 - **Open correctness items** (see
   [tools/integration/linux9p/README.md](tools/integration/linux9p/README.md)):
   a term for legacy mode's view-family rows in the controller's

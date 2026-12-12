@@ -143,10 +143,11 @@ func TestPhaseProbeRetryIdentityChangeFences(t *testing.T) {
 	}
 }
 
-// No retry when the caller's deadline cannot fit a whole probe after the
-// pause, when ctx ended during the first probe, or when the pause is cut short.
+// No retry when the caller's deadline cannot fit the pause plus the minimum
+// retry budget, when ctx ended during the first probe, or when the pause is
+// cut short.
 func TestPhaseProbeRetryRespectsContext(t *testing.T) {
-	short, cancel := context.WithTimeout(t.Context(), phaseProbeTimeout)
+	short, cancel := context.WithTimeout(t.Context(), probeRetryPause+probeRetryMinimum-time.Millisecond)
 	defer cancel()
 	a := &Admission{}
 	probes, pauses := scriptedProbe(t, a, probeResult{err: probeFailed(guestbridge.GuestProbeSSH)})
@@ -154,8 +155,8 @@ func TestPhaseProbeRetryRespectsContext(t *testing.T) {
 		t.Fatalf("short deadline: %v, fenced %v after %d probes, %d pauses", err, a.fenced, probes.Load(), pauses.Load())
 	}
 
-	// Just enough: one pause plus one full probe timeout remains.
-	roomy, cancelRoomy := context.WithTimeout(t.Context(), probeRetryPause+phaseProbeTimeout+time.Minute)
+	// Room to spare: well over one pause plus the minimum retry budget.
+	roomy, cancelRoomy := context.WithTimeout(t.Context(), probeRetryPause+probeRetryMinimum+time.Minute)
 	defer cancelRoomy()
 	a = &Admission{}
 	probes, _ = scriptedProbe(t, a, probeResult{err: probeFailed(guestbridge.GuestProbeSSH)}, probeResult{err: probeFailed(guestbridge.GuestProbeSSH)})
@@ -192,5 +193,99 @@ func TestProbeRetryPauseDefault(t *testing.T) {
 	cancel()
 	if err := a.retryPause(done, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled pause returned %v", err)
+	}
+}
+
+// fakeWall installs a fake wall clock on a for the retry's deadline arithmetic
+// and returns it with a function that advances it.
+func fakeWall(a *Admission) (*time.Time, func(time.Duration)) {
+	now := time.Now()
+	a.wall = func() time.Time { return now }
+	return &now, func(d time.Duration) { now = now.Add(d) }
+}
+
+// prepareLikeRetry runs one refresh on a Prepare-like 10 s ctx whose first
+// probe fails SSH after firstTook of fake time; a retry probe returns second.
+// It returns the probe count, whether every retry
+// probe's deadline was no later than the parent's (and no later than one
+// phaseProbeTimeout after its fake start) and the refresh error.
+func prepareLikeRetry(t *testing.T, a *Admission, firstTook time.Duration, second probeResult) (int32, bool, error) {
+	t.Helper()
+	now, advance := fakeWall(a)
+	ctx, cancel := context.WithDeadline(t.Context(), now.Add(phaseProbeTimeout))
+	defer cancel()
+	parent, _ := ctx.Deadline()
+	var probes atomic.Int32
+	bounded := true
+	a.probe = func(probeCtx context.Context) (installedObservation, error) {
+		if probes.Add(1) == 1 {
+			advance(firstTook)
+			return installedObservation{}, probeFailed(guestbridge.GuestProbeSSH)
+		}
+		deadline, ok := probeCtx.Deadline()
+		if !ok || deadline.After(parent) || deadline.After(now.Add(phaseProbeTimeout)) {
+			bounded = false
+		}
+		return second.observed, second.err
+	}
+	a.pause = func(context.Context, time.Duration) error { advance(probeRetryPause); return nil }
+	err := a.Refresh(ctx)
+	return probes.Load(), bounded, err
+}
+
+// R31-1's probe failed after about 2.3 s inside Prepare's shared 10 s bound:
+// the retry runs in the remaining budget, its own deadline never past the
+// parent's, and its good observation commits.
+func TestPhaseProbeRetryFitsPrepareBudget(t *testing.T) {
+	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	probes, bounded, err := prepareLikeRetry(t, r.admission, 2*time.Second, probeResult{observed: r.admission.installed})
+	if err != nil || probes != 2 || !bounded || r.admission.fenced {
+		t.Fatalf("2 s first failure: %v after %d probes, bounded %v, fenced %v", err, probes, bounded, r.admission.fenced)
+	}
+	// Boundary: exactly the pause plus the minimum remains, so it retries.
+	probes, bounded, err = prepareLikeRetry(t, r.admission, phaseProbeTimeout-probeRetryPause-probeRetryMinimum, probeResult{observed: r.admission.installed})
+	if err != nil || probes != 2 || !bounded {
+		t.Fatalf("boundary first failure: %v after %d probes, bounded %v", err, probes, bounded)
+	}
+}
+
+// A first failure after 6 s leaves under the pause plus the 5 s minimum: no
+// retry, fenced with the first error.
+func TestPhaseProbeRetrySkippedBelowMinimum(t *testing.T) {
+	for _, took := range []time.Duration{6 * time.Second, phaseProbeTimeout - probeRetryPause - probeRetryMinimum + time.Millisecond} {
+		a := &Admission{}
+		probes, _, err := prepareLikeRetry(t, a, took, probeResult{err: fsapi.IO})
+		if err == nil || probes != 1 || !a.fenced || strings.Contains(guestbridge.ErrorClass(err), "RETRY") {
+			t.Fatalf("%v first failure: %v after %d probes, fenced %v", took, err, probes, a.fenced)
+		}
+	}
+}
+
+// A retry that runs out of its remaining budget reports TIMEOUT (execProbe's
+// bounded context ended) and fences as TIMEOUT:RETRY.
+func TestPhaseProbeRetryOutOfTimeFailsClosed(t *testing.T) {
+	a := &Admission{}
+	probes, bounded, err := prepareLikeRetry(t, a, 2*time.Second, probeResult{err: probeFailure(context.DeadlineExceeded, true, nil)})
+	if probes != 2 || !bounded || !a.fenced || guestbridge.ErrorClass(err) != "GUEST_PROBE:TIMEOUT:RETRY" {
+		t.Fatalf("retry out of time: %v (class %q) after %d probes, bounded %v, fenced %v", err, guestbridge.ErrorClass(err), probes, bounded, a.fenced)
+	}
+}
+
+// Without a deadline the retry gets its own full phaseProbeTimeout.
+func TestPhaseProbeRetryNoDeadlineGetsFullTimeout(t *testing.T) {
+	a := &Admission{}
+	now, _ := fakeWall(a)
+	var probes atomic.Int32
+	var retryDeadline time.Time
+	a.probe = func(ctx context.Context) (installedObservation, error) {
+		if probes.Add(1) == 2 {
+			retryDeadline, _ = ctx.Deadline()
+		}
+		return installedObservation{}, probeFailed(guestbridge.GuestProbeSSH)
+	}
+	a.pause = func(context.Context, time.Duration) error { return nil }
+	_ = a.Refresh(t.Context())
+	if probes.Load() != 2 || !retryDeadline.Equal(now.Add(phaseProbeTimeout)) {
+		t.Fatalf("no-deadline retry: %d probes, deadline %v, want %v", probes.Load(), retryDeadline, now.Add(phaseProbeTimeout))
 	}
 }

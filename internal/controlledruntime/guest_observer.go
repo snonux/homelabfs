@@ -105,6 +105,10 @@ type Admission struct {
 	// pause is a private test seam for the pause before a probe retry; nil
 	// (every runtime constructor) sleeps on a timer, honouring ctx.
 	pause func(context.Context, time.Duration) error
+	// wall is a private test seam for the wall clock the retry compares ctx's
+	// deadline against; nil (every runtime constructor) reads time.Now. It is
+	// separate from now, which may run on modelled time.
+	wall func() time.Time
 }
 
 // clock is the time the reuse and freshness rules compare against.
@@ -217,8 +221,8 @@ func (a *Admission) refreshIfOlder(ctx context.Context, maxAge time.Duration) er
 // probe_retry.go state the rule and its timing budget, task cy4).
 //
 // Waiting for refreshMu is not cancellable: a caller queued behind an in-flight
-// refresh waits for it (each probe is bounded by its own ten-second timeout, a
-// refresh by two probes and the pause). If ctx expired meanwhile, the caller
+// refresh waits for it (each probe is bounded by its own ten-second timeout;
+// a retry only spends what remains of its caller's deadline). If ctx expired meanwhile, the caller
 // returns ctx's error without probing; a probe started on a dead context would
 // fail and its commit would fence a healthy guest.
 func (a *Admission) refreshSince(ctx context.Context, notBefore time.Time) error {

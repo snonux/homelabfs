@@ -207,16 +207,17 @@ retry's error: its text says `retry failed (attempt 2)` and its class is
 `GUEST_PROBE:OTHER:RETRY`). `REFUSED`, `EXIT`, `OTHER` and any error that is
 not a `GuestProbeError` fence at once after one probe, as before. Every later
 cell is `UNAVAILABLE`. The retry runs under the refresh lock, so refreshes
-still commit in order, and only when the caller's context is live and its
-deadline leaves the pause plus one whole ten-second probe bound. Timing: a
-probe takes at most 10 s plus exec's 1 s wait delay, so a refresh takes at
-most 22.2 s, under the guest's 30 s transport rule. One bridge `Prepare` has a
-shared 10 s bound for all its probes, which never leaves room for a retry: a
-bridge cell (such as the R31-1 VIEW_ACK) still fences on its first failed
-probe. The retry helps only callers whose own deadline is longer or absent
-(restart, lifecycle evidence or bootstrap, depending on their contexts);
-widening `Prepare`'s bound is a separate
-decision.
+still commit in order. It starts only when the caller's context is live and
+its deadline (if any) leaves the 200 ms pause plus a 5 s minimum, and the
+retry probe is bounded by the smaller of its ten-second bound and what remains
+of that deadline; a retry that runs out of time fails `TIMEOUT` and fences as
+`GUEST_PROBE:TIMEOUT:RETRY`. Timing: the retry never outlives its caller's
+deadline by more than exec's 1 s wait delay. One bridge `Prepare` bounds all
+its probes by a shared 10 s context, so a bridge cell still takes at most
+10 s + 1 s, well under the guest's 30 s transport rule, and a VIEW_ACK (the
+R31-1 path, whose probe failed after about 2.3 s) retries when its first
+failure left at least 5.2 s. Without a deadline the retry gets its own full
+ten-second bound: at most 22.2 s per refresh.
 
 The probe double-reads boot ID, admission record and module inventory. A
 changed boot ID or module inventory fails at once. Only a changed
