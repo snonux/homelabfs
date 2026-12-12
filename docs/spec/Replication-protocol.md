@@ -825,9 +825,9 @@ sequence 1) and counts for the owed-tail and budget rules like any other.
   four selected cuts and one `SourceCoverage`), so 512 of them use under 1 MiB
   and the frame ceiling binds; Y is a loose backstop. With three or four nodes a
   receiver writes about three checkpoints per interval of steady progress, so
-  512 frames last roughly 170 busy intervals before blocking. That fits the
-  pre-R13 store, which has no rotation and is test-scale anyway, while origin
-  work keeps seven eighths. One quarter would take too much from origin work;
+  512 frames last roughly 170 busy intervals before blocking. R13 rollover
+  (merged) then opens a new instance with a fresh budget, while origin work
+  keeps seven eighths of every instance. One quarter would take too much from origin work;
   one sixteenth would block after roughly 85 intervals.
 
 Coverage of the 5r3 clauses:
