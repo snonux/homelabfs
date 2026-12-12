@@ -125,31 +125,85 @@ type ServingGate struct {
 	withdrawal uint64 // ordinal of the written FENCE_REQUEST_WITHDRAWN
 	transition record.UUID
 	manifest   record.Hash
+	resume     GateState // state a successor takes on Activate (from its log)
 }
 
-func openGate(cfg GateConfig, state GateState) (*ServingGate, error) {
+// openGate builds a gate and derives its start state from the durable log:
+// a gate is never rebuilt open over an unresolved fence request (P7).
+func openGate(ctx context.Context, cfg GateConfig, state GateState) (*ServingGate, error) {
 	if !cfg.Closure.Valid() || cfg.Authority == (record.Hash{}) || !cfg.Launch.Node.Valid() || cfg.Log == nil {
 		return nil, fmt.Errorf("%w: gate configuration", ErrInvalid)
 	}
-	g := &ServingGate{cfg: cfg, state: state}
+	g := &ServingGate{cfg: cfg, state: state, resume: Serving}
 	for _, r := range cfg.Log.Records() {
 		g.ordinal = max(g.ordinal, r.Ordinal)
+	}
+	derived, err := g.recover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if state == Awaiting {
+		g.resume = derived
+	} else {
+		g.state = derived
 	}
 	return g, nil
 }
 
-// NewServingGate opens a gate that serves under the installed authority.
-func NewServingGate(cfg GateConfig) (*ServingGate, error) { return openGate(cfg, Serving) }
+// recover replays this gate's own records (same closure, authority and
+// launch). An unwithdrawn request is GATED; a detection whose request was
+// never written is GATED and the request is written now; a written
+// withdrawal waits for the controller's acknowledgement (WITHDRAWING), which
+// is not in the node log and is therefore retried by the controller.
+func (g *ServingGate) recover(ctx context.Context) (GateState, error) {
+	var detected, request, withdrawal uint64
+	for _, r := range g.cfg.Log.Records() {
+		if r.Closure != g.cfg.Closure || r.Authority != g.cfg.Authority || r.Launch != g.cfg.Launch {
+			continue
+		}
+		switch {
+		case r.Kind == Detected:
+			detected, request, withdrawal = r.Ordinal, 0, 0
+		case r.Kind == FenceRequested && r.Ref == detected:
+			detected, request = 0, r.Ordinal
+		case r.Kind == Withdrawn && request != 0 && r.Ref == request:
+			withdrawal = r.Ordinal
+		}
+	}
+	switch {
+	case detected != 0:
+		req, err := g.appendLocked(ctx, Record{Kind: FenceRequested, Ref: detected})
+		if err != nil {
+			return Failed, err
+		}
+		g.request = req
+		return Gated, nil
+	case withdrawal != 0:
+		g.request, g.withdrawal = request, withdrawal
+		return Withdrawing, nil
+	case request != 0:
+		g.request = request
+		return Gated, nil
+	}
+	return Serving, nil
+}
+
+// NewServingGate opens a gate for the installed authority. It serves unless
+// its log holds an unresolved fence request for the same closure, authority
+// and launch.
+func NewServingGate(ctx context.Context, cfg GateConfig) (*ServingGate, error) {
+	return openGate(ctx, cfg, Serving)
+}
 
 // NewSuccessorGate opens a successor gate for one transition and manifest;
 // it serves only after Activate.
-func NewSuccessorGate(cfg GateConfig, transition record.UUID, manifest record.Hash) (*ServingGate, error) {
-	g, err := openGate(cfg, Awaiting)
-	if err != nil {
-		return nil, err
-	}
+func NewSuccessorGate(ctx context.Context, cfg GateConfig, transition record.UUID, manifest record.Hash) (*ServingGate, error) {
 	if !transition.Valid() || manifest == (record.Hash{}) {
 		return nil, fmt.Errorf("%w: successor transition", ErrInvalid)
+	}
+	g, err := openGate(ctx, cfg, Awaiting)
+	if err != nil {
+		return nil, err
 	}
 	g.transition, g.manifest = transition, manifest
 	return g, nil
@@ -293,7 +347,7 @@ func (g *ServingGate) Activate(st Status, inst Installed) error {
 	case inst.Transition != g.transition || inst.Manifest != g.manifest:
 		return fmt.Errorf("%w: install of another transition or manifest", ErrGated)
 	}
-	g.state = Serving
+	g.state = g.resume
 	return nil
 }
 

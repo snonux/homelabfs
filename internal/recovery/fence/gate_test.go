@@ -1,6 +1,7 @@
 package fence
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -12,7 +13,7 @@ var installed = sha256.Sum256([]byte("installed authority"))
 
 func newGate(t testing.TB, log *MemLog) *ServingGate {
 	t.Helper()
-	g, err := NewServingGate(GateConfig{Closure: id(4), Authority: installed, Launch: launch(10), Log: log})
+	g, err := NewServingGate(t.Context(), GateConfig{Closure: id(4), Authority: installed, Launch: launch(10), Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestGateFailsClosedOnLogFailure(t *testing.T) {
 func TestSuccessorGateActivation(t *testing.T) {
 	ctx := t.Context()
 	manifest := sha256.Sum256([]byte("manifest"))
-	g, err := NewSuccessorGate(GateConfig{Closure: id(4), Authority: installed, Launch: launch(11), Log: &MemLog{}}, id(9), manifest)
+	g, err := NewSuccessorGate(t.Context(), GateConfig{Closure: id(4), Authority: installed, Launch: launch(11), Log: &MemLog{}}, id(9), manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +181,134 @@ func TestSuccessorGateActivation(t *testing.T) {
 	// Detection on the successor gates it like any other.
 	if err := g.Detect(ctx, "x"); err != nil || g.Admit(Mutation) == nil {
 		t.Fatalf("successor detection: %v", err)
+	}
+}
+
+// failNth fails the nth Append (1-based) and records the others.
+type failNth struct {
+	MemLog
+	n, calls int
+}
+
+func (l *failNth) Append(ctx context.Context, r Record) error {
+	l.calls++
+	if l.calls == l.n {
+		return errors.New("disk")
+	}
+	return l.MemLog.Append(ctx, r)
+}
+
+// Review round 1, case (a): DETECTED is durable but FENCE_REQUESTED failed.
+// A gate rebuilt over that log is gated and writes the request again.
+func TestRebuiltGateAfterFailedRequestStaysGated(t *testing.T) {
+	log := &failNth{n: 2}
+	g := newGate(t, &log.MemLog)
+	g.cfg.Log = log
+	if err := g.Detect(t.Context(), "quorum lost"); !errors.Is(err, ErrFailed) {
+		t.Fatalf("detect: %v", err)
+	}
+	h, err := NewServingGate(t.Context(), GateConfig{Closure: id(4), Authority: installed, Launch: launch(10), Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.State() != Gated || h.Admit(Read) == nil {
+		t.Fatalf("rebuilt gate %v admits", h.State())
+	}
+	rs := log.Records()
+	if len(rs) != 2 || rs[1].Kind != FenceRequested || rs[1].Ref != rs[0].Ordinal || rs[1].Ordinal <= rs[0].Ordinal {
+		t.Fatalf("records after rebuild %+v", rs)
+	}
+}
+
+// Review round 1, case (b), and its follow-ups: a rebuilt gate derives its
+// state from the log. An outstanding request is gated; a written withdrawal
+// waits for the controller's (retried) acknowledgement; records of another
+// closure, authority or launch do not count.
+func TestRebuiltGateDerivesStateFromLog(t *testing.T) {
+	ctx := t.Context()
+	log := &MemLog{}
+	g := newGate(t, log)
+	if err := g.Detect(ctx, "quorum lost"); err != nil {
+		t.Fatal(err)
+	}
+	rebuild := func() *ServingGate { return newGate(t, log) }
+	if h := rebuild(); h.State() != Gated || h.Admit(Read) == nil {
+		t.Fatalf("rebuilt after detection: %v", h.State())
+	}
+	if n := len(log.Records()); n != 2 {
+		t.Fatalf("rebuild wrote records: %d", n)
+	}
+	h := rebuild()
+	if err := h.Revalidate(ctx, equalCounters()); err != nil {
+		t.Fatal(err)
+	}
+	w := h.Withdrawal()
+	k := rebuild()
+	if k.State() != Withdrawing || k.Withdrawal() != w || k.Admit(Read) == nil {
+		t.Fatalf("rebuilt after withdrawal: %v %d", k.State(), k.Withdrawal())
+	}
+	if err := k.Acknowledged(w); err != nil || k.Admit(Read) != nil {
+		t.Fatalf("acknowledged after rebuild: %v %v", err, k.State())
+	}
+	other, err := NewServingGate(t.Context(), GateConfig{Closure: id(4), Authority: installed, Launch: launch(20), Log: log})
+	if err != nil || other.State() != Serving {
+		t.Fatalf("another launch's records gated it: %v %v", other.State(), err)
+	}
+}
+
+// P7 condition 2 at equal epochs: a higher term supersedes, a lower term
+// keeps the gate closed.
+func TestGateTermEdges(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		term  uint64
+		want  GateState
+		error error
+	}{{3, Superseded, ErrRediscover}, {1, Gated, ErrGated}} {
+		g := newGate(t, &MemLog{})
+		_ = g.Detect(ctx, "x")
+		r := equalCounters()
+		r.Volumes[0].GrantTerm = tc.term
+		if err := g.Revalidate(ctx, r); !errors.Is(err, tc.error) || g.State() != tc.want {
+			t.Fatalf("grant term %d: %v %v", tc.term, err, g.State())
+		}
+	}
+}
+
+// A complete close set of another transition never opens the successor.
+func TestSuccessorGateRefusesOtherTransition(t *testing.T) {
+	manifest := sha256.Sum256([]byte("manifest"))
+	g, err := NewSuccessorGate(t.Context(), GateConfig{Closure: id(4), Authority: installed, Launch: launch(11), Log: &MemLog{}}, id(9), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Activate(Status{Transition: id(8), Complete: true}, Installed{Transition: id(9), Manifest: manifest}); !errors.Is(err, ErrGated) {
+		t.Fatalf("activation on another transition's close set: %v", err)
+	}
+}
+
+// A successor gate rebuilt over a log with an unresolved request activates
+// into GATED, not SERVING.
+func TestSuccessorGateRebuiltOverRequestActivatesGated(t *testing.T) {
+	ctx := t.Context()
+	manifest := sha256.Sum256([]byte("manifest"))
+	cfg := GateConfig{Closure: id(4), Authority: installed, Launch: launch(11), Log: &MemLog{}}
+	g, err := NewSuccessorGate(ctx, cfg, id(9), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := Status{Transition: id(9), Complete: true}
+	if err := g.Activate(st, Installed{Transition: id(9), Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Detect(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewSuccessorGate(ctx, cfg, id(9), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Activate(st, Installed{Transition: id(9), Manifest: manifest}); err != nil || h.State() != Gated {
+		t.Fatalf("rebuilt successor: %v %v", err, h.State())
 	}
 }

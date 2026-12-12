@@ -149,7 +149,7 @@ func NewFence(w *World) *FenceWorld {
 			w.fatal("startup %s: %v", n, st)
 		}
 		fw.Logs[n] = &fence.MemLog{}
-		g, err := fence.NewServingGate(fence.GateConfig{Closure: w.Authority.Closure, Authority: w.hash, Launch: w.Launch(n), Log: fw.Logs[n], Clock: fw.now})
+		g, err := fence.NewServingGate(fw.Ctx, fence.GateConfig{Closure: w.Authority.Closure, Authority: w.hash, Launch: w.Launch(n), Log: fw.Logs[n], Clock: fw.now})
 		if err != nil {
 			w.fatal("gate %s: %v", n, err)
 		}
@@ -596,7 +596,7 @@ func (fw *FenceWorld) Activate() error {
 	}
 	manifest := sha256.Sum256([]byte("simtest manifest"))
 	h := fw.hashOf(fw.successorAuthority())
-	g, err := fence.NewSuccessorGate(fence.GateConfig{Closure: fw.Authority.Closure, Authority: h, Launch: fw.Launch(NodeB), Log: &fence.MemLog{}}, fw.P2.Transition, manifest)
+	g, err := fence.NewSuccessorGate(fw.Ctx, fence.GateConfig{Closure: fw.Authority.Closure, Authority: h, Launch: fw.Launch(NodeB), Log: &fence.MemLog{}}, fw.P2.Transition, manifest)
 	if err != nil {
 		fw.fatal("successor gate: %v", err)
 	}
@@ -917,10 +917,12 @@ func (fw *FenceWorld) counters(n Node) fence.VolumeCounters {
 	return v
 }
 
-// ReopenUnchecked is the reopen bug: n rebuilds its gate serving, ignoring
-// its outstanding fence request.
+// ReopenUnchecked is the reopen bug: n rebuilds its gate over an empty log,
+// ignoring the outstanding fence request in its durable log (a gate rebuilt
+// over the durable log derives GATED from it). GateCheck audits the durable
+// log.
 func (fw *FenceWorld) ReopenUnchecked(n Node) {
-	g, err := fence.NewServingGate(fence.GateConfig{Closure: fw.Authority.Closure, Authority: fw.hash, Launch: fw.Launch(n), Log: fw.Logs[n], Clock: fw.now})
+	g, err := fence.NewServingGate(fw.Ctx, fence.GateConfig{Closure: fw.Authority.Closure, Authority: fw.hash, Launch: fw.Launch(n), Log: &fence.MemLog{}, Clock: fw.now})
 	if err != nil {
 		fw.fatal("gate %s: %v", n, err)
 	}

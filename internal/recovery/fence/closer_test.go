@@ -191,3 +191,12 @@ func TestCloserIdempotentRetry(t *testing.T) {
 		t.Fatalf("a timeout reopened a closed domain: %v %v", err, c.State(inv[3].Key))
 	}
 }
+
+// A promise whose predecessor has no inventory domain is refused.
+func TestCloserRefusesPromiseWithoutDomain(t *testing.T) {
+	inv := []Domain{dom(OriginChoice, launch(12), record.UUID{}, predA)}
+	_, err := NewCloser(CloserConfig{Promises: []record.TransitionPromise{promiseOf(predA, 9, 3, 3), promiseOf(predB, 9, 3, 3)}, Inventory: inv, Log: &completions{}, Verifier: verifier{}})
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("promise without a domain: %v", err)
+	}
+}

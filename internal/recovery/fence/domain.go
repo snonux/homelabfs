@@ -81,7 +81,8 @@ var (
 	// ErrGated: the serving gate refuses admission or completion.
 	ErrGated = errors.New("fence: serving gate closed")
 	// ErrFailed: a durable record could not be written; the object refuses
-	// everything until it is rebuilt.
+	// everything. A gate rebuilt over the same log derives its state from
+	// the durable records, so a rebuild never reopens an unresolved request.
 	ErrFailed = errors.New("fence: record write failed")
 )
 

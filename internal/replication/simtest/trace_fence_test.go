@@ -224,8 +224,9 @@ func TestFenceF01JoinVariant(t *testing.T) {
 	})
 }
 
-// f02Prefix runs F02 steps 1-4: a descriptor with cached data at A, a held
-// grant to D and held acceptances to C, A paused inside an owner read, and
+// f02Prefix runs F02 steps 1-4: a descriptor with cached data at A, A's
+// grant g to D held on the bus (and anything A sends to C held too; C's
+// later request waits behind g's slot), A paused inside an owner read, and
 // the close of B..E while A's stop stays UNKNOWN past every TTL.
 func f02Prefix(t *testing.T, fw *FenceWorld) *Descriptor {
 	t.Helper()
@@ -239,11 +240,12 @@ func f02Prefix(t *testing.T, fw *FenceWorld) *Descriptor {
 	}
 	fw.Bus.Fault(hold(func(m *Message) bool { return m.From == NodeA && (m.To == NodeC || m.To == NodeD) }))
 	fw.Submit(NodeD, "g", write("f", 2, "G"))
+	fw.Run()
+	if !slices.ContainsFunc(fw.Bus.Held(), func(m *Message) bool { return m.Label == "grant" && m.To == NodeD }) {
+		t.Fatalf("grant g to D not held: %v", fw.Bus.Held())
+	}
 	fw.Submit(NodeC, "c2", write("f", 0, "C"))
 	fw.Run()
-	if len(fw.Bus.Held()) == 0 {
-		t.Fatal("nothing held")
-	}
 	fw.Pause(NodeA)
 	fw.Allocate()
 	fw.CloseRound(NodeB, NodeC, NodeD, NodeE)
@@ -263,8 +265,16 @@ func TestFenceF02PauseAndReplay(t *testing.T) {
 		if err := fw.Activate(); err != nil {
 			t.Fatal(err)
 		}
-		if refused := fw.ReplayHeld(true); refused == 0 {
-			t.Fatal("replayed Auth1 traffic was not refused")
+		before := len(fw.Bus.Rejected)
+		fw.ReplayHeld(true)
+		refusedG := 0
+		for _, r := range fw.Bus.Rejected[before:] {
+			if r.Message.Label == "grant" && r.Message.To == NodeD && strings.HasPrefix(r.Err.Error(), "receiver D") {
+				refusedG++
+			}
+		}
+		if refusedG != 2 {
+			t.Fatalf("grant g delivered twice to D, refused %d times: %v", refusedG, fw.Bus.Rejected[before:])
 		}
 		for _, n := range []Node{NodeD, NodeE} {
 			if err := fw.ReplayAuthority(n); !errors.Is(err, promise.ErrClosed) {

@@ -2601,12 +2601,29 @@ the owner may override**:
 - **Successor activation.** The successor gate opens only on a complete
   close set of its transition and an `Installed` value naming the same
   transition and manifest.
+- **Gate state comes from the durable log (review round 1).** A gate built
+  over an existing log replays its own records (same closure, authority and
+  launch) before it admits anything. An `AUTHORITY_UNCERTAIN_DETECTED` whose
+  `FENCE_REQUESTED` was never written gives `GATED`, and the request is
+  written then; an unwithdrawn request gives `GATED`; a written
+  `FENCE_REQUEST_WITHDRAWN` gives `WITHDRAWING`. The controller's
+  acknowledgement is not in the node log, so after a rebuild the controller
+  retries it, and only that acknowledgement reopens the gate. A failed gate
+  can therefore be rebuilt safely; a rebuild never reopens an unresolved
+  request. A successor gate rebuilt over such a log activates into `GATED`.
+- **Unchanged floor (P7 (2)).** The gate does not keep the floor it saw at
+  detection. Instead it requires the floor's effective epoch to equal the
+  installed authority's epoch and the fresh grant to equal the floor. A floor
+  raised meanwhile is above the installed epoch and keeps the gate closed, so
+  that covers the case in practice.
 
 Simulator scope and gaps (not decisions, open work):
 
 - `LEADER_LOST` is a retryable fault on the harness's grant reader, not a
   state of `coord.Memory`, whose files belong to other tasks; watches stay
-  open through it, as an etcd client's do across a leader change.
+  open through it, as an etcd client's do across a leader change. A later
+  coordination task should add the state to `coord.Memory` so that F04
+  matches its wording.
   `QUORUM_LOST` is `coord.Memory.SetQuorum(false)`.
 - The fence broker and its stop are simulated: the stop crashes the machine
   and its control-root disk and issues an attestation that the harness
@@ -2628,9 +2645,15 @@ Simulator scope and gaps (not decisions, open work):
   G-P1–G-P5 graph rules are not checked (RC07b).
 - `ServingGate.Complete` is exercised by unit tests and by gate-routed
   harness calls; the R09 origin and sequencer reply paths do not consult it.
-- In F02 the paused A has issued its grant to C but, on every seed, not yet
-  the grant to D, so the replay shows the refusal of A's held grant to C;
-  D's refusal of `Auth1` traffic is shown by the replayed authority object.
+- In F02, A's grant g to D is issued alone and held (A grants one slot of
+  the file at a time, so C's later request waits behind it). The replay
+  delivers g twice and D's floor-armed authorizer refuses both; D never
+  reaches a COMMIT for g, because it never accepts the grant.
+- The rule "restored quorum does not reopen the gate", cited by the planning
+  report as `Takeover.md:944-953`, now lives in P7 (the line numbers moved).
+  The F04 negatives reopen-on-quorum and withdraw-skipped are flagged by the
+  gate check, not refuted by the oracle: nothing is transferred there, so no
+  stale read is visible to it.
 
 ## Appendix: scoped fixed-owner v1 design and evidence
 
