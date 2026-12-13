@@ -1310,6 +1310,60 @@ line, outside the repository: `seed-<seed>.json`, `trace-<seed>.json`,
 `minimized-<seed>.json` and the failed disks of a failing run. Nothing is
 deleted on failure.
 
+**Implementation status (SN07, task 015, 2026-12-13, pre-zq3).**
+`simtest/random.go` implements the runner over the SN02 world;
+`mage simFaults` runs it (`HOMELABFS_SIM_SEED`, `HOMELABFS_SIM_RUNS`,
+`HOMELABFS_SIM_OUT`, with the runner commit taken from `git rev-parse HEAD`),
+and `mage simSuites` runs the deterministic R/F set (the simtest package and
+the R08/R09 pure fixtures; later suites register in `mage_sim.go`). CI is
+unchanged (the trigger is the owner's call). Where the world cannot yet do
+what the paragraphs above ask, the runner does less. Each item below is
+**decided 2026-12-13 under the owner's delegation; the owner may override**:
+
+- *Events.* A fault-free reference execution of the same seed lists the bus
+  events. Faults are drawn only from those events, keyed
+  `bus:<label>/<from>-><to>#<n>`, where `n` counts first delivery attempts of
+  original messages per label and role link. Bus copies and released messages
+  are not counted. A fault whose event does not occur in the faulted execution
+  is recorded with `fired: false`. Each fault entry carries that flag. The
+  heal phase removes the injector.
+- *Alphabet drawn today:* hold (released at heal), drop, duplicate, lost reply
+  (a drop of `published` or A's `reply`), crash of a receiving origin machine
+  C, D or E (restarted and learned at heal), and pause of A's ledger-sync
+  failpoint (`Ledger.Blocked`, cleared and flushed at heal). The world has no
+  consumer for the other kinds yet, so they are not drawn. A coord partition,
+  quorum loss and a lost commit reply need SN06's F03 gate world. Disk loss
+  needs a copy store in the world. Crashes of A or B need R19. Each kind
+  registers with the runner when its world lands.
+- *Workload.* The world's G-09 glue resolves write, truncate and chmod to an
+  object at submit, but the oracle addresses them by path. A generated rename
+  of `f` would therefore produce histories that the glue causes, not the
+  system. The runner maps each generated rename to an exclusive create of its
+  destination name. All calls are submitted before the bus runs, so `overlap`
+  holds whenever there are at least two calls. Reads are `read:faulted`
+  (before heal) and `read:final`.
+- *Layout.* Only the rotations ρ0–ρ2 are drawn. The three-primary world joins
+  the layout stream when a closure-aware workload exists.
+- *BLOCKED, widened.* The world has no retransmission, no same-ID retry after
+  a lost reply and no origin restart reconciliation. A call left unresolved
+  after heal is therefore `BLOCKED` when a fired drop, lost reply or crash
+  explains it, and the reason names the fault and the missing runtime.
+  Unresolved calls with no such fault are `FAIL` (`stuck`). This also covers
+  an injector that was never healed (a negative test). A's failure to send to
+  a crashed origin's lifetime is the crash's effect, not a flagged check.
+- *Record.* The record also carries `class`, the failure class. `epochs` holds
+  the single closure's epoch 1, promise count 0 and grant count. `decisions`
+  is empty, because the world runs no recovery attempt. There are no failed
+  disks to write, because simulated disks live in memory.
+- *Verify (run on 2026-12-13).* `mage simSuites` passes. Two `mage simFaults`
+  runs with seed 11 and 4 runs produce byte-identical directories.
+  `TestSimFaultsPlantedBugMinimized` plants a fabricated byte in the last
+  read, and stage 2 returns a failing history with fewer calls. Of 60 seeds,
+  every fault-free run passed. With 8 faults, the runs were mostly `BLOCKED`,
+  plus `PASS` and some `INCONCLUSIVE` (the oracle's state budget, from
+  unresolved calls). No `FAIL` remained once the two glue effects above were
+  excluded.
+
 ### Row-to-step mapping (SN01)
 
 | Integration row | Required result (summary) | Sim steps |
