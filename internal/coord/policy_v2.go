@@ -11,8 +11,8 @@ import (
 )
 
 // Placement triggers of the RC10 attempt record (EM20). The closure
-// reservation code still refuses them (fail closed) until the EM21 controller
-// wires their step sets; Takeover.md "Joint node and replica-set admission"
+// reservation accepts them since EM21 (internal/recovery/placement runs
+// their step sets); Takeover.md "Joint node and replica-set admission"
 // defines the profiles. A re-install is TriggerPlacement with Supersedes.
 const (
 	TriggerPlacement Trigger = 4

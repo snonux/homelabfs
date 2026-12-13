@@ -32,6 +32,8 @@ const (
 	TriggerSequencer Trigger = iota + 1 // WAITING(sequencer-transition)
 	TriggerPartner                      // WAITING(partner-transition); runs the RC02b step set
 	TriggerCold                         // cold all-node start without a continuous A
+	TriggerPlacement                    // placement move or re-install (nr3); runs PlacementSteps
+	TriggerAdmit                        // admission of a node into S (nr3); runs AdmitSteps
 )
 
 // Hold is the record and status hold value.
@@ -168,18 +170,63 @@ func partnerSteps() []Step {
 	return out
 }
 
+// placementOnly is the PLACEMENT-only rows P1 and P2 (codes 107 and 108,
+// Takeover.md "EM20 assignment"). P1 completes from D's durable receipt, P2
+// from the verified kind-29 readiness ref.
+var placementOnly = []Step{
+	{"P1", 107, "placement.catchup", true, [][]uint8{{ClassFrame, ClassAcknowledge}}},
+	{"P2", 108, "placement.readiness", true, [][]uint8{{ClassFrame}}},
+}
+
+// PlacementSteps is the step set of a PLACEMENT attempt in table order: D1,
+// D2, D5, P1, I6, I7, P2, I8, I1–I5, V1. A re-install is a PLACEMENT attempt
+// whose P1 and P2 have no instance, so it runs the AdmitSteps rows.
+var PlacementSteps = placementSteps(true)
+
+// AdmitSteps is the step set of an ADMIT attempt: PlacementSteps without P1
+// and P2.
+var AdmitSteps = placementSteps(false)
+
+// placementSteps builds the joint-admission step sets. A and B stay, so I5
+// only re-verifies and completes from A's acknowledgement.
+func placementSteps(move bool) []Step {
+	var out []Step
+	for _, id := range []string{"D1", "D2", "D5", "P1", "I6", "I7", "P2", "I8", "I1", "I2", "I3", "I4", "I5", "V1"} {
+		if !move && (id == "P1" || id == "P2") {
+			continue
+		}
+		for _, set := range [][]Step{Steps, partnerOnly, placementOnly} {
+			for _, s := range set {
+				if s.ID != id {
+					continue
+				}
+				if id == "I5" {
+					s.Classes = [][]uint8{{ClassAcknowledge}}
+				}
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
 // StepsFor returns the step set a trigger runs, in table order.
 func StepsFor(t Trigger) []Step {
-	if t == TriggerPartner {
+	switch t {
+	case TriggerPartner:
 		return PartnerSteps
+	case TriggerPlacement:
+		return PlacementSteps
+	case TriggerAdmit:
+		return AdmitSteps
 	}
 	return Steps
 }
 
 // StepByCode returns the row with the given code (the SEQUENCER/COLD form
-// of C2 and S3). Whether a trigger runs it is StepsFor's answer.
+// of C2, S3 and I5). Whether a trigger runs it is StepsFor's answer.
 func StepByCode(code uint16) (Step, bool) {
-	for _, set := range [][]Step{Steps, partnerOnly} {
+	for _, set := range [][]Step{Steps, partnerOnly, placementOnly} {
 		for _, s := range set {
 			if s.Code == code {
 				return s, true
@@ -211,7 +258,8 @@ const (
 func ControllerPoints() []string { return ControllerPointsFor(TriggerSequencer) }
 
 // ControllerPointsFor is the four controller failpoints of every step a
-// trigger runs: 104 for SEQUENCER and COLD, 92 for PARTNER.
+// trigger runs: 104 for SEQUENCER and COLD, 92 for PARTNER, 56 for PLACEMENT
+// and 48 for ADMIT.
 func ControllerPointsFor(t Trigger) []string {
 	steps := StepsFor(t)
 	out := make([]string, 0, 4*len(steps))

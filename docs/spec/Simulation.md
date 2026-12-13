@@ -984,7 +984,7 @@ reports list the three kinds in separate columns.
 | R09 | no | no | no | Already restarts in all 120 orders. |
 | F01, F02, F04 | yes | no | no | Faults target A, which rotates. |
 | F03 | yes | yes | no | Run at each role (labrunner role `each`). |
-| F05 | — | — | — | Owned by the emergency split (EM18, EM21). |
+| F05 | — | — | — | Owned by the emergency split (EM18); simulated at rotation 0 by EM21 (`trace_placement_test.go`). |
 
 ### R02: kill before local sync, after one branch, after a lost reply
 
@@ -1348,8 +1348,8 @@ cells assert only the outcomes above, which hold either way.
 F05 (race promotion, partner replacement, workload relocation and
 fourth-node admission) is owned by the emergency split: EM18 defines the M01
 and F05 simulations and EM21 implements them (orchestrator decision,
-2026-12-13). This section defines no F05 steps; the matrix row above is a
-placeholder.
+2026-12-13). This section defines no F05 steps; the matrix row above points
+at the EM21 traces.
 
 ### Random fault runner: seed record and minimised history
 
@@ -1629,10 +1629,11 @@ before and after the refused call.
 ## Placement scenarios M01 and F05 (EM18)
 
 Status: scenario definitions, task `o05` (EM18 of the emergency/membership
-split, nr3 strand), 2026-12-13, pre-zq3. **Not implemented**: EM21 implements
-them in `internal/recovery/placement` and
+split, nr3 strand), 2026-12-13, pre-zq3. **Implemented in the simulator**
+by EM21 (task `r05`, 2026-12-13) in `internal/recovery/placement` and
 `internal/replication/simtest/trace_placement_test.go`, after the EM19 model
-and the EM20 record. The rules they check are
+and the EM20 record, with the limits listed under
+[EM21 implementation](#em21-implementation-of-m01-and-f05). The rules they check are
 [Takeover "Joint node and replica-set admission"](Takeover.md#joint-node-and-replica-set-admission-nr3).
 Simulator scenarios only: passing them is no lab evidence for the M01 or F05
 [integration rows](../Integration-tests.md#integration-test-matrix), and the
@@ -1720,6 +1721,67 @@ manifest with its coverage and pins.
 6. **No arbitrary pair.** A and B unreachable, C and D reachable: no pair
    forms from {C, D} and the closure waits; this holds both before and after
    D is in R(V).
+
+
+### EM21 implementation of M01 and F05
+
+Status: implemented, task `r05` (EM21), 2026-12-13, pre-zq3, simulator only.
+`go test ./internal/recovery/placement ./internal/replication/simtest -run 'M01|F05'`
+runs 18 traces on 8 seeds each at rotation 0 (the controller-failpoint sweep
+runs each of the 56 `PLACEMENT` failpoints on one seed, rotating the seeds).
+Harness: `placement_helpers_test.go`, `placement_catchup_test.go`. Decided
+2026-12-13 under the owner's delegation; the owner may override.
+
+**Real code under test.** The placement controller on the RC09 controller
+and record store (crashable control root); the RC10 reservation and
+activation on the coordination memory backend; every node's promise store;
+the kind-28 graph and verifier; `transition.InstallLocal` into a floor-armed
+authorizer per node; D's `receiver.Receiver` on its own crashable disk under
+the staging view, staging the pinned checkpoint with the RC21 resync and
+receiving the suffix from `delivery.Sender`s of A, C and E; the world's
+W-slot traffic and `CheckConcurrentHistory` up to `I6`.
+
+**Oracle.** Checked at every controller failpoint: one activated authority
+per epoch, all members activated under the same authority, one reserving
+attempt for the whole closure, the activated pair in R of every member, no
+successor view without an activation, D in R only after D installed a move,
+and `V1` only under the attempt's own activation. The history is checked at
+the end of every run.
+
+**Deviations from the common setup and harness glue.**
+
+- The world has five machines; D and E are origins outside R from the start.
+  "D pending" runs use a predecessor without D in S that exists as an object
+  in coordination, promise stores and authorizers only, with a real policy
+  write for D's registry admission. V2 is such an object too (no slots).
+- Participants answer by direct calls and persist answers on their own
+  crashable disks; control frames go to a per-node placement journal, not
+  the node's origin stream.
+- The sequencer has no quiesce hook: while A's gate is closed the harness
+  submits nothing and counts the write as held.
+- No in-place successor install exists in `sequencer.Machine`. Serving after
+  `V1` is the committed view at the boundary plus harness-applied writes that
+  A's installed authorizer must permit. Slots after `V1` are therefore not
+  copied to D, and a catch-up under a later authority (a second move, a fresh
+  plan after a partner replacement) or for V2 is a paper receipt.
+- The pinned checkpoint and its policy frame are issued under the staging
+  view (see Takeover, EM21 implementation decisions); the baseline artifact
+  is synthetic.
+- Crash-path and `PARTNER` attempts are a real reservation, a higher promise
+  and an activation from the old R; RC13 runs the real controller for them.
+
+**Per item.** M01.1, M01.2, M01.4, M01.5 and F05.1 to F05.6 run as written
+with these limits: M01.2's "every later slot" at D and C's pins until
+protected release (8r3) are not exercised; M01.4's second move and F05.1's
+fresh plan use the paper catch-up (F05.1 and F05.4 stop the fresh plan after
+its reservation); M01.5's unsynced copy is a lost copy store, and the
+checkpoint that drops C's stream is refused at capture (its slot choices are
+in no durable source) before rule E6 is reached; F05.3 runs the second plan
+on a second controller store; F05.5 checks `placement.CheckHandoff`, the
+rule kz3 will call. M01.3 covers every row of the crash table; `I7` with an
+unpublished outside-origin head slot is not exercised (the quiesce lets
+every issued slot publish), and D crashes as a new incarnation three times
+per run, then as a staging-store crash (a `sim.Node` has 16 lifetimes).
 
 ## Snapshot scenarios S01 and S02 (SN08 step lists)
 

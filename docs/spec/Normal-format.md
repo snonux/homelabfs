@@ -779,8 +779,9 @@ emergency/membership split, nr3 strand), 2026-12-13, pre-zq3. Code:
 `internal/journal/record/normal_placement*.go`; goldens
 `testdata/normal3_placement_transition.hex` (1466 bytes) and
 `normal3_placement_readiness.hex` (868 bytes), each hand-assembled field by
-field in the test and pinned by SHA-256. Nothing writes them yet: the
-controller and the M01/F05 sims are EM21. The protocol is
+field in the test and pinned by SHA-256. The EM21 controller
+(`internal/recovery/placement`) writes and verifies them in tests and in the
+M01/F05 sims; no daemon path does. The protocol is
 [Joint node and replica-set admission](Takeover.md#joint-node-and-replica-set-admission-nr3).
 Every decision below is **decided 2026-12-13 under the owner's delegation;
 the owner may override.**
