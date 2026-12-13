@@ -303,6 +303,59 @@ isolated etcd. Whole-VM fencing is not per-volume revocation. If any required
 domain is outside enrollment or any only surviving tail would be destroyed,
 refuse the plan. Existing helpers do not yet establish these broker proofs.
 
+**EM12 activation controller (`internal/emergency/activation`; decided
+2026-12-13 under the owner's delegation; the owner may override).**
+
+- Each phase above is one registry phase: `PLANNED` is the INTENT record
+  (plan and approval checked, intent durable, mirror pending) and the others
+  carry their own names. Each move is one registry CAS against the exact
+  current record, so the registry is the attempt's durable step record. The
+  step store keeps only what a step produced before its CAS (the verified
+  LaunchEvidence objects, then each closure's Selection and `E_IMPORT`
+  bodies). A stored output is never replaced, so a resumed attempt publishes
+  byte-identical objects.
+- `apply` checks that the approval names the plan's exact digest, action,
+  transition, registry, cluster and policy, that the action is ACTIVATE, that
+  `not_before <= now < not_after`, and that the plan's expected control is
+  the current ENROLLED or EXIT_COMMITTED record. The signature and audit
+  continuity are checked by the registry's approval verifier at the CAS. Loss
+  activation (action 2) is refused by this controller; it needs its own
+  loss-identity allocation. An identical retry finds its attempt and resumes
+  it. A different plan while an attempt is open is refused.
+- Exclusion evidence is collected only after the EXCLUDING record is durable
+  (intent plus the coordination mirror, G5). The controller needs exactly one
+  LaunchEvidence per proposed launch, bound to the plan bytes
+  (`CheckLaunchEvidence`), to this registry and to the broker guard revision
+  and digest that the CAS binds, and accepted by the verifier. Without an
+  injected verifier the refusing production default applies (D11). The
+  record entering SELECTING cites the evidence; that citation is the
+  completion of EXCLUDING. If the guard changes after the evidence was
+  stored, the attempt waits; only a superseding plan moves it.
+- SELECTING runs `recovery/selection` over each scope closure's full
+  all-origin survey. The plan's old launches join the survey's positively
+  excluded lifetimes, because the cited evidence covers them. Every surveyed
+  origin and grant origin must be a plan origin (D6), otherwise the survey is
+  refused. Any blocked closure keeps the whole attempt at SELECTING with a
+  `recovery/evidence` report, because the scope names exactly the closures to
+  recover; recovering a narrower scope needs a superseding plan.
+- A selected cut becomes one Selection (kind 3). Its histories are the plan's
+  `Predecessors3` for the closure's volumes, its dependencies are the grant
+  of every cut slot, its normal proofs are the imported choices and its
+  fences are the cited LaunchEvidence. It also yields one `E_IMPORT` per slot
+  with an exact durable choice, in slot order: the original is the choice
+  (COMMIT adopted, DECLINE gives NO_EFFECT) and the dependencies are the grant
+  and the origin's fragments. A closed-absence slot has no import. The
+  designated node syncs these before the LOCAL_DURABLE record cites the
+  Selections. ACTIVATING replays behind gates, and the EMERGENCY_ACTIVE record
+  sets the designated node's new launch as `current`.
+- Resume takes the plan and approval from the registry record, never from
+  the caller, and every step waits once the approval window has closed (a
+  finished attempt stays finished). A refused step writes nothing.
+- Gap left to EW1: encoding the `E_IMPORT` bodies as journal 2.1 frames
+  (header, sequence, tag-2 authority) and creating the per-closure
+  EmergencyAuthority (kind 1) objects belong to the serving-path journal
+  writer. The controller hands typed bodies to its local-durable interface.
+
 ## Local-only commit and visibility
 
 Emergency serving changes the protection predicate deliberately: the designated
