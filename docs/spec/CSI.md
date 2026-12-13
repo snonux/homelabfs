@@ -70,16 +70,29 @@ span guests. Selecting RWX must state that applications get no cross-worker
 lock guarantee.
 
 The same cache gate applies to ROX: a volume may be published in a second
-guest cache domain while any domain holds it RW only once the
-[guest cache and permission generation](#guest-cache-and-permission-generations)
-mechanism exists. Until then a ROX publication is refused while an RW
-publication of the same UUID is live in another guest.
+[cache domain](#guest-cache-and-permission-generations) while any domain holds
+it RW only once the generation mechanism exists. Until then a ROX publication
+is refused while an RW publication of the same UUID is live in another cache
+domain, in another guest or in the same one.
 
 ## Guest cache and permission generations
 
 Two writers through HomelabFS are ordered and committed by the filesystem, but
-that does not make a second guest safe. Each Rocky guest is its own kernel
-cache domain: it can serve stale cached pages, dentries and permissions, and
+that does not make a second cache domain safe.
+
+**Cache domain.** A cache domain is one staged guest 9p mount: one 9p session
+from one guest to its colocated host for one (volume, view), with its own
+inodes, cached pages, dentries and permissions. A guest holds one cache
+domain per staged mount, so it may hold several. Pods on one worker that bind
+the same staged mount share its domain; two staged mounts in one guest do not,
+even for the same UUID. This follows the design's scoping of the inode domain
+to "same-guest same-mount" and its "collateral volume domains in a shared
+guest" ([Retained-9p-compatibility.md:144,246](../lab/Retained-9p-compatibility.md#concrete-view-token-and-mmap-protocol)),
+and the lock scope in which separate 9p mounts in one guest share nothing
+([Platform interfaces](../Platform-interfaces.md#accepted-9p-lock-scope-2026-10-30)).
+Ending a guest (crash, stop or fence) ends every cache domain it holds.
+
+A cache domain can serve stale cached pages, dentries and permissions, and
 the documented 9p mmap mode includes writeback, so a paused guest that resumes
 can write back stale dirty pages
 ([Platform interfaces](../Platform-interfaces.md#accepted-9p-lock-scope-2026-10-30)).
@@ -87,7 +100,7 @@ The host can close its own 9p session but cannot invalidate a paused guest's
 kernel cache. HomelabFS must coordinate read coherence and stale-client fencing
 itself; this is a filesystem safety requirement, not only an RWO contract.
 
-So every publication is bound to the guest's **cache-domain generation**: the
+So every publication is bound to its staged mount's **cache-domain generation**: the
 generation-bound view tokens of the
 [retained-9p repair design](../lab/Retained-9p-compatibility.md#concrete-view-token-and-mmap-protocol)
 and the [bridge 1.1 view leases](Retained-9p-view-leases.md), recalled through
@@ -101,13 +114,35 @@ the guest's UID, GID and groups ([Security](../Security.md#filesystem-and-guest-
   an RWO move) completes only after every conflicting domain returned DRAINED
   for the current generation, or that domain was positively ended (fence).
   A missing connection is never an acknowledgement; the closure stays gated.
-- A guest domain whose tokens are outstanding cannot receive a new
+- A cache domain whose tokens are outstanding cannot receive a new
   publication of that closure until it has acknowledged or been ended.
 
 The token engine (`k04`) and the Linux cache/PTE barriers (`vz3`) are
-unimplemented. Until they exist, a volume is published RW in at most one guest
-domain and in no other guest at the same time, whatever access mode is
-selected, and writable shared mmap stays refused.
+unimplemented. Until they exist, whatever access mode is selected:
+
+- A UUID is held RW by at most one cache domain, and while it is, no other
+  cache domain holds any view of that UUID, in another guest or in the same
+  guest. Several RO-only cache domains of one UUID may coexist while no domain
+  holds it RW.
+- **Several views of one UUID in one guest** therefore publish only if all of
+  them are RO. A second view of a UUID that some staged mount in that guest
+  holds RW, or an RW view of a UUID that another staged mount in that guest
+  holds, is refused with a cache-domain-conflict reason. With the canary
+  mapping this refuses P4 (`video-rw` and `video-ro`, same UUID, one pod,
+  [Canary-volumes.md:167](../Canary-volumes.md#views-and-complete-placement-constraints)),
+  P2 `player-sync` (sync-data RO) in a guest that stages P3 `sync-data` RW, and
+  P2 `player-music` or P1 `music-reader` (music RO) in a guest that stages P1
+  `music-writer` RW. They wait for `k04`/`vz3`.
+- Writable shared mmap stays refused.
+
+Decided 2026-12-13 under the owner's delegation; the owner may override. The
+alternative, staging one guest mount per UUID and making views guest bind
+mounts of its subtrees, would give one cache domain per UUID per guest. It is
+not chosen: a guest bind mount's RO flag is enforced by the guest kernel, but
+the canary mapping requires RO "enforced at publication and for every
+mutation" ([Canary-volumes.md:158](../Canary-volumes.md#views-and-complete-placement-constraints)).
+A single staged mount per UUID carries no view in its requests, so the host
+could not tell an RO view's mutation from an RW view's.
 
 ## ServingReady at the colocated host
 
@@ -183,8 +218,8 @@ choice, not a publication precondition; D3 decides.
 
 ## RWO exclusivity and the old guest
 
-An old pod on a partitioned worker X is two problems. Its guest is a stale
-cache domain ([cache and permission generations](#guest-cache-and-permission-generations)),
+An old pod on a partitioned worker X is two problems. Its staged mount is a
+stale cache domain ([cache and permission generations](#guest-cache-and-permission-generations)),
 and an application that asked for one writer (RWO) must not get two. Moving an
 RWO publication from X to worker Y therefore needs positive proof that X's
 publication and cache domain ended. Y's node service asks its colocated host;
