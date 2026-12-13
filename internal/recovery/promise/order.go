@@ -106,6 +106,10 @@ func (s *Store) promiseLocked(ctx context.Context, pred record.NormalAuthority, 
 	decisions := make([]decision, 0, len(pred.Volumes))
 	for _, nv := range pred.Volumes {
 		l := Lineage{pred.Cluster, pred.RecoveryGeneration, nv.Volume}
+		// P1d: a retired volume takes no promise, startup floor or not.
+		if st := s.volumes[l]; st != nil && st.quarantined == nil && st.retired != nil {
+			return Result{}, true, false, st.retired.refusal()
+		}
 		v, err := s.ready(l)
 		if err != nil {
 			return Result{}, true, false, err

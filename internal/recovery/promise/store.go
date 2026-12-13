@@ -36,6 +36,10 @@ var (
 	ErrIncomplete = errors.New("promise floor incomplete")
 	// ErrClosed: an authority is below a stored floor.
 	ErrClosed = errors.New("authority closed by promise floor")
+	// ErrRetired: an installed kind 19 superseded an authority over the
+	// volume, so every authority and promise of the node's generation over
+	// that volume is refused, whatever its epoch.
+	ErrRetired = errors.New("volume lineage retired by an installed loss record")
 	// ErrForeignGeneration: another cluster or recovery generation.
 	ErrForeignGeneration = errors.New("promise lineage not comparable")
 	// ErrInvalid: a malformed promise or predecessor.
@@ -73,15 +77,16 @@ func (f Floor) promiseAtTop() bool {
 
 type volumeState struct {
 	floor       Floor
+	retired     *Retirement // never mutated once set
 	quarantined error
 	complete    bool // startup floor (P3) done
 }
 
 // Store is one daemon lifetime's view of the promise store. It is safe for
-// concurrent use. Promise and Startup serialize their decisions and writes on
-// mu, but never hold it across a grant read. Closed and Floor never take mu:
-// they read an immutable snapshot published after every durable change, so
-// they never wait for a sync or for etcd.
+// concurrent use. Promise, Startup and Retire serialize their decisions and
+// writes on mu, but never hold it across a grant read. Closed, Floor and
+// Retired never take mu: they read an immutable snapshot published after
+// every durable change, so they never wait for a sync or for etcd.
 type Store struct {
 	mu      sync.Mutex
 	root    Root
@@ -91,8 +96,8 @@ type Store struct {
 	snap    atomic.Pointer[snapshot]
 }
 
-// snapshot is an immutable copy of every volume state. Floor pointers and
-// byte slices in it are never mutated after publication.
+// snapshot is an immutable copy of every volume state. Floor and retirement
+// pointers and byte slices in it are never mutated after publication.
 type snapshot struct {
 	volumes map[Lineage]volumeState
 	failed  error
@@ -158,9 +163,11 @@ func (s *Store) Floor(l Lineage) (Floor, error) {
 }
 
 // Closed returns nil only if auth belongs to the node's lineage and every one
-// of its volumes has a complete, unquarantined floor whose effective epoch is
-// at most the volume's epoch. Anything else refuses (fail closed). It reads
-// the published snapshot only: bounded by the authority's volumes, it never
+// of its volumes is unretired and has a complete, unquarantined floor whose
+// effective epoch is at most the volume's epoch. Anything else refuses (fail
+// closed); a volume an installed kind 19 retired refuses whatever the epoch
+// and before its startup floor is complete (ErrRetired). It reads the
+// published snapshot only: bounded by the authority's volumes, it never
 // waits for a write, a sync or a grant read.
 func (s *Store) Closed(auth record.NormalAuthority) error {
 	v, err := s.view()
@@ -176,6 +183,8 @@ func (s *Store) Closed(auth record.NormalAuthority) error {
 		switch {
 		case ok && st.quarantined != nil:
 			return st.quarantined
+		case ok && st.retired != nil:
+			return st.retired.refusal()
 		case !ok || !st.complete:
 			return fmt.Errorf("%w: volume %v", ErrIncomplete, nv.Volume)
 		}
@@ -244,7 +253,7 @@ func (s *Store) loadTree(ctx context.Context) error {
 			for _, v := range vols {
 				l := Lineage{c, g, v}
 				st := s.volume(l)
-				st.floor, st.quarantined = s.loadVolume(ctx, l)
+				st.floor, st.retired, st.quarantined = s.loadVolume(ctx, l)
 			}
 		}
 	}
@@ -288,44 +297,63 @@ func (s *Store) list(ctx context.Context, dir string) ([]vfs.Entry, error) {
 	}
 }
 
-// loadVolume decodes every entry of one volume and returns its floor, or a
-// quarantine error for any damage.
-func (s *Store) loadVolume(ctx context.Context, l Lineage) (Floor, error) {
+// loadVolume decodes every entry of one volume and returns its floor and its
+// retirement, if any, or a quarantine error for any damage.
+func (s *Store) loadVolume(ctx context.Context, l Lineage) (Floor, *Retirement, error) {
 	entries, err := s.list(ctx, lineageDir(l))
 	if err != nil {
-		return Floor{}, quarantine(l, err.Error())
+		return Floor{}, nil, quarantine(l, err.Error())
 	}
 	var f Floor
+	var retired *Retirement
 	var seen [][2]uint64
 	for _, e := range entries {
 		if isTemporary(e) {
 			continue // an unacknowledged write: never renamed into place
 		}
+		if e.Name == retiredName && e.Info.Mode.IsRegular() {
+			if retired, err = s.loadRetirement(ctx, l); err != nil {
+				return Floor{}, nil, quarantine(l, e.Name+": "+err.Error())
+			}
+			continue
+		}
 		kind, ep, t, ok := parseName(e.Name)
 		if !ok || !e.Info.Mode.IsRegular() {
-			return Floor{}, quarantine(l, "unexpected entry "+e.Name)
+			return Floor{}, nil, quarantine(l, "unexpected entry "+e.Name)
 		}
 		if err := s.loadEntry(ctx, l, e.Name, kind, ep, t, &f); err != nil {
-			return Floor{}, quarantine(l, e.Name+": "+err.Error())
+			return Floor{}, nil, quarantine(l, e.Name+": "+err.Error())
 		}
 		seen = append(seen, [2]uint64{ep, t})
 	}
+	if crossed(seen) {
+		return Floor{}, nil, quarantine(l, "crossed counters")
+	}
+	return f, retired, nil
+}
+
+// crossed reports whether two (Epoch, Term) pairs do not rise together.
+func crossed(seen [][2]uint64) bool {
 	for i := range seen {
 		for j := range seen {
 			if (seen[i][0] < seen[j][0]) != (seen[i][1] < seen[j][1]) || (seen[i][0] == seen[j][0]) != (seen[i][1] == seen[j][1]) {
-				return Floor{}, quarantine(l, "crossed counters")
+				return true
 			}
 		}
 	}
-	return f, nil
+	return false
 }
 
-// isTemporary accepts only a regular file named by a valid entry name plus
-// ".tmp"; any other stray entry quarantines.
+// isTemporary accepts only a regular file named by a valid entry name (a
+// promise, counter or retirement entry) plus ".tmp"; any other stray entry
+// quarantines.
 func isTemporary(e vfs.Entry) bool {
 	base, ok := strings.CutSuffix(e.Name, tmpSuffix)
 	if !ok || !e.Info.Mode.IsRegular() {
 		return false
+	}
+	if base == retiredName {
+		return true
 	}
 	_, _, _, ok = parseName(base)
 	return ok

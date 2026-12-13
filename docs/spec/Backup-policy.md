@@ -739,20 +739,58 @@ This defines "invalidate stale clients" for
 restore that predates the storage epochs never reopens old authority. The
 first two mechanisms exist; the third is new in this spec.
 
-1. **Promise and counter floor.** At startup each node takes the maximum of
-   its control-root floor, the promises in its own streams and the etcd
-   grant ([P3](Takeover.md#where-a-participant-persists-its-promise-p1)).
-   A restored etcd that reissues an older epoch's grant is below that floor,
+1. **Promise and counter floor, and retirement at kind 19.** At startup
+   each node takes the maximum of its control-root floor, the promises in
+   its own streams and the etcd grant
+   ([P3](Takeover.md#where-a-participant-persists-its-promise-p1)). A
+   restored etcd that reissues an older epoch's grant is below that floor,
    so every grant, acceptance, choice and receipt under it is refused.
-   **Open (task v15):** this holds only below the floor. The restored
-   registry keeps allocating, and its first reissue already equals the
-   post-rollback floor. `promise.Store.Closed` admits an epoch equal to the
-   floor, so from there every node installs the reissued pre-rollback
-   authority; above the floor every node also accepts its promises. Nothing
-   retires the predecessor generation on the nodes after kind 19. SN11 pins
-   today's behaviour in `TestS02KnownGapReissueAtOrAboveFloor`; v15 fixes it
-   (decided 2026-12-13 under the owner's delegation; the owner may
-   override).
+
+   The floor alone closes only authorities **below** it: an epoch equal to
+   the floor is the normal case of the authority the floor's transition
+   installs. The restored registry keeps allocating, its first reissue
+   already equals the post-rollback floor, and later ones are above it. So
+   every node that installs a kind 19 also **retires the volumes of every
+   predecessor authority that record names**
+   ([P1d](Takeover.md#where-a-participant-persists-its-promise-p1)): before
+   the new authority counts as installed, it writes and syncs a retirement
+   entry for each of those volumes in its control root. From then on it
+   refuses every grant, acceptance, choice, receipt and promise under any
+   authority of the predecessor generation that contains such a volume,
+   whatever its epoch, across restarts (`promise.Store.Retire`; `Closed`
+   and `Promise` answer `ErrRetired`). Reissues below, at and above the
+   floor are therefore all refused. SN11 checks this in
+   `TestS02ReissueAtOrAboveFloorRefused`, with
+   `TestS02MutantWithoutRetirementRefuted` as the negative.
+
+   Scope. A kind 19 is per closure, and one node generation is shared by
+   every closure on the node. The retirement is per volume, so a closure
+   that no loss record superseded keeps its authorities and promises on the
+   same node and generation: it re-arms after a restart and takes a
+   takeover promise as before (`TestRetireLeavesOtherClosures`).
+
+   *Decided 2026-12-13 under the owner's delegation (task v15, scope
+   revised in review round 1); the owner may override.* Rejected:
+   - binding acceptance at an epoch equal to the floor to the exact
+     authority hash. It closes only the point at the floor, while the
+     restored registry's next reissue is above the floor and would again
+     install and take promises; and a node that holds only a counter floor
+     (C, D and E in S02) has no authority hash to bind to;
+   - retiring the node's whole generation. It also refuses every other
+     closure of that generation on the node, which no kind 19 superseded;
+   - retiring by closure identity. A restored registry could reissue the
+     same volumes under another closure; the volume is what the store
+     already keys floors by.
+
+   Limits. Retirement binds a node from the moment it installs the kind 19;
+   a node that never learns of the kind 19 is covered by the floor only as
+   far as the floor reaches, and by the exclusion that `L4` requires of
+   every former launch. A control root restored to a state before the
+   retirement loses the entry together with the floor; the node retires
+   again when it installs or finds that kind 19 again, and until then only
+   P3's startup floor protects it. The node wiring that calls `Retire` at
+   install and at startup, and where a node that is neither A nor B retains
+   the kind 19 for that, is W2.
 2. **Registry rollback blocks a new generation.** A new recovery generation
    needs the RC17 machine, through accept-loss or the
    [rollback route](#restore-routes). Its `L2` refuses with `registry-rollback`

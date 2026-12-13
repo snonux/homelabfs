@@ -1828,13 +1828,17 @@ reuse.
    registry's serial counter is back at 0.
 4. Oracle, over all eight seeds:
    - every node's startup floor stays at the post-rollback floor; a grant
-     reissued from R0 is refused (counter floor below `Ef`) and no
-     acceptance, choice or receipt is recorded under it. **Open (task
-     v15):** this holds only below the floor; with step 2's single
-     allocation the first reissue already equals the floor, and the
-     pre-rollback authority installs again from there
-     ([mechanism 1](Backup-policy.md#stale-clients-after-an-older-coordination-restore)).
-     SN11 pins it in `TestS02KnownGapReissueAtOrAboveFloor`;
+     reissued from R0 is refused and no acceptance, choice or receipt is
+     recorded under it. The oracle runs at three points of the restored
+     registry: below the floor (R0's own state, refused by the counter
+     floor `Ef`), at it (the first reissue, which with step 2's single
+     allocation already equals the floor) and above it (the second
+     reissue). At and above the floor the refusal is the retirement of
+     the pre-rollback authority's volume that every node wrote when it
+     installed G1's kind 19
+     ([mechanism 1](Backup-policy.md#stale-clients-after-an-older-coordination-restore)),
+     and it still holds after every node restarts against the reissued
+     grant (`TestS02ReissueAtOrAboveFloorRefused`, task v15);
    - a stale view of the pre-rollback authority cannot get a request
      accepted: the harness replays a message N0 sent under that authority
      before the rollback (a held bus message), and restarts N0 with a stale
@@ -1849,7 +1853,10 @@ reuse.
    - `loss.Preview` refuses an accept-loss plan, because the closure is not
      `BLOCKED` and nothing offers `ACCEPT_LOSS`.
 5. **Negative.** A mutant that accepts a grant at the old epoch after the
-   restore must be refuted by the oracle on at least one seed.
+   restore must be refuted by the oracle on at least one seed. A second
+   mutant keeps its floor but drops its retirement entry; the oracle must
+   refute it at the floor (it installs the reissued authority) and flag no
+   other node.
 6. **Recovery.** With the registry's serial counter moved past
    `observed_max_serial` (harness glue) and a new rollback plan approved,
    `L2` passes and a new generation G2 is installed; the authority of R0

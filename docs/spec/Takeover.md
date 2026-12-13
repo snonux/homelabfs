@@ -1752,7 +1752,7 @@ completion after it. A crash at any point resumes the same transition.
 | `L4 FENCED` | Re-verify positive exclusion of every former launch and serving generation in the plan. Persist the new promise (RC07) at the prospective A and B before any acknowledgement. Missing exclusion stops here, waiting. |
 | `L5 MATERIALIZED` | Install the baseline plus the selected cut into fresh private roots on prospective A and B; verify both durable receipts. |
 | `L6 RECORDED` | New A writes the kind-19 loss record as the record directly after the first `OriginOpen` (kind 1, `NormalOpen`) of its new-generation stream; B holds a verified durable copy. |
-| `L7 INSTALLED` | Install the new authority (new generation), the identity namespace set and the rejection mapping; verify cache barriers; remove `loss_hold` from the policy by CAS; then `SERVING`. |
+| `L7 INSTALLED` | Retire the predecessor authorities' volumes in every installing node's promise store ([P1d](#where-a-participant-persists-its-promise-p1)), then install the new authority (new generation), the identity namespace set and the rejection mapping; verify cache barriers; remove `loss_hold` from the policy by CAS; then `SERVING`. |
 
 **Emergency recheck.** After the `L2` transaction commits, and again before
 each of `L3`–`L7`, the controller reads the emergency registry. If it cannot
@@ -2815,7 +2815,7 @@ Status: specification addendum, task `dz4` (RC01 of the recovery split, dr3
 scope), 2026-12-12, revised after review round 1 (common transition counters
 P1a, one promise per predecessor P1b, etcd counter floors P1c, predecessor
 resolution, floor-before-report order, fence request withdrawal in P7).
-**Partly implemented:** P1, P1c, P2, P3 and the P5 authorizer gate by RC07
+**Partly implemented:** P1, P1c, P1d (task v15), P2, P3 and the P5 authorizer gate by RC07
 (`internal/recovery/promise`, `authz.SetPromiseFloor`; see
 [RC07 implementation notes](#rc07-implementation-notes)); P6 and P7 by
 RC08 as a not-wired machine with simulator scenarios only
@@ -2975,6 +2975,69 @@ the two; because both counters rise together in every allocation, the two
 pairs are never crossed in a valid store, and a crossed pair quarantines the
 volume.
 
+**Retirement at kind 19 (P1d).** *Decided 2026-12-13 under the owner's
+delegation (task v15, scope revised in review round 1); the owner may
+override.* A floor closes only authorities below it, so it cannot close a
+superseded authority whose restored registry reissues grants at or above the
+floor
+([S02](Backup-policy.md#stale-clients-after-an-older-coordination-restore)).
+A node that installs a kind 19 therefore retires what that record
+supersedes on this node: **the volumes of each predecessor authority the
+record names**, in the node's generation.
+
+Scope. A kind 19 is per closure, while one node generation is shared by
+every closure the node serves. The retirement is therefore per volume, not
+per generation: a volume belongs to exactly one predecessor authority
+(P1b), so another closure's volumes, authorities and promises on the same
+node and generation are untouched. An authority of the node's generation
+that contains at least one retired volume is refused as a whole, so a
+restored registry cannot reopen a retired volume by reissuing it under
+another closure or next to other volumes.
+
+The retirement is one exclusive, never-rewritten file `retired.hfsr` in the
+volume directory, next to that volume's promise and counter files, written
+and synced like a promise file:
+
+| Offset | Size | Field | Rule |
+| ---: | ---: | --- | --- |
+| 0 | 8 | magic | `HFSNPRR\0` |
+| 8 | 2 | major | 1 |
+| 10 | 2 | minor | 0 |
+| 12 | 4 | reserved | 0 |
+| 16 | 4 | total length | 24 + 96 + 4 |
+| 20 | 4 | body length | 96 |
+| 24 | 16 | `Cluster` | nonzero; equals the directory |
+| 40 | 16 | `RecoveryGeneration` | nonzero; the superseded authority's generation; equals the directory |
+| 56 | 16 | `Volume` | nonzero; equals the directory |
+| 72 | 16 | `Successor` | nonzero; the kind 19's `NewGeneration`; differs from `RecoveryGeneration` |
+| 88 | 32 | `Loss` | SHA-256 of the exact kind-19 frame; nonzero |
+| end − 4 | 4 | CRC32C | Castagnoli, over every preceding byte |
+
+The node accepts a retirement only from a frame that decodes as a kind 19 of
+its cluster, starts another generation and names, among its `Predecessors`,
+an authority of the node's own generation that the node resolved as for a
+promise; it is called once per such predecessor. The graph and approval
+checks of the kind 19 stay with the installer. Order: every volume's file
+and directory are synced **before** the successor authority counts as
+installed; a node that finds the kind 19 again after a crash repeats the
+call, and volumes that already hold the same frame are skipped. From the
+durable entry on, the node refuses every grant, acceptance, choice, receipt
+and promise under any authority of its generation over that volume,
+whatever its epoch, and needs neither a complete startup floor nor a grant
+read to do so. The volume's floor stays as it is. A retirement entry that
+does not decode, or does not match its directory, quarantines the volume
+like any other damaged entry, which refuses at least as much.
+
+A different kind 19 for an already retired volume is refused, nothing is
+written for any volume of that predecessor, and the first entry stays. A
+correct run never asks for this: `L2` reserves the closure exclusively for
+one transition, `L6` writes that transition's frame once (a re-run reads it
+back), and from `L2` on the old generation can never be reopened, so no
+second loss transition can name the same predecessor. If it happens anyway,
+two loss records claim the same predecessor; that `L7` stops, the volume
+stays retired (safe), and the operator must resolve the two records before
+anything is installed. No automatic route replaces a retirement.
+
 **Order (P2).** Promises are comparable only within one
 `(Cluster, RecoveryGeneration)` lineage, resolved as above. For a candidate
 `N` against the floor of one volume, with effective counters `(Ef, Tf)`:
@@ -2988,6 +3051,7 @@ volume.
 | Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
 | `Ef` or `Tf` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
 | `N` resolves to a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
+| A volume of `N`'s predecessor authority is retired (P1d) | Refuse, whatever the counters; nothing is written for any volume. |
 
 Both counters must rise strictly, matching "epochs/terms greater than every
 validated promise in that lineage" in the v1 text. Acceptance and promise
