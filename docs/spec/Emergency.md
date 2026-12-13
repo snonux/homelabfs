@@ -330,9 +330,14 @@ refuse the plan. Existing helpers do not yet establish these broker proofs.
   injected verifier the refusing production default applies (D11). The
   record entering SELECTING cites the evidence; that citation is the
   completion of EXCLUDING. Each step reads the broker guard once, checks
-  the evidence against that value, reads it again before storing any step
-  output and before the CAS, and binds that same value in the CAS; if the
-  guard moved inside the step, the step waits and writes nothing. Coverage
+  the evidence against that value, reads it again before the CAS, and binds
+  that same value in the CAS; if the guard moved inside the step, the step
+  fails with `ErrExclusion` and writes no registry record, so no record is
+  ever published under a guard other than the one its evidence is bound to.
+  Attempt-local outputs of that step may already exist (stored launch
+  evidence, step output and local sync, the installed mirror, or the
+  activator call); they carry no authority, and the next step checks them
+  against the current guard again (corrected in EM12 review round 2). Coverage
   continues after EXCLUDING: in SELECTING, LOCAL_DURABLE and ACTIVATING every
   step first requires each cited LaunchEvidence to be bound to the current
   guard. After any guard change the attempt waits; only a superseding plan

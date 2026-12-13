@@ -1598,7 +1598,8 @@ Steps and expected outcomes:
    relabelled, unattested proof; a proof of another registry; a proof that
    lists fewer old launches than the plan; a hung stop; a stale guard
    revision or digest in the proof; a missing guard; a guard that moves
-   between the evidence check and the CAS of one step; stored evidence that
+   between the evidence check and the CAS of one step (no registry record is
+   written; attempt-local step outputs may remain and are re-checked); stored evidence that
    no longer verifies on resume; and the production verifier, which refuses
    with `ErrVerifierUnimplemented`. Coverage continues: a guard change in
    SELECTING, LOCAL_DURABLE or ACTIVATING also leaves the attempt waiting
