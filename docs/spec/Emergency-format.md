@@ -2143,3 +2143,80 @@ delegation; the owner may override.**
    equal registry UUIDs or serials never cross.
 7. **Gap.** The 2.1 object envelope (minor 1) is not in the envelope codec yet,
    so `EncodeEmergencyAuthorityObject` is 2.0 only; the 2.1 payload codec exists.
+
+## EM04 control-object decisions
+
+Implemented in `internal/journal/emergency` (`control_*.go`, `pointer.go`):
+object kinds 2–4 and 6–9 and 21 (l.394–403, l.664) in 2.0 and 2.1, the D4
+`Cut`/`History3`/`Exclusion` types, the D9 `PolicyObservation`, and the
+50-byte `HFS2PTR` pointer (l.875–881). Fixtures and their independent
+generator are in `testdata/control/`. Every decision below is **decided
+2026-12-13 under the owner's delegation; the owner may override.**
+
+1. **Envelope minor.** Control codecs take the minor of the enclosing
+   object. A 2.1 object is the same `HFS2OBJ` envelope with minor 1 (D1),
+   written and read by control-object wrappers; minor 0 delegates to the
+   EM02 envelope codec unchanged. `RefOf` and `ObjectRef.Matches` still read
+   2.0 envelopes only (EM03 gap 7 stays open for them).
+2. **Plan histories.** `predecessors` has exactly one history per scope
+   closure volume, sorted by volume. A missing volume would leave a closure
+   member without a reviewed selection. History positions and suffix frames
+   belong to the history's volume; the suffix is in `RecordRef` key order
+   with no sequence gap inside one stream.
+3. **Plan cuts.** `selected` is a sorted set of cuts of scope closure
+   volumes. The 2.0 `excluded` uses the 2.1 rule (one position per stream,
+   sorted), since two exclusion points in one stream are ambiguous.
+4. **Launches.** `old_domains` has one entry per `old_launches` entry, with
+   the same launch, in the same order ("cover every old launch", l.376–378).
+   `proposed_launches` name members only. `peer` is a member other than the
+   designated node.
+5. **Successors.** Each fence predecessor selects its own scope closure
+   volume, sorted uniquely. A tag-2 successor names the Plan's cluster, run,
+   transition, generation and designated node, the Plan's members, exactly
+   one scope `ClosureKey`, a proposed launch of the designated node, and as
+   predecessors exactly its closure subset of `fence_predecessors` (l.371).
+   So a descriptor that names any other authority, such as a later
+   EmergencyAuthority, is invalid.
+6. **History3.** A tag-3 cut belongs to the history's volume through its
+   certificate's stream; the certificate is a selection record (normal3
+   kind 6). `SourceCut` uses the normal3 rule: anchor ≥ 1 and ≤ through+1,
+   `last` present iff through > 0, and `last` ends the same stream at
+   through. Completeness of the all-origin sources against S is a graph
+   check, not a codec check.
+7. **D9 split.** `Plan.Validate` refuses a `loss_hold` on a scope closure
+   for every action and a mode other than 1 for actions 1 and 2.
+   `PreviewObservation` adds what needs outside facts: the closure of each
+   unavailable volume (unknown counts as held) and, for source 2, the
+   approval's acknowledgement and the clean storage survey. It reproduces
+   every `plan_admissible` assert of the 2.1 generator.
+8. **Control.** Revision 1, phase ENROLLED and an absent `previous` occur
+   together. ENROLLED has no plan, approval, launch, exit or namespace
+   (serial 0, deny_v1 0). `exit` is required at EXIT_COMMITTED and allowed
+   otherwise only at GATED. `current` is a launch of the designated node.
+   Bars are exactly `(registry, 1) … (registry, serial−1)`, serial > 1
+   requires deny_v1 = 1, and deny_v1 = 1 requires an allocated serial.
+9. **Grant and Revocation.** Session revisions start at 1; a revocation's
+   revision is at least 2, above the first grant's. A role-1 grant has bit 2
+   and may also carry bits 0 and 1.
+10. **LossIdentity.** `excluded_namespaces` is exactly the complete bar set
+    below its serial; `baseline` refs have kind 10, 11 or 12.
+11. **LaunchEvidence.** The attestation is an Artifact of kind 5 (external
+    fence attestation). Form 1 exists only in 2.0, with request 1.0, no
+    successor refs and a nonzero verifier version; form 2 has request 2.0,
+    verifier version 2 and at least one successor ref; guard revision ≥ 1.
+    The mechanism UUID and the attestation are checked by the verifier, not
+    by the codec. `CheckLaunchEvidence` binds the evidence to the exact Plan
+    object bytes (ref, cluster, transition, policy, old launches, a proposed
+    launch, successor indexes and descriptor hashes) and then calls the
+    `LaunchEvidenceVerifier`; nil selects the production default, which
+    refuses every `verifier_version` (D11).
+12. **RegistryFrontier.** Ordinal 1 exactly when `previous` is absent;
+    control revision and guard revision ≥ 1; bars as in decision 8.
+    `CheckFrontierControl` compares a frontier with the control it
+    publishes.
+13. **Pointer targets.** A pointer names kind 19 (checkpoint CURRENT), 4
+    (host control) or 21 (external frontier, l.671); the reader states the
+    kind it expects.
+14. **Not here.** Cross-object rules (Control action and scope against its
+    Plan, the CAS chain, a Grant against current control, Selection against
+    the graph) belong to the registry and graph tasks (EM05, EM11).
