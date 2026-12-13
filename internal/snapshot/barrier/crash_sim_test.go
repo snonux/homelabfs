@@ -96,7 +96,7 @@ func crashAt(t *testing.T, seed uint64, point Point, acks int) bool {
 	if released != (point == PointReleased) {
 		t.Fatalf("crash at %s: records before %s, after %s", point, before, phases(after))
 	}
-	if !released && !(point == PointAborted) && last.Reason != snapshot.ReasonRestart {
+	if !released && point != PointAborted && last.Reason != snapshot.ReasonRestart {
 		t.Fatalf("crash at %s did not end in ABORTED(restart): %s", point, phases(after))
 	}
 	cut := false
