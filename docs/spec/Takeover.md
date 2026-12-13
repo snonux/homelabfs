@@ -1252,7 +1252,7 @@ query actual state, never assume rollback.
 | During catch-up: D crashes | D's staging is private; resume from its durable receipt or restart catch-up in D's new incarnation. Old configuration; D has no role. |
 | During catch-up: sender or source crashes | Resume from the pinned checkpoint; a lost pin source means restart from a new c0. Old configuration. |
 | During catch-up: A or B crashes | The attempt ends and the crash path supersedes it: its predecessor is the activated old authority, so R(V) still holds X, D is not eligible and D's staging is never a recovery source. |
-| After `I6`, before `I4` commits (A, B or D crashes; `I8` or `I3` done at some nodes) | Point of no return: the attempt only rolls forward to `I4` or is superseded, and A's `quiesce` gate stays closed until `V1` of whichever attempt installs a manifest. A stays quiesced meanwhile, an availability cost, not a safety one. If D is lost for good, the operator starts a superseding **re-install** attempt (trigger `PLACEMENT`, R and S unchanged, higher epochs from its own reservation) whose `V1` reopens grants under the old placement. A superseding attempt reads the old activation, so its predecessor is the old authority and A'/B' come from the old R; an authority installed by `I3` but never activated holds no right. The issued-grant frontier is unchanged by the quiesce. |
+| After `I6`, before `I4` commits (A, B or D crashes; `I8` or `I3` done at some nodes) | Point of no return: the attempt only rolls forward to `I4` or is superseded, and A's `quiesce` gate stays closed until `V1` of whichever attempt installs a manifest. A stays quiesced meanwhile, an availability cost, not a safety one. If D is lost for good, the operator starts a superseding **re-install** attempt (trigger `PLACEMENT`, R and S unchanged, higher epochs from its own reservation) whose `V1` reopens grants under the old placement. The re-install names the stuck placement attempt in `Supersedes`; that makes it the one exception to the live-attempt refusal below and to the superseders listed in "Losing after the reservation", and only for an attempt past its `I6` (decided 2026-12-13 under the owner's delegation, review round 3; the owner may override). It has no D: its `I8` and `I3` cover A and B only. A superseding attempt reads the old activation, so its predecessor is the old authority and A'/B' come from the old R; an authority installed by `I3` but never activated holds no right. The issued-grant frontier is unchanged by the quiesce. |
 | `I4` outcome unknown | A linearizable read of `activations/<volume>` decides: naming this attempt means new configuration, otherwise old. |
 | After `I4`, before `V1` (A not yet told) | New configuration. `V1` is resent; if A crashed, crash recovery reads the new activation as predecessor: D is in R'(V) with a durable copy through b, X is still in S with its bytes pinned. |
 | After `I4`, before X's release | New configuration. X's pins hold its copy until protected release. |
@@ -1273,7 +1273,8 @@ history"); it adopts A's `quiesce` gate, and only its own `V1` reopens grants
 then rechecked against the newly activated authority. A plan naming D before
 D is in S, naming X equal to A or B, naming a volume whose R changed, or
 arriving while another attempt is live is refused, never merged into one
-transition. A kz3 handoff to D is refused until D is in R of every member.
+transition (except the re-install that supersedes a placement attempt stuck
+after `I6`, see the crash table). A kz3 handoff to D is refused until D is in R of every member.
 
 **Trigger values.** The RC10 attempt record's `Trigger` (today 1 sequencer,
 2 partner, 3 cold) gains two values, `PLACEMENT` and `ADMIT`, in EM20, together
@@ -2118,8 +2119,9 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
     loss of A's continuity abandons the profile for the crash path
     (`SEQUENCER`), which closes all gates.
 - **Losing after the reservation.** An attempt X can still be superseded after
-  `D3` (by a larger closure, or by a successor controller after X's node
-  failed). Its effects are safe to leave and are adopted, never undone:
+  `D3` (by a larger closure, by a successor controller after X's node
+  failed, or, for a `PLACEMENT`/`ADMIT` attempt past its `I6`, by the
+  operator's re-install attempt of the placement crash table). Its effects are safe to leave and are adopted, never undone:
   - `D3` gates and `D4` flush requests are **closure-scoped and monotonic** at
     the participant: the participant keys a gate by (closure members, reason)
     and a flush by its own ledger position, not by the attempt. Closing an

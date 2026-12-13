@@ -876,7 +876,9 @@ manifest with its coverage and pins.
    the crash path selects A'/B' from {B, C} with R(V) unchanged); D restarts
    after readiness (readiness voided, re-verified); D is lost for good
    after `I6` (A stays quiesced; a superseding re-install attempt with R and
-   S unchanged reopens grants only at its own `V1`); A crashes
+   S unchanged, naming the stuck attempt in `Supersedes` and sending `I8`
+   and `I3` to A and B only, is admitted despite the live attempt and
+   reopens grants only at its own `V1`); A crashes
    after `I8` and after `I3` at some nodes, before `I4` (old activation; the
    crash path supersedes and selects from the old R; the unactivated
    installed authority grants nothing); a node of S' does not answer `I3`
