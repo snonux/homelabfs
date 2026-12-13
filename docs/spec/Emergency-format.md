@@ -2220,3 +2220,32 @@ generator are in `testdata/control/`. Every decision below is **decided
 14. **Not here.** Cross-object rules (Control action and scope against its
     Plan, the CAS chain, a Grant against current control, Selection against
     the graph) belong to the registry and graph tasks (EM05, EM11).
+
+## EM05 journal 2.0 frame and graph decisions
+
+Implemented in `internal/journal/emergency` (`frame*.go`, `kinds_*.go`,
+`graph.go`). Every decision below is **decided 2026-12-13 under the owner's
+delegation; the owner may override.**
+
+1. **Kind 54 is not a v2 frame.** It stays a v1-only record and is rejected
+   in a v2 header in both minors.
+2. **Class-3 documents.** `RequestDocument2` class 3 (embedded v1 document) is
+   accepted only in 2.0 and only in kind 17.
+3. **Reporter roles.** The reporter kinds 48–50 are accepted only in payload
+   mode NORMAL; an emergency stream has no reporter role.
+4. **CheckpointAcceptance order.** Kind 65 `checkpoint_accepts` is sorted by
+   (volume, checkpoint) with no duplicates. EM06 should reuse the type.
+5. **Evidence.** 2.0 Evidence holds v1 frames (decoded by the v1 decoder,
+   never given v2 defaults) or v2 frames of the same minor; 2.1 Evidence holds
+   only 2.1 emergency frames. Nested structural or evidence-bearing frames are
+   rejected.
+6. **Lifted refs.** `DecisionRef`/`PrepareRef` lifted to `RecordRef` encoding
+   3 are rejected; a normal3 frame is never a 2.0 transaction decision.
+7. **SegmentOpen refs.** A 2.0 OPEN frame has no `RecordRef` of its own
+   without the stream's mode; 2.1 OPEN refs are EMERGENCY.
+8. **Graph closure.** `VerifyEmergencyGraph` requires every `RecordRef` and
+   `ObjectRef` a frame names to resolve inside the input; a dangling ref is
+   `ErrMissingDependency`, a same-stream forward or self ref `ErrGraphCycle`.
+   Caps: 4096 vertices, depth 128.
+9. **Gap.** The 2.1 object envelope is still not in the envelope codec; the
+   graph reads a 2.1 object by patching the envelope minor.
