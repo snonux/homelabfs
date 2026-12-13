@@ -291,8 +291,11 @@ when its own wall clock first reads `(L+1)*60`, and sets the deadline 90 s
 later on its monotonic clock; later wall-clock corrections move neither. A
 summary is accepted into round `r` only if its `Last == L`, it arrives before
 the deadline, and the reporter's `Sent` time is within 5 s of the collector's
-wall clock at receipt. A summary with `Last > L` at receipt is *future* and is
-rejected. A `Sent` outside the 5 s tolerance does not reject the summary as
+wall clock at receipt. Because a reporter's clock may run ahead, a summary
+with `Last == L + 1` that arrives while round `L + 1` is not yet open but at
+most 5 s before the collector's clock reaches `(L+2)*60` is held and joins
+round `L + 1` when it opens. Any other summary with `Last` above the newest
+open round is *future* and is rejected. A `Sent` outside the 5 s tolerance does not reject the summary as
 malformed: it makes round `r` incomplete (cause `CLOCK`). The reporter's wall
 clock is used only for this misalignment check and for bucket assignment, never
 for freshness, tenure or cooldown.
@@ -331,10 +334,13 @@ its next summary for a closure is one of:
 Counter checkpoint file, in the private control root:
 `<control_dir>/placement-v1/<cluster>/counters/<node>/<incarnation>.hfsnpcc`,
 written once with exclusive create, mode 0600, synced with its parent, never
-rewritten, and deleted only after the successor's first CONTINUED summary was
-accepted or the successor fell back. Envelope: the
+rewritten. The successor deletes it once its current window holds no bucket
+taken from it (five buckets after it was loaded), or at once when it fell
+back. Envelope: the
 [transition record envelope](Takeover.md#controller-record-layout) with magic
-`HFSNPCC\0`, major 1, minor 0, total length at most 32 MiB. Body, under the
+`HFSNPCC\0`, major 1, minor 0, total length at most 32 MiB; the 8,388,608-byte
+bound of journal frames does not apply to this file, while the 64 MiB
+allocation budget of the canonical codec does. Body, under the
 [normal canonical field rules](Normal-format.md#canonical-field-encoding):
 
 `CounterCheckpoint = Cluster uuid || Reporter Launch || Domains []uuid max=16
@@ -343,8 +349,12 @@ sort || Closures []ClosureCounters max=256 sort || Identities
 Authority Hash || Serial u64 min=1 || Last Hash || Started u64 min=1 || Buckets
 []PlacementBucket max=7 sort` (`Last` is the SHA-256 of the last published
 summary body; `PlacementBucket` is the Normal-format type) and
-`CountedIdentity = Domain uuid || Serial u64 min=1 || Bucket u64 min=1`, sorted
-by `(Domain, Serial)`. Every identity's domain is in `Domains`.
+`CountedIdentity = Domain uuid || Serial u64 min=1 || Closure uuid || Bucket
+u64 min=1 || Volumes []uuid min=1 max=64 sort` (the participant vector, so the
+successor can rebuild each bucket's digest and apply a late binding), sorted
+by `(Domain, Serial)`. Every identity's domain is in `Domains` and its closure
+in `Closures`. A summary body, here and below, means the complete `HFSNCTL`
+frame bytes, envelope through CRC.
 
 ### Summary, collector and round
 
@@ -357,8 +367,9 @@ revision, closure manifest version and digest, S and R), the reporter launch
 completeness flags and the frontend domain incarnations whose identities it
 counted. The collector rejects a summary whose sender is not the host's current
 launch, whose authority is not the installed one, whose serial is not above the
-stored one for that launch (a new launch starts at 1 unless CONTINUED), or that
-is future or malformed. A rejected or missing summary makes the round
+stored one for that launch (a new launch starts at 1 unless CONTINUED), whose
+`Previous` (for serial above 1) is not the stored last summary body hash of
+that launch, or that is future or malformed. A rejected or missing summary makes the round
 incomplete; it never counts as zero. Authentication is the transport session:
 a stored summary is evidence that the collector received it, not a signature a
 third node can check.
@@ -386,7 +397,7 @@ envelope is that record's with magic `HFSNPLA\0`, major 1, minor 0, at most
 `PlacementRecord = Cluster uuid || Closure uuid || Attempt uuid || Ordinal u64
 min=1 || Previous *Hash || Controller Launch || Type u8 enum=1:8 || Phase u8
 max=5 || Hold u8 max=3 || Reason string max=128 || Header *PlacementHeader ||
-Evidence []Hash max=4096 sort`.
+Evidence []Hash max=8192 sort`.
 
 - `Ordinal`, `Previous`, `Hold` and `Reason` follow the transition record
   rules (`Previous` absent exactly at ordinal 1; HOLD has `Hold` 1–3 and a
@@ -402,10 +413,12 @@ Evidence []Hash max=4096 sort`.
   after the gates and authority were positively reconciled; it resumes the
   unchanged predecessor. After phase 2's INTENT the only endings are FINISHED
   (after phase 5's COMPLETE) and SUPERSEDED (a strictly later reconciled
-  transition, including the crash-recovery fall-through). Both CANCELED and
-  FINISHED start the 10-minute cooldown at the controller time they record.
-- `Evidence` lists the SHA-256 of the exact bytes the record relies on: for
-  ATTEMPT every consumed summary body; for phase 1 the gate barrier
+  transition, including the crash-recovery fall-through). CANCELED, FINISHED
+  and SUPERSEDED all start the 10-minute cooldown at the controller time they
+  record (an abandoned attempt is still an attempt).
+- `Evidence` lists the SHA-256 of the exact bytes the record relies on. The
+  ATTEMPT record's `Evidence` is empty: its header's rounds already name every
+  consumed summary body, which is kept like other evidence. For phase 1 the gate barrier
   acknowledgements; for phase 2 the close reports and ledgers; for phase 3
   the proposed kind-20 payload and the transfer image digest; for phase 4 the
   kind-20 and kind-21 frames at A' and B' and the successor authority object;
@@ -422,7 +435,10 @@ Epoch, Term u64 min=1 || ReserveBytes, ReserveRecords, PartnerBytes u64`.
 
 - `Predecessor` is the installed authority hash; `Members` the closure's
   volumes (32 is the closure reservation bound of
-  [Coordination](Coordination.md)). `Source`/`Partner` are the installed A/B,
+  [Coordination](Coordination.md); a closure of 33–64 volumes, which an
+  authority and a summary can describe, cannot start a placement attempt).
+  Counts larger than 8192 evidence items, or S above 4096, hold
+  `NEEDS_OPERATOR(evidence-bound)` before reserve. `Source`/`Partner` are the installed A/B,
   `Target`/`TargetPartner` the exact A'/B'. `Target.Node` is the rounds'
   winner and differs from `Source.Node`; `Target.Node != TargetPartner.Node`.
 - `Reservation` is the SHA-256 of the exact etcd attempt value and
@@ -454,7 +470,9 @@ Phase 3 moves the frozen state with three pieces, all bound to the attempt:
   in-flight frontier (`IssuedThrough`, `Unresolved`, `Results` with PENDING or
   INDETERMINATE), the dependency `Graph`, source cuts and `Pins` (E4
   categories, including SNAPSHOT, BACKUP and offline REPLICA/CATCHUP pins).
-  The image may materialize A's RAM overlay; it is **never published**: it is
+  Its capture is a distinct path from E6's durable *Capture* (which reads
+  only synced prefixes): it materializes A's committed RAM overlay at K. For
+  that reason it is **never published**: it is
   never a closure checkpoint predecessor, a `SourceRelease` or `ReplicaPolicy`
   basis, or retention evidence. Its `Predecessor` is the closure's latest
   published checkpoint. `Decisions` must be empty: a closure with transaction
@@ -471,13 +489,19 @@ Phase 3 moves the frozen state with three pieces, all bound to the attempt:
 
 Control kinds 21 `TransferRequest` and 22 `TransferChunk` move the proposed
 manifest, the image object, its chunk table and its chunks in 4 MiB pieces,
-like E5 staging. A receiver serves or accepts them only while the etcd
-allocation names the attempt and names it as A' or B'. Once A' and B' have
+like E5 staging. Old A serves them only to the `Target` and `TargetPartner`
+launches of its durable ATTEMPT header, and only between its phase-3 INTENT
+and the attempt's end. (The etcd attempt value names no target today; until
+SN17 adds `Target`/`TargetPartner` to it, A' and B' cannot check the attempt
+independently, and this control-root check at old A is the only
+authorization.) Once A' and B' have
 verified everything they own, each appends kind 21 `PlacementAcceptance`
 listing exactly the obligations it now holds; that is the owned acceptance
 of phase 3/5. Old A releases a transferred obligation only after the kind-21
-frame naming it is durable at its new holder (it learns this from the
-holder's `Durable` control message for that stream), and may keep it longer.
+frame naming it is durable at its new holder: old A fetches that kind-21
+frame's exact bytes, verifies it against the manifest, and requires its ref's
+sequence to be at or below the holder's `Durable` `Through` for that stream.
+It may keep the obligation longer.
 
 ### Verification boundary of this addendum
 
@@ -489,15 +513,15 @@ layouts, host-scoped counting, clock tolerance and counter continuity refine
 inputs the model already treats abstractly or leaves outside its scope
 ([results](../../spec/tla/PreferredOwner-results.md): authentication,
 restart-safe serials, bounded identity storage and late binding at :18-21;
-clock skew, report bytes, reporter restarts and metric storage at :32-33). Late
+clock skew, report bytes, reporter restarts and metric storage at :32-34). Late
 transaction binding and closure joins or splits during an attempt stay
 unmodelled (:20, :67).
 
 Open for the owner or later tasks:
 
-- The etcd attempt value has no placement trigger yet; SN17 must add one to
-  [Coordination](Coordination.md) (this task does not touch it) or justify
-  reusing the RC02 reserve unchanged.
+- The etcd attempt value has no placement trigger and no target A'/B' yet;
+  SN17 must add both to [Coordination](Coordination.md) (this task does not
+  touch it) or justify reusing the RC02 reserve unchanged.
 - Control kinds 20–22 reuse SN14's record numbers in the separate `HFSNCTL`
   space, which X01 did not reserve; X01's owner may want a control-kind
   registry.
