@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/compat"
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
@@ -70,6 +71,80 @@ func TestNormalNegotiationHookBindsCurrentSession(t *testing.T) {
 	_ = c.Close()
 	if err := e.NegotiateNormal(c, descriptor); err == nil {
 		t.Fatal("negotiated on a closed connection")
+	}
+}
+
+// compatAuthorizer installs the compat.Binder implementation of the
+// Negotiator hook next to an allowing test Authorizer (EM08).
+type compatAuthorizer struct {
+	allow
+	*compat.Binder
+}
+
+var _ Negotiator = (*compat.Binder)(nil)
+
+func TestCompatBinderBindsEndpointSession(t *testing.T) {
+	local := compat.Descriptor{Family: compat.FamilyNormal, Major: 3, Features: 3}
+	binder, err := compat.NewBinder(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config(t, 2)
+	cfg.Authorizer = compatAuthorizer{Binder: binder}
+	e, b := endpoint(t, cfg), endpoint(t, config(t, 3))
+	c1, _ := connect(t, e, b, Control)
+	c2, _ := connect(t, e, b, Live)
+	advert, err := e.AdvertiseNormal()
+	want, _ := EncodeNormalCapability(NormalCapability{3, 3, 3, 3, 3})
+	if err != nil || !bytes.Equal(advert, want) {
+		t.Fatalf("advertise = %x, %v", advert, err)
+	}
+	if err := e.NegotiateNormal(c1, want); err != nil {
+		t.Fatal(err)
+	}
+	peer := cluster.Identity{Cluster: uid(1), Node: uid(3), Incarnation: uid(13)}
+	session := c1.Info().Session
+	if d, ok := binder.Bound(peer, session); !ok || d != local {
+		t.Fatalf("session not bound: %+v %v", d, ok)
+	}
+	// A session spans every connection class of the peer: c2 sees the same
+	// binding, and cannot change it in place (Versioning rule 5).
+	if c2.Info().Session != session {
+		t.Fatal("live connection opened another session")
+	}
+	records, _ := EncodeNormalCapability(NormalCapability{3, 3, 3, 3, 1})
+	if err := e.NegotiateNormal(c2, records); err == nil {
+		t.Fatal("feature mismatch negotiated")
+	}
+	if d, ok := binder.Bound(peer, session); !ok || d != local {
+		t.Fatal("refused negotiation changed the binding")
+	}
+	_ = c1.Close()
+	_ = c2.Close()
+	if err := e.NegotiateNormal(c1, want); err == nil {
+		t.Fatal("negotiated on a closed connection")
+	}
+	checkFreshSession(t, binder, e, b, peer, session, want)
+}
+
+// checkFreshSession: after the old session ended, the next one starts unbound.
+func checkFreshSession(t *testing.T, binder *compat.Binder, e, b *Endpoint, peer cluster.Identity, session fsapi.UUID, want []byte) {
+	t.Helper()
+	// Session end clears the binding (the Endpoint has no end hook yet; EW2
+	// calls Forget). The next session negotiates from nothing.
+	binder.Forget(session)
+	c3, _ := connect(t, e, b, Control)
+	if c3.Info().Session == session {
+		t.Fatal("reconnect reused the session")
+	}
+	if _, ok := binder.Bound(peer, c3.Info().Session); ok {
+		t.Fatal("new session inherited a binding")
+	}
+	if err := e.NegotiateNormal(c3, want); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := binder.Bound(peer, session); ok {
+		t.Fatal("forgotten session bound again")
 	}
 }
 

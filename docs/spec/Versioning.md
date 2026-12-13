@@ -1,8 +1,10 @@
 # Versioning and rolling-upgrade compatibility
 
 Status: specification, task EM07 (`rr3` track of the emergency/membership
-split), 2026-12-13, pre-zq3. **Unimplemented.** EM08 implements the
-negotiation package and E2 message codecs; EM09 implements the read-only
+split), 2026-12-13, pre-zq3. EM08 has implemented the negotiation package
+(`internal/compat`) and the E2 Hello, greeting and message codecs
+(`internal/transport/emergency_codec.go`); see [EM08
+decisions](#em08-implementation-decisions). Nothing live uses them. EM09 implements the read-only
 on-disk inventory, the cross-version golden matrix and sim
 [M03](Simulation.md#mixed-version-scenario-m03-em07); EW2 (post-zq3) wires them
 into the live Endpoint and daemon start. Decisions in this document are marked
@@ -42,7 +44,7 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S10 | Transport envelope and greeting 1.0 (`HFST` protocol 1.0, HELLO journal 1.0) | Transport l.57–67, l.103–114; code `transport/handshake.go:43–64` | `transport.Endpoint` | protocol 1.0, journal 1.0 exactly | Connection fails before a session exists (Transport l.57–59; `handshake.go:57`) |
 | S11 | Normal3 capability `HFSNCAP` (features 1 or 3) | Normal-format l.368–377; Transport l.193–197 | `transport` normal codec, `Negotiator` (`endpoint.go:32–40, 385–417`) | features 1 for the typed-frame seam, exactly 3 for tag 22 and the runtime HELLO | Any other value fails before stream traffic (Transport l.196) |
 | S12 | Normal3 runtime HELLO (`HFST` protocol 3.0, 72-byte body, tag 22 CONTROL) | Transport l.187–207 | `transport` normal codec (no Endpoint sends it yet, l.13–14) | protocol 3.0, journal 3.0, `HFSNCAP` features 3 | 1.0 envelope with tag 22 rejected (l.191); 1.0 HELLO decoder rejects journal 3.0 (l.203–204) |
-| S13 | E2 Hello (`HFSWIRE2` 2.0, feature 1 `emergency-2`) | Emergency-format l.13–18, l.811–816 | none yet (EM08) | — (reserved) | Peer without exact match gets status 5 unsupported version (l.827); a v1 peer never receives a v2 unit (l.816–817) |
+| S13 | E2 Hello (`HFSWIRE2` 2.0, feature 1 `emergency-2`; 2.1, features 3, Emergency-format D1) | Emergency-format l.13–18, l.811–816, l.1863 | `transport` E2 codec and `compat` (EM08; no Endpoint sends it) | — (reserved) | Peer without exact match gets status 5 unsupported version (l.827); a v1 peer never receives a v2 unit (l.816–817) |
 | S14 | Store marker `format.json` (`HOMELABFS-STORE`) | Backing-store l.173–176 (major 1, minor 0); E2 major 2 at Emergency-format l.866–873 | `storage.Open` (`storage/format.go:85–98`) | exactly major 1, minor 0, matching role, volume and root | `fsapi.Invalid` mismatching marker; a v1 reader rejects major 2 before payloads (Emergency-format l.873) |
 | S15 | Object identity `identity.json` (`HOMELABFS-OBJECT`) and allocation (`HOMELABFS-ALLOCATION`) | Backing-store l.177–178; Storage-implementation l.97–98 | `internal/storage` | major 1 | Conflicting descriptors are corruption, preserved (Backing-store l.179–180) |
 | S16 | Catalog (`HOMELABFS-CATALOG`) | Storage-implementation l.148–154; E2 major 2 at Emergency-format l.870–872 | `storage.DecodeImage` | major/minor 1/0 | Unsupported version rejected (Storage-implementation l.152) |
@@ -98,7 +100,8 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    one family for the whole connection: 1 selects the 1.0 greeting (S10), 3
    selects the normal3 runtime HELLO (S12), 2 selects E2. For E2 the HELLO is
    an `HFST` protocol 2.0 control-class frame whose body is the 48-byte HELLO
-   layout of Transport l.103–114 with journal major 2 and minor 0 (registry
+   layout of Transport l.103–114 with journal major 2 and minor 0 (minor 1
+   for a 2.1 Hello, [EM08 decision 2](#em08-implementation-decisions)) (registry
    revision, limits, cluster UUID), followed by the exact `HFSWIRE2` Hello
    bytes (Emergency-format l.811–814). This mirrors the normal3 runtime HELLO
    (48-byte layout followed by the `HFSNCAP` descriptor, Transport
@@ -179,6 +182,60 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
 6. **One family per unit per peer pair.** For one recovery unit, every
    session between two peers uses that unit's family. A node that serves an untouched
    v1 unit and a separate normal3 unit holds separate sessions for each.
+
+## EM08 implementation decisions
+
+*Decided 2026-12-13 under the owner's delegation; the owner may override.*
+Each closes a question that the rules above and Emergency-format leave open.
+
+1. **Descriptor forms.** `internal/compat` negotiates on the version part
+   only: the 1.0 greeting's journal major||minor (4 bytes), the whole 24-byte
+   `HFSNCAP`, and the `HFSWIRE2` Hello's first 20 bytes
+   (magic||major||minor||features). The peer's bytes are parsed in the family
+   the session already selected (rule 2); bytes of another family are
+   `CORRUPT`, never reinterpreted. Every other refusal (disjoint family,
+   unknown major, unknown feature bit, older minor = downgrade, newer minor,
+   feature mismatch) is `UNSUPPORTED_VERSION` and names both descriptors.
+   The rest of the Hello (cluster, launch, control, grant, mode, limits) is
+   checked by the transport codec, and its authorization stays with the
+   caller (Emergency-format l.814–815).
+2. **2.1 greeting layout minor.** Rule 2 above was written before EM01 added
+   2.1. The 48-byte layout's journal minor equals the Hello's minor: 2.0 for a
+   2.0 Hello, 2.1 for a 2.1 Hello (journal frames are 2.1 too, D1). A layout
+   minor that differs from the Hello's is refused. *Options:* (i) keep minor 0
+   for both (one constant, but a 2.1 session would announce journal 2.0);
+   (ii) chosen, because the layout then states the session's journal version
+   exactly, as the 1.0 and normal3 layouts do.
+3. **Hello `mode`.** The values are the payload modes: 1 NORMAL, 2
+   EMERGENCY; others are invalid. A 2.1 Hello must be mode 2, because 2.1 has
+   no normal-mode E2 frames (D5) and normal3 traffic uses the normal3 family.
+4. **Transferred blobs (messages 1 and 2).** The codec checks only the exact
+   family magic and version prefix; the strict decoder runs at the receiver.
+   Under 2.0, message 1 carries `HFSJREC` 1.0 or 2.0 and message 2 `HFS2OBJ`
+   2.0. Under 2.1, message 1 carries `HFSJREC` 2.1 or `HFSNREC` major 3 (its
+   minor is per kind, so the normal3 decoder checks it) and message 2
+   `HFS2OBJ` 2.1 or `HFSNOBJ` 3.0. A unit is either 2.0 or 2.1 (D1), so no
+   blob of the other minor is accepted.
+5. **Status requests.** Codes 0–4 classify one request and require
+   `request`; codes 5–8 may omit it. Code 0 requires `result`, every other
+   code omits it (Emergency-format l.829), and `excluded` requires
+   `historical`.
+6. **Sets in messages.** `RecordRef`, `ObjectRef` and `NormalObjectRef`
+   arrays, `Vector`s and `conflicts` must be sorted and unique by their spec
+   keys (l.40–44, D2; Journal-format "Shared schemas"); a duplicate key is
+   refused. `RequestID2` tag 3 and `RecordRef` encoding 3 exist only under
+   2.1; encoding 1 only under 2.0 (D1).
+7. **Session binding.** `compat.Binder` binds the exact descriptor to one
+   session UUID for one (peer, incarnation). Identical renegotiation of a
+   bound session is idempotent; any other change is refused (rule 5). A new
+   incarnation of a node drops every binding of the old one and the old
+   incarnation can never bind again. Bindings plus retired incarnations are
+   capped at 4096. The Endpoint has no session-end hook yet; EW2 calls
+   `Forget` on disconnect, `Revoke`, registry replacement and
+   `ExpectIncarnation`.
+
+The HFST 2.x envelope (an E2 message as an `HFST` 2.0 frame body) and its
+dispatch by protocol major stay with EW2: they change the live Endpoint.
 
 ## Per-connection readiness binding
 
@@ -305,9 +362,12 @@ fifth outcome.
 
 ## Verification
 
-EM08: a table test of descriptor pairs (equal, disjoint, feature mismatch,
-downgrade attempt, unknown major) and a session-binding test over the
-`Negotiator` seam. EM09: the read-only inventory over every surface in the
+EM08 (done): a table test of descriptor pairs (equal, disjoint, feature
+mismatch, downgrade attempt, unknown major) in `internal/compat`, a
+session-binding test over the `Negotiator` seam
+(`transport/negotiate_test.go`), and E2 Hello, greeting and message goldens
+from an independent generator (`transport/testdata/emergency/gen.py`),
+negatives and fuzz. EM09: the read-only inventory over every surface in the
 table, the cross-version golden matrix (v1 rejects normal3 and E2, normal3
 rejects v1 and E2, E2 reads v1 only through the v1 decoder) and sim M03. EW2
 (post-zq3): the live Endpoint and daemon start, and lab row M03
