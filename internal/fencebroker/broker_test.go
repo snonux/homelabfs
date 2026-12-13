@@ -668,3 +668,46 @@ func TestGuardStepRefusesLostTombstone(t *testing.T) {
 		t.Fatalf("audit %v", r.audit())
 	}
 }
+
+// Review round 2: a corrupt tombstone is a manual incident too, at
+// admission and at the guard step, audited as EventIncident (not refused).
+func TestCorruptGuardIsIncident(t *testing.T) {
+	r := newRig(t)
+	r.exec.exitAfter = -1
+	if res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5a))); err != nil || res.Outcome != Unknown {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	if err := r.store.Put(guardPath(uid(0x10)), []byte("garbage")); err != nil {
+		t.Fatal(err)
+	}
+	stops := r.exec.stopCalls
+	if _, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5b))); !errors.Is(err, ErrIncident) {
+		t.Fatalf("admission over a corrupt guard: %v", err)
+	}
+	if r.exec.stopCalls != stops || lastEvent(t, r) != EventIncident {
+		t.Fatalf("stops %d, audit %v", r.exec.stopCalls, r.audit())
+	}
+}
+
+func TestGuardStepCorruptTombstoneIsIncident(t *testing.T) {
+	r := newRig(t)
+	r.exec.exitAfter = -1
+	if res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5a))); err != nil || res.Outcome != Unknown {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	raw := encode(t, request(t, 0, 0x5b))
+	r.store.CrashAfter(3) // request, state and audit of the new operation
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCrashed) {
+		t.Fatal(err)
+	}
+	r.restart()
+	if err := r.store.Put(guardPath(uid(0x10)), []byte("garbage")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrIncident) {
+		t.Fatalf("guard step over a corrupt tombstone: %v", err)
+	}
+	if lastEvent(t, r) != EventIncident {
+		t.Fatalf("audit %v", r.audit())
+	}
+}

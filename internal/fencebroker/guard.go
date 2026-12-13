@@ -3,6 +3,7 @@ package fencebroker
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -24,14 +25,24 @@ func (b *Broker) guardIncident(vm record.UUID) error {
 	return nil
 }
 
-// guardPresent refuses with ErrIncident when the VM's tombstone is absent
-// but a stored operation on it already passed the guard step.
+// guardPresent refuses with ErrIncident when the VM's tombstone is corrupt,
+// or absent while a stored operation on it already passed the guard step.
 func (b *Broker) guardPresent(vm record.UUID) error {
 	_, _, ok, err := b.loadGuard(vm)
 	if err != nil || ok {
-		return err
+		return corruptGuardIncident(vm, err)
 	}
 	return b.guardIncident(vm)
+}
+
+// corruptGuardIncident turns a corrupt tombstone into a manual incident
+// (Takeover.md "Rejoin inhibition"), the same as checkGuard does, so the
+// audit says incident and not refused. Other errors pass unchanged.
+func corruptGuardIncident(vm record.UUID, err error) error {
+	if errors.Is(err, ErrCorrupt) {
+		return fmt.Errorf("%w: tombstone of VM %v corrupt: %w", ErrIncident, vm, err)
+	}
+	return err
 }
 
 // CheckLaunch is the launcher guard every launch path of an enrolled VM

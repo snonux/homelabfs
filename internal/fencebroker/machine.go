@@ -79,6 +79,9 @@ func (b *Broker) guard(req codec.Request, st opState) (opState, error) {
 	vm, launch := req.Target.VM, req.Target.Launch
 	t, _, ok, err := b.loadGuard(vm)
 	if err != nil {
+		if err = corruptGuardIncident(vm, err); errors.Is(err, ErrIncident) {
+			return st, errors.Join(err, b.audit(EventIncident, st.Request, vm, 0, err.Error()))
+		}
 		return st, err
 	}
 	if !ok {
