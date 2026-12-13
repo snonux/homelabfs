@@ -248,6 +248,44 @@ members start barred even with old normal registry entries or valid transport
 keys. Unknown/corrupt/missing control or conflicting lineage fails closed; no
 “normal by default” interpretation or formatting of a replacement control file.
 
+**Boot gate and emergency authorizer (EM13; decided 2026-12-13 under the
+owner's delegation; the owner may override).** Implemented by
+`internal/emergency/gate`. The boot decision reads the enrolled identity and
+member list, the node's durable witness (registry, highest control revision
+and ref, highest guard revision), the exact CURRENT Control bytes and the
+broker guard state, and decides without I/O: an inactive Control (ENROLLED,
+EXIT_COMMITTED) boots normal; while active, the designated node boots
+`RECOVERING_EMERGENCY` only as exactly `Control.Current` (no current launch,
+another launch or another incarnation refuses) and every other member boots
+barred. A load error, decode failure, a Control below the witnessed revision,
+another record at the witnessed revision, another registry, or a guard below
+the witnessed guard revision refuses; the caller persists the returned witness
+before acting. The emergency `transport.Authorizer` delegates to the normal
+authorizer only while the Control is inactive and the etcd mirror is absent or
+a valid normal policy; an inactive Control with an emergency mirror, or any
+policy that fails to verify, denies every stream frame. While active it admits
+only HFST 1.0 `Data`/`ArtifactChunk` from the designated current launch to a
+grantee and `Need`/`Fetch`/`Progress` back, with the frame binding equal to the
+grant UUID, on the session between exactly those two launches. A grant counts
+only when it is cited, unrevoked, recovery-only, of this registry/generation,
+sourced from the designated node, and the mirror (emergency, same generation
+and serving node) passes `CheckRecovery` for every scope volume; a grant from
+any other source is not admitted until a later task defines it. `Accepted`,
+`Receipt`, stream open/resume and normal control are never recovery kinds.
+Install closes established sessions by pinning incarnations, never by a
+plain endpoint revocation (which only a newer registry lifts, so a later grant
+could never connect): every peer without a right is pinned to a reserved
+barred incarnation that no launch presents, so its handshakes fail; the paired
+peer is pinned to its granted or designated incarnation, which lifts its bar
+when an admit follows an emergency install without grants; an unchanged
+pairing keeps its sessions and every frame is rechecked; leaving emergency
+bars every peer and the exit workflow pins their reconciled incarnations. Pins
+survive an endpoint registry install, but a failed pin falls back to a
+revocation that the registry install clears, so the node repeats Install after
+every registry install. An install older than the installed Control is refused
+and changes nothing. The Authorizer has no clock: a grant's budget deadline
+takes effect only when the registry's revocation reaches Install.
+
 A survivor restart preserves emergency generation, local-only durability mode,
 barred peers and pending transitions; it never exits or loses offline obligations.
 Its new incarnation cannot inherit old receipts or cached execution rights.
