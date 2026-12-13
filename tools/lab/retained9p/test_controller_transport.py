@@ -66,13 +66,15 @@ class KeepaliveTests(unittest.TestCase):
                                 if arg.startswith("-oProxyCommand=")))
         return {"guest": argv, "jump": jump}
 
-    def test_pause_shorter_than_tolerance_keeps_the_session(self):
+    def test_argv_keepalive_tolerates_pauses_shorter_than_interval_times_count(self):
+        # Arithmetic over the argv values OpenSSH receives; no SSH runs here.
         for name, argv in self.argvs().items():
             interval, count = keepalive(argv)
             tolerated = interval * count
-            # R33-1's drop was a 3 to 6 s unanswered keepalive; recalls cost
-            # 4-5 s and the longest recorded view wait about 14 s.
-            for pause in [3, 6, 14, 30]:
+            # R33-1's drop was a 3 to 6 s unanswered keepalive; zq3-r33's
+            # recalls cost about 6-7 s (longest recorded 6.749 s) and the
+            # longest recorded view wait about 14 s.
+            for pause in [3, 6, 6.749, 14, 30]:
                 with self.subTest(target=name, pause=pause):
                     self.assertLess(pause, tolerated)
 
@@ -92,6 +94,32 @@ class KeepaliveTests(unittest.TestCase):
         argv = self.argvs()["guest"]
         self.assertEqual(keepalive(argv), (controller.KEEPALIVE_INTERVAL,
                                            controller.KEEPALIVE_COUNT))
+
+
+class ProjectionTests(unittest.TestCase):
+    """project_progress itself: the allowlist and the string filter."""
+
+    def test_token_shaped_and_overlong_strings_are_dropped(self):
+        hex64 = "0123456789abcdef" * 4
+        event = {"event": hex64, "operation": hex64.upper(), "stage": "s" * 65,
+                 "step": "quiesce", "sequence": 9, "errno": None}
+        self.assertEqual(controller.project_progress(event),
+                         {"step": "quiesce", "sequence": 9, "errno": None})
+
+    def test_each_string_rule_alone_drops_its_value(self):
+        hex32 = "a" * 32  # token-shaped yet a valid word of 32 characters
+        self.assertTrue(controller.PROGRESS_WORD.fullmatch(hex32))
+        for field, value in [("event", hex32), ("operation", "AB" * 20), ("stage", "s" * 65),
+                             ("step", "two words"), ("error", "")]:
+            with self.subTest(field=field):
+                self.assertEqual(controller.project_progress({field: value}), {})
+
+    def test_types_are_exact_and_other_fields_are_never_copied(self):
+        event = {"event": "invoke", "sequence": True, "errno": "2", "syscall_success": 1,
+                 "release_token": "short", "args": {"a": 1}, "detail": "x", "leaf": "l"}
+        self.assertEqual(controller.project_progress(event), {"event": "invoke"})
+        self.assertEqual(controller.project_progress({"syscall_success": False, "errno": 5}),
+                         {"syscall_success": False, "errno": 5})
 
 
 class TransportEvidenceTests(unittest.TestCase):
@@ -189,14 +217,40 @@ class TransportEvidenceTests(unittest.TestCase):
         folder = self.root / "case"
         folder.mkdir()
         events = [{"event": "failure", "error": "Refused", "detail": "token " + TOKEN},
-                  {"event": TOKEN, "operation": TOKEN.upper(), "stage": "x" * 65},
-                  {"event": "payload-retained", "release_token": TOKEN, "leaf": TOKEN}]
+                  {"event": "payload-retained", "release_token": TOKEN, "leaf": TOKEN},
+                  # Last, so last_progress is this event's projection.
+                  {"event": TOKEN, "operation": TOKEN.upper(), "stage": "x" * 65,
+                   "step": "quiesce"}]
         body = write_out(progress_lines(*events)) + write_err(TOKEN + "\n") + "sys.exit(1)\n"
         controller.bounded_child(child(self.root, body), {}, folder, 3)
         record = self.evidence(folder)
-        self.assertEqual(record["last_progress"], {"event": "payload-retained"})
+        self.assertEqual(record["last_progress"], {"step": "quiesce"})
         self.assertNotIn(TOKEN, record["stderr_last_line"])
         self.assertEqual(record["returncode"], 1)
+        # Only OpenSSH's own 255 is an SSH error exit; the guest's 1 is not.
+        self.assertFalse(record["ssh_error_exit"])
+
+    def test_failed_evidence_write_after_clean_exit_fails_closed(self):
+        folder = self.root / "case"
+        folder.mkdir()
+        actual = controller.persist
+
+        def refuse_transport(path, value):
+            if path.name == "transport.json":
+                raise OSError("evidence disk full")
+            actual(path, value)
+
+        with mock.patch.object(controller, "persist", side_effect=refuse_transport):
+            with self.assertRaisesRegex(OSError, "evidence disk full"):
+                controller.bounded_child(child(self.root, "sys.exit(0)\n"), {}, folder, 3)
+
+    def test_signal_without_enum_name_is_recorded_by_number(self):
+        unnamed = next(n for n in range(1, 65) if n not in {s.value for s in controller.signal.Signals})
+        self.assertEqual(controller.signal_name(-unnamed), str(unnamed))
+        self.assertEqual(controller.signal_name(-15), "SIGTERM")
+        self.assertIsNone(controller.signal_name(0))
+        self.assertIsNone(controller.signal_name(255))
+        self.assertIsNone(controller.signal_name(None))
 
     def test_unparsable_and_overlong_stdout_is_counted_not_copied(self):
         folder = self.root / "case"

@@ -372,8 +372,9 @@ HOST_KEYS = {"f3": "SHA256:VZLFFSJZ9K7iOBQ/cFehASFzCfIOn0TKFD1L89ziL5g",
 # most interval * (count + 1) (70 s). The keepalive is answered by sshd and the
 # guest kernel, not by the probe, so a probe blocked in a syscall never trips
 # it; only a stalled VM, network or sshd does. zq3-r33 ran 3 s x 1, which
-# dropped T2 on a 3 to 6 s pause; recalls cost 4-5 s and the longest recorded
-# view wait about 14 s, so 60 s is long relative to normal guest stalls. 70 s
+# dropped T2 on a 3 to 6 s pause; zq3-r33's recalls cost about 6-7 s (the
+# longest recorded 6.749 s) and the longest recorded view wait was about 14 s,
+# so 60 s is long relative to normal guest stalls. 70 s
 # is still at most half of the shortest dispatch bound (a lifecycle step,
 # STEP_SECONDS + DISPATCH_MARGIN = 195 s; a case 195..255 s) and inside the run
 # sheet's 215 s Phase 9 and 1101 s T4 budgets, so a dead transport still ends
@@ -822,6 +823,20 @@ def project_progress(event):
     return projected
 
 
+def signal_name(code):
+    """The signal that ended a child (negative returncode), else None.
+
+    A signal number with no Signals member (an unnamed real-time signal) is
+    recorded by number, so naming it can never fail a dispatch's evidence.
+    """
+    if code is None or code >= 0:
+        return None
+    try:
+        return signal.Signals(-code).name
+    except ValueError:
+        return str(-code)
+
+
 def redact(text, limit):
     """Printable, token-free and bounded: for stderr lines and error messages."""
     text = "".join(c if c.isprintable() else "?" for c in text)
@@ -979,7 +994,12 @@ class Transport:
             self.write_evidence()
 
     def write_evidence(self):
-        """transport.json beside the logs; on a failure path it never masks the failure."""
+        """transport.json beside the logs; on a failure path it never masks the failure.
+
+        After a clean exit a failed write raises, so the dispatch fails closed:
+        its case stays uncertain (never replayed) rather than completing
+        without its transport evidence.
+        """
         try:
             persist(self.output / "transport.json", self.evidence())
         except OSError:
@@ -999,7 +1019,7 @@ class Transport:
                 "error": None if failure is None else redact(
                     type(failure).__name__ + ": " + str(failure), 512),
                 "returncode": code,
-                "signal": signal.Signals(-code).name if code is not None and code < 0 else None,
+                "signal": signal_name(code),
                 "killed_by_controller": self.killed is not None,
                 # OpenSSH's own error exit, a lost transport included; guest.py exits 0 or 1.
                 "ssh_error_exit": code == 255,
@@ -1021,7 +1041,8 @@ def bounded_child(argv, request, output, seconds):
     Input is at most16KiB and sent nonblocking under the same deadline while
     draining output. Never depend on pipe capacity or SSH reading stdin early.
     Once the logs exist, every outcome (exit, lost transport, timeout, stream
-    cap) also leaves a token-free transport.json beside them (R33-1).
+    cap) also leaves a token-free transport.json beside them (R33-1). If that
+    write fails after a clean exit, this raises: fail closed, uncertain.
     """
     started = time.monotonic()
     payload = canonical(request)
