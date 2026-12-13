@@ -13,8 +13,9 @@
 //     cut or any listed slot is unknown;
 //   - choices are WAIT (naming the missing reports and exclusions),
 //     RECOVER_SOURCE per missing or unknown report, RESTORE_BASELINE per
-//     offered artifact, and ACCEPT_LOSS only when every accept-loss
-//     precondition except approval holds in the report itself.
+//     recovery set the restore validator accepted, only while every launch
+//     has a positive exclusion route (SN10), and ACCEPT_LOSS only when every
+//     accept-loss precondition except approval holds in the report itself.
 //
 // Decided 2026-12-12 under the owner's delegation; the owner may override:
 // the wait-reason priority (contradiction, registry-rollback,
@@ -186,6 +187,19 @@ type Suffix struct {
 	After  uint64
 }
 
+// Baseline is one RESTORE_BASELINE candidate (SN10): a recovery set the
+// restore validator accepted (Validated) into gated resources, its set
+// digest (Artifact), its closure checkpoint digest and the exact count of
+// grant slots above its floors in the surveyed streams. It is offered only
+// when Validated and every launch of the closure has a positive exclusion
+// route, so no serving launch remains.
+type Baseline struct {
+	Artifact      string
+	Checkpoint    record.Hash
+	ExcludedSlots uint64
+	Validated     bool
+}
+
 // Input is everything the report states. Blocked selects BLOCKED over
 // RECOVERING; Reasons must name at least one wait reason.
 type Input struct {
@@ -207,8 +221,8 @@ type Input struct {
 	Dependencies     []Dependency
 	Pins             []Pin
 	Usable           []Usable
-	Missing          []string // further WAIT items beyond the derived ones
-	Baselines        []string // RESTORE_BASELINE artifacts (or3)
+	Missing          []string   // further WAIT items beyond the derived ones
+	Baselines        []Baseline // RESTORE_BASELINE candidates (SN10)
 	AcceptLoss       *AcceptLoss
 }
 
@@ -285,8 +299,11 @@ func choices(in Input, unknown bool) []admin.EvidenceChoice {
 		el := launchOf(l)
 		out = append(out, admin.EvidenceChoice{Action: "RECOVER_SOURCE", Launch: &el})
 	}
-	for _, a := range in.Baselines {
-		out = append(out, admin.EvidenceChoice{Action: "RESTORE_BASELINE", Artifact: &a})
+	for _, b := range in.Baselines {
+		if b.Validated && allExcluded(in) {
+			artifact, checkpoint, slots := b.Artifact, hexOf(b.Checkpoint), u64(b.ExcludedSlots)
+			out = append(out, admin.EvidenceChoice{Action: "RESTORE_BASELINE", Artifact: &artifact, Checkpoint: &checkpoint, ExcludedSlots: &slots})
+		}
 	}
 	if offerLoss(in) {
 		out = append(out, admin.EvidenceChoice{Action: "ACCEPT_LOSS", AcceptLoss: lossOf(in.AcceptLoss, unknown)})
@@ -307,6 +324,28 @@ func offerLoss(in Input) bool {
 	}
 	for _, o := range in.Origins {
 		if r, ok := routes[o.Launch]; !ok || r == RouteNone {
+			return false
+		}
+	}
+	return true
+}
+
+// allExcluded is the RESTORE_BASELINE guard (SN10): at least one exclusion,
+// every listed exclusion has a positive route and every member launch is
+// listed, so no serving launch remains.
+func allExcluded(in Input) bool {
+	if len(in.Exclusions) == 0 {
+		return false
+	}
+	routes := map[record.Launch]Route{}
+	for _, x := range in.Exclusions {
+		if x.Route == RouteNone {
+			return false
+		}
+		routes[x.Launch] = x.Route
+	}
+	for _, o := range in.Origins {
+		if _, ok := routes[o.Launch]; !ok {
 			return false
 		}
 	}

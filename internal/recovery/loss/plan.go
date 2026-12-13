@@ -106,6 +106,19 @@ func Preview(in PreviewInput) (Plan, error) {
 	if rep.State != admin.EvidenceBlocked || offer == nil {
 		return Plan{}, errors.New("loss: the report offers no ACCEPT_LOSS")
 	}
+	p, err := basePlan(in, rep)
+	if err != nil {
+		return Plan{}, err
+	}
+	if err := previewOffer(&p, offer); err != nil {
+		return Plan{}, err
+	}
+	return finishPlan(p, rep)
+}
+
+// basePlan binds the report digest, the input's fields, and the report's
+// cluster, closure and predecessor authorities.
+func basePlan(in PreviewInput, rep admin.RecoveryEvidence) (Plan, error) {
 	p := Plan{Evidence: admin.RecoveryEvidenceDigest(in.Evidence), Transition: in.Transition, RegistryRevision: in.RegistryRevision,
 		PolicyRevision: in.PolicyRevision, EmergencyRevision: in.EmergencyRevision, Cuts: in.Cuts, Baselines: in.Baselines,
 		Uncertain: in.Uncertain, Preserve: in.Preserve, A: in.A, B: in.B, ObservedMaxSerial: in.ObservedMaxSerial}
@@ -117,12 +130,12 @@ func Preview(in PreviewInput) (Plan, error) {
 		h, errs = parseHash(a.Hash, errs)
 		p.Predecessors = append(p.Predecessors, h)
 	}
-	if err := errors.Join(errs...); err != nil {
-		return Plan{}, err
-	}
-	if err := previewOffer(&p, offer); err != nil {
-		return Plan{}, err
-	}
+	return p, errors.Join(errs...)
+}
+
+// finishPlan adds every former launch with its positive route and checks
+// that the plan encodes.
+func finishPlan(p Plan, rep admin.RecoveryEvidence) (Plan, error) {
 	if err := previewFormer(&p, rep); err != nil {
 		return Plan{}, err
 	}

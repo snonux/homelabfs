@@ -1652,10 +1652,12 @@ manifest with its coverage and pins.
 
 ## Snapshot scenarios S01 and S02 (SN08 step lists)
 
-Status: step lists only, task SN08, 2026-12-13, pre-zq3. *Decided 2026-12-13
-under the owner's delegation; the owner may override.* **Not implemented:**
-SN10 implements S01 (`simtest/trace_s01_test.go`) and SN11 implements S02
-(`simtest/trace_s02_test.go`), on the seed set `{1,2,3,5,8,13,21,34}`. The
+Status: step lists from task SN08, 2026-12-13, pre-zq3. *Decided 2026-12-13
+under the owner's delegation; the owner may override.* S01 is implemented by
+SN10 (task 315) in `internal/replication/simtest/trace_s01_test.go` on the
+seed set `{1,2,3,5,8,13,21,34}`; the deviations are listed under
+[S01 implementation notes](#s01-implementation-notes-sn10). SN11
+implements S02 (`simtest/trace_s02_test.go`). The
 protocol is the
 [barrier, hold and release addendum](Backup-policy.md#barrier-hold-and-release-protocol-sn08-addendum).
 This is simulator evidence only, not lab evidence for the S01 and S02
@@ -1717,6 +1719,31 @@ all three nodes.
    without an approval token refused. A repeated request with the same set
    and digest starts no second barrier; the same set with another digest is
    refused with `set-reused`.
+
+<a id="s01-implementation-notes-sn10"></a>
+**S01 implementation notes (SN10).** *Decided 2026-12-13 under the owner's
+delegation; the owner may override.* The simtest world admits D and E
+outside R, so the allowlist has 11 entries: the 9 above plus one `control`
+entry each for D and E (the SN09 coverage rule). K1 to K4 are written by
+origin D, because owner-origin writes have no origin runtime in that world.
+The journal tree of A, B and C holds an origin-source copy of every closure
+stream, appended from the world's durable frames. Kind 26 REPLACE is
+appended to the barrier log directly, because the `backup-release` operation
+does not exist yet. The restored C catches up by appending the current
+frames to its restored copies (identical bytes are idempotent, different
+bytes are refused), not through R15/R16 transport. The world's machines keep
+running; "stopped" is the validator's node state. The step 5 oracle checks
+kind 19 on new A and B, a view of K1 and K2 only, K3 and K4 excluded, old A's
+copy refused as a returning member (`loss.CheckReturning`), tag-1 identities
+barred and the preserved trees unchanged; it does not run `CheckHistory`. A
+further step 6 negative removes a stream from the restored journal; others
+cut a restored stream short of its cut, change the coordination export,
+alter the checkpoint object, give the `CUT` and `RELEASED` records another
+authority hash, and restore a forked history of the same streams whose
+frames are not the slot mapping's (review round 1). Step 7
+is not repeated: SN09's `internal/snapshot/barrier` `machine_test.go` and
+`crash_sim_test.go` cover the barrier deadlines, crashes, late acks and set
+reuse.
 
 ### S02: older coordination restore while the old members remain
 
