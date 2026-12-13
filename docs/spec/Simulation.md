@@ -1626,6 +1626,60 @@ Every refusal compares a snapshot of the registry record, both registry
 stores, the step store, coordination, the local store and the activator
 before and after the refused call.
 
+## Survivor restart scenario E02 (EM14)
+
+Status: implemented by task EM14 (`lr3` track of the emergency/membership
+split), 2026-12-13, pre-zq3, in `internal/emergency/local/e02_sim_test.go`
+and `review1_test.go`.
+Run it with `go test ./internal/emergency/local -run E02`. This is simulator
+evidence only, not lab evidence for the E02 row in
+[Emergency](Emergency.md#planned-validation-and-interruption-outcomes); EW1
+owns the lab run. The rules are in
+[Emergency, EM14 local-only journal](Emergency.md#local-only-commit-and-visibility).
+
+The world is one survivor 44 of members 44/55/66 with one closure 99 of
+volume 11: a journal disk and a separate control disk (both `vfs.Simulator`
+behind a step-counting fault wrapper), a 2.0 EMERGENCY_ACTIVE Control that
+cites one Selection, and the EM13 boot gate and Authorizer. A relaunch crashes
+both disks, publishes a higher Control revision naming the new launch and
+runs the boot gate.
+
+1. **Restart.** Two protected operations, one synced but unprotected and one
+   unsynced frame; after the relaunch the boot decision keeps generation 23
+   and designated node 44, both outcomes are replayed exactly, the unprotected
+   frames are reported uncertain and not completed, a frame of the old
+   incarnation is refused, and a third operation continues the chain.
+2. **Shorter stream, applied tree.** With an `applied/tree` file present, a
+   lost last proof, all frames lost, a lost Selection, a lost or corrupt
+   witness and the witness of a longer journal each refuse; the refused
+   restart writes nothing.
+3. **Boot binding.** Refuse, Normal and Barred decisions, the previous launch,
+   another Control than the decision's and another generation refuse.
+4. **Crash after each sync boundary.** A crash at every write, file sync,
+   directory sync, rename and witness step of an operation: the earlier
+   outcome is always replayed, a crash on the journal disk never leaves a
+   replayed second outcome, a crash during witness publication replays it,
+   and the journal completes a further operation after restart. Forty seeds
+   repeat acknowledged operations under random data and namespace loss.
+5. **Old peers.** 55 and 66 boot barred from the registry's current Control,
+   are refused as a rollback when they restore the pre-emergency Control
+   against their witness, cannot restart the journal even when old state
+   alone tells them "normal", and the survivor's Authorizer (emergency mode
+   from the same Control) pins them to the barred incarnation and denies
+   their `Data`, `Accepted`, `Receipt` and `Need` frames.
+
+6. **Restart rules** (review round 1). The restart file-syncs every accepted
+   frame and object itself, then the directories, and syncs no quarantined
+   file; a witness with the same count but another head, two frames at one
+   position and a second proof without a predecessor refuse; a proof durable
+   beyond the witness is replayed and the witness is durably raised. Outside
+   E02, activation over a journal disk that already holds files (the witness
+   lost) refuses and writes nothing.
+
+The ENOSPC rows (`TestENOSPCGatesWithoutSuccess`) inject ENOSPC at every
+storage step of one operation on either disk: no completion is returned and
+the journal stays gated.
+
 ## Placement scenarios M01 and F05 (EM18)
 
 Status: scenario definitions, task `o05` (EM18 of the emergency/membership
