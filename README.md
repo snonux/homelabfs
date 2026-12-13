@@ -33,6 +33,8 @@ harness in `internal/replication` and `internal/recovery` (R03–R09, R14–R16,
 R19). They are Go and sim tests only; nothing is wired into fsservice or the
 daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 
+- **X01 (2026-12-13):** `docs/spec/Normal-format.md` has a normal3 kind registry reserving 20–23 (lz3), 24–27 (or3), 28–29 (nr3 EM20) and 40–55 (8w3); `internal/retention/category_map.go` maps `retention.Category` to the E4 wire tags explicitly (spec and Go only).
+
 **Implemented and under test**
 
 - **Local single-node Go core**: shared filesystem types and lifetime primitives,

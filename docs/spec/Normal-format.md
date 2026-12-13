@@ -112,6 +112,57 @@ canonical authority payload. The authority hash in a slot is SHA-256 of that
 payload (excluding this object envelope). This definition avoids envelope and
 certificate hash cycles.
 
+### Kind registry (X01 addendum)
+
+Status: reservation only, task X01, 2026-12-13. *Decided 2026-12-13 under the
+owner's delegation; the owner may override.* The table above lists the 3.0
+kinds; later addenda added more. This registry is the single list of every
+`HFSNREC` record kind, used or reserved, so that parallel tasks allocate
+without colliding:
+
+| Tags | Status | Owner | Minor | Section |
+| ---: | --- | --- | ---: | --- |
+| 1–13 | in use | `ez3` (3.0 core) | 0 | table above |
+| 14–15 | in use | R17 (`LifetimeReport`, `LifetimeSeal`) | 1 | `record/normal_lifetime*.go` |
+| 16 | hole | RC01 reserved it; RC01 adds no promise kind | — | never reallocated |
+| 17–18 | in use | RC02/RC12 (`ForwardedReport`, `TransitionManifest`) | 1 | [Transition kinds](#transition-kinds-17-and-18-rc02-addendum) |
+| 19 | in use | RC04/RC17 (`LossRecovery`) | 2 | [Loss recovery](#loss-recovery-record-rc04-addendum) |
+| 20–23 | reserved | `lz3` preferred-owner placement (SN14) | next free | — |
+| 24–27 | reserved | `or3` snapshot barrier and restore (SN08) | next free | — |
+| 28–29 | reserved | `nr3` joint placement transition (EM20) | next free | — |
+| 30–31 | unassigned | — | — | — |
+| 32–33 | in use | RC05/RC18 (`SourceRelease`, `ReplicaPolicy`) | 2 | [Release, anchor, policy](#release-anchor-policy-and-staging-rc05-addendum) |
+| 34–39 | unassigned | — | — | — |
+| 40–55 | reserved | `8w3` cross-volume transactions (SN20) | next free | — |
+| 56–65535 | unassigned | — | — | — |
+
+Rules:
+
+- An owner allocates only inside its own range. A task that needs more
+  numbers extends this table in its own change with an unassigned range; it
+  never takes a neighbour's range or a hole.
+- A reserved or unassigned tag fails validation as an unknown kind until its
+  owner defines it, as the RC04 numbering rule requires. `NormalRef.Kind`
+  (today `enum=1:33`) widens when a kind above 33 lands; the codec's kind
+  iteration keeps skipping holes.
+- The minor is not fixed here: each owner takes the next free minor when its
+  codec lands, and kinds landing in one release may share it.
+- Emergency 2.0 keeps its own `HFS2OBJ` numbering and needs no range here.
+  `HFSNCTL` control kinds (1–10 in use, 32–33 assigned) and `HFSNOBJ` object kinds
+  (1–2 in use) are separate number spaces and are not reserved by this table.
+- The legacy v1 transaction records of `internal/transactions` live in the
+  v1.0 envelope; the 8w3 range here is a separate normal3 allocation.
+
+**Retention categories on the wire.** `retention.Category` is a local
+enumeration whose numbers differ from the E4 tags of
+[Checkpoints](Checkpoints.md#e4-all-origin-retention-grant-categories) and
+`CategoryFloor`. The explicit map is `internal/retention/category_map.go`:
+each E4 tag 1–11 decodes to exactly one category and encodes back; the local
+`Transfer` folds one way into `CATCHUP` and `PITR` into `BACKUP` (both named
+in those floor sources); `Inventory` and `Window` qualify the stream and have
+no tag; unknown tags and categories are refused. Code never casts one
+numbering to the other.
+
 ## Order, origin durability and protection
 
 Authority records complete admitted S separately from per-volume placement R,
