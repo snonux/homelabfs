@@ -1352,3 +1352,98 @@ every `UNSUPPORTED_VERSION`, `FOREIGN` or `CORRUPT` record names the surface,
 path (or peer and family) and found version, and is made by the node that
 read the bytes; a `REFUSED` record names only the peer and family; and no node ever
 holds a session whose family differs from the unit it serves.
+
+## Placement scenarios M01 and F05 (EM18)
+
+Status: scenario definitions, task `o05` (EM18 of the emergency/membership
+split, nr3 strand), 2026-12-13, pre-zq3. **Not implemented**: EM21 implements
+them in `internal/recovery/placement` and
+`internal/replication/simtest/trace_placement_test.go`, after the EM19 model
+and the EM20 record. The rules they check are
+[Takeover "Joint node and replica-set admission"](Takeover.md#joint-node-and-replica-set-admission-nr3).
+Simulator scenarios only: passing them is no lab evidence for the M01 or F05
+[integration rows](../Integration-tests.md#integration-test-matrix), and the
+lab profiles stay unexecuted while no fourth-node fixture exists. Decided
+2026-12-13 under the owner's delegation; the owner may override.
+
+**Common setup.** Four `sim.Node`s on the seeded bus with crashable disks:
+N0 = A (sequencer), N1 = B (owner partner), N2 = C (in R, also a writing
+origin) and N3 = D, the **fourth node**, registered `pending`. Initially
+S = R(V) = {A, B, C}. The workload mixes owner-origin writes at A, remote
+writes from C and, once D is admitted, remote writes from D, with owner reads
+at A. Each run covers at least 8 seeds, records one `ConcurrentTrace` and
+keeps a failing seed's trace and disks. The two-volume runs add volume V2 in
+the same closure with R(V2) = {A, B, C}.
+
+**Oracle at every run.** `CheckConcurrentHistory` passes on the whole trace and
+every acknowledged write appears exactly once. Per closure, at most one
+controller attempt is live at any step, and coordination holds exactly one
+activated authority per epoch: no grant, receipt or read is ever accepted
+under two configurations. Every installed pair is in the installed R of every
+closure member. D serves no read and is no recovery source before `I4`
+commits; C's replica copy of V never serves a read. Every origin stream the selected
+cut references (C's included, after C leaves R) stays bound in the installed
+manifest with its coverage and pins.
+
+### M01: admit D, move one replica, crash during catch-up and the switch
+
+1. **Admission.** D pending: its origin frames, catch-up requests and pair
+   proposals are refused. The admit profile installs S' = S ∪ {D}; D then
+   commits a remote write (D durable plus A RAM) and its reads route to A.
+   D is still refused as replica, A', B' and recovery source.
+2. **Move.** Plan C→D for V. Catch-up from a pinned closure checkpoint at c0
+   plus the suffix, while all three origins keep writing. After `SERVING`,
+   R(V) = {A, B, D}; D's durable copy equals the selected cut through b plus
+   every later slot; C's replica-role receipts are refused by authority
+   mismatch; C's V bytes stay pinned until protected release; C's later
+   remote writes still commit.
+3. **Crash points.** One run per row of the Takeover crash table: D crashes
+   mid catch-up (resume, or restart in its new incarnation); the sender
+   crashes (resume from the pin); A crashes during catch-up (the attempt ends;
+   the crash path selects A'/B' from {B, C} with R(V) unchanged); D restarts
+   after readiness (readiness voided, re-verified); D is lost for good
+   after `I6` (A stays quiesced; a superseding re-install attempt with R and
+   S unchanged, naming the stuck attempt in `Supersedes` and sending `I8`
+   and `I3` to A and B only, is admitted despite the live attempt and
+   reopens grants only at its own `V1`); A crashes
+   after `I8` and after `I3` at some nodes, before `I4` (old activation; the
+   crash path supersedes and selects from the old R; the unactivated
+   installed authority grants nothing); a node of S' does not answer `I3`
+   (`WAITING(install)`, no activation); the `I4` outcome is lost (a
+   linearizable read decides); A crashes after `I4` and before `V1` (crash
+   recovery takes the new activation; A'/B' from {B, D}). Every controller
+   failpoint of every step in the profile resumes to the same activated
+   authority and installed bytes as an uncrashed run.
+4. **Two-volume closure.** Move C→D for V only: D is in R(V), not R(V2), and
+   is refused as A' or B' and as a kz3 handoff target. A second move for V2
+   makes D eligible.
+5. **Negatives**, each with no reservation, allocation or install: X = A;
+   X = B; D pending; D already in R(V); a plan that grows R(V); a stale
+   authority hash or registry revision; activation with D's copy unsynced
+   (crash of the copy store, then readiness and `I4` are never reached); an empty D counted as
+   a recovered replica; a manifest that drops C's origin stream (refused by
+   the closure checkpoint rule E6).
+
+### F05: races on the closure reservation with the fourth node
+
+1. **Placement versus partner replacement.** B is lost during D's catch-up:
+   the `PARTNER` attempt takes priority, the placement attempt ends before
+   `I6`, B' is C (from the old R), and D is never named. Variant: B is lost
+   after `I6`; the `PARTNER` attempt reserves above the placement
+   reservation, supersedes it, adopts A's `quiesce` gate and reopens grants
+   at its own `V1`.
+   The old plan is then refused (stale authority hash); a fresh plan
+   succeeds.
+2. **Placement versus promotion.** A crashes after `I8` and before `I4`: the
+   crash path supersedes the placement attempt with a higher promise and
+   activates from the old R.
+3. **Two placement plans** for the same closure (C→D for V and for V2, or two
+   operators): exactly one reserves; the other is refused, never merged.
+4. **Admission versus placement.** A plan naming D while D's admission attempt
+   is live is refused; after admission it is accepted.
+5. **Placement versus workload relocation.** A kz3 handoff request during the
+   move is refused while the placement attempt is live; a handoff to D after the
+   one-volume move of item M01.4 is refused.
+6. **No arbitrary pair.** A and B unreachable, C and D reachable: no pair
+   forms from {C, D} and the closure waits; this holds both before and after
+   D is in R(V).

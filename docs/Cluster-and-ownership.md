@@ -17,8 +17,8 @@ across membership changes. Activation needs sealed source/choice reports or
 equivalent verified complete durable coverage and issued-grant frontier proof,
 plus positive exclusion of old origin/read-cache rights. Two arbitrary members,
 or two placement replicas, cannot prove it. A fourth empty node cannot substitute
-for recovered history. Joint/overlapping placement transitions remain a separate
-unimplemented requirement and must preserve all outside-origin obligations.
+for recovered history. Joint/overlapping placement transitions are specified in [Takeover](spec/Takeover.md#joint-node-and-replica-set-admission-nr3) (nr3, unimplemented)
+and must preserve all outside-origin obligations.
 
 Keep coordination membership independent too: adding a fourth storage node need not add a fourth etcd voter. The recommended initial coordination deployment remains three members; any later quorum changes require their own managed transition.
 
