@@ -3262,6 +3262,8 @@ allowlist digest before any enrollment; arbitrary strings or an unknown UUID
 must fail closed. The journal FENCE schema already carries this binding through
 `mechanism` and `attestation`; no journal byte-format change is implied here.
 The completed-at field never replaces current proof of restart inhibition.
+The UUID, codec and verifier versions and the allowlist format are pinned in
+[Pinned fence artefact formats](#pinned-fence-artefact-formats-sn18).
 
 Enrollment preflight must inspect actual state, not trust
 [f3-manifest.tsv](../lab/f3-manifest.tsv), whose preparation status is historical.
@@ -3277,6 +3279,130 @@ They must never run together. Existing clean-stop lifecycle rules still apply.
 Lab replication receivers on f2 are not fence targets or bootable replacements;
 read [Lab replication](../Lab-replication.md) before any separately authorized
 recovery. A replicated old guard/VM snapshot cannot restore authority.
+
+### Pinned fence artefact formats (SN18)
+
+Decided 2026-12-13 under the owner's delegation; the owner may override. This
+pins the `lv3` prerequisites above. It grants no installation, credential,
+enrollment or VM action. `internal/fencebroker/codec` implements the codecs and
+the verifier; the broker machine and executor are separate work (SN19, W9).
+
+**Mechanism.** `native-vm-stop-v1` has mechanism UUID
+`31562d83-ba9a-477d-9c71-404bc8fa4b76`. The journal FENCE `mechanism` field
+must carry exactly this UUID; any other UUID, including zero, fails closed. The
+policy digest bound by requests, Plan `policy_sha256` and LaunchEvidence
+`policy_sha256` is SHA-256 of the exact bytes
+`blob("native-vm-stop-v1") || mechanism:uuid || total_ms:u32 (=120000) ||
+rpc_ms:u32 (=10000) || attempts:u8 (=3)`, so a changed bound is a changed
+policy. Byte conventions (big endian, `blob`, `array<T>`, strict set order,
+exact consumption, nonzero required UUIDs) are those of
+[Journal format](Journal-format.md#byte-conventions-and-limits); CRC32C is its
+Castagnoli function.
+
+**Envelope.** Every fence artefact uses one envelope:
+
+```text
+FenceArtifact = magic:bytes[8] (=ASCII HFSFNC1 then NUL) || major:u16 ||
+                minor:u16 || kind:u8 || form:u8 || reserved:u16 (=0) ||
+                mechanism:uuid || payload_length:u32 || payload || crc32c:u32
+```
+
+The CRC covers the 36-byte prefix and the payload. Total length is at most
+1,048,576 bytes. The accepted `(kind, major, minor, form)` tuples are exactly:
+request `(1,1,0,1)` and `(1,2,0,2)`, attestation body `(2,1,0,1)` and
+`(2,2,0,2)`, allowlist `(3,1,0,0)`. Any other tuple, magic, reserved value or
+mechanism fails closed. Form 1 is the flat normal authority form
+(LaunchEvidence coverage_form=1, request 1.0, verifier_version=1); form 2 is the
+emergency form of [Emergency format](Emergency-format.md) (coverage_form=2,
+request 2.0, verifier_version=2). The verifier version equals the major version.
+
+**Request.** The payload is
+`run:uuid || policy_sha256:bytes[32] || allowlist_sha256:bytes[32] ||
+recovery:uuid || target:Target || binding:<form> ||
+serving_generations:array<uuid> || views:array<uuid> || nonce:bytes[32] ||
+authorization:Artifact`, with `Target = vm:uuid || launch:NodeLaunch`.
+
+- Form 1 binding: `plan_sha256:bytes[32] || predecessors:array<Authority> ||
+  successors:array<Authority>`. Both vectors hold 1..64 entries sorted uniquely
+  by volume and name the same volume set.
+- Form 2 binding: `plan:ObjectRef (kind 2) ||
+  fence_predecessors:array<PredecessorAuthority> ||
+  successor_refs:array<ProspectiveRef> || descriptors:array<blob>`. Each list
+  holds 1..64 entries; `descriptors` is positional, one per successor ref, and
+  `SHA-256(descriptors[i])` must equal `successor_refs[i].descriptor_sha256`.
+  A descriptor's first byte is its SuccessorDescriptor tag; tag 1 must decode as
+  exactly one Authority, tag 2 is at most 65,536 bytes and is compared byte for
+  byte with the descriptor resolved from the Plan by the emergency codec.
+
+`Authority`, `Artifact` and `NodeLaunch` are the Journal format and Emergency
+format schemas; `ObjectRef`, `PredecessorAuthority` and `ProspectiveRef` are
+the Emergency format schemas. Serving generations hold 1..4096 and views
+0..4096 entries, each sorted and nonzero. The nonce is not all zero. The
+authorization Artifact has kind 6.
+
+**Attestation.** The body payload is
+`request:blob || observation:Observation || guard:GuardBinding ||
+host_boot:uuid || broker_boot:uuid || ordinal:u64 || requested:Time ||
+stopped:Time || observed:Time` with
+`Observation = exit:u8 (=1 supervised launch reaped) || no_domain:u8 (=1) ||
+no_replacement:u8 (=1)` and
+`GuardBinding = guard:uuid || revision:u64 || guard_sha256:bytes[32]`.
+The embedded request is the exact request artefact. Its version and form equal
+the body's, so a form-2 request cannot appear in a form-1 attestation. Revision
+and ordinal are at least 1. The broker never signs a body without positive
+completion: anything short of it is UNKNOWN and produces no attestation. Times
+are diagnostic only.
+
+The signed artefact is
+`SignedAttestation = body:FenceArtifact (kind 2) || key_id:bytes[32] ||
+signature:bytes[64]`. The key id is SHA-256 of the 32-byte Ed25519 public key.
+The signature is Ed25519 over the ASCII bytes
+`HFS native-vm-stop-v1 attestation` followed by NUL, then the exact body bytes.
+The FENCE record's attestation Artifact (kind 5) hashes the complete signed bytes.
+
+**Allowlist.** The allowlist is the root-owned broker file `allowlist.bin`, a
+kind-3 artefact with payload
+`host_key_sha256:bytes[32] || datastore:blob (="hfslab") ||
+root:blob (="zroot/bhyve/homelabfs-lab") || attestation_key:bytes[32] ||
+targets:array<EnrolledTarget>`, where
+`EnrolledTarget = name:blob || vm:uuid || node:uuid || cluster:uuid ||
+config_path:blob || config_sha256:bytes[32] || datasets:array<u64> ||
+disks:array<bytes[32]>`. It holds 1..3 targets sorted uniquely by name, and each
+name is `hfs-test0`, `hfs-test1` or `hfs-test2`. VM and node UUIDs are unique,
+every target has the same cluster, and the config path is absolute, at most 1,024
+bytes, without NUL or empty, `.` or `..` components. Datasets hold 1..64 nonzero
+sorted GUIDs and disks hold 1..16 sorted identity hashes. The allowlist digest is
+SHA-256 of the exact file bytes; it pins the attestation public key with the
+targets.
+
+**Verifier.** The form-1 or form-2 verifier is pinned to one run, recovery,
+plan, form and allowlist digest. It checks, in this order: the stored bytes hash
+to the FENCE attestation reference; the envelope (mechanism UUID, version, form,
+CRC); the key id against the allowlist key; the Ed25519 signature; the payload;
+the embedded request's run, recovery, plan, policy and allowlist digests; that
+the target VM and node are enrolled; that the attested launch is the domain's
+exact launch and the signed views enclose every claimed view; and current guard
+continuity through the broker's guard state. Any failure refuses the
+attestation, and with it the close.
+
+**Broker durable store.** The store lives on f3 host-local storage outside VM
+disks, HomelabFS mounts and the guest bridge, under `/var/db/homelabfs-fence`,
+root-owned with mode 0700:
+
+| Path | Content |
+|---|---|
+| `allowlist.bin` | the allowlist, read-only, digest pinned by the plan |
+| `key/attest.ed25519` | attestation private key, mode 0400; never copied to guests or replicas |
+| `ops/<request sha256 hex>/request.bin` | exact accepted request; an identical request resumes, a different request for the same target with an open operation is refused |
+| `ops/<request sha256 hex>/state` | operation step and attempt count |
+| `guard/<vm uuid>` | restart-inhibition tombstone; its SHA-256 and revision are the attested GuardBinding |
+| `attest/<sha256 hex>.bin` | exact signed attestations |
+| `ordinal` | monotonic action ordinal |
+
+Every write goes to a temporary file, which is fsynced and renamed, and then
+the directory is fsynced. The tombstone is durable before any stop is signalled.
+A missing guard file is a manual incident, never a fresh start. SN19 defines the
+state and tombstone record bytes.
 
 ### Profiles and reserved decisions
 
