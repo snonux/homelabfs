@@ -76,6 +76,47 @@ func TestEmergencyHoldRefusesRunAgain(t *testing.T) {
 	w.noEffectsAfterL2()
 }
 
+// Review yz4 round 2: an emergency that starts and ends between two
+// rechecks (Member false again, Revision moved) must still hold the step:
+// (a) while the controller is down after L2, (b) during L3 with no crash.
+func TestR08EmergencyExitBetweenRechecksHolds(t *testing.T) {
+	t.Run("a: register and end while down after L2", func(t *testing.T) {
+		w := newR08(t)
+		w.offer()
+		plan := w.plan(1, 0)
+		approval := w.approve(plan)
+		w.store.Crash = func(e Entry) bool { return e.Step == L2Reserved && e.Complete }
+		if r := w.cmd.Handle(ctx, operator, w.request(admin.OpAcceptLoss, plan, approval, "")); r.Error == "" {
+			t.Fatal("crash expected")
+		}
+		w.store.Crash = nil
+		w.emergency.Register()
+		w.emergency.End()
+		r := w.cmd.Handle(ctx, operator, w.request(admin.OpLossResume, plan, approval, ""))
+		if r.Result == nil || r.Result.Serving || r.Result.Hold != HoldEmergencyActive {
+			t.Fatalf("resume after an emergency came and went: %+v %s", r.Result, r.Error)
+		}
+		w.noEffectsAfterL2()
+	})
+	t.Run("b: register and end during L3", func(t *testing.T) {
+		w := newR08(t)
+		w.offer()
+		plan := w.plan(1, 0)
+		approval := w.approve(plan)
+		w.store.Crash = func(e Entry) bool {
+			if e.Step == L3Preserved && !e.Complete {
+				w.emergency.Register()
+				w.emergency.End()
+			}
+			return false
+		}
+		r := w.cmd.Handle(ctx, operator, w.request(admin.OpAcceptLoss, plan, approval, ""))
+		if r.Result == nil || r.Result.Serving || r.Result.Hold != HoldEmergencyActive {
+			t.Fatalf("accept-loss across an emergency during L3: %+v %s", r.Result, r.Error)
+		}
+	})
+}
+
 // After L1 a resume still verifies its approval token: against the plan and
 // against the digest stored at L1. Junk bytes, or a fresh approval of the
 // same plan, are rejected and nothing after the reached step happens.

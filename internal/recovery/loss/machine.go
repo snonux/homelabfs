@@ -219,13 +219,16 @@ func (m *Machine) approve(ctx context.Context) error {
 // emergencyRecheck runs before each of L3..L7 (and so right after L2's
 // transaction). An unreadable registry waits; an emergency intent,
 // activation or exit for a member holds the closure at this step with the
-// reservation and loss_hold kept.
+// reservation and loss_hold kept. An exit clears Member but moves the
+// emergency revision, so a revision other than the plan's (L1 required
+// equality and L2 does not move the emergency registry) also holds: an
+// emergency that started and ended between two rechecks is still seen.
 func (m *Machine) emergencyRecheck(ctx context.Context) (Hold, error) {
 	em, err := m.fx.Emergency.Observe(ctx, m.plan.Closure)
 	switch {
 	case err != nil:
 		return HoldEmergencyUnread, nil
-	case em.Member:
+	case em.Member, em.Revision != m.plan.EmergencyRevision:
 		return HoldEmergencyActive, nil
 	}
 	return HoldNone, nil
