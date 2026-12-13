@@ -30,6 +30,8 @@ func (v VolumeBudget) Validate() error {
 // Charge adds n nonzero bytes to used and returns the new total. It fails
 // with ErrStopWrites once the total would pass stop_at; the reserve above
 // stop_at stays available only to recovery work outside this charge path.
+// Precondition: v passed Validate (Budget.Validate checks every entry).
+// Charge checks only stop_at, which a valid entry keeps within the ceiling.
 func (v VolumeBudget) Charge(used, n uint64) (uint64, error) {
 	if n == 0 {
 		return used, fmt.Errorf("%w: zero-byte charge", ErrValue)
@@ -100,16 +102,27 @@ func (b Budget) Validate() error {
 	return nil
 }
 
-// CheckScope requires exactly one per-volume entry for each volume of the
-// scope's closures. Deliberately unavailable volumes are not charged and
-// must have no entry.
+// CheckScope requires exactly one per-volume entry for every scope volume:
+// each closure volume and each deliberately unavailable volume. An
+// unavailable volume admits no writes, so its entry has a zero ceiling
+// (and therefore zero stop_at and reserve). s must be a validated Scope.
 func (b Budget) CheckScope(s Scope) error {
-	want := s.Volumes()
-	if len(b.PerVolume) != len(want) {
-		return fmt.Errorf("%w: %d per-volume budgets for %d scope volumes", ErrBudget, len(b.PerVolume), len(want))
+	unavailable := make(map[UUID]bool, len(s.Unavailable))
+	for _, v := range s.Unavailable {
+		unavailable[v] = true
+	}
+	closure := s.Volumes()
+	if len(b.PerVolume) != len(closure)+len(unavailable) {
+		return fmt.Errorf("%w: %d per-volume budgets for %d scope volumes",
+			ErrBudget, len(b.PerVolume), len(closure)+len(unavailable))
 	}
 	for _, v := range b.PerVolume {
-		if !want[v.Volume] {
+		switch {
+		case closure[v.Volume]:
+		case unavailable[v.Volume] && v.Ceiling == 0:
+		case unavailable[v.Volume]:
+			return fmt.Errorf("%w: unavailable volume %x has ceiling %d", ErrBudget, v.Volume, v.Ceiling)
+		default:
 			return fmt.Errorf("%w: budget for non-scope volume %x", ErrBudget, v.Volume)
 		}
 	}

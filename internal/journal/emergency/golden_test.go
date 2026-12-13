@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"hash/crc32"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -42,8 +44,8 @@ func golden(t *testing.T, name string) []byte {
 	return b
 }
 
-// TestGoldenManifest pins every committed vector's length and digest: the
-// 25 normative generator vectors (Emergency-format.md l.1226-1250) and the
+// TestGoldenManifest checks every committed fixture against manifest.json:
+// the 25 generator vectors and the
 // two Approval fixtures.
 func TestGoldenManifest(t *testing.T) {
 	manifest := loadManifest(t)
@@ -57,10 +59,31 @@ func TestGoldenManifest(t *testing.T) {
 			t.Errorf("%s: fixture bytes do not match manifest", name)
 		}
 	}
-	// Spot-check against the spec table itself, not only the manifest.
-	if loadManifest(t)["emergency_object"].SHA256 !=
-		"d3e0c5b50af57b0713658c1bd2a1aaee8ac432c54c17c00398318aac4fb1b672" {
-		t.Fatal("emergency_object digest differs from Emergency-format.md l.1227")
+}
+
+// specTableRow matches one row of the pinned vector table in
+// Emergency-format.md (l.1226-1250): | `name` | bytes | `sha256` |.
+var specTableRow = regexp.MustCompile("(?m)^\\| `([a-z0-9_]+)` \\| ([0-9]+) \\| `([0-9a-f]{64})` \\|$")
+
+// TestGoldenSpecTable checks every generator fixture against the spec's own
+// pinned table, independent of manifest.json, so editing a fixture and the
+// manifest together cannot pass.
+func TestGoldenSpecTable(t *testing.T) {
+	spec, err := os.ReadFile("../../../docs/spec/Emergency-format.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := specTableRow.FindAllStringSubmatch(string(spec), -1)
+	if len(rows) != 25 {
+		t.Fatalf("spec table has %d vector rows, want 25", len(rows))
+	}
+	for _, row := range rows {
+		want, _ := strconv.Atoi(row[2])
+		b := golden(t, row[1])
+		sum := sha256.Sum256(b)
+		if len(b) != want || hex.EncodeToString(sum[:]) != row[3] {
+			t.Errorf("%s: fixture differs from the spec table", row[1])
+		}
 	}
 }
 

@@ -266,18 +266,39 @@ func TestBudgetNegatives(t *testing.T) {
 }
 
 func TestBudgetCoversScope(t *testing.T) {
-	b := goodBudget()
-	scope := Scope{Closures: []ClosureKey{goodClosure(8, 1, 2)}, Unavailable: []UUID{fill(3)}}
-	if err := b.CheckScope(scope); err != nil {
-		t.Fatal(err)
+	withEntry := func(v VolumeBudget) Budget {
+		b := goodBudget()
+		b.PerVolume = append(append([]VolumeBudget(nil), b.PerVolume...), v)
+		return b
 	}
-	missing := Scope{Closures: []ClosureKey{goodClosure(8, 1, 2, 5)}}
-	if err := b.CheckScope(missing); !errors.Is(err, ErrBudget) {
-		t.Fatalf("missing scope volume: %v", err)
+	closures := []ClosureKey{goodClosure(8, 1, 2)}
+	cases := []struct {
+		name  string
+		b     Budget
+		scope Scope
+		ok    bool
+	}{
+		{"closure volumes", goodBudget(), Scope{Closures: closures}, true},
+		{"unavailable with zero entry", withEntry(VolumeBudget{Volume: fill(3)}),
+			Scope{Closures: closures, Unavailable: []UUID{fill(3)}}, true},
+		{"unavailable without entry", goodBudget(),
+			Scope{Closures: closures, Unavailable: []UUID{fill(3)}}, false},
+		{"unavailable with nonzero ceiling", goodBudget(),
+			Scope{Closures: []ClosureKey{goodClosure(8, 1)}, Unavailable: []UUID{fill(2)}}, false},
+		{"missing closure volume", goodBudget(),
+			Scope{Closures: []ClosureKey{goodClosure(8, 1, 2, 5)}}, false},
+		// Same entry count, wrong volume: scope {1,5}, budget {1,2}.
+		{"wrong volume same count", goodBudget(),
+			Scope{Closures: []ClosureKey{goodClosure(8, 1, 5)}}, false},
 	}
-	extra := Scope{Closures: []ClosureKey{goodClosure(8, 1)}, Unavailable: []UUID{fill(2)}}
-	if err := b.CheckScope(extra); !errors.Is(err, ErrBudget) {
-		t.Fatalf("budget for an unavailable volume: %v", err)
+	for _, c := range cases {
+		err := c.b.CheckScope(c.scope)
+		if c.ok && err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if !c.ok && !errors.Is(err, ErrBudget) {
+			t.Errorf("%s: got %v, want ErrBudget", c.name, err)
+		}
 	}
 }
 
@@ -324,7 +345,7 @@ func TestPrimitiveRoundTrip(t *testing.T) {
 	if !bytes.Equal(w.b, w2.b) {
 		t.Fatal("primitive round trip changed bytes")
 	}
-	// A count that cannot fit the remaining bytes fails before allocation.
+	// A count that cannot fit the remaining bytes fails as truncated.
 	huge := []byte{0x00, 0x00, 0x00, MaxClosures}
 	r = &reader{b: huge}
 	r.scope()
@@ -335,6 +356,21 @@ func TestPrimitiveRoundTrip(t *testing.T) {
 	r.files()
 	if !errors.Is(r.err, ErrBound) {
 		t.Fatalf("count over cap: %v", r.err)
+	}
+}
+
+// TestCountRefusesBeforeAllocation pins that an in-cap count larger than
+// the remaining input fails without allocating the element slice.
+func TestCountRefusesBeforeAllocation(t *testing.T) {
+	short := []byte{0x00, 0x00, 0x10, 0x00} // 4096 files, no element bytes
+	allocs := testing.AllocsPerRun(20, func() {
+		r := reader{b: short}
+		if r.files() != nil || !errors.Is(r.err, ErrTruncated) {
+			panic("short file array accepted")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("%v allocations before refusing a short array", allocs)
 	}
 }
 

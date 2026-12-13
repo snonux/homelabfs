@@ -1283,15 +1283,40 @@ per-action/per-window approval requirements remain unchanged.
 ## EM02 primitive decisions
 
 Decided 2026-12-13 under the owner's delegation; the owner may override.
-Implemented in `internal/journal/emergency`. A ClosureKey has 1..64 volumes.
-A Scope names each closure UUID once (one version), each volume in at most one of its closures, and at most 64 closures.
-"All charges/reserves fit total_bytes" means the checked sum of every
-per-volume ceiling plus reserve, queue, graph, archive and staging bytes is at
-most total_bytes. per_volume is nonempty and has exactly one entry per closure
-volume of the Plan scope. Deliberately unavailable volumes are not charged and
-have no entry. graph_bytes is at most the 64 MiB graph cap. A volume charge
-past stop_at stops writes; a zero ceiling admits no bytes. An ObjectRef set
-entry with the same `(kind,sha256)` key but another length is corruption.
-Approval (kind 5) requires not_before strictly before not_after and
-audit_ordinal starting at 1. The codec checks shape only; signature, key,
-approver privilege and clock checks belong to the approval consumer.
+Implemented in `internal/journal/emergency`. Each decision lists the options
+considered and the reason for the choice.
+
+1. **ClosureKey size.** A ClosureKey has 1..64 volumes. The 64 cap is the
+   closure cap above; an empty closure selects nothing and is rejected.
+2. **One version per closure in a Scope.** Options: (a) each closure UUID
+   at most once; (b) several versions of one closure in one Scope. Chosen
+   (a). A Plan acts on one membership snapshot per closure; two versions in
+   one Scope leave open which membership governs admission and budget, and
+   a version change is a new Plan. A volume also belongs to at most one
+   closure of a Scope, and a Scope has at most 64 closures.
+3. **Budget entries for unavailable volumes.** Options: (a) entries only
+   for closure volumes; (b) exactly one entry for every scope volume,
+   closure and unavailable alike, with a zero ceiling for an unavailable
+   volume; (c) entries for unavailable volumes with any ceiling. Chosen
+   (b). It follows "Budget arrays cover every scope volume" (l.388)
+   literally, since Scope includes `unavailable`. A deliberately unavailable
+   volume admits no writes, and "zero never means unlimited" makes the zero
+   ceiling an explicit refusal rather than a missing entry. (c) would let a
+   Plan budget writes to a volume it marks unavailable.
+4. **What must fit total_bytes.** "All charges/reserves fit total_bytes"
+   means the checked sum of every per-volume `ceiling` plus the global
+   `reserve_bytes`, `queue_bytes`, `graph_bytes`, `archive_bytes` and
+   `staging_bytes` is at most `total_bytes`. Each per-volume `reserve` is
+   already inside its ceiling and is not added again. per_volume is
+   nonempty, and `graph_bytes` is at most the 64 MiB graph cap.
+5. **Volume charges.** A charge that would pass `stop_at` stops writes; a
+   zero ceiling admits no bytes. The charge helper assumes a validated
+   entry.
+6. **ObjectRef sets.** An entry with the same `(kind,sha256)` key but a
+   different length is corruption, following "unequal bytes at one key are
+   corruption" (l.41-42).
+7. **Approval (kind 5).** `not_before` is strictly before `not_after` (an
+   empty window approves nothing) and `audit_ordinal` starts at 1, like
+   the RegistryFrontier ordinal (l.653-654). The codec checks shape only;
+   signature, key, approver privilege and clock checks belong to the
+   approval consumer.
