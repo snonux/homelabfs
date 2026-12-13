@@ -1803,6 +1803,10 @@ in the same new lineage. It never returns to the old generation.
   emergency intent. Activation of either flow still needs its own separate
   approval. `rw3` owns any later composition that imports one lineage's
   sources into the other.
+  Update (EM11, 2026-12-13): the emergency-side check is specified by
+  Emergency-format D9 and "EM11 registry decisions" and implemented in
+  `internal/emergency/registry` (preview and every new-transition CAS refuse
+  on a scope `loss_hold`); it is no longer open in the simulation layer.
 
 ### Generation-scoped request identity
 

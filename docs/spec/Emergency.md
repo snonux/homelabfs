@@ -115,7 +115,10 @@ emergency authority. The etcd emergency `Policy` (Coordination format 1: mode,
 generation, serving node, recovery peers) is a mirror that the apply workflow
 writes by compare-and-swap only after the registry's INTENT CAS and before
 EXCLUDING (Emergency-format D9 source 1); the registry refuses INTENT ->
-EXCLUDING until a linearizable read shows that mirror. When the two disagree,
+EXCLUDING until a linearizable read shows an emergency-mode policy, and for a
+2.1 plan observed linearizably only at a modification revision above the
+observed one (so a superseded attempt's mirror does not count). When the two
+disagree,
 denial wins and only the registry grants: registry emergency with etcd normal
 keeps every emergency restriction (a node consults its local emergency state
 first); etcd emergency with the registry ENROLLED or EXIT_COMMITTED grants no

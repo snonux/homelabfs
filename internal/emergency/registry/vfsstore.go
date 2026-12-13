@@ -37,9 +37,10 @@ func notFound(err error) error {
 }
 
 // CreateObject implements Store: exclusive create, write, file sync, close
-// and parent sync. An existing name with other bytes is the residue of an
-// unsynced create (a synced content-addressed object cannot differ), so it
-// is unlinked, the parent synced and the create repeated once.
+// and parent sync. An existing name whose bytes were read and differ is the
+// residue of an unsynced create (a synced content-addressed object cannot
+// differ), so it is unlinked, the parent synced and the create repeated
+// once. Any read error is returned unchanged and nothing is unlinked.
 func (s *VFSStore) CreateObject(ctx context.Context, ref em.ObjectRef, b []byte) error {
 	if !matches(ref, b) {
 		return fmt.Errorf("%w: bytes do not match ref", ErrCorrupt)
@@ -56,7 +57,11 @@ func (s *VFSStore) CreateObject(ctx context.Context, ref em.ObjectRef, b []byte)
 			}
 			return s.fs.SyncDir(ctx, objectsDir)
 		}
-		if got, rerr := s.readFile(ctx, name); rerr == nil && matches(ref, got) {
+		got, rerr := s.readFile(ctx, name)
+		if rerr != nil {
+			return rerr // never unlink what could not be read: it may be durable
+		}
+		if matches(ref, got) {
 			return s.fs.SyncDir(ctx, objectsDir)
 		}
 		if err := s.fs.Unlink(ctx, name); err != nil {

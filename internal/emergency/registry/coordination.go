@@ -21,8 +21,9 @@ type PolicyReader interface {
 
 // HoldReader lists every loss_hold{closure, transition} the coordination
 // policy holds. internal/coord does not store loss_hold yet (W2), so the
-// holds come through this interface; recovery/loss.MemRegistry's holds are
-// the simulation source.
+// holds come through this interface. No adapter exists yet:
+// recovery/loss.MemRegistry answers only per closure (Hold), and the tests
+// supply the list directly.
 type HoldReader interface {
 	LossHolds(ctx context.Context) ([]em.LossHold, error)
 }
@@ -116,9 +117,11 @@ func (r *Registry) checkCoordination(ctx context.Context, plan em.Plan, closures
 }
 
 // checkMirror gates INTENT -> EXCLUDING (D9 source 1, kept by G5): a
-// linearizable read must show the emergency policy installed and no
-// loss_hold on a scope closure; a 2.1 plan observed linearizably needs a
-// linearizable read here too.
+// linearizable read must show an emergency-mode policy and no loss_hold on
+// a scope closure. A 2.1 plan observed linearizably needs a linearizable
+// read whose modification revision is above the observed one, so a stale
+// emergency policy (a superseded attempt's) does not count as this
+// generation's mirror CAS. A 2.0 plan has no observation to compare.
 func (r *Registry) checkMirror(ctx context.Context, res *resolver) error {
 	plan, err := res.plan(ctx, *r.cur.control.Plan, r.cfg.Minor)
 	if err != nil {
@@ -138,8 +141,14 @@ func (r *Registry) checkMirror(ctx context.Context, res *resolver) error {
 	if o.Source == em.ObservationLinearizable && o.Mode != em.PolicyModeEmergency {
 		return fmt.Errorf("%w: emergency policy mirror not installed", ErrLossHold)
 	}
-	if plan.Observed.Source == em.ObservationLinearizable && o.Source != em.ObservationLinearizable {
+	if plan.Observed.Source != em.ObservationLinearizable {
+		return nil
+	}
+	if o.Source != em.ObservationLinearizable {
 		return fmt.Errorf("%w: linearizable plan needs a linearizable mirror read", ErrLossHold)
+	}
+	if o.ModificationRevision <= plan.Observed.ModificationRevision {
+		return fmt.Errorf("%w: no mirror CAS after the plan's observed revision", ErrLossHold)
 	}
 	return nil
 }

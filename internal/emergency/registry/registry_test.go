@@ -273,8 +273,8 @@ func TestLossHoldRefusesPreviewAndApply(t *testing.T) {
 	wantErr(t, r.Preview(t.Context(), planBytes, nil, false, false), ErrLossHold)
 	_, err := r.CAS(t.Context(), st.proposal)
 	wantErr(t, err, ErrLossHold)
-	// A hold on another closure does not refuse; an unknown closure of an
-	// unavailable volume counts as held.
+	// A hold on another closure does not refuse. (The unknown-closure rule
+	// for unavailable volumes is EM04's PreviewObservation, tested there.)
 	w.policy.set(func(o *em.PolicyObservation) {
 		o.LossHolds = []em.LossHold{{Closure: id(0x98), Transition: id(0x97)}}
 	})
@@ -353,10 +353,15 @@ func sortedRefs(a, b em.ObjectRef) []em.ObjectRef {
 
 func (w *world) grant(st step, prev em.ObjectRef, grant byte, l em.NodeLaunch) []byte {
 	w.t.Helper()
+	return w.grantRev(st, prev, grant, l, 1)
+}
+
+func (w *world) grantRev(st step, prev em.ObjectRef, grant byte, l em.NodeLaunch, session uint64) []byte {
+	w.t.Helper()
 	g := em.Grant{Registry: id(0x0a), Cluster: id(1), Generation: st.plan.Generation, Grant: id(grant),
 		Predecessor: prev, Plan: st.planRef, Approval: st.apprRef, Role: em.GrantRecoveryOnly, Launch: l,
 		Scope: scope(), Source: id(0x44), Capabilities: em.CapRecoveryReceive | em.CapRecoveryReport,
-		SessionRevision: 1, Staging: id(grant + 1), Budget: budget()}
+		SessionRevision: session, Staging: id(grant + 1), Budget: budget()}
 	b, err := em.EncodeGrantObject(g, em.Minor20)
 	if err != nil {
 		w.t.Fatal(err)
@@ -366,8 +371,13 @@ func (w *world) grant(st step, prev em.ObjectRef, grant byte, l em.NodeLaunch) [
 
 func (w *world) revocation(st step, prev, grant em.ObjectRef, l em.NodeLaunch) []byte {
 	w.t.Helper()
+	return w.revocationRev(st, prev, grant, l, 2)
+}
+
+func (w *world) revocationRev(st step, prev, grant em.ObjectRef, l em.NodeLaunch, session uint64) []byte {
+	w.t.Helper()
 	v := em.Revocation{Registry: id(0x0a), Cluster: id(1), Generation: st.plan.Generation, Grant: grant,
-		Predecessor: prev, Plan: st.planRef, Approval: st.apprRef, SessionRevision: 2,
+		Predecessor: prev, Plan: st.planRef, Approval: st.apprRef, SessionRevision: session,
 		Reason: em.RevokeAdministrator, ExcludedLaunch: l,
 		Evidence: em.ObjectRef{Kind: em.KindLaunchEvidence, Length: 900, SHA256: hash(0xe8)}}
 	b, err := em.EncodeRevocationObject(v, em.Minor20)

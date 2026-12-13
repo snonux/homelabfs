@@ -2270,7 +2270,9 @@ delegation; the owner may override.**
    source fails closed) and apply `PreviewObservation` plus the G5 mode rule.
    A 2.1 Plan observed linearizably applies only while the modification
    revision and digest are unchanged. INTENT -> EXCLUDING needs a read with
-   no scope hold and, when linearizable, emergency mode.
+   no scope hold and, when linearizable, emergency mode; a 2.1 Plan observed
+   linearizably also needs a modification revision above the observed one
+   (the mirror CAS of this generation, not a superseded attempt's).
 7. **Loss observer.** `recovery/loss.Emergency` reports the control
    revision and `Member` in every phase but ENROLLED and EXIT_COMMITTED, for
    every closure (the etcd emergency policy is cluster-wide). A pending or
@@ -2278,4 +2280,10 @@ delegation; the owner may override.**
 8. **Gaps.** The coord adapter hashes the policy's JSON form, not stored
    canonical bytes (W2). Approval signature, nonce and audit checks belong to
    the broker verifier (EM24). Loss of both witnesses together is not
-   detectable locally (an authority-reconstruction incident, Emergency.md l.263-264).
+   detectable locally (an authority-reconstruction incident, Emergency.md
+   l.266-267). `CoordPolicy` produces only source-1 reads: without etcd
+   quorum every plan refuses (ErrCoordination), so D9 source 2 (a
+   serializable read of the survivor's own member) is reachable only through
+   another `PolicyReader`. No `HoldReader` adapter over coord or
+   `recovery/loss.MemRegistry` exists yet. The RC17 loss machine's sims still
+   run on `MemEmergency`; `LossObserver` is tested directly.

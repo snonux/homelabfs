@@ -97,7 +97,12 @@ func TestMinor21PlanBindsObservedPolicy(t *testing.T) {
 	w.policy.set(func(o *em.PolicyObservation) { o.Source, o.Mode = em.ObservationLocal, em.PolicyModeEmergency })
 	_, err = r.CAS(t.Context(), advance(c, ref, em.PhaseExcluding))
 	wantErr(t, err, ErrLossHold)
+	// An emergency-mode policy at the plan's own observed revision is not
+	// this generation's mirror (e.g. a superseded attempt's): still refused.
 	w.policy.set(func(o *em.PolicyObservation) { o.Source = em.ObservationLinearizable })
+	_, err = r.CAS(t.Context(), advance(c, ref, em.PhaseExcluding))
+	wantErr(t, err, ErrLossHold)
+	w.policy.set(func(o *em.PolicyObservation) { o.ModificationRevision++ })
 	w.cas(r, advance(c, ref, em.PhaseExcluding))
 	// The 2.1 registry reopens from its minor-1 objects.
 	if _, err := Open(t.Context(), cfg); err != nil {
