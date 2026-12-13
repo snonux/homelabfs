@@ -96,7 +96,7 @@ func verifyNormalLinks(ref NormalRef, r NormalRecord, graph map[NormalRef]Normal
 	default:
 		return nil
 	}
-	g, ok := graph[grantRef].Payload.(NormalGrant)
+	g, ok := grantOf(graph[grantRef]) // kind 3 here: VerifyNormalGraph refuses phase grants first
 	if !ok || r.Operation != g.Operation || !sameOriginHistory(r.Stream, g.Origin) {
 		return failure("normal graph missing grant/operation binding")
 	}
@@ -196,6 +196,13 @@ func verifyNormalUniqueness(graph map[NormalRef]NormalRecord) error {
 				return failure("normal conflicting grants at one ordered slot")
 			}
 			slots[p.Slot] = ref
+		case txnPhase:
+			// Phase grants share the closure's serial chain with kind 3 grants.
+			slot := p.txnHeader().Slot
+			if old, ok := slots[slot]; ok && old != ref {
+				return failure("normal conflicting grants at one ordered slot")
+			}
+			slots[slot] = ref
 		case OriginChoice:
 			if old, ok := choices[p.Grant]; ok && old != ref {
 				return failure("normal multiple durable choices for one grant")

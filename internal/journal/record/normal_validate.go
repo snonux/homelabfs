@@ -24,19 +24,19 @@ func validateNormal(value any) error {
 	case NormalGrant:
 		return validateNormalGrant(v)
 	case OriginChoice:
-		valid = v.Grant.Kind == NormalGrantKind && (v.Choice == 1) == (v.Prepared != nil) && (v.Prepared == nil || v.Prepared.Kind == NormalAcceptanceKind)
+		valid = grantKind(v.Grant.Kind) && (v.Choice == 1) == (v.Prepared != nil) && (v.Prepared == nil || v.Prepared.Kind == NormalAcceptanceKind)
 	case MemoryAcceptance:
 		valid = validMemoryAcceptance(v)
 	case SlotSelection:
-		valid = v.Grant.Kind == NormalGrantKind && v.Choice.Kind == NormalChoiceKind && v.Acceptance.Kind == NormalAcceptanceKind && validPredecessor(v.Slot, v.Predecessor)
+		valid = grantKind(v.Grant.Kind) && v.Choice.Kind == NormalChoiceKind && v.Acceptance.Kind == NormalAcceptanceKind && validPredecessor(v.Slot, v.Predecessor)
 	case NormalResult:
-		valid = v.Grant.Kind == NormalGrantKind
+		valid = grantKind(v.Grant.Kind)
 	case SourceCoverage:
 		valid = v.Stream == v.Last.Stream && v.Through == v.Last.Sequence
 	case NormalFrontier:
 		valid = validNormalFrontier(v)
 	case ResultObservation:
-		valid = v.Grant.Kind == NormalGrantKind && (v.State == 3) == (v.Result != nil) && (v.Result == nil || v.Result.Kind == NormalResultKind)
+		valid = grantKind(v.Grant.Kind) && (v.State == 3) == (v.Result != nil) && (v.Result == nil || v.Result.Kind == NormalResultKind)
 	case OriginCloseReport:
 		valid = validCloseReport(v)
 	case ReportEquivalent:
@@ -86,7 +86,7 @@ func validNormalAuthority(v NormalAuthority) bool {
 }
 
 func validMemoryAcceptance(v MemoryAcceptance) bool {
-	valid := v.Grant.Kind == NormalGrantKind && v.Recipient.Node != v.Origin.Origin
+	valid := grantKind(v.Grant.Kind) && v.Recipient.Node != v.Origin.Origin
 	if v.Phase == 1 {
 		valid = valid && v.Target == v.Grant && v.DurableThrough == 0
 	}
@@ -118,7 +118,7 @@ func validCloseReport(v OriginCloseReport) bool {
 	for _, f := range v.Frontiers {
 		valid = valid && f.Stream.Origin == v.Origin.Node
 	}
-	return valid && refKinds(v.Unresolved, NormalGrantKind)
+	return valid && grantKinds(v.Unresolved)
 }
 
 func validateNormalGrant(v NormalGrant) error {
@@ -255,7 +255,7 @@ func validateNormalRecovery(v NormalRecovery) error {
 		}
 	}
 	for _, ref := range v.Unresolved {
-		if ref.Kind != NormalGrantKind || !visit(ref) {
+		if !grantKind(ref.Kind) || !visit(ref) {
 			return failure("normal recovery missing unresolved grant")
 		}
 	}
@@ -279,7 +279,7 @@ func validateControl(value any) (valid, ok bool) {
 		return v.Sender.Node != v.Receiver.Node, true
 	case SessionManifest:
 		valid = v.Capability == runtimeCapability && cutBefore(v.Visible, v.Selected)
-		return valid && refKinds(v.Unresolved, NormalGrantKind) && refKinds(v.Retained, NormalAcceptanceKind), true
+		return valid && grantKinds(v.Unresolved) && refKinds(v.Retained, NormalAcceptanceKind), true
 	case SessionReady:
 		return v.Local != v.Peer, true
 	case RequestReply:
@@ -297,6 +297,17 @@ func validateControl(value any) (valid, ok bool) {
 		return v.Code == 0 || v.Object == nil && v.Attr == nil && len(v.Entries) == 0 && len(v.Data) == 0 && !v.EOF, true
 	}
 	return false, false
+}
+
+// grantKinds reports whether every ref names a kind 3 or kind 40-53 grant:
+// the Unresolved sets of recovery, close reports and session manifests.
+func grantKinds(refs []NormalRef) bool {
+	for _, ref := range refs {
+		if !grantKind(ref.Kind) {
+			return false
+		}
+	}
+	return true
 }
 
 func refKinds(refs []NormalRef, kind uint16) bool {

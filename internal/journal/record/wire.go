@@ -354,6 +354,9 @@ func unmarshal(data []byte, target any, embedded bool) error {
 	return w.err
 }
 func sortKey(value any) ([]byte, error) {
+	if key, err, ok := txnSortKey(value); ok {
+		return key, err
+	}
 	switch v := value.(type) {
 	case NormalVolume:
 		return marshal(v.Volume)
