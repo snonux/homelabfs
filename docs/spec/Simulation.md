@@ -861,7 +861,8 @@ result), not on the oracle. Two harness assertions recur:
 [Integration-tests.md:35](../Integration-tests.md#integration-test-matrix)
 asks to repeat relevant cases "with every test VM in each role and with A/B/C
 volumes active on different primaries". Today every world puts the sequencer
-on `NodeA` and has one volume (`simtest/world.go:25-34`, `New`).
+on `NodeA` and has one volume (`simtest/world.go:25-34`, `New`); only RC08's
+F01-J adds a second closure, with sequencer B (`simtest/fence.go:300`).
 
 **Rotation (decided).** Nodes `N0`–`N2` stand for the three test VMs. A
 rotation ρ assigns the closure roles (A, B, C) to them cyclically, in the
@@ -894,8 +895,9 @@ crash of `N0` loses V1's A, V2's C and V3's B in the same step (RAM of all
 three, one restart). Each closure must then take the path for the role it
 lost (crash path, partner replacement profile, delivery only), as the R06
 row requires, with no stall in a closure beyond what that role's path
-implies. The oracle runs per closure on one shared trace whose members are
-the three volumes, with no cross-volume call (each volume is its own
+implies. The oracle runs once per closure, on that closure's own
+`ConcurrentTrace` (each within the oracle's 16-call and 16-read limits,
+retries included); there is no cross-volume call (each volume is its own
 closure).
 
 **Concurrent same-volume cell (decided; review D5).** Rotation and the
@@ -903,11 +905,12 @@ three-primary world are **role** coverage. They put different volumes on
 different primaries and say nothing about overlapping calls on one volume
 ([review D5](../reviews/20261030-multiwriter-review.md), line 105). A family
 whose required result concerns uncertain or racing writes therefore also has
-a **CC cell**: at least two origins of the same volume (two of A, C, D, E)
+a **CC cell**: at least two origins of the same volume (two of A, B, C, D, E)
 invoke conflicting calls on the same file, and every call is invoked before
 any of them returns, so the trace records overlapping intervals. A's slot
-serialization still picks one order; the oracle must accept exactly the
-orders the external intervals allow. A CC cell runs at ρ0 on the 8 seeds. A
+serialization still picks one order; the oracle must find a
+linearization within the external intervals that explains every result and
+read. A CC cell runs at ρ0 on the 8 seeds. A
 pass in a rotation or three-primary cell never counts for a CC cell, and the
 reports list the three kinds in separate columns.
 
@@ -933,24 +936,30 @@ Row: "Kill primary before local sync; after only one branch completes; after
 reply is lost. Never report premature success; resolve uncertain operations
 consistently without duplicate append or rename." In the all-origin protocol
 the "primary" of a write is its origin O and the slot's sequencer A; the two
-branches are O's durable choice and M's acceptance. Covered today: lost
-receipts and resend (`trace_uncertain_test.go:143`), a blocked origin disk
-(`:100`), an origin restart that leaves its slot unresolved (`:259`), B's
-self-rejection and late receipt (`trace_owner_test.go:20,123`). Deferred
-today: an A restart between phases, a lost result reply followed by a same-ID
-retry, and PUBLISHED replay (`simtest/doc.go:50-61`, `trace_uncertain_test.go:167-174`).
+branches are O's durable choice and M's acceptance. O appends and syncs its
+COMMIT **before** it sends the commit fragment with its durable-coverage
+assertion, and M accepts a COMMIT only with that assertion
+([Replication protocol](Replication-protocol.md), steps ORIGIN_COMMIT and
+SELECTED); only A's grant frame may be sent before it is durable (G-13). So
+"before local sync" means a crash inside O's COMMIT sync (nothing sent yet)
+or a crash of A with its grant frame still in RAM. Covered today: lost
+receipts and resend (`trace_uncertain_test.go:143`), a blocked ledger disk at
+A (`:100`), an origin restart that leaves its slot unresolved (`:259`), and
+owner-origin late receipts after B's RAM loss (`trace_owner_test.go:20,123`).
+Deferred today: an A restart between phases, a lost result reply followed by
+a same-ID retry, and PUBLISHED replay (`simtest/doc.go:50-61`; the comment at
+`trace_uncertain_test.go:167-173`).
 
 **Classes.** Each class runs with rotation and in the CC cell. The workload
-writes and renames on file `f` (append, overwrite and a rename replacing
-`g` by `f2`), so duplicate append and duplicate rename are both observable.
+appends to and overwrites file `f` and renames `f2` over `g` (replacing
+`g`), so duplicate append and duplicate rename are both observable.
 
 | Class | Fault | Resolution path |
 | --- | --- | --- |
-| `a1` | Owner-origin: B accepts A's COMMIT, then A crashes before its own origin append is synced (accept-before-local-sync, [Takeover planned scenarios](Takeover.md#model-and-validation-obligations), R01–R03). | Crash path (RC13 controller, RC14 `PlanTail`): B's sealed RAM tail is a source; the slot is committed exactly when the selection adopts the tail's COMMIT, else `NO_EFFECT`. |
-| `a2` | Remote origin O (C, D or E): O crashes after its COMMIT is sent to A but before O's sync. A stays up. | O's 7r3 restart (`internal/recovery` `Machine`, R19): the report and seal show no durable choice; INSTALLING appends a DECLINE; the slot is `NO_EFFECT`. |
-| `a3` | A crashes while a remote O's COMMIT is still unsynced at O; O then syncs. | Crash path, boundary class `pending` or `result` by O's durable state (RC13 classes). |
-| `b1` | O's choice is durable; M's acceptance is dropped (`dropFirst` on the acceptance), then M crashes (owner-origin: B; remote: A). | Owner-origin: the head-slot rule (unretained COMMIT); B' retains it. Remote: crash path adopts O's durable COMMIT. |
-| `b2` | Remote origin only: A (as M) accepted; O's disk blocks the choice sync, then O crashes. (The owner-origin form is `a1`.) | 7r3 restart of O: for a remote origin the source is O's durable stream, never A's RAM, so the acceptance of a choice that never became durable gives no COMMIT; the slot is `NO_EFFECT`. |
+| `a1` | Owner-origin: A crashes inside its own COMMIT sync, before anything reaches B. The crash runs under each `vfs` loss mode (`Lose`, `Keep`, `Tear`). | Crash path (RC13 controller): the slot is committed exactly when A's recovered disk holds the complete COMMIT (`Keep`), else `NO_EFFECT` (RC13 classes by A's durable state). |
+| `a2` | Remote origin O (C, D or E), its grant durably staged: O crashes inside its COMMIT sync, under each loss mode. A stays up. | O's 7r3 restart (`internal/recovery` `Machine`, R19): with a complete durable COMMIT the report and seal carry it and it is adopted; otherwise INSTALLING appends a DECLINE and the slot is `NO_EFFECT`. |
+| `a3` | A crashes with its grant frame still only in RAM (G-13); O has staged the fragment and synced it, and O later commits or not. | Crash path: O's synced fragment is the first durable copy of the grant; boundary class `staged`, `pending` or `result` by O's durable state (RC13 classes). Without O's durable staging the result is `WAITING(origin-grant-not-durable)` (Takeover boundary-class table). |
+| `b1` | O's COMMIT is durable; M's acceptance is dropped (`dropFirst` on the acceptance), then M crashes (owner-origin: B; remote: A). | Owner-origin: the head-slot rule (unretained COMMIT); B' retains it. Remote: crash path adopts O's durable COMMIT. |
 | `c1` | The slot publishes; the client reply is dropped; the client retries with the same request identity at the same origin. | The retry returns the first terminal result. |
 | `c2` | Same as `c1`, but the retry goes to a different origin (cross-origin exact retry). | As `c1`. |
 | `c3` | PUBLISHED to O is dropped and O reconnects. | PUBLISHED is replayed after the reconnect; O replies. |
@@ -963,25 +972,33 @@ writes and renames on file `f` (append, overwrite and a rename replacing
 | 1 | Run the prefix workload to a quiescent point. | Oracle PASS on the prefix. |
 | 2 | Start the class's call; arm the class's fault at its exact boundary (bus hold or drop, `PauseAt` on the owned failpoint, or the disk block). | — |
 | 3 | Inject the crash or drop. | No early success: the call has no success reply. Calls that do not depend on the slot behave as the head-slot rule says. |
-| 4 | Run the resolution path to `SERVING` (crash path, 7r3 restart, or reconnect). | Exactly once. For `a1`–`b2` the slot's outcome equals what the origin's durable choice and the selection imply. |
+| 4 | Run the resolution path to `SERVING` (crash path, 7r3 restart, or reconnect). | Exactly once. For `a1`–`b1` the slot's outcome equals what the origin's durable choice and the selection imply. |
 | 5 | Retry every call without a terminal reply with the same request identity (all classes; at A' for `c4`). | The retry returns the same terminal result and, for anchored calls, identical `StableResult` bytes; no second append offset, no second rename. |
 | 6 | Continue the workload at the successor or the surviving nodes. | Oracle PASS on the whole trace. |
 
 Negative histories (each must be refuted):
 
-- **early-success:** in `b1` the origin replies success after its durable
-  choice alone; the slot then resolves without the effect. The no-early-success
-  check flags the reply; the oracle FAILs on the missing acknowledged write.
+- **early-success:** in `a2` (`Lose`) O replies success when it issues its
+  COMMIT sync; the slot then resolves `NO_EFFECT`. The no-early-success check
+  flags the reply; the oracle FAILs on the missing acknowledged write.
+- **accept-without-assertion:** M accepts a COMMIT fragment that carries no
+  durable-coverage assertion (O's sync still pending), then O crashes under
+  `Lose`. The check on M's acceptance flags it; if A then selects the slot,
+  the exactly-once check flags the selected slot with no durable COMMIT.
 - **duplicate-append:** in `c1` the retry is granted as a fresh slot. The
   oracle FAILs (a second append offset).
-- **duplicate-rename:** in `c2` the retry of the rename runs again after `g`
-  was recreated. The oracle FAILs (the recreated `g` disappears).
+- **duplicate-rename:** in `c2`, after the first rename a new `f2` is
+  created; the retry is executed again and renames the new `f2` over `g`.
+  The oracle FAILs (`g`'s content changes and the new `f2` disappears).
 - **rollback-assumed:** in `a3` the successor treats the unknown slot as
   `NO_EFFECT` although O's COMMIT became durable. The exactly-once check flags
   it.
 
-Decision: `c3` needs a PUBLISHED replay that does not exist yet
-(`trace_uncertain_test.go:167-173`). Until it does, the `c3` cell is reported
+Decision: `c1` and `c2` need the same-ID retry after a lost reply and `c4`
+the A restart between phases, both deferred in `simtest/doc.go:52-57`; SN03
+supplies that harness work, and until it lands those cells are reported
+**owed**. `c3` additionally needs a PUBLISHED replay that does not exist yet
+(`trace_uncertain_test.go:167-173`); until it does, the `c3` cell is reported
 **owed**, not passed, with the call pending; the safety assertions still run.
 
 ### R03: synchronous partner restarts while the owner stays healthy
@@ -994,11 +1011,11 @@ treating it as ready; no false progress from old incarnation." The rules are
 [RC02b step scoping](Takeover.md#partner-trigger-step-scoping-rc02b) for the
 `PARTNER` attempt, and the [7r3 reconciliation](Takeover.md#origin-only-and-replica-only-reconciliation)
 for B's node as an origin. Covered today: B's RAM loss with a late receipt
-(`trace_owner_test.go:20,123`). Missing: the backfill to readiness, which
-needs SN04.
+(`trace_owner_test.go:20,123`), which never restarts B. Missing: B's restart
+and the backfill to readiness, which needs SN04.
 
 **Classes.** The head slot when B crashes, one per row of the head-slot
-table: `none` (or a W head), `owner-decline` (A has no durable choice),
+table: `none`, `w-head` (a W slot outstanding), `owner-decline` (A has no durable choice),
 `owner-commit` (durable COMMIT, no CHOICE acceptance), `owner-result`
 (selected, RESULT acceptance missing) and `owner-retained`. Two B'
 variants: `B'=B` (B's new incarnation; the replaced node may be B' only) and
@@ -1009,10 +1026,10 @@ world.
 | --- | --- | --- |
 | 1 | Run a workload with owner-origin and W slots, leaving the head slot in the class's state. | Oracle PASS on the prefix. |
 | 2 | Crash B (RAM lost, disk intact) and restart it as a new incarnation. Hold B's old-incarnation receipts on the bus. | — |
-| 3 | A detects the loss. Clients keep issuing calls at every node. | Gate check: A grants no owner-origin slot; with an unretained head (classes `owner-decline`, `owner-commit`, `owner-result`) A grants nothing; with `none` and `owner-retained`, W+A slots keep completing. Reads at A succeed; A's guest and view domains stay open. B's node as an origin is `RECOVERING` (7r3) and answers reads as unavailable. |
-| 4 | Release the held old-incarnation receipts, each twice. | A refuses every one (authz plus the stored promise); no slot's retention, selection or publication changes. |
+| 3 | A detects the loss. Clients keep issuing calls at every node. | Gate check: A grants no owner-origin slot; with an unretained head (classes `owner-decline`, `owner-commit`, `owner-result`) A grants nothing; with `none`, `w-head` and `owner-retained`, W+A slots keep completing. Reads at A succeed; A's guest and view domains stay open. B's node as an origin is `RECOVERING` (7r3) and answers reads as unavailable. |
+| 4 | Release the held old-incarnation receipts, each twice. | A refuses every one once it has learned B's restart (the new incarnation's discontinuity), as in `trace_owner_test.go:14-18`; after `C2` the refusal is `C2`'s authz revocation. No promise exists yet: RC02b writes it only after `I6` and `I7`. No slot's retention, selection or publication changes. |
 | 5 | Run the `PARTNER` attempt: `CLOSING` revocation, `SURVEYING`, `SELECTING` (the head's recovery selection), `MATERIALIZING` to B'. | Gate check: before B''s current-incarnation durable receipt covers the boundary slot and the head, B' is not ready and owner-origin stays gated. A torn or unsynced copy at B' (crashable copy store) is not counted. |
-| 6 | `INSTALLING` and `SERVING`. | Owner-origin grants resume with A durable plus B' RAM; the head slot is published once and its reply sent once. |
+| 6 | `INSTALLING` and `SERVING`. | In `w-head`, A waits in `INSTALLING` until W durably chooses and A publishes the slot (or W's sealed close resolves it); no timeout frees it. Owner-origin grants resume with A durable plus B' RAM; the head slot is published once and its reply sent once. |
 | 7 | Continue the workload. | Oracle PASS on the whole trace; exactly once. |
 
 Negative histories (each must be refuted):
@@ -1051,11 +1068,11 @@ state.
 | --- | --- | --- |
 | 1 | Run the workload until `Derive` gives C zero lag on every stream. | Oracle PASS. |
 | 2 | Drop every bus link to and from C. C keeps running. | — |
-| 3 | Sustained writes: owner-origin at A and remote at D and E, at least 32 slots. | Completions never wait on C. `Derive` shows C's lag growing on every stream; `retention.Calculate` keeps every frame owed to C (category replica) and its backpressure rises without dropping a frame. |
-| 4 | Owner change (decided). `crash`: crash A, restart it recovery-only from its intact disk; the crash path runs with A' = B and B' = A's new launch once its per-frame classification is complete (C is unreachable, so it cannot be B'). `handoff` (only once SN17 exists): a cooperative handoff A→B. | The successor serves. Gate check: the obligations to C that `Derive` returns at A' from durable evidence cover every stream, including old A's stream, with the same owed tails as before the change. |
+| 3 | Sustained writes: owner-origin at A and remote at D and E, at least 32 slots. The retention `Queue` limits are sized to hold every frame the run owes C (decided). | Completions never wait on C. `Derive` shows C's lag growing on every stream; `retention.Calculate` keeps every frame owed to C (category replica) and its backpressure rises without dropping a frame and, with that sizing, never reaches `Pause`. Variant `pressure`: smaller limits make backpressure reach `Pause`; admissions then pause with a named cause and no frame is dropped (D05). |
+| 4 | Owner change (decided). `crash`: crash A, restart it recovery-only from its intact disk; the crash path runs with A' = B and B' = A's new launch once its per-frame classification is complete (C is unreachable, so it cannot be B'). `handoff` (only once SN17 exists): a cooperative handoff A→B. | The successor serves. Gate check: the obligations to C that `Derive` returns at A' from durable evidence cover every stream, including old A's stream, with owed tails at least as far as before the change (A's new launch may append recovery frames). |
 | 5 | Sustained writes at A', D and E. | As step 3. |
 | 6 | Heal C's links. Variant `baseline`: before healing, C's copy tree is lost (disposable copy store crashed with `vfs.Tear`). | C receives every owed frame, old A's stream from A's new launch or a verified forwarder. In `baseline`, C installs a verified baseline through D04, then the suffix. |
-| 7 | Run to quiescence. | `Derive` gives C zero lag on every stream; C's copies equal the external record byte for byte; C installed only selected slots with a complete graph. Oracle PASS on the whole trace. |
+| 7 | Run to quiescence. | `Derive` gives C zero lag on every stream; C's copy of every foreign stream equals the external record of that stream byte for byte through its owed tail (C's own stream and trailing checkpoints are not owed); C installed only selected slots with a complete graph. Oracle PASS on the whole trace. |
 
 The CC cell runs steps 3 and 5 with overlapping same-volume calls from A, D
 and E.
@@ -1153,37 +1170,41 @@ REPLIED); coord client partition (`SetPartition`); quorum loss (`SetQuorum`);
 lost commit reply (`LoseNextCommitReply`); and disk loss of one node's copy
 store. Loss of an origin's own disk or of A's disk is drawn only with the
 R08 expectation (the closure must block). Every fault the schedule opens is
-healed before the final phase.
+healed before the final phase; a lost disk is never healed. Faults are keyed
+by event identity (bus label with its per-link ordinal, call recorder ID, or
+named failpoint), never by a global step index, so a reduced schedule still
+hits the same events.
 
 **Verdict.** `PASS`: the oracle passes, every gate check and harness
 assertion holds, and after the final heal the world reaches `SERVING` with
 zero lag within the step budget. `FAIL`: the oracle fails, a check is
 flagged, or the world is stuck after every fault was healed and no disk was
-lost (eventual progress, Integration-tests.md:31). `BLOCKED`: the world waits
-with a named reason that the schedule makes legitimate (a lost disk, or a
-partition the schedule left in place). `INCONCLUSIVE`: the oracle's own
+lost (eventual progress, Integration-tests.md:31). `BLOCKED`: the world waits with a named reason that a lost disk makes legitimate (the R08 block). `INCONCLUSIVE`: the oracle's own
 `INCONCLUSIVE`, or an exhausted budget before the final phase.
 
 **Seed record.** One JSON document per run, format
 `homelabfs.sim-faults/1`, canonical: sorted keys, no wall-clock time, virtual
 time only, binary data in base64. Fields: `format`, `runner` (the source
-commit), `seed`, `streams` (the labelled seeds), `layout`, `bounds`,
+commit), `seed`, `streams` (the labelled seeds), `layout` (drawn from the `layout` stream unless given on the command line, and recorded either way), `bounds`,
 `families` (the invariants checked), `plan` (the generated plan), `faults`
 (an ordered list of step index, kind, target node, link or client, and
 parameters), `verdict`, `reason`, `checks` (each flagged check with its
 machine and message), `oracle` (verdict and states explored), `overlap`, and
-`trace` (file name and SHA-256 of the encoded `ConcurrentTrace`). Running the
+`trace` (file name and SHA-256 of the encoded `ConcurrentTrace`), `epochs` (each closure's authority, promise and grant counters at every transition) and `decisions` (each recovery attempt with its trigger, selected cut digest, wait reasons and final phase), as Integration-tests.md:31 asks. Running the
 runner again from a record's `seed`, `layout` and `bounds` at the same
 `runner` commit must reproduce the record byte for byte. Wall-clock timings
 go to a separate log, never into the record.
 
 **Minimised history.** Only for `FAIL`, never for `BLOCKED` or
-`INCONCLUSIVE`. Two stages, each on fresh executions from the same seed:
-first remove faults from the schedule one at a time, keeping a removal only
-if the rerun still fails with the same failure class (oracle, a named check,
-or stuck); then `MinimizeConcurrentTrace` with a fresh-execution callback
-removes calls and reads (`sim/concurrent_history.go:243`, at most 128
-attempts). Offline deletion of writes is never used (see the
+`INCONCLUSIVE`. Two stages, each on fresh executions from the same seed.
+Stage 1 removes faults from the schedule one at a time, keeping a removal
+only if the rerun still fails with the same failure class (oracle, a named
+check, or stuck). Stage 2 runs only when the oracle verdict itself is `FAIL`:
+with the stage-1 schedule held fixed (the oracle requires unchanged fault
+evidence across reproductions), `MinimizeConcurrentTrace` with a
+fresh-execution callback removes calls and reads, keeping a reduction only
+on an oracle `FAIL` (`sim/concurrent_history.go:243`, at most 128 attempts).
+A failure from a named check or a stuck world gets stage 1 only. Offline deletion of writes is never used (see the
 [oracle section](#concurrent-all-origin-observation-oracle-iz3)). The
 artefact `minimized-<seed>.json` holds format `homelabfs.sim-faults-min/1`,
 the SHA-256 of the original seed record, the reduced schedule, the reduced
@@ -1199,7 +1220,7 @@ deleted on failure.
 
 | Integration row | Required result (summary) | Sim steps |
 | --- | --- | --- |
-| R02 | Never report premature success; resolve uncertain operations consistently without duplicate append or rename. | R02 step 3 (no early success) in classes `a1`–`b2`; step 4 (consistent resolution, exactly once); step 5 in `c1`–`c4` (same result, no duplicate append or rename); the early-success, duplicate-append, duplicate-rename and rollback-assumed negatives; the CC cell for overlapping calls. |
+| R02 | Never report premature success; resolve uncertain operations consistently without duplicate append or rename. | R02 step 3 (no early success) in classes `a1`–`b1`; step 4 (consistent resolution, exactly once); step 5 in `c1`–`c4` (same result, no duplicate append or rename); the early-success, accept-without-assertion, duplicate-append, duplicate-rename and rollback-assumed negatives; the CC cell for overlapping calls. |
 | R03 | Partner rejoins recovering; owner backfills before treating it as ready; no false progress from the old incarnation. | R03 step 3 (B's node `RECOVERING`, head-slot gate), 4 (old receipts refused), 5–6 (backfill before ready, install), plus the old-incarnation-progress, ready-before-backfill and missing-as-absent negatives. |
 | R05 | New owner retains delivery obligations; every required change arrives after reconnect or valid baseline recovery. | R05 steps 3 and 5 (writes do not wait, retention keeps owed frames), 4 (obligations re-derived at A'), 6–7 (convergence, `baseline` variant, comparison with the external record), plus the dropped-obligation, release-owed and install-from-ram negatives. |
 | F03 | Authority and data readiness enforced independently. | F03 steps 3–6 (etcd-only: gated despite healthy links, a working bus closes no mounted domain, fence before opening), 7–8 (replication-only: no write despite healthy authority, an allocation is no close), the B and C roles, plus the ready-on-links, cooperative-mounted-close, activate-on-etcd and ack-on-authority negatives. |
