@@ -611,6 +611,16 @@ chunks and all runtime wiring are still absent. Each choice here is
   restart (a body that is missing or no longer verifies is QUARANTINED in
   memory; no HOLD is written for a completed phase). The log rules of
   "Control-root attempt record" are enforced at load and before each append.
+  The body carries `Closure` after `Cluster` exactly as specified: a log is
+  created for one `(attempt, closure)` and every record carries both; load
+  takes the expected closure and fails closed on any record naming another
+  cluster, closure or attempt (review round 1 of 915).
+- **Some holds are re-derived, not replayed.** As in `recovery/transition`,
+  the QUARANTINED state of a completed phase whose evidence no longer
+  verifies, and the NEEDS_OPERATOR(step-log-full) state of a full log, live
+  in memory only; after a restart the controller reaches them again from the
+  evidence or the record count. HOLD records an action caused (any `Hold`,
+  including `crash-recovery:<cause>`) are on disk and replayed.
   There are 20 controller failpoints (`<phase>.{before-intent,
   after-intent,after-effect,after-complete}`).
 - **Evidence.** A phase action returns the exact bodies; the controller

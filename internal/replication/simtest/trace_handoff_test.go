@@ -206,7 +206,7 @@ func (h *handoffWorld) begin() {
 	if h.store, err = handoff.NewStore(h.ctlRoot, h.Authority.Cluster); err != nil {
 		h.fatal("store: %v", err)
 	}
-	log, err := h.store.Create(h.Ctx, h.Attempt, h.controllerLaunch(), h.header)
+	log, err := h.store.Create(h.Ctx, h.Attempt, h.Authority.Closure, h.controllerLaunch(), h.header)
 	if err != nil {
 		h.fatal("create: %v", err)
 	}
@@ -246,7 +246,7 @@ func (h *handoffWorld) restart() error {
 	if h.store, err = handoff.NewStore(h.ctlRoot, h.Authority.Cluster); err != nil {
 		return err
 	}
-	log, err := h.store.Load(h.Ctx, h.Attempt, h.controllerLaunch())
+	log, err := h.store.Load(h.Ctx, h.Attempt, h.Authority.Closure, h.controllerLaunch())
 	if err != nil {
 		return err
 	}
@@ -393,7 +393,10 @@ func (d handoffDriver) Verify(ctx context.Context, r handoff.Request, ev [][]byt
 		return h.closed && has(h.ledgerDigest()), nil
 	case handoff.Transfer:
 		m, err := h.manifest(ctx)
-		return err == nil && h.accepted && has(m), nil
+		if err != nil {
+			return false, err
+		}
+		return h.accepted && has(m), nil
 	case handoff.Install:
 		a, err := h.coord.GetActivation(ctx, h.volume)
 		return err == nil && a.Activation.Attempt == h.Attempt && a.Activation.Sequencer.Node == h.machines[NodeC].id, nil

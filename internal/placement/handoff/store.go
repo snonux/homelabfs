@@ -64,6 +64,7 @@ func (s *Store) attemptDir(a UUID) string {
 type Log struct {
 	store   *Store
 	attempt UUID
+	closure UUID
 	launch  Launch
 	dir     string
 	records []Record
@@ -81,13 +82,14 @@ func (l *Log) Header() Header { return *l.records[0].Header }
 // Records returns a copy of the records in ordinal order.
 func (l *Log) Records() []Record { return slices.Clone(l.records) }
 
-// Create writes ordinal 1 (ATTEMPT) of a new attempt. An existing attempt
-// directory is refused: one attempt identity is created once.
-func (s *Store) Create(ctx context.Context, attempt UUID, ctrl Launch, h Header) (*Log, error) {
+// Create writes ordinal 1 (ATTEMPT) of a new attempt of one closure. An
+// existing attempt directory is refused: one attempt identity is created
+// once. Every record of the log carries the attempt and its closure.
+func (s *Store) Create(ctx context.Context, attempt, closure UUID, ctrl Launch, h Header) (*Log, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !attempt.Valid() {
-		return nil, errors.New("handoff: invalid attempt")
+	if !attempt.Valid() || !closure.Valid() {
+		return nil, errors.New("handoff: invalid attempt or closure")
 	}
 	dir := s.attemptDir(attempt)
 	if _, err := s.backend.Stat(ctx, dir); err == nil {
@@ -98,7 +100,7 @@ func (s *Store) Create(ctx context.Context, attempt UUID, ctrl Launch, h Header)
 	if err := s.ensureDir(ctx, dir); err != nil {
 		return nil, err
 	}
-	l := &Log{store: s, attempt: attempt, launch: ctrl, dir: dir, seq: newSequence()}
+	l := &Log{store: s, attempt: attempt, closure: closure, launch: ctrl, dir: dir, seq: newSequence()}
 	hc := h
 	if err := l.append(ctx, Record{Type: TypeAttempt, Header: &hc}, true); err != nil {
 		return nil, err
@@ -107,16 +109,17 @@ func (s *Store) Create(ctx context.Context, attempt UUID, ctrl Launch, h Header)
 }
 
 // Load verifies an attempt's log in full and binds it to a new controller
-// launch. A damaged log fails closed with ErrCorrupt; nothing is repaired.
-func (s *Store) Load(ctx context.Context, attempt UUID, ctrl Launch) (*Log, error) {
+// launch. A damaged log, or a record naming another cluster, closure or
+// attempt, fails closed with ErrCorrupt; nothing is repaired.
+func (s *Store) Load(ctx context.Context, attempt, closure UUID, ctrl Launch) (*Log, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := s.attemptDir(attempt)
-	recs, last, err := s.readLog(ctx, dir)
+	recs, last, err := s.readLog(ctx, dir, closure, attempt)
 	if err != nil {
 		return nil, err
 	}
-	l := &Log{store: s, attempt: attempt, launch: ctrl, dir: dir, records: recs, last: last, seq: newSequence()}
+	l := &Log{store: s, attempt: attempt, closure: closure, launch: ctrl, dir: dir, records: recs, last: last, seq: newSequence()}
 	for _, r := range recs {
 		if err := l.seq.apply(r); err != nil {
 			return nil, err
@@ -141,7 +144,7 @@ func (l *Log) append(ctx context.Context, r Record, check bool) error {
 	if len(l.records) >= recordCap {
 		return ErrLogFull
 	}
-	r.Cluster, r.Attempt, r.Controller = l.store.cluster, l.attempt, l.launch
+	r.Cluster, r.Closure, r.Attempt, r.Controller = l.store.cluster, l.closure, l.attempt, l.launch
 	r.Ordinal, r.Previous = uint64(len(l.records))+1, nil
 	if r.Ordinal > 1 {
 		prev := l.last
@@ -168,9 +171,11 @@ func (l *Log) append(ctx context.Context, r Record, check bool) error {
 }
 
 // putEvidence writes one evidence body as evidence/<hex>.bin and syncs it
-// and its directory before any record names it. An existing file with other
-// bytes was left by a crash before its sync (no record names it yet) and is
-// replaced.
+// and its directory before any record names it. An existing file that is
+// unreadable, oversized or holds other bytes is unlinked and rewritten: no
+// record names it yet (a COMPLETE is appended only after this returns), so
+// it can only be a crash's unsynced or torn leftover. Load never reads it;
+// Evidence re-hashes what it returns.
 func (l *Log) putEvidence(ctx context.Context, body []byte) (Hash, error) {
 	l.store.mu.Lock()
 	defer l.store.mu.Unlock()
@@ -270,9 +275,10 @@ func (s *Store) write(ctx context.Context, dir, name string, data []byte) (retEr
 }
 
 // readLog verifies one attempt directory: names exactly r1..rN (plus the
-// evidence directory), private single-link files, every record decodes and
-// the hash chain holds. The sequence rules are checked by Load.
-func (s *Store) readLog(ctx context.Context, dir string) ([]Record, Hash, error) {
+// evidence directory), private single-link files, every record decodes,
+// names this cluster, closure and attempt, and the hash chain holds. The
+// sequence rules are checked by Load.
+func (s *Store) readLog(ctx context.Context, dir string, closure, attempt UUID) ([]Record, Hash, error) {
 	n, err := s.scan(ctx, dir)
 	if err != nil {
 		return nil, Hash{}, err
@@ -291,8 +297,9 @@ func (s *Store) readLog(ctx context.Context, dir string) ([]Record, Hash, error)
 		if err != nil {
 			return nil, Hash{}, err
 		}
-		if r.Cluster != s.cluster || r.Ordinal != i || prev != nil && *r.Previous != sha256.Sum256(prev) {
-			return nil, Hash{}, fmt.Errorf("%w: cluster, ordinal or chain at %d", ErrCorrupt, i)
+		if r.Cluster != s.cluster || r.Closure != closure || r.Attempt != attempt || r.Ordinal != i ||
+			prev != nil && *r.Previous != sha256.Sum256(prev) {
+			return nil, Hash{}, fmt.Errorf("%w: identity, ordinal or chain at %d", ErrCorrupt, i)
 		}
 		out, prev = append(out, r), raw
 	}

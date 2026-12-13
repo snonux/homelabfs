@@ -26,17 +26,19 @@ func fill[T record.UUID | record.Hash](b byte) (v T) {
 }
 
 var (
-	testCluster = fill[record.UUID](0x10)
-	testAttempt = fill[record.UUID](0x20)
-	volA        = fill[record.UUID](0x31)
-	volB        = fill[record.UUID](0x32)
-	nodeA       = fill[record.UUID](0x41)
-	nodeB       = fill[record.UUID](0x42)
-	nodeC       = fill[record.UUID](0x43)
-	nodeW       = fill[record.UUID](0x44)
-	ctl1        = record.Launch{Node: nodeA, Incarnation: fill[record.UUID](0x51)}
-	ctl2        = record.Launch{Node: nodeA, Incarnation: fill[record.UUID](0x52)}
-	errCrash    = errors.New("injected crash")
+	testCluster  = fill[record.UUID](0x10)
+	testAttempt  = fill[record.UUID](0x20)
+	testClosure  = fill[record.UUID](0x21)
+	otherClosure = fill[record.UUID](0x22)
+	volA         = fill[record.UUID](0x31)
+	volB         = fill[record.UUID](0x32)
+	nodeA        = fill[record.UUID](0x41)
+	nodeB        = fill[record.UUID](0x42)
+	nodeC        = fill[record.UUID](0x43)
+	nodeW        = fill[record.UUID](0x44)
+	ctl1         = record.Launch{Node: nodeA, Incarnation: fill[record.UUID](0x51)}
+	ctl2         = record.Launch{Node: nodeA, Incarnation: fill[record.UUID](0x52)}
+	errCrash     = errors.New("injected crash")
 )
 
 func launchOf(n record.UUID, b byte) record.Launch {
@@ -76,7 +78,9 @@ type fake struct {
 	forbidden map[Phase]bool
 	attempts  map[record.UUID]bool
 	verifyBad map[Phase]bool
-	order     []Phase
+	// verifyFail answers false to that many verifications of a phase.
+	verifyFail map[Phase]int
+	order      []Phase
 	// onDisk reports whether the control root already holds the phase's
 	// INTENT.
 	onDisk     func(Phase) bool
@@ -85,7 +89,7 @@ type fake struct {
 
 func newFake(t *testing.T) *fake {
 	return &fake{t: t, scripts: map[Phase]script{}, performs: map[Phase]int{}, forbidden: map[Phase]bool{}, attempts: map[record.UUID]bool{},
-		verifyBad: map[Phase]bool{}, reconciled: true}
+		verifyBad: map[Phase]bool{}, verifyFail: map[Phase]int{}, reconciled: true}
 }
 
 func body(r Request, i int) []byte {
@@ -120,6 +124,10 @@ func (f *fake) Verify(_ context.Context, r Request, ev [][]byte) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.verifyBad[r.Phase] {
+		return false, nil
+	}
+	if f.verifyFail[r.Phase] > 0 {
+		f.verifyFail[r.Phase]--
 		return false, nil
 	}
 	for _, b := range ev {
@@ -160,7 +168,7 @@ func newWorld(t *testing.T) *world {
 // intentOnDisk reads the attempt's log straight from the control root.
 func (w *world) intentOnDisk(p Phase) bool {
 	s := &Store{backend: w.disk, cluster: testCluster}
-	recs, _, err := s.readLog(context.Background(), s.attemptDir(testAttempt))
+	recs, _, err := s.readLog(context.Background(), s.attemptDir(testAttempt), testClosure, testAttempt)
 	if err != nil {
 		w.t.Fatalf("log: %v", err)
 	}
@@ -194,7 +202,7 @@ func (w *world) config(log *Log) Config {
 
 func (w *world) begin() *Controller {
 	w.t.Helper()
-	log, err := w.store.Create(context.Background(), testAttempt, ctl1, testHeader())
+	log, err := w.store.Create(context.Background(), testAttempt, testClosure, ctl1, testHeader())
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -211,7 +219,7 @@ func (w *world) crash() *Controller {
 	w.t.Helper()
 	w.disk.Crash()
 	w.open()
-	log, err := w.store.Load(context.Background(), testAttempt, ctl2)
+	log, err := w.store.Load(context.Background(), testAttempt, testClosure, ctl2)
 	if err != nil {
 		w.t.Fatal(err)
 	}

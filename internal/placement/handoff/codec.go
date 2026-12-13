@@ -49,6 +49,7 @@ func Encode(r Record) ([]byte, error) {
 func encodeBody(r Record) []byte {
 	var b []byte
 	b = append(b, r.Cluster[:]...)
+	b = append(b, r.Closure[:]...)
 	b = append(b, r.Attempt[:]...)
 	b = binary.BigEndian.AppendUint64(b, r.Ordinal)
 	b = appendPresent(b, r.Previous != nil)
@@ -203,7 +204,7 @@ func (d *decoder) hashes(limit int) []Hash {
 }
 
 func (d *decoder) record() Record {
-	r := Record{Cluster: d.uuid(), Attempt: d.uuid(), Ordinal: d.u64()}
+	r := Record{Cluster: d.uuid(), Closure: d.uuid(), Attempt: d.uuid(), Ordinal: d.u64()}
 	if d.present() {
 		h := d.hash()
 		r.Previous = &h
@@ -244,7 +245,7 @@ func (d *decoder) header() Header {
 // validate checks the record-level rules of PlacementRecord.
 func (r Record) validate() error {
 	switch {
-	case !r.Cluster.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || !r.Controller.Node.Valid() || !r.Controller.Incarnation.Valid():
+	case !r.Cluster.Valid() || !r.Closure.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || !r.Controller.Node.Valid() || !r.Controller.Incarnation.Valid():
 		return fmt.Errorf("%w: identity", ErrCorrupt)
 	case (r.Ordinal == 1) != (r.Previous == nil):
 		return fmt.Errorf("%w: Previous must be absent exactly at ordinal 1", ErrCorrupt)

@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -103,6 +104,31 @@ func TestHoldIsRecordedOnceAndResumes(t *testing.T) {
 	}
 	if holds != 1 || resumes != 1 {
 		t.Fatalf("holds %d resumes %d, want one each", holds, resumes)
+	}
+}
+
+// TestFailedVerificationHoldsBeforeComplete: evidence the participants
+// cannot verify yet is recorded as one HOLD WAITING(evidence:<phase>) and no
+// COMPLETE; the next verification resumes and completes the phase.
+func TestFailedVerificationHoldsBeforeComplete(t *testing.T) {
+	w := newWorld(t)
+	w.fake.verifyFail[Install] = 1
+	c := w.begin()
+	if _, err := c.Run(context.Background()); err != nil || c.Result() != Finished {
+		t.Fatalf("run: %v %v", err, c.Result())
+	}
+	var got []string
+	for _, r := range c.cfg.Log.Records() {
+		if r.Phase == Install || r.Type == TypeResume {
+			got = append(got, fmt.Sprintf("%d/%s", r.Type, r.Reason))
+		}
+	}
+	want := []string{
+		fmt.Sprintf("%d/", TypeIntent), fmt.Sprintf("%d/evidence:%s", TypeHold, Install),
+		fmt.Sprintf("%d/", TypeResume), fmt.Sprintf("%d/", TypeComplete),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("install records %v, want %v", got, want)
 	}
 }
 

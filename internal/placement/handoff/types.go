@@ -98,6 +98,7 @@ type Header struct {
 // Record is one PlacementRecord.
 type Record struct {
 	Cluster    UUID
+	Closure    UUID
 	Attempt    UUID
 	Ordinal    uint64
 	Previous   *Hash

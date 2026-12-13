@@ -108,47 +108,80 @@ func TestActivateClosureReadsBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestCooperativeCloseRefusesAFence(t *testing.T) {
-	ctx := context.Background()
+// closeFixture is a two-domain RC08 close set of one predecessor.
+type closeFixture struct {
+	t   *testing.T
+	p   record.TransitionPromise
+	raw []byte
+	inv []rfence.Domain
+}
+
+func newCloseFixture(t *testing.T) closeFixture {
 	pred := fill[record.Hash](0x61)
 	p := record.TransitionPromise{Transition: testAttempt, PredecessorAuthority: pred, RegistryRevision: 1, Epoch: 2, Term: 2,
 		Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: testCluster, Volume: volA, Generation: fill[record.UUID](1), Configuration: fill[record.UUID](2), Epoch: 1, Origin: nodeA, Journal: fill[record.UUID](3)},
 			Sequence: 1, Creator: launchOf(nodeA, 0x81), Kind: record.NormalCloseKind, SHA256: fill[record.Hash](4)}}}
-	inv := []rfence.Domain{
-		{Key: rfence.Key{Kind: rfence.SequencerGate, Launch: launchOf(nodeA, 0x81), Predecessor: pred}},
-		{Key: rfence.Key{Kind: rfence.OriginChoice, Launch: launchOf(nodeW, 0x84), Predecessor: pred}},
-	}
-	newCloser := func() *rfence.Closer {
-		c, err := rfence.NewCloser(rfence.CloserConfig{Promises: []record.TransitionPromise{p}, Inventory: inv, Log: &memCompletions{}, Verifier: NoFence{}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
 	raw, err := record.EncodeTransitionPromise(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := newCloser()
+	return closeFixture{t: t, p: p, raw: raw, inv: []rfence.Domain{
+		{Key: rfence.Key{Kind: rfence.SequencerGate, Launch: launchOf(nodeA, 0x81), Predecessor: pred}},
+		{Key: rfence.Key{Kind: rfence.OriginChoice, Launch: launchOf(nodeW, 0x84), Predecessor: pred}},
+	}}
+}
+
+func (f closeFixture) closer(v rfence.Verifier) *rfence.Closer {
+	c, err := rfence.NewCloser(rfence.CloserConfig{Promises: []record.TransitionPromise{f.p}, Inventory: f.inv, Log: &memCompletions{}, Verifier: v})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return c
+}
+
+func (f closeFixture) reply(c *rfence.Closer, d rfence.Domain) {
+	if err := c.Reply(context.Background(), rfence.Reply{Domain: d.Key, Answer: rfence.AnswerClosed, Promise: f.raw, Frontier: 3}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestCooperativeCloseNeedsTheWholeSet(t *testing.T) {
+	f := newCloseFixture(t)
+	c := f.closer(NoFence{})
 	if _, err := CooperativeClose(c); !errors.Is(err, ErrNotClosed) {
 		t.Fatalf("open set: %v", err)
 	}
-	for _, d := range inv {
-		if err := c.Reply(ctx, rfence.Reply{Domain: d.Key, Answer: rfence.AnswerClosed, Promise: raw, Frontier: 3}); err != nil {
-			t.Fatal(err)
-		}
+	for _, d := range f.inv {
+		f.reply(c, d)
 	}
-	ev, err := CooperativeClose(c)
-	if err != nil || len(ev) == 0 {
+	if ev, err := CooperativeClose(c); err != nil || len(ev) == 0 {
 		t.Fatalf("closed set: %v", err)
 	}
+}
+
+func TestCooperativeCloseRefusesAFence(t *testing.T) {
+	ctx := context.Background()
+	f := newCloseFixture(t)
 	// A handoff stops no VM: the refusing verifier never lets an
 	// attestation close a domain.
-	c2 := newCloser()
-	if _, err := c2.Fence(ctx, rfence.Attestation{Ref: fill[record.Hash](9), Launch: launchOf(nodeA, 0x81)}); err == nil {
+	att := rfence.Attestation{Ref: fill[record.Hash](9), Launch: launchOf(nodeA, 0x81)}
+	if _, err := f.closer(NoFence{}).Fence(ctx, att); err == nil {
 		t.Fatal("attestation accepted by the handoff verifier")
 	}
+	// A set some other verifier fenced is not close evidence either.
+	c := f.closer(acceptAll{})
+	if _, err := c.Fence(ctx, att); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(c, f.inv[1])
+	if _, err := CooperativeClose(c); !errors.Is(err, ErrFenced) {
+		t.Fatalf("fenced set: %v", err)
+	}
 }
+
+type acceptAll struct{}
+
+func (acceptAll) Verify(rfence.Attestation) error { return nil }
 
 type memCompletions struct{ recs []rfence.Completion }
 
