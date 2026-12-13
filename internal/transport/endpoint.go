@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/secevent"
 )
 
 // Direction distinguishes incoming claims from outgoing authorization checks.
@@ -55,6 +56,10 @@ type Config struct {
 	// wall time and cryptographic randomness respectively.
 	Clock  Clock
 	Random io.Reader
+	// SecurityEvents optionally receives one bounded event per denied stream
+	// frame or refused normal negotiation (EM22). Nil discards them; the hook
+	// never changes a decision and is called outside the Endpoint lock.
+	SecurityEvents secevent.Hook
 }
 
 // Endpoint owns sockets, not retained replication evidence or serving rights.
@@ -360,7 +365,7 @@ func (e *Endpoint) closePeerLocked(peer fsapi.UUID) {
 func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	e.mu.Lock()
 	valid := e.currentLocked(c)
-	a := e.cfg.Authorizer
+	a, hook := e.cfg.Authorizer, e.cfg.SecurityEvents
 	e.mu.Unlock()
 	if !valid {
 		return net.ErrClosed
@@ -370,9 +375,11 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	}
 	if f.Kind >= OpenStream && f.Kind <= StatusReply || f.Kind == NormalControl {
 		if a == nil {
+			hook.Emit(e.securityEvent(secevent.TransportStreamDenied, c, f.Kind, d))
 			return fmt.Errorf("stream authorization unavailable")
 		}
 		if err := a.Check(cluster.Identity{Cluster: e.cfg.Identity.Cluster, Node: c.peer, Incarnation: c.peerInc}, f, d); err != nil {
+			hook.Emit(e.securityEvent(secevent.TransportStreamDenied, c, f.Kind, d))
 			return fmt.Errorf("stream denied: %w", err)
 		}
 	}
@@ -400,6 +407,7 @@ func (e *Endpoint) NegotiateNormal(c *Conn, descriptor []byte) error {
 	e.mu.Lock()
 	valid := e.currentLocked(c)
 	n, ok := e.cfg.Authorizer.(Negotiator)
+	hook := e.cfg.SecurityEvents
 	e.mu.Unlock()
 	if !valid {
 		return net.ErrClosed
@@ -408,12 +416,19 @@ func (e *Endpoint) NegotiateNormal(c *Conn, descriptor []byte) error {
 		return fmt.Errorf("normal capability unavailable")
 	}
 	if err := n.Negotiate(cluster.Identity{Cluster: e.cfg.Identity.Cluster, Node: c.peer, Incarnation: c.peerInc}, c.session, descriptor); err != nil {
+		hook.Emit(e.securityEvent(secevent.TransportNegotiationRefused, c, 0, 0))
 		return fmt.Errorf("normal capability refused: %w", err)
 	}
 	if !e.current(c) {
 		return net.ErrClosed
 	}
 	return nil
+}
+
+// securityEvent names only the authenticated peer of c, never frame contents.
+// The cluster is fixed for an Endpoint's lifetime.
+func (e *Endpoint) securityEvent(r secevent.Reason, c *Conn, k Kind, d Direction) secevent.Event {
+	return secevent.Event{Reason: r, Cluster: e.cfg.Identity.Cluster, Peer: c.peer, PeerIncarnation: c.peerInc, Kind: uint16(k), Direction: uint8(d)}
 }
 
 func (e *Endpoint) startReader(c *Conn) {
