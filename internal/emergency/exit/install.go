@@ -366,8 +366,14 @@ func checkAnswer(p em.Plan, ans InstallAnswer, to em.NodeLaunch, cks []em.Object
 	if len(ans.Receipts) != len(cks) {
 		return fmt.Errorf("%w: %d install receipts for %d checkpoints", ErrReceipt, len(ans.Receipts), len(cks))
 	}
-	for i, rc := range ans.Receipts {
-		if err := checkReceipt(rc, to, cks[i], nil, ans.ModeInstall); err != nil {
+	// Receipts are matched by checkpoint, not by position: the participant
+	// answers in ref-set order, the controller holds scope order.
+	for _, ck := range cks {
+		i := slices.IndexFunc(ans.Receipts, func(rc em.PairReceipt) bool { return rc.Checkpoint == ck })
+		if i < 0 {
+			return fmt.Errorf("%w: no install receipt of checkpoint %x", ErrReceipt, ck.SHA256[:4])
+		}
+		if err := checkReceipt(ans.Receipts[i], to, ck, nil, ans.ModeInstall); err != nil {
 			return err
 		}
 	}

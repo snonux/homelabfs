@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 
@@ -60,15 +61,33 @@ func closureKey() em.ClosureKey {
 	return em.ClosureKey{Closure: id(0x99), Version: 1, Volumes: []em.UUID{volume}}
 }
 
-func scope() em.Scope { return em.Scope{Closures: []em.ClosureKey{closureKey()}} }
+// secondClosure is closure 9b of volume 12, the extra closure of the
+// two-closure world.
+func secondClosure() em.ClosureKey {
+	return em.ClosureKey{Closure: id(0x9b), Version: 1, Volumes: []em.UUID{id(0x12)}}
+}
 
-func budget() em.Budget {
-	return em.Budget{
-		TotalBytes:   1000,
-		PerVolume:    []em.VolumeBudget{{Volume: volume, Ceiling: 500, StopAt: 400, Reserve: 50}},
+func scopeOf(ks []em.ClosureKey) em.Scope { return em.Scope{Closures: slices.Clone(ks)} }
+
+func volumesOf(ks []em.ClosureKey) []em.UUID {
+	var out []em.UUID
+	for _, k := range ks {
+		out = append(out, k.Volumes...)
+	}
+	slices.SortFunc(out, compareUUID)
+	return out
+}
+
+func budgetOf(ks []em.ClosureKey) em.Budget {
+	b := em.Budget{
+		TotalBytes:   uint64(1000 * len(volumesOf(ks))),
 		ReserveBytes: 10, QueueBytes: 10, GraphBytes: 10, ArchiveBytes: 10, StagingBytes: 10,
 		Deadline: em.Time{Seconds: 1700000900},
 	}
+	for _, v := range volumesOf(ks) {
+		b.PerVolume = append(b.PerVolume, em.VolumeBudget{Volume: v, Ceiling: 500, StopAt: 400, Reserve: 50})
+	}
+	return b
 }
 
 func coordination() em.Coordination {
@@ -84,37 +103,46 @@ var (
 	launchB = launch(nodeB, 0x58, 0x59)
 )
 
-func genesis() em.Control {
+func genesis(ks []em.ClosureKey) em.Control {
 	return em.Control{Registry: id(0x0a), Cluster: id(1), Run: id(2), Revision: 1,
 		Transition: id(0x30), Generation: id(0x22), Designated: id(nodeA), Phase: em.PhaseEnrolled,
-		Scope: scope(), Coordination: coordination(), Budget: budget()}
+		Scope: scopeOf(ks), Coordination: coordination(), Budget: budgetOf(ks)}
 }
 
 func guard() registry.Guard { return registry.Guard{Revision: 3, SHA256: hash(0x9a)} }
 
-// Normal3 predecessor history of volume 11 (epoch 7).
+// Normal3 predecessor history of a volume (epoch 7).
 
-func stream3(origin byte) record.OriginStream {
-	return record.OriginStream{Cluster: rid(1), Volume: rid(0x11), Generation: rid(0x22),
+func stream3(v em.UUID, origin byte) record.OriginStream {
+	return record.OriginStream{Cluster: rid(1), Volume: record.UUID(v), Generation: rid(0x22),
 		Configuration: rid(0x33), Epoch: 7, Origin: rid(origin), Journal: rid(origin + 1)}
 }
 
-func nref(l record.Launch, seq uint64, kind uint16) record.NormalRef {
-	h := sha256.Sum256(fmt.Appendf(nil, "%x/%d/%d", l.Node, seq, kind))
-	return record.NormalRef{Stream: stream3(l.Node[0]), Sequence: seq, Creator: l, Kind: kind, SHA256: record.Hash(h)}
+func nref(v em.UUID, l record.Launch, seq uint64, kind uint16) record.NormalRef {
+	h := sha256.Sum256(fmt.Appendf(nil, "%x/%x/%d/%d", v, l.Node, seq, kind))
+	return record.NormalRef{Stream: stream3(v, l.Node[0]), Sequence: seq, Creator: l, Kind: kind, SHA256: record.Hash(h)}
 }
 
-func cut3() em.Cut {
+func cut3(v em.UUID) em.Cut {
 	seq := record.Launch{Node: rid(nodeA), Incarnation: rid(0x46)}
 	return em.Cut{Tag: em.CutNormal3, Selected: record.SelectedRef{
 		Slot:        record.OrderedSlot{Authority: record.Hash(hash(0xa1)), Sequencer: seq, Serial: 2},
-		Certificate: nref(seq, 9, record.NormalSelectionKind),
+		Certificate: nref(v, seq, 9, record.NormalSelectionKind),
 	}}
 }
 
-// ePos is a position of volume 11's emergency stream.
-func ePos(seq uint64) em.Position {
-	return em.Position{Volume: volume, Generation: id(0x23), Configuration: id(0x34), Epoch: 8, Sequence: seq}
+// history3 is the normal3 predecessor history of volume v.
+func history3(v em.UUID) em.History3 {
+	last := nref(v, record.Launch{Node: rid(nodeW), Incarnation: rid(0x78)}, 10, record.NormalChoiceKind)
+	return em.History3{Volume: v, Selected: cut3(v), Sources: []record.SourceCut{
+		{Stream: stream3(v, nodeW), Anchor: 1, Through: 10, Last: &last}}}
+}
+
+// ePos is a position of volume 11's emergency stream; ePosOf of volume v's.
+func ePos(seq uint64) em.Position { return ePosOf(volume, seq) }
+
+func ePosOf(v em.UUID, seq uint64) em.Position {
+	return em.Position{Volume: v, Generation: id(0x23), Configuration: id(0x34), Epoch: 8, Sequence: seq}
 }
 
 // fakePolicy is the coordination policy observation the registry reads.
@@ -140,13 +168,19 @@ type acceptApprovals struct{}
 
 func (acceptApprovals) VerifyApproval(em.Approval, em.Plan) error { return nil }
 
-func clusterConfig() cluster.Config {
-	return cluster.Config{Cluster: fid(1), Revision: 1, Nodes: []cluster.Node{
+func clusterConfig() cluster.Config { return clusterConfigOf(volumesOf([]em.ClosureKey{closureKey()})) }
+
+func clusterConfigOf(vols []em.UUID) cluster.Config {
+	c := cluster.Config{Cluster: fid(1), Revision: 1, Nodes: []cluster.Node{
 		{ID: fid(nodeA), Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr("127.0.0.2")}},
 		{ID: fid(nodeB), Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr("127.0.0.3")}},
 		{ID: fid(nodeC), Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr("127.0.0.4")}},
-	}, Volumes: []cluster.Volume{{ID: fsapi.UUID(volume), History: cluster.History{Generation: fid(6), Configuration: fid(7), Epoch: 1, CoordinatorTerm: 1},
-		Members: []cluster.Member{{Node: fid(nodeA), Role: cluster.Primary}, {Node: fid(nodeB), Role: cluster.Sync}, {Node: fid(nodeC), Role: cluster.Async}}}}}
+	}}
+	for _, v := range vols {
+		c.Volumes = append(c.Volumes, cluster.Volume{ID: fsapi.UUID(v), History: cluster.History{Generation: fid(6), Configuration: fid(7), Epoch: 1, CoordinatorTerm: 1},
+			Members: []cluster.Member{{Node: fid(nodeA), Role: cluster.Primary}, {Node: fid(nodeB), Role: cluster.Sync}, {Node: fid(nodeC), Role: cluster.Async}}})
+	}
+	return c
 }
 
 // errCrash is an injected crash of the controller host.
@@ -231,41 +265,48 @@ func (f *fakeIntent) Freeze(_ context.Context, exit em.UUID, _ em.Scope) error {
 	return nil
 }
 
-// checkpointAtF is the kind-10 checkpoint of closure 99 at F.
-func checkpointAtF(control em.ObjectRef) em.Checkpoint {
+// checkpointAtF is the kind-10 checkpoint of closure k (one volume) at F
+// (checkpoint c1 for closure 99).
+func checkpointAtF(k em.ClosureKey, control em.ObjectRef) em.Checkpoint {
+	v, cid := k.Volumes[0], id(k.Closure[0]+0x28)
 	return em.Checkpoint{
-		Checkpoint: id(0xc1), Cluster: id(1), Generation: id(0x23), Closure: closureKey(),
-		Authorities: []em.AuthorityRef{eAuthority()},
-		Committed:   []em.Position{ePos(5)}, Applied: []em.Position{ePos(5)},
-		Visibility: em.Visibility{Affinity: em.AffinityRef{Closure: id(0x99), ManifestVersion: 1, ManifestSHA256: hash(0xcc)}, Generation: 1},
-		Catalogs:   []em.File{{Role: em.FileCatalog, Home: volume, ID: id(0xc1), Length: 2048, SHA256: hash(0xd2)}},
+		Checkpoint: cid, Cluster: id(1), Generation: id(0x23), Closure: k,
+		Authorities: []em.AuthorityRef{eAuthority(v)},
+		Committed:   []em.Position{ePosOf(v, 5)}, Applied: []em.Position{ePosOf(v, 5)},
+		Visibility: em.Visibility{Affinity: em.AffinityRef{Closure: k.Closure, ManifestVersion: 1, ManifestSHA256: hash(0xcc)}, Generation: 1},
+		Catalogs:   []em.File{{Role: em.FileCatalog, Home: v, ID: cid, Length: 2048, SHA256: hash(0xd2)}},
 		Control:    control, Namespaces: []em.Namespace{{Registry: id(0x0a), Serial: 1}},
 	}
 }
 
-func eAuthority() em.AuthorityRef {
-	return em.AuthorityRef{Tag: em.AuthorityEmergency, VolumeID: volume,
+func eAuthority(v em.UUID) em.AuthorityRef {
+	return em.AuthorityRef{Tag: em.AuthorityEmergency, VolumeID: v,
 		Emergency: em.ObjectRef{Kind: em.KindEmergencyAuthority, Length: 637, SHA256: hash(0xe1)}}
 }
 
 type fakeCutter struct {
 	w   *world
 	err error
+	mut func(*Capture) // applied to every capture while set
 }
 
-func (f *fakeCutter) Capture(context.Context, em.UUID, em.Plan, em.ClosureKey) (Capture, error) {
+func (f *fakeCutter) Capture(_ context.Context, _ em.UUID, _ em.Plan, k em.ClosureKey) (Capture, error) {
 	if err := f.w.crash.point(); err != nil {
 		return Capture{}, err
 	}
 	if f.err != nil {
 		return Capture{}, f.err
 	}
-	ck := checkpointAtF(f.w.activeRef)
+	ck := checkpointAtF(k, f.w.activeRef)
 	b, err := em.EncodeCheckpointObject(ck, minor)
 	if err != nil {
 		return Capture{}, err
 	}
-	return Capture{Closure: closureKey(), Cut: []em.Position{ePos(5)}, Authorities: ck.Authorities, Checkpoint: b}, nil
+	cp := Capture{Closure: k, Cut: slices.Clone(ck.Committed), Authorities: ck.Authorities, Checkpoint: b}
+	if f.mut != nil {
+		f.mut(&cp)
+	}
+	return cp, nil
 }
 
 // pairNet dispatches Pair calls to the participants by node, with crash
@@ -278,6 +319,7 @@ type pairNet struct {
 	down   map[em.UUID]bool
 	mutate map[em.UUID]func(*em.PairReceipt)
 	instMu map[em.UUID]func(*InstallAnswer)
+	reqMu  map[em.UUID]func(*InstallRequest) // applied before delivery
 	// failCommit fails every Commit while set.
 	failCommit bool
 }
@@ -315,6 +357,9 @@ func (n *pairNet) Hold(ctx context.Context, r HoldRequest) (em.PairReceipt, erro
 }
 
 func (n *pairNet) Install(ctx context.Context, r InstallRequest) (InstallAnswer, error) {
+	if m := n.reqMu[r.To.Node]; m != nil {
+		m(&r)
+	}
 	var a InstallAnswer
 	err := n.call(r.To, func(p *Participant) (err error) { a, err = p.Install(ctx, r); return err })
 	if m := n.instMu[r.To.Node]; m != nil && err == nil {
@@ -439,28 +484,33 @@ type world struct {
 	seed        *seeder
 	activeRef   em.ObjectRef // the EMERGENCY_ACTIVE record after the admit
 	now         em.Time
+	closures    []em.ClosureKey // the scope, sorted by closure
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T) *world { return newWorldOf(t, closureKey()) }
+
+// newWorldOf is the world whose scope is closures ks (sorted by closure).
+func newWorldOf(t *testing.T, ks ...em.ClosureKey) *world {
 	t.Helper()
 	seed := sha256.Sum256([]byte("homelabfs exit test key"))
 	w := &world{t: t, host: registry.NewMemStore(), audit: registry.NewMemStore(), key: ed25519.NewKeyFromSeed(seed[:]),
 		policy: &fakePolicy{obs: em.PolicyObservation{RegistryRevision: 5, ModificationRevision: 41,
 			PolicySHA256: hash(0xbe), Source: em.ObservationLinearizable, Mode: em.PolicyModeNormal}},
 		steps: NewMemStepStore(), stores: map[em.UUID]*MemNodeStore{},
-		authz: map[em.UUID]*authz.Authorizer{}, seed: &seeder{}, now: em.Time{Seconds: 1700000100}}
+		authz: map[em.UUID]*authz.Authorizer{}, seed: &seeder{}, now: em.Time{Seconds: 1700000100}, closures: ks}
 	w.oracle = &oracle{w: w}
 	w.crash = &crasher{host: w.host}
 	w.intent = &fakeIntent{w: w, reserved: map[em.UUID]bool{}, frozen: map[em.UUID]bool{}}
 	w.cutter = &fakeCutter{w: w}
 	w.net = &pairNet{w: w, nodes: map[em.UUID]*Participant{}, down: map[em.UUID]bool{},
-		mutate: map[em.UUID]func(*em.PairReceipt){}, instMu: map[em.UUID]func(*InstallAnswer){}}
-	lin, err := NewMemLineage(MemLineageConfig{Lineage: id(0x0d), Registry: clusterConfig()})
+		mutate: map[em.UUID]func(*em.PairReceipt){}, instMu: map[em.UUID]func(*InstallAnswer){},
+		reqMu: map[em.UUID]func(*InstallRequest){}}
+	lin, err := NewMemLineage(MemLineageConfig{Lineage: id(0x0d), Registry: clusterConfigOf(volumesOf(ks))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.lineage = lin
-	reg, err := registry.Enroll(t.Context(), w.regConfig(), genesis(), registry.Guard{Revision: 1, SHA256: hash(0x9a)})
+	reg, err := registry.Enroll(t.Context(), w.regConfig(), genesis(ks), registry.Guard{Revision: 1, SHA256: hash(0x9a)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,19 +625,22 @@ func (w *world) plan(s planSpec) (planObj, approvalObj []byte) {
 	if s.generation == 0 {
 		s.generation = 0x23
 	}
-	pred := em.PredecessorAuthority{Volume: volume, Authority: em.AuthorityRef{Tag: em.AuthorityNormal3,
-		VolumeID: volume, Normal3: em.NormalObjectRef{Kind: em.NormalObjectAuthority, Length: 404, SHA256: hash(0xa9)}}}
-	last := nref(record.Launch{Node: rid(nodeW), Incarnation: rid(0x78)}, 10, record.NormalChoiceKind)
+	var preds []em.PredecessorAuthority
+	var hist []em.History3
+	for _, v := range volumesOf(w.closures) {
+		preds = append(preds, em.PredecessorAuthority{Volume: v, Authority: em.AuthorityRef{Tag: em.AuthorityNormal3,
+			VolumeID: v, Normal3: em.NormalObjectRef{Kind: em.NormalObjectAuthority, Length: 404, SHA256: hash(0xa9)}}})
+		hist = append(hist, history3(v))
+	}
 	obs, _ := w.policy.ObservePolicy(w.t.Context())
 	p := em.Plan{
 		Cluster: id(1), Run: id(2), Transition: id(s.transition), Action: s.action,
-		ExpectedControl: cur, Generation: id(s.generation), Designated: id(nodeA), Scope: scope(),
-		Predecessors3: []em.History3{{Volume: volume, Selected: cut3(), Sources: []record.SourceCut{
-			{Stream: stream3(nodeW), Anchor: 1, Through: 10, Last: &last}}}},
-		Members: members(), Origins: origins(),
+		ExpectedControl: cur, Generation: id(s.generation), Designated: id(nodeA), Scope: scopeOf(w.closures),
+		Predecessors3: hist,
+		Members:       members(), Origins: origins(),
 		PolicySHA256: hash(0xb1), EnrollmentSHA256: hash(0xb2), VerifierSHA256: hash(0xb3),
-		ProposedLaunches: s.proposed, FencePredecessors: []em.PredecessorAuthority{pred},
-		Peer: s.peer, Coordination: coordination(), Observed: obs, Budget: budget(), RequiredFeatures: em.PlanFeatures21,
+		ProposedLaunches: s.proposed, FencePredecessors: preds,
+		Peer: s.peer, Coordination: coordination(), Observed: obs, Budget: budgetOf(w.closures), RequiredFeatures: em.PlanFeatures21,
 	}
 	if s.mut != nil {
 		s.mut(&p)
@@ -648,8 +701,8 @@ func (w *world) admit() {
 	pb, ab := w.plan(planSpec{transition: 0x04, action: em.ActionAdmit, peer: &peer, proposed: []em.NodeLaunch{launchA}})
 	pref, aref := mustRef(w.t, pb), mustRef(w.t, ab)
 	g := em.Grant{Registry: id(0x0a), Cluster: id(1), Generation: id(0x23), Grant: id(0x6a), Predecessor: ref,
-		Plan: pref, Approval: aref, Role: em.GrantRecoveryOnly, Launch: launchB, Scope: scope(), Source: id(nodeA),
-		Capabilities: em.CapRecoveryReceive | em.CapRecoveryReport, SessionRevision: 1, Staging: id(0x5c), Budget: budget()}
+		Plan: pref, Approval: aref, Role: em.GrantRecoveryOnly, Launch: launchB, Scope: scopeOf(w.closures), Source: id(nodeA),
+		Capabilities: em.CapRecoveryReceive | em.CapRecoveryReport, SessionRevision: 1, Staging: id(0x5c), Budget: budgetOf(w.closures)}
 	gb, err := em.EncodeGrantObject(g, em.Minor21)
 	if err != nil {
 		w.t.Fatal(err)

@@ -331,20 +331,21 @@ func TestE03PartialModeInstall(t *testing.T) {
 // TestE03BModeInstallMustBeACopy: B answering another MODE_INSTALL vector,
 // or one install receipt short, keeps the exit at PAIR_DURABLE.
 func TestE03BModeInstallMustBeACopy(t *testing.T) {
-	for name, mut := range map[string]func(*InstallAnswer){
-		"other vector":    func(a *InstallAnswer) { a.ModeInstall[0].Frame.SHA256 = hash(0x01) },
-		"no receipt":      func(a *InstallAnswer) { a.Receipts = nil },
-		"receipt omits":   func(a *InstallAnswer) { a.Receipts[0].Records = nil },
-		"wrong incarnate": func(a *InstallAnswer) { a.Receipts[0].Node.Incarnation = id(0x5a) },
+	for name, tc := range map[string]struct {
+		mut  func(*InstallAnswer)
+		want error
+	}{
+		"other vector":    {func(a *InstallAnswer) { a.ModeInstall[0].Frame.SHA256 = hash(0x01) }, ErrInstall},
+		"no receipt":      {func(a *InstallAnswer) { a.Receipts = nil }, ErrReceipt},
+		"receipt omits":   {func(a *InstallAnswer) { a.Receipts[0].Records = nil }, ErrReceipt},
+		"wrong incarnate": {func(a *InstallAnswer) { a.Receipts[0].Node.Incarnation = id(0x5a) }, ErrReceipt},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			c := w.controller()
 			w.start(c)
-			w.net.instMu[id(nodeB)] = mut
-			if err := c.Run(t.Context()); !errors.Is(err, ErrInstall) && !errors.Is(err, ErrReceipt) {
-				t.Fatalf("error %v", err)
-			}
+			w.net.instMu[id(nodeB)] = tc.mut
+			wantErr(t, c.Run(t.Context()), tc.want)
 			if w.phase() != em.PhasePairDurable {
 				t.Fatalf("phase %d", w.phase())
 			}

@@ -127,6 +127,9 @@ func (p *Participant) Hold(ctx context.Context, r HoldRequest) (em.PairReceipt, 
 	if rc, ok := s.Held[ck]; ok {
 		return rc, nil
 	}
+	if s.NormalRequired {
+		return em.PairReceipt{}, fmt.Errorf("%w: no new hold after NORMAL_REQUIRED", ErrNormalRequired)
+	}
 	rc := em.PairReceipt{Node: p.cfg.Self, Durable: slices.Clone(r.Cut), Objects: []em.ObjectRef{ck}, Checkpoint: ck}
 	if s.Held == nil {
 		s.Held = map[em.ObjectRef]em.PairReceipt{}
@@ -152,6 +155,9 @@ func (p *Participant) Install(ctx context.Context, r InstallRequest) (InstallAns
 	s, err := p.cfg.Store.Load(ctx)
 	if err != nil {
 		return InstallAnswer{}, err
+	}
+	if s.NormalRequired && s.Exit != r.Exit {
+		return InstallAnswer{}, fmt.Errorf("%w: NORMAL_REQUIRED of exit %x is installed", ErrInstall, s.Exit[:4])
 	}
 	s.Barred = unionUUIDs(s.Barred, prep.Barred)
 	if err := p.cfg.Store.Save(ctx, s); err != nil {

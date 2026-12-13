@@ -718,11 +718,35 @@ component; nothing wires it into serving, the daemon or the lab.
   after step 4, so an approved Plan cannot name the authority hash.
   `ExitPrepare.successors` binds the exact authorities. The case B =
   designated node is not built.
+- *Fence evidence (review round 1).* An exit publishes no new form-2
+  LaunchEvidence, and its Plan has no descriptors for the form-2 request
+  binding (Emergency-format l.445-449) to compare. The old paths are fenced
+  as follows. The emergency's own form-2 LaunchEvidence, already in the
+  verified record graph, is carried as `FinalCut.fences` and folded into each
+  successor's `FenceLineage`. The predecessor normal3 authorities can no
+  longer commit: coordination is rebuilt as a new lineage that refuses their
+  lineage and its predecessors, and each successor's promise excludes their
+  selection certificates. The emergency writers are exactly A and B, frozen
+  at step 1. Every other member of S is barred before NORMAL_REQUIRED.
+  Format consequences: the kind-8 row of the 2.1 D-table, the D3 descriptor
+  paragraph and the D7 intro say that no tag-3 descriptor occurs. The tag-3
+  descriptor encoding and its vectors stay defined but unused.
+  *Rejected:* (1) a second exit Plan and approval after step 4, carrying
+  tag-3 descriptors and a new form-2 LaunchEvidence. A resumed exit would
+  then wait on a fresh approval after A may already hold NORMAL_REQUIRED,
+  against l.668-672, and the descriptors would bind the same hashes
+  ExitPrepare already binds. (2) Pre-reserving the rebuilt revision and
+  configurations before approval so that the Plan can name the authorities.
+  Step 4 runs after F, so a pre-reserved lineage would be bound before the
+  barrier it must follow.
 - *Receipts.* A PairReceipt counts only for exactly the planned launch (node,
   incarnation and launch UUID) and the stored checkpoint. Its durable vector
   must cover every cut position. Install receipts must also name the whole
   MODE_INSTALL vector. B's vector must equal A's: B copies A's frames byte for
-  byte.
+  byte. Receipts are matched to checkpoints by checkpoint ref, never by
+  position, because a node answers in ref-set order. Once a node holds
+  NORMAL_REQUIRED it refuses a new hold, and it refuses an install of another
+  exit before persisting anything.
 - *Successor (D7).* Registry and RegistryRevision come from the rebuilt
   lineage. ManifestVersion and ManifestSHA256 come from the B checkpoint's
   visibility affinity. Each volume's epoch is the reserved one, above the

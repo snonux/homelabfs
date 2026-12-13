@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -75,7 +76,7 @@ func once[T any](ctx context.Context, s StepStore, exit em.UUID, name string, pr
 	if err == nil {
 		return v, json.Unmarshal(b, &v)
 	}
-	if err != ErrNoRecord {
+	if !errors.Is(err, ErrNoRecord) {
 		return v, err
 	}
 	if v, err = produce(); err != nil {
