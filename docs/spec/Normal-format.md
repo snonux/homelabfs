@@ -127,7 +127,7 @@ without colliding:
 | 16 | hole | RC01 reserved it; RC01 adds no promise kind | — | never reallocated |
 | 17–18 | in use | RC02/RC12 (`ForwardedReport`, `TransitionManifest`) | 1 | [Transition kinds](#transition-kinds-17-and-18-rc02-addendum) |
 | 19 | in use | RC04/RC17 (`LossRecovery`) | 2 | [Loss recovery](#loss-recovery-record-rc04-addendum) |
-| 20–23 | reserved | `lz3` preferred-owner placement (SN14) | next free | — |
+| 20–23 | reserved; 20–21 specified | `lz3` preferred-owner placement (SN14) | next free | [Placement kinds](#placement-kinds-20-23-sn14-addendum) |
 | 24–27 | reserved | `or3` snapshot barrier and restore (SN08) | next free | — |
 | 28–29 | reserved | `nr3` joint placement transition (EM20) | next free | — |
 | 30–31 | unassigned | — | — | — |
@@ -759,3 +759,93 @@ because `NormalAuthority` carries no term; see the
 
 Passing these rules proves byte-graph consistency only, as for every other
 kind: not sync, not retention, not positive exclusion and not serving rights.
+
+## Placement kinds 20-23 (SN14 addendum)
+
+Status: specification, task SN14 (615), 2026-12-13. **Not implemented**: no
+codec, golden or verifier exists; SN15 and SN16 add them. *Decided 2026-12-13
+under the owner's delegation; the owner may override.* Semantics, numbers and
+the control-root files are in
+[Preferred owner](Preferred-owner.md#placement-wire-numbers-and-d9d10-sn14-addendum).
+Existing kinds, bytes and goldens are unchanged.
+
+**Numbering.** Record kinds 20 and 21 are `HFSNREC` kinds inside X01's
+`lz3` range, in the next free minor when their codec lands; 22 and 23 stay
+reserved for `lz3` and fail as unknown kinds until defined. `NormalRef.Kind`
+(`enum=1:33`) already covers them. The three placement control bodies take
+`HFSNCTL` kinds 20–22, the same numbers in the separate control space (X01
+reserved none there); `HFSNCTL` 23 is kept free for `lz3`.
+
+**Record stream.** A' and B' write kinds 20 and 21 in their own origin stream
+of the closure's first member volume (lowest volume UUID), under the successor
+authority's history for that volume. The usual creator rule (creator node ==
+stream origin) holds.
+
+Helper types (declaration order is byte order):
+
+- `PlacementClaim = Operation:uuid || Origin:Launch || Grant:NormalRef ||
+  Choice:*NormalRef`. `Grant` is kind 3; `Choice`, when present, is kind 4
+  and is a durable choice the close survey found. Absence means unknown, never
+  DECLINE. Sorted by `Operation`.
+- `PlacementObligation = Acceptance:NormalRef || From:Launch || To:Launch`.
+  `Acceptance` is kind 5; `From` is its current holder and `To` its new
+  holder. Sorted by `Acceptance`.
+- `PlacementBucket = ID:u64 min=1 || Flags:u8 max=127 || Identities:u32 ||
+  Volumes:[]VolumeCount min=1 max=64 sort || Digest:Hash`, with
+  `VolumeCount = Volume:uuid || Requests:u32` sorted by volume. Flags bits:
+  SATURATED=1, MISSING_IDENTITY=2, DEDUP_BUDGET=4, CREDIT=8, LATE_BINDING=16,
+  CLOCK=32, RESTART=64; zero means complete. `Digest` is the SHA-256 of the
+  concatenated `domain:uuid || serial:u64` of the identities charged in that
+  bucket for that closure, sorted by (domain, serial); an empty set hashes the
+  empty string.
+
+| Kind | Fields (declaration order is byte order) | Validation (`validateNormal`) |
+| ---: | --- | --- |
+| 20 `PlacementManifest` | `Attempt uuid`; `Predecessor, Successor Hash` (authority hashes); `Promise TransitionPromise`; `Reservation Hash`; `ReservationRevision u64 min=1`; `Source, Sequencer, Partner Launch` (old A, A', B'); `Projection Hash` (digest of the transfer image, an `HFSNOBJ` kind-2 object); `Cut SelectedRef` (K); `IssuedThrough u64 min=1`; `Claims []PlacementClaim max=4096 sort`; `Holders []SourceCoverage max=4096 sort`; `Obligations []PlacementObligation max=4096 sort`; `Reports []NormalRef min=3 max=4096 sort`; `Frontend uuid` | `Source.Node != Sequencer.Node`; `Sequencer.Node != Partner.Node`; creator is `Sequencer` or `Partner`; `Successor != Predecessor`; `Promise.Transition == Attempt` and `Promise.PredecessorAuthority == Predecessor`; `Cut.Slot.Authority == Predecessor` and `Cut.Slot.Sequencer == Source`; `Cut.Slot.Serial <= IssuedThrough` and `len(Claims) == IssuedThrough - Cut.Slot.Serial`; claim grants are kind 3 and choices kind 4; every `Holders` entry has empty `Dependencies`; obligation acceptances are kind 5, `From != To`, and `To` is `Sequencer` or `Partner`; `Reports` refs have kind 12, 15 or 17. |
+| 21 `PlacementAcceptance` | `Attempt uuid`; `Manifest Hash` (SHA-256 of the kind-20 payload); `Role u8 enum=1:2` (SEQUENCER=1, PARTNER=2); `Projection Hash`; `Accepted []NormalRef max=4096 sort` | `Accepted` refs have kind 5. |
+
+**Size bound of kind 20.** With every vector at its maximum (claim 405 bytes,
+holder 326, obligation 242, report and promise exclusion 178 each) the frame is
+about 5.45 MB, inside the 8,388,608-byte frame bound, so no split is needed. A
+close whose in-flight frontier, holders, obligations or reports exceed 4096 has
+no manifest: the attempt holds `NEEDS_OPERATOR(manifest-bound:<field>)` and,
+being after close, falls through to the crash-recovery gates.
+
+Graph rules (`VerifyPlacementManifest`, a separate entry point like
+`VerifyTransitionManifest`), with the predecessor and successor
+`NormalAuthority` objects and the transfer image object as **explicit inputs**;
+a missing input or a hash mismatch fails as missing evidence:
+
+- The image digest equals `Projection`; its `Authority` is `Predecessor`, its
+  `Cut` is `Cut`, its `IssuedThrough` is `IssuedThrough`, and its `Decisions`
+  is empty. The claim grants are exactly the image's `Unresolved` set, and
+  each claim's `Operation` and `Origin` equal the grant bytes' `Operation` and
+  `OriginLaunch`. The image passes the RC22 E6 verifier.
+- The predecessor's `Sequencer` is `Source`. The successor has the same
+  cluster, closure and `Admitted` S, the same member volumes with the same
+  `Replicas` R, `Sequencer` and `OwnerPartner` equal to `Sequencer` and
+  `Partner`, both nodes in every member's R, and every member epoch above the
+  predecessor's.
+- Every `Reports` and `Holders.Last` ref and every `Promise.Exclusions` ref
+  resolves to actual bytes. The A' and B' frames carry byte-equal payloads.
+- A kind-21 frame follows its creator's kind-20 frame in the same stream with
+  `Manifest` equal to that payload's hash; `Role` SEQUENCER requires the
+  creator to be the manifest's `Sequencer`, PARTNER its `Partner`;
+  `Projection` equals the manifest's; and `Accepted` equals exactly the
+  manifest obligations whose `To` is the creator.
+
+Passing these rules proves byte-graph consistency only: not that the
+projection is correct, that the transfer was received or retained, or that the
+close was positive.
+
+**Placement control bodies** (`HFSNCTL`, after `ControlHeader`; `Authority`
+is the installed authority hash):
+
+| Kind | Body (declaration order is byte order) | Rules |
+| ---: | --- | --- |
+| 20 `PlacementSummary` | `Serial u64 min=1`; `Previous *Hash`; `Continuity u8 enum=1:3` (COMPLETE=1, CONTINUED=2, INCOMPLETE=3); `Predecessor *Launch`; `Started u64 min=1`; `First u64 min=1`; `Last u64`; `Sent Time`; `Domains []uuid max=16 sort`; `Buckets []PlacementBucket min=5 max=5 sort` | `Last == First + 4`; bucket IDs are exactly `First..Last`; each bucket's volumes are the authority's member volumes (zeros included), and every `Requests <= Identities <= sum of Requests`; `Predecessor` present exactly for CONTINUED, and then `Previous` is present and `Predecessor.Node == Sender.Node` with a different incarnation; `Previous` absent exactly when `Serial == 1` and not CONTINUED; COMPLETE and CONTINUED need all flags zero and `First >= Started`; INCOMPLETE needs a nonzero flag or `First < Started`. Sent to the collector; the collector's own summary is built in process with `Receiver == Sender` and `Session == Sender.Incarnation`, an exception to the `Sender.Node != Receiver.Node` rule allowed only for kind 20 and never sent on a transport |
+| 21 `TransferRequest` | `Attempt uuid`; `Part u8 enum=1:4` (MANIFEST=1, IMAGE=2, TABLE=3, CHUNK=4); `Artifact string`; `Index u64`; `Count u32 min=1 max=16` | Sender is A' or B' and receiver old A, as named by the etcd allocation of `Attempt`; `Artifact` is empty for MANIFEST and IMAGE, and otherwise an artifact name of the image (E6 rule: 1–64 bytes of `[a-z0-9-]`) |
+| 22 `TransferChunk` | `Attempt uuid`; `Part u8 enum=1:4`; `Artifact string`; `Index u64`; `Length u64` (whole part length); `Code u16 enum=0:3` (OK=0, NOT_HELD=1, BUSY=2, CLOSED=3); `Data bytes max=4194304` | `Data` empty unless OK; CLOSED means the attempt ended (CANCELED or SUPERSEDED). Every part is cut into 4 MiB pieces. The assembled MANIFEST is a canonical kind-20 payload (no envelope or creator prefix) with the same `Attempt`; the assembled IMAGE hashes to its `Projection`, a TABLE to the artifact's `ChunkRoot`, and a CHUNK to its table entry. Replies are idempotent |
+
+These checks are representation only. They prove no authenticated count, no
+complete round, no receipt and no retention.

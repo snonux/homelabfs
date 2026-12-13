@@ -34,6 +34,7 @@ R19). They are Go and sim tests only; nothing is wired into fsservice or the
 daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 
 - **X01 (2026-12-13):** `docs/spec/Normal-format.md` has a normal3 kind registry reserving 20–23 (lz3), 24–27 (or3), 28–29 (nr3 EM20) and 40–55 (8w3); `internal/retention/category_map.go` maps `retention.Category` to the E4 wire tags explicitly (spec and Go only).
+- **SN14 (task 615, 2026-12-13, pre-zq3, spec only):** `docs/spec/Preferred-owner.md` names placement D9 (policy) and D10 (handoff acceptance), pins dedup/credit numbers, a 5 s bucket clock tolerance and verified continuous counters, and defines the control-root attempt record; `Normal-format.md` specifies record kinds 20–21 (placement manifest, owned acceptance) and control kinds 20–22 (summary, transfer request/chunk); no code, no TLA delta.
 
 **Implemented and under test**
 
