@@ -253,7 +253,7 @@ func locateTorn(ctx context.Context, backend Backend, stream record.OriginStream
 	if insp.VerifiedThrough+1 != release.Sealed.Sequence {
 		return false, fmt.Errorf("%w: no partial frame at sealed sequence %d", ErrTornRefused, release.Sealed.Sequence)
 	}
-	if err := verifyEvidence(ctx, backend, release.Sealed); err != nil {
+	if err := verifyEvidenceAt(ctx, backend, TornEvidencePath(release.Sealed), release.Sealed); err != nil {
 		return false, errors.Join(fmt.Errorf("%w: no matching released evidence", ErrTornRefused), err)
 	}
 	return true, nil
@@ -262,7 +262,7 @@ func locateTorn(ctx context.Context, backend Backend, stream record.OriginStream
 // moveTorn performs steps 2-5: private evidence parents, fsync of the partial
 // file, an absent target, and the atomic rename.
 func moveTorn(ctx context.Context, backend Backend, stream record.OriginStream, torn record.TornTail) error {
-	if err := mkdirEvidence(ctx, backend, TornEvidenceDirectory(stream)); err != nil {
+	if err := mkdirPrivate(ctx, backend, TornEvidenceDirectory(stream), ErrTornRefused); err != nil {
 		return err
 	}
 	source := OriginDirectory(stream) + "/" + originName(torn.Sequence)
@@ -278,10 +278,10 @@ func moveTorn(ctx context.Context, backend Backend, stream record.OriginStream, 
 	return backend.Rename(ctx, source, target)
 }
 
-// mkdirEvidence creates each missing component below origin-v3 with mode 0700,
+// mkdirPrivate creates each missing component below origin-v3 with mode 0700,
 // fsyncing its parent, and requires existing components to be private
-// directories (Stat does not follow symlinks).
-func mkdirEvidence(ctx context.Context, backend Backend, dir string) error {
+// directories (Stat does not follow symlinks); a non-private one is refusal.
+func mkdirPrivate(ctx context.Context, backend Backend, dir string, refusal error) error {
 	parts := strings.Split(dir, "/")
 	parent := parts[0]
 	for _, part := range parts[1:] {
@@ -290,7 +290,7 @@ func mkdirEvidence(ctx context.Context, backend Backend, dir string) error {
 		switch {
 		case err == nil:
 			if st.Mode.Type() != fs.ModeDir || st.Mode.Perm() != 0o700 {
-				return fmt.Errorf("%w: evidence directory %s is not private", ErrTornRefused, next)
+				return fmt.Errorf("%w: evidence directory %s is not private", refusal, next)
 			}
 		case errors.Is(err, fs.ErrNotExist):
 			if err := backend.Mkdir(ctx, next, 0o700); err != nil {
@@ -307,33 +307,46 @@ func mkdirEvidence(ctx context.Context, backend Backend, dir string) error {
 	return nil
 }
 
-// verifyEvidence checks that the released file is private and holds exactly
-// the sealed length and SHA-256.
-func verifyEvidence(ctx context.Context, backend Backend, torn record.TornTail) (retErr error) {
-	f, err := backend.Open(ctx, TornEvidencePath(torn), os.O_RDONLY, 0)
+// verifyEvidenceAt checks that the released file at name is private and
+// holds exactly the sealed length and SHA-256.
+func verifyEvidenceAt(ctx context.Context, backend Backend, name string, torn record.TornTail) error {
+	b, err := readEvidence(ctx, backend, name)
 	if err != nil {
 		return err
 	}
-	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	statter, ok := f.(vfs.Statter)
-	if !ok {
-		return fmt.Errorf("torn evidence requires descriptor metadata")
-	}
-	st, err := statter.Stat(ctx)
-	if err != nil {
-		return err
-	}
-	if st.Mode.Perm() != 0o600 || st.Links != 1 || st.Size < 0 || uint64(st.Size) != torn.Length {
+	if uint64(len(b)) != torn.Length {
 		return ErrCorrupt
-	}
-	b := make([]byte, int(st.Size))
-	if n, err := f.ReadAt(ctx, b, 0); n != len(b) || (err != nil && !errors.Is(err, io.EOF)) {
-		return errors.Join(io.ErrUnexpectedEOF, err)
 	}
 	if sum := sha256.Sum256(b); !bytes.Equal(sum[:], torn.SHA256[:]) {
 		return ErrCorrupt
 	}
 	return nil
+}
+
+// readEvidence reads a released evidence file, which must be a private
+// (mode 0600), single-link file of at most one frame.
+func readEvidence(ctx context.Context, backend Backend, name string) (_ []byte, retErr error) {
+	f, err := backend.Open(ctx, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	statter, ok := f.(vfs.Statter)
+	if !ok {
+		return nil, fmt.Errorf("evidence requires descriptor metadata")
+	}
+	st, err := statter.Stat(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if st.Mode.Perm() != 0o600 || st.Links != 1 || st.Size < 0 || st.Size > record.MaxFrame {
+		return nil, ErrCorrupt
+	}
+	b := make([]byte, int(st.Size))
+	if n, err := f.ReadAt(ctx, b, 0); n != len(b) || (err != nil && !errors.Is(err, io.EOF)) {
+		return nil, errors.Join(io.ErrUnexpectedEOF, err)
+	}
+	return b, nil
 }
 
 // TornEvidenceDirectory mirrors OriginDirectory below origin-v3/torn-evidence,
