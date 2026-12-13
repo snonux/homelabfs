@@ -144,7 +144,7 @@ func TestCrashDuringRecovery(t *testing.T) {
 			t.Fatalf("drive: %v", err)
 		}
 		w.sim.Crash()
-		w.pins = &MemPins{}
+		w.pins = &testPins{}
 		w.crash = func(p Point) bool { return p == PointRecovered }
 		l, err := OpenLog(w.ctx, w.sim, "barrier.log", stream(nodeA))
 		if err != nil {

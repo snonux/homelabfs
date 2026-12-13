@@ -119,6 +119,12 @@ func (m *Machine) applyRelease(ref record.NormalRef, r snapshot.BackupRelease) e
 	if st == nil || st.terminal == nil || r.Barrier != st.last {
 		return errors.New("kind 26 without a terminal kind 24 of its set")
 	}
+	if st.release != nil && st.release.Mode != snapshot.ModeReplace {
+		return errors.New("kind 26 after DISCARD or RETIRE")
+	}
+	if r.Mode == snapshot.ModeReplace && st.replace != nil {
+		return errors.New("second REPLACE of a set")
+	}
 	if r.Mode == snapshot.ModeReplace && st.terminal.Phase != snapshot.PhaseReleased {
 		return errors.New("REPLACE of a set that did not end RELEASED")
 	}

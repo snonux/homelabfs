@@ -14,7 +14,9 @@ var stepPhases = []string{"REQUESTED", "GATED", "CUT", "PINNED", "HELD", "RELEAS
 
 // Status reports a set's state. It is an observation: it opens no gate and
 // releases no pin. Waiting and the remaining deadline are known only for the
-// running barrier; after a restart every set is terminal.
+// running barrier; after a restart every set is terminal. Pinned reports
+// the pin rule (the CUT record is the pins' source), not the Pinner's table:
+// right after CUT it is true even if SetPins has not succeeded yet.
 func (m *Machine) Status(set record.UUID) (admin.SnapshotBarrierStatus, error) {
 	st := m.sets[set]
 	if st == nil {

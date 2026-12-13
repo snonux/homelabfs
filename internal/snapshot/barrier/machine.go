@@ -126,6 +126,7 @@ type Machine struct {
 	authHash record.Hash
 	sets     map[record.UUID]*setState
 	active   *active
+	reopen   bool // Gate.Open failed after a terminal record; retried
 }
 
 // Open replays the log, ends every set that has no terminal record with

@@ -42,7 +42,7 @@ func cut() record.NormalCut {
 
 func requested() Barrier {
 	return Barrier{Closure: id(0xc2), Set: id(0x5e), Phase: PhaseRequested, Request: hash(0x01), Allowlist: hash(0x02),
-		Plan: hash(0x03), Authority: hash(0xaa), GateMS: 15000, CutMS: 15000, HoldMS: 60000}
+		Plan: hash(0x03), Authority: hash(0xaa), GateMS: 15000, CutMS: 20000, HoldMS: 60000}
 }
 
 func cutRecord() Barrier {

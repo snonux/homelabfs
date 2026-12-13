@@ -897,8 +897,13 @@ the owner may override*.
   its log position, its creator and the SHA-256 of its frame.
 - **Field presence of kind 24.** `Checkpoint`, `Cuts` and `Floors` are
   present exactly on `CUT`, `Acks` exactly on `RELEASED`, and a non-zero
-  `Reason` exactly on `ABORTED`. Each deadline is 1 to its cap; the request
-  also refuses a sum above the 180 s whole-pause cap (`deadline-cap`).
+  `Reason` exactly on `ABORTED`. Each deadline is 1 to its cap. The request
+  also checks the 180 s whole-pause cap (`deadline-cap`), but with today's
+  caps (30 000 + 30 000 + 120 000 = 180 000 ms) that check cannot fire; it
+  only guards a later change of the per-phase caps.
+- **Deadline encoding.** The request carries `gate_ms`, `cut_ms` and
+  `hold_ms` as JSON numbers, not decimal strings: they are u32, and the
+  "u64 as decimal strings" rule covers only u64 fields.
 - **SNAPSHOT floor.** The floor of a stream is its `SourceCut.Anchor` in the
   captured checkpoint (the first sequence the checkpoint chain archives), so
   every frame the checkpoint references stays pinned.
@@ -908,15 +913,35 @@ the owner may override*.
   passed. A gate, capture or pinner error leaves the step to be retried, and
   the deadline then aborts. A capture under another authority is never
   recorded.
+- **Reopen after the end.** `RELEASED` and every `ABORTED` reopen admission
+  after the terminal record is durable. If `Gate.Open` fails, the reopen
+  stays pending (`ReopenPending`) and the next `Request`, `Advance`,
+  `HoldAck` or `Abort` retries it first; a new request is refused with
+  `barrier-busy` while it stays pending. The operation that wrote the
+  terminal record does not report the `Open` failure, because the barrier
+  itself has ended.
+- **Status after CUT.** Once `CUT` is durable, status reports `PINNED`/`B3`
+  and `pinned: true` even before the `Pinner` accepted the pins: under the
+  [pin rule](#pins-of-a-set) the `CUT` record is the pins' source, and every
+  abort and every restart reinstalls them. `pinned` reports the rule, not the
+  pin table.
+- **Release order.** Replay refuses a kind 26 after a `DISCARD` or `RETIRE`
+  of the same set and a second `REPLACE`; the future `backup-release`
+  operation must refuse both before writing.
 - **Refusals added.** `allowlist-refused` (closure, cluster, plan, allowlist
   digest, schema, or coverage of the installed authority's recovery unit:
   one `data` and one `journal` entry, or one `volume-parent`, per replica of
   each volume and one `control` entry per admitted node); `unknown-set`;
-  `no-barrier` (advance with no running barrier). A hold-ack document that
-  does not decode is refused without changing the barrier, because it cannot
-  be attributed to an entry; every decoded ack that fails a field check
+  `no-barrier` (advance with no running barrier); `malformed-document` (a
+  request or hold-ack that does not decode canonically). A malformed
+  hold-ack is refused without changing the barrier, because it cannot be
+  attributed to an entry; every decoded ack that fails a field check
   aborts with `ack-refused`. `holder` must equal the tool identity the plan
   names, supplied to the machine by its wiring.
+- **Allowlist names.** Besides the typed-tree rule, a dataset with any path
+  component named `sink` is refused. This is stricter than "below the f2
+  received sink" (`zdata/sink/...`) and also refuses a run dataset that
+  happens to be called `sink`.
 - **Manifest encoding.** `barrier` is the lowercase hex of the `RELEASED`
   record's encoded `NormalRef`, and `cuts` the sorted lowercase hex of each
   encoded `NormalCut`, so equality with the records is a byte comparison.

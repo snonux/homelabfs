@@ -73,8 +73,9 @@ func (m *Machine) checkAllowlist(req admin.SnapshotBarrierRequest, raw []byte) (
 func (m *Machine) HoldAck(ctx context.Context, raw []byte) (admin.SnapshotBarrierStatus, error) {
 	doc, err := admin.DecodeSnapshotHoldAck(raw)
 	if err != nil {
-		return admin.SnapshotBarrierStatus{}, refuse(RefuseNotHeld, "hold-ack: %v", err)
+		return admin.SnapshotBarrierStatus{}, refuse(RefuseMalformed, "hold-ack: %v", err)
 	}
+	_ = m.reopenGate(ctx) // no barrier is held while a reopen is pending
 	set, _ := fsapi.ParseUUID(doc.Set)
 	st := m.sets[set]
 	if err := m.heldOrRefuse(ctx, set, st); err != nil {

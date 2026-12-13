@@ -16,7 +16,8 @@ import (
 
 // Refusal reasons. The first six are Backup-policy.md's; allowlist-refused
 // (a request whose closure, plan, allowlist digest, schema or coverage does
-// not match) and unknown-set and no-barrier are decided 2026-12-13 under the
+// not match), unknown-set, no-barrier and malformed-document (a request or
+// hold-ack that does not decode canonically) are decided 2026-12-13 under the
 // owner's delegation.
 const (
 	RefuseNotSequencer     = "not-sequencer"
@@ -33,6 +34,7 @@ const (
 	RefuseNotHeld          = "not-held"
 	RefuseUnknownSet       = "unknown-set"
 	RefuseNoBarrier        = "no-barrier"
+	RefuseMalformed        = "malformed-document"
 )
 
 // MaxPauseMS caps the whole barrier pause (gate + cut + hold).
@@ -57,7 +59,7 @@ func refuse(reason, format string, args ...any) error {
 func (m *Machine) Request(ctx context.Context, reqBytes, allowBytes []byte) (admin.SnapshotBarrierStatus, error) {
 	req, err := admin.DecodeSnapshotBarrierRequest(reqBytes)
 	if err != nil {
-		return admin.SnapshotBarrierStatus{}, refuse(RefuseAllowlist, "request: %v", err)
+		return admin.SnapshotBarrierStatus{}, refuse(RefuseMalformed, "request: %v", err)
 	}
 	digest := sha256.Sum256(reqBytes)
 	set, _ := fsapi.ParseUUID(req.Set) // the codec checked the spelling
@@ -67,7 +69,7 @@ func (m *Machine) Request(ctx context.Context, reqBytes, allowBytes []byte) (adm
 		}
 		return m.Status(set)
 	}
-	allow, entries, err := m.admit(req, allowBytes)
+	allow, entries, err := m.admit(ctx, req, allowBytes)
 	if err != nil {
 		return admin.SnapshotBarrierStatus{}, err
 	}
@@ -86,9 +88,12 @@ func (m *Machine) Request(ctx context.Context, reqBytes, allowBytes []byte) (adm
 }
 
 // admit applies the refusals that precede any effect.
-func (m *Machine) admit(req admin.SnapshotBarrierRequest, allowBytes []byte) (admin.SnapshotAllowlist, map[ackKey]admin.SnapshotAllowlistEntry, error) {
+func (m *Machine) admit(ctx context.Context, req admin.SnapshotBarrierRequest, allowBytes []byte) (admin.SnapshotAllowlist, map[ackKey]admin.SnapshotAllowlistEntry, error) {
 	if m.cfg.Creator != m.cfg.Authority.Sequencer {
 		return admin.SnapshotAllowlist{}, nil, refuse(RefuseNotSequencer, "this node is not the closure's sequencer")
+	}
+	if err := m.reopenGate(ctx); err != nil {
+		return admin.SnapshotAllowlist{}, nil, refuse(RefuseBusy, "admission reopen pending: %v", err)
 	}
 	allow, entries, err := m.checkAllowlist(req, allowBytes)
 	if err != nil {
@@ -134,6 +139,9 @@ func (m *Machine) expired(start time.Duration, limit uint32) bool {
 // An error from the gate, the capture or the pinner leaves the step to be
 // retried; its deadline then aborts the barrier.
 func (m *Machine) Advance(ctx context.Context) (admin.SnapshotBarrierStatus, error) {
+	if err := m.reopenGate(ctx); err != nil {
+		return admin.SnapshotBarrierStatus{}, err
+	}
 	a := m.active
 	if a == nil {
 		return admin.SnapshotBarrierStatus{}, refuse(RefuseNoBarrier, "no barrier is running")
@@ -238,7 +246,9 @@ func (m *Machine) release(ctx context.Context, a *active) error {
 		return ErrCrash
 	}
 	m.active = nil
-	return m.cfg.Gate.Open(ctx, a.st.requested.Closure)
+	m.reopen = true
+	_ = m.reopenGate(ctx) // a failure stays pending and is retried
+	return nil
 }
 
 // abort writes ABORTED, reopens the gate and keeps (re-installs) the pins.
@@ -251,12 +261,30 @@ func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reaso
 	}
 	a := m.active
 	m.active = nil
-	var err error
 	if a != nil && a.gated {
-		err = m.cfg.Gate.Open(ctx, st.requested.Closure)
+		m.reopen = true
+		_ = m.reopenGate(ctx) // a failure stays pending and is retried
 	}
-	return errors.Join(err, m.installPins(st.requested.Set))
+	return m.installPins(st.requested.Set)
 }
+
+// reopenGate reopens admission after a terminal record. A failed Open stays
+// pending: Request, Advance, HoldAck and Abort retry it first, so the pause
+// never waits for a client and never outlives the barrier.
+func (m *Machine) reopenGate(ctx context.Context) error {
+	if !m.reopen {
+		return nil
+	}
+	if err := m.cfg.Gate.Open(ctx, m.cfg.Authority.Closure); err != nil {
+		return fmt.Errorf("barrier: reopen admission: %w", err)
+	}
+	m.reopen = false
+	return nil
+}
+
+// ReopenPending reports whether admission is still closed after a terminal
+// record because Gate.Open failed.
+func (m *Machine) ReopenPending() bool { return m.reopen }
 
 // Abort ends a barrier that is not yet terminal (snapshot-barrier-release
 // --abort, or a promotion/transition/loss/membership/emergency action). A
@@ -264,6 +292,9 @@ func (m *Machine) abort(ctx context.Context, st *setState, reason snapshot.Reaso
 func (m *Machine) Abort(ctx context.Context, set record.UUID, reason snapshot.Reason) (admin.SnapshotBarrierStatus, error) {
 	if reason != snapshot.ReasonOperator && reason != snapshot.ReasonTransition {
 		return admin.SnapshotBarrierStatus{}, errors.New("barrier: Abort takes operator or transition")
+	}
+	if err := m.reopenGate(ctx); err != nil {
+		return admin.SnapshotBarrierStatus{}, err
 	}
 	st := m.sets[set]
 	if st == nil {

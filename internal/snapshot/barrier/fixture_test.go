@@ -130,7 +130,7 @@ type fakeGate struct {
 	closed        bool
 	closes, opens int
 	failClose     error
-	closedOnCrash bool
+	failOpens     int // the next failOpens Open calls fail
 }
 
 func (g *fakeGate) Close(context.Context, record.UUID) error {
@@ -143,6 +143,10 @@ func (g *fakeGate) Close(context.Context, record.UUID) error {
 }
 
 func (g *fakeGate) Open(context.Context, record.UUID) error {
+	if g.failOpens > 0 {
+		g.failOpens--
+		return errors.New("transient open failure")
+	}
 	g.closed = false
 	g.opens++
 	return nil
@@ -183,14 +187,14 @@ type world struct {
 	sim     *vfs.Simulator
 	gate    *fakeGate
 	capture *fakeCapture
-	pins    *MemPins
+	pins    *testPins
 	now     time.Duration
 	crash   func(Point) bool
 	m       *Machine
 }
 
 func newWorld(t *testing.T, seed uint64) *world {
-	w := &world{t: t, ctx: context.Background(), sim: newSim(t, seed, vfs.Random), gate: &fakeGate{}, pins: &MemPins{}}
+	w := &world{t: t, ctx: context.Background(), sim: newSim(t, seed, vfs.Random), gate: &fakeGate{}, pins: &testPins{}}
 	w.capture = &fakeCapture{clock: &w.now}
 	w.open()
 	return w
@@ -220,7 +224,7 @@ func (w *world) restart() {
 	w.t.Helper()
 	w.sim.Crash()
 	w.gate.closed = false
-	w.pins = &MemPins{}
+	w.pins = &testPins{}
 	w.crash = nil
 	w.open()
 }
@@ -292,4 +296,18 @@ func refusal(err error) string {
 		return r.Reason
 	}
 	return ""
+}
+
+// testPins is a MemPins whose next fail SetPins calls fail.
+type testPins struct {
+	MemPins
+	fail int
+}
+
+func (p *testPins) SetPins(set record.UUID, pins []retention.Pin) error {
+	if p.fail > 0 {
+		p.fail--
+		return errors.New("pin table unavailable")
+	}
+	return p.MemPins.SetPins(set, pins)
 }
