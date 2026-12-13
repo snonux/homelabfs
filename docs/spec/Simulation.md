@@ -473,3 +473,95 @@ Negative histories (each must be refuted):
 | F01 | Replacement activates only with fencing; old process cannot read stale data or acknowledge writes after transfer. | F01 steps 5 and 7 (fencing gates activation), 3 and 6 (no acknowledged write), 9 plus the skip-fence negative (no stale read); F01-J for a joined closure. |
 | F02 | Old epoch/session cannot revive access, including descriptors and cached reads; a guest that cannot stop leaves the replacement gated; TTL/pause time is never proof. | F02 step 4 (gated, TTL no proof), 6 (old messages refused), 7 (descriptor fails), 8 (no rollback), plus the resume-without-fence, revive-incarnation and rollback-floor negatives. |
 | F04 | Leader loss recovers; detection gates and requests the fence; detection and fence completion recorded separately; promotion blocked until fence and revalidation. | F04 step 2 (leader loss), 3–4 (detection gates), 5–6 (no reopen without revalidation and withdrawal), 7–8 (separate records, promotion after both), plus the reopen-on-quorum, withdraw-skipped and detect-as-fence negatives. |
+
+## Transition crash scenario R10 (RC13)
+
+Status: scenario definition and implementation, task `uz4` (RC13 of the
+recovery split), 2026-12-12, pre-zq3. **Implemented** in
+`internal/replication/simtest` (`transition.go`, `trace_transition_test.go`)
+on the RC09 controller (`internal/recovery/transition`), the RC10 closure
+reservation on the coord memory backend and RC11 selection. Simulator evidence
+only: passing it is no lab evidence for the R10
+[integration row](../Integration-tests.md#integration-test-matrix). The
+harness glue (in-process participants whose evidence digests derive from
+their persisted answers, origin close as a bus cut, a simulated broker stop of
+the already crashed A, the survey read straight from A's ledger and the
+origins' disks, the successor's view built by applying the cut's writes to the
+baseline) is listed in the `transition.go` header. RC07 promises, RC08 gates,
+authz installation and RC12 materialized bytes are not exercised here.
+
+**Setup.** The R09 world with RC08's coordination policy. A workload with
+interleaved origins (the origin order rotates with the seed) runs a replied
+slot, a published slot whose reply is held, and a replied slot, then a last
+slot left in one of the six seeded boundary classes of the
+`AllOriginRecovery*` graphs (`staged`, `decline`, `pending`, `result`,
+`published`, `replied`), checked against the origin's state and A's
+publication. An owner read at A is recorded, then A crashes (RAM lost, disks
+intact). The controller runs on B's node with its own crashable control root,
+one `SEQUENCER` or `COLD` attempt for the closure's one volume, to the
+successor A' = B, B' = C. Instances: `D3`, `C1`, `C2`, `I3` at B–E; `D4`, `M2`,
+`I5` at B; `C3` at A (the broker) and B–E; `S1` at A (its report from the
+intact disk) and B–E, since S1 and C2 both cover each node of old S
+(`Authority.Admitted` = A–E); `S2`, `M4`, `I2`, `V1` at B and C; `M3` at C
+(38 instances).
+
+**Runs.** (1) Every class over the eight seeds without a crash, for both
+triggers. (2) A crash at each of the 104 controller failpoints, for both
+triggers: control root crashed, attempt loaded under a new controller launch,
+run to `SERVING`. (3) A crash at each of the 76 participant failpoints, for
+both triggers. (4) A torn last record (file and directory entry synced, body
+torn) at the first step of each phase (`D1`, `C1`, `S1`, `L1`, `M1`, `I1`, `V1`)
+must fail closed. (5) Until the controller implements RC02b (`I6`–`I10`),
+`PARTNER` stays at `WAITING(partner-steps)`; the RC02b withdrawal of that hold
+in Takeover.md is not yet implemented, and `PARTNER` crash coverage is still
+owed.
+
+**Oracle at every run.** `CheckConcurrentHistory` passes on the whole trace
+(the owner read before the crash, an unavailable read at B at every restart and
+before serving, the successor's reads); exactly one D2 reservation, one I4
+`Activate` call that coordination commits, one simulated stop and one opening of service at B (and that only
+with this attempt's activation in coordination); no participant persists one
+idempotency key twice; no lost history (a slot whose origin holds a durable
+COMMIT is committed in the cut, every other slot is `NO_EFFECT`, every slot
+appears once); at most one controller restart per injected crash and at most
+`Backoff.Retries` waits per run. Negatives that must be caught: a committed last
+slot missing after transfer (`published` and `replied`, oracle FAIL), the
+assume-rollback participant (repeated side effect flagged), an I4 resend
+that calls `Activate` without reading `activations/<volume>` (exactly one
+blind resend: the second activation attempt is flagged and coordination
+refuses it), B opening service without this attempt's activation (flagged),
+and evidence whose participant answer is missing (never verifies).
+
+**Limits of the oracle.** The successor's view and the no-lost-history check
+are both derived from the harness's own RC11 selection over the survey, not
+from bytes the controller produced: the oracle shows the RC11 cut is right
+and that the controller opens service only after activation, but a
+controller completing `L2`/`M2` with a wrong cut digest would not be caught
+here. The workload's slots come from rotating origins but run one after
+another; no two origins have slots in flight at the same time.
+
+Decisions (each **decided 2026-12-12 under the owner's delegation; the owner
+may override**):
+
+- **One in-flight class per run.** A holds one outstanding slot and grants no
+  later slot until the earlier one's result is protected, so a single A crash
+  cannot leave unresolved slots of all six classes at once. Each run leaves
+  its last slot in one class; earlier slots are replied or published with the
+  reply lost; all six classes appear across the runs, as in the six seeded
+  graphs. Selection classifies with publication and reply as No (RC11), so
+  `published` and `replied` resolve as committed like `result`.
+- **Participant failpoint names.** The two participant failpoints are named
+  per instance, `<ID>.participant-after-persist/<node>` and
+  `<ID>.participant-after-ack/<node>`. After-persist loses the reply (the
+  controller resends the identical request without restarting); after-ack
+  delivers the acknowledgement, then the participant's RAM is lost (only its
+  synced answer survives for re-verification).
+- **Point × class coverage.** Failpoint `i` runs class `i mod 6` on seed
+  `i mod 8`, so every class and every seed meets many points; the full
+  product (failpoints × classes × seeds) is not run.
+- **Bounded restarts.** "Bounded" is exactly one controller restart per
+  injected controller crash, none per participant crash, and at most
+  `Backoff.Retries` backoff waits per run.
+- **Torn tail.** A torn last controller record ends the attempt there:
+  `Load` fails closed (`ErrCorrupt`), nothing further is activated or served,
+  and the closure stays unavailable (operator action; no automatic repair).
