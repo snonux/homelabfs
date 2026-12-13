@@ -69,7 +69,7 @@ func (s Selection) checkHistories(minor uint16) error {
 	}
 	for i, v := range vols {
 		var err error
-		got := UUID{}
+		var got UUID
 		if minor == Minor20 {
 			err, got = s.Histories[i].validate(), s.Histories[i].Volume
 		} else {

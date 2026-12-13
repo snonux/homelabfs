@@ -127,7 +127,7 @@ func PreviewObservation(o PolicyObservation, action Action, scope Scope, closure
 			}
 		}
 	}
-	if o.Source == ObservationLocal && !(acknowledged && surveyClean) {
+	if o.Source == ObservationLocal && (!acknowledged || !surveyClean) {
 		return fmt.Errorf("%w: local read without acknowledgement and clean survey", ErrPreview)
 	}
 	return nil
