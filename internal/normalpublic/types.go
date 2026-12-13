@@ -13,6 +13,9 @@ const (
 	// Major and Minor identify this public binding format, independently of normal3.
 	Major uint16 = 1
 	Minor uint16 = 0
+	// MinorCross is public format 1.1: Binding gains the trailing Cross field.
+	// Peers and ledger files still use exactly one minor.
+	MinorCross uint16 = 1
 	// MaxFrame bounds every decoded source and journal entry before allocation.
 	MaxFrame = 8 << 20
 )
@@ -78,7 +81,49 @@ type Binding struct {
 	Authority    record.NormalAuthority
 	Dependencies []Ref
 	// Sources name existing normal3 dependencies only; public originals remain in this format.
+	// A bound 1.1 cross-volume binding also names its TxnClaim and TxnBind here.
 	Sources []record.NormalRef
+	// Cross is the 1.1 cross-volume binding, written once by Ledger.Bind after
+	// the anchor's TxnBind is protected. It is nil for single-volume claims and
+	// always nil in 1.0. Omitted from JSON when nil, so 1.0 bytes are unchanged;
+	// the 1.1 frame codec spells it as an explicit trailing null.
+	Cross *CrossVolume `json:",omitempty"`
+}
+
+// Normal3 transaction kinds (Normal-format.md, SN20 addendum) named by public
+// cross-volume claims. Their codec and VerifyTxnGraph belong to SN21, so this
+// package treats their frames as opaque bytes for the Transactions verifier.
+const (
+	TxnClaimKind    uint16 = 42
+	TxnBindKind     uint16 = 43
+	TxnResultKind   uint16 = 44
+	TxnCompleteKind uint16 = 53
+)
+
+// CrossVolume is the immutable 1.1 participant vector and coordinator binding
+// (Transactions.md REQUEST_BIND). Field order is the wire order.
+type CrossVolume struct {
+	// Participants are sorted unique volume UUIDs, 2-64, including the anchor
+	// volume (Binding.Origin.Volume) and Coordinator.
+	Participants []record.UUID
+	Coordinator  record.UUID
+	Closure      record.UUID
+	// ManifestVersion and Manifest name the TxnAffinity version at bind.
+	ManifestVersion uint64
+	Manifest        record.Hash
+	// Bind is the 178-byte normal3 NormalRef encoding of the kind 43 TxnBind.
+	Bind []byte
+}
+
+// TxnSources names the terminal normal3 transaction evidence of a 1.1 root
+// claim and carries the exact bytes of every transaction frame the graph
+// names, including the TxnClaim/TxnBind sources of every binding in it. A
+// bound root requires Result and Complete. An unbound root may name only a
+// REJECTED Result, or nothing when only its dependencies are transactions.
+type TxnSources struct {
+	Result   *record.NormalRef
+	Complete *record.NormalRef
+	Frames   [][]byte
 }
 
 // Kind is a closed public-source union; these are never normal3 record tags.
@@ -141,6 +186,8 @@ type Graph struct {
 	Frames         [][]byte
 	NormalRecovery *record.NormalRecovery
 	NormalFrames   [][]byte
+	// Txn is 1.1 only and required for a transaction root claim.
+	Txn *TxnSources `json:",omitempty"`
 }
 
 // Protection includes exact bytes plus external authenticated durability,
@@ -213,6 +260,21 @@ type Retention interface {
 	VerifyRecovery(context.Context, record.UUID, []byte) error
 }
 
+// Transactions verifies the normal3 transaction sources this package cannot
+// decode before SN21. A real provider is backed by record VerifyTxnGraph and
+// protected-phase evidence. There is deliberately no permissive default: a nil
+// provider blocks every bind and every graph with transaction sources.
+// VerifyBind proves the kind 43 TxnBind named by b.Cross.Bind is protected at
+// the anchor, that the kind 42 in b.Sources is its claim, and that its
+// participants, coordinator and affinity equal b.Cross exactly.
+// VerifyTxnSources proves frames are exactly the bytes of refs (sorted unique,
+// no extras), that their typed links hold, and that result is the TxnOutcome
+// of the named TxnResult of root.
+type Transactions interface {
+	VerifyBind(ctx context.Context, b Binding) error
+	VerifyTxnSources(ctx context.Context, root Binding, result []byte, refs []record.NormalRef, frames [][]byte) error
+}
+
 // Limits are explicit finite bounds; zero is invalid rather than a default.
 type Limits struct {
 	Anchors, Entries, GraphFrames int
@@ -227,4 +289,9 @@ type Config struct {
 	Admission      Admission
 	Retention      Retention
 	Limits         Limits
+	// Minor selects the ledger's single public minor (Minor or MinorCross). It
+	// is also the HFSPLOG1 envelope minor, so the other version refuses the file.
+	Minor uint16
+	// Transactions is required for Bind and transaction graphs; nil blocks them.
+	Transactions Transactions
 }

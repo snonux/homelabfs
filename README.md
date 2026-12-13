@@ -47,6 +47,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **Emergency split EM03 (2026-12-13, pre-zq3):** `internal/journal/emergency` adds tagged `RecordRef`/`AuthorityRef`/`RequestID2` (2.0 and 2.1 normal3 forms), EmergencyAuthority (kind 1), successor descriptors and the pre-path `MayRegister`/`RouteIdentity` predicates; 2.1 vectors committed. Codec only, nothing wired.
 
 - **SN26 (2026-12-13, pre-zq3, spec only, owner decisions pending):** `docs/spec/CSI.md` drafts all-origin CSI publication (roles, access modes with RWX independent of the preferred owner, colocated-host ServingReady, generation-scoped publish/unpublish, P2 multi-volume pods, cache-domain (one staged guest 9p mount) and permission generations binding every publication, with only RO views of a UUID sharing a guest before k04/vz3, RWO moves via cooperative release or a fence that only the HomelabFS controller submits, host API mTLS and RBAC scope, K01–K05 handling) with defaults D1–D6 decided under delegation; `Kubernetes-and-migration.md` no longer moves ownership on publication.
+- **SN22 (task e15, 2026-12-13, pre-zq3):** `internal/normalpublic` implements public format 1.1 (`HFSPUB01` minor 1): `Binding.Cross` participant vector and immutable coordinator binding, `Ledger.Bind`, participant-wide dependencies and a fail-closed `Transactions` verifier boundary for kinds 42/43/44/53 until SN21; 1.0 bytes, floors and gaps unchanged; no serving path.
 
 **Implemented and under test**
 
