@@ -690,3 +690,80 @@ back); A records an unavailable read at every state and never serves;
 coordination still holds the successor's single activation; the successor
 still serves, no lost history, and `CheckConcurrentHistory` passes on the
 whole trace.
+
+## Full-cluster restart scenario R09 (RC16)
+
+Status: scenario implementation, task `xz4` (RC16 of the recovery split),
+2026-12-12, pre-zq3. **Implemented** in `internal/replication/simtest`
+(`fullrestart.go`, `trace_fullrestart_test.go`). It runs the RC16 survey
+(`internal/recovery/fullrestart` over RC11 selection) and the RC04 evidence
+report (`internal/recovery/evidence`, `internal/admin/evidence_codec.go`).
+The step list is
+[Takeover.md "R08 and R09 simulation step lists"](Takeover.md#r08-and-r09-simulation-step-lists).
+This is simulator evidence only. Passing it is no lab evidence for the R09
+[integration row](../Integration-tests.md#integration-test-matrix).
+
+**Setup.** The RC13 world and workload: interleaved origins C, D and E, with
+the last slot left in one of the six boundary classes. Before the crash, the
+RC13 survey's cut digest and each call's committed state are recorded. Then
+all five nodes crash at once (RAM lost, disks intact). The sim host reboots,
+which changes the sim broker's host boot ID. Each node restarts once, in an
+order that rotates across the 48 worlds (6 classes × 8 seeds), and its
+intact disk is read into one contribution: A's durable ledger (grants,
+frontier, coverage) and sealed report, or an origin's durable choices,
+results, coverage and sealed report. The sim broker enrolls all five nodes
+and records every launch with its host boot ID.
+
+**Runs.** (1) All 120 restart orders on fresh surveys. After every boot but
+the last, the closure must be `RECOVERING` with `missing-report`, and every
+booted node must be `RECOVERING`. Along the first order, B's reads are
+recorded as unavailable. After the last boot, the closure must be
+`SELECTED` without approval, with one cut digest across all orders that
+equals the RC13 survey's digest. D must hold a durable COMMIT that no other
+disk holds. (2) Delayed A: B–E boot, the bound elapses, and the closure is
+`BLOCKED` with `missing-report`, `issued_through` `null` and
+`unknown_outcomes` true. A's return then selects the same cut. (3) The
+guard registry is restored from an older copy: with every report present,
+the closure is `BLOCKED` with `exclusion-unproven` and all five launches
+are unexcluded. (4) D never returns: the closure is `BLOCKED` with
+`missing-report`, and the report decodes under
+`homelabfs.recovery-evidence/1` with D `MISSING` and `unknown_outcomes` true.
+(5) Negative: serving from the first two nodes up (A and B, with every
+unreported slot `NO_EFFECT`) loses acknowledged writes. The preservation
+check catches it, and the survey does not select from those two nodes.
+
+**Oracle.** `CheckConcurrentHistory` passes on the whole trace: the owner read
+before the crash, the unavailable reads while the survey runs, and B's
+successor read of the baseline plus the selected cut. Every call must appear
+in the cut exactly once, committed exactly when its origin had durably
+committed it before the crash. That keeps every acknowledged write.
+
+The `fullrestart` package's own tests run the two-closure case (A = N0 and
+A = N1, S = {N0, N1, N2, W}, R = {N0, N1, N2}) on pure fixtures over all 24
+restart orders. They also cover the delayed owner, the restored registry,
+W missing, W replaced by an accepted equivalent (still `uncertain-result`,
+because an equivalent never proves absence), the first two nodes up, a
+contradiction, and each exclusion route with its negatives.
+
+Decisions (each **decided 2026-12-12 under the owner's delegation; the owner
+may override**):
+
+- **World mapping.** N0 = A, N1 = B and N2 = C form R. W = D is the outside
+  origin, and E is a second outside origin, so S has five members and all
+  5! = 120 orders run, a superset of the spec's 24. The simtest world has
+  one closure. The second closure (A = N1) runs only on the pure
+  `fullrestart` fixtures.
+- **Boundary classes.** One class is seeded per world, as in RC13: A grants
+  no later slot until the earlier one's result is protected. The 48 worlds
+  cover all six classes.
+- **Replayed boots.** A node's contribution depends only on its own intact
+  disk. So each world restarts its nodes physically once, in a rotating
+  order, and replays the boots in all 120 orders into fresh coordinators.
+- **Reports.** Sealed reports are built from the durable frames as in the
+  RC13 survey (harness glue): `COMPLETE` when the origin chose anything,
+  issued through its last grant on A's durable ledger. A and B issued
+  nothing as origins, so they report `SEALED_EMPTY`.
+- **Not rerun.** `MATERIALIZING`, `INSTALLING` and the controller belong to
+  the RC13 driver. B's successor view is the baseline plus the cut, applied
+  by the harness. The oracle bounds a trace to 16 reads, so gated reads are
+  recorded along one order only.
