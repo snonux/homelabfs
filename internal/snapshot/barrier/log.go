@@ -1,0 +1,191 @@
+package barrier
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Entry framing: u32 frame length, u32 CRC-32C of the frame, then the frame
+// (u16 kind, the creator launch, the payload body).
+const (
+	entryHeader = 8
+	frameHeader = 2 + 32
+	maxFrame    = record.MaxFrame
+)
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+// Entry is one durable record: its kind, payload body and the NormalRef that
+// names it (the log's stream, its 1-based position, its creator and the
+// SHA-256 of its frame).
+type Entry struct {
+	Ref  record.NormalRef
+	Kind uint16
+	Body []byte
+}
+
+// Log is the append-only store of the kind 24-26 records of one closure. It
+// stands in for the sequencer A's stream until the wiring task registers the
+// snapshot kinds in the HFSNREC union: refs name log positions in Stream.
+// Append returns only after the entry and its file are synced. Open drops a
+// torn tail (an incomplete or checksum-failing last entry) and refuses any
+// earlier damage. A Log is not safe for concurrent use.
+type Log struct {
+	fs      vfs.FS
+	name    string
+	stream  record.OriginStream
+	f       vfs.File
+	size    int64
+	entries []Entry
+}
+
+// OpenLog opens (creating and syncing it if absent) and replays the log.
+func OpenLog(ctx context.Context, fsys vfs.FS, name string, stream record.OriginStream) (*Log, error) {
+	f, err := fsys.Open(ctx, name, os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		if f, err = fsys.Open(ctx, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			err = errors.Join(f.Sync(ctx), fsys.SyncDir(ctx, path.Dir(name)))
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("barrier log: open: %w", err)
+	}
+	l := &Log{fs: fsys, name: name, stream: stream, f: f}
+	if err := l.replay(ctx); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func readAll(ctx context.Context, f vfs.File) ([]byte, error) {
+	var out []byte
+	buf := make([]byte, 64<<10)
+	for off := int64(0); ; {
+		n, err := f.ReadAt(ctx, buf, off)
+		out = append(out, buf[:n]...)
+		off += int64(n)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (l *Log) replay(ctx context.Context) error {
+	data, err := readAll(ctx, l.f)
+	if err != nil {
+		return fmt.Errorf("barrier log: read: %w", err)
+	}
+	off := 0
+	for off < len(data) {
+		frame, n, ok := decodeEntry(data[off:])
+		if !ok {
+			if damagedBeforeTail(data[off:]) {
+				return fmt.Errorf("barrier log: damaged entry %d before the tail", len(l.entries)+1)
+			}
+			break // torn tail
+		}
+		if err := l.add(frame); err != nil {
+			return err
+		}
+		off += n
+	}
+	if off < len(data) {
+		if err := errors.Join(l.f.Truncate(ctx, int64(off)), l.f.Sync(ctx)); err != nil {
+			return fmt.Errorf("barrier log: drop torn tail: %w", err)
+		}
+	}
+	l.size = int64(off)
+	return nil
+}
+
+// damagedBeforeTail reports an entry with a plausible length that fits in
+// the file, fails its checksum and is followed by more bytes: that is
+// damage, not a torn final append.
+func damagedBeforeTail(b []byte) bool {
+	if len(b) < entryHeader {
+		return false
+	}
+	n := int(binary.BigEndian.Uint32(b))
+	return n >= frameHeader && n <= maxFrame && entryHeader+n < len(b)
+}
+
+func decodeEntry(b []byte) ([]byte, int, bool) {
+	if len(b) < entryHeader {
+		return nil, 0, false
+	}
+	n := int(binary.BigEndian.Uint32(b))
+	if n < frameHeader || n > maxFrame || len(b)-entryHeader < n {
+		return nil, 0, false
+	}
+	frame := b[entryHeader : entryHeader+n]
+	if crc32.Checksum(frame, castagnoli) != binary.BigEndian.Uint32(b[4:]) {
+		return nil, 0, false
+	}
+	return frame, entryHeader + n, true
+}
+
+func (l *Log) add(frame []byte) error {
+	var creator record.Launch
+	copy(creator.Node[:], frame[2:18])
+	copy(creator.Incarnation[:], frame[18:34])
+	ref := record.NormalRef{Stream: l.stream, Sequence: uint64(len(l.entries) + 1), Creator: creator,
+		Kind: binary.BigEndian.Uint16(frame), SHA256: sha256.Sum256(frame)}
+	if creator.Node != l.stream.Origin {
+		return fmt.Errorf("barrier log: entry %d creator is not the stream origin", ref.Sequence)
+	}
+	l.entries = append(l.entries, Entry{Ref: ref, Kind: ref.Kind, Body: append([]byte(nil), frame[frameHeader:]...)})
+	return nil
+}
+
+func frameBytes(kind uint16, creator record.Launch, body []byte) []byte {
+	b := binary.BigEndian.AppendUint16(nil, kind)
+	b = append(b, creator.Node[:]...)
+	b = append(b, creator.Incarnation[:]...)
+	return append(b, body...)
+}
+
+func encodeEntry(frame []byte) []byte {
+	b := binary.BigEndian.AppendUint32(nil, uint32(len(frame)))
+	b = binary.BigEndian.AppendUint32(b, crc32.Checksum(frame, castagnoli))
+	return append(b, frame...)
+}
+
+// Append writes and syncs one record and returns its ref.
+func (l *Log) Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error) {
+	frame := frameBytes(kind, creator, body)
+	if creator.Node != l.stream.Origin || len(frame) > maxFrame {
+		return record.NormalRef{}, errors.New("barrier log: creator is not the stream origin, or frame too large")
+	}
+	entry := encodeEntry(frame)
+	if _, err := l.f.WriteAt(ctx, entry, l.size); err != nil {
+		return record.NormalRef{}, fmt.Errorf("barrier log: write: %w", err)
+	}
+	if err := l.f.Sync(ctx); err != nil {
+		return record.NormalRef{}, fmt.Errorf("barrier log: sync: %w", err)
+	}
+	if err := l.add(frame); err != nil {
+		return record.NormalRef{}, err
+	}
+	l.size += int64(len(entry))
+	return l.entries[len(l.entries)-1].Ref, nil
+}
+
+// Entries returns the replayed and appended entries in order.
+func (l *Log) Entries() []Entry { return l.entries }
+
+// Close releases the file handle.
+func (l *Log) Close() error { return l.f.Close() }

@@ -132,7 +132,8 @@ without colliding:
 | 17–18 | in use | RC02/RC12 (`ForwardedReport`, `TransitionManifest`) | 1 | [Transition kinds](#transition-kinds-17-and-18-rc02-addendum) |
 | 19 | in use | RC04/RC17 (`LossRecovery`) | 2 | [Loss recovery](#loss-recovery-record-rc04-addendum) |
 | 20–23 | reserved; 20–21 specified | `lz3` preferred-owner placement (SN14) | next free | [Placement kinds](#placement-kinds-20-23-sn14-addendum) |
-| 24–27 | reserved | `or3` snapshot barrier and restore (SN08) | next free | — |
+| 24–26 | specified; payload codec in `internal/snapshot` (SN09), not yet in the HFSNREC union | `or3` snapshot barrier and restore (SN08 spec, SN09 codec) | next free, taken when the union registers them | [Backup policy](Backup-policy.md#normal3-records-kinds-2426) |
+| 27 | reserved | `or3` snapshot barrier and restore | next free | — |
 | 28–29 | reserved | `nr3` joint placement transition (EM20) | next free | — |
 | 30–31 | unassigned | — | — | — |
 | 32–33 | in use | RC05/RC18 (`SourceRelease`, `ReplicaPolicy`) | 2 | [Release, anchor, policy](#release-anchor-policy-and-staging-rc05-addendum) |
