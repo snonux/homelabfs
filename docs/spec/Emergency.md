@@ -501,6 +501,8 @@ they add no disk-loss protection. Even an independent archive protects only its
 verified cut; later emergency writes still have one-copy exposure. Disk loss
 without a complete external recovery set leaves the closure unavailable and
 requires a new explicit recovery/loss plan, never fictitious redundancy.
+The decided admission, reserve, obligation, archive-verification and trim-gate
+rules are the [EM17 decisions](Emergency-format.md#em17-emergency-retention-decisions).
 
 ## Format and implementation gates
 
