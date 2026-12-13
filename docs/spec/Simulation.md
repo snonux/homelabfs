@@ -1730,7 +1730,12 @@ all three nodes.
 4. Oracle, over all eight seeds:
    - every node's startup floor stays at the post-rollback floor; a grant
      reissued from R0 is refused (counter floor below `Ef`) and no
-     acceptance, choice or receipt is recorded under it;
+     acceptance, choice or receipt is recorded under it. **Open (task
+     v15):** this holds only below the floor; with step 2's single
+     allocation the first reissue already equals the floor, and the
+     pre-rollback authority installs again from there
+     ([mechanism 1](Backup-policy.md#stale-clients-after-an-older-coordination-restore)).
+     SN11 pins it in `TestS02KnownGapReissueAtOrAboveFloor`;
    - a stale view of the pre-rollback authority cannot get a request
      accepted: the harness replays a message N0 sent under that authority
      before the rollback (a held bus message), and restarts N0 with a stale

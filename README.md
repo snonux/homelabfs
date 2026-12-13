@@ -31,6 +31,7 @@ the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 - SN02 (2026-12-13, sim only): simtest rotates A/B/C and hosts several closures on shared machines/bus; R01/R04 run 8 seeds × 3 rotations, R06 is one three-closure world.
 - SN07 (2026-12-13, sim only): `mage simFaults` runs a seeded random-fault runner over the simtest world (hold/drop/duplicate/lost reply/origin crash/ledger pause), writing byte-reproducible `homelabfs.sim-faults/1` records and minimised failing histories; `mage simSuites` runs the deterministic R/F set; CI unchanged (owner's call).
 - SN06 (2026-12-13, sim only): F03 runs in simtest (`coordfault.go`, `trace_f03_test.go`): etcd-only then replication-only partition at A, B and C on 8 seeds × 3 rotations plus the three-primary world, with the four negatives refuted; F05 stays with EM18/EM21.
+- SN11 (2026-12-13, sim only): `simtest/trace_s02_test.go` runs S02 over 8 seeds (coord `RestoreRevision` hook, RC17 rollback, floor/authz/namespace refusals, L2 `registry-rollback`, G2 recovery, refuted mutant). Known gap, fix is task v15: any grant the restored registry reissues at or above the post-rollback floor (the first reissue already equals it) lets every node reinstall the pre-rollback authority, pinned by `TestS02KnownGapReissueAtOrAboveFloor`; authz also does not bind DATA records to the authority.
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,
