@@ -262,7 +262,7 @@ where the context is ambiguous.
 | Window | Five buckets `First..Last`, `Last = First + 4`; start `First*60` s, end `(Last+1)*60` s |
 | Dedup horizon | An identity stays in the dedup table until its bucket is more than 7 buckets older than the current bucket (at least 420 s, which covers the 300 s window plus the 90 s deadline). A durable anchored binding keeps its charge bucket for ever, so a later retry is never a new measurement |
 | Identity credit | 262,144 tracked identities per reporter launch, over all closures |
-| Counter-cell credit | 16,384 `(closure, bucket, volume)` cells per reporter launch; at most 256 closures and 7 live buckets each |
+| Counter-cell credit | 16,384 `(closure, bucket, volume)` cells per reporter launch. This is the binding cap: 256 closures, 7 live buckets and 64 volumes are separate per-item maxima whose product (114,688) is never reserved |
 | Participant vector | At most 64 volumes (the authority member bound); a visit repeated to one volume charges it once |
 | Counter width | u32 per cell; reaching `2^32 - 1` saturates and flags the bucket |
 | Domains | At most 16 frontend domain incarnations per summary |
@@ -324,12 +324,16 @@ its next summary for a closure is one of:
      `Previous` is the SHA-256 of the predecessor's last published summary
      body (the one in the checkpoint), and its serial continues above it;
      `Started` is inherited.
-  5. The collector's stored last summary for that host is exactly the one
-     named by `Previous`.
+  5. If the collector holds a stored entry for that host, it is exactly the
+     one named by `Previous`. With no stored entry (a new or restarted
+     collector), or a different one, the summary is accepted as a new chain
+     base under the gap rule below, and its round is incomplete for that host.
 
   Requests that arrived during the stop were not admitted and are not demand.
-  A crash (no checkpoint), a checkpoint failing any check, or a gap longer
-  than the window makes the successor fall back to COMPLETE-after-`Started`.
+  A crash (no checkpoint), a checkpoint failing any check, a gap longer
+  than the window, or a dedup table too large for the 32 MiB file (the
+  predecessor then writes no checkpoint at all) makes the successor fall back
+  to COMPLETE-after-`Started`.
 
 Counter checkpoint file, in the private control root:
 `<control_dir>/placement-v1/<cluster>/counters/<node>/<incarnation>.hfsnpcc`,
@@ -367,10 +371,28 @@ revision, closure manifest version and digest, S and R), the reporter launch
 completeness flags and the frontend domain incarnations whose identities it
 counted. The collector rejects a summary whose sender is not the host's current
 launch, whose authority is not the installed one, whose serial is not above the
-stored one for that launch (a new launch starts at 1 unless CONTINUED), whose
-`Previous` (for serial above 1) is not the stored last summary body hash of
-that launch, or that is future or malformed. A rejected or missing summary makes the round
-incomplete; it never counts as zero. Authentication is the transport session:
+stored serial (for a CONTINUED summary, the stored serial of the predecessor
+launch it names; a new launch otherwise starts at 1), or that is future or
+malformed. A rejected or missing summary makes the round incomplete; it never
+counts as zero.
+
+**Chain gaps** (decided 2026-12-13 under the owner's delegation; the owner may
+override). `Previous` detects a gap; it does not gate acceptance. If the
+collector has no stored entry for the host (a fresh collector after a handoff
+or a collector restart: collector state is not transferred or persisted), or
+its stored hash differs from `Previous` (a summary was dropped, held or
+rejected), it accepts an otherwise valid summary as the **new chain base**,
+stores it, and counts that round as incomplete for that host (cause
+chain-gap). The next summary chains normally, so one loss or one collector
+change costs one round, and D9 resumes. Replay stays impossible because the
+serial must still rise and the launch must be current. Options considered:
+(1) reject until the reporter restarts — rejected, one dropped summary would
+stop D9 for that host for good; (2) let the reporter restart its chain
+(`Previous` absent) at each new collector session — rejected, it needs a
+collector-change signal to every reporter and the same incomplete round
+anyway; (3) **chosen**: collector-local rebase with one incomplete round.
+Confirmation still needs three complete rounds after a rebase, which the
+10-minute cooldown after a handoff already exceeds. Authentication is the transport session:
 a stored summary is evidence that the collector received it, not a signature a
 third node can check.
 
@@ -437,8 +459,8 @@ Epoch, Term u64 min=1 || ReserveBytes, ReserveRecords, PartnerBytes u64`.
   volumes (32 is the closure reservation bound of
   [Coordination](Coordination.md); a closure of 33–64 volumes, which an
   authority and a summary can describe, cannot start a placement attempt).
-  Counts larger than 8192 evidence items, or S above 4096, hold
-  `NEEDS_OPERATOR(evidence-bound)` before reserve. `Source`/`Partner` are the installed A/B,
+  The 8192-item `Evidence` bound covers phase 2's largest case (one close
+  report per host of S, at most 4096, plus the used ledgers). `Source`/`Partner` are the installed A/B,
   `Target`/`TargetPartner` the exact A'/B'. `Target.Node` is the rounds'
   winner and differs from `Source.Node`; `Target.Node != TargetPartner.Node`.
 - `Reservation` is the SHA-256 of the exact etcd attempt value and
@@ -475,7 +497,9 @@ Phase 3 moves the frozen state with three pieces, all bound to the attempt:
   that reason it is **never published**: it is
   never a closure checkpoint predecessor, a `SourceRelease` or `ReplicaPolicy`
   basis, or retention evidence. Its `Predecessor` is the closure's latest
-  published checkpoint. `Decisions` must be empty: a closure with transaction
+  published checkpoint, and its `Promise` is the latest `TransitionPromise`
+  ref of the predecessor authority's lineage (the RC22 input), never this
+  attempt's promise, which kind 20 carries in `Promise`. `Decisions` must be empty: a closure with transaction
   state is refused until `8w3` defines its transfer.
 - **Placement manifest (claims, unknown choices, holders, obligations).**
   Record kind 20, the exact items E6 does not carry: one claim per unresolved
