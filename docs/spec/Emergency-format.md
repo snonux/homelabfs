@@ -436,6 +436,19 @@ approved. A normal successor during emergency exit uses a tag-1 flat normal
 SuccessorDescriptor inside form 2, retaining its real distinct owner/partner;
 this does not alter form 1 or require an EmergencyAuthority hash in a descriptor.
 
+Form-2 bytes (decided 2026-12-13 under the owner's delegation; the owner may
+override): the request and attestation codec 2.0 is the `FenceArtifact`
+envelope of [Takeover](Takeover.md#pinned-fence-artefact-formats-sn18) with
+major 2, minor 0, form 2 and mechanism `31562d83-ba9a-477d-9c71-404bc8fa4b76`.
+Its request binding is `plan:ObjectRef(2) ||
+fence_predecessors:array<PredecessorAuthority> ||
+successor_refs:array<ProspectiveRef> || descriptors:array<blob>`, where each
+descriptor is the exact canonical SuccessorDescriptor that its ProspectiveRef
+hashes. The signed attestation embeds that exact request. The consumer of a
+LaunchEvidence compares the descriptors byte for byte with those resolved from
+the Plan. The form-1 codec rejects a form-2 artefact, and the form-2 codec
+rejects a form-1 artefact.
+
 LaunchEvidence.fence is supplemental retained history only: each ref must name
 kind52 FENCE already in the exact verified pre-Plan predecessor graph, with its
 original NORMAL/EMERGENCY tag and source encoding. It must not depend, directly
