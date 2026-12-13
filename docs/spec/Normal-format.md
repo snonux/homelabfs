@@ -51,6 +51,9 @@ documents. Public transaction documents and foreign-home object inputs return
 `Unsupported`; clearing the legacy scalar vector does not make transaction
 evidence normal3-safe. No new2PC union or implicit legacy/E2 source lift exists.
 All such operations remain unavailable through this foundation.
+The typed transaction kinds of the
+[SN20 addendum](#transaction-kinds-40-to-54-sn20-addendum) are a separate graph
+and do not relax this grant rule.
 
 ## Envelope and creator identity
 
@@ -133,7 +136,9 @@ without colliding:
 | 30–31 | unassigned | — | — | — |
 | 32–33 | in use | RC05/RC18 (`SourceRelease`, `ReplicaPolicy`) | 2 | [Release, anchor, policy](#release-anchor-policy-and-staging-rc05-addendum) |
 | 34–39 | unassigned | — | — | — |
-| 40–55 | reserved | `8w3` cross-volume transactions (SN20) | next free | — |
+| 40–53 | allocated | `8w3` cross-volume transactions (SN20; codec SN21) | next free | [Transaction kinds](#transaction-kinds-40-to-54-sn20-addendum) |
+| 54 | reserved | `8w3` anchor retirement (SN20), no layout yet | — | [Transaction kinds](#transaction-kinds-40-to-54-sn20-addendum) |
+| 55 | reserved | `8w3` cross-volume transactions, spare | — | — |
 | 56–65535 | unassigned | — | — | — |
 
 Rules:
@@ -250,7 +255,8 @@ Decided 2026-12-12 under the owner's delegation; the owner may override.
 
 The exact successor2PC phase/grant/source schemas follow the `hz3` transaction
 contract in `8w3` transaction API/shared-home/closure integration, including its
-transaction-specific checkpoint/GC extensions. General retention/checkpoint/
+transaction-specific checkpoint/GC extensions. Their byte layouts are the
+[SN20 addendum](#transaction-kinds-40-to-54-sn20-addendum). General retention/checkpoint/
 resync and source-release lifecycle belong to `8r3`; snapshot/barrier/restore
 belongs to `or3`, and canary backup to `nv3`. `rw3` must retain exact emergency
 protection/loss namespaces when composing sources, and `rr3` must define explicit
@@ -759,3 +765,194 @@ because `NormalAuthority` carries no term; see the
 
 Passing these rules proves byte-graph consistency only, as for every other
 kind: not sync, not retention, not positive exclusion and not serving rights.
+
+## Transaction kinds 40 to 54 (SN20 addendum)
+
+Status: specification, task SN20 (`c15`), 2026-12-13. **Not implemented.**
+SN21 adds the codec, golden vectors and `VerifyTxnGraph`; SN22 the public
+claims; SN23 the phase machine. Each choice in this section is *decided
+2026-12-13 under the owner's delegation; the owner may override.* The
+semantics, the phase rules and the mapping to the TLA model are in
+[Transactions](Transactions.md#byte-schemas-and-phase-rules-sn20-addendum).
+Existing kinds 1–33, their bytes and their goldens do not change.
+
+**Numbering and versions.** Kinds 40–53 are allocated in the `8w3` range of
+the [kind registry](#kind-registry-x01-addendum). Kind 54 is reserved for
+anchor retirement and has no layout, so it fails as an unknown kind (see
+[anchor retirement](Transactions.md#anchor-retirement-gap-14)). Kind 55 stays a
+spare. The kinds land in the next free minor when SN21 lands; a reader of an
+older minor rejects them. `NormalRef.Kind` widens from `enum=1:33` to cover 53,
+and the undefined numbers in between stay unknown kinds.
+
+**Fail-closed boundary kept.** The `NormalGrant` rule that refuses public
+transaction documents and foreign-home objects (`Document.Class != 2`,
+`record/normal_validate.go:137`) and the `ClosureCheckpoint.Decisions` refusal
+(`record/normal_closure.go:68`) stay in force. A transaction never rides in a
+`NormalGrant`. `VerifyNormalGraph` returns `Unsupported` for any input graph
+that holds a frame of kind 40–54. Only the separate entry point
+`VerifyTxnGraph` (SN21) accepts these kinds. SN24 later admits `Decisions`
+through that typed graph only.
+
+### Phase grants
+
+Each of the kinds 40–53 is a **phase grant**: one semantic record ordered in
+one slot of the closure's single sequencer order. A creates it, as it creates
+a `NormalGrant`. O holds it durably by enclosing its exact frame bytes in its
+own `OriginFragment` (kind 11). The existing kinds 4–7 and 11 then protect it
+without change in byte layout:
+
+- `OriginFragment.GrantBytes` may enclose a kind 3 or a kind 40–53 frame.
+  Nested fragments stay rejected before recursive decode.
+- `OriginChoice.Grant`, `MemoryAcceptance.Grant`, `SlotSelection.Grant`,
+  `NormalResult.Grant`, `ResultObservation.Grant` and the `Unresolved` sets of
+  recovery, close reports and session manifests may name a kind 3 or a kind
+  40–53 frame.
+
+This is an explicit versioned widening, like the 3.1 precedent in which a 3.0
+frame may name kinds 14/15/17/18. A frame that names a kind 40–53 grant is
+written in the transaction minor or later, so an older reader rejects it.
+`VerifyNormalGraph` keeps requiring kind 3 at those places.
+
+Every phase grant starts with the header `TxnSlot`, then its body:
+
+`TxnSlot = Authority:NormalAuthority || Slot:OrderedSlot ||
+Predecessor:*SelectedRef || Baseline:Hash || Origin:OriginStream ||
+OriginLaunch:Launch || Recipient:Launch || Result:GrantResult ||
+NoEffectResult:GrantResult || Dependencies:[]NormalRef (max 4096, sort) ||
+Cuts:[]NormalCut (max 64, sort)`
+
+These fields keep the `NormalGrant` rules of the same name:
+
+- `Slot.Authority` is the authority payload hash and `Slot.Sequencer` is the
+  authority's sequencer launch.
+- The creator equals `Slot.Sequencer`, and the record stream is A's stream for
+  a member volume of `Authority`.
+- `Predecessor` is absent exactly at serial 1, which then names `Baseline`.
+  Phase grants and ordinary grants share one serial chain per authority and
+  sequencer lifetime. This is the single closure reservation.
+- `Origin` is O's stream for the record stream's volume history. `Recipient`
+  is M: the authority's partner B when `Origin.Origin` is the sequencer node,
+  and the sequencer launch otherwise.
+- `Result` is `{0, 0, [], []}`. `NoEffectResult` has a nonzero `Code` and is
+  otherwise empty. The API outcome of a transaction lives in the body, never in
+  `GrantResult`.
+
+The creator prefix's `Operation` is the transaction's operation UUID, fixed by
+its `TxnClaim` and identical in every phase grant of that transaction. Kinds
+40, 41, 45, 46 and 47 are not part of one transaction, and each of those frames
+uses a fresh operation UUID.
+
+### Helper types
+
+Declaration order is byte order.
+
+- `TxnID = Request:RequestID || Digest:Hash`. `RequestID` is the existing
+  anchored schema (principal, anchor, nonce, number). `Digest` is the
+  `fsapi.OriginalRequest` digest of the claimed canonical request.
+- `TxnPrepareRef = Volume:uuid || Prepared:NormalRef || Selected:SelectedRef ||
+  RedoSHA256:Hash`. Sets sort by `Volume`.
+- `TxnInstallRef = Volume:uuid || Install:NormalRef || Selected:SelectedRef`.
+  Sets sort by `Volume`.
+- `TxnDomain = Domain:uuid || Kind:u8 enum=1:3 || Evidence:Hash`, with READER=1,
+  CACHE=2 and VIEW=3. `Evidence` is the SHA-256 of that domain's positive
+  barrier acknowledgement. Sets sort by `Domain`.
+- `HomeEdit = Object:ObjectID || Action:u8 enum=1:2 || Volume:uuid ||
+  Parent:ObjectID || Name:string name || EntryRevision:u64 min=1`, with ADD=1
+  and REMOVE=2. Sets sort by (`Object`, `Volume`, `Parent`, `Name`).
+- `TxnOutcome = Outcome:u8 enum=1:3 || Code:u16 max=15 || Source:*ObjectID ||
+  Replacement:*ObjectID || Committed:[]NormalCut (max 64, sort) ||
+  Generation:u64`, with REJECTED=1, COMMITTED=2 and ABORTED=3.
+  - REJECTED: `Code` nonzero; `Source`, `Replacement` absent; `Committed`
+    empty; `Generation` 0.
+  - COMMITTED: `Code` 0; `Source` present; `Committed` nonempty;
+    `Generation >= 1`.
+  - ABORTED: `Code` nonzero; `Source`, `Replacement` absent; `Committed` empty;
+    `Generation >= 1`.
+  - `Generation` names the visibility generation that publishes the outcome.
+    COMMITTED advances it by one; ABORTED names the unchanged current one.
+  - PENDING and INDETERMINATE are observations and never encoded here.
+
+`Principal`, `OriginalRequest`, `Intent`, `Redo`, `Authorization` and
+`Credentials` reuse their existing canonical field schemas, as the grant
+already does. The v1 `FrameRef`, `Vector`, `AffinityRef`, `Binding`,
+`DecisionRef` and `Authority` types are **not** reused: every reference here
+is a `NormalRef`, `SelectedRef` or `NormalCut`.
+
+### Kinds
+
+The body follows `TxnSlot`. "Stream volume" is the record stream's volume.
+
+| Kind | Body (declaration order is byte order) | Validation (`validateNormal`) |
+| ---: | --- | --- |
+| 40 `TxnSession` | `Principal Principal`; `Anchor, Nonce uuid`; `State u8 enum=1:2` (OPEN=1, CLOSED=2); `Floor u64`; `Previous *NormalRef`; `Credentials Credentials` | Stream volume == `Anchor`. OPEN ⇔ `Previous` absent, and then `Floor` is 0. CLOSED: `Previous` has kind 40 or 41. |
+| 41 `TxnFloor` | `Session NormalRef`; `Previous NormalRef`; `PreviousFloor, NewFloor u64`; `Terminal []NormalRef` (max 1024, sort) | `Session` has kind 40; `Previous` kind 40 or 41; `Terminal` refs kind 44; `NewFloor > PreviousFloor`; `NewFloor - PreviousFloor <= 1024`. |
+| 42 `TxnClaim` | `ID TxnID`; `Session NormalRef`; `Original OriginalRequest`; `Credentials Credentials` | Stream volume == `ID.Request` anchor; `Original.ID == ID.Request`; `ID.Digest` equals the digest of `Original`; `Session` has kind 40. |
+| 43 `TxnBind` | `ID TxnID`; `Claim NormalRef`; `Affinity NormalRef`; `Coordinator uuid`; `Participants []uuid` (min 1, max 64, sort); `Intent Intent`; `Authorizations []Authorization` (max 4096, sort); `Credentials Credentials` | Stream volume == anchor; `Claim` kind 42; `Affinity` kind 45; `Coordinator` and the anchor are in `Participants`; `Intent.Kind` is `Rename` or `Link`. |
+| 44 `TxnResult` | `ID TxnID`; `Claim NormalRef`; `Bind *NormalRef`; `Complete *NormalRef`; `Outcome TxnOutcome` | Stream volume == anchor; `Claim` kind 42; REJECTED ⇔ `Bind` and `Complete` both absent; otherwise `Bind` has kind 43 and `Complete` kind 53. |
+| 45 `TxnAffinity` | `Closure uuid`; `ManifestVersion u64 min=1`; `Members []uuid` (min 1, max 64, sort); `Cuts []NormalCut` (min 1, max 64, sort); `Sources []SourceCoverage` (max 4096, sort); `Predecessors []Hash` (max 64, sort); `Previous *NormalRef` | `Closure == Authority.Closure`; `Members` equals the volume set of `Authority.Volumes`; `Cuts` volumes equal `Members`; stream volume in `Members`; `Previous` absent ⇔ `ManifestVersion == 1`, else kind 45. |
+| 46 `TxnHome` | `Install NormalRef`; `Edits []HomeEdit` (min 1, max 256, sort) | `Install` kind 51 in a stream of the same volume; every `Edits[i].Object.Home` == stream volume and every `Edits[i].Volume` != stream volume. |
+| 47 `TxnLifetime` | `Object ObjectID`; `State u8 enum=1:3` (LINKED=1, PINNED=2, RECLAIMABLE=3); `Nlink u64 max=4096`; `Pins []uuid` (max 4096, sort); `Holds []Hash` (max 4096, sort); `Cause NormalRef`; `Previous *NormalRef` | `Object.Home` == stream volume; LINKED ⇔ `Nlink >= 1`; PINNED: `Nlink` 0 and `Pins` or `Holds` nonempty; RECLAIMABLE: `Nlink` 0, `Pins` and `Holds` empty; `Cause` kind 46, 47 or 51; `Previous` kind 47. |
+| 48 `TxnBegin` | `ID TxnID`; `Bind NormalRef`; `Role u8 enum=1:2` (COORDINATOR=1, PARTICIPANT=2); `Coordinator uuid`; `Term u64 min=1`; `Participants []uuid` (min 1, max 64, sort); `Affinity NormalRef`; `Begin *NormalRef`; `Authorizations []Authorization` (max 4096, sort) | `Bind` kind 43; `Affinity` kind 45; stream volume and `Coordinator` in `Participants`; COORDINATOR ⇔ stream volume == `Coordinator` ⇔ `Begin` absent; otherwise `Begin` kind 48. |
+| 49 `TxnPrepared` | `ID TxnID`; `Begin NormalRef`; `Coordinator uuid`; `Term u64 min=1`; `Redo Redo`; `RedoSHA256 Hash`; `Authorizations []Authorization` (max 4096, sort); `Staging []NormalRef` (max 4096, sort) | `Begin` kind 48 in a stream of the same volume; `RedoSHA256` is the SHA-256 of the canonical `Redo` bytes; every `ObjectEdit.Object`, `LedgerEdit.Object`, `EntryEdit.Parent` and `ParentEdit.Directory` has `Home` == stream volume (entry targets may be foreign); `Staging` refs kind 3 or 11. |
+| 50 `TxnDecision` | `ID TxnID`; `Begin NormalRef`; `Term u64 min=1`; `Outcome u8 enum=1:2` (COMMIT=1, ABORT=2); `Code u16 max=15`; `Prepares []TxnPrepareRef` (max 64, sort); `Adopted *NormalRef` | `Begin` kind 48 in a stream of the same volume; `Code` 0 ⇔ COMMIT; COMMIT ⇒ `Prepares` nonempty; `Prepares[i].Prepared` kind 49; `Adopted` kind 50. |
+| 51 `TxnInstall` | `ID TxnID`; `Decision NormalRef`; `DecisionSelected SelectedRef`; `DecisionResult NormalRef`; `Outcome u8 enum=1:2`; `Prepared *NormalRef` | `Decision` kind 50; `DecisionResult` kind 7; COMMIT ⇒ `Prepared` present; `Prepared` kind 49 in a stream of the same volume. |
+| 52 `TxnViewBarrier` | `ID TxnID`; `Decision NormalRef`; `Installs []TxnInstallRef` (min 1, max 64, sort); `Cuts []NormalCut` (min 1, max 64, sort); `Domains []TxnDomain` (min 1, max 4096, sort); `Generation u64 min=1` | `Decision` kind 50 in a stream of the same volume; `Installs[i].Install` kind 51. |
+| 53 `TxnComplete` | `ID TxnID`; `Decision NormalRef`; `Barrier NormalRef`; `Outcome TxnOutcome` | `Decision` kind 50 and `Barrier` kind 52, both in streams of the same volume; `Outcome.Outcome` is not REJECTED. |
+
+Validation of a single frame cannot see the rest of the graph. These rules
+need the graph and belong to `VerifyTxnGraph` (SN21):
+
+- **G-T1 slots.** Every phase grant satisfies the `TxnSlot` rules against its
+  explicit `NormalAuthority`. Predecessor links form one chain with the
+  ordinary grants of the same authority and sequencer lifetime.
+- **G-T2 refs.** Every typed ref resolves to actual creator bytes of the stated
+  kind. The graph is acyclic.
+- **G-T3 one claim.** There is at most one `TxnClaim` per `RequestID` in an
+  anchor history. A second claim with a different `Digest` is `ID_CONFLICT`;
+  a second claim with the same `Digest` is an invalid duplicate.
+- **G-T4 identity.** `ID` is byte-equal in every kind 43, 44 and 48–53 frame of
+  one transaction, and equal to its claim's.
+- **G-T5 phase order.** "Protected" means the complete exchange of
+  [the phase rule](Transactions.md#byte-schemas-and-phase-rules-sn20-addendum)
+  is in the graph. Each record requires its predecessor phase to be protected:
+  - `TxnBind` requires its claim.
+  - The coordinator `TxnBegin` requires the bind; a participant `TxnBegin`
+    requires the coordinator `TxnBegin`.
+  - `TxnPrepared` requires its volume's `TxnBegin`.
+  - A COMMIT `TxnDecision` requires one protected `TxnPrepared` per
+    participant: `Prepares` volumes equal the bind's `Participants`, and each
+    `Selected` is that prepare's own selection.
+  - `TxnInstall` requires the decision, with `DecisionSelected` and
+    `DecisionResult` naming the decision's own selection and result.
+  - `TxnViewBarrier` requires every participant's install, and `Cuts` covers
+    every closure member.
+  - `TxnComplete` requires the barrier.
+  - A non-REJECTED `TxnResult` requires `TxnComplete`, and its `Outcome` is
+    byte-equal to the `TxnComplete` outcome.
+- **G-T6 coordinator.** `Coordinator` is the lowest UUID in the bind affinity's
+  `Members`, and `Participants` is a subset of `Members`. `TxnBegin` copies
+  `Coordinator`, `Participants` and `Affinity` from the bind. A participant
+  `TxnBegin` names the coordinator `TxnBegin` with the same `Term`.
+- **G-T7 one decision per term.** The decision-slot identity is (`Coordinator`,
+  `ID.Request`, `Term`). There is at most one `TxnDecision` per identity. A
+  decision under a later term after a COMMIT names it in `Adopted`, and repeats
+  its `Outcome` and `Prepares`. Conflicting decisions are quarantined.
+- **G-T8 session chain.** `TxnFloor` and CLOSED `TxnSession` frames chain from
+  the OPEN `TxnSession` through `Previous`:
+  - `PreviousFloor` equals the floor of `Previous`.
+  - `Terminal` holds exactly one `TxnResult` for every claimed number in
+    (`PreviousFloor`, `NewFloor`]. Unclaimed numbers in that range become
+    permanently unusable.
+  - A CLOSED session repeats the latest floor.
+  - A `TxnClaim` number is above the latest floor it depends on, and no claim
+    follows a CLOSED session.
+- **G-T9 affinity.** All member copies of one `ManifestVersion` have byte-equal
+  bodies after `TxnSlot`. `Previous` is the same closure's version minus one.
+- **G-T10 home and lifetime.** `TxnHome.Edits` equals the foreign entries
+  (whose `Volume` differs from the home) of the `Redo.Ledgers` in the
+  `TxnPrepared` that `Install` names. `TxnLifetime.Previous` names the same
+  `Object`.
+
+Passing these rules proves byte-graph consistency only, as for every other
+kind. It does not prove sync, retention, authentication, positive exclusion or
+serving rights.
