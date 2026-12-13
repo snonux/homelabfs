@@ -103,7 +103,7 @@ func TLAEmergencyNegative(ctx context.Context) error {
 		"EmergencyNegativeFence", "EmergencyNegativeCommit", "EmergencyNegativeClaim",
 		"EmergencyNegativeRetirement", "EmergencyNegativePeer", "EmergencyNegativeRegrant", "EmergencyNegativeExit", "EmergencyNegativeFailback",
 		"EmergencyAllOriginNegativeUnique", "EmergencyAllOriginNegativeFrontier", "EmergencyAllOriginNegativeSingleCopy",
-		"EmergencyAllOriginNegativeHold")
+		"EmergencyAllOriginNegativeHold", "EmergencyAllOriginNegativeRemoteMemory", "EmergencyAllOriginNegativeRecheck")
 }
 
 // TLAEmergencyCoverage requires complete, interrupted, competing and blocked traces.

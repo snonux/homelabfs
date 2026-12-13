@@ -16,7 +16,8 @@ EXTENDS Integers, FiniteSets, TLC
 
 CONSTANTS Bug, Witness, MaxFaults
 ASSUME MaxFaults \in 0..2
-ASSUME Bug \in {"none", "unique", "frontier", "singlecopy", "hold"}
+ASSUME Bug \in {"none", "unique", "frontier", "singlecopy", "hold",
+                "remotememory", "recheck"}
 
 Nodes == {"A", "B", "W"}
 Others == {"B", "W"}
@@ -40,7 +41,7 @@ Init == s = [
   surveyed |-> {}, survey |-> [n \in Others |-> {}],
   wLost |-> FALSE, selected |-> {}, cut |-> {}, exitS |-> {},
   remote |-> 0, remoteProof |-> FALSE, owner |-> 0, ownerProof |-> FALSE,
-  faults |-> 0]
+  lossUnderIntent |-> FALSE, faults |-> 0]
 
 (* ---- RC04 normal-mode loss on the coordination side ------------------- *)
 (* L2 is a coordination CAS: it needs a normal policy, installs loss_hold and
@@ -49,12 +50,15 @@ Init == s = [
 LossL2 ==
   /\ s.loss = "none" /\ s.policy = "normal" /\ s.phase \in {"normal", "planned"}
   /\ s' = [s EXCEPT !.hold = TRUE, !.rev = @ + 1, !.loss = "held"]
+(* lossUnderIntent is a history oracle: a post-L2 step ran while an intent
+   existed. Bug "recheck" removes the loss-side recheck. *)
 LossStep ==
-  /\ s.loss = "held" /\ ~s.intent
-  /\ s' = [s EXCEPT !.loss = "stepped"]
+  /\ s.loss = "held" /\ (~s.intent \/ Bug = "recheck")
+  /\ s' = [s EXCEPT !.loss = "stepped", !.lossUnderIntent = @ \/ s.intent]
 LossFinish ==
-  /\ s.loss = "stepped" /\ ~s.intent
-  /\ s' = [s EXCEPT !.hold = FALSE, !.rev = @ + 1, !.loss = "done"]
+  /\ s.loss = "stepped" /\ (~s.intent \/ Bug = "recheck")
+  /\ s' = [s EXCEPT !.hold = FALSE, !.rev = @ + 1, !.loss = "done",
+                    !.lossUnderIntent = @ \/ s.intent]
 LossHalt ==
   /\ s.loss \in {"held", "stepped"} /\ s.intent
   /\ s' = [s EXCEPT !.loss = "halted"]
@@ -144,17 +148,22 @@ CrashAfterExit(n) ==
   /\ s' = [s EXCEPT !.role[n] = "crashed", !.ram[n] = {}, !.faults = @ + 1]
 (* Remote W+A: W durable plus A retained RAM. *)
 RemoteDurable ==
-  /\ s.role["W"] = "normal" /\ s.remote = 0
+  /\ s.phase = "exited" /\ s.role["W"] = "normal" /\ s.remote = 0
   /\ s' = [s EXCEPT !.disk["W"] = @ \cup {"r1"}, !.remote = 1]
 RemoteMemory ==
   /\ s.remote = 1 /\ s.role["A"] = "normal"
   /\ s' = [s EXCEPT !.ram["A"] = @ \cup {"r1"}, !.remote = 2]
+(* Bug "remotememory" completes without A's retained RAM copy. The proof is
+   computed from state, as for the owner write. *)
 RemoteDone ==
-  /\ s.remote = 2 /\ "r1" \in s.disk["W"] /\ "r1" \in s.ram["A"]
-  /\ s' = [s EXCEPT !.remote = 3, !.remoteProof = TRUE]
+  /\ s.remote \in {1, 2} /\ "r1" \in s.disk["W"]
+  /\ ("r1" \in s.ram["A"] \/ Bug = "remotememory")
+  /\ s' = [s EXCEPT !.remote = 3,
+           !.remoteProof = "r1" \in s.disk["W"] /\ "r1" \in s.ram["A"]
+                           /\ s.role["A"] = "normal"]
 (* Owner-origin A: A durable plus B RAM. *)
 OwnerDurable ==
-  /\ s.role["A"] = "normal" /\ s.owner = 0
+  /\ s.phase = "exited" /\ s.role["A"] = "normal" /\ s.owner = 0
   /\ s' = [s EXCEPT !.disk["A"] = @ \cup {"o1"}, !.owner = 1]
 OwnerMemory ==
   /\ s.owner = 1 /\ s.role["B"] = "normal"
@@ -193,14 +202,18 @@ FrontierSafety == Serving =>
   /\ ("g2absent" \in s.selected => s.disk["W"] \cap G2Records = {})
   /\ ("g2decline" \in s.selected => "g2decline" \in s.disk["W"])
 (* Cross-flow exclusion: no emergency policy or activation under loss_hold,
-   and every intent's plan observed no hold. LossStep/LossFinish carry the
-   loss-side recheck as guards. *)
+   every intent's plan observed no hold, and no loss step after L2 ran while
+   an intent existed (RC04 check 2). *)
 HoldSafety ==
   /\ ~(s.policy = "emergency" /\ s.hold)
   /\ (Serving => ~s.hold)
   /\ (s.intent => ~s.plan.sawHold)
-(* Before exit only A serves, and only in emergency mode. *)
-AdmissionSafety == s.phase # "exited" =>
+  /\ ~s.lossUnderIntent
+(* Serving requires every old domain, A's previous one included, fenced.
+   Before exit only A serves, and only in emergency mode. *)
+AdmissionSafety ==
+ /\ (Serving => s.fenced = Nodes)
+ /\ s.phase # "exited" =>
   /\ \A n \in Nodes: s.role[n] # "normal"
   /\ \A n \in Others: s.role[n] # "emergency"
   /\ s.remote = 0 /\ s.owner = 0
