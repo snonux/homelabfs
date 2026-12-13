@@ -467,7 +467,29 @@ stores separate bounded stdout/stderr outside the lab, and requires a real final
 guest terminal plus a zero transport exit. A transport timeout kills only the
 local SSH child and retains the dispatch as uncertain; it never kills the VM or
 infers remote quiescence from SSH exit. It refuses output-directory reuse and
-does not replay a dispatch automatically. Stream overflow makes required evidence
+does not replay a dispatch automatically. The guest and jump SSH run with
+`ServerAliveInterval=10` and `ServerAliveCountMax=6` (y15, R33-1): a pause
+under 60 s survives, a dead server is declared lost after about 70 s, at most
+half of the shortest dispatch bound (195 s). zq3-r33's 3 × 1 dropped a healthy
+T2 session on a 3 to 6 s pause. A lost transport still means a missing
+terminal: uncertain, never replayed.
+
+Beside each dispatch's `stdout.log` and `stderr.log` (the case folder, its
+`release/` folder, each `lifecycle-STEP/` folder) the controller writes a
+token-free `transport.json` (`homelabfs-retained9p-transport/1`) on every
+outcome once the logs exist: exit, lost transport, timeout or stream cap. It
+records `outcome` (`exited`, `timeout`, `error`), `error`, `returncode`,
+`signal`, `killed_by_controller`, `ssh_error_exit` (OpenSSH's 255),
+`seconds_dispatch_to_end`, `seconds_silent_before_end` (since the last byte on
+either stream), the last non-empty `stderr_last_line` (256 characters,
+token-shaped runs redacted), stream `bytes`, `stdout_events`, `last_progress`
+and `guest_seconds_first_to_last_event`, plus the keepalive values. The guest
+reports progress and the release token on the same stdout, so `last_progress`
+is a projection of the last event's `event`, `sequence`, `operation`, `errno`,
+`stage`, `step`, `error` and `syscall_success` only, each with its exact type
+and every string a short word that is never token-shaped (32 or more hex
+digits); no stdout bytes are copied. An uncertain dispatch is diagnosable from
+`transport.json` and `stderr.log` without reading `stdout.log`. Stream overflow makes required evidence
 incomplete, rather than silently truncating a receipt. The report separately
 states syscall-batch success and `zq3_acceptance_complete:false`, with explicit
 remaining original gates. A complete syscall batch is useful evidence, never a

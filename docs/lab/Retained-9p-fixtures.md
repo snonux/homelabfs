@@ -258,7 +258,9 @@ execution. Fingerprint printing is a local check, not fresh remote authenticatio
 Use `ssh -F /dev/null`, `BatchMode=yes`, `StrictHostKeyChecking=yes`,
 `GlobalKnownHostsFile=/dev/null`, `UpdateHostKeys=no`, `ControlMaster=no`,
 `ControlPath=none`, explicit `UserKnownHostsFile`, `ConnectTimeout=5`,
-`ServerAliveInterval=3`, `ServerAliveCountMax=1`. Host contact pins
+`ServerAliveInterval=10`, `ServerAliveCountMax=6` (y15/R33-1: the earlier
+3 × 1 dropped a healthy guest session on a 3 to 6 s pause; the controller's
+comment at `KEEPALIVE_INTERVAL` gives the reasoning). Host contact pins
 `HostName=192.168.1.133` and `HostKeyAlias=f3`; Rocky and native guests use a
 ProxyCommand with the same explicit host pin policy through f3. Bound each
 inventory subprocess to 40 seconds and capture stdout/stderr separately.

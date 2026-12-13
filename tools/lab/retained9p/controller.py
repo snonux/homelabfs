@@ -365,6 +365,34 @@ RETIRED = {"192.168.1.133": "host", "192.168.1.123": "guest"}
 # pin files are docs/lab/f3-host-known_hosts and docs/lab/rocky-known_hosts.
 HOST_KEYS = {"f3": "SHA256:VZLFFSJZ9K7iOBQ/cFehASFzCfIOn0TKFD1L89ziL5g",
              "rocky": "SHA256:UCoipW2LqGWOpaRnuShloHwgo0w2sHAUthKdvPt5KsA"}
+# Guest and jump SSH keepalive (R33-1). OpenSSH sends a keepalive once the
+# server has sent nothing for KEEPALIVE_INTERVAL seconds and drops the session
+# when KEEPALIVE_COUNT of them went unanswered, so any pause shorter than
+# interval * count (60 s) survives and a dead server is declared lost after at
+# most interval * (count + 1) (70 s). The keepalive is answered by sshd and the
+# guest kernel, not by the probe, so a probe blocked in a syscall never trips
+# it; only a stalled VM, network or sshd does. zq3-r33 ran 3 s x 1, which
+# dropped T2 on a 3 to 6 s pause; recalls cost 4-5 s and the longest recorded
+# view wait about 14 s, so 60 s is long relative to normal guest stalls. 70 s
+# is still at most half of the shortest dispatch bound (a lifecycle step,
+# STEP_SECONDS + DISPATCH_MARGIN = 195 s; a case 195..255 s) and inside the run
+# sheet's 215 s Phase 9 and 1101 s T4 budgets, so a dead transport still ends
+# well before the local deadline. Neither value changes what a loss means: SSH
+# exits 255, the terminal is missing and the dispatch stays uncertain, never
+# replayed; the local deadline still kills only the local SSH.
+KEEPALIVE_INTERVAL, KEEPALIVE_COUNT = 10, 6
+# Per-dispatch transport.json (R33-1): token-free, so an uncertain dispatch can
+# be diagnosed without anyone reading the token-bearing stdout.log.
+TRANSPORT_VERSION = "homelabfs-retained9p-transport/1"
+PROGRESS_LINE_LIMIT = 65536  # guest.py REPLY_LIMIT; a longer line is never parsed.
+STDERR_LINE_LIMIT = 256  # Characters of the last stderr line kept.
+# The only stdout event fields projected into transport.json, with their exact
+# types. Everything else (inventory, args, detail, release_token, digests) is
+# dropped; a string must be a short word and never token-shaped.
+PROGRESS_FIELDS = {"event": str, "sequence": int, "operation": str, "errno": (int, type(None)),
+                   "stage": str, "step": str, "error": str, "syscall_success": bool}
+PROGRESS_WORD = re.compile(r"[A-Za-z0-9_.:-]{1,64}\Z")
+TOKEN_SHAPED = re.compile(r"[0-9A-Fa-f]{32,}")
 
 
 class Refused(RuntimeError):
@@ -761,7 +789,8 @@ def ssh_base(target, inputs, name):
             "-oUserKnownHostsFile=" + str(inputs / (name + "-known_hosts")),
             "-oHostKeyAlias=" + target["alias"],
             "-oUpdateHostKeys=no", "-oControlMaster=no", "-oControlPath=none",
-            "-oConnectTimeout=5", "-oServerAliveInterval=3", "-oServerAliveCountMax=1",
+            "-oConnectTimeout=5", "-oServerAliveInterval=%d" % KEEPALIVE_INTERVAL,
+            "-oServerAliveCountMax=%d" % KEEPALIVE_COUNT,
             "-oClearAllForwardings=yes", "-oForwardAgent=no"]
 
 
@@ -774,6 +803,216 @@ def invocation(plan, inputs, probe_bytes):
                                    "python3 -I -c " + shlex.quote(probe_bytes.decode("utf-8"))]
 
 
+def project_progress(event):
+    """Token-free projection of one guest event: PROGRESS_FIELDS only.
+
+    guest.py reports progress and the release token on the same stdout, so
+    the token-free record is this projection, never a copy of the line. A
+    value of the wrong type, or a string that is not a short word or is
+    token-shaped, is dropped.
+    """
+    projected = {}
+    for name, kinds in PROGRESS_FIELDS.items():
+        value = event.get(name, None)
+        if name not in event or type(value) not in (kinds if isinstance(kinds, tuple) else (kinds,)):
+            continue
+        if isinstance(value, str) and (not PROGRESS_WORD.fullmatch(value) or TOKEN_SHAPED.search(value)):
+            continue
+        projected[name] = value
+    return projected
+
+
+def redact(text, limit):
+    """Printable, token-free and bounded: for stderr lines and error messages."""
+    text = "".join(c if c.isprintable() else "?" for c in text)
+    return TOKEN_SHAPED.sub("<redacted>", text)[:limit]
+
+
+class Progress:
+    """Counts the guest's stdout events and keeps the last one's projection.
+
+    Fed with the same chunks that go to stdout.log; keeps no stdout bytes
+    beyond the current partial line (bounded by PROGRESS_LINE_LIMIT).
+    """
+
+    def __init__(self):
+        self.pending, self.skipping = b"", False
+        self.events, self.last, self.first_ns, self.last_ns = 0, None, None, None
+
+    def feed(self, chunk):
+        lines = (self.pending + chunk).split(b"\n")
+        self.pending = lines.pop()
+        for line in lines:
+            skipped, self.skipping = self.skipping, False
+            self.line(None if skipped or len(line) > PROGRESS_LINE_LIMIT else line)
+        if len(self.pending) > PROGRESS_LINE_LIMIT:
+            self.pending, self.skipping = b"", True
+
+    def line(self, raw):
+        """One complete stdout line; None for one too long to parse."""
+        self.events += 1
+        try:
+            event = json.loads(raw) if raw is not None else None
+        except Exception:  # Diagnostics only: a bad line must never end a dispatch.
+            event = None
+        if not isinstance(event, dict):
+            self.last = {"event": "<unparsed>"}
+            return
+        self.last = project_progress(event)
+        stamp = event.get("monotonic_ns")
+        if type(stamp) is int:
+            self.first_ns = stamp if self.first_ns is None else self.first_ns
+            self.last_ns = stamp
+
+
+class Transport:
+    """One local SSH child: logs, selector pump, stop and transport.json."""
+
+    def __init__(self, output):
+        self.output, self.process, self.streams = output, None, {}
+        self.counts = {"stdout": 0, "stderr": 0}
+        self.progress, self.stderr_tail = Progress(), b""
+        self.dispatched = self.ended = self.last_output = None
+        self.failure, self.killed = None, None
+
+    def open_logs(self):
+        # Empty log files and their directory entries must be durable before
+        # a child can run; a durable dispatch intent must not refer to lost logs.
+        for name in self.counts:
+            fd = os.open(self.output / (name + ".log"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            self.streams[name] = os.fdopen(fd, "wb", buffering=0)
+            os.fsync(self.streams[name].fileno())
+        fsync_directory(self.output)
+
+    def spawn(self, argv):
+        self.dispatched = time.monotonic()
+        self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, start_new_session=True, bufsize=0)
+
+    def pump(self, payload, deadline):
+        """Send the request and drain both streams until EOF or `deadline`."""
+        process = self.process
+        with selectors.DefaultSelector() as selector:
+            offset = 0
+            os.set_blocking(process.stdin.fileno(), False)
+            selector.register(process.stdin, selectors.EVENT_WRITE, "stdin")
+            for name in self.counts:
+                source = getattr(process, name)
+                os.set_blocking(source.fileno(), False)
+                selector.register(source, selectors.EVENT_READ, name)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("local SSH/case deadline; remote state uncertain")
+                for key, _ in selector.select(min(remaining, 0.25)):
+                    if key.data == "stdin":
+                        offset = self.send(selector, key, payload, offset)
+                    else:
+                        self.receive(selector, key)
+
+    def send(self, selector, key, payload, offset):
+        try:
+            written = os.write(key.fd, payload[offset:offset + 4096])
+        except BlockingIOError:
+            return offset
+        if written <= 0:
+            raise BrokenPipeError("request delivery stopped; remote state uncertain")
+        offset += written
+        if offset == len(payload):
+            selector.unregister(self.process.stdin)
+            self.process.stdin.close()
+        return offset
+
+    def receive(self, selector, key):
+        try:
+            chunk = os.read(key.fd, 65536)
+        except BlockingIOError:
+            return
+        if not chunk:
+            selector.unregister(key.fileobj)
+            return
+        name = key.data
+        self.counts[name] += len(chunk)
+        if self.counts[name] > STREAM_LIMIT:
+            raise Refused("required evidence exceeded stream cap; remote state uncertain")
+        if self.streams[name].write(chunk) != len(chunk):
+            raise OSError("short controller evidence write; remote state uncertain")
+        self.last_output = time.monotonic()
+        if name == "stdout":
+            self.progress.feed(chunk)
+        else:
+            self.stderr_tail = (self.stderr_tail + chunk)[-4096:]
+
+    def stop(self):
+        """After a failure: end the LOCAL SSH child only. No remote kill command."""
+        process = self.process
+        if process is None or process.poll() is not None:
+            return
+        for sent in [signal.SIGTERM, signal.SIGKILL]:
+            try:
+                os.killpg(process.pid, sent)
+                self.killed = sent
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=2)
+                return
+            except subprocess.TimeoutExpired:
+                if sent == signal.SIGKILL:
+                    raise
+
+    def close(self):
+        if self.failure is not None:
+            self.stop()
+        if self.process is not None:
+            self.ended = time.monotonic()
+            if not self.process.stdin.closed:
+                self.process.stdin.close()
+        for stream in self.streams.values():
+            os.fsync(stream.fileno())
+            stream.close()
+        fsync_directory(self.output)
+        if self.process is not None:
+            for name in ["stdout", "stderr"]:
+                getattr(self.process, name).close()
+        if self.streams:
+            self.write_evidence()
+
+    def write_evidence(self):
+        """transport.json beside the logs; on a failure path it never masks the failure."""
+        try:
+            persist(self.output / "transport.json", self.evidence())
+        except OSError:
+            if self.failure is None:
+                raise
+
+    def evidence(self):
+        code = self.process.returncode if self.process is not None else None
+        seconds = (lambda since: None if since is None or self.ended is None
+                   else round(self.ended - since, 3))
+        lines = [line for line in self.stderr_tail.decode("utf-8", "replace").splitlines() if line.strip()]
+        guest = self.progress
+        failure = self.failure
+        return {"version": TRANSPORT_VERSION,
+                "outcome": ("exited" if failure is None else
+                            "timeout" if isinstance(failure, TimeoutError) else "error"),
+                "error": None if failure is None else redact(
+                    type(failure).__name__ + ": " + str(failure), 512),
+                "returncode": code,
+                "signal": signal.Signals(-code).name if code is not None and code < 0 else None,
+                "killed_by_controller": self.killed is not None,
+                # OpenSSH's own error exit, a lost transport included; guest.py exits 0 or 1.
+                "ssh_error_exit": code == 255,
+                "seconds_dispatch_to_end": seconds(self.dispatched),
+                "seconds_silent_before_end": seconds(self.last_output or self.dispatched),
+                "stderr_last_line": redact(lines[-1], STDERR_LINE_LIMIT) if lines else "",
+                "bytes": dict(self.counts), "stdout_events": guest.events,
+                "last_progress": guest.last,
+                "guest_seconds_first_to_last_event": (
+                    None if guest.first_ns is None else (guest.last_ns - guest.first_ns) / 1e9),
+                "keepalive": {"interval_seconds": KEEPALIVE_INTERVAL, "count_max": KEEPALIVE_COUNT}}
+
+
 def bounded_child(argv, request, output, seconds):
     """Bound streams while running; timeout kills only local SSH, never remote VM.
 
@@ -781,94 +1020,27 @@ def bounded_child(argv, request, output, seconds):
     probe has its own alarm, but that is not a terminal quiescence certificate.
     Input is at most16KiB and sent nonblocking under the same deadline while
     draining output. Never depend on pipe capacity or SSH reading stdin early.
+    Once the logs exist, every outcome (exit, lost transport, timeout, stream
+    cap) also leaves a token-free transport.json beside them (R33-1).
     """
     started = time.monotonic()
     payload = canonical(request)
     if len(payload) > REQUEST_LIMIT:
         raise Refused("guest request exceeds 16KiB wire bound before dispatch")
-    process = None
-    streams = {}
-    counts = {"stdout": 0, "stderr": 0}
-    timeout = False
+    child = Transport(output)
     try:
-        # Empty log files and their directory entries must be durable before
-        # a child can run; a durable dispatch intent must not refer to lost logs.
-        for name in counts:
-            fd = os.open(output / (name + ".log"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            streams[name] = os.fdopen(fd, "wb", buffering=0)
-            os.fsync(streams[name].fileno())
-        fsync_directory(output)
+        child.open_logs()
         if time.monotonic() - started >= seconds:
             raise TimeoutError("local case deadline before dispatch; remote state uncertain")
-        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, start_new_session=True, bufsize=0)
-        with selectors.DefaultSelector() as selector:
-            offset = 0
-            os.set_blocking(process.stdin.fileno(), False)
-            selector.register(process.stdin, selectors.EVENT_WRITE, "stdin")
-            for name in counts:
-                source = getattr(process, name)
-                os.set_blocking(source.fileno(), False)
-                selector.register(source, selectors.EVENT_READ, name)
-            while selector.get_map():
-                remaining = seconds - (time.monotonic() - started)
-                if remaining <= 0:
-                    raise TimeoutError("local SSH/case deadline; remote state uncertain")
-                for key, _ in selector.select(min(remaining, 0.25)):
-                    if key.data == "stdin":
-                        try:
-                            written = os.write(key.fd, payload[offset:offset + 4096])
-                        except BlockingIOError:
-                            continue
-                        if written <= 0:
-                            raise BrokenPipeError("request delivery stopped; remote state uncertain")
-                        offset += written
-                        if offset == len(payload):
-                            selector.unregister(process.stdin)
-                            process.stdin.close()
-                        continue
-                    try:
-                        chunk = os.read(key.fd, 65536)
-                    except BlockingIOError:
-                        continue
-                    if not chunk:
-                        selector.unregister(key.fileobj)
-                        continue
-                    name = key.data
-                    counts[name] += len(chunk)
-                    if counts[name] > STREAM_LIMIT:
-                        raise Refused("required evidence exceeded stream cap; remote state uncertain")
-                    if streams[name].write(chunk) != len(chunk):
-                        raise OSError("short controller evidence write; remote state uncertain")
-            code = process.wait(timeout=max(0.001, seconds - (time.monotonic() - started)))
-        return {"returncode": code, "bytes": counts, "seconds": time.monotonic() - started}
-    except BaseException:
-        timeout = True
+        child.spawn(argv)
+        child.pump(payload, started + seconds)
+        code = child.process.wait(timeout=max(0.001, seconds - (time.monotonic() - started)))
+        return {"returncode": code, "bytes": dict(child.counts), "seconds": time.monotonic() - started}
+    except BaseException as failure:
+        child.failure = failure
         raise
     finally:
-        if timeout and process is not None and process.poll() is None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                # SSH is a local transport child only. No remote kill command.
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait(timeout=2)
-        if process is not None and not process.stdin.closed:
-            process.stdin.close()
-        for stream in streams.values():
-            os.fsync(stream.fileno())
-            stream.close()
-        fsync_directory(output)
-        if process is not None:
-            for name in ["stdout", "stderr"]:
-                getattr(process, name).close()
+        child.close()
 
 
 def read_events(raw):
