@@ -4,10 +4,12 @@ Status: specification, task EM07 (`rr3` track of the emergency/membership
 split), 2026-12-13, pre-zq3. EM08 has implemented the negotiation package
 (`internal/compat`) and the E2 Hello, greeting and message codecs
 (`internal/transport/emergency_codec.go`); see [EM08
-decisions](#em08-implementation-decisions). Nothing live uses them. EM09 implements the read-only
-on-disk inventory, the cross-version golden matrix and sim
-[M03](Simulation.md#mixed-version-scenario-m03-em07); EW2 (post-zq3) wires them
-into the live Endpoint and daemon start. Decisions in this document are marked
+decisions](#em08-implementation-decisions). EM09 has implemented the read-only
+on-disk inventory (`internal/compat/inventory`), the cross-version golden
+matrix and sim [M03](Simulation.md#mixed-version-scenario-m03-em07)
+(`internal/compat/simtest`); see [EM09
+decisions](#em09-implementation-decisions). Nothing live uses them. EW2
+(post-zq3) wires them into the live Endpoint and daemon start. Decisions in this document are marked
 *decided 2026-12-13 under the owner's delegation; the owner may override*.
 
 This document collects every versioned surface in one place and fixes the
@@ -253,6 +255,100 @@ Each closes a question that the rules above and Emergency-format leave open.
 The HFST 2.x envelope (an E2 message as an `HFST` 2.0 frame body) and its
 dispatch by protocol major stay with EW2: they change the live Endpoint.
 
+## EM09 implementation decisions
+
+*Decided 2026-12-13 under the owner's delegation; the owner may override.*
+Each closes a question the surface table and [Refusal
+outcomes](#refusal-outcomes) leave open for the inventory.
+
+1. **Read-only by construction.** `inventory.Walk` takes an `io/fs.FS`, which
+   has no write, rename, truncate or delete method, so it can only open files
+   for reading. It follows no symlink: any entry that is neither a directory
+   nor a regular file is `CORRUPT` and never opened. It reports only version
+   markers; payloads, staging files and unknown names outside the journal
+   paths are not markers and are not reported. A root with no marker is not
+   `SUPPORTED` (nothing can open). Reads are bounded: 4 KiB for store
+   markers, CURRENT and control bindings; 16 MiB for catalogs and storage
+   manifests; 4 MiB for `manifest.hfs`; 2 MiB for checkpoint-root
+   `manifest-<uuid>.json`; 10 leading bytes for a file below `origin-v3/`
+   before it is dispatched; one frame of at most `record.MaxFrame` at a time;
+   a segment of at most `record.MaxSegment`. A larger marker is `CORRUPT`.
+   It is a version gate, not the full reader: JSON CURRENT pointers are
+   checked by magic and major only (a minor field and the target's identity,
+   length and hash stay with `storage.ReadCurrent` and `internal/checkpoint`),
+   and a storage manifest by magic, version and volume.
+2. **Path selects the family; one family per file.** A file below
+   `segments/` is a v1 segment (S2), below `segments/v2/` an E2 segment (S8),
+   below `origin-v3/` a normal3 frame file or private marker (S6, S7). Every
+   frame in the file must be of the path's family; a frame of another known
+   family is `CORRUPT` (Emergency-format l.130: one version per segment). The
+   scan stops at the first refused frame and reads nothing after it
+   (Journal-format l.143–148). A torn final frame inside a stream file is
+   `CORRUPT`, as the outcomes table says: segment recovery owns torn tails,
+   so EW2 runs the inventory after segment recovery. That recovery moves an
+   origin tail into `origin-v3/torn-evidence/…/s<seq>.<sha>.partial`
+   (`segment.TornEvidencePath`) and keeps it, so a file below
+   `torn-evidence/` is preserved evidence, torn by definition: it is checked
+   only by its leading bytes (a prefix of the `HFSNREC` magic and, when ten
+   bytes are present, major 3) and its path identity, never decoded, and is
+   `SUPPORTED` for a normal3 reader (surface `S6-torn` in the report). An
+   empty file or another magic there is `CORRUPT`, another major
+   `UNSUPPORTED_VERSION`. Below `origin-v3/divergent-evidence/` the
+   divergent-suffix quarantine keeps two kinds of file: complete frames
+   renamed unchanged, classified as frame files (a torn one is `CORRUPT`),
+   and the stream's torn final frame, moved unchanged as
+   `s<seq>.<sha>.partial` (`segment.SuffixTornEvidencePath`), which gets the
+   torn-evidence rule above (corrected in EM09 review round 2). *Options:* (i) chosen; (ii) report a torn
+   tail as `SUPPORTED` with a flag (a fifth state the outcomes table does not
+   have); (iii) skip the evidence trees (an unread file would then never be
+   classified, which rule 1 of the surface table forbids).
+3. **Capability-gated dispatch.** Each frame or object goes only to the
+   strict decoder of the family its magic and major select, and only when the
+   reader has that capability: `HFSJREC` 1.0 to `record.Decode`, `HFSNREC`
+   3.x to `record.DecodeNormal` (so the per-kind minor rule of S3 applies),
+   `HFSNOBJ` to the normal3 object decoders. An E2 reader therefore decodes v1
+   only through the v1 decoder, and an E2 reader without the v1 capability
+   refuses v1 bytes instead of reading them. `HFSJREC` with a major other than
+   1 or 2 is `UNSUPPORTED_VERSION`; an unknown magic is `CORRUPT`.
+4. **E2 depth until EM05.** No E2 journal decoder is on `main`, so an
+   E2-capable reader checks an `HFSJREC` 2.0/2.1 frame at the envelope level
+   the v1 framing fixes (Emergency-format l.123–124: header length 144, zero
+   flags, lengths, CRC32C); any other 2.x minor is `UNSUPPORTED_VERSION`.
+   `HFS2OBJ` 2.0 goes through `emergency.DecodeObject`, 2.1 through the same
+   envelope checks; `manifest.hfs` must be kind 10; an `HFS2PTR` CURRENT goes
+   through `emergency.DecodePointer` with target kind 19 (l.874–881), except
+   one below a `control/` path component, which is the host control pointer
+   and must name kind 4 (l.881). A store
+   marker or catalog with major/minor 2/0 (l.866–873) is `SUPPORTED` only for
+   an E2 reader; 2.1 and every other version are `UNSUPPORTED_VERSION`. A
+   storage `manifest.json` has no E2 form (l.874). EM05 replaces the envelope
+   check with its strict frame decoder.
+5. **Identity.** `FOREIGN` comes from a store marker's `volume_uuid`, a
+   storage manifest's `volume_uuid`, a `cluster.json` or incarnation file's
+   cluster or node, and from path components: `segments/[v2/]<volume>/…` and
+   `origin-v3/[torn-evidence/|divergent-evidence/]<cluster>/<volume>/…`. A
+   zero configured identity is not compared. The data and journal markers of
+   one store must agree on version and identity (Backing-store l.176); when
+   both are `SUPPORTED` but disagree, the journal marker is `CORRUPT`.
+6. **Private normal3 markers by magic.** `HFSNSEAL`, `HFSNEXA`, `HFSNANCH`
+   (the origin anchor `a<index>.anchor` written by OriginSource resync and
+   retention trim), `HFSNRCLM`,
+   `HFSNSTGI`, `HFSNSTGD`, `HFSNROOT`, `HFSNPRM` and `HFSNPRC` below
+   `origin-v3/` are classified by magic only: `SUPPORTED` for a normal3
+   reader, `UNSUPPORTED_VERSION` otherwise. Their owners (retention, receiver,
+   promise store) validate their version-1 layouts, as S7 states.
+7. **M03 sim shape.** The E2 "test-double codecs" of Simulation M03 are the
+   envelope-level checks of decision 4. Installed binaries and durable bars
+   live in a registry file outside every pool, replaced by write then rename;
+   a crash before the rename leaves no bar. A crash restarts each node on its
+   installed binary, so while an install is pending only the classification,
+   not the open decision, must match after the crash. Runs 5 and 6 inject
+   their marker before the step and rehash the pools; the M03 hash check then
+   covers every step after the injection. Run 6's major-2 store marker is read
+   by N1 (no E2), because an E2 reader accepts 2.0 (decision 4); its kind-19
+   frame labelled 3.0 is a kind-1 golden relabelled, since no kind-19 golden
+   exists.
+
 ## Per-connection readiness binding
 
 *Decided 2026-12-13 under the owner's delegation; the owner may override.*
@@ -383,8 +479,15 @@ mismatch, downgrade attempt, unknown major) in `internal/compat`, a
 session-binding test over the `Negotiator` seam
 (`transport/negotiate_test.go`), and E2 Hello, greeting and message goldens
 from an independent generator (`transport/testdata/emergency/gen.py`),
-negatives and fuzz. EM09: the read-only inventory over every surface in the
-table, the cross-version golden matrix (v1 rejects normal3 and E2, normal3
-rejects v1 and E2, E2 reads v1 only through the v1 decoder) and sim M03. EW2
+negatives and fuzz. EM09 (done): the read-only inventory
+(`internal/compat/inventory`) over the on-disk surfaces S2, S6–S8, S14, S16–S20
+and S27, with a SHA-256 check of every tree before and after each walk; the
+cross-version golden matrix (`golden_matrix_test.go`: v1 rejects normal3 and
+E2, normal3 rejects v1 and E2, E2 reads v1 only through the v1 decoder, every
+fixture file hashed before and after); and sim M03 runs 1–7
+(`internal/compat/simtest`). The wire surfaces S10–S13 are covered by EM08 and
+the M03 negotiation run; S1, S3–S5 are covered through the frames they label;
+S15 and S21–S26 have no on-disk marker in a store root and stay with their
+readers. EW2
 (post-zq3): the live Endpoint and daemon start, and lab row M03
 ([Integration-tests](../Integration-tests.md) l.74).
