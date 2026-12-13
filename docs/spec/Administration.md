@@ -221,7 +221,11 @@ a separate recovery-administrator privilege checked through OS peer credentials.
 - **Identity.** The recovery administrator is a dedicated local OS account,
   identified only by the kernel peer UID on the existing per-volume socket. No
   second socket, no group membership (Linux `SO_PEERCRED` reports only the
-  primary GID), no JSON-supplied identity. Remote use is SSH to that account.
+  primary GID), no JSON-supplied identity. No second socket because the
+  existing socket already authenticates every connection by kernel UID and
+  keeps one audit stream and one target binding per volume; a second listener
+  would add a path and audit file to protect without separating anything the
+  per-level UID check does not. Remote use is SSH to that account.
 - **Policy.** `internal/admin.Policy` (`homelabfs.admin-policy/1`, canonical
   JSON) holds `daemon_uid`, an approval `realm` UUID and the sorted UID sets
   `read`, `control` and `recovery`, each at most 16 entries. `Allows(peer, level)`
@@ -236,7 +240,12 @@ a separate recovery-administrator privilege checked through OS peer credentials.
   are Read-level. Root is admitted only where it is listed.
 - **Approver principal.** A kind-5 Approval binds `approver` as the policy
   realm plus subject `uid:<decimal uid>`, and `uid` as the same kernel UID.
-  `policy_sha256` is SHA-256 over the canonical policy bytes.
+  The Approval's `policy_sha256` is SHA-256 over the canonical admin policy
+  bytes: the policy under which the approver was authorized. It is separate
+  from the kind-2 Plan's `policy_sha256`, which keeps its Emergency-format
+  meaning (the emergency policy the plan was built against,
+  Emergency-format.md l.396, 1771). The two need not be equal and the guard
+  does not compare them.
 - **Dispatch stays disabled.** `server.go` is unchanged: every operation other
   than `status` and `test-fault` is a Recovery-level request, denied and audited
   once, whatever the policy says. Applying the policy in dispatch is EW1.
@@ -288,7 +297,11 @@ operation name is denied and audited once like any unrecognized request.
   audit ordinal. One transition binds one plan. Apply consumes a fresh approval
   once; a second apply of the transition is refused (identical retries resume).
   Resume presents the recorded approval again or a fresh approval of the same
-  plan, so an expired window waits for re-approval and never widens. A refusal
+  plan, so an expired window waits for re-approval and never widens. The
+  audit ordinal increases across all transitions of one guard: approvals
+  issued in order but applied out of order (T2 before T1) leave the earlier
+  one refused until it is re-approved. This refuses and never widens; EW1 may
+  scope the ordinal per registry or transition when it makes the guard durable. A refusal
   records nothing; a full guard refuses rather than forgets. The guard is in
   memory; durable replay state belongs to the emergency registry (EW1).
 - **Audit.** `EmergencyEvent` records approve, apply and resume (status and

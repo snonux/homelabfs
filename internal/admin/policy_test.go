@@ -155,3 +155,35 @@ func strictNegatives(b []byte, pair, arrayPair string) map[string][]byte {
 		"whitespace":     bytes.Replace(b, []byte(":"), []byte(": "), 1),
 	}
 }
+
+// StrictJSONKeys itself refuses duplicates and nulls at any depth, so a
+// caller that skips the canonical re-encode is still strict.
+func TestStrictJSONKeysRefusesDuplicatesAndNullsAtDepth(t *testing.T) {
+	var v map[string]any
+	keys, err := StrictJSONKeys([]byte(`{"b":[{"x":1}],"a":{"y":2}}`), 1<<10, &v)
+	if err != nil || strings.Join(keys, ",") != "a,b" {
+		t.Fatalf("valid document: %v %v", keys, err)
+	}
+	for _, raw := range []string{
+		`{"a":1,"a":2}`,
+		`{"a":{"y":1,"y":2}}`,
+		`{"a":[{"y":1,"y":2}]}`,
+		`{"a":null}`,
+		`{"a":{"y":null}}`,
+		`{"a":[1,null]}`,
+		`null`,
+		`{"a":1} {}`,
+		`{"a":1}x`,
+	} {
+		var out map[string]any
+		if _, err := StrictJSONKeys([]byte(raw), 1<<10, &out); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	if _, err := StrictJSONKeys([]byte(`{"a":1}`), 3, &v); err == nil {
+		t.Fatal("oversized document accepted")
+	}
+	if _, err := StrictJSONKeys([]byte("{\"a\":\"\xff\"}"), 1<<10, &v); err == nil {
+		t.Fatal("invalid UTF-8 accepted")
+	}
+}

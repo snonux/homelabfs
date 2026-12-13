@@ -299,7 +299,7 @@ func joinHash(err error, s string) ([32]byte, error) {
 }
 
 func joinTime(err error, s string) (emergency.Time, error) {
-	if e := checkTime(s); e != nil {
+	if e := admin.CheckTime(s); e != nil {
 		return emergency.Time{}, errors.Join(err, e)
 	}
 	t, e := time.Parse(time.RFC3339Nano, s)
@@ -307,7 +307,7 @@ func joinTime(err error, s string) (emergency.Time, error) {
 }
 
 func joinU64(err error, s string) (uint64, error) {
-	if e := checkU64(s); e != nil {
+	if e := admin.CheckU64(s); e != nil {
 		return 0, errors.Join(err, e)
 	}
 	n, e := strconv.ParseUint(s, 10, 64)
@@ -457,10 +457,10 @@ func validateEmergencyRequest(r EmergencyRequest) error {
 func validateRequestValues(r EmergencyRequest, present map[string]bool) error {
 	var err error
 	if present["transition"] {
-		err = errors.Join(err, checkUUID(r.Transition))
+		err = errors.Join(err, admin.CheckUUID(r.Transition))
 	}
 	if present["node"] {
-		err = errors.Join(err, checkUUID(r.Node))
+		err = errors.Join(err, admin.CheckUUID(r.Node))
 	}
 	err = errors.Join(err, checkUUIDSet("closure", r.Closures, maxEmergencyClosures))
 	var plan EmergencyPlanDocument
@@ -485,7 +485,7 @@ func checkUUIDSet(what string, set []string, max int) error {
 	}
 	var err error
 	for i, s := range set {
-		err = errors.Join(err, checkUUID(s))
+		err = errors.Join(err, admin.CheckUUID(s))
 		if i > 0 && set[i-1] >= s {
 			err = errors.Join(err, fmt.Errorf("admin: %s list is not a sorted set", what))
 		}
@@ -636,7 +636,7 @@ type EmergencyEvent struct {
 
 // EncodeEmergencyEvent validates one audit record and returns its JSON line.
 func EncodeEmergencyEvent(e EmergencyEvent) ([]byte, error) {
-	err := checkEnum("emergency outcome", e.Outcome, []string{admin.LossDenied, admin.LossRequested, admin.LossApplied, admin.LossRejected})
+	err := admin.CheckEnum("emergency outcome", e.Outcome, []string{admin.LossDenied, admin.LossRequested, admin.LossApplied, admin.LossRejected})
 	if !EmergencyAudited(e.Operation) {
 		err = errors.Join(err, fmt.Errorf("admin: emergency operation %q is not audited", e.Operation))
 	}
@@ -656,14 +656,14 @@ func checkEventPlan(e EmergencyEvent) error {
 	}
 	var err error
 	if e.Transition != nil {
-		err = errors.Join(err, checkUUID(*e.Transition))
+		err = errors.Join(err, admin.CheckUUID(*e.Transition))
 	}
 	if e.Action != nil {
 		_, ae := emergencyAction(*e.Action)
 		err = errors.Join(err, ae)
 	}
 	if e.PlanSHA256 != nil {
-		err = errors.Join(err, checkHash(*e.PlanSHA256))
+		err = errors.Join(err, admin.CheckHash(*e.PlanSHA256))
 	}
 	return err
 }
@@ -678,7 +678,7 @@ func checkEventApproval(e EmergencyEvent) error {
 	case !all:
 		return errors.New("admin: emergency event binds part of an approval")
 	}
-	err := errors.Join(checkHash(*e.ApprovalSHA256), checkUUID(e.Approver.Realm), checkTime(*e.NotBefore), checkTime(*e.NotAfter))
+	err := errors.Join(admin.CheckHash(*e.ApprovalSHA256), admin.CheckUUID(e.Approver.Realm), admin.CheckTime(*e.NotBefore), admin.CheckTime(*e.NotAfter))
 	if e.Approver.Subject != admin.ApproverSubject(e.Approver.UID) {
 		err = errors.Join(err, errors.New("admin: audited approver subject does not bind its uid"))
 	}
@@ -743,7 +743,7 @@ func formatUUIDs(us []emergency.UUID) []string {
 
 func parseUUID(s string) (emergency.UUID, error) {
 	var u emergency.UUID
-	if err := checkUUID(s); err != nil {
+	if err := admin.CheckUUID(s); err != nil {
 		return u, err
 	}
 	b, err := hex.DecodeString(s[:8] + s[9:13] + s[14:18] + s[19:23] + s[24:])
@@ -753,7 +753,7 @@ func parseUUID(s string) (emergency.UUID, error) {
 
 func parseHash(s string) ([32]byte, error) {
 	var h [32]byte
-	if err := checkHash(s); err != nil {
+	if err := admin.CheckHash(s); err != nil {
 		return h, err
 	}
 	b, err := hex.DecodeString(s)
@@ -762,10 +762,8 @@ func parseHash(s string) ([32]byte, error) {
 }
 
 func parseLowerHex(s string, n int) ([]byte, error) {
-	for _, c := range s {
-		if !isLowerHex(c) {
-			return nil, fmt.Errorf("admin: hex %q is not lowercase", s)
-		}
+	if s != strings.ToLower(s) {
+		return nil, fmt.Errorf("admin: hex %q is not lowercase", s)
 	}
 	b, err := hex.DecodeString(s)
 	if err == nil && len(b) != n {
@@ -784,51 +782,4 @@ const requestVersion = 1
 func strictJSON(data []byte, max int, v any) error {
 	_, err := admin.StrictJSONKeys(data, max, v)
 	return err
-}
-
-// Scalar checks, the same spellings as the admin evidence and loss codecs.
-
-func checkUUID(s string) error {
-	if len(s) != 36 || s == "00000000-0000-0000-0000-000000000000" {
-		return fmt.Errorf("admin: UUID %q", s)
-	}
-	for i, c := range s {
-		hyphen := i == 8 || i == 13 || i == 18 || i == 23
-		if hyphen != (c == '-') || (!hyphen && !isLowerHex(c)) {
-			return fmt.Errorf("admin: UUID %q", s)
-		}
-	}
-	return nil
-}
-
-func checkHash(s string) error {
-	if len(s) != 64 || strings.IndexFunc(s, func(c rune) bool { return !isLowerHex(c) }) >= 0 {
-		return fmt.Errorf("admin: hash %q", s)
-	}
-	return nil
-}
-
-func isLowerHex(c rune) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
-
-func checkU64(s string) error {
-	n, err := strconv.ParseUint(s, 10, 64)
-	if err != nil || strconv.FormatUint(n, 10) != s {
-		return fmt.Errorf("admin: u64 %q", s)
-	}
-	return nil
-}
-
-func checkEnum(what, s string, allowed []string) error {
-	if !slices.Contains(allowed, s) {
-		return fmt.Errorf("admin: %s %q", what, s)
-	}
-	return nil
-}
-
-func checkTime(s string) error {
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil || t.UTC().Format(time.RFC3339Nano) != s {
-		return fmt.Errorf("admin: time %q is not RFC 3339 UTC", s)
-	}
-	return nil
 }

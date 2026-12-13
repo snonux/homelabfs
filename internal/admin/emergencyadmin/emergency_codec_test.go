@@ -220,7 +220,7 @@ func TestEmergencyApprovalNegatives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, bad := range strictNegatives(b, `"uid":2000`, `"uid":2000`) {
+	for name, bad := range strictNegatives(b, `"uid":2000`, `"action":"activate"`) {
 		if _, err := DecodeEmergencyApproval(bad); err == nil {
 			t.Fatalf("%s approval accepted", name)
 		}
@@ -285,6 +285,8 @@ func TestEmergencyRequestStrictNegatives(t *testing.T) {
 	planBytes, _ := tPlanDoc(t)
 	for _, raw := range []string{
 		`{"version":1,"operation":"emergency-status","operation":"emergency-apply"}`,
+		`{"version":1,"operation":"emergency-status","transition":"` + tUUID1 + `","transition":"` + tUUID2 + `"}`,
+		`{"version":1,"operation":"emergency-preview-exit","node":"` + tUUID1 + `","node":"` + tUUID2 + `"}`,
 		`{"Version":1,"operation":"emergency-status"}`,
 		`{"version":1,"operation":"emergency-status","forged_uid":0}`,
 		`{"version":1,"operation":"emergency-status","transition":null}`,
@@ -485,5 +487,39 @@ func TestEmergencyEventBindsApproverActionPlanAndWindow(t *testing.T) {
 				t.Fatal("invalid emergency event encoded")
 			}
 		})
+	}
+}
+
+// One transition binds one plan: an approval of P2 is refused on a
+// transition already applied with P1, for apply and for resume. The 2.1
+// golden plan shares the 2.0 golden's transition with another digest.
+func TestEmergencyApprovalGuardRefusesSecondPlanForTransition(t *testing.T) {
+	f := newGuardFixture(t, 8)
+	p2, err := EmergencyPlanDocumentFor(tPlanObject(t, "plan21_object"), emergency.Minor21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2.Transition != f.planDoc.Transition || p2.PlanSHA256 == f.planDoc.PlanSHA256 {
+		t.Fatal("fixture plans do not share a transition with distinct digests")
+	}
+	p2Bytes, err := EncodeEmergencyPlan(p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2Approval := func(nonce, ordinal string) []byte {
+		b, err := EncodeEmergencyApproval(tEmergencyApproval(t, p2, nonce, ordinal))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if err := f.guard.Admit(OpEmergencyApply, f.plan, f.approve(tUUID1, "1"), tInWindow); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{OpEmergencyApply, OpEmergencyResume} {
+		err := f.guard.Admit(op, p2Bytes, p2Approval(tUUID2, "2"), tInWindow)
+		if err == nil || !strings.Contains(err.Error(), "another plan") {
+			t.Fatalf("%s of a second plan for the transition: %v", op, err)
+		}
 	}
 }

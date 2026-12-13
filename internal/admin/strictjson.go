@@ -20,6 +20,26 @@ import (
 // kept verbatim, no HTML escaping and no whitespace.
 func CanonicalJSON(raw []byte) ([]byte, error) { return canonicalJSON(raw) }
 
+// Scalar checks shared with internal/admin/emergencyadmin, the same
+// spellings as the evidence and loss codecs: a nonzero lowercase UUID, a
+// lowercase SHA-256 hex digest, a canonical decimal u64, a member of an
+// enum and an RFC 3339 UTC time.
+
+// CheckUUID refuses anything but a nonzero lowercase UUID.
+func CheckUUID(s string) error { return checkUUID(s) }
+
+// CheckHash refuses anything but 64 lowercase hex digits.
+func CheckHash(s string) error { return checkHash(s) }
+
+// CheckU64 refuses anything but a canonical decimal u64.
+func CheckU64(s string) error { return checkU64(s) }
+
+// CheckEnum refuses s unless allowed contains it.
+func CheckEnum(what, s string, allowed []string) error { return checkEnum(what, s, allowed) }
+
+// CheckTime refuses anything but canonical RFC 3339 UTC.
+func CheckTime(s string) error { return checkTime(s) }
+
 // StrictJSONKeys refuses oversized or invalid UTF-8 input, duplicate keys
 // and nulls at any depth, unknown fields and trailing data, decodes into v
 // and returns the sorted top-level keys exactly as spelled.
