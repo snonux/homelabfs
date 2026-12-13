@@ -223,7 +223,7 @@ func pathAuthority(op, key string, described bool) bool {
 	if op == "FORGET" {
 		return false
 	}
-	return !(key == "object" && described && oneOf(op, "TRUNCATE", "SYNC", "GETATTR", "SETATTR"))
+	return key != "object" || !described || !oneOf(op, "TRUNCATE", "SYNC", "GETATTR", "SETATTR")
 }
 
 // checkNameDepth bounds the ancestry a new entry name would extend.

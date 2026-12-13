@@ -9,6 +9,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/guestbridge"
 	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 // Exited credential recycling, provider side (task rt4). The bridge snapshot
@@ -171,7 +172,7 @@ func (p *Provider) ExitedProcesses(ctx context.Context, scope guestbridge.Contex
 		exited, err = decodeExited(bucket.Get([]byte(scope.Session)))
 		return err
 	})
-	if errors.Is(err, bolt.ErrDatabaseNotOpen) {
+	if errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
 		return nil, 0, fsapi.Unavailable
 	}
 	if err != nil {
