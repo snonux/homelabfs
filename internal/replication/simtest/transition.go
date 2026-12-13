@@ -461,7 +461,7 @@ func (p *participant) handle(r transition.Request) ([]byte, error) {
 		tw.problem("repeated side effect %s at %s", r.Step.ID, p.node)
 	}
 	answer := sha256.Sum256(fmt.Appendf(nil, "rc13/%s/%s/%x", key, p.node, tw.effect(p.node, r.Step.ID)))
-	if err := p.write(key, answer[:]); err != nil && !(tw.RePersist && errors.Is(err, fs.ErrExist)) {
+	if err := p.write(key, answer[:]); err != nil && (!tw.RePersist || !errors.Is(err, fs.ErrExist)) {
 		return nil, err
 	}
 	point := r.Step.ID + ".participant-after-%s/" + p.node.String()
@@ -760,7 +760,7 @@ func (tw *TransitionWorld) cutDigest() []byte {
 	}
 	h := sha256.New()
 	for _, s := range d.Cut {
-		fmt.Fprintf(h, "%d/%x/%d;", s.Serial, s.Grant.SHA256[:], s.Outcome)
+		_, _ = fmt.Fprintf(h, "%d/%x/%d;", s.Serial, s.Grant.SHA256[:], s.Outcome) // hash.Hash writes never fail
 	}
 	return h.Sum(nil)
 }
