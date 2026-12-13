@@ -621,7 +621,9 @@ of the required semantics. See [Volumes](Volumes.md), [Durability](Durability.md
 ## Byte schemas and phase rules (SN20 addendum)
 
 Status: specification, task SN20 (`c15`), 2026-12-13. The codec and
-`VerifyTxnGraph` are implemented (SN21, `d15`); the rest is unimplemented. Each
+`VerifyTxnGraph` are implemented (SN21, `d15`), and the phase machine with its
+simulator suite (SN23, `f15`, [addendum](#phase-machine-sn23-addendum)); the
+rest is unimplemented. Each
 choice here is *decided 2026-12-13 under the owner's delegation; the owner may
 override.* The byte layouts are normal3 kinds 40–53 in
 [Normal format](Normal-format.md#transaction-kinds-40-to-54-sn20-addendum). The
@@ -869,3 +871,82 @@ override them.
    example `TxnPrepared` redo) to A yet. SN23 allocates it in the control
    number space; the 3.0 `Request` keeps refusing transaction documents.
 3. **Anchor retirement.** Kind 54 waits for a model extension (above).
+
+## Phase machine (SN23 addendum)
+
+Status: implemented pre-zq3, task SN23 (`f15`), 2026-12-13, as
+`internal/origintxn` with the simulator suite
+`internal/replication/simtest/trace_txn_test.go`. Nothing is wired into
+`fsservice`, `normalnode` or the daemon; the fail-closed boundary above stays.
+Each choice below is *decided 2026-12-13 under the owner's delegation; the
+owner may override.*
+
+1. **Package.** The engine is `internal/origintxn`, the SN20 default. It never
+   imports `internal/transactions`.
+2. **Roles.** The merged R05–R07 packages (`replication/sequencer`, `origin`,
+   `memory`) accept kind 3 grants only: `memory.parseGrant` refuses a fragment
+   that encloses a phase grant, and the sequencer owns its serial chain. SN23
+   may not change them. `origintxn` therefore has its own `Sequencer` (A),
+   `Origin` (O) and `Memory` (M) for the P1–P7 exchange, using the unchanged
+   kinds 4–7 and 11. An ordinary operation enters the same chain through
+   `SubmitOrdinary` with a kind 3 grant that its own pipeline builds. Folding
+   both into one runtime sequencer is W7.
+3. **Phase request carriage (open choice 2).** A builds every phase grant
+   from one path resolution (`Planner.Plan`) after the protected claim, so O
+   sends no phase content. No `HFSNCTL` kind is allocated. The original
+   request, a cancel and a retry are caller messages until W7 defines the
+   transaction request wire; the 3.0 `Request` keeps refusing transaction
+   documents.
+4. **Reservation.** One holder at a time: a transaction from `TxnClaim` to its
+   protected `TxnResult`, one ordinary slot, or an ordinary closure barrier
+   (no slot, from its captured cut to its completion). Holders queue in the
+   order A receives them.
+5. **Cancel.** A cancel wins until A issues the `TxnDecision`; the decision is
+   then ABORT with code 17 and no prepares. Later it is refused and the
+   request waits for its outcome. A reissued decision keeps term 1 and its
+   outcome.
+6. **View barrier.** A asks every configured domain once all installs are
+   protected and issues `TxnViewBarrier` only with positive evidence from all
+   of them. Both outcomes use generation `current + 1`, and A advances the
+   generation when `TxnComplete` is protected; ABORT publishes no change.
+7. **Retry.** A answers a known identity from its claim index before any
+   path resolution: the result, `PENDING`, or `ID_CONFLICT` for other bytes.
+   The original origin and the single effect stay fixed. A request without a
+   protected OPEN session reserves nothing.
+8. **Not issued.** Kinds 41, CLOSED 40, 46 and 47, closure joins (a request
+   outside the installed closure or its affinity is REJECTED with
+   `PLACEMENT_CONFLICT`), anchor retirement, and terms above 1. Affinity is
+   one fixed manifest version 1 over all members of the installed authority.
+9. **Recovery boundary.** `origintxn.Survey` reads what one origin's durable
+   journal proves. A durable decision whose selection is unknown is reported
+   unresolved, never ABORT; adopting it is SN24. A known memory loss refuses
+   every later phase.
+
+The simulator suite runs T through an origin outside R (and through A for the
+owner profile) against an ordinary request through C, over 8 seeds and 3
+rotations, and checks every history with `CheckConcurrentHistory` and the
+whole graph with `VerifyTxnGraph`:
+
+| Trace | Model witness |
+|---|---|
+| rename against chmod, both grant orders | Ordered, Permission |
+| link against a write through the original name | Alias |
+| rename against an ordinary closure barrier | Barrier |
+| lost reply and same-ID retry through other origins; in-flight retry; other bytes | Lostreply, Retry |
+| owner origin (O = A, M = B) | Owner |
+| second install outstanding | Partial |
+| O and M lose RAM after the reply | Crash (journal evidence only) |
+
+| Negative | Refuted by |
+|---|---|
+| `prepare` | the history oracle (half a rename is visible) and G-T5 |
+| `visibility` | the history oracle |
+| `result` | the history oracle (a read after the reply shows no effect) |
+| `sync` | the history oracle, on the view O's journal proves after O and M lose RAM |
+| `self` | the `TxnSlot` recipient rule: no grant can be encoded |
+| `survey`, `fence` | not in scope: transition rules (SN24) |
+
+Harness glue: the phase messages travel unchecked on the simtest bus (the R03
+authorizer has no rule for them), A's logical view is a two-volume in-memory
+namespace that applies the participants' redo, and an origin's journal is an
+in-memory log with an explicit sync.

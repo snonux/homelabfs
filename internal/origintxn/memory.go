@@ -1,0 +1,189 @@
+package origintxn
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// Memory is the distinct memory holder M of the phase rule: A for a remote
+// origin, B for the owner origin. Everything it retains is RAM.
+type Memory struct {
+	streams   *Streams
+	authority record.NormalAuthority
+	held      map[record.NormalRef]*holding
+	out       []Message
+	lost      bool
+}
+
+// holding is what M retains for one grant, and the acceptances it emitted.
+type holding struct {
+	grant                grant
+	prepared             decoded
+	fragment, choice     decoded
+	choiceAccept         decoded
+	result, resultAccept decoded
+	selection            []byte
+}
+
+// NewMemory returns the memory holder of streams' launch under authority.
+func NewMemory(streams *Streams, authority record.NormalAuthority) *Memory {
+	return &Memory{streams: streams, authority: authority, held: map[record.NormalRef]*holding{}}
+}
+
+// Lose drops every retained frame. The loss is known: M refuses every later
+// phase, so no new completion rests on the lost copies.
+func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true }
+
+// Outbox drains the messages M emitted.
+func (m *Memory) Outbox() []Message {
+	out := m.out
+	m.out = nil
+	return out
+}
+
+// Handle retains one phase of a grant and emits its acceptance. A repeated
+// identical message returns the original acceptance.
+func (m *Memory) Handle(msg Message) error {
+	if m.lost {
+		return ErrLost
+	}
+	if msg.To != m.streams.self {
+		return ErrRole
+	}
+	switch msg.Kind {
+	case MsgGrant:
+		return m.prepare(msg)
+	case MsgChoice:
+		return m.choose(msg)
+	case MsgResult:
+		return m.finish(msg)
+	}
+	return fmt.Errorf("%w: memory got message kind %d", ErrRole, msg.Kind)
+}
+
+// accept encodes one MemoryAcceptance for the held grant in M's own stream.
+func (m *Memory) accept(h *holding, phase uint8, target record.NormalRef, through uint64) (decoded, error) {
+	g := h.grant.header
+	raw, ref, err := m.streams.encode(g.Origin.Volume, h.grant.rec.Operation, record.MemoryAcceptance{Grant: h.grant.ref, Slot: g.Slot, Origin: g.Origin,
+		Recipient: g.Recipient, Phase: phase, Target: target, DurableThrough: through, Dependencies: []record.NormalRef{target}})
+	return decoded{raw: raw, ref: ref}, err
+}
+
+// prepare is P2: retain the candidate and emit PREPARED_ACCEPT to O.
+func (m *Memory) prepare(msg Message) error {
+	if len(msg.Frames) != 1 {
+		return ErrBinding
+	}
+	g, err := decodeGrant(msg.Frames[0])
+	if err != nil {
+		return err
+	}
+	hash, err := record.NormalAuthorityHash(m.authority)
+	if err != nil {
+		return err
+	}
+	if g.header.Recipient != m.streams.self || g.header.Slot.Authority != hash || g.header.Slot.Sequencer != m.authority.Sequencer || g.header.OriginLaunch.Node == m.streams.self.Node {
+		return ErrRole
+	}
+	h := m.held[g.ref]
+	if h == nil {
+		h = &holding{grant: g}
+		if h.prepared, err = m.accept(h, 1, g.ref, 0); err != nil {
+			return err
+		}
+		m.held[g.ref] = h
+	}
+	m.out = append(m.out, Message{Kind: MsgPrepared, From: m.streams.self, To: g.header.OriginLaunch, Grant: g.ref, Frames: [][]byte{h.prepared.raw}})
+	return nil
+}
+
+// choose is P4: retain O's fragment and durable choice, emit CHOICE_ACCEPT.
+func (m *Memory) choose(msg Message) error {
+	h := m.held[msg.Grant]
+	if h == nil {
+		return ErrUnknown
+	}
+	if len(msg.Frames) != 2 {
+		return ErrBinding
+	}
+	if h.choiceAccept.raw == nil {
+		if err := m.retainChoice(h, msg); err != nil {
+			return err
+		}
+	} else if !bytes.Equal(h.choice.raw, msg.Frames[1]) {
+		return fmt.Errorf("%w: a second choice for one grant", ErrBinding)
+	}
+	frames := [][]byte{h.prepared.raw, h.fragment.raw, h.choice.raw, h.choiceAccept.raw}
+	m.out = append(m.out, Message{Kind: MsgChoiceAccept, From: m.streams.self, To: h.grant.header.Slot.Sequencer, Grant: msg.Grant, Frames: frames})
+	return nil
+}
+
+func (m *Memory) retainChoice(h *holding, msg Message) error {
+	g := h.grant
+	fragment, f, err := decodeAs[record.OriginFragment](msg.Frames[0], g.header.OriginLaunch)
+	if err != nil {
+		return err
+	}
+	choice, c, err := decodeAs[record.OriginChoice](msg.Frames[1], g.header.OriginLaunch)
+	if err != nil {
+		return err
+	}
+	bound := bytes.Equal(f.GrantBytes, g.raw) && fragment.rec.Stream == g.header.Origin && choice.rec.Stream == g.header.Origin && c.Grant == g.ref && c.Slot == g.header.Slot
+	bound = bound && slices.Contains(c.Fragment, fragment.ref) && choice.ref.Sequence > fragment.ref.Sequence && choice.rec.Operation == g.rec.Operation
+	prepared := c.Choice == 1 && c.Prepared != nil && *c.Prepared == h.prepared.ref || c.Choice == 2 && c.Prepared == nil
+	if !bound || !prepared || msg.Through < choice.ref.Sequence {
+		return fmt.Errorf("%w: choice", ErrBinding)
+	}
+	accept, err := m.accept(h, 2, choice.ref, choice.ref.Sequence)
+	if err != nil {
+		return err
+	}
+	h.fragment, h.choice, h.choiceAccept = fragment, choice, accept
+	return nil
+}
+
+// finish is P7: retain O's result and A's selection, emit RESULT_ACCEPT.
+func (m *Memory) finish(msg Message) error {
+	h := m.held[msg.Grant]
+	if h == nil || h.choiceAccept.raw == nil {
+		return ErrUnknown
+	}
+	if len(msg.Frames) != 2 {
+		return ErrBinding
+	}
+	if h.resultAccept.raw == nil {
+		if err := m.retainResult(h, msg); err != nil {
+			return err
+		}
+	} else if !bytes.Equal(h.result.raw, msg.Frames[0]) {
+		return fmt.Errorf("%w: a second result for one grant", ErrBinding)
+	}
+	m.out = append(m.out, Message{Kind: MsgResultAccept, From: m.streams.self, To: h.grant.header.Slot.Sequencer, Grant: msg.Grant, Frames: [][]byte{h.result.raw, h.resultAccept.raw}})
+	return nil
+}
+
+func (m *Memory) retainResult(h *holding, msg Message) error {
+	g := h.grant
+	result, r, err := decodeAs[record.NormalResult](msg.Frames[0], g.header.OriginLaunch)
+	if err != nil {
+		return err
+	}
+	selection, s, err := decodeAs[record.SlotSelection](msg.Frames[1], g.header.Slot.Sequencer)
+	if err != nil {
+		return err
+	}
+	bound := s.Grant == g.ref && s.Slot == g.header.Slot && s.Choice == h.choice.ref && s.Acceptance == h.choiceAccept.ref
+	bound = bound && r.Grant == g.ref && r.Selected == (record.SelectedRef{Slot: g.header.Slot, Certificate: selection.ref}) && result.rec.Stream == g.header.Origin
+	if !bound || msg.Through < result.ref.Sequence {
+		return fmt.Errorf("%w: result", ErrBinding)
+	}
+	accept, err := m.accept(h, 3, result.ref, result.ref.Sequence)
+	if err != nil {
+		return err
+	}
+	h.result, h.selection, h.resultAccept = result, selection.raw, accept
+	return nil
+}
