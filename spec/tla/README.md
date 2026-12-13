@@ -1285,6 +1285,23 @@ configuration (EM18–EM21), and no byte format. The positive graphs are small
 because registry and fencing detail stays in `Emergency.tla`. The model claims
 safety and reachability only, with no liveness.
 
+### Placement transition with a fourth node (`Placement.tla`, EM19)
+
+`Placement.tla` checks the [joint node and replica-set admission
+section](../../docs/spec/Takeover.md#joint-node-and-replica-set-admission-nr3)
+(nr3, EM18): four nodes, S strictly larger than R after admission, admission
+of D, a one-volume move X to D with catch-up, readiness, the I6 point of no
+return and the I4 fenced switch, crashes during catch-up and at the switch,
+and the F05 races (promotion, partner replacement, re-install, admission, a
+second plan, kz3 handoff) serialized on the closure reservation. It is a
+separate module; `AllOrigin.tla` is unchanged. Run
+`python3 spec/tla/check_placement.py --group all` (pinned jar) or with
+`--unpinned-jar <jar>` for development evidence. 5 safety graphs, 6 negatives
+(arbitrary pair, empty D as replica, activation before D durably holds the
+cut, dropped outside-origin stream, two live attempts, no I6 quiesce) and 12
+witnesses all pass under an unpinned TLC build; the pinned re-run is owed. Model,
+bounds, receipts and limits: [Placement-results.md](Placement-results.md).
+
 ## Coordination allocation model
 
 Task `ox3` adds `Coordination.tla` for
