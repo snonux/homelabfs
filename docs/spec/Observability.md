@@ -1,12 +1,14 @@
 # Observability: metrics, readiness and alerts
 
 Status: specification, task `515` (SN12 of the layer-3 split, parent `qr3`),
-2026-12-13. **Unimplemented.** Every decision below is decided 2026-12-13 under
-the owner's delegation; the owner may override. Collectors, exposition and the
-alert rule file belong to SN13 (`internal/metrics`,
-`docs/ops/alerts/homelabfs.rules.yml`); the request counters belong to SN15;
-wiring into the daemon waits for zq3/W-tasks. Nothing here is served, and no
-lab run is implied.
+2026-12-13. Every decision below is decided 2026-12-13 under the owner's
+delegation; the owner may override. **SN13 (task k15) implemented** the pure
+collectors, the exposition encoder and parser, the bridge merge and the alert
+rule file (`internal/metrics`, `docs/ops/alerts/homelabfs.rules.yml`; see
+[SN13 implementation notes](#sn13-implementation-notes)); the request counters
+belong to SN15; the admin `metrics` operation, the `homelabfs metrics` CLI and
+wiring into the daemon wait for zq3/W-tasks. Nothing here is served, and no lab
+run is implied.
 
 ## Principles
 
@@ -53,7 +55,10 @@ its existing same-UID per-volume admin socket
    `Administration.md:54-55`, for this reply only; owner-open, and
    Administration.md gets the matching annotation when SN13/W wire it);
    a collector that would exceed the bound or the series budget (below) drops
-   whole families in a fixed order (request counters last) and increments
+   whole families in the fixed order of "Series budget" (placement and request
+   counters first; SN13 resolved the earlier "request counters last" wording
+   this way, decided 2026-12-13 under the owner's delegation, the owner may
+   override) and increments
    `homelabfs_metrics_dropped_series_total`. The 16-connection limit and
    two-second deadline (`Administration.md:62-63`) still apply; a scrape that
    misses the deadline is a failed scrape, not a partial one.
@@ -376,6 +381,53 @@ Readiness, frontier and placement rules (not in `Journal-storage.md:113`):
 No rule restarts, fences or kills anything; alerts notify. Installing the rule
 file into the f3s Prometheus is outside SN13 and outside this project's
 lab-only scope until the owner approves it.
+
+## SN13 implementation notes
+
+Decided 2026-12-13 under the owner's delegation; the owner may override. These
+settle points the sections above left open; `internal/metrics` implements them.
+
+- **Drop order.** The section order is health, readiness, frontiers,
+  retention, placement. Health families (`homelabfs_build_info`,
+  `homelabfs_up`, `homelabfs_snapshot_age_seconds`,
+  `homelabfs_metrics_dropped_series_total`) are never dropped; the others are
+  dropped whole, last catalog family first. `reply_bound` drops follow the
+  same order; if the health families alone exceed the bound the scrape fails.
+  The dropped-series counter state is kept by the caller per volume.
+- **Origin cap counting.** Origins outside the installed S rank after S in
+  UUID byte order. `origin_cap` counts, per family, the source series folded
+  into an `_overflow` series minus the one series that remains.
+- **Lag totals with UNKNOWN.** `homelabfs_replica_lag_frames` and
+  `homelabfs_replica_lag_bytes` are absent for a (replica, origin) group with
+  any UNKNOWN entry (also after folding into `_overflow`); the
+  `homelabfs_replica_lag_streams{state="unknown"}` count carries it.
+- **Pins.** `homelabfs_retention_pins` reports a category only when it was
+  surveyed (`retention.Input.Surveyed`, possibly 0) or holds pins; an
+  unsurveyed empty category is unknown and absent.
+- **Frontier receipt/durable.** `homelabfs_frontier_known{frontier=~"receipt|durable"}`
+  is 0 when the node holds no `NormalFrontier` record for the origin's open
+  stream; the caller names the open streams.
+- **Request kinds.** The SN15 counter counts per closure and bucket, not per
+  kind, so `homelabfs_original_requests_total` takes cumulative per-(origin,
+  kind) totals from the frontend admission wiring (W-tasks) at the same
+  counting point. `homelabfs_placement_incomplete_total` and
+  `homelabfs_placement_summaries_rejected_total` likewise take cumulative
+  per-reason counts; the window families read the last closed `count.Round`
+  and its accepted summaries (a host's window is complete only with no round
+  cause, one summary, no INCOMPLETE continuity and no flagged bucket).
+- **Bridge golden test.** HomelabFS has no direct `client_golang`
+  dependency, so the textfile-collector reproduction parses every `*.prom`
+  file with the package's strict parser, merges families by name and fails
+  on a repeated (name, label set) or a type conflict; `promtool check metrics`
+  checks both golden files when promtool is available.
+- **Rules.** `HomelabFSJournalDatasetLow` is three rules of one name with
+  severities `page`, `warn` and `info` (pause, throttle, 2 × margin), and the
+  throttle row of `HomelabFSAdmissionPaused` is its own rule
+  `HomelabFSAdmissionThrottled`. The ZFS series `zfs_pool_free_bytes`,
+  `zfs_pool_size_bytes` and `zfs_dataset_used_by_snapshots_bytes` are
+  parameter names to map to the f3s exporter before installation.
+  `docs/ops/alerts/homelabfs.rules.test.yml` holds the promtool unit tests;
+  without promtool a Go shape test checks the file.
 
 ## Not covered
 

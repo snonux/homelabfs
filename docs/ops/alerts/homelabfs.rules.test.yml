@@ -1,0 +1,139 @@
+# promtool unit tests for homelabfs.rules.yml (task SN13):
+#   promtool test rules docs/ops/alerts/homelabfs.rules.test.yml
+# Series use the labels the bridge writes: volume and node.
+rule_files:
+  - homelabfs.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_operator_needed{volume="v1",node="n1"}'
+        values: '0 1 1'
+      - series: 'homelabfs_readiness{condition="serving_ready",volume="v1",node="n1"}'
+        values: '0x40'
+      - series: 'homelabfs_readiness{condition="recovery_ready",volume="v1",node="n1"}'
+        values: '1x40'
+      - series: 'homelabfs_readiness{condition="serving_ready",volume="v2",node="n1"}'
+        values: '0x40'
+      - series: 'homelabfs_readiness{condition="recovery_ready",volume="v2",node="n1"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HomelabFSOperatorNeeded
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 needs an operator"
+              description: "The closure is NEEDS_OPERATOR or QUARANTINED; `homelabfs status` shows the wait reason."
+      - eval_time: 29m
+        alertname: HomelabFSNotServing
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: HomelabFSNotServing
+        exp_alerts:
+          - exp_labels: {severity: warn, condition: serving_ready, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 is recovery-ready but not serving"
+              description: "Recovery can be long and is not a liveness failure; never restart the daemon for this."
+      - eval_time: 16m
+        alertname: HomelabFSRecoveryNotReady
+        exp_alerts:
+          - exp_labels: {severity: warn, condition: recovery_ready, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Volume v2 on node n1 is not recovery-ready"
+              description: "Waiting is not a liveness failure; `homelabfs status` shows the phase and reason."
+
+  # Journal dataset: total 1000, used 880, reserve 100, max_record 10,
+  # throttle_margin 20 -> free after reserve 20 >= max_record (no page),
+  # 20 - 10 = 10 < 20 (warn) and < 40 (info). Then used 895 -> 5 < 10 (page).
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_journal_dataset_bytes{field="total",volume="v1",node="n1"}'
+        values: '1000x20'
+      - series: 'homelabfs_journal_dataset_bytes{field="used",volume="v1",node="n1"}'
+        values: '880x10 895x10'
+      - series: 'homelabfs_journal_dataset_bytes{field="reserve",volume="v1",node="n1"}'
+        values: '100x20'
+      - series: 'homelabfs_journal_dataset_bytes{field="max_record",volume="v1",node="n1"}'
+        values: '10x20'
+      - series: 'homelabfs_journal_dataset_bytes{field="throttle_margin",volume="v1",node="n1"}'
+        values: '20x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HomelabFSJournalDatasetLow
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Journal dataset of volume v1 is inside the throttle margin: admission throttles"
+              description: "total - used - reserve - max_record < throttle_margin."
+          - exp_labels: {severity: info, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Journal dataset of volume v1 is within twice the throttle margin"
+              description: "Early warning before admission throttles."
+      - eval_time: 17m
+        alertname: HomelabFSJournalDatasetLow
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Journal dataset of volume v1 cannot admit one more record: admission pauses"
+              description: "total - used - reserve < max_record (internal/retention/backpressure.go)."
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Journal dataset of volume v1 is inside the throttle margin: admission throttles"
+              description: "total - used - reserve - max_record < throttle_margin."
+          - exp_labels: {severity: info, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Journal dataset of volume v1 is within twice the throttle margin"
+              description: "Early warning before admission throttles."
+
+  # Lag states, survey, scrape health and frontier knowledge.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_replica_lag_streams{state="hole",origin="o1",replica="r1",volume="v1",node="n1"}'
+        values: '1'
+      - series: 'homelabfs_replica_lag_streams{state="current",origin="o1",replica="r2",volume="v1",node="n1"}'
+        values: '1'
+      - series: 'homelabfs_replica_survey_known{volume="v1",node="n1"}'
+        values: '0x40'
+      - series: 'homelabfs_scrape_success{volume="v1",node="n2"}'
+        values: '0x10'
+      # The bridge last wrote at Unix 0; from 2m on the file is older than 90 s.
+      - series: 'homelabfs_bridge_last_run_timestamp_seconds{node="n2"}'
+        values: '0x10'
+      - series: 'homelabfs_frontier_known{frontier="installed",volume="v1",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_readiness{condition="serving_ready",volume="v1",node="n1"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: HomelabFSReplicaLagBadState
+        exp_alerts:
+          - exp_labels: {severity: page, state: hole, origin: o1, replica: r1, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Replica r1 of volume v1 has hole streams of origin o1"
+              description: "HOLE, CONFLICT or LOST lag entries need investigation; holes are never skipped."
+      - eval_time: 31m
+        alertname: HomelabFSReplicaLagUnknown
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Replica lag of volume v1 is UNKNOWN"
+              description: "UNKNOWN is never caught up: a lag entry is UNKNOWN or the D9 holder survey is absent."
+      - eval_time: 8m
+        alertname: HomelabFSScrapeFailed
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v1, node: n2}
+            exp_annotations:
+              summary: "HomelabFS metrics of node n2 are failing or stale"
+              description: "A volume's metrics call failed or was rejected, or the textfile is older than three 30 s intervals."
+          - exp_labels: {severity: page, node: n2}
+            exp_annotations:
+              summary: "HomelabFS metrics of node n2 are failing or stale"
+              description: "A volume's metrics call failed or was rejected, or the textfile is older than three 30 s intervals."
+      - eval_time: 11m
+        alertname: HomelabFSFrontierUnknown
+        exp_alerts:
+          - exp_labels: {severity: warn, frontier: installed, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Frontier installed of volume v1 is unknown while serving"
+              description: "The cut is absent or belongs to another authority or sequencer."
