@@ -432,6 +432,51 @@ fsync does not create an application transaction. Cache/mmap/alias and mount
 publication requirements remain. A committed operation stays gated if visibility
 cannot be completed. Emergency mode does not grant unsupported platform features.
 
+**Local-only journal and survivor restart (EM14; decided 2026-12-13 under the
+owner's delegation; the owner may override).** Implemented by
+`internal/emergency/local` as a pre-zq3 simulation component.
+
+- *Predicate.* A protected completion exists only after, in this order: the
+  operation's frames and every object and retained normal frame they name are
+  written and file- and directory-synced by the current launch; one E_PROTECT
+  is built whose prefix is the head of every affected stream; the graph of the
+  synced bytes alone plus that proof verifies (`VerifyEmergencyGraph`, so
+  written-but-unsynced bytes count as missing); the proof is written and
+  synced with its directory; and the protected witness is republished. A
+  refusal before the proof is written writes nothing and does not gate.
+- *Proof chain and witness.* The E_PROTECT `predecessor` field names the
+  journal's previous proof, so all proofs of one designated journal form one
+  chain across its volumes. The witness (proof count and chain head, with
+  generation and designated node) lives on the independent control storage,
+  not on the journal's storage. It is a local record, not a wire or replicated
+  format, and it carries no right of the launch that wrote it.
+- *Failure.* Any failed write, sync, rename or witness publication, ENOSPC
+  included, gates the journal for the rest of the launch: admission, sync and
+  completion return the gate error, no success is returned, and the bytes
+  already written stay on disk. Only a restart clears the gate.
+- *Restart.* The new launch needs the boot gate's `RECOVERING_EMERGENCY` for
+  exactly the Control's current launch, the witness of the same generation and
+  designated node, and every Selection (kind 3) the Control cites byte-exact
+  on disk: that is the selected manifest. It then replays each stream from its
+  first sequence along the proof chain. There is no applied-tree input. Fewer
+  replayable proofs than the witness count, another proof at the witnessed
+  head, a missing manifest or witness, an import of an uncited Selection, two
+  frames at one position or a forked chain refuse and change nothing. A proof
+  that is durable beyond the witness (a crash between proof sync and witness
+  publication) is replayed and the witness is raised.
+- *No inherited receipts.* The new launch re-syncs every file it accepts and
+  the directories before it reports an outcome, appends only frames of its own
+  incarnation, and treats every intact frame that no replayable proof covers
+  as an uncertain operation: it is moved to `quarantine/` with torn files,
+  reported, and never replayed, completed or deleted here. The new launch
+  continues each stream after the last covered sequence. Resolving the
+  quarantined request identities (retry, abort or loss choice) belongs to the
+  request layer and is not decided here.
+- *Not covered.* Segment files, structural frames 67/68 and rotation; one
+  journal is bounded by the graph caps until checkpoints trim it. Exclusion of
+  the survivor's own previous descriptors and mappings stays with the fence
+  evidence of the fresh launch.
+
 ## Recovery-only admission of one named peer
 
 Automatic join, failback, owner election, normal replica handshake and unsolicited
