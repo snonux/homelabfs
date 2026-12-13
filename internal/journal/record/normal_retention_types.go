@@ -3,8 +3,9 @@ package record
 // Normal 3.2 record kinds (minor 2) of the RC05 release/anchor addendum
 // (docs/spec/Normal-format.md, "Release, anchor, policy and staging"). The
 // numbers 32 and 33 are provisional and clear of the kinds parallel recovery
-// tasks assign from 16 up; kinds 16..31 stay undefined holes here. A 3.0 or
-// 3.1 envelope never carries them, and a 3.2 envelope carries nothing else.
+// tasks assign from 16 up; kinds 16 and 20..31 stay undefined holes (19 is
+// RC04's loss kind, which shares minor 2). A 3.0 or 3.1 envelope never
+// carries them.
 const (
 	NormalSourceReleaseKind uint16 = 32
 	NormalReplicaPolicyKind uint16 = 33

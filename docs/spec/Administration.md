@@ -199,8 +199,11 @@ Intentional loss is the separate recovery-level
 [accept-loss command](Takeover.md#accept-loss-command) (`recovery-evidence`,
 `loss-preview`, `loss-approve`, `accept-loss`, `loss-status`, `loss-resume`),
 with a plan, a separate approval token and the audit events defined there.
-It is unimplemented. Until W2 wires it, admin1.0 keeps denying and auditing
-these operations like any other unrecognized request.
+RC17 (`yz4`) implements the operation names, request type, plan, approval
+and audit record (`internal/admin/loss_codec.go`) and the command logic in
+`internal/recovery/loss`, in simulation only. Until W2 wires it, admin1.0
+keeps denying and auditing these operations like any other unrecognized
+request.
 
 ## Validation boundaries
 

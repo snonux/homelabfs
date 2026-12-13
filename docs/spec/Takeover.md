@@ -790,6 +790,78 @@ checkpoint-aware startup.
 | Preserve incarnation fencing | Fresh lifetime, revocation in the recovery-only handshake, `EXCLUDING`, the seal's `Successor` binding and the explicit `INSTALLING`. |
 | Checkpoint-aware trimmed startup | `CATCHING_UP` through a pinned checkpoint plus suffix. Otherwise `WAITING(checkpoint-bootstrap)`. |
 
+### RC17 implementation decisions
+
+Status: implemented by task `yz4` (RC17), 2026-12-12, pre-zq3, in
+`internal/recovery/loss` (plan, approval, `L0`–`L7` machine, step store,
+namespace set and rejection mapping, `Command` with the audit outcomes),
+`internal/journal/record/normal_loss*.go` (kind 19 codec and graph rules) and
+`internal/admin/loss_codec.go` (operation names, request type, canonical plan
+and approval documents, `LossEvent` audit record). `fullrestart.Coordinator`
+gains `OfferLoss`, which puts RC17's computed offer into the report. Sim R08
+is defined in [Simulation](Simulation.md#accept-loss-scenario-r08-rc17).
+Nothing is wired into the admin server, the daemon or the serving path (W1,
+W2), and loss activation stays gated until grants carry typed request
+identities (W2). Each decision below is **decided 2026-12-12 under the owner's
+delegation; the owner may override**.
+
+- **Numbering.** Kind 19 shares HFSNREC minor 2 with the RC05 kinds 32/33;
+  `NormalRef.Kind` stays `enum=1:33` and 16 and 20..31 stay holes. A
+  `LossSuffix` set sorts and is unique by stream (one suffix per stream); a
+  `PreservedCopy` set by (holder, stream). `NormalRequestID` is a Go value
+  (`loss.RequestID`) only: its wire codec belongs to the W2 request-document
+  version.
+- **Graph rules.** `record.VerifyNormalLoss(open, frame, successor,
+  predecessors)` takes the stream's first `OriginOpen` frame as well, so
+  "directly after the first open" is checked on bytes (same stream, same
+  creator, sequence 1 then 2). `record.VerifyLossLineage` refuses any ref
+  inside an excluded suffix.
+- **Registry.** `internal/coord` has neither `loss_hold` nor the namespace
+  serial counter. `L2` runs against the `loss.Registry` interface, implemented
+  in the simulator by `MemRegistry`; adding both to coord is W2. `Reserve` is
+  idempotent by transition. The emergency registry is the `loss.Emergency`
+  interface (`MemEmergency` in the simulator).
+- **Plan and approval wire.** The plan keys are `evidence_sha256`, `cluster`,
+  `closure`, `transition`, `expected_registry_revision`,
+  `expected_policy_revision`, `emergency` (`revision`, `intents`, `active`;
+  both arrays must be empty), `predecessors`, `cuts` (`volume`, `authority`,
+  `sequencer`, `serial`, `certificate`), `baselines`, `suffixes`,
+  `uncertain`, `preserve` (`holder`, `stream`, `through`, `last`), `former`
+  (`launch`, `route`, `attestation`; never route `none`), `prospective`
+  (`a`, `b` on distinct nodes) and `observed_max_serial`, encoded like the
+  evidence report. The approval's `approver.pid` is `null` when unknown and
+  `acknowledged.excluded_slots` is copied from the report's offer.
+- **Audit record.** `LossEvent` is a separate record type (the admin event
+  fields plus `closure`, `plan_sha256`, `approval_sha256`, `transition`,
+  `step`). `AuditLog` still validates only admin1.0 `Event` lines, so W2 must
+  extend it before writing loss events to that file. An unknown operation's
+  single `denied` event uses the admin1.0 `Event` spelling. A refusal before
+  `L1` completes has `step` `null`; a hold names the step it stopped before or
+  in.
+- **Step boundaries.** `L2` completes once the reservation passes the
+  rollback check; the spec's "last, re-read the emergency registry" is the
+  recheck before `L3`, at the same boundary. An unreadable emergency registry
+  is a machine hold (`emergency-unreadable`, a wait), not a new report wait
+  reason; how holds are reported beyond `loss-status` is W2. Holds write no completion; a resume reruns the held step
+  under the same plan digest, and a stored attempt bound to another plan
+  refuses.
+- **`L4` inventory.** For each predecessor, every former launch's
+  origin-choice domain, the old A's sequencer gate and the old B's partner
+  memory, closed by the RC08 `Closer` with the re-verified exclusion
+  attestations. The promises come from the `Lineage` input (the RC09
+  controller's derivation: one per predecessor, one transition, the
+  reservation revision), persisted through the RC07 store interface at A and
+  B.
+- **Kind-19 frames.** New A's stream is the `Lineage` input; the open's and
+  record's operation and segment UUIDs are derived from the transition and
+  `Observed` is zero, so a resumed attempt writes byte-identical frames.
+- **R08 wait reason.** Old A's report is `MISSING` and no equivalent exists
+  because no source holds K3. Under the RC16 priority the report's
+  `wait_reason` is therefore `missing-report`; the `missing-source` of R08
+  step 5 names why no equivalent is possible. R08 asserts `missing-report`.
+  Nobody holds K3's grant, so the offer's `excluded_slots` is 0 and K3 is
+  reported through the excluded suffix and `unknown_outcomes`.
+
 ### Consistency with the dz3 model
 
 [AllOrigin.tla](../../spec/tla/AllOrigin.tla) profile `AllOriginRestart`
@@ -1158,7 +1230,8 @@ Status: specification addendum, task `gz4` (RC04 of the recovery split),
 2026-12-12. **Partly implemented:** the full-restart survey, exclusion
 routes and evidence report by RC16 (`xz4`, see
 [RC16 implementation decisions](#rc16-implementation-decisions)); accept-loss
-(RC17) is unimplemented. It closes planning gaps 13–17 for `gr3` and
+by RC17 (`yz4`, see [RC17 implementation decisions](#rc17-implementation-decisions)),
+in simulation only. It closes planning gaps 13–17 for `gr3` and
 gives RC16 (full restart, sim R09) and RC17 (accept-loss, sim R08) their
 contracts. Every decision below is marked **Decided 2026-12-12 under the
 owner's delegation; the owner may override.** It changes no v1/E2 golden, no

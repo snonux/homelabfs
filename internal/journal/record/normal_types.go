@@ -17,10 +17,10 @@ type OriginStream struct {
 
 // NormalRef names exact immutable creator bytes; it never names a forwarder.
 // Kind is one of NormalOpen through NormalLifetimeSealKind, the RC02
-// transition kinds 17/18, or one of the RC05 kinds 32/33; the other holes
-// (16, 19..31) are unknown until their codecs land. Since 3.1 a 3.0 frame or
-// HFSNCTL body may name kinds 14/15/17/18 (since 3.2, 32/33), which an older
-// reader rejects (an rr3 upgrade-order note).
+// transition kinds 17/18, the RC04 loss kind 19, or one of the RC05 kinds
+// 32/33; the other holes (16, 20..31) are unknown until a task defines them.
+// Since 3.1 a 3.0 frame or HFSNCTL body may name kinds 14/15/17/18 (since 3.2,
+// 19/32/33), which an older reader rejects (an rr3 upgrade-order note).
 type NormalRef struct {
 	Stream   OriginStream
 	Sequence uint64 `wire:"min=1"`

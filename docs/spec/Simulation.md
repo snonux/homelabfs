@@ -767,3 +767,58 @@ may override**):
   the RC13 driver. B's successor view is the baseline plus the cut, applied
   by the harness. The oracle bounds a trace to 16 reads, so gated reads are
   recorded along one order only.
+
+## Accept-loss scenario R08 (RC17)
+
+Status: scenario implementation, task `yz4` (RC17 of the recovery split),
+2026-12-12, pre-zq3. **Implemented** in `internal/recovery/loss`
+(`r08_world_test.go`, `r08_test.go`). It runs the RC16 survey
+(`internal/recovery/fullrestart`) for the block and the RC17 machine for the
+loss. The step list is
+[Takeover.md "R08 and R09 simulation step lists"](Takeover.md#r08-and-r09-simulation-step-lists).
+This is simulator evidence only, not lab evidence for the R08
+[integration row](../Integration-tests.md#integration-test-matrix).
+
+**Setup.** N0 = A, N1 = B, N2 = C, one closure and volume, S = R = {N0, N1,
+N2}. Each node's pool is a real directory. K1 and K2 are owner-origin writes
+on A's stream, durable on B and C; K3 is on A's disk only. A's pool is then
+destroyed and the sim host reboots: the sim launch guard records every old
+launch under the old host boot ID. All three nodes cold-boot into the survey
+(A with an empty disk) and the survey bound elapses.
+
+**Runs.** (1) Block: `BLOCKED` with `missing-report`, old A `MISSING`, all
+three launches excluded by `host-boot-succession`, `unknown_outcomes` true
+and no decided slot. With RC17's offer the report lists `WAIT` and then
+`ACCEPT_LOSS` (cut serial 2, A's stream after sequence 4). 1000 re-evaluations
+stay `BLOCKED` with nothing reserved, preserved or audited. (2) Negatives
+before `L2`, each with no allocation, hold, preservation, promise, fence,
+record, install or step-store entry: a Read-level peer and an unknown
+operation (one `denied` event each); an admitted peer applying without an
+approval, with an approval for another plan or for a changed plan of the same
+transition, after the evidence changed, with wrong `--confirm` text, with
+`--approved-run`, with a stale registry revision, with an emergency intent
+before `L1`, or resuming an unknown attempt (`requested`, `rejected`). (3)
+Holds after `L2`, with the reservation and `loss_hold` kept and no later
+effect: an emergency intent after `L2` (held at `L3`, also on resume), an
+etcd rollback that reissues serial 1 against `observed_max_serial` 3 (held at
+`L2`, also on resume, with no second allocation), an emergency member at an
+unchanged revision (refused at `L1`), an unreadable emergency registry (waits,
+then resumes), and a guard registry restored after `L3` (held at `L4` with
+`exclusion-unproven` before any promise or fence, then resumes). (4) A
+controller crash after the intent and after the completion of each of
+`L1`–`L7`: the resumed attempt serves, allocates one generation and one
+serial, removes the `loss_hold` and writes the same kind-19 bytes as an
+uncrashed run. (5) The approved plan through the command: `requested` then
+`applied` at `L7`; the preserved copies are byte-identical to their pre-loss
+bytes and the old copies are no longer live; kind 19 on new A and B is
+identical and passes `VerifyNormalLoss`; the new generation differs from the
+old; K3's tag-1 ID is barred, a tag-2 ID in the new namespace is admitted, and
+the same serial under another generation is barred; the new-generation view
+on A and B holds K1 and K2; K3 lies in the excluded suffix and is never
+aborted; old A's reappearing frames from the suffix are quarantined, and
+history inside the cut is not refused.
+
+Mapping (decided 2026-12-12 under the owner's delegation; the owner may
+override): the survey runs on pure fixtures, not the RC13 simtest world, and
+the materializer, recorder, installer and promise stores are harness glue
+over the pool directories.

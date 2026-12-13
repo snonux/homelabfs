@@ -18,7 +18,7 @@ import (
 func (c *Coordinator) report(s *Status, in selection.Input, ledgers map[record.Launch]selection.Frontier, origins []evidence.Origin, exclusions []evidence.Exclusion, now time.Time) {
 	complete := len(s.Missing) == 0 && len(s.Unexcluded) == 0
 	ein := evidence.Input{Observer: c.cfg.Observer, ObservedAt: now, Blocked: s.State == Blocked, Reasons: s.Reasons,
-		Origins: origins, Exclusions: exclusions, UnknownFrontier: !complete || in.Frontier.Basis == selection.FrontierUnproven}
+		Origins: origins, Exclusions: exclusions, UnknownFrontier: !complete || in.Frontier.Basis == selection.FrontierUnproven, AcceptLoss: c.offer}
 	c.authorityFields(&ein, complete, ledgers)
 	ended := map[record.Launch]bool{}
 	for _, x := range exclusions {

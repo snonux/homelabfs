@@ -24,7 +24,8 @@
 //     after it (Expire) or at once on a contradiction, and Evaluate builds
 //     the RC04 evidence report (package evidence, admin codec). Gaining
 //     evidence later resumes the survey; nothing else leaves BLOCKED here
-//     (baseline restore and accept-loss belong to or3 and RC17).
+//     (baseline restore and accept-loss belong to or3 and RC17; RC17
+//     hands its computed ACCEPT_LOSS offer in through OfferLoss).
 //
 // The coordinator is pure and clockless: Evaluate takes the observation
 // time only for the report's diagnostic observed_at, and the survey bound

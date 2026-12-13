@@ -89,6 +89,7 @@ type Coordinator struct {
 	guard    *Guard
 	proofs   []Proof
 	expired  bool
+	offer    *evidence.AcceptLoss
 }
 
 // New validates the predecessor membership: every admitted node of every
@@ -162,6 +163,11 @@ func (c *Coordinator) SetGuard(g Guard) { c.guard = &g }
 
 // Prove adds verified fence or lifetime-exclusion route evidence.
 func (c *Coordinator) Prove(p Proof) { c.proofs = append(c.proofs, p) }
+
+// OfferLoss sets (or, with nil, withdraws) the ACCEPT_LOSS offer RC17
+// computed for this closure. The report carries it only when the evidence
+// guard holds (BLOCKED, no contradiction, every launch excluded).
+func (c *Coordinator) OfferLoss(o *evidence.AcceptLoss) { c.offer = o }
 
 // Expire records that the survey bound elapsed: missing evidence now blocks.
 func (c *Coordinator) Expire() { c.expired = true }

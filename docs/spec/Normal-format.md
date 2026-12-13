@@ -262,7 +262,10 @@ recovery can verify) is open for the recovery and wiring tasks (R10, R19).
 
 ### Loss recovery record (RC04 addendum)
 
-Status: specification, task `gz4` (RC04), 2026-12-12. **No codec exists.**
+Status: specification, task `gz4` (RC04), 2026-12-12. **Implemented** by RC17
+(`yz4`, `record/normal_loss*.go`): kind 19 in minor 2, with
+`VerifyNormalLoss` and `VerifyLossLineage` for the graph rules
+([RC17 decisions](Takeover.md#rc17-implementation-decisions)).
 *Decided 2026-12-12 under the owner's delegation; the owner may override.*
 Semantics, command and step list are in
 [Takeover](Takeover.md#full-cluster-restart-evidence-report-and-accept-loss-rc04-gr3).
