@@ -1282,6 +1282,7 @@ Required additional parser/graph/compatibility cases for `rw3`:
 | Checkpoint acceptance wrong kind/mode/checkpoint/closure/vector, absent/mismatched E_PROTECT, tag2 proof relabelled NORMAL or historical E source used to bypass current normal pair | Reject publication/retention; preserve each source's actual proof and enforce complete pair/GC coverage. |
 | Orphan checkpoint acceptance, partial CURRENT/migration, archive missing key/retrieval/hold, one participant trim | Preserve predecessor/local history, block retention; stop writes before reserves. |
 | One final receipt, receipt for wrong B/incarnation, partial MODE_INSTALL/EXIT_COMMITTED | Keep gates closed; no fallback to E protection after NORMAL_REQUIRED. |
+| Exit receipt whose durable vector stops short of F, receipt or FinalCut naming another kind-10 checkpoint, capture whose checkpoint is not at its cut (EM16) | Exit stays gated; the receipt is refused before it is stored. Receipts are matched to checkpoints by checkpoint ref, and each checkpoint needs its own receipt. |
 | v1-only reader/receiver/manifest/archive/snapshot/control/bootstrap/client against v2 unit | Explicit unsupported version; no serving, normal ACK, downgrade, repair or format-on-open. |
 
 The local generator checks bytes and specified predicate fragments only. It does
@@ -1452,11 +1453,13 @@ volume. The normal owner/partner pair is the authority's `Sequencer` and
 means one available node. `PredecessorAuthority`, `EmergencySuccessor.predecessors`,
 `Plan.fence_predecessors`, `Checkpoint.authorities`, `FinalCut.authorities`,
 `ExitPrepare.successors` and `MODE_INSTALL.authority_vector` use this 2.1 type.
-A tag-3 `SuccessorDescriptor` is the form-2 fence encoding of a normal3 exit
-successor, replacing the tag-1 flat normal descriptor of l.434–437; its hash
-covers the authority hash, so the form-2 attestation binds the exact authority
-bytes. In 2.1, `LaunchEvidence.coverage_form` must be 2: form 1 is the v1 flat
-normal fence and has no normal3 meaning. Normal3 fence formats belong to the
+A tag-3 `SuccessorDescriptor` was to be the form-2 fence encoding of a normal3
+exit successor, replacing the tag-1 flat normal descriptor of l.434–437; its
+hash covers the authority hash. The encoding and its vectors stay defined, but
+since EM16 (D7) no 2.1 Plan carries one: an exit Plan has no successor
+descriptors and its successors are bound by `ExitPrepare.successors` instead.
+In 2.1, `LaunchEvidence.coverage_form` must be 2: form 1 is the v1 flat normal
+fence and has no normal3 meaning. Normal3 fence formats belong to the
 fence-broker tasks (SN18/SN19).
 
 **Closure boundaries.** For a tag-3 predecessor, `ClosureKey.closure` equals
@@ -1621,8 +1624,11 @@ Options considered:
 ### D7. Exit installs normal3 successor authorities (G2)
 
 The exit target is one normal3 `NormalAuthority` per reopening closure,
-referenced by tag 3 in the exit Plan's descriptors, `ExitPrepare.successors`
-and `MODE_INSTALL.authority_vector`. It satisfies:
+referenced by tag 3 in `ExitPrepare.successors` and
+`MODE_INSTALL.authority_vector`. The exit Plan carries no successor
+descriptors, and an exit publishes no form-2 LaunchEvidence (decided
+2026-12-13 under the owner's delegation; the owner may override; Emergency.md
+"EM16 exit controller", *Fence evidence*). It satisfies:
 
 - `Cluster` unchanged; `Registry` and `RegistryRevision` are those of the
   rebuilt coordination lineage bound by `ExitPrepare.coordination`.
@@ -1637,9 +1643,10 @@ and `MODE_INSTALL.authority_vector`. It satisfies:
   least three of each. Eligibility is withheld by the exclusion set below.
 - `Sequencer` A and `OwnerPartner` B are the launches (`node`, `incarnation`;
   the `NodeLaunch.launch` UUID is dropped) of the two `PairReceipt` nodes,
-  distinct members of R. Which receipt is A is fixed by the exit Plan's tag-3
-  descriptor, whose authority names `Sequencer`; A need not be the designated
-  node.
+  distinct members of R. A (`Sequencer`) is the designated node's current
+  launch and B (`OwnerPartner`) the Plan's `peer` (EM16, decided 2026-12-13
+  under the owner's delegation; the owner may override; this replaces "fixed
+  by the exit Plan's tag-3 descriptor", since the Plan carries none).
 - `FenceLineage` is the predecessor lineage plus the SHA-256 of every
   `FinalCut.fences` LaunchEvidence object.
 - `ManifestVersion` and `ManifestSHA256` follow the unchanged normal3 closure
@@ -1882,7 +1889,7 @@ Summary of the 2.1 object changes (field order is unchanged except where noted):
 | 3 Selection | `histories` are `History3`; `normal_proofs` use encoding 3; `affinity` and `prepares` empty (no normal3 transactions); `anchors` encoding 2 only |
 | 4 Control | `normal_required` names 2.1 MODE_INSTALL frames; `deny_v1` per D10 |
 | 7 LossIdentity | `excluded` is `array<Exclusion>`; `deny_v1` per D10 |
-| 8 LaunchEvidence | `coverage_form` 2 only; tag-3 descriptors for normal3 exit successors |
+| 8 LaunchEvidence | `coverage_form` 2 only; descriptors are those of emergency successors (tag 2); an exit publishes none (D7, EM16), so tag-3 descriptors never occur |
 | 10 Checkpoint | tag-2 authorities only; D8 |
 | 11 Archive, 14 Retention (Obligation) | `History3` |
 | 15 FinalCut | tag-2 authorities; `cut` names emergency streams |
