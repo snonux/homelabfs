@@ -309,7 +309,10 @@ func (p *originRestart) Intent(context.Context, record.UUID, recovery.Phase) err
 // origin node, read from A's installed frames: the grants A issued to it
 // (and to earlier launches of the node), the choice A accepted, A's own
 // selection, result protection and publication, and every acceptance A
-// created for the node's grants with its durable-prefix assertion.
+// created for the node's grants with its durable-prefix assertion. Tested
+// paths: a staged grant (R02 a2) and a published one
+// (TestR02RestartAfterPublishedSlot); Earlier launches and the acceptance
+// assertions (torn-tail evidence) are glue for later cells, not yet tested.
 func (s *Sequencer) restartLedger(old record.Launch) recovery.Ledger {
 	f := s.ledgerFacts(old.Node)
 	l := recovery.Ledger{Authority: s.w.Authority, Old: old, Continuous: true}

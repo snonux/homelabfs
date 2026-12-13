@@ -1003,11 +1003,12 @@ Takeover.md:617-618). So
 "before local sync" means a crash inside O's COMMIT sync (nothing sent yet)
 or a crash of A with its grant, acceptance or selection frames still in RAM. Covered today: lost
 receipts and resend (`trace_uncertain_test.go:143`), a blocked ledger disk at
-A (`:100`), an origin restart that leaves its slot unresolved (`:259`), and
+A (`:100`), an origin restart that leaves its slot unresolved (`:258`), and
 owner-origin late receipts after B's RAM loss (`trace_owner_test.go:20,123`).
-Deferred today: an A restart between phases, a lost result reply followed by
-a same-ID retry, and PUBLISHED replay (`simtest/doc.go:50-61`; the comment at
-`trace_uncertain_test.go:167-173`).
+Deferred at the time of SN01: an A restart between phases, a lost result
+reply followed by a same-ID retry, and PUBLISHED replay. SN03 supplied them
+(see the implementation status below; `simtest/doc.go:54-70`, and the comment
+of `TestTraceLostPublishedCurrentlyLeavesReplyUnknown`).
 
 **Classes.** Each class runs with rotation and in the CC cell. The workload
 appends to and overwrites file `f` and renames `f2` over `g` (replacing
@@ -1054,12 +1055,10 @@ Negative histories (each must be refuted):
   `NO_EFFECT` although O's COMMIT became durable. The exactly-once check flags
   it.
 
-Decision: `c1` and `c2` need the same-ID retry after a lost reply and `c4`
-the A restart between phases, both deferred in `simtest/doc.go:52-57`; SN03
-supplies that harness work, and until it lands those cells are reported
-**owed**. `c3` additionally needs a PUBLISHED replay that does not exist yet
-(`trace_uncertain_test.go:167-173`); until it does, the `c3` cell is reported
-**owed**, not passed, with the call pending; the safety assertions still run.
+Decision (superseded by the implementation status below): `c1` and `c2`
+needed the same-ID retry after a lost reply, `c4` the A restart between
+phases and `c3` a PUBLISHED replay; until SN03 supplied them those cells were
+reported **owed**, with the call pending and the safety assertions running.
 
 **Implementation status (SN03, task `j15`, 2026-12-13).** In
 `simtest/trace_r02_test.go`, every implemented cell over 8 seeds and, where
@@ -1071,14 +1070,20 @@ its negative history.
 | `a1` | owed | Needs a crash inside a sync and the `Keep`/`Tear` loss modes: `sim.Node` crashes its disks under the node's single loss mode (`Lose`) and the origin source has no failpoint between write and sync. |
 | `a2` (`Lose`) | passed, rotation | `TestR02A2OriginCrashInsideCommitSync`: O's COMMIT sync fails, O crashes and restarts, and the real R19 `recovery.Machine` reaches `SERVING` against A's continuous ledger: class `staged`, one DECLINE by the successor on O's disk, A's durable seal, A expects only the successor. Early-success negative refuted. A adopting the successor's DECLINE is owed: memory accepts a choice only from the grant's own launch (`memory/phases.go:64`, `recovery/doc.go:79-81`), so the slot stays outstanding and the history keeps the call pending. `Keep` and `Tear` are owed as for `a1`. |
 | `a3`, `a4` | owed | The RC13 survey reads grants only from A's durable ledger (`transition.go`, `surveyLedger`), not from O's synced fragment, so a grant or selection held only in A's RAM cannot reach the cut. |
-| `b1` | owed | Owner-origin needs the head-slot rule in the PARTNER harness (see R03); remote needs `a4`'s survey. |
+| `b1` remote | passed, rotation | `TestR02B1RemoteDurableCommitAcceptanceLost`: O's COMMIT is durable and its choice frame never reaches M = A (held, so A creates no acceptance: the same branch state as a dropped acceptance), then A crashes. The RC13 crash path adopts O's durable COMMIT from O's own stream and the successor's cut commits the slot once. Early-success negative refuted. |
+| `b1` owner-origin | owed | Needs an owner-origin head in the PARTNER harness, as R03's owner-* classes. |
 | `c1` | passed, rotation and CC | `TestR02C1LostReplySameOriginRetry`, `TestR02C1ConcurrentSameVolume`: the reply is lost (`LoseReply`), the same-ID retry at the same origin returns the first result, A issued one grant. Duplicate-append negative refuted. |
 | `c2` | owed | A refuses a REQUEST whose identity it already granted (`EXISTS`); returning the first result to another origin needs the G-09 request document and an exact-retry lookup at A. The duplicate-rename negative is owed with it. |
 | `c3` | passed, rotation | `TestR02C3PublishedReplayAfterReconnect`: A's exact PUBLISHED is replayed (twice) after the reconnect and O replies. The replay source is a harness publication log (`LogPublications`), because the sequencer keeps no released announcement. |
 | `c4` | passed, rotation | `TestR02C4LostReplyThenSequencerCrash`, classes `replied` and `published`: A crashes after the lost reply, the RC13 controller serves A' = B, and the retry is answered at O from O's own state; the successor's cut holds the slot once. For `published` the retry gets no reply (no A' runtime replays PUBLISHED); that reply is owed. Decided under the owner's delegation (the owner may override): for a remote origin the exact retry is answered by O, never by A'; the owner-origin `c4` (O = A lost) is owed until a successor runtime exists. |
 
 The accept-without-assertion and rollback-assumed negatives are owed with
-`a1` and `a3`.
+`a1` and `a3`. The CC cell runs for `c1` only; `a2`, `b1`, `c3` and `c4` in
+the CC cell are owed (each of those tests drives a single call to its
+boundary). `TestR02RestartAfterPublishedSlot` additionally runs the R19
+machine after a published slot (class `published`, nothing DECLINEd), so the
+selected, protected and published facts of the restart ledger are exercised;
+its earlier-launch and acceptance-assertion inputs are not yet.
 
 ### R03: synchronous partner restarts while the owner stays healthy
 
@@ -1137,8 +1142,13 @@ completes while B is lost only without an unpublished head, a controller crash
 just before `I10` leaves the RC02b gate closed and the successor unavailable,
 and the resumed attempt serves with the head published at most once, no lost
 history and the oracle passing. Negatives: ready-before-backfill
-(`TestR03ReadyBeforeBackfillIsCaught`, every rotation) and missing-as-absent
-for an acknowledged head (class `replied`) are refuted. Owed, each decided
+(`TestR03ReadyBeforeBackfillIsCaught`, every rotation) and, in place of
+missing-as-absent, acknowledged-head-lost (class `replied`: the successor
+drops a replied head) are refuted. Missing-as-absent as defined (an
+`owner-commit` head selected `NO_EFFECT`) is owed with the owner-* classes.
+The "no false progress from the old incarnation" clause has no new test here:
+with W slots M = A and B holds no receipts, so it stays covered by
+`knownRestartOfB`. Owed, each decided
 under the owner's delegation (the owner may override):
 
 - the owner-* classes and their step 3 grant gate: the PARTNER harness has no

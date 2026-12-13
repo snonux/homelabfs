@@ -177,6 +177,8 @@ func (tw *TransitionWorld) seedWorkload() {
 		fromO = []string{"result"}
 	case "published":
 		toO = []string{"published"}
+	case "b1": // R02 b1: O's durable COMMIT never reaches M = A
+		fromO = []string{"choice"}
 	case "replied":
 	default:
 		tw.fatal("simtest: unknown class %q", tw.Class)
@@ -225,7 +227,7 @@ func (tw *TransitionWorld) requireSeeded() {
 	st := tw.Status(tw.Last).State
 	published := slices.ContainsFunc(tw.A.Published, func(p PublishedSlot) bool { return p.Operation == tw.Last.ID })
 	want := map[string]origin.State{"staged": origin.Staged, "decline": origin.Declined, "pending": origin.Committed,
-		"result": origin.Resulted, "published": origin.Resulted, "replied": origin.Replied}[tw.Class]
+		"result": origin.Resulted, "published": origin.Resulted, "replied": origin.Replied, "b1": origin.Committed}[tw.Class]
 	wantPublished := tw.Class == "published" || tw.Class == "replied"
 	if st != want || published != wantPublished || len(tw.A.Errors) != 0 {
 		tw.fatal("simtest: class %s seeded as state %v published %v (errors %v)", tw.Class, st, published, tw.A.Errors)

@@ -64,6 +64,8 @@
 //   - a lost PUBLISHED is replayed byte for byte from A's publication log
 //     after a reconnect (LogPublications, ReplayPublished); the sequencer
 //     itself keeps no released announcement, so the log is glue;
+//   - a remote origin's durable COMMIT whose acceptance by M = A never
+//     happened (R02 b1) is adopted by the RC13 crash path;
 //   - B restarting while A stays continuous runs the RC02b PARTNER attempt
 //     with W slots only.
 //

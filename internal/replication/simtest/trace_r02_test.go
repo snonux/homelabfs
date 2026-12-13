@@ -12,7 +12,7 @@ import (
 )
 
 // R02 (SN03; Simulation.md "R02: kill before local sync, after one branch,
-// after a lost reply"). Implemented cells: a2 (Lose), c1 with rotation and
+// after a lost reply"). Implemented cells: a2 (Lose), remote b1, c1 with rotation and
 // in the CC cell, c3 and c4 with rotation. The other cells are reported owed
 // in the spec section.
 
@@ -33,28 +33,43 @@ func r02Prefix(t *testing.T, w *World, o Node) {
 	linearizable(t, w)
 }
 
-// noEarlySuccess is the R02 harness assertion: a call has no success reply
-// unless its origin holds a durable COMMIT, M accepted it and A published
-// the slot.
+// noEarlySuccess is the R02 harness assertion for a remote origin (M = A):
+// a call has no success reply unless its origin holds a durable COMMIT for
+// the call's own grant, M = A accepted that COMMIT and A published the
+// slot. It checks only calls with a success reply; tests that expect no
+// reply at all assert that directly.
 func noEarlySuccess(t *testing.T, w *World, c *Call) {
 	t.Helper()
 	r := w.History.Reply(c)
 	if r == nil || r.Status != "committed" {
 		return
 	}
+	grant := w.A.grantOf(c.ID)
 	committed := false
 	for _, f := range w.O[c.Node].Frames() {
-		if ch, ok := f.(record.OriginChoice); ok && ch.Choice == 1 {
+		if ch, ok := f.(record.OriginChoice); ok && ch.Grant == grant && ch.Choice == 1 {
 			committed = true
 		}
 	}
 	published := false
 	for _, p := range w.A.Published {
-		published = published || p.Operation == c.ID && !p.NoEffect
+		published = published || p.Grant == grant && !p.NoEffect
 	}
-	if !committed || !published {
-		t.Fatalf("early success for %s: durable COMMIT %v, published %v", c.Attempt, committed, published)
+	if !committed || !w.A.acceptedCommit(grant) || !published {
+		t.Fatalf("early success for %s: durable COMMIT %v, accepted %v, published %v", c.Attempt, committed, w.A.acceptedCommit(grant), published)
 	}
+}
+
+// acceptedCommit reports whether M = A created a COMMIT acceptance for the
+// grant (installed in A's ledger).
+func (s *Sequencer) acceptedCommit(grant record.NormalRef) bool {
+	for _, raw := range s.Ledger.Frames() {
+		r, err := record.DecodeNormal(raw)
+		if a, ok := r.Payload.(record.MemoryAcceptance); err == nil && ok && a.Grant == grant && a.Phase == 2 {
+			return true
+		}
+	}
+	return false
 }
 
 // TestR02A2OriginCrashInsideCommitSync: a remote origin O with a durably
@@ -318,4 +333,75 @@ func (s *Sequencer) grantOf(op record.UUID) record.NormalRef {
 	}
 	s.w.fatal("simtest: no grant for %v", op)
 	return record.NormalRef{}
+}
+
+// TestR02B1RemoteDurableCommitAcceptanceLost is remote b1 with rotation:
+// O's COMMIT is durable but never reaches M = A (the choice frame is held,
+// so A never accepts or selects it), then A crashes. The RC13 crash path
+// adopts O's durable COMMIT from O's own stream: the successor's cut
+// commits the slot exactly once. No reply was a success before M's
+// acceptance; the early-success negative (a reply before the crash) is
+// refuted by the oracle.
+func TestR02B1RemoteDurableCommitAcceptanceLost(t *testing.T) {
+	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
+		tw := NewTransition(NewRotated(t, seed, rot), "b1", transition.TriggerSequencer)
+		if st := tw.Status(tw.Last).State; st != origin.Committed || tw.History.Reply(tw.Last) != nil || tw.A.grantsFor(tw.Last.ID) != 1 {
+			t.Fatalf("b1 seeded as state %v reply %+v", st, tw.History.Reply(tw.Last))
+		}
+		if tw.A.acceptedCommit(tw.A.grantOf(tw.Last.ID)) {
+			t.Fatal("M = A accepted the COMMIT it never received")
+		}
+		noEarlySuccess(t, tw.World, tw.Last)
+		tw.Begin()
+		s, err := tw.Drive(2)
+		served(t, tw, s, err, 0)
+		v, _ := tw.SuccessorRead("adopted")
+		if got := content(v, tw.File()); got[6:8] != string(tw.Last.Intent.Data) {
+			t.Fatalf("durable COMMIT not adopted: %q", got)
+		}
+		caught(t, tw.World, "early-success", func(tr *sim.ConcurrentTrace) {
+			tc := &tr.Calls[tw.Last.index]
+			before := tr.Reads[0] // read:before-crash, which lacks the slot
+			tc.Reply = &sim.ConcurrentResult{Status: "committed", Code: "ok", Origin: tc.Origin, Object: tw.File(), Offset: 6, Count: 2}
+			tc.Returned = before.Invoked - 1
+		})
+	})
+}
+
+// TestR02RestartAfterPublishedSlot exercises the R19 ledger's published
+// path: an origin restarts after its slot was selected, protected,
+// published and replied. A's ledger reports all three facts, the slot
+// classifies published (O's reply knowledge is RAM), nothing is DECLINEd
+// and A installs the successor.
+func TestR02RestartAfterPublishedSlot(t *testing.T) {
+	eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
+		w := NewRotated(t, seed, rot)
+		o := r02Origin(seed)
+		c := w.Submit(o, "done", write("f", 0, "DD"))
+		w.Run()
+		if state(w, c) != origin.Replied {
+			t.Fatalf("not replied: %v", state(w, c))
+		}
+		grant := w.A.grantOf(c.ID)
+		old := w.Launch(o)
+		l := w.A.restartLedger(old)
+		if len(l.Grants) != 1 || l.Grants[0].Selected != recovery.Yes || l.Grants[0].ResultProtected != recovery.Yes || l.Grants[0].Published != recovery.Yes || l.Grants[0].Choice == nil {
+			t.Fatalf("ledger grant %+v", l.Grants)
+		}
+		w.Crash(o)
+		w.Restart(o)
+		r := w.RecoverOrigin(o, old)
+		if r.Status.Phase != recovery.Serving || r.Verdicts[grant].Class != recovery.ClassPublished {
+			t.Fatalf("restart %+v verdict %+v", r.Status, r.Verdicts[grant])
+		}
+		for _, f := range w.O[o].Frames() {
+			if ch, ok := f.(record.OriginChoice); ok && ch.Grant == grant && ch.Choice != 1 {
+				t.Fatal("a published slot was DECLINEd")
+			}
+		}
+		if got := content(w.History.Read("final"), w.File()); got != "DDcd" {
+			t.Fatalf("final %q", got)
+		}
+		linearizable(t, w)
+	})
 }

@@ -50,7 +50,7 @@ func TestR03PartnerRestartBackfill(t *testing.T) {
 					t.Fatalf("head published %d times", got)
 				}
 				if seeded == "replied" {
-					caught(t, tw.World, "missing-as-absent: acknowledged head dropped", func(tr *sim.ConcurrentTrace) {
+					caught(t, tw.World, "acknowledged-head-lost", func(tr *sim.ConcurrentTrace) {
 						last := len(tr.Reads) - 1
 						setContent(tr, last, tw.File(), content(tr.Reads[last].View, tw.File())[:6])
 					})
