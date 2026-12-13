@@ -1292,3 +1292,63 @@ deleted on failure.
 | R05 | New owner retains delivery obligations; every required change arrives after reconnect or valid baseline recovery. | R05 steps 3 and 5 (writes do not wait, retention keeps owed frames), 4 (obligations re-derived at A'), 6–7 (convergence, `baseline` variant, comparison with the external record), plus the dropped-obligation, release-owed and install-from-ram negatives. |
 | F03 | Authority and data readiness enforced independently. | F03 steps 3–6 (etcd-only: gated despite healthy links, a working bus closes no mounted domain, fence before opening), 7–8 (replication-only: no write despite healthy authority, an allocation is no close), the B and C roles, plus the ready-on-links, cooperative-mounted-close, activate-on-etcd and ack-on-authority negatives. |
 | F05 | One valid configuration and history. | Not defined here: EM18. |
+
+## Mixed-version scenario M03 (EM07)
+
+Status: scenario definition, task EM07 (`rr3` track of the emergency/membership
+split), 2026-12-13, pre-zq3. **Unimplemented**; EM09 implements it in
+`internal/compat/simtest` with the EM08 negotiation package and the EM09
+inventory. The version rules it checks are in [Versioning](Versioning.md).
+This is simulator evidence only, not lab evidence for the M03
+[integration row](../Integration-tests.md#integration-test-matrix); EW2 owns
+the lab run.
+
+**Setup.** Three simulated nodes with real pool directories and fixed
+capability sets: N0 reads v1 only (today's 1.0 greeting and v1 journal), N1
+reads v1 and normal3 (`HFSNCAP` features 3), N2 reads v1, normal3 and E2
+(`emergency-2`, test-double codecs until EM01/EM03 exist). Unit U1 is an
+untouched v1 unit on all three. Unit U3 is a normal3 unit placed on N1 and N2,
+whose reader inventory names N0 as able to touch it. Every pool file is
+hashed with SHA-256 before the first step.
+
+**Runs.**
+
+1. *Negotiation.* Each ordered pair dials in each family. Only exact matches
+   form a session: 1.0 sessions everywhere, normal3 only N1↔N2, E2 nowhere
+   (only N2 offers it). Every refusal closes the connection with no session.
+   The side that read the unsupported version records `UNSUPPORTED_VERSION`
+   with the found version: the acceptor for a dialer's HELLO, the dialer for
+   an acceptor's HELLO (or HELLO_OK) it rejects. A dialer whose connection was closed
+   by the acceptor records only `REFUSED`. No dialer redials in another
+   family, and no session changes family after its HELLO. The N1↔N2 normal3
+   session is transport capability only: it negotiates here although U3 is
+   still closed, and carries no U3 stream until run 3 opens U3.
+2. *Rolling installation.* N0's binary is replaced by N1's capability set
+   while U1 keeps serving. U1 stays v1 throughout; installing a binary
+   upgrades no unit and publishes no capability.
+3. *Whole unit stays closed.* While N0 is still v1-only and not barred, U3
+   does not open on N1 or N2 (a reader that can touch U3 cannot read it), and
+   no U3 stream (OPEN_STREAM, READY) is admitted on the N1↔N2 session from
+   run 1. After N0 is upgraded, or durably barred, U3 opens; a barred N0
+   never gets a U3 session.
+4. *Downgrade.* N1 is restarted on a v1-only binary. It classifies U3's
+   `origin-v3/` frames and markers as `UNSUPPORTED_VERSION`, opens no U3
+   session, and writes nothing.
+5. *Foreign identity.* N2's U1 store marker is swapped for a valid marker of
+   another volume, and N0's `cluster.json` for one naming another cluster.
+   Both classify as `FOREIGN` and stop before replay, serving or acceptance.
+6. *Unknown, newer and mislabelled versions.* A store marker with major 2,
+   a normal3 frame labelled with a minor no kind of the reader defines, a
+   kind-1 frame labelled 3.1, a kind-19 frame labelled 3.0, and an `HFSNCAP`
+   with features 7 each classify as `UNSUPPORTED_VERSION` (normal3 binds each
+   kind to exactly one minor, [Versioning](Versioning.md) S3); a truncated
+   marker classifies as `CORRUPT`.
+7. *Crash.* A crash of each node at each step above, then restart: the same
+   classification results, with no partial upgrade state.
+
+**Checks.** After every run, every pool file's SHA-256 equals its value
+before the first step (no rewrite, format, skip, truncate, rename or delete);
+every `UNSUPPORTED_VERSION`, `FOREIGN` or `CORRUPT` record names the surface,
+path (or peer and family) and found version, and is made by the node that
+read the bytes; a `REFUSED` record names only the peer and family; and no node ever
+holds a session whose family differs from the unit it serves.

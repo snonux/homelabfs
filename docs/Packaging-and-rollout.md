@@ -46,6 +46,8 @@ On 2026-10-28 all three production r-nodes ran `5.14.0-687.60.1.el9_8.x86_64` an
 6. Run separately approved [isolated deployment exercises](Deployment-tests.md#deployment-and-physical-host-acceptance) for guest fencing, power lifecycle and restore. Report missing physical-host evidence separately. Revalidate bounded canary capacity for every run; no production workload migration is included.
 7. Automate this through the f3s configuration repository after the package and signing flow is ready. Avoid silently advancing the storage kernel through an untested general upgrade. Track upstream security fixes and rebuild/revalidate centrally when required.
 
+Version compatibility for rolling installation (which reader accepts which format, negotiation, whole-unit upgrade, no downgrade) is specified in [Versioning](spec/Versioning.md).
+
 ## Bootstrap and recovery
 
 The package service stays on its existing Kubernetes/NFS storage in this project. Installation and recovery must not require a healthy HomelabFS cluster to retrieve its own kernel, modules, or daemon. Retain the validated RPM/package set, public trust material, and recovery instructions on an independent administrative host or offline recovery store. Pre-stage artifacts before node maintenance. Moving the package-service PV and retiring NFS belong to a different future project.
