@@ -825,3 +825,54 @@ Mapping (decided 2026-12-12 under the owner's delegation; the owner may
 override): the survey runs on pure fixtures, not the RC13 simtest world, and
 the materializer, recorder, installer and promise stores are harness glue
 over the pool directories.
+
+## Mixed-version scenario M03 (EM07)
+
+Status: scenario definition, task EM07 (`rr3` track of the emergency/membership
+split), 2026-12-13, pre-zq3. **Unimplemented**; EM09 implements it in
+`internal/compat/simtest` with the EM08 negotiation package and the EM09
+inventory. The version rules it checks are in [Versioning](Versioning.md).
+This is simulator evidence only, not lab evidence for the M03
+[integration row](../Integration-tests.md#integration-test-matrix); EW2 owns
+the lab run.
+
+**Setup.** Three simulated nodes with real pool directories and fixed
+capability sets: N0 reads v1 only (today's 1.0 greeting and v1 journal), N1
+reads v1 and normal3 (`HFSNCAP` features 3), N2 reads v1, normal3 and E2
+(`emergency-2`, test-double codecs until EM01/EM03 exist). Unit U1 is an
+untouched v1 unit on all three. Unit U3 is a normal3 unit placed on N1 and N2,
+whose reader inventory names N0 as able to touch it. Every pool file is
+hashed with SHA-256 before the first step.
+
+**Runs.**
+
+1. *Negotiation.* Each ordered pair dials in each family. Only exact matches
+   form a session (U1 sessions everywhere; normal3 only N1↔N2; E2 nowhere,
+   since no peer pair both offers it for a unit that exists). Every refusal
+   closes the connection with no session and reports `UNSUPPORTED_VERSION`;
+   no dialer redials in a lower family, and no session changes family after
+   its HELLO.
+2. *Rolling installation.* N0's binary is replaced by N1's capability set
+   while U1 keeps serving. U1 stays v1 throughout; installing a binary
+   upgrades no unit and publishes no capability.
+3. *Whole unit stays closed.* While N0 is still v1-only and not barred, U3
+   does not open on N1 or N2 (a reader that can touch U3 cannot read it).
+   After N0 is upgraded, or durably barred, U3 opens; a barred N0 never gets a
+   U3 session.
+4. *Downgrade.* N1 is restarted on a v1-only binary. It classifies U3's
+   `origin-v3/` frames and markers as `UNSUPPORTED_VERSION`, opens no U3
+   session, and writes nothing.
+5. *Foreign identity.* N2's U1 store marker is swapped for a valid marker of
+   another volume, and N0's `cluster.json` for one naming another cluster.
+   Both classify as `FOREIGN` and stop before replay, serving or acceptance.
+6. *Unknown and newer versions.* A store marker with major 2, a normal3 frame
+   with a minor beyond the reader's, and an `HFSNCAP` with features 7 each
+   classify as `UNSUPPORTED_VERSION`; a truncated marker classifies as
+   `CORRUPT`.
+7. *Crash.* A crash of each node at each step above, then restart: the same
+   classification results, with no partial upgrade state.
+
+**Checks.** After every run, every pool file's SHA-256 equals its value
+before the first step (no rewrite, format, skip, truncate, rename or delete);
+every refusal names the surface, path and found version; and no node ever
+holds a session whose family differs from the unit it serves.
