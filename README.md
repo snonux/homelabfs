@@ -12,7 +12,18 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-12.
+Last updated 2026-12-13.
+
+**Recovery split (2026-12-12/13):** tasks dr3, er3, fr3, gr3 and 8r3 were
+split into RC01–RC22 (plus RC02b) and W1–W4. All 23 pre-zq3 parts are merged:
+specs for promises and positive domain close, the crash-transition controller,
+promotion and returning owner, full restart and accept-loss, and v3 release,
+resync and closure checkpoints (RC01–RC05, RC02b); the extended AllOrigin TLA
+model (RC06); and Go state machines with sim scenarios F01, F02, F04, R01,
+R04, R06–R10, D04 and D05 in `internal/recovery/*`, `internal/retention`,
+`internal/checkpoint/closure`, `internal/coord` and `internal/replication/*`
+(RC07–RC22). Simulation only: nothing is wired into fsservice, normalnode or
+the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,
