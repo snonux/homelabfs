@@ -1,0 +1,52 @@
+//go:build unix
+
+package txconformance_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/txconformance"
+)
+
+// crossMountDirs returns two existing directories on distinct mounts. The
+// Linux FUSE matrix supplies two HomelabFS mounts through
+// HOMELABFS_TXCONF_EXDEV_DIRS="dirA:dirB"; locally a plain cross-filesystem
+// baseline uses the temporary directory and /dev/shm when they differ.
+func crossMountDirs(t *testing.T) (string, string) {
+	if dirs := os.Getenv("HOMELABFS_TXCONF_EXDEV_DIRS"); dirs != "" {
+		a, b, ok := strings.Cut(dirs, ":")
+		if !ok {
+			t.Fatalf("HOMELABFS_TXCONF_EXDEV_DIRS=%q is not dirA:dirB", dirs)
+		}
+		return a, b
+	}
+	a, b := t.TempDir(), "/dev/shm"
+	if distinct, err := txconformance.DistinctMounts(a, b); err != nil || !distinct {
+		t.Skipf("no second local filesystem for a plain EXDEV baseline (%v)", err)
+	}
+	return a, b
+}
+
+func TestCrossMountPOSIXReportsEXDEV(t *testing.T) {
+	a, b := crossMountDirs(t)
+	results := txconformance.CrossMountPOSIX(a, b)
+	if len(results) != 4 {
+		t.Fatalf("got %d EXDEV cases, want 4", len(results))
+	}
+	for _, r := range results {
+		if r.Status != txconformance.Pass {
+			t.Errorf("%s: %s %s", r.Case, r.Status, r.Detail)
+		}
+	}
+}
+
+func TestCrossMountPOSIXRefusesSameMount(t *testing.T) {
+	dir := t.TempDir()
+	for _, r := range txconformance.CrossMountPOSIX(dir, dir) {
+		if r.Status != txconformance.Fail || !strings.Contains(r.Detail, "same mount") {
+			t.Errorf("%s on one mount: %s %s", r.Case, r.Status, r.Detail)
+		}
+	}
+}

@@ -77,6 +77,14 @@ replay/failover semantics, cache fencing, multiple independent mounts or guests,
 9p compatibility, arbitrary changing credentials, or normal workload publication.
 The native integration and deployment gates remain separate.
 
+Multi-mount transactions and aliases are not part of this single-target
+runner. The separate SN25 suite, `internal/txconformance`, checks cross-volume
+rename and link, hard-link alias coherence, duplicates, delayed apply and
+closure recovery through `fsapi.TransactionService` against an external
+oracle. Today it runs against an in-process fake only. Its `CrossMountPOSIX`
+cases check that ordinary cross-mount rename and link return EXDEV. Its native
+FUSE and FreeBSD plan, `tools/lab/native-txn-plan.md`, has not been executed.
+
 ## Controlled HomelabFS profiles
 
 The implemented adapter has two deliberately different disposable profiles.
