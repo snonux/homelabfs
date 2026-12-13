@@ -550,3 +550,44 @@ Open for the owner or later tasks:
   space, which X01 did not reserve; X01's owner may want a control-kind
   registry.
 - The 5 s tolerance and the credits are initial defaults, not measured.
+
+### Sequencer view export and import (SN16 addendum)
+
+Status: Go only, task SN16 (815), 2026-12-13, pre-zq3. This supersedes the
+SN14 note that no transfer code exists, for the pieces below only; counters,
+policy, attempt store, controller and the kind-20/21 codecs are still absent.
+Each choice here is *decided 2026-12-13 under the owner's delegation; the
+owner may override.*
+
+- `sequencer.Machine.ExportTransfer` returns old A's RAM view at K: the
+  visible cut, `IssuedThrough`, the claim table (one `PlacementClaim`-shaped
+  entry per issued grant above K, `Choice` set only after A selected it), a
+  result table and the durable origin coverage behind K (the manifest's
+  `Holders`). It freezes nothing: it refuses `BUSY` while a request or
+  barrier is queued or not yet issued, so the SN17 close must stop admission
+  first. A closure with no selected slot has no K and is refused
+  (`UNSUPPORTED`): kind 20 requires `Cut`.
+- **Result table.** It holds only a slot at K whose stable result old A has
+  but whose PUBLISHED it has not delivered; older results travel in the
+  image's `Slots[].Result`. A' cannot detect an omitted result-table entry
+  from the image (every selected slot has a result there), so its
+  completeness rests on old A's export, like the manifest's other
+  old-A-proposed fields.
+- `ImportTransfer` at A' applies the kind-20 frontier rules and the
+  `VerifyPlacementManifest` image rules (projection digest, an injected and
+  required E6 verifier,
+  `Cut`, `IssuedThrough`, no `Decisions`, claims equal to `Unresolved`), the
+  successor rules, and reads every claimed grant, known choice and
+  result-table frame from A''s retained bytes. A missing frame is refused
+  `UNAVAILABLE`, never read as absence. A' must be fresh. Resolving a
+  transferred claim under the successor authority, and refusing a fresh
+  `Submit` of a transferred operation ID, belong to SN17.
+- `memory.PlacementVerifier` is the protected-transfer verifier of
+  `Recipient.Transfer`. It releases old A's obligation only when each of M's
+  acceptances for the grant is a manifest obligation from M to the target,
+  and the evidence is the target's exact kind-21 frame: created by the
+  target in its manifest role, bound to the attempt and manifest, listing
+  exactly the obligations owed to it, and at or below the target's `Durable`
+  frontier. Without a kind-21 codec, an injected `AcceptanceSource` decodes
+  the frame and reports that frontier; the verifier checks the frame hash
+  against the evidence bytes.
