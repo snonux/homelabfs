@@ -44,6 +44,8 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **SN20 (2026-12-13):** spec only, unimplemented. Transaction byte layouts are normal3 kinds 40–53 (54 reserved for anchor retirement, which stays fail-closed), with phase rules and a TLA mapping in `docs/spec/Transactions.md`, public 1.1 cross-volume claims, and a new all-origin engine package; legacy `internal/transactions` is unchanged.
 - **Emergency split EM03 (2026-12-13, pre-zq3):** `internal/journal/emergency` adds tagged `RecordRef`/`AuthorityRef`/`RequestID2` (2.0 and 2.1 normal3 forms), EmergencyAuthority (kind 1), successor descriptors and the pre-path `MayRegister`/`RouteIdentity` predicates; 2.1 vectors committed. Codec only, nothing wired.
 
+- **SN26 (2026-12-13, pre-zq3, spec only, owner decisions pending):** `docs/spec/CSI.md` drafts all-origin CSI publication (roles, access modes with RWX independent of the preferred owner, colocated-host ServingReady, generation-scoped publish/unpublish, P2 multi-volume pods, cache-domain (one staged guest 9p mount) and permission generations binding every publication, with only RO views of a UUID sharing a guest before k04/vz3, RWO moves via cooperative release or a fence that only the HomelabFS controller submits, host API mTLS and RBAC scope, K01–K05 handling) with defaults D1–D6 decided under delegation; `Kubernetes-and-migration.md` no longer moves ownership on publication.
+
 **Implemented and under test**
 
 - **Fence artefact formats (SN18, 2026-12-13, pre-zq3)**: `native-vm-stop-v1` UUID, form-1/form-2 request and attestation bytes, allowlist and broker store pinned in Takeover.md; `internal/fencebroker/codec` adds golden-vector codecs and a fail-closed Ed25519 `fence.Verifier` (no broker or lab use yet).
