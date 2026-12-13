@@ -8,11 +8,19 @@
 //     checks the E6 semantic rules, including the W2 case: a manifest whose
 //     K selects a fragment of an origin outside R is refused unless that
 //     origin's stream is listed with a cut covering the fragment.
+//
 //   - VerifyFrames adds byte evidence for the slot-to-fragment mapping and
 //     the unresolved grants.
+//
 //   - Capture builds a manifest from a committed view (in tests, a simtest
 //     world: A's synced ledger plus every origin's durable source), then
 //     runs both verifiers.
+//
+//   - Decisions (task SN24, decisions.go): a manifest names transaction
+//     frames (kinds 40-53) only when Inputs.Transactions carries the typed
+//     graph that record.VerifyTxnGraph accepts; Decisions must then be
+//     exactly the selected phase grants of the open transactions at K.
+//     Capture and VerifyFrames still handle kind 3 chains only.
 //
 // Not covered: no service, daemon or fsservice integration; no baseline or
 // archive production (Meta supplies artifact refs); no semantic compaction;

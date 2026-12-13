@@ -652,7 +652,8 @@ fail-closed boundary of the previous section stays in place until those land.
 | Anchor retirement | 54, reserved without layout | — |
 
 Checkpoints carry transaction evidence through `ClosureCheckpoint.Decisions`
-(SN24), which names these frames. No separate checkpoint kind is added.
+(SN24, implemented in `internal/checkpoint/closure`), which names the selected
+phase grants of every open transaction. No separate checkpoint kind is added.
 
 ### The phase rule
 
@@ -919,8 +920,11 @@ owner may override.*
    one fixed manifest version 1 over all members of the installed authority.
 9. **Recovery boundary.** `origintxn.Survey` reads what one origin's durable
    journal proves. A durable decision whose selection is unknown is reported
-   unresolved, never ABORT; adopting it is SN24. A known memory loss refuses
-   every later phase.
+   unresolved, never ABORT; adopting it is SN24
+   ([Takeover](Takeover.md#sn24-implementation-decisions)): closure takeover
+   selects one verdict per transaction from the recovered cut, and a
+   PREPARED but undecided transaction is aborted by the successor's own
+   decision in a new term. A known memory loss refuses every later phase.
 
 The simulator suite runs T through an origin outside R (and through A for the
 owner profile) against an ordinary request through C, over 8 seeds and 3
@@ -944,7 +948,7 @@ whole graph with `VerifyTxnGraph`:
 | `result` | the history oracle (a read after the reply shows no effect) |
 | `sync` | the history oracle, on the view O's journal proves after O and M lose RAM |
 | `self` | the `TxnSlot` recipient rule: no grant can be encoded |
-| `survey`, `fence` | not in scope: transition rules (SN24) |
+| `survey`, `fence` | transition rules: the SN24 takeover simulation refutes a successor that reverses or half-applies a selected COMMIT; `fence` stays with R10/F01 |
 
 Harness glue: the phase messages travel unchecked on the simtest bus (the R03
 authorizer has no rule for them), A's logical view is a two-volume in-memory

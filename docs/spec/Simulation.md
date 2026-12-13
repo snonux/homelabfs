@@ -1494,6 +1494,61 @@ what the paragraphs above ask, the runner does less. Each item below is
 | F03 | Authority and data readiness enforced independently. | F03 steps 3–6 (etcd-only: gated despite healthy links, a working bus closes no mounted domain, fence before opening), 7–8 (replication-only: no write despite healthy authority, an allocation is no close), the B and C roles, plus the ready-on-links, cooperative-mounted-close, activate-on-etcd and ack-on-authority negatives. |
 | F05 | One valid configuration and history. | Not defined here: EM18. |
 
+## Transaction closure takeover (SN24)
+
+Status: implemented pre-zq3, task SN24 (`g15`), 2026-12-13, as
+`internal/replication/simtest/trace_txn_recovery_test.go`. It is simulator
+evidence only. Each choice is *decided 2026-12-13 under the owner's
+delegation; the owner may override.*
+
+**Setup.** One carrier world runs the SN23 transaction T (a cross-volume
+rename through origin D, outside R) until the bus holds one message, then the
+R10 workload in one of its six boundary classes, then A crashes (RAM lost,
+disks intact). The RC09 controller runs one `SEQUENCER` or `COLD` attempt to
+A' = B. `D1` and `D5` call `transition.Discover`; `L2` calls
+`selection.Select` and `selection.SelectTransactions` over the transaction
+chain and binds the verdicts into its COMPLETE evidence.
+
+| Class | Held message | Verdict | Successor view |
+|---|---|---|---|
+| `bound` | first begin grant to D | `ABORT`, term 2 | no effect |
+| `prepared-one` | D's result of the first prepare | `ABORT`, term 2 | no effect |
+| `prepared` | D's result of the second prepare (PREPARED, undecided) | `ABORT`, term 2 | no effect |
+| `decision-staged` | the decision grant to D | `ABORT`, term 2 | no effect |
+| `decision-chosen` | D's durable COMMIT choice of the decision | `RESUME` COMMIT | whole rename |
+| `install-one` | D's result of the first install | `RESUME` COMMIT | whole rename |
+| `barrier` | the view-barrier request | `RESUME` COMMIT | whole rename |
+| `complete` | A's reply (the `TxnResult` is protected) | `KEEP` COMMIT | whole rename |
+
+**Runs.** Every class over the 8 seeds without a crash; a controller crash
+at each of the 104 `SEQUENCER` failpoints and at every fourth `COLD`
+failpoint, the class, the R10 class and the seed rotating with the failpoint;
+and every class at every `L2` failpoint.
+
+**Oracle.** The R10 oracle parts for the carrier's history; the verdict is
+the expected one and byte-equal before the attempt and after it; the
+successor's whole-closure read shows the rename on both volumes or on none;
+two retries of T's bytes through C and E get the same status, origin and
+stable result bytes; and `CheckConcurrentHistory` passes the transaction
+trace, which includes A's reads before the crash.
+
+**Negatives.** A successor that ignores a selected COMMIT A had published
+(class `complete`) and one that applies one participant's redo only are
+refuted by the history oracle. When D's durable decision choice disappears
+after `L2` completed, the recorded evidence no longer verifies after a
+controller restart and nothing is activated or served.
+
+**Glue.** Besides the R10 and SN23 glue: the carrier's one-volume closure and
+the two-volume transaction closure are separate authorities on the same
+machines, so `D1` discovers both and `L2` resolves both chains (one authority
+with both chains needs W7); A's phase-grant ledger is read as A's sealed
+durable ledger (`origintxn` keeps it in RAM); and no successor engine writes
+the term-2 decision and the resumed phases, so the successor's view is the
+baseline plus the redo of the prepares a selected COMMIT names, and a retry is
+answered from the selected `TxnResult` or, without one, from the verdict
+digest that `L2` binds. `PARTNER` is not run: A stays continuous there and
+finishes T itself.
+
 ## Mixed-version scenario M03 (EM07)
 
 Status: scenario definition, task EM07 (`rr3` track of the emergency/membership

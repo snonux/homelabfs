@@ -51,8 +51,14 @@
 //     origin source frames; only choices, fragments and dependencies need
 //     holder coverage.
 //
+// Transactions (task SN24, txn.go): a transaction phase grant (normal3 kinds
+// 40-53) is one slot, which Select resolves like any other (PhaseOf adapts
+// it). SelectTransactions then reads the ready cut and gives one verdict per
+// transaction: keep its result, resume a selected decision, abort a bound or
+// prepared but undecided one in a new term, or continue from a bare claim.
+// Takeover.md, "SN24 implementation decisions", records the choices.
+//
 // Not covered: the forwarded close-report kind (RC02) plugs in through the
-// Report interface; protected transaction prepare/decision rules have no
-// marker in the normal codec yet, so Select cannot tell a transaction grant
-// from an ordinary one (an open gap for the transaction work).
+// Report interface. Nothing here writes the successor's decision or the
+// resumed phases.
 package selection
