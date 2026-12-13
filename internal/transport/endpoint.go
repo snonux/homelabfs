@@ -85,6 +85,7 @@ type Endpoint struct {
 	workers       sync.WaitGroup
 	closeOnce     sync.Once
 	pendingDials  int
+	pendingFrom   map[netip.Addr]int
 	networkCtx    context.Context
 	cancelNetwork context.CancelFunc
 }
@@ -105,7 +106,7 @@ func New(cfg Config) (*Endpoint, error) {
 		return nil, err
 	}
 	networkCtx, cancelNetwork := context.WithCancel(context.Background())
-	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), accepted: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
+	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), accepted: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
 }
 
 // Listen binds only the configured address. Failed binds have no fallback.
@@ -295,6 +296,12 @@ func (e *Endpoint) attach(raw net.Conn, reserved bool) (*Conn, error) {
 	go c.writeLoop()
 	return c, nil
 }
+
+// maxPendingPerSource bounds unauthenticated accepted handshakes from one
+// observed address: one per connection class, so a flooding source cannot
+// hold the slots another admitted node needs (EM23, SEC07).
+const maxPendingPerSource = 3
+
 func (e *Endpoint) acceptLoop(l net.Listener) {
 	defer e.workers.Done()
 	for {
@@ -302,34 +309,72 @@ func (e *Endpoint) acceptLoop(l net.Listener) {
 		if err != nil {
 			return
 		}
+		src, ok := e.admitSource(raw)
+		if !ok {
+			_ = raw.Close()
+			continue
+		}
 		c, err := e.attach(raw, false)
 		if err != nil {
+			e.releaseSource(src)
 			continue
 		}
 		e.mu.Lock()
 		if e.closed {
 			e.mu.Unlock()
 			_ = c.Close()
+			e.releaseSource(src)
 			return
 		}
 		e.workers.Add(1)
 		e.mu.Unlock()
-		go func() {
-			defer e.workers.Done()
-			ctx, cancel := e.cfg.Clock.WithTimeout(context.Background(), e.cfg.Timeout)
-			defer cancel()
-			if err := e.handshake(ctx, c, fsapi.UUID{}, 0, false); err != nil {
-				_ = c.Close()
-				return
-			}
-			e.startReader(c)
-			select {
-			case e.accepted <- c:
-			case <-e.done:
-				_ = c.Close()
-			case <-c.done:
-			}
-		}()
+		go e.acceptHandshake(c, src)
+	}
+}
+
+// admitSource reserves a pending-handshake slot for an observed source that
+// an admitted, unrevoked node owns. Any other source is refused before it
+// takes a connection slot; the handshake still checks the claimed identity.
+func (e *Endpoint) admitSource(raw net.Conn) (netip.Addr, bool) {
+	addr, err := observed(raw.RemoteAddr())
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	src := addr.Addr()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	owner, ok := e.cfg.Registry.AdmittedAt(src)
+	if !ok || e.revoked[owner] || e.pendingFrom[src] >= maxPendingPerSource {
+		return netip.Addr{}, false
+	}
+	e.pendingFrom[src]++
+	return src, true
+}
+
+func (e *Endpoint) releaseSource(src netip.Addr) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pendingFrom[src]--; e.pendingFrom[src] <= 0 {
+		delete(e.pendingFrom, src)
+	}
+}
+
+func (e *Endpoint) acceptHandshake(c *Conn, src netip.Addr) {
+	defer e.workers.Done()
+	ctx, cancel := e.cfg.Clock.WithTimeout(context.Background(), e.cfg.Timeout)
+	defer cancel()
+	err := e.handshake(ctx, c, fsapi.UUID{}, 0, false)
+	e.releaseSource(src)
+	if err != nil {
+		_ = c.Close()
+		return
+	}
+	e.startReader(c)
+	select {
+	case e.accepted <- c:
+	case <-e.done:
+		_ = c.Close()
+	case <-c.done:
 	}
 }
 func (e *Endpoint) current(c *Conn) bool {

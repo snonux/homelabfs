@@ -148,8 +148,13 @@ budget, subject to local scheduling. Neither PING nor a
 successful socket write creates a receipt, lease or fencing evidence.
 
 Maximum connections includes pending outgoing dials and all unauthenticated
-accepted sockets. Pending dials have deadlines and are cancelled/drained on
-shutdown. A queue permits at most 1024 messages/operations and 64 MiB; the product
+accepted sockets. An accepted socket whose observed source address no admitted,
+unrevoked node owns (`cluster.Registry.AdmittedAt`) is closed before it takes a
+connection slot, and one source address may hold at most three unauthenticated
+handshakes (one per class) at a time (EM23, SEC07). Decided 2026-12-13 under the
+owner's delegation; the owner may override. These are resource rules only: the
+handshake still checks the claimed node against the observed address. Pending
+dials have deadlines and are cancelled/drained on shutdown. A queue permits at most 1024 messages/operations and 64 MiB; the product
 of configured connections and queued bytes cannot exceed 128 MiB per Endpoint.
 Incoming frame storage is separately bounded by connections × maximum message
 bytes, also at most 128 MiB. Kernel socket buffers, caller-owned frames and future

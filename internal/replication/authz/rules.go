@@ -117,6 +117,9 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Sequencer, Origin)
 	case record.Durable:
 		// The codec binds Stream.Origin to the header sender, checked above.
+		if err := v.installedStream(p.Stream); err != nil {
+			return err
+		}
 		return v.toMemory()
 	case record.ReadRequest:
 		return v.need(Reader, Sequencer)
@@ -155,7 +158,8 @@ func (v view) toMemory() error {
 }
 
 // record decodes one HFSNREC body and checks its history is this cluster's.
-// A fresh record must be created by the sending launch itself.
+// A fresh record must be created by the sending launch itself, on a stream of
+// an installed volume history.
 func (v view) record(f transport.Frame, fresh bool) (record.NormalRecord, error) {
 	r, err := record.DecodeNormal(f.Body)
 	if err != nil {
@@ -164,10 +168,29 @@ func (v view) record(f transport.Frame, fresh bool) (record.NormalRecord, error)
 	if r.Stream.Cluster != v.auth.authority.Cluster {
 		return r, fmt.Errorf("record outside installed authority")
 	}
-	if fresh && r.Creator != v.sender {
+	if !fresh {
+		return r, nil
+	}
+	if r.Creator != v.sender {
 		return r, fmt.Errorf("fresh record not created by the sender")
 	}
-	return r, nil
+	return r, v.installedStream(r.Stream)
+}
+
+// installedStream requires a fresh claim to name exactly one installed volume
+// history (EM23, SEC02): a claimed higher or lower epoch, another generation
+// or configuration, or a foreign volume never passes. Historical forwarding
+// is exempt: it carries earlier histories and proves no freshness.
+func (v view) installedStream(s record.OriginStream) error {
+	if s.Cluster != v.auth.authority.Cluster {
+		return fmt.Errorf("stream outside installed authority")
+	}
+	for _, vol := range v.auth.authority.Volumes {
+		if s.Volume == vol.Volume && s.Generation == vol.Generation && s.Configuration == vol.Configuration && s.Epoch == vol.Epoch {
+			return nil
+		}
+	}
+	return fmt.Errorf("stream history differs from the installed authority")
 }
 
 // data separates historical forwarding (bulk) from fresh live proposals.
