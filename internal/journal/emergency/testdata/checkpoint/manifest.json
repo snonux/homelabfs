@@ -1,0 +1,82 @@
+{
+  "archive21_object": {
+    "bytes": 1085,
+    "sha256": "d3da78376ace030336f89e85299c5d8aa58c3bc7fb0031a481af3c86ad280887"
+  },
+  "archive_object": {
+    "bytes": 516,
+    "sha256": "c4b8c8e6e5280a5211775e636388fbb6929bfc614f1e13ec171c9651bfef7296"
+  },
+  "checkpoint21_object": {
+    "bytes": 968,
+    "sha256": "1d0e26fcd8133a94c382c3b21e5c90420adc4e10d7a656e5d4c8eaa9a0830739"
+  },
+  "checkpoint_object": {
+    "bytes": 788,
+    "sha256": "1f38555f7dc6da00c848237f64307b5a624c011affaa7551c911d58be807f90f"
+  },
+  "data21_marker": {
+    "bytes": 242,
+    "sha256": "5dbc9de48d291f445300ed8ff6bec534cdee0a7d251d44c44b7f36cb09e5e1aa"
+  },
+  "data_marker": {
+    "bytes": 242,
+    "sha256": "82944097a51b3900fc9bddfedae24ee699c97eaa0d30b3cd7be3c8b342232429"
+  },
+  "exit_committed21_object": {
+    "bytes": 1135,
+    "sha256": "4c5dcc601f99a2c8c108ea20648283347e4435755b0ac935d5b3200df97a5c51"
+  },
+  "exit_committed_object": {
+    "bytes": 955,
+    "sha256": "eb8422b073d79ced26665c5754975740119aaf228e180a1514fe132334594f76"
+  },
+  "exit_prepare21_object": {
+    "bytes": 423,
+    "sha256": "5f75d7c1db8d13f87e73cf5d6d31f7dea8130b03f56f95392fb5581aa781ba1a"
+  },
+  "exit_prepare_object": {
+    "bytes": 529,
+    "sha256": "33678bd9a9128bca3fa5b0d8ab4d25e15f88c0f9f45f31cbf8819dd68fbe6da4"
+  },
+  "final_cut_object": {
+    "bytes": 1460,
+    "sha256": "cfd5dbfc5dce3ca33faf656443fe90fc6c2770cbcf9bafbba5d57c79a29e0886"
+  },
+  "journal_marker": {
+    "bytes": 245,
+    "sha256": "187435d43a2adc3ce1f721aac9dc3164340c2b60d12730b7976166ebe09c4198"
+  },
+  "migration21_object": {
+    "bytes": 632,
+    "sha256": "e0bdbf6bc7938a43870f1226cff2ff127bb9c42ac232555793975f58f10e197e"
+  },
+  "migration_object": {
+    "bytes": 553,
+    "sha256": "cb2ce4af3174e3f4f87f069c0b0fdf53fbb57dfff8a9b96d07900371419a7318"
+  },
+  "publication_object": {
+    "bytes": 641,
+    "sha256": "5c1efb10d701e6a1701a4ff790850c3faa035dc9f37c717eee84f33c50eb3844"
+  },
+  "replacement_object": {
+    "bytes": 278,
+    "sha256": "c531b1dfadeedc1051a37ab40326ee7807e7d0567aa904c9b019720d8ac59d85"
+  },
+  "retention21_object": {
+    "bytes": 1598,
+    "sha256": "185be3f49a4e5e4349ec032db728c68e310f5fbd3ec9077d8304347b818cd55c"
+  },
+  "retention_object": {
+    "bytes": 1029,
+    "sha256": "6f4a7cab7a78a9d52466cf23cddeff059cc03d63ccfefeb8808460d22e77347d"
+  },
+  "retrieval_object": {
+    "bytes": 311,
+    "sha256": "4e4ba418aa3d71257e3e7a512cdc04e85a5419d32c8b35659c2251155d9b18ee"
+  },
+  "snapshot_object": {
+    "bytes": 352,
+    "sha256": "394ff811d868be86341d614e6f39a8761e1e04ac7438e7125c0ff0dea73849d2"
+  }
+}

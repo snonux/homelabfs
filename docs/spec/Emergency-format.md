@@ -2220,3 +2220,106 @@ generator are in `testdata/control/`. Every decision below is **decided
 14. **Not here.** Cross-object rules (Control action and scope against its
     Plan, the CAS chain, a Grant against current control, Selection against
     the graph) belong to the registry and graph tasks (EM05, EM11).
+
+## EM06 checkpoint, coverage, archive, exit and migration decisions
+
+Implemented in `internal/journal/emergency` (`checkpoint*.go`, `exit.go`,
+`migration.go`, `format_marker.go`): the shared `CheckpointAcceptance`,
+`PairReceipt`, `Coverage2` and `Obligation` encodings, object kinds 10–20 in
+2.0 and 2.1 (the D-table changes: `History3`, tag-2 checkpoint and final-cut
+authorities, tag-3 exit successors, `ExitPrepare.barred`, encoding-3 normal
+protection, 2.1 MODE_INSTALL in mode 2, minor-1 migration with features 3)
+and the major-2 data/journal `format.json` marker. Fixtures and their
+independent generator are in `testdata/checkpoint/`. Every decision below is
+**decided 2026-12-13 under the owner's delegation; the owner may override.**
+
+1. **Minors.** Every object of kinds 10–20 exists in 2.0 and 2.1 with the
+   EM04 minor-scoped envelope wrappers. A 2.0 checkpoint or final cut takes
+   any 2.0 authority tag; 2.1 takes tag 2 only (D8, D-table).
+2. **Pair receipts.** "Exactly one owner/one peer receipt, sorted by node"
+   means: receipts of exactly two distinct nodes, sorted uniquely by
+   `(node, checkpoint sha256)`, and every checkpoint named by one node is
+   named by the other. One closure is therefore exactly two receipts naming
+   the same kind-10 object (D7); a FinalCut names exactly one checkpoint per
+   closure. Options rejected: exactly two receipts per object (forbids a
+   multi-closure exit, since kind 10 has one closure); receipts with no node
+   rule (allows a third node). Which receipt is the owner is fixed by the
+   exit Plan and checked by the graph.
+3. **Acceptance tags.** The codec already requires the ref tags of the sum:
+   tag 1 accepts with an exact v2 NORMAL frame `(2,1)` (never a v1 `(1,1)`
+   frame, which never accepts a kind-10 object), tag 2 with `(2,2)` frames.
+   Kinds, the E_PROTECT target, identity and verification need the resolved
+   frames: `CheckAcceptance` takes a resolver and reproduces every
+   `acceptance_ok` assert of the 2.0 generator; `CheckRetentionGate`
+   reproduces every `can_retain` assert (historic E coverage keeps tag 2 but
+   normal-mode retention still needs the current pair).
+4. **Literal coverage.** `literal=1` requires exact original frames, so every
+   coverage entry is method 2 (archive). Method 1 (a kind-10 checkpoint) and
+   method 3 (a snapshot, which always binds a kind-10 checkpoint) are
+   checkpoint-based and rejected. `CheckLiteralSource` adds the resolved-object
+   rule: the archive has no checkpoint, no replacement and at least one exact
+   frame segment. Option rejected: accepting a snapshot because its journal
+   dataset holds exact segments; the snapshot's consistency point is still the
+   semantic checkpoint.
+5. **Coverage2.** Method 1/2/3 requires source kind 10/11/12; any other
+   method (including a replica memory receipt) is invalid. Coverage entries
+   of an Obligation name its own replica, their `through` volumes are history
+   volumes, and they sort uniquely by `(method, source kind, source sha256)`.
+   Incarnation absence (barred/offline replica) is a graph fact. Empty
+   coverage is allowed: missing coverage preserves local history and stops
+   writes. Obligation sets sort uniquely by replica.
+6. **Checkpoint.** One authority, one committed and one applied position and
+   one catalog per closure volume; a catalog's home is its volume and its id
+   the checkpoint UUID; roots and payload bases are homed in closure volumes;
+   the visibility names the closure; namespaces sort uniquely with nonzero
+   serials.
+7. **Archive.** Without a checkpoint the archive holds at least one exact
+   frame segment and no semantic replacement; holds are nonempty; exact
+   frames have role 3 and payloads role 2.
+8. **Snapshot.** At least one dataset; holds are nonempty and every dataset
+   hold is listed in `holds`.
+9. **Retrieval.** At least one file, a hold, and `retrieved_bytes` equal to
+   the checked sum of the file lengths, so the counted bytes are the bytes
+   revalidated before retention.
+10. **Replacement.** One source ref per record, index-aligned and in
+    RecordRef set order; each record carries the frame magic of its encoding
+    (`HFSJREC` for encodings 1/2, `HFSNREC` for 3), hashes to its ref's
+    SHA-256 and belongs to a closure volume. This makes "source refs map one
+    to one to those exact bytes" a local check.
+11. **Marker minor.** The major-2 `format.json` minor is the unit's
+    emergency minor: 0 for a 2.0 unit, 1 for a 2.1 unit (as
+    `Migration.target_minor`, D1). Option rejected: minor 0 for both, which
+    would let a 2.0-only store reader open a 2.1 unit. The decoder accepts
+    only the exact canonical bytes (decode, re-encode, compare), so field
+    order, duplicates, unknown fields, whitespace, UUID spelling and the
+    single final LF are all enforced. `CheckMarkerPair` requires the two
+    roles to agree on minor, volume and root.
+12. **Retention.** Locally: at least one primary acceptance (manifest equal
+    to `Retention.checkpoint`) and at most one per volume.
+    `CheckRetentionCheckpoint` adds the resolved-checkpoint rule: exactly one
+    primary entry per closure volume, each naming the checkpoint UUID.
+13. **Publication.** `checkpoint`, `manifest` and the acceptance manifest
+    name the same kind-10 object (`manifest.hfs` is that object), the
+    acceptance and `applied` name the volume, the volume is in the closure,
+    the visibility names the closure, and the two private roots and dataset
+    GUIDs are nonzero and distinct. `CheckPublicationCheckpoint` compares
+    applied and visibility with the resolved checkpoint.
+14. **ExitPrepare.** 2.0 successors are tag 1, 2.1 successors tag 3, sorted
+    uniquely by volume and disjoint from `unavailable`; visibilities sort
+    uniquely by closure; 2.0 has no barred set. That `barred` equals S minus
+    the pair and that one closure's volumes name one authority object need
+    the resolved authority (graph).
+15. **ExitCommitted and FinalCut.** NORMAL_REQUIRED is nonempty, one
+    owner-stream E2 frame per volume, `(2,1)` in 2.0 and `(2,2)` in 2.1 (D7);
+    normal protection is NORMAL, encoding 3 in 2.1. A FinalCut's closures obey
+    the Scope rules and its cut and authorities have one entry per closure
+    volume.
+16. **Migration.** `complete=1`, target major 2 with the object's minor, the
+    fixed features of the minor (1 or 3), at least one preserved predecessor
+    file, a nonempty scope, and readers sorted uniquely by `(component,
+    identity)`, each of the object's minor and features.
+    `CheckMigrationReaders` refuses an inventoried actor that is not attested.
+17. **Not here.** Cross-object and graph rules (sync and durability, pair
+    identity against the exit Plan, all-origin completeness, the journal
+    RETENTION byte equality, kind-14/kind-19 chains) belong to the graph and
+    exit tasks.
