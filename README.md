@@ -25,7 +25,7 @@ R04, R06–R10, D04 and D05 in `internal/recovery/*`, `internal/retention`,
 (RC07–RC22). Simulation only: nothing is wired into fsservice, normalnode or
 the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 
-- **Layer-3 SN01 (2026-12-13):** Simulation.md now defines the R02, R03, R05 and F03 sim step lists, the role-rotation/three-primary/concurrent-cell matrix and the random runner's seed record and minimised history (spec only; suites are SN03/SN05/SN06/SN07, F05 is EM18).
+**Layer-3 SN01 (2026-12-13):** Simulation.md now defines the R02, R03, R05 and F03 sim step lists, the role-rotation/three-primary/concurrent-cell matrix and the random runner's seed record and minimised history (spec only; suites are SN03/SN05/SN06/SN07, F05 is EM18).
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,

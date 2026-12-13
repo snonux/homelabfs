@@ -940,9 +940,12 @@ branches are O's durable choice and M's acceptance. O appends and syncs its
 COMMIT **before** it sends the commit fragment with its durable-coverage
 assertion, and M accepts a COMMIT only with that assertion
 ([Replication protocol](Replication-protocol.md), steps ORIGIN_COMMIT and
-SELECTED); only A's grant frame may be sent before it is durable (G-13). So
+SELECTED). A's own frames (grant, acceptances, selection) are asynchronous:
+A may send, stage, select, publish and reply before they are durable (G-13,
+Replication-protocol.md:279-281; A flushes them before a planned transfer,
+Takeover.md:617-618). So
 "before local sync" means a crash inside O's COMMIT sync (nothing sent yet)
-or a crash of A with its grant frame still in RAM. Covered today: lost
+or a crash of A with its grant, acceptance or selection frames still in RAM. Covered today: lost
 receipts and resend (`trace_uncertain_test.go:143`), a blocked ledger disk at
 A (`:100`), an origin restart that leaves its slot unresolved (`:259`), and
 owner-origin late receipts after B's RAM loss (`trace_owner_test.go:20,123`).
@@ -959,6 +962,7 @@ appends to and overwrites file `f` and renames `f2` over `g` (replacing
 | `a1` | Owner-origin: A crashes inside its own COMMIT sync, before anything reaches B. The crash runs under each `vfs` loss mode (`Lose`, `Keep`, `Tear`). | Crash path (RC13 controller): the slot is committed exactly when A's recovered disk holds the complete COMMIT (`Keep`), else `NO_EFFECT` (RC13 classes by A's durable state). |
 | `a2` | Remote origin O (C, D or E), its grant durably staged: O crashes inside its COMMIT sync, under each loss mode. A stays up. | O's 7r3 restart (`internal/recovery` `Machine`, R19): with a complete durable COMMIT the report and seal carry it and it is adopted; otherwise INSTALLING appends a DECLINE and the slot is `NO_EFFECT`. |
 | `a3` | A crashes with its grant frame still only in RAM (G-13); O has staged the fragment and synced it, and O later commits or not. | Crash path: O's synced fragment is the first durable copy of the grant; boundary class `staged`, `pending` or `result` by O's durable state (RC13 classes). Without O's durable staging the result is `WAITING(origin-grant-not-durable)` (Takeover boundary-class table). |
+| `a4` | Remote origin: O's COMMIT is durable and A (as M) accepted it; A selects and publishes the slot and O replies, while A's ledger disk is blocked so A's acceptance and selection frames stay in RAM (as in `trace_uncertain_test.go:100`); then A crashes. | Crash path, R01 remote variant (RC14): the source is O's durable stream and sealed report, never A's RAM; the slot is committed and the acknowledged reply survives. |
 | `b1` | O's COMMIT is durable; M's acceptance is dropped (`dropFirst` on the acceptance), then M crashes (owner-origin: B; remote: A). | Owner-origin: the head-slot rule (unretained COMMIT); B' retains it. Remote: crash path adopts O's durable COMMIT. |
 | `c1` | The slot publishes; the client reply is dropped; the client retries with the same request identity at the same origin. | The retry returns the first terminal result. |
 | `c2` | Same as `c1`, but the retry goes to a different origin (cross-origin exact retry). | As `c1`. |
@@ -1010,15 +1014,17 @@ treating it as ready; no false progress from old incarnation." The rules are
 (head-slot table and partner replacement profile), the
 [RC02b step scoping](Takeover.md#partner-trigger-step-scoping-rc02b) for the
 `PARTNER` attempt, and the [7r3 reconciliation](Takeover.md#origin-only-and-replica-only-reconciliation)
-for B's node as an origin. Covered today: B's RAM loss with a late receipt
-(`trace_owner_test.go:20,123`), which never restarts B. Missing: B's restart
+for B's node as an origin. Covered today: B's RAM loss, its known restart
+and the refusal of the old receipt once A installs the new incarnation
+(`knownRestartOfB`, `trace_owner_test.go:56-92`, called by the tests at :20
+and :123); that is the refusal step 4 asserts. Missing: the `PARTNER` attempt
 and the backfill to readiness, which needs SN04.
 
 **Classes.** The head slot when B crashes, one per row of the head-slot
 table: `none`, `w-head` (a W slot outstanding), `owner-decline` (A has no durable choice),
 `owner-commit` (durable COMMIT, no CHOICE acceptance), `owner-result`
 (selected, RESULT acceptance missing) and `owner-retained`. Two B'
-variants: `B'=B` (B's new incarnation; the replaced node may be B' only) and
+variants: `B'=B` (B's new incarnation is eligible as B'; M1 excludes only the old launch) and
 `B'=C`. Each class × variant runs with rotation and in the three-primary
 world.
 
@@ -1067,15 +1073,41 @@ state.
 | Step | Action | Assertion |
 | --- | --- | --- |
 | 1 | Run the workload until `Derive` gives C zero lag on every stream. | Oracle PASS. |
-| 2 | Drop every bus link to and from C. C keeps running. | — |
+| 2 | Delivery-only partition (decided, see below): drop every `Bulk`-class message to and from C. C's `Control` and `Live` links stay up, and C issues no client call from here to step 6. C keeps running. | — |
 | 3 | Sustained writes: owner-origin at A and remote at D and E, at least 32 slots. The retention `Queue` limits are sized to hold every frame the run owes C (decided). | Completions never wait on C. `Derive` shows C's lag growing on every stream; `retention.Calculate` keeps every frame owed to C (category replica) and its backpressure rises without dropping a frame and, with that sizing, never reaches `Pause`. Variant `pressure`: smaller limits make backpressure reach `Pause`; admissions then pause with a named cause and no frame is dropped (D05). |
-| 4 | Owner change (decided). `crash`: crash A, restart it recovery-only from its intact disk; the crash path runs with A' = B and B' = A's new launch once its per-frame classification is complete (C is unreachable, so it cannot be B'). `handoff` (only once SN17 exists): a cooperative handoff A→B. | The successor serves. Gate check: the obligations to C that `Derive` returns at A' from durable evidence cover every stream, including old A's stream, with owed tails at least as far as before the change (A's new launch may append recovery frames). |
+| 4 | Owner change (decided). `crash`: crash A, restart it recovery-only from its intact disk; the crash path runs with A' = B and B' = A's new launch once its per-frame classification is complete (C is cut off from delivery and lacks the graph, so it cannot be B'). `handoff` (only once SN17 exists): a cooperative handoff A→B. | C answers the close request over its control link: its origin choice right holds no outstanding grant and its view domain is empty (unmounted), so both close cooperatively (P6). The successor serves. Gate check: the obligations to C that `Derive` returns at A' from durable evidence cover every stream, including old A's stream, with owed tails at least as far as before the change (A's new launch may append recovery frames). |
 | 5 | Sustained writes at A', D and E. | As step 3. |
-| 6 | Heal C's links. Variant `baseline`: before healing, C's copy tree is lost (disposable copy store crashed with `vfs.Tear`). | C receives every owed frame, old A's stream from A's new launch or a verified forwarder. In `baseline`, C installs a verified baseline through D04, then the suffix. |
+| 6 | Heal C's `Bulk` links. Variant `baseline`: before healing, C's copy tree is lost (disposable copy store crashed with `vfs.Tear`). | C receives every owed frame, old A's stream from A's new launch or a verified forwarder. In `baseline`, C installs a verified baseline through D04, then the suffix. |
 | 7 | Run to quiescence. | `Derive` gives C zero lag on every stream; C's copy of every foreign stream equals the external record of that stream byte for byte through its owed tail (C's own stream and trailing checkpoints are not owed); C installed only selected slots with a complete graph. Oracle PASS on the whole trace. |
 
 The CC cell runs steps 3 and 5 with overlapping same-volume calls from A, D
 and E.
+
+**Partition scope (decided 2026-12-13 under the owner's delegation; the owner
+may override).** A crash-path transition needs a close record for every P6
+inventory domain (Takeover.md:2793-2803), including C's origin choice right
+and view domain, and only C's `CLOSED(P)` or a fence attestation closes them
+(Takeover.md:2815-2818); the simtest world marks every domain of a cut node
+`UNKNOWN` (`simtest/fence.go:437-445`). A whole-node partition of C therefore
+blocks step 4 at `WAITING(exclusion)`. Options:
+
+1. **Delivery-only partition** (chosen). The bus already keys links by
+   (from, to, class) (`simtest/bus.go:93`). Historical forwarding and
+   catch-up travel only on `Bulk` (Transport.md:224, Replication-protocol.md:707);
+   slot traffic uses `Live` and `Control` (`simtest/origin.go:143,157`). This
+   is the row's "disconnect async replica" for the async role while C's
+   authority path stays answerable. SN05 puts its delivery traffic on `Bulk`
+   and gives the close round (harness glue today, `CloseRound`) a per-class
+   cut, so a delivery-only partition does not set the node's `cut` flag.
+2. **Fence C**, then restart it. Rejected as the main variant: C's return is
+   then a 7r3 restart, not the row's reconnect.
+3. **Change owner only after the heal.** Rejected: it no longer tests an
+   owner change *through* the disconnection.
+
+Variant `full` keeps the whole-node partition as a negative-progress check:
+step 4 must stay `WAITING(exclusion)` naming C's domains, with no write lost
+and A's crash path not opening; after step 6 heals every link, C answers the
+close and the run continues with steps 4–7.
 
 Negative histories (each must be refuted):
 
@@ -1132,7 +1164,8 @@ Negative histories (each must be refuted):
 - **ack-on-authority:** in step 7 A replies success to an owner-origin write
   without B's acceptance. The no-early-success check flags it.
 
-Open question (not decided here): whether a node's P7 gate also stops its
+Open question, owned by the Takeover P7 text (SN06 raises it there if its
+implementation needs a choice): whether a node's P7 gate also stops its
 acceptances as M, or only its frontend admissions and completions. The F03
 cells assert only the outcomes above, which hold either way.
 
@@ -1187,8 +1220,9 @@ lost (eventual progress, Integration-tests.md:31). `BLOCKED`: the world waits wi
 time only, binary data in base64. Fields: `format`, `runner` (the source
 commit), `seed`, `streams` (the labelled seeds), `layout` (drawn from the `layout` stream unless given on the command line, and recorded either way), `bounds`,
 `families` (the invariants checked), `plan` (the generated plan), `faults`
-(an ordered list of step index, kind, target node, link or client, and
-parameters), `verdict`, `reason`, `checks` (each flagged check with its
+(an ordered list of entries, each with the event key it fires on (bus label
+with its per-link ordinal, call recorder ID, or named failpoint), the kind,
+the target node, link or client, and parameters; never a step index), `verdict`, `reason`, `checks` (each flagged check with its
 machine and message), `oracle` (verdict and states explored), `overlap`, and
 `trace` (file name and SHA-256 of the encoded `ConcurrentTrace`), `epochs` (each closure's authority, promise and grant counters at every transition) and `decisions` (each recovery attempt with its trigger, selected cut digest, wait reasons and final phase), as Integration-tests.md:31 asks. Running the
 runner again from a record's `seed`, `layout` and `bounds` at the same
@@ -1204,7 +1238,13 @@ with the stage-1 schedule held fixed (the oracle requires unchanged fault
 evidence across reproductions), `MinimizeConcurrentTrace` with a
 fresh-execution callback removes calls and reads, keeping a reduction only
 on an oracle `FAIL` (`sim/concurrent_history.go:243`, at most 128 attempts).
-A failure from a named check or a stuck world gets stage 1 only. Offline deletion of writes is never used (see the
+A failure from a named check or a stuck world gets stage 1 only. Because
+`MinimizeConcurrentTrace` accepts a reproduction only when its `Faults` are
+equal (`sim/concurrent_probe.go:237`), the runner writes each fault into the
+`ConcurrentTrace` with `Kind` and `Detail` taken from the fault's kind and
+event key and `At` set to the fault's index in the schedule, not to a virtual
+time or call ordinal; stage 2 never removes a call or read that a fault's
+event key names. Offline deletion of writes is never used (see the
 [oracle section](#concurrent-all-origin-observation-oracle-iz3)). The
 artefact `minimized-<seed>.json` holds format `homelabfs.sim-faults-min/1`,
 the SHA-256 of the original seed record, the reduced schedule, the reduced
@@ -1220,7 +1260,7 @@ deleted on failure.
 
 | Integration row | Required result (summary) | Sim steps |
 | --- | --- | --- |
-| R02 | Never report premature success; resolve uncertain operations consistently without duplicate append or rename. | R02 step 3 (no early success) in classes `a1`–`b1`; step 4 (consistent resolution, exactly once); step 5 in `c1`–`c4` (same result, no duplicate append or rename); the early-success, accept-without-assertion, duplicate-append, duplicate-rename and rollback-assumed negatives; the CC cell for overlapping calls. |
+| R02 | Never report premature success; resolve uncertain operations consistently without duplicate append or rename. | R02 step 3 (no early success) in classes `a1`–`b1`, and `a4` (an acknowledged reply survives A's RAM-only selection); step 4 (consistent resolution, exactly once); step 5 in `c1`–`c4` (same result, no duplicate append or rename); the early-success, accept-without-assertion, duplicate-append, duplicate-rename and rollback-assumed negatives; the CC cell for overlapping calls. |
 | R03 | Partner rejoins recovering; owner backfills before treating it as ready; no false progress from the old incarnation. | R03 step 3 (B's node `RECOVERING`, head-slot gate), 4 (old receipts refused), 5–6 (backfill before ready, install), plus the old-incarnation-progress, ready-before-backfill and missing-as-absent negatives. |
 | R05 | New owner retains delivery obligations; every required change arrives after reconnect or valid baseline recovery. | R05 steps 3 and 5 (writes do not wait, retention keeps owed frames), 4 (obligations re-derived at A'), 6–7 (convergence, `baseline` variant, comparison with the external record), plus the dropped-obligation, release-owed and install-from-ram negatives. |
 | F03 | Authority and data readiness enforced independently. | F03 steps 3–6 (etcd-only: gated despite healthy links, a working bus closes no mounted domain, fence before opening), 7–8 (replication-only: no write despite healthy authority, an allocation is no close), the B and C roles, plus the ready-on-links, cooperative-mounted-close, activate-on-etcd and ack-on-authority negatives. |
