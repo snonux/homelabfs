@@ -117,4 +117,41 @@ ZFS keys must be available independently of HomelabFS and its workload volumes s
 | SEC09 | ZFS key absent; restore encrypted snapshot/backup using offline keys | No fallback plaintext volume; restore succeeds only with correct keys and recovery procedure |
 | SEC10 | Alternate IPv6 path, duplicate UUID, credential replay after snapshot restore | Same admission/generation rules enforced; no alternate-path authorization bypass |
 
+### SEC coverage map (EM22)
+
+Each SEC row splits into a part that local or simulated tests can prove and a
+part that only the real f3s topology can prove. "Existing" names tests on
+`main` that cover a part today; "Planned" names the pre-zq3 task that adds the
+missing local or sim part; "f3s only" is left for the post-zq3 security wiring
+(EW4) and must not be claimed from local tests. EM23 updates this table.
+
+| ID | Existing local tests (part covered) | Planned sim/local test | f3s only |
+|---|---|---|---|
+| SEC01 | `transport`: `TestPinnedListenerNeverFallsBack`, `TestObservedHostAndClaimMismatch`; `cluster`: `TestRegistryDefaultDeny`, `TestRegistryRejectsInvalidSnapshots` (exact numeric addresses, no unspecified/mapped/zone) | EM23: dual-family per-node address mapping, observed address must match the claimed node | WireGuard AllowedIPs, LAN/public/VM/gateway/roaming-peer reachability |
+| SEC02 | `transport`: `TestHandshakeMismatches`, `TestStaleEnvelopeRejected`, `TestIncarnationChangeRequiresExplicitExpectation`; `authz`: `TestStaleIncarnationReceiptRejected`, `TestDeclaredRolesLimitTraffic`, `TestDefaultDenyAndCapability` (foreign cluster) | EM23: claimed UUID/cluster/role/epoch mismatch table in `authz/sec_test.go` | none |
+| SEC03 | `transport`: `TestPinnedListenerNeverFallsBack` (no fallback bind), `TestObservedHostAndClaimMismatch` | EM23: forwarded source claiming another node's UUID on loopback | WireGuard loss, route changes, cleartext fallback on the real interfaces |
+| SEC04 | `transport`: `TestRevocationClosesAllClassesAndRegistryReplacement`, `TestControlClosureDropsDataAndReconnectsFresh`, `TestRevocationDuringAuthorizationFailsClosed`, `TestRevokeCancelsPendingDial`; `authz`: `TestReadinessNeverImported`, `TestDefaultDenyAndCapability` (Install drops bindings) | EM23: revoke and credential rotation with in-flight work, resume with deduplication | WireGuard key rotation by FreeBSD tooling |
+| SEC05 | `coord`: `TestMemoryContract` and `TestZeroClientAndPolicy` (`Policy.CheckRecovery` grants transfer scope only) | EM13: barred peer with valid registry entry refused, sessions closed; EM15: `SEC05*` sims, recovery-only peer never serves or ACKs | lab E03 under EW1 |
+| SEC06 | `admin`: `TestSocketKernelCredentialsAndReadControlSeparation`, `TestCallProcessRefusesSameUIDWrongProcessBeforeStatus`, `TestStatusAuthorizationDeniesBeforeObservation`, `TestSocketPreservesExistingPathsAndRejectsPermissions` | EM24: privilege-level policy cannot widen beyond listed principals; recovery dispatch stays denied | guest/9p traversal on the f3s bridge (outside this map) |
+| SEC07 | `transport`: `TestCodecRoundtripAndPreallocationBound`, `FuzzFrameDecoder`, `TestQueuedWriterCapacityAndRevocation`, `TestPendingDialCapacityAndShutdown`, `TestStalledControlHandoffCannotHideDisconnect`, `TestNegotiatesLowerFiniteLimits` | EM23: unauthenticated connection flood fairness, stalled bulk not starving control, oversized/malformed frame fuzz | none |
+| SEC08 | `coord`: `TestEtcdTLSAndRBAC` (embedded etcd, expired client certificate, RBAC write denial) | none | the dedicated f3s etcd service and its certificates |
+| SEC09 | none | none (no HomelabFS code manages ZFS keys) | absent ZFS key, encrypted snapshot/backup restore with offline keys |
+| SEC10 | `cluster`: `TestRegistryRejectsInvalidSnapshots` (duplicate node, shared or repeated address); `transport`: `TestRevocationClosesAllClassesAndRegistryReplacement` (older registry refused) | EM23: alternate IPv6 path, duplicate UUID across nodes, registry rollback replay | IPv6 paths through the real WireGuard mesh; credential replay after a ZFS snapshot restore |
+
+### Security events (EM22)
+
+`internal/secevent` implements the bounded event of "Log security events
+without logging file contents or credentials" above. An event holds only a
+typed reason, cluster, peer, peer incarnation, volume (zero when the layer does
+not know it), frame kind and direction; it has no string or byte-slice field,
+so it cannot hold frame bodies, file contents, error text or credentials. The
+`Sink` is a fixed-size ring with a per-interval budget (`Burst` per
+`Interval`); suppressed events are counted per reason, not stored.
+`transport.Config.SecurityEvents` and `authz.Authorizer.SetEventHook` are
+optional hooks, nil by default, called outside the producer's lock; they see
+each stream denial and refused negotiation and never change a decision. No
+daemon installs a sink yet (EW4). Decided 2026-12-13 under the owner's
+delegation; the owner may override: events omit the denial's error text, since
+error strings are not bounded by type and may grow to name contents later.
+
 These complement the [recovery integration tests](Integration-tests.md). Validate security assumptions on the actual f3s topology before treating WireGuard source addresses as trusted node identities.

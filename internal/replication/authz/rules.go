@@ -5,6 +5,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/secevent"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -22,6 +23,14 @@ type view struct {
 // other than its node's installed expected incarnation, unbound sessions, and anything other than SessionManifest,
 // SessionReady and historical forwarding before both READYs.
 func (a *Authorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	err := a.check(peer, f, d)
+	if err != nil {
+		a.emit(secevent.AuthzFrameDenied, peer, f.Kind, d)
+	}
+	return err
+}
+
+func (a *Authorizer) check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
 	v, err := a.snapshot(peer, f, d)
 	if err != nil {
 		return err

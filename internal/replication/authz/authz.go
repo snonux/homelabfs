@@ -14,8 +14,9 @@
 // Each session binds both live incarnations at negotiation. Readiness belongs to
 // exactly one session and is never carried to a successor. Without installed
 // authority, everything is denied. Check is bounded, nonblocking and side-effect
-// free; state changes only through Install, ExpectIncarnation, Negotiate,
-// Declare, MarkReady and Drop.
+// free apart from the optional security-event hook (EM22, SetEventHook), which
+// sees each denial and never changes a decision; state changes only through
+// Install, ExpectIncarnation, Negotiate, Declare, MarkReady and Drop.
 package authz
 
 import (
@@ -27,6 +28,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/secevent"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -70,6 +72,8 @@ type Authorizer struct {
 	expected map[fsapi.UUID]fsapi.UUID
 	// floor is the durable promise floor (RC07), or nil before RC07 wiring.
 	floor PromiseFloor
+	// events receives one bounded event per denial; nil discards them.
+	events secevent.Hook
 }
 
 var _ interface {
@@ -233,11 +237,41 @@ func (a *Authorizer) Advertise() ([]byte, error) {
 	return transport.EncodeNormalCapability(runtimeCapability)
 }
 
+// SetEventHook installs the optional security-event hook (EM22). Nil, the
+// default, discards events. The hook is called outside the Authorizer lock.
+func (a *Authorizer) SetEventHook(h secevent.Hook) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.events = h
+}
+
+// emit reports one denial. Events carry the peer's own cluster claim and, when
+// the installed authority covers exactly one volume, that volume; never frame
+// contents or error text.
+func (a *Authorizer) emit(r secevent.Reason, peer cluster.Identity, k transport.Kind, d transport.Direction) {
+	a.mu.Lock()
+	h := a.events
+	var volume fsapi.UUID
+	if a.auth != nil && len(a.auth.authority.Volumes) == 1 {
+		volume = a.auth.authority.Volumes[0].Volume
+	}
+	a.mu.Unlock()
+	h.Emit(secevent.Event{Reason: r, Cluster: peer.Cluster, Peer: peer.Node, PeerIncarnation: peer.Incarnation, Volume: volume, Kind: uint16(k), Direction: uint8(d)})
+}
+
 // Negotiate requires the exact runtime descriptor and binds session to both
 // live incarnations. Only the installed expected incarnation may negotiate; a
 // late or unknown lifetime is refused and changes nothing. Any earlier session
 // of the same node is dropped, so readiness is never imported.
 func (a *Authorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
+	err := a.negotiate(peer, session, descriptor)
+	if err != nil {
+		a.emit(secevent.AuthzNegotiationRefused, peer, 0, 0)
+	}
+	return err
+}
+
+func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
 	want, err := transport.EncodeNormalCapability(runtimeCapability)
 	if err != nil {
 		return err
