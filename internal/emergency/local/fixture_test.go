@@ -321,7 +321,7 @@ func (f *faultFS) crash() {
 	f.mu.Lock()
 	f.failAt, f.failErr = 0, nil
 	f.mu.Unlock()
-	f.Simulator.Crash()
+	f.Crash()
 }
 
 // arm makes the n-th counted operation from now fail with err.
