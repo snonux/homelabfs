@@ -4,7 +4,7 @@
 
 ## Mandatory approval boundary
 
-**Neither Stage 1 integration tests nor Stage 2 live smoke tests may start without Paul's explicit approval for that run.** Documentation changes, commits, package publication, deployment completion, CI success, and an earlier approved run do not authorize another test run. This applies to future automated executions; the completed PoCs remain historical evidence.
+**Since 2026-12-13, Stage 1 integration tests and Stage 2 live smoke tests need no per-run approval.** Paul's standing approval covers them ("you never ever need my GOs and approvals to start on the tasks"; see [AGENTS.md](../AGENTS.md)). The hard limits in AGENTS.md still apply: disposable lab and canary volumes only, reviewed fills only, never force-kill Rocky, never run the three guests alongside Rocky. Until 2026-12-13 each run needed Paul's explicit approval, and the earlier records reflect that rule.
 
 Each stage has its own approval. Finishing integration tests does not authorize deployment or live smoke tests automatically. Deployment itself follows a separately authorized canary installation plan. Current scope is synthetic data in disposable lab/canary volumes; no production workload migration or NFS retirement is included. Disruptive deployment profiles use isolated test infrastructure, while live shared-host smoke remains non-disruptive.
 

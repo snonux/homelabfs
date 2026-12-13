@@ -20,13 +20,30 @@ Before working on the lab, read `docs/Lab-operations.md` and
   native three-guest tests or add 9p to the native integration matrix.
 - Inspect actual VM state; recorded state is historical. Never run the three
   guests alongside the 12 GiB Rocky VM on this approximately 16 GiB host.
-- Routine bounded verification batches are covered by the user's standing
-  approval of 2026-11-02: "approve all verification batches automatically from
-  now on". Do not ask again for routine verification. Critical or dangerous
-  operations, including disruptive VM lifecycle windows, still need explicit
-  approval; a `--approved-run` flag alone grants no authority for those actions.
+- **No GOs or approvals needed.** Paul's standing approval of 2026-12-13: "you
+  never ever need my GOs and approvals to start on the tasks". It replaces the
+  earlier per-run "typed GO" process. Agents do not ask before:
+  - starting or finishing any task;
+  - running a lab run (zq3 and the other lab suites) once its fill has passed
+    review;
+  - opening disruptive lab VM windows;
+  - cleanly rebooting Rocky onto a new stock kernel (a dnf kernel split);
+  - copying the operator key.
+
+  Record each such decision on the task and report what was done. "Needs
+  Paul's approval" or "needs human" wording left in older task text and
+  annotations is history, not a gate. The standing approval does not lift the
+  hard rules in this file. Those rules are limits, not approvals, and stay
+  binding:
+  - no production data, PVs, consumers or NFS;
+  - never force-kill Rocky;
+  - never run the three guests with Rocky;
+  - never touch the received sink or iormesh resources;
+  - never read release tokens or key material;
+  - preserve failed resources;
+  - run only reviewed fills.
 - Existing preparation is complete: do not rerun the creation script or
-  overwrite VM disks. Use scripts under `tools/lab/` for approved operations.
+  overwrite VM disks. Use scripts under `tools/lab/` for lab operations.
 - Pin guest SSH host keys using `docs/lab/f3-known_hosts`; access via f3.
 - Keep tests bounded to disposable run-owned directories. Collect evidence,
   unmount normally, and preserve failed resources for inspection. Never
