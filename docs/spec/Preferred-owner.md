@@ -1,6 +1,8 @@
 # Periodic preferred ownership and cooperative handoff
 
-Status: `kz3` specification, 2026-10-31. **Unimplemented.** The separate
+Status: `kz3` specification, 2026-10-31. **Not wired:** counters, policy,
+export/import and the handoff controller exist as Go and sim code only (SN15,
+SN16 and SN17 addenda). The separate
 [bounded model](../../spec/tla/PreferredOwner-results.md) has its own finite
 scope. The [9p credential/trust design](../lab/Retained-9p-authorization.md) was
 selected separately on 2026-10-31. This specification provides no kernel cache
@@ -591,3 +593,83 @@ owner may override.*
   frontier. Without a kind-21 codec, an injected `AcceptanceSource` decodes
   the frame and reports that frontier; the verifier checks the frame hash
   against the evidence bytes.
+
+### Handoff controller and sim (SN17 addendum)
+
+Status: Go and sim only, task SN17 (915), 2026-12-13, pre-zq3. This
+supersedes the SN14 and SN16 notes that no attempt store or controller
+exists, for the pieces below only; the kind-20/21 codecs, the transfer
+chunks and all runtime wiring are still absent. Each choice here is
+*decided 2026-12-13 under the owner's delegation; the owner may override.*
+
+- `internal/placement/handoff` is the five-phase controller in the
+  `recovery/transition` pattern: the `HFSNPLA` attempt log above (record,
+  header and round codec, exclusive-create files, hash chain, fail-closed
+  load), an INTENT synced before each phase's effect, the identical
+  `(attempt, phase)` request on every resend, COMPLETE only from stored and
+  verified evidence, and re-verification of every completed phase after a
+  restart (a body that is missing or no longer verifies is QUARANTINED in
+  memory; no HOLD is written for a completed phase). The log rules of
+  "Control-root attempt record" are enforced at load and before each append.
+  The body carries `Closure` after `Cluster` exactly as specified: a log is
+  created for one `(attempt, closure)` and every record carries both; load
+  takes the expected closure and fails closed on any record naming another
+  cluster, closure or attempt (review round 1 of 915).
+- **Some holds are re-derived, not replayed.** As in `recovery/transition`,
+  the QUARANTINED state of a completed phase whose evidence no longer
+  verifies, and the NEEDS_OPERATOR(step-log-full) state of a full log, live
+  in memory only; after a restart the controller reaches them again from the
+  evidence or the record count. HOLD records an action caused (any `Hold`,
+  including `crash-recovery:<cause>`) are on disk and replayed.
+  There are 20 controller failpoints (`<phase>.{before-intent,
+  after-intent,after-effect,after-complete}`).
+- **Evidence.** A phase action returns the exact bodies; the controller
+  writes each as `evidence/<hex>.bin` (synced) before the COMPLETE that names
+  it, and passes the distinct bodies to `Verify` in SHA-256 order both on
+  the first verification and on every re-verification.
+- **Reservation (the SN14 open question).** The handoff reuses the RC02/RC10
+  closure reservation unchanged, with trigger `SEQUENCER`
+  (`handoff.ReserveTrigger`): reserve serializes the whole closure against
+  its exact predecessor grant revisions and allocates the higher epoch and
+  term; activate writes the successor grant (owner A') and the
+  activations. `ReserveClosure` and `ActivateClosure` read before writing
+  and resolve a lost reply by reading again. The reservation is taken before
+  the ATTEMPT record, whose header binds the SHA-256 of the exact etcd value
+  (its JSON encoding) and its revision; a crash between the two leaves only a
+  reservation, nothing was gated, and the next attempt names it in
+  `Supersedes`. Adding a placement trigger and `Target`/`TargetPartner` to
+  the etcd value is left to a task that owns `internal/coord`; until then the
+  old-A control-root check stays the only transfer authorization.
+- **Close.** Phase 2 uses the RC08 close machine with `handoff.NoFence`, a
+  verifier that refuses every attestation: only cooperative CLOSED(P)
+  replies close the old domains, so a handoff stops no VM and revokes no
+  healthy origin. `CooperativeClose` refuses an incomplete or fenced set. A
+  mounted view domain cannot close cooperatively before G-08, so a closure
+  with a mounted cache cannot hand off yet.
+- **Lost transfer.** An action answers `Lost` (a failed or missing transfer,
+  lost holder continuity, an unknown source) from phase 2 on. The controller
+  writes one HOLD with `Hold` WAITING and reason `crash-recovery:<cause>`,
+  never retries the phase, never runs a later phase, refuses CANCELED, and
+  `ReopenAllowed` answers `ErrFallThrough`. Only `Supersede` with the
+  crash-recovery transition's ordinal-1 record hash ends it. `Lost` in
+  phase 1 is an action defect: nothing was closed, so the attempt cancels.
+- **Cooldown.** The record body has no time field. The controller time of
+  the CANCELED, SUPERSEDED or FINISHED record is kept by the caller as the
+  policy's `AttemptEnded`; persisting it restart-safely is part of wiring.
+- **Sim** (`internal/replication/simtest/trace_handoff_test.go`): A -> C
+  with W = D (outside R) writing in every phase. The SN15 policy proposes C
+  over three rounds and reports W as placement-constrained; the real coord
+  reservation and activation, the real close machine and old A's real
+  `ExportTransfer` (which refuses BUSY until admission is gated) run under
+  the controller. W's durable but unselected COMMIT is carried as the single
+  claim and resolved by A' with its original O and result before the gated
+  calls; old A then writes as an ordinary origin, and a same-ID retry attaches
+  to the transferred result. `CheckConcurrentHistory` passes on 8 seeds
+  without a crash, at every controller failpoint × 8 seeds (one restart,
+  one reservation, one activation, one reopening, no broker stop, an
+  unchanged registry), and for an interrupted transfer that loses old A's
+  RAM (never reopens, across a restart). The oracle refutes the
+  stale-frontier and interrupted-reopen histories (PreferredOwner
+  `NegativeFrontier` and `NegativeContinuity`). Glue: the gate is harness
+  admission, A''s import and the kind-21 acceptances are recorded digests,
+  and A' serves through the harness view, as in the fence sims.
