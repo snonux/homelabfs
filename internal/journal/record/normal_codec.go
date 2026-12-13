@@ -20,7 +20,7 @@ type normalHeader struct {
 
 // EncodeNormal returns complete, owned, canonical normal creator bytes: 3.0,
 // 3.1 for the lifetime and transition kinds, or 3.2 for the RC05
-// release/policy kinds.
+// release/policy kinds and the RC04 loss recovery kind 19.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -246,6 +246,8 @@ func normalPayload(kind uint16) any {
 		return LifetimeReport{}
 	case NormalLifetimeSealKind:
 		return LifetimeSeal{}
+	case NormalLossRecoveryKind:
+		return NormalLossRecovery{}
 	case NormalSourceReleaseKind:
 		return SourceRelease{}
 	case NormalReplicaPolicyKind:
@@ -300,6 +302,8 @@ func normalRecordContext(r NormalRecord) error {
 		return retentionContext(r)
 	case ForwardedReport, TransitionManifest:
 		return transitionContext(r)
+	case NormalLossRecovery:
+		return lossContext(r, p)
 	case OriginOpen:
 		if p.Previous == nil && r.Sequence != 1 {
 			return failure("normal initial OPEN sequence")

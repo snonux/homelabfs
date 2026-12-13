@@ -370,6 +370,13 @@ func sortKey(value any) ([]byte, error) {
 		return marshal(v.Category)
 	case StreamStart:
 		return marshal(v.Stream)
+	case LossSuffix:
+		return marshal(v.Stream)
+	case PreservedCopy:
+		return marshal(struct {
+			Holder Launch
+			Stream OriginStream
+		}{v.Holder, v.Stream})
 	case SourceCoverage:
 		return marshal(struct {
 			Stream OriginStream

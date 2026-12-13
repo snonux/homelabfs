@@ -133,9 +133,9 @@ func TestTransitionKindNumbersAndEnvelope(t *testing.T) {
 	if _, err := marshal(ref); err == nil {
 		t.Fatal("reference named the reserved kind 16")
 	}
-	ref.Kind = 19
+	ref.Kind = 20
 	if _, err := marshal(ref); err == nil {
-		t.Fatal("reference named an undefined kind 19")
+		t.Fatal("reference named an undefined kind 20")
 	}
 }
 
