@@ -1,0 +1,46 @@
+{
+  "control_object": {
+    "bytes": 505,
+    "sha256": "0a1eeac49485d26e804a4f84f429990d6985c44f670c9311c5b37cc6c4f8e18f"
+  },
+  "control_pointer": {
+    "bytes": 50,
+    "sha256": "70b645d58f320ad4b4757d1cf8a2ca1692b812353c68e34cf79cf44bf76da1bd"
+  },
+  "frontier_object": {
+    "bytes": 276,
+    "sha256": "4cdbdd12993cdcb4e7373011c787d41f214d1913181e9c7c393c16b01a10bd77"
+  },
+  "frontier_signing_input": {
+    "bytes": 223,
+    "sha256": "34b558c0b56bf67978b97763c3a97890fb56ddebd7f41ce1f572cfa0cb3e203d"
+  },
+  "grant_object": {
+    "bytes": 459,
+    "sha256": "0a4119bb9faf5bb8623b3a1e26054c31a47ada79dfe1246ed479a3729ce214fe"
+  },
+  "launch_evidence_object": {
+    "bytes": 445,
+    "sha256": "6dc92a111046e32b901c215c09bb889b8403625905b6456ff60c31ab67f3872c"
+  },
+  "loss_identity_object": {
+    "bytes": 427,
+    "sha256": "6a4b409a0e40d5b300f50dfda8841b2b814308042b2b112957c23d31f7ab2c6a"
+  },
+  "plan21_object": {
+    "bytes": 2474,
+    "sha256": "44ce8cb6c29dbac1ebf7f78cdd98553c64de7e7c642d87cf02b1f60cbce85880"
+  },
+  "plan_object": {
+    "bytes": 1816,
+    "sha256": "ca6b71c9f95e8ec4b31a7dba20e4a2eec62dffb7848ec6d6e879c8cd6a1a165d"
+  },
+  "revocation_object": {
+    "bytes": 319,
+    "sha256": "0194dcf49826652be5e9798b236263160c4d961899f6e48a54e8204735036d09"
+  },
+  "selection_object": {
+    "bytes": 421,
+    "sha256": "23cb14b6d209f0e0d3374939ee5d7f5b5e03fe0114f642487ddd07d45cdc6b89"
+  }
+}

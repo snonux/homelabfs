@@ -43,6 +43,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **SN16 (task 815, 2026-12-13, pre-zq3, Go only):** `internal/replication/sequencer` exports old A's RAM view (cut K, issued frontier, claim and result tables, holders) and imports it at A' after checking the kind-20 and E6 transfer-image rules; `memory.PlacementVerifier` releases old A's RAM only after the target's durable kind-21 owned acceptance. No codec, controller or wiring.
 - **SN20 (2026-12-13):** spec only, unimplemented. Transaction byte layouts are normal3 kinds 40–53 (54 reserved for anchor retirement, which stays fail-closed), with phase rules and a TLA mapping in `docs/spec/Transactions.md`, public 1.1 cross-volume claims, and a new all-origin engine package; legacy `internal/transactions` is unchanged.
 - **Emergency split EM03 (2026-12-13, pre-zq3):** `internal/journal/emergency` adds tagged `RecordRef`/`AuthorityRef`/`RequestID2` (2.0 and 2.1 normal3 forms), EmergencyAuthority (kind 1), successor descriptors and the pre-path `MayRegister`/`RouteIdentity` predicates; 2.1 vectors committed. Codec only, nothing wired.
+- **Emergency split EM04 (2026-12-13, pre-zq3):** `internal/journal/emergency` adds the control objects Plan (with the D9 `loss_hold` observation), Selection, Control, Grant, LossIdentity, LaunchEvidence (production verifier refuses), Revocation and RegistryFrontier in 2.0/2.1, plus the 50-byte `HFS2PTR` pointer, with goldens and fuzz. Codec only, nothing wired.
 
 **Implemented and under test**
 
