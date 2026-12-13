@@ -244,6 +244,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
   the lab. Paul's GO decides five questions, listed in the filled plan.
   **zq3-r32 did not run; zq3-r33 replaces it (filled 2026-12-13; fresh review round 1: GO-READY, [review](docs/lab/results/20261213-zq3-r33-filled-plan/REVIEW-zq3-r33-fill.md))**
   ([filled plan](docs/lab/results/20261213-zq3-r33-filled-plan/README.md)): dnf #79 put Rocky on the new stock kernel 741.34.1, Paul approved a reboot, and r33 re-pins what the reboot changed (kernel plan, argv record, `session.sh`, N1 gate, stage tarballs). It reuses the r32 candidate `349e7ec8…` as built and has a new volume; Paul's GO of 2026-12-13 18:07Z answered the five questions yes, and it applies once a fresh review passes and he confirms it for r33.
+  **[zq3-r33](docs/lab/results/20261213-zq3-r33/README.md) ran on 2026-12-13 (19:36–20:06Z), the first run in live family mode (`LiveFamilies` 92): T1 passed, was correlated and released; T2 `sync` ended `dispatching-uncertain` when the controller's SSH session to the guest timed out (R33-1: keepalive 3 s × 1; no guest block line, no fence, no failed probe, no open claim), so T3–T11 and T8 did not run; T5 stays deferred.** Tick rate 1.0000; Rocky down 19 min 05 s and back on stock 741.34.1 (PID 18064, boot `209010c8…`); zq3 acceptance is not complete.
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
 - **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 
@@ -264,9 +265,11 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3). Implemented so far: the two 3.1 kinds `LifetimeReport`/`LifetimeSeal` (9z4/R02b), and the read-only stream inspection, torn-tail classification, sealed torn-evidence release and `HFSNEXA` exclusion-attestation codec (4z4/R18). The restart runtime (`EXCLUDING`…`SERVING`) is not implemented.
 - **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
-  in zq3-r30); T6 last ran in zq3-r28, where it blocked (R28-1); T5
-  needs re-planning. Before the next run: a new candidate (by4 and cy4)
-  and a new fill.
+  in zq3-r30) nor on the r32 candidate in zq3-r33 (T1 passed, T2
+  dispatching-uncertain on R33-1); T6 last ran in zq3-r28, where it
+  blocked (R28-1); T5 needs re-planning. Before the next run: a decision
+  on R33-1 (T2's guest log and the controller's guest SSH keepalive) and
+  a new fill.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
