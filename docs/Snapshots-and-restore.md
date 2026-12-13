@@ -107,11 +107,13 @@ evidence, or establish a verified disjoint fresh identity namespace; uncertain o
 IDs cannot execute as fresh requests. A new generation alone supplies no such
 proof and never rewrites an old COMMIT as ABORT. If exclusion or identity safety
 cannot be established, keep activation unavailable. An intentional
-whole-closure rollback to a recovery set reuses the RC17
-[accept-loss machine](spec/Takeover.md#accept-loss-command) unchanged, with
-the set's closure checkpoint as its cut and kind 19 as its record; there is
-no separate rollback machine (decided 2026-12-13 under the owner's
-delegation; the owner may override).
+whole-closure rollback to a recovery set first stops the closure and
+positively excludes every former launch. The evidence report then offers
+`RESTORE_BASELINE` for the validated set, and a rollback plan whose cut is the
+set's checkpoint runs the RC17 steps `L1`–`L7`, writing kind 19. RC17 gains a
+second preview entry point; there is no separate rollback machine
+([rollback through RESTORE_BASELINE](spec/Backup-policy.md#rollback-through-restore_baseline),
+decided 2026-12-13 under the owner's delegation; the owner may override).
 
 Local snapshots do not survive loss of their pool. Off-host copies must verify
 the complete selected recovery set, transfer completion and retention/hold ownership;

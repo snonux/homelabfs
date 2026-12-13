@@ -481,7 +481,10 @@ Validation refuses the whole allowlist when:
 
 - `(node, dataset)` or `dataset_guid` repeats;
 - a name is outside the run's typed tree `POOL/ROLE/hfs-run-K/`, where ROLE
-  matches the entry's role (a `volume-parent` uses the `data` tree);
+  matches the entry's role (a `volume-parent` uses the `data` tree, so its
+  journal child sits under `POOL/data/...`; this is an explicit exception to
+  the journal typed tree and is unused today, because canaries have no
+  `volume-parent`);
 - a name is a pool root, contains `zrepl_`, or lies below the f2 received
   sink;
 - `recursive` or `children` disagree with `role`, or `volume` is missing or
@@ -539,9 +542,9 @@ RAM, because a restart never resumes a gate.
 | Step | Phase | Action | Durable |
 | --- | --- | --- | --- |
 | `B0` | `REQUESTED` | Validate. Write kind 24 phase `REQUESTED` on A's stream, synchronous with B, before any effect. | yes |
-| `B1` | `GATED` | Stop new mutation and transaction admission for every origin of the closure, as the `I6` quiesce does. Drain admitted work to published or rejected. Make sure client and guest caches cannot bypass the gate. Bound: `gate_ms`. | no |
+| `B1` | `GATED` | Stop new mutation and transaction admission for every origin of the closure, as the `I6` quiesce does (no merged code implements `I6` yet, so SN09 depends on it or on an equivalent closure gate). Drain admitted work to published or rejected. Make sure client and guest caches cannot bypass the gate. Bound: `gate_ms`. | no |
 | `B2` | `CUT` | Capture a durable closure checkpoint (`checkpoint/closure.Capture`). Record the checkpoint digest, the per-member cut vector (generation, configuration, epoch, position) and the `SNAPSHOT` floor of every stream in kind 24 phase `CUT`. Bound: `cut_ms`. | yes |
-| `B3` | `PINNED` | Install the `SNAPSHOT` category pins (E4 tag 7) at those floors. The `CUT` record is their source: any later A rebuilds them from it. | from `B2` |
+| `B3` | `PINNED` | Install the `SNAPSHOT` category pins (E4 tag 7) at those floors. The `CUT` record is their source; a later A derives them by the [pin rule](#pins-of-a-set). | from `B2` |
 | `B4` | `HELD` | The gate holds. Status lists the allowlist entries still waiting. External tooling snapshots and holds each entry and sends hold-acks. Bound: `hold_ms` from entering `B4`. | no |
 | `B5` | `RELEASED` | When every entry has a verified hold-ack, write kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
 
@@ -559,12 +562,29 @@ with `barrier-aborted`.
 moment the phase starts. A restart cannot measure elapsed time, so a barrier
 never survives a restart as a gate. Before it grants anything, the next A of
 the closure (the same node restarted, or a successor) looks for a kind 24 set
-with no terminal record. It writes `ABORTED` with reason `restart` and
-re-asserts the `SNAPSHOT` pins from the `CUT` record, the same way a new
-sequencer re-asserts a `ReplicaPolicy`
-([Checkpoints E3](Checkpoints.md#e3-replica-policy-record-persisted-across-promotions)).
-A set that ended in `REQUESTED` has no pins, so the abort is all there is to
-do.
+with no terminal record. It writes `ABORTED` with reason `restart`, with `Previous` naming the
+set's last record, which may sit in an earlier sequencer's stream. The scan
+covers every earlier sequencer stream of the closure's lineage back to the
+oldest set that still holds pins, as the `ReplicaPolicy` re-assertion of
+[Checkpoints E3](Checkpoints.md#e3-replica-policy-record-persisted-across-promotions)
+does. Then it applies the [pin rule](#pins-of-a-set) to every set. A set that
+ended in `REQUESTED` has no pins, so the abort is all there is to do.
+
+<a id="pins-of-a-set"></a>
+**Pins of a set.** The pins of a set are a function of its kind 24 `CUT`
+record and its latest kind 26 record, and nothing else:
+
+| Latest kind 26 | `SNAPSHOT` pins (tag 7) | `BACKUP` pins (tag 8) |
+| --- | --- | --- |
+| none (a `CUT` exists) | at the `CUT` floors | none |
+| REPLACE | none | at that record's `Installed` floors |
+| DISCARD | none | none |
+| RETIRE | none | none |
+
+A set with no `CUT` record has no pins. Every new A computes this for every
+set before it grants anything, alongside the E3 re-assertion. So a promotion
+never drops the `BACKUP` pins of an advertised set, and never brings back
+`SNAPSHOT` pins that a REPLACE or DISCARD released.
 
 **Status.** `snapshot-barrier-status` returns `set`, `phase`, `step`,
 `outcome` (`null`, `CAPTURED` or `INCOMPLETE`), `abort_reason`,
@@ -590,8 +610,10 @@ entry, after creating the snapshot and its hold:
 
 A verifies the ack against the barrier: it must be in `B4`, and every field
 must match the rules above. A repeat with the same bytes is accepted
-idempotently. A second, different ack for the same entry refuses the
-component and aborts the barrier (`ack-refused`). HomelabFS cannot see ZFS, so
+idempotently. A first ack that fails any field check, and a second, different
+ack for the same entry, both refuse the component and abort the barrier
+(`ack-refused`). An ack outside `B4` is refused without changing the barrier
+(`barrier-aborted` after an abort, `not-held` before `B4`). HomelabFS cannot see ZFS, so
 an ack is the tool's attestation. Its hash is checked later against the
 external inventory and by the restore validator. A verified ack becomes a
 kind 25 record on A's stream.
@@ -711,8 +733,8 @@ is ever retired rather than kept until the run is cleaned up.
 
 This defines "invalidate stale clients" for
 [S02](../Integration-tests.md#integration-test-matrix). A test-etcd snapshot
-restore that predates the storage epochs never reopens old authority. Three
-existing mechanisms do this; none is new.
+restore that predates the storage epochs never reopens old authority. The
+first two mechanisms exist; the third is new in this spec.
 
 1. **Promise and counter floor.** At startup each node takes the maximum of
    its control-root floor, the promises in its own streams and the etcd
@@ -720,16 +742,21 @@ existing mechanisms do this; none is new.
    A restored etcd that reissues an older epoch's grant is below that floor,
    so every grant, acceptance, choice and receipt under it is refused.
 2. **Registry rollback blocks a new generation.** A new recovery generation
-   needs the accept-loss path. Its `L2` refuses with `registry-rollback`
+   needs the RC17 machine, through accept-loss or the
+   [rollback route](#restore-routes). Its `L2` refuses with `registry-rollback`
    unless the newly allocated serial is above `observed_max_serial`
    ([uniqueness](Takeover.md#normal3-loss-record)). A restored registry that
    reissues an old serial is detected; it is never trusted.
-3. **Client invalidation by authority.** A client's session, view and
+3. **Client invalidation by authority (new).** A client's session, view and
    request namespace are bound to the installed authority hash and recovery
    generation. A request under a superseded authority or generation is
    refused by `authz` before path resolution. The client must remount and
    open a new session under the new authority. Old handles are not carried
-   across.
+   across. No merged spec binds client sessions this way yet; the nearest
+   merged refusal is `authz` refusing a superseded incarnation
+   (step `C2` in
+   [partner-trigger step scoping](Takeover.md#partner-trigger-step-scoping-rc02b)). The serving-path wiring (W2) implements it; SN11 checks it with
+   harness glue.
 
 ### Restore routes
 
@@ -737,14 +764,12 @@ existing mechanisms do this; none is new.
   The replica stays recovery-only and catches up under the current authority
   through the rejoin route (RC15, `internal/recovery/rejoin`). The current
   authority, generation and pins do not change.
-- **Intentional whole-closure rollback** reuses the RC17 accept-loss machine
-  unchanged; there is no second rollback machine or record. The plan's cut is
-  the recovery set's closure checkpoint and cuts, its baselines are that
-  checkpoint digest, and the live history after the cut is its excluded and
-  preserved suffix. It writes kind 19 and a new generation. This is the
-  "future explicit recovery protocol" for generation changes that
-  [Checkpoints](Checkpoints.md#authority-and-publication)
-  leaves open.
+- **Intentional whole-closure rollback** runs through a `RESTORE_BASELINE`
+  offer into the RC17 steps `L1`–`L7`, as described in
+  [rollback through RESTORE_BASELINE](#rollback-through-restore_baseline).
+  It writes kind 19 and a new generation. This is the "future explicit
+  recovery protocol" for generation changes that
+  [Checkpoints](Checkpoints.md#authority-and-publication) leaves open.
 - **Restore before serve** (SN10). Restore only into new private resources
   with publication disabled. The validator checks the seal and the set
   digest; every storage entry against the received dataset and snapshot
@@ -754,3 +779,64 @@ existing mechanisms do this; none is new.
   above. It refuses a missing component, a GUID mismatch, a foreign run or
   cluster, and any target that is a live dataset of an admitted replica.
   Rolling back one live sibling beneath a running daemon is never a restore.
+
+### Rollback through RESTORE_BASELINE
+
+The RC17 machine cannot run a rollback unchanged. `loss.Preview`
+(`internal/recovery/loss/plan.go`) refuses unless the evidence report is
+`BLOCKED` and offers `ACCEPT_LOSS`, and the plan's cut serials must equal that
+offer's. A healthy closure that is rolled back on purpose is not `BLOCKED`,
+and its selected cut is the full history, not an older set's checkpoint.
+
+Options considered:
+
+1. **A `RESTORE_BASELINE` offer feeding the RC17 steps (chosen).** The
+   evidence report already names `RESTORE_BASELINE` for `or3`. A rollback
+   preview builds a plan from that offer, and `L1`–`L7` run as they do for
+   accept-loss. This reuses the reservation, generation, namespace,
+   exclusion, preservation and kind 19 logic, which are the safety-critical
+   parts, and adds one entry point.
+2. **A separate rollback machine and record.** This duplicates `L2`–`L7`
+   and adds a second way to start a new generation that would need its own
+   model and sim coverage. Rejected.
+3. **Leave rollback as an owner decision, unavailable.** Safe, but it leaves
+   S01's second half and the
+   [Integration-tests](../Integration-tests.md#integration-test-matrix) S01
+   row with no defined route. This is the fallback if the owner rejects
+   option 1.
+
+*Decided 2026-12-13 under the owner's delegation; the owner may override.*
+Option 1 works like this:
+
+1. **Stop and exclude first.** The operator stops the closure and every
+   former launch gets a positive exclusion route that the evidence report
+   accepts (`guard-recorded-stop`, `native-vm-stop-v1` or
+   `lifetime-exclusion`). No serving launch remains, so `L4` has its
+   exclusions; a missing route keeps the rollback unavailable.
+2. **Offer.** The report offers `RESTORE_BASELINE`, naming the recovery-set
+   digest, only when (a) the closure has no serving launch and every former
+   launch has a positive route, and (b) the restore validator (SN10) accepted
+   that set into gated resources. Today `evidence.go` lists a
+   `RESTORE_BASELINE` for every baseline input, without either condition.
+   SN10 adds both. The report does not have to be `BLOCKED`.
+3. **Plan.** `hfsctl recovery preview rollback --closure UUID --evidence FILE
+   --set DIGEST --out PLAN` (admin operation `rollback-preview`, Read level)
+   writes a `homelabfs.loss-plan/1` plan whose cuts are the set's cuts, whose
+   baselines are the set's checkpoint digest, whose excluded suffixes are
+   every stream above the set's floors, and whose preserved copies are the
+   current live trees. The plan's other fields are the same as for
+   accept-loss.
+4. **Approve and run.** The approval token takes `action`
+   `"restore-baseline"` and `--confirm` text `restore-baseline
+   <closure-uuid> <first 16 hex of plan_sha256>`. The existing
+   `loss-approve`, `accept-loss`, `loss-status` and `loss-resume` operations
+   then run `L1`–`L7` unchanged.
+
+RC17 changes, all for SN10: a second preview entry point that takes the
+`RESTORE_BASELINE` offer instead of requiring `BLOCKED` with `ACCEPT_LOSS`;
+the cut check compares against the set's cuts instead of the
+`ACCEPT_LOSS` cuts; and the approval accepts the second `action` value.
+`L1`–`L7` and kind 19 do not change. Kind 19's `UnknownOutcomes` stays 1:
+outcomes of the excluded suffix are not guaranteed to clients. The admin
+operation name `rollback-preview` is reserved, not admitted, with the other
+recovery names.

@@ -1327,14 +1327,22 @@ all three nodes.
    authority. Oracle: C's view holds K1–K4 exactly once; the authority,
    generation and pins are unchanged; C published nothing while it was
    recovery-only.
-5. **Intentional rollback.** Restore the whole closure from S1 into new
-   directories on all three nodes. Run accept-loss with S1's checkpoint as
-   the cut and S1's checkpoint digest as the baseline, approved through the
-   command. Oracle: kind 19 on new A and B, a new generation, a view holding
+5. **Intentional rollback** through
+   [RESTORE_BASELINE](Backup-policy.md#rollback-through-restore_baseline).
+   Stop the closure and exclude every launch with `guard-recorded-stop`
+   (harness glue). Restore the whole closure from S1 into new directories on
+   all three nodes; the validator accepts it. The evidence report offers
+   `RESTORE_BASELINE` for S1; build the rollback plan (cut = S1's cuts,
+   baseline = S1's checkpoint digest) and approve it with action
+   `restore-baseline`; run `L1`–`L7`. Oracle: kind 19 on new A and B, a new generation, a view holding
    K1 and K2 only, K3 and K4 in the excluded, preserved suffix and never
    replayed (`CheckHistory` over the new lineage), K3's and K4's IDs refused
    as fresh requests, and the pre-rollback trees byte-identical in their
-   preserved copies.
+   preserved copies. Negatives before `L1`: `loss.Preview` on the same
+   non-`BLOCKED` report is refused (no `ACCEPT_LOSS` offer); no
+   `RESTORE_BASELINE` is offered while one launch lacks a positive route or
+   before the validator accepted the set; an approval with action
+   `accept-loss` does not run the rollback plan.
 6. **Negatives,** each with no restore, record or pin change and the reason
    named: a missing component (one storage entry removed), a mismatched
    dataset or snapshot GUID, a foreign run UUID, a manifest whose checkpoint
@@ -1352,11 +1360,13 @@ all three nodes.
 ### S02: older coordination restore while the old members remain
 
 1. From the S01 step 2 state, save the coordination memory backend at its
-   current revision (R0).
-2. Promote: A moves to N1 through the normal transition, so the installed
-   authority, epochs and promises move above R0. Write K3.
+   current revision (R0). No identity-namespace serial is allocated yet.
+2. Run the S01 step 5 rollback. It allocates serial 1 and generation G1 at
+   `L2`, installs new authority, and moves epochs and promises above R0.
+   Write K5 under G1.
 3. Restore the coordination backend to R0 with a test-only revision hook,
-   while N0, N1 and N2 keep their disks and control roots.
+   while N0, N1 and N2 keep their disks and control roots. The restored
+   registry's serial counter is back at 0.
 4. Oracle, over all eight seeds:
    - every node's startup floor stays at the post-promotion floor; a grant
      reissued from R0 is refused (counter floor below `Ef`) and no
@@ -1365,14 +1375,23 @@ all three nodes.
      accepted; `authz` refuses its session under the superseded authority;
    - a client bound to the pre-promotion authority is refused before path
      resolution and must remount;
-   - accept-loss on the restored registry holds at `L2` with
-     `registry-rollback`, because the reissued serial is not above
-     `observed_max_serial`; nothing after `L2` runs.
+   - a second rollback through `RESTORE_BASELINE` (stop, exclude, plan,
+     approve) on the restored registry is reissued serial 1, which is not
+     above `observed_max_serial` 1 (from G1's kind 19), so it holds at `L2`
+     with `registry-rollback` and nothing after `L2` runs;
+   - `loss.Preview` refuses an accept-loss plan, because the closure is not
+     `BLOCKED` and nothing offers `ACCEPT_LOSS`.
 5. **Negative.** A mutant that accepts a grant at the old epoch after the
    restore must be refuted by the oracle on at least one seed.
-6. **Recovery.** Moving the registry forward past `observed_max_serial` (a
-   new serial) and approving a new accept-loss plan yields a new generation;
-   the old generation's authority is never reused.
+6. **Recovery.** With the registry's serial counter moved past
+   `observed_max_serial` (harness glue) and a new rollback plan approved,
+   `L2` passes and a new generation G2 is installed; the authority of R0
+   and of G1 is never reused.
+
+The `Restore` action of `spec/tla/Coordination.tla` requires every
+controller to be stopped. S02 restores while the nodes keep running, which
+goes beyond what that model covers; the sim oracle, not the model, carries
+that case.
 
 Mapping: the snapshot tool, inventory, seal key and coordination revision
 hook are harness glue; the barrier machine (SN09), validator (SN10), RC15

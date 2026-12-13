@@ -213,8 +213,8 @@ owner's delegation; the owner may override.* These names are reserved for the
 [barrier, hold and release protocol](Backup-policy.md#admin-barrier-operations).
 **None is admitted.** Until a later wiring task installs them, admin1.0 treats
 each as an unknown operation: a Control- or Recovery-level name is denied and
-audited with one `denied` event and has no effect, and the Read-level status
-name returns `permission denied` without an audit event, as for the
+audited with one `denied` event and has no effect, and the Read-level
+names return `permission denied` without an audit event, as for the
 [accept-loss names](Takeover.md#accept-loss-command).
 
 | Operation | Level | Audit once admitted |
@@ -223,6 +223,7 @@ name returns `permission denied` without an audit event, as for the
 | `snapshot-barrier-request` | Control | `requested`, then `applied` (barrier accepted, with `set` and `phase`) or `rejected` (with the refusal reason) |
 | `snapshot-hold-ack` | Control | `requested`, then `applied` or `rejected`, with `set`, `node` and `dataset` |
 | `snapshot-barrier-release` | Control | `requested`, then `applied` or `rejected`, with `set` and the phase reached |
+| `rollback-preview` | Read | none (writes a plan; no effect, like `loss-preview`) |
 | `backup-release` | Recovery | `requested`, then `applied` or `rejected`, with `set`, `mode`, `request_sha256` and `approval_sha256` |
 
 Admission will keep the existing frame limits, two-second deadlines and
