@@ -1292,3 +1292,88 @@ deleted on failure.
 | R05 | New owner retains delivery obligations; every required change arrives after reconnect or valid baseline recovery. | R05 steps 3 and 5 (writes do not wait, retention keeps owed frames), 4 (obligations re-derived at A'), 6–7 (convergence, `baseline` variant, comparison with the external record), plus the dropped-obligation, release-owed and install-from-ram negatives. |
 | F03 | Authority and data readiness enforced independently. | F03 steps 3–6 (etcd-only: gated despite healthy links, a working bus closes no mounted domain, fence before opening), 7–8 (replication-only: no write despite healthy authority, an allocation is no close), the B and C roles, plus the ready-on-links, cooperative-mounted-close, activate-on-etcd and ack-on-authority negatives. |
 | F05 | One valid configuration and history. | Not defined here: EM18. |
+
+## Snapshot scenarios S01 and S02 (SN08 step lists)
+
+Status: step lists only, task SN08, 2026-12-13, pre-zq3. *Decided 2026-12-13
+under the owner's delegation; the owner may override.* **Not implemented:**
+SN10 implements S01 (`simtest/trace_s01_test.go`) and SN11 implements S02
+(`simtest/trace_s02_test.go`), on the seed set `{1,2,3,5,8,13,21,34}`. The
+protocol is the
+[barrier, hold and release addendum](Backup-policy.md#barrier-hold-and-release-protocol-sn08-addendum).
+This is simulator evidence only, not lab evidence for the S01 and S02
+[integration rows](../Integration-tests.md#integration-test-matrix).
+
+**Shared setup.** N0 = A, N1 = B, N2 = C, one closure and one volume,
+S = R = {N0, N1, N2}. Each node's pool is a real directory. A test allowlist
+names one data, one journal and one control entry per node (9 entries). The
+external snapshot tool is harness glue: it copies each listed directory into
+a snapshot directory, assigns a deterministic GUID from the seed, and sends a
+hold-ack. K1 and K2 are owner-origin writes that are published and durable on
+all three nodes.
+
+### S01: restore one old replica versus intentional whole-closure rollback
+
+1. Request a barrier for set S1. Check `B0`–`B5`: one kind 24 `REQUESTED`,
+   `CUT` and `RELEASED` each on A's stream, nine kind 25 records, `SNAPSHOT`
+   pins at the `CUT` floors, and admission reopened.
+2. Build the manifest and inventory for S1, seal it with the test key, mark
+   every component `RECEIVED_VERIFIED`, and write kind 26 REPLACE. Check that
+   `BACKUP` pins now sit at the same floors and no `SNAPSHOT` pin is left.
+3. Write K3 and K4 after the cut, published and durable on all three nodes.
+4. **Stale replica.** Stop C. Restore C's components from S1 into new
+   directories with publication disabled. The validator accepts the set and
+   classifies it as the rejoin route. C catches up under the current
+   authority. Oracle: C's view holds K1–K4 exactly once; the authority,
+   generation and pins are unchanged; C published nothing while it was
+   recovery-only.
+5. **Intentional rollback.** Restore the whole closure from S1 into new
+   directories on all three nodes. Run accept-loss with S1's checkpoint as
+   the cut and S1's checkpoint digest as the baseline, approved through the
+   command. Oracle: kind 19 on new A and B, a new generation, a view holding
+   K1 and K2 only, K3 and K4 in the excluded, preserved suffix and never
+   replayed (`CheckHistory` over the new lineage), K3's and K4's IDs refused
+   as fresh requests, and the pre-rollback trees byte-identical in their
+   preserved copies.
+6. **Negatives,** each with no restore, record or pin change and the reason
+   named: a missing component (one storage entry removed), a mismatched
+   dataset or snapshot GUID, a foreign run UUID, a manifest whose checkpoint
+   differs from the `CUT` record, a broken seal, and a restore target that is
+   a live directory of an admitted replica.
+7. **Barrier faults.** For each of `B1`–`B4`: a deadline expiry and a crash
+   of A. Check one kind 24 `ABORTED` with the matching reason (after a crash
+   written by the next A before it grants); admission reopened; pins kept
+   when `CUT` was written and absent otherwise; a later hold-ack refused with
+   `barrier-aborted`; no kind 26 REPLACE accepted for the set; and a DISCARD
+   without an approval token refused. A repeated request with the same set
+   and digest starts no second barrier; the same set with another digest is
+   refused with `set-reused`.
+
+### S02: older coordination restore while the old members remain
+
+1. From the S01 step 2 state, save the coordination memory backend at its
+   current revision (R0).
+2. Promote: A moves to N1 through the normal transition, so the installed
+   authority, epochs and promises move above R0. Write K3.
+3. Restore the coordination backend to R0 with a test-only revision hook,
+   while N0, N1 and N2 keep their disks and control roots.
+4. Oracle, over all eight seeds:
+   - every node's startup floor stays at the post-promotion floor; a grant
+     reissued from R0 is refused (counter floor below `Ef`) and no
+     acceptance, choice or receipt is recorded under it;
+   - old N0, still holding the R0 authority view, cannot get a request
+     accepted; `authz` refuses its session under the superseded authority;
+   - a client bound to the pre-promotion authority is refused before path
+     resolution and must remount;
+   - accept-loss on the restored registry holds at `L2` with
+     `registry-rollback`, because the reissued serial is not above
+     `observed_max_serial`; nothing after `L2` runs.
+5. **Negative.** A mutant that accepts a grant at the old epoch after the
+   restore must be refuted by the oracle on at least one seed.
+6. **Recovery.** Moving the registry forward past `observed_max_serial` (a
+   new serial) and approving a new accept-loss plan yields a new generation;
+   the old generation's authority is never reused.
+
+Mapping: the snapshot tool, inventory, seal key and coordination revision
+hook are harness glue; the barrier machine (SN09), validator (SN10), RC15
+rejoin, RC17 loss machine and coordination fake are the code under test.

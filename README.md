@@ -36,6 +36,7 @@ harness in `internal/replication` and `internal/recovery` (R03–R09, R14–R16,
 R19). They are Go and sim tests only; nothing is wired into fsservice or the
 daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 
+- **SN08 (2026-12-13):** `docs/spec/Backup-policy.md` specifies the snapshot barrier admin ops (deadlines, restart aborts the gate but keeps pins), hold-ack, recovery-set manifest, allowlist schema and backup-release record (normal3 kinds 24–26), resolves the recursive-parent rule, reserves the ops unadmitted in `Administration.md`, and writes the S01/S02 step lists into `Simulation.md` (spec only).
 - **X01 (2026-12-13):** `docs/spec/Normal-format.md` has a normal3 kind registry reserving 20–23 (lz3), 24–27 (or3), 28–29 (nr3 EM20) and 40–55 (8w3); `internal/retention/category_map.go` maps `retention.Category` to the E4 wire tags explicitly (spec and Go only).
 - **Emergency split EM02 (2026-12-13, pre-zq3):** `internal/journal/emergency` decodes the `HFS2OBJ` envelope, `ObjectRef`, bounded primitives, `Budget` and Approval (kind 5); the spec generator's 25 vectors are committed as testdata. Codec only, nothing wired.
 

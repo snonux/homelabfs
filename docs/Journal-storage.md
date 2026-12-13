@@ -114,9 +114,9 @@ Alert on oldest retained sequence/age, bytes awaiting each replica (reported per
 
 ## Snapshots of separate datasets
 
-Independent snapshot schedules are useful, but restore compatibility must be explicit. An external recursive snapshot of one local workload parent captures that host's data and journal siblings together, as one recovery component. OpenZFS documents recursive snapshots as occurring at the same time. This is a storage-level point-in-time capture, not automatically an application-consistent checkpoint. Source: [OpenZFS snapshots](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-snapshot.8.html).
+Independent snapshot schedules are useful, but restore compatibility must be explicit. In the intended per-volume layout, an external recursive snapshot of one volume's parent (holding only that volume's data and journal) captures that host's siblings together, as one recovery component. No other recursive parent is admitted, and the role-first lab/canary layout has none, so its datasets are enumerated exactly ([recursive parent rule](spec/Backup-policy.md#recursive-parent-rule), SN08, decided 2026-12-13 under the owner's delegation; the owner may override). OpenZFS documents recursive snapshots as occurring at the same time. This is a storage-level point-in-time capture, not automatically an application-consistent checkpoint. Source: [OpenZFS snapshots](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-snapshot.8.html).
 
-For a clean local HomelabFS recovery component, external tooling can request a checkpoint barrier, snapshot both siblings while the barrier is held, and then release it. Make that handshake bounded and restart-recoverable. Live recursive snapshots must instead be validated as crash-recoverable, including partial apply and pending journal operations. Application-aware quiescing is separate where needed.
+For a clean local HomelabFS recovery component, external tooling can request a checkpoint barrier, snapshot both siblings while the barrier is held, and then release it. The handshake is bounded and restart-recoverable as specified in the [barrier protocol](spec/Backup-policy.md#admin-barrier-operations) (SN08, unimplemented): a deadline or restart reopens the gate but never releases the pins. Live recursive snapshots must instead be validated as crash-recoverable, including partial apply and pending journal operations. Application-aware quiescing is separate where needed.
 
 In the all-origin target, one host's recursive sibling snapshot is not the
 complete volume/closure recovery set. Bind the global barrier to every required
@@ -130,7 +130,7 @@ its runtime integration remains unimplemented.
 
 Independent data-only or journal-only snapshots may be retained additionally. Do not pair them solely by timestamp: restore requires a matching history and a complete replay suffix. Restore tooling validates the checkpoint/manifest before serving; never roll back only one live sibling beneath the daemon.
 
-Deleting journal files does not necessarily return space to the pool when ZFS snapshots or clones still reference their blocks. External journal-snapshot retention must therefore complement HomelabFS segment deletion. Do not let daemon housekeeping destroy administrator-managed snapshots. Snapshot pruning must respect any baseline currently pinned for restore or catch-up; define a hold/manifest handshake with external tooling.
+Deleting journal files does not necessarily return space to the pool when ZFS snapshots or clones still reference their blocks. External journal-snapshot retention must therefore complement HomelabFS segment deletion. Do not let daemon housekeeping destroy administrator-managed snapshots. Snapshot pruning must respect any baseline currently pinned for restore or catch-up. The hold/manifest handshake with external tooling is the [hold-ack record](spec/Backup-policy.md#external-hold-acknowledgement-record-kind-25) and the [backup-ownership/release record](spec/Backup-policy.md#backup-ownership-and-release-record-kind-26) (SN08, unimplemented).
 
 ## Integration tests
 
