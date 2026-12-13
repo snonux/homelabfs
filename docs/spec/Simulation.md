@@ -1333,16 +1333,20 @@ all three nodes.
    (harness glue). Restore the whole closure from S1 into new directories on
    all three nodes; the validator accepts it. The evidence report offers
    `RESTORE_BASELINE` for S1; build the rollback plan (cut = S1's cuts,
-   baseline = S1's checkpoint digest) and approve it with action
-   `restore-baseline`; run `L1`–`L7`. Oracle: kind 19 on new A and B, a new generation, a view holding
+   baseline = S1's checkpoint digest) and approve it through `loss-approve`
+   with request `action` `restore-baseline` and the `restore-baseline ...`
+   confirm text; the token acknowledges the choice's `excluded_slots` (2: K3 and
+   K4, one grant slot each); run `L1`–`L7`. Oracle: kind 19 on new A and B, a new generation, a view holding
    K1 and K2 only, K3 and K4 in the excluded, preserved suffix and never
    replayed (`CheckHistory` over the new lineage), K3's and K4's IDs refused
    as fresh requests, and the pre-rollback trees byte-identical in their
    preserved copies. Negatives before `L1`: `loss.Preview` on the same
    non-`BLOCKED` report is refused (no `ACCEPT_LOSS` offer); no
    `RESTORE_BASELINE` is offered while one launch lacks a positive route or
-   before the validator accepted the set; an approval with action
-   `accept-loss` does not run the rollback plan.
+   before the validator accepted the set; `loss-approve` with `action`
+   `accept-loss` on the rollback plan is refused (no `ACCEPT_LOSS` offer);
+   `loss-approve` with `restore-baseline` and the `accept-loss ...` confirm
+   text is refused.
 6. **Negatives,** each with no restore, record or pin change and the reason
    named: a missing component (one storage entry removed), a mismatched
    dataset or snapshot GUID, a foreign run UUID, a manifest whose checkpoint
@@ -1368,12 +1372,15 @@ all three nodes.
    while N0, N1 and N2 keep their disks and control roots. The restored
    registry's serial counter is back at 0.
 4. Oracle, over all eight seeds:
-   - every node's startup floor stays at the post-promotion floor; a grant
+   - every node's startup floor stays at the post-rollback floor; a grant
      reissued from R0 is refused (counter floor below `Ef`) and no
      acceptance, choice or receipt is recorded under it;
-   - old N0, still holding the R0 authority view, cannot get a request
-     accepted; `authz` refuses its session under the superseded authority;
-   - a client bound to the pre-promotion authority is refused before path
+   - a stale view of the pre-rollback authority cannot get a request
+     accepted: the harness replays a message N0 sent under that authority
+     before the rollback (a held bus message), and restarts N0 with a stale
+     cached authority view; `authz` refuses both under the superseded
+     authority;
+   - a client bound to the pre-rollback authority is refused before path
      resolution and must remount;
    - a second rollback through `RESTORE_BASELINE` (stop, exclude, plan,
      approve) on the restored registry is reissued serial 1, which is not

@@ -111,7 +111,8 @@ whole-closure rollback to a recovery set first stops the closure and
 positively excludes every former launch. The evidence report then offers
 `RESTORE_BASELINE` for the validated set, and a rollback plan whose cut is the
 set's checkpoint runs the RC17 steps `L1`–`L7`, writing kind 19. RC17 gains a
-second preview entry point; there is no separate rollback machine
+rollback preview and a `restore-baseline` approval action; there is no
+separate rollback machine
 ([rollback through RESTORE_BASELINE](spec/Backup-policy.md#rollback-through-restore_baseline),
 decided 2026-12-13 under the owner's delegation; the owner may override).
 

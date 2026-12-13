@@ -613,7 +613,8 @@ must match the rules above. A repeat with the same bytes is accepted
 idempotently. A first ack that fails any field check, and a second, different
 ack for the same entry, both refuse the component and abort the barrier
 (`ack-refused`). An ack outside `B4` is refused without changing the barrier
-(`barrier-aborted` after an abort, `not-held` before `B4`). HomelabFS cannot see ZFS, so
+(`barrier-aborted` after an abort, `barrier-released` after `B5`,
+`not-held` before `B4`). HomelabFS cannot see ZFS, so
 an ack is the tool's attestation. Its hash is checked later against the
 external inventory and by the restore validator. A verified ack becomes a
 kind 25 record on A's stream.
@@ -813,12 +814,15 @@ Option 1 works like this:
    accepts (`guard-recorded-stop`, `native-vm-stop-v1` or
    `lifetime-exclusion`). No serving launch remains, so `L4` has its
    exclusions; a missing route keeps the rollback unavailable.
-2. **Offer.** The report offers `RESTORE_BASELINE`, naming the recovery-set
-   digest, only when (a) the closure has no serving launch and every former
+2. **Offer.** The report offers `RESTORE_BASELINE` only when (a) the closure has no serving launch and every former
    launch has a positive route, and (b) the restore validator (SN10) accepted
    that set into gated resources. Today `evidence.go` lists a
    `RESTORE_BASELINE` for every baseline input, without either condition.
-   SN10 adds both. The report does not have to be `BLOCKED`.
+   SN10 adds both. The report does not have to be `BLOCKED`. The choice
+   carries `artifact` (the recovery-set digest), `checkpoint` (the set's
+   closure checkpoint digest) and `excluded_slots`: the exact count of grant
+   slots above the set's floors in the surveyed streams. The count is exact
+   because the closure is stopped and every stream is surveyed.
 3. **Plan.** `hfsctl recovery preview rollback --closure UUID --evidence FILE
    --set DIGEST --out PLAN` (admin operation `rollback-preview`, Read level)
    writes a `homelabfs.loss-plan/1` plan whose cuts are the set's cuts, whose
@@ -826,17 +830,46 @@ Option 1 works like this:
    every stream above the set's floors, and whose preserved copies are the
    current live trees. The plan's other fields are the same as for
    accept-loss.
-4. **Approve and run.** The approval token takes `action`
-   `"restore-baseline"` and `--confirm` text `restore-baseline
-   <closure-uuid> <first 16 hex of plan_sha256>`. The existing
-   `loss-approve`, `accept-loss`, `loss-status` and `loss-resume` operations
-   then run `L1`–`L7` unchanged.
+4. **Approve.** `hfsctl recovery approve --action restore-baseline --plan
+   PLAN --confirm TEXT --out APPROVAL` sends `loss-approve` with a new
+   request field `action` (`accept-loss` when absent). For
+   `restore-baseline`, `loss-approve` requires the current report (the one
+   the plan binds) to carry a `RESTORE_BASELINE` choice whose `checkpoint`
+   equals the plan's only baseline, and copies that choice's
+   `excluded_slots` into `acknowledged.excluded_slots`. `--confirm` must be
+   `restore-baseline <closure-uuid> <first 16 hex of plan_sha256>`. The token
+   has `action` `"restore-baseline"`.
+5. **Run.** `accept-loss`, `loss-status` and `loss-resume` then run
+   `L1`–`L7` unchanged, accepting either `action`.
 
-RC17 changes, all for SN10: a second preview entry point that takes the
-`RESTORE_BASELINE` offer instead of requiring `BLOCKED` with `ACCEPT_LOSS`;
-the cut check compares against the set's cuts instead of the
-`ACCEPT_LOSS` cuts; and the approval accepts the second `action` value.
-`L1`–`L7` and kind 19 do not change. Kind 19's `UnknownOutcomes` stays 1:
+**Source of `excluded_slots`** (decided 2026-12-13 under the owner's
+delegation; the owner may override). Options: (i) the exact count in the
+`RESTORE_BASELINE` choice, computed by the evidence builder (chosen: the
+approver acknowledges what is really lost, as with `ACCEPT_LOSS`, whose
+count is also copied from the offer per
+[Takeover](Takeover.md#rc17-implementation-decisions)); (ii) 0 with
+`unknown_outcomes: true` (rejected: it acknowledges no loss while known
+writes are dropped); (iii) counted by `loss-approve` from the plan's
+suffixes (rejected: `loss-approve` holds only the report and the plan, not
+the frames).
+
+**RC17 changes, all for SN10:**
+
+| Where (today) | Change |
+| --- | --- |
+| `loss.Preview`, `internal/recovery/loss/plan.go:104-107` (refuses unless `BLOCKED` with an `ACCEPT_LOSS` offer) | A second entry point for `rollback-preview` that takes the `RESTORE_BASELINE` choice instead. |
+| `previewOffer`, `plan.go:144-167` (cuts must equal the `ACCEPT_LOSS` cuts) | For a rollback plan the cuts must equal the set's cuts and the baselines must be exactly the choice's `checkpoint`. |
+| `Command.approve`, `internal/recovery/loss/command.go:139-166` (refuses without an `ACCEPT_LOSS` offer; takes `excluded_slots` from it) | Branch on the request's `action`: for `restore-baseline`, use the matching `RESTORE_BASELINE` choice and its `excluded_slots`. |
+| `Approve`, `internal/recovery/loss/approval.go:26-47` (writes `Action: OpAcceptLoss` at `:36`; checks the confirm text with `CheckLossConfirm`) | Take the action as a parameter and write it into the token. |
+| `LossConfirmText` and `CheckLossConfirm`, `internal/admin/loss_codec.go:69-84` (prefix `accept-loss`) | Take the action, so the prefix is `accept-loss` or `restore-baseline`. |
+| `validateApproval`, `loss_codec.go:395-397` (refuses any action but `accept-loss`) | Accept `restore-baseline` as well. |
+| `EvidenceChoice`, `internal/admin/evidence_codec.go:210-218` and its one-field shape check at `:580` (a `RESTORE_BASELINE` has only `artifact`) | Add `checkpoint` and `excluded_slots` to the `RESTORE_BASELINE` shape. |
+| `evidence.go:288-290` (one `RESTORE_BASELINE` per baseline input) | Offer it only under the two conditions of step 2, with the count. |
+
+`L1`–`L7`, `verifyApproval` and kind 19 do not change.
+If `L2` holds with `registry-rollback`, the closure reports `BLOCKED` with
+that reason, as for accept-loss; it was already stopped in step 1, so
+nothing serves while it waits. Kind 19's `UnknownOutcomes` stays 1:
 outcomes of the excluded suffix are not guaranteed to clients. The admin
 operation name `rollback-preview` is reserved, not admitted, with the other
 recovery names.
