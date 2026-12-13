@@ -155,11 +155,32 @@ func TestGraphAcceptOfEmergencyCandidate(t *testing.T) {
 	}
 }
 
-// TestGraphAcceptReporterOwnerAndSelfPartner: bytes of an ACCEPT with
-// reporter = owner, or of a NORMAL authority with partner = owner, are
-// refused when the graph decodes them.
+// acceptWorld is a 2.0 graph whose mode-NORMAL ACCEPT names a v1 MUTATION
+// candidate the graph holds, so the unmodified ACCEPT verifies cleanly.
+func acceptWorld(t *testing.T) (v1, accept []byte) {
+	v1 = mustV1Mutation(t)
+	rec, err := record.Decode(v1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, err := record.ReferenceTo(rec, v1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := inheritedFrame(t, RecordAccept, Minor20)
+	f.Body.(*Inherited).Body.Slots[0].Record = RecordRef{Encoding: EncodingV1, Protection: ProtectionNormal, Frame: frameRefFromV1(fr)}
+	accept, _ = encodeAt(t, f, 3)
+	return v1, accept
+}
+
+// TestGraphAcceptReporterOwnerAndSelfPartner: the same ACCEPT bytes with
+// only reporter = owner, or only partner = owner in the NORMAL authority,
+// are refused for that reason when the graph decodes them.
 func TestGraphAcceptReporterOwnerAndSelfPartner(t *testing.T) {
-	accept, _ := encodeAt(t, inheritedFrame(t, RecordAccept, Minor20), 2)
+	v1, accept := acceptWorld(t)
+	if _, err := VerifyEmergencyGraph(GraphInput{Minor: Minor20, Frames: [][]byte{v1, accept}}); err != nil {
+		t.Fatalf("unmodified ACCEPT: %v", err)
+	}
 	owner, partner := uid(0x44), uid(0x55)
 	reporterOwner := append([]byte(nil), accept...)
 	at := bytes.LastIndex(reporterOwner, partner[:])
@@ -169,9 +190,17 @@ func TestGraphAcceptReporterOwnerAndSelfPartner(t *testing.T) {
 	at = bytes.Index(selfPartner[FrameHeaderSize:], partner[:]) + FrameHeaderSize
 	copy(selfPartner[at:], owner[:])
 	fixCRC(selfPartner)
-	for name, b := range map[string][]byte{"reporter = owner": reporterOwner, "self partner": selfPartner} {
-		if _, err := VerifyEmergencyGraph(GraphInput{Minor: Minor20, Frames: [][]byte{b}}); err == nil {
-			t.Errorf("%s accepted", name)
+	for _, c := range []struct {
+		name string
+		b    []byte
+		want string
+	}{
+		{"reporter = owner", reporterOwner, "ACCEPT reporter must be a non-owner normal member"},
+		{"self partner", selfPartner, "owner and partner must be distinct members"},
+	} {
+		_, err := VerifyEmergencyGraph(GraphInput{Minor: Minor20, Frames: [][]byte{v1, c.b}})
+		if !errors.Is(err, ErrValue) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", c.name, err, c.want)
 		}
 	}
 }
@@ -339,5 +368,154 @@ func TestGraphV1Frames(t *testing.T) {
 	}
 	if _, err := record.Decode(v1); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// twoVolumeAuthority is the golden EmergencyAuthority widened to closure
+// volumes 0x11 and 0x12, so a second stream of the same launch is covered.
+func twoVolumeAuthority(t *testing.T) []byte {
+	t.Helper()
+	a, err := DecodeEmergencyAuthorityObject(golden(t, "emergency_object"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := uid(0x12)
+	a.Closure.Volumes = append(a.Closure.Volumes, second)
+	h := a.Histories[0]
+	h.Volume = second
+	a.Histories = append(a.Histories, h)
+	p := a.Predecessors[0]
+	p.Volume, p.Authority.NormalV1.Volume = second, second
+	a.Predecessors = append(a.Predecessors, p)
+	q := a.Prospective[0]
+	q.Index++
+	a.Prospective = append(a.Prospective, q)
+	b, err := EncodeEmergencyAuthorityObject(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestGraphCommitSameStreamAndOperation: E_COMMIT names a MUTATION of its
+// own stream and operation (l.198); only that property differs below.
+func TestGraphCommitSameStreamAndOperation(t *testing.T) {
+	w := newGraphWorld(t)
+	wide := twoVolumeAuthority(t)
+	commitTo := func(mutation []byte, ref RecordRef) error {
+		c := emergencyFrame(t, RecordECommit, Minor20)
+		c.Body = ECommit{Mutation: ref, Dependencies: fxPrefix(1), Selected: mustRef(t, w.selection)}
+		b, _ := encodeAt(t, c, 3)
+		in := w.input(mutation, b)
+		in.Objects = append(in.Objects, wide)
+		_, err := VerifyEmergencyGraph(in)
+		return err
+	}
+	if err := commitTo(w.mutation, w.mutationRef); err != nil {
+		t.Fatalf("baseline: %v", err)
+	}
+	other := inheritedFrame(t, RecordMutation, Minor20)
+	other.Header.Volume = uid(0x12)
+	m := other.Body.(*Inherited).Body.Value.(record.Mutation)
+	m.Redo = record.Redo{} // the intent's edit is homed on 0x11, so no local redo
+	other.Body.(*Inherited).Body.Value = m
+	auth, err := NewEmergencyAuthorityRef(uid(0x12), wide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Authority = auth
+	b, ref := encodeAt(t, other, 1)
+	if err := commitTo(b, ref); !errors.Is(err, ErrValue) || !strings.Contains(err.Error(), "same history") {
+		t.Errorf("MUTATION of another stream: %v", err)
+	}
+	other = inheritedFrame(t, RecordMutation, Minor20)
+	other.Header.Operation = uid(4)
+	b, ref = encodeAt(t, other, 1)
+	if err := commitTo(b, ref); !errors.Is(err, ErrValue) || !strings.Contains(err.Error(), "operation") {
+		t.Errorf("MUTATION of another operation: %v", err)
+	}
+}
+
+// TestGraphPredecessorKinds: an E_PROTECT predecessor must be an E_PROTECT
+// and an E_CHECKPOINT predecessor an E_CHECKPOINT; the baselines name the
+// right kind, the negatives name the E_COMMIT instead.
+func TestGraphPredecessorKinds(t *testing.T) {
+	w := newGraphWorld(t)
+	_, protectRef := encodeAt(t, w.protectFrame(t, w.commitRef, []RecordRef{w.mutationRef}), 4)
+	chained := func(pred RecordRef) error {
+		f := w.protectFrame(t, w.commitRef, []RecordRef{w.mutationRef})
+		b := f.Body.(EProtect)
+		b.Predecessor = &pred
+		f.Body = b
+		next, _ := encodeAt(t, f, 5)
+		_, err := VerifyEmergencyGraph(w.input(w.mutation, w.commit, w.protect, next))
+		return err
+	}
+	if err := chained(protectRef); err != nil {
+		t.Fatalf("E_PROTECT after E_PROTECT: %v", err)
+	}
+	if err := chained(w.commitRef); !errors.Is(err, ErrValue) || !strings.Contains(err.Error(), "E_PROTECT predecessor is not an E_PROTECT") {
+		t.Errorf("E_PROTECT predecessor E_COMMIT: %v", err)
+	}
+	checkpoint := mustObject(t, KindCheckpoint, "checkpoint")
+	first := emergencyFrame(t, RecordECheckpoint, Minor20)
+	first.Body = ECheckpoint{Checkpoint: mustRef(t, checkpoint)}
+	cp, cpRef := encodeAt(t, first, 4)
+	afterCheckpoint := func(pred RecordRef) error {
+		f := emergencyFrame(t, RecordECheckpoint, Minor20)
+		f.Body = ECheckpoint{Checkpoint: mustRef(t, checkpoint), Predecessor: &pred}
+		next, _ := encodeAt(t, f, 5)
+		in := w.input(w.mutation, w.commit, cp, next)
+		in.Objects = append(in.Objects, checkpoint)
+		_, err := VerifyEmergencyGraph(in)
+		return err
+	}
+	if err := afterCheckpoint(cpRef); err != nil {
+		t.Fatalf("E_CHECKPOINT after E_CHECKPOINT: %v", err)
+	}
+	if err := afterCheckpoint(w.commitRef); !errors.Is(err, ErrValue) || !strings.Contains(err.Error(), "E_CHECKPOINT predecessor is not an E_CHECKPOINT") {
+		t.Errorf("E_CHECKPOINT predecessor E_COMMIT: %v", err)
+	}
+}
+
+// TestGraphCycle: a hash cycle needs a SHA-256 collision, so checkAcyclic is
+// driven on a hand-built graph of two nodes; only the back edge differs.
+func TestGraphCycle(t *testing.T) {
+	a := &GraphNode{Ref: fxRef(EncodingV2, ProtectionEmergency, 1, 0xaa)}
+	b := &GraphNode{Ref: fxRef(EncodingV2, ProtectionEmergency, 2, 0xab), edges: []RecordRef{a.Ref}}
+	g := &Graph{Minor: Minor20, nodes: map[string]*GraphNode{}}
+	for _, n := range []*GraphNode{a, b} {
+		key, _, err := n.Ref.key(Minor20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.nodes[string(key)] = n
+	}
+	if err := g.checkAcyclic(); err != nil {
+		t.Fatalf("chain: %v", err)
+	}
+	a.edges = []RecordRef{b.Ref}
+	if err := g.checkAcyclic(); !errors.Is(err, ErrGraphCycle) {
+		t.Fatalf("cycle: %v", err)
+	}
+}
+
+// TestGraphEdgeCap: 690 distinct E_PROTECT frames name 6 refs each (target,
+// one dependency, three objects, the authority), over MaxGraphEdges.
+func TestGraphEdgeCap(t *testing.T) {
+	w := newGraphWorld(t)
+	f := w.protectFrame(t, w.commitRef, []RecordRef{w.mutationRef})
+	frames := [][]byte{w.mutation, w.commit}
+	for seq := uint64(10); len(frames) < 692; seq++ {
+		b, _ := encodeAt(t, f, seq)
+		frames = append(frames, b)
+	}
+	_, err := VerifyEmergencyGraph(w.input(frames...))
+	if !errors.Is(err, ErrBound) || !strings.Contains(err.Error(), "edges") {
+		t.Fatalf("edge cap: %v", err)
+	}
+	_, err = VerifyEmergencyGraph(w.input(frames[:600]...))
+	if err != nil {
+		t.Fatalf("600 frames hit the edge cap: %v", err)
 	}
 }

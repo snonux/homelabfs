@@ -19,10 +19,13 @@ var (
 	ErrGraphCycle = errors.New("emergency: graph cycle or forward reference")
 )
 
-// Graph caps (Emergency-format.md l.48-53): 4096 vertices, 64 MiB of
-// frame/object bytes and depth 128, checked before decoding.
+// Graph caps (Emergency-format.md l.45-53): 4096 vertices and 64 MiB of
+// frame/object bytes are checked before decoding; 4096 references
+// (RecordRef and ObjectRef edges) while indexing; depth 128 after decoding,
+// in checkAcyclic.
 const (
 	MaxGraphVertices = 4096
+	MaxGraphEdges    = 4096
 	MaxGraphDepth    = 128
 )
 
@@ -167,13 +170,16 @@ func graphObjectRef(b []byte, minor uint16) (ObjectRef, error) {
 // MODE_INSTALL rule; they are not reference targets here.
 func (g *Graph) indexFrames(frames [][]byte) (map[string][]FrameHeader, error) {
 	structurals := map[string][]FrameHeader{}
+	edges := 0
 	for _, b := range frames {
 		n, err := g.decodeNode(b)
 		if err != nil {
 			return nil, err
 		}
-		if n == nil {
-			continue
+		if n.Frame != nil {
+			if edges += len(n.edges) + len(frameObjects(*n.Frame)); edges > MaxGraphEdges {
+				return nil, errorf(ErrBound, "graph has more than %d edges", MaxGraphEdges)
+			}
 		}
 		if n.Frame != nil && structural(n.Frame.Header.Kind) {
 			structurals[streamKey(n.Frame.Header)] = append(structurals[streamKey(n.Frame.Header)], n.Frame.Header)
@@ -452,6 +458,9 @@ func (g *Graph) checkKindRules(n *GraphNode, structurals map[string][]FrameHeade
 		if v2Kind(t) != RecordMutation || streamKey(t.Frame.Header) != streamKey(f.Header) {
 			return errorf(ErrValue, "E_COMMIT mutation is not a MUTATION of the same history")
 		}
+		if t.Frame.Header.Operation != f.Header.Operation {
+			return errorf(ErrValue, "E_COMMIT mutation is not of the same operation")
+		}
 	case EProtect:
 		return g.checkProtect(b)
 	case EImport:
@@ -462,15 +471,10 @@ func (g *Graph) checkKindRules(n *GraphNode, structurals map[string][]FrameHeade
 		}
 	case ModeInstall:
 		return g.checkModeInstall(f.Header)
-	case *Inherited:
-		if _, ok := b.Body.Value.(record.Accept); ok {
-			for _, s := range b.Body.Slots {
-				if s.Path == "Candidate" && g.target(s.Record).Ref.Protection != ProtectionNormal {
-					return errorf(ErrModeConfusion, "ACCEPT for an EMERGENCY candidate")
-				}
-			}
-		}
 	}
+	// An ACCEPT candidate resolving to a mode-E frame needs no rule here:
+	// the candidate is an edge, and resolve already refuses a NORMAL ref
+	// to an EMERGENCY target as mode confusion.
 	return nil
 }
 
