@@ -390,7 +390,9 @@ func checkEDecision(ctx *frameContext, b EDecision) error {
 		return invariant("E_DECISION identity differs from its coordinator history")
 	}
 	result := b.Result.Value.(record.TerminalResult)
-	if !(b.Outcome == OutcomeCommit && result.Status == 1 || b.Outcome == OutcomeAbort && result.Status == 2) {
+	// The decision outcome and result status must agree: commit 1, abort 2.
+	agrees := b.Outcome == OutcomeCommit && result.Status == 1 || b.Outcome == OutcomeAbort && result.Status == 2
+	if !agrees {
 		return invariant("E_DECISION outcome")
 	}
 	if b.Begin.Encoding != EncodingV2 || b.Begin.Protection != ProtectionEmergency {

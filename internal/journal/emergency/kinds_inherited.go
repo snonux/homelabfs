@@ -65,16 +65,6 @@ var inheritedTypes = map[uint16]reflect.Type{
 	67: reflect.TypeFor[record.SegmentOpen](), 68: reflect.TypeFor[record.SegmentSeal](),
 }
 
-// inheritedKind returns the inherited kind of a v1 body type, or 0.
-func inheritedKind(t reflect.Type) uint16 {
-	for k, v := range inheritedTypes {
-		if v == t {
-			return k
-		}
-	}
-	return 0
-}
-
 // structural reports whether kind is SEGMENT_OPEN or SEGMENT_SEAL, which
 // carry no mode/authority prefix (l.134-137).
 func structural(kind uint16) bool {

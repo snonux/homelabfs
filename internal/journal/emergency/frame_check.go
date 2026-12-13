@@ -262,8 +262,10 @@ func (d *tDecoder) checkCommon(v reflect.Value) error {
 				return errorf(ErrValue, "%s: reference stream role", s.Path)
 			}
 		case SlotAuthority:
-			if d.ctx.mode == ModeNormal && s.Authority.Tag != AuthorityNormalV1 &&
-				!(exitConfiguration && strings.HasPrefix(s.Path, "Predecessors[")) {
+			// An exit configuration may name emergency predecessors; nothing
+			// else in a NORMAL body may carry an emergency authority.
+			exitPredecessor := exitConfiguration && strings.HasPrefix(s.Path, "Predecessors[")
+			if d.ctx.mode == ModeNormal && s.Authority.Tag != AuthorityNormalV1 && !exitPredecessor {
 				return errorf(ErrModeConfusion, "%s: emergency authority in a NORMAL body", s.Path)
 			}
 		}
@@ -321,9 +323,10 @@ func (d *tDecoder) checkPayload(v reflect.Value) error {
 
 func (d *tDecoder) checkVolumeInit(p record.VolumeInit) error {
 	h := d.ctx.header
-	if !(p.Initial.Type == 2 && p.RootParent.Parent == p.Root && p.RootParent.ParentEntryRevision == 0 &&
+	wellFormed := p.Initial.Type == 2 && p.RootParent.Parent == p.Root && p.RootParent.ParentEntryRevision == 0 &&
 		p.RootLedger.Object == p.Root && p.Initial.Revision == 1 && p.RootLedger.ExpectedRevision == 0 &&
-		p.RootParent.Revision == 1 && p.Authorization.Kind == 6) {
+		p.RootParent.Revision == 1 && p.Authorization.Kind == 6
+	if !wellFormed {
 		return invariant("VolumeInit")
 	}
 	if UUID(p.Root.Home) != h.Volume || d.slot("Authority").Authority.Volume() != h.Volume {
@@ -421,7 +424,9 @@ func (d *tDecoder) checkPrepared(p record.Prepared) error {
 
 func (d *tDecoder) checkDecision(p record.Decision) error {
 	h, a := d.ctx.header, d.slot("Authority").Authority
-	if !((p.Outcome == 1 && p.Result.Status == 1) || (p.Outcome == 2 && p.Result.Status == 2)) {
+	// Outcome and result status must agree: 1 commit, 2 abort.
+	agrees := (p.Outcome == 1 && p.Result.Status == 1) || (p.Outcome == 2 && p.Result.Status == 2)
+	if !agrees {
 		return invariant("Decision outcome")
 	}
 	if UUID(p.ID.Coordinator) != h.Volume || UUID(p.ID.Generation) != h.Generation || UUID(p.ID.Configuration) != h.Configuration ||
@@ -483,9 +488,11 @@ func (d *tDecoder) checkRecoveryPayload(v reflect.Value) error {
 	case record.SegmentOpen:
 		return d.checkOpen(p)
 	case record.SegmentSeal:
-		if !(p.First > 0 && p.LastBeforeSeal >= p.First && p.LastBeforeSeal < math.MaxUint64 &&
-			p.FrameCount == p.LastBeforeSeal-p.First+1 && p.ByteCount >= 184 && p.ByteCount <= record.MaxSegment-228) ||
-			!next(p.LastBeforeSeal, h.Sequence) {
+		// The seal's range, frame and byte counts must be self-consistent,
+		// and the seal frame itself must follow the last sealed sequence.
+		consistent := p.First > 0 && p.LastBeforeSeal >= p.First && p.LastBeforeSeal < math.MaxUint64 &&
+			p.FrameCount == p.LastBeforeSeal-p.First+1 && p.ByteCount >= 184 && p.ByteCount <= record.MaxSegment-228
+		if !consistent || !next(p.LastBeforeSeal, h.Sequence) {
 			return invariant("SegmentSeal")
 		}
 	}

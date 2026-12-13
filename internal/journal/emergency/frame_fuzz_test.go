@@ -29,7 +29,7 @@ func FuzzDecodeFrame(f *testing.F) {
 		if err != nil || !bytes.Equal(out, in) {
 			t.Fatalf("accepted frame did not round trip: %v", err)
 		}
-		if frame.Header.Kind != RecordSegmentSeal && !(structural(frame.Header.Kind) && frame.Header.Minor == Minor20) {
+		if frame.Header.Kind != RecordSegmentSeal && (!structural(frame.Header.Kind) || frame.Header.Minor != Minor20) {
 			if _, err := FrameRecordRef(frame, in); err != nil {
 				t.Fatalf("ref of accepted frame: %v", err)
 			}

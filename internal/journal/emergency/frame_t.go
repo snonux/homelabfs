@@ -91,11 +91,6 @@ func artifactTag(minor uint16) string {
 	return "enum=1:12"
 }
 
-// substituted reports whether T replaces t.
-func substituted(t reflect.Type) bool {
-	return t == typeFrameRef || t == typeAuthority || t == typeRequestID || t == typeDocument
-}
-
 // tLimits are the v1 `wire` tag bounds.
 type tLimits struct {
 	min, max   uint64
