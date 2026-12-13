@@ -1,6 +1,9 @@
 package memory
 
 import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -70,6 +73,9 @@ func (r *Recipient) Transfer(grant record.NormalRef, to record.Launch, evidence 
 		return fmt.Errorf("%w: no transfer verifier configured", ErrTransfer)
 	}
 	t := Transfer{Grant: grant, Slot: h.grant.Slot, Phase: h.phase, From: r.cfg.Self, To: to, Evidence: slices.Clone(evidence)}
+	for _, a := range h.accepted {
+		t.Acceptances = append(t.Acceptances, a.Ref)
+	}
 	if err := r.cfg.Transfer.VerifyTransfer(t); err != nil {
 		return fmt.Errorf("%w: %w", ErrTransfer, err)
 	}
@@ -143,4 +149,138 @@ func (g *gate) revoke(key string) {
 	g.mu.Lock()
 	delete(g.permits, key)
 	g.mu.Unlock()
+}
+
+// PlacementAcceptanceKind is the normal3 record kind of PlacementAcceptance
+// (Normal-format.md, "Placement kinds 20-23"). Its codec is not implemented
+// yet; an AcceptanceSource decodes the frame.
+const PlacementAcceptanceKind uint16 = 21
+
+// PlacementAcceptance roles (kind 21 Role).
+const (
+	RoleSequencer uint8 = 1 // A'
+	RolePartner   uint8 = 2 // B'
+)
+
+// PlacementObligation is one kind-20 manifest obligation: a MemoryAcceptance
+// (kind 5) that moves from its current holder From to its new holder To.
+type PlacementObligation struct {
+	Acceptance record.NormalRef
+	From, To   record.Launch
+}
+
+// OwnedAcceptance is the decoded kind-21 PlacementAcceptance frame a new
+// holder appended once it verified everything it owns. Frame is the exact
+// frame's ref; its SHA256 is the hash of the evidence bytes.
+type OwnedAcceptance struct {
+	Frame    record.NormalRef
+	Attempt  record.UUID
+	Manifest record.Hash
+	Role     uint8
+	Accepted []record.NormalRef
+}
+
+// AcceptanceSource decodes the exact kind-21 frame bytes old A fetched from
+// the new holder, and reports that holder's authenticated durable frontier
+// (its NormalFrontier Durable) for a stream. A reply or socket send is never
+// a durable frontier.
+type AcceptanceSource interface {
+	Owned(evidence []byte) (OwnedAcceptance, error)
+	Durable(holder record.Launch, stream record.OriginStream) (uint64, error)
+}
+
+// PlacementVerifier is the SN16 protected-transfer verifier of a preferred-
+// owner handoff (Preferred-owner.md, "Transfer messages"). It accepts a
+// Transfer only after owned acceptance: the evidence is the exact kind-21
+// frame of the target, created by the target in the manifest's role, bound
+// to this attempt and manifest, listing exactly the manifest obligations
+// whose To is the target, and durable at the target (its sequence at or below
+// the target's Durable frontier for that stream). Every acceptance M holds
+// for the grant must be a manifest obligation from M to the target.
+//
+// Fields are the facts of the verified kind-20 manifest; the caller (SN17)
+// fills them after VerifyPlacementManifest-equivalent checks, which this type
+// does not repeat.
+type PlacementVerifier struct {
+	Attempt            record.UUID
+	Manifest           record.Hash // SHA-256 of the kind-20 payload
+	Sequencer, Partner record.Launch
+	Obligations        []PlacementObligation
+	Source             AcceptanceSource
+}
+
+// VerifyTransfer implements TransferVerifier.
+func (p *PlacementVerifier) VerifyTransfer(t Transfer) error {
+	role, err := p.role(t.To)
+	if err != nil {
+		return err
+	}
+	owed := p.owedTo(t.To)
+	if len(t.Acceptances) == 0 {
+		return errors.New("no acceptance to transfer")
+	}
+	for _, a := range t.Acceptances {
+		if !slices.ContainsFunc(p.Obligations, func(o PlacementObligation) bool { return o.Acceptance == a && o.From == t.From && o.To == t.To }) {
+			return fmt.Errorf("acceptance %s:%d is not a manifest obligation from %x to %x", hex.EncodeToString(a.Stream.Origin[:]), a.Sequence, t.From.Node, t.To.Node)
+		}
+	}
+	if p.Source == nil {
+		return errors.New("no acceptance source configured")
+	}
+	o, err := p.Source.Owned(t.Evidence)
+	if err != nil {
+		return fmt.Errorf("owned acceptance: %w", err)
+	}
+	if err := p.checkOwned(o, t, role, owed); err != nil {
+		return err
+	}
+	durable, err := p.Source.Durable(t.To, o.Frame.Stream)
+	if err != nil {
+		return fmt.Errorf("holder durable frontier: %w", err)
+	}
+	if o.Frame.Sequence > durable {
+		return fmt.Errorf("owned acceptance at %d is above the holder's durable %d", o.Frame.Sequence, durable)
+	}
+	return nil
+}
+
+func (p *PlacementVerifier) role(to record.Launch) (uint8, error) {
+	switch {
+	case to == p.Sequencer && to != p.Partner:
+		return RoleSequencer, nil
+	case to == p.Partner && to != p.Sequencer:
+		return RolePartner, nil
+	}
+	return 0, errors.New("target is neither the manifest's A' nor its B'")
+}
+
+// owedTo returns the manifest obligations whose new holder is to, sorted.
+func (p *PlacementVerifier) owedTo(to record.Launch) []record.NormalRef {
+	var out []record.NormalRef
+	for _, o := range p.Obligations {
+		if o.To == to {
+			out = append(out, o.Acceptance)
+		}
+	}
+	slices.SortFunc(out, compareRef)
+	return out
+}
+
+func (p *PlacementVerifier) checkOwned(o OwnedAcceptance, t Transfer, role uint8, owed []record.NormalRef) error {
+	if o.Frame.Kind != PlacementAcceptanceKind || o.Frame.Creator != t.To || o.Frame.Stream.Origin != t.To.Node || sha256.Sum256(t.Evidence) != o.Frame.SHA256 {
+		return errors.New("evidence is not a kind-21 frame created by the target")
+	}
+	if o.Attempt != p.Attempt || o.Manifest != p.Manifest || o.Role != role {
+		return errors.New("owned acceptance is bound to another attempt, manifest or role")
+	}
+	accepted := slices.Clone(o.Accepted)
+	slices.SortFunc(accepted, compareRef)
+	if !slices.Equal(accepted, owed) {
+		return errors.New("owned acceptance does not list exactly the manifest obligations of its holder")
+	}
+	return nil
+}
+
+func compareRef(a, b record.NormalRef) int {
+	return cmp.Or(bytes.Compare(a.SHA256[:], b.SHA256[:]), cmp.Compare(a.Sequence, b.Sequence), bytes.Compare(a.Stream.Origin[:], b.Stream.Origin[:]))
 }

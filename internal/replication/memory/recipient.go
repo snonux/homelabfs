@@ -69,12 +69,15 @@ type CoverageVerifier interface {
 }
 
 // Transfer asks whether To has taken protected ownership of the obligation.
+// Acceptances are the MemoryAcceptance refs M emitted for the grant, in
+// phase order: the kind-5 obligations a placement manifest moves.
 type Transfer struct {
-	Grant    record.NormalRef
-	Slot     record.OrderedSlot
-	Phase    Phase
-	From, To record.Launch
-	Evidence []byte
+	Grant       record.NormalRef
+	Slot        record.OrderedSlot
+	Phase       Phase
+	From, To    record.Launch
+	Acceptances []record.NormalRef
+	Evidence    []byte
 }
 
 // TransferVerifier authenticates a protected handoff.

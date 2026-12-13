@@ -71,6 +71,7 @@ type Machine struct {
 	barrier  *barrier                                      // the dispatched barrier
 	covered  map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
 	replaced *replacedSeed                                 // the accepted SeedReplacedA, for an identical retry
+	transfer *imported                                     // the imported placement transfer at A' (transfer_import.go)
 }
 
 // New validates the configuration and installed authority.
