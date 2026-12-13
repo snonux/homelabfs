@@ -34,5 +34,8 @@
 // only per-participant step that may run without an instance. The RC12
 // Materialize and Install actions implement the SEQUENCER/COLD scopes only
 // and refuse I6–I10; PARTNER-scoped participant actions are supplied through
-// the action interfaces (the R10 harness does so).
+// the action interfaces (the R10 harness does so). PLACEMENT and ADMIT
+// (EM21) run the 14 and 12 steps of the joint-admission profiles, with the
+// PLACEMENT-only P1 and P2 (codes 107 and 108); their actions are
+// internal/recovery/placement.
 package transition

@@ -341,7 +341,7 @@ func printable(s string) bool {
 }
 
 func (h AttemptHeader) validate() error {
-	if h.Trigger < TriggerSequencer || h.Trigger > TriggerCold || len(h.Members) == 0 || len(h.Members) > maxMembers ||
+	if h.Trigger < TriggerSequencer || h.Trigger > TriggerAdmit || len(h.Members) == 0 || len(h.Members) > maxMembers ||
 		len(h.Predecessors) == 0 || len(h.Predecessors) > maxMembers || len(h.Supersedes) > maxMembers {
 		return fmt.Errorf("%w: attempt header", ErrCorrupt)
 	}

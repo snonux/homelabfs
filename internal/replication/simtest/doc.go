@@ -51,6 +51,12 @@
 //     so the harness writes A's origin frames itself in A's ledger; owner
 //     barriers are not modelled.
 //
+// Placement (EM21, M01 and F05 suites, trace_placement_test.go): the
+// placement controller of internal/recovery/placement runs on a fence-armed
+// world with D's real staging receiver; the harness and its glue are
+// described in placement_helpers_test.go and placement_catchup_test.go and
+// in Simulation.md "EM21 implementation of M01 and F05".
+//
 // Restart reconciliation and lost replies (SN03, R02/R03 suites):
 //
 //   - an origin restart runs the real R19 machine (RecoverOrigin) against A's

@@ -51,6 +51,7 @@ func runClosureContract(t *testing.T, newFixture factory) {
 	})
 	t.Run("ClosureValidation", func(t *testing.T) { testClosureValidation(t, newFixture(t)) })
 	t.Run("ClosurePartnerReserves", func(t *testing.T) { testPartnerReserves(t, newFixture(t)) })
+	t.Run("ClosurePlacementReserves", func(t *testing.T) { testPlacementReserves(t, newFixture(t)) })
 	t.Run("ClosureCommonCounters", func(t *testing.T) { testCommonCounters(t, newFixture(t)) })
 	t.Run("ClosureIntegrityGuards", func(t *testing.T) { testIntegrityGuards(t, newFixture(t)) })
 }
@@ -242,7 +243,7 @@ func testClosureValidation(t *testing.T, f fixture) {
 		func(r *ReserveRequest) { r.Predecessors = []string{"AB"} },
 		func(r *ReserveRequest) { r.Predecessors = nil },
 		func(r *ReserveRequest) { r.Predecessors = []string{hash(2), hash(1)} },
-		func(r *ReserveRequest) { r.Trigger = 4 },
+		func(r *ReserveRequest) { r.Trigger = TriggerAdmit + 1 },
 		func(r *ReserveRequest) { r.Supersedes = []fsapi.UUID{r.Attempt} },
 		func(r *ReserveRequest) { r.Attempt = fsapi.UUID{} },
 		func(r *ReserveRequest) { r.Controller.Incarnation = fsapi.UUID{} },
@@ -462,5 +463,44 @@ func testPartnerReserves(t *testing.T, f fixture) {
 	}
 	if _, err := f.controller.Activate(ctx, activateRequest(x)); err != nil {
 		t.Fatalf("PARTNER activation: %v", err)
+	}
+}
+
+// EM21: PLACEMENT and ADMIT reserve the whole closure like every trigger, and
+// a PLACEMENT re-install supersedes the stuck placement attempt with higher
+// common counters.
+func testPlacementReserves(t *testing.T, f fixture) {
+	ctx := t.Context()
+	s, err := f.operator.PutPolicy(ctx, 0, closurePolicy(f.operator.cluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admit := reserveRequest(41, s.Revision, closureVolumes...)
+	admit.Trigger = TriggerAdmit
+	x, err := f.controller.Reserve(ctx, admit)
+	if err != nil {
+		t.Fatalf("ADMIT reservation: %v", err)
+	}
+	if got, err := f.controller.GetAttempt(ctx, id(41)); err != nil || got.Attempt.Trigger != TriggerAdmit {
+		t.Fatalf("read back: %v %+v", err, got.Attempt)
+	}
+	second := reserveRequest(42, s.Revision, closureVolumes...)
+	second.Trigger = TriggerPlacement
+	if _, err := f.controller.Reserve(ctx, second); !errors.Is(err, ErrRediscover) {
+		t.Fatalf("second attempt without Supersedes: %v, want ErrRediscover", err)
+	}
+	second.Supersedes = []fsapi.UUID{id(41)}
+	y, err := f.controller.Reserve(ctx, second)
+	if err != nil {
+		t.Fatalf("PLACEMENT re-install reservation: %v", err)
+	}
+	if y.Attempt.Reserved[0].History.Epoch <= x.Attempt.Reserved[0].History.Epoch {
+		t.Fatalf("superseding epoch %d not above %d", y.Attempt.Reserved[0].History.Epoch, x.Attempt.Reserved[0].History.Epoch)
+	}
+	if _, err := f.controller.Activate(ctx, activateRequest(x)); err == nil {
+		t.Fatal("superseded ADMIT attempt activated")
+	}
+	if _, err := f.controller.Activate(ctx, activateRequest(y)); err != nil {
+		t.Fatalf("PLACEMENT activation: %v", err)
 	}
 }

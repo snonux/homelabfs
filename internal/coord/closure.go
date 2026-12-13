@@ -272,7 +272,7 @@ func (req ReserveRequest) validate() error {
 	if len(req.Members) > MaxClosureMembers {
 		return ErrClosureTooLarge
 	}
-	if req.Trigger < TriggerSequencer || req.Trigger > TriggerCold {
+	if req.Trigger < TriggerSequencer || req.Trigger > TriggerAdmit {
 		return fmt.Errorf("invalid closure trigger")
 	}
 	if !req.Attempt.Valid() || !req.Controller.Node.Valid() || !req.Controller.Incarnation.Valid() || req.PolicyRevision <= 0 {
@@ -516,7 +516,7 @@ func (c *Client) activateTxn(s Snapshot, record AttemptRecord, req ActivateReque
 }
 
 func (a Attempt) validate() error {
-	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || a.Trigger < TriggerSequencer || a.Trigger > TriggerCold || a.PolicyRevision <= 0 {
+	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || a.Trigger < TriggerSequencer || a.Trigger > TriggerAdmit || a.PolicyRevision <= 0 {
 		return fmt.Errorf("invalid closure attempt header")
 	}
 	if err := validVolumes(a.Members); err != nil {

@@ -1046,7 +1046,11 @@ specified in [Joint node and replica-set admission](#joint-node-and-replica-set-
 ### Joint node and replica-set admission (nr3)
 
 Status: spec section, task `o05` (EM18 of the emergency/membership split, nr3
-strand), 2026-12-13, pre-zq3. **Unimplemented.** The model is EM19, the
+strand), 2026-12-13, pre-zq3. **Implemented as an unwired controller and
+simulator traces only** (EM21, `internal/recovery/placement`; see
+[EM21 implementation decisions](#em21-implementation-decisions)); nothing in
+the serving path or the daemon starts a placement attempt, and no lab run
+exists. The model is EM19, the
 record and policy format EM20, the controller and the sims
 [M01 and F05](Simulation.md#placement-scenarios-m01-and-f05-em18) EM21. Every
 decision below is **decided 2026-12-13 under the owner's delegation; the owner
@@ -1306,8 +1310,8 @@ trigger's set fails closed.
 
 **EM20 assignment** (task `q05`, 2026-12-13; decided under the owner's
 delegation, the owner may override). `PLACEMENT` = 4 and `ADMIT` = 5
-(`coord.TriggerPlacement`, `coord.TriggerAdmit`); the reservation code keeps
-refusing both until EM21 wires the controller. The catch-up step is `P1`,
+(`coord.TriggerPlacement`, `coord.TriggerAdmit`); the reservation code
+refused both until EM21 and accepts them since. The catch-up step is `P1`,
 code 107, `placement.catchup`, and the readiness step `P2`, code 108,
 `placement.readiness` (the free codes after `I10`; codes need not follow
 table order, as for `I6`–`I10`). Step sets, in table order: `PLACEMENT` move
@@ -1322,6 +1326,89 @@ The authorizing coordination allocation is policy format 2's `Placement`
 Not covered here: changing the replication factor, removing a node from S,
 moving A or B directly, and emergency-mode moves (refused while an emergency
 policy or `loss_hold` names a member).
+
+#### EM21 implementation decisions
+
+Status: implemented, task `r05` (EM21), 2026-12-13, pre-zq3:
+`internal/recovery/placement` (plan check, successor, controller actions,
+participant side, catch-up helpers), the `PLACEMENT` and `ADMIT` step sets in
+`internal/recovery/transition`, and the reservation accepting triggers 4 and
+5. Unwired: no daemon, `fsservice` or `normalnode` code calls it, and policy
+format 2 is still not read from coordination. Every decision below is
+**decided 2026-12-13 under the owner's delegation; the owner may override.**
+
+- **Reuse.** An attempt runs on the RC09 controller and step store with the
+  step set of its trigger; `placement.Actions` supplies `DISCOVERED`,
+  `INSTALLING` and `SERVING`, and the phases the profile never runs refuse.
+  `I3` verifies the kind-28 graph and then calls `transition.InstallLocal`.
+- **Plan refusal.** `placement.Check` refuses before anything is written:
+  wrong closure, stale authority hash or registry revision, an emergency
+  policy, another live attempt, X = A or B, X not in R(V), D in R(V), D
+  registry-pending, D outside S (move) or inside S (admit), D or the pair
+  unreachable. A re-install is admitted only against exactly one live
+  `PLACEMENT` or `ADMIT` attempt past its `I6` (review round 1: an `ADMIT`
+  attempt stuck there holds A's gate closed the same way, so the re-install
+  covers both; S stays unchanged and the admission is started again). An
+  attempt of any other trigger is never superseded by a re-install. `D1` and
+  `D5` repeat the check; a plan that no longer passes (for example a moved
+  registry revision) ends the attempt as superseded, and no later step
+  reserves, quiesces, installs or activates.
+- **Reservation.** `D2` supersedes a reserving attempt only if the plan names
+  it, its activation is the current one, or the controller's own store shows
+  it ended; otherwise the attempt ends at `D2`. Any later step ends the
+  attempt as soon as the reservation names another attempt, including after
+  `I4`: a completed `I4` whose activation a superseding attempt has replaced
+  stays valid evidence, and the next step ends the attempt.
+- **Before `I6`.** `P1` and `I6` end the attempt when A or B is not
+  reachable in its installed launch, so the crash path or `PARTNER` goes
+  first. From A's `I6` answer on the attempt only rolls forward or is
+  superseded.
+- **Staging view.** The R15 receiver opens only at a member of R(V). D
+  therefore opens its catch-up receiver under `placement.StagingView`: the
+  predecessor with D added to R(V). The view is private to D, never installed
+  in an authorizer, never activated, and hashes differently from the
+  predecessor, so D's staged bytes grant nothing and D is no recovery source
+  before `I4`. Open point: the receiver verifies the pinned checkpoint and
+  its `BASELINE_REQUIRED` policy against its own configured authority, so
+  under a staging view both must be issued for that view; a receiver mode
+  that stages outside R(V) while verifying against the predecessor is not
+  implemented (the receiver is outside EM21's files).
+- **Readiness.** `P1` completes on D's receipt (pinned checkpoint installed,
+  copies flushed). `P2` is answered by D's current incarnation from durable
+  state, so a D restart before `P2` is re-verified by `P2` itself.
+  `placement.Ready` (review round 1) compares, for every stream cut it is
+  given, D's durable head with the cut: the copy is `OK`, ends exactly at
+  `Through`, and the last frame's reference, read from D's own latest durable
+  checkpoint frame (`placement.ReceiverCopy.Head`), equals the cut's `Last`.
+  A cut without `Last`, a copy that ends before or past the cut, or a
+  checkpoint behind the copy is not ready. `Replay` is the SHA-256 of those
+  compared cuts. Limits, stated plainly: frames below the head are not read
+  again at `P2` (the receiver verified each at ingest; it exposes no reader
+  for a copy), and the per-stream cuts are not part of the controller's `P2`
+  request, which carries the slot boundary only. Whoever wires D must derive
+  them from the holders' streams at the boundary; the controller checks the
+  record's attempt, volume, predecessor, boundary cut and reserve, and does
+  not recompute `Replay`. After `P2`
+  a new D incarnation voids the readiness: `I8`, `I2`, `I3` and `I4` hold in
+  `WAITING(readiness-voided)`, and the way out is a re-install (then a fresh
+  move).
+- **Promise.** The placement promise carries the reserved epoch and term and,
+  as `Exclusions`, the selected certificates of the boundary cut (nothing is
+  excluded: no node is closed). `I8` and `I3` are required at A, B and D
+  (A and B for a re-install); `I3` is also offered, best effort, to every
+  other reachable node of S'.
+- **Manifest.** `Frontend` is `transition.FrontendFor(attempt)`; `Reservation`
+  is the SHA-256 of the canonical attempt record. Kind 28 names no origin
+  stream: C's stream stays bound through the pinned closure checkpoint that
+  D's readiness record names.
+- **Gate.** `placement.Gate` is A's quiesce gate: `I6` closes it for an
+  attempt at its reserved epoch, a higher epoch adopts it, and only the
+  holder's `V1` reopens it. It is in memory only; a wiring must persist it
+  across a restart of A.
+- **Fence of X.** X is no `I8` instance and holds no promise of the attempt.
+  After `I4` it is fenced by what the others refuse: A, B and D cannot
+  install the predecessor again (promise floor), and a receiver under the
+  successor refuses X's predecessor stream by authority mismatch.
 
 ### Returning former A or B
 

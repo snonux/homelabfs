@@ -90,7 +90,8 @@ mode transition engine or local policy hot-reload path.
 Status: implemented as types, validation and canonical JSON, task `q05`
 (EM20), 2026-12-13, pre-zq3 (`internal/coord/policy_v2.go`,
 `internal/cluster/config_v2.go`). Nothing stores or reads format 2 through
-`PutPolicy`, `GetPolicy` or watches yet; that wiring is EM21's. Every decision
+`PutPolicy`, `GetPolicy` or watches yet (EM21 added the controller and made
+the reservation accept triggers 4 and 5, but did not wire format 2). Every decision
 below is **decided 2026-12-13 under the owner's delegation; the owner may
 override.**
 
@@ -191,7 +192,7 @@ most 32 × 2 × 8 KiB = 512 KiB (grant values are already far smaller).
 
 - **Attempt** (`transitions/`): `Format`, `Cluster`, `Attempt`, `Controller`
   (node and incarnation), `Trigger` (1 sequencer, 2 partner, 3 cold; 4 placement and 5 admit
-  assigned by EM20, still refused by the reservation code until EM21),
+  assigned by EM20 and accepted by the reservation code since EM21),
   `Members` (volume UUIDs, ascending, 1 to 32), `Predecessors` (lowercase hex
   `NormalAuthorityHash` of each predecessor authority, ascending),
   `Supersedes` (attempt UUIDs, ascending, 0 to 32), `PolicyRevision`, and
