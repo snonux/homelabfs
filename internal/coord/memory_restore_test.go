@@ -3,6 +3,7 @@ package coord
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // The test-only revision-restore hook (SN11, S02): an etcd snapshot restore
@@ -32,8 +33,8 @@ func TestMemoryRestoreRevisionRollsBackKeyspace(t *testing.T) {
 	if err := memory.RestoreRevision(r0); err != nil {
 		t.Fatal(err)
 	}
-	if ev := <-watch; !errors.Is(ev.Err, ErrCompacted) {
-		t.Fatalf("watch across the restore: %+v", ev)
+	if ev, ok := nextEvent(watch, 5*time.Second); !ok || !errors.Is(ev.Err, ErrCompacted) {
+		t.Fatalf("watch across the restore: %+v (received %v)", ev, ok)
 	}
 	if _, err := daemon.GetGrant(ctx, req.Volume); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("grant after the restore: %v", err)
@@ -48,6 +49,49 @@ func TestMemoryRestoreRevisionRollsBackKeyspace(t *testing.T) {
 	h, g := first.Grant.History, again.Grant.History
 	if again.Revision != first.Revision || g.Epoch != h.Epoch || g.CoordinatorTerm != h.CoordinatorTerm || g.Configuration == h.Configuration {
 		t.Fatalf("reissued %+v at %d, first %+v at %d", g, again.Revision, h, first.Revision)
+	}
+}
+
+// The restored history is the copy's: a watch from R0 replays nothing that
+// was committed after R0 and then sees the next commit at R0+1.
+func TestMemoryRestoreRevisionRollsBackHistory(t *testing.T) {
+	memory, op, _, daemon := restoreFixture(t)
+	ctx := t.Context()
+	p := policy(op.cluster)
+	s, err := op.PutPolicy(ctx, 0, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r0 := memory.SaveRevision()
+	p.Registry.Revision++
+	if _, err := op.PutPolicy(ctx, s.Revision, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.RestoreRevision(r0); err != nil {
+		t.Fatal(err)
+	}
+	watch, err := daemon.WatchPolicy(ctx, s.WatchRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev, ok := nextEvent(watch, 100*time.Millisecond); ok {
+		t.Fatalf("watch from R0 replayed a commit after R0: %+v", ev)
+	}
+	if _, err := op.PutPolicy(ctx, s.Revision, p); err != nil {
+		t.Fatal(err)
+	}
+	if ev, ok := nextEvent(watch, 5*time.Second); !ok || ev.Err != nil || ev.Snapshot.Revision != r0.Revision()+1 {
+		t.Fatalf("first commit after the restore: %+v (received %v)", ev, ok)
+	}
+}
+
+// nextEvent waits a bounded time for one watch event.
+func nextEvent(watch <-chan Event, wait time.Duration) (Event, bool) {
+	select {
+	case ev, ok := <-watch:
+		return ev, ok
+	case <-time.After(wait):
+		return Event{}, false
 	}
 }
 

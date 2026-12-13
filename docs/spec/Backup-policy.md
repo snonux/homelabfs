@@ -743,6 +743,15 @@ first two mechanisms exist; the third is new in this spec.
    grant ([P3](Takeover.md#where-a-participant-persists-its-promise-p1)).
    A restored etcd that reissues an older epoch's grant is below that floor,
    so every grant, acceptance, choice and receipt under it is refused.
+   **Open (task v15):** this holds only below the floor. The restored
+   registry keeps allocating, and its first reissue already equals the
+   post-rollback floor. `promise.Store.Closed` admits an epoch equal to the
+   floor, so from there every node installs the reissued pre-rollback
+   authority; above the floor every node also accepts its promises. Nothing
+   retires the predecessor generation on the nodes after kind 19. SN11 pins
+   today's behaviour in `TestS02KnownGapReissueAtOrAboveFloor`; v15 fixes it
+   (decided 2026-12-13 under the owner's delegation; the owner may
+   override).
 2. **Registry rollback blocks a new generation.** A new recovery generation
    needs the RC17 machine, through accept-loss or the
    [rollback route](#restore-routes). Its `L2` refuses with `registry-rollback`
