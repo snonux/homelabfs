@@ -1,0 +1,31 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== timedatectl
+               Local time: Sun 2026-12-13 23:08:34 EET
+           Universal time: Sun 2026-12-13 21:08:34 UTC
+                 RTC time: Sun 2026-12-13 21:08:33
+                Time zone: Europe/Sofia (EET, +0200)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+== timer
+Sun 2026-12-13 23:55:00 EET 46min left   Sun 2026-12-13 22:55:00 EET 13min ago unattended-upgrade-rocky.timer unattended-upgrade-rocky.service
+== stamp
+-rw-------. 1 root root 11 2026-12-13 00:59:03.425832304 +0200 /var/lib/unattended-upgrade/last-daily
+2026-12-13
+== last-upgrade-journal
+Dec 13 22:15:30 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 13 22:15:30 rocky unattended-upgrade-rocky[3495]: [2026-12-13T22:15:30] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 13 22:15:30 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 13 22:15:30 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 13 22:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 13 22:55:00 rocky unattended-upgrade-rocky[3558]: [2026-12-13T22:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 13 22:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 13 22:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+== dnf-history
+ID     | Command line             | Date and time    | Action(s)      | Altered
+-------------------------------------------------------------------------------
+    79 | -y upgrade --disablerepo | 2026-12-13 00:55 | C, E, I, U     |   18   
+    78 | -y upgrade --disablerepo | 2026-12-11 00:55 | C, E, I, U     |   40   
+    77 | -y upgrade --disablerepo | 2026-12-10 00:55 | C, E, I, U     |   22   
