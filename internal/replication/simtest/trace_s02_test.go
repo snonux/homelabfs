@@ -31,7 +31,7 @@ import (
 //
 // Code under test: the coord memory backend and its revision-restore hook,
 // the RC17 loss machine (L1-L7, the L2 registry-rollback hold), the RC07
-// promise store (startup floor, P2, generation retirement P1d), authz with
+// promise store (startup floor, P2, retirement at kind 19 P1d), authz with
 // its promise floor, and the loss namespace set's rejection mapping.
 //
 // Harness glue, because the pieces are not on main yet:
@@ -60,14 +60,14 @@ import (
 // pre-rollback authority at epoch 1), at it (the first reissue, (2, 2)) and
 // above it (the second reissue, (3, 3)).
 //
-// Predecessor-generation retirement (task v15, decided 2026-12-13 under the
-// owner's delegation; Backup-policy.md stale-client mechanism 1): the floor
-// alone closes only authorities below it, and promise.Store.Closed admits an
+// Retirement at kind 19 (task v15, decided 2026-12-13 under the owner's
+// delegation; Backup-policy.md stale-client mechanism 1): the floor alone
+// closes only authorities below it, and promise.Store.Closed admits an
 // epoch equal to the floor. So every node that installs a kind 19 first
-// retires the generation it supersedes in its promise store
+// retires the volumes of the authority it supersedes in its promise store
 // (promise.Store.Retire; here s02Installer does it for all five nodes, node
 // wiring is W2). From then on the node refuses every authority and promise
-// of that generation, whatever the epoch.
+// of that generation over those volumes, whatever the epoch.
 // TestS02ReissueAtOrAboveFloorRefused runs the oracle at and above the
 // floor; TestS02MutantWithoutRetirementRefuted is its negative.
 //
@@ -500,7 +500,7 @@ func (s *s02) replayHeld() {
 
 // staleRestart restarts N0's store against the restored registry and offers
 // N0 its stale cached view of the pre-rollback authority; N0's durable
-// retirement of that generation refuses it.
+// retirement of that authority's volume refuses it.
 func (s *s02) staleRestart() {
 	if st := s.fw.openStore(NodeA, s.fw.roots[NodeA], s.fw.reader); st != promise.StartupReady {
 		s.t.Fatalf("N0 restart: %v", st)
@@ -692,8 +692,8 @@ func (r s02Recorder) Read(_ context.Context, l record.Launch) ([]byte, []byte, e
 }
 
 // s02Installer is every node installing the kind 19: each retires the
-// superseded generation in its promise store before the new authority counts
-// as installed.
+// superseded authority's volume in its promise store before the new
+// authority counts as installed.
 type s02Installer struct{ s *s02 }
 
 func (i s02Installer) Install(ctx context.Context, in loss.Install) error {
@@ -703,7 +703,7 @@ func (i s02Installer) Install(ctx context.Context, in loss.Install) error {
 	}
 	for n := range nodeCount {
 		if err := stores[n].Retire(ctx, pred, in.Loss); err != nil {
-			return fmt.Errorf("%s retires generation %v: %w", n, pred.RecoveryGeneration, err)
+			return fmt.Errorf("%s retires the predecessor of %v: %w", n, in.Authority.RecoveryGeneration, err)
 		}
 	}
 	i.s.installed = append(i.s.installed, in)
@@ -745,8 +745,8 @@ func TestS02OlderCoordinationRestore(t *testing.T) {
 // S02 over the eight seeds, at and above the floor (the former known gap,
 // closed by task v15). The restored registry keeps allocating: its first
 // reissue equals the post-rollback floor (2, 2), its second is above it
-// (3, 3). G1's installed kind 19 retired the pre-rollback generation on
-// every node, so neither the pre-rollback nor a reissued authority installs
+// (3, 3). G1's installed kind 19 retired the pre-rollback authority's volume
+// on every node, so neither the pre-rollback nor a reissued authority installs
 // and no promise under a reissued grant is accepted, whatever the epoch.
 // Every node then restarts against the reissued grant: the retirement is
 // durable in its control root and the oracle still holds.
@@ -785,7 +785,7 @@ func TestS02ReissueAtOrAboveFloorRefused(t *testing.T) {
 }
 
 // The negative for the retirement: N0 loses its retirement entry but keeps
-// its floor (a node that did not retire the predecessor generation at
+// its floor (a node that did not retire the predecessor's volume at
 // kind 19). At the floor it installs the reissued authority again, which is
 // the gap v15 closed. The oracle must refute it, and flag no correct node.
 func TestS02MutantWithoutRetirementRefuted(t *testing.T) {
@@ -793,7 +793,7 @@ func TestS02MutantWithoutRetirementRefuted(t *testing.T) {
 		s := s02Restored(t, w)
 		s.reissue()
 		a := s.fw.Authority
-		name := "promise-v1/" + a.Cluster.String() + "/" + a.RecoveryGeneration.String() + "/retired.hfsr"
+		name := "promise-v1/" + a.Cluster.String() + "/" + a.RecoveryGeneration.String() + "/" + s.fw.volume.String() + "/retired.hfsr"
 		if err := s.fw.roots[NodeA].Unlink(s.ctx(), name); err != nil {
 			t.Fatalf("drop N0's retirement entry: %v", err)
 		}

@@ -87,3 +87,45 @@ func TestEntryNames(t *testing.T) {
 		t.Fatal("counter name")
 	}
 }
+
+// TestRetirementFileCodec pins the HFSNPRR bytes against the Takeover.md P1d
+// table: a field-order swap in both encoder and decoder fails here.
+func TestRetirementFileCodec(t *testing.T) {
+	r := Retirement{Lineage: Lineage{cluster1, gen1, vol1}, Successor: id(0xe9)}
+	for i := range r.Loss {
+		r.Loss[i] = byte(0xa0 + i)
+	}
+	b, err := encodeRetirementFile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != 124 || !bytes.HasPrefix(b, []byte("HFSNPRR\x00")) || binary.BigEndian.Uint16(b[8:]) != 1 ||
+		binary.BigEndian.Uint32(b[16:]) != 124 || binary.BigEndian.Uint32(b[20:]) != 96 {
+		t.Fatalf("layout: %d % x", len(b), b[:24])
+	}
+	for off, want := range map[int][]byte{24: cluster1[:], 40: gen1[:], 56: vol1[:], 72: r.Successor[:], 88: r.Loss[:]} {
+		if !bytes.Equal(b[off:off+len(want)], want) {
+			t.Fatalf("field at offset %d: % x", off, b[off:off+len(want)])
+		}
+	}
+	if got, err := decodeRetirementFile(b); err != nil || got != r {
+		t.Fatalf("decode %v %+v", err, got)
+	}
+	for i := range b {
+		bad := bytes.Clone(b)
+		bad[i] ^= 0x01
+		if _, err := decodeRetirementFile(bad); err == nil {
+			t.Fatalf("flipped byte %d accepted", i)
+		}
+	}
+	for _, mut := range []func(*Retirement){
+		func(r *Retirement) { r.Volume = id(0) }, func(r *Retirement) { r.Successor = id(0) },
+		func(r *Retirement) { r.Successor = r.Generation }, func(r *Retirement) { r.Loss = [32]byte{} },
+	} {
+		bad := r
+		mut(&bad)
+		if _, err := encodeRetirementFile(bad); err == nil {
+			t.Fatalf("invalid retirement encoded: %+v", bad)
+		}
+	}
+}

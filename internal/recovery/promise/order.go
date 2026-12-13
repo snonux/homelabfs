@@ -106,6 +106,10 @@ func (s *Store) promiseLocked(ctx context.Context, pred record.NormalAuthority, 
 	decisions := make([]decision, 0, len(pred.Volumes))
 	for _, nv := range pred.Volumes {
 		l := Lineage{pred.Cluster, pred.RecoveryGeneration, nv.Volume}
+		// P1d: a retired volume takes no promise, startup floor or not.
+		if st := s.volumes[l]; st != nil && st.quarantined == nil && st.retired != nil {
+			return Result{}, true, false, st.retired.refusal()
+		}
 		v, err := s.ready(l)
 		if err != nil {
 			return Result{}, true, false, err
@@ -128,13 +132,10 @@ func (s *Store) promiseLocked(ctx context.Context, pred record.NormalAuthority, 
 }
 
 // admit validates the candidate against its predecessor and the node lineage
-// and returns its canonical body. A retired generation takes no promise.
+// and returns its canonical body.
 func (s *Store) admit(pred record.NormalAuthority, p record.TransitionPromise) ([]byte, error) {
 	if pred.Cluster != s.cfg.Cluster || pred.RecoveryGeneration != s.cfg.Generation {
 		return nil, ErrForeignGeneration
-	}
-	if s.retired != nil {
-		return nil, s.retired.refusal()
 	}
 	h, err := record.NormalAuthorityHash(pred)
 	if err != nil || h != p.PredecessorAuthority {

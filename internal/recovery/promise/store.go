@@ -36,9 +36,10 @@ var (
 	ErrIncomplete = errors.New("promise floor incomplete")
 	// ErrClosed: an authority is below a stored floor.
 	ErrClosed = errors.New("authority closed by promise floor")
-	// ErrRetired: an installed kind 19 superseded the node's generation, so
-	// every authority and promise of it is refused, whatever its epoch.
-	ErrRetired = errors.New("recovery generation retired by an installed loss record")
+	// ErrRetired: an installed kind 19 superseded an authority over the
+	// volume, so every authority and promise of the node's generation over
+	// that volume is refused, whatever its epoch.
+	ErrRetired = errors.New("volume lineage retired by an installed loss record")
 	// ErrForeignGeneration: another cluster or recovery generation.
 	ErrForeignGeneration = errors.New("promise lineage not comparable")
 	// ErrInvalid: a malformed promise or predecessor.
@@ -76,6 +77,7 @@ func (f Floor) promiseAtTop() bool {
 
 type volumeState struct {
 	floor       Floor
+	retired     *Retirement // never mutated once set
 	quarantined error
 	complete    bool // startup floor (P3) done
 }
@@ -90,16 +92,14 @@ type Store struct {
 	root    Root
 	cfg     Config
 	volumes map[Lineage]*volumeState
-	retired *retiredState // the node's own generation; never mutated once set
 	failed  error
 	snap    atomic.Pointer[snapshot]
 }
 
-// snapshot is an immutable copy of every volume state and the retirement.
-// Floor pointers and byte slices in it are never mutated after publication.
+// snapshot is an immutable copy of every volume state. Floor and retirement
+// pointers and byte slices in it are never mutated after publication.
 type snapshot struct {
 	volumes map[Lineage]volumeState
-	retired *retiredState
 	failed  error
 }
 
@@ -110,7 +110,7 @@ func (s *Store) publish() {
 	for l, v := range s.volumes {
 		m[l] = *v
 	}
-	s.snap.Store(&snapshot{volumes: m, retired: s.retired, failed: s.failed})
+	s.snap.Store(&snapshot{volumes: m, failed: s.failed})
 }
 
 // Open loads every floor in the control root. It fails closed on an
@@ -162,13 +162,13 @@ func (s *Store) Floor(l Lineage) (Floor, error) {
 	return f, nil
 }
 
-// Closed returns nil only if auth belongs to the node's lineage, no installed
-// kind 19 has retired that generation, and every one of its volumes has a
-// complete, unquarantined floor whose effective epoch is at most the volume's
-// epoch. Anything else refuses (fail closed); a retired generation refuses
-// whatever the epoch (ErrRetired). It reads the published snapshot only:
-// bounded by the authority's volumes, it never waits for a write, a sync or
-// a grant read.
+// Closed returns nil only if auth belongs to the node's lineage and every one
+// of its volumes is unretired and has a complete, unquarantined floor whose
+// effective epoch is at most the volume's epoch. Anything else refuses (fail
+// closed); a volume an installed kind 19 retired refuses whatever the epoch
+// and before its startup floor is complete (ErrRetired). It reads the
+// published snapshot only: bounded by the authority's volumes, it never
+// waits for a write, a sync or a grant read.
 func (s *Store) Closed(auth record.NormalAuthority) error {
 	v, err := s.view()
 	if err != nil {
@@ -177,15 +177,14 @@ func (s *Store) Closed(auth record.NormalAuthority) error {
 	if auth.Cluster != s.cfg.Cluster || auth.RecoveryGeneration != s.cfg.Generation {
 		return ErrForeignGeneration
 	}
-	if v.retired != nil {
-		return v.retired.refusal()
-	}
 	for _, nv := range auth.Volumes {
 		l := Lineage{auth.Cluster, auth.RecoveryGeneration, nv.Volume}
 		st, ok := v.volumes[l]
 		switch {
 		case ok && st.quarantined != nil:
 			return st.quarantined
+		case ok && st.retired != nil:
+			return st.retired.refusal()
 		case !ok || !st.complete:
 			return fmt.Errorf("%w: volume %v", ErrIncomplete, nv.Volume)
 		}
@@ -247,14 +246,14 @@ func (s *Store) loadTree(ctx context.Context) error {
 			return err
 		}
 		for _, g := range gens {
-			vols, err := s.loadGeneration(ctx, c, g)
+			vols, err := s.subdirs(ctx, storeRoot+"/"+c.String()+"/"+g.String())
 			if err != nil {
 				return err
 			}
 			for _, v := range vols {
 				l := Lineage{c, g, v}
 				st := s.volume(l)
-				st.floor, st.quarantined = s.loadVolume(ctx, l)
+				st.floor, st.retired, st.quarantined = s.loadVolume(ctx, l)
 			}
 		}
 	}
@@ -268,10 +267,6 @@ func (s *Store) subdirs(ctx context.Context, dir string) ([]record.UUID, error) 
 	if err != nil {
 		return nil, err
 	}
-	return uuidDirs(dir, entries)
-}
-
-func uuidDirs(dir string, entries []vfs.Entry) ([]record.UUID, error) {
 	var out []record.UUID
 	for _, e := range entries {
 		u, err := fsapi.ParseUUID(e.Name)
@@ -302,44 +297,63 @@ func (s *Store) list(ctx context.Context, dir string) ([]vfs.Entry, error) {
 	}
 }
 
-// loadVolume decodes every entry of one volume and returns its floor, or a
-// quarantine error for any damage.
-func (s *Store) loadVolume(ctx context.Context, l Lineage) (Floor, error) {
+// loadVolume decodes every entry of one volume and returns its floor and its
+// retirement, if any, or a quarantine error for any damage.
+func (s *Store) loadVolume(ctx context.Context, l Lineage) (Floor, *Retirement, error) {
 	entries, err := s.list(ctx, lineageDir(l))
 	if err != nil {
-		return Floor{}, quarantine(l, err.Error())
+		return Floor{}, nil, quarantine(l, err.Error())
 	}
 	var f Floor
+	var retired *Retirement
 	var seen [][2]uint64
 	for _, e := range entries {
 		if isTemporary(e) {
 			continue // an unacknowledged write: never renamed into place
 		}
+		if e.Name == retiredName && e.Info.Mode.IsRegular() {
+			if retired, err = s.loadRetirement(ctx, l); err != nil {
+				return Floor{}, nil, quarantine(l, e.Name+": "+err.Error())
+			}
+			continue
+		}
 		kind, ep, t, ok := parseName(e.Name)
 		if !ok || !e.Info.Mode.IsRegular() {
-			return Floor{}, quarantine(l, "unexpected entry "+e.Name)
+			return Floor{}, nil, quarantine(l, "unexpected entry "+e.Name)
 		}
 		if err := s.loadEntry(ctx, l, e.Name, kind, ep, t, &f); err != nil {
-			return Floor{}, quarantine(l, e.Name+": "+err.Error())
+			return Floor{}, nil, quarantine(l, e.Name+": "+err.Error())
 		}
 		seen = append(seen, [2]uint64{ep, t})
 	}
+	if crossed(seen) {
+		return Floor{}, nil, quarantine(l, "crossed counters")
+	}
+	return f, retired, nil
+}
+
+// crossed reports whether two (Epoch, Term) pairs do not rise together.
+func crossed(seen [][2]uint64) bool {
 	for i := range seen {
 		for j := range seen {
 			if (seen[i][0] < seen[j][0]) != (seen[i][1] < seen[j][1]) || (seen[i][0] == seen[j][0]) != (seen[i][1] == seen[j][1]) {
-				return Floor{}, quarantine(l, "crossed counters")
+				return true
 			}
 		}
 	}
-	return f, nil
+	return false
 }
 
-// isTemporary accepts only a regular file named by a valid entry name plus
-// ".tmp"; any other stray entry quarantines.
+// isTemporary accepts only a regular file named by a valid entry name (a
+// promise, counter or retirement entry) plus ".tmp"; any other stray entry
+// quarantines.
 func isTemporary(e vfs.Entry) bool {
 	base, ok := strings.CutSuffix(e.Name, tmpSuffix)
 	if !ok || !e.Info.Mode.IsRegular() {
 		return false
+	}
+	if base == retiredName {
+		return true
 	}
 	_, _, _, ok = parseName(base)
 	return ok
@@ -390,13 +404,12 @@ func (s *Store) read(ctx context.Context, name string) ([]byte, error) {
 	return b, nil
 }
 
-// ensureDir creates each level of a store directory (a lineage directory or a
-// generation directory) and syncs its parent. The parent is synced even when
-// the level exists: an earlier lifetime may have crashed between Mkdir and
-// SyncDir.
-func (s *Store) ensureDir(ctx context.Context, dir string) error {
+// ensureDir creates each level of a lineage directory and syncs its parent.
+// The parent is synced even when the level exists: an earlier lifetime may
+// have crashed between Mkdir and SyncDir.
+func (s *Store) ensureDir(ctx context.Context, l Lineage) error {
 	parent := "."
-	for _, part := range strings.Split(dir, "/") {
+	for _, part := range []string{storeRoot, l.Cluster.String(), l.Generation.String(), l.Volume.String()} {
 		dir := part
 		if parent != "." {
 			dir = parent + "/" + part
@@ -412,19 +425,14 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 	return nil
 }
 
-// writeEntry makes one volume entry durable (see writeFile).
+// writeEntry makes one entry durable: a temporary sibling is written and
+// synced, renamed into place and the directory synced. A crash leaves either
+// no entry or the complete one (a leftover temporary is ignored on load).
 func (s *Store) writeEntry(ctx context.Context, l Lineage, name string, b []byte) error {
-	return s.writeFile(ctx, lineageDir(l), name, b)
-}
-
-// writeFile makes one entry of a store directory durable: a temporary sibling
-// is written and synced, renamed into place and the directory synced. A crash
-// leaves either no entry or the complete one (a leftover temporary is ignored
-// on load).
-func (s *Store) writeFile(ctx context.Context, dir, name string, b []byte) error {
-	if err := s.ensureDir(ctx, dir); err != nil {
+	if err := s.ensureDir(ctx, l); err != nil {
 		return err
 	}
+	dir := lineageDir(l)
 	tmp := dir + "/" + name + tmpSuffix
 	f, err := s.root.Open(ctx, tmp, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {

@@ -1735,9 +1735,9 @@ all three nodes.
      registry: below the floor (R0's own state, refused by the counter
      floor `Ef`), at it (the first reissue, which with step 2's single
      allocation already equals the floor) and above it (the second
-     reissue). At and above the floor the refusal is the
-     predecessor-generation retirement every node wrote when it installed
-     G1's kind 19
+     reissue). At and above the floor the refusal is the retirement of
+     the pre-rollback authority's volume that every node wrote when it
+     installed G1's kind 19
      ([mechanism 1](Backup-policy.md#stale-clients-after-an-older-coordination-restore)),
      and it still holds after every node restarts against the reissued
      grant (`TestS02ReissueAtOrAboveFloorRefused`, task v15);
