@@ -73,7 +73,10 @@ func TestGoldenSpecTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := specTableRow.FindAllStringSubmatch(string(spec), -1)
+	// Only the 2.0 text: the EM01 addendum below it pins the 2.1 table,
+	// checked by TestGolden21SpecTable.
+	text, _, _ := strings.Cut(string(spec), "\n## Normal3 composition")
+	rows := specTableRow.FindAllStringSubmatch(text, -1)
 	if len(rows) != 25 {
 		t.Fatalf("spec table has %d vector rows, want 25", len(rows))
 	}

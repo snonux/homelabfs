@@ -1,0 +1,38 @@
+{
+  "emergency_cut": {
+    "bytes": 65,
+    "sha256": "361e48b1a41ca2a4f44fc72be62ffbcab3e67cdc7a353bf55b682d499619e041"
+  },
+  "history3": {
+    "bytes": 759,
+    "sha256": "1284e69a7db94b77857e895253cee5a18905962859e167fa8f203bc923fed523"
+  },
+  "normal3_authority_object": {
+    "bytes": 404,
+    "sha256": "d525ee6ece0dc5f18eddb994733559bdcbb752134dadad17cfd0b445005aaf20"
+  },
+  "normal3_authority_ref": {
+    "bytes": 55,
+    "sha256": "84ea94d9ed117d397cb8a304e47c7ef4ec1bb67290035538e10bf502f3700b5c"
+  },
+  "normal3_cut": {
+    "bytes": 251,
+    "sha256": "a08ce2f1745a07f313933416e7b3b8836166250b2752b0aa9385e610872d889d"
+  },
+  "normal3_prospective_ref": {
+    "bytes": 34,
+    "sha256": "b10593a33e52b5ca654d2e1803bb745e8a6def5eb2391993b917d4a5140da029"
+  },
+  "normal3_record_ref": {
+    "bytes": 180,
+    "sha256": "96a76cf3803654559721a48541cd9db05d25454977a0a6cea6c0697f8c0e040e"
+  },
+  "policy_observation": {
+    "bytes": 86,
+    "sha256": "d90d88f771d018e0399f671170ceb95c4b0232094fe7e809d1f8b88f5f44a4fd"
+  },
+  "request_id_tag3": {
+    "bytes": 118,
+    "sha256": "bdc122a1ed2d95f3c335d61e3ecb2f126e586beb58fe653c8c2e89a8dfa6e652"
+  }
+}

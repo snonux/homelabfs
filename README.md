@@ -41,6 +41,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **Emergency split EM02 (2026-12-13, pre-zq3):** `internal/journal/emergency` decodes the `HFS2OBJ` envelope, `ObjectRef`, bounded primitives, `Budget` and Approval (kind 5); the spec generator's 25 vectors are committed as testdata. Codec only, nothing wired.
 - **SN14 (task 615, 2026-12-13, pre-zq3, spec only):** `docs/spec/Preferred-owner.md` names placement D9 (policy) and D10 (handoff acceptance), pins dedup/credit numbers, a 5 s bucket clock tolerance and verified continuous counters, and defines the control-root attempt record; `Normal-format.md` specifies record kinds 20–21 (placement manifest, owned acceptance) and control kinds 20–22 (summary, transfer request/chunk); no code, no TLA delta.
 - **SN20 (2026-12-13):** spec only, unimplemented. Transaction byte layouts are normal3 kinds 40–53 (54 reserved for anchor retirement, which stays fail-closed), with phase rules and a TLA mapping in `docs/spec/Transactions.md`, public 1.1 cross-volume claims, and a new all-origin engine package; legacy `internal/transactions` is unchanged.
+- **Emergency split EM03 (2026-12-13, pre-zq3):** `internal/journal/emergency` adds tagged `RecordRef`/`AuthorityRef`/`RequestID2` (2.0 and 2.1 normal3 forms), EmergencyAuthority (kind 1), successor descriptors and the pre-path `MayRegister`/`RouteIdentity` predicates; 2.1 vectors committed. Codec only, nothing wired.
 
 **Implemented and under test**
 
