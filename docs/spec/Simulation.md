@@ -847,32 +847,41 @@ hashed with SHA-256 before the first step.
 **Runs.**
 
 1. *Negotiation.* Each ordered pair dials in each family. Only exact matches
-   form a session (U1 sessions everywhere; normal3 only N1↔N2; E2 nowhere,
-   since no peer pair both offers it for a unit that exists). Every refusal
-   closes the connection with no session and reports `UNSUPPORTED_VERSION`;
-   no dialer redials in a lower family, and no session changes family after
-   its HELLO.
+   form a session: 1.0 sessions everywhere, normal3 only N1↔N2, E2 nowhere
+   (only N2 offers it). Every refusal closes the connection with no session.
+   The side that read the unsupported version records `UNSUPPORTED_VERSION`
+   with the found version: the acceptor for a dialer's HELLO, the dialer for
+   an acceptor's HELLO_OK it rejects. A dialer whose connection was closed
+   by the acceptor records only `REFUSED`. No dialer redials in another
+   family, and no session changes family after its HELLO. The N1↔N2 normal3
+   session is transport capability only: it negotiates here although U3 is
+   still closed, and carries no U3 stream until run 3 opens U3.
 2. *Rolling installation.* N0's binary is replaced by N1's capability set
    while U1 keeps serving. U1 stays v1 throughout; installing a binary
    upgrades no unit and publishes no capability.
 3. *Whole unit stays closed.* While N0 is still v1-only and not barred, U3
-   does not open on N1 or N2 (a reader that can touch U3 cannot read it).
-   After N0 is upgraded, or durably barred, U3 opens; a barred N0 never gets a
-   U3 session.
+   does not open on N1 or N2 (a reader that can touch U3 cannot read it), and
+   no U3 stream (OPEN_STREAM, READY) is admitted on the N1↔N2 session from
+   run 1. After N0 is upgraded, or durably barred, U3 opens; a barred N0
+   never gets a U3 session.
 4. *Downgrade.* N1 is restarted on a v1-only binary. It classifies U3's
    `origin-v3/` frames and markers as `UNSUPPORTED_VERSION`, opens no U3
    session, and writes nothing.
 5. *Foreign identity.* N2's U1 store marker is swapped for a valid marker of
    another volume, and N0's `cluster.json` for one naming another cluster.
    Both classify as `FOREIGN` and stop before replay, serving or acceptance.
-6. *Unknown and newer versions.* A store marker with major 2, a normal3 frame
-   with a minor beyond the reader's, and an `HFSNCAP` with features 7 each
-   classify as `UNSUPPORTED_VERSION`; a truncated marker classifies as
-   `CORRUPT`.
+6. *Unknown, newer and mislabelled versions.* A store marker with major 2,
+   a normal3 frame labelled with a minor no kind of the reader defines, a
+   kind-1 frame labelled 3.1, a kind-19 frame labelled 3.0, and an `HFSNCAP`
+   with features 7 each classify as `UNSUPPORTED_VERSION` (normal3 binds each
+   kind to exactly one minor, [Versioning](Versioning.md) S3); a truncated
+   marker classifies as `CORRUPT`.
 7. *Crash.* A crash of each node at each step above, then restart: the same
    classification results, with no partial upgrade state.
 
 **Checks.** After every run, every pool file's SHA-256 equals its value
 before the first step (no rewrite, format, skip, truncate, rename or delete);
-every refusal names the surface, path and found version; and no node ever
+every `UNSUPPORTED_VERSION`, `FOREIGN` or `CORRUPT` record names the surface,
+path (or peer and family) and found version, and is made by the node that
+read the bytes; a `REFUSED` record names only the peer and family; and no node ever
 holds a session whose family differs from the unit it serves.
