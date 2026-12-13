@@ -1555,6 +1555,77 @@ path (or peer and family) and found version, and is made by the node that
 read the bytes; a `REFUSED` record names only the peer and family; and no node ever
 holds a session whose family differs from the unit it serves.
 
+## Activation scenario E01 (EM12)
+
+Status: implemented by task EM12 (`lr3` track of the emergency/membership
+split), 2026-12-13, pre-zq3, in
+`internal/emergency/activation/e01_sim_test.go` and `e01_crash_sim_test.go`.
+Run it with `go test ./internal/emergency/activation -run E01`. This is
+simulator evidence only, not lab evidence for the E01 row in
+[Emergency](Emergency.md#planned-validation-and-interruption-outcomes); EW1
+owns the lab run. The controller rules are in
+[Emergency, EM12 activation controller](Emergency.md#activation-sequence-and-fencing-evidence).
+
+The world is one host: an enrolled 2.1 registry (`internal/emergency/registry`
+on `MemStore`), coordination with the emergency mirror, the broker's guard
+state and LaunchEvidence, the D11 test-double verifier, the all-origin survey
+and the designated node's local store and activator. The cluster has members
+44/55/66 with 44 designated, an outside origin W = 77 and one closure 99 of
+volume 11. Serial 1 is granted to W, and W holds the only durable COMMIT;
+serial 2 is granted to 66, which durably declined. Old launches 44/46 (the
+survivor's own old view), 55, 66 and 77 must be excluded.
+
+Steps and expected outcomes:
+
+1. **Positive path.** One apply moves ENROLLED to INTENT, EXCLUDING,
+   SELECTING, LOCAL_DURABLE, ACTIVATING and EMERGENCY_ACTIVE (revision 7).
+   The final record cites one LaunchEvidence and one Selection and names the
+   new launch 44/79/7a as current. The local store holds two `E_IMPORT`
+   bodies, W's COMMIT first. The mirror is installed once. An identical retry
+   changes nothing.
+2. **Refusals at PLANNED** (nothing written): quorum loss (coordination
+   unreadable), an old etcd majority already in emergency mode, `loss_hold`
+   on the scope closure, an approval of another plan digest, another action,
+   an earlier transition (replay), another policy, cluster or registry, a
+   window that is not yet open or has expired, a stale CAS predecessor, a
+   non-activation action, a missing guard or guard revision 0, and corrupt
+   plan bytes.
+3. **Refusals in EXCLUDING** (the registry stays at EXCLUDING and nothing is
+   written): no proof despite quorum loss, despite a valid admin identity or
+   despite an old etcd majority; proof from a peer claiming a higher epoch
+   (not the proposed launch); a wrong proof (another plan); a partial proof
+   (one old launch uncovered); a replayed proof of an earlier attempt; a
+   relabelled, unattested proof; a proof of another registry; a proof that
+   lists fewer old launches than the plan; a hung stop; a stale guard
+   revision or digest in the proof; a missing guard; a guard that moves
+   between the evidence check and the CAS of one step (no registry record is
+   written; attempt-local step outputs may remain and are re-checked); stored evidence that
+   no longer verifies on resume; and the production verifier, which refuses
+   with `ErrVerifierUnimplemented`. Coverage continues: a guard change in
+   SELECTING, LOCAL_DURABLE or ACTIVATING also leaves the attempt waiting
+   without a write.
+4. **Gates in SELECTING** (nothing written unless stated): 66's report
+   replaced by an equivalent with a proven frontier activates only because the
+   verified evidence excludes 66; a missing W close report blocks
+   with a recovery evidence report; a survey that names an origin the plan
+   did not fence is refused; an unreadable survey waits.
+5. **Resume:** an unknown transition and an expired approval window wait
+   without writing. A second plan while an attempt is open conflicts.
+   Four controllers running one attempt at once end with one activation at
+   revision 7; a process that dies after storing its evidence resumes with
+   that stored evidence, not a fresh attestation.
+6. **Crash at every step.** Every durable write (registry objects and
+   pointers in both stores, step store, mirror, local sync, activator) is a
+   crash point. At each point the write is either lost or completed with its
+   acknowledgement lost. The process restarts by reopening the registry from
+   the surviving stores and repeats the identical apply. Every run ends with
+   the byte-identical final record of the crash-free run, the same
+   transition, one mirror install, one local sync and one activation.
+
+Every refusal compares a snapshot of the registry record, both registry
+stores, the step store, coordination, the local store and the activator
+before and after the refused call.
+
 ## Placement scenarios M01 and F05 (EM18)
 
 Status: scenario definitions, task `o05` (EM18 of the emergency/membership
