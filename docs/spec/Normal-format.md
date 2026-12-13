@@ -135,6 +135,9 @@ without colliding:
 | 24–26 | specified; payload codec in `internal/snapshot` (SN09), not yet in the HFSNREC union | `or3` snapshot barrier and restore (SN08 spec, SN09 codec) | next free, taken when the union registers them | [Backup policy](Backup-policy.md#normal3-records-kinds-2426) |
 | 27 | reserved | `or3` snapshot barrier and restore | next free | — |
 | 28–29 | reserved | `nr3` joint placement transition (EM20) | next free | — |
+
+| 24–27 | reserved | `or3` snapshot barrier and restore (SN08) | next free | — |
+| 28–29 | in use | `nr3` joint placement transition (EM20: `PlacementTransition`, `PlacementReadiness`) | 3 | [Placement transition kinds](#placement-transition-kinds-28-and-29-em20-addendum) |
 | 30–31 | unassigned | — | — | — |
 | 32–33 | in use | RC05/RC18 (`SourceRelease`, `ReplicaPolicy`) | 2 | [Release, anchor, policy](#release-anchor-policy-and-staging-rc05-addendum) |
 | 34–39 | unassigned | — | — | — |
@@ -768,6 +771,65 @@ because `NormalAuthority` carries no term; see the
 
 Passing these rules proves byte-graph consistency only, as for every other
 kind: not sync, not retention, not positive exclusion and not serving rights.
+
+## Placement transition kinds 28 and 29 (EM20 addendum)
+
+Status: implemented as codecs and graph rules, task `q05` (EM20 of the
+emergency/membership split, nr3 strand), 2026-12-13, pre-zq3. Code:
+`internal/journal/record/normal_placement*.go`; goldens
+`testdata/normal3_placement_transition.hex` (1466 bytes) and
+`normal3_placement_readiness.hex` (868 bytes), each hand-assembled field by
+field in the test and pinned by SHA-256. Nothing writes them yet: the
+controller and the M01/F05 sims are EM21. The protocol is
+[Joint node and replica-set admission](Takeover.md#joint-node-and-replica-set-admission-nr3).
+Every decision below is **decided 2026-12-13 under the owner's delegation;
+the owner may override.**
+
+- **A new kind, not a kind-18 profile.** Kind 18's `Trigger` is the closed
+  enum 1..3 and its `Recoveries` need two `NormalRecovery` copies, which a
+  placement move never builds (nothing closes and no slot is reselected). A
+  placement manifest is kind 28; kind 18 still refuses trigger 4.
+- **Minor 3.** Kinds 28/29 take envelope minor 3 (the next free one); a 3.0,
+  3.1 or 3.2 reader rejects them as `Unsupported`. Kinds that land in the same
+  release may share minor 3 (X01 rule).
+- **Kind 29 is D's readiness record.** It is appended in D's own origin stream
+  (D is already in S for a move), never by A or B, so readiness is D's
+  current-incarnation statement, not a relay.
+
+Helper type: `PlacementMoveSpec = Volume:uuid || Leaving:uuid` (V and X).
+
+| Kind | Fields, in order | Context-free rules |
+| ---: | --- | --- |
+| 28 `PlacementTransition` | `Transition uuid`; `Profile u8 enum=1:3` (MOVE=1, ADMIT=2, REINSTALL=3); `Predecessor, Successor Hash` (authority hashes); `Reservation Hash`; `ReservationRevision u64 min=1`; `Sequencer, Partner Launch` (A and B, unchanged); `Target *Launch` (D); `Move *PlacementMoveSpec`; `Supersedes []uuid max=32 sort`; `Boundary []NormalCut min=1 max=32 sort` (b, one cut per closure member; RC10 caps a closure at 32 members); `IssuedThrough u64 min=1` (A's quiesced frontier at `I6`); `Promises []NormalRef min=2 max=3 sort`; `Readiness *NormalRef`; `Frontend uuid` | Creator is `Sequencer` or `Partner`; `Sequencer.Node != Partner.Node`; `Successor != Predecessor`. MOVE: `Target`, `Move` and `Readiness` present, `Supersedes` empty. ADMIT: only `Target`, `Supersedes` empty. REINSTALL: none of the three, `Supersedes` nonempty. `Target.Node` is neither A's nor B's node; `Move.Leaving` is none of A, B and D, and `Move.Volume` has a `Boundary` cut. Every boundary cut has `Slot.Authority == Predecessor`, `Slot.Sequencer == Sequencer` and `Slot.Serial <= IssuedThrough`. `Promises` are kind 13, exactly one each by A, B and (when present) `Target`. `Readiness` is kind 29 created by `Target`. |
+| 29 `PlacementReadiness` | `Transition, Volume uuid`; `Predecessor Hash`; `Checkpoint Hash` (digest of the verified `HFSNOBJ` kind-2 closure checkpoint at c0); `Base, Through NormalCut` (c0 and b of `Volume`); `Replay Hash` (digest of the replay verified against the selected cut hashes); `Reserve u64 min=1` (capacity reserve bytes) | Both cuts are of `Volume`, under `Predecessor` and one sequencer, and `Base.Serial <= Through.Serial`. |
+
+Graph rules (`VerifyPlacementTransition`, a separate entry point like
+`VerifyTransitionManifest`; inputs are both kind-28 copies, the predecessor
+and successor `NormalAuthority`, and the creator bytes of every promise and
+readiness ref; a missing input fails like a missing edge):
+
+- The copies at A and B have distinct creators and byte-equal payloads.
+- Both authorities hash to `Predecessor` and `Successor`. They share cluster,
+  registry, recovery generation and closure; the successor's registry
+  revision is not lower; both name A as `Sequencer` and B as `OwnerPartner`.
+  They hold the same member volumes with equal generations, every successor
+  epoch exceeds the predecessor's, and `Boundary` has exactly one cut per
+  member.
+- **S and R by profile.** MOVE: S' = S, D is in S, X is in R(V), D is not,
+  R'(V) = R(V) − X + D, and every other member's R is unchanged (so
+  |R'(V)| = |R(V)|). ADMIT: D is not in S, S' = S ∪ {D}, every R unchanged.
+  REINSTALL: S and every R unchanged. Every replica is in S, the
+  existing authority rule, so an R member outside S fails before hashing.
+- Every promise resolves to a `TransitionPromise` of this `Transition` over
+  `Predecessor` whose `Epoch` equals every successor volume's epoch (RC01
+  G-P3).
+- A MOVE's readiness resolves to a kind-29 record of this `Transition`, `V`
+  and `Predecessor` whose `Through` is exactly V's boundary cut.
+
+Passing proves byte-graph consistency of the joint conjunction only: not
+sync, not D's live readiness, not activation (`I4` is the commit point) and
+not serving rights. A and B appending kind 28 is step `I2` of the placement
+and admit profiles, in place of kind 18.
 
 ## Placement kinds 20-23 (SN14 addendum)
 

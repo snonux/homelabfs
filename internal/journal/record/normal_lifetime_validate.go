@@ -12,6 +12,9 @@ func normalMinor(magic string, kind uint16) uint16 {
 	if magic == "HFSNREC\x00" && (kind == NormalLossRecoveryKind || kind == NormalSourceReleaseKind || kind == NormalReplicaPolicyKind) {
 		return normalRetentionMinor
 	}
+	if magic == "HFSNREC\x00" && placementKind(kind) {
+		return normalPlacementMinor
+	}
 	return 0
 }
 

@@ -93,6 +93,18 @@ from a TCP socket. `CheckAssignment` supplies a second, per-volume placement
 check. Neither function validates current incarnations, sessions, promises,
 sequence, retention or readiness. The zero-value registry denies all peers.
 
+## Configuration version 2 (EM20 addendum)
+
+Task `q05` (EM20, 2026-12-13, pre-zq3) adds `cluster.JSONFileV2.LoadV2`,
+`EncodeConfigV2`, `NewV2` and `AdmitV2` (`internal/cluster/config_v2.go`).
+Format 2 has the same file and strict-schema rules and the same root fields
+as version 1 except that `format_version` is 2 and there is no `volumes` key:
+it lists registry admission only and never a replica set
+([Coordination, policy format 2](Coordination.md#policy-format-2-em20-addendum),
+decided 2026-12-13 under the owner's delegation; the owner may override). Each
+loader refuses the other format. Version 1 loading is unchanged and pinned by
+a test. Nothing loads format 2 at daemon start yet.
+
 ## Exclusive durable local lifetime
 
 After validating the registry and local node admission, future normal-node

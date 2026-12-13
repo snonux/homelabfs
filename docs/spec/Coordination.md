@@ -85,6 +85,49 @@ perform those separate [Emergency](Emergency.md) and Takeover workflows before
 installing any serving configuration. This package supplies no automatic rejoin,
 mode transition engine or local policy hot-reload path.
 
+### Policy format 2 (EM20 addendum)
+
+Status: implemented as types, validation and canonical JSON, task `q05`
+(EM20), 2026-12-13, pre-zq3 (`internal/coord/policy_v2.go`,
+`internal/cluster/config_v2.go`). Nothing stores or reads format 2 through
+`PutPolicy`, `GetPolicy` or watches yet; that wiring is EM21's. Every decision
+below is **decided 2026-12-13 under the owner's delegation; the owner may
+override.**
+
+- **Static config format 2** (`format_version` 2) lists registry admission
+  only: cluster, registry revision and nodes with exact addresses and
+  `pending`/`admitted`/`removed`. It has no `volumes` key and never names R
+  ([G11](Takeover.md#joint-node-and-replica-set-admission-nr3)). A registry
+  built from it (`NewV2`) admits only admitted nodes to `CheckPeer` and
+  refuses every `CheckAssignment` and `CheckOrigin`. `AdmitV2` flips one
+  pending node to admitted at the next registry revision; an unknown,
+  admitted or removed node is refused (re-admitting a removed identity is out
+  of scope). The registry flip is transport eligibility only (see "Registry
+  state of D during an admit" in Takeover.md; the flip survives an attempt
+  that ends before `I4`, decided under the delegation); membership in
+  S comes from the ADMIT attempt's activated authority.
+- **`PolicyV2`** (`Format` 2) holds a format-2 registry, the format-1 mode and
+  emergency fields, and per volume its history, its `Closure` and a
+  `Replicas` mirror of R: 3 to 4096 admitted nodes in ascending byte order,
+  no roles. The mirror is for plan checks only and never installs R.
+- **`Placement`** (optional, normal mode only) authorizes one attempt:
+  `Attempt`, `Trigger` 4 (`PLACEMENT`) or 5 (`ADMIT`), `Closure`, `Volume`,
+  `Leaving`, `Target`, the observed installed `Authority` hash (lowercase
+  hex) and `RegistryRevision`, which must equal the policy's registry
+  revision. A move names V, X and D: V a member of the closure, X in R(V), D
+  admitted and outside R(V). An admit names only D: admitted (the pending
+  flip lands in the same policy revision) and in no member's R. A re-install
+  is trigger 4 with no V, X or D and at least one `Supersedes`. `Supersedes`
+  is ascending and unique, 0 to 32 entries, as in the attempt record. A plan in
+  emergency mode is refused. The checks that need the installed authority (D
+  in S, X neither A nor B, one live attempt) stay with the controller and the
+  kind-28 graph rules.
+- **Format separation.** Format 1 is unchanged byte for byte (its canonical
+  bytes are pinned by a test). The format-1 reader refuses format-2 bytes and
+  `DecodePolicyV2` refuses format 1, so no node reinterprets the other. A node
+  that loaded static config v1 or policy format 1 cannot express a fourth
+  replica and refuses admit and placement plans.
+
 ## Allocation and uncertain outcomes
 
 A controller supplies an admitted assigned candidate, fresh daemon incarnation,
@@ -147,7 +190,8 @@ reserve sends at most 64 KiB + 32 × 2 × 8 KiB = 576 KiB and an activation at
 most 32 × 2 × 8 KiB = 512 KiB (grant values are already far smaller).
 
 - **Attempt** (`transitions/`): `Format`, `Cluster`, `Attempt`, `Controller`
-  (node and incarnation), `Trigger` (1 sequencer, 2 partner, 3 cold),
+  (node and incarnation), `Trigger` (1 sequencer, 2 partner, 3 cold; 4 placement and 5 admit
+  assigned by EM20, still refused by the reservation code until EM21),
   `Members` (volume UUIDs, ascending, 1 to 32), `Predecessors` (lowercase hex
   `NormalAuthorityHash` of each predecessor authority, ascending),
   `Supersedes` (attempt UUIDs, ascending, 0 to 32), `PolicyRevision`, and

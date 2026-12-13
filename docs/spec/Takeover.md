@@ -1073,6 +1073,19 @@ recovery source for any volume, and its empty disk is never counted as
 recovered history. Admission never shrinks S; removing a node from S is
 retirement, out of scope here.
 
+**Registry state of D during an admit (EM20, review round 1).** The
+operator flips D from `pending` to `admitted` in the registry in the same
+policy revision that authorizes the ADMIT attempt (policy format 2
+`Placement`); the attempt's plan is refused while D is still `pending`. A
+registry-admitted D outside S is transport-eligible only: it may exchange the
+attempt's `I8` and `I3` messages, and holds no origin, replica, read or
+recovery-source right, because those come only from S and R of the activated
+authority. If the attempt ends before `I4`, the registry flip is not rolled
+back: D stays registry-admitted and outside S, with no rights, until a later
+ADMIT attempt installs it or the operator sets it back to `pending` or to
+`removed` in a new policy revision. *Decided 2026-12-13 under the owner's
+delegation; the owner may override.*
+
 **Step 2: placement move, one volume per transition.** An explicit operator
 plan names the closure, V, X and D, and binds the observed installed authority
 hash and registry revision. It is refused unless all of these hold:
@@ -1258,8 +1271,12 @@ query actual state, never assume rollback.
 | After `I4`, before X's release | New configuration. X's pins hold its copy until protected release. |
 
 The same table holds for the admit profile with no catch-up or readiness step:
-before `I4` D holds nothing beyond its pending registration and a promise
-floor; after it D is in S.
+before `I4` D is registry-admitted but outside S and holds no right beyond
+transport eligibility for the attempt's own `I8` and `I3` exchanges and a
+promise floor; after it D is in S. (Amended by EM20, review round 1: D must
+be registry-admitted before `D2` because it takes part in `I8` over
+transport, and a pending node's frames are refused. Decided 2026-12-13 under
+the owner's delegation; the owner may override.)
 
 **F05 races.** At most one live controller attempt per closure. A crash path
 (`SEQUENCER`, `COLD`) or a `PARTNER` attempt takes priority over a placement or
@@ -1286,6 +1303,21 @@ RC02b. The `I6`, `I7` and `I8` rows of the step list say "`PARTNER` only"
 today; EM20 widens them to `PLACEMENT` and `ADMIT` (for `I8`, instances A, B
 and D), so the profile does not contradict the rule that a step outside its
 trigger's set fails closed.
+
+**EM20 assignment** (task `q05`, 2026-12-13; decided under the owner's
+delegation, the owner may override). `PLACEMENT` = 4 and `ADMIT` = 5
+(`coord.TriggerPlacement`, `coord.TriggerAdmit`); the reservation code keeps
+refusing both until EM21 wires the controller. The catch-up step is `P1`,
+code 107, `placement.catchup`, and the readiness step `P2`, code 108,
+`placement.readiness` (the free codes after `I10`; codes need not follow
+table order, as for `I6`–`I10`). Step sets, in table order: `PLACEMENT` move
+runs `D1`, `D2`, `D5`, `P1`, `I6`, `I7`, `P2`, `I8`, `I1`, `I2`, `I3`, `I4`,
+`I5`, `V1`; `ADMIT` and a `PLACEMENT` re-install run the same without `P1`
+and `P2`. `I2` appends the placement manifest kind 28 instead of kind 18, and
+`P2` completes on D's kind-29 readiness record
+([Normal format](Normal-format.md#placement-transition-kinds-28-and-29-em20-addendum)).
+The authorizing coordination allocation is policy format 2's `Placement`
+([Coordination](Coordination.md#policy-format-2-em20-addendum)).
 
 Not covered here: changing the replication factor, removing a node from S,
 moving A or B directly, and emergency-mode moves (refused while an emergency
@@ -2278,8 +2310,10 @@ RC09 pins the codec with a hand-assembled golden vector.
 
 Each row is one step type. The code is `phase × 16 + n` (u16), the phase
 numbers are `DISCOVERED`=1 … `SERVING`=7. Each trigger runs its own step set in
-table order: `SEQUENCER` and `COLD` every row except `I6`–`I10`, `PARTNER` the
-set of [RC02b](#partner-trigger-step-scoping-rc02b). The rows `I6`–`I10` sit
+table order: `SEQUENCER` and `COLD` every row except `I6`–`I10`, `P1` and `P2`,
+`PARTNER` the set of [RC02b](#partner-trigger-step-scoping-rc02b), and
+`PLACEMENT` and `ADMIT` the sets of
+[joint admission](#joint-node-and-replica-set-admission-nr3) (EM20). The rows `I6`–`I10` sit
 before `I1` in the table but keep codes 102–106, so the codes of `I1`–`I5` do
 not change. A step outside its trigger's set is never run and writes no
 record; a record with such a step code fails closed. Steps
@@ -2313,11 +2347,13 @@ instance): a retry sends the same request, never a new one.
 | `M2` | 82 | `materialize.write-a` | P | Prospective A (one instance): write the complete selected graph, payload bases, closed-frontier evidence, claims/results and retention obligations, then the `NormalRecovery` (kind 10), durably. | A's durable receipt of the exact refs from its actual incarnation (1, 6); never an applied maximum. |
 | `M3` | 83 | `materialize.write-b` | P | Prospective B (one instance): the same. | B's durable receipt (1, 6). |
 | `M4` | 84 | `materialize.verify` | P | A and B: verify replayability and build the logical view behind gates. | Matching view digests from A and B (6). |
-| `I6` | 102 | `install.quiesce` | P | `PARTNER` only, instance A: stop grants of all origins ([RC02b](#partner-trigger-step-scoping-rc02b)). | A's acknowledgement with its issued frontier and head slot (6). |
-| `I7` | 103 | `install.origin-close` | P | `PARTNER` only, instance W of an unpublished W head slot (none otherwise): the close request of RC02b, sent only after A reports no live session to W's launch. | A's publication of the head slot (1, 6), or W's sealed report carrying this attempt's promise (1); otherwise `WAITING(origin-close)`. |
-| `I8` | 104 | `install.promise` | P | `PARTNER` only, instances A and B': send the attempt's `TransitionPromise`; persisted before the acknowledgement (RC01). | Acknowledgement binding the exact promise (6), as `C1`. |
+| `I6` | 102 | `install.quiesce` | P | `PARTNER`, `PLACEMENT` and `ADMIT` only, instance A: stop grants of all origins ([RC02b](#partner-trigger-step-scoping-rc02b)). | A's acknowledgement with its issued frontier and head slot (6). |
+| `I7` | 103 | `install.origin-close` | P | `PARTNER`, `PLACEMENT` and `ADMIT` only, instance W of an unpublished W head slot (none otherwise): the close request of RC02b, sent only after A reports no live session to W's launch. | A's publication of the head slot (1, 6), or W's sealed report carrying this attempt's promise (1); otherwise `WAITING(origin-close)`. |
+| `I8` | 104 | `install.promise` | P | `PARTNER` (instances A and B'), `PLACEMENT` and `ADMIT` (instances A, B and D; a re-install A and B) only: send the attempt's `TransitionPromise`; persisted before the acknowledgement (RC01). | Acknowledgement binding the exact promise (6), as `C1`. |
 | `I9` | 105 | `install.seal` | P | `PARTNER` only, instance A: append A's sealed `OriginCloseReport` for its owner-origin lifetime. | The verified report frame (1) carrying this attempt's promise. |
 | `I10` | 106 | `install.recovery` | P | `PARTNER` only, instances A and B': append forwarded reports (kind 17) and the `NormalRecovery` (kind 10) of RC02b. | Durable refs at A and B' (1). |
+| `P1` | 107 | `placement.catchup` | P | `PLACEMENT` move only, instance D: record c0, pin the checkpoint at its source, catch D up to c0 and follow V's suffix ([joint admission](#joint-node-and-replica-set-admission-nr3)). | D's durable receipt for the checkpoint and the suffix so far, from its current incarnation (1, 6). |
+| `P2` | 108 | `placement.readiness` | P | `PLACEMENT` move only, instance D: append the kind-29 readiness record through b. | The verified kind-29 ref (1) whose `Through` is V's cut at b. |
 | `I1` | 97 | `install.authority` | | None: build the successor `NormalAuthority` with the epochs and terms reserved in `D2`, which exceed every validated promise. | The authority object (2). |
 | `I2` | 98 | `install.manifest` | P | A and B: append the transition manifest (kind 18). | Durable manifest refs at A and B (1). |
 | `I3` | 99 | `install.participants` | P | Each node in the new S: install the authority object, matching promise and expected incarnations (`authz.ExpectIncarnation`). | Installation acknowledgement (6). |
