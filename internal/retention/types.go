@@ -13,7 +13,9 @@ type Category uint8
 // Retention categories. Origin and Replica come from durable evidence,
 // Recovery from RecoveryHolds; the pin categories CatchUp through PITR must
 // each be surveyed (Input.Surveyed) even when they hold no pin. Inventory and
-// Window qualify the stream itself.
+// Window qualify the stream itself. Checkpoint and Membership exist only to
+// carry the E4 wire tags 10 and 11 (category_map.go); they are not pin
+// categories of the calculator yet.
 const (
 	CategoryOrigin Category = iota + 1
 	CategoryReplica
@@ -28,6 +30,8 @@ const (
 	CategoryPITR
 	CategoryInventory
 	CategoryWindow
+	CategoryCheckpoint
+	CategoryMembership
 )
 
 // PinCategories are the categories that Input.Surveyed must list.
@@ -41,7 +45,7 @@ var categoryNames = map[Category]string{
 	CategoryTransfer: "transfer", CategoryRecovery: "recovery", CategoryHome: "home",
 	CategoryTransaction: "transaction", CategoryResult: "result", CategorySnapshot: "snapshot",
 	CategoryBackup: "backup", CategoryPITR: "pitr", CategoryInventory: "inventory",
-	CategoryWindow: "window",
+	CategoryWindow: "window", CategoryCheckpoint: "checkpoint", CategoryMembership: "membership",
 }
 
 func (c Category) String() string {
