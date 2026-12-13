@@ -1174,6 +1174,22 @@ Negative histories (each must be refuted):
 
 ### F03: etcd-only partition, then replication-only partition
 
+Implementation status (SN06, task z05, 2026-12-13): implemented in
+`internal/replication/simtest/coordfault.go` and `trace_f03_test.go`. Every
+cell runs on 8 seeds × 3 rotations; the three-primary cell partitions
+machine 0 (V1's A, V2's C, V3's B) on 8 seeds; the four negatives are
+refuted. Harness choices, **decided 2026-12-13 under the owner's
+delegation; the owner may override:** the serving path has no gate hook, so
+a bus fault enforces each node's `ServingGate` (requests into a gated A and
+A's grants, publications and replies are held; PUBLISHED to a gated origin
+is held); the replication-only partition is a bus Drop; each closure keeps
+its own coord memory, and the three-primary partition is applied to the
+machine's client in all three; acceptances as M are not gated, so the P7
+open question below needed no choice and Takeover.md is unchanged; the
+three-primary phase 2 and the B/C phase-2 cells place owner and remote
+writes so that no later write needs the other kind's grant (neither memory
+recipient learns the other's grants in the harness).
+
 Row: "Partition etcd traffic only, then replication traffic only.
 Independently enforce authority and data readiness; no assumption that one
 implies the other." The rules are [P7](Takeover.md#detected-versus-fence-completed-records-p7)
