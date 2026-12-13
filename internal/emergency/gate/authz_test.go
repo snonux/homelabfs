@@ -45,6 +45,19 @@ func (c *recCloser) ExpectIncarnation(peer, inc fsapi.UUID) error {
 	return nil
 }
 
+// barred lists the peers whose latest pin is BarredIncarnation.
+func (c *recCloser) barred() []fsapi.UUID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []fsapi.UUID
+	for p, inc := range c.pinned {
+		if inc == BarredIncarnation {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func newAuthz(t *testing.T, local byte) *Authorizer {
 	t.Helper()
 	var peers []fsapi.UUID
@@ -239,7 +252,7 @@ func TestInstallClosesSessions(t *testing.T) {
 			t.Fatalf("%+v", c)
 		}
 	})
-	t.Run("emergency revokes every barred peer at designated", func(t *testing.T) {
+	t.Run("emergency bars every peer at designated", func(t *testing.T) {
 		a, c := newAuthz(t, nodeA), &recCloser{}
 		if err := a.Install(p.normal, c); err != nil {
 			t.Fatal(err)
@@ -247,16 +260,16 @@ func TestInstallClosesSessions(t *testing.T) {
 		if err := a.Install(p.emergency, c); err != nil {
 			t.Fatal(err)
 		}
-		if !sameSet(c.revoked, fid(nodeB), fid(nodeC)) || len(c.pinned) != 0 {
+		if !sameSet(c.barred(), fid(nodeB), fid(nodeC)) || len(c.revoked) != 0 {
 			t.Fatalf("%+v", c)
 		}
 	})
-	t.Run("grant pins grantee and revokes the rest", func(t *testing.T) {
+	t.Run("grant pins grantee and bars the rest", func(t *testing.T) {
 		a, c := newAuthz(t, nodeA), &recCloser{}
 		if err := a.Install(p.granted, c); err != nil {
 			t.Fatal(err)
 		}
-		if !sameSet(c.revoked, fid(nodeC)) || c.pinned[fid(nodeB)] != fid(nodeB+1) || len(c.pinned) != 1 {
+		if !sameSet(c.barred(), fid(nodeC)) || c.pinned[fid(nodeB)] != fid(nodeB+1) || len(c.revoked) != 0 {
 			t.Fatalf("%+v", c)
 		}
 	})
@@ -265,29 +278,29 @@ func TestInstallClosesSessions(t *testing.T) {
 		if err := a.Install(p.granted, c); err != nil {
 			t.Fatal(err)
 		}
-		if !sameSet(c.revoked, fid(nodeC)) || c.pinned[fid(nodeA)] != fid(nodeA+1) || len(c.pinned) != 1 {
+		if !sameSet(c.barred(), fid(nodeC)) || c.pinned[fid(nodeA)] != fid(nodeA+1) || len(c.revoked) != 0 {
 			t.Fatalf("%+v", c)
 		}
 	})
-	t.Run("barred node revokes everyone", func(t *testing.T) {
+	t.Run("barred node bars everyone", func(t *testing.T) {
 		a, c := newAuthz(t, nodeC), &recCloser{}
 		if err := a.Install(p.granted, c); err != nil {
 			t.Fatal(err)
 		}
-		if !sameSet(c.revoked, fid(nodeA), fid(nodeB)) || len(c.pinned) != 0 {
+		if !sameSet(c.barred(), fid(nodeA), fid(nodeB)) || len(c.revoked) != 0 {
 			t.Fatalf("%+v", c)
 		}
 	})
-	t.Run("revocation revokes the grantee", func(t *testing.T) {
+	t.Run("revocation bars the grantee", func(t *testing.T) {
 		a, c := newAuthz(t, nodeA), &recCloser{}
 		if err := a.Install(p.granted, c); err != nil {
 			t.Fatal(err)
 		}
-		c.revoked = nil
+		c.pinned = nil
 		if err := a.Install(p.revoked, c); err != nil {
 			t.Fatal(err)
 		}
-		if !sameSet(c.revoked, fid(nodeB), fid(nodeC)) {
+		if !sameSet(c.barred(), fid(nodeB), fid(nodeC)) {
 			t.Fatalf("%+v", c)
 		}
 	})
@@ -300,16 +313,16 @@ func TestInstallClosesSessions(t *testing.T) {
 			t.Fatalf("%+v", c)
 		}
 	})
-	t.Run("exit to normal revokes every peer", func(t *testing.T) {
+	t.Run("exit to normal bars every peer", func(t *testing.T) {
 		a, c := newAuthz(t, nodeA), &recCloser{}
 		if err := a.Install(p.granted, c); err != nil {
 			t.Fatal(err)
 		}
-		c.revoked = nil
+		c.pinned = nil
 		if err := a.Install(p.exited, c); err != nil {
 			t.Fatal(err)
 		}
-		if !sameSet(c.revoked, fid(nodeB), fid(nodeC)) || a.Mode() != NormalMode {
+		if !sameSet(c.barred(), fid(nodeB), fid(nodeC)) || a.Mode() != NormalMode {
 			t.Fatalf("%+v", c)
 		}
 	})
@@ -328,7 +341,7 @@ func TestInstallClosesSessions(t *testing.T) {
 			t.Fatal("rollback reopened normal sessions")
 		}
 	})
-	t.Run("corrupt install denies all and revokes", func(t *testing.T) {
+	t.Run("corrupt install denies all and bars", func(t *testing.T) {
 		a, c := newAuthz(t, nodeA), &recCloser{}
 		if err := a.Install(p.normal, c); err != nil {
 			t.Fatal(err)
@@ -336,8 +349,21 @@ func TestInstallClosesSessions(t *testing.T) {
 		if err := a.Install(p.corrupt, c); err == nil {
 			t.Fatal("corrupt control installed")
 		}
-		if !sameSet(c.revoked, fid(nodeB), fid(nodeC)) || a.Mode() != DenyAll {
+		if !sameSet(c.barred(), fid(nodeB), fid(nodeC)) || a.Mode() != DenyAll {
 			t.Fatalf("%+v mode %v", c, a.Mode())
+		}
+	})
+	t.Run("unchanged pairing keeps the grantee's sessions", func(t *testing.T) {
+		a, c := newAuthz(t, nodeA), &recCloser{}
+		if err := a.Install(p.granted, c); err != nil {
+			t.Fatal(err)
+		}
+		c.pinned = nil
+		if err := a.Install(grantAt(t, 8, nodeB).policy, c); err != nil {
+			t.Fatal(err)
+		}
+		if _, repinned := c.pinned[fid(nodeB)]; repinned || !sameSet(c.barred(), fid(nodeC)) {
+			t.Fatalf("%+v", c)
 		}
 	})
 	t.Run("deny-all after a failed install still refuses rollback", func(t *testing.T) {

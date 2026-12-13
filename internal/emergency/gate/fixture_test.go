@@ -104,11 +104,18 @@ func encode(t *testing.T, c em.Control) ([]byte, em.ObjectRef) {
 // grant is a recovery-only grant of the grantee's launch from designated A.
 func grant(t *testing.T, c em.Control, cref em.ObjectRef, grantee byte) ([]byte, em.ObjectRef, em.Grant) {
 	t.Helper()
+	return grantWith(t, c, cref, grantee, func(*em.Grant) {})
+}
+
+// grantWith is grant with mutate applied before encoding.
+func grantWith(t *testing.T, c em.Control, cref em.ObjectRef, grantee byte, mutate func(*em.Grant)) ([]byte, em.ObjectRef, em.Grant) {
+	t.Helper()
 	g := em.Grant{Registry: c.Registry, Cluster: c.Cluster, Generation: c.Generation, Grant: id(0x77),
 		Predecessor: cref, Plan: *c.Plan, Approval: *c.Approval, Role: em.GrantRecoveryOnly,
 		Launch: launch(grantee), Scope: scope(), Source: id(nodeA),
 		Capabilities: em.CapRecoveryReceive | em.CapRecoveryReport, SessionRevision: 1,
 		Staging: id(0x78), Budget: budget()}
+	mutate(&g)
 	b, err := em.EncodeGrantObject(g, em.Minor20)
 	if err != nil {
 		t.Fatal(err)

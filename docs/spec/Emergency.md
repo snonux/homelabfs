@@ -272,11 +272,19 @@ sourced from the designated node, and the mirror (emergency, same generation
 and serving node) passes `CheckRecovery` for every scope volume; a grant from
 any other source is not admitted until a later task defines it. `Accepted`,
 `Receipt`, stream open/resume and normal control are never recovery kinds.
-Install closes established sessions: every peer without a right is revoked
-(the endpoint then refuses its new sockets until a newer registry), the paired
-peer is pinned to its granted or designated incarnation, and leaving emergency
-revokes every peer so the exit workflow readmits through a newer registry. An
-install older than the installed Control is refused and changes nothing.
+Install closes established sessions by pinning incarnations, never by a
+plain endpoint revocation (which only a newer registry lifts, so a later grant
+could never connect): every peer without a right is pinned to a reserved
+barred incarnation that no launch presents, so its handshakes fail; the paired
+peer is pinned to its granted or designated incarnation, which lifts its bar
+when an admit follows an emergency install without grants; an unchanged
+pairing keeps its sessions and every frame is rechecked; leaving emergency
+bars every peer and the exit workflow pins their reconciled incarnations. Pins
+survive an endpoint registry install, but a failed pin falls back to a
+revocation that the registry install clears, so the node repeats Install after
+every registry install. An install older than the installed Control is refused
+and changes nothing. The Authorizer has no clock: a grant's budget deadline
+takes effect only when the registry's revocation reaches Install.
 
 A survivor restart preserves emergency generation, local-only durability mode,
 barred peers and pending transitions; it never exits or loses offline obligations.

@@ -85,6 +85,9 @@ func (w Witness) validate() error {
 // the exact current kind-4 object as the registry's CURRENT names it;
 // ControlErr and GuardErr carry load failures (missing, continuity lost,
 // pending reconciliation, unreadable broker), each of which refuses.
+// Decide checks the guard only for presence and against the witness; it
+// does not tie it to Self's launch or to the Control, so the caller must
+// load the broker's current guard for this launch.
 type BootEvidence struct {
 	Self       em.NodeLaunch
 	Cluster    em.UUID

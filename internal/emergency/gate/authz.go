@@ -73,12 +73,21 @@ type Policy struct {
 }
 
 // Closer closes transport sessions; *transport.Endpoint implements it.
-// Revoke denies the peer until a newer registry is installed;
-// ExpectIncarnation closes the peer's sessions and pins its incarnation.
+// ExpectIncarnation closes the peer's sessions and pins the incarnation its
+// next handshake must present; a later pin replaces it, and a registry
+// install keeps it. Revoke closes the peer's sessions and denies its sockets
+// until the next registry install; Install uses it only when a pin fails.
 type Closer interface {
 	Revoke(peer fsapi.UUID)
 	ExpectIncarnation(peer, incarnation fsapi.UUID) error
 }
+
+// BarredIncarnation is the reserved incarnation a barred peer is pinned to,
+// so its handshakes fail until a grant (or the exit workflow) pins its real
+// incarnation. Pinning, not Revoke, keeps a later grant admissible: the
+// endpoint lifts a Revoke only on a newer registry install. Real launch
+// incarnations are random UUIDs and never equal this value.
+var BarredIncarnation = fsapi.UUID{'h', 'f', 's', '-', 'g', 'a', 't', 'e', '-', 'b', 'a', 'r', 'r', 'e', 'd', '!'}
 
 // Authorizer is the emergency transport.Authorizer. It is safe for
 // concurrent use; Check never blocks on Install.
@@ -105,8 +114,11 @@ func New(cfg Config) (*Authorizer, error) {
 func (a *Authorizer) Mode() Mode { return a.state.Load().mode }
 
 // Install replaces the policy and then closes established sessions. A
-// policy that does not compile installs DenyAll and revokes every peer. A
+// policy that does not compile installs DenyAll and bars every peer. A
 // Control older than the installed one is refused and changes nothing.
+// Repeat Install after every registry install on the endpoint: a registry
+// install clears the endpoint's revocations (the fallback below), though
+// not its incarnation pins.
 func (a *Authorizer) Install(p Policy, closer Closer) error {
 	if closer == nil {
 		return errors.New("gate: install needs a session closer")
@@ -129,9 +141,13 @@ func (a *Authorizer) Install(p Policy, closer Closer) error {
 	return errors.Join(err, a.closeSessions(prev, next, closer))
 }
 
-// closeSessions revokes every peer without a right under next and pins the
-// one peer a grant pairs with to its granted incarnation. A first normal
-// install or a normal refresh closes nothing.
+// closeSessions pins every peer without a right under next to
+// BarredIncarnation and the one peer a grant pairs with to its granted (or
+// the designated) incarnation, closing their sessions. An unchanged pairing
+// keeps its sessions; Check rechecks every frame against next. A first
+// normal install or a normal refresh closes nothing; leaving emergency bars
+// every peer, and the exit workflow pins their reconciled incarnations. A
+// failed pin falls back to Revoke and is reported.
 func (a *Authorizer) closeSessions(prev, next *compiled, closer Closer) error {
 	if next.mode == NormalMode && prev.mode != EmergencyMode {
 		return nil
@@ -140,7 +156,8 @@ func (a *Authorizer) closeSessions(prev, next *compiled, closer Closer) error {
 	for _, peer := range a.cfg.Peers {
 		inc, ok := next.paired(a.cfg.Local, peer)
 		if !ok {
-			closer.Revoke(peer)
+			inc = BarredIncarnation
+		} else if old, was := prev.paired(a.cfg.Local, peer); was && old == inc {
 			continue
 		}
 		if err := closer.ExpectIncarnation(peer, inc); err != nil {

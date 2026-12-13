@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	em "git.buetow.org/homelabfs/internal/journal/emergency"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -157,5 +159,80 @@ func sendUntilClosed(ctx context.Context, c *transport.Conn) error {
 			return fmt.Errorf("barred peer's socket never closed")
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+// grantAt is active(rev) with one mirrored recovery-only grant to grantee.
+func grantAt(t *testing.T, rev uint64, grantee byte) granted {
+	t.Helper()
+	act := active(rev)
+	gb, gref, g := grant(t, act, ref(em.KindControl, byte(rev-1)), grantee)
+	act.Grants = []em.ObjectRef{gref}
+	b, _ := encode(t, act)
+	m := mirror(coord.RecoveryPeer{Node: fid(grantee), Volumes: []fsapi.UUID{fid(0x11)}})
+	return granted{policy: Policy{Minor: em.Minor20, Control: b, Objects: map[em.ObjectRef][]byte{gref: gb}, Mirror: m}, grant: g.Grant}
+}
+
+// TestLoopbackGrantAfterEmergency is review round 1 blocking item 1: the
+// order a running node sees is normal, then emergency without a grant
+// (every peer barred), then the admit. The grantee must connect and the
+// barred peer must not, also after a newer registry install that has not
+// been followed by another Install (non-blocking item a).
+func TestLoopbackGrantAfterEmergency(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p := buildPolicies(t)
+	gate := newAuthz(t, nodeA)
+	a := endpoint(t, nodeA, 2, gate)
+	b := endpoint(t, nodeB, 3, allowAll{})
+	c := endpoint(t, nodeC, 4, allowAll{})
+	for _, pol := range []Policy{p.normal, p.emergency} {
+		if err := gate.Install(pol, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := dial(ctx, b, a, nodeA, transport.Control); err == nil {
+		t.Fatal("barred B connected before its grant")
+	}
+	g8 := grantAt(t, 8, nodeB)
+	if err := gate.Install(g8.policy, a); err != nil {
+		t.Fatal(err)
+	}
+	bc, ac, err := dial(ctx, b, a, nodeA, transport.Control)
+	if err != nil {
+		t.Fatalf("grantee refused after its grant: %v", err)
+	}
+	if err := bc.Send(ctx, transport.Need, fsapi.UUID(g8.grant), fid(9), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ac.Receive(ctx); err != nil {
+		t.Fatalf("grantee report refused: %v", err)
+	}
+	if _, _, err := dial(ctx, c, a, nodeA, transport.Control); err == nil {
+		t.Fatal("barred C connected")
+	}
+
+	cfg := clusterConfig()
+	cfg.Revision = 2
+	r, err := cluster.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*transport.Endpoint{a, b, c} {
+		if err := e.InstallRegistry(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := dial(ctx, c, a, nodeA, transport.Control); err == nil {
+		t.Fatal("barred C connected after a registry install without Install")
+	}
+	if err := gate.Install(g8.policy, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dial(ctx, b, a, nodeA, transport.Control); err != nil {
+		t.Fatalf("grantee refused after registry install and Install: %v", err)
+	}
+	if _, _, err := dial(ctx, c, a, nodeA, transport.Control); err == nil {
+		t.Fatal("barred C connected after re-Install")
 	}
 }
