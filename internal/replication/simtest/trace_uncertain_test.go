@@ -164,13 +164,12 @@ func TestTraceLostReceiptsResend(t *testing.T) {
 	}
 }
 
-// Current behaviour, not a required outcome: a lost PUBLISHED leaves the
-// client reply unknown. A already opened the next grant and the effect is
-// visible, but O defers REPLIED and nothing re-announces a released slot
-// (Machine.Resend has no slot left). The spec allows PUBLISHED "replayed
-// after a reconnect"; that liveness gap is filed as a follow-up (R05/R19).
-// When a replay exists, this test must change to expect REPLIED. Safety
-// holds either way: the history is linearizable with the call pending.
+// Without a reconnect, a lost PUBLISHED leaves the client reply unknown. A
+// already opened the next grant and the effect is visible, but O defers
+// REPLIED and the sequencer re-announces no released slot (Machine.Resend
+// has no slot left). The replay after a reconnect, from A's publication log,
+// is R02 c3 (TestR02C3PublishedReplayAfterReconnect), which expects REPLIED.
+// Safety holds either way: the history is linearizable with the call pending.
 func TestTraceLostPublishedCurrentlyLeavesReplyUnknown(t *testing.T) {
 	each(t, func(t *testing.T, w *World) {
 		w.Bus.Fault(dropFirst(to("published", NodeC)))

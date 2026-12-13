@@ -51,15 +51,33 @@
 //     so the harness writes A's origin frames itself in A's ledger; owner
 //     barriers are not modelled.
 //
-// Deferred, because they need restart reconciliation (R19, with the
-// R17 runtime, G-12) that does not exist yet:
+// Restart reconciliation and lost replies (SN03, R02/R03 suites):
 //
-//   - A restarting between phases (dz3 bullet 4); only origin and B
-//     restarts are modelled, and an origin restart shows only that nothing
-//     resolves its slot;
-//   - a lost result reply followed by a same-ID retry: the modelled retry
-//     happens after the reply was recorded, and a lost PUBLISHED is never
-//     replayed (TestTraceLostPublishedCurrentlyLeavesReplyUnknown);
+//   - an origin restart runs the real R19 machine (RecoverOrigin) against A's
+//     continuous ledger: the successor DECLINEs a staged grant and A seals
+//     and installs it; A adopting that DECLINE for the slot is still
+//     deferred (memory and sequencer accept a choice only from the grant's
+//     own launch, recovery/doc.go:79-81), so the slot stays outstanding;
+//   - a lost client reply (LoseReply) followed by a same-ID retry is
+//     modelled at the same origin, also after A crashed and the RC13
+//     controller served the successor; a cross-origin retry is not;
+//   - a lost PUBLISHED is replayed byte for byte from A's publication log
+//     after a reconnect (LogPublications, ReplayPublished); the sequencer
+//     itself keeps no released announcement, so the log is glue;
+//   - B restarting while A stays continuous runs the RC02b PARTNER attempt
+//     with W slots only.
+//
+// Still deferred:
+//
+//   - an owner-origin A crash inside its own COMMIT sync, and every crash
+//     "inside a sync" under the Keep or Tear loss modes: sim.Node crashes
+//     its disks under Lose only and the origin source has no failpoint
+//     between write and sync;
+//   - an A crash with its grant only in RAM or its selection only in RAM
+//     (blocked ledger): the RC13 survey reads grants from A's durable ledger
+//     only, not from the origins' synced fragments;
+//   - owner-origin head slots in the PARTNER attempt, and B's new
+//     incarnation as B';
 //   - the owner-origin case where A also loses its unique disk;
 //   - releasing retained barrier frames (memory.ReleaseBarrier) and an
 //     uncertain barrier sync, which holds A's closure until recovery.

@@ -885,8 +885,9 @@ over the pool directories.
 Status: scenario definitions, task `v05` (SN01 of the layer-3 split),
 2026-12-13, pre-zq3, spec only. **Unimplemented:** SN02 generalises the
 world, SN03 implements R02 and R03 (R03's backfill also needs SN04, the RC02b
-`I6`–`I10` controller steps), SN05 implements R05 (done, with the limits
-under R05), SN06 implements F03 and
+`I6`–`I10` controller steps; SN03's cells and the owed ones are listed in
+each section's implementation status), SN05 implements R05 (done, with the
+limits under R05), SN06 implements F03 and
 SN07 the random runner. Every decision marked below is **decided 2026-12-13
 under the owner's delegation; the owner may override.** As with the sections
 above, these are simulator scenarios: a pass is no lab evidence for the
@@ -1060,6 +1061,25 @@ supplies that harness work, and until it lands those cells are reported
 (`trace_uncertain_test.go:167-173`); until it does, the `c3` cell is reported
 **owed**, not passed, with the call pending; the safety assertions still run.
 
+**Implementation status (SN03, task `j15`, 2026-12-13).** In
+`simtest/trace_r02_test.go`, every implemented cell over 8 seeds and, where
+marked, the three rotations; each passes `CheckConcurrentHistory` and refutes
+its negative history.
+
+| Cell | Status | Test and notes |
+| --- | --- | --- |
+| `a1` | owed | Needs a crash inside a sync and the `Keep`/`Tear` loss modes: `sim.Node` crashes its disks under the node's single loss mode (`Lose`) and the origin source has no failpoint between write and sync. |
+| `a2` (`Lose`) | passed, rotation | `TestR02A2OriginCrashInsideCommitSync`: O's COMMIT sync fails, O crashes and restarts, and the real R19 `recovery.Machine` reaches `SERVING` against A's continuous ledger: class `staged`, one DECLINE by the successor on O's disk, A's durable seal, A expects only the successor. Early-success negative refuted. A adopting the successor's DECLINE is owed: memory accepts a choice only from the grant's own launch (`memory/phases.go:64`, `recovery/doc.go:79-81`), so the slot stays outstanding and the history keeps the call pending. `Keep` and `Tear` are owed as for `a1`. |
+| `a3`, `a4` | owed | The RC13 survey reads grants only from A's durable ledger (`transition.go`, `surveyLedger`), not from O's synced fragment, so a grant or selection held only in A's RAM cannot reach the cut. |
+| `b1` | owed | Owner-origin needs the head-slot rule in the PARTNER harness (see R03); remote needs `a4`'s survey. |
+| `c1` | passed, rotation and CC | `TestR02C1LostReplySameOriginRetry`, `TestR02C1ConcurrentSameVolume`: the reply is lost (`LoseReply`), the same-ID retry at the same origin returns the first result, A issued one grant. Duplicate-append negative refuted. |
+| `c2` | owed | A refuses a REQUEST whose identity it already granted (`EXISTS`); returning the first result to another origin needs the G-09 request document and an exact-retry lookup at A. The duplicate-rename negative is owed with it. |
+| `c3` | passed, rotation | `TestR02C3PublishedReplayAfterReconnect`: A's exact PUBLISHED is replayed (twice) after the reconnect and O replies. The replay source is a harness publication log (`LogPublications`), because the sequencer keeps no released announcement. |
+| `c4` | passed, rotation | `TestR02C4LostReplyThenSequencerCrash`, classes `replied` and `published`: A crashes after the lost reply, the RC13 controller serves A' = B, and the retry is answered at O from O's own state; the successor's cut holds the slot once. For `published` the retry gets no reply (no A' runtime replays PUBLISHED); that reply is owed. Decided under the owner's delegation (the owner may override): for a remote origin the exact retry is answered by O, never by A'; the owner-origin `c4` (O = A lost) is owed until a successor runtime exists. |
+
+The accept-without-assertion and rollback-assumed negatives are owed with
+`a1` and `a3`.
+
 ### R03: synchronous partner restarts while the owner stays healthy
 
 Row: "Restart synchronous partner, clearing its RAM, while owner stays
@@ -1107,6 +1127,29 @@ Negative histories (each must be refuted):
 Decision: until SN04 implements `I6`–`I10`, steps 5–6 stop at
 `WAITING(partner-steps)` ([R10 run 5](#transition-crash-scenario-r10-rc13));
 steps 1–4 run and the cell is reported **owed**.
+
+**Implementation status (SN03, task `j15`, 2026-12-13).** SN04 merged, so
+steps 5–6 run. `simtest/trace_r03_test.go`, `TestR03PartnerRestartBackfill`,
+8 seeds × 3 rotations, classes `none` (seeded head published or replied) and
+`w-head` (seeded head staged, decline, pending or result): B restarts as a new
+incarnation with no memory role, its node's read is `RECOVERING`, a W slot
+completes while B is lost only without an unpublished head, a controller crash
+just before `I10` leaves the RC02b gate closed and the successor unavailable,
+and the resumed attempt serves with the head published at most once, no lost
+history and the oracle passing. Negatives: ready-before-backfill
+(`TestR03ReadyBeforeBackfillIsCaught`, every rotation) and missing-as-absent
+for an acknowledged head (class `replied`) are refuted. Owed, each decided
+under the owner's delegation (the owner may override):
+
+- the owner-* classes and their step 3 grant gate: the PARTNER harness has no
+  owner-origin head (its L2 resolves an empty owner-origin head), and owner
+  and W slots cannot share one simtest world (`memory.checkOrder`);
+- step 4 in this suite: with W slots only, B holds no receipts. The refusal of
+  an old-incarnation receipt stays covered by `knownRestartOfB`
+  (`trace_owner_test.go`);
+- old-incarnation-progress, which needs owner-origin receipts;
+- the `B'=B` variant: the harness fixes B' = C;
+- the three-primary cell: the transition harness drives one closure.
 
 ### R05: async replica disconnected through sustained writes and an owner change
 
