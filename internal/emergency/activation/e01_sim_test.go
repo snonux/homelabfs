@@ -90,6 +90,11 @@ func plannedCases(t *testing.T) []plannedCase {
 		{"replayed approval of an earlier transition", func(w *world, req *Request) {
 			req.Approval = w.approval(mustRef(t, req.Plan), approvalSpec{transition: 0x02, action: em.ActionActivate})
 		}, ErrApproval},
+	}
+}
+
+func plannedCases2(t *testing.T) []plannedCase {
+	return []plannedCase{
 		{"approval window not yet open", func(w *world, _ *Request) { w.now = em.Time{Seconds: 1699999999} }, ErrWindow},
 		{"approval window expired", func(w *world, _ *Request) { w.now = em.Time{Seconds: 1700000600} }, ErrWindow},
 		{"stale CAS predecessor", func(w *world, req *Request) {
@@ -103,6 +108,19 @@ func plannedCases(t *testing.T) []plannedCase {
 			req.Plan, req.Approval = pb, w.approval(mustRef(t, pb), approvalSpec{transition: 0x03, action: p.Action})
 		}, ErrAction},
 		{"missing guard", func(w *world, _ *Request) { w.guards.err = errors.New("broker: guard unknown") }, ErrGuard},
+		{"guard revision 0", func(w *world, _ *Request) { w.guards.g.Revision = 0 }, ErrGuard},
+		{"approval of another policy", func(w *world, req *Request) {
+			req.Approval = w.approval(mustRef(t, req.Plan), approvalSpec{transition: 0x03, action: em.ActionActivate,
+				mut: func(a *em.Approval) { a.PolicySHA256 = hash(0xb4) }})
+		}, ErrApproval},
+		{"approval of another cluster", func(w *world, req *Request) {
+			req.Approval = w.approval(mustRef(t, req.Plan), approvalSpec{transition: 0x03, action: em.ActionActivate,
+				mut: func(a *em.Approval) { a.Cluster = id(0x0f) }})
+		}, ErrApproval},
+		{"approval of another registry", func(w *world, req *Request) {
+			req.Approval = w.approval(mustRef(t, req.Plan), approvalSpec{transition: 0x03, action: em.ActionActivate,
+				mut: func(a *em.Approval) { a.Registry = id(0x0b) }})
+		}, ErrApproval},
 		{"corrupt plan bytes", func(_ *world, req *Request) {
 			req.Plan = append([]byte(nil), req.Plan...)
 			req.Plan[len(req.Plan)-1] ^= 1
@@ -112,7 +130,7 @@ func plannedCases(t *testing.T) []plannedCase {
 
 // TestE01RefusesAtPlanned: refusals before the INTENT CAS write nothing.
 func TestE01RefusesAtPlanned(t *testing.T) {
-	for _, tc := range plannedCases(t) {
+	for _, tc := range append(plannedCases(t), plannedCases2(t)...) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
 			req, _ := w.request()
@@ -157,7 +175,7 @@ func exclusionCases() []exclusionCase {
 			delete(w.excl.proof, nl)
 			w.policy.set(func(p *fakePolicy) { p.err = errors.New("etcd: no quorum") })
 		}, ErrExclusion},
-		{"no proof despite a valid admin identity", func(w *world, _ Request, _ em.Plan) {
+		{"no proof although the approved admin identity started the attempt", func(w *world, _ Request, _ em.Plan) {
 			delete(w.excl.proof, nl)
 		}, ErrExclusion},
 		{"no proof despite an old etcd majority", func(w *world, _ Request, _ em.Plan) {
@@ -169,6 +187,12 @@ func exclusionCases() []exclusionCase {
 				e.Node = launch(0x55, 0x8a, 0x8b)
 			})
 		}, ErrExclusion},
+	}
+}
+
+func exclusionCases2() []exclusionCase {
+	nl := newLaunch()
+	return []exclusionCase{
 		{"wrong proof (another plan)", func(w *world, req Request, _ em.Plan) {
 			_, ref := w.current()
 			_, other := w.plan(planSpec{expected: ref, transition: 0x03, generation: 0x24, action: em.ActionActivate})
@@ -192,6 +216,20 @@ func exclusionCases() []exclusionCase {
 		{"hung stop", func(w *world, _ Request, _ em.Plan) {
 			w.excl.err = errors.New("broker: guest did not exit within 120 s")
 		}, ErrExclusion},
+		{"proof of another registry", func(w *world, req Request, _ em.Plan) {
+			w.excl.proof[nl] = w.evidence(req.Plan, true, oldLaunches(), func(e *em.LaunchEvidence) { e.Registry = id(0x0b) })
+		}, ErrExclusion},
+		{"stale guard digest in the proof", func(w *world, req Request, _ em.Plan) {
+			w.excl.proof[nl] = w.evidence(req.Plan, true, oldLaunches(), func(e *em.LaunchEvidence) { e.GuardSHA256 = hash(0x9b) })
+		}, ErrExclusion},
+		{"partial proof listing fewer old launches", func(w *world, req Request, _ em.Plan) {
+			// The double attests full coverage, so only CheckLaunchEvidence's
+			// comparison with the plan's old launches can refuse it.
+			w.excl.proof[nl] = w.evidence(req.Plan, true, oldLaunches(), func(e *em.LaunchEvidence) {
+				e.OldLaunches = oldLaunches()[1:]
+				e.Attestation.SHA256 = hash(0x53)
+			})
+		}, ErrExclusion},
 		{"stale guard in the proof", func(w *world, req Request, _ em.Plan) {
 			w.excl.proof[nl] = w.evidence(req.Plan, true, oldLaunches(), func(e *em.LaunchEvidence) { e.GuardRevision = 2 })
 		}, ErrExclusion},
@@ -204,7 +242,7 @@ func exclusionCases() []exclusionCase {
 // TestE01RefusesWithoutPositiveExclusion: inside EXCLUDING nothing but
 // verified, complete, current LaunchEvidence advances the attempt.
 func TestE01RefusesWithoutPositiveExclusion(t *testing.T) {
-	for _, tc := range exclusionCases() {
+	for _, tc := range append(exclusionCases(), exclusionCases2()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
 			c, req, plan := toExcluding(t, w)

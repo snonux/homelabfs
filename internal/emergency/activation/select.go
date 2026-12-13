@@ -17,7 +17,7 @@ import (
 // closure's Selection and E_IMPORT bodies on the designated node, then CAS
 // with the Selections as evidence. Any blocked closure keeps the whole
 // attempt waiting: the scope names exactly the closures to recover.
-func (c *Controller) localDurable(ctx context.Context, v view) error {
+func (c *Controller) localDurable(ctx context.Context, v view, g registry.Guard) error {
 	r, err := c.record(ctx, v.plan.Transition)
 	if err != nil {
 		return err
@@ -25,6 +25,9 @@ func (c *Controller) localDurable(ctx context.Context, v view) error {
 	if r.Closures == nil {
 		out, err := c.selectAll(ctx, v)
 		if err != nil {
+			return err
+		}
+		if err := c.confirmGuard(ctx, g); err != nil {
 			return err
 		}
 		r.Closures = out
@@ -39,7 +42,7 @@ func (c *Controller) localDurable(ctx context.Context, v view) error {
 		}
 		objs = append(objs, im.Selection)
 	}
-	return c.advance(ctx, v, objs, nil)
+	return c.advance(ctx, v, g, objs, nil)
 }
 
 func (c *Controller) selectAll(ctx context.Context, v view) ([]Imports, error) {

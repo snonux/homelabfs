@@ -51,17 +51,26 @@ func (c *Controller) step(ctx context.Context, transition em.UUID) (bool, error)
 	if err := c.checkWindow(v.approval); err != nil {
 		return false, err
 	}
+	// The guard is read once per step: the evidence check and the CAS bind
+	// this one value (advance confirms it is still current).
+	g, err := c.guard(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := c.checkCoverage(ctx, v.ctl.Evidence, nil, g); err != nil {
+		return false, err
+	}
 	switch v.ctl.Phase {
 	case em.PhaseIntent:
-		err = c.excluding(ctx, v)
+		err = c.excluding(ctx, v, g)
 	case em.PhaseExcluding:
-		err = c.selecting(ctx, v)
+		err = c.selecting(ctx, v, g)
 	case em.PhaseSelecting:
-		err = c.localDurable(ctx, v)
+		err = c.localDurable(ctx, v, g)
 	case em.PhaseLocalDurable:
-		err = c.advance(ctx, v, nil, nil)
+		err = c.advance(ctx, v, g, nil, nil)
 	case em.PhaseActivating:
-		err = c.active(ctx, v)
+		err = c.active(ctx, v, g)
 	default:
 		err = fmt.Errorf("%w: phase %d is not an activation phase", ErrUnknownTransition, v.ctl.Phase)
 	}
@@ -96,11 +105,13 @@ func (c *Controller) load(ctx context.Context, transition em.UUID) (view, error)
 	return view{attempt: a, ctl: ctl, ref: ref}, nil
 }
 
-// advance CASes the record one phase forward, adding evidence (with the
-// objects that are not stored yet) and an optional current launch.
-func (c *Controller) advance(ctx context.Context, v view, evidence [][]byte, current *em.NodeLaunch) error {
-	g, err := c.guard(ctx)
-	if err != nil {
+// advance CASes the record one phase forward under guard g, adding
+// evidence (with the objects that are not stored yet) and an optional
+// current launch. The guard is read again first: if it moved since the
+// step read g, the step waits, so no record is published under a guard
+// other than the one its evidence was checked against.
+func (c *Controller) advance(ctx context.Context, v view, g registry.Guard, evidence [][]byte, current *em.NodeLaunch) error {
+	if err := c.confirmGuard(ctx, g); err != nil {
 		return err
 	}
 	n := v.ctl
@@ -121,8 +132,21 @@ func (c *Controller) advance(ctx context.Context, v view, evidence [][]byte, cur
 	if current != nil {
 		n.Current = current
 	}
-	_, err = c.cfg.Registry.CAS(ctx, registry.Proposal{Expected: v.ref, Next: n, Guard: g, Objects: evidence})
+	_, err := c.cfg.Registry.CAS(ctx, registry.Proposal{Expected: v.ref, Next: n, Guard: g, Objects: evidence})
 	return err
+}
+
+// confirmGuard reads the broker guard again and waits if it moved since
+// the step read g.
+func (c *Controller) confirmGuard(ctx context.Context, g registry.Guard) error {
+	now, err := c.guard(ctx)
+	if err != nil {
+		return err
+	}
+	if now != g {
+		return fmt.Errorf("%w: broker guard moved from revision %d to %d during the step", ErrExclusion, g.Revision, now.Revision)
+	}
+	return nil
 }
 
 // sortObjectRefs applies the ObjectRef set order: (kind, sha256).
@@ -137,16 +161,16 @@ func sortObjectRefs(refs []em.ObjectRef) {
 
 // excluding (INTENT -> EXCLUDING): install the coordination mirror, then
 // CAS; the registry checks the mirror (G5).
-func (c *Controller) excluding(ctx context.Context, v view) error {
+func (c *Controller) excluding(ctx context.Context, v view, g registry.Guard) error {
 	if err := c.cfg.Mirror.InstallMirror(ctx, v.plan, v.planRef); err != nil {
 		return fmt.Errorf("activation: coordination mirror: %w", err)
 	}
-	return c.advance(ctx, v, nil, nil)
+	return c.advance(ctx, v, g, nil, nil)
 }
 
 // active (ACTIVATING -> EMERGENCY_ACTIVE): replay behind gates, then
 // publish activation with the designated node's new launch current.
-func (c *Controller) active(ctx context.Context, v view) error {
+func (c *Controller) active(ctx context.Context, v view, g registry.Guard) error {
 	launch, err := designatedLaunch(v.plan)
 	if err != nil {
 		return err
@@ -163,7 +187,7 @@ func (c *Controller) active(ctx context.Context, v view) error {
 	if err := c.cfg.Activator.Activate(ctx, v.plan.Transition, sel); err != nil {
 		return fmt.Errorf("activation: activator: %w", err)
 	}
-	return c.advance(ctx, v, nil, &launch)
+	return c.advance(ctx, v, g, nil, &launch)
 }
 
 // designatedLaunch is the plan's one proposed launch of the designated node.

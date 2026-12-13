@@ -13,11 +13,7 @@ import (
 // silence, an etcd majority, quorum loss, an admin identity or a claimed
 // epoch never stand in for it (l.292-296): only verified LaunchEvidence
 // moves the attempt.
-func (c *Controller) selecting(ctx context.Context, v view) error {
-	g, err := c.guard(ctx)
-	if err != nil {
-		return err
-	}
+func (c *Controller) selecting(ctx context.Context, v view, g registry.Guard) error {
 	r, err := c.record(ctx, v.plan.Transition)
 	if err != nil {
 		return err
@@ -31,13 +27,16 @@ func (c *Controller) selecting(ctx context.Context, v view) error {
 	if err := c.verifyLaunches(v, objs, g); err != nil {
 		return err
 	}
+	if err := c.confirmGuard(ctx, g); err != nil {
+		return err
+	}
 	if r.Launch == nil {
 		r.Launch = objs
 		if err := c.cfg.Steps.Save(ctx, r); err != nil {
 			return err
 		}
 	}
-	return c.advance(ctx, v, objs, nil)
+	return c.advance(ctx, v, g, objs, nil)
 }
 
 // collect asks the broker for one LaunchEvidence per proposed launch.
@@ -77,6 +76,35 @@ func (c *Controller) verifyLaunches(v view, objs [][]byte, g registry.Guard) err
 		}
 		if err := em.CheckLaunchEvidence(e, v.planObj, em.Minor21, c.cfg.Verifier); err != nil {
 			return fmt.Errorf("%w: %w", ErrExclusion, err)
+		}
+	}
+	return nil
+}
+
+// checkCoverage is continuing guard coverage (l.285-296): every
+// LaunchEvidence the record cites (read from the registry's host store)
+// and every new one in objs must be bound to the current broker guard g.
+// After a guard change the attempt waits; only a superseding plan with
+// fresh evidence moves it.
+func (c *Controller) checkCoverage(ctx context.Context, cited []em.ObjectRef, objs [][]byte, g registry.Guard) error {
+	all := append([][]byte(nil), objs...)
+	for _, ref := range cited {
+		if ref.Kind != em.KindLaunchEvidence {
+			continue
+		}
+		b, err := c.cfg.Objects.ReadObject(ctx, ref)
+		if err != nil {
+			return err
+		}
+		all = append(all, b)
+	}
+	for _, b := range all {
+		e, err := em.DecodeLaunchEvidenceObject(b, em.Minor21)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrExclusion, err)
+		}
+		if e.GuardRevision != g.Revision || e.GuardSHA256 != g.SHA256 {
+			return fmt.Errorf("%w: cited proof guard revision %d, broker guard %d", ErrExclusion, e.GuardRevision, g.Revision)
 		}
 	}
 	return nil

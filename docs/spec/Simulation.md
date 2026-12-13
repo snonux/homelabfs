@@ -1572,8 +1572,8 @@ state and LaunchEvidence, the D11 test-double verifier, the all-origin survey
 and the designated node's local store and activator. The cluster has members
 44/55/66 with 44 designated, an outside origin W = 77 and one closure 99 of
 volume 11. Serial 1 is granted to W, and W holds the only durable COMMIT;
-serial 2 is granted to 66, which durably declined. Old launches 55, 66 and 77
-must be excluded.
+serial 2 is granted to 66, which durably declined. Old launches 44/46 (the
+survivor's own old view), 55, 66 and 77 must be excluded.
 
 Steps and expected outcomes:
 
@@ -1585,23 +1585,34 @@ Steps and expected outcomes:
    changes nothing.
 2. **Refusals at PLANNED** (nothing written): quorum loss (coordination
    unreadable), an old etcd majority already in emergency mode, `loss_hold`
-   on the scope closure, an approval of another plan digest, another action
-   or an earlier transition (replay), a window that is not yet open or has
-   expired, a stale CAS predecessor, a non-activation action, a missing guard
-   and corrupt plan bytes.
+   on the scope closure, an approval of another plan digest, another action,
+   an earlier transition (replay), another policy, cluster or registry, a
+   window that is not yet open or has expired, a stale CAS predecessor, a
+   non-activation action, a missing guard or guard revision 0, and corrupt
+   plan bytes.
 3. **Refusals in EXCLUDING** (the registry stays at EXCLUDING and nothing is
    written): no proof despite quorum loss, despite a valid admin identity or
    despite an old etcd majority; proof from a peer claiming a higher epoch
    (not the proposed launch); a wrong proof (another plan); a partial proof
    (one old launch uncovered); a replayed proof of an earlier attempt; a
-   relabelled, unattested proof; a hung stop; a stale guard revision in the
-   proof; a missing guard; and the production verifier, which refuses with
-   `ErrVerifierUnimplemented`.
-4. **Gates in SELECTING** (nothing written): a missing W close report blocks
+   relabelled, unattested proof; a proof of another registry; a proof that
+   lists fewer old launches than the plan; a hung stop; a stale guard
+   revision or digest in the proof; a missing guard; a guard that moves
+   between the evidence check and the CAS of one step; stored evidence that
+   no longer verifies on resume; and the production verifier, which refuses
+   with `ErrVerifierUnimplemented`. Coverage continues: a guard change in
+   SELECTING, LOCAL_DURABLE or ACTIVATING also leaves the attempt waiting
+   without a write.
+4. **Gates in SELECTING** (nothing written unless stated): 66's report
+   replaced by an equivalent with a proven frontier activates only because the
+   verified evidence excludes 66; a missing W close report blocks
    with a recovery evidence report; a survey that names an origin the plan
    did not fence is refused; an unreadable survey waits.
 5. **Resume:** an unknown transition and an expired approval window wait
    without writing. A second plan while an attempt is open conflicts.
+   Four controllers running one attempt at once end with one activation at
+   revision 7; a process that dies after storing its evidence resumes with
+   that stored evidence, not a fresh attestation.
 6. **Crash at every step.** Every durable write (registry objects and
    pointers in both stores, step store, mirror, local sync, activator) is a
    crash point. At each point the write is either lost or completed with its

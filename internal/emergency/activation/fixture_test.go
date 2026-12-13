@@ -67,7 +67,8 @@ func launch(node, inc, l byte) em.NodeLaunch {
 func newLaunch() em.NodeLaunch { return launch(0x44, 0x79, 0x7a) }
 
 func oldLaunches() []em.NodeLaunch {
-	return []em.NodeLaunch{launch(0x55, 0x88, 0x89), launch(0x66, 0x68, 0x69), launch(0x77, 0x78, 0x7b)}
+	// The survivor's own old launch 44/46 is excluded as well (l.274).
+	return []em.NodeLaunch{launch(0x44, 0x46, 0x47), launch(0x55, 0x88, 0x89), launch(0x66, 0x68, 0x69), launch(0x77, 0x78, 0x7b)}
 }
 
 func genesis() em.Control {
@@ -187,15 +188,24 @@ type acceptApprovals struct{}
 func (acceptApprovals) VerifyApproval(em.Approval, em.Plan) error { return nil }
 
 // fakeGuards is the broker launch-guard state.
+// When seq is set, each read returns its next value (the last repeats), so
+// a test can change the guard between two reads of one step.
 type fakeGuards struct {
 	mu  sync.Mutex
 	g   registry.Guard
+	seq []registry.Guard
 	err error
 }
 
 func (f *fakeGuards) Guard(context.Context) (registry.Guard, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.seq) > 0 {
+		f.g = f.seq[0]
+		if len(f.seq) > 1 {
+			f.seq = f.seq[1:]
+		}
+	}
 	return f.g, f.err
 }
 
@@ -291,7 +301,7 @@ func (m *memLocal) SyncImports(_ context.Context, im Imports) error {
 func (m *memLocal) snapshot() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return fmt.Sprintf("%d", len(m.syncs))
+	return fmt.Sprintf("%v", m.syncs)
 }
 
 type memActivator struct {
@@ -451,6 +461,7 @@ type approvalSpec struct {
 	nonce      byte
 	notBefore  int64
 	notAfter   int64
+	mut        func(*em.Approval)
 }
 
 func (w *world) approval(planRef em.ObjectRef, s approvalSpec) []byte {
@@ -466,6 +477,9 @@ func (w *world) approval(planRef em.ObjectRef, s approvalSpec) []byte {
 		AdminBoot: id(0x72), UID: 1001, Connection: id(0x73), PolicySHA256: hash(0xb1), Nonce: id(s.nonce),
 		NotBefore: em.Time{Seconds: s.notBefore}, NotAfter: em.Time{Seconds: s.notAfter}, AuditOrdinal: 1,
 		KeyID: id(0x5e)}
+	if s.mut != nil {
+		s.mut(&a)
+	}
 	b, err := em.EncodeApprovalObject(a)
 	if err != nil {
 		w.t.Fatal(err)
@@ -533,6 +547,7 @@ func (w *world) request() (Request, em.Plan) {
 // state is a comparable snapshot of every store the controller touches.
 type state struct {
 	host, audit int
+	pointers    string
 	control     em.ObjectRef
 	steps       string
 	policy      string
@@ -547,9 +562,11 @@ func (w *world) state() state {
 		w.t.Fatal(err)
 	}
 	w.activator.mu.Lock()
-	act := fmt.Sprintf("%d", len(w.activator.activated))
+	act := fmt.Sprintf("%v", w.activator.activated)
 	w.activator.mu.Unlock()
-	return state{host: w.host.Len(), audit: w.audit.Len(), control: ref, steps: w.steps.snapshot(),
+	cur, _ := w.host.ReadPointer(w.t.Context(), registry.CurrentName)
+	fr, _ := w.audit.ReadPointer(w.t.Context(), registry.FrontierName)
+	return state{host: w.host.Len(), audit: w.audit.Len(), pointers: fmt.Sprintf("%x/%x", cur, fr), control: ref, steps: w.steps.snapshot(),
 		policy: w.policy.snapshot(), local: w.local.snapshot(), activated: act}
 }
 

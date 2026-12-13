@@ -329,8 +329,15 @@ refuse the plan. Existing helpers do not yet establish these broker proofs.
   and digest that the CAS binds, and accepted by the verifier. Without an
   injected verifier the refusing production default applies (D11). The
   record entering SELECTING cites the evidence; that citation is the
-  completion of EXCLUDING. If the guard changes after the evidence was
-  stored, the attempt waits; only a superseding plan moves it.
+  completion of EXCLUDING. Each step reads the broker guard once, checks
+  the evidence against that value, reads it again before storing any step
+  output and before the CAS, and binds that same value in the CAS; if the
+  guard moved inside the step, the step waits and writes nothing. Coverage
+  continues after EXCLUDING: in SELECTING, LOCAL_DURABLE and ACTIVATING every
+  step first requires each cited LaunchEvidence to be bound to the current
+  guard. After any guard change the attempt waits; only a superseding plan
+  with fresh evidence moves it. The old launches to exclude include the
+  survivor's own previous launch (its old view).
 - SELECTING runs `recovery/selection` over each scope closure's full
   all-origin survey. The plan's old launches join the survey's positively
   excluded lifetimes, because the cited evidence covers them. Every surveyed

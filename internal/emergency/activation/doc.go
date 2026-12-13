@@ -18,7 +18,10 @@
 //     verifies it through em.CheckLaunchEvidence with the configured
 //     verifier. Without one the refusing production default applies, so
 //     production never passes EXCLUDING (D11). The verified objects enter
-//     the SELECTING record as evidence.
+//     the SELECTING record as evidence. Each step reads the broker guard
+//     once and confirms it before storing output and before its CAS; every
+//     later step requires the cited evidence to match the current guard
+//     (continuing coverage), so a guard change makes the attempt wait.
 //   - SELECTING runs recovery/selection over the full all-origin survey of
 //     every scope closure; a block returns a recovery/evidence report and
 //     waits. A selected cut becomes one Selection (kind 3) and its E_IMPORT
