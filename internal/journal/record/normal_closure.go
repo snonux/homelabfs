@@ -64,8 +64,12 @@ func validateClosureCheckpoint(m ClosureCheckpoint) error {
 	if m.Promise != nil && m.Promise.Kind != NormalPromiseKind {
 		return failure("closure promise kind")
 	}
-	if len(m.Decisions) != 0 {
-		return failure("closure decisions before 8w3")
+	// SN24: Decisions name typed transaction phase grants only. Their
+	// meaning is checked by the closure verifier through VerifyTxnGraph.
+	for _, d := range m.Decisions {
+		if !txnKind(d.Kind) {
+			return failure("closure decision is not a transaction phase grant")
+		}
 	}
 	if !validArtifact(m.Baseline) {
 		return failure("closure baseline artifact")
@@ -127,7 +131,7 @@ func validSourceCut(s SourceCut) bool {
 }
 
 func validSlotMapping(s SlotMapping) bool {
-	return s.Selection.Kind == NormalSelectionKind && s.Grant.Kind == NormalGrantKind && s.Fragment.Kind == NormalFragmentKind &&
+	return s.Selection.Kind == NormalSelectionKind && grantKind(s.Grant.Kind) && s.Fragment.Kind == NormalFragmentKind &&
 		s.Choice.Kind == NormalChoiceKind && (s.Result == nil || s.Result.Kind == NormalResultKind)
 }
 

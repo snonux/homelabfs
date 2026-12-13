@@ -945,12 +945,16 @@ unknown kinds.
 
 **Fail-closed boundary kept.** The `NormalGrant` rule that refuses public
 transaction documents and foreign-home objects (`Document.Class != 2`,
-`record/normal_validate.go:137`) and the `ClosureCheckpoint.Decisions` refusal
-(`record/normal_closure.go:68`) stay in force. A transaction never rides in a
-`NormalGrant`. `VerifyNormalGraph` returns `Unsupported` for any input graph
+`record/normal_validate.go:141`) stays in force, and the
+`ClosureCheckpoint.Decisions` refusal stayed until SN24 (below). A transaction
+never rides in a `NormalGrant`. `VerifyNormalGraph` returns `Unsupported` for any input graph
 that holds a frame of kind 40–53 (a kind 54 ref already fails as unknown).
-Only the separate entry point `VerifyTxnGraph` (SN21) accepts these kinds. SN24 later admits `Decisions`
-through that typed graph only.
+Only the separate entry point `VerifyTxnGraph` (SN21) accepts these kinds.
+SN24 (2026-12-13) lifted the `Decisions` refusal for typed input only: the
+codec admits `Decisions` entries and slot grants of kinds 40–53, and the
+closure verifier accepts them only with the typed graph
+([Checkpoints](Checkpoints.md), "Transaction refs (SN24)"). The `NormalGrant`
+refusal is unchanged.
 
 ### Phase grants
 
@@ -1158,7 +1162,7 @@ Task SN21 (`d15`), 2026-12-13. The codec is `internal/journal/record/normal_txn*
 `VerifyNormalGraph`. `VerifyNormalGraph` returns `Unsupported` as soon as the
 recovery graph names any kind 40–53. A ref of kind 54 never gets that far: it
 fails earlier as an unknown `NormalRef` kind (`enum=1:53`). The `NormalGrant` refusal of transaction
-documents and the `ClosureCheckpoint.Decisions` refusal are unchanged. Golden
+documents and the `ClosureCheckpoint.Decisions` refusal were unchanged by SN21 (SN24 later lifted the latter for typed refs). Golden
 vectors are `testdata/normal3_txn_{claim,decision,complete}.hex`, pinned by
 SHA-256.
 

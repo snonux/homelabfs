@@ -161,7 +161,9 @@ func TestClosureCheckpointRejectsMalformed(t *testing.T) {
 			m.Archive[1].FirstIndex, m.Archive[1].LastIndex, m.Archive[1].First = 1, 1, 7
 		},
 		"artifact name underscore": func(m *ClosureCheckpoint) { m.Baseline.Name = "base_line" },
-		"decision before 8w3":      func(m *ClosureCheckpoint) { m.Decisions = []NormalRef{closureRef(0x0a, 2, NormalGrantKind)} },
+		"untyped decision":         func(m *ClosureCheckpoint) { m.Decisions = []NormalRef{closureRef(0x0a, 2, NormalGrantKind)} },
+		"selection as decision":    func(m *ClosureCheckpoint) { m.Decisions = []NormalRef{closureRef(0x0a, 3, NormalSelectionKind)} },
+		"slot grant kind":          func(m *ClosureCheckpoint) { m.Slots[0].Grant.Kind = NormalChoiceKind },
 		"promise kind":             func(m *ClosureCheckpoint) { p := closureRef(0x0a, 1, NormalGrantKind); m.Promise = &p },
 		"slot selection kind":      func(m *ClosureCheckpoint) { m.Slots[0].Selection.Kind = NormalGrantKind },
 		"slot fragment kind":       func(m *ClosureCheckpoint) { m.Slots[0].Fragment.Kind = NormalChoiceKind },
@@ -199,5 +201,23 @@ func TestClosureCheckpointRejectsMalformed(t *testing.T) {
 	}
 	if _, err := DecodeClosureCheckpoint(bad); err == nil {
 		t.Fatal("decoder accepted anchor past through")
+	}
+}
+
+// SN24: Decisions and slot grants may name typed transaction phase grants
+// (kinds 40-53); the object round-trips with them. Their meaning is checked
+// by the closure verifier through VerifyTxnGraph, not by the codec.
+func TestClosureCheckpointAdmitsTypedTransactionRefs(t *testing.T) {
+	m := closureFixture()
+	m.Decisions = []NormalRef{closureRef(0x0a, 2, TxnDecisionKind), closureRef(0x0a, 3, TxnPreparedKind)}
+	sortBySetKey(m.Decisions)
+	m.Slots[0].Grant.Kind = TxnClaimKind
+	raw, err := EncodeClosureCheckpoint(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeClosureCheckpoint(raw)
+	if err != nil || len(got.Decisions) != 2 || got.Slots[0].Grant.Kind != TxnClaimKind {
+		t.Fatalf("round trip: %v %+v", err, got.Decisions)
 	}
 }

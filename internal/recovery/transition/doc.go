@@ -21,6 +21,10 @@
 // (Store.Load); an attempt still running in memory learns it only from a
 // participant's refusal of its lower promise (C1), which is the real guard.
 //
+// Discover (discover.go, SN24) is the pure part of D1 and D5: the transitive
+// closure of the seed volumes over verified dependency facts, or
+// WAITING(discovery). No Discoverer that reads those facts exists yet (W1).
+//
 // The phase actions (Discoverer, Closer, Surveyor, Selector, Materializer,
 // Installer) are interfaces. Materialize and Install (RC12) implement the
 // MATERIALIZING and INSTALLING actions against participant interfaces

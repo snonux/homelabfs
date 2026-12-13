@@ -4024,6 +4024,75 @@ shared closure visibility generation, preserving the Transactions two-phase
 contract. Recovered result reconstruction does not invent an exactly-once
 guarantee for arbitrary application syscalls after process restart.
 
+### SN24 implementation decisions
+
+Task `g15` (SN24), 2026-12-13, pre-zq3. The rules above are implemented for
+the all-origin format as pure functions that nothing calls outside tests and
+the simulator: `selection.PhaseOf` and `selection.SelectTransactions`
+(`internal/recovery/selection/txn.go`), `transition.Discover` and
+`transition.TransactionDependencies` (`internal/recovery/transition/discover.go`).
+The following were **decided 2026-12-13 under the owner's delegation; the
+owner may override**:
+
+- **A DECISION slot is an ordinary slot.** In the all-origin format every
+  transaction record is one phase grant in one slot (normal3 kinds 40–53), so
+  rules 2 to 4 are the existing slot rules of `selection.Select` applied to
+  that slot: a durable COMMIT choice of the grant's origin is adopted (rule 4,
+  class `pending`), a selected slot is kept (rule 2), and an unchosen grant is
+  NO_EFFECT only under its origin's own sealed report with a proven frontier
+  (rule 3). `PhaseOf` adapts a phase grant for `Select`. "Accepted
+  candidates/terms from the intersecting fenced storage majority" is the v1
+  wording; here the evidence is O's durable choice and the sealed reports.
+- **Per-transaction verdict.** `SelectTransactions` reads the ready cut and
+  every phase grant of the survey and returns one verdict per request
+  identity, ordered by first serial:
+
+  | Selected in the cut | Verdict | Successor |
+  |---|---|---|
+  | no `TxnClaim` | `NONE` | nothing was reserved; a retry is a new request |
+  | claim, no `TxnBind` | `CONTINUE` | continues from the claim with the same identity; no redo was fixed |
+  | bind, no `TxnDecision` (the transaction may be PREPARED) | `ABORT` | decides ABORT in a term above every term seen, with code 12 (`AUTHORITY_UNAVAILABLE`), and keeps the prepares as evidence |
+  | a `TxnDecision` | `RESUME` | the outcome is fixed; resumes INSTALL, view barrier, COMPLETE and the result |
+  | the `TxnResult` | `KEEP` | answers a retry from it |
+
+  `ABORT` is the absence-based abort of rule 3: it is reached only through a
+  ready cut, which resolved every issued slot of the proven frontier, so no
+  decision can exist that the cut does not show. It is never reached by a
+  timeout, a cancel, coordination expiry or a participant vote. A prepared
+  participant never aborts by itself: the abort is the successor's own
+  recorded decision in a new term.
+- **Highest term.** Of several selected decisions the highest term is
+  adopted. Two selected decisions of one term, or a selected COMMIT and a
+  selected ABORT of any terms, are a contradiction and quarantine the closure.
+- **Dependencies block.** A selected COMMIT whose named prepare is not
+  selected, a selected phase whose parent phase is not in the survey or whose
+  claim is not selected, a non-rejected result without its selected decision,
+  and a phase grant above the base that the cut does not resolve are
+  `unknown-dependency`: the transaction waits; no other outcome is chosen. A
+  selected phase after a NO_EFFECT parent, a second selected claim, another
+  digest for the claimed identity, a COMMIT that does not name one prepare
+  per participant, and a result that reverses the selected decision are
+  contradictions.
+- **Base.** Phases at or below the predecessor manifest's last serial count as
+  selected; the caller supplies them from the checkpoint's `Decisions`.
+- **D1 discovery.** `transition.Discover` returns the transitive closure of
+  the seed volumes over verified dependency facts (manifest, join,
+  transaction, home, pin). An unknown fact that reaches the closure, or that
+  names no volume, and an empty seed are `WAITING(discovery)` with no
+  members; an unknown fact confined to other volumes does not hold.
+  `TransactionDependencies` reads the facts of transaction payloads: the
+  coordinator and participants of `TxnBind` and `TxnBegin`, the members of
+  `TxnAffinity`, and the foreign homes of a `TxnPrepared` reference ledger and
+  of `TxnHome`. The controller's membership comparison (D1 and D5) is
+  unchanged. The discoverer that reads these facts from disks is W1.
+
+Not implemented: writing the successor's term-2 `TxnDecision` and the resumed
+phases (`origintxn` cannot resume a chain; W7), `RECOVERY_SELECT` as a durable
+record of the verdict (the simulator binds the verdict into the `L2` COMPLETE
+evidence instead), session floors and closed sessions, and anchor retirement.
+The simulator scenario is
+[Transaction closure takeover](Simulation.md#transaction-closure-takeover-sn24).
+
 ## Activation, partner changes and rejoin
 
 For all-origin operation, the pair choice, partner loss, replacement

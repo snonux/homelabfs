@@ -51,11 +51,14 @@ func refuse(rule Rule, format string, args ...any) error {
 // exactly when the manifest names one. Promise is the latest
 // TransitionPromise ref of the authority lineage (absent for a genesis
 // lineage); the verifier compares, it never consults a promise store.
+// Transactions is the typed transaction graph of the committed view; a
+// manifest may name transaction frames (kinds 40-53) only when it is set.
 type Inputs struct {
-	Authority   record.NormalAuthority
-	Required    []record.OriginStream
-	Predecessor *record.ClosureCheckpoint
-	Promise     *record.NormalRef
+	Authority    record.NormalAuthority
+	Required     []record.OriginStream
+	Predecessor  *record.ClosureCheckpoint
+	Promise      *record.NormalRef
+	Transactions *TxnGraph
 }
 
 // VerifyObject decodes one HFSNOBJ closure checkpoint, requires its payload
@@ -92,6 +95,7 @@ func Verify(m record.ClosureCheckpoint, in Inputs) error {
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkSlots(m, s, in.Predecessor) },
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkPromise(m, s, in.Promise) },
 		checkIssued, checkResults, checkGraph, checkArchive, checkPins, checkPolicies,
+		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkTransactions(m, s, in.Transactions) },
 	} {
 		if err := check(m, cuts); err != nil {
 			return err

@@ -56,6 +56,10 @@
 // After a trim the caller describes the retained suffix only: Segments need
 // not start at sequence 1, and the holders' anchors go in Delivery.Bases.
 //
+// TransactionPins (txn_pins.go, SN24) derives the home, transaction and
+// result pins from verified transaction frames; they are ordinary Pins input,
+// and Pin.Wire writes one as a checkpoint RetentionPin through the E4 tags.
+//
 // Trim (trim.go, RC20) is the v3 trim executor that acts on such a result
 // under a fresh lease: whole sealed instances only, release frame, discharge
 // check, reclaim intent, anchor and the decided per-instance unlink order.

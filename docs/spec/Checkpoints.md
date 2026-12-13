@@ -417,7 +417,7 @@ one fresh lease UUID and, per stream, one floor for each category:
 | 2 | `REPLICA` | Every replica in R(v) and every removed replica not yet protected-released, per its policy (E3); a missing checkpoint is 1 |
 | 3 | `CATCHUP` | Active delivery sessions, staging (E5), cooperative transfer |
 | 4 | `HOME` | Foreign homes, open-unlinked objects, handles and pins not materialized in the baseline |
-| 5 | `TRANSACTION` | Prepares, decisions, INSTALL/COMPLETE and barrier dependencies (`8w3`; until then none may exist) |
+| 5 | `TRANSACTION` | Prepares, decisions, INSTALL/COMPLETE and barrier dependencies (`8w3`; derived by SN24, below) |
 | 6 | `RESULT` | Pending or indeterminate result observations, claims, session floors, retired-ID evidence not in the baseline |
 | 7 | `SNAPSHOT` | Snapshot capture or install and external hold handshakes |
 | 8 | `BACKUP` | Advertised point-in-time recovery and backup sets |
@@ -430,6 +430,30 @@ in any entry, a missing implementation, an unknown tag or a binding to another
 checkpoint blocks every deletion. The lease excludes the transitions listed in
 "Retention and source release" through the final unlink directory sync. The
 floors written into the `SourceRelease` frame are the grant's floors for s.
+
+**Transaction pins (SN24, decided 2026-12-13 under the owner's delegation;
+the owner may override).** `retention.TransactionPins` derives the pins of
+tags 4 to 6 from verified transaction frames (normal3 kinds 40–53); each pin
+keeps a stream from the first frame of its group, on the stream of the phase
+grant and on the origin stream that holds its fragment, choice and result:
+
+- a transaction is released only when its `TxnResult` exists and the
+  published baseline materializes every one of its frames. Until then its
+  claim, bind and result pin as `RESULT`, and its begins, prepares, decisions,
+  installs, view barriers and completes as `TRANSACTION`. An open transaction
+  is never released by a baseline: the checkpoint's `Decisions` name its
+  frames;
+- a prepare whose reference ledger names a parent outside the object's home
+  also pins as `HOME`; `TxnHome` and `TxnLifetime` records pin as `HOME` and
+  `TxnSession` and `TxnFloor` records as `RESULT`, each until the baseline
+  covers it;
+- a NO_EFFECT phase pins nothing; an unresolved one pins; a frame without a
+  known position gives a pin without a position, which blocks the stream;
+- `TxnAffinity` is a `MEMBERSHIP` obligation and gives no pin here.
+
+`Pin.Wire` writes a pin as a manifest `RetentionPin` through the X01 tag
+mapping. The calculator's survey rule is unchanged: a category nobody
+surveyed still blocks.
 
 ### E5. Resync transition and chunked, resumable staging
 
@@ -611,7 +635,7 @@ exact object payload, like the authority hash. Fields, in byte order:
 | `Unresolved []NormalRef` | Issued grants without a selected result |
 | `Results []ResultObservation` | Observation per unresolved grant |
 | `Graph []RecoveryNode` | Dependency edges of every unresolved and archived-needed frame |
-| `Decisions []NormalRef` | Transaction refs; empty until `8w3` |
+| `Decisions []NormalRef` | Transaction refs (SN24): exactly the phase grants (kinds 40–53), COMMIT-selected at or below K in K's lineage, of every transaction whose `TxnResult` is not selected at or below K |
 | `Baseline ArtifactRef` | `Name string, Length u64, SHA256 Hash, ChunkSize u32, ChunkRoot Hash` |
 | `Catalog, Payload, Ledgers Hash` | Digests inside the baseline: catalog, payload set, claim/ID/home/handle ledgers |
 | `Archive []ArchiveRef` | `Stream OriginStream, FirstIndex, LastIndex u64, First, Last u64, Artifact ArtifactRef`: one per (stream, contiguous instance range) the archive holds, `First..Last` the frame sequences, ranges of one stream disjoint and ascending; sort by (stream, `FirstIndex`) |
@@ -626,6 +650,29 @@ often (RC22 may revisit). Semantic rules for RC22: every `Slots` ref and every
 equals the grants issued through `IssuedThrough` without a selected result; and
 a `SourceCut` is not a selected cut. A manifest that omits an outside-R origin
 whose fragment K selects (the W2 case above) is refused.
+
+**Transaction refs (SN24, task `g15`, 2026-12-13; decided under the owner's
+delegation, the owner may override).** A manifest names transaction frames
+(kinds 40–53) only through the typed graph:
+
+- *Codec.* `Decisions` entries must be phase-grant refs (kinds 40–53), and a
+  slot's `Grant` may be a kind 3 grant or a phase grant. Every other kind is
+  refused on encode and decode. The codec proves nothing about them.
+- *Verifier.* `closure.Inputs.Transactions` carries the typed graph of the
+  committed view (a `NormalRecovery` and its frames). Without it, any ref of
+  kinds 40–54 in `Slots`, `Unresolved`, `Graph` or `Decisions` is refused
+  (rule `decisions`). With it, the graph must be of the manifest's authority
+  and pass `record.VerifyTxnGraph`, every such ref must be one of its frames,
+  `Decisions` must equal the set in the table above (`closure.Decisions`),
+  and every decision must lie inside a listed source cut.
+- *Terminal transactions.* A transaction whose `TxnResult` is selected at or
+  below K is not listed: the baseline `Ledgers` carry it.
+- *Capture gate.* `Unresolved` still admits kind 3 grants only, so a
+  checkpoint is captured between phase slots, never while a phase grant is
+  outstanding. `Capture` and `VerifyFrames` still handle kind 3 chains only;
+  a transaction chain's manifest is built by its caller.
+- The cooperative transfer import still refuses a manifest with `Decisions`
+  (Preferred-owner.md).
 
 **RC22 implementation and decisions (task `pz4`, 2026-12-12).** The codec is
 `record.EncodeClosureCheckpoint`/`DecodeClosureCheckpoint`
