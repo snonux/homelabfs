@@ -10,6 +10,13 @@ package delivery
 // bytes, read from the durable source and sent as one Bulk DATA under a
 // CatchUp admission credit; a reconnect resumes at the replica's checkpoint
 // and never assumes the old session's progress.
+//
+// A held source that was trimmed (RC20, D8) opens at its authoritative anchor:
+// the sender scans from that retained base, passes it to Derive as a Base so
+// the released prefix is neither a hole nor a conflict, and reports an
+// obligation whose next frame lies below the base as Released instead of
+// sending it (another holder or staging serves it). A trim of a held source
+// while a sender runs needs the source reopened and a new Sender.
 
 import (
 	"context"
@@ -75,13 +82,16 @@ type SenderConfig struct {
 
 // PassReport is the result of one pass. Lag and Obligations cover only the
 // held streams. Disconnected lists replica lifetimes whose session failed or
-// could not be opened; Throttled lists obligations stopped by CatchUp credits.
+// could not be opened; Throttled lists obligations stopped by CatchUp credits;
+// Released lists obligations whose next frame lies below the held source's
+// retained base (RC20), which this node cannot serve.
 type PassReport struct {
 	Lag          []Lag
 	Obligations  []Obligation
 	Sent         int
 	Disconnected []record.Launch
 	Throttled    []Obligation
+	Released     []Obligation
 }
 
 // Converged reports a zero lag vector: every entry CURRENT, nothing owed.
@@ -99,12 +109,16 @@ func (p PassReport) Converged() bool {
 
 // heldState is the sender's RAM view of one held stream, rebuilt from the
 // durable source after every restart: refs[i] and sizes[i] describe sequence
-// i+1. The cursor continues as the creator appends.
+// base+i, where base is the source's authoritative anchor (1 without one) and
+// lastHash the anchor's hash of the frame at base-1. The cursor continues as
+// the creator appends.
 type heldState struct {
 	Held
-	cursor *segment.OriginCursor
-	refs   []record.NormalRef
-	sizes  []int64
+	cursor   *segment.OriginCursor
+	base     uint64
+	lastHash [32]byte
+	refs     []record.NormalRef
+	sizes    []int64
 }
 
 // session is one live peer. sent is the highest sequence handed to the
@@ -240,6 +254,10 @@ func (s *Sender) Pass(ctx context.Context) (PassReport, error) {
 // scan appends every frame the creator made durable since the last scan.
 func (h *heldState) scan(ctx context.Context) error {
 	if h.cursor == nil {
+		h.base = 1
+		if as := h.Source.Anchors(); len(as) > 0 {
+			h.base, h.lastHash = as[len(as)-1].First, as[len(as)-1].LastHash
+		}
 		c, err := h.Source.Cursor(ctx, nil)
 		if err != nil {
 			return err
@@ -262,7 +280,7 @@ func (h *heldState) scan(ctx context.Context) error {
 func (h *heldState) owedTail() uint64 {
 	for i := len(h.refs) - 1; i >= 0; i-- {
 		if h.refs[i].Kind != record.NormalFrontierKind {
-			return uint64(i + 1)
+			return h.base + uint64(i)
 		}
 	}
 	return 0
@@ -390,6 +408,9 @@ func (s *Sender) derive() Derivation {
 			in.Frames = append(in.Frames, Frame{Ref: ref, Bytes: h.sizes[i]})
 			known[ref] = true
 		}
+		if h.base > 1 {
+			in.Bases = append(in.Bases, Base{Holder: s.cfg.Self, Stream: h.Stream, First: h.base, LastHash: h.lastHash})
+		}
 	}
 	for key, b := range s.checkpoints {
 		f, ok := decodeCheckpoint(b, key.replica, key.stream)
@@ -424,6 +445,10 @@ func (s *Sender) deliver(ctx context.Context, ob Obligation, rep *PassReport) er
 	next := s.resume(sess, ob)
 	var cur *segment.OriginCursor
 	for sent := 0; next <= ob.Through && sent < s.cfg.Batch; sent++ {
+		if next < h.base {
+			rep.Released = append(rep.Released, ob)
+			return nil
+		}
 		if cur == nil {
 			var err error
 			if cur, err = h.cursorAt(ctx, next); err != nil {
@@ -468,13 +493,13 @@ func (s *Sender) resume(sess *session, ob Obligation) uint64 {
 
 // cursorAt returns a cursor whose next frame is sequence seq.
 func (h *heldState) cursorAt(ctx context.Context, seq uint64) (*segment.OriginCursor, error) {
-	if seq < 1 || seq > uint64(len(h.refs)) {
+	if seq < h.base || seq-h.base >= uint64(len(h.refs)) {
 		return nil, fmt.Errorf("delivery: held stream has no frame %d", seq)
 	}
-	if seq == 1 {
+	if seq == h.base {
 		return h.Source.Cursor(ctx, nil)
 	}
-	return h.Source.Cursor(ctx, &h.refs[seq-2])
+	return h.Source.Cursor(ctx, &h.refs[seq-h.base-1])
 }
 
 // send delivers one frame under a CatchUp credit held until r replies. With

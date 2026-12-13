@@ -14,6 +14,10 @@ func knownNormalKind(kind uint16) bool {
 	return kind >= NormalOpen && kind <= NormalLifetimeSealKind || transitionKind(kind) || kind == NormalSourceReleaseKind || kind == NormalReplicaPolicyKind
 }
 
+// KnownNormalKind reports whether kind names a defined HFSNREC record kind,
+// so callers outside this package follow new kinds as their codecs land.
+func KnownNormalKind(kind uint16) bool { return knownNormalKind(kind) }
+
 // normalKinds lists every defined record kind in tag order.
 func normalKinds() []uint16 {
 	out := []uint16{}
