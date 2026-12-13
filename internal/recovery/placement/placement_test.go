@@ -36,16 +36,19 @@ func refusalCases(f *fixture) map[string]refusalCase {
 	oldRegistry.RegistryRevision = 9
 	grows := f.move(1, vol1, record.UUID{}, nD)
 	return map[string]refusalCase{
-		ReasonLeavingPair + "/A":  {plan: f.move(1, vol1, nA, nD)},
-		ReasonLeavingPair + "/B":  {plan: f.move(1, vol1, nB, nD)},
-		ReasonTargetInR:           {plan: f.move(1, vol1, nC, nB)},
-		ReasonLeavingNotInR:       {plan: f.move(1, vol1, nD, nD)},
-		ReasonShape:               {plan: grows},
-		ReasonAuthority:           {plan: stale},
-		ReasonRegistry:            {plan: oldRegistry},
-		ReasonVolume:              {plan: f.move(1, vol2, nC, nD)},
-		ReasonTargetPending:       {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Admitted = sorted(nA, nB, nC) }},
-		ReasonTargetNotInS:        {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Authority.Admitted = sorted(nA, nB, nC) }},
+		ReasonLeavingPair + "/A": {plan: f.move(1, vol1, nA, nD)},
+		ReasonLeavingPair + "/B": {plan: f.move(1, vol1, nB, nD)},
+		ReasonTargetInR:          {plan: f.move(1, vol1, nC, nB)},
+		ReasonLeavingNotInR:      {plan: f.move(1, vol1, nD, nD)},
+		ReasonShape:              {plan: grows},
+		ReasonAuthority:          {plan: stale},
+		ReasonRegistry:           {plan: oldRegistry},
+		ReasonVolume:             {plan: f.move(1, vol2, nC, nD)},
+		ReasonTargetPending:      {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Admitted = sorted(nA, nB, nC) }},
+		ReasonTargetNotInS:       {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Authority.Admitted = sorted(nA, nB, nC) }},
+		ReasonPair: {plan: f.move(1, vol1, nC, nD), view: func(v *View) {
+			v.Alive = slices.DeleteFunc(v.Alive, func(l record.Launch) bool { return l.Node == nB })
+		}},
 		ReasonTargetDown:          {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Alive = v.Alive[:0] }},
 		ReasonEmergency:           {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Emergency = true }},
 		ReasonLive:                {plan: f.move(1, vol1, nC, nD), view: func(v *View) { v.Live = []Live{{Attempt: uid(9), Trigger: transition.TriggerAdmit}} }},
@@ -53,7 +56,10 @@ func refusalCases(f *fixture) map[string]refusalCase {
 		ReasonTargetPending + "2": {plan: f.admit(1, uid(0x99)), view: func(v *View) { v.Authority.Admitted = sorted(nA, nB, nC) }},
 		ReasonReinstall:           {plan: f.reinstall(1, uid(9))},
 		ReasonReinstall + "/live": {plan: f.reinstall(1, uid(9)), view: func(v *View) { v.Live = []Live{{Attempt: uid(9), Trigger: transition.TriggerPlacement}} }},
-		ReasonClosure:             {plan: func() Plan { p := f.move(1, vol1, nC, nD); p.Closure = uid(5); return p }()},
+		ReasonReinstall + "/kind": {plan: f.reinstall(1, uid(9)), view: func(v *View) {
+			v.Live = []Live{{Attempt: uid(9), Trigger: transition.TriggerPlacement - 1, Quiesced: true}}
+		}},
+		ReasonClosure: {plan: func() Plan { p := f.move(1, vol1, nC, nD); p.Closure = uid(5); return p }()},
 	}
 }
 
@@ -428,6 +434,12 @@ func TestSuccessorMembership(t *testing.T) {
 	}
 	if _, err := Successor(pred, f.move(1, vol2, nC, nD), res[:1]); err == nil {
 		t.Fatal("successor without every member's reserved history")
+	}
+	if _, err := Successor(pred, f.move(1, vol2, nC, nB), res); reason(err) != ReasonTargetInR {
+		t.Fatalf("successor for a target already in R(V): %v", err)
+	}
+	if _, err := Successor(pred, f.move(1, vol2, nD, uid(0x99)), res); reason(err) != ReasonLeavingNotInR {
+		t.Fatalf("successor for a leaving node outside R(V): %v", err)
 	}
 	r, err := Successor(pred, f.reinstall(1, uid(9)), res)
 	if err != nil || !slices.Equal(r.Admitted, pred.Admitted) || !slices.Equal(replicasOf(r, vol1), replicasOf(pred, vol1)) || r.Volumes[1].Configuration != uid(0x82) {

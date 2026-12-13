@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"git.buetow.org/homelabfs/internal/replication/authz"
 	"io"
 	"io/fs"
 	"path"
@@ -85,9 +86,20 @@ func (cu *catchUp) open(ctx context.Context, c placement.Catchup) error {
 	}
 	// A member without simulated slots has no selected cut to capture: the
 	// receiver's view keeps the moved volume only (harness limit).
-	view.Volumes = slices.DeleteFunc(view.Volumes, func(v record.NormalVolume) bool { return v.Volume != c.Volume })
+	return cu.openUnder(ctx, view, c.Volume)
+}
+
+// openUnder opens D's receiver for volume under view, restricted to that
+// volume.
+func (cu *catchUp) openUnder(ctx context.Context, view record.NormalAuthority, volume record.UUID) error {
+	pw := cu.pw
+	view.Volumes = slices.DeleteFunc(slices.Clone(view.Volumes), func(v record.NormalVolume) bool { return v.Volume != volume })
+	ownStream := cu.ownStream()
+	for _, v := range view.Volumes {
+		ownStream.Configuration, ownStream.Epoch = v.Configuration, v.Epoch
+	}
 	dir := "."
-	for _, part := range strings.Split(segment.OriginDirectory(cu.ownStream()), "/") {
+	for _, part := range strings.Split(segment.OriginDirectory(ownStream), "/") {
 		next := path.Join(dir, part)
 		if err := cu.disk.Mkdir(ctx, next, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
@@ -97,12 +109,12 @@ func (cu *catchUp) open(ctx context.Context, c placement.Catchup) error {
 		}
 		dir = next
 	}
-	own, err := segment.OpenRollingOriginSource(ctx, cu.disk, cu.ownStream(), segment.OriginLimits{})
+	own, err := segment.OpenRollingOriginSource(ctx, cu.disk, ownStream, segment.OriginLimits{})
 	if err != nil {
 		return err
 	}
 	clock := time.Unix(1_700_000_000, 0)
-	r, err := receiver.Open(ctx, receiver.Config{Backend: cu.disk, Self: pw.Launch(NodeD), Authority: view, Volume: c.Volume, Own: own, OwnStream: cu.ownStream(),
+	r, err := receiver.Open(ctx, receiver.Config{Backend: cu.disk, Self: pw.Launch(NodeD), Authority: view, Volume: volume, Own: own, OwnStream: ownStream,
 		CopyLimits: segment.OriginLimits{Instance: segment.Limits{Segments: 3, Bytes: 1 << 20}, Instances: 256}, Interval: time.Second,
 		Now: func() time.Time { clock = clock.Add(time.Hour); return clock }})
 	if err != nil {
@@ -377,7 +389,7 @@ func (cu *catchUp) catchup(ctx context.Context, c placement.Catchup) (placement.
 	if err := cu.deliver(ctx); err != nil {
 		return placement.Receipt{}, false, err
 	}
-	return placement.Collect(ctx, cu.r, cu.self, c, cu.pin.d, cu.streams())
+	return placement.Collect(ctx, placement.ReceiverCopy{Receiver: cu.r}, cu.self, c, cu.pin.d, cu.streams())
 }
 
 // readiness is P2 at D: every holder's durable stream through the boundary
@@ -403,33 +415,130 @@ func (cu *catchUp) readiness(ctx context.Context, req placement.ReadinessRequest
 	if err := cu.refresh(ctx); err != nil {
 		return record.PlacementReadiness{}, false, err
 	}
+	want, err := cu.want()
+	if err != nil {
+		return record.PlacementReadiness{}, false, err
+	}
+	base := record.NormalCut{Volume: req.Volume, Selected: cu.pin.m.Cut}
+	base.Selected.Slot.Authority = req.Predecessor
+	return placement.Ready(ctx, placement.ReceiverCopy{Receiver: cu.r}, req, cu.pin.d, base, want, 1<<30)
+}
+
+// want is the per-stream cut D must hold: every holder's stream tail as the
+// harness reads it from the holders' journals (refresh), with the reference
+// of the last frame. The controller's boundary is a slot cut and carries no
+// stream hashes, so the harness plays the holders here.
+func (cu *catchUp) want() ([]record.SourceCut, error) {
 	var want []record.SourceCut
 	for _, s := range cu.streams() {
 		sc := record.SourceCut{Stream: s, Anchor: 1, Through: uint64(len(cu.frames[s]))}
 		if sc.Through > 0 {
 			ref, err := record.NormalReference(cu.frames[s][sc.Through-1])
 			if err != nil {
-				return record.PlacementReadiness{}, false, err
+				return nil, err
 			}
 			sc.Last = &ref
 		}
 		want = append(want, sc)
 	}
-	base := record.NormalCut{Volume: req.Volume, Selected: cu.pin.m.Cut}
-	base.Selected.Slot.Authority = req.Predecessor
-	return placement.Ready(ctx, cu.r, req, cu.pin.d, base, want, 1<<30)
+	return want, nil
 }
 
-// copyEquals compares D's durable copies, reopened from disk, with every
-// holder's stream: byte-identical frames through each holder's tail.
+// copyEquals compares D's durable copies with every holder's stream: an OK
+// copy of the same length whose durable head reference (the SHA-256 of the
+// last frame) is the holder's. Frames below the head are not re-read here;
+// the receiver verified each against its stream when it ingested it.
 func (cu *catchUp) copyEquals(ctx context.Context) error {
 	if err := cu.refresh(ctx); err != nil {
 		return err
 	}
-	for _, s := range cu.streams() {
-		if st := cu.r.Status(s); st.State != receiver.StateOK || st.Through != uint64(len(cu.frames[s])) {
-			return fmt.Errorf("copy of %s: %+v, holder has %d frames", s.Origin, st, len(cu.frames[s]))
+	want, err := cu.want()
+	if err != nil {
+		return err
+	}
+	if err := cu.r.Flush(ctx); err != nil {
+		return err
+	}
+	c := placement.ReceiverCopy{Receiver: cu.r}
+	for _, w := range want {
+		if st := cu.r.Status(w.Stream); st.State != receiver.StateOK || st.Through != w.Through {
+			return fmt.Errorf("copy of %s: %+v, holder has %d frames", w.Stream.Origin, st, w.Through)
 		}
+		if w.Through == 0 {
+			continue
+		}
+		if head, ok, err := c.Head(ctx, w.Stream); err != nil || !ok || head != *w.Last {
+			return fmt.Errorf("copy of %s: durable head %+v (%v, %v), holder ends at %+v", w.Stream.Origin, head, ok, err, *w.Last)
+		}
+	}
+	return nil
+}
+
+// requireXFenced is the X fence after I4 (M01.2): the leaving node keeps no
+// replica role in the successor; A, B and D, which promised at I8, cannot
+// install the predecessor again, so none advertises a session under it; and
+// the new replica's receiver, opened under the successor, refuses a replica
+// session for C's predecessor stream and C's frames of it, forwarded by C,
+// by authority mismatch. C itself is no I8 instance and holds no promise: it
+// is fenced by what the others refuse.
+func (cu *catchUp) requireXFenced(ctx context.Context, pred, succ record.NormalAuthority, leaving Node) error {
+	pw := cu.pw
+	if placement.InR(succ, pw.id(leaving)) || slices.Contains(placement.RecoverySources(succ, pw.volume), pw.id(leaving)) {
+		return fmt.Errorf("%s keeps a replica role in the successor", leaving)
+	}
+	for _, n := range []Node{NodeA, NodeB, NodeD} {
+		fresh, err := authz.New(pw.Launch(n))
+		if err != nil {
+			return err
+		}
+		if err := fresh.SetPromiseFloor(pw.Stores[n]); err != nil {
+			return err
+		}
+		if err := fresh.Install(pred); err == nil {
+			return fmt.Errorf("%s installs the predecessor after I4", n)
+		}
+		if _, err := fresh.Advertise(); err == nil {
+			return fmt.Errorf("%s advertises a session under the predecessor after I4", n)
+		}
+	}
+	cu.crash()
+	if err := cu.openUnder(ctx, succ, pw.volume); err != nil {
+		return fmt.Errorf("D's receiver under the successor: %w", err)
+	}
+	old := pw.Stream(leaving)
+	if _, err := cu.r.Need(ctx, old); !errors.Is(err, receiver.ErrRejected) {
+		return fmt.Errorf("replica session for %s's predecessor stream after I4: %v", leaving, err)
+	}
+	if len(cu.frames[old]) == 0 {
+		return fmt.Errorf("%s has no predecessor frame to offer", leaving)
+	}
+	if _, err := cu.r.Ingest(ctx, pw.id(leaving), cu.frames[old][0]); !errors.Is(err, receiver.ErrRejected) {
+		return fmt.Errorf("%s's predecessor frame accepted after I4: %v", leaving, err)
+	}
+	return nil
+}
+
+// requireHeadCompared: against D's real durable copy, readiness holds for
+// the holders' cuts and for no cut whose Last names other bytes.
+func (cu *catchUp) requireHeadCompared(ctx context.Context, pred record.Hash) error {
+	want, err := cu.want()
+	if err != nil {
+		return err
+	}
+	c := placement.ReceiverCopy{Receiver: cu.r}
+	req := placement.ReadinessRequest{Attempt: cu.pw.volume, Volume: cu.pw.volume, Predecessor: pred, Reserve: 1}
+	if _, ok, err := placement.Ready(ctx, c, req, cu.pin.d, record.NormalCut{}, want, 1); err != nil || !ok {
+		return fmt.Errorf("not ready for the holders' cuts: %v %v", ok, err)
+	}
+	i := slices.IndexFunc(want, func(w record.SourceCut) bool { return w.Last != nil })
+	if i < 0 {
+		return fmt.Errorf("no stream with frames")
+	}
+	forged := *want[i].Last
+	forged.SHA256[0] ^= 1
+	want[i].Last = &forged
+	if _, ok, err := placement.Ready(ctx, c, req, cu.pin.d, record.NormalCut{}, want, 1); err != nil || ok {
+		return fmt.Errorf("ready for a cut D does not hold: %v %v", ok, err)
 	}
 	return nil
 }

@@ -142,6 +142,8 @@ func operationFor(k transition.Key) record.UUID {
 // Gate is A's placement quiesce gate. I6 closes it for an attempt; only the
 // V1 of the attempt holding it reopens it. An attempt with a higher reserved
 // epoch adopts a closed gate (supersession); a lower or equal one is refused.
+// Gate is in memory only: it does not survive a restart of A, and a wiring
+// that needs the closed gate across A's restart must persist and reload it.
 type Gate struct {
 	closed, served bool
 	holder         record.UUID

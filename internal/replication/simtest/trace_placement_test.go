@@ -200,7 +200,7 @@ func TestM01Move(t *testing.T) {
 		if err := cu.open(pw.Ctx, placement.Catchup{Volume: pw.volume, Predecessor: p.Authority}); err != nil {
 			t.Fatal(err)
 		}
-		if err := cu.copyEquals(pw.Ctx); err != nil {
+		if err := errors.Join(cu.copyEquals(pw.Ctx), cu.requireHeadCompared(pw.Ctx, p.Authority)); err != nil {
 			t.Fatal(err)
 		}
 		// C left R: no replica role, no recovery source; its stream stays
@@ -223,6 +223,9 @@ func TestM01Move(t *testing.T) {
 		pw.read("after-move")
 		if _, err := pw.begin(p); reasonOf(err) != placement.ReasonAuthority {
 			t.Fatalf("old plan after the move: %v", err)
+		}
+		if err := cu.requireXFenced(pw.Ctx, pw.auths[p.Authority], succ, NodeC); err != nil {
+			t.Fatal(err)
 		}
 		pw.clean()
 	})
@@ -614,8 +617,9 @@ func (pw *placementWorld) requirePlansRefused() {
 	}{
 		{pw.move("x-a", pw.volume, NodeA, NodeD), placement.ReasonLeavingPair},
 		{pw.move("x-b", pw.volume, NodeB, NodeD), placement.ReasonLeavingPair},
-		{pw.move("in-r", pw.volume, NodeB, NodeC), placement.ReasonLeavingPair},
-		{pw.move("d-in-r", pw.volume, NodeD, NodeC), placement.ReasonLeavingNotInR},
+		{pw.move("x-b-to-c", pw.volume, NodeB, NodeC), placement.ReasonLeavingPair},
+		{pw.move("x-not-in-r", pw.volume, NodeD, NodeC), placement.ReasonLeavingNotInR},
+		{pw.move("d-in-r", pw.volume, NodeC, NodeB), placement.ReasonTargetInR},
 		{grow, placement.ReasonShape},
 		{stale, placement.ReasonAuthority},
 		{registry, placement.ReasonRegistry},
@@ -627,7 +631,7 @@ func (pw *placementWorld) requirePlansRefused() {
 	swap := pw.move("target-in-r", pw.volume, NodeC, NodeD)
 	swap.Target = pw.id(NodeC)
 	swap.Leaving = pw.id(NodeC)
-	if _, err := pw.begin(swap); !errors.Is(err, placement.ErrRefused) {
+	if _, err := pw.begin(swap); reasonOf(err) != placement.ReasonTargetInR {
 		t.Fatalf("D already in R(V): %v", err)
 	}
 	pw.setAdmission(NodeD, cluster.Pending)
@@ -649,7 +653,7 @@ func (pw *placementWorld) requireEmptyRefused() {
 	if err := cu.open(pw.Ctx, cat); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := placement.Collect(pw.Ctx, cu.r, cu.self, cat, record.Hash{1}, cu.streams()); ok || err != nil {
+	if _, ok, err := placement.Collect(pw.Ctx, placement.ReceiverCopy{Receiver: cu.r}, cu.self, cat, record.Hash{1}, cu.streams()); ok || err != nil {
 		t.Fatalf("receipt from an empty D: %v %v", ok, err)
 	}
 	if slices.Contains(placement.RecoverySources(pw.auths[pw.initial], pw.volume), pw.id(NodeD)) {
@@ -875,18 +879,24 @@ func TestF05NoArbitraryPair(t *testing.T) {
 	each(t, func(t *testing.T, w *World) {
 		pw := newPlacement(t, w, placementMode{})
 		pw.workload("before")
-		isolated := func(at string) {
-			pw.cut[NodeA], pw.cut[NodeB] = true, true
+		// An otherwise valid plan (X in R, D outside R, admitted, alive) is
+		// refused for the pair alone when A and B are unreachable.
+		isolated := func(at string, leaving, target Node) {
 			a, _ := pw.activated()
-			if err := placement.CheckPair(a, pw.id(NodeC), pw.id(NodeD)); reasonOf(err) != placement.ReasonNotInR {
-				t.Fatalf("%s: pair {C, D}: %v", at, err)
+			valid := pw.move("valid-"+at, pw.volume, leaving, target)
+			if v, err := pw.view(pw.Ctx); err != nil || placement.Check(valid, v) != nil {
+				t.Fatalf("%s: the plan is not valid with the pair reachable: %v %v", at, err, placement.Check(valid, v))
 			}
-			if _, err := pw.begin(pw.move("isolated-"+at, pw.volume, NodeE, NodeD)); !errors.Is(err, placement.ErrRefused) {
-				t.Fatalf("%s: plan without a reachable pair: %v", at, err)
+			pw.cut[NodeA], pw.cut[NodeB] = true, true
+			if err := placement.CheckPair(a, pw.id(leaving), pw.id(target)); reasonOf(err) != placement.ReasonNotInR {
+				t.Fatalf("%s: pair {%s, %s}: %v", at, leaving, target, err)
+			}
+			if _, err := pw.begin(pw.move("isolated-"+at, pw.volume, leaving, target)); reasonOf(err) != placement.ReasonPair {
+				t.Fatalf("%s: valid plan without a reachable pair: %v", at, err)
 			}
 			pw.cut[NodeA], pw.cut[NodeB] = false, false
 		}
-		isolated("before")
+		isolated("before", NodeC, NodeD)
 		p := pw.move("m01", pw.volume, NodeC, NodeD)
 		c := pw.mustBegin(p)
 		// Mid-move: the attempt waits, nothing is activated by C and D.
@@ -900,7 +910,7 @@ func TestF05NoArbitraryPair(t *testing.T) {
 		pw.cut[NodeA], pw.cut[NodeB] = false, false
 		pw.serve(p, c)
 		pw.requireR(pw.volume, NodeA, NodeB, NodeD)
-		isolated("after")
+		isolated("after", NodeD, NodeC)
 		pw.clean()
 	})
 }

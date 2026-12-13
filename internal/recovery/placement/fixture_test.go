@@ -56,6 +56,12 @@ type fixture struct {
 	admitted []record.UUID
 	crashAt  string
 	launches int
+	// registry is added to the observed registry revision; coord, when
+	// set, replaces the controller's coordination client; tamper rewrites
+	// a participant's answer on the wire.
+	registry uint64
+	coord    Coordination
+	tamper   func(k transition.Key, a *Answer)
 }
 
 func newFixture(t *testing.T, s []record.UUID, volumes ...record.UUID) *fixture {
@@ -123,7 +129,7 @@ func (f *fixture) activated() (record.NormalAuthority, record.Hash) {
 
 func (f *fixture) view(context.Context) (View, error) {
 	a, _ := f.activated()
-	v := View{Authority: a, RegistryRevision: 1, Admitted: f.admitted}
+	v := View{Authority: a, RegistryRevision: 1 + f.registry, Admitted: f.admitted}
 	for n, l := range f.nodes {
 		if !f.down[n] {
 			v.Alive = append(v.Alive, l.launch)
@@ -149,6 +155,10 @@ func (f *fixture) authority(_ context.Context, h record.Hash) (record.NormalAuth
 }
 
 func (f *fixture) config(p Plan) Config {
+	if f.coord != nil {
+		return Config{Plan: p, Controller: record.Launch{Node: nA, Incarnation: uid(byte(0x70 + f.launches))}, PolicyRevision: f.policy,
+			Coord: f.coord, Nodes: fixtureNodes{f}, View: f.view, Authority: f.authority, Reserve: 1 << 20}
+	}
 	return Config{Plan: p, Controller: record.Launch{Node: nA, Incarnation: uid(byte(0x70 + f.launches))}, PolicyRevision: f.policy,
 		Coord: f.ctl, Nodes: fixtureNodes{f}, View: f.view, Authority: f.authority, Reserve: 1 << 20}
 }
@@ -254,7 +264,11 @@ func (n fixtureNodes) Send(ctx context.Context, k transition.Key, to record.Laun
 	if l == nil || n.f.down[to.Node] {
 		return Answer{}, ErrUnreachable
 	}
-	return (&Participant{Local: l}).Handle(ctx, k, to, r)
+	a, err := (&Participant{Local: l}).Handle(ctx, k, to, r)
+	if err == nil && n.f.tamper != nil {
+		n.f.tamper(k, &a)
+	}
+	return a, err
 }
 
 func (n fixtureNodes) Answer(ctx context.Context, k transition.Key, node record.UUID) (Answer, bool, error) {
@@ -279,6 +293,9 @@ type memLocal struct {
 	served    []record.NormalRef
 	notReady  bool
 	badGraph  bool
+	// overFrontier: I6 reports a boundary above the issued frontier.
+	// otherThrough: P2 records another cut than the requested boundary.
+	overFrontier, otherThrough bool
 }
 
 func (l *memLocal) Launch() record.Launch { return l.launch }
@@ -317,6 +334,9 @@ func (l *memLocal) Quiesce(_ context.Context, q Quiesce) (Quiesced, error) {
 		return Quiesced{}, err
 	}
 	out := Quiesced{IssuedThrough: 9}
+	if l.overFrontier {
+		out.IssuedThrough = 8
+	}
 	for _, v := range l.f.auths[q.Predecessor].Volumes {
 		cert := record.NormalRef{Stream: record.OriginStream{Cluster: uid(1), Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: nA, Journal: uid(0x61)},
 			Sequence: 100, Creator: l.launch, Kind: record.NormalSelectionKind, SHA256: sha256.Sum256(v.Volume[:])}
@@ -340,8 +360,12 @@ func (l *memLocal) Readiness(_ context.Context, r ReadinessRequest) (record.Plac
 	if l.notReady {
 		return record.PlacementReadiness{}, false, nil
 	}
+	through := r.Through
+	if l.otherThrough {
+		through.Selected.Slot.Serial--
+	}
 	return record.PlacementReadiness{Transition: r.Attempt, Volume: r.Volume, Predecessor: r.Predecessor, Checkpoint: sha256.Sum256([]byte("c0")),
-		Base: r.Through, Through: r.Through, Replay: sha256.Sum256([]byte("replay")), Reserve: r.Reserve}, true, nil
+		Base: through, Through: through, Replay: sha256.Sum256([]byte("replay")), Reserve: r.Reserve}, true, nil
 }
 
 func (l *memLocal) Install(in Install) (record.Hash, error) {

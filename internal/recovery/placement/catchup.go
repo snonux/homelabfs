@@ -43,6 +43,9 @@ type Copy interface {
 	Flush(ctx context.Context) error
 	Status(s record.OriginStream) receiver.Status
 	InstalledCheckpoint(ctx context.Context) (record.Hash, bool, error)
+	// Head is the last frame of the durable copy of s; ok is false when
+	// the copy is empty or its head is not durably known.
+	Head(ctx context.Context, s record.OriginStream) (record.NormalRef, bool, error)
 }
 
 // Collect is D's P1 receipt: its root pointer names the pinned checkpoint
@@ -67,11 +70,39 @@ func Collect(ctx context.Context, c Copy, holder record.Launch, cu Catchup, chec
 	return rc, true, nil
 }
 
+// ReceiverCopy is the R15 receiver as a Copy. Head reads the receiver's own
+// latest durable checkpoint frame (the PROGRESS it owes a sender), which
+// names the last frame of the durable copy; a checkpoint behind the copy is
+// no head yet.
+type ReceiverCopy struct{ *receiver.Receiver }
+
+// Head implements Copy.
+func (c ReceiverCopy) Head(ctx context.Context, s record.OriginStream) (record.NormalRef, bool, error) {
+	st := c.Status(s)
+	if st.State != receiver.StateOK || st.Through == 0 || st.CheckpointThrough != st.Through {
+		return record.NormalRef{}, false, nil
+	}
+	rep, err := c.Need(ctx, s)
+	if err != nil || len(rep.Checkpoint) == 0 {
+		return record.NormalRef{}, false, err
+	}
+	r, err := record.DecodeNormal(rep.Checkpoint)
+	if err != nil {
+		return record.NormalRef{}, false, err
+	}
+	f, err := receiver.ValidateCheckpoint(r)
+	if err != nil || len(f.Sources) != 1 || f.Durable != st.Through {
+		return record.NormalRef{}, false, err
+	}
+	return f.Sources[0].Last, true, nil
+}
+
 // Ready is D's readiness decision for P2: the installed checkpoint is the
-// pinned one at base (c0), every stream of want is durably held through its
-// cut at b in an OK copy, and free bytes cover the reserve. want carries the
-// selected cut's stream hashes (Last); Replay binds them. ok is false until
-// all of it holds.
+// pinned one at base (c0), free bytes cover the reserve, and for every cut
+// of want the OK copy's durable head is exactly the cut: the frame at
+// Through whose reference equals Last. A copy that ends elsewhere, an
+// unknown head or a cut without Last is not ready. Replay binds the compared
+// cuts, hashes included.
 func Ready(ctx context.Context, c Copy, req ReadinessRequest, checkpoint record.Hash, base record.NormalCut, want []record.SourceCut, free uint64) (record.PlacementReadiness, bool, error) {
 	d, ok, err := c.InstalledCheckpoint(ctx)
 	if err != nil || !ok || d != checkpoint || free < req.Reserve || req.Reserve == 0 {
@@ -81,8 +112,8 @@ func Ready(ctx context.Context, c Copy, req ReadinessRequest, checkpoint record.
 		return record.PlacementReadiness{}, false, err
 	}
 	for _, w := range want {
-		if st := c.Status(w.Stream); st.State != receiver.StateOK || st.Through < w.Through {
-			return record.PlacementReadiness{}, false, nil
+		if ok, err := holds(ctx, c, w); err != nil || !ok {
+			return record.PlacementReadiness{}, false, err
 		}
 	}
 	body, err := json.Marshal(want)
@@ -91,4 +122,20 @@ func Ready(ctx context.Context, c Copy, req ReadinessRequest, checkpoint record.
 	}
 	return record.PlacementReadiness{Transition: req.Attempt, Volume: req.Volume, Predecessor: req.Predecessor, Checkpoint: checkpoint,
 		Base: base, Through: req.Through, Replay: sha256.Sum256(append([]byte("hfs-em21-replay\x00"), body...)), Reserve: req.Reserve}, true, nil
+}
+
+// holds reports whether the durable copy of w.Stream ends exactly at w.
+func holds(ctx context.Context, c Copy, w record.SourceCut) (bool, error) {
+	st := c.Status(w.Stream)
+	if st.State != receiver.StateOK || st.Through != w.Through {
+		return false, nil
+	}
+	if w.Through == 0 {
+		return w.Last == nil, nil
+	}
+	head, ok, err := c.Head(ctx, w.Stream)
+	if err != nil || !ok || w.Last == nil {
+		return false, err
+	}
+	return head == *w.Last, nil
 }

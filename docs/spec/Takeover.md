@@ -1346,8 +1346,13 @@ format 2 is still not read from coordination. Every decision below is
   policy, another live attempt, X = A or B, X not in R(V), D in R(V), D
   registry-pending, D outside S (move) or inside S (admit), D or the pair
   unreachable. A re-install is admitted only against exactly one live
-  placement attempt past its `I6`. `D1` and `D5` repeat the check; a plan
-  that no longer passes ends the attempt as superseded.
+  `PLACEMENT` or `ADMIT` attempt past its `I6` (review round 1: an `ADMIT`
+  attempt stuck there holds A's gate closed the same way, so the re-install
+  covers both; S stays unchanged and the admission is started again). An
+  attempt of any other trigger is never superseded by a re-install. `D1` and
+  `D5` repeat the check; a plan that no longer passes (for example a moved
+  registry revision) ends the attempt as superseded, and no later step
+  reserves, quiesces, installs or activates.
 - **Reservation.** `D2` supersedes a reserving attempt only if the plan names
   it, its activation is the current one, or the controller's own store shows
   it ended; otherwise the attempt ends at `D2`. Any later step ends the
@@ -1370,7 +1375,20 @@ format 2 is still not read from coordination. Every decision below is
   implemented (the receiver is outside EM21's files).
 - **Readiness.** `P1` completes on D's receipt (pinned checkpoint installed,
   copies flushed). `P2` is answered by D's current incarnation from durable
-  state, so a D restart before `P2` is re-verified by `P2` itself. After `P2`
+  state, so a D restart before `P2` is re-verified by `P2` itself.
+  `placement.Ready` (review round 1) compares, for every stream cut it is
+  given, D's durable head with the cut: the copy is `OK`, ends exactly at
+  `Through`, and the last frame's reference, read from D's own latest durable
+  checkpoint frame (`placement.ReceiverCopy.Head`), equals the cut's `Last`.
+  A cut without `Last`, a copy that ends before or past the cut, or a
+  checkpoint behind the copy is not ready. `Replay` is the SHA-256 of those
+  compared cuts. Limits, stated plainly: frames below the head are not read
+  again at `P2` (the receiver verified each at ingest; it exposes no reader
+  for a copy), and the per-stream cuts are not part of the controller's `P2`
+  request, which carries the slot boundary only. Whoever wires D must derive
+  them from the holders' streams at the boundary; the controller checks the
+  record's attempt, volume, predecessor, boundary cut and reserve, and does
+  not recompute `Replay`. After `P2`
   a new D incarnation voids the readiness: `I8`, `I2`, `I3` and `I4` hold in
   `WAITING(readiness-voided)`, and the way out is a re-install (then a fresh
   move).
@@ -1385,7 +1403,12 @@ format 2 is still not read from coordination. Every decision below is
   D's readiness record names.
 - **Gate.** `placement.Gate` is A's quiesce gate: `I6` closes it for an
   attempt at its reserved epoch, a higher epoch adopts it, and only the
-  holder's `V1` reopens it.
+  holder's `V1` reopens it. It is in memory only; a wiring must persist it
+  across a restart of A.
+- **Fence of X.** X is no `I8` instance and holds no promise of the attempt.
+  After `I4` it is fenced by what the others refuse: A, B and D cannot
+  install the predecessor again (promise floor), and a receiver under the
+  successor refuses X's predecessor stream by authority mismatch.
 
 ### Returning former A or B
 

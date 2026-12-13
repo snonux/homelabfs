@@ -202,7 +202,8 @@ func check(p Plan, v View, begun bool) error {
 }
 
 // checkLive: no other attempt is live, except that a re-install names
-// exactly the live placement attempt stuck past its I6.
+// exactly the live PLACEMENT or ADMIT attempt stuck past its I6. An attempt
+// of any other trigger is never superseded by a re-install.
 func checkLive(p Plan, v View) error {
 	var others []Live
 	for _, l := range v.Live {
@@ -216,7 +217,8 @@ func checkLive(p Plan, v View) error {
 		}
 		return nil
 	}
-	if len(others) != 1 || others[0].Attempt != p.Supersedes[0] || others[0].Trigger != transition.TriggerPlacement || !others[0].Quiesced {
+	placing := len(others) == 1 && (others[0].Trigger == transition.TriggerPlacement || others[0].Trigger == transition.TriggerAdmit)
+	if !placing || others[0].Attempt != p.Supersedes[0] || !others[0].Quiesced {
 		return refuse(ReasonReinstall)
 	}
 	return nil

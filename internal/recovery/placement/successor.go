@@ -34,7 +34,10 @@ func Successor(pred record.NormalAuthority, p Plan, reserved []Reserved) (record
 		v.Epoch, v.Configuration = reserved[j].Epoch, reserved[j].Configuration
 		v.Replicas = slices.Clone(v.Replicas)
 		if p.Profile == record.PlacementMove && v.Volume == p.Volume {
-			if !slices.Contains(v.Replicas, p.Leaving) || slices.Contains(v.Replicas, p.Target) {
+			if slices.Contains(v.Replicas, p.Target) {
+				return s, refuse(ReasonTargetInR)
+			}
+			if !slices.Contains(v.Replicas, p.Leaving) {
 				return s, refuse(ReasonLeavingNotInR)
 			}
 			v.Replicas = sortedSet(append(slices.DeleteFunc(v.Replicas, func(n record.UUID) bool { return n == p.Leaving }), p.Target))

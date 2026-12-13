@@ -1771,14 +1771,26 @@ the end of every run.
   and an activation from the old R; RC13 runs the real controller for them.
 
 **Per item.** M01.1, M01.2, M01.4, M01.5 and F05.1 to F05.6 run as written
-with these limits: M01.2's "every later slot" at D and C's pins until
+with these limits: M01.2's replay verification compares D's durable head
+reference per stream with the holder's last frame (`placement.Ready`; a
+forged `Last` is refused against D's real copy), not every frame again, and
+the per-stream cuts are read by the harness from the holders' journals, not
+sent by the controller; M01.2's X fence is asserted after `I4` as: C has no
+replica or recovery-source role in the successor, A, B and D cannot install
+or advertise the predecessor again, and D's receiver reopened under the
+successor refuses a session for C's predecessor stream and C's frame of it
+(`ErrRejected`); C itself holds no promise and no R03 frame of C is sent
+through an authorizer (R03 has no R-keyed role); M01.2's "every later slot"
+at D and C's pins until
 protected release (8r3) are not exercised; M01.4's second move and F05.1's
 fresh plan use the paper catch-up (F05.1 and F05.4 stop the fresh plan after
 its reservation); M01.5's unsynced copy is a lost copy store, and the
 checkpoint that drops C's stream is refused at capture (its slot choices are
 in no durable source) before rule E6 is reached; F05.3 runs the second plan
 on a second controller store; F05.5 checks `placement.CheckHandoff`, the
-rule kz3 will call. M01.3 covers every row of the crash table; `I7` with an
+rule kz3 will call; F05.6 begins an otherwise valid plan (checked valid with
+the pair reachable) with A and B cut off and requires the refusal reason
+`pair`, before and after the move. M01.3 covers every row of the crash table; `I7` with an
 unpublished outside-origin head slot is not exercised (the quiesce lets
 every issued slot publish), and D crashes as a new incarnation three times
 per run, then as a staging-store crash (a `sim.Node` has 16 lifetimes).
