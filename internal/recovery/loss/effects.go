@@ -100,7 +100,10 @@ type Install struct {
 }
 
 // Installer installs the new authority, the namespace set and the rejection
-// mapping, and verifies the cache barriers, before the loss_hold goes.
+// mapping, and verifies the cache barriers, before the loss_hold goes. Every
+// installing node first retires the predecessor generation in its promise
+// store with Install.Loss (promise.Store.Retire, Takeover.md P1d), so that no
+// authority of that generation is admitted again at any epoch.
 type Installer interface {
 	Install(ctx context.Context, in Install) error
 }

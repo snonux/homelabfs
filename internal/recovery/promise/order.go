@@ -128,10 +128,13 @@ func (s *Store) promiseLocked(ctx context.Context, pred record.NormalAuthority, 
 }
 
 // admit validates the candidate against its predecessor and the node lineage
-// and returns its canonical body.
+// and returns its canonical body. A retired generation takes no promise.
 func (s *Store) admit(pred record.NormalAuthority, p record.TransitionPromise) ([]byte, error) {
 	if pred.Cluster != s.cfg.Cluster || pred.RecoveryGeneration != s.cfg.Generation {
 		return nil, ErrForeignGeneration
+	}
+	if s.retired != nil {
+		return nil, s.retired.refusal()
 	}
 	h, err := record.NormalAuthorityHash(pred)
 	if err != nil || h != p.PredecessorAuthority {

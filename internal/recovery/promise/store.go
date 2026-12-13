@@ -36,6 +36,9 @@ var (
 	ErrIncomplete = errors.New("promise floor incomplete")
 	// ErrClosed: an authority is below a stored floor.
 	ErrClosed = errors.New("authority closed by promise floor")
+	// ErrRetired: an installed kind 19 superseded the node's generation, so
+	// every authority and promise of it is refused, whatever its epoch.
+	ErrRetired = errors.New("recovery generation retired by an installed loss record")
 	// ErrForeignGeneration: another cluster or recovery generation.
 	ErrForeignGeneration = errors.New("promise lineage not comparable")
 	// ErrInvalid: a malformed promise or predecessor.
@@ -78,23 +81,25 @@ type volumeState struct {
 }
 
 // Store is one daemon lifetime's view of the promise store. It is safe for
-// concurrent use. Promise and Startup serialize their decisions and writes on
-// mu, but never hold it across a grant read. Closed and Floor never take mu:
-// they read an immutable snapshot published after every durable change, so
-// they never wait for a sync or for etcd.
+// concurrent use. Promise, Startup and Retire serialize their decisions and
+// writes on mu, but never hold it across a grant read. Closed, Floor and
+// Retired never take mu: they read an immutable snapshot published after
+// every durable change, so they never wait for a sync or for etcd.
 type Store struct {
 	mu      sync.Mutex
 	root    Root
 	cfg     Config
 	volumes map[Lineage]*volumeState
+	retired *retiredState // the node's own generation; never mutated once set
 	failed  error
 	snap    atomic.Pointer[snapshot]
 }
 
-// snapshot is an immutable copy of every volume state. Floor pointers and
-// byte slices in it are never mutated after publication.
+// snapshot is an immutable copy of every volume state and the retirement.
+// Floor pointers and byte slices in it are never mutated after publication.
 type snapshot struct {
 	volumes map[Lineage]volumeState
+	retired *retiredState
 	failed  error
 }
 
@@ -105,7 +110,7 @@ func (s *Store) publish() {
 	for l, v := range s.volumes {
 		m[l] = *v
 	}
-	s.snap.Store(&snapshot{volumes: m, failed: s.failed})
+	s.snap.Store(&snapshot{volumes: m, retired: s.retired, failed: s.failed})
 }
 
 // Open loads every floor in the control root. It fails closed on an
@@ -157,11 +162,13 @@ func (s *Store) Floor(l Lineage) (Floor, error) {
 	return f, nil
 }
 
-// Closed returns nil only if auth belongs to the node's lineage and every one
-// of its volumes has a complete, unquarantined floor whose effective epoch is
-// at most the volume's epoch. Anything else refuses (fail closed). It reads
-// the published snapshot only: bounded by the authority's volumes, it never
-// waits for a write, a sync or a grant read.
+// Closed returns nil only if auth belongs to the node's lineage, no installed
+// kind 19 has retired that generation, and every one of its volumes has a
+// complete, unquarantined floor whose effective epoch is at most the volume's
+// epoch. Anything else refuses (fail closed); a retired generation refuses
+// whatever the epoch (ErrRetired). It reads the published snapshot only:
+// bounded by the authority's volumes, it never waits for a write, a sync or
+// a grant read.
 func (s *Store) Closed(auth record.NormalAuthority) error {
 	v, err := s.view()
 	if err != nil {
@@ -169,6 +176,9 @@ func (s *Store) Closed(auth record.NormalAuthority) error {
 	}
 	if auth.Cluster != s.cfg.Cluster || auth.RecoveryGeneration != s.cfg.Generation {
 		return ErrForeignGeneration
+	}
+	if v.retired != nil {
+		return v.retired.refusal()
 	}
 	for _, nv := range auth.Volumes {
 		l := Lineage{auth.Cluster, auth.RecoveryGeneration, nv.Volume}
@@ -237,7 +247,7 @@ func (s *Store) loadTree(ctx context.Context) error {
 			return err
 		}
 		for _, g := range gens {
-			vols, err := s.subdirs(ctx, storeRoot+"/"+c.String()+"/"+g.String())
+			vols, err := s.loadGeneration(ctx, c, g)
 			if err != nil {
 				return err
 			}
@@ -258,6 +268,10 @@ func (s *Store) subdirs(ctx context.Context, dir string) ([]record.UUID, error) 
 	if err != nil {
 		return nil, err
 	}
+	return uuidDirs(dir, entries)
+}
+
+func uuidDirs(dir string, entries []vfs.Entry) ([]record.UUID, error) {
 	var out []record.UUID
 	for _, e := range entries {
 		u, err := fsapi.ParseUUID(e.Name)
@@ -376,12 +390,13 @@ func (s *Store) read(ctx context.Context, name string) ([]byte, error) {
 	return b, nil
 }
 
-// ensureDir creates each level of a lineage directory and syncs its parent.
-// The parent is synced even when the level exists: an earlier lifetime may
-// have crashed between Mkdir and SyncDir.
-func (s *Store) ensureDir(ctx context.Context, l Lineage) error {
+// ensureDir creates each level of a store directory (a lineage directory or a
+// generation directory) and syncs its parent. The parent is synced even when
+// the level exists: an earlier lifetime may have crashed between Mkdir and
+// SyncDir.
+func (s *Store) ensureDir(ctx context.Context, dir string) error {
 	parent := "."
-	for _, part := range []string{storeRoot, l.Cluster.String(), l.Generation.String(), l.Volume.String()} {
+	for _, part := range strings.Split(dir, "/") {
 		dir := part
 		if parent != "." {
 			dir = parent + "/" + part
@@ -397,14 +412,19 @@ func (s *Store) ensureDir(ctx context.Context, l Lineage) error {
 	return nil
 }
 
-// writeEntry makes one entry durable: a temporary sibling is written and
-// synced, renamed into place and the directory synced. A crash leaves either
-// no entry or the complete one (a leftover temporary is ignored on load).
+// writeEntry makes one volume entry durable (see writeFile).
 func (s *Store) writeEntry(ctx context.Context, l Lineage, name string, b []byte) error {
-	if err := s.ensureDir(ctx, l); err != nil {
+	return s.writeFile(ctx, lineageDir(l), name, b)
+}
+
+// writeFile makes one entry of a store directory durable: a temporary sibling
+// is written and synced, renamed into place and the directory synced. A crash
+// leaves either no entry or the complete one (a leftover temporary is ignored
+// on load).
+func (s *Store) writeFile(ctx context.Context, dir, name string, b []byte) error {
+	if err := s.ensureDir(ctx, dir); err != nil {
 		return err
 	}
-	dir := lineageDir(l)
 	tmp := dir + "/" + name + tmpSuffix
 	f, err := s.root.Open(ctx, tmp, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
