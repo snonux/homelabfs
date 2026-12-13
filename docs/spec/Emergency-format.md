@@ -2089,7 +2089,8 @@ Additional 2.1 negative cases for the codec tasks:
 - **O2.** Converting a 2.0 unit or v1 history into 2.1 is `rr3`'s whole-unit
   import (D1).
 - **O3.** Until W2, exit with tag-2 emergency requests stays gated (D10).
-- **O4.** Which emergency authority wins when the host registry and the etcd
+- **O4.** (Decided by EM11 below and in Emergency.md "Registry and
+  coordination policy".) Which emergency authority wins when the host registry and the etcd
   emergency policy disagree, and the D9 mode rule for actions 3–7, are G5
   (task EM11). D9 source 1 already makes the etcd emergency-policy CAS a gate
   between INTENT and EXCLUDING; EM11 must keep that ordering or revisit D9.
@@ -2220,3 +2221,61 @@ generator are in `testdata/control/`. Every decision below is **decided
 14. **Not here.** Cross-object rules (Control action and scope against its
     Plan, the CAS chain, a Grant against current control, Selection against
     the graph) belong to the registry and graph tasks (EM05, EM11).
+
+## EM11 registry decisions
+
+Implemented in `internal/emergency/registry` (registry state machine, memory
+and `vfs` stores, frontier, coordination check, `recovery/loss.Emergency`
+observer). Every decision below is **decided 2026-12-13 under the owner's
+delegation; the owner may override.**
+
+1. **Publish order.** Referenced objects, then the Control record (each an
+   exclusive create, file sync and parent sync), then the signed
+   RegistryFrontier object, the audit FRONTIER pointer and the host CURRENT
+   pointer (temporary file, sync, rename, parent sync). Frontier ordinal
+   equals control revision.
+2. **Continuity.** Open verifies the frontier signature with the enrolled
+   key, its registry/cluster/run/key, the control it publishes and one step
+   of the frontier chain (previous ordinal, the control's predecessor, guard
+   revision not lower). CURRENT equal to the frontier's control is current;
+   CURRENT equal to that control's `previous` (or absent at ordinal 1) is the
+   identical pending publish, completed only by an explicit Reconcile. Any
+   other state, including a missing witness, a restored older CURRENT or
+   audit, another key or registry UUID, is lost continuity and blocks that
+   Registry for good. Open never writes; only Enroll creates a registry.
+3. **Edges.** Same transition: one forward step INTENT..EMERGENCY_ACTIVE or
+   EXIT_INTENT..EXIT_COMMITTED, or GATED (keeping every `normal_required`),
+   with plan, approval, generation, designated node, scope and namespace
+   unchanged. New transition: actions 1/2 from ENROLLED or EXIT_COMMITTED and
+   7 from GATED to INTENT with a fresh generation; 3/4 keep EMERGENCY_ACTIVE;
+   5 goes to EXIT_INTENT; 3-5 keep generation and designated node. Action 6
+   has no edge of its own: resume continues its transition. The Plan must
+   name the exact predecessor, the record's transition, generation, designated
+   node and scope; the Approval must name the registry, cluster, transition,
+   Plan and action, and pass the broker verifier (nil refuses, like D11).
+4. **Namespace.** The first activation allocates serial 1; each loss
+   (action 2) allocates the next serial, sets `deny_v1` and cites exactly one
+   LossIdentity bound to the predecessor, Plan, Approval and new serial; all
+   other edges keep serial and `deny_v1`. Serial never decreases, `deny_v1`
+   never clears, serial 65 is exhaustion.
+5. **Grants.** Grants and revocations are append-only across every edge,
+   including exit. A new object binds the predecessor, Plan, Approval and
+   generation; a role-1 grant names the current designated launch; a
+   revocation names a granted launch at a higher session revision, once.
+   At most one unrevoked grant per role. Admit appends exactly one role-2
+   grant, revoke exactly one revocation, no other action a role-2 grant.
+6. **`loss_hold` and mode.** Preview and every new-transition CAS read the
+   coordination policy through `PolicyReader` (adapter over `coord.Reader`
+   plus a `HoldReader`, since coord stores no `loss_hold` until W2; no hold
+   source fails closed) and apply `PreviewObservation` plus the G5 mode rule.
+   A 2.1 Plan observed linearizably applies only while the modification
+   revision and digest are unchanged. INTENT -> EXCLUDING needs a read with
+   no scope hold and, when linearizable, emergency mode.
+7. **Loss observer.** `recovery/loss.Emergency` reports the control
+   revision and `Member` in every phase but ENROLLED and EXIT_COMMITTED, for
+   every closure (the etcd emergency policy is cluster-wide). A pending or
+   blocked registry is unreadable, so the loss step waits.
+8. **Gaps.** The coord adapter hashes the policy's JSON form, not stored
+   canonical bytes (W2). Approval signature, nonce and audit checks belong to
+   the broker verifier (EM24). Loss of both witnesses together is not
+   detectable locally (an authority-reconstruction incident, Emergency.md l.263-264).
