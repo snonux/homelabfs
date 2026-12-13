@@ -106,7 +106,9 @@ func TestRuleFilePromtool(t *testing.T) {
 		}
 		cmd.Stdin = f
 		out, err := cmd.CombinedOutput()
-		f.Close()
+		if cerr := f.Close(); cerr != nil {
+			t.Error(cerr)
+		}
 		if err != nil {
 			t.Fatalf("promtool check metrics %s: %v\n%s", g, err, out)
 		}

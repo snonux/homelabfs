@@ -222,7 +222,9 @@ func WriteTextfile(dir string, node record.UUID, body []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	// After a successful rename the temporary name no longer exists, so the
+	// cleanup's ENOENT is expected and deliberately ignored.
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	_, werr := tmp.Write(body)
 	if werr == nil {
 		werr = tmp.Sync()
@@ -243,6 +245,9 @@ func WriteTextfile(dir string, node record.UUID, body []byte) error {
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	return d.Sync()
+	serr := d.Sync()
+	if cerr := d.Close(); serr == nil {
+		serr = cerr
+	}
+	return serr
 }
