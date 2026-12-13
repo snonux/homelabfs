@@ -885,7 +885,8 @@ over the pool directories.
 Status: scenario definitions, task `v05` (SN01 of the layer-3 split),
 2026-12-13, pre-zq3, spec only. **Unimplemented:** SN02 generalises the
 world, SN03 implements R02 and R03 (R03's backfill also needs SN04, the RC02b
-`I6`–`I10` controller steps), SN05 implements R05, SN06 implements F03 and
+`I6`–`I10` controller steps), SN05 implements R05 (done, with the limits
+under R05), SN06 implements F03 and
 SN07 the random runner. Every decision marked below is **decided 2026-12-13
 under the owner's delegation; the owner may override.** As with the sections
 above, these are simulator scenarios: a pass is no lab evidence for the
@@ -1171,6 +1172,56 @@ Negative histories (each must be refuted):
   checkpoint that covers it. The gate check on `Calculate` flags it.
 - **install-from-ram:** C installs a slot from a frame that was not durable at
   its creator. The external-record comparison flags it.
+
+**SN05 implementation and limits (task `y05`, 2026-12-13, sim only).** The
+suite is `simtest/trace_r05_test.go` over the harness `simtest/delivery.go`.
+It composes the real `delivery.Sender` of A, D and E, C's real
+`receiver.Receiver`, `retention.Calculate`, `promotion.Choose` and the RC13
+crash-path controller in one fence-armed world. Cells that run: the main
+run at 8 seeds × 3 rotations, the CC cell at ρ0, and the dropped-obligation,
+release-owed and install-from-ram negatives (each refuted). Each decision
+below is **decided 2026-12-13 under the owner's delegation; the owner may
+override.**
+
+- **Slot count.** The oracle accepts at most 16 calls per trace
+  (`sim/concurrent_check.go:327`), so "at least 32 slots" in step 3 cannot
+  hold together with "oracle PASS on the whole trace" in step 7. Step 3
+  therefore runs 10 W slots, 12 calls in all, and must leave **at least 32
+  frames** owed to C, counted from the `Derive` obligations. A seed gives
+  about 80.
+- **Queue model.** The sender keeps no RAM queue (R16). The retention `Queue`
+  for C therefore carries C's derived backlog (the sum of `BytesBehind`).
+  The main run uses a limit of 1 MiB. Variant `pressure` is evaluated on the
+  same evidence with a 1-byte limit: it must reach `Pause` with a named
+  cause and keep every stream's `Keep` unchanged.
+- **Retention evidence.** Each stream gets one open segment, and every
+  origin is released through its tail, so only replica dependencies keep a
+  prefix. Every pin category is surveyed and empty, and there are no
+  recovery holds. The release-owed negative calls `Calculate` without C in R.
+- **Delivery transport.** Bulk DATA and PROGRESS run over a synchronous
+  in-process session from each sender to C's receiver, with no authz
+  check. The RC13 harness installs no successor authority, and A's
+  recovery-only launch is outside Auth1. The delivery-only partition cuts
+  this class only. The RC13 participants answer C's close, so the close
+  round needs no per-class cut.
+- **Owner change.** A crashes and restarts as a new launch from its intact
+  disk. That launch forwards old A's stream after the change. Its
+  recovery-only status is the harness flag only: the fence world's
+  `RestartRecoveryOnly` asserts a close that has not happened yet.
+  `promotion.Choose` must pick A' = B and B' = A's new launch. The RC13
+  controller still installs B' = C (`simtest/transition.go`
+  `successorAuthority`).
+
+Not yet modelled:
+
+- owner-origin slots at A (one simtest world runs W slots only, because of
+  `memory.checkOrder`);
+- step 5's writes at A' (there is no successor sequencer runtime before W1;
+  the successor is checked by reads only);
+- the `handoff` (SN17), `full` and `baseline` variants (D04 itself is covered
+  by `trace_resync_test.go`);
+- C's install of selected slots;
+- successor-epoch frames at C's receiver.
 
 ### F03: etcd-only partition, then replication-only partition
 
