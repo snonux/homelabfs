@@ -1069,7 +1069,10 @@ override.**
 ## Full-cluster restart, evidence report and accept-loss (RC04, gr3)
 
 Status: specification addendum, task `gz4` (RC04 of the recovery split),
-2026-12-12. **Unimplemented.** It closes planning gaps 13–17 for `gr3` and
+2026-12-12. **Partly implemented:** the full-restart survey, exclusion
+routes and evidence report by RC16 (`xz4`, see
+[RC16 implementation decisions](#rc16-implementation-decisions)); accept-loss
+(RC17) is unimplemented. It closes planning gaps 13–17 for `gr3` and
 gives RC16 (full restart, sim R09) and RC17 (accept-loss, sim R08) their
 contracts. Every decision below is marked **Decided 2026-12-12 under the
 owner's delegation; the owner may override.** It changes no v1/E2 golden, no
@@ -1507,6 +1510,81 @@ the RC13 transition harness. They are step lists, not executed evidence.
    never aborted.
 10. Variant: the old A disk reappears after `L7`. Assert it is quarantined as
     a returning former member and none of its excluded suffix is imported.
+
+### RC16 implementation decisions
+
+Status: implemented by task `xz4` (RC16), 2026-12-12, pre-zq3, in
+`internal/recovery/fullrestart` (survey coordinator and `Exclude`),
+`internal/recovery/evidence` (report builder) and
+`internal/admin/evidence_codec.go` (Go type and canonical codec only; no admin
+server operation emits the report, serving it is W2). Sim R09 is defined in
+[Simulation](Simulation.md#full-cluster-restart-scenario-r09-rc16). Nothing is
+wired into the daemon or the serving path (W1). Each decision below is
+**decided 2026-12-12 under the owner's delegation; the owner may override**.
+
+- **RECOVERING versus BLOCKED.** The coordinator is clockless. A closure with
+  missing reports, exclusions or bytes is `RECOVERING` until the caller's
+  survey bound elapses (`Expire`), then `BLOCKED`. A contradiction blocks at
+  once. Gaining evidence after the bound resumes the survey (step 5); the
+  same final evidence selects the same cut.
+- **No serving operation.** A booted node is `RECOVERING`; the coordinator has
+  no grant, publication or `ServingReady` call. `SELECTED` hands the cut to
+  `MATERIALIZING` (RC09/RC12); only the transition's install opens service.
+- **Membership.** Each predecessor lists every launch of its S members; every
+  admitted node needs at least one launch and every launch must be in S. A
+  cold boot must be a new launch: a predecessor launch cannot boot again into
+  the survey.
+- **Order independence in code.** Contributions are keyed by the
+  contributing launch, a later one replaces the earlier one, and they are
+  merged in launch order before RC11 `Select`. The frontier is the highest
+  proven one handed in. A survey with any missing report or exclusion never
+  calls `Select`.
+- **Wait reasons.** RC11 blocks map as `unknown-frontier` and
+  `missing-report` → `missing-report`, `unknown-source` → `missing-source`,
+  `unknown-dependency` → `missing-dependency`, `unknown-choice` →
+  `uncertain-result`, `contradiction` → `contradiction`. The report names the
+  most significant one, in this order: `contradiction`, `registry-rollback`,
+  `emergency-active`, `exclusion-unproven`, `missing-report`,
+  `missing-source`, `missing-dependency`, `uncertain-result`. What waiting
+  for reports cannot fix comes first. RC17 owns `emergency-active` and
+  `registry-rollback`.
+- **Exclusion routes.** `host-boot-succession` needs an enrolled guest, a
+  continuous registry, the guarded launcher as the only path, and the
+  launch's and the current host boot IDs both known and different.
+  `guard-recorded-stop` needs the same registry facts and the supervisor's
+  observed end of that exact launch. Their attestation is SHA-256 over the
+  route, the launch and the boot IDs (`homelabfs/rc16-guard/...`), and they
+  cover the guest's cache domains. `native-vm-stop-v1` needs an enrolled
+  guest. `lifetime-exclusion` needs `cache_domains_covered`. A proof with
+  route `none` (a reported reboot) is ignored.
+- **Report contents.** `wait_reason` is always set (the report exists only
+  while the closure is not selected). `lost_ram` is `true` for every
+  excluded predecessor launch and `null` otherwise. `issued_through` and
+  `continuous` are known only from a proven ledger frontier of a complete
+  survey. `promise`, the `selected` cuts and request identities are `null`:
+  they are not survey inputs yet. `slots` lists each serial an RC11 block
+  names, with its grant when known, class `unknown` and result
+  `INDETERMINATE`. `contradictions` stays empty for RC11 contradictions,
+  whose blocks carry no ref pair (a gap for RC17/W2).
+- **Derived fields.** `unknown_outcomes` is true whenever the frontier, a
+  report, an issued cut or any listed slot is unknown; the codec rejects a
+  report that lists a slot or a `MISSING`/`UNKNOWN` origin with it false.
+  `choices` are `WAIT` (items `report:<node>/<incarnation>` and
+  `exclusion:<node>/<incarnation>`, sorted), one `RECOVER_SOURCE` per missing
+  or unknown report, one `RESTORE_BASELINE` per offered artifact, then
+  `ACCEPT_LOSS` only when the report is `BLOCKED`, has no `contradiction` or
+  `exclusion-unproven`, and every member launch has a positive route. RC16
+  never supplies an accept-loss offer; RC17 computes it.
+- **Codec shape.** Choice entries always carry all four keys `missing`,
+  `launch`, `artifact` and `accept_loss`; exactly the one the action names is
+  set and the rest are `[]` or `null`. Arrays are sorted by the keys of the
+  field table, with u64 values compared numerically, UUID and hex spellings
+  bytewise, a stream by its fields in `OriginStream` order and a ref by
+  stream, sequence, creator, kind and hash. Pins are sorted by category, then
+  `id`, and usable entries by kind, ref, then holder. Pin categories are the RC05
+  `PinCategories` names plus `checkpoint` and `offline-replica`; usable kinds
+  are `checkpoint` and `source`. No HTML escaping. `kind` is a JSON integer:
+  it is 16 bits, not a u64.
 
 ### Consistency with the dz3 model
 
