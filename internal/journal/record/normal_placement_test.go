@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
@@ -109,7 +110,7 @@ func (w *placementWorld) promiseAt(t testing.TB, holder Launch) NormalRef {
 func (w *placementWorld) promiseWith(t testing.TB, holder Launch, mutate func(*TransitionPromise)) NormalRef {
 	t.Helper()
 	excl := NormalRef{Stream: plStream(0x44), Sequence: 1, Creator: w.a, Kind: NormalOpen, SHA256: sha256.Sum256([]byte("anchor"))}
-	p := TransitionPromise{Transition: fixtureUUID(0xe0), PredecessorAuthority: w.predHash, RegistryRevision: 3, Epoch: 8, Term: 4, Exclusions: []NormalRef{excl}}
+	p := TransitionPromise{Transition: fixtureUUID(0xe0), PredecessorAuthority: w.predHash, RegistryRevision: 3, Epoch: w.succ.Volumes[0].Epoch, Term: 4, Exclusions: []NormalRef{excl}}
 	mutate(&p)
 	b, err := EncodeNormal(NormalRecord{Stream: plStream(holder.Node[0]), Sequence: 20, Operation: fixtureUUID(0xe1), Creator: holder, Payload: p})
 	if err != nil {
@@ -458,6 +459,12 @@ type placementNegative struct {
 	mutate  func(t *testing.T, w *placementWorld, g *PlacementGraph)
 }
 
+// placementWant pins the refusal text of cases an earlier rule could
+// otherwise refuse in place of the rule they are named for.
+var placementWant = map[string]string{
+	"epoch does not grow": "closure, pair, volume or epoch binding",
+}
+
 func runPlacementNegatives(t *testing.T, cases map[string]placementNegative) {
 	t.Helper()
 	for name, c := range cases {
@@ -467,6 +474,8 @@ func runPlacementNegatives(t *testing.T, cases map[string]placementNegative) {
 		_, err := VerifyPlacementTransition(g)
 		if err == nil {
 			t.Errorf("%s: accepted", name)
+		} else if want := placementWant[name]; want != "" && !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: refused for another reason: %v", name, err)
 		}
 		t.Logf("%s: %v", name, err)
 	}
@@ -521,6 +530,8 @@ func TestVerifyPlacementMoveNegatives(t *testing.T) {
 			w.succ.OwnerPartner = Launch{w.d.Node, w.d.Incarnation}
 			w.regraph(t, g, PlacementMove)
 		}},
+		// Promises follow the successor epoch (promiseWith), so only the
+		// epoch-growth rule can refuse this case.
 		"epoch does not grow": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
 			w.succ.Volumes[0].Epoch = 7
 			w.regraph(t, g, PlacementMove)
