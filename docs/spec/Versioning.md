@@ -57,7 +57,7 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S25 | Coordination grant, attempt, reservation, activation (format 1) | Coordination l.142–144; code `coord/client.go:248`, `coord/closure.go:203, 226` | `coord` client | format 1 | Value refused |
 | S26 | Static cluster config `format_version` 1 | Static-cluster l.12, l.24–31; code `cluster/config.go:80` | `cluster.Load` | 1 | `unsupported static cluster format` (l.27) |
 | S27 | Control binding `cluster.json` and incarnation file (version 1) | Static-cluster l.118–122; code `cluster/lifetime.go:97, 212` | `cluster.Start` | 1, matching cluster and node | Corrupt or foreign binding refused and preserved (l.119–120) |
-| S28 | Coordination `PolicyV2` format 2 (EM20) | Coordination "Policy format 2 (EM20 addendum)"; code `coord/policy_v2.go` | `coord.DecodePolicyV2` (not yet read by the client) | format 2 | `unsupported policy format`; the format-1 reader refuses format-2 bytes and the reverse |
+| S28 | Coordination `PolicyV2` format 2 (EM20) | Coordination "Policy format 2 (EM20 addendum)"; code `coord/policy_v2.go` | `coord.DecodePolicyV2` (not yet read by the client) | format 2 | Value refused: `unsupported policy format`, or an earlier strict-decode or canonical-JSON error for format-1 bytes; the format-1 reader refuses format-2 bytes and the reverse |
 | S29 | Static cluster config `format_version` 2 (EM20) | Static-cluster "Configuration version 2"; code `cluster/config_v2.go` | `cluster.JSONFileV2.LoadV2` (not loaded at start) | 2 | `unsupported static cluster format`; a `volumes` key is an unknown field |
 
 Version numbering across families is disjoint by magic, not by number: v1

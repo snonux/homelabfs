@@ -1073,6 +1073,19 @@ recovery source for any volume, and its empty disk is never counted as
 recovered history. Admission never shrinks S; removing a node from S is
 retirement, out of scope here.
 
+**Registry state of D during an admit (EM20, review round 1).** The
+operator flips D from `pending` to `admitted` in the registry in the same
+policy revision that authorizes the ADMIT attempt (policy format 2
+`Placement`); the attempt's plan is refused while D is still `pending`. A
+registry-admitted D outside S is transport-eligible only: it may exchange the
+attempt's `I8` and `I3` messages, and holds no origin, replica, read or
+recovery-source right, because those come only from S and R of the activated
+authority. If the attempt ends before `I4`, the registry flip is not rolled
+back: D stays registry-admitted and outside S, with no rights, until a later
+ADMIT attempt installs it or the operator sets it back to `pending` or to
+`removed` in a new policy revision. *Decided 2026-12-13 under the owner's
+delegation; the owner may override.*
+
 **Step 2: placement move, one volume per transition.** An explicit operator
 plan names the closure, V, X and D, and binds the observed installed authority
 hash and registry revision. It is refused unless all of these hold:
@@ -1258,8 +1271,12 @@ query actual state, never assume rollback.
 | After `I4`, before X's release | New configuration. X's pins hold its copy until protected release. |
 
 The same table holds for the admit profile with no catch-up or readiness step:
-before `I4` D holds nothing beyond its pending registration and a promise
-floor; after it D is in S.
+before `I4` D is registry-admitted but outside S and holds no right beyond
+transport eligibility for the attempt's own `I8` and `I3` exchanges and a
+promise floor; after it D is in S. (Amended by EM20, review round 1: D must
+be registry-admitted before `D2` because it takes part in `I8` over
+transport, and a pending node's frames are refused. Decided 2026-12-13 under
+the owner's delegation; the owner may override.)
 
 **F05 races.** At most one live controller attempt per closure. A crash path
 (`SEQUENCER`, `COLD`) or a `PARTNER` attempt takes priority over a placement or

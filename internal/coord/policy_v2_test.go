@@ -192,13 +192,12 @@ func TestPolicyV2Bounds(t *testing.T) {
 		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: n, Admission: cluster.Admitted, Addresses: []netip.Addr{netip.AddrFrom4([4]byte{10, 1, byte(i >> 8), byte(i)})}})
 		p.Volumes[0].Replicas = append(p.Volumes[0].Replicas, n)
 	}
-	if err := p.Validate(); err == nil {
-		t.Fatal("accepted 4097 nodes and replicas")
-	}
+	requireErrorText(t, p.Validate(), "policy registry", "accepted 4097 nodes")
+	// The registry cap makes a 4097-member R of admitted nodes impossible;
+	// the count bound is checked before membership, so its own error must
+	// be the one returned (review round 1, mutant m1).
 	p.Registry.Nodes = p.Registry.Nodes[:4096]
-	if err := p.Validate(); err == nil {
-		t.Fatal("accepted R of 4097")
-	}
+	requireErrorText(t, p.Validate(), "replica count out of bounds", "accepted R of 4097")
 	p.Volumes[0].Replicas = p.Volumes[0].Replicas[:4096]
 	if err := p.Validate(); err != nil {
 		t.Fatalf("refused R of 4096: %v", err)
@@ -209,23 +208,88 @@ func TestPolicyV2Bounds(t *testing.T) {
 		v.ID[0], v.ID[1], v.ID[2] = 3, byte(i>>8), byte(i)
 		q.Volumes = append(q.Volumes, v)
 	}
-	if err := q.Validate(); err == nil {
-		t.Fatal("accepted 4097 volumes")
+	requireErrorText(t, q.Validate(), "too many volumes", "accepted 4097 volumes")
+}
+
+func requireErrorText(t *testing.T, err error, want, what string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("%s: want error %q, got %v", what, want, err)
 	}
 }
 
-// policyV2MoveSHA256 pins the canonical format-2 golden of the move fixture.
+// TestPolicyV2SmallChecks pins the policy checks that review round 1 found
+// untested (mutants m20, m22, m23) and the canonical Supersedes order.
+func TestPolicyV2SmallChecks(t *testing.T) {
+	reinstall := func(n int) *PlacementAuthorization {
+		a := &PlacementAuthorization{Attempt: id(11), Trigger: TriggerPlacement, Closure: id(10), Authority: testAuthority, RegistryRevision: 3}
+		for i := 0; i < n; i++ {
+			var u fsapi.UUID
+			u[0], u[15] = 4, byte(i)
+			a.Supersedes = append(a.Supersedes, u)
+		}
+		return a
+	}
+	p := policyV2(id(1))
+	p.Placement = reinstall(32)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("32 supersedes refused: %v", err)
+	}
+	p.Placement = reinstall(33)
+	requireErrorText(t, p.Validate(), "placement plan identity", "33 supersedes")
+	p.Placement = reinstall(2)
+	p.Placement.Supersedes[0], p.Placement.Supersedes[1] = p.Placement.Supersedes[1], p.Placement.Supersedes[0]
+	requireErrorText(t, p.Validate(), "not ascending and unique", "unsorted supersedes")
+	p.Placement = reinstall(2)
+	p.Placement.Supersedes[1] = p.Placement.Supersedes[0]
+	requireErrorText(t, p.Validate(), "not ascending and unique", "duplicate supersedes")
+
+	q := policyV2(id(1))
+	q.Volumes[0].ID = id(8)
+	requireErrorText(t, q.Validate(), "volume reuses node identity", "volume equal to a node")
+
+	e := policyV2(id(1))
+	e.Mode, e.EmergencyGeneration, e.ServingNode = Emergency, id(13), id(2)
+	e.Recovery = []RecoveryPeer{{Node: id(3), Volumes: []fsapi.UUID{id(5)}}}
+	if err := e.Validate(); err != nil {
+		t.Fatalf("valid emergency policy refused: %v", err)
+	}
+	e.Recovery[0].Volumes = []fsapi.UUID{id(15)}
+	requireErrorText(t, e.Validate(), "unknown or duplicate recovery volume", "unknown recovery volume")
+}
+
+// policyV2MoveLiteral is the format-2 golden of the move fixture, written out
+// field by field so the canonical form is reviewable, not only the encoder's
+// output (review round 1). UUIDs are JSON byte arrays, as in format 1.
+var policyV2MoveLiteral = `{"Format":2,` +
+	`"Registry":{"Cluster":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],"Revision":3,"Nodes":[` +
+	`{"ID":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2],"Admission":"admitted","Addresses":["192.0.2.2"]},` +
+	`{"ID":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3],"Admission":"admitted","Addresses":["192.0.2.3"]},` +
+	`{"ID":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4],"Admission":"admitted","Addresses":["192.0.2.4"]},` +
+	`{"ID":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8],"Admission":"admitted","Addresses":["192.0.2.8"]},` +
+	`{"ID":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,9],"Admission":"pending","Addresses":["192.0.2.9"]}]},` +
+	`"Mode":"normal","EmergencyGeneration":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"ServingNode":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"Recovery":[],` +
+	`"Volumes":[{"ID":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5],"History":{"Generation":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6],"Configuration":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7],"Epoch":1,"CoordinatorTerm":1},` +
+	`"Closure":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10],"Replicas":[[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2],[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3],[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4]]}],` +
+	`"Placement":{"Attempt":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11],"Trigger":4,"Closure":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10],"Volume":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5],"Leaving":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4],"Target":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8],` +
+	`"Authority":"a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0","RegistryRevision":3,"Supersedes":[]}}`
+
+// policyV2MoveSHA256 additionally pins the literal itself.
 const policyV2MoveSHA256 = "248bc1e181dc0f10dbd0321887b3ad909829a3b5714749c243bb3f6ec5496f0b"
 
 func TestPolicyV2Golden(t *testing.T) {
+	sum := sha256.Sum256([]byte(policyV2MoveLiteral))
+	if hex.EncodeToString(sum[:]) != policyV2MoveSHA256 {
+		t.Fatalf("format-2 literal changed: %x", sum)
+	}
 	p := policyV2(id(1))
 	p.Placement = movePlan()
 	b, err := EncodePolicyV2(p)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || string(b) != policyV2MoveLiteral {
+		t.Fatalf("encoder disagrees with the literal: %v\n%s", err, b)
 	}
-	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:]) != policyV2MoveSHA256 {
-		t.Fatalf("format-2 golden changed: %x\n%s", sum, b)
+	back, err := DecodePolicyV2([]byte(policyV2MoveLiteral))
+	if err != nil || back.Placement == nil || back.Placement.Target != id(8) {
+		t.Fatalf("literal does not decode to the fixture: %v", err)
 	}
 }

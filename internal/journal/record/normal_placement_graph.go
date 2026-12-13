@@ -171,8 +171,8 @@ func placementReadiness(m PlacementTransition, frames map[NormalRef][]byte) erro
 	if err != nil {
 		return err
 	}
-	p := r.Payload.(PlacementReadiness)
-	valid := p.Transition == m.Transition && p.Volume == m.Move.Volume && p.Predecessor == m.Predecessor
+	p, ok := r.Payload.(PlacementReadiness)
+	valid := ok && p.Transition == m.Transition && p.Volume == m.Move.Volume && p.Predecessor == m.Predecessor
 	for _, c := range m.Boundary {
 		if c.Volume == p.Volume {
 			valid = valid && c == p.Through

@@ -102,7 +102,9 @@ override.**
   refuses every `CheckAssignment` and `CheckOrigin`. `AdmitV2` flips one
   pending node to admitted at the next registry revision; an unknown,
   admitted or removed node is refused (re-admitting a removed identity is out
-  of scope). The registry flip is transport eligibility only; membership in
+  of scope). The registry flip is transport eligibility only (see "Registry
+  state of D during an admit" in Takeover.md; the flip survives an attempt
+  that ends before `I4`, decided under the delegation); membership in
   S comes from the ADMIT attempt's activated authority.
 - **`PolicyV2`** (`Format` 2) holds a format-2 registry, the format-1 mode and
   emergency fields, and per volume its history, its `Closure` and a
@@ -115,7 +117,8 @@ override.**
   revision. A move names V, X and D: V a member of the closure, X in R(V), D
   admitted and outside R(V). An admit names only D: admitted (the pending
   flip lands in the same policy revision) and in no member's R. A re-install
-  is trigger 4 with no V, X or D and at least one `Supersedes`. A plan in
+  is trigger 4 with no V, X or D and at least one `Supersedes`. `Supersedes`
+  is ascending and unique, 0 to 32 entries, as in the attempt record. A plan in
   emergency mode is refused. The checks that need the installed authority (D
   in S, X neither A nor B, one live attempt) stay with the controller and the
   kind-28 graph rules.

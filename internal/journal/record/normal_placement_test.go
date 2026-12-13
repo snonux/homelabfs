@@ -101,8 +101,16 @@ func sortRefs(refs []NormalRef) {
 
 func (w *placementWorld) promiseAt(t testing.TB, holder Launch) NormalRef {
 	t.Helper()
+	return w.promiseWith(t, holder, func(*TransitionPromise) {})
+}
+
+// promiseWith builds holder's promise frame, lets mutate change it, and
+// registers the bytes.
+func (w *placementWorld) promiseWith(t testing.TB, holder Launch, mutate func(*TransitionPromise)) NormalRef {
+	t.Helper()
 	excl := NormalRef{Stream: plStream(0x44), Sequence: 1, Creator: w.a, Kind: NormalOpen, SHA256: sha256.Sum256([]byte("anchor"))}
 	p := TransitionPromise{Transition: fixtureUUID(0xe0), PredecessorAuthority: w.predHash, RegistryRevision: 3, Epoch: 8, Term: 4, Exclusions: []NormalRef{excl}}
+	mutate(&p)
 	b, err := EncodeNormal(NormalRecord{Stream: plStream(holder.Node[0]), Sequence: 20, Operation: fixtureUUID(0xe1), Creator: holder, Payload: p})
 	if err != nil {
 		t.Fatal(err)
@@ -345,6 +353,12 @@ func TestPlacementMoveRefRefusals(t *testing.T) {
 	w := newPlacementWorld(t, PlacementMove)
 	x := Launch{w.x, fixtureUUID(0x89)}
 	runMoveRefusals(t, w, map[string]func(*PlacementTransition){
+		"33 boundary cuts": func(p *PlacementTransition) {
+			p.Boundary = []NormalCut{w.boundary}
+			for b := byte(0x80); b < 0xa0; b++ {
+				p.Boundary = append(p.Boundary, plCut(w.predHash, w.a, fixtureUUID(b), 9))
+			}
+		},
 		"cut of another authority": func(p *PlacementTransition) { p.Boundary = []NormalCut{plCut(w.succHash, w.a, fixtureUUID(0x11), 9)} },
 		"cut of another sequencer": func(p *PlacementTransition) { p.Boundary = []NormalCut{plCut(w.predHash, w.b, fixtureUUID(0x11), 9)} },
 		"cut past issued frontier": func(p *PlacementTransition) { p.IssuedThrough = 8 },
@@ -588,4 +602,98 @@ func (w *placementWorld) regraph(t *testing.T, g *PlacementGraph, profile uint8)
 		w.readinessFrame, w.readiness = w.readinessAt(t, w.readinessPayload())
 	}
 	*g = w.graph(t, w.transition(profile))
+}
+
+// replaceDPromise swaps D's promise for one that mutate changed and rebuilds
+// both copies.
+func (w *placementWorld) replaceDPromise(t *testing.T, g *PlacementGraph, mutate func(*TransitionPromise)) {
+	t.Helper()
+	for i, r := range w.promises {
+		if r.Creator == w.d {
+			w.promises[i] = w.promiseWith(t, w.d, mutate)
+		}
+	}
+	sortRefs(w.promises)
+	*g = w.graph(t, w.transition(PlacementMove))
+}
+
+// twoVolumes turns the move world into a two-member closure: volume 0x12
+// (R = {A, B, X}, unchanged) joins V = 0x11, and the boundary holds one cut
+// per member. extra changes the readiness payload before it is written.
+func (w *placementWorld) twoVolumes(t *testing.T, g *PlacementGraph, extra func(*PlacementReadiness)) {
+	t.Helper()
+	second := w.pred.Volumes[0]
+	second.Volume, second.Configuration = fixtureUUID(0x12), fixtureUUID(0x35)
+	w.pred.Volumes = append(w.pred.Volumes, second)
+	second.Configuration, second.Epoch = fixtureUUID(0x36), 8
+	w.succ.Volumes = append(w.succ.Volumes, second)
+	w.regraph(t, g, PlacementMove)
+	r := w.readinessPayload()
+	extra(&r)
+	_, w.readiness = w.readinessAt(t, r)
+	p := w.transition(PlacementMove)
+	p.Boundary = []NormalCut{w.boundary, plCut(w.predHash, w.a, fixtureUUID(0x12), 9)}
+	*g = w.graph(t, p)
+}
+
+// TestVerifyPlacementBindingNegatives breaks one promise, readiness or
+// authority binding at a time (review round 1, mutants m2, m3, m4, m9, m10,
+// m11, m13-m16).
+func TestVerifyPlacementBindingNegatives(t *testing.T) {
+	runPlacementNegatives(t, map[string]placementNegative{
+		"promise of another attempt": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.replaceDPromise(t, g, func(p *TransitionPromise) { p.Transition = fixtureUUID(0xe9) })
+		}},
+		"promise over another predecessor": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.replaceDPromise(t, g, func(p *TransitionPromise) { p.PredecessorAuthority = w.succHash })
+		}},
+		"promise at another epoch": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.replaceDPromise(t, g, func(p *TransitionPromise) { p.Epoch = 9 })
+		}},
+		"readiness of another attempt": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			r := w.readinessPayload()
+			r.Transition = fixtureUUID(0xe9)
+			_, w.readiness = w.readinessAt(t, r)
+			*g = w.graph(t, w.transition(PlacementMove))
+		}},
+		"readiness for the non-moving member": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.twoVolumes(t, g, func(r *PlacementReadiness) {
+				r.Volume = fixtureUUID(0x12)
+				r.Base = plCut(w.predHash, w.a, fixtureUUID(0x12), 5)
+				r.Through = plCut(w.predHash, w.a, fixtureUUID(0x12), 9)
+			})
+		}},
+		"boundary with an extra cut": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			p := w.transition(PlacementMove)
+			p.Boundary = []NormalCut{w.boundary, plCut(w.predHash, w.a, fixtureUUID(0x12), 9)}
+			*g = w.graph(t, p)
+		}},
+		"successor registry revision lower": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.succ.RegistryRevision = 2
+			w.regraph(t, g, PlacementMove)
+		}},
+		"successor of another registry": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.succ.Registry = fixtureUUID(9)
+			w.regraph(t, g, PlacementMove)
+		}},
+		"successor of another recovery generation": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.succ.RecoveryGeneration = fixtureUUID(0x23)
+			w.regraph(t, g, PlacementMove)
+		}},
+		"successor member of another generation": {PlacementMove, func(t *testing.T, w *placementWorld, g *PlacementGraph) {
+			w.succ.Volumes[0].Generation = fixtureUUID(0x23)
+			w.regraph(t, g, PlacementMove)
+		}},
+	})
+}
+
+// TestVerifyPlacementTwoVolumeMove is the positive control of the two-member
+// fixture: moving V's replica while the other member keeps its R passes.
+func TestVerifyPlacementTwoVolumeMove(t *testing.T) {
+	w := newPlacementWorld(t, PlacementMove)
+	var g PlacementGraph
+	w.twoVolumes(t, &g, func(*PlacementReadiness) {})
+	if _, err := VerifyPlacementTransition(g); err != nil {
+		t.Fatalf("valid two-member move refused: %v", err)
+	}
 }

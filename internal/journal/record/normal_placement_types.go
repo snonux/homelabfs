@@ -31,6 +31,7 @@ type PlacementMoveSpec struct {
 // placement, admit or re-install attempt. It binds the activated predecessor
 // and the successor authority, the closure reservation, the unchanged pair,
 // the target D, the install boundary b (one selected cut per closure member,
+// at most 32 as in the RC10 attempt record,
 // all under the predecessor and below A's quiesced issued frontier), the
 // promises of the required instances and, for a move, D's readiness record.
 // Encoding it proves byte-graph shape only, never activation (I4 is the
@@ -46,7 +47,7 @@ type PlacementTransition struct {
 	Target              *Launch
 	Move                *PlacementMoveSpec
 	Supersedes          []UUID      `wire:"max=32,sort"`
-	Boundary            []NormalCut `wire:"min=1,max=64,sort"`
+	Boundary            []NormalCut `wire:"min=1,max=32,sort"`
 	IssuedThrough       uint64      `wire:"min=1"`
 	Promises            []NormalRef `wire:"min=2,max=3,sort"`
 	Readiness           *NormalRef

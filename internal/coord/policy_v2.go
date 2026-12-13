@@ -51,7 +51,8 @@ type VolumeV2 struct {
 // to the observed installed authority hash (lowercase hex) and the registry
 // revision of this policy. A move names Volume, Leaving and Target; an admit
 // names only Target; a re-install names none of them and supersedes the stuck
-// placement attempt.
+// placement attempt. Supersedes is ascending and unique, as in the RC10
+// attempt record.
 type PlacementAuthorization struct {
 	Attempt          fsapi.UUID
 	Trigger          Trigger
@@ -198,6 +199,11 @@ func (p PolicyV2) validatePlacement(registry *cluster.Registry) error {
 	raw, err := hex.DecodeString(a.Authority)
 	if err != nil || len(raw) != 32 || hex.EncodeToString(raw) != a.Authority || !a.Attempt.Valid() || a.RegistryRevision != p.Registry.Revision || len(a.Supersedes) > 32 {
 		return fmt.Errorf("placement plan identity, authority or registry revision")
+	}
+	for i := 1; i < len(a.Supersedes); i++ {
+		if bytes.Compare(a.Supersedes[i-1][:], a.Supersedes[i][:]) >= 0 {
+			return fmt.Errorf("placement plan supersedes not ascending and unique")
+		}
 	}
 	var members []VolumeV2
 	for _, v := range p.Volumes {
