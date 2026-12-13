@@ -173,13 +173,6 @@ func (w *writer) optionalRecordRef(minor uint16, r *RecordRef) error {
 	return w.recordRefs(minor, *r)
 }
 
-func (w *writer) objectRefs(refs []ObjectRef) {
-	w.u32(uint32(len(refs)))
-	for _, r := range refs {
-		w.objectRef(r)
-	}
-}
-
 func (w *writer) eDecision(minor uint16, b EDecision) error {
 	id, err := encodeT(b.ID, minor, "ID")
 	if err != nil {
