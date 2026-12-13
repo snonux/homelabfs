@@ -30,6 +30,10 @@
 // launch are moved to quarantine/ and reported as uncertain, never
 // replayed.
 //
+// The package does not fence the old launch: a Journal handle of a launch
+// that is still running keeps writing and can republish the witness.
+// Exclusion of the old process is the fence evidence of the fresh launch.
+//
 // The disk layout (frames/, objects/, evidence/, quarantine/ named by
 // SHA-256, and the PROTECTED witness) is a simulation layout, not the 2.x
 // segment format: structural frames (kinds 67/68) and segment rotation

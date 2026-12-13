@@ -472,10 +472,27 @@ owner's delegation; the owner may override).** Implemented by
   continues each stream after the last covered sequence. Resolving the
   quarantined request identities (retry, abort or loss choice) belongs to the
   request layer and is not decided here.
+- *Activation.* The first launch's journal starts only on an empty journal
+  disk with no witness. A journal disk that already holds a file while the
+  witness is gone refuses: that is the authority-reconstruction incident
+  above, never a fresh start over the old journal.
 - *Not covered.* Segment files, structural frames 67/68 and rotation; one
   journal is bounded by the graph caps until checkpoints trim it. Exclusion of
   the survivor's own previous descriptors and mappings stays with the fence
-  evidence of the fresh launch.
+  evidence of the fresh launch: this package does not fence a journal handle
+  of an old launch that still runs, which could keep writing and republish
+  the witness.
+- *Reasons and alternatives.* The witness is on control storage because a
+  frontier kept on the journal's own storage is rolled back together with a
+  restored or truncated journal and so cannot show a shorter stream; a
+  frontier in the Control record was rejected because it would need a registry
+  CAS per operation. One chain across volumes (instead of one per stream)
+  keeps the witness to one count and one head and orders cross-volume
+  dependencies; the cost is that the journal's volumes cannot protect
+  independently. The gate holds until restart (instead of retrying the failed
+  sync) because after a failed sync the kernel may have dropped the dirty
+  pages, so a later successful sync proves nothing about the earlier bytes;
+  only a replay from disk does.
 
 ## Recovery-only admission of one named peer
 

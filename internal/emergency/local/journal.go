@@ -122,7 +122,10 @@ func newJournal(cfg Config, generation, designated em.UUID) *Journal {
 // Activate starts the journal of the activating launch on empty storage:
 // it creates the directories and publishes the empty witness. The Control
 // must be an active emergency designating this node. An existing witness is
-// never replaced; a later launch uses Restart.
+// never replaced; a later launch uses Restart. A journal disk that already
+// holds any frame, object, evidence or quarantined file refuses too: with
+// the witness gone that is an authority-reconstruction incident, never a
+// fresh start over the old journal.
 func Activate(ctx context.Context, cfg Config, control em.Control) (*Journal, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -135,6 +138,15 @@ func Activate(ctx context.Context, cfg Config, control em.Control) (*Journal, er
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: a protected witness exists", ErrConflict)
+	}
+	for _, dir := range []string{framesDir, objectsDir, evidenceDir, quarantineDir} {
+		names, err := listDir(ctx, cfg.Disk, dir)
+		if err != nil {
+			return nil, err
+		}
+		if len(names) > 0 {
+			return nil, fmt.Errorf("%w: %s holds %d files and the witness is gone", ErrConflict, dir, len(names))
+		}
 	}
 	for _, dir := range []string{framesDir, objectsDir, evidenceDir, quarantineDir} {
 		if err := mkdir(ctx, cfg.Disk, dir); err != nil {

@@ -84,8 +84,8 @@ func TestProtectNeedsEveryDependency(t *testing.T) {
 	}
 }
 
-// TestProtectTargetRules: an unknown target and a frame of another launch
-// are refused.
+// TestProtectTargetRules: an unknown target and a proof of a proof are
+// refused.
 func TestProtectTargetRules(t *testing.T) {
 	w := newWorld(t)
 	j := w.activate()

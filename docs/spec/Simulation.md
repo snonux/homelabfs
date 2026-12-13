@@ -1629,7 +1629,8 @@ before and after the refused call.
 ## Survivor restart scenario E02 (EM14)
 
 Status: implemented by task EM14 (`lr3` track of the emergency/membership
-split), 2026-12-13, pre-zq3, in `internal/emergency/local/e02_sim_test.go`.
+split), 2026-12-13, pre-zq3, in `internal/emergency/local/e02_sim_test.go`
+and `review1_test.go`.
 Run it with `go test ./internal/emergency/local -run E02`. This is simulator
 evidence only, not lab evidence for the E02 row in
 [Emergency](Emergency.md#planned-validation-and-interruption-outcomes); EW1
@@ -1666,6 +1667,14 @@ runs the boot gate.
    alone tells them "normal", and the survivor's Authorizer (emergency mode
    from the same Control) pins them to the barred incarnation and denies
    their `Data`, `Accepted`, `Receipt` and `Need` frames.
+
+6. **Restart rules** (review round 1). The restart file-syncs every accepted
+   frame and object itself, then the directories, and syncs no quarantined
+   file; a witness with the same count but another head, two frames at one
+   position and a second proof without a predecessor refuse; a proof durable
+   beyond the witness is replayed and the witness is durably raised. Outside
+   E02, activation over a journal disk that already holds files (the witness
+   lost) refuses and writes nothing.
 
 The ENOSPC rows (`TestENOSPCGatesWithoutSuccess`) inject ENOSPC at every
 storage step of one operation on either disk: no completion is returned and

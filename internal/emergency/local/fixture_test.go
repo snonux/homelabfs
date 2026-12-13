@@ -298,7 +298,7 @@ func (w *world) operation(j *Journal, op byte) (Completion, error) {
 
 // faultFS is a crash simulator with one injected fault: operation number
 // failAt (counted over writes, syncs, renames and directory syncs) returns
-// failErr, and from then on every such operation fails too when sticky.
+// failErr, and so does every counted operation after it (until crash or arm).
 type faultFS struct {
 	*vfs.Simulator
 	mu      sync.Mutex

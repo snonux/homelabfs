@@ -21,7 +21,7 @@ import (
 // TestE02SurvivorRestartReplaysDurableOutcomes: the persisted generation and
 // designated node win at boot, the protected outcomes are replayed exactly,
 // unprotected work is retained as uncertain and never replayed, and the new
-// incarnation holds none of the old launch's rights.
+// launch's journal refuses frames of the old incarnation.
 func TestE02SurvivorRestartReplaysDurableOutcomes(t *testing.T) {
 	w := newWorld(t)
 	j := w.activate()
@@ -45,7 +45,6 @@ func TestE02SurvivorRestartReplaysDurableOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	old := j
 	d := w.relaunch()
 	if d.Outcome != gate.RecoveringEmergency || d.Generation != id(0x23) || d.Designated != id(nodeA) {
 		t.Fatalf("boot decision %+v", d)
@@ -70,12 +69,11 @@ func TestE02SurvivorRestartReplaysDurableOutcomes(t *testing.T) {
 	if got, ok := j.Completed(second.Target); !ok || got != second {
 		t.Fatalf("replayed completion %+v, %v", got, ok)
 	}
-	// The old launch's handle and frames carry no right in the new launch.
+	// A frame of the old incarnation carries no right in the new launch's
+	// journal. (The old launch's own handle is not fenced by this package:
+	// excluding the old process is the fence evidence's job.)
 	if _, err := j.Append(bg, oldFrame); !errors.Is(err, ErrIncarnation) {
 		t.Fatalf("old incarnation's frame: %v", err)
-	}
-	if _, err := old.Append(bg, oldFrame); err == nil {
-		t.Fatal("stopped launch still appends")
 	}
 	third, err := w.operation(j, 7)
 	if err != nil {
