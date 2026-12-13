@@ -7,68 +7,81 @@ import "crypto/sha256"
 // other type. Rules that need the record stream are in txnContext; rules that
 // need the graph are in VerifyTxnGraph.
 func validateTxn(value any) (err error, handled bool) {
-	valid := true
-	switch v := value.(type) {
-	case TxnSlot:
-		valid = validTxnSlot(v)
-	case TxnOutcome:
-		valid = validTxnOutcome(v)
-	case TxnSession:
-		valid = (v.State == TxnSessionOpen) == (v.Previous == nil) && (v.State != TxnSessionOpen || v.Floor == 0)
-		valid = valid && (v.Previous == nil || v.Previous.Kind == TxnSessionKind || v.Previous.Kind == TxnFloorKind)
-	case TxnFloor:
-		valid = v.Session.Kind == TxnSessionKind && (v.Previous.Kind == TxnSessionKind || v.Previous.Kind == TxnFloorKind) && refKinds(v.Terminal, TxnResultKind)
-		valid = valid && v.NewFloor > v.PreviousFloor && v.NewFloor-v.PreviousFloor <= 1024
-	case TxnClaim:
-		b, err := marshal(v.Original)
-		if err != nil {
-			return err, true
-		}
-		valid = v.Original.ID == v.ID.Request && v.ID.Digest == sha256.Sum256(b) && v.Session.Kind == TxnSessionKind
-	case TxnBind:
-		valid = v.Claim.Kind == TxnClaimKind && v.Affinity.Kind == TxnAffinityKind && contains(v.Participants, v.Coordinator) && contains(v.Participants, v.ID.Request.Session.Anchor)
-		valid = valid && (v.Intent.Kind == 7 || v.Intent.Kind == 4)
-	case TxnResult:
-		rejected := v.Outcome.Outcome == TxnRejected
-		valid = v.Claim.Kind == TxnClaimKind && (rejected == (v.Bind == nil)) && (rejected == (v.Complete == nil))
-		valid = valid && (v.Bind == nil || v.Bind.Kind == TxnBindKind) && (v.Complete == nil || v.Complete.Kind == TxnCompleteKind)
-	case TxnAffinity:
-		valid = validTxnAffinity(v)
-	case TxnHome:
-		valid = v.Install.Kind == TxnInstallKind
-	case TxnLifetime:
-		valid = validTxnLifetime(v)
-	case TxnBegin:
-		valid = v.Bind.Kind == TxnBindKind && v.Affinity.Kind == TxnAffinityKind && contains(v.Participants, v.Coordinator)
-		valid = valid && (v.Role == TxnRoleCoordinator) == (v.Begin == nil) && (v.Begin == nil || v.Begin.Kind == TxnBeginKind)
-	case TxnPrepared:
-		b, err := marshal(v.Redo)
-		if err != nil {
-			return err, true
-		}
-		valid = v.Begin.Kind == TxnBeginKind && v.RedoSHA256 == sha256.Sum256(b)
-		for _, s := range v.Staging {
-			valid = valid && (s.Kind == NormalGrantKind || s.Kind == NormalFragmentKind)
-		}
-	case TxnDecision:
-		valid = validTxnDecision(v)
-	case TxnInstall:
-		valid = v.Decision.Kind == TxnDecisionKind && v.DecisionResult.Kind == NormalResultKind && (v.Outcome != TxnCommit || v.Prepared != nil)
-		valid = valid && (v.Prepared == nil || v.Prepared.Kind == TxnPreparedKind)
-	case TxnViewBarrier:
-		valid = v.Decision.Kind == TxnDecisionKind
-		for _, i := range v.Installs {
-			valid = valid && i.Install.Kind == TxnInstallKind
-		}
-	case TxnComplete:
-		valid = v.Decision.Kind == TxnDecisionKind && v.Barrier.Kind == TxnViewBarrierKind && v.Outcome.Outcome != TxnRejected
-	default:
-		return nil, false
+	valid, handled, err := validTxnAnchorKinds(value)
+	if !handled {
+		valid, handled, err = validTxnPhaseKinds(value)
+	}
+	if !handled || err != nil {
+		return err, handled
 	}
 	if !valid {
 		return failure("normal transaction field/state invariant"), true
 	}
 	return nil, true
+}
+
+// validTxnAnchorKinds covers the header, the outcome and the anchor kinds
+// 40-44.
+func validTxnAnchorKinds(value any) (valid, handled bool, err error) {
+	switch v := value.(type) {
+	case TxnSlot:
+		return validTxnSlot(v), true, nil
+	case TxnOutcome:
+		return validTxnOutcome(v), true, nil
+	case TxnSession:
+		valid = (v.State == TxnSessionOpen) == (v.Previous == nil) && (v.State != TxnSessionOpen || v.Floor == 0)
+		return valid && (v.Previous == nil || v.Previous.Kind == TxnSessionKind || v.Previous.Kind == TxnFloorKind), true, nil
+	case TxnFloor:
+		valid = v.Session.Kind == TxnSessionKind && (v.Previous.Kind == TxnSessionKind || v.Previous.Kind == TxnFloorKind) && refKinds(v.Terminal, TxnResultKind)
+		return valid && v.NewFloor > v.PreviousFloor && v.NewFloor-v.PreviousFloor <= 1024, true, nil
+	case TxnClaim:
+		b, err := marshal(v.Original)
+		return v.Original.ID == v.ID.Request && v.ID.Digest == sha256.Sum256(b) && v.Session.Kind == TxnSessionKind, true, err
+	case TxnBind:
+		valid = v.Claim.Kind == TxnClaimKind && v.Affinity.Kind == TxnAffinityKind && contains(v.Participants, v.Coordinator) && contains(v.Participants, v.ID.Request.Session.Anchor)
+		return valid && (v.Intent.Kind == 7 || v.Intent.Kind == 4), true, nil
+	case TxnResult:
+		rejected := v.Outcome.Outcome == TxnRejected
+		valid = v.Claim.Kind == TxnClaimKind && (rejected == (v.Bind == nil)) && (rejected == (v.Complete == nil))
+		return valid && (v.Bind == nil || v.Bind.Kind == TxnBindKind) && (v.Complete == nil || v.Complete.Kind == TxnCompleteKind), true, nil
+	}
+	return false, false, nil
+}
+
+// validTxnPhaseKinds covers the kinds 45-53.
+func validTxnPhaseKinds(value any) (valid, handled bool, err error) {
+	switch v := value.(type) {
+	case TxnAffinity:
+		return validTxnAffinity(v), true, nil
+	case TxnHome:
+		return v.Install.Kind == TxnInstallKind, true, nil
+	case TxnLifetime:
+		return validTxnLifetime(v), true, nil
+	case TxnBegin:
+		valid = v.Bind.Kind == TxnBindKind && v.Affinity.Kind == TxnAffinityKind && contains(v.Participants, v.Coordinator)
+		return valid && (v.Role == TxnRoleCoordinator) == (v.Begin == nil) && (v.Begin == nil || v.Begin.Kind == TxnBeginKind), true, nil
+	case TxnPrepared:
+		b, err := marshal(v.Redo)
+		valid = v.Begin.Kind == TxnBeginKind && v.RedoSHA256 == sha256.Sum256(b)
+		for _, s := range v.Staging {
+			valid = valid && (s.Kind == NormalGrantKind || s.Kind == NormalFragmentKind)
+		}
+		return valid, true, err
+	case TxnDecision:
+		return validTxnDecision(v), true, nil
+	case TxnInstall:
+		valid = v.Decision.Kind == TxnDecisionKind && v.DecisionResult.Kind == NormalResultKind && (v.Outcome != TxnCommit || v.Prepared != nil)
+		return valid && (v.Prepared == nil || v.Prepared.Kind == TxnPreparedKind), true, nil
+	case TxnViewBarrier:
+		valid = v.Decision.Kind == TxnDecisionKind
+		for _, i := range v.Installs {
+			valid = valid && i.Install.Kind == TxnInstallKind
+		}
+		return valid, true, nil
+	case TxnComplete:
+		return v.Decision.Kind == TxnDecisionKind && v.Barrier.Kind == TxnViewBarrierKind && v.Outcome.Outcome != TxnRejected, true, nil
+	}
+	return false, false, nil
 }
 
 // validTxnSlot keeps the NormalGrant rules of the same name for the header.

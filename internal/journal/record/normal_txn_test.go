@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -100,6 +99,9 @@ func txnFrameMutations() map[string]func(*txnWorld, txnRefs) NormalRecord {
 	return map[string]func(*txnWorld, txnRefs) NormalRecord{
 		"header result not empty": func(w *txnWorld, x txnRefs) NormalRecord {
 			return txnRecord(w, x.claim, func(p any) any { c := p.(TxnClaim); c.Header.Result.AcceptedBytes = 1; return c })
+		},
+		"header result code nonzero": func(w *txnWorld, x txnRefs) NormalRecord {
+			return txnRecord(w, x.claim, func(p any) any { c := p.(TxnClaim); c.Header.Result.Code = 1; return c })
 		},
 		"header no-effect code zero": func(w *txnWorld, x txnRefs) NormalRecord {
 			return txnRecord(w, x.claim, func(p any) any { c := p.(TxnClaim); c.Header.NoEffectResult.Code = 0; return c })
@@ -244,6 +246,12 @@ func TestTxnHomeLifetimeAndFloorValidation(t *testing.T) {
 // the object's lifetime, both written by A as owner origin (O=A, M=B).
 func buildHomeAndLifetime(t testing.TB, w *txnWorld) (NormalRef, NormalRef) {
 	t.Helper()
+	return buildHomeAndLifetimeWith(t, w, func(*HomeEdit) {})
+}
+
+// buildHomeAndLifetimeWith lets a negative change the home edit.
+func buildHomeAndLifetimeWith(t testing.TB, w *txnWorld, change func(*HomeEdit)) (NormalRef, NormalRef) {
+	t.Helper()
 	var install NormalRef
 	for ref, r := range w.records {
 		if i, ok := r.Payload.(TxnInstall); ok && r.Stream.Volume == txnV2 {
@@ -255,7 +263,9 @@ func buildHomeAndLifetime(t testing.TB, w *txnWorld) (NormalRef, NormalRef) {
 		h.Origin, h.OriginLaunch, h.Recipient = w.aStream(txnV2), w.a.Sequencer, w.a.OwnerPartner
 		return h
 	}
-	home := w.issue(t, txnV2, w.freshOp(), TxnHome{Header: owner(w.header(txnV2)), Install: install, Edits: []HomeEdit{{Object: object, Action: TxnHomeAdd, Volume: txnV1, Parent: fixtureParent(), Name: "b", EntryRevision: 1}}})
+	edit := HomeEdit{Object: object, Action: TxnHomeAdd, Volume: txnV1, Parent: fixtureParent(), Name: "b", EntryRevision: 1}
+	change(&edit)
+	home := w.issue(t, txnV2, w.freshOp(), TxnHome{Header: owner(w.header(txnV2)), Install: install, Edits: []HomeEdit{edit}})
 	w.protectOwner(t, home)
 	lifetime := w.issue(t, txnV2, w.freshOp(), TxnLifetime{Header: owner(w.header(txnV2)), Object: object, State: TxnLinked, Nlink: 2, Cause: home})
 	w.protectOwner(t, lifetime)
@@ -285,25 +295,49 @@ func (w *txnWorld) protectOwner(t testing.TB, grant NormalRef) {
 // buildFloorAndClose retires request number 1 and then closes the session.
 func buildFloorAndClose(t testing.TB, w *txnWorld) (NormalRef, NormalRef) {
 	t.Helper()
+	floor := buildFloor(t, w, func(*TxnFloor) {})
+	return floor, buildClose(t, w, floor, 1)
+}
+
+// txnSessionAndResult finds the world's OPEN session and its TxnResult.
+func txnSessionAndResult(w *txnWorld) (NormalRef, TxnSession, NormalRef) {
 	var session, result NormalRef
 	var open TxnSession
 	for ref, r := range w.records {
 		switch p := r.Payload.(type) {
 		case TxnSession:
-			session, open = ref, p
+			if p.State == TxnSessionOpen {
+				session, open = ref, p
+			}
 		case TxnResult:
 			result = ref
 		}
 	}
+	return session, open, result
+}
+
+// buildFloor retires request number 1; change may alter the floor.
+func buildFloor(t testing.TB, w *txnWorld, change func(*TxnFloor)) NormalRef {
+	t.Helper()
+	session, _, result := txnSessionAndResult(w)
 	floor, _, _ := w.phase(t, txnV1, w.freshOp(), func(h TxnSlot) any {
-		return TxnFloor{Header: h, Session: session, Previous: session, NewFloor: 1, Terminal: []NormalRef{result}}
+		f := TxnFloor{Header: h, Session: session, Previous: session, NewFloor: 1, Terminal: []NormalRef{result}}
+		change(&f)
+		return f
 	})
+	return floor
+}
+
+// buildClose closes the session after previous, stating floor.
+func buildClose(t testing.TB, w *txnWorld, previous NormalRef, floor uint64) NormalRef {
+	t.Helper()
+	_, open, _ := txnSessionAndResult(w)
 	closed, _, _ := w.phase(t, txnV1, w.freshOp(), func(h TxnSlot) any {
 		s := open
-		s.Header, s.State, s.Floor, s.Previous = h, TxnSessionClosed, 1, &floor
+		s.Header, s.State, s.Floor, s.Previous = h, TxnSessionClosed, floor, &previous
 		return s
 	})
-	return floor, closed
+	return closed
 }
 
 // TestVerifyTxnGraphAcceptsProtectedTransaction checks the complete graph,
@@ -336,14 +370,18 @@ func TestVerifyTxnGraphNegatives(t *testing.T) {
 			if c.after != nil {
 				recovery = c.after(t, w, x, recovery)
 			}
-			err := VerifyTxnGraph(recovery, w.frames)
-			if err == nil {
-				t.Fatal("graph accepted")
-			}
-			if !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("error %q does not mention %q", err, c.want)
-			}
+			requireTxnDetail(t, VerifyTxnGraph(recovery, w.frames), c.want)
 		})
+	}
+}
+
+// requireTxnDetail asserts the exact Corrupt error a rule returns, so a case
+// never passes on an unrelated earlier failure.
+func requireTxnDetail(t testing.TB, err error, want string) {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != Corrupt || e.Detail != want {
+		t.Fatalf("got %v, want Corrupt %q", err, want)
 	}
 }
 
@@ -355,7 +393,7 @@ type txnGraphCase struct {
 
 func txnGraphCases() []txnGraphCase {
 	cases := []txnGraphCase{
-		{name: "cycle", want: "cyclic", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
+		{name: "cycle", want: "normal recovery incomplete/cyclic graph", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			for i, n := range r.Graph {
 				if n.Frame == x.claim {
 					r.Graph[i].Dependencies = sortRefs(append(append([]NormalRef{}, n.Dependencies...), x.result))
@@ -363,59 +401,59 @@ func txnGraphCases() []txnGraphCase {
 			}
 			return r
 		}},
-		{name: "missing prepared", want: "every participant's prepare", tweaks: txnTweaks{TxnDecisionKind: func(p any) any {
+		{name: "missing prepared", want: "normal transaction COMMIT requires every participant's prepare", tweaks: txnTweaks{TxnDecisionKind: func(p any) any {
 			d := p.(TxnDecision)
 			d.Prepares = d.Prepares[:1]
 			return d
 		}}},
-		{name: "unprotected prepared", want: "every participant's prepare", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
+		{name: "unprotected prepared", want: "normal transaction COMMIT requires every participant's prepare", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			return dropResultAccept(t, w, x.prep2)
 		}},
-		{name: "foreign result", want: "result", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
+		{name: "foreign result", want: "normal result immutable selection/value binding", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			w.add(t, w.atO(txnV1, x.op, NormalResult{Grant: x.claim, Selected: x.decisionSel, Value: GrantResult{}}))
 			return w.recovery()
 		}},
-		{name: "result outcome differs from complete", want: "result outcome", tweaks: txnTweaks{TxnResultKind: func(p any) any {
+		{name: "result outcome differs from complete", want: "normal transaction result outcome differs from COMPLETE", tweaks: txnTweaks{TxnResultKind: func(p any) any {
 			r := p.(TxnResult)
 			r.Outcome.Generation = 2
 			return r
 		}}},
-		{name: "bind id differs from claim", want: "identity", tweaks: txnTweaks{TxnBindKind: func(p any) any {
+		{name: "bind id differs from claim", want: "normal transaction identity differs from its claim (ID, operation or origin)", tweaks: txnTweaks{TxnBindKind: func(p any) any {
 			b := p.(TxnBind)
 			b.ID.Digest[0] ^= 1
 			return b
 		}}},
-		{name: "coordinator not lowest member", want: "coordinator", tweaks: txnTweaks{TxnBindKind: func(p any) any {
+		{name: "coordinator not lowest member", want: "normal transaction coordinator is not the lowest affinity member", tweaks: txnTweaks{TxnBindKind: func(p any) any {
 			b := p.(TxnBind)
 			b.Coordinator = txnV2
 			return b
 		}}},
-		{name: "participant begin term", want: "coordinator", tweaks: txnTweaks{TxnBeginKind: func(p any) any {
+		{name: "participant begin term", want: "normal transaction participant begin differs from its protected coordinator begin", tweaks: txnTweaks{TxnBeginKind: func(p any) any {
 			b := p.(TxnBegin)
 			b.Term = 2
 			return b
 		}}},
-		{name: "install outcome differs", want: "install", tweaks: txnTweaks{TxnInstallKind: func(p any) any {
+		{name: "install outcome differs", want: "normal transaction install differs from its decision", tweaks: txnTweaks{TxnInstallKind: func(p any) any {
 			i := p.(TxnInstall)
 			i.Outcome = TxnAbort
 			return i
 		}}},
-		{name: "barrier misses a member cut", want: "barrier", tweaks: txnTweaks{TxnViewBarrierKind: func(p any) any {
+		{name: "barrier misses a member cut", want: "normal transaction barrier misses a protected install or a member cut", tweaks: txnTweaks{TxnViewBarrierKind: func(p any) any {
 			b := p.(TxnViewBarrier)
 			b.Cuts = b.Cuts[:1]
 			return b
 		}}},
-		{name: "complete generation", want: "complete", tweaks: txnTweaks{TxnCompleteKind: func(p any) any {
+		{name: "complete generation", want: "normal transaction complete differs from its barrier or decision", tweaks: txnTweaks{TxnCompleteKind: func(p any) any {
 			c := p.(TxnComplete)
 			c.Outcome.Generation = 2
 			return c
 		}}},
-		{name: "affinity copies differ", want: "affinity", tweaks: txnTweaks{TxnAffinityKind: func(p any) any {
+		{name: "affinity copies differ", want: "normal transaction affinity copies differ", tweaks: txnTweaks{TxnAffinityKind: func(p any) any {
 			a := p.(TxnAffinity)
 			a.Predecessors = []Hash{sha256.Sum256([]byte("other"))}
 			return a
 		}}},
-		{name: "claim names a foreign session", want: "session", tweaks: txnTweaks{TxnSessionKind: func(p any) any {
+		{name: "claim names a foreign session", want: "normal transaction claim names a foreign session", tweaks: txnTweaks{TxnSessionKind: func(p any) any {
 			s := p.(TxnSession)
 			s.Nonce = fixtureUUID(0x3f)
 			return s
@@ -427,20 +465,20 @@ func txnGraphCases() []txnGraphCase {
 // txnOrderCases append frames after a complete transaction.
 func txnOrderCases() []txnGraphCase {
 	return []txnGraphCase{
-		{name: "prepared after protected decision", want: "after", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
+		{name: "prepared after protected decision", want: "normal transaction prepared after a protected decision", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			redo := txnPrepRedo(txnV2)
 			w.phase(t, txnV2, x.op, func(h TxnSlot) any {
 				return TxnPrepared{Header: h, ID: x.id, Begin: x.part, Coordinator: txnV1, Term: 1, Redo: redo, RedoSHA256: redoHash(redo)}
 			})
 			return w.recovery()
 		}},
-		{name: "conflicting decision in one term", want: "decision", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
+		{name: "conflicting decision in one term", want: "normal transaction conflicting decisions in one term", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			w.phase(t, txnV1, x.op, func(h TxnSlot) any {
 				return TxnDecision{Header: h, ID: x.id, Begin: x.coord, Term: 1, Outcome: TxnAbort, Code: 17}
 			})
 			return w.recovery()
 		}},
-		{name: "second claim different digest", want: "ID_CONFLICT", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
+		{name: "second claim different digest", want: "normal transaction ID_CONFLICT: second claim with another digest", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			original, id := txnRequest(w)
 			original.Replacement = 2
 			b, _ := marshal(original)
@@ -467,7 +505,9 @@ func dropResultAccept(t testing.TB, w *txnWorld, grant NormalRef) NormalRecovery
 }
 
 // TestTxnNoEffectReissue allows A to issue the same claim again after a
-// NO_EFFECT selection (G-T11) and refuses a second COMMIT-selected claim.
+// NO_EFFECT selection (G-T3 and G-T11 ignore it) and refuses a second
+// COMMIT-selected claim under G-T3. G-T11 itself is pinned by
+// TestVerifyTxnGraphRuleNegatives ("second protected install").
 func TestTxnNoEffectReissue(t *testing.T) {
 	w := newTxnWorld(t)
 	original, id := txnRequest(w)
@@ -486,9 +526,5 @@ func TestTxnNoEffectReissue(t *testing.T) {
 		t.Fatalf("reissue after NO_EFFECT: %v", err)
 	}
 	w.phase(t, txnV1, op, func(TxnSlot) any { return claim() })
-	err := VerifyTxnGraph(w.recovery(), w.frames)
-	var e *Error
-	if !errors.As(err, &e) || !strings.Contains(err.Error(), "duplicate") {
-		t.Fatalf("second protected claim: %v", err)
-	}
+	requireTxnDetail(t, VerifyTxnGraph(w.recovery(), w.frames), "normal transaction duplicate claim")
 }

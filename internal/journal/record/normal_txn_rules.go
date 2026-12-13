@@ -160,12 +160,13 @@ func verifyTxnBinds(x txnIndex) error {
 			return failure("normal transaction bind requires a protected claim")
 		}
 		a := payloadOf[TxnAffinity](x, b.Affinity)
-		subset := true
-		for _, p := range b.Participants {
-			subset = subset && contains(a.Members, p)
-		}
-		if len(a.Members) == 0 || b.Coordinator != a.Members[0] || !subset {
+		if len(a.Members) == 0 || b.Coordinator != a.Members[0] {
 			return failure("normal transaction coordinator is not the lowest affinity member")
+		}
+		for _, p := range b.Participants {
+			if !contains(a.Members, p) {
+				return failure("normal transaction bind participant outside the affinity members")
+			}
 		}
 		for _, member := range a.Members {
 			if !txnAffinityProtected(x, a, member) {
@@ -214,8 +215,11 @@ func verifyTxnBegins(x txnIndex) error {
 func verifyTxnPrepares(x txnIndex) error {
 	return each(x, func(ref NormalRef, _ NormalRecord, p TxnPrepared) error {
 		b := payloadOf[TxnBegin](x, p.Begin)
-		if !x.protected(p.Begin) || p.Coordinator != b.Coordinator || p.Term != b.Term {
+		if !x.protected(p.Begin) {
 			return failure("normal transaction prepared requires its volume's protected begin")
+		}
+		if p.Coordinator != b.Coordinator || p.Term != b.Term {
+			return failure("normal transaction prepared differs from its begin coordinator or term")
 		}
 		return each(x, func(d NormalRef, _ NormalRecord, v TxnDecision) error {
 			if v.ID == p.ID && x.protected(d) && x.before(d, ref) {

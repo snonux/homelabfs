@@ -23,6 +23,11 @@ type txnWorld struct {
 	serial  uint64
 	prev    *SelectedRef
 	ops     byte
+	// opFor replaces the operation UUID of the next issued phase grant of a
+	// kind; reorder writes the next selection below its CHOICE_ACCEPT in A's
+	// stream. Both exist only to build negatives.
+	opFor   map[uint16]UUID
+	reorder bool
 }
 
 var (
@@ -122,6 +127,9 @@ func (w *txnWorld) atO(volume, op UUID, payload any) NormalRecord {
 func (w *txnWorld) issue(t testing.TB, volume, op UUID, payload any) NormalRef {
 	t.Helper()
 	w.serial++
+	if o, ok := w.opFor[normalKind(payload)]; ok {
+		op = o
+	}
 	return w.add(t, w.atA(volume, op, payload))
 }
 
@@ -139,7 +147,15 @@ func (w *txnWorld) protect(t testing.TB, grant NormalRef, choiceValue uint8) (Se
 	}
 	fragment := w.add(t, w.atO(volume, op, OriginFragment{w.frames[grant]}))
 	choice := w.add(t, w.atO(volume, op, OriginChoice{Grant: grant, Slot: g.Slot, Choice: choiceValue, Prepared: prepared, Fragment: []NormalRef{fragment}}))
+	a := w.aStream(volume)
+	base := w.seq[a]
+	if w.reorder {
+		w.seq[a] += 4
+	}
 	accepted := w.add(t, w.atA(volume, op, MemoryAcceptance{Grant: grant, Slot: g.Slot, Origin: g.Origin, Recipient: g.Recipient, Phase: 2, Target: choice, DurableThrough: choice.Sequence, Dependencies: []NormalRef{choice}}))
+	if w.reorder {
+		w.seq[a], w.reorder = base+1, false
+	}
 	selection := w.add(t, w.atA(volume, op, SlotSelection{Grant: grant, Slot: g.Slot, Predecessor: g.Predecessor, Outcome: choiceValue, Choice: choice, Acceptance: accepted, Volumes: []UUID{volume}}))
 	selected := SelectedRef{g.Slot, selection}
 	value := g.Result

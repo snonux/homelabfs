@@ -947,8 +947,8 @@ transaction documents and foreign-home objects (`Document.Class != 2`,
 `record/normal_validate.go:137`) and the `ClosureCheckpoint.Decisions` refusal
 (`record/normal_closure.go:68`) stay in force. A transaction never rides in a
 `NormalGrant`. `VerifyNormalGraph` returns `Unsupported` for any input graph
-that holds a frame of kind 40–54. Only the separate entry point
-`VerifyTxnGraph` (SN21) accepts these kinds. SN24 later admits `Decisions`
+that holds a frame of kind 40–53 (a kind 54 ref already fails as unknown).
+Only the separate entry point `VerifyTxnGraph` (SN21) accepts these kinds. SN24 later admits `Decisions`
 through that typed graph only.
 
 ### Phase grants
@@ -1155,7 +1155,8 @@ Task SN21 (`d15`), 2026-12-13. The codec is `internal/journal/record/normal_txn*
 `EncodeNormal`/`DecodeNormal` carry kinds 40–53 in minor 3, and
 `VerifyTxnGraph(recovery NormalRecovery, frames)` takes the same input as
 `VerifyNormalGraph`. `VerifyNormalGraph` returns `Unsupported` as soon as the
-recovery graph names any kind 40–54. The `NormalGrant` refusal of transaction
+recovery graph names any kind 40–53. A ref of kind 54 never gets that far: it
+fails earlier as an unknown `NormalRef` kind (`enum=1:53`). The `NormalGrant` refusal of transaction
 documents and the `ClosureCheckpoint.Decisions` refusal are unchanged. Golden
 vectors are `testdata/normal3_txn_{claim,decision,complete}.hex`, pinned by
 SHA-256.
@@ -1184,8 +1185,19 @@ the owner may override*:
    `Remove` (REMOVE) references of each `Redo.Ledgers` entry whose
    `Parent.Home` differs from the home; `HomeEdit.Volume` is that
    `Parent.Home`.
+7. **Adoption (G-T7).** A decision of a later term must adopt an earlier one
+   only when a COMMIT of a lower term is protected. With no protected COMMIT a
+   later term may decide afresh; an `Adopted` ref, when present, must still
+   match the adopted decision's `ID`, `Outcome` and `Prepares`.
 
-Not checked yet (gaps for SN23/SN24): gap-free serial chains beyond the typed
+Each G-T rule and each table check has a graph negative in
+`normal_txn_rules_test.go` that asserts the rule's own error, so deleting or
+weakening the rule fails a test.
+
+Not checked yet (gaps for SN22/SN23/SN24): that `TxnAffinity.Previous` names a
+protected copy; that an ABORT `TxnInstall` comes from a participant volume;
+that a phase grant and a kind 3 grant never share an operation UUID or a
+`RequestID` (SN22/SN23); gap-free serial chains beyond the typed
 `Predecessor` and one grant per slot (as for kind 3); that a CLOSED session's
 claims are all terminal and retired beyond the repeated floor; that `Terminal`
 results are protected; the semantics of `TxnAffinity.Sources` and

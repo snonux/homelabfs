@@ -332,6 +332,15 @@ func normalRecordContext(r NormalRecord) error {
 		return lossContext(r, p)
 	case txnPhase:
 		return txnContext(r, p)
+	case OriginOpen, OriginSeal:
+		return segmentContext(r)
+	}
+	return nil
+}
+
+// segmentContext binds OPEN and SEAL to their position in the stream.
+func segmentContext(r NormalRecord) error {
+	switch p := r.Payload.(type) {
 	case OriginOpen:
 		if p.Previous == nil && r.Sequence != 1 {
 			return failure("normal initial OPEN sequence")
