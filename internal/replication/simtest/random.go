@@ -306,7 +306,6 @@ type outcome struct {
 	unresolved []string
 	crashed    bool
 	grants     int
-	states     uint64
 	oracle     sim.ConcurrentReport
 }
 
