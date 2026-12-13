@@ -472,6 +472,81 @@ and resumes from verified durable coverage, never a guessed received maximum.
 The survivor can continue emergency writes while bounded streaming catches up;
 no receiver progress alone authorizes exit.
 
+**EM15 recovery-only admission and revocation (`internal/emergency/admit`;
+decided 2026-12-13 under the owner's delegation; the owner may override).**
+
+- **Grant from the plan.** An admit plan (action 3) names the peer's new
+  launch in `Peer` and keeps the emergency's generation, designated node and
+  scope. Every Grant field comes from the plan and the current Control, so a
+  repeated request publishes identical bytes: launch = `Peer`; scope = the
+  plan scope (the unavailable list is carried for the budget check and gives
+  no transfer right); source = the designated node; budget = the plan budget;
+  transfer pins = the sorted set of every `Suffix` ref of the plan's
+  predecessor histories; session revision = 1 + the highest session revision
+  of any cited grant or revocation; grant and staging UUIDs = the first 16
+  bytes of `SHA-256(label || 0x00 || plan object SHA-256)` with the labels
+  `homelabfs.emergency.grant/1` and `homelabfs.emergency.staging/1`.
+- **Peer rules.** The peer is an enrolled member other than the designated
+  node. A launch that shares its incarnation or launch UUID with one of the
+  plan's old launches, an earlier recovery-only grant or a revocation's
+  excluded launch is refused, so a revoked launch is never granted again. A
+  second peer is refused while one grant is unrevoked.
+- **Admit steps.** Hold the transfer pins; publish the grant by registry CAS;
+  list the grantee in the coordination mirror; install the session policy
+  (EM13 `Install`). **Revoke steps.** A revoke plan (action 4) names the
+  granted launch in `Peer`. Publish the Revocation by registry CAS first; then
+  install the session policy, which closes the peer's sessions; then remove
+  the peer from the mirror. Each step is idempotent. A crash or a lost reply
+  is resumed by repeating the same request: the current record's plan ref
+  shows that the publish happened, and the remaining steps run again. The
+  approval window is checked only before the publish. A repeated revoke with
+  another reason or evidence ref is refused.
+- **Transfer pins.** Revocation, a closed session and elapsed time never
+  release pins. They are released only by an explicit reconciliation that
+  names the current Control and lists every held pin as covered by a verified
+  durable replacement. The package reads the clock only for the approval
+  window; a budget deadline acts only through a revocation.
+- **Reconnect and restart.** The survivor rechecks on every reconnect that
+  the grant is cited, unrevoked, recovery-only, of this registry and
+  generation, sourced from the designated node, and granted to exactly the
+  presenting node, incarnation and launch. A survivor restart holds the
+  current grant's pins again and reinstalls the session policy from the
+  durable record. The peer opens its session only when the EM13 boot decision
+  for its launch is `BARRED` (this is the fence check: enrolled member, intact
+  control lineage, guard present and not rolled back) and the same grant
+  check passes for its own launch. Peer session state is RAM only. A changed
+  incarnation fails both checks and needs a revoke and a new admit.
+- **What the peer may do.** Receive and report only. Serving reads,
+  originating, ACKing normal work, voting, advertising readiness and joining
+  old etcd are refused by the peer object, and the EM13 authorizer refuses
+  their frame kinds on the wire, including `Data` from the peer to the
+  survivor.
+- **Old suffixes first.** Nothing is staged before every old local stream is
+  classified with the RC15 classifier (`recovery/rejoin.Classify`) against the
+  selected history. A `CONFLICT` quarantines the session: nothing is moved or
+  staged, and the peer may still report evidence. Otherwise each divergent
+  suffix is preserved unchanged (`segment.QuarantineOriginSuffix`) before
+  staging. The RC15 `Rejoin` state machine is not used, because it needs a
+  normal3 successor authority that names roles; an emergency has none.
+- **Private staging.** The paired baseline is the normal3 closure checkpoint
+  (`BaselineRef` tag 3) and is staged by the RC21 receiver through the new
+  `receiver.StageResync`, which stops at `STAGED` and never creates the
+  install root, a copy anchor or the root pointer. A staging backend that
+  reports a later phase is an error. Suffix frames go to
+  `recovery-gated-v2/<cluster>/<staging>/suffix/<index>.frame`, written by
+  temporary file, sync, rename and directory sync. A frame is accepted only
+  at the index equal to the current coverage and only if its SHA-256 is the
+  pinned one. Coverage is recomputed from the verified files at every open; a
+  present file that fails its pin blocks the stage and is kept.
+- **Not in EM15.** Installing staged state, verifying the staged suffix as a
+  recovery graph (lineage, object homes, promises, decisions), the final
+  barrier and exit are EM16. The LaunchEvidence a revocation cites is checked
+  for kind only. Durable pin storage, the survivor-side sender and the wire
+  codec of the transfer are not implemented; the sims call the objects
+  directly. In the baseline sim the survivor is the sequencer of the normal3
+  authority whose checkpoint is staged, and its `BASELINE_REQUIRED` policy is
+  harness glue as in D04.
+
 ## Final barrier, coordination and explicit exit
 
 Exit is another manual plan-bound transition; no peer arrival, healthy etcd or
