@@ -81,8 +81,7 @@ func TestOriginQuarantineSuffixPreservesFramesAndTornAndContinues(t *testing.T) 
 	sim, stream, partial := suffixFixture(t, 5, true)
 	torn := sealedTorn(stream, 6, partial)
 	q := SuffixQuarantine{From: 4, Frames: refsOf(t, 4, 5), Torn: &torn, Authorize: allowSuffix}
-	s, err := QuarantineOriginSuffix(ctx, sim, stream, q)
-	if err != nil {
+	if _, err := QuarantineOriginSuffix(ctx, sim, stream, q); err != nil {
 		t.Fatal(err)
 	}
 	sim.Crash() // everything the call reported must already be durable
@@ -95,7 +94,8 @@ func TestOriginQuarantineSuffixPreservesFramesAndTornAndContinues(t *testing.T) 
 			t.Fatalf("frame %d still in the stream directory: %v", n, err)
 		}
 	}
-	if s, err = OpenOriginSource(ctx, sim, stream, Limits{}); err != nil {
+	s, err := OpenOriginSource(ctx, sim, stream, Limits{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	// The stream continues at From under a new creator; old refs are kept.
