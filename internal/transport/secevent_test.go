@@ -100,7 +100,7 @@ func FuzzDeniedStreamEventCarriesNoPayload(f *testing.F) {
 			t.Fatalf("events %+v", got)
 		}
 		for _, text := range []string{got[0].String(), fmt.Sprintf("%+v", got[0]), fmt.Sprintf("%#v", got[0])} {
-			if strings.Contains(text, string(payload)) || strings.Contains(text, hex.EncodeToString(payload)) || strings.Contains(text, fmt.Sprint(payload)) {
+			if strings.Contains(text, string(payload)) || strings.Contains(text, hex.EncodeToString(payload)) || strings.Contains(text, fmt.Sprintf("%d", payload)) {
 				t.Fatalf("event rendering contains payload: %s", text)
 			}
 		}

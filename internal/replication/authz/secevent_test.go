@@ -110,7 +110,7 @@ func FuzzDeniedEventCarriesNoPayload(f *testing.F) {
 		}
 		for _, e := range c.take() {
 			for _, text := range []string{e.String(), fmt.Sprintf("%+v", e), fmt.Sprintf("%#v", e)} {
-				if strings.Contains(text, string(payload)) || strings.Contains(text, hex.EncodeToString(payload)) || strings.Contains(text, fmt.Sprint(payload)) {
+				if strings.Contains(text, string(payload)) || strings.Contains(text, hex.EncodeToString(payload)) || strings.Contains(text, fmt.Sprintf("%d", payload)) {
 					t.Fatalf("event rendering contains payload: %s", text)
 				}
 			}
