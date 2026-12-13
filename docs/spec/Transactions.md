@@ -8,7 +8,9 @@ The fixed-owner v1 implementation/models retain their historical scope; neither
 they nor the loopback probe implement this contract. Scope remains disposable
 lab/canary volumes. The separate [bounded composition model](../../spec/tla/OriginTransactions-results.md)
 records the exact explored inputs and assumptions, rather than extending old
-fixed-owner evidence to the new pipeline.
+fixed-owner evidence to the new pipeline. Byte schemas, phase rules and the
+engine decision are in the
+[SN20 addendum](#byte-schemas-and-phase-rules-sn20-addendum) (2026-12-13).
 
 Paul selected per-volume FUSE mounts and cross-volume transaction support before
 affected implementation. The interface is an explicit application API. Ordinary
@@ -318,7 +320,8 @@ sources, rather than being recopied into O's new fragment.
 
 The enclosing normal grant/acceptance phases are distinct from the semantic
 2PC records: PREPARED_ACCEPT retains a candidate; it is neither an origin durable
-choice nor a transaction PREPARED/DECISION. O syncs the exact phase fragment and
+choice nor a semantic `TXN_PREPARED`/`TXN_DECISION` (naming rule in the
+[SN20 addendum](#phase-names-gap-13)). O syncs the exact phase fragment and
 irrevocable choice; M retains the complete matching fragment/acceptance, and A
 selects that evidence under the one closure reservation. Every new semantic
 phase must meet this rule; a previously protected BEGIN does not protect a later
@@ -346,7 +349,9 @@ replacement is the accepted loss window, including late receipts. Async delivery
 to assigned R remains persistent/retryable and outside the normal reply path.
 Memory, disconnect, reply or backing apply never authorizes durable source release.
 
-Required logical records (encoding remains the journal spec's responsibility):
+Required logical records (byte layouts: normal3 kinds 40–53 in
+[Normal format](Normal-format.md#transaction-kinds-40-to-54-sn20-addendum); the
+record-to-kind map is in the [SN20 addendum](#record-to-kind-map)):
 
 | Record | Required contents |
 |---|---|
@@ -523,6 +528,8 @@ rejects every future request number and registration retry. Keep that tombstone
 or a verified permanent rejection mapping when retiring the anchor; requests to
 a retired anchor UUID can never be rerouted to another volume or treated as new.
 This closes the session's lifetime pin without discarding deduplication authority.
+Anchor retirement itself stays unimplemented and fails closed in the first
+all-origin engine; see [anchor retirement](#anchor-retirement-gap-14).
 
 External tooling still owns ZFS snapshot scheduling/retention. A useful transaction
 recovery set includes every closure member's paired data/journal datasets, the
@@ -595,6 +602,8 @@ install/barrier/complete/result schemas with exact origin references; validates
 the entire acyclic graph and canonical original request/result; and integrates
 authentication, one A reservation, O sync/M retention, committed views and closure
 recovery. Do not feed these records through v1's common-owner ledger unchanged.
+SN20 supplies the schemas (normal3 kinds 40–53); validation, graph checks and
+integration remain SN21–SN24 work, and the boundary stays closed until then.
 No runtime serving, working distributed filesystem, guest API or 9p trust decision
 is supplied here.
 
@@ -607,3 +616,254 @@ fence. Missing runtime evidence blocks capability publication, not specification
 of the required semantics. See [Volumes](Volumes.md), [Durability](Durability.md),
 [replication](../Replication.md), [journal storage](../Journal-storage.md),
 [recovery](../Recovery.md) and [platform interfaces](../Platform-interfaces.md).
+
+## Byte schemas and phase rules (SN20 addendum)
+
+Status: specification, task SN20 (`c15`), 2026-12-13. **Unimplemented.** Each
+choice here is *decided 2026-12-13 under the owner's delegation; the owner may
+override.* The byte layouts are normal3 kinds 40–53 in
+[Normal format](Normal-format.md#transaction-kinds-40-to-54-sn20-addendum). The
+codec and `VerifyTxnGraph` are SN21, the public claims SN22, the phase machine
+and simulator SN23, and closure takeover and checkpoint `Decisions` SN24. The
+fail-closed boundary of the previous section stays in place until those land.
+
+### Record-to-kind map
+
+| Logical record | Kind | Stream volume |
+|---|---|---|
+| `SESSION` registration, closed-session tombstone | 40 `TxnSession` (OPEN, CLOSED) | anchor |
+| Session retirement floor | 41 `TxnFloor` | anchor |
+| `REQUEST_CLAIM` | 42 `TxnClaim` | anchor |
+| `REQUEST_BIND` | 43 `TxnBind` | anchor |
+| `REQUEST_RESULT` | 44 `TxnResult` | anchor |
+| Affinity manifest | 45 `TxnAffinity` | every closure member, byte-equal bodies |
+| Foreign-home reference ledger | 46 `TxnHome` | object home |
+| Object lifetime (link count, handle pins, holds) | 47 `TxnLifetime` | object home |
+| `BEGIN` and participant anchors | 48 `TxnBegin` (COORDINATOR, PARTICIPANT) | coordinator; each other participant |
+| `PREPARED` | 49 `TxnPrepared` | each participant |
+| `DECISION(COMMIT or ABORT)` | 50 `TxnDecision` | coordinator |
+| `INSTALL` | 51 `TxnInstall` | each participant |
+| `VIEW_BARRIER` | 52 `TxnViewBarrier` | coordinator |
+| `COMPLETE` | 53 `TxnComplete` | coordinator |
+| Anchor retirement | 54, reserved without layout | — |
+
+Checkpoints carry transaction evidence through `ClosureCheckpoint.Decisions`
+(SN24), which names these frames. No separate checkpoint kind is added.
+
+### The phase rule
+
+Each record above is one **phase grant** in one slot of the closure's single
+sequencer order. It is protected only by this exact sequence of existing
+normal3 frames. O is the original origin of the transaction, M=A for O != A
+and M=B for O = A:
+
+1. **P1 issue.** A builds the phase grant (`TxnSlot` header and body) in RAM in
+   the next serial of the closure's chain, and sends it to O and M.
+2. **P2 retain candidate.** M retains it: `MemoryAcceptance` PREPARED_ACCEPT
+   (phase 1) targets the phase grant.
+3. **P3 origin durable.** O syncs an `OriginFragment` that encloses the exact
+   phase-grant bytes, then an `OriginChoice` COMMIT that names the grant, the
+   slot and the prepared acceptance.
+4. **P4 retain choice.** M retains O's choice: `MemoryAcceptance` CHOICE_ACCEPT
+   (phase 2) binds O's durable prefix.
+5. **P5 select.** A selects the slot: `SlotSelection` COMMIT.
+6. **P6 fix result.** O syncs the `NormalResult` that binds that selection to
+   the grant's fixed `Result`.
+7. **P7 retain result.** M retains it (`MemoryAcceptance` RESULT_ACCEPT,
+   phase 3), and A verifies the RESULT_ACCEPT.
+
+Rules:
+
+- The phase grant is protected only after P7. Protecting an earlier phase
+  never protects a later one.
+- An origin DECLINE and a NO_EFFECT selection mean that this phase grant has no
+  semantic effect. It is neither a transaction ABORT nor a REJECTED result. A
+  may issue the same semantic content again in a later slot.
+- A reissued `TxnDecision` keeps its `Term` and `Outcome`: a term never
+  proposes both values.
+- A missing choice, acceptance or result never means DECLINE.
+- Every phase grant of one transaction has the same O. A retry through another
+  origin reaches A and continues with that O; only a crash transition changes
+  who holds the graph.
+- Kinds 46 and 47 are index records that A writes as owner origin (O=A, M=B).
+  Kinds 40, 41 and 45 use the origin that requested them.
+
+One closure reservation encloses each transaction. It covers the anchor's
+closure from `TxnClaim`, and after the bind the bound affinity's closure. It
+ends when `TxnResult` is protected. While it is held, A issues no grant of any
+other operation, ordinary or phase, in that closure's chain.
+
+| Kind | Requires protected first | Protecting it allows |
+|---|---|---|
+| 40 OPEN | — | claims under this session |
+| 40 CLOSED | the latest floor; every claim terminal and retired | nothing: later numbers and registration retries are rejected |
+| 41 | every `TxnResult` in `Terminal` | `RETIRED_ID` for numbers up to the floor |
+| 42 | the OPEN session | path resolution, closure join, or a REJECTED `TxnResult` |
+| 43 | the claim; the affinity version on every member | the coordinator `TxnBegin` |
+| 44 REJECTED | the claim | terminal reply; end of the reservation |
+| 44 COMMITTED/ABORTED | `TxnComplete` | terminal reply; end of the reservation |
+| 45 | the predecessor manifests | publishing the version, once every member's copy is protected |
+| 46 | the home volume's `TxnInstall` | compaction of that install; home-retirement checks |
+| 47 | its `Cause` | reclaim (RECLAIMABLE only) |
+| 48 COORDINATOR | the bind | participant `TxnBegin` frames |
+| 48 PARTICIPANT | the coordinator `TxnBegin` | that volume's `TxnPrepared` |
+| 49 | that volume's `TxnBegin` | a COMMIT decision, once every participant's prepare is protected |
+| 50 | the coordinator `TxnBegin`; for COMMIT every participant's `TxnPrepared` | `TxnInstall` in every participant |
+| 51 | the decision | the view barrier, once every participant's install is protected |
+| 52 | every participant's install; positive evidence for every affected domain | `TxnComplete` |
+| 53 | the barrier | the visibility advance, then `TxnResult` |
+
+`TxnComplete` is protected **before** A advances the closure's visibility
+generation. This keeps the normal result-before-publication rule. `TxnResult`
+indexes that already protected outcome after publication. Until it is
+protected, terminal replies and the next mutating grant stay gated, and
+recovery repairs it from `TxnComplete`. It never turns COMMIT into ABORT.
+After the bind, every terminal outcome goes through `TxnComplete`, including
+ABORT: participants that never began install ABORT with no `Prepared`.
+
+### Phase names (Gap 13)
+
+The same words appeared in two layers. New text, codecs and code keep them
+apart as follows:
+
+| Layer | Names | Encoded in |
+|---|---|---|
+| Normal acceptance phase | `PREPARED_ACCEPT`=1, `CHOICE_ACCEPT`=2, `RESULT_ACCEPT`=3 | `MemoryAcceptance.Phase`; [Normal format](Normal-format.md#order-origin-durability-and-protection) spells the values PREPARED/CHOICE/RESULT |
+| Origin choice | `COMMIT`=1, `DECLINE`=2 | `OriginChoice.Choice` |
+| Slot selection | `COMMIT`=1, `NO_EFFECT`=2 | `SlotSelection.Outcome` |
+| Semantic transaction record | `TXN_CLAIM`, `TXN_BIND`, `TXN_BEGIN`, `TXN_PREPARED`, `TXN_DECISION`, `TXN_INSTALL`, `TXN_VIEW_BARRIER`, `TXN_COMPLETE`, `TXN_RESULT` | the kind (40–53) |
+| Semantic decision value | `TXN_COMMIT`=1, `TXN_ABORT`=2 | `TxnDecision.Outcome` |
+| API outcome | `REJECTED`, `PENDING`, `COMMITTED`, `ABORTED`, `INDETERMINATE`, `RETIRED_ID` | `TxnOutcome` holds only REJECTED, COMMITTED and ABORTED |
+
+The rules:
+
+- A bare "PREPARED" or "COMMIT" in new text names its layer.
+- Go identifiers use the `Txn` prefix for semantic records and values, for
+  example `TxnPrepared` and `TxnCommit`.
+- The upper-case record names of the earlier sections (`BEGIN`, `PREPARED`,
+  ...) mean the semantic `TXN_` records.
+
+### Engine decision (Gap 12)
+
+*Decided by the orchestrator on 2026-12-13 under the owner's delegation; the
+owner may override.* The all-origin engine is a **new package**. The legacy v1
+`internal/transactions` package is neither adapted nor changed:
+
+- It stays a fixed-owner, ballot-based engine on v1 record kinds 16–55 in the
+  v1.0 envelope (`internal/transactions/README.md:3-7,73`; kinds in
+  `internal/journal/record/union.go`).
+- Its tests and `mage simTransactions` keep running unchanged, as evidence for
+  their original scope only.
+- The previous section forbids feeding the new records through its
+  common-owner ledger.
+
+The new package defaults to `internal/origintxn` (SN23 may pick another name
+under the same rule). It:
+
+- uses the normal3 kinds 40–53 and the replication roles;
+- serves the existing `fsapi.TransactionService` surface
+  (`internal/fsapi/transaction_service.go:72-78`) and its outcomes;
+- never imports `internal/transactions` or the v1 transaction payloads.
+
+The v1 kinds 16–55 and the normal3 kinds 40–53 are separate number spaces in
+separate envelopes.
+
+### Anchor retirement (Gap 14)
+
+Three statements disagreed:
+
+- The contract above allows retiring an anchor behind a permanent tombstone.
+- The legacy engine fails closed on it (`internal/transactions/README.md:106`).
+- The bounded model assumes registered, unretired sessions and no retirement
+  (`spec/tla/OriginTransactions-results.md:55`).
+
+The reconciliation:
+
+- The contract above stays the target semantics.
+- No all-origin component implements anchor retirement in this layer. Kind 54
+  is reserved without a layout, so the codec rejects it as an unknown kind.
+- The phase machine refuses to retire an anchor. A volume that is the anchor of
+  any OPEN or CLOSED session cannot retire, because a closed-session tombstone
+  keeps its deduplication authority.
+- A model extension that explores anchor retirement is the precondition for a
+  kind 54 layout.
+
+The bounded model also leaves session floors and closing (kinds 41 and CLOSED
+40) unexplored. SN23 may implement them only with simulator cases for:
+
+- a retry at or below the floor, which returns `RETIRED_ID` without path
+  resolution;
+- a claim racing a floor advance;
+- a request or a registration retry after CLOSED.
+
+The single-volume limit of public claims is lifted separately, for
+cross-volume claims only, in [Public claims](Public-claims.md#cross-volume-claims-sn20-addendum).
+
+### Mapping to `OriginTransactions.tla`
+
+Each semantic label of the model is one record kind. Each action is a step of
+the phase rule or a non-record event:
+
+| Model label | Record |
+|---|---|
+| `claim` | 42 `TxnClaim` at the anchor |
+| `bind` | 43 `TxnBind`. The model fixes the affinity (`affinity \|-> Volumes`), so 45 is not explored |
+| `begin` | 48 `TxnBegin`, coordinator and participant |
+| `p1`, `p2` | 49 `TxnPrepared` in volumes 1 and 2 |
+| `decision` | 50 `TxnDecision`; `s.choice` commit/abort is `Outcome` |
+| `i1`, `i2` | 51 `TxnInstall` in volumes 1 and 2 |
+| `view` | 52 `TxnViewBarrier`; `s.readers = Readers` is the `Domains` set |
+| `complete` | 53 `TxnComplete` |
+| `result` | 44 `TxnResult`. A denied `Resolve` is REJECTED without a bind |
+| `effect` | the ordinary operation U: a kind 3 `NormalGrant`, not a transaction record |
+
+| Model action | Records or event |
+|---|---|
+| `Reserve(op)` | A's closure reservation, held in RAM; visible as the unbroken `TxnSlot.Predecessor` chain |
+| `Resolve` | path resolution after the protected claim. Output: the `TxnBind` body, or a REJECTED `TxnResult`. `fixedResult` is the fixed `TxnOutcome` |
+| `Stage(label)` | P1: A issues the phase grant |
+| `EmitPrepared` | P2: kind 5 PREPARED_ACCEPT |
+| `DeliverPrepared` | transport delivery to O; no record |
+| `OriginSync` | P3: kind 11 fragment and kind 4 COMMIT, synced at O |
+| `EmitAcceptance` | P4: kind 5 CHOICE_ACCEPT |
+| `Protect` | P5–P7: kind 6 COMMIT, kind 7 result and RESULT_ACCEPT. The model merges them into one step |
+| `Cancel` | the API `Cancel`: an unstaged `TxnDecision` becomes ABORT with code 17 (`AbortRequested`) |
+| `Barrier(reader)` | one `TxnDomain` entry of `TxnViewBarrier.Domains` |
+| `Publish` | the visibility advance to `TxnComplete.Outcome.Generation` (control `Published`) |
+| `Finish` | the reservation ends after `TxnResult` is protected |
+| `EmitReply`, `DropReply`, `DeliverReply` | control `RequestReply`; no record |
+| `ApplyBacking` | backing apply; no record |
+| `Retry(digest)` | anchor lookup of 42 and 44. A different digest is `ID_CONFLICT` (G-T3) |
+| `Observe`, `Oracle` | the external oracle only |
+| `LoseMemory`, `BeginTransition`, `Report`, `Exclude`, `Materialize`, `Transfer`, `Activate` | existing kinds 10, 12, 13, 15, 17 and 18 and the RC02 controller. Decision recovery uses `TxnDecision.Adopted` (G-T7) |
+
+The negative profiles map to rules:
+
+| Bug | Rule that refutes it |
+|---|---|
+| `prepare` | G-T5: COMMIT requires every participant's protected prepare |
+| `sync` | P3 before P4 |
+| `self` | the `TxnSlot` `Recipient` rule |
+| `result` | `Finish` requires a protected 44 |
+| `visibility` | 53 is protected before publication |
+| `survey`, `fence` | transition rules; no transaction kind |
+
+Not modelled: kinds 40, 41, 45, 46, 47 and 54 (registration is implicit, the
+affinity is fixed, and there are no homes, lifetimes or retirement). Terms
+above the first transition are not modelled either.
+
+### Open choices
+
+These are decided defaults under the owner's delegation; the owner may
+override them.
+
+1. **Closure joins.** A join's `TxnAffinity` is ordered under the joined
+   `NormalAuthority`. None of the RC02 triggers (SEQUENCER, PARTNER, COLD)
+   installs such a join. Until SN23/SN24 define a join transition, the first
+   engine admits a transaction only inside one installed closure authority. A
+   request that needs a join is REJECTED with `PLACEMENT_CONFLICT` before any
+   namespace effect.
+2. **Phase request carriage.** No `HFSNCTL` kind carries O's phase content (for
+   example `TxnPrepared` redo) to A yet. SN23 allocates it in the control
+   number space; the 3.0 `Request` keeps refusing transaction documents.
+3. **Anchor retirement.** Kind 54 waits for a model extension (above).

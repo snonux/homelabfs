@@ -38,7 +38,8 @@ checks actual creator bytes, complete transitive references, creator/operation/O
 history/authority and ordered predecessor links, conflicting original claims,
 operations, source positions, choices and selections. It rejects missing,
 duplicated and extraneous public sources. Public dependencies stay within one
-volume. Existing normal3 dependencies are separately named in `Binding.Sources`;
+volume in 1.0; a 1.1 cross-volume binding widens this to its participant vector
+([SN20 addendum](#cross-volume-claims-sn20-addendum)). Existing normal3 dependencies are separately named in `Binding.Sources`;
 their actual bytes and complete `NormalRecovery` graph are checked through the
 unchanged `record.VerifyNormalGraph`. This does not invent public normal3 grants
 or interpret any source maximum as complete coverage.
@@ -123,3 +124,60 @@ source graph tampering. Fixture proof providers test mandatory interface wiring
 only; they are not retention, no-effect or platform proofs. Process exit and
 fsync tests do not establish power-loss behavior, guest/kernel cache barriers,
 distributed failover, source-release safety or public runtime acceptance.
+
+## Cross-volume claims (SN20 addendum)
+
+Status: specification, task SN20 (`c15`), 2026-12-13. **Not implemented**;
+SN22 implements it in `internal/normalpublic`. *Decided 2026-12-13 under the
+owner's delegation; the owner may override.* Semantics are in
+[Transactions](Transactions.md#byte-schemas-and-phase-rules-sn20-addendum).
+
+**Version.** Cross-volume claims use public format **1.1** (`HFSPUB01`, major
+1, minor 1). Negotiation still requires exact major and minor equality, so a
+1.0 peer and a 1.1 peer never exchange frames, and a 1.0 reader rejects 1.1
+frames. The 1.0 byte format, its goldens and its single-volume rule do not
+change. A local ledger file holds frames of one minor only. No 1.0 entry is
+rewritten as 1.1.
+
+**Binding.** A 1.1 `Binding` has every 1.0 field in the same order, then one
+new last field `Cross *CrossVolume`. It is JSON `null` for a single-volume
+claim, which then follows exactly the 1.0 rules. `CrossVolume` has these
+fields, in Go declaration order:
+
+| Field | Value |
+|---|---|
+| `Participants` | sorted unique volume UUIDs, 2–64 entries; contains the anchor and `Coordinator` |
+| `Coordinator` | the coordinator volume UUID that `TxnBind` fixes; immutable |
+| `Closure` | the affinity closure UUID |
+| `ManifestVersion` | the affinity manifest version at bind, at least 1 |
+| `Manifest` | SHA-256 of the `TxnAffinity` body bytes after `TxnSlot` of that version (byte-equal on every member, G-T9) |
+| `Bind` | the encoded normal3 `NormalRef` (178 bytes) of the kind 43 `TxnBind` |
+
+The rules:
+
+- `Cross` is written once, when the anchor's `TxnBind` is protected. Before
+  that, the claim has `Cross` null and is PENDING, as in 1.0.
+- A same-ID retry through any origin must present a `Binding` byte-equal to the
+  stored one, including `Cross`. A different participant vector, coordinator
+  or manifest conflicts, like a changed intent or O. A later closure merge or a
+  different lowest UUID never rewrites `Cross`.
+- **Public dependencies.** A cross-volume binding may depend on public sources
+  of every volume in `Participants`, and of no other volume. The 1.0 rule
+  "public dependencies stay within one volume" still applies when `Cross` is
+  null.
+- **Sources.** `Binding.Sources` must name the `TxnClaim` (kind 42) and
+  `TxnBind` (kind 43) frames. A TERMINAL transition must name the kind 44
+  `TxnResult` and, unless it is REJECTED, the kind 53 `TxnComplete`. These are
+  checked through `VerifyTxnGraph` (SN21), alongside the unchanged
+  `record.VerifyNormalGraph` for ordinary normal3 sources.
+- **Result.** The immutable public Result of a cross-volume claim carries the
+  `TxnOutcome` bytes of that `TxnResult`. A different terminal graph or result
+  conflicts, as in 1.0.
+- **Unchanged.** Allocation, UNSENT/PENDING/INDETERMINATE/CANCEL_REQUESTED
+  states, protected gaps, retirement floors (at most 1024 numbers per
+  transition), limits and the mandatory Authentication, Admission and
+  Retention providers keep their 1.0 rules. A cross-volume claim is retired
+  only with its protected terminal `TxnResult`.
+
+This addendum does not change the normal3 grant union. Public transaction
+documents still never ride in a `NormalGrant`.
