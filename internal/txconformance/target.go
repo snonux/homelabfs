@@ -8,7 +8,9 @@
 // fakes that it must refute). Native FUSE multi-mount and FreeBSD VM targets are
 // the W8 gate: multi-mount process identity is not implemented
 // (docs/spec/FUSE-adapter.md:24-30). CrossMountPOSIX separately checks that
-// ordinary cross-mount rename/link reports EXDEV on real mounts.
+// ordinary cross-mount rename/link reports EXDEV between two given mounts;
+// today it runs on a plain local baseline only, and the Linux FUSE matrix run
+// is W8 (task u15).
 package txconformance
 
 import (

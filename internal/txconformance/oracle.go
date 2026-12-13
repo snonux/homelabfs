@@ -24,10 +24,10 @@ type Oracle struct {
 }
 
 type idRecord struct {
-	original fsapi.OriginalRequest
-	digest   fsapi.Digest
-	claimed  bool
-	terminal *fsapi.TransactionOutcome
+	originals map[fsapi.Digest]fsapi.OriginalRequest
+	digest    fsapi.Digest
+	claimed   bool
+	terminal  *fsapi.TransactionOutcome
 }
 
 // NewOracle adopts a target's initial snapshot after checking that it is
@@ -127,8 +127,9 @@ func (o *Oracle) Check(s State) error {
 	return nil
 }
 
-// Submitted records the original bytes sent for an anchored ID. A second,
-// different submission of the same ID keeps the first original.
+// Submitted records the original bytes sent for an anchored ID. Several
+// origins may send different bytes for one ID; the oracle keeps every one by
+// digest, because only the anchor decides which claim wins.
 func (o *Oracle) Submitted(original fsapi.OriginalRequest) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -137,9 +138,12 @@ func (o *Oracle) Submitted(original fsapi.OriginalRequest) {
 
 func (o *Oracle) submitted(original fsapi.OriginalRequest) {
 	id := original.Spec().ID
-	if _, ok := o.ids[id]; !ok {
-		o.ids[id] = &idRecord{original: original}
+	rec, ok := o.ids[id]
+	if !ok {
+		rec = &idRecord{originals: map[fsapi.Digest]fsapi.OriginalRequest{}}
+		o.ids[id] = rec
 	}
+	rec.originals[original.Digest()] = original
 }
 
 // Observe checks one Execute/GetStatus/Cancel reply for request bytes sent as
@@ -178,7 +182,12 @@ func (o *Oracle) Observe(sent fsapi.OriginalRequest, out fsapi.TransactionOutcom
 	copied := out
 	rec.terminal = &copied
 	if out.State == fsapi.Committed {
-		return o.apply(rec.original.Spec(), *out.Result)
+		// Apply the bytes that won the claim, not the first ones submitted.
+		winner, ok := rec.originals[out.RequestDigest]
+		if !ok {
+			return fmt.Errorf("id %d: committed digest matches no submitted original", id.Number)
+		}
+		return o.apply(winner.Spec(), *out.Result)
 	}
 	return nil
 }

@@ -10,10 +10,14 @@ import (
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
 
-// crossMountDirs returns two existing directories on distinct mounts. The
-// Linux FUSE matrix supplies two HomelabFS mounts through
-// HOMELABFS_TXCONF_EXDEV_DIRS="dirA:dirB"; locally a plain cross-filesystem
-// baseline uses the temporary directory and /dev/shm when they differ.
+// crossMountDirs returns two existing directories on distinct mounts. An
+// operator can name two HomelabFS mounts through
+// HOMELABFS_TXCONF_EXDEV_DIRS="dirA:dirB". Nothing sets it today: the Linux
+// FUSE matrix does not run these cases. Running them there needs two
+// simultaneous mounts in tools/ci and moved to W8 (task u15; orchestrator
+// decision 2026-12-13 under the owner's delegation). Without the variable this
+// is a plain cross-filesystem baseline (the temporary directory against
+// /dev/shm) that involves no FUSE, and it skips when both share a filesystem.
 func crossMountDirs(t *testing.T) (string, string) {
 	if dirs := os.Getenv("HOMELABFS_TXCONF_EXDEV_DIRS"); dirs != "" {
 		a, b, ok := strings.Cut(dirs, ":")

@@ -146,11 +146,8 @@ func crashAfterDecision(e *Env) error {
 	if out.State != fsapi.Indeterminate {
 		return fmt.Errorf("reply across the crash: %s, want INDETERMINATE", describe(out))
 	}
-	if out, err = e.Status(spec); err != nil {
+	if err := e.whileDown(spec); err != nil {
 		return err
-	}
-	if out.State != fsapi.Indeterminate {
-		return fmt.Errorf("status while down: %s, want INDETERMINATE", describe(out))
 	}
 	if err := faults.Restart(); err != nil {
 		return err
@@ -164,6 +161,26 @@ func crashAfterDecision(e *Env) error {
 		}
 		if err := e.Check(); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// whileDown requires INDETERMINATE(MISSING_AUTHORITY) from GetStatus, a
+// same-ID Execute and Cancel while the anchor is down. None may execute,
+// abort or report the ID as unknown.
+func (e *Env) whileDown(spec fsapi.TransactionSpec) error {
+	calls := map[string]func(fsapi.TransactionSpec) (fsapi.TransactionOutcome, error){
+		"status": e.Status, "cancel": e.Cancel,
+		"execute": func(s fsapi.TransactionSpec) (fsapi.TransactionOutcome, error) { return e.Execute(s, User) },
+	}
+	for name, call := range calls {
+		out, err := call(spec)
+		if err != nil {
+			return err
+		}
+		if out.State != fsapi.Indeterminate || out.Uncertainty != fsapi.MissingAuthority {
+			return fmt.Errorf("%s while down: %s, want INDETERMINATE(MISSING_AUTHORITY)", name, describe(out))
 		}
 	}
 	return nil

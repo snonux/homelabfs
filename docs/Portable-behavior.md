@@ -82,7 +82,9 @@ runner. The separate SN25 suite, `internal/txconformance`, checks cross-volume
 rename and link, hard-link alias coherence, duplicates, delayed apply and
 closure recovery through `fsapi.TransactionService` against an external
 oracle. Today it runs against an in-process fake only. Its `CrossMountPOSIX`
-cases check that ordinary cross-mount rename and link return EXDEV. Its native
+cases check that ordinary cross-mount rename and link return EXDEV. They run
+on a plain local cross-filesystem baseline only. Running them on the Linux
+FUSE matrix needs two simultaneous mounts and moved to W8 (task u15). Its native
 FUSE and FreeBSD plan, `tools/lab/native-txn-plan.md`, has not been executed.
 
 ## Controlled HomelabFS profiles

@@ -5,8 +5,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
 
@@ -49,6 +52,7 @@ func TestSuiteRefutesPlantedFakes(t *testing.T) {
 		{txconformance.BugNoAliasInvalidation, []string{"cache/alias-write-coherence", "cache/mmap-across-restart"}},
 		{txconformance.BugSkipPermissions, []string{"negatives/permissions"}},
 		{txconformance.BugPrematureReclaim, []string{"hardlink/open-unlink"}},
+		{txconformance.BugWrongRejectionCode, []string{"negatives/rejections"}},
 	}
 	for _, p := range planted {
 		results := run(t, p.bug)
@@ -111,5 +115,40 @@ func TestLabPlanCoversEveryFamily(t *testing.T) {
 	}
 	if !slices.Equal(planned, suite) || !slices.Equal(suite, families) {
 		t.Fatalf("lab plan families %v, suite %v, required %v", planned, suite, families)
+	}
+}
+
+// slowFirstExecute delays the first Execute it forwards, so that the origin
+// that submitted first reaches the anchor last (the reviewer's probe).
+type slowFirstExecute struct {
+	txconformance.Target
+	delayed atomic.Bool
+}
+
+func (s *slowFirstExecute) Execute(r fsapi.ExecuteRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
+	// Not sync.Once: the second caller must not wait for the first.
+	if s.delayed.CompareAndSwap(false, true) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	return s.Target.Execute(r)
+}
+
+func TestConcurrentOriginsWithLatency(t *testing.T) {
+	factory := func(fx txconformance.Fixture) (txconformance.Target, error) {
+		target, err := txconformance.FakeFactory(0)(fx)
+		return &slowFirstExecute{Target: target}, err
+	}
+	var cases []txconformance.Case
+	for _, c := range txconformance.Cases() {
+		if c.Name == "duplicates/concurrent-origins" {
+			cases = append(cases, c)
+		}
+	}
+	for i := range 5 {
+		for _, r := range txconformance.Run(factory, cases) {
+			if r.Status != txconformance.Pass {
+				t.Fatalf("run %d: %s %s %s", i, r.Case, r.Status, r.Detail)
+			}
+		}
 	}
 }

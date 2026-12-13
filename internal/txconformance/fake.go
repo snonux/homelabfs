@@ -27,6 +27,8 @@ const (
 	BugSkipPermissions
 	// BugPrematureReclaim frees an object at link count zero despite handles.
 	BugPrematureReclaim
+	// BugWrongRejectionCode reports DIRECTORY_NOT_EMPTY as DESTINATION_EXISTS.
+	BugWrongRejectionCode
 )
 
 func (b Bug) String() string { return fmt.Sprintf("bug(%#x)", uint8(b)) }
@@ -326,6 +328,9 @@ func (f *Fake) Execute(r fsapi.ExecuteRequest) *fsapi.Completion[fsapi.Transacti
 	claim := &fakeClaim{original: original}
 	f.claims[id] = claim
 	plan, code := f.plan(original.Spec(), r.Credentials())
+	if code == fsapi.DirectoryNotEmpty && f.bugs&BugWrongRejectionCode != 0 {
+		code = fsapi.DestinationExists
+	}
 	if code != fsapi.NoFailure {
 		return f.terminate(claim, fsapi.TransactionOutcome{State: fsapi.Rejected, Code: code})
 	}

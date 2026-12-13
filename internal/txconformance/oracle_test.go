@@ -12,6 +12,18 @@ import (
 // oracleFixture returns a fresh fake, its oracle and a committed rename reply.
 func oracleFixture(t *testing.T) (*txconformance.Fake, *txconformance.Oracle, fsapi.OriginalRequest, fsapi.TransactionOutcome) {
 	t.Helper()
+	fake, oracle, original, request := oracleFixtureUncommitted(t)
+	out := <-waitOutcome(fake.Execute(request))
+	if out.State != fsapi.Committed {
+		t.Fatalf("setup rename: %+v", out)
+	}
+	return fake, oracle, original, out
+}
+
+// oracleFixtureUncommitted returns a fresh fake with a registered session, its
+// oracle and an unsent rename of VolumeOne d/f to VolumeTwo t/f.
+func oracleFixtureUncommitted(t *testing.T) (*txconformance.Fake, *txconformance.Oracle, fsapi.OriginalRequest, fsapi.ExecuteRequest) {
+	t.Helper()
 	fx := txconformance.DefaultFixture()
 	fake, err := txconformance.NewFake(fx, 0)
 	if err != nil {
@@ -35,11 +47,7 @@ func oracleFixture(t *testing.T) (*txconformance.Fake, *txconformance.Oracle, fs
 	}
 	original, _ := fsapi.NewOriginalRequest(spec)
 	request, _ := fsapi.NewExecuteRequest(original, txconformance.User)
-	out := <-waitOutcome(fake.Execute(request))
-	if out.State != fsapi.Committed {
-		t.Fatalf("setup rename: %+v", out)
-	}
-	return fake, oracle, original, out
+	return fake, oracle, original, request
 }
 
 func rwView(fx txconformance.Fixture, volume fsapi.UUID) fsapi.UUID {
@@ -148,4 +156,70 @@ func cloneSnapshot(s txconformance.State) txconformance.State {
 		c.Objects[k] = v
 	}
 	return c
+}
+
+// TestOracleAppliesTheWinningOriginal submits A before B for one ID, but B
+// reaches the anchor first and wins. The oracle must apply B's destination.
+func TestOracleAppliesTheWinningOriginal(t *testing.T) {
+	fake, oracle, a, _ := oracleFixtureUncommitted(t)
+	spec := a.Spec()
+	spec.Destination.Components = []string{"t", "b"}
+	b, _ := fsapi.NewOriginalRequest(spec)
+	oracle.Submitted(a)
+	oracle.Submitted(b)
+	requestB, _ := fsapi.NewExecuteRequest(b, txconformance.User)
+	requestA, _ := fsapi.NewExecuteRequest(a, txconformance.User)
+	outB := <-waitOutcome(fake.Execute(requestB))
+	outA := <-waitOutcome(fake.Execute(requestA))
+	if outB.State != fsapi.Committed || outA.Code != fsapi.IDConflict {
+		t.Fatalf("setup: B %+v, A %+v", outB, outA)
+	}
+	if err := oracle.Observe(a, outA); err != nil {
+		t.Fatal(err)
+	}
+	if err := oracle.Observe(b, outB); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := fake.Snapshot()
+	if err := oracle.Check(snapshot); err != nil {
+		t.Fatalf("oracle applied the losing original: %v", err)
+	}
+}
+
+func TestOracleRejectsWrongReplacedID(t *testing.T) {
+	_, oracle, original, out := oracleFixture(t)
+	wrong := out
+	result := *out.Result
+	replaced := fsapi.ObjectID{Home: txconformance.VolumeTwo, Allocation: fsapi.UUID{9}}
+	result.Replaced = &replaced
+	wrong.Result = &result
+	requireError(t, oracle.Observe(original, wrong), "replacement mismatch")
+}
+
+func TestOracleRejectsChangedDecisionOrVisibility(t *testing.T) {
+	for name, mutate := range map[string]func(*fsapi.CommittedResult){
+		"decision":   func(r *fsapi.CommittedResult) { r.Decision.Digest[0] ^= 0xff },
+		"visibility": func(r *fsapi.CommittedResult) { r.Visibility.Generation++ },
+	} {
+		_, oracle, original, out := oracleFixture(t)
+		if err := oracle.Observe(original, out); err != nil {
+			t.Fatal(err)
+		}
+		retry := out
+		result := *out.Result
+		mutate(&result)
+		retry.Result = &result
+		if err := oracle.Observe(original, retry); err == nil || !strings.Contains(err.Error(), "terminal outcome changed") {
+			t.Errorf("%s change on retry: got %v", name, err)
+		}
+	}
+}
+
+func TestOracleRejectsUnknownIDForProtectedClaim(t *testing.T) {
+	_, oracle, original, out := oracleFixture(t)
+	if err := oracle.Observe(original, out); err != nil {
+		t.Fatal(err)
+	}
+	unknown := fsapi.TransactionOutcome{ID: out.ID, State: fsapi.Rejected, Code: fsapi.UnknownID}
+	requireError(t, oracle.Observe(original, unknown), "UNKNOWN_ID for a protected claim")
 }

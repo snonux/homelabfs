@@ -16,7 +16,9 @@ gate of `docs/spec/Transactions.md:272-280`.
   "Failure cases and verification obligations". It computes the expected
   namespace from its own flat path model, never from target structures, and
   checks:
-  - one protected digest per anchored ID;
+  - one protected digest per anchored ID. Every submitted original is kept
+    by digest, and a COMMITTED outcome applies the original whose digest won
+    the claim, whichever origin submitted first;
   - one immutable terminal outcome per claim (PENDING never follows it);
   - ID_CONFLICT exactly for foreign-digest replies;
   - receipt object and replacement IDs;
@@ -36,11 +38,17 @@ gate of `docs/spec/Transactions.md:272-280`.
 
 `go test ./internal/txconformance` runs the suite against the fake, and proves
 that each planted bug fails its cases. The planted bugs are non-atomic install,
-re-executed duplicates, no alias invalidation, skipped permissions and
-premature reclaim. `TestCrossMountPOSIXReportsEXDEV` reads
-`HOMELABFS_TXCONF_EXDEV_DIRS=dirA:dirB`. Without it, the test uses a plain
-local baseline (the test temporary directory and `/dev/shm`) when they are
-distinct filesystems, and skips otherwise.
+re-executed duplicates, no alias invalidation, skipped permissions,
+premature reclaim and a wrong rejection code. `TestConcurrentOriginsWithLatency`
+delays the first origin's Execute by 50 ms so that the later submission wins
+the claim. `TestCrossMountPOSIXReportsEXDEV` reads
+`HOMELABFS_TXCONF_EXDEV_DIRS=dirA:dirB`. Nothing sets it today. Without it,
+the test is a plain local baseline (the test temporary directory against
+`/dev/shm`) that involves no FUSE, and it skips when both are on one
+filesystem. **The EXDEV cases do not run on the Linux FUSE matrix.** Running
+them there needs two simultaneous HomelabFS mounts in `tools/ci`. That work
+moved to W8 (task u15), by orchestrator decision of 2026-12-13 under the
+owner's delegation.
 
 ## Decided result-code mapping
 
