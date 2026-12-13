@@ -22,7 +22,11 @@ func loadEmergencyGoldens(t testing.TB) map[string][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	out := map[string][]byte{}
 	s := bufio.NewScanner(f)
 	s.Buffer(nil, 1<<20)

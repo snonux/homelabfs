@@ -457,7 +457,10 @@ func (r *e2r) frameRef() record.FrameRef {
 	f.Reporter, f.ReporterIncarnation = r.optionalUUID(), r.optionalUUID()
 	owner := f.Reporter == nil && f.ReporterIncarnation == nil
 	reporter := f.Reporter != nil && f.ReporterIncarnation != nil
-	if r.err == nil && !(f.StreamKind == 1 && owner || f.StreamKind == 2 && reporter) {
+	// Stream kind 1 is the owner stream (no reporter identities), kind 2 a
+	// reporter stream (both identities); any other pairing is malformed.
+	consistent := f.StreamKind == 1 && owner || f.StreamKind == 2 && reporter
+	if r.err == nil && !consistent {
 		r.fail("frame ref stream kind %d with reporter identities %v/%v", f.StreamKind, f.Reporter != nil, f.ReporterIncarnation != nil)
 	}
 	f.Position = r.position()
