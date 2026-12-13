@@ -141,7 +141,7 @@ without colliding:
 | 30–31 | unassigned | — | — | — |
 | 32–33 | in use | RC05/RC18 (`SourceRelease`, `ReplicaPolicy`) | 2 | [Release, anchor, policy](#release-anchor-policy-and-staging-rc05-addendum) |
 | 34–39 | unassigned | — | — | — |
-| 40–53 | allocated | `8w3` cross-volume transactions (SN20; codec SN21) | next free | [Transaction kinds](#transaction-kinds-40-to-54-sn20-addendum) |
+| 40–53 | in use | `8w3` cross-volume transactions (SN20; codec SN21) | 3 | [Transaction kinds](#transaction-kinds-40-to-54-sn20-addendum) |
 | 54 | reserved | `8w3` anchor retirement (SN20), no layout yet | — | [Transaction kinds](#transaction-kinds-40-to-54-sn20-addendum) |
 | 55 | reserved | `8w3` cross-volume transactions, spare | — | — |
 | 56–65535 | unassigned | — | — | — |
@@ -923,8 +923,10 @@ complete round, no receipt and no retention.
 
 ## Transaction kinds 40 to 54 (SN20 addendum)
 
-Status: specification, task SN20 (`c15`), 2026-12-13. **Not implemented.**
-SN21 adds the codec, golden vectors and `VerifyTxnGraph`; SN22 the public
+Status: specification, task SN20 (`c15`), 2026-12-13. Codec and
+`VerifyTxnGraph` implemented by SN21 (`d15`, 2026-12-13; see
+[SN21 implementation notes](#sn21-implementation-notes)); nothing is wired, and
+the fail-closed boundary below is unchanged. SN22 adds the public
 claims; SN23 the phase machine. Each choice in this section is *decided
 2026-12-13 under the owner's delegation; the owner may override.* The
 semantics, the phase rules and the mapping to the TLA model are in
@@ -935,17 +937,19 @@ Existing kinds 1–33, their bytes and their goldens do not change.
 the [kind registry](#kind-registry-x01-addendum). Kind 54 is reserved for
 anchor retirement and has no layout, so it fails as an unknown kind (see
 [anchor retirement](Transactions.md#anchor-retirement-gap-14)). Kind 55 stays a
-spare. The kinds land in the next free minor when SN21 lands; a reader of an
-older minor rejects them. `NormalRef.Kind` widens from `enum=1:33` to cover 53,
-and the undefined numbers in between stay unknown kinds.
+spare. The kinds use minor 3 (`HFSNREC` 3.3), the next free minor when SN21
+landed; a reader of an older minor rejects them. EM20's placement kinds 28/29
+also use minor 3: kinds of one release may share a minor, so the two agree. `NormalRef.Kind` widens from
+`enum=1:33` to `enum=1:53`, and the undefined numbers in between (34–39) stay
+unknown kinds.
 
 **Fail-closed boundary kept.** The `NormalGrant` rule that refuses public
 transaction documents and foreign-home objects (`Document.Class != 2`,
 `record/normal_validate.go:137`) and the `ClosureCheckpoint.Decisions` refusal
 (`record/normal_closure.go:68`) stay in force. A transaction never rides in a
 `NormalGrant`. `VerifyNormalGraph` returns `Unsupported` for any input graph
-that holds a frame of kind 40–54. Only the separate entry point
-`VerifyTxnGraph` (SN21) accepts these kinds. SN24 later admits `Decisions`
+that holds a frame of kind 40–53 (a kind 54 ref already fails as unknown).
+Only the separate entry point `VerifyTxnGraph` (SN21) accepts these kinds. SN24 later admits `Decisions`
 through that typed graph only.
 
 ### Phase grants
@@ -964,9 +968,14 @@ without change in byte layout:
   40–53 frame.
 
 This is an explicit versioned widening, like the 3.1 precedent in which a 3.0
-frame may name kinds 14/15/17/18. A frame that names a kind 40–53 grant is
-written in the transaction minor or later, so an older reader rejects it.
-`VerifyNormalGraph` keeps requiring kind 3 at those places.
+frame may name kinds 14/15/17/18. As in that precedent, the naming frame keeps
+the minor of its own kind; the version gate is the widened `NormalRef.Kind`
+range (`enum=1:53`), so an older reader rejects any frame that names a kind
+40–53 grant. (*Decided 2026-12-13 by SN21 under the owner's delegation; the
+owner may override.* The SN20 text said the naming frame is "written in the
+transaction minor"; one minor per kind keeps `normalMinor` a function of the
+kind alone and gives the same rejection.) `VerifyNormalGraph` keeps requiring
+kind 3 at those places.
 
 Every phase grant starts with the header `TxnSlot`, then its body:
 
@@ -1140,3 +1149,61 @@ need the graph and belong to `VerifyTxnGraph` (SN21):
 Passing these rules proves byte-graph consistency only, as for every other
 kind. It does not prove sync, retention, authentication, positive exclusion or
 serving rights.
+
+### SN21 implementation notes
+
+Task SN21 (`d15`), 2026-12-13. The codec is `internal/journal/record/normal_txn*.go`:
+`EncodeNormal`/`DecodeNormal` carry kinds 40–53 in minor 3, and
+`VerifyTxnGraph(recovery NormalRecovery, frames)` takes the same input as
+`VerifyNormalGraph`. `VerifyNormalGraph` returns `Unsupported` as soon as the
+recovery graph names any kind 40–53. A ref of kind 54 never gets that far: it
+fails earlier as an unknown `NormalRef` kind (`enum=1:53`). The `NormalGrant` refusal of transaction
+documents and the `ClosureCheckpoint.Decisions` refusal are unchanged. Golden
+vectors are `testdata/normal3_txn_{claim,decision,complete}.hex`, pinned by
+SHA-256.
+
+The following readings are *decided 2026-12-13 under the owner's delegation;
+the owner may override*:
+
+1. **Protected.** A phase grant is protected when the graph holds its COMMIT
+   `SlotSelection`, its `NormalResult` and a RESULT_ACCEPT that targets that
+   result. The unchanged kind 4–7 and 11 links then force the COMMIT choice,
+   the enclosing fragment, PREPARED_ACCEPT and CHOICE_ACCEPT.
+2. **Acyclic.** The declared recovery dependencies must be acyclic (the
+   existing `NormalRecovery` rule), and a typed ref into the record's own
+   stream must name a lower sequence.
+3. **NO_EFFECT and G-T3/G-T7.** A claim or decision whose slot was selected
+   NO_EFFECT does not count toward one claim per `RequestID` or one decision
+   per (`Coordinator`, `ID.Request`, `Term`). Two decisions with the same
+   identity but different `Outcome` conflict even if one is NO_EFFECT.
+4. **Order.** "No `TxnPrepared` follows a protected `TxnDecision`" and "a
+   claim above the latest floor, and not after CLOSED" compare slot serials in
+   one closure chain (same `Slot.Authority` and `Slot.Sequencer`).
+5. **Positional sets.** `Prepares` and `Installs` are sorted by `Volume` and
+   must equal `Participants` position by position; barrier `Cuts` must equal
+   the affinity `Members`.
+6. **Home edits.** The foreign entries of G-T10 are the `Add` (ADD) and
+   `Remove` (REMOVE) references of each `Redo.Ledgers` entry whose
+   `Parent.Home` differs from the home; `HomeEdit.Volume` is that
+   `Parent.Home`.
+7. **Adoption (G-T7).** A decision of a later term must adopt an earlier one
+   only when a COMMIT of a lower term is protected. With no protected COMMIT a
+   later term may decide afresh; an `Adopted` ref, when present, must still
+   match the adopted decision's `ID`, `Outcome` and `Prepares`.
+
+Each G-T rule and each table check has a graph negative in
+`normal_txn_rules_test.go` that asserts the rule's own error, so deleting a
+rule fails a test. Clauses were checked by hand mutants in review rounds 1
+and 2: every clause mutant found there now fails its own case, except the
+`Adopted` ID clause of G-T7, which only a graph with two transactions can
+reach and which no test pins yet.
+
+Not checked yet (gaps for SN22/SN23/SN24): that `TxnAffinity.Previous` names a
+protected copy; that an ABORT `TxnInstall` comes from a participant volume;
+that a phase grant and a kind 3 grant never share an operation UUID or a
+`RequestID` (SN22/SN23); gap-free serial chains beyond the typed
+`Predecessor` and one grant per slot (as for kind 3); that a CLOSED session's
+claims are all terminal and retired beyond the repeated floor; that `Terminal`
+results are protected; the semantics of `TxnAffinity.Sources` and
+`Predecessors`; credential agreement between `Authorizations` and
+`Credentials`; and that A verified the RESULT_ACCEPT, which no frame records.

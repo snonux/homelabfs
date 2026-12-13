@@ -21,7 +21,7 @@ type normalHeader struct {
 // EncodeNormal returns complete, owned, canonical normal creator bytes: 3.0,
 // 3.1 for the lifetime and transition kinds, 3.2 for the RC05
 // release/policy kinds and the RC04 loss recovery kind 19, or 3.3 for the
-// EM20 placement kinds 28/29.
+// EM20 placement kinds 28/29 and the SN21 transaction kinds 40-53.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -126,22 +126,35 @@ func verifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, ins
 	if _, err := marshal(recovery); err != nil {
 		return err
 	}
+	if txnGraph(recovery) {
+		return &Error{Unsupported, "normal graph holds transaction kinds; use VerifyTxnGraph"}
+	}
+	decoded, err := decodeNormalGraph(recovery, frames)
+	if err != nil {
+		return err
+	}
+	return verifyDecodedGraph(recovery, decoded, installed)
+}
+
+// decodeNormalGraph decodes every graph node from its exact creator bytes and
+// requires each typed dependency to be declared.
+func decodeNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) (map[NormalRef]NormalRecord, error) {
 	decoded := make(map[NormalRef]NormalRecord, len(recovery.Graph))
 	for _, node := range recovery.Graph {
 		data, ok := frames[node.Frame]
 		if !ok {
-			return failure("normal graph missing creator bytes")
+			return nil, failure("normal graph missing creator bytes")
 		}
 		ref, err := NormalReference(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if ref != node.Frame {
-			return failure("normal graph creator bytes differ")
+			return nil, failure("normal graph creator bytes differ")
 		}
 		r, err := DecodeNormal(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		decoded[ref] = r
 		for _, required := range normalDependencies(r.Payload) {
@@ -150,10 +163,16 @@ func verifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, ins
 				found = found || dependency == required
 			}
 			if !found {
-				return failure("normal graph omitted typed dependency")
+				return nil, failure("normal graph omitted typed dependency")
 			}
 		}
 	}
+	return decoded, nil
+}
+
+// verifyDecodedGraph applies the shared typed-reference, link and uniqueness
+// rules and the lifetime seals.
+func verifyDecodedGraph(recovery NormalRecovery, decoded map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority) error {
 	if err := verifyNormalTypedReferences(recovery, decoded); err != nil {
 		return err
 	}
@@ -262,7 +281,7 @@ func normalPayload(kind uint16) any {
 	case NormalPlacementReadinessKind:
 		return PlacementReadiness{}
 	}
-	return nil
+	return txnPayload(kind)
 }
 
 func normalKind(payload any) uint16 {
@@ -311,6 +330,17 @@ func normalRecordContext(r NormalRecord) error {
 		return placementContext(r)
 	case NormalLossRecovery:
 		return lossContext(r, p)
+	case txnPhase:
+		return txnContext(r, p)
+	case OriginOpen, OriginSeal:
+		return segmentContext(r)
+	}
+	return nil
+}
+
+// segmentContext binds OPEN and SEAL to their position in the stream.
+func segmentContext(r NormalRecord) error {
+	switch p := r.Payload.(type) {
 	case OriginOpen:
 		if p.Previous == nil && r.Sequence != 1 {
 			return failure("normal initial OPEN sequence")
@@ -329,15 +359,16 @@ func normalRecordContext(r NormalRecord) error {
 // originFragmentContext binds a fragment to the exact grant frame it encloses.
 func originFragmentContext(r NormalRecord, p OriginFragment) error {
 	// Inspect the closed kind before recursive decoding. A fragment cannot
-	// contain a fragment, even temporarily while validating hostile bytes.
-	if len(p.GrantBytes) < 24 || !bytes.Equal(p.GrantBytes[:8], []byte("HFSNREC\x00")) || binary.BigEndian.Uint16(p.GrantBytes[12:]) != NormalGrantKind {
+	// contain a fragment, even temporarily while validating hostile bytes. It
+	// encloses a kind 3 grant or a kind 40-53 phase grant.
+	if len(p.GrantBytes) < 24 || !bytes.Equal(p.GrantBytes[:8], []byte("HFSNREC\x00")) || !grantKind(binary.BigEndian.Uint16(p.GrantBytes[12:])) {
 		return failure("origin fragment requires a grant frame")
 	}
 	grant, err := DecodeNormal(p.GrantBytes)
 	if err != nil {
 		return err
 	}
-	g, ok := grant.Payload.(NormalGrant)
+	g, ok := grantOf(grant)
 	if !ok || r.Stream != g.Origin || r.Creator != g.OriginLaunch || r.Operation != g.Operation {
 		return failure("origin fragment grant/creator binding")
 	}

@@ -8,6 +8,9 @@ import (
 )
 
 func validate(value any) error {
+	if err, ok := validateTxn(value); ok {
+		return err
+	}
 	if err := validateNormal(value); err != nil {
 		return err
 	}

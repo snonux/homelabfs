@@ -602,8 +602,9 @@ install/barrier/complete/result schemas with exact origin references; validates
 the entire acyclic graph and canonical original request/result; and integrates
 authentication, one A reservation, O sync/M retention, committed views and closure
 recovery. Do not feed these records through v1's common-owner ledger unchanged.
-SN20 supplies the schemas (normal3 kinds 40–53); validation, graph checks and
-integration remain SN21–SN24 work, and the boundary stays closed until then.
+SN20 supplies the schemas (normal3 kinds 40–53) and SN21 the codec and the
+separate typed graph check `VerifyTxnGraph`; integration remains SN22–SN24
+work, and the boundary stays closed until then.
 No runtime serving, working distributed filesystem, guest API or 9p trust decision
 is supplied here.
 
@@ -619,7 +620,8 @@ of the required semantics. See [Volumes](Volumes.md), [Durability](Durability.md
 
 ## Byte schemas and phase rules (SN20 addendum)
 
-Status: specification, task SN20 (`c15`), 2026-12-13. **Unimplemented.** Each
+Status: specification, task SN20 (`c15`), 2026-12-13. The codec and
+`VerifyTxnGraph` are implemented (SN21, `d15`); the rest is unimplemented. Each
 choice here is *decided 2026-12-13 under the owner's delegation; the owner may
 override.* The byte layouts are normal3 kinds 40–53 in
 [Normal format](Normal-format.md#transaction-kinds-40-to-54-sn20-addendum). The
