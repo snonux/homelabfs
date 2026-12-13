@@ -41,6 +41,8 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **SN14 (task 615, 2026-12-13, pre-zq3, spec only):** `docs/spec/Preferred-owner.md` names placement D9 (policy) and D10 (handoff acceptance), pins dedup/credit numbers, a 5 s bucket clock tolerance and verified continuous counters, and defines the control-root attempt record; `Normal-format.md` specifies record kinds 20–21 (placement manifest, owned acceptance) and control kinds 20–22 (summary, transfer request/chunk); no code, no TLA delta.
 - **SN20 (2026-12-13):** spec only, unimplemented. Transaction byte layouts are normal3 kinds 40–53 (54 reserved for anchor retirement, which stays fail-closed), with phase rules and a TLA mapping in `docs/spec/Transactions.md`, public 1.1 cross-volume claims, and a new all-origin engine package; legacy `internal/transactions` is unchanged.
 
+- **SN26 (2026-12-13, pre-zq3, spec only, owner decisions pending):** `docs/spec/CSI.md` drafts all-origin CSI publication (roles, access modes with RWX independent of the preferred owner, colocated-host ServingReady, generation-scoped publish/unpublish, P2 multi-volume pods, RWO moves via cooperative release or SN18 fence, host API mTLS scope, K01–K05 handling) with defaults D1–D5 decided under delegation; `Kubernetes-and-migration.md` no longer moves ownership on publication.
+
 **Implemented and under test**
 
 - **Fence artefact formats (SN18, 2026-12-13, pre-zq3)**: `native-vm-stop-v1` UUID, form-1/form-2 request and attestation bytes, allowlist and broker store pinned in Takeover.md; `internal/fencebroker/codec` adds golden-vector codecs and a fail-closed Ed25519 `fence.Verifier` (no broker or lab use yet).

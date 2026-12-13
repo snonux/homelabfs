@@ -6,19 +6,19 @@ Canary persistent-volume placement and the selected f3s guest access path. The f
 
 ## Kubernetes persistent volumes
 
-The validation use case is disposable Kubernetes test pods mounting dedicated canary persistent volumes on one worker, then being recreated on another worker after failure. Map each independent HomelabFS volume to a managed workload directory and replication group. Multiple volumes may be active on different workers simultaneously. Several pods on the same worker may share a volume when the application permits it; cross-worker access requires an explicit policy beyond the baseline.
+The validation use case is disposable Kubernetes test pods mounting dedicated canary persistent volumes on one worker, then being recreated on another worker after failure. Map each independent HomelabFS volume to a managed workload directory and replication group. HomelabFS is all-origin: every admitted host may serve every volume once it is ServingReady, so a volume may be used from different workers simultaneously. Several pods on the same worker share one staged guest mount and its lock domain. Which CSI access modes are offered, including writers on several workers (RWX) independent of the preferred owner, is defined in the [CSI spec](spec/CSI.md#access-modes).
 
-In f3s, worker r0 is colocated with storage host f0, r1 with f1, and r2 with f2. A pod scheduled on r1 must use the HomelabFS copy on f1 through bhyve virtio-9p and the Rocky kernel 9p client. Volume ownership follows placement dynamically; this does not require permanent node pinning.
+In f3s, worker r0 is colocated with storage host f0, r1 with f1, and r2 with f2. A pod scheduled on r1 must use the HomelabFS copy on f1 through bhyve virtio-9p and the Rocky kernel 9p client. Publication never moves ownership: f1 originates the pod's operations itself, and the preferred owner A is only a locality choice ([Preferred owner](spec/Preferred-owner.md)). No permanent node pinning is required.
 
 Desired recovery flow:
 
-1. Kubernetes recreates the failed workload on a surviving worker. Prefer the current synchronous replica when feasible to minimize catch-up, but coordinate placement with storage readiness.
-2. The volume integration requests ownership for the destination's colocated storage daemon. Do not expose a writable mount merely because the old pod was deleted from the API: it may still be running on a partitioned worker.
-3. HomelabFS fences the old serving authority, recovers and applies the authoritative prefix, and establishes a synchronous partner for subsequent writes.
-4. Only then does volume publication complete and the replacement pod gain access to the same volume identity and contents at its normal mount path.
-5. A returning former primary rejoins as a replica and catches up from the current owner without reclaiming the workload.
+1. Kubernetes recreates the failed workload on a surviving worker. No placement constraint follows from storage ownership.
+2. The CSI node service asks only the destination's colocated host whether every required view is ServingReady for the exact closure authority and incarnation. It does not request ownership. If a storage transition is in progress (for example the failed worker's host was the preferred owner A or its partner), HomelabFS runs its own fenced recovery; publication simply waits for ServingReady.
+3. For a single-writer (RWO) volume, the old publication must end positively first: a cooperative release confirmed by the old host, or an attested fence of the old guest. Pod deletion from the API is not evidence: the old pod may still run on a partitioned worker. On the shared f3s hosts no guest fence mechanism is approved, so a partitioned RWO move stays blocked.
+4. Only then does publication complete, generation-scoped and idempotent, and the replacement pod gain access to the same volume identity and contents at its normal mount path.
+5. A returning former owner rejoins RECOVERING and catches up without reclaiming the workload or preferred ownership.
 
-Recommended integration target: a CSI driver coordinating volume publication with the HomelabFS daemons. The CSI node component would run in the Linux worker, while data stays on its colocated FreeBSD host. The guest filesystem transport is virtio-9p. CSI controller/node responsibilities, volume access mode, and scheduler coordination remain to be designed; the node component publishes the appropriate 9p-backed volume only after storage readiness. Existing hostPath-backed PVs alone do not provide this ownership handoff or fencing.
+Recommended integration target: a CSI driver coordinating volume publication with the HomelabFS daemons. The [CSI spec](spec/CSI.md) (draft, owner decisions pending) defines the controller and node roles, access modes, the colocated-host publication API, generation-scoped publish/unpublish, multi-volume pods and K01–K05 restart handling. The node component runs in the Linux worker, while data stays on its colocated FreeBSD host; the guest filesystem transport is virtio-9p. Existing hostPath-backed PVs alone provide neither readiness gating nor fencing.
 
 Failover means automatic workload restart with the same persistent data, not migration of a running process, its memory, or its open file descriptors. Kubernetes detection/rescheduling, storage recovery, and application startup all contribute to interruption.
 
