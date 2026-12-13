@@ -24,6 +24,16 @@ func (b *Broker) guardIncident(vm record.UUID) error {
 	return nil
 }
 
+// guardPresent refuses with ErrIncident when the VM's tombstone is absent
+// but a stored operation on it already passed the guard step.
+func (b *Broker) guardPresent(vm record.UUID) error {
+	_, _, ok, err := b.loadGuard(vm)
+	if err != nil || ok {
+		return err
+	}
+	return b.guardIncident(vm)
+}
+
 // CheckLaunch is the launcher guard every launch path of an enrolled VM
 // calls under the inhibition lock. A VM with a tombstone may start only its
 // explicitly authorized recovery launch; revoked launches never start again.

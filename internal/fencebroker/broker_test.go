@@ -498,3 +498,173 @@ func closeSet(t *testing.T, r *rig) (*fence.Closer, *fence.ServingGate) {
 	}
 	return closer, gate
 }
+
+var (
+	launch1  = codec.NodeLaunch{Node: uid(0x20), Incarnation: uid(0x6f), Launch: uid(0x6e)}
+	recovery = record.Artifact{Kind: 6, ID: uid(0x78), Length: 64, SHA256: hashOf(0x67)}
+)
+
+func requestFor(t testing.TB, l codec.NodeLaunch, nonce byte) []byte {
+	q := request(t, 0, nonce)
+	q.Target.Launch = l
+	return encode(t, q)
+}
+
+func lastEvent(t testing.TB, r *rig) AuditEvent {
+	t.Helper()
+	ev := r.audit()
+	return ev[len(ev)-1]
+}
+
+// Review round 1: a tombstone missing for a VM with a guarded operation is a
+// manual incident, never a fresh guard.
+func TestMissingGuardAfterUnknownIsIncident(t *testing.T) {
+	r := newRig(t)
+	r.exec.exitAfter = -1
+	res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5a)))
+	if err != nil || res.Outcome != Unknown {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	r.store.Delete(guardPath(uid(0x10)))
+	stops := r.exec.stopCalls
+	if _, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5b))); !errors.Is(err, ErrIncident) {
+		t.Fatalf("fresh request after a lost guard: %v", err)
+	}
+	if r.exec.stopCalls != stops || lastEvent(t, r) != EventIncident {
+		t.Fatalf("stops %d, audit %v", r.exec.stopCalls, r.audit())
+	}
+	if _, err := r.store.Get(guardPath(uid(0x10))); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a fresh tombstone was written: %v", err)
+	}
+}
+
+func TestMissingGuardAfterCompletedKeepsRevocation(t *testing.T) {
+	r := newRig(t)
+	mustComplete(t, r, encode(t, request(t, 0, 0x5a)))
+	r.store.Delete(guardPath(uid(0x10)))
+	if _, err := r.b.Submit(t.Context(), requestFor(t, launch1, 0x5b)); !errors.Is(err, ErrIncident) {
+		t.Fatalf("request for a new launch after a lost guard: %v", err)
+	}
+	if lastEvent(t, r) != EventIncident {
+		t.Fatalf("audit %v", r.audit())
+	}
+	if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), oldLaunch(0), recovery); !errors.Is(err, ErrIncident) {
+		t.Fatalf("revoked launch authorized after a lost guard: %v", err)
+	}
+}
+
+func TestCollateralViewsAndVolumeRoles(t *testing.T) {
+	cases := map[string][]Role{
+		"view not enumerated":           collateral()[:4],
+		"predecessor volume as a mount": append([]Role{{Kind: RoleMount, Subject: uid(0x01)}}, collateral()[1:]...),
+	}
+	for name, roles := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			cfg := r.config()
+			cfg.Plans[0].Targets[0].Collateral = roles
+			r.exec.inventory = roles
+			b, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.b = b
+			if _, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5a))); !errors.Is(err, ErrCollateral) {
+				t.Fatalf("err %v", err)
+			}
+			assertUntouched(t, r)
+		})
+	}
+}
+
+// A tombstone revision that moved under an open operation is an incident.
+func TestGuardRevisionDriftIsIncident(t *testing.T) {
+	r := newRig(t)
+	raw := encode(t, request(t, 0, 0x5a))
+	r.store.CrashAfter(5)
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCrashed) {
+		t.Fatal(err)
+	}
+	r.restart()
+	g, _ := r.store.Get(guardPath(uid(0x10)))
+	tomb, err := decodeTombstone(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tomb.Revision++
+	g, _ = encodeTombstone(tomb)
+	_ = r.store.Put(guardPath(uid(0x10)), g)
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrIncident) {
+		t.Fatalf("revision drift: %v", err)
+	}
+	if r.exec.stopCalls != 0 || lastEvent(t, r) != EventIncident {
+		t.Fatalf("stops %d audit %v", r.exec.stopCalls, r.audit())
+	}
+}
+
+// A later stop of the authorized recovery launch revokes it and clears the
+// grant.
+func TestStopOfRecoveryLaunchClearsGrant(t *testing.T) {
+	r := newRig(t)
+	mustComplete(t, r, encode(t, request(t, 0, 0x5a)))
+	if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), launch1, recovery); err != nil {
+		t.Fatal(err)
+	}
+	r.exec.vms = map[record.UUID]*vmState{}
+	mustComplete(t, r, requestFor(t, launch1, 0x5b))
+	if err := r.b.CheckLaunch(uid(0x10), launch1); !errors.Is(err, ErrInhibited) {
+		t.Fatalf("stopped recovery launch still allowed: %v", err)
+	}
+	g, _ := r.store.Get(guardPath(uid(0x10)))
+	if tomb, err := decodeTombstone(g); err != nil || tomb.Recovery != nil || len(tomb.Revoked) != 2 {
+		t.Fatalf("tombstone %+v %v", tomb, err)
+	}
+}
+
+// A stored request is re-bound on resume: a plan change across a restart
+// refuses it.
+func TestResumeRebindsStoredRequest(t *testing.T) {
+	r := newRig(t)
+	raw := encode(t, request(t, 0, 0x5a))
+	r.store.CrashAfter(3)
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCrashed) {
+		t.Fatal(err)
+	}
+	r.store.Restart()
+	cfg := r.config()
+	cfg.Plans[0].Recovery = uid(0xe3)
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.b = b
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrBinding) {
+		t.Fatalf("resume under a changed plan: %v", err)
+	}
+	if r.exec.stopCalls != 0 {
+		t.Fatalf("stopped under a changed plan")
+	}
+}
+
+// The guard step itself refuses to recreate a lost tombstone when an
+// accepted operation resumes on a VM with a guarded predecessor.
+func TestGuardStepRefusesLostTombstone(t *testing.T) {
+	r := newRig(t)
+	r.exec.exitAfter = -1
+	if res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 0x5a))); err != nil || res.Outcome != Unknown {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	raw := encode(t, request(t, 0, 0x5b))
+	r.store.CrashAfter(3) // request, state and audit of the new operation
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCrashed) {
+		t.Fatal(err)
+	}
+	r.restart()
+	r.store.Delete(guardPath(uid(0x10)))
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrIncident) {
+		t.Fatalf("resume after a lost guard: %v", err)
+	}
+	if lastEvent(t, r) != EventIncident {
+		t.Fatalf("audit %v", r.audit())
+	}
+}

@@ -151,7 +151,11 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 	}
 	req, err := b.admit(ctx, raw, d)
 	if err != nil {
-		return Result{}, errors.Join(err, b.audit(EventRefused, d, req.Target.VM, 0, err.Error()))
+		ev := EventRefused
+		if errors.Is(err, ErrIncident) {
+			ev = EventIncident
+		}
+		return Result{}, errors.Join(err, b.audit(ev, d, req.Target.VM, 0, err.Error()))
 	}
 	if err := b.cfg.Store.Put(requestPath(d), raw); err != nil {
 		return Result{}, err
@@ -182,7 +186,10 @@ func (b *Broker) admit(ctx context.Context, raw []byte, d record.Hash) (codec.Re
 	if err := b.cfg.Authorizer.Authorize(ctx, req); err != nil {
 		return req, fmt.Errorf("%w: authorization: %v", ErrBinding, err)
 	}
-	return req, b.checkConflicts(req, d)
+	if err := b.checkConflicts(req, d); err != nil {
+		return req, err
+	}
+	return req, b.guardPresent(req.Target.VM)
 }
 
 // bind checks the request against the policy, the allowlist and one

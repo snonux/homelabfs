@@ -127,7 +127,10 @@ type Observation struct {
 }
 
 // Executor performs the host actions. The real SSH/ACPI executor is W9;
-// tests use a fake.
+// tests use a fake. Every method must return by Call.Deadline (10 s RPC
+// bound, capped by the total budget): the broker discards a later reply as
+// lost but cannot interrupt a call, and it holds the inhibition lock while
+// a call runs, so an executor that blocks stalls Submit and CheckLaunch.
 type Executor interface {
 	// Stop sends the graceful ACPI stop to the exact launch.
 	Stop(context.Context, Call) error

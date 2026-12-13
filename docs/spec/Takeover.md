@@ -3680,7 +3680,7 @@ root-owned with mode 0700:
 | `key/attest.ed25519` | attestation private key, mode 0400; never copied to guests or replicas |
 | `ops/<request sha256 hex>/request.bin` | exact accepted request; an identical request resumes, a different request for the same target with an open operation is refused |
 | `ops/<request sha256 hex>/state` | operation step and attempt count |
-| `guard/<vm uuid>` | restart-inhibition tombstone; its SHA-256 and revision are the attested GuardBinding |
+| `guard/<vm hex>` | restart-inhibition tombstone (VM UUID as 32 lowercase hex digits); its SHA-256 and revision are the attested GuardBinding |
 | `attest/<sha256 hex>.bin` | exact signed attestations |
 | `ordinal` | monotonic action ordinal |
 
@@ -3724,8 +3724,16 @@ continuity, process reaped, no domain and no replacement is positive; anything
 else ends UNKNOWN at the deadline with no attestation and the tombstone kept.
 An UNKNOWN operation is terminal: resubmitting it answers UNKNOWN, and a fresh
 request (new nonce) for the same launch starts a new bounded action under the
-same tombstone. Ed25519 is deterministic, so re-signing at OBSERVED after a
+same tombstone. That new request needs a new controller authorization and counts
+as a new action with its own 120 s window and three attempts; the policy's "at
+most three transport attempts inside the same overall action window" therefore
+bounds one request, not the target. The owner may instead require UNKNOWN to
+block the launch until manual review. Ed25519 is deterministic, so re-signing at OBSERVED after a
 restart produces the same bytes; at most one attestation exists per operation.
+An ordinal allocated at OBSERVED whose state write was lost to a crash is
+skipped on resume, so ordinals are strictly increasing but may have gaps.
+Executor calls must return by their deadline: the broker discards late replies
+but cannot interrupt a call while it holds the inhibition lock.
 
 **Record frame.** Every broker record is
 `magic:bytes[8] || version:u16 (=1) || payload_length:u32 || payload ||
@@ -3761,7 +3769,10 @@ A recovery launch is authorized separately, only with no open operation and only
 for a fresh incarnation and launch UUID. It increments the revision, so
 attestations bound to the earlier revision stop verifying; the run records its
 close before any rejoin. A missing or corrupt tombstone for a VM with a guarded
-operation is a manual incident.
+operation is a manual incident: admission and the guard step refuse with an
+incident audit record instead of writing a fresh tombstone. The policy's
+external evidence copy of the tombstone is W9 work; this machine keeps only the
+host-local store copy.
 
 ### Profiles and reserved decisions
 

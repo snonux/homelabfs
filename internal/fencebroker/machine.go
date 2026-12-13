@@ -82,6 +82,9 @@ func (b *Broker) guard(req codec.Request, st opState) (opState, error) {
 		return st, err
 	}
 	if !ok {
+		if err := b.guardIncident(vm); err != nil {
+			return st, errors.Join(err, b.audit(EventIncident, st.Request, vm, 0, err.Error()))
+		}
 		t = tombstone{Guard: guardID(vm), VM: vm}
 	}
 	if !t.revokes(launch) {
