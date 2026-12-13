@@ -26,7 +26,7 @@ version-level rules E2 must obey when EM01 lands.
 "Refusal" is what a reader does with any other version. Every refusal below
 preserves the bytes: no reader rewrites, formats, skips, truncates or deletes
 state it cannot read ([Journal-format](Journal-format.md) l.143–148,
-[Emergency-format](Emergency-format.md) l.878–881).
+[Emergency-format](Emergency-format.md) l.891–894).
 
 | # | Surface | Defined at | Reader | Accepts | Refusal |
 |---|---|---|---|---|---|
@@ -42,15 +42,15 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S10 | Transport envelope and greeting 1.0 (`HFST` protocol 1.0, HELLO journal 1.0) | Transport l.57–67, l.103–114; code `transport/handshake.go:43–64` | `transport.Endpoint` | protocol 1.0, journal 1.0 exactly | Connection fails before a session exists (Transport l.57–59; `handshake.go:57`) |
 | S11 | Normal3 capability `HFSNCAP` (features 1 or 3) | Normal-format l.368–377; Transport l.193–197 | `transport` normal codec, `Negotiator` (`endpoint.go:32–40, 385–417`) | features 1 for the typed-frame seam, exactly 3 for tag 22 and the runtime HELLO | Any other value fails before stream traffic (Transport l.196) |
 | S12 | Normal3 runtime HELLO (`HFST` protocol 3.0, 72-byte body, tag 22 CONTROL) | Transport l.187–207 | `transport` normal codec (no Endpoint sends it yet, l.13–14) | protocol 3.0, journal 3.0, `HFSNCAP` features 3 | 1.0 envelope with tag 22 rejected (l.191); 1.0 HELLO decoder rejects journal 3.0 (l.203–204) |
-| S13 | E2 Hello (`HFSWIRE2` 2.0, feature 1 `emergency-2`) | Emergency-format l.13–18, l.798–803 | none yet (EM08) | — (reserved) | Peer without exact match gets status 5 unsupported version (l.814); a v1 peer never receives a v2 unit (l.803–804) |
-| S14 | Store marker `format.json` (`HOMELABFS-STORE`) | Backing-store l.173–176 (major 1, minor 0); E2 major 2 at Emergency-format l.853–860 | `storage.Open` (`storage/format.go:85–98`) | exactly major 1, minor 0, matching role, volume and root | `fsapi.Invalid` mismatching marker; a v1 reader rejects major 2 before payloads (Emergency-format l.860) |
+| S13 | E2 Hello (`HFSWIRE2` 2.0, feature 1 `emergency-2`) | Emergency-format l.13–18, l.811–816 | none yet (EM08) | — (reserved) | Peer without exact match gets status 5 unsupported version (l.827); a v1 peer never receives a v2 unit (l.816–817) |
+| S14 | Store marker `format.json` (`HOMELABFS-STORE`) | Backing-store l.173–176 (major 1, minor 0); E2 major 2 at Emergency-format l.866–873 | `storage.Open` (`storage/format.go:85–98`) | exactly major 1, minor 0, matching role, volume and root | `fsapi.Invalid` mismatching marker; a v1 reader rejects major 2 before payloads (Emergency-format l.873) |
 | S15 | Object identity `identity.json` (`HOMELABFS-OBJECT`) and allocation (`HOMELABFS-ALLOCATION`) | Backing-store l.177–178; Storage-implementation l.97–98 | `internal/storage` | major 1 | Conflicting descriptors are corruption, preserved (Backing-store l.179–180) |
-| S16 | Catalog (`HOMELABFS-CATALOG`) | Storage-implementation l.148–154; E2 major 2 at Emergency-format l.857–859 | `storage.DecodeImage` | major/minor 1/0 | Unsupported version rejected (Storage-implementation l.152) |
+| S16 | Catalog (`HOMELABFS-CATALOG`) | Storage-implementation l.148–154; E2 major 2 at Emergency-format l.870–872 | `storage.DecodeImage` | major/minor 1/0 | Unsupported version rejected (Storage-implementation l.152) |
 | S17 | Storage local checkpoint `manifest.json` (`HOMELABFS-MANIFEST`) | Storage-implementation l.123–137; code `storage/publication.go:147, 406` | `storage.ReadCurrent` | major/minor 1/0 | Validation error; old checkpoints kept (l.135–136) |
 | S18 | Storage `CURRENT` (`HOMELABFS-CURRENT`) | Storage-implementation l.127–133; code `storage/publication.go:269, 304` | `storage.ReadCurrent` | major 1 | Validation error, pointer not replaced |
 | S19 | Checkpoint-root `manifest-<uuid>.json`, `baseline-<uuid>.hfb`, `CURRENT` | Checkpoints l.860–875; code `checkpoint/checkpoint.go:296, 365` | `internal/checkpoint` | version 1 | Corrupted CURRENT, manifest or baseline blocks reclamation (Checkpoints l.944–945) |
-| S20 | E2 checkpoint `manifest.hfs` (kind 10) and `HFS2PTR` CURRENT / control pointer | Emergency-format l.861–870 | none yet | — (reserved) | Snapshot/archive tools never decode an old JSON manifest by guessing (l.869–870) |
-| S21 | E2 migration record (kind 20) and publication vector | Emergency-format l.871–876 | none yet | — (reserved) | Partial fan-out keeps both units gated (l.875–876) |
+| S20 | E2 checkpoint `manifest.hfs` (kind 10) and `HFS2PTR` CURRENT / control pointer | Emergency-format l.874–883 | none yet | — (reserved) | Snapshot/archive tools never decode an old JSON manifest by guessing (l.882–883) |
+| S21 | E2 migration record (kind 20) and publication vector | Emergency-format l.884–889 | none yet | — (reserved) | Partial fan-out keeps both units gated (l.888–889) |
 | S22 | Admin protocol 1 (JSON `version`) | Administration l.54–59 | `internal/admin` server | version 1 | Request refused (l.57–59) |
 | S23 | Admin normal observation `version:3` | Normal-format l.390–394; Administration l.12 | codec only | 3 | Not emitted or accepted by the admin 1.0 server (Administration l.12) |
 | S24 | Coordination `Policy` format 1 | Coordination l.63–69; code `coord/policy.go:13` | `coord` client | format 1 | `unsupported policy format`; malformed stored fields fail closed (l.68–69) |
@@ -71,7 +71,9 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
 1. **One listener, one Endpoint.** A node keeps one exact-address listener per
    admitted replication address (Transport l.26–33). No family gets its own
    listener or port. Checks run in this order for every family:
-   (a) before any version field is read: the exact numeric address against
+   (a) before any version field is read, except the envelope's protocol
+   major and minor, which may be read first to select the family: the
+   exact numeric address against
    the claimed node (Transport l.26–36), the `HFST` envelope's mandatory
    node, incarnation, connection and correlation identities (Transport
    l.71–76, l.86–91) and the incarnation pin (l.44–46); the `HFST` header
@@ -82,8 +84,15 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    rejects the journal version before it reads the revision
    (`handshake.go:56–61`); the normal3 HELLO carries both in its leading
    48-byte layout (Transport l.200–203). The `HFSWIRE2` Hello has a cluster
-   field but no registry revision (Emergency-format l.798–801), so E2
+   field but no registry revision (Emergency-format l.811–814), so E2
    carries both as rule 2 states.
+   This order is a change from today's 1.0 Endpoint, whose `Decode` checks
+   the protocol major and minor (`codec.go:92`) before `checkHello` runs the
+   address, identity and pin checks (`session.go:35`, `session.go:132–154`).
+   The order matters for classification: a peer at a wrong address that
+   sends protocol 9 is recorded as an address refusal under this rule, but
+   as an unsupported version today. EW2 makes the reorder in the live
+   Endpoint.
 2. **The dialer's first HELLO selects the family.** The `HFST` envelope's
    protocol major on the dialer's first HELLO (Transport l.65) picks exactly
    one family for the whole connection: 1 selects the 1.0 greeting (S10), 3
@@ -91,14 +100,15 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    an `HFST` protocol 2.0 control-class frame whose body is the 48-byte HELLO
    layout of Transport l.103–114 with journal major 2 and minor 0 (registry
    revision, limits, cluster UUID), followed by the exact `HFSWIRE2` Hello
-   bytes (Emergency-format l.798–801). This mirrors the normal3 runtime HELLO
+   bytes (Emergency-format l.811–814). This mirrors the normal3 runtime HELLO
    (48-byte layout followed by the `HFSNCAP` descriptor, Transport
-   l.200–203). The Hello's `cluster` must equal the layout's cluster UUID,
-   and its `maximum_message` must not exceed the layout's message limit; a
-   mismatch refuses the HELLO. Each later E2 message (`length || kind ||
-   reserved || body`, l.805–806) is the body of an `HFST` 2.0 frame. The E2
+   l.200–203). The Hello's `cluster` must equal the layout's cluster UUID; a
+   mismatch refuses the HELLO. As for normal3 (Transport l.203), the limits
+   must admit this variable-length E2 HELLO: 144 header bytes, the 48-byte
+   layout and the whole `HFSWIRE2` Hello. Each later E2 message (`length ||
+   kind || reserved || body`, l.818–819) is the body of an `HFST` 2.0 frame. The E2
    bytes stay byte-exact; the envelope only carries them under the
-   authenticated transport, as l.801–802 require. EM08 owns the codec.
+   authenticated transport, as l.814–815 require. EM08 owns the codec.
    *Options considered:* (i) the 48-byte prefix above (chosen: one decoder
    shape for all three families, and revision, limits and cluster are
    compared by the same code); (ii) a revision-only prefix (smaller, but a
@@ -106,12 +116,40 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    carrier to EM01/EM08 (keeps the E2 revision check without a mechanism,
    which round 1 of review rejected). EM01 may still change the Hello
    contents when it composes E2 with normal3; the prefix rule stays.
+
+   *E2 message cap.* The two size fields measure different things. The
+   layout's message limit (body offset 12, Transport l.110) caps the whole
+   `HFST` frame including its 144-byte header (Transport l.63, l.93–94).
+   The Hello's `maximum_message` (1..8,388,608, Emergency-format l.814)
+   caps an E2 message's `length`, which counts kind, reserved and body but
+   not its own 4 bytes (l.819). An E2 message of `length` L therefore needs
+   an `HFST` frame of L + 148 bytes. So:
+   - a Hello whose `maximum_message` + 148 exceeds its own layout's message
+     limit is refused (the sender's own figures are inconsistent);
+   - after HELLO_OK, where the acceptor lowers the limits componentwise
+     (Transport l.118), the effective E2 cap of the session is
+     E = min(dialer `maximum_message`, acceptor `maximum_message`,
+     negotiated message limit − 148). If E < 1 the session is refused;
+   - neither side sends an E2 message whose `length` exceeds E, and a
+     received E2 message above E closes the session as a protocol error
+     (it is never split, since E2 defines no fragmentation, l.832).
+   Example: both layouts at 8,388,608 and both Hellos at 8,388,608 are
+   refused by the first check, because a maximum-size message would need an
+   8,388,756-byte frame. Layouts at 8,388,756 (below the 16 MiB absolute
+   cap, Transport l.94) with Hellos at 8,388,608 pass, and E = 8,388,608.
+   *Options considered:* (i) the local check plus the post-HELLO_OK cap
+   (chosen: the local check catches a misconfigured sender at its own HELLO,
+   and the cap covers the componentwise lowering, which no per-Hello check
+   can see); (ii) only the post-HELLO_OK cap (works, but a peer may then
+   advertise a `maximum_message` it could never carry); (iii) redefine
+   `maximum_message` as the frame size (changes the E2 byte meaning, which
+   this document may not do).
 3. **Exact match, never highest-common.** The acceptor answers only in the
    family it was asked for, and only when its own descriptor for that family
    matches exactly: the 1.0 greeting compares journal major/minor
    (`handshake.go:55–58`), normal3 compares the whole 24-byte `HFSNCAP`
    (Normal-format l.368–373), E2 compares major, minor and features
-   (Emergency-format l.801). No minor or feature is dropped to make two
+   (Emergency-format l.814). No minor or feature is dropped to make two
    peers agree.
 4. **No fallback, no retry downward.** A refused HELLO closes the connection
    with no session. No pre-session message carries a reason: Transport
@@ -119,7 +157,8 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    change the 1.0 wire and its goldens. So only the side that read the
    offending version classifies it: the acceptor classifies a dialer's HELLO
    as `UNSUPPORTED_VERSION` with the found version; the dialer classifies
-   the acceptor's HELLO_OK the same way when the dialer rejects it. A dialer
+   the acceptor's HELLO (or HELLO_OK) the same way when the dialer rejects
+   it; the acceptor's HELLO carries its versions (Transport l.116–117). A dialer
    whose connection the acceptor closed sees only `REFUSED` (no session,
    cause unknown), which it cannot tell apart from an address, registry,
    identity or network failure. In both cases the dialer does not redial in
@@ -129,13 +168,13 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    reason, but changes the 1.0 and normal3 handshakes and tells a
    peer whose registry revision is not yet checked which versions the
    acceptor reads). E2 may
-   still return status code 5 (Emergency-format l.814) once its session
+   still return status code 5 (Emergency-format l.827) once its session
    exists; that is a post-HELLO status, not a handshake refusal. The caller picks the family from
    the recorded version of the unit the session serves (its installed
    authority and the inventory below), never by trial dialing.
 5. **No in-place change.** A session never changes family or capability after
    its HELLO. A recovery-only E2 session never becomes a normal session
-   (Emergency-format l.804–805); a 1.0 session never upgrades to 3.0.
+   (Emergency-format l.817–818); a 1.0 session never upgrades to 3.0.
    Changing family means a new connection and a new session UUID.
 6. **One family per unit per peer pair.** For one recovery unit, every
    session between two peers uses that unit's family. A node that serves an untouched
@@ -154,12 +193,12 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
   traffic other than manifests, READY and historical forwarding needs both
   READYs on the current session (Transport l.233–235). In E2 the Hello's
   `control` and `grant` refs are authorized before any recovery transfer
-  (Emergency-format l.801–803), and readiness is role-limited:
-  `RecoveryReady` never implies `ServingReady` (l.831–833).
+  (Emergency-format l.814–816), and readiness is role-limited:
+  `RecoveryReady` never implies `ServingReady` (l.844–846).
 - Any session end clears the binding: disconnect, `Revoke` and registry
   replacement (Transport l.159–162) and `ExpectIncarnation` (l.47–49) close
   sessions, and the next session negotiates from nothing. A new incarnation never inherits a
-  negotiated capability or readiness (Emergency-format l.833–834).
+  negotiated capability or readiness (Emergency-format l.846–847).
 - The negotiated family must equal the family of the unit the session serves.
   A frame whose version differs from the session's family is a protocol
   error that closes the session; it is not decoded with another reader.
@@ -176,7 +215,7 @@ validator:
    newer decoder never supplies defaults to older bytes (Emergency-format
    l.17–18);
 2. binds the exact original bytes by length and SHA-256 in the target ref and
-   keeps the original creator identity (Emergency-format l.850–852; Emergency
+   keeps the original creator identity (Emergency-format l.863–865; Emergency
    l.502–503);
 3. never re-encodes, renumbers or rewrites the source bytes, and stores them
    unchanged (Journal-format l.8–10);
@@ -185,7 +224,7 @@ validator:
 
 | Source → target | Validator | Status |
 |---|---|---|
-| v1 → E2 | v1 frames as immutable NORMAL `RecordRef` (`FrameRefV1`) | Defined (Emergency-format l.55–80, l.850–852); unimplemented |
+| v1 → E2 | v1 frames as immutable NORMAL `RecordRef` (`FrameRefV1`) | Defined (Emergency-format l.55–80, l.863–865); unimplemented |
 | normal3 → E2 | normal3 ref, authority tag and cut inside E2 | **Reserved for EM01** (gaps G1, G3) |
 | v1 → normal3 | none | Refused: no silent legacy lift (Normal-format l.12–14) |
 | E2 → normal3, E2 → v1, normal3 → v1 | none | Refused: no downgrade (below) |
@@ -195,7 +234,7 @@ A pair without a validator is `UNSUPPORTED_VERSION`.
 ## Whole-unit upgrade
 
 The unit of upgrade is the whole recovery unit: its full dependency closure
-and every reader that can touch it. Emergency-format l.836–876 is the
+and every reader that can touch it. Emergency-format l.849–889 is the
 normative procedure for E2 (inventory, install on every reader, preserve the
 old unit, build the new unit in a new private destination, write the new
 markers and pointers, persist the migration vector, revalidate before any gate
@@ -209,21 +248,21 @@ opens); Emergency l.505–513 states the same requirement. This document adds:
 - Before a unit opens, its readers are inventoried by surface (the table
   above). Every reader that can touch the unit must accept the unit's version
   of every surface it reads, or be durably barred (Emergency-format
-  l.842–845). Codec capability alone is not a fence (l.845).
+  l.855–858). Codec capability alone is not a fence (l.858).
 - Rolling installation of newer binaries is allowed while every unit they
   touch stays at its old version and the new capability stays unpublished
-  (Emergency-format l.882–884). Installing a binary never upgrades a unit.
+  (Emergency-format l.895–897). Installing a binary never upgrades a unit.
 - Cold start checks every marker, pointer and migration vector before network
-  acceptance, client APIs or mount publication (Emergency-format l.823–829).
+  acceptance, client APIs or mount publication (Emergency-format l.836–842).
 
 ## Downgrade refusal
 
-There is no downgrade (Emergency-format l.878–879; Normal-format l.14). After a
+There is no downgrade (Emergency-format l.891–892; Normal-format l.14). After a
 unit is written in a newer version, an older reader reports
 `UNSUPPORTED_VERSION`, and a newer reader never writes the older version
 into that unit. Restoring an older binary over a newer unit leaves the unit
 closed. Rolling a unit back means restoring the preserved old unit from its
-separate destination (Emergency-format l.846–849), under its own approval; the
+separate destination (Emergency-format l.859–862), under its own approval; the
 newer unit is kept, not deleted.
 
 ## Foreign identity
@@ -240,7 +279,7 @@ preserved:
   l.73–76) and must match the stream it is read from;
 - the transport compares cluster UUID and registry revision on every
   connection (Transport l.35–37), and the E2 Hello carries `cluster`
-  (Emergency-format l.799).
+  (Emergency-format l.812).
 
 ## Refusal outcomes
 
@@ -255,11 +294,11 @@ Every reader and the EM09 inventory classify each surface as exactly one of:
 | `CORRUPT` | Unknown magic, bad checksum, malformed or torn bytes | Stop before replay, serving or acceptance |
 
 None of the three refusals rewrites, formats, skips, truncates, renames or
-deletes state (Emergency-format l.879–881; Integration-tests M03). The refusal
+deletes state (Emergency-format l.892–894; Integration-tests M03). The refusal
 names the surface, the path and the found version, so an operator can tell
 which upgrade is missing. On the wire, `UNSUPPORTED_VERSION` is the E2
-status code 5 (Emergency-format l.814) and the client-facing error of
-Emergency-format l.597. On a handshake it is recorded only by the side that
+status code 5 (Emergency-format l.827) and the client-facing error of
+Emergency-format l.610. On a handshake it is recorded only by the side that
 read the version (G7 rule 4); the other side sees a closed connection with
 no session and records `REFUSED`, which is a transport observation, not a
 fifth outcome.

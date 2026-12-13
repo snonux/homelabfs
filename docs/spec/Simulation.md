@@ -851,7 +851,7 @@ hashed with SHA-256 before the first step.
    (only N2 offers it). Every refusal closes the connection with no session.
    The side that read the unsupported version records `UNSUPPORTED_VERSION`
    with the found version: the acceptor for a dialer's HELLO, the dialer for
-   an acceptor's HELLO_OK it rejects. A dialer whose connection was closed
+   an acceptor's HELLO (or HELLO_OK) it rejects. A dialer whose connection was closed
    by the acceptor records only `REFUSED`. No dialer redials in another
    family, and no session changes family after its HELLO. The N1↔N2 normal3
    session is transport capability only: it negotiates here although U3 is
