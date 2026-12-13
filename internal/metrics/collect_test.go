@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/placement/count"
 	"git.buetow.org/homelabfs/internal/recovery"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/retention"
 )
 
 func TestExpositionGolden(t *testing.T) {
@@ -156,5 +159,92 @@ func TestCollectionIsDeterministic(t *testing.T) {
 	slices.Reverse(in.Retention.Report.Streams)
 	if got := mustExpose(t, in, &Drops{}, Config{}); string(got) != string(first) {
 		t.Fatal("input order changed the exposition")
+	}
+}
+
+// TestPlacementWindowConditions pins each completeness condition alone: the
+// base case is complete for A, and each mutation breaks exactly one rule.
+func TestPlacementWindowConditions(t *testing.T) {
+	a := nodeA.String()
+	cases := []struct {
+		name   string
+		mutate func(*PlacementSource)
+		ok     bool
+	}{
+		{"complete", func(*PlacementSource) {}, true},
+		{"round cause", func(p *PlacementSource) { p.Round.Causes[nodeA] = count.CauseClock }, false},
+		{"two summaries", func(p *PlacementSource) { p.Window = append(p.Window, summaryFrom(launchA, 1)) }, false},
+		{"no summary", func(p *PlacementSource) { p.Window = nil }, false},
+		{"incomplete continuity", func(p *PlacementSource) { p.Window[0].Continuity = count.Incomplete }, false},
+		{"continued", func(p *PlacementSource) { p.Window[0].Continuity = count.Continued }, true},
+		{"flagged bucket", func(p *PlacementSource) { p.Window[0].Buckets[0].Flags = count.FlagSaturated }, false},
+	}
+	for _, c := range cases {
+		in := fullInput()
+		c.mutate(in.Placement)
+		text := mustExpose(t, in, &Drops{}, Config{})
+		reqs := series(text, `homelabfs_placement_window_requests{origin="`+a+`"`)
+		comp := series(text, `homelabfs_placement_window_complete{origin="`+a+`"`)
+		want := " 0"
+		if c.ok {
+			want = " 1"
+		}
+		if len(comp) != 1 || !strings.HasSuffix(comp[0], want) {
+			t.Errorf("%s: complete = %v, want%s", c.name, comp, want)
+		}
+		if c.ok != (len(reqs) == 1) {
+			t.Errorf("%s: window requests = %v", c.name, reqs)
+		}
+	}
+}
+
+func TestOpenStreamWithoutRecordIsUnknown(t *testing.T) {
+	src := fullFrontier()
+	src.Open = append(src.Open, stream(nodeC, 0x74))
+	text := mustExpose(t, VolumeInput{Volume: volume, Frontier: src}, &Drops{}, Config{})
+	c := nodeC.String()
+	for _, f := range []string{"receipt", "durable"} {
+		if got := series(text, `homelabfs_frontier_known{frontier="`+f+`",origin="`+c+`"`); len(got) != 1 || !strings.HasSuffix(got[0], " 0") {
+			t.Errorf("%s known for an open stream without a record = %v, want 0", f, got)
+		}
+		if got := series(text, `homelabfs_frontier_sequence{frontier="`+f+`",origin="`+c+`"`); len(got) != 0 {
+			t.Errorf("%s sequence must be absent: %v", f, got)
+		}
+	}
+	if got := series(text, `homelabfs_frontier_gap_sequence{origin="`+c+`"`); len(got) != 0 {
+		t.Errorf("gap sequence must be absent: %v", got)
+	}
+}
+
+func TestRetentionUnknownsAreAbsent(t *testing.T) {
+	in := VolumeInput{Volume: volume, Retention: fullRetention()}
+	in.Retention.Input.Capacity = retention.Capacity{}
+	in.Retention.Input.Delivery.Survey = nil
+	text := mustExpose(t, in, &Drops{}, Config{})
+	if got := series(text, "homelabfs_journal_dataset_bytes"); len(got) != 0 {
+		t.Errorf("unknown capacity must be absent, got %v", got)
+	}
+	if got := series(text, "homelabfs_replica_survey_known{"); len(got) != 1 || !strings.HasSuffix(got[0], " 0") {
+		t.Errorf("survey_known without a survey = %v, want 0", got)
+	}
+}
+
+// TestUnknownLagStaysAbsentAfterFold folds a known and an UNKNOWN origin into
+// _overflow: the folded totals must stay absent, not be the known part.
+func TestUnknownLagStaysAbsentAfterFold(t *testing.T) {
+	src := fullRetention()
+	src.Report.Lag = []delivery.Lag{
+		{Replica: launchC, Stream: stream(nodeB, 0x72), FramesBehind: 3, State: delivery.StateBehind},
+		{Replica: launchC, Stream: stream(nodeC, 0x75), FramesBehind: 9, State: delivery.StateUnknown},
+	}
+	in := VolumeInput{Volume: volume, Origins: []record.UUID{nodeA, nodeB, nodeC}, Retention: src}
+	text := mustExpose(t, in, &Drops{}, Config{OriginCap: 1})
+	for _, f := range []string{"homelabfs_replica_lag_frames", "homelabfs_replica_lag_bytes"} {
+		if got := series(text, f+`{origin="_overflow"`); len(got) != 0 {
+			t.Errorf("%s: folded group with an UNKNOWN entry must be absent: %v", f, got)
+		}
+	}
+	if got := series(text, `homelabfs_replica_lag_streams{origin="_overflow",replica="`+nodeC.String()+`",state="unknown"`); len(got) != 1 {
+		t.Errorf("unknown count lost in the fold: %v", got)
 	}
 }

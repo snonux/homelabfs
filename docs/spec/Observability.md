@@ -222,7 +222,7 @@ exactly one closure, so per-volume values are its closure's row
 | `homelabfs_admin_state` | gauge 0/1 | `volume`, `admin_state` | One-hot of `Readiness.Admin`. |
 | `homelabfs_restart_phase` | gauge 0/1 | `volume`, `phase` | One-hot of `Status.Phase`. |
 | `homelabfs_restart_hold` | gauge 0/1 | `volume`, `hold` | One-hot of `Status.Hold`. |
-| `homelabfs_restart_phase_seconds` | gauge | `volume` | Time since the current phase or hold was entered (controller monotonic time). `recovery.Status` carries no entry time today; SN13/W1 must add it to the published snapshot, and the family is absent until then. |
+| `homelabfs_restart_phase_seconds` | gauge | `volume` | Time since the current phase or hold was entered (controller monotonic time). `recovery.Status` carries no entry time today; W1 must add it to the published snapshot (SN13 takes it as an optional input), and the family is absent until then. |
 | `homelabfs_operator_needed` | gauge 0/1 | `volume` | 1 exactly when the hold is `NEEDS_OPERATOR` or `QUARANTINED` (`Administration.md:172`). |
 
 `Readiness.WaitReason` is free text (`quarantined:<object>`, `report:<launch>`)
@@ -259,7 +259,7 @@ add matching additive admin fields when they wire the frontier. The names map
 | `homelabfs_frontier_gap_slots` | gauge | `volume`, `from`, `to` (pairs: `commit→visible`, `visible→installed`, `installed→checkpoint`) | Serial difference, emitted only when both cuts are known **and** share `OrderedSlot.Authority` and `Sequencer` (`normal_types.go:54-58`). Otherwise absent. |
 | `homelabfs_frontier_gap_sequence` | gauge | `volume`, `origin` | `receipt − durable` for the open stream: RAM-only frames at risk on this node. |
 | `homelabfs_authority_changes_total` | counter | `volume` | Times the node's verified (authority, sequencer) pair changed; serial gauges reset across it. |
-| `homelabfs_source_coverage_sequence` | gauge | `volume`, `origin` | Origin durable sources: from `NormalFrontier.Sources` (`SourceCoverage.Through`, `normal_types.go:151-157`), the minimum `Through` over that origin's covered streams. |
+| `homelabfs_source_coverage_sequence` | gauge | `volume`, `origin` | Origin durable sources: from `NormalFrontier.Sources` (`SourceCoverage.Through`, `normal_types.go:151-157`), the minimum `Through` over that origin's covered (stream, holder) entries, so the weakest holder of a stream bounds it (SN13 note). |
 | `homelabfs_source_coverage_streams` | gauge | `volume`, `origin` | Number of distinct `SourceCoverage` entries (stream, holder) for that origin. |
 | `homelabfs_source_acceptances` | gauge | `volume` | Count of retained memory acceptances (`NormalFrontier.Acceptances`). |
 
@@ -314,7 +314,7 @@ R12's D6–D9 (`Replication-protocol.md:741,862`), where D9 is the holder survey
 that `Journal-storage.md:113` cites. SN14 pins the placement D9/D10 in
 Preferred-owner.md.
 
-Source: the SN15 counters (`internal/placement/count`, not yet implemented),
+Source: the SN15 counters (`internal/placement/count`, merged; per-kind totals see the SN13 notes),
 under the counting rules of `Preferred-owner.md:16-62`: one unit per original
 daemon-visible request at first authenticated frontend admission; no count for
 replication, receipts, journal/apply/catch-up, control, recall/drain or
@@ -401,6 +401,21 @@ settle points the sections above left open; `internal/metrics` implements them.
   `homelabfs_replica_lag_bytes` are absent for a (replica, origin) group with
   any UNKNOWN entry (also after folding into `_overflow`); the
   `homelabfs_replica_lag_streams{state="unknown"}` count carries it.
+- **Source coverage.** Per (stream, holder) the highest `Through` over the
+  node's records counts; the origin's value is the minimum over those
+  entries, so with two holders of one stream the weaker holder bounds it
+  (conservative: coverage on every listed holder).
+- **Bridge faults.** `Merge` reports each rejection with a typed fault:
+  failed call, malformed text, bridge-owned family, HELP/TYPE conflict,
+  missing or foreign `volume`, a `node` label, or no `homelabfs_up` sample for
+  the socket's volume (an empty reply is rejected; every daemon reply carries
+  `homelabfs_up`).
+- **Reply bound.** The 1 MiB bound is measured on the JSON reply envelope
+  (`EncodeAdminReply`), not the bare text, since escaping makes the envelope
+  larger.
+- **Placement window input.** `PlacementSource.Window` must be exactly the
+  accepted summaries named by `Round.Summaries`; `count.Summary` carries no
+  frame hash, so the collector cannot re-check it (caller contract).
 - **Pins.** `homelabfs_retention_pins` reports a category only when it was
   surveyed (`retention.Input.Surveyed`, possibly 0) or holds pins; an
   unsurveyed empty category is unknown and absent.

@@ -7,7 +7,7 @@ import (
 // Exposition builds one volume's reply to the admin `metrics` operation: the
 // text exposition of every family its snapshot supports, every series
 // labelled with the volume, within the origin cap, the series budget and the
-// reply bound. It is pure: it reads only in, adds this scrape's dropped
+// reply bound (measured on the JSON reply envelope). It is pure: it reads only in, adds this scrape's dropped
 // series to drops, and fails without changing drops when even the
 // never-dropped health families exceed the reply bound.
 func Exposition(in VolumeInput, drops *Drops, cfg Config) ([]byte, error) {
@@ -86,14 +86,15 @@ func lastDroppable(fams []Family) int {
 }
 
 // encodeWithin encodes fams plus the dropped-series family and drops more
-// families until the text fits limit bytes.
+// families until the reply envelope (EncodeAdminReply), which is what the
+// 1 MiB bound applies to, fits limit bytes.
 func encodeWithin(volume string, fams []Family, limit int, d *Drops) ([]byte, error) {
 	for {
 		text, err := Encode(withDropped(volume, fams, *d))
 		if err != nil {
 			return nil, err
 		}
-		if len(text) <= limit {
+		if _, err := encodeAdminReply(text, limit); err == nil {
 			return text, nil
 		}
 		i := lastDroppable(fams)

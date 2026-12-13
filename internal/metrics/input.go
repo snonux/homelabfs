@@ -11,7 +11,7 @@ import (
 )
 
 // Bounds of one volume reply (Observability.md, "Host bound", "Series
-// budget", and the 1 MiB reply bound of the metrics operation).
+// budget", and the 1 MiB bound of the metrics operation's JSON reply).
 const (
 	DefaultOriginCap    = 16
 	DefaultSeriesBudget = 2048
@@ -153,9 +153,12 @@ var rejectNames = []string{"", "old_incarnation", "changed_manifest", "replayed"
 type Dedup struct{ Entries, Limit int }
 
 // PlacementSource is the SN15 placement state of the volume's closure.
-// Round is the last closed collection round and Window the accepted
-// summaries of that round's window (at most one per host; the sender launch
-// names the host). Incomplete and Rejected are cumulative counts.
+// Round is the last closed collection round. Window must hold exactly the
+// accepted summaries whose frame hashes are in Round.Summaries (the caller
+// keeps the decoded summaries it offered to the collector); the sender launch
+// names the host, and a host with more than one summary is incomplete.
+// count.Summary carries no frame hash, so Exposition cannot re-check this.
+// Incomplete and Rejected are cumulative counts.
 type PlacementSource struct {
 	Requests      []RequestTotal
 	Round         *count.Round

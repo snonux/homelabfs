@@ -21,9 +21,25 @@ type Reply struct {
 	Err        error
 }
 
-// Rejection names a reply that contributed no samples and why.
+// Fault classifies why the bridge rejected a reply.
+type Fault uint8
+
+// Reply faults, in the order the bridge checks them.
+const (
+	FaultCall         Fault = iota + 1 // the metrics call failed or missed its deadline
+	FaultMalformed                     // the exposition does not parse strictly
+	FaultBridgeFamily                  // a bridge-owned family appears in the reply
+	FaultHelpType                      // HELP or TYPE differs from the first accepted reply
+	FaultVolume                        // a sample lacks the socket's volume label
+	FaultNode                          // a sample carries a node label
+	FaultNoUp                          // no homelabfs_up sample for the socket's volume
+)
+
+// Rejection names a reply that contributed no samples, its fault and a
+// human-readable reason.
 type Rejection struct {
 	Volume record.UUID
+	Fault  Fault
 	Reason string
 }
 
@@ -33,8 +49,9 @@ func BridgeFileName(node record.UUID) string { return "homelabfs-" + node.String
 // Merge builds one node's textfile from the volume replies under the bridge
 // merge rules of Observability.md: each reply is parsed strictly; a reply is
 // rejected when it failed, does not parse, carries a bridge-owned family, a
-// sample without the socket's volume label or with a node label, or HELP/TYPE
-// text that differs from the first accepted reply's. Accepted samples get
+// sample without the socket's volume label or with a node label, HELP/TYPE
+// text that differs from the first accepted reply's, or no homelabfs_up
+// sample (every daemon reply carries one, so an empty reply is rejected). Accepted samples get
 // node=<node>, families are written once in catalog order, and the bridge adds
 // scrape_success per reply and its last-run timestamp. Replies are processed
 // in volume order, so the result does not depend on the order given.
@@ -53,8 +70,8 @@ func Merge(node record.UUID, replies []Reply, now time.Time) ([]byte, []Rejectio
 	var rejected []Rejection
 	for _, r := range sorted {
 		ok := true
-		if why := m.accept(r); why != "" {
-			rejected = append(rejected, Rejection{Volume: r.Volume, Reason: why})
+		if fault, why := m.accept(r); fault != 0 {
+			rejected = append(rejected, Rejection{Volume: r.Volume, Fault: fault, Reason: why})
 			ok = false
 		}
 		m.bridgeSample(famScrapeSuccess, boolValue(ok), Label{"volume", r.Volume.String()})
@@ -69,39 +86,51 @@ type merger struct {
 	fams map[string]*Family
 }
 
-// accept merges one reply or returns the reason it is rejected; a rejected
-// reply changes nothing.
-func (m *merger) accept(r Reply) string {
+// accept merges one reply or returns its fault; a rejected reply changes
+// nothing.
+func (m *merger) accept(r Reply) (Fault, string) {
 	if r.Err != nil {
-		return "call failed: " + r.Err.Error()
+		return FaultCall, "call failed: " + r.Err.Error()
 	}
 	fams, err := Parse(r.Exposition)
 	if err != nil {
-		return err.Error()
+		return FaultMalformed, err.Error()
 	}
-	vol := r.Volume.String()
-	for _, f := range fams {
-		if i, ok := catalogIndex[f.Name]; ok && catalog[i].bridge {
-			return "bridge-owned family " + f.Name
-		}
-		if old, ok := m.fams[f.Name]; ok && (old.Help != f.Help || old.Type != f.Type) {
-			return "HELP/TYPE of " + f.Name + " differs from an earlier reply"
-		}
-		for _, s := range f.Samples {
-			if v, ok := labelValue(s.Labels, "volume"); !ok || v != vol {
-				return fmt.Sprintf("%s sample without volume=%s", f.Name, vol)
-			}
-			if _, ok := labelValue(s.Labels, "node"); ok {
-				return f.Name + " sample carries a node label"
-			}
-		}
+	if fault, why := m.check(fams, r.Volume.String()); fault != 0 {
+		return fault, why
 	}
 	for _, f := range fams {
 		for _, s := range f.Samples {
 			m.sample(f, Sample{Labels: append(slices.Clone(s.Labels), Label{"node", m.node}), Value: s.Value})
 		}
 	}
-	return ""
+	return 0, ""
+}
+
+// check applies the merge rules to one parsed reply of volume vol.
+func (m *merger) check(fams []Family, vol string) (Fault, string) {
+	up := false
+	for _, f := range fams {
+		if i, ok := catalogIndex[f.Name]; ok && catalog[i].bridge {
+			return FaultBridgeFamily, "bridge-owned family " + f.Name
+		}
+		if old, ok := m.fams[f.Name]; ok && (old.Help != f.Help || old.Type != f.Type) {
+			return FaultHelpType, "HELP/TYPE of " + f.Name + " differs from an earlier reply"
+		}
+		for _, s := range f.Samples {
+			if v, ok := labelValue(s.Labels, "volume"); !ok || v != vol {
+				return FaultVolume, fmt.Sprintf("%s sample without volume=%s", f.Name, vol)
+			}
+			if _, ok := labelValue(s.Labels, "node"); ok {
+				return FaultNode, f.Name + " sample carries a node label"
+			}
+			up = up || f.Name == famUp
+		}
+	}
+	if !up {
+		return FaultNoUp, "no " + famUp + " sample for volume " + vol
+	}
+	return 0, ""
 }
 
 func (m *merger) sample(f Family, s Sample) {
@@ -144,6 +173,24 @@ func (m *merger) ordered() []Family {
 type AdminReply struct {
 	Version    int     `json:"version"`
 	Exposition *string `json:"exposition"`
+}
+
+// EncodeAdminReply wraps an exposition in the metrics reply envelope and
+// fails when the envelope exceeds MaxReplyBytes.
+func EncodeAdminReply(exposition []byte) ([]byte, error) {
+	return encodeAdminReply(exposition, MaxReplyBytes)
+}
+
+func encodeAdminReply(exposition []byte, limit int) ([]byte, error) {
+	text := string(exposition)
+	raw, err := json.Marshal(AdminReply{Version: 1, Exposition: &text})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > limit {
+		return nil, invalid("reply of %d bytes exceeds %d", len(raw), limit)
+	}
+	return raw, nil
 }
 
 // DecodeAdminReply strictly decodes one metrics reply: at most

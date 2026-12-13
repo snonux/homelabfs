@@ -137,3 +137,201 @@ tests:
             exp_annotations:
               summary: "Frontier installed of volume v1 is unknown while serving"
               description: "The cut is absent or belongs to another authority or sequencer."
+
+  # Remaining alerts (round-1 review): every alert name has a unit test,
+  # each with a near-miss series that must not fire.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_retention_oldest_age_seconds{origin="o1",volume="v1",node="n1"}'
+        values: '90000x20'
+      - series: 'homelabfs_retention_oldest_age_seconds{origin="o2",volume="v1",node="n1"}'
+        values: '10x20'
+      - series: 'homelabfs_replica_backlog_bytes{replica="r1",volume="v1",node="n1"}'
+        values: '2000000000x20'
+      - series: 'homelabfs_replica_backlog_bytes{replica="r2",volume="v1",node="n1"}'
+        values: '5x20'
+      - series: 'homelabfs_replica_lag_streams{state="unavailable",origin="o1",replica="r1",volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_replica_lag_causes{cause="checkpoint_blocked",origin="o1",replica="r1",volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_retention_pins{category="transfer",volume="v1",node="n1"}'
+        values: '1x400'
+      - series: 'homelabfs_retention_pins{category="snapshot",volume="v1",node="n1"}'
+        values: '0x400'
+      - series: 'homelabfs_admission_level{level="pause",volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_admission_level{level="throttle",volume="v1",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_admission_level{level="throttle",volume="v2",node="n1"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: HomelabFSRetentionOldestAge
+        exp_alerts:
+          - exp_labels: {severity: warn, origin: o1, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Oldest retained journal frame of origin o1 on volume v1 is older than 24h"
+              description: "Retention holds a prefix; homelabfs_retention_reasons and `homelabfs status` show which dependency keeps it."
+      - eval_time: 16m
+        alertname: HomelabFSReplicaBacklog
+        exp_alerts:
+          - exp_labels: {severity: warn, replica: r1, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Replica r1 of volume v1 is more than 1 GiB behind (profile placeholder)"
+              description: "Bytes awaiting the replica, summed over its incarnations (R12 lag vector)."
+      - eval_time: 9m
+        alertname: HomelabFSReplicaUnavailable
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: HomelabFSReplicaUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warn, state: unavailable, origin: o1, replica: r1, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Replica r1 of volume v1 is UNAVAILABLE for origin o1"
+              description: "The cause (offline or released) is in homelabfs_replica_lag_causes{cause=~\"offline|released\"}."
+      - eval_time: 11m
+        alertname: HomelabFSCheckpointBlocked
+        exp_alerts:
+          - exp_labels: {severity: warn, cause: checkpoint_blocked, origin: o1, replica: r1, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Receiver checkpoints of replica r1 on volume v1 are refused"
+              description: "Lag is held at the last checkpoint (CHECKPOINT_BLOCKED)."
+      - eval_time: 359m
+        alertname: HomelabFSTransferPinStuck
+        exp_alerts: []
+      - eval_time: 361m
+        alertname: HomelabFSTransferPinStuck
+        exp_alerts:
+          - exp_labels: {severity: warn, category: transfer, volume: v1, node: n1}
+            exp_annotations:
+              summary: "A transfer pin on volume v1 has been active for 6h"
+              description: "Active transfer pins hold journal prefixes."
+      - eval_time: 0m
+        alertname: HomelabFSAdmissionPaused
+        exp_alerts:
+          - exp_labels: {severity: page, level: pause, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Admission on volume v1 is paused"
+              description: "Backpressure paused admission before exhaustion; see `homelabfs status` for the reasons."
+      - eval_time: 11m
+        alertname: HomelabFSAdmissionThrottled
+        exp_alerts:
+          - exp_labels: {severity: warn, level: throttle, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Admission on volume v2 has been throttled for 10m"
+              description: "Journal capacity or a replica sender queue is near its limit."
+
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_retention_blocked_streams{origin="o1",volume="v1",node="n1"}'
+        values: '0x40'
+      - series: 'homelabfs_retention_reasons{category="recovery",unknown="true",volume="v2",node="n1"}'
+        values: '1x40'
+      - series: 'homelabfs_retention_reasons{category="replica",unknown="false",volume="v1",node="n1"}'
+        values: '3x40'
+      - series: 'homelabfs_frontier_gap_sequence{origin="o1",volume="v1",node="n1"}'
+        values: '5000x20'
+      - series: 'homelabfs_frontier_gap_sequence{origin="o2",volume="v1",node="n1"}'
+        values: '5x20'
+      - series: 'homelabfs_frontier_gap_slots{from="visible",to="installed",volume="v1",node="n1"}'
+        values: '20000x20'
+      - series: 'homelabfs_frontier_gap_slots{from="commit",to="visible",volume="v1",node="n1"}'
+        values: '20000x20'
+      - series: 'homelabfs_placement_incomplete_total{reason="late_report",volume="v1",node="n1"}'
+        values: '0 0 1 1 1'
+      - series: 'homelabfs_placement_incomplete_total{reason="restart",volume="v1",node="n1"}'
+        values: '0x4'
+      - series: 'homelabfs_metrics_dropped_series_total{reason="origin_cap",volume="v1",node="n1"}'
+        values: '0 3 3'
+      - series: 'homelabfs_metrics_dropped_series_total{reason="series_budget",volume="v1",node="n1"}'
+        values: '0x2'
+      - series: 'zfs_pool_free_bytes{pool="zdata"}'
+        values: '10x20'
+      - series: 'zfs_pool_size_bytes{pool="zdata"}'
+        values: '100x20'
+      - series: 'zfs_pool_free_bytes{pool="zroot"}'
+        values: '50x20'
+      - series: 'zfs_pool_size_bytes{pool="zroot"}'
+        values: '100x20'
+      - series: 'zfs_dataset_used_by_snapshots_bytes{dataset="zdata/hfs"}'
+        values: '20000000000x80'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: HomelabFSRetentionBlocked
+        exp_alerts:
+          - exp_labels: {severity: warn, category: recovery, unknown: true, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Journal cleanup on volume v2 is blocked"
+              description: "A stream is blocked or a retention reason is unknown (blocking evidence)."
+      - eval_time: 6m
+        alertname: HomelabFSRamOnlyFrames
+        exp_alerts:
+          - exp_labels: {severity: warn, origin: o1, volume: v1, node: n1}
+            exp_annotations:
+              summary: "More than 4096 frames of origin o1 are RAM-only on node n1 (profile placeholder)"
+              description: "receipt - durable of the open stream: frames at risk on this node."
+      - eval_time: 16m
+        alertname: HomelabFSApplyBehind
+        exp_alerts:
+          - exp_labels: {severity: warn, from: visible, to: installed, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Backing-store install on volume v1 is more than 10000 slots behind (profile placeholder)"
+              description: "visible - installed slot serials under one authority and sequencer."
+      - eval_time: 3m
+        alertname: HomelabFSPlacementIncomplete
+        exp_alerts:
+          - exp_labels: {severity: warn, reason: late_report, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Placement windows of volume v1 were incomplete (late_report)"
+              description: "Placement is advisory; an incomplete window only delays a preferred-owner decision."
+      - eval_time: 2m
+        alertname: HomelabFSMetricsDropped
+        exp_alerts:
+          - exp_labels: {severity: warn, reason: origin_cap, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 dropped metric series (origin_cap)"
+              description: "The origin cap, series budget or reply bound removed series; dropped families are absent, not zero."
+      - eval_time: 6m
+        alertname: HomelabFSPoolLow
+        exp_alerts:
+          - exp_labels: {severity: warn, pool: zdata}
+            exp_annotations:
+              summary: "ZFS pool zdata has less than 15% free space"
+              description: "External ZFS exporter series (parameter names, see the file header)."
+      - eval_time: 61m
+        alertname: HomelabFSSnapshotHeld
+        exp_alerts:
+          - exp_labels: {severity: warn, dataset: zdata/hfs}
+            exp_annotations:
+              summary: "Snapshots hold more than 10 GiB on dataset zdata/hfs (profile placeholder)"
+              description: "External ZFS exporter series (parameter names, see the file header)."
+
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_retention_reclaimable_bytes{origin="o1",volume="v1",node="n1"}'
+        values: '100x200'
+      - series: 'homelabfs_admission_level{level="throttle",volume="v1",node="n1"}'
+        values: '1x200'
+      - series: 'homelabfs_admission_level{level="admit",volume="v1",node="n1"}'
+        values: '0x200'
+      - series: 'homelabfs_retention_reclaimable_bytes{origin="o1",volume="v2",node="n1"}'
+        values: '100000-100x200'
+      - series: 'homelabfs_admission_level{level="throttle",volume="v2",node="n1"}'
+        values: '1x200'
+      - series: 'homelabfs_retention_reclaimable_bytes{origin="o1",volume="v3",node="n1"}'
+        values: '100x200'
+      - series: 'homelabfs_admission_level{level="admit",volume="v3",node="n1"}'
+        values: '1x200'
+      - series: 'homelabfs_admission_level{level="throttle",volume="v3",node="n1"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: HomelabFSReclaimStalled
+        exp_alerts: []
+      - eval_time: 130m
+        alertname: HomelabFSReclaimStalled
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Reclaimable journal bytes on volume v1 are not decreasing while admission is throttled or paused"
+              description: "Space that could be reclaimed is not; check the reclaimer and `homelabfs status`."

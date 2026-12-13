@@ -92,40 +92,79 @@ func TestTwoNodeFilesCollectTogether(t *testing.T) {
 	}
 }
 
+// upReply is a minimal valid daemon reply for volume v3: the catalog HELP and
+// TYPE of homelabfs_up and one sample. Each bad case below changes exactly
+// one thing in it.
+func upReply(help, typ, labels string, extra string) []byte {
+	return []byte("# HELP homelabfs_up " + help + "\n# TYPE homelabfs_up " + typ + "\nhomelabfs_up" + labels + " 1\n" + extra)
+}
+
 func TestMergeRejectsBadReplies(t *testing.T) {
 	good := reply(t, volume, recovery.Status{Phase: recovery.Serving})
+	v3 := uid(0x03)
+	vl := `{volume="` + v3.String() + `"}`
+	upHelp := catalog[catalogIndex[famUp]].help
+	dropHelp := catalog[catalogIndex[famDropped]].help
+	ssHelp := catalog[catalogIndex[famScrapeSuccess]].help
 	foreign := reply(t, otherVol, recovery.Status{Phase: recovery.Serving})
-	foreign.Volume = uid(0x03)
-	cases := map[string]Reply{
-		"foreign volume": foreign,
-		"label-less":     {Volume: uid(0x03), Exposition: []byte("# HELP homelabfs_up x\n# TYPE homelabfs_up gauge\nhomelabfs_up 1\n")},
-		"node label":     {Volume: uid(0x03), Exposition: []byte("# TYPE homelabfs_up gauge\nhomelabfs_up{node=\"n\",volume=\"" + uid(0x03).String() + "\"} 1\n")},
-		"type conflict":  {Volume: uid(0x03), Exposition: []byte("# HELP homelabfs_up Liveness of the daemon serving the volume.\n# TYPE homelabfs_up counter\nhomelabfs_up{volume=\"" + uid(0x03).String() + "\"} 1\n")},
-		"help conflict":  {Volume: uid(0x03), Exposition: []byte("# HELP homelabfs_up other\n# TYPE homelabfs_up gauge\nhomelabfs_up{volume=\"" + uid(0x03).String() + "\"} 1\n")},
-		"bridge family":  {Volume: uid(0x03), Exposition: []byte("# TYPE homelabfs_scrape_success gauge\nhomelabfs_scrape_success{volume=\"" + uid(0x03).String() + "\"} 1\n")},
-		"malformed":      {Volume: uid(0x03), Exposition: []byte("homelabfs_up{volume=\"x\"} 1\n")},
+	foreign.Volume = v3
+	cases := []struct {
+		name  string
+		bad   Reply
+		fault Fault
+	}{
+		{"control: valid", Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", vl, "")}, 0},
+		{"failed call", Reply{Volume: v3, Err: errors.New("deadline")}, FaultCall},
+		{"malformed", Reply{Volume: v3, Exposition: []byte("homelabfs_up" + vl + " 1\n")}, FaultMalformed},
+		{"empty", Reply{Volume: v3, Exposition: nil}, FaultNoUp},
+		{"no up", Reply{Volume: v3, Exposition: []byte("# HELP " + famDropped + " " + dropHelp + "\n# TYPE " + famDropped + " counter\n" + famDropped + `{reason="origin_cap",volume="` + v3.String() + "\"} 0\n")}, FaultNoUp},
+		{"foreign volume", foreign, FaultVolume},
+		{"label-less", Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", "", "")}, FaultVolume},
+		{"node label", Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", `{node="n",volume="`+v3.String()+`"}`, "")}, FaultNode},
+		{"help conflict", Reply{Volume: v3, Exposition: upReply("other", "gauge", vl, "")}, FaultHelpType},
+		// A _total name parses as either type, so only TYPE differs from the
+		// good reply's counter.
+		{"type conflict", Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", vl,
+			"# HELP "+famDropped+" "+dropHelp+"\n# TYPE "+famDropped+" gauge\n"+famDropped+`{reason="origin_cap",volume="`+v3.String()+"\"} 0\n")}, FaultHelpType},
+		{"bridge family", Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", vl,
+			"# HELP "+famScrapeSuccess+" "+ssHelp+"\n# TYPE "+famScrapeSuccess+" gauge\n"+famScrapeSuccess+vl+" 1\n")}, FaultBridgeFamily},
 	}
-	for name, bad := range cases {
-		file, rej, err := Merge(nodeA, []Reply{good, bad}, bridgeNow)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if len(rej) != 1 || rej[0].Volume != bad.Volume {
-			t.Errorf("%s: rejections = %v", name, rej)
-		}
-		v3 := uid(0x03).String()
-		if got := series(file, `homelabfs_scrape_success{node="`+nodeA.String()+`",volume="`+bad.Volume.String()+`"} 0`); len(got) != 1 {
-			t.Errorf("%s: scrape_success not 0", name)
-		}
-		if strings.Contains(string(file), `homelabfs_up{node="`+nodeA.String()+`",volume="`+v3) {
-			t.Errorf("%s: rejected reply contributed samples", name)
-		}
-		if got := series(file, `homelabfs_up{node="`+nodeA.String()+`",volume="`+volume.String()+`"}`); len(got) != 1 {
-			t.Errorf("%s: the good volume's samples must remain", name)
-		}
+	for _, c := range cases {
+		checkRejected(t, c.name, good, c.bad, c.fault)
 	}
 	if _, _, err := Merge(nodeA, []Reply{good, good}, bridgeNow); err == nil {
 		t.Error("two replies for one volume accepted")
+	}
+}
+
+// checkRejected merges good with bad and asserts that bad, and only bad, is
+// rejected with fault (0: accepted), while the good volume survives.
+func checkRejected(t *testing.T, name string, good, bad Reply, fault Fault) {
+	t.Helper()
+	v3 := bad.Volume
+	file, rej, err := Merge(nodeA, []Reply{good, bad}, bridgeNow)
+	if err != nil {
+		t.Fatalf("%s: Merge failed for the whole node: %v", name, err)
+	}
+	if fault == 0 {
+		if len(rej) != 0 {
+			t.Fatalf("%s: rejected %v", name, rej)
+		}
+		return
+	}
+	if len(rej) != 1 || rej[0].Volume != v3 || rej[0].Fault != fault {
+		t.Errorf("%s: rejections = %+v, want fault %d for %s", name, rej, fault, v3)
+		return
+	}
+	n := nodeA.String()
+	if got := series(file, `homelabfs_scrape_success{node="`+n+`",volume="`+v3.String()+`"} 0`); len(got) != 1 {
+		t.Errorf("%s: scrape_success not 0", name)
+	}
+	if strings.Contains(string(file), `volume="`+v3.String()+`"} 1`) || len(series(file, `homelabfs_up{node="`+n+`",volume="`+v3.String())) != 0 {
+		t.Errorf("%s: rejected reply contributed samples", name)
+	}
+	if got := series(file, `homelabfs_up{node="`+n+`",volume="`+volume.String()+`"} 1`); len(got) != 1 {
+		t.Errorf("%s: the good volume's samples must remain", name)
 	}
 }
 

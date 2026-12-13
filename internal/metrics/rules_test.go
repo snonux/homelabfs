@@ -112,3 +112,21 @@ func TestRuleFilePromtool(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryAlertHasAUnitTest keeps the promtool unit tests complete.
+func TestEveryAlertHasAUnitTest(t *testing.T) {
+	tests, err := os.ReadFile(rulesTestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range requiredAlerts {
+		if !strings.Contains(string(tests), "alertname: "+name+"\n") {
+			t.Errorf("alert %s has no promtool unit test", name)
+		}
+	}
+	for _, sev := range []string{"page", "warn", "info"} {
+		if !strings.Contains(string(tests), "{severity: "+sev+", ") {
+			t.Errorf("no unit test expects severity %s", sev)
+		}
+	}
+}

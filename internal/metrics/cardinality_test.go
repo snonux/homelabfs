@@ -133,19 +133,39 @@ func TestDefaultSeriesBudgetHolds(t *testing.T) {
 	t.Logf("near worst-case reply: %d series, %d bytes", n, len(text))
 }
 
+// TestReplyBoundDropsFamilies bounds the JSON reply envelope, whose quotes
+// are escaped, not the bare text: an envelope exactly at the bound is kept,
+// one byte less drops the last family.
 func TestReplyBoundDropsFamilies(t *testing.T) {
 	in := fullInput()
 	full := mustExpose(t, in, &Drops{}, Config{})
+	env, err := EncodeAdminReply(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env) <= len(full) {
+		t.Fatalf("envelope %d bytes is not larger than the text %d", len(env), len(full))
+	}
 	d := &Drops{}
-	text := mustExpose(t, in, d, Config{ReplyBytes: len(full) - 1})
-	if len(text) > len(full)-1 {
-		t.Fatalf("reply %d bytes exceeds bound %d", len(text), len(full)-1)
+	if got := mustExpose(t, in, d, Config{ReplyBytes: len(env)}); string(got) != string(full) || d.ReplyBound != 0 {
+		t.Fatalf("an envelope exactly at the bound must be kept whole (drops %+v)", *d)
 	}
-	if d.ReplyBound == 0 {
-		t.Fatal("reply_bound drops not counted")
+	text := mustExpose(t, in, d, Config{ReplyBytes: len(full)})
+	if e, _ := EncodeAdminReply(text); len(e) > len(full) {
+		t.Fatalf("envelope %d bytes exceeds bound %d", len(e), len(full))
 	}
-	if _, err := Exposition(in, &Drops{}, Config{ReplyBytes: 10}); err == nil {
-		t.Fatal("a bound the health families cannot meet must fail the scrape")
+	last := catalog[catalogIndex[famPreferred]]
+	if len(series(text, last.name)) != 0 || d.ReplyBound == 0 {
+		t.Fatalf("the last family must go first and be counted (drops %+v)", *d)
+	}
+	if len(series(text, famReadiness)) == 0 {
+		t.Fatal("earlier families must remain")
+	}
+	if _, err := Exposition(in, &Drops{}, Config{ReplyBytes: 10}); err == nil || !strings.Contains(err.Error(), "health families alone exceed") {
+		t.Fatalf("a bound the health families cannot meet must fail the scrape: %v", err)
+	}
+	if _, err := EncodeAdminReply(make([]byte, MaxReplyBytes)); err == nil {
+		t.Fatal("EncodeAdminReply accepted an oversized envelope")
 	}
 }
 
