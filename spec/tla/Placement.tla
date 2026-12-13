@@ -13,6 +13,7 @@ EXTENDS Integers, FiniteSets, TLC
 
 CONSTANTS Mode,      \* "admit" | "move" | "race" | "pair" | "two"
           Mutation,  \* "none" | "pair" | "emptyD" | "unsynced" | "dropOrigin" | "race" | "quiesce"
+                     \* | "fence" | "fenceX"
           Witness,   \* "none" or a witness name, see WitnessAbsent
           Faults,    \* crash/loss budget
           MaxSlot    \* published slots of the moved volume V1
@@ -61,7 +62,8 @@ Init ==
  /\ faults = 0
  /\ h = [catchupCrash |-> FALSE, switchCrash |-> FALSE, afterSwitch |-> FALSE,
          partnerEnd |-> FALSE, partnerSup |-> FALSE, reinstalled |-> FALSE,
-         moved |-> 0, voided |-> FALSE, waited |-> FALSE, handoff |-> FALSE]
+         moved |-> 0, voided |-> FALSE, waited |-> FALSE, handoff |-> FALSE,
+         rcpt |-> [n \in Nodes |-> 0]]   \* epoch of n's last accepted replica receipt
 
 Activate(cfg) ==
  /\ act' = cfg
@@ -86,12 +88,19 @@ Write(o) ==
     /\ ram' = [ram EXCEPT ![m] = @ \cup {pub + 1}]
     /\ UNCHANGED <<act, acts, maxE, live, quiesced, alive, inc, stage, joined, faults, h>>
 
-\* Replica delivery: only members of the activated R(V1).  After I4 the moved
-\* X is no longer in R, so its replica role is fenced by authority mismatch.
+\* Replica delivery: the sequencer accepts a replica receipt only from a
+\* member of the activated R(V1), and stamps it with that activation's epoch.
+\* After I4 the moved X is no longer in R, so its replica role is fenced by
+\* authority mismatch.  The fence mutation accepts receipts from any node,
+\* fenceX only from the moved X after I4.
 Deliver(n) ==
- /\ n \in act.R["V1"] /\ alive[n] /\ ~(Pub \subseteq disk[n])
+ /\ n \in CASE Mutation = "fence" -> Nodes
+          [] Mutation = "fenceX" -> act.R["V1"] \cup InitR   \* X keeps its old role
+          [] OTHER -> act.R["V1"]
+ /\ alive[n] /\ ~(Pub \subseteq disk[n])
  /\ disk' = [disk EXCEPT ![n] = @ \cup Pub]
- /\ UNCHANGED <<act, acts, maxE, live, quiesced, alive, inc, stage, ram, pub, orig, joined, faults, h>>
+ /\ h' = [h EXCEPT !.rcpt[n] = act.epoch]
+ /\ UNCHANGED <<act, acts, maxE, live, quiesced, alive, inc, stage, ram, pub, orig, joined, faults>>
 
 \* Protected release of a former replica's V1 bytes: never before activation,
 \* never its own origin fragments (X leaves R, not S).
@@ -354,7 +363,15 @@ ObligationSafety ==
 AdmissionSafety ==
  "D" \notin act.S => (\A i \in Pub : orig[i] # "D") /\ \A v \in Vols : "D" \notin act.R[v]
 
+\* Fenced switch: every accepted replica receipt came from a member of R(V1)
+\* of the activation it was accepted under, so no receipt is accepted under
+\* a configuration that does not name its sender (X after I4, D before I4).
+FenceSafety ==
+ \A n \in Nodes : h.rcpt[n] > 0 =>
+    \E x \in acts : x.epoch = h.rcpt[n] /\ n \in x.R["V1"]
+
 Safety == SerialSafety /\ PairSafety /\ ReplicaSafety /\ ObligationSafety /\ AdmissionSafety
+          /\ FenceSafety
 
 (* --------------------------- reachability ------------------------------ *)
 Idle == live = {} /\ ~quiesced

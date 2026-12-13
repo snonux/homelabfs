@@ -28,7 +28,7 @@ only for V1, the moved volume.
 | I6 point of no return, b = last published slot | `Quiesce` closes A's gate; only a `V1` reopens it |
 | Readiness: D's current-incarnation durable receipt through b | `Ready`, `Holds`; a new D incarnation `Void`s readiness |
 | Commit point I4: one etcd activation whose epoch exceeds the old | `I4`, `acts` |
-| Fenced switch: X's replica role ends at I4, bytes kept until release | `Deliver` only to the activated R(V1); `Release` only with no live attempt and never X's own origin fragments |
+| Fenced switch: X's replica role ends at I4, bytes kept until release | `Deliver` accepts a receipt only from the activated R(V1) and stamps it with that epoch (`h.rcpt`), checked by `FenceSafety`; `Release` only with no live attempt and never X's own origin fragments |
 | Crash path and `PARTNER` take priority: end before I6, supersede after | `CrashReserve`, `PartnerReserve` (`Supersede`: higher epoch, gate closed, own `V1`) |
 | Re-install of a placement stuck after I6 | `ReinstallReserve` (R and S unchanged, A and B only) |
 | Pair from the installed R of every member; no arbitrary pair | `PairPool = Eligible`; `Wait` when no eligible live pair exists |
@@ -49,9 +49,16 @@ by `Faults`.
 - `ObligationSafety`: every published slot's origin stream stays bound in the
   activated manifest and the origin keeps its durable fragment.
 - `AdmissionSafety`: while D is not in S it originated nothing and is in no R.
+- `FenceSafety`: every accepted replica receipt came from a member of R(V1)
+  of the activation it was accepted under (no receipt accepted under a
+  configuration that does not name its sender: X after I4, D before I4).
 
 The I6 gate rule is checked through its consequence (`ReplicaSafety`): the
-`Quiesce` mutation shows a slot D never received, not a restated guard.
+`Quiesce` mutation shows a slot D never received. Other properties partly
+restate the guards they protect: `PairSafety` against the pair guard
+(`NegativePair`), `AdmissionSafety` against the `act.S` guard of `Write`,
+and `FenceSafety` against `Deliver`'s guard. They are kept because each rule
+is normative.
 
 ## Negative configurations
 
@@ -59,12 +66,14 @@ Each removes one gate and must violate `Safety` (exit 12).
 
 | Suffix | Removed gate | Counterexample (BFS-shortest) |
 | --- | --- | --- |
-| `NegativePair` | Pair chosen from any reachable nodes | A and B crash; the crash path installs {C, D} with D not in R (`PairSafety`) |
+| `NegativePair` | Pair chosen from any reachable nodes | A crashes; the crash path installs `<<D, B>>` with D not in R (`PairSafety`, 4 states) |
 | `NegativeEmptyD` | A new, empty D incarnation keeps the old readiness | D's disk is lost after readiness; I4 makes the empty D a replica (`ReplicaSafety`) |
 | `NegativeUnsynced` | Readiness counts staged, unsynced bytes | I4 activates while D's cut is only in staging (`ReplicaSafety`) |
 | `NegativeDropOrigin` | The new manifest binds only origins in every new R | C leaves R(V1) and its stream is dropped while C still writes (`ObligationSafety`) |
 | `NegativeRace` | A second plan reserves beside the live one | Plans for V1 and V2 both reserve (`SerialSafety`) |
 | `NegativeQuiesce` | I6 does not close A's gate | A slot published after b is missing on D at I4 (`ReplicaSafety`) |
+| `NegativeFence` | Replica receipts accepted from any node | D's receipt is accepted while D is not in R(V1) (`FenceSafety`, 3 states) |
+| `NegativeFenceX` | The moved X keeps its replica role after I4 | After the C→D move activates, C's receipt is accepted under the new epoch (`FenceSafety`) |
 
 ## Witnesses
 
@@ -91,37 +100,39 @@ The pinned 1.8.0 jar could not be fetched: the upstream `v1.8.0` asset URL
 serves a rolling build (`TLC2 Version 2026.12.12.194819`, SHA-256
 `60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f`), as recorded
 for EM10. Every receipt has `pinned: false`. Runner:
-`python3 spec/tla/check_placement.py --unpinned-jar <jar> --group all --seconds 600`,
+`python3 spec/tla/check_placement.py --unpinned-jar <jar> --group all --seconds 1800`,
 one worker, one active processor, 1 GiB heap, no state or depth cutoff.
-Module SHA-256 `6444d5e7ebd351d47b500d83ea1ad59a52f5d2e33e87176681869b8808657042`.
-Evidence set: `.cache/tla/Placement-bp31cgc0` (cloud container, not kept in git).
+Module SHA-256 `d6b23cd184a6f0adb9711199aa2e8fa5995fc804935863b2b63c7a867f560790`.
+Evidence set: `.cache/tla/Placement-m688xp3_` (round 1; the first run was `Placement-bp31cgc0`) (cloud container, not kept in git).
 A re-run under the pinned jar is still owed.
 
 | Profile | Generated | Distinct | Depth | Exit | Seconds |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| PlacementAdmit | 217,235 | 40,008 | 21 | 0 | 3.798 |
-| PlacementMove | 2,561,052 | 656,471 | 32 | 0 | 41.788 |
-| PlacementPair | 135,965 | 46,305 | 29 | 0 | 4.38 |
-| PlacementRace | 9,561,732 | 2,587,576 | 39 | 0 | 167.055 |
-| PlacementTwo | 100,080 | 45,326 | 29 | 0 | 4.46 |
-| PlacementNegativeDropOrigin | 122,767 | 37,879 | 9 | 12 | 3.715 |
-| PlacementNegativeEmptyD | 252,487 | 69,046 | 11 | 12 | 5.001 |
-| PlacementNegativePair | 266 | 164 | 4 | 12 | 1.152 |
-| PlacementNegativeQuiesce | 74,956 | 27,897 | 8 | 12 | 2.61 |
+| PlacementAdmit | 434,704 | 85,446 | 21 | 0 | 8.39 |
+| PlacementMove | 6,130,951 | 1,924,673 | 34 | 0 | 116.073 |
+| PlacementPair | 256,502 | 105,743 | 30 | 0 | 6.629 |
+| PlacementRace | 48,102,656 | 14,939,209 | 41 | 0 | 965.17 |
+| PlacementTwo | 248,415 | 141,627 | 30 | 0 | 8.57 |
+| PlacementNegativeDropOrigin | 126,428 | 41,653 | 9 | 12 | 3.642 |
+| PlacementNegativeEmptyD | 272,197 | 81,580 | 11 | 12 | 5.608 |
+| PlacementNegativeFence | 19 | 19 | 3 | 12 | 0.717 |
+| PlacementNegativeFenceX | 120,563 | 39,245 | 9 | 12 | 3.279 |
+| PlacementNegativePair | 266 | 164 | 4 | 12 | 0.821 |
+| PlacementNegativeQuiesce | 75,621 | 29,004 | 8 | 12 | 3.119 |
 | PlacementNegativeRace | 105 | 69 | 3 | 12 | 0.82 |
-| PlacementNegativeUnsynced | 75,886 | 25,271 | 9 | 12 | 2.866 |
-| PlacementWitnessAdmit | 23,888 | 7,117 | 8 | 12 | 1.582 |
-| PlacementWitnessAfter | 356,664 | 93,994 | 11 | 12 | 5.923 |
-| PlacementWitnessCatchup | 339,853 | 88,839 | 11 | 12 | 5.877 |
-| PlacementWitnessEligible | 48,468 | 21,670 | 16 | 12 | 2.745 |
-| PlacementWitnessFull | 483,461 | 148,640 | 15 | 12 | 9.387 |
-| PlacementWitnessMove | 210,034 | 58,789 | 10 | 12 | 4.327 |
-| PlacementWitnessPartnerEnd | 8,348 | 3,928 | 6 | 12 | 1.182 |
-| PlacementWitnessPartnerSup | 23,718 | 9,563 | 7 | 12 | 1.836 |
-| PlacementWitnessReinstall | 59,672 | 20,782 | 8 | 12 | 2.046 |
-| PlacementWitnessSwitch | 122,726 | 37,863 | 9 | 12 | 2.895 |
-| PlacementWitnessVoid | 686,789 | 165,278 | 13 | 12 | 10.14 |
-| PlacementWitnessWait | 866 | 439 | 5 | 12 | 0.767 |
+| PlacementNegativeUnsynced | 77,345 | 27,030 | 9 | 12 | 2.506 |
+| PlacementWitnessAdmit | 24,297 | 7,698 | 8 | 12 | 2.047 |
+| PlacementWitnessAfter | 394,613 | 115,260 | 11 | 12 | 7.094 |
+| PlacementWitnessCatchup | 377,014 | 109,409 | 11 | 12 | 6.926 |
+| PlacementWitnessEligible | 78,475 | 40,931 | 16 | 12 | 3.575 |
+| PlacementWitnessFull | 939,851 | 323,417 | 15 | 12 | 17.908 |
+| PlacementWitnessMove | 223,362 | 68,129 | 10 | 12 | 5.011 |
+| PlacementWitnessPartnerEnd | 8,348 | 3,945 | 6 | 12 | 1.485 |
+| PlacementWitnessPartnerSup | 23,780 | 9,762 | 7 | 12 | 1.794 |
+| PlacementWitnessReinstall | 60,337 | 21,889 | 8 | 12 | 2.462 |
+| PlacementWitnessSwitch | 126,387 | 41,637 | 9 | 12 | 3.064 |
+| PlacementWitnessVoid | 859,358 | 235,864 | 13 | 12 | 15.507 |
+| PlacementWitnessWait | 866 | 439 | 5 | 12 | 1.001 |
 
 Profile bounds (`Faults`, `MaxSlot`): `Admit`, `Move`, `Race` and their
 witnesses and negatives 2, 2; `Pair` and its witness and negative 2, 1; `Two`,
@@ -133,6 +144,16 @@ B durably holding the cut (B held the owner slot only in RAM). The handoff
 now materializes the cut on both successor members. A second issue was an
 unbounded epoch from repeated handoffs (the run hit the wall cap); handoffs
 are now bounded to one per run.
+
+**Red first, review round 1.** The reviewer's mutant m8 (`Deliver` accepts
+receipts from any node, so X keeps its replica role after I4) left
+`PlacementMove` without error. With receipts recorded per epoch but before
+`FenceSafety` existed, the same mutation (`PlacementNegativeFence`) ran to
+the 300-second cap with no `Safety` violation (exit 143, 4,146,703 distinct
+states). With `FenceSafety` it fails in 3 states, and `NegativeFenceX` (only
+the moved X keeps its role) fails at C's receipt after the move's I4. The
+receipt stamp roughly triples the positive graphs (Move 656,471 to
+1,924,673; Race 2,587,576 to 14,939,209 distinct).
 
 **AllOrigin regression.** `AllOrigin.tla` is unchanged. With the same
 unpinned jar, `AllOriginHandoff`, `Reboot`, `RecoveryReplied`, `Append`,
@@ -153,8 +174,19 @@ Decided 2026-12-13 under the owner's delegation; the owner may override.
   resume (query actual state) are not modelled separately: the attempt state
   is durable in the model.
 - The re-install is offered only while D is down (D lost for good). The spec
-  also lets an operator stop a healthy move after I6 the same way. That path
-  differs only in D's liveness, which no guard of the re-install reads.
+  also lets an operator stop a healthy move after I6 the same way; that path
+  differs only in D's liveness. The re-install's "only past I6" guard adds no
+  states: a reviewer mutant allowing it before I6 gave the identical Move
+  graph, because an early re-install collapses to states the crash and
+  partner paths already reach.
+- "Staging is no recovery source" (`Source`) is structural only. With
+  `Source == TRUE` the Race graph is identical: the fault bound always leaves
+  a live origin, replica or B-RAM source, and `PairInstall` copies the whole
+  cut, so no reachable state has D's staging as the only copy.
+- A superseder's adoption of A's quiesce gate ("only its own V1 reopens
+  grants") is not checked: `PairInstall` fixes its cut atomically at install,
+  so writes under an open gate are harmless in this abstraction. A reviewer
+  mutant leaving the gate open in `Supersede` survives.
 - The crash-path pair install is atomic (select, materialize, activate).
   AllOrigin models the slot-level survey and materialization.
 - Former A or B never returns (RC15). C never crashes. D's disk is lost only
