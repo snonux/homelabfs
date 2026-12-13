@@ -50,6 +50,7 @@ func runClosureContract(t *testing.T, newFixture factory) {
 		}
 	})
 	t.Run("ClosureValidation", func(t *testing.T) { testClosureValidation(t, newFixture(t)) })
+	t.Run("ClosurePartnerReserves", func(t *testing.T) { testPartnerReserves(t, newFixture(t)) })
 	t.Run("ClosureCommonCounters", func(t *testing.T) { testCommonCounters(t, newFixture(t)) })
 	t.Run("ClosureIntegrityGuards", func(t *testing.T) { testIntegrityGuards(t, newFixture(t)) })
 }
@@ -253,11 +254,6 @@ func testClosureValidation(t *testing.T, f fixture) {
 			t.Fatalf("invalid request %d accepted", i)
 		}
 	}
-	partner := reserveRequest(40, s.Revision, closureVolumes...)
-	partner.Trigger = TriggerPartner
-	if _, err := f.controller.Reserve(ctx, partner); !errors.Is(err, ErrDenied) {
-		t.Fatalf("PARTNER hold took a reservation: %v", err)
-	}
 	if _, err := f.controller.Reserve(ctx, reserveRequest(40, s.Revision, id(5), id(99))); !errors.Is(err, ErrDenied) {
 		t.Fatalf("unknown member volume: %v", err)
 	}
@@ -442,5 +438,29 @@ func TestMemoryClosureReserveCompare(t *testing.T) {
 	}
 	if _, err := first.GetReservation(ctx, id(20)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("loser wrote a reservation: %v", err)
+	}
+}
+
+// testPartnerReserves: a PARTNER attempt runs D2 as written (Takeover.md
+// RC02b), so the reservation is taken, reads back with trigger 2 and is
+// activated like any other.
+func testPartnerReserves(t *testing.T, f fixture) {
+	ctx := t.Context()
+	s, err := f.operator.PutPolicy(ctx, 0, closurePolicy(f.operator.cluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	partner := reserveRequest(40, s.Revision, closureVolumes...)
+	partner.Trigger = TriggerPartner
+	x, err := f.controller.Reserve(ctx, partner)
+	if err != nil {
+		t.Fatalf("PARTNER reservation: %v", err)
+	}
+	got, err := f.controller.GetAttempt(ctx, id(40))
+	if err != nil || got.Attempt.Trigger != TriggerPartner {
+		t.Fatalf("read back: %v %+v", err, got.Attempt)
+	}
+	if _, err := f.controller.Activate(ctx, activateRequest(x)); err != nil {
+		t.Fatalf("PARTNER activation: %v", err)
 	}
 }

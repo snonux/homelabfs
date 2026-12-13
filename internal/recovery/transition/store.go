@@ -130,6 +130,9 @@ func (s *Store) Load(ctx context.Context, attempt record.UUID, ctrl record.Launc
 			return nil, fmt.Errorf("%w: foreign attempt in log", ErrCorrupt)
 		}
 	}
+	if err := checkTriggerSteps(recs); err != nil {
+		return nil, err
+	}
 	l.records, l.last = recs, last
 	if terminal(recs) {
 		return l, nil
@@ -331,4 +334,27 @@ func (s *Store) write(ctx context.Context, dir, name string, data []byte) (retEr
 		return err
 	}
 	return s.backend.SyncDir(ctx, dir)
+}
+
+// checkTriggerSteps fails closed on a record whose step is outside the
+// attempt's trigger set (R10 step list), and on an I7 INTENT or COMPLETE
+// recorded both with and without an instance.
+func checkTriggerSteps(recs []Record) error {
+	steps := StepsFor(recs[0].Header.Trigger)
+	forms := map[bool]bool{}
+	for _, r := range recs[1:] {
+		if r.Step == 0 {
+			continue
+		}
+		if _, i := stepIn(steps, r.Step); i < 0 {
+			return fmt.Errorf("%w: step %d outside the trigger's step set", ErrCorrupt, r.Step)
+		}
+		if r.Step == codeI7 && (r.Type == TypeIntent || r.Type == TypeComplete) {
+			forms[r.Instance != nil] = true
+		}
+	}
+	if len(forms) > 1 {
+		return fmt.Errorf("%w: I7 with and without instance", ErrCorrupt)
+	}
+	return nil
 }

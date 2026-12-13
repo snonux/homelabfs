@@ -54,6 +54,19 @@ import (
 //     harness (the write-only workload), once B's V1 answer is persisted;
 //   - the promise, gate, authz and materialized bytes of RC07, RC08 and RC12
 //     are not exercised here; their own tests cover them.
+//
+// PARTNER (SN04, RC02b of Takeover.md): the same workload, but B crashes
+// (RAM lost, disk intact) while A stays continuous, and the controller runs
+// the 23 RC02b steps to the successor A' = A, B' = C. Its glue: C2 at A
+// revokes the old B launch (all traffic from B is held); I6 marks A
+// quiesced; I7 runs at W, the origin of an unpublished head slot, through
+// the second route (W's sealed report from its durable frames, which the
+// survey's selection then resolves), and with no unpublished head it has no
+// instance and completes from A's I6 answer; I8 marks the promise persisted
+// at A and C; I9 seals A's report over its durable ledger; I10 marks both
+// recoveries written. V1 at A opens serving only after every one of those
+// effects (the RC02b serving gate as an ordering check), and the successor is
+// read at A. L2 has no owner-origin head to resolve (every slot is a W slot).
 
 // SeedClasses are the six seeded boundary classes, in the order of the
 // AllOriginRecovery* graphs' seeds (recovery.Class names).
@@ -83,6 +96,11 @@ type TransitionWorld struct {
 	launches int
 	parts    map[Node]*participant
 	closed   map[Node]bool
+	// LastOrigin is the origin W of the last (head) slot.
+	LastOrigin Node
+	// PARTNER effects (RC02b), set by the participants' first persist.
+	revoked, quiesced, sealed bool
+	promised, recovered       map[Node]bool
 
 	// CrashAt is the next controller failpoint to crash at; CrashPart is
 	// the next participant failpoint ("<ID>.participant-after-persist/<n>").
@@ -113,10 +131,15 @@ type TransitionWorld struct {
 // controller's attempt (not yet created). Interleaving rotates with the seed.
 func NewTransition(w *World, class string, trigger transition.Trigger) *TransitionWorld {
 	tw := &TransitionWorld{FenceWorld: NewFence(w), Class: class, Trigger: trigger, Attempt: w.uuid("attempt/rc13"),
-		parts: map[Node]*participant{}, closed: map[Node]bool{}, clockNow: time.Unix(1_700_000_000, 0)}
+		parts: map[Node]*participant{}, closed: map[Node]bool{}, promised: map[Node]bool{}, recovered: map[Node]bool{},
+		clockNow: time.Unix(1_700_000_000, 0)}
 	tw.seedWorkload()
 	tw.History.Read("before-crash")
-	w.Crash(NodeA)
+	if trigger == transition.TriggerPartner {
+		w.Crash(NodeB) // the partner is lost; A stays continuous
+	} else {
+		w.Crash(NodeA)
+	}
 	tw.ctlRoot = tw.disk("controller-root")
 	for n := range nodeCount {
 		tw.parts[n] = &participant{tw: tw, node: n, disk: tw.disk("answers/" + n.String()), persists: map[string]int{}}
@@ -140,6 +163,7 @@ func (tw *TransitionWorld) seedWorkload() {
 	tw.slot("w2", o[1], 2, []string{"published"}, nil, false)
 	tw.slot("w3", o[2], 4, nil, nil, false)
 	last := o[tw.Seed%2]
+	tw.LastOrigin = last
 	var toO, fromO []string
 	cancel := false
 	switch tw.Class {
@@ -214,10 +238,42 @@ func (tw *TransitionWorld) header() transition.AttemptHeader {
 	return transition.AttemptHeader{Trigger: tw.Trigger, Members: []record.UUID{tw.volume}, Predecessors: []record.Hash{tw.hash}}
 }
 
-// controllerLaunch is the controller's current launch on B's node; every
-// restart is a new incarnation.
+// controllerLaunch is the controller's current launch on the successor A's
+// node; every restart is a new incarnation.
 func (tw *TransitionWorld) controllerLaunch() record.Launch {
-	return record.Launch{Node: tw.machines[NodeB].id, Incarnation: tw.uuid(fmt.Sprintf("controller/%d", tw.launches))}
+	return record.Launch{Node: tw.machines[tw.reader()].id, Incarnation: tw.uuid(fmt.Sprintf("controller/%d", tw.launches))}
+}
+
+// partner reports a PARTNER attempt.
+func (tw *TransitionWorld) partner() bool { return tw.Trigger == transition.TriggerPartner }
+
+// successorPair is (A', B'): (B, C) after A's loss, (A, C) after B's loss.
+func (tw *TransitionWorld) successorPair() (Node, Node) {
+	if tw.partner() {
+		return NodeA, NodeC
+	}
+	return NodeB, NodeC
+}
+
+// reader is the node that serves the successor and where reads are taken.
+func (tw *TransitionWorld) reader() Node {
+	a, _ := tw.successorPair()
+	return a
+}
+
+// HeadUnpublished reports whether the head slot is a W slot A has not
+// published: then PARTNER's I7 runs at its origin.
+func (tw *TransitionWorld) HeadUnpublished() bool {
+	return !slices.ContainsFunc(tw.A.Published, func(p PublishedSlot) bool { return p.Operation == tw.Last.ID })
+}
+
+// WantStops is the number of broker stops of the trigger: one for the
+// crashed A (C3), none for PARTNER, which stops no guest.
+func (tw *TransitionWorld) WantStops() int {
+	if tw.partner() {
+		return 0
+	}
+	return 1
 }
 
 func (tw *TransitionWorld) config(log *transition.Log) transition.Config {
@@ -313,7 +369,7 @@ func (tw *TransitionWorld) Drive(maxRuns int) (transition.Status, error) {
 // successor serves.
 func (tw *TransitionWorld) gatedRead(id string) {
 	if !tw.serving {
-		tw.unavailable(NodeB, id, "RECOVERING")
+		tw.unavailable(tw.reader(), id, "RECOVERING")
 	}
 }
 
@@ -324,7 +380,7 @@ func (tw *TransitionWorld) SuccessorRead(id string) (sim.ConcurrentView, bool) {
 		tw.gatedRead(id)
 		return sim.ConcurrentView{}, false
 	}
-	return tw.record(NodeB, id, tw.successorView()), true
+	return tw.record(tw.reader(), id, tw.successorView()), true
 }
 
 func (tw *TransitionWorld) problem(format string, args ...any) {
@@ -376,13 +432,61 @@ func instances(id string) []Node {
 	return nil
 }
 
+// partnerInstances are the RC02b instances of a PARTNER attempt: A
+// continuous, old B lost, A' = A and B' = C. D3, D4, C2, M2, I6 and I9 are
+// A alone; M4 is B' alone (A does not rebuild); I8, I10, I2 and V1 are A and
+// B'; I3 is every reachable node of the new S (the lost B installs later
+// through its own restart). I7 is the head slot's origin W, labelled "W" in
+// failpoint names, or none (instancesOf).
+func partnerInstances(id string) []Node {
+	switch id {
+	case "D3", "D4", "C2", "M2", "I6", "I9":
+		return []Node{NodeA}
+	case "M3", "M4":
+		return []Node{NodeC}
+	case "I8", "I10", "I2", "V1":
+		return []Node{NodeA, NodeC}
+	case "I3":
+		return []Node{NodeA, NodeC, NodeD, NodeE}
+	}
+	return nil
+}
+
+// instancesOf is the world's instances of a step for its trigger.
+func (tw *TransitionWorld) instancesOf(id string) []Node {
+	switch {
+	case !tw.partner():
+		return instances(id)
+	case id == "I7" && tw.HeadUnpublished():
+		return []Node{tw.LastOrigin}
+	}
+	return partnerInstances(id)
+}
+
 // ParticipantPoints lists the two participant failpoints of every instance
-// of every per-participant step, in step order.
-func ParticipantPoints() []string {
+// of every SEQUENCER/COLD per-participant step, in step order.
+func ParticipantPoints() []string { return participantPoints(transition.Steps, instances) }
+
+// PartnerParticipantPoints lists them for PARTNER; I7's instance is "W".
+func PartnerParticipantPoints() []string {
+	return participantPoints(transition.PartnerSteps, partnerInstances)
+}
+
+// headW labels the I7 instance in failpoint names: the head slot's origin.
+const headW = "W"
+
+func participantPoints(steps []transition.Step, of func(string) []Node) []string {
 	var out []string
-	for _, s := range transition.Steps {
-		for _, n := range instances(s.ID) {
-			out = append(out, s.ID+".participant-after-persist/"+n.String(), s.ID+".participant-after-ack/"+n.String())
+	for _, s := range steps {
+		labels := []string{}
+		for _, n := range of(s.ID) {
+			labels = append(labels, n.String())
+		}
+		if s.ID == "I7" { // only PARTNER runs I7; its instance is the head's W
+			labels = []string{headW}
+		}
+		for _, l := range labels {
+			out = append(out, s.ID+".participant-after-persist/"+l, s.ID+".participant-after-ack/"+l)
 		}
 	}
 	return out
@@ -464,7 +568,11 @@ func (p *participant) handle(r transition.Request) ([]byte, error) {
 	if err := p.write(key, answer[:]); err != nil && (!tw.RePersist || !errors.Is(err, fs.ErrExist)) {
 		return nil, err
 	}
-	point := r.Step.ID + ".participant-after-%s/" + p.node.String()
+	label := p.node.String()
+	if r.Step.ID == "I7" {
+		label = headW
+	}
+	point := r.Step.ID + ".participant-after-%s/" + label
 	switch tw.CrashPart {
 	case fmt.Sprintf(point, "persist"):
 		tw.CrashPart = ""
@@ -485,6 +593,9 @@ func (p *participant) crash() {
 // effect applies a step's participant-side effect on first persist and
 // returns the bytes its answer binds.
 func (tw *TransitionWorld) effect(n Node, id string) []byte {
+	if tw.partner() {
+		return tw.partnerEffect(n, id)
+	}
 	switch {
 	case id == "C2" && n != NodeB:
 		tw.closed[n] = true // the origin's old rights are closed: nothing reaches it
@@ -501,11 +612,78 @@ func (tw *TransitionWorld) effect(n Node, id string) []byte {
 	return nil
 }
 
-// openServing is B's V1 effect. Serving needs this attempt's activation in
-// coordination; it is opened once.
+// partnerEffect is the RC02b participant effect of a PARTNER step. Each
+// effect checks the RC02b order of the effects it depends on.
+func (tw *TransitionWorld) partnerEffect(n Node, id string) []byte {
+	switch id {
+	case "C2": // A refuses every partner-role message of the old B launch
+		tw.revoked = true
+		tw.Bus.Fault(holding(func(m *Message) bool { return m.From == NodeB }))
+	case "I6":
+		tw.quiesced = true
+	case "I7": // second route: W's sealed report under the attempt's promise
+		return tw.report(n)
+	case "I8":
+		if !tw.quiesced {
+			tw.problem("promise persisted at %s before A quiesced", n)
+		}
+		tw.promised[n] = true
+	case "I9":
+		if !tw.promised[NodeA] {
+			tw.problem("A sealed its report before persisting the promise")
+		}
+		tw.sealed = true
+		return tw.ledgerDigest()
+	case "I10":
+		if !tw.sealed {
+			tw.problem("recovery written at %s before A's sealed report", n)
+		}
+		tw.recovered[n] = true
+		return tw.cutDigest()
+	case "M2", "M3", "M4":
+		return tw.cutDigest()
+	case "V1":
+		if n == NodeA {
+			tw.openServing()
+		}
+	}
+	return nil
+}
+
+// ledgerDigest binds A's durable ledger frames (its sealed owner-origin
+// report under the predecessor).
+func (tw *TransitionWorld) ledgerDigest() []byte {
+	h := sha256.New()
+	for _, raw := range tw.A.Ledger.Frames()[:tw.A.Ledger.Durable()] {
+		h.Write(raw)
+	}
+	return h.Sum(nil)
+}
+
+// partnerGate is the RC02b serving gate as an ordering check: the old B
+// launch revoked, A quiesced, the promise persisted and the recovery
+// written at A and B'.
+func (tw *TransitionWorld) partnerGate() []string {
+	var miss []string
+	for name, ok := range map[string]bool{"C2 revocation": tw.revoked, "I6 quiesce": tw.quiesced, "I9 seal": tw.sealed,
+		"I8 at A": tw.promised[NodeA], "I8 at B'": tw.promised[NodeC], "I10 at A": tw.recovered[NodeA], "I10 at B'": tw.recovered[NodeC]} {
+		if !ok {
+			miss = append(miss, name)
+		}
+	}
+	slices.Sort(miss)
+	return miss
+}
+
+// openServing is the successor A's V1 effect. Serving needs this attempt's
+// activation in coordination (and, for PARTNER, the RC02b serving gate); it
+// is opened once.
 func (tw *TransitionWorld) openServing() {
 	if a, err := tw.ctl.GetActivation(tw.Ctx, tw.volume); err != nil || a.Activation.Attempt != tw.Attempt {
 		tw.problem("serving opened without this attempt's activation: %v", err)
+	}
+	if miss := tw.partnerGate(); tw.partner() && len(miss) > 0 {
+		tw.problem("serving opened before the RC02b gate: missing %v", miss)
 	}
 	tw.Servings++
 	tw.serving = true
@@ -516,14 +694,14 @@ type transitionDriver struct{ tw *TransitionWorld }
 
 func (d transitionDriver) Participants(_ context.Context, r transition.Request) ([]record.UUID, error) {
 	var out []record.UUID
-	for _, n := range instances(r.Step.ID) {
+	for _, n := range d.tw.instancesOf(r.Step.ID) {
 		out = append(out, d.tw.machines[n].id)
 	}
 	return out, nil
 }
 
 func (d transitionDriver) Perform(ctx context.Context, r transition.Request) (transition.Outcome, error) {
-	if !r.Step.Participant {
+	if r.Instance == nil { // a central step, or I7 without an instance
 		return d.tw.central(ctx, r, true)
 	}
 	n, ok := d.tw.nodeOf(*r.Instance)
@@ -539,7 +717,7 @@ func (d transitionDriver) Perform(ctx context.Context, r transition.Request) (tr
 
 func (d transitionDriver) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
 	var want []transition.Evidence
-	if r.Step.Participant {
+	if r.Instance != nil {
 		n, _ := d.tw.nodeOf(*r.Instance)
 		answer, ok := d.tw.parts[n].read(answerKey(r))
 		if !ok {
@@ -595,6 +773,11 @@ func item(class uint8, answer []byte, i int, key []byte) transition.Evidence {
 // central performs (effect) or re-reads (!effect) a step without a
 // participant side.
 func (tw *TransitionWorld) central(ctx context.Context, r transition.Request, effect bool) (transition.Outcome, error) {
+	if tw.partner() {
+		if out, ok := tw.partnerCentral(r); ok {
+			return out, nil
+		}
+	}
 	out := transition.Outcome{Members: tw.header().Members}
 	switch r.Step.ID {
 	case "D1", "D5":
@@ -620,7 +803,42 @@ func (tw *TransitionWorld) central(ctx context.Context, r transition.Request, ef
 	return out, nil
 }
 
+// partnerCentral answers the PARTNER steps whose central evidence differs
+// from SEQUENCER's (RC02b): S3 is A's C2 acknowledgement, L2 the empty
+// owner-origin head resolution, M1 the pair (A, C) with the boundary cut,
+// and I7 without an instance A's I6 acknowledgement. A missing answer waits.
+func (tw *TransitionWorld) partnerCentral(r transition.Request) (transition.Outcome, bool) {
+	ack := func(step string, i int) transition.Outcome {
+		a := tw.machines[NodeA].id
+		answer, ok := tw.parts[NodeA].read(answerKey(transition.Request{Attempt: r.Attempt, Step: mustStep(step), Instance: &a}))
+		if !ok {
+			return transition.Outcome{Hold: transition.Waiting, Reason: "answer:" + step}
+		}
+		return transition.Outcome{Evidence: []transition.Evidence{item(transition.ClassAcknowledge, answer, i, nil)}}
+	}
+	switch r.Step.ID {
+	case "S3":
+		return ack("C2", 0), true
+	case "I7":
+		return ack("I6", 1), true
+	case "L2":
+		empty := sha256.Sum256([]byte("rc02b: no owner-origin head slot"))
+		return transition.Outcome{Evidence: []transition.Evidence{item(transition.ClassAcknowledge, empty[:], 0, nil)}}, true
+	case "M1":
+		pair := sha256.Sum256(fmt.Appendf(nil, "%v/%v/%x", tw.Launch(NodeA), tw.Launch(NodeC), tw.cutDigest()))
+		return transition.Outcome{Evidence: []transition.Evidence{item(transition.ClassAcknowledge, pair[:], 0, nil)}}, true
+	}
+	return transition.Outcome{}, false
+}
+
 func mustStep(id string) transition.Step {
+	if id == "I6" || id == "I7" || id == "I8" || id == "I9" || id == "I10" {
+		for _, s := range transition.PartnerSteps {
+			if s.ID == id {
+				return s
+			}
+		}
+	}
 	for _, s := range transition.Steps {
 		if s.ID == id {
 			return s
@@ -636,8 +854,11 @@ func etcdLocator(key string, revision int64) []byte {
 func hexHash(h record.Hash) string { return hex.EncodeToString(h[:]) }
 
 func coordTrigger(t transition.Trigger) coord.Trigger {
-	if t == transition.TriggerCold {
+	switch t {
+	case transition.TriggerCold:
 		return coord.TriggerCold
+	case transition.TriggerPartner:
+		return coord.TriggerPartner
 	}
 	return coord.TriggerSequencer
 }
@@ -663,14 +884,16 @@ func (tw *TransitionWorld) reserve(ctx context.Context, effect bool) (transition
 	return transition.Outcome{Evidence: []transition.Evidence{item(transition.ClassEtcd, digest[:], 0, etcdLocator("transitions/"+tw.Attempt.String(), rec.Revision))}}, nil
 }
 
-// successorAuthorityObject is Auth2 at the reserved history: A' = B, B' = C.
+// successorAuthorityObject is Auth2 at the reserved history with the
+// successor pair: A' = B, B' = C, or for PARTNER A' = A (same launch), B' = C.
 func (tw *TransitionWorld) successorAuthorityObject(ctx context.Context) (record.NormalAuthority, error) {
 	rec, err := tw.ctl.GetAttempt(ctx, tw.Attempt)
 	if err != nil {
 		return record.NormalAuthority{}, err
 	}
 	a := tw.Authority
-	a.Sequencer, a.OwnerPartner = tw.Launch(NodeB), tw.Launch(NodeC)
+	sa, sb := tw.successorPair()
+	a.Sequencer, a.OwnerPartner = tw.Launch(sa), tw.Launch(sb)
 	a.Volumes = slices.Clone(a.Volumes)
 	h := rec.Attempt.Reserved[0].History
 	a.Volumes[0].Epoch, a.Volumes[0].Configuration = h.Epoch, h.Configuration
@@ -725,7 +948,8 @@ func (tw *TransitionWorld) activateOnce(ctx context.Context, revision int64) err
 		tw.problem("second activation attempted for attempt %v", tw.Attempt)
 	}
 	manifest := sha256.Sum256(fmt.Appendf(nil, "rc13 manifest/%x", tw.Attempt[:]))
-	b, c := tw.Launch(NodeB), tw.Launch(NodeC)
+	sa, sb := tw.successorPair()
+	b, c := tw.Launch(sa), tw.Launch(sb)
 	_, err = tw.ctl.Activate(ctx, coord.ActivateRequest{Attempt: tw.Attempt, Authority: hexHash(h), Manifest: hexHash(manifest),
 		Sequencer: coord.Launch{Node: b.Node, Incarnation: b.Incarnation}, Partner: coord.Launch{Node: c.Node, Incarnation: c.Incarnation},
 		Activations: []coord.MemberRevision{{Volume: tw.volume, Revision: revision}}})

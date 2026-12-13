@@ -2360,7 +2360,11 @@ action. A hold never skips a step and no wait deadline completes one.
 ### Partner-trigger step scoping (RC02b)
 
 Status: specification, task RC02b of the recovery split, 2026-12-12.
-**Unimplemented.** Every decision in this subsection is **decided 2026-12-12
+**Implemented in the controller** by SN04 (2026-12-13, pre-zq3): the
+`PARTNER` step set, `I6`–`I10` and their failpoints in
+`internal/recovery/transition`, simulated in R10 with glue participants (see
+[SN04 implementation decisions](#sn04-implementation-decisions)). No real
+participant implements the `PARTNER` scopes yet. Every decision in this subsection is **decided 2026-12-12
 under the owner's delegation; the owner may override.** It scopes the
 [step list](#transition-step-list-r10) for a `PARTNER` attempt so that the
 attempt follows RC03's
@@ -2529,6 +2533,35 @@ as the head-slot rule says.
 
 No model or runtime check was run for this subsection.
 
+#### SN04 implementation decisions
+
+Status: task SN04 of the layer-3 split, 2026-12-13, pre-zq3. Each item is
+**decided 2026-12-13 under the owner's delegation; the owner may override.**
+
+- **Step sets.** `transition.StepsFor(trigger)` returns the 26
+  `SEQUENCER`/`COLD` rows (`Steps`) or the 23 `PARTNER` rows
+  (`PartnerSteps`, `I6`–`I10` before `I1`). `StepByCode` knows all 31 rows.
+  `Store.Load` fails closed (`ErrCorrupt`) on a record whose step is outside
+  the header's trigger set.
+- **Evidence classes.** `PARTNER` `C2` and `S3` complete from A's
+  acknowledgement (6) alone. `I6` and `I8` need an acknowledgement (6), `I9`
+  and `I10` a frame (1). `I7` needs a frame or an acknowledgement (1 or 6):
+  the head's publication, W's sealed report, or, without an instance, the
+  `I6` acknowledgement.
+- **I7 form.** `I7` has at most one instance; more is an action defect. With
+  no instance its INTENT, COMPLETE and HOLD records carry no `Instance`, which
+  the codec allows for code 103 only. The action must derive the instance
+  from the recorded `I6` evidence; if the answer changes after an `I7` INTENT
+  of the other form, the step holds `NEEDS_OPERATOR(origin-close-instance)`,
+  and a log holding `I7` INTENT or COMPLETE records of both forms fails
+  closed on load.
+- **RC12 actions.** `Materialize` and `Install` implement the
+  `SEQUENCER`/`COLD` scopes only and refuse every `PARTNER` request with
+  `ErrPlan`, since RC02b's `M1` (A' = A), `M4` (B' only) and `I6`–`I10`
+  differ. `PARTNER` participant actions for real nodes are left to W1.
+- **Coordination.** `Reserve` accepts trigger 2 (`D2` as written), and an
+  attempt record with trigger 2 decodes; `Activate` is unchanged.
+
 ### Closure-wide coordination key codec
 
 The exact keys, values and transactions are in
@@ -2634,8 +2667,8 @@ under the owner's delegation; the owner may override.**
   comparison runs only on a completing answer: a held `D1` or `D5` (for
   example `WAITING(discovery)`) carries no members and stays held; duplicate
   members in an answer are ignored.
-- **PARTNER hold record.** The `WAITING(partner-steps)` HOLD carries step `D2`
-  and no INTENT is written for `D2`.
+- **PARTNER hold record.** Withdrawn by SN04 (2026-12-13): a `PARTNER`
+  attempt runs the RC02b steps and writes no `WAITING(partner-steps)` HOLD.
 - **Log full.** The hold `NEEDS_OPERATOR(step-log-full)` is in memory only,
   since its HOLD record would exceed the cap.
 - **Torn tail.** A crash inside a record write (file and directory entry
@@ -2656,8 +2689,9 @@ implements the `MATERIALIZING` and `INSTALLING` actions (`Materialize` for
 `M1`–`M4`, `Install` for `I1`–`I5` and `V1`, `InstallLocal` for the `I3`
 participant side) against participant interfaces; `internal/journal/record`
 implements kinds 17 and 18; `sequencer.SeedReplacedA` is the replaced-A seed.
-Nothing is wired to a real participant, etcd or broker, and the `PARTNER`
-steps `I6`–`I10` are not implemented. Each item below is **decided 2026-12-12
+Nothing is wired to a real participant, etcd or broker. The `PARTNER`
+steps `I6`–`I10` were added to the controller later by SN04; these RC12
+actions refuse `PARTNER` requests. Each item below is **decided 2026-12-12
 under the owner's delegation; the owner may override.**
 
 - **Kind 16 hole.** `NormalRef.Kind` widens to 1–18; 16 (reserved by RC01)
@@ -2724,7 +2758,8 @@ under the owner's delegation; the owner may override.**
   an expected incarnation is `WAITING(incarnation:<node>)`.
 
 Open after RC12: wiring to real participants and the coord client (W1),
-`I6`–`I10`, splitting oversized reports, and `S2` writers of kind 17.
+`PARTNER` participant actions for real nodes (SN04 added `I6`–`I10` to the
+controller only), splitting oversized reports, and `S2` writers of kind 17.
 
 ## Promise persistence and positive domain close addendum (RC01)
 

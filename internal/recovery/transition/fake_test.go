@@ -61,6 +61,9 @@ type fake struct {
 	attempts  map[record.UUID]bool
 	verifyBad map[string]bool
 	order     []string
+	// i7 is the PARTNER I7 instance: the W of an unpublished head slot, or
+	// none.
+	i7 []record.UUID
 	// onDisk reports whether the vfs already holds the INTENT for a key.
 	onDisk func(key) bool
 }
@@ -76,6 +79,8 @@ func (f *fake) Participants(_ context.Context, r Request) ([]record.UUID, error)
 		return []record.UUID{nodeX}, nil
 	case "M3":
 		return []record.UUID{nodeY}, nil
+	case "I7":
+		return f.i7, nil
 	}
 	return []record.UUID{nodeY, nodeX}, nil // unsorted on purpose
 }

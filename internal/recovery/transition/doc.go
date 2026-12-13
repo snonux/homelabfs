@@ -27,7 +27,12 @@
 // (MaterializeNodes, InstallNodes, Activator), and InstallLocal is the I3
 // participant side. This package wires no real participant, etcd or
 // broker, touches no serving path, and its Status is shaped like
-// admin.VolumeStatus but is not emitted (W1 wires it). The PARTNER trigger is
-// a fail-closed WAITING(partner-steps) hold after D1 until RC02b defines its
-// steps.
+// admin.VolumeStatus but is not emitted (W1 wires it). The trigger fixes the
+// step set (StepsFor): SEQUENCER and COLD run 26 steps, PARTNER runs the 23
+// steps of RC02b, including the PARTNER-only I6–I10 (codes 102–106); a
+// record of a step outside the attempt's set fails closed on load. I7 is the
+// only per-participant step that may run without an instance. The RC12
+// Materialize and Install actions implement the SEQUENCER/COLD scopes only
+// and refuse I6–I10; PARTNER-scoped participant actions are supplied through
+// the action interfaces (the R10 harness does so).
 package transition

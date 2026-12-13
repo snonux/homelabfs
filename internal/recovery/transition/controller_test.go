@@ -198,25 +198,6 @@ func TestCompletionOnlyFromVerifiedEvidence(t *testing.T) {
 	}
 }
 
-func TestPartnerTriggerHoldsBeforeReservation(t *testing.T) {
-	w := newWorld(t)
-	c := w.begin(TriggerPartner)
-	c.cfg.Backoff.Retries = 0
-	s, err := c.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.WaitReason != "partner-steps" || s.Transition.Step != "D2" || s.Transition.Hold != "WAITING" {
-		t.Fatalf("status %+v", s)
-	}
-	if w.fake.performs[key{attempt: testAttempt, code: 18}] != 0 || countType(c.cfg.Log, TypeIntent, 18) != 0 {
-		t.Fatal("PARTNER attempt reached D2")
-	}
-	if countType(c.cfg.Log, TypeComplete, 17) != 1 {
-		t.Fatal("PARTNER attempt must complete D1")
-	}
-}
-
 func TestSupersededAttemptStopsAndReleases(t *testing.T) {
 	for _, tc := range []struct {
 		step string
@@ -331,7 +312,7 @@ func TestMultiClassStepsNeedEveryGroup(t *testing.T) {
 		if _, err := c.Run(context.Background()); !errors.Is(err, ErrEvidence) {
 			t.Errorf("%s completed with one class: %v", step, err)
 		}
-		st := Steps[stepIndex(mustStep(step).Code)]
+		st := mustStep(step)
 		if countType(c.cfg.Log, TypeComplete, st.Code) != 0 {
 			t.Errorf("%s wrote COMPLETE", step)
 		}

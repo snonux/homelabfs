@@ -257,8 +257,11 @@ value layout.
 - **Partner check.** `Partner` must be a valid launch on a different node from
   `Sequencer` (as kind 18 requires); only the sequencer takes the candidate
   check, as the addendum says.
-- **PARTNER takes no reservation.** `Reserve` refuses `Trigger` 2 with a denial,
-  matching the fail-closed `WAITING(partner-steps)` hold until RC02b.
+- **PARTNER reserves.** `Reserve` accepts `Trigger` 2 like 1 and 3: a
+  `PARTNER` attempt runs `D2` as written (Takeover.md RC02b). The earlier
+  denial, which matched the withdrawn `WAITING(partner-steps)` hold, was
+  removed by SN04 (2026-12-13, decided under the owner's delegation; the
+  owner may override).
 - **Superseded reservation consistency.** Before superseding X, the client
   checks that X's `reservations/<volume>` value matches X's attempt record
   (same `Members`, same reserved history for that volume); a mismatch fails

@@ -1,5 +1,7 @@
 package transition
 
+import "slices"
+
 // Phase is one of the seven all-origin transition phases. The numbers are the
 // high nibble of every step code (code = phase × 16 + n).
 type Phase uint8
@@ -28,7 +30,7 @@ type Trigger uint8
 
 const (
 	TriggerSequencer Trigger = iota + 1 // WAITING(sequencer-transition)
-	TriggerPartner                      // WAITING(partner-transition); not runnable until RC02b
+	TriggerPartner                      // WAITING(partner-transition); runs the RC02b step set
 	TriggerCold                         // cold all-node start without a continuous A
 )
 
@@ -91,7 +93,8 @@ type Step struct {
 // Phase returns the step's phase.
 func (s Step) Phase() Phase { return Phase(s.Code >> 4) }
 
-// Steps is the R10 step list in table order.
+// Steps is the step set of SEQUENCER and COLD attempts: every row of the R10
+// step list except the PARTNER-only rows I6–I10, in table order.
 var Steps = []Step{
 	{"D1", 17, "discover.closure", false, [][]uint8{{ClassAuthority}}},
 	{"D2", 18, "discover.reserve", false, [][]uint8{{ClassEtcd}}},
@@ -121,23 +124,78 @@ var Steps = []Step{
 	{"V1", 113, "serve.open", true, [][]uint8{{ClassAcknowledge}}},
 }
 
-// StepByCode returns the step with the given code.
-func StepByCode(code uint16) (Step, bool) {
+// partnerOnly is the PARTNER-only rows I6–I10 (codes 102–106). In table
+// order they sit before I1 but keep their codes, so I1–I5 keep theirs.
+var partnerOnly = []Step{
+	{"I6", 102, "install.quiesce", true, [][]uint8{{ClassAcknowledge}}},
+	// I7 completes from A's publication of the head slot or W's sealed
+	// report (frame or acknowledgement), or, with no instance, from the I6
+	// acknowledgement (decided 2026-12-13 under the owner's delegation; the
+	// owner may override).
+	{"I7", 103, "install.origin-close", true, [][]uint8{{ClassFrame, ClassAcknowledge}}},
+	{"I8", 104, "install.promise", true, [][]uint8{{ClassAcknowledge}}},
+	{"I9", 105, "install.seal", true, [][]uint8{{ClassFrame}}},
+	{"I10", 106, "install.recovery", true, [][]uint8{{ClassFrame}}},
+}
+
+// codeI7 is the only per-participant step that may run without an instance
+// (RC02b: no unpublished W head slot at I6).
+const codeI7 uint16 = 103
+
+// partnerSkipped is the rows a PARTNER attempt never runs: their work is
+// done by I6–I10 or not needed because A is continuous (RC02b).
+var partnerSkipped = []string{"C1", "C3", "S1", "S2", "S4", "S5", "L1", "I5"}
+
+// PartnerSteps is the RC02b step set of a PARTNER attempt in table order:
+// 23 steps. C2 and S3 complete from A's acknowledgement alone (A revokes the
+// old B launch; no frame, exclusion or fence is involved).
+var PartnerSteps = partnerSteps()
+
+func partnerSteps() []Step {
+	var out []Step
 	for _, s := range Steps {
-		if s.Code == code {
-			return s, true
+		if slices.Contains(partnerSkipped, s.ID) {
+			continue
+		}
+		if s.ID == "I1" {
+			out = append(out, partnerOnly...)
+		}
+		if s.ID == "C2" || s.ID == "S3" {
+			s.Classes = [][]uint8{{ClassAcknowledge}}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// StepsFor returns the step set a trigger runs, in table order.
+func StepsFor(t Trigger) []Step {
+	if t == TriggerPartner {
+		return PartnerSteps
+	}
+	return Steps
+}
+
+// StepByCode returns the row with the given code (the SEQUENCER/COLD form
+// of C2 and S3). Whether a trigger runs it is StepsFor's answer.
+func StepByCode(code uint16) (Step, bool) {
+	for _, set := range [][]Step{Steps, partnerOnly} {
+		for _, s := range set {
+			if s.Code == code {
+				return s, true
+			}
 		}
 	}
 	return Step{}, false
 }
 
-func stepIndex(code uint16) int {
-	for i, s := range Steps {
+func stepIn(steps []Step, code uint16) (Step, int) {
+	for i, s := range steps {
 		if s.Code == code {
-			return i
+			return s, i
 		}
 	}
-	return -1
+	return Step{}, -1
 }
 
 // Failpoint names of a controller step (RC13 enumerates them).
@@ -148,11 +206,16 @@ const (
 	PointAfterComplete = "after-complete"
 )
 
-// ControllerPoints is the four controller failpoints of every step, in step
-// order: 26 steps give 104 names.
-func ControllerPoints() []string {
-	out := make([]string, 0, 4*len(Steps))
-	for _, s := range Steps {
+// ControllerPoints is the four controller failpoints of every SEQUENCER and
+// COLD step, in step order: 26 steps give 104 names.
+func ControllerPoints() []string { return ControllerPointsFor(TriggerSequencer) }
+
+// ControllerPointsFor is the four controller failpoints of every step a
+// trigger runs: 104 for SEQUENCER and COLD, 92 for PARTNER.
+func ControllerPointsFor(t Trigger) []string {
+	steps := StepsFor(t)
+	out := make([]string, 0, 4*len(steps))
+	for _, s := range steps {
 		for _, p := range []string{PointBeforeIntent, PointAfterIntent, PointAfterEffect, PointAfterComplete} {
 			out = append(out, s.ID+"."+p)
 		}

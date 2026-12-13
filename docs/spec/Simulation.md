@@ -505,22 +505,42 @@ intact disk) and B–E, since S1 and C2 both cover each node of old S
 (`Authority.Admitted` = A–E); `S2`, `M4`, `I2`, `V1` at B and C; `M3` at C
 (38 instances).
 
-**Runs.** (1) Every class over the eight seeds without a crash, for both
-triggers. (2) A crash at each of the 104 controller failpoints, for both
-triggers: control root crashed, attempt loaded under a new controller launch,
-run to `SERVING`. (3) A crash at each of the 76 participant failpoints, for
-both triggers. (4) A torn last record (file and directory entry synced, body
-torn) at the first step of each phase (`D1`, `C1`, `S1`, `L1`, `M1`, `I1`, `V1`)
-must fail closed. (5) Until the controller implements RC02b (`I6`–`I10`),
-`PARTNER` stays at `WAITING(partner-steps)`; the RC02b withdrawal of that hold
-in Takeover.md is not yet implemented, and `PARTNER` crash coverage is still
-owed.
+**PARTNER setup (SN04, 2026-12-13).** The same workload, but B crashes (RAM
+lost, disk intact) while A stays continuous, and the controller runs one
+`PARTNER` attempt (the 23 RC02b steps) on A's node to the successor A' = A
+(same launch), B' = C. Instances: `D3`, `D4`, `C2`, `M2`, `I6`, `I9` at A;
+`M3`, `M4` at C (A does not rebuild); `I8`, `I10`, `I2`, `V1` at A and C;
+`I3` at A, C, D and E (the lost B installs later through its own restart);
+`I7` at the head slot's origin W when A has not published the head
+(`staged`, `decline`, `pending`, `result`), otherwise no instance (21
+instances with W). Its glue, listed in the `transition.go` header: `C2`
+holds all traffic from B, `I7` takes W's sealed report by the second route
+(the survey's RC11 selection then resolves the head), `L2` has no
+owner-origin head to resolve (every slot is a W slot), and `V1` at A opens
+service only after the C2 revocation, the I6 quiesce, the I8 promise at A
+and C, the I9 seal and the I10 recovery at A and C (the RC02b serving gate as
+an ordering check). Reads are taken at A.
+
+**Runs.** (1) Every class over the eight seeds without a crash, for all
+three triggers. (2) A crash at each controller failpoint, 104 for `SEQUENCER`
+and `COLD` and 92 for `PARTNER`: control root crashed, attempt loaded under a
+new controller launch, run to `SERVING`. (3) A crash at each participant
+failpoint, 76 for `SEQUENCER` and `COLD` and 42 for `PARTNER` (an `I7` point
+runs in an unpublished-head class). (4) A torn last record (file and
+directory entry synced, body torn) at the first step of each phase (`D1`,
+`C1`, `S1`, `L1`, `M1`, `I1`, `V1`) must fail closed. (5) Every class once
+for `PARTNER`: exactly the RC02b steps run (never `C1`, `C3`, `S1`, `S2`,
+`S4`, `S5`, `L1`, `I5`), and `I7` runs at W exactly for an unpublished head,
+otherwise without an instance. The `WAITING(partner-steps)` hold is
+withdrawn (SN04).
 
 **Oracle at every run.** `CheckConcurrentHistory` passes on the whole trace
 (the owner read before the crash, an unavailable read at B at every restart and
 before serving, the successor's reads); exactly one D2 reservation, one I4
-`Activate` call that coordination commits, one simulated stop and one opening of service at B (and that only
-with this attempt's activation in coordination); no participant persists one
+`Activate` call that coordination commits, one simulated stop (none for
+`PARTNER`) and one opening of service at the successor A (and that only
+with this attempt's activation in coordination, and for `PARTNER` only after
+the RC02b gate effects); no participant persists one
 idempotency key twice; no lost history (a slot whose origin holds a durable
 COMMIT is committed in the cut, every other slot is `NO_EFFECT`, every slot
 appears once); at most one controller restart per injected crash and at most
@@ -530,7 +550,8 @@ assume-rollback participant (repeated side effect flagged), an I4 resend
 that calls `Activate` without reading `activations/<volume>` (exactly one
 blind resend: the second activation attempt is flagged and coordination
 refuses it), B opening service without this attempt's activation (flagged),
-and evidence whose participant answer is missing (never verifies).
+A opening `PARTNER` service before `I8`–`I10` (flagged), and evidence whose
+participant answer is missing (never verifies).
 
 **Limits of the oracle.** The successor's view and the no-lost-history check
 are both derived from the harness's own RC11 selection over the survey, not
@@ -667,6 +688,12 @@ own coordination fake and history, and the bus is not `sim.Network`.
 Owner-origin service after the partner
 install, the `PARTNER` controller steps `I6`–`I10` and `V1`'s publication of
 an unretained head are not exercised.
+
+write. The three closures share no machine state: the "one VM" is the
+`Assess` input, not a shared fault. Owner-origin service after the partner
+install and `V1`'s publication of an unretained head are not exercised; the
+`PARTNER` controller steps `I6`–`I10` run only in R10 (SN04), with
+in-process glue participants.
 
 ## Returning former owner scenario R07 (RC15)
 
