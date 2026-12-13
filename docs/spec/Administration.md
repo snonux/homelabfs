@@ -46,7 +46,10 @@ Read, control and recovery are distinct authorization levels. An embedding
 policy can further restrict the daemon UID for each level, but cannot expand
 access to other UIDs. The disposable CLI admits owner status and, only when
 explicitly configured, its bounded test hook. Recovery authority remains
-unimplemented and denied for every UID and policy. File access and administrative
+unimplemented and denied for every UID and policy. The future recovery-administrator
+identity is decided in
+[Privilege levels and the recovery administrator](#privilege-levels-and-the-recovery-administrator-em24);
+admin1.0 does not apply that policy. File access and administrative
 access are separate: the disposable data plane rejects other processes, including
 same-UID clients, while its authenticated same-UID status command is allowed.
 
@@ -205,6 +208,95 @@ and audit record (`internal/admin/loss_codec.go`) and the command logic in
 `internal/recovery/loss`, in simulation only. Until W2 wires it, admin1.0
 keeps denying and auditing these operations like any other unrecognized
 request.
+
+## Privilege levels and the recovery administrator (EM24)
+
+Status: decision and policy type, task EM24, 2026-12-13, pre-zq3. *Decided
+2026-12-13 under the owner's delegation; the owner may override.* This settles
+gap G8: the section above admits only the daemon UID and denies recovery to
+everyone, while [Emergency](Emergency.md#concrete-operator-interface)
+(l.155–158) and [Security](../Security.md) (l.73) want a status privilege and
+a separate recovery-administrator privilege checked through OS peer credentials.
+
+- **Identity.** The recovery administrator is a dedicated local OS account,
+  identified only by the kernel peer UID on the existing per-volume socket. No
+  second socket, no group membership (Linux `SO_PEERCRED` reports only the
+  primary GID), no JSON-supplied identity. Remote use is SSH to that account.
+- **Policy.** `internal/admin.Policy` (`homelabfs.admin-policy/1`, canonical
+  JSON) holds `daemon_uid`, an approval `realm` UUID and the sorted UID sets
+  `read`, `control` and `recovery`, each at most 16 entries. `Allows(peer, level)`
+  is true only for a UID listed at that exact level: no implicit daemon UID,
+  no implicit root, no GID match, no inheritance between levels, nothing for an
+  undefined level or an invalid policy. `Policy.Authorize()` is a
+  `Config.Authorize` restriction hook and cannot widen admin1.0.
+- **Separation.** `control` may list only the daemon UID (the test hook).
+  `recovery` must not list the daemon UID, so a process holding the daemon's
+  transport or replica credentials cannot approve or apply emergency effects.
+  Every `recovery` UID must also be listed in `read`, because preview and status
+  are Read-level. Root is admitted only where it is listed.
+- **Approver principal.** A kind-5 Approval binds `approver` as the policy
+  realm plus subject `uid:<decimal uid>`, and `uid` as the same kernel UID.
+  `policy_sha256` is SHA-256 over the canonical policy bytes.
+- **Dispatch stays disabled.** `server.go` is unchanged: every operation other
+  than `status` and `test-fault` is a Recovery-level request, denied and audited
+  once, whatever the policy says. Applying the policy in dispatch is EW1.
+
+## Emergency administration codecs (EM24)
+
+Status: representation only, task EM24, 2026-12-13, pre-zq3. *Decided 2026-12-13
+under the owner's delegation; the owner may override.* `internal/admin/emergencyadmin/emergency_codec.go`
+gives the `hfsctl emergency` contracts of
+[Emergency](Emergency.md#concrete-operator-interface) (l.160–167) a request,
+plan, approval and audit representation over the EM04 objects, on the model of
+the [accept-loss codecs](Takeover.md#accept-loss-command). Admin1.0 dispatches
+none of them: its request decoder rejects their extra fields, and a bare
+operation name is denied and audited once like any unrecognized request.
+
+| Operation | Level | Request fields (besides `version`, `operation`) |
+| --- | --- | --- |
+| `emergency-status` | Read | optional `transition` |
+| `emergency-preview-activate` | Read | `node` (survivor), `closures`; optional `loss: true` |
+| `emergency-preview-admit` | Read | `node` (peer), `closures` |
+| `emergency-preview-exit` | Read | `node` (peer) |
+| `emergency-approve` | Recovery | `plan`, `confirm` = `emergency <action> <first 16 hex of plan digest>` |
+| `emergency-apply` | Recovery | `plan`, `approval` |
+| `emergency-resume` | Recovery | `transition`; optional `approval` |
+
+- **Approve.** Emergency.md names no approve command; the approval file that
+  `apply --approval` takes is obtained through `emergency-approve`, so the
+  server, not the client, fills the kernel UID, connection and window. A generic
+  `--yes` or `--approved-run` is never the confirmation text.
+- **Plan document** (`homelabfs.emergency-plan/1`) carries the exact kind-2
+  object bytes of minor 2.0 or 2.1 (base64), its SHA-256 (the plan digest, equal
+  to the ObjectRef SHA-256 an Approval names) and a summary (action, cluster,
+  run, transition, generation, designated node, expected control ref, members,
+  peer, scope closures) that must equal the summary decoded from the object.
+  Only actions 1, 2, 3 and 5 have an hfsctl contract; revoke (4), resume (6)
+  and supersede (7) plans are refused until a task defines their commands.
+  `hfsctl resume` reuses the transition's original plan.
+- **Approval document** (`homelabfs.emergency-approval/1`) maps field for field
+  to kind 5; the subject must be `uid:<uid>`. Signature and key checks remain
+  with the approval consumer (Emergency-format.md l.399, 1334).
+- **Strictness.** Documents are accepted only as exact canonical bytes (sorted
+  keys, no whitespace, at most 6 MiB). Requests and documents refuse duplicate
+  keys and nulls at any depth, unknown or case-variant fields, trailing data, a
+  present zero value and fields the operation does not take.
+- **Replay.** `emergencyadmin.EmergencyApprovalGuard` admits an approval for apply or resume
+  only when it binds this plan's digest and length, action, transition and
+  cluster, the policy digest and realm, an approver UID listed for Recovery,
+  `not_before ≤ now < not_after`, a fresh nonce and a strictly increasing
+  audit ordinal. One transition binds one plan. Apply consumes a fresh approval
+  once; a second apply of the transition is refused (identical retries resume).
+  Resume presents the recorded approval again or a fresh approval of the same
+  plan, so an expired window waits for re-approval and never widens. A refusal
+  records nothing; a full guard refuses rather than forgets. The guard is in
+  memory; durable replay state belongs to the emergency registry (EW1).
+- **Audit.** `EmergencyEvent` records approve, apply and resume (status and
+  preview are not audited). Outcomes are `denied`, `requested`, `applied`,
+  `rejected`. Every non-denied event binds the transition, action and plan
+  digest, and, except the intent of an approve, the approval digest, approver
+  (realm, subject, UID) and window (Emergency.md l.180–184). An approve event's
+  approver UID must be the peer's.
 
 ## Snapshot barrier operations (SN08, reserved)
 
