@@ -1,0 +1,247 @@
+# HomelabFS alert rules (task SN13; normative source docs/spec/Observability.md,
+# "Alert rules"). Prometheus 2.x/3.x rule file format.
+#
+# Status: not installed anywhere. Installing this file into the f3s Prometheus
+# is outside SN13 and outside the project's lab-only scope until the owner
+# approves it (W5). No rule restarts, fences or kills anything; alerts notify.
+#
+# Thresholds are lab/canary defaults, not measured SLOs. They are parameters:
+# replace them from the approved acceptance profiles once calibrated
+# (docs/spec/Acceptance-profiles.md, Performance.md:89-96). Values marked
+# "profile" are placeholders with no calibration behind them.
+#
+# Series sources: every homelabfs_* series comes from the node_exporter
+# textfile written by the HomelabFS bridge and carries volume and node labels.
+# HomelabFSPoolLow and HomelabFSSnapshotHeld depend on the host's external ZFS
+# exporter (HomelabFS does not call zfs/zpool). The names zfs_pool_free_bytes,
+# zfs_pool_size_bytes and zfs_dataset_used_by_snapshots_bytes are parameters:
+# map them to the f3s exporter's series before installing, and drop those two
+# rules on hosts without such an exporter.
+#
+# Severity: page = act now; warn = look during working hours.
+groups:
+  - name: homelabfs
+    rules:
+      # Journal-storage.md:113 items.
+      - alert: HomelabFSRetentionOldestAge
+        expr: max by (volume, node, origin) (homelabfs_retention_oldest_age_seconds) > 86400
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Oldest retained journal frame of origin {{ $labels.origin }} on volume {{ $labels.volume }} is older than 24h"
+          description: "Retention holds a prefix; homelabfs_retention_reasons and `homelabfs status` show which dependency keeps it."
+      - alert: HomelabFSReplicaBacklog
+        expr: homelabfs_replica_backlog_bytes > 1073741824
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Replica {{ $labels.replica }} of volume {{ $labels.volume }} is more than 1 GiB behind (profile placeholder)"
+          description: "Bytes awaiting the replica, summed over its incarnations (R12 lag vector)."
+      - alert: HomelabFSReplicaLagBadState
+        expr: homelabfs_replica_lag_streams{state=~"hole|conflict|lost"} > 0
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Replica {{ $labels.replica }} of volume {{ $labels.volume }} has {{ $labels.state }} streams of origin {{ $labels.origin }}"
+          description: "HOLE, CONFLICT or LOST lag entries need investigation; holes are never skipped."
+      - alert: HomelabFSReplicaUnavailable
+        expr: homelabfs_replica_lag_streams{state="unavailable"} > 0
+        for: 10m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Replica {{ $labels.replica }} of volume {{ $labels.volume }} is UNAVAILABLE for origin {{ $labels.origin }}"
+          description: "The cause (offline or released) is in homelabfs_replica_lag_causes{cause=~\"offline|released\"}."
+      - alert: HomelabFSReplicaLagUnknown
+        expr: homelabfs_replica_lag_streams{state="unknown"} > 0 or homelabfs_replica_survey_known == 0
+        for: 30m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Replica lag of volume {{ $labels.volume }} is UNKNOWN"
+          description: "UNKNOWN is never caught up: a lag entry is UNKNOWN or the D9 holder survey is absent."
+      - alert: HomelabFSCheckpointBlocked
+        expr: homelabfs_replica_lag_causes{cause="checkpoint_blocked"} > 0
+        for: 10m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Receiver checkpoints of replica {{ $labels.replica }} on volume {{ $labels.volume }} are refused"
+          description: "Lag is held at the last checkpoint (CHECKPOINT_BLOCKED)."
+      - alert: HomelabFSReclaimStalled
+        expr: >-
+          (sum by (volume, node) (homelabfs_retention_reclaimable_bytes) > 0)
+          and on (volume, node) (sum by (volume, node) (delta(homelabfs_retention_reclaimable_bytes[1h])) >= 0)
+          and on (volume, node) (homelabfs_admission_level{level!="admit"} == 1)
+        for: 1h
+        labels:
+          severity: warn
+        annotations:
+          summary: "Reclaimable journal bytes on volume {{ $labels.volume }} are not decreasing while admission is throttled or paused"
+          description: "Space that could be reclaimed is not; check the reclaimer and `homelabfs status`."
+      - alert: HomelabFSRetentionBlocked
+        expr: homelabfs_retention_blocked_streams > 0 or homelabfs_retention_reasons{unknown="true"} > 0
+        for: 30m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Journal cleanup on volume {{ $labels.volume }} is blocked"
+          description: "A stream is blocked or a retention reason is unknown (blocking evidence)."
+      - alert: HomelabFSTransferPinStuck
+        expr: homelabfs_retention_pins{category="transfer"} > 0
+        for: 6h
+        labels:
+          severity: warn
+        annotations:
+          summary: "A transfer pin on volume {{ $labels.volume }} has been active for 6h"
+          description: "Active transfer pins hold journal prefixes."
+      - alert: HomelabFSJournalDatasetLow
+        expr: >-
+          (homelabfs_journal_dataset_bytes{field="total"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="used"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="reserve"})
+          < ignoring (field) homelabfs_journal_dataset_bytes{field="max_record"}
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Journal dataset of volume {{ $labels.volume }} cannot admit one more record: admission pauses"
+          description: "total - used - reserve < max_record (internal/retention/backpressure.go)."
+      - alert: HomelabFSJournalDatasetLow
+        expr: >-
+          (homelabfs_journal_dataset_bytes{field="total"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="used"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="reserve"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="max_record"})
+          < ignoring (field) homelabfs_journal_dataset_bytes{field="throttle_margin"}
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Journal dataset of volume {{ $labels.volume }} is inside the throttle margin: admission throttles"
+          description: "total - used - reserve - max_record < throttle_margin."
+      - alert: HomelabFSJournalDatasetLow
+        expr: >-
+          (homelabfs_journal_dataset_bytes{field="total"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="used"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="reserve"}
+            - ignoring (field) homelabfs_journal_dataset_bytes{field="max_record"})
+          < ignoring (field) 2 * homelabfs_journal_dataset_bytes{field="throttle_margin"}
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "Journal dataset of volume {{ $labels.volume }} is within twice the throttle margin"
+          description: "Early warning before admission throttles."
+      - alert: HomelabFSPoolLow
+        expr: zfs_pool_free_bytes / zfs_pool_size_bytes < 0.15
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "ZFS pool {{ $labels.pool }} has less than 15% free space"
+          description: "External ZFS exporter series (parameter names, see the file header)."
+      - alert: HomelabFSSnapshotHeld
+        expr: zfs_dataset_used_by_snapshots_bytes > 10737418240
+        for: 1h
+        labels:
+          severity: warn
+        annotations:
+          summary: "Snapshots hold more than 10 GiB on dataset {{ $labels.dataset }} (profile placeholder)"
+          description: "External ZFS exporter series (parameter names, see the file header)."
+      - alert: HomelabFSAdmissionPaused
+        expr: homelabfs_admission_level{level="pause"} == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Admission on volume {{ $labels.volume }} is paused"
+          description: "Backpressure paused admission before exhaustion; see `homelabfs status` for the reasons."
+      - alert: HomelabFSAdmissionThrottled
+        expr: homelabfs_admission_level{level="throttle"} == 1
+        for: 10m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Admission on volume {{ $labels.volume }} has been throttled for 10m"
+          description: "Journal capacity or a replica sender queue is near its limit."
+      # Readiness, frontier and placement rules.
+      - alert: HomelabFSScrapeFailed
+        expr: homelabfs_scrape_success == 0 or (time() - homelabfs_bridge_last_run_timestamp_seconds) > 90
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "HomelabFS metrics of node {{ $labels.node }} are failing or stale"
+          description: "A volume's metrics call failed or was rejected, or the textfile is older than three 30 s intervals."
+      - alert: HomelabFSOperatorNeeded
+        expr: homelabfs_operator_needed == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} needs an operator"
+          description: "The closure is NEEDS_OPERATOR or QUARANTINED; `homelabfs status` shows the wait reason."
+      - alert: HomelabFSNotServing
+        expr: >-
+          homelabfs_readiness{condition="serving_ready"} == 0
+          and on (volume, node) homelabfs_readiness{condition="recovery_ready"} == 1
+        for: 30m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} is recovery-ready but not serving"
+          description: "Recovery can be long and is not a liveness failure; never restart the daemon for this."
+      - alert: HomelabFSRecoveryNotReady
+        expr: homelabfs_readiness{condition="recovery_ready"} == 0
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} is not recovery-ready"
+          description: "Waiting is not a liveness failure; `homelabfs status` shows the phase and reason."
+      - alert: HomelabFSRamOnlyFrames
+        expr: homelabfs_frontier_gap_sequence > 4096
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "More than 4096 frames of origin {{ $labels.origin }} are RAM-only on node {{ $labels.node }} (profile placeholder)"
+          description: "receipt - durable of the open stream: frames at risk on this node."
+      - alert: HomelabFSApplyBehind
+        expr: homelabfs_frontier_gap_slots{from="visible",to="installed"} > 10000
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Backing-store install on volume {{ $labels.volume }} is more than 10000 slots behind (profile placeholder)"
+          description: "visible - installed slot serials under one authority and sequencer."
+      - alert: HomelabFSFrontierUnknown
+        expr: >-
+          homelabfs_frontier_known == 0
+          and on (volume, node) homelabfs_readiness{condition="serving_ready"} == 1
+        for: 10m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Frontier {{ $labels.frontier }} of volume {{ $labels.volume }} is unknown while serving"
+          description: "The cut is absent or belongs to another authority or sequencer."
+      - alert: HomelabFSPlacementIncomplete
+        expr: increase(homelabfs_placement_incomplete_total[30m]) > 0
+        for: 0m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Placement windows of volume {{ $labels.volume }} were incomplete ({{ $labels.reason }})"
+          description: "Placement is advisory; an incomplete window only delays a preferred-owner decision."
+      - alert: HomelabFSMetricsDropped
+        expr: increase(homelabfs_metrics_dropped_series_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Volume {{ $labels.volume }} dropped metric series ({{ $labels.reason }})"
+          description: "The origin cap, series budget or reply bound removed series; dropped families are absent, not zero."

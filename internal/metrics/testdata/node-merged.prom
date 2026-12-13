@@ -1,0 +1,69 @@
+# HELP homelabfs_build_info Build identity of the daemon serving the volume.
+# TYPE homelabfs_build_info gauge
+homelabfs_build_info{goversion="go1.26.0",node="41414141-4141-4141-4141-414141414141",normal_publication="false",version="v1",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_build_info{goversion="go1.26.0",node="41414141-4141-4141-4141-414141414141",normal_publication="false",version="v1",volume="02020202-0202-0202-0202-020202020202"} 1
+# HELP homelabfs_up Liveness of the daemon serving the volume.
+# TYPE homelabfs_up gauge
+homelabfs_up{node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_up{node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 1
+# HELP homelabfs_metrics_dropped_series_total Series not emitted from this volume's reply because of a bound.
+# TYPE homelabfs_metrics_dropped_series_total counter
+homelabfs_metrics_dropped_series_total{node="41414141-4141-4141-4141-414141414141",reason="origin_cap",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_metrics_dropped_series_total{node="41414141-4141-4141-4141-414141414141",reason="origin_cap",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_metrics_dropped_series_total{node="41414141-4141-4141-4141-414141414141",reason="reply_bound",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_metrics_dropped_series_total{node="41414141-4141-4141-4141-414141414141",reason="reply_bound",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_metrics_dropped_series_total{node="41414141-4141-4141-4141-414141414141",reason="series_budget",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_metrics_dropped_series_total{node="41414141-4141-4141-4141-414141414141",reason="series_budget",volume="02020202-0202-0202-0202-020202020202"} 0
+# HELP homelabfs_scrape_success 1 when the volume's metrics call succeeded and passed the bridge merge checks.
+# TYPE homelabfs_scrape_success gauge
+homelabfs_scrape_success{node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_scrape_success{node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 1
+# HELP homelabfs_bridge_last_run_timestamp_seconds Unix time the bridge wrote this node's textfile.
+# TYPE homelabfs_bridge_last_run_timestamp_seconds gauge
+homelabfs_bridge_last_run_timestamp_seconds{node="41414141-4141-4141-4141-414141414141"} 1797000000
+# HELP homelabfs_readiness Readiness conditions of the volume's closure (recovery.Status.Readiness).
+# TYPE homelabfs_readiness gauge
+homelabfs_readiness{condition="alive",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_readiness{condition="alive",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 1
+homelabfs_readiness{condition="recovery_ready",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_readiness{condition="recovery_ready",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_readiness{condition="serving_ready",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_readiness{condition="serving_ready",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+# HELP homelabfs_admin_state One-hot admin state of the volume's closure.
+# TYPE homelabfs_admin_state gauge
+homelabfs_admin_state{admin_state="BLOCKED",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_admin_state{admin_state="BLOCKED",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_admin_state{admin_state="RECOVERING",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_admin_state{admin_state="RECOVERING",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 1
+homelabfs_admin_state{admin_state="SERVING",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_admin_state{admin_state="SERVING",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+# HELP homelabfs_restart_phase One-hot restart phase of the volume's closure.
+# TYPE homelabfs_restart_phase gauge
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="DISCOVERING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="DISCOVERING",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="EXCLUDING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="EXCLUDING",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="INSTALLING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="INSTALLING",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="LOCAL_VERIFY",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="LOCAL_VERIFY",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="RECONCILING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="RECONCILING",volume="02020202-0202-0202-0202-020202020202"} 1
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="SERVING",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="SERVING",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="STARTING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{node="41414141-4141-4141-4141-414141414141",phase="STARTING",volume="02020202-0202-0202-0202-020202020202"} 0
+# HELP homelabfs_restart_hold One-hot restart hold of the volume's closure.
+# TYPE homelabfs_restart_hold gauge
+homelabfs_restart_hold{hold="needs_operator",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_hold{hold="needs_operator",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_hold{hold="quarantined",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_hold{hold="quarantined",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_hold{hold="running",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_restart_hold{hold="running",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0
+homelabfs_restart_hold{hold="waiting",node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_hold{hold="waiting",node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 1
+# HELP homelabfs_operator_needed 1 when the closure is held NEEDS_OPERATOR or QUARANTINED.
+# TYPE homelabfs_operator_needed gauge
+homelabfs_operator_needed{node="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_operator_needed{node="41414141-4141-4141-4141-414141414141",volume="02020202-0202-0202-0202-020202020202"} 0

@@ -1,0 +1,199 @@
+# HELP homelabfs_build_info Build identity of the daemon serving the volume.
+# TYPE homelabfs_build_info gauge
+homelabfs_build_info{goversion="go1.26.0",normal_publication="false",version="v0.0.0-test",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_up Liveness of the daemon serving the volume.
+# TYPE homelabfs_up gauge
+homelabfs_up{volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_snapshot_age_seconds Age of the published snapshot the exposition was built from.
+# TYPE homelabfs_snapshot_age_seconds gauge
+homelabfs_snapshot_age_seconds{volume="01010101-0101-0101-0101-010101010101"} 3
+# HELP homelabfs_metrics_dropped_series_total Series not emitted from this volume's reply because of a bound.
+# TYPE homelabfs_metrics_dropped_series_total counter
+homelabfs_metrics_dropped_series_total{reason="origin_cap",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_metrics_dropped_series_total{reason="reply_bound",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_metrics_dropped_series_total{reason="series_budget",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_readiness Readiness conditions of the volume's closure (recovery.Status.Readiness).
+# TYPE homelabfs_readiness gauge
+homelabfs_readiness{condition="alive",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_readiness{condition="recovery_ready",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_readiness{condition="serving_ready",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_admin_state One-hot admin state of the volume's closure.
+# TYPE homelabfs_admin_state gauge
+homelabfs_admin_state{admin_state="BLOCKED",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_admin_state{admin_state="RECOVERING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_admin_state{admin_state="SERVING",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_restart_phase One-hot restart phase of the volume's closure.
+# TYPE homelabfs_restart_phase gauge
+homelabfs_restart_phase{phase="DISCOVERING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{phase="EXCLUDING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{phase="INSTALLING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{phase="LOCAL_VERIFY",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{phase="RECONCILING",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_phase{phase="SERVING",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_restart_phase{phase="STARTING",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_restart_hold One-hot restart hold of the volume's closure.
+# TYPE homelabfs_restart_hold gauge
+homelabfs_restart_hold{hold="needs_operator",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_hold{hold="quarantined",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_restart_hold{hold="running",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_restart_hold{hold="waiting",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_restart_phase_seconds Time since the current restart phase or hold was entered.
+# TYPE homelabfs_restart_phase_seconds gauge
+homelabfs_restart_phase_seconds{volume="01010101-0101-0101-0101-010101010101"} 90
+# HELP homelabfs_operator_needed 1 when the closure is held NEEDS_OPERATOR or QUARANTINED.
+# TYPE homelabfs_operator_needed gauge
+homelabfs_operator_needed{volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_frontier_sequence Received or durable origin sequence of the origin's open stream on this node.
+# TYPE homelabfs_frontier_sequence gauge
+homelabfs_frontier_sequence{frontier="durable",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 100
+homelabfs_frontier_sequence{frontier="durable",origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 9
+homelabfs_frontier_sequence{frontier="receipt",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 120
+homelabfs_frontier_sequence{frontier="receipt",origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 9
+# HELP homelabfs_frontier_serial Minimum known slot serial of the frontier under the current authority and sequencer.
+# TYPE homelabfs_frontier_serial gauge
+homelabfs_frontier_serial{frontier="checkpoint",volume="01010101-0101-0101-0101-010101010101"} 30
+homelabfs_frontier_serial{frontier="commit",volume="01010101-0101-0101-0101-010101010101"} 50
+homelabfs_frontier_serial{frontier="installed",volume="01010101-0101-0101-0101-010101010101"} 40
+homelabfs_frontier_serial{frontier="visible",volume="01010101-0101-0101-0101-010101010101"} 48
+# HELP homelabfs_frontier_known 0 when the frontier is unknown or under another authority or sequencer.
+# TYPE homelabfs_frontier_known gauge
+homelabfs_frontier_known{frontier="checkpoint",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="commit",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="durable",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="durable",origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="installed",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="receipt",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="receipt",origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_frontier_known{frontier="visible",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_frontier_gap_slots Serial difference between two known frontiers of one authority and sequencer.
+# TYPE homelabfs_frontier_gap_slots gauge
+homelabfs_frontier_gap_slots{from="commit",to="visible",volume="01010101-0101-0101-0101-010101010101"} 2
+homelabfs_frontier_gap_slots{from="installed",to="checkpoint",volume="01010101-0101-0101-0101-010101010101"} 10
+homelabfs_frontier_gap_slots{from="visible",to="installed",volume="01010101-0101-0101-0101-010101010101"} 8
+# HELP homelabfs_frontier_gap_sequence Received minus durable frames of the origin's open stream (RAM only).
+# TYPE homelabfs_frontier_gap_sequence gauge
+homelabfs_frontier_gap_sequence{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 20
+homelabfs_frontier_gap_sequence{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_authority_changes_total Changes of the node's verified authority and sequencer.
+# TYPE homelabfs_authority_changes_total counter
+homelabfs_authority_changes_total{volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_source_coverage_sequence Minimum durable source coverage over the origin's covered streams.
+# TYPE homelabfs_source_coverage_sequence gauge
+homelabfs_source_coverage_sequence{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 80
+homelabfs_source_coverage_sequence{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 9
+# HELP homelabfs_source_coverage_streams Distinct (stream, holder) source coverage entries of the origin.
+# TYPE homelabfs_source_coverage_streams gauge
+homelabfs_source_coverage_streams{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 2
+homelabfs_source_coverage_streams{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_source_acceptances Retained memory acceptances named by this node's frontier records.
+# TYPE homelabfs_source_acceptances gauge
+homelabfs_source_acceptances{volume="01010101-0101-0101-0101-010101010101"} 2
+# HELP homelabfs_retention_oldest_sequence Minimum oldest retained sequence over the origin's streams.
+# TYPE homelabfs_retention_oldest_sequence gauge
+homelabfs_retention_oldest_sequence{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 2
+# HELP homelabfs_retention_oldest_age_seconds Maximum age of the oldest retained frame over the origin's streams.
+# TYPE homelabfs_retention_oldest_age_seconds gauge
+homelabfs_retention_oldest_age_seconds{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 7200
+# HELP homelabfs_retention_retained_bytes Retained journal bytes of the origin's streams.
+# TYPE homelabfs_retention_retained_bytes gauge
+homelabfs_retention_retained_bytes{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 350
+homelabfs_retention_retained_bytes{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_retention_reclaimable_bytes Reclaimable journal bytes of the origin's streams.
+# TYPE homelabfs_retention_reclaimable_bytes gauge
+homelabfs_retention_reclaimable_bytes{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 20
+homelabfs_retention_reclaimable_bytes{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_retention_blocked_streams Streams of the origin whose reclamation is blocked.
+# TYPE homelabfs_retention_blocked_streams gauge
+homelabfs_retention_blocked_streams{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_retention_blocked_streams{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_retention_reasons Retention reasons by category; unknown=true is blocking evidence.
+# TYPE homelabfs_retention_reasons gauge
+homelabfs_retention_reasons{category="recovery",unknown="true",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_retention_reasons{category="replica",unknown="false",volume="01010101-0101-0101-0101-010101010101"} 2
+# HELP homelabfs_retention_pins Active retention pins by surveyed category.
+# TYPE homelabfs_retention_pins gauge
+homelabfs_retention_pins{category="snapshot",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_retention_pins{category="transfer",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_replica_backlog_bytes Bytes awaiting the replica, summed over its incarnations.
+# TYPE homelabfs_replica_backlog_bytes gauge
+homelabfs_replica_backlog_bytes{replica="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 415
+# HELP homelabfs_replica_lag_frames Frames the replica is behind on the origin's streams; absent with an UNKNOWN entry.
+# TYPE homelabfs_replica_lag_frames gauge
+homelabfs_replica_lag_frames{origin="41414141-4141-4141-4141-414141414141",replica="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 5
+homelabfs_replica_lag_frames{origin="41414141-4141-4141-4141-414141414141",replica="43434343-4343-4343-4343-434343434343",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_replica_lag_bytes Bytes the replica is behind on the origin's streams; absent with an UNKNOWN entry.
+# TYPE homelabfs_replica_lag_bytes gauge
+homelabfs_replica_lag_bytes{origin="41414141-4141-4141-4141-414141414141",replica="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 410
+homelabfs_replica_lag_bytes{origin="41414141-4141-4141-4141-414141414141",replica="43434343-4343-4343-4343-434343434343",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_replica_lag_streams Replica lag entries of the origin's streams per R12 state.
+# TYPE homelabfs_replica_lag_streams gauge
+homelabfs_replica_lag_streams{origin="41414141-4141-4141-4141-414141414141",replica="42424242-4242-4242-4242-424242424242",state="behind",volume="01010101-0101-0101-0101-010101010101"} 2
+homelabfs_replica_lag_streams{origin="41414141-4141-4141-4141-414141414141",replica="43434343-4343-4343-4343-434343434343",state="current",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_replica_lag_streams{origin="42424242-4242-4242-4242-424242424242",replica="43434343-4343-4343-4343-434343434343",state="unknown",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_replica_lag_causes Replica lag entries of the origin's streams carrying the cause.
+# TYPE homelabfs_replica_lag_causes gauge
+homelabfs_replica_lag_causes{cause="checkpoint_blocked",origin="41414141-4141-4141-4141-414141414141",replica="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_replica_survey_known 0 when the D9 holder survey is absent.
+# TYPE homelabfs_replica_survey_known gauge
+homelabfs_replica_survey_known{volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_admission_level One-hot admission backpressure level.
+# TYPE homelabfs_admission_level gauge
+homelabfs_admission_level{level="admit",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_admission_level{level="pause",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_admission_level{level="throttle",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_sender_queue_bytes Bytes in the replica's async sender queue.
+# TYPE homelabfs_sender_queue_bytes gauge
+homelabfs_sender_queue_bytes{replica="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 64
+homelabfs_sender_queue_bytes{replica="43434343-4343-4343-4343-434343434343",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_sender_queue_limit_bytes Hard limit of the replica's async sender queue.
+# TYPE homelabfs_sender_queue_limit_bytes gauge
+homelabfs_sender_queue_limit_bytes{replica="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 1024
+homelabfs_sender_queue_limit_bytes{replica="43434343-4343-4343-4343-434343434343",volume="01010101-0101-0101-0101-010101010101"} 1024
+# HELP homelabfs_journal_dataset_bytes Journal dataset capacity fields from the daemon's own statfs and configuration.
+# TYPE homelabfs_journal_dataset_bytes gauge
+homelabfs_journal_dataset_bytes{field="max_record",volume="01010101-0101-0101-0101-010101010101"} 10
+homelabfs_journal_dataset_bytes{field="reserve",volume="01010101-0101-0101-0101-010101010101"} 100
+homelabfs_journal_dataset_bytes{field="throttle_margin",volume="01010101-0101-0101-0101-010101010101"} 50
+homelabfs_journal_dataset_bytes{field="total",volume="01010101-0101-0101-0101-010101010101"} 1000
+homelabfs_journal_dataset_bytes{field="used",volume="01010101-0101-0101-0101-010101010101"} 400
+# HELP homelabfs_original_requests_total Original requests counted at this daemon's frontend.
+# TYPE homelabfs_original_requests_total counter
+homelabfs_original_requests_total{kind="mutation",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 7
+homelabfs_original_requests_total{kind="read",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 40
+# HELP homelabfs_placement_window_requests Requests of the origin in the last closed complete five-minute window.
+# TYPE homelabfs_placement_window_requests gauge
+homelabfs_placement_window_requests{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 12
+# HELP homelabfs_placement_window_complete 1 when the origin's last closed window summary is complete.
+# TYPE homelabfs_placement_window_complete gauge
+homelabfs_placement_window_complete{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_placement_window_complete{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_placement_incomplete_total Placement windows marked incomplete, by reason.
+# TYPE homelabfs_placement_incomplete_total counter
+homelabfs_placement_incomplete_total{reason="clock_tolerance",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_incomplete_total{reason="counter_saturated",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_incomplete_total{reason="dedup_budget",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_incomplete_total{reason="late_report",volume="01010101-0101-0101-0101-010101010101"} 2
+homelabfs_placement_incomplete_total{reason="missing_identity",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_incomplete_total{reason="restart",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_incomplete_total{reason="stale_report",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_placement_dedup_entries Live placement deduplication identities.
+# TYPE homelabfs_placement_dedup_entries gauge
+homelabfs_placement_dedup_entries{volume="01010101-0101-0101-0101-010101010101"} 12
+# HELP homelabfs_placement_dedup_limit Placement deduplication identity credit.
+# TYPE homelabfs_placement_dedup_limit gauge
+homelabfs_placement_dedup_limit{volume="01010101-0101-0101-0101-010101010101"} 262144
+# HELP homelabfs_placement_summaries_rejected_total Placement summaries rejected at the collector, by reason.
+# TYPE homelabfs_placement_summaries_rejected_total counter
+homelabfs_placement_summaries_rejected_total{reason="changed_manifest",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_summaries_rejected_total{reason="future",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_summaries_rejected_total{reason="malformed",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_summaries_rejected_total{reason="old_incarnation",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_summaries_rejected_total{reason="replayed",volume="01010101-0101-0101-0101-010101010101"} 1
+# HELP homelabfs_placement_confirmations Successive confirming rounds for the current placement candidate.
+# TYPE homelabfs_placement_confirmations gauge
+homelabfs_placement_confirmations{volume="01010101-0101-0101-0101-010101010101"} 2
+# HELP homelabfs_placement_preferred_owner One-hot installed preferred owner.
+# TYPE homelabfs_placement_preferred_owner gauge
+homelabfs_placement_preferred_owner{origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_placement_preferred_owner{origin="42424242-4242-4242-4242-424242424242",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_placement_preferred_owner{origin="43434343-4343-4343-4343-434343434343",volume="01010101-0101-0101-0101-010101010101"} 0
