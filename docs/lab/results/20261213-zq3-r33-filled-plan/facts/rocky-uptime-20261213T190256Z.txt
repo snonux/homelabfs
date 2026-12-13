@@ -1,0 +1,6 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+ 21:03:02 up 3 min,  0 users,  load average: 0.02, 0.05, 0.02
+217.03 821.01
+ls: cannot access '/.autorelabel': No such file or directory
