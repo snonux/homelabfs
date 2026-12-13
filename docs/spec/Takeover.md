@@ -842,9 +842,27 @@ delegation; the owner may override**.
   rollback check; the spec's "last, re-read the emergency registry" is the
   recheck before `L3`, at the same boundary. An unreadable emergency registry
   is a machine hold (`emergency-unreadable`, a wait), not a new report wait
-  reason; how holds are reported beyond `loss-status` is W2. Holds write no completion; a resume reruns the held step
-  under the same plan digest, and a stored attempt bound to another plan
-  refuses.
+  reason; how holds are reported beyond `loss-status` is W2. Holds write no
+  completion. A `registry-rollback`, `exclusion-unproven` or
+  `emergency-unreadable` hold is retried: a resume reruns the held step under
+  the same plan digest. A stored attempt bound to another plan refuses.
+- **Emergency-active is terminal.** (Review round 1.) An `emergency-active`
+  hold appends a durable hold entry (`Entry.Hold`, no completion) to the step
+  store. From then on `New` refuses the transition and `Run` refuses on the
+  same machine, also after the emergency workflow ends: the old plan's
+  predecessors and cut are stale once successor authorities carry the
+  emergency generation. Only a superseding plan and approval under a new
+  transition continue the closure, as "Emergency recheck" requires. The
+  reservation and `loss_hold` stay; releasing or superseding them is W2.
+- **Approval on every run.** (Review round 1.) `L1` verifies the token against
+  the exact plan bytes, the current evidence digest, the registry and policy
+  revisions and the emergency state, and persists the token's digest. Every
+  later run (`loss-resume`, or `accept-loss` over a stored attempt) requires
+  the presented token's digest to equal that stored digest; anything else,
+  including a fresh approval of the same plan, is rejected with no effect.
+  The evidence digest and the registry and policy revisions are checked at
+  `L1` only, because `L2` itself moves them; the emergency state is rechecked
+  before each of `L3`–`L7`.
 - **`L4` inventory.** For each predecessor, every former launch's
   origin-choice domain, the old A's sequencer gate and the old B's partner
   memory, closed by the RC08 `Closer` with the re-verified exclusion

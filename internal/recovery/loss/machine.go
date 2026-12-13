@@ -11,8 +11,11 @@ import (
 )
 
 // Hold is why a run stopped without finishing. A hold changes nothing
-// further; the closure stays BLOCKED and a later run (loss-resume) retries
-// the same step.
+// further and the closure stays BLOCKED. HoldEmergencyActive is terminal for
+// the attempt: it is written as a durable hold entry and New and Run refuse
+// the transition from then on, so only a superseding plan and approval
+// under a new transition continue the closure. Every other hold is
+// retried by a later run (loss-resume) at the same step.
 type Hold string
 
 const (
@@ -47,6 +50,7 @@ type Machine struct {
 	fx        Effects
 	reached   Step
 	facts     Facts
+	ended     bool // an emergency-active hold entry is durable
 }
 
 // New loads (or starts) the attempt. Every stored entry of the transition
@@ -68,6 +72,9 @@ func New(ctx context.Context, plan, approval []byte, store Store, fx Effects) (*
 	for _, e := range entries {
 		if e.Plan != m.digest {
 			return nil, fmt.Errorf("%w: transition %s runs another plan", ErrRefused, p.Transition)
+		}
+		if e.Hold == HoldEmergencyActive {
+			return nil, errEnded(p.Transition)
 		}
 		if e.Complete && e.Step >= m.reached {
 			m.reached, m.facts = e.Step, e.Facts
@@ -97,18 +104,27 @@ func (m *Machine) checkLineage() error {
 // Reached is the highest completed step.
 func (m *Machine) Reached() Step { return m.reached }
 
-// Run drives the attempt as far as it can. A refusal before L2 returns
-// ErrRefused and changes nothing; a hold returns a Result with Hold set.
+func errEnded(t record.UUID) error {
+	return fmt.Errorf("%w: transition %s ended with an emergency-active hold; supersede it with a new plan", ErrRefused, t)
+}
+
+// Run drives the attempt as far as it can. A refusal returns ErrRefused and
+// changes nothing; a hold returns a Result with Hold set.
 func (m *Machine) Run(ctx context.Context) (Result, error) {
+	if m.ended {
+		return m.result(HoldNone, L0Planned), errEnded(m.plan.Transition)
+	}
 	if m.reached < L1Approved {
 		if err := m.approve(ctx); err != nil {
 			return m.result(HoldNone, L1Approved), err
 		}
+	} else if err := m.reapprove(); err != nil {
+		return m.result(HoldNone, L0Planned), err
 	}
 	for step := m.reached + 1; step <= L7Installed; step++ {
 		if step >= L3Preserved {
 			if hold, err := m.emergencyRecheck(ctx); hold != HoldNone || err != nil {
-				return m.result(hold, step), err
+				return m.result(hold, step), errors.Join(err, m.endOn(ctx, hold, step))
 			}
 		}
 		if err := m.write(ctx, step, false); err != nil {
@@ -143,11 +159,33 @@ func (m *Machine) write(ctx context.Context, step Step, complete bool, facts ...
 	if complete {
 		e.Facts = facts[0]
 	}
-	if err := m.store.Append(ctx, e); err != nil {
-		return err
-	}
-	if complete {
+	err := m.store.Append(ctx, e)
+	if complete && (err == nil || errors.Is(err, ErrCrash)) { // ErrCrash: durable, then died
 		m.reached, m.facts = step, e.Facts
+	}
+	return err
+}
+
+// endOn persists an emergency-active hold as the attempt's terminal entry.
+func (m *Machine) endOn(ctx context.Context, hold Hold, step Step) error {
+	if hold != HoldEmergencyActive {
+		return nil
+	}
+	err := m.store.Append(ctx, Entry{Transition: m.plan.Transition, Plan: m.digest, Step: step, Hold: hold})
+	if err == nil || errors.Is(err, ErrCrash) {
+		m.ended = true
+	}
+	return err
+}
+
+// reapprove re-verifies the token on every run after L1: it must be the very
+// token L1 verified against these plan bytes and persisted (New already
+// bound every entry to this plan digest). The evidence digest and the
+// registry and policy revisions are checked at L1 only, because L2 itself
+// moves them; the emergency state is rechecked before each of L3..L7.
+func (m *Machine) reapprove() error {
+	if admin.LossDigest(m.approval) != m.facts.Approval {
+		return fmt.Errorf("%w: approval is not the one the attempt persisted at L1", ErrRefused)
 	}
 	return nil
 }

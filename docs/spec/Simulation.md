@@ -799,16 +799,19 @@ transition, after the evidence changed, with wrong `--confirm` text, with
 `--approved-run`, with a stale registry revision, with an emergency intent
 before `L1`, or resuming an unknown attempt (`requested`, `rejected`). (3)
 Holds after `L2`, with the reservation and `loss_hold` kept and no later
-effect: an emergency intent after `L2` (held at `L3`, also on resume), an
-etcd rollback that reissues serial 1 against `observed_max_serial` 3 (held at
-`L2`, also on resume, with no second allocation), an emergency member at an
+effect: an emergency intent after `L2` (held at `L3`; the hold is terminal
+for the attempt, so a resume with the same plan and approval is rejected
+while the emergency runs and after it ends), an etcd rollback that reissues
+serial 1 against `observed_max_serial` 3 or 1 (held at `L2`, also on resume,
+with no second allocation), an emergency member at an
 unchanged revision (refused at `L1`), an unreadable emergency registry (waits,
 then resumes), and a guard registry restored after `L3` (held at `L4` with
 `exclusion-unproven` before any promise or fence, then resumes). (4) A
 controller crash after the intent and after the completion of each of
 `L1`–`L7`: the resumed attempt serves, allocates one generation and one
 serial, removes the `loss_hold` and writes the same kind-19 bytes as an
-uncrashed run. (5) The approved plan through the command: `requested` then
+uncrashed run. A resume after `L3` with junk bytes, another plan's approval
+or a fresh approval of the same plan is rejected with nothing after `L3`. (5) The approved plan through the command: `requested` then
 `applied` at `L7`; the preserved copies are byte-identical to their pre-loss
 bytes and the old copies are no longer live; kind 19 on new A and B is
 identical and passes `VerifyNormalLoss`; the new generation differs from the

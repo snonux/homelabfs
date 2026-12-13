@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -230,6 +231,9 @@ type lossGraphViolation struct {
 func lossGraphViolations(f lossFixture) []lossGraphViolation {
 	other := f.old
 	other.RegistryRevision = 9
+	newGen := f.old
+	newGen.RegistryRevision, newGen.RecoveryGeneration = 3, f.gen
+	newGenHash, _ := NormalAuthorityHash(newGen)
 	return []lossGraphViolation{
 		{name: "creator is not the new sequencer", successor: func(a NormalAuthority) NormalAuthority {
 			a.Sequencer, a.OwnerPartner = a.OwnerPartner, a.Sequencer
@@ -242,7 +246,15 @@ func lossGraphViolations(f lossFixture) []lossGraphViolation {
 		}},
 		{name: "another closure", successor: func(a NormalAuthority) NormalAuthority { a.Closure = fixtureUUID(0xcc); return a }},
 		{name: "predecessor not supplied", predecessors: []NormalAuthority{other}},
-		{name: "predecessor of the new generation", predecessors: []NormalAuthority{f.successor}},
+		{name: "predecessor not supplied, successor offered", predecessors: []NormalAuthority{f.successor}},
+		{name: "predecessor of the new generation", predecessors: []NormalAuthority{f.old, newGen}, payload: func(p *NormalLossRecovery) {
+			p.Predecessors = append(p.Predecessors, newGenHash)
+			slices.SortFunc(p.Predecessors, func(a, b Hash) int { return slices.Compare(a[:], b[:]) })
+		}},
+		{name: "open by another launch of the origin", open: func() []byte { // same node, another boot
+			b, _ := EncodeNormal(NormalRecord{Stream: f.stream, Sequence: 1, Operation: fixtureUUID(0xe3), Creator: Launch{f.successor.Sequencer.Node, fixtureUUID(0x57)}, Payload: OriginOpen{Segment: fixtureUUID(0xe4), MaximumBytes: 1 << 20}})
+			return b
+		}},
 		{name: "cut names a non-predecessor authority", payload: func(p *NormalLossRecovery) { p.Cuts[0].Selected.Slot.Authority = Hash{9} }},
 		{name: "open of another stream", open: func() []byte {
 			o := f.stream

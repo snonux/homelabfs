@@ -49,7 +49,7 @@ func (d DirPreserver) Preserve(ctx context.Context, transition record.UUID, p Pr
 		if err := os.Rename(src, dst); err != nil {
 			return record.Hash{}, err
 		}
-		for _, dir := range []string{filepath.Dir(src), filepath.Dir(dst), filepath.Join(d.Root(p.Holder), PreservedDir)} {
+		for _, dir := range append([]string{filepath.Dir(src)}, ancestors(d.Root(p.Holder), filepath.Dir(dst))...) {
 			if err := syncDir(dir); err != nil {
 				return record.Hash{}, err
 			}
@@ -112,6 +112,20 @@ func Manifest(ctx context.Context, root string) ([]byte, record.Hash, error) {
 	}
 	m := []byte(strings.Join(lines, ""))
 	return m, sha256.Sum256(m), nil
+}
+
+// ancestors lists dir and each parent up to and including root, deepest
+// first: every directory MkdirAll may have created, and the one that gained
+// the new entry.
+func ancestors(root, dir string) []string {
+	root = filepath.Clean(root)
+	var out []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		out = append(out, d)
+		if d == root || d == filepath.Dir(d) {
+			return out
+		}
+	}
 }
 
 func syncDir(dir string) error {

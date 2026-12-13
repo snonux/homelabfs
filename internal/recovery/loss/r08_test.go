@@ -171,13 +171,15 @@ func holdEmergencyAfterL2(t *testing.T) {
 		t.Fatalf("result %+v", r.Result)
 	}
 	w.heldAfterL2(t, []string{"accept-loss:requested", "accept-loss:rejected:L3"})
-	// Resuming under the same plan stays held while the emergency runs.
+	// The hold ended the attempt: resuming under the same plan is refused
+	// while the emergency runs (and after it ends, see
+	// TestR08EmergencyHoldIsTerminal).
 	w.audit = nil
 	r = w.cmd.Handle(ctx, operator, w.request(admin.OpLossResume, plan, approval, ""))
-	if r.Result == nil || r.Result.Hold != HoldEmergencyActive {
+	if r.Error == "" || r.Result != nil {
 		t.Fatalf("resume %+v", r.Result)
 	}
-	w.heldAfterL2(t, []string{"loss-resume:requested", "loss-resume:rejected:L3"})
+	w.heldAfterL2(t, []string{"loss-resume:requested", "loss-resume:rejected"})
 }
 
 func holdRegistryRollback(t *testing.T) {

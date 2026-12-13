@@ -3,6 +3,7 @@ package loss
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -44,5 +45,15 @@ func TestDirPreserverMovesOnceAndVerifies(t *testing.T) {
 	escape := DirPreserver{Root: d.Root, Rel: func(Preserve) string { return "../outside" }}
 	if _, err := escape.Preserve(ctx, tr, Preserve{}); err == nil {
 		t.Fatal("path outside the pool accepted")
+	}
+}
+
+// Preserve syncs every directory between the pool root and the preserved
+// copy's parent, so a nested rel's freshly made parents are durable too.
+func TestAncestorsCoverEveryCreatedDirectory(t *testing.T) {
+	got := ancestors("/pool", "/pool/loss-preserved/t/streams")
+	want := []string{"/pool/loss-preserved/t/streams", "/pool/loss-preserved/t", "/pool/loss-preserved", "/pool"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ancestors %v, want %v", got, want)
 	}
 }

@@ -170,7 +170,7 @@ func previewFormer(p *Plan, rep admin.RecoveryEvidence) error {
 	var errs []error
 	for _, x := range rep.Exclusions {
 		if x.Route == string(evidence.RouteNone) || x.Attestation == nil {
-			return errors.New("loss: a former launch has no positive exclusion")
+			return fmt.Errorf("loss: former launch %s/%s has no positive exclusion", x.Launch.Node, x.Launch.Incarnation)
 		}
 		f := Former{Route: evidence.Route(x.Route)}
 		f.Launch, errs = parseLaunch(x.Launch, errs)

@@ -44,13 +44,15 @@ type Facts struct {
 }
 
 // Entry is one durable step-store record: an intent written before a step
-// acts, or a completion written after it verified its effect. Plan binds
-// every entry to one plan digest.
+// acts, a completion written after it verified its effect, or a terminal
+// hold (Hold set, Complete false) that ends the attempt. Plan binds every
+// entry to one plan digest.
 type Entry struct {
 	Transition record.UUID
 	Plan       [32]byte
 	Step       Step
 	Complete   bool
+	Hold       Hold
 	Facts      Facts
 }
 
@@ -63,7 +65,8 @@ type Store interface {
 
 // MemStore is an in-memory Store for the simulator. Crash, when set, is
 // consulted after an entry is durable: returning true makes Append report
-// ErrCrash, as a controller that died right after the write.
+// ErrCrash, as a controller that died right after the write. ErrCrash
+// therefore always means the entry is durable.
 type MemStore struct {
 	mu      sync.Mutex
 	entries map[record.UUID][]Entry
