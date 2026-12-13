@@ -565,3 +565,45 @@ may override**):
 - **Torn tail.** A torn last controller record ends the attempt there:
   `Load` fails closed (`ErrCorrupt`), nothing further is activated or served,
   and the closure stays unavailable (operator action; no automatic repair).
+
+## Returning former owner scenario R07 (RC15)
+
+Status: scenario definition and implementation, task `wz4` (RC15 of the
+recovery split), 2026-12-12, pre-zq3. **Implemented** in
+`internal/replication/simtest/trace_rejoin_test.go` on the RC13 harness, the
+real `internal/recovery/rejoin` machine, `segment.QuarantineOriginSuffix`, the
+R15 receiver and the R16 sender. Simulator evidence only, no lab evidence for
+the R07 [integration row](../Integration-tests.md#integration-test-matrix).
+Glue: the manifest view is the harness's own RC11 selection over the survey;
+the senders reach A's receiver by direct calls; the successor serves through
+the RC13 glue.
+
+**Setup.** The R10 world for one seeded class runs one `SEQUENCER` attempt to
+`SERVING` (A' = B, B' = C) with the full R10 oracle. The former A restarts in
+a new launch, finds the successor's activation in coordination and enters
+`RECOVERING`. In the torn variant a half frame at the next position of A's
+old stream (file and directory synced) stands for a crash inside an append.
+
+**Runs.** (1) Every class over the eight seeds: classify A's old ledger
+stream, refuse failback, preserve, catch up, refuse failback again, admit A
+as B' only after catch-up. `staged` must leave a divergent complete suffix
+(A's PREPARED acceptance of the slot resolved NO_EFFECT by closed absence);
+every other class, `decline` included, keeps every frame. (2) Torn variant for
+`staged`, `pending` and `replied` over four seeds: the torn frame is divergent
+(no retained assertion reaches it) and is preserved too. (3) Negative: the
+torn variant with a retained assertion that reaches the torn frame is
+`CONFLICT`: the rejoin quarantines, moves nothing, never catches up and
+cannot be B'.
+
+**Oracle at every run.** Per frame: a selected grant and evidence of a slot
+resolved by an adopted COMMIT or DECLINE are `REQUIRED_SOURCE`, evidence of a
+closed-absence slot is `DIVERGENT_SUFFIX`; the evidence files hold the exact
+original bytes and the stream holds exactly the kept prefix; after catch-up A's
+copy of every origin stream holds the origin's whole durable stream with a
+matching durable checkpoint, and every frame after the kept prefix is a
+checkpoint created by the new launch (never a divergent frame concatenated
+back); A records an unavailable read at every state and never serves;
+`Eligible(A)`, a pair naming A as A' and `CheckPair` are refused and
+coordination still holds the successor's single activation; the successor
+still serves, no lost history, and `CheckConcurrentHistory` passes on the
+whole trace.

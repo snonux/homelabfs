@@ -989,6 +989,64 @@ former A as A' only because it was the former owner is refused.
 | R06 | Fail one VM while three closures have different A. | Per closure: lost A takes the crash path; lost B takes the partner replacement profile: owner-origin is gated, and if the head slot was an owner-origin slot B had not retained, every later slot of that closure is gated until B' retains it ([head-slot rule](#losing-b-while-a-stays-continuous)); lost C only keeps its delivery obligations. No unrelated stall beyond declared whole-VM collateral. | Composition of the per-role cfgs: `AllOriginRecovery*`; for lost B, existing `AllOriginOwner` and `AllOriginWitnessLate` (`OwnerOrigin = TRUE`, `LossNode = "B"`, `Transition = "none"`) as partial evidence plus new RC06 `AllOriginPartnerReplace` with an unretained head slot; existing `AllOriginRestart` for a replica-only restart. No multi-closure cfg. |
 | R07 | Return the former A with a divergent uncommitted suffix after activation. | `RECOVERING`, per-frame classification above, divergent suffix preserved, catch-up from current authority, no failback except `kz3`. | New RC06 cfg `AllOriginReturn` plus negative `AllOriginNegativeFailback`. |
 
+### RC15 returning-owner implementation decisions
+
+Status: task `wz4` (RC15), 2026-12-12, pre-zq3. `internal/recovery/rejoin`
+implements the returning former A or B (`Begin`, `Classify`, `Preserve`,
+`CatchUp`, `Eligible`, `AdmitPair`, `CheckPair`);
+`segment.ReadOriginLocal` and `segment.QuarantineOriginSuffix`
+(`origin_source_quarantine.go`) generalize the torn-evidence release; the sim
+is R07 in [Simulation](Simulation.md#returning-former-owner-scenario-r07-rc15).
+Nothing is wired into the daemon or serving. Each item below is **decided
+2026-12-12 under the owner's delegation; the owner may override.**
+
+- **Entry.** A rejoin needs a new launch of the same node and an installed
+  successor authority that names neither the old nor the new launch as A or
+  B. A node the current authority still names is a `7r3` restart, not a
+  rejoin.
+- **Precedence per frame.** A contradiction is `CONFLICT` first. Then a frame
+  the manifest references (an adopted choice included) or a retained
+  obligation pins, or one inside a manifest source prefix held by the
+  returning node's own old launch, is `REQUIRED_SOURCE`. Then a frame
+  byte-identical to a verified durable copy elsewhere is `COVERED`. Otherwise
+  the frame's grant decides.
+- **Evidence of an adopted DECLINE is kept.** Frames bound to a grant whose
+  slot the cut resolved by an adopted durable choice, COMMIT **or DECLINE**
+  (the grant itself, PREPARED/CHOICE/RESULT acceptances, the fixed NO_EFFECT
+  result, a matching selection), are consistent evidence of the adopted
+  history and stay `REQUIRED_SOURCE`. Only a slot resolved NO_EFFECT by sealed
+  closed absence (no durable choice: boundary class `staged`), or a grant the
+  successor never selected, makes its bound frames `DIVERGENT_SUFFIX`. This
+  narrows the table's "by durable DECLINE" case to frames outside the adopted
+  DECLINE's evidence chain.
+- **Grants past the cut.** A grant frame for a serial the cut does not
+  contain (A durably appended it but the survey never saw it issued) is
+  `DIVERGENT_SUFFIX`; another grant at a selected serial is `CONFLICT`. A
+  durable COMMIT whose grant the cut did not adopt is `CONFLICT`.
+- **Unbound frames** (open, frontier, barrier, recovery, close, lifetime
+  frames) stay `REQUIRED_SOURCE` before the first divergent frame and join the
+  suffix after it.
+- **The divergent frames must be a suffix.** `discover` requires a contiguous
+  stream, so a divergent frame followed by a kept frame cannot leave without
+  a hole; it becomes `CONFLICT` and the closure quarantines.
+- **Evidence tree and order.** Divergent frames move unchanged to
+  `origin-v3/divergent-evidence/<mirror of OriginDirectory>/s<sequence20>.<sha256-hex>.frame`
+  (a torn final frame: `.partial`), a sibling of `torn-evidence` with the same
+  private-directory rules. The request must name the exact refs of the whole
+  verified suffix (and the exact torn evidence); a frame inside a sealed
+  instance or below the retained first frame is refused. Files move highest
+  sequence first, each rename followed by an fsync of the evidence directory
+  and then the stream directory, so a crash at any point leaves a contiguous
+  prefix; a retry verifies whichever copy exists and completes. The stream
+  then reopens and continues at the first divergent sequence under the new
+  launch (its first frames in the sim are the R15 receiver's checkpoints).
+- **State is RAM only.** Every disk step is idempotent, so a crash restarts
+  the rejoin in another launch. A plan with a `CONFLICT` moves nothing.
+- **No failback.** `Eligible(RoleSequencer)`, `AdmitPair` naming the
+  returning node as A' and `CheckPair` with a replaced former owner as A' all
+  return `ErrNoFailback`; B' (and passive replica) needs a completed catch-up.
+  `kz3` is not implemented, so no path in this package grants A.
+
 ## Full-cluster restart, evidence report and accept-loss (RC04, gr3)
 
 Status: specification addendum, task `gz4` (RC04 of the recovery split),
