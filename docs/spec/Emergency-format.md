@@ -2323,3 +2323,62 @@ independent generator are in `testdata/checkpoint/`. Every decision below is
     identity against the exit Plan, all-origin completeness, the journal
     RETENTION byte equality, kind-14/kind-19 chains) belong to the graph and
     exit tasks.
+
+## EM05 journal 2.0 frame and graph decisions
+
+Implemented in `internal/journal/emergency` (`frame*.go`, `kinds_*.go`,
+`graph.go`). Every decision below is **decided 2026-12-13 under the owner's
+delegation; the owner may override.**
+
+1. **Kind 54 is not a v2 frame.** It stays a v1-only record and is rejected
+   in a v2 header in both minors. This narrows the inherited set `48..55`
+   listed for 2.0: kind 54 enters a 2.0 graph only as old v1 evidence, which
+   reads "import old evidence only" literally. Option rejected: a v2 kind 54
+   under T, which would let a new emergency stream mint a record whose v1
+   meaning is anchor retirement, outside any emergency rule.
+2. **Class-3 documents.** `RequestDocument2` class 3 (embedded v1 document)
+   is accepted only in 2.0 and only in kind 17. Class 3 exists to carry a v1
+   request forward unchanged; every other kind can name a class-1/2 document.
+   Option rejected: class 3 wherever a document appears, which would give two
+   encodings for one new request and two digests for the same intent.
+3. **Reporter roles.** The reporter kinds 48–50 are accepted only in payload
+   mode NORMAL. An emergency stream has one designated writer (D6) and no
+   recovery reporters. Option rejected: mode-E reporters, which no rule of
+   l.121–253 gives a meaning.
+4. **CheckpointAcceptance order.** Kind 65 `checkpoint_accepts` is sorted by
+   (volume, checkpoint) with no duplicates, like every other set, so one value
+   has one encoding. Option rejected: sender order, which makes the frame hash
+   depend on iteration order. The type itself is EM06's
+   (`checkpoint_types.go`), which EM05 reuses; only kind 65's set order is
+   EM05's (`checkFrameAcceptanceSet`). EM06's retention acceptance set has its
+   own key, (volume, checkpoint, manifest), because it is a different set.
+5. **Evidence.** 2.0 Evidence holds v1 frames (decoded by the v1 decoder,
+   never given v2 defaults) or v2 frames of the same minor; 2.1 Evidence holds
+   only 2.1 emergency frames (D5 leaves no v1 history in 2.1). Nested
+   structural or evidence-bearing frames are rejected so evidence depth stays
+   one. Option rejected: arbitrary nesting, which the graph caps would have to
+   bound recursively.
+6. **Lifted refs.** `DecisionRef`/`PrepareRef` lifted to `RecordRef` encoding
+   3 are rejected: a normal3 frame is never a 2.0 transaction decision, and
+   2.1 has no inherited transaction kinds to name it.
+7. **SegmentOpen refs.** A 2.0 OPEN frame has no `RecordRef` of its own: its
+   protection depends on the stream's mode, which the OPEN itself does not
+   carry. 2.1 OPEN refs are EMERGENCY (2.1 streams are mode E only).
+8. **Graph closure and caps.** `VerifyEmergencyGraph` requires every
+   `RecordRef` and `ObjectRef` a frame names to resolve inside the input; a
+   dangling ref is `ErrMissingDependency`, a same-stream forward or self ref
+   `ErrGraphCycle`. The l.45 cap "4096 nodes/edges/objects" is applied as
+   4096 vertices (frames plus objects) and 4096 edges (every `RecordRef` and
+   `ObjectRef` named, counted while indexing), with 64 MiB of bytes before
+   decoding and depth 128 after. Option rejected: relying on the byte cap
+   alone to bound edges, which allows far more than 4096 references.
+9. **E_COMMIT target.** The MUTATION an E_COMMIT names is in the same stream
+   and carries the same header operation (l.198 "same history/operation").
+10. **ACCEPT candidate in the graph.** No separate graph rule: the candidate
+    is an edge, and resolving a NORMAL ref to an EMERGENCY target is already
+    `ErrModeConfusion`.
+11. **Gaps, to be tracked as follow-up tasks (EM06 or a successor):** the 2.1
+    object envelope is not in the envelope codec (the graph reads a 2.1 object
+    by patching the envelope minor); Artifact UUID versus typed-object
+    matching; E_PROTECT sync rules; ORDINARY_RESULT commit/resolution graph
+    rules; v1 per-type semantics are only partly ported to T.
