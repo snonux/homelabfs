@@ -989,6 +989,83 @@ former A as A' only because it was the former owner is refused.
 | R06 | Fail one VM while three closures have different A. | Per closure: lost A takes the crash path; lost B takes the partner replacement profile: owner-origin is gated, and if the head slot was an owner-origin slot B had not retained, every later slot of that closure is gated until B' retains it ([head-slot rule](#losing-b-while-a-stays-continuous)); lost C only keeps its delivery obligations. No unrelated stall beyond declared whole-VM collateral. | Composition of the per-role cfgs: `AllOriginRecovery*`; for lost B, existing `AllOriginOwner` and `AllOriginWitnessLate` (`OwnerOrigin = TRUE`, `LossNode = "B"`, `Transition = "none"`) as partial evidence plus new RC06 `AllOriginPartnerReplace` with an unretained head slot; existing `AllOriginRestart` for a replica-only restart. No multi-closure cfg. |
 | R07 | Return the former A with a divergent uncommitted suffix after activation. | `RECOVERING`, per-frame classification above, divergent suffix preserved, catch-up from current authority, no failback except `kz3`. | New RC06 cfg `AllOriginReturn` plus negative `AllOriginNegativeFailback`. |
 
+### RC14 promotion decisions
+
+Status: task `vz4` (RC14 of the recovery split), 2026-12-12, pre-zq3.
+`internal/recovery/promotion` implements the pair choice (`Choose`), the R01
+owner-origin tail plan (`PlanTail`, `TailPersisted`), the R04 fetch plan and
+serving gate (`PlanFetch`, `Serve`) and the B-loss gate and R06 mapping
+(`ClassifyHead`, `PartnerGate`, `Assess`) as pure functions; the sims are in
+[Simulation](Simulation.md#promotion-scenarios-r01-r04-r06-rc14). Nothing is
+wired to the controller's participants or the serving path (W1). Each item
+below is **decided 2026-12-12 under the owner's delegation; the owner may
+override.**
+
+- **Coverage across volumes.** "Longest verified durable coverage, compared
+  per volume" is compared lexicographically over the closure's member volumes
+  in ascending volume UUID order (selected serials per volume), never summed.
+  Dominance alone is not a total order, and a sum would trade one volume's
+  backlog for another's.
+- **Answers.** Two status answers for one node (different launches) make the
+  node ineligible for this attempt. A down node gives no answer.
+- **Returning nodes.** A candidate marked returning (a former A or B in a
+  recovery-only launch) is eligible only once its per-frame classification
+  is complete (RC15). The replaced node and the predecessor's A are B' only.
+  `FormerA` is an input: whether a `COLD` attempt passes it is RC16's
+  decision; with it set the former A is B' only.
+- **Preference.** A preferred A' that is unknown, outside some member's R,
+  the replaced node, the former A or otherwise ineligible holds
+  `NEEDS_OPERATOR(preference-refused)` and is never substituted. An eligible
+  preferred A' without a distinct B' is `WAITING(partner-unavailable)`.
+- **M1 ranking.** `Pair.Candidates` is exactly `[A', B']`, so RC12's `M1`
+  cannot fall through to a third node; a node that turns ineligible at `M1`
+  leaves `M1` in `WAITING(pair-unavailable)` and the next attempt chooses
+  again.
+- **PARTNER.** A' is the continuous A in the launch named by the predecessor;
+  only B' is ranked, excluding A's node and every revoked old-B launch (a new,
+  classified launch of the old B's node is eligible). If A does not answer in
+  that launch, `Choose` holds `NEEDS_OPERATOR(sequencer-discontinuous)` and
+  never picks another A'; the caller abandons the profile for the crash path,
+  as the `SURVEYING` row requires.
+- **Owner-origin tail (R01).** B's sealed RAM tail is the A-stream frames
+  B's acceptances name (target and dependencies) plus B's own acceptance
+  frames, which exist only in B's RAM. The plan is the union of A's intact
+  disk and that tail; identical copies are one frame. A tail frame of
+  another creator (a remote W's operation), an acceptance B did not create,
+  or a non-A frame on A's disk is `QUARANTINED(tail-foreign)`; differing
+  bytes at one position are `QUARANTINED(tail-conflict)`. An unsealed or
+  discontinuous tail is not a source and causes no hold: the disk frames are
+  planned and missing RAM is never evidence of absence. `MATERIALIZING`
+  persists the tail when the read-back durable receipts of exactly A' and B'
+  each list every planned frame (`TailPersisted`).
+- **Fetch plan (R04).** A target holds only `delivery.Derive`'s verified
+  discharged prefix of each stream (`CURRENT`, `BEHIND`, `HOLE`); `UNKNOWN`,
+  `LOST` and `UNAVAILABLE` hold nothing, and `CONFLICT` is
+  `QUARANTINED(fetch-conflict)`. It fetches the rest, through the graph's
+  last frame of that stream, from one survey source that preserved it: the
+  creator when it did, else the smallest other holder node, never itself.
+  No such source is `WAITING(fetch-source)`. Its own streams are not
+  fetched.
+- **Serving gate (R04).** Workload I/O on A' opens only when, in this order,
+  the pair is distinct, the graph is not empty, A''s receipt (its exact
+  launch) lists the whole graph, B' is RecoveryReady, B''s receipt lists the
+  whole graph, and A''s own local apply position reaches the cut's last
+  serial. The receipt's `Applied` field stays non-evidence; the apply
+  position is A''s own state, which gates only A' itself.
+- **Head slot.** A durable DECLINE that B did not accept is unretained like
+  no choice at all (A appends it, then waits for B' to retain it). A DECLINE
+  that B accepted is retained: A selects `NO_EFFECT` with M's retained
+  DECLINE.
+- **Partner gate.** The gate never times out. `Install` refuses the revoked
+  launch and a zero launch, refuses a B' that does not retain an unretained
+  head, is a no-op for the same B' again, and refuses a different second B'
+  (a later loss of B' is a new `LoseB`). Only the installed B''s partner
+  receipts count; the old launch's never do.
+- **R06 mapping.** Each closure maps the lost node from its own roles only:
+  A gives the `SEQUENCER` crash path, B the `PARTNER` profile, another member
+  of R kept delivery obligations and no transition, a node outside R nothing
+  (its origin role restarts under `7r3`).
+
 ## Full-cluster restart, evidence report and accept-loss (RC04, gr3)
 
 Status: specification addendum, task `gz4` (RC04 of the recovery split),

@@ -565,3 +565,79 @@ may override**):
 - **Torn tail.** A torn last controller record ends the attempt there:
   `Load` fails closed (`ErrCorrupt`), nothing further is activated or served,
   and the closure stays unavailable (operator action; no automatic repair).
+
+## Promotion scenarios R01, R04, R06 (RC14)
+
+Status: scenario definition and implementation, task `vz4` (RC14 of the
+recovery split), 2026-12-12, pre-zq3. **Implemented** in
+`internal/replication/simtest/trace_promotion_test.go` on
+`internal/recovery/promotion`, RC11 selection, `delivery.Derive` and, for the
+crash path, the RC13 controller harness. Simulator evidence only: passing it
+is no lab evidence for the R01, R04 or R06
+[integration rows](../Integration-tests.md#integration-test-matrix). The
+decisions it implements are in
+[Takeover](Takeover.md#rc14-promotion-decisions).
+
+**Glue.** As in RC13, the survey reads A's synced ledger and each live
+origin's durable frames directly, and A's own sealed report names a
+recovery-only launch of A's node. `M2`/`M3` and every catch-up write the
+planned frames to a per-node crashable copy store; a receipt is read back
+after a crash of that store, so an unsynced copy is never durable, and an
+origin's own stream counts from its origin disk. The successor's view is the
+baseline with the cut's committed writes applied. The simtest memory
+recipients each follow one chain of slots from the baseline (B owner slots
+only, A W slots only), so one world runs owner slots or W slots, never both.
+After a partner install, the owner glue still binds M to machine B, so
+owner-origin service with B' RAM is not modelled; the gate opening is.
+
+**R01, owner-origin.** One owner write, then A crashes in one of three
+classes: after its durable COMMIT with B's CHOICE acceptance held
+(`commit-accept`), after B's RESULT acceptance is held (`result-accept`), or
+after A replied (`replied`); eight seeds each. `Choose` must pick the former B
+(intact RAM) as A' over C, whose coverage is longer, and C as B'. `PlanTail`
+merges A's disk with B's acceptances and the A frames they name. B''s first
+copy is not synced and crashes: `TailPersisted` and `Serve` refuse, and a read
+at B is unavailable. After the resend both receipts cover the plan; the
+successor's read at B shows the owner write; no lost history.
+
+**R01, remote W.** RC13 classes `pending` and `result` on eight seeds: B
+holds no frame and no acceptance for W's slots, `Choose` gives (B, C), and the
+real controller runs to `SERVING` with the RC13 oracle (`served`).
+
+**R04.** Every RC13 class on eight seeds, A crashed. A preference for D
+(outside R) or A (replaced) is refused; a preference for C gives A' = C,
+B' = B. Reads at C stay unavailable while C holds only its own stream, after
+a partial fetch, while B' lacks the graph and before C applied the cut; each
+step is checked against the reason `Serve` gives. Fetch plans come from the
+survey sources and `delivery.Derive` (no checkpoint: everything foreign is
+fetched). Then the successor reads at C; RC13's cut and the no-lost-history
+check agree.
+
+**R06.** Per seed, three closures on three VMs with A on different VMs; VM 0
+fails. `Assess` must give closure 1 the crash path, closure 2 delivery only
+and closure 3 the partner profile. Each closure is its own world (a simtest
+world is one closure) and loses the machine with that VM's role: closure 1
+runs the RC13 controller (class `result`) to `SERVING`; closure 2 loses C
+and its D and E writes keep completing while `Derive` keeps C's obligations
+owed; closure 3 loses B twice, once after a published W slot (owner-origin
+requests queue, D and E writes complete) and once behind an owner head slot
+whose RESULT acceptance died with B (`HeadOwnerResult`: every grant queues).
+`Choose` picks B' = C without A and the revoked launch, C catches up through
+`PlanFetch`, the old launch and (behind the unretained head) a B' without the
+head are refused, and only the install opens the gate.
+
+**Oracle at every run.** `CheckConcurrentHistory` passes on the whole trace,
+including the unavailable reads and the queued calls (pending, never
+replied). Negatives that must be caught: an acknowledged owner write missing
+from the successor's view (R01 `replied`, oracle FAIL) and a lagging A'
+serving only its own state (R04, oracle FAIL); the package tests cover the
+refusals (ineligible or refused preference, foreign or conflicting tail,
+short receipts, missing fetch source, gate order).
+
+**Limits.** Owner and W slots never interleave in one world (glue above), so
+the R06 crash closure carries no owner slot and the replica closure no owner
+write. The three closures share no machine state: the "one VM" is the
+`Assess` input, not a shared fault. Owner-origin service after the partner
+install, the `PARTNER` controller steps `I6`–`I10` and `V1`'s publication of
+an unretained head are not exercised.
+
