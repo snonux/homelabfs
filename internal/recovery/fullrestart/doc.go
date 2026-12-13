@@ -34,8 +34,12 @@
 // Decisions (decided 2026-12-12 under the owner's delegation; the owner may
 // override), recorded in Takeover.md "RC16 implementation decisions":
 // RECOVERING versus BLOCKED is the survey bound; a contribution replaces the
-// previous one of the same launch; the report's lost_ram is true for every
-// excluded predecessor launch and unknown otherwise; selection blocks map to
+// previous one of the same launch, and a newer launch of a node drops the
+// older launch's contribution; each predecessor authority, volume and
+// sequencer launch is reported once, and a sequencer launch's issued
+// frontier only from its own ledger (Contribution.Ledger); the report's
+// lost_ram is true for every excluded predecessor launch and unknown
+// otherwise; selection blocks map to
 // wait reasons as unknown-frontier and missing-report to missing-report,
 // unknown-source to missing-source, unknown-dependency to
 // missing-dependency, unknown-choice to uncertain-result, contradiction to

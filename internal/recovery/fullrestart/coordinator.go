@@ -50,8 +50,10 @@ type Config struct {
 // Contribution is the verified evidence one booted launch hands in from its
 // intact disk: its sealed reports or equivalents, the sequencer's ledger
 // frontier and grants, its choices, selections, results and durable
-// prefixes.
+// prefixes. Ledger names the sequencer launch whose durable ledger proved
+// Frontier; the report attributes the issued frontier to that launch only.
 type Contribution struct {
+	Ledger      record.Launch
 	Frontier    *selection.Frontier
 	Grants      []selection.Grant
 	Choices     []selection.Choice
@@ -120,13 +122,18 @@ func New(cfg Config) (*Coordinator, error) {
 	return c, nil
 }
 
-// Boot records a cold boot: the node is RECOVERING under a new launch.
+// Boot records a cold boot: the node is RECOVERING under a new launch. A
+// node booting again under a newer launch drops the contribution of its
+// earlier launch: only the current launch's disk counts.
 func (c *Coordinator) Boot(l record.Launch) error {
 	switch {
 	case !c.admitted[l.Node]:
 		return fmt.Errorf("fullrestart: node %s is not in any predecessor S", l.Node)
 	case slices.Contains(c.launches, l):
 		return errors.New("fullrestart: a cold boot is a new launch, not a predecessor launch")
+	}
+	if prev, ok := c.booted[l.Node]; ok && prev != l {
+		delete(c.contrib, prev)
 	}
 	c.booted[l.Node] = l
 	return nil
@@ -161,7 +168,7 @@ func (c *Coordinator) Expire() { c.expired = true }
 
 // Evaluate runs the survey once. now is only the report's observed_at.
 func (c *Coordinator) Evaluate(now time.Time) Status {
-	in := c.merge()
+	in, ledgers := c.merge()
 	origins, missing := c.originStates(in)
 	exclusions, unexcluded := c.exclusions()
 	s := Status{Missing: missing, Unexcluded: unexcluded}
@@ -188,14 +195,16 @@ func (c *Coordinator) Evaluate(now time.Time) Status {
 	if c.expired || s.WaitReason == evidence.Contradiction {
 		s.State = Blocked
 	}
-	c.report(&s, in, origins, exclusions, now)
+	c.report(&s, in, ledgers, origins, exclusions, now)
 	return s
 }
 
 // merge unions the contributions in launch order (never arrival order).
-// The frontier is the highest proven one handed in.
-func (c *Coordinator) merge() selection.Input {
+// The frontier is the highest proven one handed in; ledgers maps each
+// proving sequencer launch to the highest frontier its ledger proved.
+func (c *Coordinator) merge() (selection.Input, map[record.Launch]selection.Frontier) {
 	in := selection.Input{Base: c.cfg.Base}
+	ledgers := map[record.Launch]selection.Frontier{}
 	from := make([]record.Launch, 0, len(c.contrib))
 	for l := range c.contrib {
 		from = append(from, l)
@@ -206,6 +215,11 @@ func (c *Coordinator) merge() selection.Input {
 		if f := e.Frontier; f != nil && f.Basis != selection.FrontierUnproven && (f.Through > in.Frontier.Through || in.Frontier.Basis == selection.FrontierUnproven) {
 			in.Frontier = *f
 		}
+		if f := e.Frontier; f != nil && f.Basis != selection.FrontierUnproven && e.Ledger.Node.Valid() {
+			if old, ok := ledgers[e.Ledger]; !ok || f.Through > old.Through {
+				ledgers[e.Ledger] = *f
+			}
+		}
 		in.Grants = append(in.Grants, e.Grants...)
 		in.Choices = append(in.Choices, e.Choices...)
 		in.Selections = append(in.Selections, e.Selections...)
@@ -214,7 +228,7 @@ func (c *Coordinator) merge() selection.Input {
 		in.Equivalents = append(in.Equivalents, e.Equivalents...)
 		in.Sources = append(in.Sources, e.Sources...)
 	}
-	return in
+	return in, ledgers
 }
 
 // originStates classifies every member launch's report.

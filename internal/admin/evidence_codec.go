@@ -423,7 +423,9 @@ func checkTime(s string) error {
 	return nil
 }
 
-func checkLaunch(l EvidenceLaunch) error { return errors.Join(checkUUID(l.Node), checkUUID(l.Incarnation)) }
+func checkLaunch(l EvidenceLaunch) error {
+	return errors.Join(checkUUID(l.Node), checkUUID(l.Incarnation))
+}
 
 func checkStream(s EvidenceStream) error {
 	return errors.Join(checkUUID(s.Cluster), checkUUID(s.Volume), checkUUID(s.Generation), checkUUID(s.Configuration),

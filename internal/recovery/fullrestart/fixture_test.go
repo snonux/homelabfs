@@ -23,9 +23,13 @@ var names = [nodes]string{"N0", "N1", "N2", "W"}
 
 func nodeID(n int) record.UUID { return record.UUID{0: 0xA0, 15: byte(n + 1)} }
 
-func oldLaunch(n int) record.Launch { return record.Launch{Node: nodeID(n), Incarnation: record.UUID{0: 0x01, 15: byte(n + 1)}} }
+func oldLaunch(n int) record.Launch {
+	return record.Launch{Node: nodeID(n), Incarnation: record.UUID{0: 0x01, 15: byte(n + 1)}}
+}
 
-func newLaunch(n int) record.Launch { return record.Launch{Node: nodeID(n), Incarnation: record.UUID{0: 0x02, 15: byte(n + 1)}} }
+func newLaunch(n int) record.Launch {
+	return record.Launch{Node: nodeID(n), Incarnation: record.UUID{0: 0x02, 15: byte(n + 1)}}
+}
 
 var (
 	cluster  = record.UUID{0: 0xC1}
@@ -68,7 +72,7 @@ func newFixture(closure byte, seq int) *fixture {
 	origins := []int{n2, nw, partner, nw}
 	commits := []bool{true, true, false}
 	a := &f.contrib[seq]
-	a.Frontier = &selection.Frontier{Through: 4, Basis: selection.FrontierSealedLedger}
+	a.Ledger, a.Frontier = oldLaunch(seq), &selection.Frontier{Through: 4, Basis: selection.FrontierSealedLedger}
 	pos := map[int]uint64{}
 	for i, o := range origins {
 		serial := uint64(i + 1)

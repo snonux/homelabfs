@@ -33,8 +33,9 @@ func refOf(r record.NormalRef) admin.EvidenceRef {
 	return admin.EvidenceRef{Stream: streamOf(r.Stream), Sequence: u64(r.Sequence), Creator: launchOf(r.Creator), Kind: r.Kind, SHA256: hexOf(r.SHA256)}
 }
 
+// optRef is null for a nil or zero ref: a zero ref names nothing.
 func optRef(r *record.NormalRef) *admin.EvidenceRef {
-	if r == nil {
+	if r == nil || *r == (record.NormalRef{}) {
 		return nil
 	}
 	out := refOf(*r)

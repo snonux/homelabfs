@@ -52,7 +52,9 @@ type SimBroker struct {
 	launches   []fullrestart.GuardLaunch
 }
 
-func (b *SimBroker) bootID() record.UUID { return sim.UUID(b.seed, fmt.Sprintf("host-boot/%d", b.boot)) }
+func (b *SimBroker) bootID() record.UUID {
+	return sim.UUID(b.seed, fmt.Sprintf("host-boot/%d", b.boot))
+}
 
 // Launch records a guarded launch under the current host boot ID.
 func (b *SimBroker) Launch(l record.Launch) {
@@ -120,7 +122,7 @@ func (rw *RestartWorld) contribution(n Node) fullrestart.Contribution {
 	ledger := rw.ledgerGrants()
 	if n == NodeA {
 		c.Grants = ledger
-		c.Frontier = &selection.Frontier{Basis: selection.FrontierSurvey}
+		c.Ledger, c.Frontier = rw.Old[NodeA], &selection.Frontier{Basis: selection.FrontierSurvey}
 		frames := rw.A.Ledger.Frames()[:rw.A.Ledger.Durable()]
 		if len(frames) > 0 {
 			last, err := record.NormalReference(frames[len(frames)-1])

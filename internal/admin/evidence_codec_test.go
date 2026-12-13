@@ -10,11 +10,15 @@ import (
 	"testing"
 )
 
-func evUUID(n byte) string { return "00000000-0000-0000-0000-0000000000" + hex.EncodeToString([]byte{n}) }
+func evUUID(n byte) string {
+	return "00000000-0000-0000-0000-0000000000" + hex.EncodeToString([]byte{n})
+}
 
 func evHash(n byte) string { return strings.Repeat(hex.EncodeToString([]byte{n}), 32) }
 
-func evLaunch(n byte) EvidenceLaunch { return EvidenceLaunch{Node: evUUID(n), Incarnation: evUUID(n + 100)} }
+func evLaunch(n byte) EvidenceLaunch {
+	return EvidenceLaunch{Node: evUUID(n), Incarnation: evUUID(n + 100)}
+}
 
 func evStream(origin byte) EvidenceStream {
 	return EvidenceStream{Cluster: evUUID(1), Volume: evUUID(2), Generation: evUUID(3), Configuration: evUUID(4), Epoch: "1", Origin: evUUID(origin), Journal: evUUID(origin + 50)}
@@ -37,14 +41,14 @@ func sampleEvidence() RecoveryEvidence {
 		Authorities: []EvidenceAuthority{{Hash: evHash(1), RecoveryGeneration: evUUID(5), RegistryRevision: "18446744073709551615",
 			Admitted: []string{evUUID(11), evUUID(12), evUUID(13), evUUID(14)}, Volumes: []EvidenceVolume{{Volume: evUUID(2), Epoch: "1", Replicas: []string{evUUID(11), evUUID(12), evUUID(13)}}},
 			Sequencer: evLaunch(11), OwnerPartner: evLaunch(12)}},
-		Promise: &EvidencePromise{RegistryRevision: "1", Epoch: "2", Term: "3", Transition: evUUID(20)},
-		Issued:  []EvidenceIssued{{Sequencer: evLaunch(11), IssuedThrough: nil, Continuous: nil}},
+		Promise:  &EvidencePromise{RegistryRevision: "1", Epoch: "2", Term: "3", Transition: evUUID(20)},
+		Issued:   []EvidenceIssued{{Sequencer: evLaunch(11), IssuedThrough: nil, Continuous: nil}},
 		Selected: []EvidenceSelected{{Volume: evUUID(2), Serial: u64p("3"), Certificate: &ref, Visible: nil, Installed: u64p("3"), Checkpoint: nil}},
 		Origins: []EvidenceOrigin{{Launch: evLaunch(11), InReplicas: true, Report: "COMPLETE", Ref: &ref, LostRAM: boolp(true)},
 			{Launch: evLaunch(14), InReplicas: false, Report: "MISSING", Ref: nil, LostRAM: nil}},
-		Sources:    []EvidenceSource{{Stream: evStream(13), Holder: evLaunch(13), Through: "4", Last: &ref, Verified: true}},
-		Exclusions: []EvidenceExclusion{{Launch: evLaunch(11), Route: "host-boot-succession", Attestation: u64p(evHash(7)), CacheDomainsCovered: boolp(true)}, {Launch: evLaunch(14), Route: "none"}},
-		Slots:      []EvidenceSlot{{Serial: "2", Grant: &ref, Class: "unknown", Result: "INDETERMINATE"}, {Serial: "10", Class: "staged", Choice: u64p("DECLINE"), Result: "PENDING", Request: u64p(evUUID(30))}},
+		Sources:         []EvidenceSource{{Stream: evStream(13), Holder: evLaunch(13), Through: "4", Last: &ref, Verified: true}},
+		Exclusions:      []EvidenceExclusion{{Launch: evLaunch(11), Route: "host-boot-succession", Attestation: u64p(evHash(7)), CacheDomainsCovered: boolp(true)}, {Launch: evLaunch(14), Route: "none"}},
+		Slots:           []EvidenceSlot{{Serial: "2", Grant: &ref, Class: "unknown", Result: "INDETERMINATE"}, {Serial: "10", Class: "staged", Choice: u64p("DECLINE"), Result: "PENDING", Request: u64p(evUUID(30))}},
 		UnknownOutcomes: true,
 		Contradictions:  []EvidenceContradiction{{First: evRef(12, "1"), Second: evRef(12, "2")}},
 		Dependencies:    []EvidenceDependency{{Kind: "anchor", Ref: ref}},
@@ -240,5 +244,45 @@ func TestRecoveryEvidenceDecodeRejectsUnsortedArrays(t *testing.T) {
 	}
 	if _, err := DecodeRecoveryEvidence(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))); err == nil {
 		t.Fatal("unsorted slots accepted")
+	}
+}
+
+func TestRecoveryEvidenceRejectsHiddenUnknownsAndBadChoiceShapes(t *testing.T) {
+	cases := map[string]func(*RecoveryEvidence){
+		"missing origin, no slots": func(v *RecoveryEvidence) { v.Slots, v.UnknownOutcomes = nil, false },
+		"unknown origin, no slots": func(v *RecoveryEvidence) {
+			v.Slots, v.UnknownOutcomes, v.Origins[1].Report = nil, false, "UNKNOWN"
+		},
+		"slots, origins complete": func(v *RecoveryEvidence) { v.Origins[1].Report, v.UnknownOutcomes = "COMPLETE", false },
+		"wait without missing":    func(v *RecoveryEvidence) { v.Choices[0].Missing = nil },
+		"accept loss without body": func(v *RecoveryEvidence) {
+			v.Choices = append(v.Choices, EvidenceChoice{Action: "ACCEPT_LOSS"})
+		},
+		"accept loss without cut": func(v *RecoveryEvidence) {
+			v.Choices = append(v.Choices, EvidenceChoice{Action: "ACCEPT_LOSS", AcceptLoss: &EvidenceAcceptLoss{ExcludedSlots: "1"}})
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			v := sampleEvidence()
+			mutate(&v)
+			if b, err := EncodeRecoveryEvidence(v); err == nil {
+				t.Fatalf("invalid report encoded: %s", b)
+			}
+		})
+	}
+	ok := sampleEvidence()
+	ok.Slots, ok.Origins[1].Report, ok.UnknownOutcomes = nil, "COMPLETE", false
+	ok.Origins[1].Ref = ok.Origins[0].Ref
+	ok.Choices = append(ok.Choices[1:], EvidenceChoice{Action: "ACCEPT_LOSS", AcceptLoss: &EvidenceAcceptLoss{Cuts: []EvidenceCut{{Volume: evUUID(2), Serial: "2"}}, ExcludedSlots: "0"}})
+	if _, err := EncodeRecoveryEvidence(ok); err != nil {
+		t.Fatalf("valid report refused: %v", err)
+	}
+}
+
+func TestRecoveryEvidenceDecodeBoundsInputFirst(t *testing.T) {
+	_, err := DecodeRecoveryEvidence(bytes.Repeat([]byte(" "), MaxRecoveryEvidence+1))
+	if err == nil || !strings.Contains(err.Error(), "4 MiB") {
+		t.Fatalf("oversized input: %v", err)
 	}
 }

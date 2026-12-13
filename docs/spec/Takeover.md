@@ -1535,10 +1535,19 @@ wired into the daemon or the serving path (W1). Each decision below is
   cold boot must be a new launch: a predecessor launch cannot boot again into
   the survey.
 - **Order independence in code.** Contributions are keyed by the
-  contributing launch, a later one replaces the earlier one, and they are
-  merged in launch order before RC11 `Select`. The frontier is the highest
-  proven one handed in. A survey with any missing report or exclusion never
-  calls `Select`.
+  contributing launch. A later contribution from the same launch replaces
+  the earlier one, and a node that boots again under a newer launch drops
+  its earlier launch's contribution (only the current launch's disk counts).
+  They are merged in launch order before RC11 `Select`. The frontier given
+  to `Select` is the highest proven one handed in. A survey with any missing
+  report or exclusion never calls `Select`.
+- **Several predecessor authorities.** The survey runs against every
+  predecessor authority of the closure (step 2). A contribution names the
+  sequencer launch whose durable ledger proved its frontier (`Ledger`). The
+  report lists each authority once per hash, each volume once in `selected`
+  and each sequencer launch once in `issued`. A sequencer launch's
+  `issued_through` and `continuous` come only from a frontier its own ledger
+  proved; every other sequencer launch stays `null`.
 - **Wait reasons.** RC11 blocks map as `unknown-frontier` and
   `missing-report` → `missing-report`, `unknown-source` → `missing-source`,
   `unknown-dependency` → `missing-dependency`, `unknown-choice` →
@@ -1560,9 +1569,11 @@ wired into the daemon or the serving path (W1). Each decision below is
 - **Report contents.** `wait_reason` is always set (the report exists only
   while the closure is not selected). `lost_ram` is `true` for every
   excluded predecessor launch and `null` otherwise. `issued_through` and
-  `continuous` are known only from a proven ledger frontier of a complete
-  survey. `promise`, the `selected` cuts and request identities are `null`:
-  they are not survey inputs yet. `slots` lists each serial an RC11 block
+  `continuous` are known only from the sequencer's own proven ledger
+  frontier, in a complete survey. `promise`, the `selected` cuts, request
+  identities and `origins[].ref` are `null`: they are not survey inputs yet
+  (RC11's report and equivalent types carry no frame ref). A zero ref is
+  encoded as `null`, never as a ref. `slots` lists each serial an RC11 block
   names, with its grant when known, class `unknown` and result
   `INDETERMINATE`. `contradictions` stays empty for RC11 contradictions,
   whose blocks carry no ref pair (a gap for RC17/W2).

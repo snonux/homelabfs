@@ -25,8 +25,8 @@ func ref(n byte, seq uint64) record.NormalRef {
 
 func authority() record.NormalAuthority {
 	return record.NormalAuthority{Cluster: id(1), Registry: id(6), RegistryRevision: 4, RecoveryGeneration: id(7), Closure: id(9), ManifestVersion: 1,
-		Admitted: []record.UUID{id(11), id(12), id(13), id(14)},
-		Volumes:  []record.NormalVolume{{Volume: id(2), Generation: id(3), Configuration: id(4), Epoch: 1, Replicas: []record.UUID{id(11), id(12), id(13)}}},
+		Admitted:  []record.UUID{id(11), id(12), id(13), id(14)},
+		Volumes:   []record.NormalVolume{{Volume: id(2), Generation: id(3), Configuration: id(4), Epoch: 1, Replicas: []record.UUID{id(11), id(12), id(13)}}},
 		Sequencer: launch(11), OwnerPartner: launch(12), FenceLineage: []record.Hash{{1}}}
 }
 
@@ -143,8 +143,11 @@ func TestAcceptLossOnlyWhenEveryPreconditionHolds(t *testing.T) {
 		t.Fatalf("offer %+v", v.Choices)
 	}
 	negatives := map[string]func(*Input){
-		"recovering":       func(in *Input) { in.Blocked = false },
-		"exclusion none":   func(in *Input) { in.Exclusions[3].Route = RouteNone; in.Reasons = append(in.Reasons, ExclusionUnproven) },
+		"recovering": func(in *Input) { in.Blocked = false },
+		"exclusion none": func(in *Input) {
+			in.Exclusions[3].Route = RouteNone
+			in.Reasons = append(in.Reasons, ExclusionUnproven)
+		},
 		"exclusion absent": func(in *Input) { in.Exclusions = in.Exclusions[:3] },
 		"contradiction":    func(in *Input) { in.Reasons = append(in.Reasons, Contradiction) },
 	}
@@ -187,5 +190,38 @@ func TestSlotsAndRefsConvert(t *testing.T) {
 	h, err := record.NormalAuthorityHash(authority())
 	if err != nil || v.Authorities[0].Hash != hexOf(h) {
 		t.Fatalf("authority hash %s: %v", v.Authorities[0].Hash, err)
+	}
+}
+
+func TestUnknownIssuedFrontierAloneIsUnknownOutcome(t *testing.T) {
+	in := blockedW()
+	in.Origins[3].Report, in.UnknownFrontier = Complete, false
+	if v, _ := decode(t, in); !v.UnknownOutcomes {
+		t.Fatal("an unknown issued frontier did not set unknown_outcomes")
+	}
+	through := uint64(4)
+	in.Issued[0].IssuedThrough = &through
+	if v, _ := decode(t, in); v.UnknownOutcomes {
+		t.Fatal("unknown_outcomes set with everything known")
+	}
+}
+
+func TestExclusionUnprovenReasonSuppressesLossOffer(t *testing.T) {
+	in := blockedW()
+	in.AcceptLoss = lossOffer()
+	in.Reasons = append(in.Reasons, ExclusionUnproven)
+	v, _ := decode(t, in)
+	for _, c := range v.Choices {
+		if c.Action == "ACCEPT_LOSS" {
+			t.Fatal("ACCEPT_LOSS offered under exclusion-unproven")
+		}
+	}
+}
+
+func TestZeroLastRefIsNull(t *testing.T) {
+	in := blockedW()
+	in.Sources[0].Coverage.Last = record.NormalRef{}
+	if v, _ := decode(t, in); v.Sources[0].Last != nil {
+		t.Fatalf("zero ref encoded as %+v", v.Sources[0].Last)
 	}
 }

@@ -9,29 +9,17 @@ import (
 )
 
 // report builds and encodes the RC04 evidence report into s. Unknown values
-// stay unknown: the promise, selected cuts and request identities are not
-// survey inputs here, and the issued frontier is known only from a proven
-// ledger frontier of a complete survey.
-func (c *Coordinator) report(s *Status, in selection.Input, origins []evidence.Origin, exclusions []evidence.Exclusion, now time.Time) {
+// stay unknown: the promise, selected cuts, request identities and the
+// report/equivalent refs are not survey inputs here. A sequencer launch's
+// issued frontier is known only from a frontier its own ledger proved, in a
+// complete survey. Authorities are listed once per hash, selected cuts once
+// per volume and issued frontiers once per sequencer launch, however many
+// predecessor authorities share them.
+func (c *Coordinator) report(s *Status, in selection.Input, ledgers map[record.Launch]selection.Frontier, origins []evidence.Origin, exclusions []evidence.Exclusion, now time.Time) {
 	complete := len(s.Missing) == 0 && len(s.Unexcluded) == 0
 	ein := evidence.Input{Observer: c.cfg.Observer, ObservedAt: now, Blocked: s.State == Blocked, Reasons: s.Reasons,
 		Origins: origins, Exclusions: exclusions, UnknownFrontier: !complete || in.Frontier.Basis == selection.FrontierUnproven}
-	for i, p := range c.cfg.Predecessors {
-		a := p.Authority
-		if i == 0 {
-			ein.Cluster, ein.Closure = a.Cluster, a.Closure
-		}
-		ein.Authorities = append(ein.Authorities, a)
-		issued := evidence.Issued{Sequencer: a.Sequencer}
-		if !ein.UnknownFrontier {
-			through, continuous := in.Frontier.Through, in.Frontier.Basis == selection.FrontierSealedLedger
-			issued.IssuedThrough, issued.Continuous = &through, &continuous
-		}
-		ein.Issued = append(ein.Issued, issued)
-		for _, v := range a.Volumes {
-			ein.Selected = append(ein.Selected, evidence.Selected{Volume: v.Volume})
-		}
-	}
+	c.authorityFields(&ein, complete, ledgers)
 	ended := map[record.Launch]bool{}
 	for _, x := range exclusions {
 		ended[x.Launch] = x.Route != evidence.RouteNone
@@ -101,4 +89,37 @@ func dedupe(in evidence.Input) evidence.Input {
 	}
 	in.Sources = out
 	return in
+}
+
+// authorityFields lists each predecessor authority, sequencer launch and
+// volume once.
+func (c *Coordinator) authorityFields(ein *evidence.Input, complete bool, ledgers map[record.Launch]selection.Frontier) {
+	hashes := map[record.Hash]bool{}
+	sequencers := map[record.Launch]bool{}
+	volumes := map[record.UUID]bool{}
+	for i, p := range c.cfg.Predecessors {
+		a := p.Authority
+		if i == 0 {
+			ein.Cluster, ein.Closure = a.Cluster, a.Closure
+		}
+		if h, err := record.NormalAuthorityHash(a); err != nil || !hashes[h] {
+			hashes[h] = true
+			ein.Authorities = append(ein.Authorities, a)
+		}
+		if !sequencers[a.Sequencer] {
+			sequencers[a.Sequencer] = true
+			issued := evidence.Issued{Sequencer: a.Sequencer}
+			if f, ok := ledgers[a.Sequencer]; ok && complete {
+				through, continuous := f.Through, f.Basis == selection.FrontierSealedLedger
+				issued.IssuedThrough, issued.Continuous = &through, &continuous
+			}
+			ein.Issued = append(ein.Issued, issued)
+		}
+		for _, v := range a.Volumes {
+			if !volumes[v.Volume] {
+				volumes[v.Volume] = true
+				ein.Selected = append(ein.Selected, evidence.Selected{Volume: v.Volume})
+			}
+		}
+	}
 }
