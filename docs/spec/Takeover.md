@@ -3680,7 +3680,7 @@ root-owned with mode 0700:
 | `key/attest.ed25519` | attestation private key, mode 0400; never copied to guests or replicas |
 | `ops/<request sha256 hex>/request.bin` | exact accepted request; an identical request resumes, a different request for the same target with an open operation is refused |
 | `ops/<request sha256 hex>/state` | operation step and attempt count |
-| `guard/<vm uuid>` | restart-inhibition tombstone; its SHA-256 and revision are the attested GuardBinding |
+| `guard/<vm hex>` | restart-inhibition tombstone (VM UUID as 32 lowercase hex digits); its SHA-256 and revision are the attested GuardBinding |
 | `attest/<sha256 hex>.bin` | exact signed attestations |
 | `ordinal` | monotonic action ordinal |
 
@@ -3688,6 +3688,91 @@ Every write goes to a temporary file, which is fsynced and renamed, and then
 the directory is fsynced. The tombstone is durable before any stop is signalled.
 A missing guard file is a manual incident, never a fresh start. SN19 defines the
 state and tombstone record bytes.
+
+### Broker state machine (SN19)
+
+Decided 2026-12-13 under the owner's delegation; the owner may override.
+`internal/fencebroker` implements this machine over an `Executor` interface
+(graceful stop, supervisor observation) and a `Store` interface; the SSH
+executor, file store and enrolment preflight are W9. It grants no lab action.
+
+**Admission.** Before any durable action the broker refuses: any profile other
+than native direct-FUSE (shared canary, Rocky/9p probe and guest-plus-host are
+refused at construction); a policy digest other than `PolicyDigest`; an
+allowlist digest other than its `allowlist.bin`; a VM that is not enrolled or a
+node that is not the VM's; a run, recovery, form or plan digest that is not one
+configured approved plan; a VM outside that plan's eligible subset; collateral
+that is not enumerated (every role the injected inventory reports on the VM,
+every predecessor volume and every covered view must be in the plan's list for
+that VM, and an inventory error refuses); a refused controller authorization; a
+nonce used by another stored request; any request for a VM with an open
+operation; and a new request for a launch a COMPLETED operation revoked. A
+refusal writes only an audit record. A request without a state record counts as
+open. An identical request (same bytes) resumes its operation.
+
+**Steps.** ACCEPTED (request stored; the state record carries the start time),
+GUARDED (tombstone durable), STOPPING (attempt counted and stored before each
+stop is sent), OBSERVED (positive completion seen; ordinal allocated and stored
+first), COMPLETED (signed attestation stored) and UNKNOWN. Every step is
+written before its effect is relied on, so a restart resumes the same operation.
+The 120 s total runs from the stored start time and a restart never renews it.
+Each RPC whose reply arrives after `min(now + 10 s, total deadline)` on the
+broker clock is a lost reply. At most three stops are sent; after a restart the
+broker observes first and signals again only while attempts remain. Only an
+observation of the exact launch, on the pinned host boot, with supervisor
+continuity, process reaped, no domain and no replacement is positive; anything
+else ends UNKNOWN at the deadline with no attestation and the tombstone kept.
+An UNKNOWN operation is terminal: resubmitting it answers UNKNOWN, and a fresh
+request (new nonce) for the same launch starts a new bounded action under the
+same tombstone. That new request needs a new controller authorization and counts
+as a new action with its own 120 s window and three attempts; the policy's "at
+most three transport attempts inside the same overall action window" therefore
+bounds one request, not the target. The owner may instead require UNKNOWN to
+block the launch until manual review. Ed25519 is deterministic, so re-signing at OBSERVED after a
+restart produces the same bytes; at most one attestation exists per operation.
+An ordinal allocated at OBSERVED whose state write was lost to a crash is
+skipped on resume, so ordinals are strictly increasing but may have gaps.
+Executor calls must return by their deadline: the broker discards late replies
+but cannot interrupt a call while it holds the inhibition lock.
+
+**Record frame.** Every broker record is
+`magic:bytes[8] || version:u16 (=1) || payload_length:u32 || payload ||
+crc32c:u32`, CRC over all bytes before it, at most 1 MiB, with the byte
+conventions above. Magics are ASCII then NUL: `HFSFOP1` state, `HFSFGD1`
+tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
+
+- State (`ops/<hex>/state`): `request_sha256:bytes[32] || step:u8 (1..6) ||
+  attempts:u8 (0..3) || started:Time || guard_revision:u64 || ordinal:u64 ||
+  host_boot:uuid || broker_boot:uuid || stopped:Time || observed:Time ||
+  attestation_sha256:bytes[32] || reason:blob (<=256)`. Steps 1..6 are
+  ACCEPTED, GUARDED, STOPPING, OBSERVED, COMPLETED, UNKNOWN. Fields not yet
+  reached are zero; the attestation hash is nonzero only at COMPLETED and the
+  reason only at UNKNOWN.
+- Tombstone (`guard/<vm hex>`): `guard:uuid || vm:uuid || revision:u64 (>=1) ||
+  revoked:array<Revocation> (1..1024) || recovery_present:u8 (0|1) ||
+  [launch:NodeLaunch || authorization:Artifact (kind 6)]` with
+  `Revocation = launch:NodeLaunch || request_sha256:bytes[32]`. The guard UUID
+  is the first 16 bytes of SHA-256 of `HFS native-vm-stop-v1 guard` then NUL
+  then the VM UUID. No two revocations share an incarnation or launch UUID, and
+  the recovery launch reuses neither. The attested `GuardBinding` is the guard
+  UUID, revision and SHA-256 of these exact bytes.
+- Audit (`audit/<sequence, 20 decimal digits>.bin`, append-only):
+  `sequence:u64 (>=1) || event:u8 (1..9) || request_sha256:bytes[32] ||
+  vm:uuid || attempts:u8 || time:Time || detail:blob (<=256)`. Events are
+  accepted, refused, guarded, stop signalled, stop failed, completed, unknown,
+  incident and recovery launch.
+- Ordinal (`ordinal`): `ordinal:u64 (>=1)`.
+
+**Rejoin inhibition.** Every launch path calls the launcher guard under the
+broker lock. A VM with a tombstone may start only its recorded recovery launch.
+A recovery launch is authorized separately, only with no open operation and only
+for a fresh incarnation and launch UUID. It increments the revision, so
+attestations bound to the earlier revision stop verifying; the run records its
+close before any rejoin. A missing or corrupt tombstone for a VM with a guarded
+operation is a manual incident: admission and the guard step refuse with an
+incident audit record instead of writing a fresh tombstone. The policy's
+external evidence copy of the tombstone is W9 work; this machine keeps only the
+host-local store copy.
 
 ### Profiles and reserved decisions
 

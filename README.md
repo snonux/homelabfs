@@ -47,6 +47,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 **Implemented and under test**
 
 - **Fence artefact formats (SN18, 2026-12-13, pre-zq3)**: `native-vm-stop-v1` UUID, form-1/form-2 request and attestation bytes, allowlist and broker store pinned in Takeover.md; `internal/fencebroker/codec` adds golden-vector codecs and a fail-closed Ed25519 `fence.Verifier` (no broker or lab use yet).
+- **Fence broker machine (SN19, 2026-12-13, pre-zq3)**: `internal/fencebroker` adds the resumable `native-vm-stop-v1` broker (allowlist/plan/collateral admission, tombstone before stop, 120 s/10 s/3 budgets, UNKNOWN keeps `fence.ServingGate` shut, rejoin inhibition, audit) with fake-executor tests; the SSH executor and lab use are W9.
 - **Local single-node Go core**: shared filesystem types and lifetime primitives,
   the versioned journal codec and verified segments, stable-ID backing storage,
   the apply engine, a bounded local filesystem service (journal-first mutations,

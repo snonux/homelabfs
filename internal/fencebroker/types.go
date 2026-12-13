@@ -1,0 +1,187 @@
+package fencebroker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// Budgets of native-vm-stop-v1, measured on the injected clock. They equal
+// the bounds bound into codec.PolicyDigest.
+const (
+	TotalBudget = codec.PolicyTotalMS * time.Millisecond
+	RPCBudget   = codec.PolicyRPCMS * time.Millisecond
+	Attempts    = codec.PolicyAttempts
+	// PollInterval is the wait between two observations of a signalled VM.
+	PollInterval = time.Second
+)
+
+var (
+	// ErrConfig: the broker configuration is incomplete or inconsistent.
+	ErrConfig = errors.New("fencebroker: invalid configuration")
+	// ErrProfile: only the isolated native profile may stop a VM.
+	ErrProfile = errors.New("fencebroker: profile not approved for native-vm-stop-v1")
+	// ErrTarget: the target is not an enrolled, plan-eligible VM and node.
+	ErrTarget = errors.New("fencebroker: target not enrolled or not eligible")
+	// ErrBinding: run, recovery, plan, policy or authorization mismatch.
+	ErrBinding = errors.New("fencebroker: request binding refused")
+	// ErrCollateral: a volume or role on the VM is not enumerated by the plan.
+	ErrCollateral = errors.New("fencebroker: collateral not enumerated")
+	// ErrConflict: another request holds the target, nonce or launch.
+	ErrConflict = errors.New("fencebroker: conflicting request")
+	// ErrIncident: durable guard state is missing or inconsistent; a manual
+	// incident, never a fresh start.
+	ErrIncident = errors.New("fencebroker: guard incident")
+	// ErrInhibited: the launch is revoked or not the authorized recovery launch.
+	ErrInhibited = errors.New("fencebroker: launch inhibited")
+	// ErrCorrupt: a durable broker record does not decode.
+	ErrCorrupt = errors.New("fencebroker: corrupt broker record")
+)
+
+// Profile is the deployment profile the broker is configured for
+// (Takeover.md "Profiles and reserved decisions").
+type Profile uint8
+
+const (
+	// ProfileNative is native direct-FUSE clients inside an enrolled guest:
+	// the only profile native-vm-stop-v1 approves.
+	ProfileNative Profile = iota + 1
+	// ProfileSharedCanary is the shared f3s canary or the Rocky/9p probe.
+	ProfileSharedCanary
+	// ProfileGuestPlusHost is the blocked guest-plus-host/9p deployment.
+	ProfileGuestPlusHost
+)
+
+// RoleKind classifies one collateral role hosted by a VM.
+type RoleKind uint8
+
+const (
+	// RoleSequencer: the VM's node is a volume's sequencer A.
+	RoleSequencer RoleKind = iota + 1
+	// RolePartner: the VM's node is a volume's partner B.
+	RolePartner
+	// RoleReplica: the VM's node holds a storage replica of a volume.
+	RoleReplica
+	// RoleEtcd: the VM runs a test etcd member (Subject is the member).
+	RoleEtcd
+	// RoleMount: a mount or view inside the VM (Subject is the view).
+	RoleMount
+	// RoleWorkload: a synthetic workload inside the VM.
+	RoleWorkload
+)
+
+// Role is one volume, replica, etcd, mount or workload role on a VM. Volume
+// roles carry the volume UUID as Subject.
+type Role struct {
+	Kind    RoleKind
+	Subject record.UUID
+}
+
+func (r Role) valid() bool {
+	return r.Kind >= RoleSequencer && r.Kind <= RoleWorkload && r.Subject.Valid()
+}
+
+// PlanTarget is one eligible VM of an approved plan and every role the plan
+// enumerates on it, with its quorum consequences reviewed by the plan.
+type PlanTarget struct {
+	VM         record.UUID
+	Collateral []Role
+}
+
+// Plan is one approved run the broker serves. Form 1 pins PlanSHA256, form 2
+// pins Plan.
+type Plan struct {
+	Run, Recovery record.UUID
+	Form          uint8
+	PlanSHA256    record.Hash
+	Plan          codec.ObjectRef
+	Targets       []PlanTarget
+}
+
+// Call is one bounded management RPC about the exact launch of one
+// enrolled VM. Deadline is the RPC bound on the broker clock; a reply that
+// arrives later is discarded as lost.
+type Call struct {
+	Target   codec.EnrolledTarget
+	Launch   codec.NodeLaunch
+	Request  record.Hash
+	Attempt  int
+	Deadline time.Time
+}
+
+// Observation is the launch supervisor's authoritative answer. Only an
+// observation with every flag set, of the exact launch and the pinned host
+// boot, is positive completion.
+type Observation struct {
+	Launch        codec.NodeLaunch
+	Exited        bool // the supervised bhyve launch was reaped
+	NoDomain      bool // no vCPU or execution context remains
+	NoReplacement bool // no replacement launch exists
+	Continuous    bool // the supervisor observed the exit itself
+	HostBoot      record.UUID
+	Stopped       time.Time
+}
+
+// Executor performs the host actions. The real SSH/ACPI executor is W9;
+// tests use a fake. Every method must return by Call.Deadline (10 s RPC
+// bound, capped by the total budget): the broker discards a later reply as
+// lost but cannot interrupt a call, and it holds the inhibition lock while
+// a call runs, so an executor that blocks stalls Submit and CheckLaunch.
+type Executor interface {
+	// Stop sends the graceful ACPI stop to the exact launch.
+	Stop(context.Context, Call) error
+	// Observe queries the launch supervisor under the inhibition lock.
+	Observe(context.Context, Call) (Observation, error)
+}
+
+// Collateral returns every role currently hosted on an enrolled VM. Any
+// error refuses the request.
+type Collateral interface {
+	Roles(context.Context, codec.EnrolledTarget) ([]Role, error)
+}
+
+// Authorizer checks the request's controller authorization artifact.
+type Authorizer interface {
+	Authorize(context.Context, codec.Request) error
+}
+
+// Clock is the injected broker clock. Sleep returns early only with the
+// context's error.
+type Clock interface {
+	Now() time.Time
+	Sleep(context.Context, time.Duration) error
+}
+
+// Outcome is the end of one stop operation.
+type Outcome uint8
+
+const (
+	// Completed: positive completion, signed attestation available.
+	Completed Outcome = iota + 1
+	// Unknown: no positive completion; no attestation; activation blocked.
+	Unknown
+)
+
+func (o Outcome) String() string {
+	switch o {
+	case Completed:
+		return "COMPLETED"
+	case Unknown:
+		return "UNKNOWN"
+	}
+	return fmt.Sprintf("outcome(%d)", uint8(o))
+}
+
+// Result answers one Submit. Attestation and Ref are set only when Completed.
+type Result struct {
+	Outcome     Outcome
+	Request     record.Hash
+	Attestation []byte
+	Ref         record.Hash
+	Ordinal     uint64
+	Reason      string
+}
