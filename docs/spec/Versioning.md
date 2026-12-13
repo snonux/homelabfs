@@ -293,9 +293,12 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    bytes are present, major 3) and its path identity, never decoded, and is
    `SUPPORTED` for a normal3 reader (surface `S6-torn` in the report). An
    empty file or another magic there is `CORRUPT`, another major
-   `UNSUPPORTED_VERSION`. Files below `origin-v3/divergent-evidence/` are
-   complete frames renamed unchanged by the divergent-suffix quarantine and
-   are classified as frame files. *Options:* (i) chosen; (ii) report a torn
+   `UNSUPPORTED_VERSION`. Below `origin-v3/divergent-evidence/` the
+   divergent-suffix quarantine keeps two kinds of file: complete frames
+   renamed unchanged, classified as frame files (a torn one is `CORRUPT`),
+   and the stream's torn final frame, moved unchanged as
+   `s<seq>.<sha>.partial` (`segment.SuffixTornEvidencePath`), which gets the
+   torn-evidence rule above (corrected in EM09 review round 2). *Options:* (i) chosen; (ii) report a torn
    tail as `SUPPORTED` with a flag (a fifth state the outcomes table does not
    have); (iii) skip the evidence trees (an unread file would then never be
    classified, which rule 1 of the surface table forbids).

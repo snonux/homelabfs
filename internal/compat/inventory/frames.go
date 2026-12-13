@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/compat"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -229,7 +230,13 @@ func classifyOriginFile(root fs.FS, p string, rel []string, r Reader) (Finding, 
 		return f, err
 	}
 	switch {
-	case len(rel) > 0 && rel[0] == "torn-evidence":
+	// Torn tails kept as evidence: everything under torn-evidence/ (segment
+	// recovery), and the .partial torn final frame the divergent-suffix
+	// quarantine moves unchanged under divergent-evidence/
+	// (segment.SuffixTornEvidencePath). Complete divergent frames fall
+	// through to the frame rule below.
+	case len(rel) > 0 && rel[0] == "torn-evidence",
+		len(rel) > 0 && rel[0] == "divergent-evidence" && strings.HasSuffix(p, ".partial"):
 		classifyTornEvidence(&f, head, r.Caps)
 	case len(head) >= 8 && string(head[:8]) == normalMagic:
 		if err := classifyFrameFile(root, &f, compat.FamilyNormal, r.Caps); err != nil {

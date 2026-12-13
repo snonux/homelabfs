@@ -145,6 +145,25 @@ func TestDivergentEvidenceHoldsCompleteFrames(t *testing.T) {
 	if f := find(walk(t, dir, reader(id, normal3)), p); f.Outcome != compat.OutcomeCorrupt {
 		t.Fatalf("torn divergent evidence: %v", f)
 	}
+	// Review round 2: the quarantine also keeps the stream's torn final
+	// frame, unchanged, as s<seq>.<sha>.partial (SuffixTornEvidencePath).
+	// It is torn by definition, so only its prefix and major are checked.
+	partial := evidenceDir(id, "divergent-evidence") + "/s00000000000000000003.ab.partial"
+	for name, data := range map[string][]byte{"torn frame": g.Normal3Frames[0][:40], "magic prefix": g.Normal3Frames[0][:5]} {
+		if err := simtest.WriteFile(dir, partial, data); err != nil {
+			t.Fatal(err)
+		}
+		f := find(walk(t, dir, reader(id, normal3)), partial)
+		if f.Outcome != compat.OutcomeSupported || f.Surface != inventory.SurfaceNormal3Evidence {
+			t.Fatalf("divergent torn partial (%s): %v", name, f)
+		}
+	}
+	if err := simtest.WriteFile(dir, partial, []byte("HFSX")); err != nil {
+		t.Fatal(err)
+	}
+	if f := find(walk(t, dir, reader(id, normal3)), partial); f.Outcome != compat.OutcomeCorrupt {
+		t.Fatalf("divergent partial with a wrong prefix: %v", f)
+	}
 }
 
 func flipLast(b []byte) []byte {
