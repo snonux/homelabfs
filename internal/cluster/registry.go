@@ -81,6 +81,8 @@ type Registry struct {
 	revision uint64
 	nodes    map[fsapi.UUID]Node
 	volumes  map[fsapi.UUID]Volume
+	// owners maps every reserved address, of any admission, to its one node.
+	owners map[netip.Addr]fsapi.UUID
 }
 
 // New validates a complete snapshot without enrolling implicit nodes or roles.
@@ -88,10 +90,9 @@ func New(c Config) (*Registry, error) {
 	if !c.Cluster.Valid() || c.Revision == 0 || len(c.Nodes) == 0 || len(c.Nodes) > 4096 || len(c.Volumes) > 4096 {
 		return nil, fmt.Errorf("invalid cluster identity, revision or registry bounds")
 	}
-	r := &Registry{cluster: c.Cluster, revision: c.Revision, nodes: make(map[fsapi.UUID]Node), volumes: make(map[fsapi.UUID]Volume)}
-	addresses := make(map[netip.Addr]bool)
+	r := &Registry{cluster: c.Cluster, revision: c.Revision, nodes: make(map[fsapi.UUID]Node), volumes: make(map[fsapi.UUID]Volume), owners: make(map[netip.Addr]fsapi.UUID)}
 	for _, n := range c.Nodes {
-		if err := r.addNode(n, addresses); err != nil {
+		if err := r.addNode(n); err != nil {
 			return nil, err
 		}
 	}
@@ -154,6 +155,19 @@ func (r *Registry) CheckPeer(cluster, node fsapi.UUID, observed netip.Addr) erro
 	return nil
 }
 
+// AdmittedAt returns the admitted node that owns an exact observed address.
+// Addresses are unique across all nodes, so at most one node can match; a
+// pending or removed owner, or no owner, reports false. Like CheckPeer it
+// authenticates nothing; a transport may use it to refuse an unowned source
+// before spending resources on a handshake (EM23, SEC07).
+func (r *Registry) AdmittedAt(observed netip.Addr) (fsapi.UUID, bool) {
+	id, ok := r.owners[observed]
+	if !ok || r.checkNode(r.cluster, id) != nil {
+		return fsapi.UUID{}, false
+	}
+	return id, true
+}
+
 // CheckAssignment checks exact cluster, node, volume, history and role against
 // static placement. No supplied epoch or term overrides installed configuration.
 // Callers must separately verify session/incarnation, promises and readiness.
@@ -200,7 +214,7 @@ func (r *Registry) checkNode(cluster, node fsapi.UUID) error {
 	return nil
 }
 
-func (r *Registry) addNode(n Node, addresses map[netip.Addr]bool) error {
+func (r *Registry) addNode(n Node) error {
 	if !n.ID.Valid() || n.ID == r.cluster || len(n.Addresses) == 0 || len(n.Addresses) > 16 {
 		return fmt.Errorf("invalid node identity or address bounds")
 	}
@@ -211,10 +225,10 @@ func (r *Registry) addNode(n Node, addresses map[netip.Addr]bool) error {
 		return fmt.Errorf("invalid node admission %q", n.Admission)
 	}
 	for _, a := range n.Addresses {
-		if !a.IsValid() || a.IsUnspecified() || a.IsMulticast() || a.Is4In6() || a.Zone() != "" || addresses[a] {
+		if _, taken := r.owners[a]; taken || !a.IsValid() || a.IsUnspecified() || a.IsMulticast() || a.Is4In6() || a.Zone() != "" {
 			return fmt.Errorf("invalid or duplicate node address %s", a)
 		}
-		addresses[a] = true
+		r.owners[a] = n.ID
 	}
 	n.Addresses = slices.Clone(n.Addresses)
 	r.nodes[n.ID] = n

@@ -194,6 +194,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
   stop the run rather than run legacy. The probe retry has never run in
   the lab. Paul's GO decides five questions, listed in the filled plan.
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
+- **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 
 **Not implemented / open**
 
