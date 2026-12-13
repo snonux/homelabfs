@@ -18,6 +18,9 @@ type Call struct {
 	Intent  Intent
 	index   int
 	origin  *origin.Origin
+	// lost marks a call whose terminal reply never reached the client
+	// (LoseReply): the history records no return for it.
+	lost bool
 }
 
 // History records the external reply/read oracle trace: invocations,
@@ -78,7 +81,7 @@ func (h *History) bound(id record.UUID, o *origin.Origin) {
 func (h *History) poll() {
 	for _, c := range h.calls {
 		tc := &h.Trace.Calls[c.index]
-		if tc.Reply != nil || c.origin == nil {
+		if tc.Reply != nil || c.origin == nil || c.lost {
 			continue
 		}
 		st, ok := c.origin.Status(c.ID)
