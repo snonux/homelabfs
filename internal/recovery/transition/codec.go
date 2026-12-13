@@ -307,7 +307,9 @@ func (r Record) validateStep() error {
 	if !ok {
 		return fmt.Errorf("%w: unknown step %d", ErrCorrupt, r.Step)
 	}
-	if s.Participant != (r.Instance != nil) || (r.Instance != nil && !r.Instance.Valid()) {
+	// I7 is the one per-participant step that may run without an instance.
+	optional := s.Code == codeI7
+	if (s.Participant != (r.Instance != nil) && !optional) || (r.Instance != nil && !r.Instance.Valid()) {
 		return fmt.Errorf("%w: instance of %s", ErrCorrupt, s.ID)
 	}
 	return nil

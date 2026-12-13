@@ -17,7 +17,10 @@ import (
 // step's classes. It is an action defect, not a hold, and is not retried.
 var ErrEvidence = errors.New("transition: evidence outside the step's classes")
 
-const reasonPartnerSteps = "partner-steps"
+// reasonOriginCloseInstance holds an I7 whose instance set changed after an
+// INTENT was written in the other form (with or without instance): the
+// action's I7 participants must follow from the recorded I6 evidence.
+const reasonOriginCloseInstance = "origin-close-instance"
 
 // Backoff bounds WAITING and transport retries within one Run: the delay
 // doubles from Initial up to Max, and Run returns after Retries waits
@@ -55,12 +58,15 @@ type holdKey struct {
 	reason string
 }
 
-// Controller runs one attempt. All decisions of the attempt are serialized
-// by its mutex; the store serializes ownership of the closure's volumes.
+// Controller runs one attempt. Its trigger fixes the step set: SEQUENCER and
+// COLD run Steps, PARTNER runs PartnerSteps (RC02b). All decisions of the
+// attempt are serialized by its mutex; the store serializes ownership of the
+// closure's volumes.
 type Controller struct {
 	mu        sync.Mutex
 	cfg       Config
 	header    AttemptHeader
+	steps     []Step // the trigger's step set (StepsFor)
 	intents   map[slot]bool
 	completes map[slot][]Evidence
 	holds     map[holdKey]bool
@@ -90,7 +96,8 @@ func New(cfg Config) (*Controller, error) {
 	if cfg.Backoff.Initial <= 0 || cfg.Backoff.Max < cfg.Backoff.Initial || cfg.Backoff.Retries < 0 {
 		return nil, errors.New("transition: invalid backoff")
 	}
-	c := &Controller{cfg: cfg, header: cfg.Log.Header(), intents: map[slot]bool{}, completes: map[slot][]Evidence{},
+	h := cfg.Log.Header()
+	c := &Controller{cfg: cfg, header: h, steps: StepsFor(h.Trigger), intents: map[slot]bool{}, completes: map[slot][]Evidence{},
 		holds: map[holdKey]bool{}, held: map[slot]bool{}, resumed: map[slot]bool{}}
 	for _, r := range cfg.Log.Records() {
 		c.replay(r)
@@ -114,7 +121,7 @@ func (c *Controller) replay(r Record) {
 	case TypeResume:
 		c.resumed[s] = true
 	case TypeFinished:
-		c.result, c.cursor = Finished, len(Steps)
+		c.result, c.cursor = Finished, len(c.steps)
 	case TypeSuperseded:
 		c.result = Superseded
 	}
@@ -157,25 +164,57 @@ func (c *Controller) step(ctx context.Context) error {
 	if len(c.reverify) > 0 {
 		return c.verifyRecorded(ctx)
 	}
-	if c.cursor == len(Steps) {
+	if c.cursor == len(c.steps) {
 		return c.finish(ctx)
 	}
-	st := Steps[c.cursor]
-	if c.header.Trigger == TriggerPartner && st.Code != Steps[0].Code {
-		// RC02b has not defined the PARTNER steps: fail closed before D2.
-		return c.holdSlot(ctx, slot{code: st.Code}, Waiting, reasonPartnerSteps)
-	}
+	st := c.steps[c.cursor]
 	if !st.Participant {
-		if _, done := c.completes[slot{code: st.Code}]; done {
-			c.next()
-			return nil
-		}
-		return c.run(ctx, st, nil)
+		return c.central(ctx, st)
 	}
 	parts, err := c.participants(ctx, st)
 	if err != nil {
 		return err
 	}
+	if st.Code == codeI7 {
+		return c.originClose(ctx, st, parts)
+	}
+	return c.instances(ctx, st, parts)
+}
+
+// central runs a step without a participant side, or moves past it.
+func (c *Controller) central(ctx context.Context, st Step) error {
+	if _, done := c.completes[slot{code: st.Code}]; done {
+		c.next()
+		return nil
+	}
+	return c.run(ctx, st, nil)
+}
+
+// originClose is PARTNER's I7 (RC02b): with no unpublished W head slot it
+// has no instance and writes one INTENT and one COMPLETE without Instance;
+// otherwise it runs at W's one instance. A log already holding I7 in the
+// other form holds for the operator instead of running both.
+func (c *Controller) originClose(ctx context.Context, st Step, parts []record.UUID) error {
+	if len(parts) > 1 {
+		return fmt.Errorf("transition: I7: %d instances, want at most one", len(parts))
+	}
+	central := c.intents[slot{code: st.Code}]
+	other := false
+	for s := range c.intents {
+		other = other || (s.code == st.Code && s.instance != record.UUID{} && !slices.Contains(parts, s.instance))
+	}
+	if other || (central && len(parts) == 1) {
+		return c.holdSlot(ctx, slot{code: st.Code}, NeedsOperator, reasonOriginCloseInstance)
+	}
+	if len(parts) == 0 {
+		return c.central(ctx, st)
+	}
+	return c.instances(ctx, st, parts)
+}
+
+// instances runs the first instance of a per-participant step that has not
+// completed, or moves past the step when all have.
+func (c *Controller) instances(ctx context.Context, st Step, parts []record.UUID) error {
 	for _, p := range parts {
 		if _, done := c.completes[slot{st.Code, p}]; !done {
 			return c.run(ctx, st, &p)

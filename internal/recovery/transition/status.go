@@ -41,7 +41,7 @@ func (c *Controller) status() Status {
 	if c.result == Superseded {
 		return Status{State: "RECOVERING", WaitReason: "superseded"}
 	}
-	st := Steps[min(c.cursor, len(Steps)-1)]
+	st := c.steps[min(c.cursor, len(c.steps)-1)]
 	s := Status{Transition: &TransitionStatus{Attempt: c.cfg.Log.Attempt().String(), Phase: st.Phase().String(), Step: st.ID, Hold: c.hold.String()}}
 	switch {
 	case c.result == Finished:

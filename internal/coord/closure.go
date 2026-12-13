@@ -38,8 +38,8 @@ type Trigger uint8
 const (
 	// TriggerSequencer starts from WAITING(sequencer-transition).
 	TriggerSequencer Trigger = 1
-	// TriggerPartner is a fail-closed WAITING(partner-steps) hold until RC02b;
-	// it takes no reservation.
+	// TriggerPartner starts from WAITING(partner-transition); it reserves
+	// like any trigger (RC02b: D2 as written, no grant written).
 	TriggerPartner Trigger = 2
 	// TriggerCold starts from a cold all-node start without a continuous A.
 	TriggerCold Trigger = 3
@@ -272,11 +272,7 @@ func (req ReserveRequest) validate() error {
 	if len(req.Members) > MaxClosureMembers {
 		return ErrClosureTooLarge
 	}
-	if req.Trigger == TriggerPartner {
-		// RC02: PARTNER holds in WAITING(partner-steps) before D2 until RC02b.
-		return ErrDenied
-	}
-	if req.Trigger != TriggerSequencer && req.Trigger != TriggerCold {
+	if req.Trigger < TriggerSequencer || req.Trigger > TriggerCold {
 		return fmt.Errorf("invalid closure trigger")
 	}
 	if !req.Attempt.Valid() || !req.Controller.Node.Valid() || !req.Controller.Incarnation.Valid() || req.PolicyRevision <= 0 {
@@ -520,7 +516,7 @@ func (c *Client) activateTxn(s Snapshot, record AttemptRecord, req ActivateReque
 }
 
 func (a Attempt) validate() error {
-	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || (a.Trigger != TriggerSequencer && a.Trigger != TriggerCold) || a.PolicyRevision <= 0 {
+	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || a.Trigger < TriggerSequencer || a.Trigger > TriggerCold || a.PolicyRevision <= 0 {
 		return fmt.Errorf("invalid closure attempt header")
 	}
 	if err := validVolumes(a.Members); err != nil {

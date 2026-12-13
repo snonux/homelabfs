@@ -131,8 +131,21 @@ func NewMaterialize(cfg MaterializeConfig) (*Materialize, error) {
 // Pair is the prospective A and distinct B chosen at M1.
 type Pair struct{ A, B record.Launch }
 
+// errPartnerScope refuses a PARTNER request: the RC12 actions implement the
+// SEQUENCER/COLD scopes only, and RC02b's PARTNER scopes (A' = A, B'-only
+// M4, I6–I10) differ.
+func errPartnerScope(r Request) error {
+	if r.Header.Trigger == TriggerPartner {
+		return fmt.Errorf("%w: RC12 %s has no PARTNER scope", ErrPlan, r.Step.ID)
+	}
+	return nil
+}
+
 // Participants: M2 is A, M3 is B, M4 both.
 func (m *Materialize) Participants(_ context.Context, r Request) ([]record.UUID, error) {
+	if err := errPartnerScope(r); err != nil {
+		return nil, err
+	}
 	p, err := recordedPair(m.cfg.Log)
 	if err != nil {
 		return nil, err
@@ -150,6 +163,9 @@ func (m *Materialize) Participants(_ context.Context, r Request) ([]record.UUID,
 
 // Perform runs M1–M4.
 func (m *Materialize) Perform(ctx context.Context, r Request) (Outcome, error) {
+	if err := errPartnerScope(r); err != nil {
+		return Outcome{}, err
+	}
 	switch r.Step.Code {
 	case codeM1:
 		return m.choosePair(ctx)

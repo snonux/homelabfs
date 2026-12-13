@@ -137,6 +137,9 @@ func NewInstall(cfg InstallConfig) (*Install, error) {
 // Participants: I2 and V1 are A and B, I3 every node of the new S, I5 every
 // node hosting a new frontend domain.
 func (in *Install) Participants(ctx context.Context, r Request) ([]record.UUID, error) {
+	if err := errPartnerScope(r); err != nil {
+		return nil, err
+	}
 	p, err := recordedPair(in.cfg.Log)
 	if err != nil {
 		return nil, err
@@ -160,6 +163,9 @@ func (in *Install) Participants(ctx context.Context, r Request) ([]record.UUID, 
 
 // Perform runs I1–I5 and V1.
 func (in *Install) Perform(ctx context.Context, r Request) (Outcome, error) {
+	if err := errPartnerScope(r); err != nil {
+		return Outcome{}, err
+	}
 	p, err := recordedPair(in.cfg.Log)
 	if err != nil {
 		return Outcome{}, err

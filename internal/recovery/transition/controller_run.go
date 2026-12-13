@@ -97,7 +97,7 @@ func (c *Controller) holdSlot(ctx context.Context, s slot, h Hold, reason string
 	k := holdKey{s, h, reason}
 	if !c.holds[k] {
 		r := Record{Type: TypeHold, Step: s.code, Hold: h, Reason: reason}
-		if st, _ := StepByCode(s.code); st.Participant {
+		if s.instance != (record.UUID{}) {
 			id := s.instance
 			r.Instance = &id
 		}
@@ -115,12 +115,12 @@ func (c *Controller) holdSlot(ctx context.Context, s slot, h Hold, reason string
 // be redone and a missing digest is never completion.
 func (c *Controller) verifyRecorded(ctx context.Context) error {
 	s := c.reverify[0]
-	st, _ := StepByCode(s.code)
+	st, i := stepIn(c.steps, s.code)
 	var instance *record.UUID
-	if st.Participant {
+	if s.instance != (record.UUID{}) {
 		instance = &s.instance
 	}
-	c.cursor = max(c.cursor, stepIndex(s.code))
+	c.cursor = max(c.cursor, i)
 	ok, err := c.action(st.Phase()).Verify(ctx, c.request(st, instance), c.completes[s])
 	if err != nil {
 		return fmt.Errorf("transition: re-verify %s: %w", st.ID, err)
