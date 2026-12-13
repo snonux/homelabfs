@@ -13,6 +13,7 @@ goldens, protection tags or loss namespaces. A normal3 reader rejects v1/E2
 bytes; the existing v1 reader rejects normal3 bytes. No silent legacy lift,
 mixed-version negotiation, in-place rewrite or downgrade exists. `rr3` owns
 whole-unit upgrade activation and `rw3` owns emergency composition.
+That composition is emergency format 2.1 ([EM01 addendum](Emergency-format.md#normal3-composition-emergency-format-21-em01-addendum)).
 
 ## Canonical field encoding
 

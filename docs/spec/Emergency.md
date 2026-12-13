@@ -526,6 +526,7 @@ supplies version/compatibility foundations; `rw3` implements the emergency codec
 and reader/upgrade gates before `lr3` activation can be implemented. Existing
 `mr3` covers named admission, exit and archive/stop-writes behavior, and `sr3`
 retains the separately approved infrastructure evidence gate.
+Composition with normal 3.0 is format 2.1 ([EM01 addendum](Emergency-format.md#normal3-composition-emergency-format-21-em01-addendum)).
 
 ## Planned validation and interruption outcomes
 
