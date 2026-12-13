@@ -174,6 +174,9 @@ The rules:
   `TxnResult` and, unless it is REJECTED, the kind 53 `TxnComplete`. These are
   checked through `VerifyTxnGraph` (SN21), alongside the unchanged
   `record.VerifyNormalGraph` for ordinary normal3 sources.
+  SN22 carries the terminal kind 44 and 53 refs in `Graph.Txn`, not in
+  `Binding.Sources`, which stays immutable after the bind
+  ([SN22 implementation decisions](#sn22-implementation-decisions)).
 - **Result.** The immutable public Result of a cross-volume claim carries the
   `TxnOutcome` bytes of that `TxnResult`. A different terminal graph or result
   conflicts, as in 1.0.
@@ -209,7 +212,9 @@ Status: implemented by SN22 (`e15`), 2026-12-13. Each item is *decided
   reserved one, except for `Cross` and the added kind 42 and 43 `Sources`. An
   identical `Bind` or `Reserve` retry returns the stored entry. Any other
   `Cross`, a `Reserve` retry with `Cross` null after the bind, and a bind of a
-  terminal claim all conflict.
+  terminal claim all conflict. For this comparison an empty and an absent
+  reserved `Sources` list are equal: both are canonical bytes (round 1
+  review fix).
 - **Anchor volume.** The anchor volume is `Binding.Origin.Volume`.
   `Participants` must contain it and `Coordinator`. The kind 42, 43 and 44
   refs must be in streams of that volume, and the kind 53 ref in a stream of

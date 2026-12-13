@@ -327,13 +327,10 @@ func TestCrossBindingRefusals(t *testing.T) {
 	}
 }
 
-func TestCrossGraphTransactionSources(t *testing.T) {
+func TestCrossGraphVerifierBoundary(t *testing.T) {
 	ctx := context.Background()
 	_, bound, p, _ := crossFixture(t)
 	proof := crossProtection(t, bound, p)
-	if _, _, err := VerifyGraph(proof.Graph, 32); !errors.Is(err, ErrBlocked) {
-		t.Fatal("transaction sources verified without a verifier", err)
-	}
 	got, result, err := VerifyCrossGraph(ctx, proof.Graph, 32, p)
 	if err != nil || !equal(got, bound) || !bytes.Equal(result, p.outcome) || p.calls != 1 {
 		t.Fatal("cross graph", err, p.calls)
@@ -346,6 +343,15 @@ func TestCrossGraphTransactionSources(t *testing.T) {
 		t.Fatal("transaction verifier denial ignored")
 	}
 	p.denyTxn = false
+}
+
+func TestCrossGraphTransactionSources(t *testing.T) {
+	ctx := context.Background()
+	_, bound, p, _ := crossFixture(t)
+	proof := crossProtection(t, bound, p)
+	if _, _, err := VerifyGraph(proof.Graph, 32); !errors.Is(err, ErrBlocked) {
+		t.Fatal("transaction sources verified without a verifier", err)
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*Graph)
@@ -358,7 +364,6 @@ func TestCrossGraphTransactionSources(t *testing.T) {
 		{"complete outside coordinator", func(g *Graph) { g.Txn.Complete.Stream.Volume = id(0x11) }},
 		{"no txn bytes", func(g *Graph) { g.Txn.Frames = nil }},
 		{"duplicate txn bytes", func(g *Graph) { g.Txn.Frames = append(g.Txn.Frames, g.Txn.Frames[0]) }},
-		{"changed txn bytes", func(g *Graph) { g.Txn.Frames[0] = []byte("forged") }},
 		{"mixed minor frames", func(g *Graph) {
 			b, _, _ := fixture(t)
 			g.Frames = append(g.Frames, protection(t, b, 1).Graph.Frames[0])
@@ -367,13 +372,45 @@ func TestCrossGraphTransactionSources(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := clone(proof.Graph)
 			tc.mutate(&g)
-			if _, _, err := VerifyCrossGraph(ctx, g, 32, p); err == nil {
+			// Only the package's own checks may refuse these graphs.
+			if _, _, err := VerifyCrossGraph(ctx, g, 32, acceptTxn{}); err == nil {
 				t.Fatal("invalid cross graph accepted")
 			}
 		})
 	}
+	changed := clone(proof.Graph)
+	changed.Txn.Frames[0] = []byte("forged")
+	if _, _, err := VerifyCrossGraph(ctx, changed, 32, p); err == nil {
+		t.Fatal("verifier did not see the exact transaction bytes")
+	}
 	if _, _, err := VerifyCrossGraph(ctx, proof.Graph, 7, p); err == nil {
 		t.Fatal("transaction frames escaped the frame bound")
+	}
+}
+
+// acceptTxn accepts every transaction source. It isolates the package's own
+// structural checks in refusal tests; it is never a usable provider.
+type acceptTxn struct{}
+
+func (acceptTxn) VerifyBind(context.Context, Binding) error { return nil }
+func (acceptTxn) VerifyTxnSources(context.Context, Binding, []byte, []record.NormalRef, [][]byte) error {
+	return nil
+}
+
+// TestCrossGraphUnboundRootComplete refuses a TxnComplete on a root that was
+// never bound: only a REJECTED TxnResult may precede the bind.
+func TestCrossGraphUnboundRootComplete(t *testing.T) {
+	b, _, p, _ := crossFixture(t)
+	frames, _, root := chain(t, b, MinorCross, 1, nil, []byte(`{"outcome":"REJECTED"}`))
+	result := txnRef(id(0x11), 3, TxnResultKind, "result")
+	complete := txnRef(id(0x12), 9, TxnCompleteKind, "complete")
+	g := Graph{Root: root, Frames: frames, Txn: &TxnSources{Result: &result, Frames: clone(p.frames)}}
+	if _, _, err := VerifyCrossGraph(context.Background(), g, 32, acceptTxn{}); err != nil {
+		t.Fatal("REJECTED before bind refused", err)
+	}
+	g.Txn.Complete = &complete
+	if _, _, err := VerifyCrossGraph(context.Background(), g, 32, acceptTxn{}); err == nil {
+		t.Fatal("unbound root named a TxnComplete")
 	}
 }
 
@@ -454,7 +491,7 @@ func TestCrossLedgerBindProtectAndSameIDRetry(t *testing.T) {
 	}
 }
 
-func TestCrossLedgerRefusals(t *testing.T) {
+func TestCrossLedger10Refusals(t *testing.T) {
 	ctx := context.Background()
 	b, bound, p, c := crossFixture(t)
 	c10 := c
@@ -469,46 +506,83 @@ func TestCrossLedgerRefusals(t *testing.T) {
 	if _, err := l10.Protect(ctx, b.Scope, b.Claim, crossProtection(t, bound, p)); err == nil {
 		t.Fatal("1.0 ledger protected a 1.1 graph")
 	}
-	plain := protection(t, b, 1)
 	p.bound = b
-	if entry, err := l10.Protect(ctx, b.Scope, b.Claim, plain); err != nil || entry.Status != Terminal {
+	if entry, err := l10.Protect(ctx, b.Scope, b.Claim, protection(t, b, 1)); err != nil || entry.Status != Terminal {
 		t.Fatal("1.0 ledger lost its single-volume path", err)
 	}
-	p.bound = bound
 	if err := l10.Close(); err != nil {
 		t.Fatal(err)
 	}
 	refuseOpenAsMinor(t, path10, c, MinorCross)
+	bad := c
+	bad.Minor = 2
+	if opened, err := Open(ctx, filepath.Join(runDir(t), "bad"), bad); err == nil {
+		_ = opened.Close()
+		t.Fatal("unknown ledger minor accepted")
+	}
+}
+
+func TestCrossLedgerWithoutVerifierRefusals(t *testing.T) {
+	ctx := context.Background()
+	b, bound, p, c := crossFixture(t)
 	noTxn := c
 	noTxn.Transactions = nil
 	l := openFixture(t, filepath.Join(runDir(t), "notxn"), noTxn)
 	allocate(t, l, b, 2)
 	early := clone(bound)
 	early.Claim.Number = 2
+	p.binding = early // admission would accept it: only the ledger guard refuses
 	if _, err := l.Reserve(ctx, early); err == nil {
 		t.Fatal("Cross written before the claim was reserved")
 	}
+	p.binding = b
 	reserve(t, l, b)
 	if _, err := l.Bind(ctx, bound); !errors.Is(err, ErrBlocked) {
 		t.Fatal("bind without a transaction verifier", err)
 	}
+	p.bound = b // retention would accept it: only the minor check refuses
 	if _, err := l.Protect(ctx, b.Scope, b.Claim, protection(t, b, 1)); err == nil {
 		t.Fatal("1.1 ledger protected a 1.0 graph")
 	}
 	frames, _, root := chain(t, b, MinorCross, 1, nil, []byte(`{"code":"OK"}`))
 	single := Graph{Root: root, Frames: frames}
-	p.bound = b
 	if entry, err := l.Protect(ctx, b.Scope, b.Claim, Protection{Graph: single, Evidence: sign(single)}); err != nil || entry.Status != Terminal {
 		t.Fatal("1.1 single-volume protection", err)
 	}
 	if _, err := l.Bind(ctx, bound); !errors.Is(err, ErrConflict) {
 		t.Fatal("terminal single-volume claim later bound", err)
 	}
-	bad := c
-	bad.Minor = 2
-	if opened, err := Open(ctx, filepath.Join(runDir(t), "bad"), bad); err == nil {
-		_ = opened.Close()
-		t.Fatal("unknown ledger minor accepted")
+}
+
+// TestCrossLedgerProtectNeedsTxnVerifier denies the transaction sources of a
+// bound claim, then reopens without a verifier: Protect fails closed both times.
+func TestCrossLedgerProtectNeedsTxnVerifier(t *testing.T) {
+	ctx := context.Background()
+	b, bound, p, c := crossFixture(t)
+	path := filepath.Join(runDir(t), "claims")
+	l := openFixture(t, path, c)
+	allocate(t, l, b, 1)
+	reserve(t, l, b)
+	if _, err := l.Bind(ctx, bound); err != nil {
+		t.Fatal(err)
+	}
+	proof := crossProtection(t, bound, p)
+	p.denyTxn = true
+	if _, err := l.Protect(ctx, b.Scope, b.Claim, proof); !errors.Is(err, ErrBlocked) {
+		t.Fatal("denied transaction sources protected", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p.denyTxn = false
+	noTxn := c
+	noTxn.Transactions = nil
+	reopened := openFixture(t, path, noTxn)
+	if _, err := reopened.Protect(ctx, b.Scope, b.Claim, proof); !errors.Is(err, ErrBlocked) {
+		t.Fatal("protected without a transaction verifier", err)
+	}
+	if got, err := reopened.Resolve(ctx, b.Scope, b.Claim); err != nil || got.Status != Pending || !equal(got.Binding, &bound) {
+		t.Fatal("refused protection changed state", got.Status, err)
 	}
 }
 
@@ -625,5 +699,20 @@ func refuseOpenAsMinor(t *testing.T, path string, c Config, minor uint16) {
 	if opened, err := Open(context.Background(), path, c); err == nil {
 		_ = opened.Close()
 		t.Fatalf("ledger opened as minor %d", minor)
+	}
+}
+
+// TestCrossBindAfterEmptySources binds a claim reserved with an empty,
+// non-nil Sources ("[]"), which both minors accept as canonical.
+func TestCrossBindAfterEmptySources(t *testing.T) {
+	ctx := context.Background()
+	b, bound, p, c := crossFixture(t)
+	b.Sources = []record.NormalRef{}
+	p.binding = b
+	l := openFixture(t, filepath.Join(runDir(t), "claims"), c)
+	allocate(t, l, b, 1)
+	reserve(t, l, b)
+	if entry, err := l.Bind(ctx, bound); err != nil || !equal(entry.Binding, &bound) {
+		t.Fatal("bind after an empty Sources reservation", err)
 	}
 }

@@ -399,7 +399,12 @@ func (l *Ledger) bind(ctx context.Context, e event, entry *Entry, verify bool) e
 			unbound.Sources = append(unbound.Sources, source)
 		}
 	}
-	if entry.Status == Terminal || !equal(&unbound, entry.Binding) {
+	stored := clone(*entry.Binding)
+	if len(stored.Sources) == 0 {
+		// "[]" and "null" are both canonical; the rebuilt list starts at nil.
+		stored.Sources = nil
+	}
+	if entry.Status == Terminal || !equal(unbound, stored) {
 		return ErrConflict
 	}
 	if verify {
