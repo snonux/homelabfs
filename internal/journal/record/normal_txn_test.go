@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -211,9 +212,13 @@ func TestTxnHomeLifetimeAndFloorValidation(t *testing.T) {
 	home, lifetime := buildHomeAndLifetime(t, w)
 	floor, closed := buildFloorAndClose(t, w)
 	for name, r := range map[string]NormalRecord{
-		"home edit object elsewhere": txnRecord(w, home, func(p any) any { h := p.(TxnHome); h.Edits[0].Object.Home = txnV1; return h }),
-		"home edit local volume":     txnRecord(w, home, func(p any) any { h := p.(TxnHome); h.Edits[0].Volume = txnV2; return h }),
-		"home install kind":          txnRecord(w, home, func(p any) any { h := p.(TxnHome); h.Install = x.decision; return h }),
+		"home edit object elsewhere": txnHomeEdit(w, home, func(e *HomeEdit) { e.Object.Home = txnV1 }),
+		"home edit local volume":     txnHomeEdit(w, home, func(e *HomeEdit) { e.Volume = txnV2 }),
+		"home install kind": txnRecord(w, home, func(p any) any {
+			h := p.(TxnHome)
+			h.Install.Kind = TxnDecisionKind // same V2 stream, so only the kind rule fails
+			return h
+		}),
 		"lifetime linked without link": txnRecord(w, lifetime, func(p any) any {
 			l := p.(TxnLifetime)
 			l.Nlink = 0
@@ -235,11 +240,25 @@ func TestTxnHomeLifetimeAndFloorValidation(t *testing.T) {
 		}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := EncodeNormal(r); err == nil {
-				t.Fatal("invalid frame encoded")
+			_, err := EncodeNormal(r)
+			want := "normal transaction field/state invariant"
+			if strings.HasPrefix(name, "home edit") {
+				want = "normal transaction stream volume binding"
 			}
+			requireTxnDetail(t, err, want)
 		})
 	}
+}
+
+// txnHomeEdit changes a copy of the home's first edit, leaving the stored
+// record (and its shared Edits array) intact.
+func txnHomeEdit(w *txnWorld, home NormalRef, change func(*HomeEdit)) NormalRecord {
+	return txnRecord(w, home, func(p any) any {
+		h := p.(TxnHome)
+		h.Edits = append([]HomeEdit(nil), h.Edits...)
+		change(&h.Edits[0])
+		return h
+	})
 }
 
 // buildHomeAndLifetime indexes the V2 foreign reference after its install and

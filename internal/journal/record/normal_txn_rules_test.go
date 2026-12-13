@@ -16,6 +16,7 @@ type txnRuleCase struct {
 // the rule makes its case pass VerifyTxnGraph or fail with another error.
 func TestVerifyTxnGraphRuleNegatives(t *testing.T) {
 	cases := append(append(txnOrderRuleCases(), txnSessionRuleCases()...), txnPhaseRuleCases()...)
+	cases = append(append(cases, txnClauseRuleCases()...), txnAdoptionRuleCases()...)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			w := newTxnWorld(t)
@@ -55,6 +56,12 @@ func TestVerifyTxnGraphAcceptsAbort(t *testing.T) {
 
 // txnClaimNumber is the fixture claim for another request number.
 func txnClaimNumber(w *txnWorld, session NormalRef, number uint64) func(TxnSlot) any {
+	_, build := txnClaimAndID(w, session, number)
+	return build
+}
+
+// txnClaimAndID also returns the claim's transaction ID.
+func txnClaimAndID(w *txnWorld, session NormalRef, number uint64) (TxnID, func(TxnSlot) any) {
 	original, id := txnRequest(w)
 	original.ID.Number, id.Request.Number = number, number
 	b, err := marshal(original)
@@ -62,7 +69,7 @@ func txnClaimNumber(w *txnWorld, session NormalRef, number uint64) func(TxnSlot)
 		panic(err)
 	}
 	id.Digest = sha256.Sum256(b)
-	return func(h TxnSlot) any {
+	return id, func(h TxnSlot) any {
 		return TxnClaim{Header: h, ID: id, Session: session, Original: original, Credentials: Credentials{UID: 1000, GID: 1000}}
 	}
 }
@@ -195,6 +202,114 @@ func txnDecisionRuleCases() []txnRuleCase {
 				TxnCompleteKind: func(p any) any { c := p.(TxnComplete); c.Outcome = cut(c.Outcome); return c },
 				TxnResultKind:   func(p any) any { r := p.(TxnResult); r.Outcome = cut(r.Outcome); return r },
 			})
+			return w.recovery()
+		}},
+	}
+}
+
+// txnCutTweaks move the second cut of the barrier, and of the COMPLETE and
+// result that copy it, to a volume outside the affinity members.
+func txnCutTweaks() txnTweaks {
+	move := func(cuts []NormalCut) []NormalCut {
+		cuts = append([]NormalCut(nil), cuts...)
+		cuts[1].Volume = fixtureUUID(0x13)
+		return cuts
+	}
+	return txnTweaks{
+		TxnViewBarrierKind: func(p any) any { b := p.(TxnViewBarrier); b.Cuts = move(b.Cuts); return b },
+		TxnCompleteKind:    func(p any) any { c := p.(TxnComplete); c.Outcome.Committed = move(c.Outcome.Committed); return c },
+		TxnResultKind:      func(p any) any { r := p.(TxnResult); r.Outcome.Committed = move(r.Outcome.Committed); return r },
+	}
+}
+
+// txnClauseRuleCases pin single clauses of rules whose other clauses have
+// their own cases (review round 2).
+func txnClauseRuleCases() []txnRuleCase {
+	return []txnRuleCase{
+		{"G-T5 prepared names another coordinator", "normal transaction prepared differs from its begin coordinator or term", func(t testing.TB, w *txnWorld) NormalRecovery {
+			buildTxn(t, w, txnTweaks{TxnPreparedKind: func(p any) any { r := p.(TxnPrepared); r.Coordinator = txnV2; return r }})
+			return w.recovery()
+		}},
+		{"G-T5 barrier cuts a non-member", "normal transaction barrier misses a protected install or a member cut", func(t testing.TB, w *txnWorld) NormalRecovery {
+			buildTxn(t, w, txnCutTweaks())
+			return w.recovery()
+		}},
+		{"G-T5 ABORT install keeps a prepare the decision does not list", "normal transaction install differs from its decision", func(t testing.TB, w *txnWorld) NormalRecovery {
+			tw := txnAbortTweaks(txnAbortRequested)
+			tw[TxnInstallKind] = func(p any) any { i := p.(TxnInstall); i.Outcome = TxnAbort; return i }
+			buildTxn(t, w, tw)
+			return w.recovery()
+		}},
+		{"G-T10 lifetime cause unprotected", "normal transaction lifetime cause or previous object", func(t testing.TB, w *txnWorld) NormalRecovery {
+			buildTxn(t, w, nil)
+			home, _ := buildHomeAndLifetime(t, w)
+			return dropResultAccept(t, w, home)
+		}},
+		{"G-T10 lifetime previous names another object", "normal transaction lifetime cause or previous object", func(t testing.TB, w *txnWorld) NormalRecovery {
+			buildTxn(t, w, nil)
+			_, lifetime := buildHomeAndLifetime(t, w)
+			l := w.records[lifetime].Payload.(TxnLifetime)
+			owner := l.Header // O=A for the owner-origin lifetime chain
+			l.Header, l.Previous = w.header(txnV2), &lifetime
+			l.Header.Origin, l.Header.OriginLaunch, l.Header.Recipient = owner.Origin, owner.OriginLaunch, owner.Recipient
+			l.Object.Allocation[0] ^= 0xff
+			w.protectOwner(t, w.issue(t, txnV2, w.freshOp(), l))
+			return w.recovery()
+		}},
+		{"G-T8 floor terminal result above the new floor", "normal transaction floor terminal result outside its range", func(t testing.TB, w *txnWorld) NormalRecovery {
+			x := buildTxn(t, w, nil)
+			id, claim := txnClaimAndID(w, x.session, 2)
+			op := w.freshOp()
+			second, _, _ := w.phase(t, txnV1, op, claim)
+			rejected, _, _ := w.phase(t, txnV1, op, func(h TxnSlot) any {
+				return TxnResult{Header: h, ID: id, Claim: second, Outcome: TxnOutcome{Outcome: TxnRejected, Code: 1}}
+			})
+			buildFloor(t, w, func(f *TxnFloor) { f.Terminal = sortRefs(append(f.Terminal, rejected)) })
+			return w.recovery()
+		}},
+	}
+}
+
+// txnAdoptionRuleCases pin each clause of "adopted decision differs" alone.
+func txnAdoptionRuleCases() []txnRuleCase {
+	later := func(w *txnWorld, base NormalRef, term uint64, adopted *NormalRef, change func(*TxnDecision)) func(TxnSlot) any {
+		return func(h TxnSlot) any {
+			d := payloadOf[TxnDecision](txnIndex{graph: w.records}, base)
+			d.Header, d.Term, d.Adopted = h, term, adopted
+			change(&d)
+			return d
+		}
+	}
+	keep := func(*TxnDecision) {}
+	const adoptedDiffers = "normal transaction adopted decision differs"
+	return []txnRuleCase{
+		{"G-T7 adoption changes only the outcome", adoptedDiffers, func(t testing.TB, w *txnWorld) NormalRecovery {
+			x := buildTxn(t, w, nil)
+			w.phase(t, txnV1, x.op, later(w, x.decision, 2, &x.decision, func(d *TxnDecision) { d.Outcome, d.Code = TxnAbort, txnAbortRequested }))
+			return w.recovery()
+		}},
+		{"G-T7 adoption changes only the prepares", adoptedDiffers, func(t testing.TB, w *txnWorld) NormalRecovery {
+			tw := txnAbortTweaks(txnAbortRequested)
+			tw[TxnDecisionKind] = func(p any) any { d := p.(TxnDecision); d.Outcome, d.Code = TxnAbort, txnAbortRequested; return d }
+			x := buildTxn(t, w, tw)
+			w.phase(t, txnV1, x.op, later(w, x.decision, 2, &x.decision, func(d *TxnDecision) { d.Prepares = nil }))
+			return w.recovery()
+		}},
+		{"G-T7 NO_EFFECT decision with the other outcome in one term", "normal transaction conflicting decisions in one term", func(t testing.TB, w *txnWorld) NormalRecovery {
+			x := buildTxn(t, w, nil)
+			abort := later(w, x.decision, 1, nil, func(d *TxnDecision) { d.Outcome, d.Code, d.Prepares = TxnAbort, txnAbortRequested, nil })
+			w.protect(t, w.issue(t, txnV1, x.op, abort(w.header(txnV1))), 2) // selected NO_EFFECT
+			return w.recovery()
+		}},
+		{"G-T7 second effective decision in one term", "normal transaction conflicting decisions in one term", func(t testing.TB, w *txnWorld) NormalRecovery {
+			x := buildTxn(t, w, nil)
+			w.issue(t, txnV1, x.op, later(w, x.decision, 1, nil, keep)(w.header(txnV1))) // not NO_EFFECT, not protected
+			return w.recovery()
+		}},
+		{"G-T7 adoption of a later term", adoptedDiffers, func(t testing.TB, w *txnWorld) NormalRecovery {
+			x := buildTxn(t, w, nil)
+			third, _, _ := w.phase(t, txnV1, x.op, later(w, x.decision, 3, &x.decision, keep))
+			w.phase(t, txnV1, x.op, later(w, x.decision, 2, &third, keep))
 			return w.recovery()
 		}},
 	}

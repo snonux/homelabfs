@@ -1191,8 +1191,11 @@ the owner may override*:
    match the adopted decision's `ID`, `Outcome` and `Prepares`.
 
 Each G-T rule and each table check has a graph negative in
-`normal_txn_rules_test.go` that asserts the rule's own error, so deleting or
-weakening the rule fails a test.
+`normal_txn_rules_test.go` that asserts the rule's own error, so deleting a
+rule fails a test. Clauses were checked by hand mutants in review rounds 1
+and 2: every clause mutant found there now fails its own case, except the
+`Adopted` ID clause of G-T7, which only a graph with two transactions can
+reach and which no test pins yet.
 
 Not checked yet (gaps for SN22/SN23/SN24): that `TxnAffinity.Previous` names a
 protected copy; that an ABORT `TxnInstall` comes from a participant volume;
