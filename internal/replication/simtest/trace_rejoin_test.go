@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +35,14 @@ import (
 // by one real R16 sender per origin. Harness glue: the manifest view is the
 // harness's own selection; the senders reach the receiver by direct calls
 // (no transport); the successor serves through the RC13 glue.
+//
+// Limitation (Takeover.md "RC15 returning-owner implementation decisions",
+// catch-up binding): catch-up covers the predecessor history only, under the
+// predecessor binding the successor names. The successor writes nothing
+// after activation here, and the R15 receiver refuses streams of another
+// epoch or configuration (TestTraceRejoinR07SuccessorBindingRefusesHistory),
+// so catch-up of successor-configuration streams and post-activation writes
+// is not exercised; W1 closes it.
 
 // rejoinRun is one returning former A.
 type rejoinRun struct {
@@ -244,12 +255,24 @@ func (rr *rejoinRun) read(name string) []byte {
 	return b[:n]
 }
 
-// openCatchUp opens the R15 receiver on A's disk, bound to the history the
-// selected cut's origin streams belong to, and one R16 sender per origin.
+// openCatchUp opens the R15 receiver on A's disk and one R16 sender per
+// origin. The receiver's authority is the rejoin's HistoryBinding: the
+// predecessor authority the successor's attempt names (D1/D5 predecessor
+// hashes), never the copy on A's disk taken on trust.
 func (rr *rejoinRun) openCatchUp() {
 	tw := rr.tw
-	var err error
-	rr.recv, err = receiver.Open(rr.ctx, receiver.Config{Backend: rr.disk, Self: rr.self, Authority: tw.Authority, Volume: tw.volume,
+	binding, err := rr.rj.HistoryBinding(tw.Authority, tw.header().Predecessors)
+	if err != nil {
+		rr.t.Fatalf("history binding: %v", err)
+	}
+	succ, err := tw.successorAuthorityObject(rr.ctx)
+	if err != nil {
+		rr.t.Fatal(err)
+	}
+	if _, err := rr.rj.HistoryBinding(succ, tw.header().Predecessors); !errors.Is(err, rejoin.ErrBinding) {
+		rr.t.Fatalf("successor accepted as the predecessor binding: %v", err)
+	}
+	rr.recv, err = receiver.Open(rr.ctx, receiver.Config{Backend: rr.disk, Self: rr.self, Authority: binding, Volume: tw.volume,
 		Own: rr.src, OwnStream: rr.stream, Interval: time.Nanosecond, Now: time.Now})
 	if err != nil {
 		rr.t.Fatal(err)
@@ -482,5 +505,61 @@ func TestTraceRejoinR07ConflictQuarantines(t *testing.T) {
 			rr.refuseFailback()
 			rr.oracle()
 		})
+	}
+}
+
+// TestTraceRejoinR07SuccessorBindingRefusesHistory pins the limitation the
+// catch-up binding decision rests on: a receiver bound to the successor
+// authority refuses the predecessor-epoch origin streams that hold the
+// selected cut, so they are caught up under the predecessor binding.
+func TestTraceRejoinR07SuccessorBindingRefusesHistory(t *testing.T) {
+	tw := servedTransition(t, seeds[0], "replied")
+	rr := returnFormerA(t, tw, false)
+	if err := rr.classify(); err != nil {
+		t.Fatal(err)
+	}
+	rr.preserve()
+	succ, err := tw.successorAuthorityObject(rr.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := receiver.Config{Backend: rr.disk, Self: rr.self, Authority: succ, Volume: tw.volume,
+		Own: rr.src, OwnStream: rr.stream, Interval: time.Nanosecond, Now: time.Now}
+	if _, err := receiver.Open(rr.ctx, cfg); err == nil {
+		t.Fatal("successor binding accepted A's predecessor-epoch stream as its own")
+	}
+	// An own stream at the successor's epoch opens, and still refuses the
+	// predecessor-epoch frames of the selected cut.
+	cfg.OwnStream = rr.stream
+	cfg.OwnStream.Epoch, cfg.OwnStream.Configuration = succ.Volumes[0].Epoch, succ.Volumes[0].Configuration
+	mkdirStream(t, rr.ctx, rr.disk, cfg.OwnStream)
+	if cfg.Own, err = segment.OpenRollingOriginSource(rr.ctx, rr.disk, cfg.OwnStream, segment.OriginLimits{}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := receiver.Open(rr.ctx, cfg)
+	if err != nil {
+		t.Fatalf("receiver under the successor binding: %v", err)
+	}
+	raws, _, err := tw.rawFrames(NodeC)
+	if err != nil || len(raws) == 0 {
+		t.Fatalf("origin frames: %v", err)
+	}
+	if _, err := r.Ingest(rr.ctx, tw.machines[NodeC].id, raws[0]); !errors.Is(err, receiver.ErrRejected) {
+		t.Fatalf("predecessor-epoch frame under the successor binding: %v", err)
+	}
+}
+
+func mkdirStream(t *testing.T, ctx context.Context, disk segment.Backend, s record.OriginStream) {
+	t.Helper()
+	dir := "."
+	for _, part := range strings.Split(segment.OriginDirectory(s), "/") {
+		next := path.Join(dir, part)
+		if err := disk.Mkdir(ctx, next, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			t.Fatal(err)
+		}
+		if err := disk.SyncDir(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+		dir = next
 	}
 }

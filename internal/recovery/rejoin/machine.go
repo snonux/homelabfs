@@ -23,6 +23,10 @@ var (
 	// ErrNoFailback: a returning former A never reclaims A by itself; failback
 	// is a kz3 demand handoff, a separate cooperative transition.
 	ErrNoFailback = errors.New("rejoin: no automatic failback (only kz3 demand handoff)")
+	// ErrBinding: the authority offered for catch-up of the predecessor
+	// history is not the one the successor's manifest names as its
+	// predecessor for this node and volume history.
+	ErrBinding = errors.New("rejoin: catch-up binding is not the successor's predecessor")
 )
 
 // State is the rejoin state of a returning former member.
@@ -164,6 +168,36 @@ func (r *Rejoin) CatchUp(ctx context.Context, step CatchUpStep) error {
 		r.state = Replica
 	}
 	return nil
+}
+
+// HistoryBinding returns the authority under which the predecessor history
+// (the selected cut's origin streams and this node's own continued old
+// stream, whose identities name the predecessor epoch and configuration) is
+// caught up. It is derived from current authority, never trusted from the
+// node's disk: pred must hash to one of successorPredecessors (the installed
+// successor manifest's predecessor authorities), name the old launch in its
+// former role, and bind every successor volume's history (same volume and
+// generation) at a lower epoch. Allowed from CATCHING_UP on.
+func (r *Rejoin) HistoryBinding(pred record.NormalAuthority, successorPredecessors []record.Hash) (record.NormalAuthority, error) {
+	if r.state != CatchingUp && r.state != Replica {
+		return record.NormalAuthority{}, ErrState
+	}
+	h, err := record.NormalAuthorityHash(pred)
+	if err != nil || !slices.Contains(successorPredecessors, h) {
+		return record.NormalAuthority{}, fmt.Errorf("%w: not named by the successor manifest", ErrBinding)
+	}
+	if role := pred.Sequencer; r.e.Former == FormerPartner && pred.OwnerPartner != r.e.Old || r.e.Former == FormerSequencer && role != r.e.Old {
+		return record.NormalAuthority{}, fmt.Errorf("%w: does not name the old launch in its former role", ErrBinding)
+	}
+	for _, sv := range r.e.Successor.Volumes {
+		i := slices.IndexFunc(pred.Volumes, func(pv record.NormalVolume) bool {
+			return pv.Volume == sv.Volume && pv.Generation == sv.Generation && pv.Epoch < sv.Epoch
+		})
+		if i < 0 {
+			return record.NormalAuthority{}, fmt.Errorf("%w: no earlier epoch of volume %x", ErrBinding, sv.Volume[:4])
+		}
+	}
+	return pred, nil
 }
 
 // Eligible reports whether the node may hold role. A is always refused;

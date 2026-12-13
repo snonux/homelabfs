@@ -25,8 +25,14 @@
 // Preserve hands each divergent suffix to segment.QuarantineOriginSuffix,
 // which renames it unchanged into origin-v3/divergent-evidence/ and lets the
 // stream continue at Plan.From under the new launch. CatchUp then runs
-// bounded passes from current authority (R15 receiver, R16 sender) until the
-// node is a passive eligible replica. Eligible and AdmitPair never grant A:
+// bounded passes (R15 receiver, R16 sender) over the predecessor history,
+// under the binding HistoryBinding derives from the successor manifest's
+// predecessor hashes, until the node is a passive eligible replica.
+//
+// Limitations (W1): catch-up of successor-configuration streams and of
+// writes after activation, installing the successor configuration, a
+// launch-exact source holder check, and the node's derived state past the
+// selected cut (applied tree, published view) are not handled here. Eligible and AdmitPair never grant A:
 // failback is kz3 demand handoff only.
 //
 // Pre-zq3: nothing here is wired into the daemon or serving. The state is

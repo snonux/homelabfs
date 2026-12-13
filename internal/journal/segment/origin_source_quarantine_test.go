@@ -231,3 +231,22 @@ func TestOriginQuarantineSuffixCrashAtEveryRename(t *testing.T) {
 		assertFrameBytes(t, sim, SuffixTornEvidencePath(torn), partial)
 	}
 }
+
+// TestOriginQuarantineSuffixRefusesExistingEvidenceTarget: a second rejoin
+// that finds byte-identical frames at the same sequences (same evidence
+// names) refuses rather than overwrite or drop either copy.
+func TestOriginQuarantineSuffixRefusesExistingEvidenceTarget(t *testing.T) {
+	ctx := context.Background()
+	sim, stream, _ := suffixFixture(t, 3, false)
+	refs := refsOf(t, 3, 3)
+	if err := mkdirPrivate(ctx, sim, SuffixEvidenceDirectory(stream), ErrSuffixRefused); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, sim, SuffixEvidencePath(refs[0]), tornFrame(t, 3))
+	if _, err := QuarantineOriginSuffix(ctx, sim, stream, SuffixQuarantine{From: 3, Frames: refs, Authorize: allowSuffix}); !errors.Is(err, ErrSuffixRefused) {
+		t.Fatalf("existing evidence target: %v", err)
+	}
+	for n := uint64(1); n <= 3; n++ {
+		assertFrameBytes(t, sim, OriginDirectory(stream)+"/"+originName(n), tornFrame(t, n))
+	}
+}

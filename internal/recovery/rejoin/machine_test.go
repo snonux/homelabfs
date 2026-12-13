@@ -34,6 +34,7 @@ func TestBeginRequiresANewLaunchAndASuccessor(t *testing.T) {
 		"old-is-A-still": {Self: newA, Old: oldA, Former: FormerSequencer, Successor: record.NormalAuthority{Sequencer: oldA, OwnerPartner: nodeC}},
 		"old-is-B-still": {Self: newA, Old: oldA, Former: FormerPartner, Successor: record.NormalAuthority{Sequencer: nodeB, OwnerPartner: oldA}},
 		"self-is-A":      {Self: newA, Old: oldA, Former: FormerSequencer, Successor: record.NormalAuthority{Sequencer: newA, OwnerPartner: nodeC}},
+		"self-is-B":      {Self: newA, Old: oldA, Former: FormerSequencer, Successor: record.NormalAuthority{Sequencer: nodeB, OwnerPartner: newA}},
 	} {
 		if _, err := Begin(e); !errors.Is(err, ErrNotReturning) {
 			t.Fatalf("%s: %v", name, err)
@@ -166,5 +167,67 @@ func TestFormerPartnerReturns(t *testing.T) {
 	_ = r.CatchUp(ctx, func(context.Context) (bool, error) { return true, nil })
 	if r.State() != Replica || !errors.Is(r.Eligible(RoleSequencer), ErrNoFailback) {
 		t.Fatalf("state %v", r.State())
+	}
+}
+
+// authority is a codec-valid authority whose one volume has epoch epoch.
+func authority(seq, partner record.Launch, epoch uint64) record.NormalAuthority {
+	u := func(b byte) record.UUID { var x record.UUID; x[0] = b; return x }
+	return record.NormalAuthority{Cluster: u(0xC), Registry: u(0xD), RegistryRevision: 1, RecoveryGeneration: u(0x2), Closure: u(0x3), ManifestVersion: 1,
+		Admitted:  []record.UUID{oldA.Node, nodeB.Node, nodeC.Node},
+		Volumes:   []record.NormalVolume{{Volume: u(0xF), Generation: u(0x1), Configuration: u(byte(epoch)), Epoch: epoch, Replicas: []record.UUID{oldA.Node, nodeB.Node, nodeC.Node}}},
+		Sequencer: seq, OwnerPartner: partner, FenceLineage: []record.Hash{{1}}}
+}
+
+func hashOf(t *testing.T, a record.NormalAuthority) record.Hash {
+	t.Helper()
+	h, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// TestHistoryBindingComesFromTheSuccessor: the predecessor history is caught
+// up only under the authority the successor's manifest names as its
+// predecessor, which must still name the old launch in its former role, for
+// the same volume history at a lower epoch, and only after preservation.
+func TestHistoryBindingComesFromTheSuccessor(t *testing.T) {
+	ctx := context.Background()
+	pred, succ := authority(oldA, nodeB, 1), authority(nodeB, nodeC, 2)
+	begin := func() *Rejoin {
+		r, err := Begin(Entry{Self: newA, Old: oldA, Former: FormerSequencer, Successor: succ})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := begin()
+	if _, err := r.HistoryBinding(pred, []record.Hash{hashOf(t, pred)}); !errors.Is(err, ErrState) {
+		t.Fatalf("binding before preservation: %v", err)
+	}
+	_ = r.Classify()
+	_ = r.Preserve(ctx, func(context.Context, Plan) error { return nil })
+	got, err := r.HistoryBinding(pred, []record.Hash{hashOf(t, pred)})
+	if err != nil || hashOf(t, got) != hashOf(t, pred) {
+		t.Fatalf("binding: %v", err)
+	}
+	other := authority(oldA, nodeC, 1)
+	laterEpoch := authority(oldA, nodeB, 3)
+	otherVolume := authority(oldA, nodeB, 1)
+	otherVolume.Volumes[0].Volume[0] = 0xE
+	for name, tc := range map[string]struct {
+		pred  record.NormalAuthority
+		named []record.Hash
+	}{
+		"not-named":     {pred, []record.Hash{hashOf(t, other)}},
+		"none-named":    {pred, nil},
+		"not-the-old-A": {authority(nodeC, nodeB, 1), []record.Hash{hashOf(t, authority(nodeC, nodeB, 1))}},
+		"later-epoch":   {laterEpoch, []record.Hash{hashOf(t, laterEpoch)}},
+		"other-volume":  {otherVolume, []record.Hash{hashOf(t, otherVolume)}},
+	} {
+		if _, err := r.HistoryBinding(tc.pred, tc.named); !errors.Is(err, ErrBinding) {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }

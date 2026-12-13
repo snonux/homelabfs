@@ -41,13 +41,16 @@ type Manifest struct {
 	// Referenced are frames the manifest names as durable sources (adopted
 	// choices, fragments, results, acceptances, recovery graph nodes).
 	Referenced []record.NormalRef
-	// Sources are durable prefixes the manifest names; one held by the
-	// returning node's own old launch keeps every frame it covers.
+	// Sources are durable prefixes the manifest names; one whose holder is
+	// the stream's origin node (any launch: the classified streams are the
+	// returning node's own) keeps every frame it covers.
 	Sources []record.SourceCoverage
 	// Pins are frames a retained obligation still needs (offline replica,
 	// checkpoint, transaction, result or snapshot pin).
 	Pins []record.NormalRef
-	// Held are frames a verified durable source elsewhere holds byte-identically.
+	// Held are frames a verified durable source elsewhere holds
+	// byte-identically. Classify takes them as given: the caller lists only
+	// copies of selected fragments (Takeover.md COVERED row).
 	Held []record.NormalRef
 	// Assertions are the retained durable-prefix assertions for the G-04 test.
 	Assertions []segment.DurableAssertion

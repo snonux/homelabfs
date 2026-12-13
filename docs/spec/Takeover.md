@@ -993,7 +993,7 @@ former A as A' only because it was the former owner is refused.
 
 Status: task `wz4` (RC15), 2026-12-12, pre-zq3. `internal/recovery/rejoin`
 implements the returning former A or B (`Begin`, `Classify`, `Preserve`,
-`CatchUp`, `Eligible`, `AdmitPair`, `CheckPair`);
+`CatchUp`, `HistoryBinding`, `Eligible`, `AdmitPair`, `CheckPair`);
 `segment.ReadOriginLocal` and `segment.QuarantineOriginSuffix`
 (`origin_source_quarantine.go`) generalize the torn-evidence release; the sim
 is R07 in [Simulation](Simulation.md#returning-former-owner-scenario-r07-rc15).
@@ -1009,7 +1009,13 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   obligation pins, or one inside a manifest source prefix held by the
   returning node's own old launch, is `REQUIRED_SOURCE`. Then a frame
   byte-identical to a verified durable copy elsewhere is `COVERED`. Otherwise
-  the frame's grant decides.
+  the frame's grant decides. "Held by its own old launch" is implemented as
+  a source whose holder is the stream's origin node (any launch of it): the
+  classified streams are the returning node's own origin streams, so the two
+  agree; a launch-exact check waits for wiring (W1). `COVERED` takes the
+  caller's verified held copies as given: the caller must list only copies of
+  selected fragments (a held frame of an unselected grant would otherwise be
+  kept as `COVERED` instead of `DIVERGENT_SUFFIX`).
 - **Evidence of an adopted DECLINE is kept.** Frames bound to a grant whose
   slot the cut resolved by an adopted durable choice, COMMIT **or DECLINE**
   (the grant itself, PREPARED/CHOICE/RESULT acceptances, the fixed NO_EFFECT
@@ -1040,6 +1046,28 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   prefix; a retry verifies whichever copy exists and completes. The stream
   then reopens and continues at the first divergent sequence under the new
   launch (its first frames in the sim are the R15 receiver's checkpoints).
+- **Catch-up binding.** The predecessor history (the selected cut's origin
+  streams and the node's own continued old stream) keeps its stream
+  identities, which name the predecessor epoch and configuration; per the
+  G-04 route only the frame creator launch changes. It is caught up under the
+  predecessor authority, and that binding comes from current authority:
+  `HistoryBinding` accepts it only if it hashes to a predecessor the installed
+  successor manifest names, names the old launch in its former role, and
+  binds each successor volume's history (same volume and generation) at a
+  lower epoch. The R15 receiver refuses a stream of another epoch or
+  configuration, so it cannot import that history under the successor
+  binding as written. **Limitation:** catch-up of successor-configuration
+  streams and of writes after activation, and installing the successor
+  configuration in the new incarnation, are not implemented or exercised (in
+  the sim the successor writes nothing after activation). The follow-up is
+  W1 (post-zq3 wiring), which owns the successor's post-activation streams;
+  until then the returning node reaches `REPLICA` only for the predecessor
+  history.
+- **Derived state past the selected cut** (applied tree, published view),
+  which the `DIVERGENT_SUFFIX` row also names, is not handled by
+  `internal/recovery/rejoin`: the package classifies journal streams only.
+  Discarding or preserving the derived state belongs to W1 (serving-path
+  wiring); until then a returning node never serves, so none of it is visible.
 - **State is RAM only.** Every disk step is idempotent, so a crash restarts
   the rejoin in another launch. A plan with a `CONFLICT` moves nothing.
 - **No failback.** `Eligible(RoleSequencer)`, `AdmitPair` naming the

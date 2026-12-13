@@ -576,7 +576,12 @@ R15 receiver and the R16 sender. Simulator evidence only, no lab evidence for
 the R07 [integration row](../Integration-tests.md#integration-test-matrix).
 Glue: the manifest view is the harness's own RC11 selection over the survey;
 the senders reach A's receiver by direct calls; the successor serves through
-the RC13 glue.
+the RC13 glue. **Limitation:** catch-up covers the predecessor history only,
+under the predecessor binding `HistoryBinding` derives from the successor
+attempt's predecessor hashes. The successor writes nothing after activation,
+and a receiver bound to the successor refuses predecessor-epoch streams (run
+4), so "catch-up from current authority" for successor-configuration streams
+and post-activation writes is not exercised; W1 closes it.
 
 **Setup.** The R10 world for one seeded class runs one `SEQUENCER` attempt to
 `SERVING` (A' = B, B' = C) with the full R10 oracle. The former A restarts in
@@ -593,7 +598,10 @@ every other class, `decline` included, keeps every frame. (2) Torn variant for
 (no retained assertion reaches it) and is preserved too. (3) Negative: the
 torn variant with a retained assertion that reaches the torn frame is
 `CONFLICT`: the rejoin quarantines, moves nothing, never catches up and
-cannot be B'.
+cannot be B'. (4) Successor binding: a receiver bound to the successor
+authority refuses A's old stream as its own, and with an own stream at the
+successor's epoch refuses the predecessor-epoch origin frames; the successor
+authority is refused as the predecessor binding in every run.
 
 **Oracle at every run.** Per frame: a selected grant and evidence of a slot
 resolved by an adopted COMMIT or DECLINE are `REQUIRED_SOURCE`, evidence of a
