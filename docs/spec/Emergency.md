@@ -109,6 +109,27 @@ not a claim existing lab scripts supply it, and adds no stop/power action to the
 approved fence policy. Loss of this registry's continuity blocks activation;
 replicating or restoring an old copy does not create a second authority.
 
+**Registry and coordination policy (G5, EM11; decided 2026-12-13 under the
+owner's delegation; the owner may override).** The host registry is the only
+emergency authority. The etcd emergency `Policy` (Coordination format 1: mode,
+generation, serving node, recovery peers) is a mirror that the apply workflow
+writes by compare-and-swap only after the registry's INTENT CAS and before
+EXCLUDING (Emergency-format D9 source 1); the registry refuses INTENT ->
+EXCLUDING until a linearizable read shows an emergency-mode policy, and for a
+2.1 plan observed linearizably only at a modification revision above the
+observed one (so a superseded attempt's mirror does not count). When the two
+disagree,
+denial wins and only the registry grants: registry emergency with etcd normal
+keeps every emergency restriction (a node consults its local emergency state
+first); etcd emergency with the registry ENROLLED or EXIT_COMMITTED grants no
+emergency serving or recovery right, and normal allocation stays blocked until
+an operator restores the normal policy by its own CAS. The mode rule for the
+D9 actions not fixed there: admit, revoke and exit need the emergency mirror
+when the read is linearizable (a local read proves neither mode); resume and
+supersede accept either mode. Every action refuses while `loss_hold` names a
+scope closure or the closure of an unavailable volume. Implemented by
+`internal/emergency/registry` (Emergency-format "EM11 registry decisions").
+
 Preserve protected ordinary COMMITs, transaction decisions, exact redo,
 claim/binding/result identities and retirement/rejection state wherever their
 evidence survives. A decision already COMMIT cannot become ABORT because the
