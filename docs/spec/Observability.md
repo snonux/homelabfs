@@ -79,9 +79,22 @@ reject the file, and node_exporter's textfile collector then drops all of it.
 
 - **One file per node.** One normal daemon lifetime holds a control directory
   (`Static-cluster.md:105-107`), and the bridge config names exactly that
-  node, so the node UUID makes the file name unique on the host. Two bridge
-  runs for two nodes on one host write different files; two runs for the same
-  node replace the same file atomically, never interleave it.
+  node, so the node UUID makes the file name unique on the host. Two runs for
+  the same node replace the same file atomically, never interleave it.
+- **`node` label on every written series** (round-2 review fix, option (a);
+  decided 2026-12-13 under the owner's delegation, the owner may override).
+  node_exporter's textfile collector exposes every `*.prom` file in DIR as one
+  scrape, so two node files on one host must never contain the same series
+  name and label set. Two nodes that hold replicas of the same volume (R has
+  3 members, `Static-cluster.md:80`) would otherwise both write
+  `homelabfs_up{volume="v"}`, and the round-2 review reproduced the collision:
+  the collector drops one of the duplicates, which can be the failing node's
+  `up=0`/`scrape_success=0`, so the failure alert is masked. The bridge
+  therefore adds `node="<node UUID from its config>"` to every sample it
+  writes, including its own two families, and rejects a daemon reply in which
+  any sample already carries a `node` label. With `node` distinct per file and
+  `volume` distinct per reply inside a file, no two samples in DIR share a
+  label set. The daemon itself never emits `node`.
 - **Merge by family.** The bridge parses each reply strictly and groups samples
   by family name. It writes each family once: one `# HELP`, one `# TYPE`, then
   the union of the samples of every accepted reply, sorted by label set.
@@ -91,20 +104,27 @@ reject the file, and node_exporter's textfile collector then drops all of it.
   reply's. A rejected or failed reply contributes no samples; the other
   volumes are still written.
 - **Bridge-owned families.** The bridge itself emits
-  `homelabfs_scrape_success{volume}` (0 for a failed or rejected reply) and
-  `homelabfs_bridge_last_run_timestamp_seconds` (no label, one per file). No
+  `homelabfs_scrape_success{node,volume}` (0 for a failed or rejected reply)
+  and `homelabfs_bridge_last_run_timestamp_seconds{node}` (one per file). No
   daemon reply may contain these two names; a reply that does is rejected.
-- **Golden test (SN13).** Two replies with shared families merge into a file
-  with one HELP/TYPE per family that the `expfmt` text parser (or `promtool
-  check metrics`) accepts; a reply with a foreign `volume`, a label-less
-  sample or conflicting TYPE is rejected while the other volume's samples
+- **Golden test (SN13).** (1) Two replies with shared families merge into a
+  file with one HELP/TYPE per family that the `expfmt` text parser (or
+  `promtool check metrics`) accepts. (2) Two node files in one DIR, node A
+  serving volumes v1 and v2 and node B serving v1 with a failed reply, are
+  collected together as the textfile collector does (parse every `*.prom`,
+  re-emit through one pedantic registry, gather): gathering succeeds with no
+  "collected before with the same name and label values" error, and node B's
+  `homelabfs_up` is absent and `homelabfs_scrape_success{node="B",volume="v1"}`
+  is 0. (3) A reply with a foreign `volume`, a label-less sample, a `node`
+  label or a conflicting TYPE is rejected while the other volume's samples
   remain.
 
 Options considered for this fix:
 
 | Option | Result |
 | --- | --- |
-| **One merged file per node, every series labelled with `volume` (chosen)** | Valid exposition for any number of volumes; the per-volume daemon replies stay independent; the file name cannot collide on a host. |
+| **One merged file per node, every series labelled with `volume` by the daemon and `node` by the bridge (chosen)** | Valid exposition for any number of volumes and any number of node files in one DIR; the per-volume daemon replies stay independent; neither the file name nor a series can collide on a host. |
+| (round 2, option b) One HomelabFS node per textfile DIR, the bridge refuses a DIR holding another `homelabfs-*.prom` | Avoids the `node` label but forbids a supported layout (several nodes, for example lab guests or a fourth node, reporting through one node_exporter) and turns a configuration slip into missing metrics; option (a) costs one label bounded by the nodes per DIR. |
 | One file per volume, `homelabfs-<volume_id>.prom` | Valid per file, but every file repeats HELP/TYPE for shared families; whether node_exporter merges equal families across files depends on its version, so correctness would rest on an external behaviour HomelabFS does not pin. |
 | Process-wide families fetched once from one socket, unlabelled | Needs a designated socket and still breaks when one daemon serves several volumes and another socket answers first; per-volume labelling is simpler and has no special case. |
 
@@ -132,6 +152,7 @@ All families use the prefix `homelabfs_`, base units (`_bytes`, `_seconds`,
 | Label | Values | Cardinality bound |
 | --- | --- | --- |
 | `volume` | volume UUID from the installed registry snapshot; present on every daemon series | ≤ configured volumes served by this daemon (the registry allows 0–4096, `Static-cluster.md:70-71`; today one per daemon) |
+| `node` | node UUID from the bridge config; added by the bridge to every written series, never emitted by the daemon | 1 per file; per textfile DIR ≤ the HomelabFS nodes whose bridges write into it (each a registry node, at most 4096, `Static-cluster.md:70-71`; in the lab one per guest) |
 | `origin` | node UUID of an origin stream's creator, or a request's original host | ∈ S, the closure's installed admitted set; ≤ 16 per volume (see below) |
 | `replica` | node UUID of a replica | ∈ R, exactly 3 per volume (`Static-cluster.md:80`) |
 | `frontier` | `receipt`, `durable`, `commit`, `visible`, `installed`, `checkpoint` | 6 |
@@ -176,8 +197,8 @@ family is absent, not zero.
 | Family | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `homelabfs_build_info` | gauge (1) | `volume`, `version`, `goversion`, `normal_publication` | Build identity of the daemon serving the volume; `normal_publication` is `"false"` until the normal gate opens. |
-| `homelabfs_scrape_success` | gauge 0/1 | `volume` | Bridge-owned: 1 when the volume's `metrics` call succeeded within the deadline and the reply passed the merge checks. |
-| `homelabfs_bridge_last_run_timestamp_seconds` | gauge | none | Bridge-owned: Unix time the file was written; one per node file. |
+| `homelabfs_scrape_success` | gauge 0/1 | `node`, `volume` | Bridge-owned: 1 when the volume's `metrics` call succeeded within the deadline and the reply passed the merge checks. |
+| `homelabfs_bridge_last_run_timestamp_seconds` | gauge | `node` | Bridge-owned: Unix time the file was written; one per node file. |
 | `homelabfs_snapshot_age_seconds` | gauge | `volume` | Age of the published snapshot the exposition was built from. |
 | `homelabfs_metrics_dropped_series_total` | counter | `volume`, `reason` (`origin_cap`, `series_budget`, `reply_bound`) | Series not emitted from that volume's reply because of a bound. |
 
