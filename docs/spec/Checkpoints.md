@@ -110,17 +110,13 @@ is supplied by the local implementation or seeded AllOrigin graphs.
 
 Status: spec addendum, task `hz4` (RC05 of the recovery split, 8r3 strand),
 2026-12-12. Implemented: the codecs and anchored opener (RC18, task `oz4`),
-the retention calculator (RC19, `internal/retention`) and the closure checkpoint
-codec and verifier (RC22, E6, `internal/checkpoint/closure`), and the resync
-transition and staging on the receiver side (RC21, task `tz4`,
-`internal/replication/receiver` `resync.go`/`stage.go`; see "RC21
-implementation decisions" under E5). Open: delivery base awareness and the v3
-trim executor (RC20). Daemon GC and resync are post-zq3 (W3);
-
+the retention calculator (RC19, `internal/retention`), the closure checkpoint
 codec and verifier (RC22, E6, `internal/checkpoint/closure`), delivery base
 awareness and the v3 trim executor (RC20, task `sz4`; "RC20 implementation
-decisions" below). Open: the resync transition and staging (RC21). Daemon GC and resync are post-zq3 (W3);
-`fsservice` keeps its genesis-only no-trim rule. Every decision below is
+decisions" below), and the resync transition and staging on the receiver side
+(RC21, task `tz4`, `internal/replication/receiver` `resync.go`/`stage.go`; see
+"RC21 implementation decisions" under E5). Daemon GC and resync are post-zq3
+(W3); `fsservice` keeps its genesis-only no-trim rule. Every decision below is
 **decided 2026-12-12 under the owner's delegation; the owner may override.**
 Exact byte layouts are in
 [Normal format](Normal-format.md#release-anchor-policy-and-staging-rc05-addendum);

@@ -202,7 +202,11 @@ func (f *trimFixture) intents() []string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	defer d.Close()
+	defer func() {
+		if err := d.Close(); err != nil {
+			f.t.Error(err)
+		}
+	}()
 	var out []string
 	for {
 		es, err := d.ReadDir(f.ctx, 64)
@@ -280,7 +284,11 @@ func readSim(t *testing.T, sim *vfs.Simulator, name string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	b := make([]byte, 1<<16)
 	n, err := file.ReadAt(context.Background(), b, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
