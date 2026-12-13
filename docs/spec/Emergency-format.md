@@ -2449,3 +2449,86 @@ delegation; the owner may override.**
    another `PolicyReader`. No `HoldReader` adapter over coord or
    `recovery/loss.MemRegistry` exists yet. The RC17 loss machine's sims still
    run on `MemEmergency`; `LossObserver` is tested directly.
+
+## EM17 emergency retention decisions
+
+Implemented in `internal/emergency/retain` (`admit.go`, `obligation.go`,
+`archive.go`, `trim.go`, `diskloss.go`; sim E04 in `e04_sim_test.go`). It
+implements the [Emergency.md retention, archive and stop-writes
+policy](Emergency.md#retention-archive-and-stop-writes-policy) over the
+EM02 `Budget`, the EM06 Archive (kind 11), Retrieval (kind 13) and
+`Obligation`, and `internal/retention`'s v3 trim executor, which it uses
+unchanged through its `Leaser` interface. Every decision below is
+**decided 2026-12-13 under the owner's delegation; the owner may override.**
+
+1. **Admission bound.** A mutation is admitted only when, on every closure
+   volume, `used + held + charge <= stop_at`, where `charge` is the
+   volume's worst-case completion forecast (redo + result + checkpoint +
+   decision) plus, on the written volume, the mutation bytes. Reaching
+   `stop_at` exactly is admitted; one byte more is refused with a
+   `CapacityError` that wraps `ErrStopWrites` and reports the volume, the
+   required total and `stop_at`. Admitted bytes are held until completion.
+   Option rejected: charging only the written volume, which lets a
+   decision or checkpoint on another closure volume overrun its reserve.
+2. **Forecast completeness.** The request carries exactly one charge per
+   closure volume. A missing, duplicate, foreign or overflowing charge is an
+   underestimated completion cost: it refuses and gates the closure.
+3. **Reserves.** The volume reserve above `stop_at` is used only by
+   completion of accepted work and by recovery work, up to
+   `stop_at + reserve`. `Budget.reserve_bytes` is the separate emergency
+   control/exit reserve; workload admission never draws on it.
+4. **No abort.** A ticket leaves only by completion. Completion may
+   overrun its forecast into the reserve; any overrun gates the closure and
+   reports the bytes. An overrun past `stop_at + reserve` is refused with
+   `ErrReserveExhausted`, gates the closure and leaves the ticket
+   outstanding, so an accepted COMMIT is never aborted to free space.
+5. **Gates.** Threshold uncertainty, sync failure and underestimated cost
+   gate the closure: new admission is refused with `ErrGated`, accepted
+   work still completes, and only an explicit ungate after reconciliation
+   reopens admission. Reads are outside the ledger.
+6. **Retained charges.** Snapshot holds, failed resources, encrypted export
+   staging and outer replication growth are recorded as facts, never
+   refused or pruned; past `stop_at` they stop admission, past
+   `stop_at + reserve` they also gate the closure. Bytes come back only
+   from a verified trim.
+7. **Obligations.** Every assigned replica keeps one Obligation whose
+   histories name every closure volume ("all assigned members remain in
+   Obligation"). Across generation and configuration changes a successor
+   obligation set keeps every replica and history volume of its
+   predecessor; a replica that is no longer assigned keeps its obligation.
+   Only an archive-gated trim releases local history; a checkpoint of one
+   participant or a memory receipt has no release path here.
+8. **Archive verification.** A recovery set verifies only when: an
+   archive profile is explicitly configured; the destination is
+   independent, or on the same disk and separately budgeted (then it never
+   counts for disk loss); Archive and Retrieval are of the plan, the
+   admitted destination and binding, and the Archive's `verified` names the
+   exact Retrieval bytes; `retrieved_bytes` and `retained_bytes` fit
+   `Budget.archive_bytes`; every exact frame and payload file, hold and key
+   of the Archive is in the Retrieval; every hold is active and every key
+   available now; every retrieved file rereads to its exact length and
+   SHA-256; the archive covers every closure volume; every offline or
+   barred obligation is pinned by replica, its histories' volumes and
+   2.1 source streams are archived, and the archive's anchor on each such
+   stream is at most the replica's recorded `through + 1`; a `literal=1`
+   obligation is covered only by an archive without checkpoint or
+   replacement; and every required dependency is in the Archive. Any
+   failure is `ErrArchive`.
+9. **Trim gate.** A trim runs only after verification; it is capped at
+   the verified 2.1 source cut of the target stream (a 2.0 archive has no
+   per-stream cut and backs no v3 trim); every offline or barred replica
+   must be pinned. The executor's lease is wrapped so the same archive is
+   verified again once the lease is held, which serializes the check with
+   closure transitions; a failure there drops the lease before the
+   executor surveys or unlinks anything. No hook was added to
+   `internal/retention`.
+10. **Disk loss.** After survivor disk loss, only verified independent
+    recovery sets of the closure that cover every closure volume are
+    offered, and restoring one still needs an explicit recovery or loss
+    plan (writes after its cut had one copy). Without one the closure stays
+    unavailable.
+11. **Gaps.** Byte forecasts come from the caller; no sizing model of redo,
+    result, checkpoint or decision bytes exists yet. The kind-14 Retention
+    object, the protected journal RETENTION frame and the emergency
+    controller that would call the ledger are not wired (EW1). Retrieval of
+    a real destination, and its independence, are the caller's adapter.
