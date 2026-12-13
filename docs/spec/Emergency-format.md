@@ -1279,3 +1279,19 @@ or model evidence is claimed by that generator. The separate
 checks abstract singleton/frontier and exit predicates; it does not verify this
 byte schema or a broker implementation. Existing `native-vm-stop-v1` limits and
 per-action/per-window approval requirements remain unchanged.
+
+## EM02 primitive decisions
+
+Decided 2026-12-13 under the owner's delegation; the owner may override.
+Implemented in `internal/journal/emergency`. A ClosureKey has 1..64 volumes.
+A Scope names each closure UUID once (one version), each volume in at most one of its closures, and at most 64 closures.
+"All charges/reserves fit total_bytes" means the checked sum of every
+per-volume ceiling plus reserve, queue, graph, archive and staging bytes is at
+most total_bytes. per_volume is nonempty and has exactly one entry per closure
+volume of the Plan scope. Deliberately unavailable volumes are not charged and
+have no entry. graph_bytes is at most the 64 MiB graph cap. A volume charge
+past stop_at stops writes; a zero ceiling admits no bytes. An ObjectRef set
+entry with the same `(kind,sha256)` key but another length is corruption.
+Approval (kind 5) requires not_before strictly before not_after and
+audit_ordinal starting at 1. The codec checks shape only; signature, key,
+approver privilege and clock checks belong to the approval consumer.
