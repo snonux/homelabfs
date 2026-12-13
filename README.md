@@ -242,6 +242,8 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
   in live family mode (`LiveFamilies` 92): the signing watcher and Phase 8
   stop the run rather than run legacy. The probe retry has never run in
   the lab. Paul's GO decides five questions, listed in the filled plan.
+  **zq3-r32 did not run; zq3-r33 replaces it (filled 2026-12-13, waiting for its review)**
+  ([filled plan](docs/lab/results/20261213-zq3-r33-filled-plan/README.md)): dnf #79 put Rocky on the new stock kernel 741.34.1, Paul approved a reboot, and r33 re-pins what the reboot changed (kernel plan, argv record, `session.sh`, N1 gate, stage tarballs). It reuses the r32 candidate `349e7ec8…` as built and has a new volume; Paul's GO of 2026-12-13 18:07Z answered the five questions yes, and it applies once a fresh review passes and he confirms it for r33.
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
 - **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 

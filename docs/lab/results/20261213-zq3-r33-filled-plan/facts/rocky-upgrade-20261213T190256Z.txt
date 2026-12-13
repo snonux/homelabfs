@@ -1,0 +1,24 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== timedatectl
+               Local time: Sun 2026-12-13 21:03:01 EET
+           Universal time: Sun 2026-12-13 19:03:01 UTC
+                 RTC time: Sun 2026-12-13 19:03:01
+                Time zone: Europe/Sofia (EET, +0200)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+== timer
+Sun 2026-12-13 21:09:25 EET 6min left     Sun 2026-12-13 20:55:00 EET 8min ago unattended-upgrade-rocky.timer unattended-upgrade-rocky.service
+== stamp
+-rw-------. 1 root root 11 2026-12-13 00:59:03.425832304 +0200 /var/lib/unattended-upgrade/last-daily
+2026-12-13
+== last-upgrade-journal
+-- No entries --
+== dnf-history
+ID     | Command line             | Date and time    | Action(s)      | Altered
+-------------------------------------------------------------------------------
+    79 | -y upgrade --disablerepo | 2026-12-13 00:55 | C, E, I, U     |   18   
+    78 | -y upgrade --disablerepo | 2026-12-11 00:55 | C, E, I, U     |   40   
+    77 | -y upgrade --disablerepo | 2026-12-10 00:55 | C, E, I, U     |   22   
