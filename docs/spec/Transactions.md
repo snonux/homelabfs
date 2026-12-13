@@ -827,7 +827,7 @@ the phase rule or a non-record event:
 | `OriginSync` | P3: kind 11 fragment and kind 4 COMMIT, synced at O |
 | `EmitAcceptance` | P4: kind 5 CHOICE_ACCEPT |
 | `Protect` | P5–P7: kind 6 COMMIT, kind 7 result and RESULT_ACCEPT. The model merges them into one step |
-| `Cancel` | the API `Cancel`: an unstaged `TxnDecision` becomes ABORT |
+| `Cancel` | the API `Cancel`: an unstaged `TxnDecision` becomes ABORT with code 17 (`AbortRequested`) |
 | `Barrier(reader)` | one `TxnDomain` entry of `TxnViewBarrier.Domains` |
 | `Publish` | the visibility advance to `TxnComplete.Outcome.Generation` (control `Published`) |
 | `Finish` | the reservation ends after `TxnResult` is protected |

@@ -859,7 +859,7 @@ Declaration order is byte order.
 - `HomeEdit = Object:ObjectID || Action:u8 enum=1:2 || Volume:uuid ||
   Parent:ObjectID || Name:string name || EntryRevision:u64 min=1`, with ADD=1
   and REMOVE=2. Sets sort by (`Object`, `Volume`, `Parent`, `Name`).
-- `TxnOutcome = Outcome:u8 enum=1:3 || Code:u16 max=15 || Source:*ObjectID ||
+- `TxnOutcome = Outcome:u8 enum=1:3 || Code:u16 max=17 || Source:*ObjectID ||
   Replacement:*ObjectID || Committed:[]NormalCut (max 64, sort) ||
   Generation:u64`, with REJECTED=1, COMMITTED=2 and ABORTED=3.
   - REJECTED: `Code` nonzero; `Source`, `Replacement` absent; `Committed`
@@ -871,6 +871,14 @@ Declaration order is byte order.
   - `Generation` names the visibility generation that publishes the outcome.
     COMMITTED advances it by one; ABORTED names the unchanged current one.
   - PENDING and INDETERMINATE are observations and never encoded here.
+- **Code space.** Every transaction `Code` (in `TxnOutcome` and
+  `TxnDecision`) is an `fsapi.TransactionCode`
+  (`internal/fsapi/transaction_result.go:81-119`), so the bound is `max=17`,
+  not the `max=15` of `GrantResult.Code`. REJECTED uses 1–14 (preflight
+  codes). ABORTED and a `TXN_ABORT` decision use 1–14 or 17
+  (`AbortRequested`, the code of the Cancel path). 15 (`IDConflict`) and 16
+  (`UnknownID`) are replies to a lookup and never protected outcomes, so they
+  are refused here.
 
 `Principal`, `OriginalRequest`, `Intent`, `Redo`, `Authorization` and
 `Credentials` reuse their existing canonical field schemas, as the grant
@@ -894,7 +902,7 @@ The body follows `TxnSlot`. "Stream volume" is the record stream's volume.
 | 47 `TxnLifetime` | `Object ObjectID`; `State u8 enum=1:3` (LINKED=1, PINNED=2, RECLAIMABLE=3); `Nlink u64 max=4096`; `Pins []uuid` (max 4096, sort); `Holds []Hash` (max 4096, sort); `Cause NormalRef`; `Previous *NormalRef` | `Object.Home` == stream volume; LINKED ⇔ `Nlink >= 1`; PINNED: `Nlink` 0 and `Pins` or `Holds` nonempty; RECLAIMABLE: `Nlink` 0, `Pins` and `Holds` empty; `Cause` kind 46, 47 or 51; `Previous` kind 47. |
 | 48 `TxnBegin` | `ID TxnID`; `Bind NormalRef`; `Role u8 enum=1:2` (COORDINATOR=1, PARTICIPANT=2); `Coordinator uuid`; `Term u64 min=1`; `Participants []uuid` (min 1, max 64, sort); `Affinity NormalRef`; `Begin *NormalRef`; `Authorizations []Authorization` (max 4096, sort) | `Bind` kind 43; `Affinity` kind 45; stream volume and `Coordinator` in `Participants`; COORDINATOR ⇔ stream volume == `Coordinator` ⇔ `Begin` absent; otherwise `Begin` kind 48. |
 | 49 `TxnPrepared` | `ID TxnID`; `Begin NormalRef`; `Coordinator uuid`; `Term u64 min=1`; `Redo Redo`; `RedoSHA256 Hash`; `Authorizations []Authorization` (max 4096, sort); `Staging []NormalRef` (max 4096, sort) | `Begin` kind 48 in a stream of the same volume; `RedoSHA256` is the SHA-256 of the canonical `Redo` bytes; every `ObjectEdit.Object`, `LedgerEdit.Object`, `EntryEdit.Parent` and `ParentEdit.Directory` has `Home` == stream volume (entry targets may be foreign); `Staging` refs kind 3 or 11. |
-| 50 `TxnDecision` | `ID TxnID`; `Begin NormalRef`; `Term u64 min=1`; `Outcome u8 enum=1:2` (COMMIT=1, ABORT=2); `Code u16 max=15`; `Prepares []TxnPrepareRef` (max 64, sort); `Adopted *NormalRef` | `Begin` kind 48 in a stream of the same volume; `Code` 0 ⇔ COMMIT; COMMIT ⇒ `Prepares` nonempty; `Prepares[i].Prepared` kind 49; `Adopted` kind 50. |
+| 50 `TxnDecision` | `ID TxnID`; `Begin NormalRef`; `Term u64 min=1`; `Outcome u8 enum=1:2` (COMMIT=1, ABORT=2); `Code u16 max=17`; `Prepares []TxnPrepareRef` (max 64, sort); `Adopted *NormalRef` | `Begin` kind 48 in a stream of the same volume; `Code` 0 ⇔ COMMIT; an ABORT `Code` is 1–14 or 17; COMMIT ⇒ `Prepares` nonempty; `Prepares[i].Prepared` kind 49; `Adopted` kind 50. |
 | 51 `TxnInstall` | `ID TxnID`; `Decision NormalRef`; `DecisionSelected SelectedRef`; `DecisionResult NormalRef`; `Outcome u8 enum=1:2`; `Prepared *NormalRef` | `Decision` kind 50; `DecisionResult` kind 7; COMMIT ⇒ `Prepared` present; `Prepared` kind 49 in a stream of the same volume. |
 | 52 `TxnViewBarrier` | `ID TxnID`; `Decision NormalRef`; `Installs []TxnInstallRef` (min 1, max 64, sort); `Cuts []NormalCut` (min 1, max 64, sort); `Domains []TxnDomain` (min 1, max 4096, sort); `Generation u64 min=1` | `Decision` kind 50 in a stream of the same volume; `Installs[i].Install` kind 51. |
 | 53 `TxnComplete` | `ID TxnID`; `Decision NormalRef`; `Barrier NormalRef`; `Outcome TxnOutcome` | `Decision` kind 50 and `Barrier` kind 52, both in streams of the same volume; `Outcome.Outcome` is not REJECTED. |
@@ -922,11 +930,22 @@ need the graph and belong to `VerifyTxnGraph` (SN21):
   - A COMMIT `TxnDecision` requires one protected `TxnPrepared` per
     participant: `Prepares` volumes equal the bind's `Participants`, and each
     `Selected` is that prepare's own selection.
+  - No `TxnPrepared` follows a protected `TxnDecision` of the same
+    transaction (the model's `~Has("T","decision")` guard on `p1`/`p2`).
   - `TxnInstall` requires the decision, with `DecisionSelected` and
-    `DecisionResult` naming the decision's own selection and result.
-  - `TxnViewBarrier` requires every participant's install, and `Cuts` covers
-    every closure member.
-  - `TxnComplete` requires the barrier.
+    `DecisionResult` naming the decision's own selection and result. Its
+    `Outcome` equals the decision's `Outcome`. For COMMIT, `Prepared` is the
+    `Prepares` entry of the decision for the install's stream volume. For
+    ABORT, `Prepared` is either absent or the decision's `Prepares` entry for
+    that volume. A participant never chooses its own outcome.
+  - `TxnViewBarrier` requires every participant's install, and every
+    `Installs[i]` names that install and its own selection. `Decision` is the
+    decision those installs name, and `Cuts` covers every closure member.
+  - `TxnComplete` requires the barrier. Its `Decision` equals the barrier's.
+    `Outcome.Outcome` is COMMITTED ⇔ the decision is `TXN_COMMIT` and ABORTED
+    ⇔ `TXN_ABORT`; `Outcome.Code` equals the decision's `Code`;
+    `Outcome.Generation` equals the barrier's `Generation`; for COMMITTED,
+    `Outcome.Committed` equals the barrier's `Cuts`.
   - A non-REJECTED `TxnResult` requires `TxnComplete`, and its `Outcome` is
     byte-equal to the `TxnComplete` outcome.
 - **G-T6 coordinator.** `Coordinator` is the lowest UUID in the bind affinity's
@@ -952,6 +971,16 @@ need the graph and belong to `VerifyTxnGraph` (SN21):
   (whose `Volume` differs from the home) of the `Redo.Ledgers` in the
   `TxnPrepared` that `Install` names. `TxnLifetime.Previous` names the same
   `Object`.
+- **G-T11 one protected record per role.** `VerifyNormalGraph`'s rule of one
+  grant per operation (`record/normal_graph.go:185-188`) applies to kind 3
+  only, because every phase grant of a transaction shares its operation UUID.
+  `VerifyTxnGraph` instead allows at most one phase grant with a COMMIT
+  selection per key (`ID`, kind, stream volume, term). The term is the
+  record's own `Term` for kinds 48–50, the `Term` of the named decision for
+  kinds 51–53, and 0 for kinds 42–44. (The stream volume already fixes a
+  `TxnBegin`'s `Role`.) A phase grant whose slot was selected NO_EFFECT does not count, so a
+  reissue after NO_EFFECT is allowed. Kinds 40, 41, 45, 46 and 47 key by
+  their own operation UUID, as kind 3 does.
 
 Passing these rules proves byte-graph consistency only, as for every other
 kind. It does not prove sync, retention, authentication, positive exclusion or

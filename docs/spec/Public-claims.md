@@ -150,7 +150,7 @@ fields, in Go declaration order:
 | `Coordinator` | the coordinator volume UUID that `TxnBind` fixes; immutable |
 | `Closure` | the affinity closure UUID |
 | `ManifestVersion` | the affinity manifest version at bind, at least 1 |
-| `Manifest` | SHA-256 of the `TxnAffinity` body bytes of that version |
+| `Manifest` | SHA-256 of the `TxnAffinity` body bytes after `TxnSlot` of that version (byte-equal on every member, G-T9) |
 | `Bind` | the encoded normal3 `NormalRef` (178 bytes) of the kind 43 `TxnBind` |
 
 The rules:
