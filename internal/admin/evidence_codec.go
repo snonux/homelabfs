@@ -206,15 +206,19 @@ type EvidenceUsable struct {
 	Ref    EvidenceRef    `json:"ref"`
 }
 
-// EvidenceChoice is one offered action. Exactly the field its action names
-// is set: Missing for WAIT, Launch for RECOVER_SOURCE, Artifact for
-// RESTORE_BASELINE, AcceptLoss for ACCEPT_LOSS.
+// EvidenceChoice is one offered action. Exactly the fields its action names
+// are set: Missing for WAIT, Launch for RECOVER_SOURCE, Artifact,
+// Checkpoint and ExcludedSlots for RESTORE_BASELINE (SN10: the recovery-set
+// digest, the set's closure checkpoint digest and the exact count of grant
+// slots above the set's floors), AcceptLoss for ACCEPT_LOSS.
 type EvidenceChoice struct {
-	Action     string              `json:"action"`
-	Missing    []string            `json:"missing"`
-	Launch     *EvidenceLaunch     `json:"launch"`
-	Artifact   *string             `json:"artifact"`
-	AcceptLoss *EvidenceAcceptLoss `json:"accept_loss"`
+	Action        string              `json:"action"`
+	Missing       []string            `json:"missing"`
+	Launch        *EvidenceLaunch     `json:"launch"`
+	Artifact      *string             `json:"artifact"`
+	Checkpoint    *string             `json:"checkpoint"`
+	ExcludedSlots *string             `json:"excluded_slots"`
+	AcceptLoss    *EvidenceAcceptLoss `json:"accept_loss"`
 }
 
 // EvidenceAcceptLoss is the content of an ACCEPT_LOSS offer.
@@ -577,7 +581,17 @@ func validateRefLists(v RecoveryEvidence) error {
 func validateChoices(cs []EvidenceChoice) error {
 	var err error
 	for _, c := range cs {
-		shape := [4]bool{len(c.Missing) > 0, c.Launch != nil, c.Artifact != nil, c.AcceptLoss != nil}
+		baseline := c.Artifact != nil
+		if baseline != (c.Checkpoint != nil) || baseline != (c.ExcludedSlots != nil) {
+			err = errors.Join(err, fmt.Errorf("admin: evidence action %s with a partial RESTORE_BASELINE body", c.Action))
+		}
+		if c.Checkpoint != nil {
+			err = errors.Join(err, checkHash(*c.Checkpoint))
+		}
+		if c.ExcludedSlots != nil {
+			err = errors.Join(err, checkU64(*c.ExcludedSlots))
+		}
+		shape := [4]bool{len(c.Missing) > 0, c.Launch != nil, baseline, c.AcceptLoss != nil}
 		want := map[string]int{"WAIT": 0, "RECOVER_SOURCE": 1, "RESTORE_BASELINE": 2, "ACCEPT_LOSS": 3}
 		k, ok := want[c.Action]
 		if !ok {

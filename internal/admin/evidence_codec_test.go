@@ -55,7 +55,7 @@ func sampleEvidence() RecoveryEvidence {
 		Pins:            []EvidencePin{{Category: "snapshot", Stream: evStream(13), ID: "snap<1>", From: u64p("2")}},
 		Usable:          []EvidenceUsable{{Kind: "source", Holder: evLaunch(13), Ref: ref}},
 		Choices: []EvidenceChoice{{Action: "WAIT", Missing: []string{"report:" + evUUID(14)}}, {Action: "RECOVER_SOURCE", Launch: launchp(evLaunch(14))},
-			{Action: "RESTORE_BASELINE", Artifact: u64p("or3:backup-1")}},
+			{Action: "RESTORE_BASELINE", Artifact: u64p("or3:backup-1"), Checkpoint: u64p(strings.Repeat("0c", 32)), ExcludedSlots: u64p("0")}},
 	}
 }
 

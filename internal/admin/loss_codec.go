@@ -28,6 +28,14 @@ const (
 	OpLossResume       = "loss-resume"
 )
 
+// ActionRestoreBaseline is the loss-approve action of an intentional
+// rollback through a RESTORE_BASELINE offer (SN10); OpAcceptLoss is the
+// other action and the default when a request names none.
+const ActionRestoreBaseline = "restore-baseline"
+
+// LossActions are the approval actions a loss-approve request may name.
+var LossActions = []string{OpAcceptLoss, ActionRestoreBaseline}
+
 // Schemas and bounds of the loss documents.
 const (
 	LossPlanSchema     = "homelabfs.loss-plan/1"
@@ -65,18 +73,32 @@ func LossAudited(op string) bool {
 // LossDigest is SHA-256 over exact canonical document bytes (plan, approval).
 func LossDigest(canonical []byte) [32]byte { return sha256.Sum256(canonical) }
 
-// LossConfirmText is the exact --confirm text an approval requires.
+// LossConfirmText is the exact --confirm text an accept-loss approval
+// requires.
 func LossConfirmText(closure, planSHA256 string) string {
-	if len(planSHA256) < 16 {
-		return ""
-	}
-	return "accept-loss " + closure + " " + planSHA256[:16]
+	return LossActionConfirmText(OpAcceptLoss, closure, planSHA256)
 }
 
-// CheckLossConfirm refuses any confirmation other than the exact text: a
-// generic --yes or --approved-run never substitutes.
+// LossActionConfirmText is the exact --confirm text of an approval with
+// action: "<action> <closure> <first 16 hex of plan_sha256>". An unknown
+// action has none.
+func LossActionConfirmText(action, closure, planSHA256 string) string {
+	if len(planSHA256) < 16 || !slices.Contains(LossActions, action) {
+		return ""
+	}
+	return action + " " + closure + " " + planSHA256[:16]
+}
+
+// CheckLossConfirm refuses any confirmation other than the exact
+// accept-loss text: a generic --yes or --approved-run never substitutes.
 func CheckLossConfirm(confirm, closure, planSHA256 string) error {
-	want := LossConfirmText(closure, planSHA256)
+	return CheckLossActionConfirm(OpAcceptLoss, confirm, closure, planSHA256)
+}
+
+// CheckLossActionConfirm refuses any confirmation other than the exact text
+// of action; the other action's text never substitutes.
+func CheckLossActionConfirm(action, confirm, closure, planSHA256 string) error {
+	want := LossActionConfirmText(action, closure, planSHA256)
 	if want == "" || confirm != want {
 		return errors.New("admin: loss confirmation text does not match the plan")
 	}
@@ -180,6 +202,16 @@ type LossRequest struct {
 	Plan       []byte `json:"plan,omitempty"`
 	Approval   []byte `json:"approval,omitempty"`
 	Confirm    string `json:"confirm,omitempty"`
+	// Action is the loss-approve action (SN10); absent means accept-loss.
+	Action string `json:"action,omitempty"`
+}
+
+// LossAction is the request's approval action, accept-loss when absent.
+func (r LossRequest) LossAction() string {
+	if r.Action == "" {
+		return OpAcceptLoss
+	}
+	return r.Action
 }
 
 // LossEvent is the audit record of an audited loss operation: the admin
@@ -251,6 +283,9 @@ func DecodeLossApproval(data []byte) (LossApproval, error) {
 func EncodeLossRequest(r LossRequest) ([]byte, error) {
 	if _, ok := LossOperationLevel(r.Operation); !ok || r.Version != protocolVersion {
 		return nil, fmt.Errorf("admin: loss request version/operation")
+	}
+	if !slices.Contains(LossActions, r.LossAction()) {
+		return nil, fmt.Errorf("admin: loss request action %q", r.Action)
 	}
 	return json.Marshal(r)
 }
@@ -393,7 +428,7 @@ func validatePlanLists(p LossPlan) error {
 }
 
 func validateApproval(a LossApproval) error {
-	if a.Schema != LossApprovalSchema || a.Action != OpAcceptLoss {
+	if a.Schema != LossApprovalSchema || !slices.Contains(LossActions, a.Action) {
 		return fmt.Errorf("admin: loss approval schema/action %q/%q", a.Schema, a.Action)
 	}
 	err := errors.Join(checkHash(a.PlanSHA256), checkUUID(a.Closure), checkUUID(a.Transition), checkPositive(a.ExpectedRegistryRevision),

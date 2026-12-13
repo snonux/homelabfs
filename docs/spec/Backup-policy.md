@@ -408,8 +408,9 @@ oracle; it neither validates production workloads nor retires NFS.
 
 Status: specification only, task SN08 (task 115), 2026-12-13, pre-zq3.
 SN09 (task 215) adds the codecs and the barrier machine
-([SN09 implementation decisions](#sn09-implementation-decisions)); SN10 the
-restore validator and the S01 sim, SN11 the S02 sim remain unimplemented. Nothing here runs in the lab,
+([SN09 implementation decisions](#sn09-implementation-decisions)); SN10 (task 315) adds the
+restore validator, the RC17 rollback entry point and the S01 sim
+([SN10 implementation decisions](#sn10-implementation-decisions)); SN11 the S02 sim remains unimplemented. Nothing here runs in the lab,
 creates a snapshot or hold, or grants execution authority. Every decision in
 this section is *decided 2026-12-13 under the owner's delegation; the owner
 may override*, unless it is listed under
@@ -826,9 +827,9 @@ Option 1 works like this:
    exclusions; a missing route keeps the rollback unavailable.
 2. **Offer.** The report offers `RESTORE_BASELINE` only when (a) the closure has no serving launch and every former
    launch has a positive route, and (b) the restore validator (SN10) accepted
-   that set into gated resources. Today `evidence.go` lists a
-   `RESTORE_BASELINE` for every baseline input, without either condition.
-   SN10 adds both. The report does not have to be `BLOCKED`. The choice
+   that set into gated resources. Before SN10, `evidence.go` listed a
+   `RESTORE_BASELINE` for every baseline input, without either condition;
+   SN10 added both. The report does not have to be `BLOCKED`. The choice
    carries `artifact` (the recovery-set digest), `checkpoint` (the set's
    closure checkpoint digest) and `excluded_slots`: the exact count of grant
    slots above the set's floors in the surveyed streams. The count is exact
@@ -863,7 +864,8 @@ writes are dropped); (iii) counted by `loss-approve` from the plan's
 suffixes (rejected: `loss-approve` holds only the report and the plan, not
 the frames).
 
-**RC17 changes, all for SN10:**
+**RC17 changes, all for SN10** (implemented by SN10; the "Where" column
+gives the pre-SN10 locations):
 
 | Where (today) | Change |
 | --- | --- |
@@ -964,3 +966,64 @@ the owner may override*.
   successor A (one log per closure); the `backup-release` operation and its
   REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
   server dispatch; the S01 and S02 sims (SN10, SN11).
+
+### SN10 implementation decisions
+
+Status: implemented as Go and simulator code only, task SN10 (task 315),
+2026-12-13, pre-zq3. Nothing is wired into the admin server, the serving path
+or the lab, and no restore runs on a real pool. Each item is *decided
+2026-12-13 under the owner's delegation; the owner may override*.
+
+- **Code.** `internal/snapshot/restore` is the restore-before-serve
+  validator (`restore.Validate`). The RC17 change list above is implemented in
+  `internal/admin` (`ActionRestoreBaseline`, the `action` request field,
+  `LossActionConfirmText` and `CheckLossActionConfirm`, approvals with either
+  action, and the `checkpoint` and `excluded_slots` fields of a
+  `RESTORE_BASELINE` choice), `internal/recovery/evidence` (`Baseline`, offered
+  only under both conditions of step 2) and `internal/recovery/loss`
+  (`PreviewRollback`, `ApproveAction`, and `loss-approve` branching on the
+  action). The accept-loss entry points keep their names and behaviour.
+  `internal/snapshot.ManifestBarrier` and `ManifestCuts` export the manifest's
+  byte bindings to the kind 24 records.
+- **Order of checks.** Seal and set digest; manifest decode; allowlist digest,
+  plan, run, cluster and closure; the manifest against the `CUT` and
+  `RELEASED` records; one storage entry per allowlist entry and one hold-ack
+  per entry (`entry_sha256`, GUIDs, snapshot name, the `CUT` ref); the
+  inventory (every storage component and the coordination export
+  `RECEIVED_VERIFIED`); the restored components; the route; the closure
+  checkpoint (`closure.VerifyObject` against the `CUT` digest and authority),
+  the source streams and `closure.VerifyFrames`; the coordination export. The
+  first failure refuses with a named reason (`restore.Reason`), and the
+  validator writes nothing.
+- **Restored components.** Each names its allowlist node and dataset, the new
+  target, the received dataset and snapshot GUIDs and whether publication is
+  enabled. A target that is, lies inside or contains a live directory of any
+  admitted node is refused (`live-target`); two components may not share a
+  target. Publication must be disabled.
+- **Streams.** The validator reads the restored journals with
+  `segment.ReadOriginLocal`, the read-only verifier behind
+  `segment.InspectOriginSource`, because it also needs the frames for
+  `VerifyFrames`. A journal that holds a stream must verify it; at least one
+  restored journal must hold each source stream from its anchor through its
+  cut (`stream`). A source cut at 0 needs nothing.
+- **Routes.** A restored node must have every component the allowlist lists
+  for it (`missing`). Every node, while no node's daemon runs, is the rollback
+  route; one node whose daemon is stopped is the rejoin route; a restored node
+  whose daemon runs is `live-sibling`; a whole-closure restore while any node
+  runs is `serving`; anything else is `partial`. The rejoin route covers any
+  single node, not only a replica of R.
+- **`excluded_slots` and suffixes.** `SNAPSHOT` floors are anchors (SN09), so
+  "above the set's floors" is read as "after the set's source cut": the count
+  is the grant slots after each stream's `Through` in the checkpoint, and the
+  plan's suffixes are every surveyed stream with frames after its `Through`.
+- **Report state.** A rollback report need not be `BLOCKED`. A stopped
+  closure with no other cause reports `RECOVERING`; the evidence builder still
+  needs one wait reason, and the S01 sim uses `uncertain-result`.
+- **Gaps.** The evidence builder takes `Validated` from its caller: nothing
+  yet carries a validator result into the RC16 survey (W2). The validator
+  trusts its caller's node states and live directories. Catch-up after the
+  rejoin route is not a new mechanism: `rejoin.Begin` refuses a node the
+  current authority still names, so a restored replica catches up through the
+  ordinary R15 receiver and R16 sender (in S01, a direct append of the
+  current frames, see below). The `backup-release` operation and its REPLACE
+  checks are still not implemented.

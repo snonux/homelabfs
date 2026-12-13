@@ -18,22 +18,29 @@ var (
 	ErrQuarantined = errors.New("loss: returning former member quarantined")
 )
 
-// Approve writes the approval token for exact plan bytes (loss-approve). It
-// checks the confirmation text, binds the kernel-observed approver peer and
-// a fresh nonce, and acknowledges the count of known excluded slots, the
-// unknown outcomes and the number of excluded suffixes. It changes no
-// history.
+// Approve writes the accept-loss approval token for exact plan bytes
+// (loss-approve); see ApproveAction.
 func Approve(plan []byte, confirm string, approver admin.Peer, nonce [32]byte, excludedSlots uint64) ([]byte, error) {
+	return ApproveAction(admin.OpAcceptLoss, plan, confirm, approver, nonce, excludedSlots)
+}
+
+// ApproveAction writes the approval token of action (accept-loss or, for an
+// intentional rollback, restore-baseline) for exact plan bytes. It checks
+// the action's confirmation text, binds the kernel-observed approver peer
+// and a fresh nonce, and acknowledges the count of known excluded slots,
+// the unknown outcomes and the number of excluded suffixes. It changes no
+// history.
+func ApproveAction(action string, plan []byte, confirm string, approver admin.Peer, nonce [32]byte, excludedSlots uint64) ([]byte, error) {
 	p, err := DecodePlan(plan)
 	if err != nil {
 		return nil, errors.Join(ErrRefused, err)
 	}
 	digest := admin.LossDigest(plan)
 	planHex := hex.EncodeToString(digest[:])
-	if err := admin.CheckLossConfirm(confirm, p.Closure.String(), planHex); err != nil {
+	if err := admin.CheckLossActionConfirm(action, confirm, p.Closure.String(), planHex); err != nil {
 		return nil, errors.Join(ErrRefused, err)
 	}
-	a := admin.LossApproval{Schema: admin.LossApprovalSchema, Action: admin.OpAcceptLoss, PlanSHA256: planHex,
+	a := admin.LossApproval{Schema: admin.LossApprovalSchema, Action: action, PlanSHA256: planHex,
 		Closure: p.Closure.String(), Transition: p.Transition.String(), ExpectedRegistryRevision: u64(p.RegistryRevision),
 		EvidenceSHA256: hex.EncodeToString(p.Evidence[:]),
 		Acknowledged: admin.LossAcknowledged{ExcludedSlots: u64(excludedSlots), UnknownOutcomes: true,

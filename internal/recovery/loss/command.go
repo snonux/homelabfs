@@ -149,16 +149,12 @@ func (c *Command) approve(ctx context.Context, peer admin.Peer, r admin.LossRequ
 	if err != nil {
 		return Reply{}, nil, errors.Join(ErrRefused, err)
 	}
-	offer := acceptOffer(rep)
-	if offer == nil {
-		return Reply{}, nil, errors.Join(ErrRefused, errors.New("loss: the report offers no ACCEPT_LOSS"))
+	action := r.LossAction()
+	slots, err := offeredSlots(action, rep, p)
+	if err != nil {
+		return Reply{}, nil, errors.Join(ErrRefused, err)
 	}
-	var errs []error
-	slots, errs := parseU64(offer.ExcludedSlots, errs)
-	if err := errors.Join(errs...); err != nil {
-		return Reply{}, nil, err
-	}
-	b, err := Approve(r.Plan, r.Confirm, peer, c.Nonce(), slots)
+	b, err := ApproveAction(action, r.Plan, r.Confirm, peer, c.Nonce(), slots)
 	if err != nil {
 		return Reply{}, nil, err
 	}
