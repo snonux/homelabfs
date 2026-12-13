@@ -88,6 +88,65 @@ func (m *Memory) Compact(revision int64) error {
 	return nil
 }
 
+// MemoryRevision is a deep copy of the simulator's keyspace at one store
+// revision: the test-only stand-in for an etcd snapshot (task SN11, S02).
+// Its zero value is not a snapshot.
+type MemoryRevision struct {
+	revision, compacted int64
+	values              map[string]value
+	history             map[string][]value
+}
+
+// Revision is the store revision the copy was taken at.
+func (r MemoryRevision) Revision() int64 { return r.revision }
+
+// SaveRevision copies the keyspace at the current revision.
+func (m *Memory) SaveRevision() MemoryRevision {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return MemoryRevision{revision: m.revision, compacted: m.compacted, values: cloneValues(m.values), history: cloneHistory(m.history)}
+}
+
+// RestoreRevision is a test-only hook: an etcd snapshot restore while every
+// client stays connected. The keyspace, its history and the store revision
+// become the copy's, so later commits reuse the revision numbers above it.
+// Every open watch ends with ErrCompacted (its cursor may lie above the
+// restored revision). Restoring grants nothing: whatever the copy holds is
+// only as current as the revision it was taken at.
+func (m *Memory) RestoreRevision(r MemoryRevision) error {
+	if r.values == nil || r.history == nil {
+		return fmt.Errorf("not a saved memory revision")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for w := range m.watchers {
+		m.finish(w, ErrCompacted)
+	}
+	m.revision, m.compacted = r.revision, r.compacted
+	m.values, m.history = cloneValues(r.values), cloneHistory(r.history)
+	return nil
+}
+
+func cloneValues(in map[string]value) map[string]value {
+	out := make(map[string]value, len(in))
+	for k, v := range in {
+		out[k] = copyValue(v)
+	}
+	return out
+}
+
+func cloneHistory(in map[string][]value) map[string][]value {
+	out := make(map[string][]value, len(in))
+	for k, vs := range in {
+		c := make([]value, len(vs))
+		for i, v := range vs {
+			c[i] = copyValue(v)
+		}
+		out[k] = c
+	}
+	return out
+}
+
 // SetPartition disconnects only this connection and terminates its watches.
 func (c *MemoryClient) SetPartition(partitioned bool) {
 	b := c.connection
