@@ -4012,7 +4012,7 @@ Prepare:
 ```bash
 # ==== BEGIN Phase-8 block 1 (run each line on its own) ====
 hpin
-stat -c '%a %U %h %s' $D/operator/operator-signing-key   # 600 paul 1 <size>; placed by the orchestrator after this fill's review passes and Paul gives GO for zq3-r34
+stat -c '%a %U %h %s' $D/operator/operator-signing-key   # 600 paul 1 <size>; placed by the orchestrator after this fill's review passes, with Paul's advance GO for zq3-r34 then in effect
 test ! -e $D/bootstrap-run && echo output-absent
 ls $E/tick-rate-before-t1.txt $E/tick-rate-after-t5.txt $E/tick-rate-t1-t5.txt $E/tick-wall-before-t1.txt $E/tick-wall-after-t5-p10.txt $E/tick-wall-after-t5-p11.txt 2>&1 | grep -c 'No such file'   # fv4, 1y4: must print 6 (none of the six exists; `set -C` never overwrites one); another count: stop and inspect before the launch
 P=$D/bootstrap/bootstrap-plan.json

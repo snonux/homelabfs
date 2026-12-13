@@ -231,8 +231,11 @@ python3 -I -B $D/scratch/runday-diff.py $D/runday-$(date -u +%Y%m%d); echo rc=$?
 
 `runday-diff.py` prints each facts file as `SAME` or `CHANGED`. In a
 changed file each line is `expected` (clocks, uptime, memory and disk
-figures, the timer and journal lines, process counts, the launch facts'
-own collection processes) or `CHECK`. Then it prints six verdicts:
+figures, the timer and journal lines, process counts, the stamp's mtime
+and its bare date line, the launch facts' own collection processes) or
+`CHECK`. Every Rocky journal line counts as `expected`; that is safe
+because the dnf rows, grub, the running kernel and `needs-restarting` are
+compared on their own lines and in the verdicts. Then it prints six verdicts:
 dnf newest is #79, the stamp is today's local date, Rocky's boot ID,
 bhyve PID 18064 with its lstart, module ids 27/28, swap 0 used. **rc 0
 (no `CHECK` line, every verdict OK) means no difference: go to step 5.**
@@ -265,22 +268,43 @@ memory, the UEFI vars and `ssh`:
   the orchestrator coordinates. The sheet never touches them.
 
 **Step 4, the small reviewed update when dnf #80 (or later) changed
-nothing pinned** (the only `CHECK` line is the new dnf row, and every
-other file is `SAME` or `expected`; anything else follows the table):
+nothing pinned.** Enter it only when all of these hold; anything else
+follows the table:
+- the `dnf newest transaction is #79` verdict says `DIFF` and every other
+  verdict says `OK`;
+- the only `CHECK` lines are in `rocky-upgrade` and `rocky-dnflast`:
+  the new top dnf row(s) and the bottom row(s) they push out of the
+  three-row list, and in `rocky-dnflast` the new transaction's
+  `Transaction ID`, `Begin time` and package lines replacing #79's;
+- none of the new transaction's package lines names a pinned package
+  (`kernel*`, `python3*`, `podman`, `crun`, `conmon`,
+  `containers-common`);
+- the `needs-restarting` lines are unchanged (no `CHECK` line there).
 1. Record `rocky 'dnf history info <ID>'` (read-only) beside the
    comparison.
 2. In `$D/sh/n1-gate.py` set `FACTS_TOP = (<ID>, "<YYYY-MM-DD HH:MM>")`
    from the new top row, and its comment.
-3. `mv $D/session.sh $D/scratch/session.sh.before-<ID>` and
-   `python3 -I -B $D/scratch/make-session34.py`: it rebuilds `session.sh`
-   with the new `n1-gate.py` hash in `hpin` and prints the new hash.
+3. In `$D/scratch/make-session34.py` change the header text `HEAD_NEW`
+   so that `session.sh`'s comment stays true: replace "n1-gate.py,
+   p0b-swap.py and p1-f3.sh comments only" with "n1-gate.py FACTS_TOP
+   for dnf #<ID>; p0b-swap.py and p1-f3.sh comments only". Then
+   `mv $D/session.sh $D/scratch/session.sh.before-<ID>` and
+   `python3 -I -B $D/scratch/make-session34.py $D/session.sh`: it
+   rebuilds `session.sh` with the new `n1-gate.py` hash in `hpin` and
+   prints the new hash. (Run unchanged into another path, it reproduces
+   today's `session.sh` byte for byte.)
 4. In `$D/run-sheet.md` replace the old `session.sh` hash (Phase 0
    block 1 and the session-setup summary) and the "#79" expectations
-   (header list, N1, Phase 1's `p1-upgrade.json` line); then
-   `mv $D/pins.json $D/scratch/` and `python3 -I -B $D/make-pins.py
-   $D/pins.json`.
-5. Run again: `scratch/gate-tests.py` (with the new top row as its
-   expected record), `fill-helper-pins.py check $D` and `requests`,
+   (header list, N1, Phase 1's `p1-upgrade.json` line). In
+   `$D/make-pins.py` update the #79 texts to #<ID>: the facts summary at
+   the top, `rocky_facts`' `stamp` and `dnf_newest`, the iormesh/dnf
+   check note, `unchanged_facts`, and rename `if_dnf_newest_is_not_79`
+   with its text. Then `mv $D/pins.json $D/scratch/` and
+   `python3 -I -B $D/make-pins.py $D/pins.json`.
+5. Update the checkers to #<ID>: in `$D/scratch/runday-diff.py` the
+   verdict's `"79"` and its label; in `$D/scratch/gate-tests.py` the
+   default `top` row of `up()` (the new top row, verbatim) and the "#79"
+   labels and docstring. Run again: `scratch/gate-tests.py`, `fill-helper-pins.py check $D` and `requests`,
    `f3-csh-lint.py run-sheet.md session.sh`, and `scratch/p0-run.sh`
    (the sheet's Phase 0 block 1). All must pass.
 6. Publish the changed `run-sheet.md`, `pins.json` and this README with
@@ -373,9 +397,23 @@ top. Heavy steps ran in memory-capped scopes (`systemd-run --user --scope
   and the gate STOP; the r32 fill's and zq3-r29's gates refuse the real
   #79.
 - **Run-day comparison:** `runday-diff.py` on the read-only trial gave
-  rc 0; on a copy with a synthetic #80 row and a changed UEFI vars hash
-  it printed both as `CHECK` and the dnf verdict as `DIFF`; with
-  `--today` the next day it flagged the stamp.
+  rc 0 (`--today 2026-12-13`). After the round-1 fix (the bare stamp date
+  line is `expected`; the clock pattern takes `AM `/`PM `), each case run
+  with `--today 2026-12-14` (copies made by
+  `scratch/r34/make-runday-cases.py`):
+  - the next day with no dnf change (stamp mtime and date line on the
+    14th, clocks a day on): rc 0, no `CHECK` line, every verdict `OK`;
+  - the next day with a #80 (new top row, #77 pushed out, `rocky-dnflast`
+    showing #80's `tzdata` upgrade): rc 1, the dnf verdict `DIFF`, and
+    the only `CHECK` lines are those two rows and the `rocky-dnflast`
+    transaction lines, as step 4's entry condition expects;
+  - a morning clock line (`Mon Dec 14 09:38:50 AM UTC 2026`): `expected`,
+    rc 0;
+  - still flagged: the trial itself (stamp of the 13th) gives the stamp
+    verdict `DIFF`, rc 1; the old copy with a synthetic #80 row and a
+    changed UEFI vars hash prints both as `CHECK`, rc 1.
+  - `make-session34.py` run into another path reproduces `session.sh`
+    byte for byte, so step 4.3's command is the build's own.
 - **Fill tests (ported to r34):** `budget-tests.py` ALL-OK (32 cases);
   `p0b-swap-tests.py` 31 OK (new: the r33 fill's reading also takes the
   skip); `mem-floor-tests.py` 9 OK; `evpick-tests.py` 11 OK;
