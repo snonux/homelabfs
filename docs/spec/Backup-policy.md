@@ -407,8 +407,9 @@ oracle; it neither validates production workloads nor retires NFS.
 ## Barrier, hold and release protocol (SN08 addendum)
 
 Status: specification only, task SN08 (task 115), 2026-12-13, pre-zq3.
-Unimplemented: SN09 adds the codecs and the barrier machine, SN10 the restore
-validator and the S01 sim, SN11 the S02 sim. Nothing here runs in the lab,
+SN09 (task 215) adds the codecs and the barrier machine
+([SN09 implementation decisions](#sn09-implementation-decisions)); SN10 the
+restore validator and the S01 sim, SN11 the S02 sim remain unimplemented. Nothing here runs in the lab,
 creates a snapshot or hold, or grants execution authority. Every decision in
 this section is *decided 2026-12-13 under the owner's delegation; the owner
 may override*, unless it is listed under
@@ -873,3 +874,59 @@ nothing serves while it waits. Kind 19's `UnknownOutcomes` stays 1:
 outcomes of the excluded suffix are not guaranteed to clients. The admin
 operation name `rollback-preview` is reserved, not admitted, with the other
 recovery names.
+
+### SN09 implementation decisions
+
+Status: implemented as Go and simulator code only, task SN09 (task 215),
+2026-12-13, pre-zq3. Nothing is wired into the admin server, the serving path
+or the lab. Each item is *decided 2026-12-13 under the owner's delegation;
+the owner may override*.
+
+- **Code.** `internal/snapshot` holds the kind 24–26 payload codecs (golden
+  vectors in `testdata/`), the [pin rule](#pins-of-a-set) (`snapshot.Pins`)
+  and the canonical JSON codecs of the recovery-set manifest, its seal and the
+  external inventory. `internal/snapshot/barrier` is the B0–B5 machine.
+  `internal/admin/snapshot_codec.go` holds the operation names and levels and
+  the request, allowlist, hold-ack and status documents.
+- **Union registration deferred.** The payload bodies use the HFSNREC field
+  encoding and embed `NormalCut` bytes exactly as `internal/journal/record`
+  does, but kinds 24–26 are not yet in the union: `record.DecodeNormal` and
+  `NormalRef` (`enum=1:33`) still refuse them, and no minor is taken. Until
+  the wiring task registers them, `barrier.Log`, an append-only synced file
+  with CRC-32C framing, stands in for A's stream; a record's `NormalRef` names
+  its log position, its creator and the SHA-256 of its frame.
+- **Field presence of kind 24.** `Checkpoint`, `Cuts` and `Floors` are
+  present exactly on `CUT`, `Acks` exactly on `RELEASED`, and a non-zero
+  `Reason` exactly on `ABORTED`. Each deadline is 1 to its cap; the request
+  also refuses a sum above the 180 s whole-pause cap (`deadline-cap`).
+- **SNAPSHOT floor.** The floor of a stream is its `SourceCut.Anchor` in the
+  captured checkpoint (the first sequence the checkpoint chain archives), so
+  every frame the checkpoint references stays pinned.
+- **Deadlines.** `gate_ms` runs from the durable `REQUESTED`; `cut_ms` covers
+  the capture, the `CUT` write and the pin install; `hold_ms` runs from
+  entering `B4`. A phase expires only when strictly more than its bound has
+  passed. A gate, capture or pinner error leaves the step to be retried, and
+  the deadline then aborts. A capture under another authority is never
+  recorded.
+- **Refusals added.** `allowlist-refused` (closure, cluster, plan, allowlist
+  digest, schema, or coverage of the installed authority's recovery unit:
+  one `data` and one `journal` entry, or one `volume-parent`, per replica of
+  each volume and one `control` entry per admitted node); `unknown-set`;
+  `no-barrier` (advance with no running barrier). A hold-ack document that
+  does not decode is refused without changing the barrier, because it cannot
+  be attributed to an entry; every decoded ack that fails a field check
+  aborts with `ack-refused`. `holder` must equal the tool identity the plan
+  names, supplied to the machine by its wiring.
+- **Manifest encoding.** `barrier` is the lowercase hex of the `RELEASED`
+  record's encoded `NormalRef`, and `cuts` the sorted lowercase hex of each
+  encoded `NormalCut`, so equality with the records is a byte comparison.
+  The completeness sections travel as a `sections` object with exactly the
+  keys `cluster`, `control`, `history`, `keys`, `oracle`, `provenance` and
+  `transactions`, each a JSON object whose inner schema belongs to the
+  manifest adapter. The seal `signer` is the lowercase hex SHA-256 of the raw
+  Ed25519 public key. Inventory `time` is canonical RFC 3339 UTC.
+- **Not implemented here.** The `I6`-equivalent closure gate (the machine
+  takes a `Gate` interface); the scan of earlier sequencer streams by a
+  successor A (one log per closure); the `backup-release` operation and its
+  REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
+  server dispatch; the S01 and S02 sims (SN10, SN11).

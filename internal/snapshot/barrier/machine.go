@@ -1,0 +1,259 @@
+package barrier
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/retention"
+	"git.buetow.org/homelabfs/internal/snapshot"
+)
+
+// Gate closes and reopens mutation and transaction admission for every
+// origin of a closure (the I6-equivalent gate). Close returns nil only once
+// admitted work is drained and caches cannot bypass the gate; an error is
+// retried until gate_ms expires. Open must be idempotent.
+type Gate interface {
+	Close(ctx context.Context, closure record.UUID) error
+	Open(ctx context.Context, closure record.UUID) error
+}
+
+// Capture is a durable closure cut: the checkpoint digest, the authority it
+// was captured under, the per-volume cuts and the SNAPSHOT floor of every
+// stream.
+type Capture struct {
+	Authority  record.Hash
+	Checkpoint record.Hash
+	Cuts       []record.NormalCut
+	Floors     []snapshot.Floor
+}
+
+// Capturer captures a durable closure checkpoint at the gate.
+type Capturer interface {
+	Capture(ctx context.Context, closure record.UUID) (Capture, error)
+}
+
+// Pinner holds the retention pins of each set. SetPins replaces the set's
+// pins (nil clears them) and must be idempotent.
+type Pinner interface {
+	SetPins(set record.UUID, pins []retention.Pin) error
+}
+
+// Point is a step boundary at which a test may crash the machine.
+type Point string
+
+// Step boundaries. Each fires right after the named effect.
+const (
+	PointRequested Point = "requested" // kind 24 REQUESTED durable
+	PointGated     Point = "gated"     // gate closed (RAM)
+	PointCaptured  Point = "captured"  // capture returned, CUT not yet written
+	PointCut       Point = "cut"       // kind 24 CUT durable, pins not installed
+	PointPinned    Point = "pinned"    // SNAPSHOT pins installed
+	PointAck       Point = "ack"       // first kind 25 durable
+	PointReleased  Point = "released"  // kind 24 RELEASED durable, gate not reopened
+	PointAborted   Point = "aborted"   // kind 24 ABORTED durable, gate not reopened
+	PointRecovered Point = "recovered" // restart abort durable, pins not reinstalled
+)
+
+// AllPoints are the barrier step boundaries (PointRecovered is Open's own).
+var AllPoints = []Point{PointRequested, PointGated, PointCaptured, PointCut, PointPinned, PointAck, PointReleased, PointAborted}
+
+// ErrCrash is returned when Config.Crash simulated a crash at a point. The
+// effect named by the point is done (durable when it is a record); the
+// machine must be discarded.
+var ErrCrash = errors.New("barrier: simulated crash")
+
+// Config wires one Machine. Authority is the installed authority, Creator
+// this A (it must be Authority.Sequencer), Holder the hold tool identity the
+// approved plan names. Now is A's monotonic clock. Conflict, when set,
+// reports a transition, loss, emergency, membership change or trim lease
+// holding the closure. Crash is the simulator hook.
+type Config struct {
+	Authority record.NormalAuthority
+	Creator   record.Launch
+	Holder    string
+	Gate      Gate
+	Capture   Capturer
+	Pins      Pinner
+	Now       func() time.Duration
+	Conflict  func() error
+	Crash     func(Point) bool
+}
+
+type ackKey struct {
+	node    record.UUID
+	dataset string
+}
+
+type ackState struct {
+	ref    record.NormalRef
+	digest [32]byte
+}
+
+// setState is everything the log says about one set, plus its last step.
+type setState struct {
+	requested snapshot.Barrier
+	last      record.NormalRef
+	terminal  *snapshot.Barrier
+	cut       *snapshot.Barrier
+	cutRef    *record.NormalRef
+	acks      map[ackKey]ackState
+	release   *snapshot.BackupRelease
+	replace   *record.NormalRef
+	step      int
+}
+
+// active is the RAM state of the one running barrier.
+type active struct {
+	set     record.UUID
+	st      *setState
+	allow   admin.SnapshotAllowlist
+	entries map[ackKey]admin.SnapshotAllowlistEntry
+	start   time.Duration
+	gated   bool
+}
+
+// Machine is the barrier machine of one closure on its sequencer. It is not
+// safe for concurrent use.
+type Machine struct {
+	cfg      Config
+	log      *Log
+	authHash record.Hash
+	sets     map[record.UUID]*setState
+	active   *active
+}
+
+// Open replays the log, ends every set that has no terminal record with
+// ABORTED(restart) and reinstalls every set's pins. It never gates or
+// captures.
+func Open(ctx context.Context, log *Log, cfg Config) (*Machine, error) {
+	h, err := record.NormalAuthorityHash(cfg.Authority)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Creator != cfg.Authority.Sequencer || cfg.Creator.Node != log.stream.Origin || cfg.Gate == nil ||
+		cfg.Capture == nil || cfg.Pins == nil || cfg.Now == nil || cfg.Holder == "" {
+		return nil, errors.New("barrier: incomplete config, or this node is not the sequencer of its log")
+	}
+	m := &Machine{cfg: cfg, log: log, authHash: h, sets: map[record.UUID]*setState{}}
+	for _, e := range log.Entries() {
+		if err := m.replay(e); err != nil {
+			return nil, fmt.Errorf("barrier: replay entry %d: %w", e.Ref.Sequence, err)
+		}
+	}
+	if err := m.recover(ctx); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *Machine) sortedSets() []record.UUID {
+	out := make([]record.UUID, 0, len(m.sets))
+	for s := range m.sets {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return string(out[i][:]) < string(out[j][:]) })
+	return out
+}
+
+func (m *Machine) recover(ctx context.Context) error {
+	for _, set := range m.sortedSets() {
+		st := m.sets[set]
+		if st.terminal != nil {
+			continue
+		}
+		if _, err := m.write(ctx, st, snapshot.PhaseAborted, func(b *snapshot.Barrier) { b.Reason = snapshot.ReasonRestart }); err != nil {
+			return err
+		}
+		if m.crash(PointRecovered) {
+			return ErrCrash
+		}
+	}
+	for _, set := range m.sortedSets() {
+		if err := m.installPins(set); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Machine) installPins(set record.UUID) error {
+	st := m.sets[set]
+	return m.cfg.Pins.SetPins(set, snapshot.Pins(st.cut, st.release))
+}
+
+func (m *Machine) crash(p Point) bool { return m.cfg.Crash != nil && m.cfg.Crash(p) }
+
+// pinnedSets counts the terminal sets that still hold pins.
+func (m *Machine) pinnedSets() int {
+	n := 0
+	for _, st := range m.sets {
+		if st.terminal != nil && len(snapshot.Pins(st.cut, st.release)) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// write appends the set's next kind 24 record and applies it.
+func (m *Machine) write(ctx context.Context, st *setState, phase snapshot.Phase, fill func(*snapshot.Barrier)) (record.NormalRef, error) {
+	b := st.requested
+	b.Phase = phase
+	b.Previous = ptrTo(st.last)
+	if fill != nil {
+		fill(&b)
+	}
+	return m.append(ctx, b)
+}
+
+func (m *Machine) append(ctx context.Context, b snapshot.Barrier) (record.NormalRef, error) {
+	body, err := snapshot.EncodeBarrier(b)
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	ref, err := m.log.Append(ctx, m.cfg.Creator, snapshot.BarrierKind, body)
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	return ref, m.applyBarrier(ref, b)
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+// MemPins is an in-memory Pinner: the RAM pin table a restart loses.
+type MemPins struct {
+	sets map[record.UUID][]retention.Pin
+}
+
+// SetPins replaces the set's pins.
+func (p *MemPins) SetPins(set record.UUID, pins []retention.Pin) error {
+	if p.sets == nil {
+		p.sets = map[record.UUID][]retention.Pin{}
+	}
+	if len(pins) == 0 {
+		delete(p.sets, set)
+		return nil
+	}
+	p.sets[set] = slices.Clone(pins)
+	return nil
+}
+
+// Pins returns every held pin, ordered by holder then position.
+func (p *MemPins) Pins() []retention.Pin {
+	var out []retention.Pin
+	for _, ps := range p.sets {
+		out = append(out, ps...)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].ID != out[j].ID {
+			return out[i].ID < out[j].ID
+		}
+		return string(out[i].Stream.Origin[:]) < string(out[j].Stream.Origin[:])
+	})
+	return out
+}
