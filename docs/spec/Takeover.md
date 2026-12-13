@@ -1058,8 +1058,8 @@ changes the replication factor, the etcd voter set or the preferred owner, and
 neither is ever started automatically. A fourth storage node adds no etcd
 voter ([Cluster and ownership](../Cluster-and-ownership.md#cluster-size-and-replica-placement)).
 Nothing rebalances replica sets on admission, on demand or on a timer;
-preferred-owner demand ([D9/D10](Preferred-owner.md), "An outside-R host W"
-paragraph) never starts a move, and a move never chooses an owner.
+preferred-owner demand ([Preferred owner](Preferred-owner.md), the "An
+outside-R host W" paragraph) never starts a move, and a move never chooses an owner.
 
 **Step 1: admission into S, with no serving rights.** D is first registered
 `pending` (registry identity, exact replication addresses, pinned incarnation;
@@ -1085,42 +1085,66 @@ hash and registry revision. It is refused unless all of these hold:
   own transition. So A and B stay in R of every member, and the closure keeps
   a valid common pair throughout.
 - |R'(V)| = |R(V)|: a move replaces, it never adds a replica.
-- No other transition holds or waits on the closure reservation.
+- No other controller attempt is live for the closure.
 
-**G3 resolved (one volume versus every closure member).** The serialization
-unit is the whole closure: the move takes the [RC10 closure
-reservation](Coordination.md#closure-reservation-rc02-addendum) for every
-member, so it races with promotion, partner replacement, admission and
-handoff on one key set. The change it installs is one volume: only R(V)
-changes. D thereby becomes a replica of V and nothing else. The eligibility
-rule of [Choosing the prospective pair](#choosing-the-prospective-pair-a-b)
-is unchanged: D becomes eligible as A' or B' only once it is in R of every
+**G10 resolved (the task text's G3: one volume versus every closure
+member).** Options considered:
+
+1. **One transition moves V's replica for every closure member at once.**
+   Rejected: one pause and one pinned catch-up image would cover every
+   member, one failed member aborts all of them, and nr3 asks for one replica
+   of one volume.
+2. **Reserve only V.** Rejected: a volume that ever had a closure reservation
+   changes only through closure transitions, closures never split implicitly
+   ([Coordination](Coordination.md#closure-reservation-rc02-addendum)), and
+   a V-only attempt would race with a promotion of the same closure on a
+   different key set.
+3. **Chosen: reserve the whole closure, change one volume's R.** The move
+   takes the RC10 closure reservation for every member, so it serializes with
+   promotion, admission and handoff on one key set. Only R(V) changes, so D
+   becomes a replica of V and nothing else.
+
+The eligibility rule of
+[Choosing the prospective pair](#choosing-the-prospective-pair-a-b) is
+unchanged: D becomes eligible as A' or B' only once it is in R of every
 closure member, which takes one move per member, each its own transition. The
-in-between states (D in R(V1) but not in R(V2)) are safe because A and B
-stay in every R. A closure that grows during the attempt invalidates the
-reservation (`DISCOVERED` rule) and the attempt is abandoned.
+in-between states (D in R(V1) but not in R(V2)) are safe because A and B stay
+in every R. A closure that grows during the attempt invalidates the
+reservation (`D5`) and the attempt ends.
 
-**G2 resolved (what "old and new group majorities" means).** The v1 appendix
-asked for a joint transition "with old and new group majorities". All-origin
-protection is not a placement count ([All-origin recovery unit and
-evidence](#all-origin-recovery-unit-and-evidence)), so no majority of R or S
-is ever counted. The joint rule is a conjunction of *all* required holders of
-both configurations at the install boundary b (the last published slot when A
-pauses):
+**G9 resolved (the task text's G2: what "old and new group majorities"
+means).** The v1 appendix asked for a joint transition "with old and new group
+majorities". Options considered:
+
+1. **A majority of R' (two of three) durably holds each slot.** Rejected:
+   all-origin protection is not a placement count
+   ([All-origin recovery unit and evidence](#all-origin-recovery-unit-and-evidence)).
+   A remote slot is protected by W durable plus A RAM; two replicas can both
+   lack W's only durable fragment, which is the counterexample of the dz3 model's `AllOriginNegativeMajority`
+   configuration ([results](../../spec/tla/AllOrigin-results.md)).
+2. **A majority of S'.** Rejected for the same reason, and an empty D would
+   count toward it.
+3. **Every member of old R and new R durably holds the whole cut.** Rejected:
+   it would require an offline or lagging replica X to catch up before it may
+   leave, and it still says nothing about outside-origin sources.
+4. **Chosen: a conjunction of all required holders of both
+   configurations** at the install boundary b (the last published slot when A
+   quiesces). No majority of R or S is ever counted.
+
+The conjunction:
 
 1. **Old configuration.** Every slot through b is protected under the old
    authority exactly as before: remote W durable plus A RAM, owner-origin A
    durable plus B RAM. X keeps every replica obligation (delivery cursor,
-   offline-replica and retention pins) until the new configuration is
-   installed.
+   offline-replica and retention pins) until the new authority is activated.
 2. **New configuration.** D holds a verified current-incarnation durable
    receipt for the catch-up image through b (readiness, below). D's receipt
    adds a holder; it never replaces an origin's durable source or B's RAM.
 3. **S and the grant frontier.** S' ⊇ S. The issued-grant frontier is the old
-   authority's and is closed by A's install pause: no grant is issued under
-   the new authority until every old slot through b is published or resolved
-   by the ordinary slot rules. A placement move never closes an origin, so it
-   never needs sealed origin reports.
+   authority's and is closed by A's quiesce: no grant is issued under the new
+   authority until every old slot through b is published or resolved by the
+   ordinary slot rules. A placement move never closes an origin, so it never
+   needs sealed origin reports.
 4. **Outside-origin obligations.** Every origin stream that the selected cut
    references stays bound with its source coverage, pins and unresolved
    results in the new manifest, including streams of origins outside R and of
@@ -1128,73 +1152,118 @@ pauses):
    durable fragments are untouched. This keeps the obligations of
    [Cluster and ownership](../Cluster-and-ownership.md#cluster-size-and-replica-placement).
 
-**G11 resolved (authoritative surface for R).** R is authoritative only in the
-installed normal3 authority (`NormalVolume.Replicas`). The coordination
-allocation (policy format 2 and the placement record, EM20) authorizes the
-attempt; it never installs R. Static config v2 lists registry admission
-(identity, addresses, `pending`/`admitted`/`removed`), never R. Static config
-v1 and policy format 1 cannot express a fourth replica: a node loaded from
-them refuses admit and placement plans.
+**G11 resolved (authoritative surface for R).** Options considered:
+
+1. **Static config.** Rejected: it is node-local and loaded at start, so the
+   nodes of one closure cannot switch it at one point, and a stale file would
+   name a stale R.
+2. **Coordination policy.** Rejected: etcd is a pointer, never authority
+   ([Owner and authority discovery](#owner-and-authority-discovery-g-06)),
+   and a stale read must never install R.
+3. **Chosen: the installed normal3 authority** (`NormalVolume.Replicas`). The
+   etcd activation only selects *which* authority is activated (`I4`); the
+   coordination allocation (policy format 2 and the placement record, EM20)
+   authorizes the attempt and never installs R. Static config v2 lists registry
+   admission (identity, addresses, `pending`/`admitted`/`removed`), never R.
+   Static config v1 and policy format 1 cannot express a fourth replica: a
+   node loaded from them refuses admit and placement plans.
 
 **Catch-up image.** D receives (a) a verified [ordered closure
-checkpoint](Checkpoints.md#ordered-closure-checkpoint) (HFSNOBJ kind 2) at a selected cut c0, carrying
-V's projection and the closure dependency evidence V references (transaction
-decisions, claims, foreign homes, unresolved results, pins, and every origin
-stream outside R with a covering cut, rule E6), and (b) the selected suffix of
-V through b, via the R16 sender into the R15 receiver's private staging
-(RC21). The checkpoint and its suffix base are pinned at their source for the
-attempt, so retention cannot trim past c0 (RC20). Readiness is: D's durable
-receipt, from its current incarnation, covering the checkpoint and the suffix
-through b; replay verification against the selected cut hashes; and the
-capacity reserve. A new D incarnation voids readiness until re-verified.
+checkpoint](Checkpoints.md#ordered-closure-checkpoint) (HFSNOBJ kind 2) at a
+selected cut c0, carrying V's projection and the closure dependency evidence V
+references (transaction decisions, claims, foreign homes, unresolved results,
+pins, and every origin stream outside R with a covering cut, rule E6), and (b)
+the selected suffix of V through b, via the R16 sender into the R15 receiver's
+private staging (RC21). The checkpoint and its suffix base are pinned at their
+source for the attempt, so retention cannot trim past c0 (RC20). Readiness is:
+D's durable receipt, from its current incarnation, covering the checkpoint and
+the suffix through b; replay verification against the selected cut hashes; and
+the capacity reserve. A new D incarnation voids readiness until re-verified.
 
-**Fenced switch.** The switch is a cooperative closure transition, phases as in
-the [state machine](#all-origin-transition-state-machine):
+**Commit point.** Options considered:
 
-| Phase | Placement profile (and admit profile) |
+1. **A's local persist of the new authority.** Rejected: activation is the
+   controller's etcd transaction `I4`
+   ([step list](#transition-step-list-r10),
+   [Coordination](Coordination.md#closure-reservation-rc02-addendum)), and
+   the crash controller's `D2` and the RC10 supersession rule read etcd's
+   activation. A second, local commit point would let A and etcd disagree.
+2. **Completion of `I3` at every member of S'.** Rejected for the same reason:
+   installed is not activated, and `I3` has no single atomic point.
+3. **Chosen: the `I4` activation transaction.** Its unknown outcome is
+   reconciled by a linearizable read of `activations/<volume>`, as for every
+   trigger. An authority installed by `I3` but not activated grants no right:
+   the installed authority is only the one etcd's activation names
+   ([G-06](#owner-and-authority-discovery-g-06)).
+
+**Step order.** The placement and admit profiles use the existing step IDs
+of the [step list](#transition-step-list-r10); their step sets and codes go
+with the new `Trigger` values (below).
+
+| Step | Placement profile (admit profile where it differs) |
 | --- | --- |
-| `DISCOVERED` | Check the plan preconditions and reserve the closure. Grants continue. |
-| `CLOSING` | Nothing closes: no origin, partner or cache domain loses a right. X keeps its replica role. |
-| `SURVEYING` | A's continuously retained sealed ledger is the only report needed, as in partner replacement. If A's or B's continuity is lost, abandon and use the crash path. |
-| `SELECTING` | No slot is reselected. Record c0 and pin the checkpoint. |
-| `MATERIALIZING` | Catch D up to c0, then follow the suffix. Admit profile: nothing. |
-| `INSTALLING` | A pauses grants of all origins and fixes b once every old slot is published (an outside-origin head slot is resolved exactly as in the partner replacement `INSTALLING` row). D's receipt through b completes readiness. A then durably persists the activation authorization of the new authority (R'(V) = R(V) − X + D; admit profile: S' = S ∪ {D}) at a higher epoch: that persist is the **commit point**. A installs it at every member of S', resumes, and delivers later slots to D as a replica. |
-| `SERVING` | D is a replica of V. X's replica-role frames and receipts are refused by authority mismatch and authz incarnation checks, which is the fence; no VM stop is needed because X is neither A nor B and serves no replica reads. X releases V's replica bytes only by protected release (`8r3`), never before the commit point. |
+| `D1`, `D2`, `D5` | Check the plan preconditions, reserve the closure with the new trigger, recheck. No gate (`D3`) and no RAM flush (`D4`): grants continue. |
+| (none of `C1`–`C4`, `S1`–`S5`, `L1`, `L2`, `M1`–`M4`) | Nothing closes, no origin report is needed, no slot is reselected and A and B stay. If A's or B's continuity is lost, the attempt ends and the crash path runs. |
+| catch-up (new step, EM20/EM21) | Record c0, pin the checkpoint, catch D up to c0 and follow the suffix. Admit profile: nothing. |
+| `I6` | A quiesces grants of all origins and reports its issued frontier and head slot. |
+| `I7` | An unpublished outside-origin head slot is resolved exactly as in the partner replacement `INSTALLING` row; b is fixed once every old slot is published. |
+| readiness (new step) | D's receipt through b. Admit profile: nothing. |
+| `I8` | Instances A, B and D: persist the attempt's `TransitionPromise` (RC01). The first persisted promise is the point of no return (below). |
+| `I1` | Build the successor authority: R'(V) = R(V) − X + D, or S' = S ∪ {D}, with the epochs and terms reserved in `D2`. |
+| `I2` | A and B append the transition manifest (kind 18), binding b. |
+| `I3` | Every node in S' installs the authority, promise and expected incarnations. A node of S' that does not answer makes the attempt `WAITING(install:<node>)` with A still quiesced; no timeout skips it. |
+| `I4` | **Commit point:** the etcd activation transaction for every member, `Sequencer` = A unchanged. |
+| `I5` | No new frontend domain: re-verify only. |
+| `V1` | A opens grants for the new manifest and delivers later slots to D as a replica. |
 
-**Crash points of the move and their safe outcome.** Before the commit point
-the old configuration is the only installed one; after it, the new one is.
-There is never a moment with two valid configurations, because only A's
-persisted activation authorization makes the new authority effective, and its
-epoch exceeds the old.
+**Fence of X.** After `I4`, X's replica-role frames and receipts are refused
+by authority mismatch and the role check of the new authority, which is the
+fence. X keeps its incarnation, because it is still an origin. No VM stop is
+needed: X is neither A nor B and its replica copy never serves a read. X
+releases V's replica bytes only by protected release (`8r3`), never before
+`I4`.
+
+**Crash points of the move and their safe outcome.** Before `I4` commits, the
+activated configuration is the old one; after it, the new one. There is never
+a moment with two activated configurations, because the activation is one
+etcd transaction whose epoch exceeds the old. A controller crash at any step
+resumes by the failpoint table of the [step list](#transition-step-list-r10):
+query actual state, never assume rollback.
 
 | Crash point | Safe outcome |
 | --- | --- |
-| Before the reservation | Nothing happened. |
-| After the reservation, before catch-up | The attempt resumes or is abandoned; abandonment releases the reservation and the pin. Old configuration. |
+| Before `D2` commits | Nothing happened. |
+| After `D2`, before `I6` (catch-up, readiness): the attempt is ended | The attempt ends with a terminal controller record. Its reservation stays until a later attempt supersedes it by the RC10 rule; the activated authority never changed, so serving continues. The pin is released. Old configuration. |
 | During catch-up: D crashes | D's staging is private; resume from its durable receipt or restart catch-up in D's new incarnation. Old configuration; D has no role. |
 | During catch-up: sender or source crashes | Resume from the pinned checkpoint; a lost pin source means restart from a new c0. Old configuration. |
-| During catch-up: A or B crashes | The move is abandoned and the ordinary crash path runs on the old configuration: R(V) still holds X, D is not eligible, D's staging is never a recovery source. |
-| After readiness, before the pause | Old configuration. A D restart voids readiness. |
-| During the pause, before the commit point (A crashes, D crashes, or partial installs at other members) | Old configuration. A participant that persisted the new authority but never saw it activated holds no right under it; the crash path supersedes the allocation with its own higher one and chooses A'/B' from the old R. The issued-grant frontier is unchanged by the pause. |
-| After the commit point, before every member has installed | New configuration. Members that missed the install learn it on resume; their old-authority frames are refused. If A crashes, crash recovery takes the new authority as predecessor: D is a replica with a durable copy through b, X is still in S with its bytes pinned. |
-| After the commit point, before X's release | New configuration. X's pins hold its copy until protected release. |
+| During catch-up: A or B crashes | The attempt ends and the crash path supersedes it: its predecessor is the activated old authority, so R(V) still holds X, D is not eligible and D's staging is never a recovery source. |
+| After `I6`, before the first `I8` persist | The attempt may still end: A reopens grants under the old authority, which nothing has superseded. Old configuration. |
+| After the first `I8` persist, before `I4` commits (A, B or D crashes; `I3` done at some nodes) | Point of no return: the attempt only rolls forward to `I4` or is superseded by a crash or partner attempt with a higher promise. A stays quiesced meanwhile, an availability cost, not a safety one. A superseding attempt reads the old activation, so its predecessor is the old authority and A'/B' come from the old R; an authority installed by `I3` but never activated holds no right. The issued-grant frontier is unchanged by the quiesce. |
+| `I4` outcome unknown | A linearizable read of `activations/<volume>` decides: naming this attempt means new configuration, otherwise old. |
+| After `I4`, before `V1` (A not yet told) | New configuration. `V1` is resent; if A crashed, crash recovery reads the new activation as predecessor: D is in R'(V) with a durable copy through b, X is still in S with its bytes pinned. |
+| After `I4`, before X's release | New configuration. X's pins hold its copy until protected release. |
 
-The same table holds for the admit profile with "catch-up" empty: before the
-commit point D is pending and holds nothing; after it D is in S.
+The same table holds for the admit profile with no catch-up or readiness step:
+before `I4` D holds nothing beyond its pending registration and a promise
+floor; after it D is in S.
 
-**F05 races.** All serialize on the closure reservation: one transition per
-closure. A crash path (`SEQUENCER`, `COLD`) or a `PARTNER` trigger takes
-priority over a placement or admit attempt: the placement attempt is abandoned
-before its commit point and its preconditions are rechecked afterwards
-against the new installed authority. A plan naming D before D is in S, naming
-X equal to A or B, naming a volume whose R changed, or arriving while another
-attempt holds the reservation is refused, never queued into a merged
+**F05 races.** At most one live controller attempt per closure. A crash path
+(`SEQUENCER`, `COLD`) or a `PARTNER` attempt takes priority over a placement or
+admit attempt: before the first `I8` persist the placement attempt ends; after
+it the other attempt supersedes it with a higher promise. Preconditions are
+then rechecked against the newly activated authority. A plan naming D before
+D is in S, naming X equal to A or B, naming a volume whose R changed, or
+arriving while another attempt is live is refused, never merged into one
 transition. A kz3 handoff to D is refused until D is in R of every member.
 
+**Trigger values.** The RC10 attempt record's `Trigger` (today 1 sequencer,
+2 partner, 3 cold) gains two values, `PLACEMENT` and `ADMIT`, in EM20, together
+with their step sets and the codes of the catch-up and readiness steps. Like
+every trigger except `PARTNER`, both take the closure reservation.
+
 Not covered here: changing the replication factor, removing a node from S,
-moving A or B directly, emergency-mode moves (refused while an emergency
-policy or `loss_hold` names a member), and the step codes of the new
-`PLACEMENT` and `ADMIT` triggers (EM20/EM21).
+moving A or B directly, and emergency-mode moves (refused while an emergency
+policy or `loss_hold` names a member).
 
 ### Returning former A or B
 
