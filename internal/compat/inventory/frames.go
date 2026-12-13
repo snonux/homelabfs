@@ -24,9 +24,10 @@ const (
 )
 
 // privateMagics are the normal3 private markers below origin-v3 (S7:
-// Checkpoints l.311-315, l.522-528; seal, exclusion and promise files).
+// Checkpoints l.311-315, l.522-528; seal, exclusion, origin anchor
+// a<index>.anchor and promise files).
 var privateMagics = map[string]bool{
-	"HFSNSEAL": true, "HFSNEXA\x00": true, "HFSNRCLM": true, "HFSNSTGI": true,
+	"HFSNSEAL": true, "HFSNEXA\x00": true, "HFSNANCH": true, "HFSNRCLM": true, "HFSNSTGI": true,
 	"HFSNSTGD": true, "HFSNROOT": true, "HFSNPRM\x00": true, "HFSNPRC\x00": true,
 }
 
@@ -223,22 +224,19 @@ func classifySegmentFile(root fs.FS, p string, rel []string, r Reader) (Finding,
 // first eight bytes select a frame file or a private marker.
 func classifyOriginFile(root fs.FS, p string, rel []string, r Reader) (Finding, error) {
 	f := Finding{Path: p, Surface: SurfaceNormal3Origin}
-	head, err := readHead(root, p, 8)
+	head, err := readHead(root, p, 10)
 	if err != nil {
 		return f, err
 	}
 	switch {
-	case len(head) == 8 && string(head) == normalMagic:
+	case len(rel) > 0 && rel[0] == "torn-evidence":
+		classifyTornEvidence(&f, head, r.Caps)
+	case len(head) >= 8 && string(head[:8]) == normalMagic:
 		if err := classifyFrameFile(root, &f, compat.FamilyNormal, r.Caps); err != nil {
 			return f, err
 		}
-	case len(head) == 8 && privateMagics[string(head)]:
-		f.Surface, f.Family = SurfaceNormal3Private, compat.FamilyNormal
-		if !r.Caps.Has(Normal3) {
-			unsupported(&f, fmt.Sprintf("normal3 private marker %q needs a normal3 reader", bytes.TrimRight(head, "\x00")))
-			return f, nil
-		}
-		f.Outcome, f.Detail = compat.OutcomeSupported, fmt.Sprintf("normal3 private marker %q; its owner validates the version", bytes.TrimRight(head, "\x00"))
+	case len(head) >= 8 && privateMagics[string(head[:8])]:
+		classifyPrivate(&f, head[:8], r.Caps)
 		return f, nil
 	default:
 		corrupt(&f, "unknown file under origin-v3")
@@ -253,6 +251,42 @@ func classifyOriginFile(root fs.FS, p string, rel []string, r Reader) (Finding, 
 		pathIdentity(&f, rel[1], r.Volume, "volume")
 	}
 	return f, nil
+}
+
+func classifyPrivate(f *Finding, magic []byte, caps Capabilities) {
+	f.Surface, f.Family = SurfaceNormal3Private, compat.FamilyNormal
+	name := bytes.TrimRight(magic, "\x00")
+	if !caps.Has(Normal3) {
+		unsupported(f, fmt.Sprintf("normal3 private marker %q needs a normal3 reader", name))
+		return
+	}
+	f.Outcome, f.Detail = compat.OutcomeSupported, fmt.Sprintf("normal3 private marker %q; its owner validates the version", name)
+}
+
+// classifyTornEvidence classifies a file below origin-v3/torn-evidence: the
+// s<seq>.<sha>.partial that segment recovery renames out of a stream and
+// keeps (segment.TornEvidencePath). It is torn by definition, so only its
+// leading bytes are checked: a prefix of the HFSNREC magic and, when present,
+// major 3. The torn tail itself is allowed and never decoded.
+func classifyTornEvidence(f *Finding, head []byte, caps Capabilities) {
+	f.Surface = SurfaceNormal3Evidence
+	n := min(len(head), len(normalMagic))
+	if n == 0 || string(head[:n]) != normalMagic[:n] {
+		corrupt(f, "torn evidence without an HFSNREC prefix")
+		return
+	}
+	f.Family = compat.FamilyNormal
+	if !caps.Has(Normal3) {
+		unsupported(f, "normal3 torn evidence needs a normal3 reader")
+		return
+	}
+	if len(head) >= 10 {
+		if f.Major = binary.BigEndian.Uint16(head[8:]); f.Major != record.NormalMajor {
+			unsupported(f, fmt.Sprintf("torn evidence of HFSNREC major %d", f.Major))
+			return
+		}
+	}
+	f.Outcome, f.Detail = compat.OutcomeSupported, "preserved torn evidence; magic and major checked, torn tail allowed"
 }
 
 // readHead reads at most n leading bytes of one file.

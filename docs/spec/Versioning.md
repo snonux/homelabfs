@@ -267,21 +267,38 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    nor a regular file is `CORRUPT` and never opened. It reports only version
    markers; payloads, staging files and unknown names outside the journal
    paths are not markers and are not reported. A root with no marker is not
-   `SUPPORTED` (nothing can open). Reads are bounded (4 KiB for store markers,
-   CURRENT and control bindings, 16 MiB for catalogs and storage manifests,
-   one frame of at most `record.MaxFrame` at a time, a segment of at most
-   `record.MaxSegment`).
+   `SUPPORTED` (nothing can open). Reads are bounded: 4 KiB for store
+   markers, CURRENT and control bindings; 16 MiB for catalogs and storage
+   manifests; 4 MiB for `manifest.hfs`; 2 MiB for checkpoint-root
+   `manifest-<uuid>.json`; 10 leading bytes for a file below `origin-v3/`
+   before it is dispatched; one frame of at most `record.MaxFrame` at a time;
+   a segment of at most `record.MaxSegment`. A larger marker is `CORRUPT`.
+   It is a version gate, not the full reader: JSON CURRENT pointers are
+   checked by magic and major only (a minor field and the target's identity,
+   length and hash stay with `storage.ReadCurrent` and `internal/checkpoint`),
+   and a storage manifest by magic, version and volume.
 2. **Path selects the family; one family per file.** A file below
    `segments/` is a v1 segment (S2), below `segments/v2/` an E2 segment (S8),
    below `origin-v3/` a normal3 frame file or private marker (S6, S7). Every
    frame in the file must be of the path's family; a frame of another known
    family is `CORRUPT` (Emergency-format l.130: one version per segment). The
    scan stops at the first refused frame and reads nothing after it
-   (Journal-format l.143–148). A torn final frame is `CORRUPT`, as the
-   outcomes table says: the inventory is a version gate and segment recovery
-   owns torn tails, so EW2 runs it after segment recovery has repaired an
-   unsealed tail. *Options:* (i) chosen; (ii) report a torn tail as
-   `SUPPORTED` with a flag (a fifth state the outcomes table does not have).
+   (Journal-format l.143–148). A torn final frame inside a stream file is
+   `CORRUPT`, as the outcomes table says: segment recovery owns torn tails,
+   so EW2 runs the inventory after segment recovery. That recovery moves an
+   origin tail into `origin-v3/torn-evidence/…/s<seq>.<sha>.partial`
+   (`segment.TornEvidencePath`) and keeps it, so a file below
+   `torn-evidence/` is preserved evidence, torn by definition: it is checked
+   only by its leading bytes (a prefix of the `HFSNREC` magic and, when ten
+   bytes are present, major 3) and its path identity, never decoded, and is
+   `SUPPORTED` for a normal3 reader (surface `S6-torn` in the report). An
+   empty file or another magic there is `CORRUPT`, another major
+   `UNSUPPORTED_VERSION`. Files below `origin-v3/divergent-evidence/` are
+   complete frames renamed unchanged by the divergent-suffix quarantine and
+   are classified as frame files. *Options:* (i) chosen; (ii) report a torn
+   tail as `SUPPORTED` with a flag (a fifth state the outcomes table does not
+   have); (iii) skip the evidence trees (an unread file would then never be
+   classified, which rule 1 of the surface table forbids).
 3. **Capability-gated dispatch.** Each frame or object goes only to the
    strict decoder of the family its magic and major select, and only when the
    reader has that capability: `HFSJREC` 1.0 to `record.Decode`, `HFSNREC`
@@ -296,7 +313,9 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    flags, lengths, CRC32C); any other 2.x minor is `UNSUPPORTED_VERSION`.
    `HFS2OBJ` 2.0 goes through `emergency.DecodeObject`, 2.1 through the same
    envelope checks; `manifest.hfs` must be kind 10; an `HFS2PTR` CURRENT goes
-   through `emergency.DecodePointer` with target kind 19 (l.874–881). A store
+   through `emergency.DecodePointer` with target kind 19 (l.874–881), except
+   one below a `control/` path component, which is the host control pointer
+   and must name kind 4 (l.881). A store
    marker or catalog with major/minor 2/0 (l.866–873) is `SUPPORTED` only for
    an E2 reader; 2.1 and every other version are `UNSUPPORTED_VERSION`. A
    storage `manifest.json` has no E2 form (l.874). EM05 replaces the envelope
@@ -308,7 +327,9 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    zero configured identity is not compared. The data and journal markers of
    one store must agree on version and identity (Backing-store l.176); when
    both are `SUPPORTED` but disagree, the journal marker is `CORRUPT`.
-6. **Private normal3 markers by magic.** `HFSNSEAL`, `HFSNEXA`, `HFSNRCLM`,
+6. **Private normal3 markers by magic.** `HFSNSEAL`, `HFSNEXA`, `HFSNANCH`
+   (the origin anchor `a<index>.anchor` written by OriginSource resync and
+   retention trim), `HFSNRCLM`,
    `HFSNSTGI`, `HFSNSTGD`, `HFSNROOT`, `HFSNPRM` and `HFSNPRC` below
    `origin-v3/` are classified by magic only: `SUPPORTED` for a normal3
    reader, `UNSUPPORTED_VERSION` otherwise. Their owners (retention, receiver,

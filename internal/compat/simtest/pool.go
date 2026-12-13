@@ -54,18 +54,27 @@ func LoadGoldens(journalDir string) (Goldens, error) {
 	}{{&g.V1Frames, v1Golden}, {&g.Normal3Frames, normal3Golden}, {&g.E2Frames, e2FrameGolden},
 		{&g.E2Objects, e2ObjectGolden}, {&g.Normal3Object, normal3ObjectGolden}} {
 		for _, n := range set.names {
-			raw, err := os.ReadFile(filepath.Join(journalDir, filepath.FromSlash(n)))
+			b, err := ReadHex(filepath.Join(journalDir, filepath.FromSlash(n)))
 			if err != nil {
 				return g, err
-			}
-			b, err := hex.DecodeString(strings.TrimSpace(string(raw)))
-			if err != nil {
-				return g, fmt.Errorf("%s: %w", n, err)
 			}
 			*set.dst = append(*set.dst, b)
 		}
 	}
 	return g, nil
+}
+
+// ReadHex reads one lowercase-hex fixture file.
+func ReadHex(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	b, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return b, nil
 }
 
 // Identity names the cluster, node and volume one store belongs to.
@@ -125,7 +134,8 @@ func WriteV1Unit(dir string, id Identity, g Goldens) error {
 }
 
 func v1SegmentPath(id Identity) string {
-	return fmt.Sprintf("journal/segments/%s/%s/%s/e%020d/owner/%020d.seg", id.Volume, id.Root, id.Node, 1, 1)
+	// A closed segment is named <first>-<last>.hfj (segment/recovery.go).
+	return fmt.Sprintf("journal/segments/%s/%s/%s/e%020d/owner/%020d-%020d.hfj", id.Volume, id.Root, id.Node, 1, 1, 3)
 }
 
 // OriginDir is the normal3 origin-v3 stream directory of id below journal/.
@@ -165,7 +175,7 @@ func WriteE2Unit(dir string, id Identity, g Goldens) error {
 		"data/checkpoints/" + id.Root.String() + "/manifest.hfs": manifest,
 		"data/CURRENT":         ptr,
 		"control/cluster.json": ClusterBinding(id),
-		fmt.Sprintf("journal/segments/v2/%s/%s/%s/e%020d/owner/%020d.seg", id.Volume, id.Root, id.Node, 1, 1): concat(g.E2Frames),
+		fmt.Sprintf("journal/segments/v2/%s/%s/%s/e%020d/owner/%020d-%020d.hfj", id.Volume, id.Root, id.Node, 1, 1, 5): concat(g.E2Frames),
 	}
 	return writeFiles(dir, files)
 }

@@ -51,15 +51,18 @@ const (
 	SurfaceV1Segment      = "S2"
 	SurfaceNormal3Origin  = "S6"
 	SurfaceNormal3Private = "S7"
-	SurfaceE2Segment      = "S8"
-	SurfaceStoreMarker    = "S14"
-	SurfaceCatalog        = "S16"
-	SurfaceStorageManif   = "S17"
-	SurfaceStorageCurrent = "S18"
-	SurfaceCheckpointRoot = "S19"
-	SurfaceE2Checkpoint   = "S20"
-	SurfaceControlBinding = "S27"
-	SurfaceUnexpected     = "-"
+	// SurfaceNormal3Evidence is torn evidence below origin-v3/torn-evidence:
+	// part of S6, preserved bytes checked by magic and major only.
+	SurfaceNormal3Evidence = "S6-torn"
+	SurfaceE2Segment       = "S8"
+	SurfaceStoreMarker     = "S14"
+	SurfaceCatalog         = "S16"
+	SurfaceStorageManif    = "S17"
+	SurfaceStorageCurrent  = "S18"
+	SurfaceCheckpointRoot  = "S19"
+	SurfaceE2Checkpoint    = "S20"
+	SurfaceControlBinding  = "S27"
+	SurfaceUnexpected      = "-"
 )
 
 // Finding classifies one file. Family 0 means the bytes named no known

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/compat"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -187,11 +189,17 @@ func classifyCurrent(f *Finding, raw []byte, _ string, r Reader) {
 			unsupported(f, "HFS2PTR pointer needs an E2 reader")
 			return
 		}
-		if _, err := emergency.DecodePointer(raw, emergency.KindPublication); err != nil {
+		// The host control pointer (target kind 4, Emergency-format l.881)
+		// lives in the control tree; every other CURRENT names kind 19.
+		want := emergency.KindPublication
+		if slices.Contains(strings.Split(f.Path, "/"), "control") {
+			want = emergency.KindControl
+		}
+		if _, err := emergency.DecodePointer(raw, want); err != nil {
 			corrupt(f, err.Error())
 			return
 		}
-		f.Outcome, f.Detail = compat.OutcomeSupported, "HFS2PTR to kind 19"
+		f.Outcome, f.Detail = compat.OutcomeSupported, fmt.Sprintf("HFS2PTR to kind %d", want)
 		return
 	}
 	var probe map[string]json.RawMessage
