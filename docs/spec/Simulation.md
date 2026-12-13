@@ -1444,9 +1444,10 @@ what the paragraphs above ask, the runner does less. Each item below is
 ## Mixed-version scenario M03 (EM07)
 
 Status: scenario definition, task EM07 (`rr3` track of the emergency/membership
-split), 2026-12-13, pre-zq3. **Unimplemented**; EM09 implements it in
-`internal/compat/simtest` with the EM08 negotiation package and the EM09
-inventory. The version rules it checks are in [Versioning](Versioning.md).
+split), 2026-12-13, pre-zq3. **Implemented** by EM09 in
+`internal/compat/simtest` (`m03_test.go`, runs 1–7) with the EM08 negotiation
+package and the EM09 inventory; its shape decisions are
+[Versioning EM09 decision 7](Versioning.md#em09-implementation-decisions). The version rules it checks are in [Versioning](Versioning.md).
 This is simulator evidence only, not lab evidence for the M03
 [integration row](../Integration-tests.md#integration-test-matrix); EW2 owns
 the lab run.
