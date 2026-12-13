@@ -874,8 +874,9 @@ manifest with its coverage and pins.
    mid catch-up (resume, or restart in its new incarnation); the sender
    crashes (resume from the pin); A crashes during catch-up (the attempt ends;
    the crash path selects A'/B' from {B, C} with R(V) unchanged); D restarts
-   after readiness (readiness voided, re-verified); the attempt ends after
-   `I6` and before `I8` (A reopens grants under the old authority); A crashes
+   after readiness (readiness voided, re-verified); D is lost for good
+   after `I6` (A stays quiesced; a superseding re-install attempt with R and
+   S unchanged reopens grants only at its own `V1`); A crashes
    after `I8` and after `I3` at some nodes, before `I4` (old activation; the
    crash path supersedes and selects from the old R; the unactivated
    installed authority grants nothing); a node of S' does not answer `I3`
@@ -898,7 +899,10 @@ manifest with its coverage and pins.
 
 1. **Placement versus partner replacement.** B is lost during D's catch-up:
    the `PARTNER` attempt takes priority, the placement attempt ends before
-   `I8`, B' is C (from the old R), and D is never named.
+   `I6`, B' is C (from the old R), and D is never named. Variant: B is lost
+   after `I6`; the `PARTNER` attempt reserves above the placement
+   reservation, supersedes it, adopts A's `quiesce` gate and reopens grants
+   at its own `V1`.
    The old plan is then refused (stale authority hash); a fresh plan
    succeeds.
 2. **Placement versus promotion.** A crashes after `I8` and before `I4`: the

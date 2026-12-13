@@ -1205,16 +1205,31 @@ with the new `Trigger` values (below).
 | `D1`, `D2`, `D5` | Check the plan preconditions, reserve the closure with the new trigger, recheck. No gate (`D3`) and no RAM flush (`D4`): grants continue. |
 | (none of `C1`–`C4`, `S1`–`S5`, `L1`, `L2`, `M1`–`M4`) | Nothing closes, no origin report is needed, no slot is reselected and A and B stay. If A's or B's continuity is lost, the attempt ends and the crash path runs. |
 | catch-up (new step, EM20/EM21) | Record c0, pin the checkpoint, catch D up to c0 and follow the suffix. Admit profile: nothing. |
-| `I6` | A quiesces grants of all origins and reports its issued frontier and head slot. |
+| `I6` | A quiesces grants of all origins and reports its issued frontier and head slot. **Point of no return** (below). D has already followed the suffix close to A's head, so the quiesce covers only the last slots. |
 | `I7` | An unpublished outside-origin head slot is resolved exactly as in the partner replacement `INSTALLING` row; b is fixed once every old slot is published. |
 | readiness (new step) | D's receipt through b. Admit profile: nothing. |
-| `I8` | Instances A, B and D: persist the attempt's `TransitionPromise` (RC01). The first persisted promise is the point of no return (below). |
+| `I8` | Instances A, B and D: persist the attempt's `TransitionPromise` (RC01). |
 | `I1` | Build the successor authority: R'(V) = R(V) − X + D, or S' = S ∪ {D}, with the epochs and terms reserved in `D2`. |
 | `I2` | A and B append the transition manifest (kind 18), binding b. |
-| `I3` | Every node in S' installs the authority, promise and expected incarnations. A node of S' that does not answer makes the attempt `WAITING(install:<node>)` with A still quiesced; no timeout skips it. |
+| `I3` | As in the `PARTNER` scope: A, B and D are required in both profiles; every other reachable node of S' installs as written, and an unreachable one installs through its own restart and discovery path (G-06) when it returns. Requiring every node of S' would let one offline origin hold A quiesced indefinitely, for no safety gain: A refuses every predecessor acceptance once it holds the promise. |
 | `I4` | **Commit point:** the etcd activation transaction for every member, `Sequencer` = A unchanged. |
 | `I5` | No new frontend domain: re-verify only. |
 | `V1` | A opens grants for the new manifest and delivers later slots to D as a replica. |
+
+**Point of no return at `I6`.** Options considered:
+
+1. **(b) A placement-scoped quiesce that the attempt's terminal record lifts.**
+   Rejected: it amends the rule that no step after `D3` reopens a gate except
+   `V1` of the installing attempt ("Losing after the reservation" in
+   [Entry into the transition](#entry-into-the-transition)), and a
+   superseding attempt that adopts the gate would race with that reopen.
+2. **The first `I8` persist** (round 1). Rejected: between `I6` and `I8` the
+   attempt would have to reopen A's gate, which the same rule forbids.
+3. **Chosen: `I6`.** From `I6` on, the attempt rolls forward or is superseded,
+   and grants reopen only at a `V1`. An operator who wants to stop the move
+   after `I6` starts the superseding re-install attempt of the crash table.
+   The cost is a longer quiesce if D fails after `I6`; catching D up close to
+   A's head before `I6` keeps the normal window short.
 
 **Fence of X.** After `I4`, X's replica-role frames and receipts are refused
 by authority mismatch and the role check of the new authority, which is the
@@ -1237,8 +1252,7 @@ query actual state, never assume rollback.
 | During catch-up: D crashes | D's staging is private; resume from its durable receipt or restart catch-up in D's new incarnation. Old configuration; D has no role. |
 | During catch-up: sender or source crashes | Resume from the pinned checkpoint; a lost pin source means restart from a new c0. Old configuration. |
 | During catch-up: A or B crashes | The attempt ends and the crash path supersedes it: its predecessor is the activated old authority, so R(V) still holds X, D is not eligible and D's staging is never a recovery source. |
-| After `I6`, before the first `I8` persist | The attempt may still end: A reopens grants under the old authority, which nothing has superseded. Old configuration. |
-| After the first `I8` persist, before `I4` commits (A, B or D crashes; `I3` done at some nodes) | Point of no return: the attempt only rolls forward to `I4` or is superseded by a crash or partner attempt with a higher promise. A stays quiesced meanwhile, an availability cost, not a safety one. A superseding attempt reads the old activation, so its predecessor is the old authority and A'/B' come from the old R; an authority installed by `I3` but never activated holds no right. The issued-grant frontier is unchanged by the quiesce. |
+| After `I6`, before `I4` commits (A, B or D crashes; `I8` or `I3` done at some nodes) | Point of no return: the attempt only rolls forward to `I4` or is superseded, and A's `quiesce` gate stays closed until `V1` of whichever attempt installs a manifest. A stays quiesced meanwhile, an availability cost, not a safety one. If D is lost for good, the operator starts a superseding **re-install** attempt (trigger `PLACEMENT`, R and S unchanged, higher epochs from its own reservation) whose `V1` reopens grants under the old placement. A superseding attempt reads the old activation, so its predecessor is the old authority and A'/B' come from the old R; an authority installed by `I3` but never activated holds no right. The issued-grant frontier is unchanged by the quiesce. |
 | `I4` outcome unknown | A linearizable read of `activations/<volume>` decides: naming this attempt means new configuration, otherwise old. |
 | After `I4`, before `V1` (A not yet told) | New configuration. `V1` is resent; if A crashed, crash recovery reads the new activation as predecessor: D is in R'(V) with a durable copy through b, X is still in S with its bytes pinned. |
 | After `I4`, before X's release | New configuration. X's pins hold its copy until protected release. |
@@ -1249,8 +1263,13 @@ floor; after it D is in S.
 
 **F05 races.** At most one live controller attempt per closure. A crash path
 (`SEQUENCER`, `COLD`) or a `PARTNER` attempt takes priority over a placement or
-admit attempt: before the first `I8` persist the placement attempt ends; after
-it the other attempt supersedes it with a higher promise. Preconditions are
+admit attempt: before `I6` the placement attempt ends; from `I6` on the other
+attempt supersedes it. Either way the other attempt reserves the closure in its
+own `D2`, so its epochs and terms, and so its promises, exceed the placement
+attempt's (`E = 1 +` the largest epoch over every superseded reservation,
+[Coordination](Coordination.md#closure-reservation-rc02-addendum) "Reserved
+history"); it adopts A's `quiesce` gate, and only its own `V1` reopens grants
+("Losing after the reservation" in [Entry into the transition](#entry-into-the-transition)). Preconditions are
 then rechecked against the newly activated authority. A plan naming D before
 D is in S, naming X equal to A or B, naming a volume whose R changed, or
 arriving while another attempt is live is refused, never merged into one
@@ -1258,8 +1277,14 @@ transition. A kz3 handoff to D is refused until D is in R of every member.
 
 **Trigger values.** The RC10 attempt record's `Trigger` (today 1 sequencer,
 2 partner, 3 cold) gains two values, `PLACEMENT` and `ADMIT`, in EM20, together
-with their step sets and the codes of the catch-up and readiness steps. Like
-every trigger except `PARTNER`, both take the closure reservation.
+with their step sets and the codes of the catch-up and readiness steps. Both
+take the closure reservation, as every trigger does: `PARTNER` runs `D2` "As
+written" in [RC02b](#partner-trigger-step-scoping-rc02b); the refusal of
+`Trigger` 2 in Coordination's RC10 decisions records the code state before
+RC02b. The `I6`, `I7` and `I8` rows of the step list say "`PARTNER` only"
+today; EM20 widens them to `PLACEMENT` and `ADMIT` (for `I8`, instances A, B
+and D), so the profile does not contradict the rule that a step outside its
+trigger's set fails closed.
 
 Not covered here: changing the replication factor, removing a node from S,
 moving A or B directly, and emergency-mode moves (refused while an emergency
