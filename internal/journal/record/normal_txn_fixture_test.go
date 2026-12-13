@@ -79,7 +79,8 @@ func (w *txnWorld) header(volume UUID) TxnSlot {
 	return TxnSlot{Authority: w.a, Slot: OrderedSlot{w.hash, w.a.Sequencer, w.serial + 1}, Predecessor: w.prev, Baseline: sha256.Sum256([]byte("verified baseline")), Origin: w.oStream(volume), OriginLaunch: w.o, Recipient: w.a.Sequencer, NoEffectResult: GrantResult{Code: 1}}
 }
 
-func sortRefs(refs []NormalRef) []NormalRef {
+// txnSortedRefs returns refs deduplicated and in set-key order.
+func txnSortedRefs(refs []NormalRef) []NormalRef {
 	set := map[NormalRef]bool{}
 	out := []NormalRef{}
 	for _, r := range refs {
@@ -111,7 +112,7 @@ func (w *txnWorld) add(t testing.TB, r NormalRecord) NormalRef {
 		t.Fatal(err)
 	}
 	w.frames[ref], w.records[ref] = b, r
-	w.nodes[ref] = RecoveryNode{ref, sortRefs(normalDependencies(r.Payload))}
+	w.nodes[ref] = RecoveryNode{ref, txnSortedRefs(normalDependencies(r.Payload))}
 	return ref
 }
 

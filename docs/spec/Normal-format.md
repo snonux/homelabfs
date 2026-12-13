@@ -938,7 +938,8 @@ the [kind registry](#kind-registry-x01-addendum). Kind 54 is reserved for
 anchor retirement and has no layout, so it fails as an unknown kind (see
 [anchor retirement](Transactions.md#anchor-retirement-gap-14)). Kind 55 stays a
 spare. The kinds use minor 3 (`HFSNREC` 3.3), the next free minor when SN21
-landed; a reader of an older minor rejects them. `NormalRef.Kind` widens from
+landed; a reader of an older minor rejects them. EM20's placement kinds 28/29
+also use minor 3: kinds of one release may share a minor, so the two agree. `NormalRef.Kind` widens from
 `enum=1:33` to `enum=1:53`, and the undefined numbers in between (34–39) stay
 unknown kinds.
 

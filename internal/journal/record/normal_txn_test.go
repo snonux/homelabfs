@@ -415,7 +415,7 @@ func txnGraphCases() []txnGraphCase {
 		{name: "cycle", want: "normal recovery incomplete/cyclic graph", after: func(t testing.TB, w *txnWorld, x txnRefs, r NormalRecovery) NormalRecovery {
 			for i, n := range r.Graph {
 				if n.Frame == x.claim {
-					r.Graph[i].Dependencies = sortRefs(append(append([]NormalRef{}, n.Dependencies...), x.result))
+					r.Graph[i].Dependencies = txnSortedRefs(append(append([]NormalRef{}, n.Dependencies...), x.result))
 				}
 			}
 			return r

@@ -264,7 +264,7 @@ func txnClauseRuleCases() []txnRuleCase {
 			rejected, _, _ := w.phase(t, txnV1, op, func(h TxnSlot) any {
 				return TxnResult{Header: h, ID: id, Claim: second, Outcome: TxnOutcome{Outcome: TxnRejected, Code: 1}}
 			})
-			buildFloor(t, w, func(f *TxnFloor) { f.Terminal = sortRefs(append(f.Terminal, rejected)) })
+			buildFloor(t, w, func(f *TxnFloor) { f.Terminal = txnSortedRefs(append(f.Terminal, rejected)) })
 			return w.recovery()
 		}},
 	}
