@@ -38,6 +38,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 
 - **X01 (2026-12-13):** `docs/spec/Normal-format.md` has a normal3 kind registry reserving 20–23 (lz3), 24–27 (or3), 28–29 (nr3 EM20) and 40–55 (8w3); `internal/retention/category_map.go` maps `retention.Category` to the E4 wire tags explicitly (spec and Go only).
 - **Emergency split EM02 (2026-12-13, pre-zq3):** `internal/journal/emergency` decodes the `HFS2OBJ` envelope, `ObjectRef`, bounded primitives, `Budget` and Approval (kind 5); the spec generator's 25 vectors are committed as testdata. Codec only, nothing wired.
+- **Emergency split EM03 (2026-12-13, pre-zq3):** `internal/journal/emergency` adds tagged `RecordRef`/`AuthorityRef`/`RequestID2` (2.0 and 2.1 normal3 forms), EmergencyAuthority (kind 1), successor descriptors and the pre-path `MayRegister`/`RouteIdentity` predicates; 2.1 vectors committed. Codec only, nothing wired.
 
 **Implemented and under test**
 

@@ -2103,3 +2103,43 @@ Additional 2.1 negative cases for the codec tasks:
 - **Follow-up.** Takeover.md l.1517–1524 still calls the emergency-side
   `loss_hold` check open. It needs a one-line cross-reference to D9; that file
   is outside this task.
+
+## EM03 tagged-reference and identity decisions
+
+Implemented in `internal/journal/emergency` (`refs.go`, `authority.go`,
+`identity.go`). Every decision below is **decided 2026-12-13 under the owner's
+delegation; the owner may override.**
+
+1. **Minor-scoped tags.** Every tagged codec takes the minor of its enclosing
+   object or frame. 2.0 accepts `RecordRef` encodings 1/2, `AuthorityRef` and
+   `SuccessorDescriptor` tags 1/2 and `RequestID2` tags 1/2. 2.1 accepts
+   `RecordRef` encodings 2 (EMERGENCY only) and 3, tags 2/3, and `RequestID2`
+   tags 1/2/3 (D10 keeps tag 1 as the untyped normal3 3.0 identity). The tags
+   are checked before the body is decoded. Option rejected: one reader for
+   both minors, which would read a tag by context.
+2. **Predecessor volume.** `PredecessorAuthority.volume` must equal the
+   volume its `AuthorityRef` selects. Two volumes in one entry would leave the
+   vector's sort key ambiguous.
+3. **One prospective ref per closure volume.** `EmergencyAuthority.prospective`
+   has exactly one entry per closure volume, sorted by index, and each selected
+   descriptor is tag 2 for that volume, in closure order. Descriptors are per
+   volume (l.364), so fewer refs would leave a volume without a reviewed
+   successor and more would select one twice.
+4. **Complete bars.** Registration and routing treat the identity control as
+   complete only if its bars are exactly `(registry, 1) … (registry,
+   serial−1)`. Only a loss allocates after serial 1 and each loss bars every
+   earlier serial (l.531–541), so a missing bar is a lost frontier and returns
+   INDETERMINATE, never a live namespace.
+5. **Registration tags.** `may_register` accepts only tag 2 (the fixture
+   refuses tag 1 even without a loss; new work needs a version-2 registration).
+   Tag 3 registers only through normal3 and is refused here.
+6. **Disjoint routing.** Before any lookup or path, a tag-2 identity is decided
+   by the emergency control alone: the current serial is admitted, an earlier
+   serial is excluded, another registry or a future serial is
+   `UNSUPPORTED_ID_NAMESPACE`. Tags 1 and 3 are excluded when `deny_v1=1` (D10)
+   and otherwise decided by the closure's normal3 namespace set alone, through
+   an interface that `recovery/loss.NamespaceSet` satisfies with an adapter. A
+   missing set is INDETERMINATE. Neither side reads the other's namespace, so
+   equal registry UUIDs or serials never cross.
+7. **Gap.** The 2.1 object envelope (minor 1) is not in the envelope codec yet,
+   so `EncodeEmergencyAuthorityObject` is 2.0 only; the 2.1 payload codec exists.
