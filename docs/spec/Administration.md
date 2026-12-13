@@ -4,7 +4,8 @@ Task `uq3` implements `internal/admin` and `homelabfs status --config FILE`
 for the disposable CLI profile. This interface does not admit normal publication,
 cluster recovery, emergency activation, membership changes, fencing, host/VM
 lifecycle, history loss or snapshot restoration. Unrecognized control operations
-are denied and audited, including requests from the daemon owner.
+are denied and audited, including requests from the daemon owner. The snapshot
+barrier operation names are reserved below, not admitted.
 
 The representation-only [normal3 observation codec](Normal-format.md#transport-and-observation-seams)
 keeps complete origin/frontier identities and explicit unknown cuts. It is a
@@ -204,6 +205,33 @@ and audit record (`internal/admin/loss_codec.go`) and the command logic in
 `internal/recovery/loss`, in simulation only. Until W2 wires it, admin1.0
 keeps denying and auditing these operations like any other unrecognized
 request.
+
+## Snapshot barrier operations (SN08, reserved)
+
+Status: reservation only, task SN08, 2026-12-13. *Decided 2026-12-13 under the
+owner's delegation; the owner may override.* These names are reserved for the
+[barrier, hold and release protocol](Backup-policy.md#admin-barrier-operations).
+**None is admitted.** Until a later wiring task installs them, admin1.0 treats
+each as an unknown operation: a Control- or Recovery-level name is denied and
+audited with one `denied` event and has no effect, and the Read-level
+names return `permission denied` without an audit event, as for the
+[accept-loss names](Takeover.md#accept-loss-command).
+
+| Operation | Level | Audit once admitted |
+| --- | --- | --- |
+| `snapshot-barrier-status` | Read | none |
+| `snapshot-barrier-request` | Control | `requested`, then `applied` (barrier accepted, with `set` and `phase`) or `rejected` (with the refusal reason) |
+| `snapshot-hold-ack` | Control | `requested`, then `applied` or `rejected`, with `set`, `node` and `dataset` |
+| `snapshot-barrier-release` | Control | `requested`, then `applied` or `rejected`, with `set` and the phase reached |
+| `rollback-preview` | Read | none (writes a plan; no effect, like `loss-preview`) |
+| `backup-release` | Recovery | `requested`, then `applied` or `rejected`, with `set`, `mode`, `request_sha256` and `approval_sha256` |
+
+Admission will keep the existing frame limits, two-second deadlines and
+expected-target binding. A barrier request returns at once; the barrier runs
+under its own deadlines, never inside a socket deadline. The audit is
+diagnostic: the authoritative state is the kind 24–26 records on the
+sequencer's stream. No snapshot, hold, restore or shell hook is added to the
+test-fault surface.
 
 ## Validation boundaries
 
