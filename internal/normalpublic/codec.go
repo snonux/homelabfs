@@ -11,41 +11,106 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Negotiate accepts precisely this representation. It enables no serving profile.
+// Negotiate accepts the supported representations 1.0 and 1.1. A peer or
+// ledger still uses exactly one of them; it enables no serving profile.
 func Negotiate(major, minor uint16) error {
-	if major != Major || minor != Minor {
+	if major != Major || minor != Minor && minor != MinorCross {
 		return fmt.Errorf("unsupported public binding version %d.%d", major, minor)
 	}
 	return nil
 }
 
-// Encode returns owned canonical public source bytes, distinct from normal3.
-func Encode(f Frame) ([]byte, error) {
-	if err := validateFrame(f); err != nil {
+// Encode returns owned canonical 1.0 public source bytes, distinct from normal3.
+func Encode(f Frame) ([]byte, error) { return EncodeMinor(f, Minor) }
+
+// EncodeMinor returns owned canonical public source bytes of exactly one minor.
+func EncodeMinor(f Frame, minor uint16) ([]byte, error) {
+	if err := Negotiate(Major, minor); err != nil {
 		return nil, err
 	}
-	return envelope("HFSPUB01", f)
+	if err := validateFrame(f, minor); err != nil {
+		return nil, err
+	}
+	return envelope("HFSPUB01", minor, wireFrame(f, minor))
 }
 
-// Decode rejects unknown versions, fields, duplicate fields and noncanonical bytes.
-func Decode(data []byte) (Frame, error) {
+// Decode is the 1.0 reader. It rejects other versions, unknown or duplicate
+// fields and noncanonical bytes.
+func Decode(data []byte) (Frame, error) { return DecodeMinor(data, Minor) }
+
+// DecodeMinor reads frames of exactly one minor and rejects every other version.
+func DecodeMinor(data []byte, minor uint16) (Frame, error) {
+	if minor == MinorCross {
+		var w frame11
+		if err := decodeEnvelope(data, "HFSPUB01", minor, &w, func() any { return &w }); err != nil {
+			return Frame{}, err
+		}
+		f := w.frame()
+		return f, validateFrame(f, minor)
+	}
 	var f Frame
-	if err := decodeEnvelope(data, "HFSPUB01", &f); err != nil {
+	if err := decodeEnvelope(data, "HFSPUB01", minor, &f, func() any { return f }); err != nil {
 		return f, err
 	}
-	return f, validateFrame(f)
+	return f, validateFrame(f, minor)
 }
 
-// Reference derives a complete source identity from validated actual bytes.
-func Reference(data []byte) (Ref, error) {
-	f, err := Decode(data)
+// Reference derives a complete 1.0 source identity from validated actual bytes.
+func Reference(data []byte) (Ref, error) { return ReferenceMinor(data, Minor) }
+
+// ReferenceMinor derives a source identity from validated bytes of one minor.
+func ReferenceMinor(data []byte, minor uint16) (Ref, error) {
+	f, err := DecodeMinor(data, minor)
 	if err != nil {
 		return Ref{}, err
 	}
 	return Ref{f.Stream, f.Sequence, f.Creator, f.Kind, sha256.Sum256(data)}, nil
 }
 
-func envelope(magic string, value any) ([]byte, error) {
+// bindingFields drops Binding's omitempty Cross in favour of binding11's
+// always-present trailing field; JSON promotes its fields in declaration order.
+type bindingFields Binding
+
+type binding11 struct {
+	bindingFields
+	Cross *CrossVolume
+}
+
+// frame11 is Frame with the 1.1 binding representation. Keep fields in Frame order.
+type frame11 struct {
+	Stream    record.OriginStream
+	Sequence  uint64
+	Creator   record.Launch
+	Operation record.UUID
+	Kind      Kind
+	Binding   *binding11
+	Choice    *Choice
+	Selection *Selection
+	Result    *Result
+}
+
+func wireFrame(f Frame, minor uint16) any {
+	if minor != MinorCross {
+		return f
+	}
+	w := frame11{f.Stream, f.Sequence, f.Creator, f.Operation, f.Kind, nil, f.Choice, f.Selection, f.Result}
+	if f.Binding != nil {
+		w.Binding = &binding11{bindingFields(*f.Binding), f.Binding.Cross}
+	}
+	return w
+}
+
+func (w frame11) frame() Frame {
+	f := Frame{w.Stream, w.Sequence, w.Creator, w.Operation, w.Kind, nil, w.Choice, w.Selection, w.Result}
+	if w.Binding != nil {
+		b := Binding(w.Binding.bindingFields)
+		b.Cross = w.Binding.Cross
+		f.Binding = &b
+	}
+	return f
+}
+
+func envelope(magic string, minor uint16, value any) ([]byte, error) {
 	body, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -56,19 +121,24 @@ func envelope(magic string, value any) ([]byte, error) {
 	data := make([]byte, 16, len(body)+48)
 	copy(data, magic)
 	binary.BigEndian.PutUint16(data[8:], Major)
-	binary.BigEndian.PutUint16(data[10:], Minor)
+	binary.BigEndian.PutUint16(data[10:], minor)
 	binary.BigEndian.PutUint32(data[12:], uint32(len(body)))
 	data = append(data, body...)
 	hash := sha256.Sum256(data)
 	return append(data, hash[:]...), nil
 }
 
-func decodeEnvelope(data []byte, magic string, value any) error {
+// decodeEnvelope requires exactly minor, decodes into value and compares the
+// canonical re-encoding of canonical() byte for byte.
+func decodeEnvelope(data []byte, magic string, minor uint16, value any, canonical func() any) error {
 	if len(data) < 48 || len(data) > MaxFrame || string(data[:8]) != magic {
 		return fmt.Errorf("invalid public envelope")
 	}
 	if err := Negotiate(binary.BigEndian.Uint16(data[8:]), binary.BigEndian.Uint16(data[10:])); err != nil {
 		return err
+	}
+	if got := binary.BigEndian.Uint16(data[10:]); got != minor {
+		return fmt.Errorf("public minor %d, want exactly %d", got, minor)
 	}
 	if uint64(binary.BigEndian.Uint32(data[12:]))+48 != uint64(len(data)) {
 		return fmt.Errorf("public envelope length")
@@ -85,17 +155,17 @@ func decodeEnvelope(data []byte, magic string, value any) error {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return fmt.Errorf("public trailing value")
 	}
-	canonical, err := envelope(magic, value)
+	encoded, err := envelope(magic, minor, canonical())
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(canonical, data) {
+	if !bytes.Equal(encoded, data) {
 		return fmt.Errorf("noncanonical public encoding")
 	}
 	return nil
 }
 
-func validateFrame(f Frame) error {
+func validateFrame(f Frame, minor uint16) error {
 	if !validStream(f.Stream) || f.Sequence == 0 || !f.Operation.Valid() || !f.Creator.Incarnation.Valid() || f.Creator.Node != f.Stream.Origin {
 		return fmt.Errorf("public source identity")
 	}
@@ -113,7 +183,7 @@ func validateFrame(f Frame) error {
 		if f.Binding == nil {
 			return fmt.Errorf("public binding payload")
 		}
-		if err := validateBinding(*f.Binding); err != nil {
+		if err := validateBinding(*f.Binding, minor); err != nil {
 			return err
 		}
 		if f.Stream != f.Binding.Origin || f.Creator != f.Binding.OriginLaunch || f.Operation != f.Binding.Operation {
@@ -141,7 +211,7 @@ func validateFrame(f Frame) error {
 	return nil
 }
 
-func validateBinding(b Binding) error {
+func validateBinding(b Binding, minor uint16) error {
 	if err := validateAnchor(b.Claim.Anchor); err != nil {
 		return err
 	}
@@ -164,6 +234,21 @@ func validateBinding(b Binding) error {
 			return fmt.Errorf("public groups must be sorted unique")
 		}
 	}
+	if err := validateAuthority(b); err != nil {
+		return err
+	}
+	if b.Cross != nil {
+		if minor != MinorCross {
+			return fmt.Errorf("public cross-volume binding requires 1.1")
+		}
+		if err := validateCross(b); err != nil {
+			return err
+		}
+	}
+	return validateBindingRefs(b)
+}
+
+func validateAuthority(b Binding) error {
 	hash, err := record.NormalAuthorityHash(b.Authority)
 	if err != nil {
 		return fmt.Errorf("public authority: %w", err)
@@ -184,13 +269,20 @@ func validateBinding(b Binding) error {
 	if !admitted || !member || len(b.Dependencies) > 4096 || len(b.Sources) > 4096 {
 		return fmt.Errorf("public authority membership/dependency bound")
 	}
+	return nil
+}
+
+// validateBindingRefs keeps the 1.0 single-volume rule unless Cross widens
+// public dependencies to its participants and admits its TxnClaim/TxnBind.
+func validateBindingRefs(b Binding) error {
 	for i, ref := range b.Dependencies {
-		if !validRef(ref, ResultKind) || ref.Stream.Volume != b.Origin.Volume || i > 0 && bytes.Compare(b.Dependencies[i-1].Hash[:], ref.Hash[:]) >= 0 {
+		if !validRef(ref, ResultKind) || !dependencyVolume(b, ref.Stream.Volume) || i > 0 && bytes.Compare(b.Dependencies[i-1].Hash[:], ref.Hash[:]) >= 0 {
 			return fmt.Errorf("public dependency identity/order")
 		}
 	}
 	for i, ref := range b.Sources {
-		if !validStream(ref.Stream) || ref.Stream.Volume != b.Origin.Volume || ref.Sequence == 0 || ref.Creator.Node != ref.Stream.Origin || !ref.Creator.Incarnation.Valid() || ref.Kind < record.NormalOpen || ref.Kind > record.NormalPromiseKind || i > 0 && bytes.Compare(b.Sources[i-1].SHA256[:], ref.SHA256[:]) >= 0 {
+		kind := ref.Kind >= record.NormalOpen && ref.Kind <= record.NormalPromiseKind || b.Cross != nil && txnSourceKind(ref.Kind)
+		if !validStream(ref.Stream) || ref.Stream.Volume != b.Origin.Volume || ref.Sequence == 0 || ref.Creator.Node != ref.Stream.Origin || !ref.Creator.Incarnation.Valid() || !kind || i > 0 && bytes.Compare(b.Sources[i-1].SHA256[:], ref.SHA256[:]) >= 0 {
 			return fmt.Errorf("public normal source identity/order")
 		}
 	}

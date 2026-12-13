@@ -125,7 +125,7 @@ func (l *Ledger) restore(ctx context.Context, data []byte) error {
 			return fmt.Errorf("public journal torn/bounded entry; preserved")
 		}
 		var e event
-		if err := decodeEnvelope(data[:n], "HFSPLOG1", &e); err != nil {
+		if err := decodeEnvelope(data[:n], "HFSPLOG1", l.config.Minor, &e, func() any { return e }); err != nil {
 			return err
 		}
 		if e.Ledger != l.config.LedgerID || e.Sequence != l.sequence+1 || e.Sequence == 0 || e.Previous != l.last {

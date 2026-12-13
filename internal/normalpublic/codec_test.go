@@ -46,7 +46,7 @@ func rewrite(t testing.TB, g Graph, index int, mutate func(*Frame)) Graph {
 		if f.Result != nil {
 			replace(&f.Result.Selection)
 		}
-		encoded, err := envelope("HFSPUB01", f)
+		encoded, err := envelope("HFSPUB01", Minor, f)
 		if err != nil {
 			t.Fatal(err)
 		}

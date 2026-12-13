@@ -5,8 +5,10 @@ retention, all-origin coordination, transaction integration and public serving
 remain unimplemented. `internal/normalpublic` supplies no guestbridge provider,
 deployment profile, mount, authority installer or publication capability.
 Normal3 3.0's INTERNAL ordinary document union and all version-one contracts
-remain unchanged. This format is ordinary single-volume work only; public
-transaction/home-closure graphs belong to separate work.
+remain unchanged. Format 1.0 is ordinary single-volume work only. Format 1.1
+adds cross-volume transaction claims
+([addendum](#cross-volume-claims-sn20-addendum)); home-closure graphs belong
+to separate work.
 
 The independent public format is **1.0**, magic `HFSPUB01`. Its version is not
 the retained bridge version or normal3 version. Negotiation requires exact
@@ -127,10 +129,12 @@ distributed failover, source-release safety or public runtime acceptance.
 
 ## Cross-volume claims (SN20 addendum)
 
-Status: specification, task SN20 (`c15`), 2026-12-13. **Not implemented**;
-SN22 implements it in `internal/normalpublic`. *Decided 2026-12-13 under the
-owner's delegation; the owner may override.* Semantics are in
-[Transactions](Transactions.md#byte-schemas-and-phase-rules-sn20-addendum).
+Status: specification, task SN20 (`c15`), 2026-12-13. Implemented in
+`internal/normalpublic` by SN22 (`e15`), 2026-12-13, with the transaction
+frame checks behind an injected verifier until SN21 (see
+[SN22 implementation decisions](#sn22-implementation-decisions)). *Decided
+2026-12-13 under the owner's delegation; the owner may override.* Semantics
+are in [Transactions](Transactions.md#byte-schemas-and-phase-rules-sn20-addendum).
 
 **Version.** Cross-volume claims use public format **1.1** (`HFSPUB01`, major
 1, minor 1). Negotiation still requires exact major and minor equality, so a
@@ -170,6 +174,9 @@ The rules:
   `TxnResult` and, unless it is REJECTED, the kind 53 `TxnComplete`. These are
   checked through `VerifyTxnGraph` (SN21), alongside the unchanged
   `record.VerifyNormalGraph` for ordinary normal3 sources.
+  SN22 carries the terminal kind 44 and 53 refs in `Graph.Txn`, not in
+  `Binding.Sources`, which stays immutable after the bind
+  ([SN22 implementation decisions](#sn22-implementation-decisions)).
 - **Result.** The immutable public Result of a cross-volume claim carries the
   `TxnOutcome` bytes of that `TxnResult`. A different terminal graph or result
   conflicts, as in 1.0.
@@ -181,3 +188,63 @@ The rules:
 
 This addendum does not change the normal3 grant union. Public transaction
 documents still never ride in a `NormalGrant`.
+
+### SN22 implementation decisions
+
+Status: implemented by SN22 (`e15`), 2026-12-13. Each item is *decided
+2026-12-13 under the owner's delegation; the owner may override.*
+
+- **API.** `Encode`, `Decode` and `Reference` stay the exact 1.0 entry points.
+  `EncodeMinor`, `DecodeMinor` and `ReferenceMinor` take the one minor to use.
+  `Negotiate` accepts 1.0 and 1.1, and every reader still requires one exact
+  minor. A graph is read at the minor of its first frame, and every frame must
+  have that minor. The 1.0 frame bytes and 1.0 ledger journal bytes are pinned
+  by hash in the tests.
+- **Ledger minor.** `Config.Minor` picks the minor of the ledger: 0 (the
+  default) or 1. It is also the `HFSPLOG1` envelope minor, so a ledger file
+  never opens under the other minor. A 1.0 ledger refuses `Cross`, `Bind`,
+  `Graph.Txn` and 1.1 graphs. A 1.1 ledger refuses 1.0 graphs. In `HFSPLOG1`
+  event bodies, a null `Cross` and a null `Graph.Txn` are left out. Only the
+  1.1 frame codec spells `Cross` as an explicit trailing null.
+- **Writing Cross.** `Reserve` of a new claim requires `Cross` null.
+  `Ledger.Bind` writes `Cross` once, on an admitted claim that is not
+  terminal. The status does not change. The bound binding must equal the
+  reserved one, except for `Cross` and the added kind 42 and 43 `Sources`. An
+  identical `Bind` or `Reserve` retry returns the stored entry. Any other
+  `Cross`, a `Reserve` retry with `Cross` null after the bind, and a bind of a
+  terminal claim all conflict. For this comparison an empty and an absent
+  reserved `Sources` list are equal: both are canonical bytes (round 1
+  review fix).
+- **Anchor volume.** The anchor volume is `Binding.Origin.Volume`.
+  `Participants` must contain it and `Coordinator`. The kind 42, 43 and 44
+  refs must be in streams of that volume, and the kind 53 ref in a stream of
+  `Coordinator`.
+- **One closure.** Every participant must be a volume of the binding's
+  `Authority`, and `Closure` must equal `Authority.Closure`. This follows
+  Transactions open choice 1: there are no closure joins yet.
+- **Sources.** A bound binding's `Sources` name exactly one kind 42 and one
+  kind 43. The kind 43 ref is byte-equal to the decoded `Cross.Bind`.
+  Ordinary `Sources` keep the 1.0 kinds and the anchor-volume rule. A
+  single-volume binding names no transaction kinds.
+- **Bind encoding.** `Cross.Bind` uses the fixed 178-byte normal3 `NormalRef`
+  layout. A test pins it against `record.EncodeNormalRef`.
+  `EncodeBindRef`/`DecodeBindRef` encode it locally, because the record enum
+  stops at kind 33 until SN21 widens it.
+- **Terminal evidence.** The terminal kind 44 and kind 53 refs and the exact
+  bytes of every transaction frame are carried in `Graph.Txn` (`TxnSources`),
+  not in a public frame. A bound root needs both refs. An unbound root may name
+  only a REJECTED kind 44, or nothing when only its dependencies are
+  transactions. The transaction frames count toward the graph frame limit and
+  the 8 MiB byte limit.
+- **Verifier boundary.** Until SN21's `VerifyTxnGraph` exists, the new
+  mandatory `Transactions` interface checks the transaction frames:
+  `VerifyBind` for `Bind`, and `VerifyTxnSources` for graphs, which receives
+  every named ref sorted by its 178-byte encoding together with the frame
+  bytes. There is no default verifier. With a nil provider, `Bind` and every
+  graph with transaction sources are blocked. `VerifyGraph` blocks such
+  graphs with `ErrBlocked`, and `VerifyCrossGraph` takes the verifier. The
+  test verifier is wiring only.
+- **Not changed.** Allocation, the states, protected gaps, retirement floors,
+  limits and the Authentication, Admission and Retention contracts are
+  unchanged. Retiring a cross claim needs its protected terminal graph, as
+  1.0 does.

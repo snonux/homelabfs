@@ -52,6 +52,9 @@ func Open(ctx context.Context, path string, config Config) (*Ledger, error) {
 	if !config.LedgerID.Valid() || nilProvider(config.Authentication) || nilProvider(config.Admission) || nilProvider(config.Retention) || config.Limits.Anchors <= 0 || config.Limits.Anchors > 4096 || config.Limits.Entries <= 0 || config.Limits.Entries > 4096 || config.Limits.GraphFrames <= 0 || config.Limits.GraphFrames > 4096 || config.Limits.JournalBytes < 48 || config.Limits.JournalBytes > 256<<20 {
 		return nil, fmt.Errorf("public ledger requires proofs and finite limits")
 	}
+	if err := Negotiate(Major, config.Minor); err != nil {
+		return nil, err
+	}
 	j, data, err := openJournal(ctx, path, config.Limits.JournalBytes)
 	if err != nil {
 		return nil, err
@@ -127,6 +130,15 @@ func (l *Ledger) Reserve(ctx context.Context, binding Binding) (Entry, error) {
 	return l.transact(ctx, event{Action: "reserve", Scope: binding.Scope, Anchor: binding.Claim.Anchor, Number: binding.Claim.Number, Binding: &binding})
 }
 
+// Bind writes the 1.1 cross-volume participant vector and coordinator binding
+// once, after the anchor's TxnBind is protected (Transactions.VerifyBind). The
+// binding must equal the reserved one except for Cross and the added TxnClaim
+// and TxnBind sources. An identical retry returns the stored entry; any other
+// Cross conflicts, and no later closure merge rewrites it.
+func (l *Ledger) Bind(ctx context.Context, binding Binding) (Entry, error) {
+	return l.transact(ctx, event{Action: "bind", Scope: binding.Scope, Anchor: binding.Claim.Anchor, Number: binding.Claim.Number, Binding: &binding})
+}
+
 // Protect persists the exact verified terminal result graph. DECLINE is terminal
 // only when selected and protected by the same proof boundary as COMMIT.
 func (l *Ledger) Protect(ctx context.Context, scope Scope, claim Claim, protection Protection) (Entry, error) {
@@ -177,7 +189,7 @@ func (l *Ledger) transact(ctx context.Context, input event) (Entry, error) {
 	if commit == nil {
 		return clone(entry), nil
 	}
-	data, err := envelope("HFSPLOG1", e)
+	data, err := envelope("HFSPLOG1", l.config.Minor, e)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -276,59 +288,11 @@ func (l *Ledger) allocation(ctx context.Context, e event, key string, a *anchorS
 func (l *Ledger) update(ctx context.Context, e event, entry *Entry, verify bool) error {
 	switch e.Action {
 	case "reserve":
-		if e.Original != nil || e.Binding == nil || e.Protection != nil || len(e.Evidence) != 0 || !equal(e.Binding.Claim.Anchor, e.Anchor) || e.Binding.Claim.Number != e.Number || !equal(e.Binding.Scope, e.Scope) {
-			return fmt.Errorf("public reservation shape")
-		}
-		if err := validateBinding(*e.Binding); err != nil {
-			return err
-		}
-		if entry.Binding != nil {
-			if !equal(entry.Binding, e.Binding) {
-				return ErrConflict
-			}
-			return nil
-		}
-		if entry.Original != e.Binding.Claim.Original {
-			return ErrConflict
-		}
-		if entry.Status != Unsent {
-			return ErrConflict
-		}
-		if _, exists := l.operations[e.Binding.Operation]; exists {
-			return ErrConflict
-		}
-		if verify {
-			if err := l.config.Admission.VerifyAdmission(ctx, clone(*e.Binding)); err != nil {
-				return err
-			}
-		}
-		entry.Binding = e.Binding
-		entry.Status = Pending
+		return l.reserve(ctx, e, entry, verify)
+	case "bind":
+		return l.bind(ctx, e, entry, verify)
 	case "protect":
-		if e.Original == nil || entry.Binding == nil || e.Binding != nil || e.Protection == nil || len(e.Evidence) != 0 || len(e.Protection.Evidence) == 0 || len(e.Protection.Evidence) > 1<<20 {
-			return ErrBlocked
-		}
-		b, result, err := VerifyGraph(e.Protection.Graph, l.config.Limits.GraphFrames)
-		if err != nil {
-			return err
-		}
-		if !equal(b, *entry.Binding) {
-			return ErrConflict
-		}
-		if entry.Status == Terminal {
-			if !equal(entry.Protection, e.Protection) {
-				return ErrConflict
-			}
-			return nil
-		}
-		if verify {
-			if err := l.config.Retention.VerifyProtection(ctx, clone(b), clone(*e.Protection)); err != nil {
-				return err
-			}
-		}
-		entry.Status = Terminal
-		entry.Result = result
-		entry.Protection = e.Protection
+		return l.protect(ctx, e, entry, verify)
 	case "cancel", "unknown":
 		if e.Original == nil || e.Binding != nil || e.Protection != nil || len(e.Evidence) != 0 {
 			return fmt.Errorf("public uncertainty shape")
@@ -361,6 +325,133 @@ func (l *Ledger) update(ctx context.Context, e event, entry *Entry, verify bool)
 	default:
 		return fmt.Errorf("unsupported public ledger transition")
 	}
+	return nil
+}
+
+func bindingShape(e event) error {
+	if e.Original != nil || e.Binding == nil || e.Protection != nil || len(e.Evidence) != 0 || !equal(e.Binding.Claim.Anchor, e.Anchor) || e.Binding.Claim.Number != e.Number || !equal(e.Binding.Scope, e.Scope) {
+		return fmt.Errorf("public reservation shape")
+	}
+	return nil
+}
+
+func (l *Ledger) reserve(ctx context.Context, e event, entry *Entry, verify bool) error {
+	if err := bindingShape(e); err != nil {
+		return err
+	}
+	if err := validateBinding(*e.Binding, l.config.Minor); err != nil {
+		return err
+	}
+	if entry.Binding != nil {
+		if !equal(entry.Binding, e.Binding) {
+			return ErrConflict
+		}
+		return nil
+	}
+	if e.Binding.Cross != nil {
+		return fmt.Errorf("public cross binding precedes its reservation")
+	}
+	if entry.Original != e.Binding.Claim.Original {
+		return ErrConflict
+	}
+	if entry.Status != Unsent {
+		return ErrConflict
+	}
+	if _, exists := l.operations[e.Binding.Operation]; exists {
+		return ErrConflict
+	}
+	if verify {
+		if err := l.config.Admission.VerifyAdmission(ctx, clone(*e.Binding)); err != nil {
+			return err
+		}
+	}
+	entry.Binding = e.Binding
+	entry.Status = Pending
+	return nil
+}
+
+func (l *Ledger) bind(ctx context.Context, e event, entry *Entry, verify bool) error {
+	if l.config.Minor != MinorCross {
+		return fmt.Errorf("public cross binding requires a 1.1 ledger")
+	}
+	if err := bindingShape(e); err != nil {
+		return err
+	}
+	if e.Binding.Cross == nil {
+		return fmt.Errorf("public bind without Cross")
+	}
+	if err := validateBinding(*e.Binding, l.config.Minor); err != nil {
+		return err
+	}
+	if entry.Binding == nil {
+		return ErrBlocked
+	}
+	if entry.Binding.Cross != nil {
+		if !equal(entry.Binding, e.Binding) {
+			return ErrConflict
+		}
+		return nil
+	}
+	unbound := clone(*e.Binding)
+	unbound.Cross, unbound.Sources = nil, nil
+	for _, source := range e.Binding.Sources {
+		if !txnSourceKind(source.Kind) {
+			unbound.Sources = append(unbound.Sources, source)
+		}
+	}
+	stored := clone(*entry.Binding)
+	if len(stored.Sources) == 0 {
+		// "[]" and "null" are both canonical; the rebuilt list starts at nil.
+		stored.Sources = nil
+	}
+	if entry.Status == Terminal || !equal(unbound, stored) {
+		return ErrConflict
+	}
+	if verify {
+		if nilProvider(l.config.Transactions) {
+			return fmt.Errorf("%w: public bind requires a Transactions verifier", ErrBlocked)
+		}
+		if err := l.config.Transactions.VerifyBind(ctx, clone(*e.Binding)); err != nil {
+			return err
+		}
+	}
+	entry.Binding = e.Binding
+	return nil
+}
+
+func (l *Ledger) protect(ctx context.Context, e event, entry *Entry, verify bool) error {
+	if e.Original == nil || entry.Binding == nil || e.Binding != nil || e.Protection == nil || len(e.Evidence) != 0 || len(e.Protection.Evidence) == 0 || len(e.Protection.Evidence) > 1<<20 {
+		return ErrBlocked
+	}
+	v, err := verifyGraph(e.Protection.Graph, l.config.Limits.GraphFrames)
+	if err != nil {
+		return err
+	}
+	if v.minor != l.config.Minor {
+		return fmt.Errorf("public graph minor %d in a %d ledger", v.minor, l.config.Minor)
+	}
+	if verify {
+		if err := v.verifyTxn(ctx, e.Protection.Graph, l.config.Transactions); err != nil {
+			return err
+		}
+	}
+	if !equal(v.binding, *entry.Binding) {
+		return ErrConflict
+	}
+	if entry.Status == Terminal {
+		if !equal(entry.Protection, e.Protection) {
+			return ErrConflict
+		}
+		return nil
+	}
+	if verify {
+		if err := l.config.Retention.VerifyProtection(ctx, clone(v.binding), clone(*e.Protection)); err != nil {
+			return err
+		}
+	}
+	entry.Status = Terminal
+	entry.Result = v.result
+	entry.Protection = e.Protection
 	return nil
 }
 
