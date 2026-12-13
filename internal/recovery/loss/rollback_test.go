@@ -96,9 +96,19 @@ func TestRollbackApproveAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A plan built around another checkpoint: the report's only
+	// RESTORE_BASELINE does not name it, so approve has nothing to
+	// acknowledge.
+	q := p
+	q.Baselines = []record.Hash{{0x01}}
+	other, _, err := EncodePlan(q)
+	if err != nil {
+		t.Fatal(err)
+	}
 	refused := map[string]admin.LossRequest{
-		"accept-loss action": w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)),
-		"accept-loss text":   withAction(w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)), admin.ActionRestoreBaseline),
+		"accept-loss action":      w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)),
+		"accept-loss text":        withAction(w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)), admin.ActionRestoreBaseline),
+		"baseline is not offered": withAction(w.request(admin.OpLossApprove, other, nil, rollbackConfirm(other)), admin.ActionRestoreBaseline),
 	}
 	for name, r := range refused {
 		if rep := w.cmd.Handle(context.Background(), operator, r); rep.Error == "" || rep.Approval != nil {

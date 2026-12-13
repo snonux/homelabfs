@@ -52,6 +52,7 @@ const (
 	ReasonCheckpoint   Reason = "checkpoint"   // closure checkpoint or its frames do not verify
 	ReasonStream       Reason = "stream"       // an origin stream is not held through its cut
 	ReasonCoordination Reason = "coordination" // coordination export differs from the manifest
+	ReasonNodeState    Reason = "node-state"   // an allowlist node's daemon state is not given
 )
 
 // Refusal is a typed fail-closed verdict: nothing was offered or changed.
@@ -97,6 +98,8 @@ type Node struct {
 // kind 24 records, Acks its kind 25 records. Checkpoint is the HFSNOBJ
 // object of the set's closure checkpoint and CheckpointInputs the facts at
 // capture. Journals holds each restored node's journal target, read only.
+// Nodes gives exactly one state per allowlist node; a node without one is
+// refused, never read as stopped.
 type Input struct {
 	Run, Cluster, Closure record.UUID
 	Allowlist             []byte

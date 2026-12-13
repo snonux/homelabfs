@@ -1656,8 +1656,8 @@ Status: step lists from task SN08, 2026-12-13, pre-zq3. *Decided 2026-12-13
 under the owner's delegation; the owner may override.* S01 is implemented by
 SN10 (task 315) in `internal/replication/simtest/trace_s01_test.go` on the
 seed set `{1,2,3,5,8,13,21,34}`; the deviations are listed under
-[S01 implementation notes](#s01-implementation-notes-sn10). **Not
-implemented:** SN11 implements S02 (`simtest/trace_s02_test.go`). The
+[S01 implementation notes](#s01-implementation-notes-sn10). SN11
+implements S02 (`simtest/trace_s02_test.go`). The
 protocol is the
 [barrier, hold and release addendum](Backup-policy.md#barrier-hold-and-release-protocol-sn08-addendum).
 This is simulator evidence only, not lab evidence for the S01 and S02
@@ -1736,7 +1736,11 @@ running; "stopped" is the validator's node state. The step 5 oracle checks
 kind 19 on new A and B, a view of K1 and K2 only, K3 and K4 excluded, old A's
 copy refused as a returning member (`loss.CheckReturning`), tag-1 identities
 barred and the preserved trees unchanged; it does not run `CheckHistory`. A
-further step 6 negative removes a stream from the restored journal. Step 7
+further step 6 negative removes a stream from the restored journal; others
+cut a restored stream short of its cut, change the coordination export,
+alter the checkpoint object, give the `CUT` and `RELEASED` records another
+authority hash, and restore a forked history of the same streams whose
+frames are not the slot mapping's (review round 1). Step 7
 is not repeated: SN09's `internal/snapshot/barrier` `machine_test.go` and
 `crash_sim_test.go` cover the barrier deadlines, crashes, late acks and set
 reuse.

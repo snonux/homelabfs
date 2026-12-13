@@ -80,9 +80,9 @@ func classify(in Input, f setFacts, restored map[key]bool) (Route, []record.UUID
 			return 0, nil, refuse(ReasonMissing, "node %s restored without component %s", k.node, k.dataset)
 		}
 	}
-	running := map[record.UUID]bool{}
-	for _, n := range in.Nodes {
-		running[n.ID] = n.Running
+	running, err := nodeStates(in, f)
+	if err != nil {
+		return 0, nil, err
 	}
 	if slices.Equal(nodes, f.nodes) {
 		for _, n := range in.Nodes {
@@ -99,4 +99,24 @@ func classify(in Input, f setFacts, restored map[key]bool) (Route, []record.UUID
 		return 0, nil, refuse(ReasonLiveSibling, "node %s is restored beneath its running daemon", nodes[0])
 	}
 	return RouteRejoin, nodes, nil
+}
+
+// nodeStates requires exactly one daemon state per allowlist node and none
+// for any other node. An unknown state is refused, never read as stopped:
+// otherwise a missing entry would let a live sibling be rolled back
+// beneath its daemon.
+func nodeStates(in Input, f setFacts) (map[record.UUID]bool, error) {
+	running := map[record.UUID]bool{}
+	for _, n := range in.Nodes {
+		if _, dup := running[n.ID]; dup || !slices.Contains(f.nodes, n.ID) {
+			return nil, refuse(ReasonNodeState, "node %s state is repeated or the node is outside the allowlist", n.ID)
+		}
+		running[n.ID] = n.Running
+	}
+	for _, n := range f.nodes {
+		if _, ok := running[n]; !ok {
+			return nil, refuse(ReasonNodeState, "node %s daemon state is not given", n)
+		}
+	}
+	return running, nil
 }

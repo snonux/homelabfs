@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"strings"
 	"testing"
@@ -28,8 +29,11 @@ func TestSetRefusals(t *testing.T) {
 		mutate func(*testing.T, *fixture)
 	}{
 		{"broken seal", ReasonSeal, func(_ *testing.T, f *fixture) { f.in.Seal = append([]byte(nil), f.in.Seal[:len(f.in.Seal)-3]...) }},
-		{"other signer", ReasonSeal, func(_ *testing.T, f *fixture) {
+		{"truncated signer key", ReasonSeal, func(_ *testing.T, f *fixture) {
 			f.in.Signer = ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey)[:31]
+		}},
+		{"valid key of another signer", ReasonSeal, func(_ *testing.T, f *fixture) {
+			f.in.Signer = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
 		}},
 		{"foreign run", ReasonForeign, func(_ *testing.T, f *fixture) { f.in.Run = id(0x78) }},
 		{"foreign cluster", ReasonForeign, func(_ *testing.T, f *fixture) { f.in.Cluster = id(0xc9) }},
@@ -113,7 +117,7 @@ func componentCases() []componentCase {
 		}
 		f.in.Components = keep
 	}
-	return []componentCase{
+	return append([]componentCase{
 		{"snapshot GUID mismatch", ReasonGUID, func(f *fixture) { f.in.Components[0].SnapshotGUID++ }},
 		{"dataset GUID mismatch", ReasonGUID, func(f *fixture) { f.in.Components[4].DatasetGUID++ }},
 		{"publication enabled", ReasonPublication, func(f *fixture) { f.in.Components[3].Publication = true }},
@@ -142,6 +146,29 @@ func componentCases() []componentCase {
 			f.in.Components = keep
 		}},
 		{"nothing restored", ReasonMissing, func(f *fixture) { f.in.Components = nil }},
+	}, nodeStateCases(only)...)
+}
+
+// nodeStateCases refuse unknown daemon state: it is never read as stopped.
+func nodeStateCases(only func(*fixture, record.UUID)) []componentCase {
+	return []componentCase{
+		// Unknown daemon state refuses: it is never read as stopped.
+		{"whole closure, node state not given", ReasonNodeState, func(f *fixture) { f.in.Nodes = nil }},
+		{"one replica, its state not given", ReasonNodeState, func(f *fixture) {
+			only(f, id(0x0c))
+			f.in.Nodes = f.in.Nodes[:2]
+		}},
+		{"one replica, a sibling's state not given", ReasonNodeState, func(f *fixture) {
+			only(f, id(0x0c))
+			f.in.Nodes = f.in.Nodes[1:]
+		}},
+		{"node state given twice", ReasonNodeState, func(f *fixture) {
+			only(f, id(0x0c))
+			f.in.Nodes = append(f.in.Nodes, Node{ID: id(0x0c), Running: true})
+		}},
+		{"state of a node outside the allowlist", ReasonNodeState, func(f *fixture) {
+			f.in.Nodes = append(f.in.Nodes, Node{ID: id(0x0d)})
+		}},
 	}
 }
 

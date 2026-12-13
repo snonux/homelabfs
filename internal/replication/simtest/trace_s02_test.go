@@ -186,7 +186,7 @@ func artifact() string {
 // is there to show that a report that is not BLOCKED never offers it.
 func (s *s02) evidence(pred record.NormalAuthority) []byte {
 	in := evidence.Input{Cluster: pred.Cluster, Closure: pred.Closure, Observer: s.fw.Launch(NodeB), ObservedAt: s02At,
-		Reasons: []evidence.WaitReason{evidence.UncertainResult}, Authorities: []record.NormalAuthority{pred}, Baselines: []string{artifact()},
+		Reasons: []evidence.WaitReason{evidence.UncertainResult}, Authorities: []record.NormalAuthority{pred}, Baselines: []evidence.Baseline{{Artifact: artifact(), Checkpoint: baseline(), ExcludedSlots: 2, Validated: true}},
 		AcceptLoss: &evidence.AcceptLoss{Cuts: []evidence.Cut{{Volume: pred.Volumes[0].Volume, Serial: 2}}, ExcludedSlots: 2}}
 	for n := range nodeCount {
 		l := s.fw.Launch(n)

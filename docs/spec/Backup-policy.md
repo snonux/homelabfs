@@ -410,7 +410,7 @@ Status: specification only, task SN08 (task 115), 2026-12-13, pre-zq3.
 SN09 (task 215) adds the codecs and the barrier machine
 ([SN09 implementation decisions](#sn09-implementation-decisions)); SN10 (task 315) adds the
 restore validator, the RC17 rollback entry point and the S01 sim
-([SN10 implementation decisions](#sn10-implementation-decisions)); SN11 the S02 sim remains unimplemented. Nothing here runs in the lab,
+([SN10 implementation decisions](#sn10-implementation-decisions)); SN11 (task 415) adds the S02 sim. Nothing here runs in the lab,
 creates a snapshot or hold, or grants execution authority. Every decision in
 this section is *decided 2026-12-13 under the owner's delegation; the owner
 may override*, unless it is listed under
@@ -1011,17 +1011,38 @@ or the lab, and no restore runs on a real pool. Each item is *decided
   route; one node whose daemon is stopped is the rejoin route; a restored node
   whose daemon runs is `live-sibling`; a whole-closure restore while any node
   runs is `serving`; anything else is `partial`. The rejoin route covers any
-  single node, not only a replica of R.
+  single node, not only a replica of R. The caller gives exactly one daemon
+  state per allowlist node: a node without one, a repeated one or one for a
+  node outside the allowlist is refused (`node-state`), because reading an
+  unknown state as stopped would let a live sibling be rolled back beneath
+  its daemon.
 - **`excluded_slots` and suffixes.** `SNAPSHOT` floors are anchors (SN09), so
   "above the set's floors" is read as "after the set's source cut": the count
   is the grant slots after each stream's `Through` in the checkpoint, and the
   plan's suffixes are every surveyed stream with frames after its `Through`.
+- **Report bytes.** The two new `RESTORE_BASELINE` keys `checkpoint` and
+  `excluded_slots` are present (as `null`) in every choice of every
+  `homelabfs.recovery-evidence/1` report, without a schema bump: SN08 asked
+  for the fields inside schema 1, and no report is stored yet. The canonical
+  bytes and digest of a pre-SN10 report therefore no longer round-trip.
+- **Rollback plan inputs.** `loss.PreviewRollback` binds the baseline to the
+  offer's checkpoint and the artifact to the offer, but the offer carries no
+  cuts or suffixes: it checks only that the plan names at least one cut and
+  trusts its caller that the cuts equal the set's `CUT` cuts and the
+  suffixes match `excluded_slots`, as the validator result supplies them.
+  `loss-approve` acknowledges the `excluded_slots` of the offer whose
+  checkpoint is the plan's only baseline.
+- **Storage and acks.** The manifest codec already refuses a repeated storage
+  entry, so the validator's per-key map cannot collapse one. The validator
+  matches each hold-ack's content to its storage entry and counts the
+  `RELEASED` record's ack refs; it does not recompute those refs, which
+  would need the ack frames, not just their decoded records.
 - **Report state.** A rollback report need not be `BLOCKED`. A stopped
   closure with no other cause reports `RECOVERING`; the evidence builder still
   needs one wait reason, and the S01 sim uses `uncertain-result`.
 - **Gaps.** The evidence builder takes `Validated` from its caller: nothing
   yet carries a validator result into the RC16 survey (W2). The validator
-  trusts its caller's node states and live directories. Catch-up after the
+  trusts that the node states and live directories it is given are true. Catch-up after the
   rejoin route is not a new mechanism: `rejoin.Begin` refuses a node the
   current authority still names, so a restored replica catches up through the
   ordinary R15 receiver and R16 sender (in S01, a direct append of the

@@ -2044,13 +2044,21 @@ wired into the daemon or the serving path (W1). Each decision below is
   report that lists a slot or a `MISSING`/`UNKNOWN` origin with it false.
   `choices` are `WAIT` (items `report:<node>/<incarnation>` and
   `exclusion:<node>/<incarnation>`, sorted), one `RECOVER_SOURCE` per missing
-  or unknown report, one `RESTORE_BASELINE` per offered artifact, then
-  `ACCEPT_LOSS` only when the report is `BLOCKED`, has no `contradiction` or
-  `exclusion-unproven`, and every member launch has a positive route. RC16
-  never supplies an accept-loss offer; RC17 computes it.
-- **Codec shape.** Choice entries always carry all four keys `missing`,
-  `launch`, `artifact` and `accept_loss`; exactly the one the action names is
-  set and the rest are `[]` or `null`. Arrays are sorted by the keys of the
+  or unknown report, one `RESTORE_BASELINE` per baseline the SN10 restore
+  validator accepted into gated resources (`Validated`), offered only when
+  there is at least one exclusion, every exclusion has a positive route and
+  every listed origin launch is excluded (so no serving launch remains;
+  [SN10 implementation decisions](Backup-policy.md#sn10-implementation-decisions)),
+  then `ACCEPT_LOSS` only when the report is `BLOCKED`, has no
+  `contradiction` or `exclusion-unproven`, and every member launch has a
+  positive route. RC16 never supplies an accept-loss offer; RC17 computes it.
+- **Codec shape.** Choice entries always carry all six keys `missing`,
+  `launch`, `artifact`, `checkpoint`, `excluded_slots` and `accept_loss`;
+  exactly the fields the action names are set (`RESTORE_BASELINE` sets the
+  three keys `artifact`, `checkpoint` and `excluded_slots` together, every
+  other action one key) and the rest are `[]` or `null`. SN10 added
+  `checkpoint` and `excluded_slots` without a schema bump, so the canonical
+  bytes and digest of a pre-SN10 report no longer round-trip. Arrays are sorted by the keys of the
   field table, with u64 values compared numerically, UUID and hex spellings
   bytewise, a stream by its fields in `OriginStream` order and a ref by
   stream, sequence, creator, kind and hash. Pins are sorted by category, then

@@ -657,7 +657,7 @@ func (s *s01World) negativeCases() []s01Negative {
 		mutate(&m)
 		in.Manifest, in.Seal, in.Inventory = s.sealed(m)
 	}
-	return []s01Negative{
+	return append([]s01Negative{
 		{"missing component", restore.ReasonMissing, func(in *restore.Input) {
 			resealed(in, func(m *snapshot.RecoverySet) { m.Storage = m.Storage[1:] })
 		}},
@@ -679,6 +679,78 @@ func (s *s01World) negativeCases() []s01Negative {
 				s.t.Fatal(err)
 			}
 		}},
+	}, s.historyCases()...)
+}
+
+// historyCases are the refusals of the closure checkpoint, its frames, the
+// capture authority, the streams and the coordination export.
+func (s *s01World) historyCases() []s01Negative {
+	return []s01Negative{
+		{"restored journal stops short of the cut", restore.ReasonStream, func(in *restore.Input) {
+			*in = s.restoreInput("short", []int{int(NodeC)}, func(i int) bool { return i != int(NodeC) })
+			s.rewriteStream(filepath.Join(s.pool(int(NodeC)), "restore-short", "journal"), NodeA, s.frames(NodeA)[:s.sourceThrough(NodeA)-1])
+		}},
+		{"coordination export differs", restore.ReasonCoordination, func(in *restore.Input) {
+			in.Coordination = slices.Clone(s.coord)
+			in.Coordination[0] ^= 1 // same length, other bytes
+		}},
+		{"checkpoint object is not the CUT digest", restore.ReasonCheckpoint, func(in *restore.Input) {
+			raw := slices.Clone(s.ckptRaw)
+			raw[len(raw)-1] ^= 1
+			in.Checkpoint = raw
+		}},
+		// The CUT and RELEASED records agree on another authority hash; the
+		// capture inputs still verify the checkpoint object.
+		{"capture authority is not the CUT record's", restore.ReasonCheckpoint, func(in *restore.Input) {
+			other := sha256.Sum256([]byte("s01 other authority"))
+			in.Cut.Authority, in.Released.Authority = other, other
+		}},
+		// C's journal holds a forked history of the same streams: every
+		// stream verifies through its cut, but the frames are not the ones
+		// the checkpoint's slot mapping names.
+		{"restored frames differ from the slot mapping", restore.ReasonCheckpoint, func(in *restore.Input) {
+			*in = s.restoreInput("fork", []int{int(NodeC)}, func(i int) bool { return i != int(NodeC) })
+			fork := &s01World{t: s.t, w: New(s.t, s.w.Seed), ctx: s.ctx}
+			fork.write("X1")
+			fork.write("X2")
+			dir := filepath.Join(s.pool(int(NodeC)), "restore-fork", "journal")
+			for _, n := range s01Streams {
+				s.rewriteStream(dir, n, fork.frames(n))
+			}
+		}},
+	}
+}
+
+// sourceThrough is the checkpoint's source cut of n's stream.
+func (s *s01World) sourceThrough(n Node) uint64 {
+	for _, sc := range s.ckpt.Sources {
+		if sc.Stream == s.w.Stream(n) {
+			return sc.Through
+		}
+	}
+	s.t.Fatalf("no source cut for %s", n)
+	return 0
+}
+
+// rewriteStream replaces n's stream copy under the journal dir with frames.
+func (s *s01World) rewriteStream(dir string, n Node, frames [][]byte) {
+	s.t.Helper()
+	if err := os.RemoveAll(filepath.Join(dir, segment.OriginDirectory(s.w.Stream(n)))); err != nil {
+		s.t.Fatal(err)
+	}
+	backend, err := vfs.NewOS(s.ctx, dir)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	mkdirStream(s.t, s.ctx, backend, s.w.Stream(n))
+	src, err := segment.OpenOriginSource(s.ctx, backend, s.w.Stream(n), segment.Limits{})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, raw := range frames {
+		if _, err := src.Append(s.ctx, raw); err != nil {
+			s.t.Fatalf("rewrite %s: %v", n, err)
+		}
 	}
 }
 
