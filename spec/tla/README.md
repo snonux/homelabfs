@@ -992,6 +992,9 @@ and revocation each abstract one successful authenticated durable registry CAS;
 their internal record/pointer writes are not separately refined here.
 The third node stays barred and its offline obligation stays pinned after exit.
 There is no membership removal, fourth-node replacement or automatic failback.
+The all-origin entry and exit composition (outside origin W, issued-grant
+frontier, W+A / A+B exit) is checked separately by `EmergencyAllOrigin.tla`
+below.
 
 `EmergencySafety` permits zero crashes. `EmergencyFaults` permits **at most one**
 optional fault in total: registry crash (optionally restoring genesis CURRENT),
@@ -1147,6 +1150,140 @@ Tagged Mage compilation (`go test -tags mage -run '^$' .`), tagged `go vet`,
 sequentially with `GOMAXPROCS=2`, `GOFLAGS=-p=1` and fresh private `/tmp` directories
 for each command. No broad runtime Go suite, unrelated TLC model, lab, VM, SSH,
 FUSE, power, snapshot, production-data or infrastructure operation was run.
+
+### All-origin entry and exit (`EmergencyAllOrigin.tla`, EM10)
+
+`Emergency.tla` has one fixed Owner and predates the all-origin model.
+`EmergencyAllOrigin.tla` checks the composition in
+[Emergency.md](../../docs/spec/Emergency.md#all-origin-normal-history-composition-gz3)
+l.23–41 (entry) and l.52–61 (exit), plus the cross-flow `loss_hold` exclusion in
+[Takeover.md](../../docs/spec/Takeover.md) l.1506–1524. It leaves the singleton
+registry, launch, fencing-evidence and recovery-only-grant detail to
+`Emergency.tla`. Its 14 profiles run inside the same three Mage targets above
+(`mage_tla.go` routes the `EmergencyAllOrigin` prefix to this module), with the same
+pinned jar, snapshots, receipts and 512 MiB / one worker / three-minute bounds.
+
+**State.** A is the designated survivor and normal owner, B its failed
+owner-origin partner, W an outside admitted origin. Before emergency, W's COMMIT
+`c1` is durable only on W, and A holds it only in RAM. A's durable issued-grant
+frontier names `g1` (answered by `c1`) and `g2`. While W still runs it can
+durably COMMIT or DECLINE `g2`. Fencing an old domain, A's previous one
+included, erases its RAM. Activation needs every old domain fenced, every
+non-survivor origin inventoried and an installed emergency policy without
+`loss_hold`. An origin counts as inventoried after a sealed survey (after its
+fence) or after positive exclusion plus an exact durable equivalent on A. The
+selection adopts every surveyed COMMIT. It resolves `g2` from W's sealed ledger:
+adopted COMMIT, durable DECLINE, or closed absence. The survivor then
+materializes that selection. A loss of W's disk before the survey gates the
+closure: there is no activation, and loss selection is outside this model. B is
+admitted recovery-only and copies the whole graph. Exit freezes the cut and needs
+it on A and on B, and W's sealed evidence retained. It installs an explicit
+restored S = {A, B, W}. After exit, a remote W write completes only with W
+durable plus A RAM, and an owner-origin A write only with A durable plus B RAM.
+`EmergencyAllOriginFaults` allows up to two faults: loss of W's disk before
+exit, and a crash of B or W after exit.
+
+**Cross-flow exclusion, decided 2026-12-13 under the owner's delegation; the
+owner may override.** The model fixes the emergency-side check that Takeover.md
+l.1517 leaves open. Emergency preview reads the coordination policy, binds its
+revision and `loss_hold` into the plan, and refuses while `loss_hold` names the
+closure. Registering the host-side intent has no joint CAS with coordination.
+Installing the emergency policy is a coordination CAS against the plan's bound
+revision, and it also refuses `loss_hold`. The loss side is RC04 as written:
+`L2` needs a normal policy, sets `loss_hold` and bumps the revision, and every
+later step halts when an intent exists. If an intent and `L2` race, both flows
+stall: the halted loss keeps `loss_hold`, and the stale plan fails its CAS.
+
+**Open: who breaks the race tie.** In the stalled state no action of either flow
+is enabled. Preview needs no intent and no `loss_hold`. The loss resumes only
+"after the emergency workflow ends" (Takeover.md l.1480–1481), and Emergency.md
+defines no abandon for a PLANNED intent (l.410 covers abandoning exit only).
+The model has no supersede or abandon action. There are two candidate rules:
+an explicit, approved abandon of a PLANNED intent whose policy was never
+installed, or a superseding loss plan allowed while the intent is PLANNED and
+uninstalled. This must be decided, by the owner or by EM01/EM11 under the
+delegation, before those tasks encode the binding. The Plan field that carries
+it (gap G4) and the Takeover.md wording also belong to EM01/EM11.
+
+**Invariants.** `EntrySafety`: every durable old COMMIT of any origin is in the
+selected graph and on A. `FrontierSafety`: `g2` has exactly one resolution, and
+the resolution is true on W's ledger. `HoldSafety`: no emergency policy and no
+serving under `loss_hold`, and no intent whose plan saw a hold. It also checks,
+through a history flag, that no loss step after `L2` ran while an intent existed
+(RC04 check 2). `AdmissionSafety`: serving implies every old domain is fenced,
+A's previous one included, and there is no normal role and no remote or owner
+write before exit.
+`ExitSafety`: the cut is on A and B, S is explicit, and completed post-exit
+writes met their all-origin gate. Both write proofs are computed from state
+when the write completes: W disk plus A RAM for the remote write, and A disk
+plus B RAM for the owner write.
+
+| Negative configuration suffix | Removed gate and required real `Safety` violation |
+| --- | --- |
+| `Unique` | Activation does not inventory W and ignores W's unique COMMIT (`EntrySafety`) |
+| `Frontier` | W is surveyed before its fence; W then decides `g2` and closed absence is false (`EntrySafety`) |
+| `SingleCopy` | Exit installs normal with the cut only on A, and owner writes complete without B RAM (`ExitSafety`) |
+| `Hold` | Emergency preview and policy install ignore `loss_hold` (`HoldSafety`) |
+| `RemoteMemory` | A remote W write completes after W's disk write without A's retained RAM copy (`ExitSafety`) |
+| `Recheck` | Loss steps after `L2` skip the emergency-intent recheck (`HoldSafety`) |
+
+Witnesses must fail only `WitnessAbsent`. `Entry`: active with `c1` and an
+adopted `g2` COMMIT on A, and A's RAM empty. `Absence`: active with `g2` resolved
+by closed absence. `Exit`: exited, with the remote and owner writes complete and
+`e1`/`c1` on B. `Remote`: B crashed after exit, so the remote W write completes
+while the owner write waits. `Blocked`: W's disk lost before its survey, all
+domains fenced and the emergency policy installed, still not active. `Race`: an
+intent, a halted loss with `loss_hold`, and a normal policy.
+
+**Recorded verification (2026-12-13, not under the pinned jar).** The
+release URL for v1.8.0 now serves a rolling build (manifest
+`Implementation-Version: 2.0 2026-12-12`, revision `3ebc60c`, SHA-256
+`60f4f0a3…0875f`). It does not match the pin above, so `mage` correctly refused
+it, and the pinned jar could not be obtained. The pin is unchanged. The three
+public targets ran in a scratch copy of the tree in which only `tlaSHA256` named
+that build. `mage tlaEmergencyNegative`, `tlaEmergencyCoverage` and
+`tlaEmergency` exited zero in 31.0, 179.0 and 136.6 seconds (review round 1
+re-run). All 24 existing
+profiles reproduced the generated/distinct/depth/exit values of the table above
+exactly, against the unchanged module hash `ebfbbef8…`. The new profiles ran
+against module SHA-256
+`2b5fb4e8e034568e06018dc205ec348a415e78ab7774f9f5b6a888fe3b95377a`. A re-run
+under the pinned 1.8.0 jar is still owed. Before the routing change, an
+`EmergencyAllOrigin` profile ran against `Emergency.tla`: `WitnessEntry` exited 0
+with no witness (red first). In review round 1, the reviewer's mutant m4
+(`RemoteDone` without the W disk or A RAM check) passed `Faults` with exit 0
+before the fix, and violates `Safety` (exit 12) after it. Mutants m9 (`LossFinish`
+ignores the intent) and m16 (activation without fencing A's old domain) are now
+killed as well. The receipts were in the session scratch space and
+are not retained in the repository.
+
+| Configuration suffix | Generated | Distinct | Depth | Java exit |
+| --- | ---: | ---: | ---: | ---: |
+| `AllOriginSafety` | 2,227 | 1,107 | 26 | 0 |
+| `AllOriginFaults` | 9,520 | 4,326 | 28 | 0 |
+| `AllOriginNegativeUnique` | 596 | 266 | 8 | 12 |
+| `AllOriginNegativeFrontier` | 3,620 | 1,062 | 10 | 12 |
+| `AllOriginNegativeSingleCopy` | 1,204 | 469 | 11 | 12 |
+| `AllOriginNegativeHold` | 34 | 18 | 4 | 12 |
+| `AllOriginNegativeRemoteMemory` | 1,478 | 659 | 16 | 12 |
+| `AllOriginNegativeRecheck` | 58 | 33 | 5 | 12 |
+| `AllOriginWitnessEntry` | 1,067 | 416 | 10 | 12 |
+| `AllOriginWitnessAbsence` | 869 | 355 | 9 | 12 |
+| `AllOriginWitnessExit` | 2,005 | 991 | 21 | 12 |
+| `AllOriginWitnessRemote` | 4,208 | 1,887 | 19 | 12 |
+| `AllOriginWitnessBlocked` | 1,073 | 431 | 8 | 12 |
+| `AllOriginWitnessRace` | 50 | 33 | 5 | 12 |
+
+Limits: one closure, one outside origin, one pending grant, and one write of each
+kind after exit. Some guards are inert at these bounds. W never takes the
+"positive exclusion plus exact durable equivalent" route, because `c1` never
+reaches A's disk before activation. B always takes that route, because B's disk
+is `{c0}`. Activation's `~loss_hold` guard is already implied by the policy
+install. A variant in which A durably holds `c1` before the emergency would
+exercise the equivalence route. There is no fourth placement replica, membership change or joint
+configuration (EM18–EM21), and no byte format. The positive graphs are small
+because registry and fencing detail stays in `Emergency.tla`. The model claims
+safety and reachability only, with no liveness.
 
 ## Coordination allocation model
 

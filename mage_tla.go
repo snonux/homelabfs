@@ -92,7 +92,8 @@ func TLATakeoverTransactionsCoverage(ctx context.Context) error {
 
 // TLAEmergency checks bounded cluster-wide emergency activation and explicit exit.
 func TLAEmergency(ctx context.Context) error {
-	return runTLAConfigs(ctx, false, "EmergencySafety", "EmergencyFaults")
+	return runTLAConfigs(ctx, false, "EmergencySafety", "EmergencyFaults",
+		"EmergencyAllOriginSafety", "EmergencyAllOriginFaults")
 }
 
 // TLAEmergencyNegative requires counterexamples for removed emergency safety gates.
@@ -100,13 +101,17 @@ func TLAEmergencyNegative(ctx context.Context) error {
 	return runTLAConfigs(ctx, true, "EmergencyNegativeRegistry", "EmergencyNegativeLineage",
 		"EmergencyNegativeFresh", "EmergencyNegativeApproval", "EmergencyNegativeLaunch", "EmergencyNegativeFacts",
 		"EmergencyNegativeFence", "EmergencyNegativeCommit", "EmergencyNegativeClaim",
-		"EmergencyNegativeRetirement", "EmergencyNegativePeer", "EmergencyNegativeRegrant", "EmergencyNegativeExit", "EmergencyNegativeFailback")
+		"EmergencyNegativeRetirement", "EmergencyNegativePeer", "EmergencyNegativeRegrant", "EmergencyNegativeExit", "EmergencyNegativeFailback",
+		"EmergencyAllOriginNegativeUnique", "EmergencyAllOriginNegativeFrontier", "EmergencyAllOriginNegativeSingleCopy",
+		"EmergencyAllOriginNegativeHold", "EmergencyAllOriginNegativeRemoteMemory", "EmergencyAllOriginNegativeRecheck")
 }
 
 // TLAEmergencyCoverage requires complete, interrupted, competing and blocked traces.
 func TLAEmergencyCoverage(ctx context.Context) error {
 	return runTLAConfigs(ctx, true, "EmergencyWitnessExit", "EmergencyWitnessRestore",
-		"EmergencyWitnessRestart", "EmergencyWitnessPeerRestart", "EmergencyWitnessPartial", "EmergencyWitnessConflict", "EmergencyWitnessAmbiguous", "EmergencyWitnessContinuity")
+		"EmergencyWitnessRestart", "EmergencyWitnessPeerRestart", "EmergencyWitnessPartial", "EmergencyWitnessConflict", "EmergencyWitnessAmbiguous", "EmergencyWitnessContinuity",
+		"EmergencyAllOriginWitnessEntry", "EmergencyAllOriginWitnessAbsence", "EmergencyAllOriginWitnessExit",
+		"EmergencyAllOriginWitnessRemote", "EmergencyAllOriginWitnessBlocked", "EmergencyAllOriginWitnessRace")
 }
 
 // TLACoordination checks bounded allocation CAS, crashes and offline restore boundaries.
@@ -230,7 +235,9 @@ func runTLC(ctx context.Context, jar, config string, negative bool) error {
 	composition := strings.HasPrefix(config, "TakeoverTransactions")
 	if transactions || emergency || coordination || checkpoints || handles || transport || composition {
 		heap = "-Xmx512m"
-		if emergency {
+		if strings.HasPrefix(config, "EmergencyAllOrigin") {
+			module = "EmergencyAllOrigin.tla"
+		} else if emergency {
 			module = "Emergency.tla"
 		} else if coordination {
 			module = "Coordination.tla"
@@ -298,7 +305,7 @@ func checkTLCCounterexample(config, path string, runErr error) error {
 		return fmt.Errorf("read negative TLC evidence: %w", err)
 	}
 	invariant := "Safety"
-	if strings.HasPrefix(config, "TakeoverWitness") || strings.HasPrefix(config, "TransactionsWitness") || strings.HasPrefix(config, "EmergencyWitness") || strings.HasPrefix(config, "CoordinationWitness") || strings.HasPrefix(config, "CheckpointsWitness") || strings.HasPrefix(config, "HandlesWitness") || strings.HasPrefix(config, "TransportWitness") || strings.HasPrefix(config, "TakeoverTransactionsWitness") {
+	if strings.HasPrefix(config, "TakeoverWitness") || strings.HasPrefix(config, "TransactionsWitness") || strings.HasPrefix(config, "EmergencyWitness") || strings.HasPrefix(config, "EmergencyAllOriginWitness") || strings.HasPrefix(config, "CoordinationWitness") || strings.HasPrefix(config, "CheckpointsWitness") || strings.HasPrefix(config, "HandlesWitness") || strings.HasPrefix(config, "TransportWitness") || strings.HasPrefix(config, "TakeoverTransactionsWitness") {
 		invariant = "WitnessAbsent"
 	}
 	if !strings.Contains(string(output), "Invariant "+invariant+" is violated") {
