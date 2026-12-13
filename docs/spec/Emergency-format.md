@@ -1639,7 +1639,11 @@ and `MODE_INSTALL.authority_vector`. It satisfies:
   the `NodeLaunch.launch` UUID is dropped) of the two `PairReceipt` nodes,
   distinct members of R. Which receipt is A is fixed by the exit Plan's tag-3
   descriptor, whose authority names `Sequencer`; A need not be the designated
-  node.
+  node. *Superseded by EM16 (decided 2026-12-13 under the owner's delegation;
+  the owner may override; Emergency.md "EM16 exit controller"):* an exit Plan
+  carries no successor descriptors, A is the designated node's current launch
+  and B the Plan's `peer`, and `ExitPrepare.successors` alone binds the exact
+  authorities.
 - `FenceLineage` is the predecessor lineage plus the SHA-256 of every
   `FinalCut.fences` LaunchEvidence object.
 - `ManifestVersion` and `ManifestSHA256` follow the unchanged normal3 closure

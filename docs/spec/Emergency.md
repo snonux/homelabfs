@@ -690,6 +690,78 @@ reconcile, not authority to remove the bar. If a new coordination lineage cannot
 be established safely, exit remains blocked while the current safe mode/gates
 persist; etcd recovery alone cannot restore missing storage evidence.
 
+**EM16 exit controller (`internal/emergency/exit`; decided 2026-12-13 under the
+owner's delegation; the owner may override).** A pre-zq3 simulation
+component; nothing wires it into serving, the daemon or the lab.
+
+- *Phases.* Steps 1-6 run on the registry phases EXIT_INTENT, PAIR_DURABLE,
+  NORMAL_REQUIRED and EXIT_COMMITTED, one exact-predecessor CAS each. Start
+  checks the action-5 plan and approval (digest, transition, registry,
+  window) against the current EMERGENCY_ACTIVE record and CASes EXIT_INTENT.
+  The EXIT_INTENT step holds the reservation and deny-default policy, freezes
+  admissions, captures F as one kind-10 checkpoint per closure, collects both
+  receipts and CASes PAIR_DURABLE citing the checkpoints and the FinalCut. The
+  PAIR_DURABLE step rebuilds coordination, derives the successors, installs
+  them at A and then B, and CASes NORMAL_REQUIRED citing ExitPrepare with the
+  MODE_INSTALL vector. The NORMAL_REQUIRED step activates every closure in the
+  new lineage and CASes EXIT_COMMITTED with ExitCommitted. Only then does each
+  node durably record EXIT_COMMITTED. The activation is read again, and only
+  after that are the gates released (ServingReady). Every step output is
+  stored once before its CAS, so a resumed attempt publishes the same bytes.
+  Resume takes the plan and approval from the registry and does not recheck
+  the approval window: an interrupted exit resumes the same attempt
+  (l.668-672), unlike EM12, whose activation waits once the window closes.
+- *Pair.* The exit Plan has two proposed launches: A, the designated node's
+  current launch, and B, the Plan's `peer`, which must hold an unrevoked
+  recovery-only grant. The Plan has no successor descriptors (this changes
+  D7): the rebuilt lineage's revision and fresh configurations exist only
+  after step 4, so an approved Plan cannot name the authority hash.
+  `ExitPrepare.successors` binds the exact authorities. The case B =
+  designated node is not built.
+- *Receipts.* A PairReceipt counts only for exactly the planned launch (node,
+  incarnation and launch UUID) and the stored checkpoint. Its durable vector
+  must cover every cut position. Install receipts must also name the whole
+  MODE_INSTALL vector. B's vector must equal A's: B copies A's frames byte for
+  byte.
+- *Successor (D7).* Registry and RegistryRevision come from the rebuilt
+  lineage. ManifestVersion and ManifestSHA256 come from the B checkpoint's
+  visibility affinity. Each volume's epoch is the reserved one, above the
+  highest epoch of F's emergency stream and of the predecessor normal3 source
+  streams. FenceLineage holds the tag-3 fence predecessor hashes plus the E2
+  identity of each `FinalCut.fences` object, because the predecessor
+  authority's own lineage bytes are not available. Installation goes through
+  `recovery/transition.InstallLocal`. Its TransitionPromise names the exit
+  transition, the tag-3 fence predecessor, the rebuilt revision, the
+  successor epoch and term, and, as exclusions, the predecessor normal3
+  selection certificates. The E2 fences are bound by FenceLineage, because
+  normal3 refs never name E2 objects.
+- *Coordination.* `MemLineage` is the rebuilt lineage on the coord memory
+  backend. It is a new store that refuses to reuse the plan's lineage or its
+  predecessors. It installs a normal policy whose volume histories carry the
+  emergency generation and the epoch floors, reserves each closure (RC10,
+  trigger COLD) and activates it with A and B before EXIT_COMMITTED.
+- *Nodes.* A node persists `ExitPrepare.barred` (it only grows) before it
+  persists NORMAL_REQUIRED. After that, `Protect` refuses local-only
+  completion for good, across restarts. A node opens its gate only while it
+  durably holds NORMAL_REQUIRED and an EXIT_COMMITTED that carries its own
+  vector and receipt. The gate oracle of sim E03 checks that no ServingReady
+  comes before the registry's EXIT_COMMITTED and both nodes' records.
+  `Admit` and `Rejoin` check the exclusion set before anything else, so a
+  barred node is refused in every role whatever its authority, epoch or
+  lineage.
+- *M02.* D7 bars every member of S outside the pair. The unbarred known
+  member that rejoins is therefore a pair node coming back in a new launch
+  with its older pre-emergency launch as `Old`, run through the RC15 rejoin
+  machine (never A). The barred member is refused before the machine
+  starts.
+- *Not in EM16:* volumes left unavailable at exit (the exit scope must equal
+  the emergency scope); publications, cache barriers and normal protection
+  evidence in ExitCommitted (empty until EW1); the real MODE_INSTALL frame
+  bytes (the sim identity is a digest of exit and position, EW1 journal
+  writer); GATED and abandoning or superseding an exit; a 2.0 exit;
+  clearing a barred node (O5, membership tasks); durable node and step stores
+  (memory only in sims).
+
 ## Retention, archive and stop-writes policy
 
 Retain the complete emergency graph for every offline/barred assigned replica.
