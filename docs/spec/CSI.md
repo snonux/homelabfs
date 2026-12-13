@@ -30,15 +30,20 @@ evidence that the old process, guest or its caches stopped (K02).
 
 | Component | Runs | Responsibility | Never |
 |---|---|---|---|
-| Controller service | One Deployment in the canary namespace | Validates static canary PVs (`volumeHandle` = canonical volume UUID + view ID from the [canary mapping](../Canary-volumes.md)); records and queries the [RWO publication claim](#rwo-exclusivity-and-the-old-guest); requests a fence through the SN19 broker interface when the owner's choice allows it | Creates or deletes volumes, datasets or backing paths (no `CreateVolume`); talks to a guest; holds host admin, replication, etcd-admin or broker credentials |
-| Node service | DaemonSet on canary workers, one per Rocky guest | `NodeStageVolume`: one guest 9p mount per (volume, view) per guest; `NodePublishVolume`: bind mount into the pod target; asks only the colocated host for readiness | Mounts a raw backing path; publishes from a non-colocated host; infers readiness from etcd, Kubernetes or another host |
-| Host publication API | Each FreeBSD host f0–f2, beside the HomelabFS daemon | Authorizes the caller and the (worker, volume, view) association; reports per-closure ServingReady; durably records publication generations; opens and retires 9p export session generations | Grants admin, emergency, membership, snapshot or recovery actions; serves a volume the daemon has not marked ServingReady |
+| Controller service | One Deployment in the canary namespace | Validates static canary PVs (`volumeHandle` = canonical volume UUID + view ID from the [canary mapping](../Canary-volumes.md)) and volume capabilities against the selected access modes | Creates or deletes volumes, datasets or backing paths (no `CreateVolume`); talks to a guest or a host API; holds host API, host admin, replication, etcd or broker credentials; submits or relays a fence |
+| Node service | DaemonSet on canary workers, one per Rocky guest | `NodeStageVolume`: one guest 9p mount per (volume, view) per guest; `NodePublishVolume`: bind mount into the pod target; asks only the colocated host for readiness, the [RWO claim](#rwo-exclusivity-and-the-old-guest) and the exclusion status of an old publication | Mounts a raw backing path; publishes from a non-colocated host; infers readiness from etcd, Kubernetes or another host |
+| Host publication API | Each FreeBSD host f0–f2, beside the HomelabFS daemon | Authorizes the caller and the (worker, volume, view) association; reports per-closure ServingReady; durably records publication generations and RWO claims; opens and retires 9p export session generations; reports the guest cache-domain generation | Grants admin, emergency, membership, snapshot or recovery actions; serves a volume the daemon has not marked ServingReady; submits a fence itself |
 
 There is no dynamic provisioning: the canary mapping "creates no volumes"
 ([Kubernetes integration](../Kubernetes-and-migration.md)), and allocation stays
-a separately approved admin step. `ControllerPublishVolume` is used only for the
-RWO claim (see D1); with RWX or ROX the controller advertises no publish
-capability and every decision is node-local.
+a separately approved admin step. The controller advertises no
+`PUBLISH_UNPUBLISH_VOLUME` capability: every publication decision, including
+the RWO claim, is taken by the destination worker's node service at its
+colocated host. Decided 2026-12-13 under the owner's delegation; the owner may
+override. Reasons: the controller Deployment can run on any worker, so under
+D2(a) it could reach only that worker's host; and a Kubernetes-side controller
+cannot bind the recovery, serving-generation, view and authorization fields of
+a fence request (see [the old guest](#rwo-exclusivity-and-the-old-guest)).
 
 The node service follows the accepted 9p lock scope
 ([Platform interfaces](../Platform-interfaces.md#accepted-9p-lock-scope-2026-10-30)):
@@ -60,8 +65,49 @@ originates its own writes and A only orders them. It needs no placement change
 and no same-owner coupling. It is still refused by default, because
 cross-guest cache-domain barriers and distributed same-volume writers belong to
 `ov3`/`pv3` ([Deployment tests](../Deployment-tests.md#early-compatibility-gates)),
-and advisory locks do not span guests. Selecting RWX must state that
-applications get no cross-worker lock guarantee.
+the guest view-token recall below is unimplemented, and advisory locks do not
+span guests. Selecting RWX must state that applications get no cross-worker
+lock guarantee.
+
+The same cache gate applies to ROX: a volume may be published in a second
+guest cache domain while any domain holds it RW only once the
+[guest cache and permission generation](#guest-cache-and-permission-generations)
+mechanism exists. Until then a ROX publication is refused while an RW
+publication of the same UUID is live in another guest.
+
+## Guest cache and permission generations
+
+Two writers through HomelabFS are ordered and committed by the filesystem, but
+that does not make a second guest safe. Each Rocky guest is its own kernel
+cache domain: it can serve stale cached pages, dentries and permissions, and
+the documented 9p mmap mode includes writeback, so a paused guest that resumes
+can write back stale dirty pages
+([Platform interfaces](../Platform-interfaces.md#accepted-9p-lock-scope-2026-10-30)).
+The host can close its own 9p session but cannot invalidate a paused guest's
+kernel cache. HomelabFS must coordinate read coherence and stale-client fencing
+itself; this is a filesystem safety requirement, not only an RWO contract.
+
+So every publication is bound to the guest's **cache-domain generation**: the
+generation-bound view tokens of the
+[retained-9p repair design](../lab/Retained-9p-compatibility.md#concrete-view-token-and-mmap-protocol)
+and the [bridge 1.1 view leases](Retained-9p-view-leases.md), recalled through
+`VIEW_WAIT` and acknowledged STOPPED then DRAINED. Its **permission
+generation** is the 9p export session generation, to which bridge 1.0 binds
+the guest's UID, GID and groups ([Security](../Security.md#filesystem-and-guest-isolation)).
+
+- A publication record binds both generations. Publication or republication
+  under an older generation is refused.
+- A conflicting grant (a mutation another domain caches, a permission change,
+  an RWO move) completes only after every conflicting domain returned DRAINED
+  for the current generation, or that domain was positively ended (fence).
+  A missing connection is never an acknowledgement; the closure stays gated.
+- A guest domain whose tokens are outstanding cannot receive a new
+  publication of that closure until it has acknowledged or been ended.
+
+The token engine (`k04`) and the Linux cache/PTE barriers (`vz3`) are
+unimplemented. Until they exist, a volume is published RW in at most one guest
+domain and in no other guest at the same time, whatever access mode is
+selected, and writable shared mmap stays refused.
 
 ## ServingReady at the colocated host
 
@@ -69,13 +115,14 @@ The node service asks only its colocated host. The host answers from the
 daemon's per-closure readiness (Alive, RecoveryReady, ServingReady; the
 `recovery.Status.Readiness` triple and the `fence.ServingGate`), bound to:
 
-`(volume UUID, view ID, closure authority vector, daemon incarnation, export session generation)`.
+`(volume UUID, view ID, closure authority vector, daemon incarnation, export session generation, guest cache-domain generation)`.
 
 - `NodeStageVolume` and `NodePublishVolume` succeed only while ServingReady
   holds for that exact tuple. Otherwise they return `UNAVAILABLE` with the
   host's reason, and kubelet retries; no partial mount is left behind.
 - RecoveryReady alone never publishes. A readiness answer carrying a different
-  authority, incarnation or session generation is a refusal, not a retry hint.
+  authority, incarnation, session generation or cache-domain generation is a
+  refusal, not a retry hint.
 - After publication, losing ServingReady gates I/O at the host
   ([Takeover.md](Takeover.md#restart-phases-and-readiness-mapping-g-05)); the
   node service does not unmount a live pod. It reports an abnormal
@@ -86,11 +133,14 @@ daemon's per-closure readiness (Alive, RecoveryReady, ServingReady; the
 Every publication carries an identity
 `P = (volume UUID, view ID, worker, pod UID, target path, access mode)` and a
 **publication generation** `g`, allocated by the host when it durably records
-`P`. The record also binds the closure authority, the daemon incarnation and
-the 9p export session generation it was published under.
+`P`. The record also binds the closure authority, the daemon incarnation, the
+9p export session (permission) generation and the guest cache-domain
+generation it was published under.
 
 - **Publish.** An identical request for a recorded `P` returns the same `g` and
-  mount, with no new effect. A request for a different `P` with the same target
+  mount, with no new effect, while the record's authority, incarnation and both
+  generations are current. After any of them changes, the record is stale (see
+  below) and an identical request allocates a new `g`. A request for a different `P` with the same target
   path is refused. The record is synced before the bind mount appears.
 - **Unpublish.** It names `(P, g)`. It succeeds as a no-op if `g` is already
   retired or older than the current generation for `P`: a stale unpublish never
@@ -126,32 +176,40 @@ of the pod is mounted, so:
   parent's publication with a clear reason.
 
 The same-owner requirement for dependent sets
-([Volumes.md:177-185](Volumes.md), the closure A pin in
+([Volumes.md:176-185](Volumes.md), the closure A pin in
 [Canary-volumes](../Canary-volumes.md#views-and-complete-placement-constraints))
 was written for the fixed-owner model. Under all-origin it is a locality
 choice, not a publication precondition; D3 decides.
 
 ## RWO exclusivity and the old guest
 
-All-origin keeps the filesystem consistent with two writers, so the old pod is
-not a filesystem safety problem. It is an **RWO contract** problem: an
-application that asked for one writer must not get two. Moving an RWO
-publication from worker X to worker Y therefore needs positive proof that X's
-publication ended, in one of two ways:
+An old pod on a partitioned worker X is two problems. Its guest is a stale
+cache domain ([cache and permission generations](#guest-cache-and-permission-generations)),
+and an application that asked for one writer (RWO) must not get two. Moving an
+RWO publication from X to worker Y therefore needs positive proof that X's
+publication and cache domain ended. Y's node service asks its colocated host;
+that host holds the RWO claim (claim store key open, see below) and finds
+the claim held by `(P_X, g_X)`. Then one of two routes must complete:
 
-1. **Cooperative release.** X's host confirms `(P, g)` retired, its 9p export
-   session generation closed and its guest mount gone. The host can close its
-   side of the session, but it cannot invalidate a paused guest's kernel cache;
-   while G-08 (mounted-domain cooperative close) is open this route covers only
-   guests whose mounts the host saw unmounted
+1. **Cooperative release.** X's host confirms `(P_X, g_X)` retired, its 9p
+   export session generation closed, and X's guest returned DRAINED for the
+   current cache-domain generation. Closing the host side of the session alone
+   is not enough: it cannot invalidate a paused guest's kernel cache. While the
+   token engine is unimplemented and G-08 (mounted-domain cooperative close) is
+   open, this route covers only guests whose mounts the host saw unmounted
    ([Takeover.md](Takeover.md#rc08-implementation-notes)).
-2. **Fence.** The controller asks for a fence of X's guest through the SN19
-   broker interface, with a form-1 request
-   (`internal/fencebroker/codec.Request`, `Target{VM, Launch: NodeLaunch}`) as
-   eq3 decided. Only an attestation that the `codec.Verifier`, as a
-   `fence.Verifier`, accepts for that exact launch and view set ends X's
-   publication. An identical request resumes the same broker operation, so a
-   retried CSI call never fences twice.
+2. **Fence.** Only the HomelabFS recovery controller submits a fence: a form-1
+   request (`internal/fencebroker/codec.Request`, `Target{VM, Launch:
+   NodeLaunch}`) carries the recovery UUID, serving generations, views and an
+   authorization artefact that only it can bind, as eq3 decided. CSI reaches it
+   only indirectly: Y's node service calls `RequestExclusion(P_X, g_X)` at its
+   colocated host, which hands the request to the HomelabFS controller, and
+   then polls `ExclusionStatus`, which returns the FENCE attestation reference
+   once the `codec.Verifier`, as a `fence.Verifier`, accepted it for that exact
+   launch and view set. An identical request resumes the same broker operation,
+   so a retried CSI call never fences twice. **Route 2 has no caller today:**
+   `RequestExclusion` is refused until SN19 defines the broker operations and
+   D5(b) selects an approved guest-plus-host mechanism (D6).
 
 Until one of them completes, Y's publication returns `UNAVAILABLE` (not
 `FAILED_PRECONDITION`) and kubelet keeps retrying. Silence, timeouts and API
@@ -174,13 +232,20 @@ authenticated service credentials, narrowly scoped to volume publication,
 preferably mutual TLS.
 
 - **Identities.** One client certificate per worker node service, whose
-  identity names the worker; one for the controller service. No per-pod
-  credential. Workload pods never receive either.
+  identity names the worker. The controller service has no host API
+  credential. No per-pod credential. Workload pods never receive one.
 - **Authorization at the host.** A node service may call only its colocated
   host (r0→f0, r1→f1, r2→f2), only for views in the canary allowlist, and only
-  `Status`, `Publish`, `Unpublish` and `Stage`/`Unstage`. The controller may
-  call only claim query and claim record. Both are refused admin, emergency,
-  membership, snapshot, recovery and replication operations (SEC06).
+  `Status`, `Stage`/`Unstage`, `Publish`/`Unpublish`, `ClaimStatus`,
+  `RequestExclusion` and `ExclusionStatus` (`RequestExclusion` refused until
+  D6 is enabled). It is refused admin, emergency, membership, snapshot,
+  recovery and replication operations (SEC06); `RequestExclusion` only asks the
+  HomelabFS controller and grants no broker access.
+- **Kubernetes side.** The node and controller services each run under their
+  own service account with RBAC limited to what the CSI sidecars need (read
+  PVs, PVCs, nodes, VolumeAttachments and CSINode; update their own status and
+  events). No workload namespace gets access to the driver's secrets; the node
+  service's certificate is mounted only into the DaemonSet.
 - **Separation.** These credentials are distinct from replication transport,
   etcd and fence broker keys. Replication membership grants no host API
   right, and a host API certificate grants no replication session.
@@ -198,7 +263,7 @@ The transport choice is D2.
 | Case | Path | Required handling |
 |---|---|---|
 | K01 pod crash | Container restarts on the same worker | The bind mount stays; any repeated `NodePublishVolume` is idempotent. No host or cluster action |
-| K01 Rocky guest crash | All 9p mounts and guest caches in that guest end | The host retires every export session generation of that guest launch; on boot the node service stages again under a new session generation, only after ServingReady. No promotion: the host daemon is unaffected |
+| K01 Rocky guest crash | All 9p mounts and guest caches in that guest end | The host retires every export session generation of that guest launch. The old guest's view tokens are not acknowledged by its disappearance: they stay outstanding and conflicting grants stay gated until a defined positive end of that launch exists (D5/D6), so on the shared hosts other guests' conflicting work on those closures blocks. On boot the node service stages again under new session and cache-domain generations, only after ServingReady. No promotion: the host daemon is unaffected |
 | K01 bhyve process crash | Guest and its lib9p server end together | As the guest crash. The host records the old launch's sessions retired before admitting a new launch |
 | K01 FUSE daemon crash on the host | The 9p share loses its FUSE mount | The export must not fall through to the empty directory beneath (K04). The daemon restarts through RECOVERING; the node service reports the volume abnormal; it never remounts silently under a live pod. Pods are restarted to get a fresh staged mount. A host-local crash is not a closure-wide transition unless the restart protocol needs one |
 | K02 old pod survives a partition | Two workers, RWO | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
@@ -213,7 +278,7 @@ None runs in the native three-guest matrix.
 ## Decisions for the owner
 
 Each default below is decided 2026-12-13 under the owner's delegation; the
-owner may override. **Owner's answer: pending** for all five.
+owner may override. **Owner's answer: pending** for all six.
 
 **D1. Access modes.**
 (a) RWO + ROX only; (b) also RWX across hosts; (c) RWO only.
@@ -231,18 +296,19 @@ reachable from the guest. (b) reuses an existing pattern, with per-call
 latency and key handling on the guest. (c) has no network listener, but bhyve
 vsock support and its identity binding are unproven and (c) widens the 9p
 surface. **Default: (a)**, bound to the host's guest-bridge address only, no
-WireGuard exposure.
+WireGuard exposure. Under (a) each node service reaches only its colocated
+host; this is why the controller service makes no host API call.
 
 **D3. Same-owner coupling for dependent sets.**
 (a) Drop it: publish when every member is ServingReady at the colocated host;
 keep A's colocation as an `lz3` placement preference; (b) keep it: publish only
 when every member's preferred owner is the colocated host, as
-Volumes.md:177-185 says today.
+Volumes.md:176-185 says today.
 (a) fits all-origin and avoids placement deadlock (K05); reads then come from
 a non-owner host, so they depend on the M=A memory path. (b) keeps
 reads local but couples publication to placement and reintroduces the
 ownership-move this spec removes. **Default: (a).** If chosen, a later task
-amends Volumes.md:177-185 and the Canary-volumes placement text; this task
+amends Volumes.md:176-185 and the Canary-volumes placement text; this task
 touches neither.
 
 **D4. Is CSI required for the canary?**
@@ -261,6 +327,16 @@ API and credentials. **Default: (a)**, matching
 inventory, approval and evidence (Takeover.md:3414), and possibly stopping
 Rocky guests. **Default: (a).**
 
+**D6. Who submits a fence for a CSI move.**
+(a) Only the HomelabFS recovery controller; CSI asks through the host API
+(`RequestExclusion`) and reads the attestation reference; (b) the CSI
+controller holds its own broker principal and builds the request.
+(b) is shorter but gives a Kubernetes Deployment broker authority, and it
+cannot bind the recovery UUID, serving generations, views and authorization
+artefact that the form-1 request needs (`codec/types.go`). (a) keeps one
+fencing authority, as eq3 and SN18 assume. **Default: (a).** Under either,
+route 2 has no caller until SN19 merges and D5(b) is chosen.
+
 ## Open after SN26
 
 - SN19 broker interface names: this spec names the SN18 codec types only and
@@ -268,4 +344,6 @@ Rocky guests. **Default: (a).**
 - Host publication record bytes, the host API schema and the RWO claim key in
   [Coordination](Coordination.md) (after D1/D2).
 - G-08 mounted-domain close limits route 1 to observed unmounts.
+- The view-token engine (`k04`) and Linux cache/PTE barriers (`vz3`) that the
+  cache-domain generation depends on.
 - `ov3`/`pv3` gates for RWX.
