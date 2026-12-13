@@ -220,12 +220,10 @@ type RecordRef2 struct {
 	Normal               record.NormalRef
 }
 
-// NormalObjectRef names an exact complete HFSNOBJ object (2.1, D2).
-type NormalObjectRef struct {
-	Kind   uint16 // 1 authority, 2 closure checkpoint
-	Length uint32 // complete length, at least 28
-	SHA256 [32]byte
-}
+// NormalObjectRef names an exact complete HFSNOBJ object (2.1, D2). It is
+// the emergency package's type, so both codecs share one set of bounds:
+// kind 1 or 2, complete length above 28 and at most record.MaxFrame.
+type NormalObjectRef = emergency.NormalObjectRef
 
 // RequestIDV1 is the Journal-format RequestID.
 type RequestIDV1 struct {
@@ -253,7 +251,12 @@ type DecisionRef2 struct {
 	Decision                               RecordRef2
 }
 
-// TerminalResult2 is T(TerminalResult).
+// TerminalResult2 is T(TerminalResult). The codec checks shape only (enum
+// ranges, nonzero identities, set order). The status-dependent rules of
+// Journal-format l.291-294 (committed needs code 0, source, decision, vector
+// and visibility; rejected has no decision, visibility or vector; conflicts
+// only for code 11) and the owner-stream requirement on the decision ref
+// (Journal-format l.158-160) stay with the receiver's semantic validation.
 type TerminalResult2 struct {
 	Status              uint8
 	Code                uint16
@@ -525,8 +528,8 @@ func (r *e2r) normalObjectRefs() []NormalObjectRef {
 	var out []NormalObjectRef
 	for i := 0; i < n && r.err == nil; i++ {
 		ref := NormalObjectRef{Kind: r.u16(), Length: r.u32(), SHA256: r.hash()}
-		if ref.Kind != 1 && ref.Kind != 2 || ref.Length < 28 {
-			r.fail("normal object ref kind %d length %d", ref.Kind, ref.Length)
+		if err := ref.Expect(ref.Kind); r.err == nil && err != nil {
+			r.fail("normal object ref: %v", err)
 		}
 		if i > 0 {
 			p := out[i-1]

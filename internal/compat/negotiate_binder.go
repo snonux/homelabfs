@@ -25,9 +25,15 @@ type Binder struct {
 	local  Descriptor
 	advert []byte
 
-	mu      sync.Mutex
-	bound   map[fsapi.UUID]binding
+	mu    sync.Mutex
+	bound map[fsapi.UUID]binding
+	// current is not counted in MaxBindings: it has one entry per
+	// authenticated registry node, which the static registry bounds.
 	current map[fsapi.UUID]fsapi.UUID // node -> last bound incarnation
+	// retired never shrinks and counts toward MaxBindings, so after about
+	// 4096 peer restarts in one process every new binding fails closed with
+	// ErrBindingLimit. EW2 prunes it against the registry's expected
+	// incarnation (Versioning EM08 decision 7).
 	retired map[cluster.Identity]bool // replaced incarnations
 }
 

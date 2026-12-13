@@ -3,6 +3,7 @@ package transport
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"reflect"
@@ -128,13 +129,13 @@ func messageGoldens() []messageGolden {
 		{"msg-request-2.1", 1, EmergencyMessage{Kind: EmergencyRequest,
 			Records:       []RecordRef2{rref(2, 2, fref(1, 0x10, 4, 0x71)), goldenNormalRef(9)},
 			Objects:       []emergency.ObjectRef{oref(emergency.KindCheckpoint, 400, 0x74)},
-			NormalObjects: []NormalObjectRef{{1, 500, eh(0x75)}, {2, 600, eh(0x76)}}}},
+			NormalObjects: []NormalObjectRef{{Kind: 1, Length: 500, SHA256: eh(0x75)}, {Kind: 2, Length: 600, SHA256: eh(0x76)}}}},
 		{"msg-report-2.0", 0, EmergencyMessage{Kind: EmergencyReport,
 			Received: record.Vector{pos(0x10, 4), pos(0x11, 2)}, Durable: record.Vector{pos(0x10, 4)},
 			Protected: record.Vector{pos(0x10, 3)}, Applied: record.Vector{pos(0x10, 0)},
 			Records: []RecordRef2{rref(2, 2, fref(1, 0x10, 5, 0x77))},
 			Objects: []emergency.ObjectRef{oref(emergency.KindCheckpoint, 400, 0x74)}}},
-		{"msg-report-2.1", 1, EmergencyMessage{Kind: EmergencyReport, NormalObjects: []NormalObjectRef{{2, 600, eh(0x76)}}}},
+		{"msg-report-2.1", 1, EmergencyMessage{Kind: EmergencyReport, NormalObjects: []NormalObjectRef{{Kind: 2, Length: 600, SHA256: eh(0x76)}}}},
 		{"msg-status-terminal", 0, EmergencyMessage{Kind: EmergencyStatus, Status: &StatusBody{Code: StatusTerminal,
 			Request: req2(2, 7), Result: goldenTerminal(), Historical: true, Excluded: true, Control: ctl}}},
 		{"msg-status-pending", 0, EmergencyMessage{Kind: EmergencyStatus, Status: &StatusBody{Code: StatusPending, Request: req2(1, 3), Control: ctl}}},
@@ -375,7 +376,7 @@ func TestEncodeEmergencyMessageRefusesStrayFields(t *testing.T) {
 		{Kind: EmergencyRequest, Received: record.Vector{pos(1, 1)}},
 		{Kind: EmergencyStatus},
 		{Kind: EmergencyReport, Status: &StatusBody{Code: StatusPending, Request: req2(1, 1), Control: ctl}},
-		{Kind: EmergencyRequest, NormalObjects: []NormalObjectRef{{1, 500, eh(1)}}}, // 2.0 has no normal objects
+		{Kind: EmergencyRequest, NormalObjects: []NormalObjectRef{{Kind: 1, Length: 500, SHA256: eh(1)}}}, // 2.0 has no normal objects
 	}
 	for i, m := range cases {
 		if _, err := EncodeEmergencyMessage(0, m, MaxEmergencyMessage); err == nil {
@@ -420,4 +421,113 @@ func FuzzDecodeEmergencyHello(f *testing.F) {
 			}
 		}
 	})
+}
+
+// rawMessage encodes m without the validating decode, so tests can build
+// bytes the codec must refuse.
+func rawMessage(minor uint16, m EmergencyMessage) []byte {
+	w := &e2w{}
+	w.u32(0)
+	w.u16(uint16(m.Kind))
+	w.u16(0)
+	writeMessageBody(w, minor, m)
+	binary.BigEndian.PutUint32(w.b, uint32(len(w.b)-4))
+	return w.b
+}
+
+func statusMsg(s StatusBody) EmergencyMessage {
+	s.Control = oref(emergency.KindControl, 100, 6)
+	return EmergencyMessage{Kind: EmergencyStatus, Status: &s}
+}
+
+func terminalWith(edit func(*TerminalResult2)) EmergencyMessage {
+	r := goldenTerminal()
+	edit(r)
+	return statusMsg(StatusBody{Code: StatusTerminal, Request: req2(2, 7), Result: r, Historical: true})
+}
+
+type structNegative struct {
+	name  string
+	minor uint16
+	m     EmergencyMessage
+}
+
+// structNegatives covers decoder checks that byte mutation of the goldens
+// does not reach (review round 1 surviving mutants).
+func structNegatives() []structNegative {
+	k := fref(1, 0x10, 4, 0x71)
+	other := k
+	other.SHA256[0] ^= 1
+	dupVol := record.Vector{pos(0x10, 4), pos(0x10, 5)}
+	reqZero := func(edit func(*RequestID2)) EmergencyMessage {
+		r := req2(2, 7)
+		edit(r)
+		return statusMsg(StatusBody{Code: StatusPending, Request: r})
+	}
+	return []structNegative{
+		{"record key with two protections", 0, EmergencyMessage{Kind: EmergencyRequest, Records: []RecordRef2{rref(2, 1, k), rref(2, 2, k)}}},
+		{"record key with unequal hashes", 0, EmergencyMessage{Kind: EmergencyRequest, Records: []RecordRef2{rref(2, 2, k), rref(2, 2, other)}}},
+		{"duplicate normal record", 1, EmergencyMessage{Kind: EmergencyRequest, Records: []RecordRef2{goldenNormalRef(9), goldenNormalRef(9)}}},
+		{"duplicate normal object", 1, EmergencyMessage{Kind: EmergencyRequest, NormalObjects: []NormalObjectRef{{Kind: 1, Length: 500, SHA256: eh(1)}, {Kind: 1, Length: 500, SHA256: eh(1)}}}},
+		{"normal object length 28", 1, EmergencyMessage{Kind: EmergencyRequest, NormalObjects: []NormalObjectRef{{Kind: 1, Length: 28, SHA256: eh(1)}}}},
+		{"normal object over MaxFrame", 1, EmergencyMessage{Kind: EmergencyRequest, NormalObjects: []NormalObjectRef{{Kind: 2, Length: record.MaxFrame + 1, SHA256: eh(1)}}}},
+		{"vector duplicate volume", 0, EmergencyMessage{Kind: EmergencyReport, Received: dupVol}},
+		{"conflicts unsorted", 0, terminalWith(func(r *TerminalResult2) { r.Conflicts = []emergency.UUID{eu(0x67), eu(0x66)} })},
+		{"conflicts duplicate", 0, terminalWith(func(r *TerminalResult2) { r.Conflicts = []emergency.UUID{eu(0x66), eu(0x66)} })},
+		{"terminal code 16", 0, terminalWith(func(r *TerminalResult2) { r.Code = 16 })},
+		{"terminal status 4", 0, terminalWith(func(r *TerminalResult2) { r.Status = 4 })},
+		{"decision term zero", 0, terminalWith(func(r *TerminalResult2) { r.Decision.Term = 0 })},
+		{"visibility version zero", 0, terminalWith(func(r *TerminalResult2) { r.Visibility.Affinity.ManifestVersion = 0 })},
+		{"visibility generation zero", 0, terminalWith(func(r *TerminalResult2) { r.Visibility.Generation = 0 })},
+		{"tag 2 serial zero", 0, reqZero(func(r *RequestID2) { r.Serial = 0 })},
+		{"tag 3 serial zero", 1, reqZero(func(r *RequestID2) { *r = *req2(3, 4); r.Serial = 0 })},
+		{"request number zero", 0, reqZero(func(r *RequestID2) { r.ID.Number = 0 })},
+		{"indeterminate without request", 0, statusMsg(StatusBody{Code: StatusIndeterminate})},
+		{"retired id without request", 0, statusMsg(StatusBody{Code: StatusRetiredID})},
+		{"id conflict without request", 0, statusMsg(StatusBody{Code: StatusIDConflict})},
+	}
+}
+
+func TestEmergencyStructNegatives(t *testing.T) {
+	for _, c := range structNegatives() {
+		if _, err := DecodeEmergencyMessage(c.minor, rawMessage(c.minor, c.m), MaxEmergencyMessage); err == nil {
+			t.Fatalf("%s accepted", c.name)
+		}
+		if _, err := EncodeEmergencyMessage(c.minor, c.m, MaxEmergencyMessage); err == nil {
+			t.Fatalf("%s encoded", c.name)
+		}
+	}
+	// Codes 5-8 may omit the request (EM08 decision 5).
+	for _, code := range []EmergencyCode{StatusUnsupportedVersion, StatusUnsupportedNamespace, StatusUnavailableAuthority, StatusResourceLimit} {
+		if _, err := EncodeEmergencyMessage(0, statusMsg(StatusBody{Code: code}), MaxEmergencyMessage); err != nil {
+			t.Fatalf("code %d without request: %v", code, err)
+		}
+	}
+}
+
+// TestEmergencyCountRefusedBeforeAllocation pins that an array count the
+// remaining bytes cannot hold is refused as a count, before any element is
+// read or allocated.
+func TestEmergencyCountRefusedBeforeAllocation(t *testing.T) {
+	body := binary.BigEndian.AppendUint32(nil, maxEmergencyArray) // 4096 refs, no bytes
+	b := binary.BigEndian.AppendUint32(nil, uint32(4+len(body)))
+	b = append(append(b, 0, byte(EmergencyRequest), 0, 0), body...)
+	_, err := DecodeEmergencyMessage(0, b, MaxEmergencyMessage)
+	if err == nil || !strings.Contains(err.Error(), "array count") {
+		t.Fatalf("count not refused up front: %v", err)
+	}
+}
+
+// TestEmergencyGreetingLayoutCarriesGreeting: a layout limit that admits the
+// Hello's maximum message but not the greeting frame itself is refused.
+func TestEmergencyGreetingLayoutCarriesGreeting(t *testing.T) {
+	h := goldenHello(1, true, 100) // 100 + 148 = 248 <= 300 < 144 + 48 + 182
+	gr := EmergencyGreeting{Revision: 1, Limits: Limits{300, 8, 1 << 20, 16}, Cluster: fu(1), Hello: h}
+	if _, err := EncodeEmergencyGreeting(gr); err == nil {
+		t.Fatal("layout limit below the greeting frame accepted")
+	}
+	gr.Limits.Message = HeaderSize + helloSize + 182
+	if _, err := EncodeEmergencyGreeting(gr); err != nil {
+		t.Fatalf("exact greeting frame limit: %v", err)
+	}
 }

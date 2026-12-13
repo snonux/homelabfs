@@ -215,7 +215,11 @@ Each closes a question that the rules above and Emergency-format leave open.
    2.0. Under 2.1, message 1 carries `HFSJREC` 2.1 or `HFSNREC` major 3 (its
    minor is per kind, so the normal3 decoder checks it) and message 2
    `HFS2OBJ` 2.1 or `HFSNOBJ` 3.0. A unit is either 2.0 or 2.1 (D1), so no
-   blob of the other minor is accepted.
+   blob of the other minor is accepted. Likewise the codec checks
+   `T(TerminalResult)` for shape only (enum ranges, nonzero identities, set
+   order); the status-dependent rules of Journal-format l.291–294 and the
+   owner-stream requirement on a decision ref (Journal-format l.158–160)
+   stay with the receiver's semantic validation.
 5. **Status requests.** Codes 0–4 classify one request and require
    `request`; codes 5–8 may omit it. Code 0 requires `result`, every other
    code omits it (Emergency-format l.829), and `excluded` requires
@@ -230,9 +234,19 @@ Each closes a question that the rules above and Emergency-format leave open.
    bound session is idempotent; any other change is refused (rule 5). A new
    incarnation of a node drops every binding of the old one and the old
    incarnation can never bind again. Bindings plus retired incarnations are
-   capped at 4096. The Endpoint has no session-end hook yet; EW2 calls
+   capped at 4096; the retired set never shrinks, so a process that sees
+   about 4096 peer restarts fails closed with a binding-limit error until
+   EW2 prunes retired incarnations against the registry's expected
+   incarnation. The Endpoint has no session-end hook yet; EW2 calls
    `Forget` on disconnect, `Revoke`, registry replacement and
    `ExpectIncarnation`.
+8. **One `NormalObjectRef` type.** The transport codec uses
+   `internal/journal/emergency`'s `NormalObjectRef` and its bounds (kind 1
+   or 2, complete length above 28 and at most `record.MaxFrame`), so the
+   message codec and the object codec cannot disagree. The transport's own
+   `RecordRef2` and `RequestID2` encode the same bytes as the emergency
+   package's (cross-checked in review round 1); folding them into one type
+   is a follow-up.
 
 The HFST 2.x envelope (an E2 message as an `HFST` 2.0 frame body) and its
 dispatch by protocol major stay with EW2: they change the live Endpoint.

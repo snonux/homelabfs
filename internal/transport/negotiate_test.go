@@ -92,8 +92,8 @@ func TestCompatBinderBindsEndpointSession(t *testing.T) {
 	cfg := config(t, 2)
 	cfg.Authorizer = compatAuthorizer{Binder: binder}
 	e, b := endpoint(t, cfg), endpoint(t, config(t, 3))
-	c1, _ := connect(t, e, b, Control)
-	c2, _ := connect(t, e, b, Live)
+	c1, d1 := connect(t, e, b, Control)
+	c2, d2 := connect(t, e, b, Live)
 	advert, err := e.AdvertiseNormal()
 	want, _ := EncodeNormalCapability(NormalCapability{3, 3, 3, 3, 3})
 	if err != nil || !bytes.Equal(advert, want) {
@@ -119,20 +119,24 @@ func TestCompatBinderBindsEndpointSession(t *testing.T) {
 	if d, ok := binder.Bound(peer, session); !ok || d != local {
 		t.Fatal("refused negotiation changed the binding")
 	}
-	_ = c1.Close()
-	_ = c2.Close()
+	for _, c := range []*Conn{c1, c2, d1, d2} {
+		_ = c.Close()
+	}
 	if err := e.NegotiateNormal(c1, want); err == nil {
 		t.Fatal("negotiated on a closed connection")
 	}
-	checkFreshSession(t, binder, e, b, peer, session, want)
+	checkFreshSession(t, binder, cfg, peer, session, want)
 }
 
 // checkFreshSession: after the old session ended, the next one starts unbound.
-func checkFreshSession(t *testing.T, binder *compat.Binder, e, b *Endpoint, peer cluster.Identity, session fsapi.UUID, want []byte) {
+// It redials on fresh endpoints with the same identities and the same Binder,
+// so the test never races the old endpoints' session teardown.
+func checkFreshSession(t *testing.T, binder *compat.Binder, cfg Config, peer cluster.Identity, session fsapi.UUID, want []byte) {
 	t.Helper()
 	// Session end clears the binding (the Endpoint has no end hook yet; EW2
 	// calls Forget). The next session negotiates from nothing.
 	binder.Forget(session)
+	e, b := endpoint(t, cfg), endpoint(t, config(t, 3))
 	c3, _ := connect(t, e, b, Control)
 	if c3.Info().Session == session {
 		t.Fatal("reconnect reused the session")

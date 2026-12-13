@@ -149,7 +149,9 @@ func TestBinderBindsOneSession(t *testing.T) {
 	if err := b.Negotiate(peer(13), id(40), want); err != nil {
 		t.Fatal(err)
 	}
-	// No in-place change: another descriptor or peer on a bound session.
+	// Another descriptor is refused by Intersect before binding (a Binder
+	// admits only its canonical local bytes); another peer on a bound
+	// session is ErrRebind (no in-place change).
 	other, _ := Encode(normalR)
 	if err := b.Negotiate(peer(13), id(40), other); !errors.As(err, new(*Refusal)) {
 		t.Fatalf("rebind with other descriptor: %v", err)
