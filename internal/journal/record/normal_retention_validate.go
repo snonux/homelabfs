@@ -8,10 +8,10 @@ import (
 )
 
 // knownNormalKind reports whether kind names a defined HFSNREC record kind.
-// NormalRef.Kind's wire range covers 1..33; the holes 16 and 20..31 stay
-// unknown until a task defines them.
+// NormalRef.Kind's wire range covers 1..33; the holes 16, 20..27, 30 and 31
+// stay unknown until a task defines them (EM20 defined 28/29).
 func knownNormalKind(kind uint16) bool {
-	return kind >= NormalOpen && kind <= NormalLifetimeSealKind || transitionKind(kind) || kind == NormalLossRecoveryKind || kind == NormalSourceReleaseKind || kind == NormalReplicaPolicyKind
+	return kind >= NormalOpen && kind <= NormalLifetimeSealKind || transitionKind(kind) || kind == NormalLossRecoveryKind || kind == NormalSourceReleaseKind || kind == NormalReplicaPolicyKind || placementKind(kind)
 }
 
 // KnownNormalKind reports whether kind names a defined HFSNREC record kind,

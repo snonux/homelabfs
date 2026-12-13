@@ -19,8 +19,9 @@ type normalHeader struct {
 }
 
 // EncodeNormal returns complete, owned, canonical normal creator bytes: 3.0,
-// 3.1 for the lifetime and transition kinds, or 3.2 for the RC05
-// release/policy kinds and the RC04 loss recovery kind 19.
+// 3.1 for the lifetime and transition kinds, 3.2 for the RC05
+// release/policy kinds and the RC04 loss recovery kind 19, or 3.3 for the
+// EM20 placement kinds 28/29.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -41,7 +42,7 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	return normalEnvelope("HFSNREC\x00", kind, append(header, payload...))
 }
 
-// DecodeNormal validates one exact normal 3.0, 3.1 or 3.2 frame and owns decoded
+// DecodeNormal validates one exact normal 3.0, 3.1, 3.2 or 3.3 frame and owns decoded
 // slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
@@ -256,6 +257,10 @@ func normalPayload(kind uint16) any {
 		return ForwardedReport{}
 	case NormalTransitionManifestKind:
 		return TransitionManifest{}
+	case NormalPlacementTransitionKind:
+		return PlacementTransition{}
+	case NormalPlacementReadinessKind:
+		return PlacementReadiness{}
 	}
 	return nil
 }
@@ -302,6 +307,8 @@ func normalRecordContext(r NormalRecord) error {
 		return retentionContext(r)
 	case ForwardedReport, TransitionManifest:
 		return transitionContext(r)
+	case PlacementTransition, PlacementReadiness:
+		return placementContext(r)
 	case NormalLossRecovery:
 		return lossContext(r, p)
 	case OriginOpen:
