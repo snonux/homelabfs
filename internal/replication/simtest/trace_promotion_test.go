@@ -457,8 +457,8 @@ func promoTail(w *World) ([]record.NormalRef, []record.NormalRef, map[record.Nor
 // crashes A. It is the only slot: B's simtest memory recipient follows only
 // a chain of owner slots from the baseline and A's only W slots
 // (memory.checkOrder), so W and owner slots cannot share one world.
-func promoOwnerWorld(t *testing.T, seed uint64, class string) (*World, *Call) {
-	w := New(t, seed)
+func promoOwnerWorld(t *testing.T, seed uint64, rot Rotation, class string) (*World, *Call) {
+	w := NewRotated(t, seed, rot)
 	own := w.SubmitOwner("own", write("f", 2, "QQ"))
 	w.A.pump()
 	w.OwnerStage()
@@ -485,11 +485,15 @@ func promoOwnerWorld(t *testing.T, seed uint64, class string) (*World, *Call) {
 // B's tail is persisted durably at A' and B' before MATERIALIZING completes
 // (a crash of the B' copy before its sync is not persistence); the successor
 // serves only then and keeps the owner write.
+//
+// Every class runs in every rotation of A, B and C over the three replica
+// machines (SN02), so each machine is the crashed A, the A' with intact RAM
+// and the B' once.
 func TestPromotionR01OwnerOriginTail(t *testing.T) {
 	for _, class := range promoOwnerClasses {
-		for _, seed := range seeds {
-			t.Run(fmt.Sprintf("%s/seed%d", class, seed), func(t *testing.T) {
-				w, own := promoOwnerWorld(t, seed, class)
+		t.Run(class, func(t *testing.T) {
+			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
+				w, own := promoOwnerWorld(t, seed, rot, class)
 				promoUnavailable(w, NodeB, "recovering", "RECOVERING")
 				pair, sv, d, plan, accRaw := promoOwnerPlan(t, w)
 				promoOwnerMaterialize(t, w, pair, sv, d, plan, accRaw)
@@ -509,7 +513,7 @@ func TestPromotionR01OwnerOriginTail(t *testing.T) {
 					})
 				}
 			})
-		}
+		})
 	}
 }
 
@@ -575,9 +579,9 @@ func promoOwnerMaterialize(t *testing.T, w *World, pair promotion.Pair, sv promo
 // source; the pair is the former B and C, and the real controller serves.
 func TestPromotionR01RemoteOriginSource(t *testing.T) {
 	for _, class := range []string{"pending", "result"} {
-		for _, seed := range seeds {
-			t.Run(fmt.Sprintf("%s/seed%d", class, seed), func(t *testing.T) {
-				tw := NewTransition(New(t, seed), class, transition.TriggerSequencer)
+		t.Run(class, func(t *testing.T) {
+			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
+				tw := NewTransition(NewRotated(t, seed, rot), class, transition.TriggerSequencer)
 				w := tw.World
 				if tail, acc, _ := promoTail(w); len(tail) != 0 || len(acc) != 0 {
 					t.Fatalf("B holds W frames: tail %d acceptances %d", len(tail), len(acc))
@@ -590,7 +594,7 @@ func TestPromotionR01RemoteOriginSource(t *testing.T) {
 				s, err := tw.Drive(4)
 				served(t, tw, s, err, 0)
 			})
-		}
+		})
 	}
 }
 
@@ -599,11 +603,12 @@ func TestPromotionR01RemoteOriginSource(t *testing.T) {
 // from the survey sources (lag from delivery.Derive), durable on C and on a
 // distinct ready B', and C applied it. A lagging C serving its own state is
 // caught by the oracle; an outside-R or replaced preferred node is refused.
+// Every class runs in every rotation of A, B and C (SN02).
 func TestPromotionR04LaggingReplicaAsA(t *testing.T) {
 	for _, class := range SeedClasses {
-		for _, seed := range seeds {
-			t.Run(fmt.Sprintf("%s/seed%d", class, seed), func(t *testing.T) {
-				tw := NewTransition(New(t, seed), class, transition.TriggerSequencer)
+		t.Run(class, func(t *testing.T) {
+			eachRotation(t, func(t *testing.T, seed uint64, rot Rotation) {
+				tw := NewTransition(NewRotated(t, seed, rot), class, transition.TriggerSequencer)
 				w := tw.World
 				for _, bad := range []Node{NodeD, NodeA} {
 					id := w.machines[bad].id
@@ -618,7 +623,7 @@ func TestPromotionR04LaggingReplicaAsA(t *testing.T) {
 				}
 				promoLagging(t, tw, pair)
 			})
-		}
+		})
 	}
 }
 
@@ -686,49 +691,87 @@ func promoLaggingServes(t *testing.T, tw *TransitionWorld, d selection.Decision)
 	})
 }
 
-// TestPromotionR06OneVMThreeClosures: one VM is A of closure 1, a replica of
-// closure 2 and B of closure 3 (three closures, three different A). Assess
-// gives one path per closure; each closure's world loses that VM's machine
-// and takes its path alone: the crash transition serves, the replica loss
-// keeps only delivery obligations and stalls nothing, and the B loss gates
-// owner-origin work only (or, behind an unretained owner head, every grant)
-// until a B' that caught up is installed.
+// TestPromotionR06OneVMThreeClosures: one world hosts three closures on the
+// same five machines, shared sim.Nodes, disks and bus (SN02). Closure k runs
+// rotation k, so the three closures have three different A, and the lost VM
+// is A of one closure, the replica C of another and B of the third. Assess
+// over the closures' installed roles gives one path per closure; one crash
+// of the VM hits all three: the crash closure's transition serves, the
+// replica closure keeps only delivery obligations and stalls nothing, and the
+// partner closure gates owner-origin work only (or, behind an unretained
+// owner head, every grant) until a B' that caught up is installed. Every
+// closure's history passes CheckConcurrentHistory. Each replica machine is
+// the lost VM once.
 func TestPromotionR06OneVMThreeClosures(t *testing.T) {
-	for _, seed := range seeds {
-		t.Run(fmt.Sprintf("seed%d", seed), func(t *testing.T) {
-			vm := [3]record.Launch{}
-			for i := range vm {
-				vm[i] = record.Launch{Node: sim.UUID(seed, fmt.Sprintf("vm/%d", i)), Incarnation: sim.UUID(seed, fmt.Sprintf("vm/%d/1", i))}
+	for vm := range Rotations {
+		for _, unretained := range []bool{false, true} {
+			head := map[bool]string{false: "head-none", true: "head-owner"}[unretained]
+			for _, seed := range seeds {
+				t.Run(fmt.Sprintf("vm%d/%s/seed%d", vm, head, seed), func(t *testing.T) {
+					promoOneWorld(t, seed, vm, unretained)
+				})
 			}
-			r := []record.UUID{vm[0].Node, vm[1].Node, vm[2].Node}
-			cs := []promotion.Closure{{ID: sim.UUID(seed, "c1"), A: vm[0], B: vm[1], Replicas: r},
-				{ID: sim.UUID(seed, "c2"), A: vm[1], B: vm[2], Replicas: r}, {ID: sim.UUID(seed, "c3"), A: vm[2], B: vm[0], Replicas: r}}
-			impacts := promotion.Assess(cs, vm[0].Node)
-			want := []promotion.Path{promotion.PathCrash, promotion.PathDelivery, promotion.PathPartner}
-			for i, im := range impacts {
-				if im.Path != want[i] {
-					t.Fatalf("closure %d: %+v", i+1, im)
-				}
-			}
-			for _, im := range impacts {
-				switch im.Path {
-				case promotion.PathCrash:
-					promoCrashClosure(t, seed)
-				case promotion.PathDelivery:
-					promoReplicaClosure(t, seed)
-				case promotion.PathPartner:
-					promoPartnerClosure(t, seed, false)
-					promoPartnerClosure(t, seed, true)
-				}
-			}
-		})
+		}
 	}
+}
+
+// promoOneWorld runs R06 in one world whose machine vm is lost.
+func promoOneWorld(t *testing.T, seed uint64, vm int, unretained bool) {
+	h := NewHost(t, seed)
+	var ws [Rotations]*World
+	for k := range Rotations {
+		ws[k] = h.Closure(Rotate(k))
+	}
+	byPath := promoAssess(t, ws, h.Launch(vm).Node)
+	crashW, replicaW, partnerW := byPath[promotion.PathCrash], byPath[promotion.PathDelivery], byPath[promotion.PathPartner]
+	rep := promoReplicaBefore(replicaW)
+	part := promoPartnerBefore(partnerW, unretained)
+	// The one VM fault: the crash closure's transition crashes its A, the
+	// shared machine vm, which is also C and B of the other two closures.
+	tw := NewTransition(crashW, "result", transition.TriggerSequencer)
+	for w, role := range map[*World]Node{crashW: NodeA, replicaW: NodeC, partnerW: NodeB} {
+		if !w.machines[role].down || w.Rotation[role] != vm {
+			t.Fatalf("closure %x: role %s on machine %d not lost with VM %d", w.Authority.Closure[:4], role, w.Rotation[role], vm)
+		}
+	}
+	promoCrashClosure(t, tw)
+	promoReplicaAfter(t, replicaW, rep)
+	promoPartnerAfter(t, partnerW, part)
+	for _, w := range ws {
+		linearizable(t, w)
+	}
+}
+
+// promoAssess maps each path to the closure that takes it, from the
+// closures' installed roles; it requires one closure per path.
+func promoAssess(t *testing.T, ws [Rotations]*World, lost record.UUID) map[promotion.Path]*World {
+	t.Helper()
+	cs := make([]promotion.Closure, len(ws))
+	for i, w := range ws {
+		cs[i] = promotion.Closure{ID: w.Authority.Closure, A: w.Launch(NodeA), B: w.Launch(NodeB), Replicas: w.Authority.Volumes[0].Replicas}
+	}
+	out := map[promotion.Path]*World{}
+	for i, im := range promotion.Assess(cs, lost) {
+		if im.Closure != cs[i].ID || out[im.Path] != nil {
+			t.Fatalf("closure %d: %+v", i, im)
+		}
+		out[im.Path] = ws[i]
+	}
+	for _, p := range []promotion.Path{promotion.PathCrash, promotion.PathDelivery, promotion.PathPartner} {
+		if out[p] == nil {
+			t.Fatalf("no closure takes path %v: %+v", p, cs)
+		}
+	}
+	if len(slices.Compact([]record.UUID{cs[0].A.Node, cs[1].A.Node, cs[2].A.Node})) != 3 {
+		t.Fatalf("closures share an A: %+v", cs)
+	}
+	return out
 }
 
 // promoCrashClosure: the closure whose A was on the VM runs the crash
 // transition to A' = B, B' = C.
-func promoCrashClosure(t *testing.T, seed uint64) {
-	tw := NewTransition(New(t, seed), "result", transition.TriggerSequencer)
+func promoCrashClosure(t *testing.T, tw *TransitionWorld) {
+	t.Helper()
 	if p := promotion.Choose(promoCrashPair(tw.World, nil, nil)); !p.Ready() || p.A != tw.Launch(NodeB) || p.B != tw.Launch(NodeC) {
 		t.Fatalf("crash closure pair %+v", p)
 	}
@@ -737,18 +780,27 @@ func promoCrashClosure(t *testing.T, seed uint64) {
 	served(t, tw, s, err, 0)
 }
 
-// promoReplicaClosure: the closure where the VM is only the replica C. No
-// transition; W writes of D and E keep completing after C's loss; C's
-// delivery obligations stay owed (no CURRENT entry for the lost C). No
-// owner slot runs here: see promoOwnerWorld for why slots of A and of W
-// cannot share one simtest world.
-func promoReplicaClosure(t *testing.T, seed uint64) {
-	w := New(t, seed)
+// promoReplica is the replica closure's state at the VM fault.
+type promoReplica struct {
+	c1    *Call
+	lostC record.Launch
+}
+
+// promoReplicaBefore runs one W write of the replica C before the VM
+// fault. No owner slot runs here: see promoOwnerWorld for why slots of A and
+// of W cannot share one closure.
+func promoReplicaBefore(w *World) promoReplica {
 	c1 := w.Submit(NodeC, "c1", write("f", 0, "CC"))
 	w.Run()
-	lostC := w.Launch(NodeC)
-	w.Crash(NodeC)
-	calls := []*Call{c1, w.Submit(NodeD, "d1", write("f", 2, "DD"))}
+	return promoReplica{c1: c1, lostC: w.Launch(NodeC)}
+}
+
+// promoReplicaAfter: the closure where the VM is only the replica C. No
+// transition; W writes of D and E keep completing after C's loss; C's
+// delivery obligations stay owed (no CURRENT entry for the lost C).
+func promoReplicaAfter(t *testing.T, w *World, r promoReplica) {
+	t.Helper()
+	calls := []*Call{r.c1, w.Submit(NodeD, "d1", write("f", 2, "DD"))}
 	w.Run()
 	calls = append(calls, w.Submit(NodeE, "e1", write("f", 4, "EE")))
 	w.Run()
@@ -760,16 +812,15 @@ func promoReplicaClosure(t *testing.T, seed uint64) {
 	if got := content(w.History.Read("after"), w.File()); got != "CCDDEE" {
 		t.Fatalf("after replica loss %q", got)
 	}
-	linearizable(t, w)
 	sv := promoSurveyOf(w)
-	d := delivery.Derive(sv.delivery(w, lostC))
+	d := delivery.Derive(sv.delivery(w, r.lostC))
 	owed := 0
 	for _, o := range d.Obligations {
-		if o.Replica == lostC {
+		if o.Replica == r.lostC {
 			owed++
 		}
 	}
-	if owed == 0 || slices.ContainsFunc(d.Lag, func(l delivery.Lag) bool { return l.Replica == lostC && l.State == delivery.StateCurrent }) {
+	if owed == 0 || slices.ContainsFunc(d.Lag, func(l delivery.Lag) bool { return l.Replica == r.lostC && l.State == delivery.StateCurrent }) {
 		t.Fatalf("lost replica's obligations: %d owed, lag %+v", owed, d.Lag)
 	}
 }
@@ -787,31 +838,43 @@ func promoHead(w *World) promotion.HeadFacts {
 	return f
 }
 
-// promoPartnerClosure: the closure whose B was on the VM. A stays
-// continuous. Without an unretained head (the last slot is a published W
-// slot), owner-origin requests queue while W slots keep completing; behind
-// an unretained owner head (B's RESULT acceptance lost with B) every grant
-// queues. B' = C is chosen without A and the revoked launch, catches up
-// from the survey sources and is installed; only then does the gate open.
-func promoPartnerClosure(t *testing.T, seed uint64, unretained bool) {
-	w := New(t, seed)
-	var wc *Call
-	if unretained { // the owner head slot loses B's RESULT acceptance with B
+// promoPartner is the partner closure's state at the VM fault.
+type promoPartner struct {
+	unretained bool
+	wc         *Call
+	oldB       record.Launch
+}
+
+// promoPartnerBefore seeds the closure whose B is on the VM. Without an
+// unretained head the last slot is a published W slot; behind an unretained
+// owner head B's RESULT acceptance is held, so it is lost with B.
+func promoPartnerBefore(w *World, unretained bool) promoPartner {
+	p := promoPartner{unretained: unretained}
+	if unretained {
 		w.SubmitOwner("own", write("f", 0, "QQ"))
 		w.A.pump()
 		w.OwnerStage()
 		w.Bus.Fault(hold(func(m *Message) bool { return m.Label == "RESULT_ACCEPT" && m.From == NodeB }))
 		w.Run()
 		w.Bus.ClearFaults()
-	} else { // no head slot: the last slot is a published W slot
-		wc = w.Submit(NodeC, "w1", write("f", 0, "WW"))
+	} else {
+		p.wc = w.Submit(NodeC, "w1", write("f", 0, "WW"))
 		w.Run()
 	}
-	oldB := w.Launch(NodeB)
-	w.Crash(NodeB)
+	p.oldB = w.Launch(NodeB)
+	return p
+}
+
+// promoPartnerAfter: A stays continuous after its B was lost. Without an
+// unretained head, owner-origin requests queue while W slots keep
+// completing; behind an unretained owner head every grant queues. B' = C is
+// chosen without A and the revoked launch, catches up from the survey
+// sources and is installed; only then does the gate open.
+func promoPartnerAfter(t *testing.T, w *World, p promoPartner) {
+	t.Helper()
 	head := promotion.ClassifyHead(promoHead(w))
-	gate := promotion.LoseB(oldB, head)
-	if want := map[bool]promotion.Head{false: promotion.HeadNone, true: promotion.HeadOwnerResult}[unretained]; head != want || gate.Scope() != head.Scope() {
+	gate := promotion.LoseB(p.oldB, head)
+	if want := map[bool]promotion.Head{false: promotion.HeadNone, true: promotion.HeadOwnerResult}[p.unretained]; head != want || gate.Scope() != head.Scope() {
 		t.Fatalf("head %v, want %v", head, want)
 	}
 	if gate.Admit(true) {
@@ -828,8 +891,8 @@ func promoPartnerClosure(t *testing.T, seed uint64, unretained bool) {
 		later = append(later, w.Submit(n, attempt, write("f", int64(2+2*i), "XY")))
 		w.Run()
 	}
-	if unretained == (len(later) != 0) || wc != nil && w.History.Reply(wc) == nil {
-		t.Fatalf("W service after B loss: %d completed (unretained %v)", len(later), unretained)
+	if p.unretained == (len(later) != 0) || p.wc != nil && w.History.Reply(p.wc) == nil {
+		t.Fatalf("W service after B loss: %d completed (unretained %v)", len(later), p.unretained)
 	}
 	for _, c := range later {
 		if w.History.Reply(c) == nil {
@@ -837,9 +900,8 @@ func promoPartnerClosure(t *testing.T, seed uint64, unretained bool) {
 		}
 	}
 	w.History.Read("during")
-	promoReplace(t, w, gate, oldB)
+	promoReplace(t, w, gate, p.oldB)
 	w.History.Read("installed")
-	linearizable(t, w)
 }
 
 // promoReplace chooses B', fetches the boundary graph to it and installs it.

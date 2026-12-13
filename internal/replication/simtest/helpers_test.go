@@ -21,6 +21,17 @@ func each(t *testing.T, fn func(*testing.T, *World)) {
 	}
 }
 
+// eachRotation runs fn once per rotation of the A, B and C roles over the
+// three replica machines and per seed, so every replica machine plays every
+// role (SN02). Rotation 0 is the historical layout.
+func eachRotation(t *testing.T, fn func(t *testing.T, seed uint64, rot Rotation)) {
+	for k := range Rotations {
+		for _, seed := range seeds {
+			t.Run(fmt.Sprintf("rot%d/seed%d", k, seed), func(t *testing.T) { fn(t, seed, Rotate(k)) })
+		}
+	}
+}
+
 // linearizable fails unless the oracle reports one complete legal
 // linearization of the recorded history.
 func linearizable(t *testing.T, w *World) {

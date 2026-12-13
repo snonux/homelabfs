@@ -25,6 +25,8 @@ R04, R06–R10, D04 and D05 in `internal/recovery/*`, `internal/retention`,
 (RC07–RC22). Simulation only: nothing is wired into fsservice, normalnode or
 the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 
+- SN02 (2026-12-13, sim only): simtest rotates A/B/C and hosts several closures on shared machines/bus; R01/R04 run 8 seeds × 3 rotations, R06 is one three-closure world.
+
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,
 R17), the normal3 control and lifetime codecs (R02, R02b), the OriginSource

@@ -3,6 +3,7 @@ package simtest
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -17,7 +18,15 @@ var Owner = fsapi.Cred{UID: 1000, GID: 1000, Groups: []uint32{1000}}
 // BaselineData is the content of "f" at the baseline.
 const BaselineData = "abcd"
 
-func (w *World) uuid(label string) fsapi.UUID { return sim.UUID(w.Seed, label) }
+// uuid derives a closure-scoped identity. The first closure of a host keeps
+// the historical single-world labels; a later closure prefixes its index, so
+// closures sharing machines never share a volume, authority or stream.
+func (w *World) uuid(label string) fsapi.UUID {
+	if w.index == 0 {
+		return sim.UUID(w.Seed, label)
+	}
+	return sim.UUID(w.Seed, fmt.Sprintf("closure/%d/%s", w.index, label))
+}
 
 // Root is the volume root directory.
 func (w *World) Root() fsapi.ObjectID {

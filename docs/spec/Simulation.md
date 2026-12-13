@@ -590,21 +590,42 @@ only, A W slots only), so one world runs owner slots or W slots, never both.
 After a partner install, the owner glue still binds M to machine B, so
 owner-origin service with B' RAM is not modelled; the gate opening is.
 
+**Role rotation and shared hosts (SN02).** A simtest `Host` owns the five
+machines (`sim.Node`s with their crashable disks) and one bus; each closure
+is a `World` on it with its own volume, authority, A, B, origins and
+history, and a `Rotation` that places its roles on the host's machines.
+`Rotate(k)` cycles A, B and C over the three replica machines (rotation `k`
+puts A on machine `k`); D and E stay on machines 3 and 4. Rotation 0 of the
+first closure is the historical single world, bit for bit: same identities,
+same bus order per seed. A machine crash or restart is the host's, so it
+hits every closure the machine serves, and a restart re-arms the role the
+machine plays in each closure. The bus keeps one FIFO queue per (sender
+machine, receiver machine, class, closure) and one seeded link choice for
+all closures; faults, held messages and the delivered, refused and failed
+logs belong to each closure, so a closure's fault never parks another's
+traffic. Decided 2026-12-13 under the owner's delegation; the owner may
+override: rotations are the three cyclic A/B/C placements (D and E are
+symmetric origins outside R and are not rotated), and faults are
+closure-scoped because the RC13 and fence harnesses name roles, not
+machines.
+
 **R01, owner-origin.** One owner write, then A crashes in one of three
 classes: after its durable COMMIT with B's CHOICE acceptance held
 (`commit-accept`), after B's RESULT acceptance is held (`result-accept`), or
-after A replied (`replied`); eight seeds each. `Choose` must pick the former B
+after A replied (`replied`); eight seeds each in each of the three rotations
+(so each replica machine is once the crashed A, the A' and the B'). `Choose` must pick the former B
 (intact RAM) as A' over C, whose coverage is longer, and C as B'. `PlanTail`
 merges A's disk with B's acceptances and the A frames they name. B''s first
 copy is not synced and crashes: `TailPersisted` and `Serve` refuse, and a read
 at B is unavailable. After the resend both receipts cover the plan; the
 successor's read at B shows the owner write; no lost history.
 
-**R01, remote W.** RC13 classes `pending` and `result` on eight seeds: B
+**R01, remote W.** RC13 classes `pending` and `result` on eight seeds and
+three rotations: B
 holds no frame and no acceptance for W's slots, `Choose` gives (B, C), and the
 real controller runs to `SERVING` with the RC13 oracle (`served`).
 
-**R04.** Every RC13 class on eight seeds, A crashed. A preference for D
+**R04.** Every RC13 class on eight seeds and three rotations, A crashed. A preference for D
 (outside R) or A (replaced) is refused; a preference for C gives A' = C,
 B' = B. Reads at C stay unavailable while C holds only its own stream, after
 a partial fetch, while B' lacks the graph and before C applied the cut; each
@@ -613,18 +634,23 @@ survey sources and `delivery.Derive` (no checkpoint: everything foreign is
 fetched). Then the successor reads at C; RC13's cut and the no-lost-history
 check agree.
 
-**R06.** Per seed, three closures on three VMs with A on different VMs; VM 0
-fails. `Assess` must give closure 1 the crash path, closure 2 delivery only
-and closure 3 the partner profile. Each closure is its own world (a simtest
-world is one closure) and loses the machine with that VM's role: closure 1
-runs the RC13 controller (class `result`) to `SERVING`; closure 2 loses C
-and its D and E writes keep completing while `Derive` keeps C's obligations
-owed; closure 3 loses B twice, once after a published W slot (owner-origin
-requests queue, D and E writes complete) and once behind an owner head slot
-whose RESULT acceptance died with B (`HeadOwnerResult`: every grant queues).
+**R06.** One world per seed, lost VM and head variant: one host carries three
+closures at rotations 0, 1 and 2, so the closures have three different A on
+shared machines, disks and bus. Each replica machine is the lost VM once.
+`Assess` over the closures' installed roles must give one closure the crash
+path (the VM is its A), one delivery only (its C) and one the partner
+profile (its B). The replica and partner closures seed their work first;
+then the crash closure's RC13 harness crashes its A, the single VM fault,
+which takes down that machine in all three closures. The crash closure runs
+the RC13 controller (class `result`) to `SERVING`; the replica closure's D
+and E writes keep completing while `Derive` keeps C's obligations owed; the
+partner closure has lost B either after a published W slot (owner-origin
+requests queue, D and E writes complete) or behind an owner head slot whose
+RESULT acceptance died with B (`HeadOwnerResult`: every grant queues).
 `Choose` picks B' = C without A and the revoked launch, C catches up through
 `PlanFetch`, the old launch and (behind the unretained head) a B' without the
-head are refused, and only the install opens the gate.
+head are refused, and only the install opens the gate. Every closure's
+history passes `CheckConcurrentHistory`.
 
 **Oracle at every run.** `CheckConcurrentHistory` passes on the whole trace,
 including the unavailable reads and the queued calls (pending, never
@@ -636,8 +662,9 @@ short receipts, missing fetch source, gate order).
 
 **Limits.** Owner and W slots never interleave in one world (glue above), so
 the R06 crash closure carries no owner slot and the replica closure no owner
-write. The three closures share no machine state: the "one VM" is the
-`Assess` input, not a shared fault. Owner-origin service after the partner
+write. The R06 closures share machines, disks and the bus, but each keeps its
+own coordination fake and history, and the bus is not `sim.Network`.
+Owner-origin service after the partner
 install, the `PARTNER` controller steps `I6`–`I10` and `V1`'s publication of
 an unretained head are not exercised.
 

@@ -37,6 +37,7 @@ type Message struct {
 	// Copy marks a duplicate the bus made; faults see it like any message.
 	Copy    bool
 	deliver func() error
+	bus     *Bus // the sending closure's view of the bus
 }
 
 // Rejection is a message an authorizer refused; its handler never ran.
@@ -45,31 +46,42 @@ type Rejection struct {
 	Err     error
 }
 
+// link is one FIFO queue: physical sender and receiver machines, class and
+// closure (each closure's session between two machines is its own).
 type link struct {
-	from, to Node
+	from, to int
 	class    transport.Class
+	closure  int
 }
 
-// Bus delivers messages FIFO per (sender, receiver, class) link and picks
-// the next link with a seeded generator, so classes and peers interleave
-// differently per seed while each link keeps its order.
-type Bus struct {
-	w      *World
+// wire is the host's shared transport: per-link FIFO queues and the seeded
+// link choice that interleaves every closure's traffic, so classes, peers
+// and closures interleave differently per seed while each link keeps its
+// order.
+type wire struct {
 	mu     sync.Mutex
 	seq    int
 	queues map[link][]*Message
-	held   []*Message
 	rand   *rand.Rand
+}
+
+func newWire(seed uint64) *wire {
+	return &wire{queues: map[link][]*Message{}, rand: rand.New(rand.NewPCG(seed, 0x5eed))}
+}
+
+// Bus is one closure's view of the host's wire: the closure's faults and
+// held messages, and what was delivered, refused or failed for it. Faults
+// see only the closure's own messages.
+type Bus struct {
+	w      *World
+	wire   *wire
+	held   []*Message
 	faults []Fault
 	// Log lists delivered labels in order; Rejected and Failed keep
 	// authorizer refusals and handler errors for the test to inspect.
 	Log      []string
 	Rejected []Rejection
 	Failed   []error
-}
-
-func newBus(w *World) *Bus {
-	return &Bus{w: w, queues: map[link][]*Message{}, rand: rand.New(rand.NewPCG(w.Seed, 0x5eed))}
 }
 
 // Fault installs a fault for every later delivery.
@@ -85,23 +97,29 @@ func (b *Bus) send(from, to Node, label string, kind transport.Kind, class trans
 	b.enqueue(&Message{From: from, To: to, Label: label, Frame: f, deliver: deliver})
 }
 
+// enqueue queues a closure message on the link of its physical machines.
 func (b *Bus) enqueue(m *Message) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.seq++
-	m.Seq = b.seq
-	k := link{m.From, m.To, m.Frame.Class}
-	b.queues[k] = append(b.queues[k], m)
+	m.bus = b
+	r := b.w.Rotation
+	b.wire.enqueue(m, link{r[m.From], r[m.To], m.Frame.Class, b.w.index})
 }
 
-// Pending reports how many queued messages carry label.
+func (x *wire) enqueue(m *Message, k link) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.seq++
+	m.Seq = x.seq
+	x.queues[k] = append(x.queues[k], m)
+}
+
+// Pending reports how many of the closure's queued messages carry label.
 func (b *Bus) Pending(label string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.wire.mu.Lock()
+	defer b.wire.mu.Unlock()
 	n := 0
-	for _, q := range b.queues {
+	for _, q := range b.wire.queues {
 		for _, m := range q {
-			if m.Label == label {
+			if m.bus == b && m.Label == label {
 				n++
 			}
 		}
@@ -129,11 +147,12 @@ func (b *Bus) Release(keep func(*Message) bool) int {
 func (b *Bus) Held() []*Message { return slices.Clone(b.held) }
 
 // next pops the head of one nonempty link chosen by the seeded generator.
-func (b *Bus) next() *Message {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	links := make([]link, 0, len(b.queues))
-	for k, q := range b.queues {
+// With one closure the order is the historical single-world one.
+func (x *wire) next() *Message {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	links := make([]link, 0, len(x.queues))
+	for k, q := range x.queues {
 		if len(q) > 0 {
 			links = append(links, k)
 		}
@@ -141,21 +160,31 @@ func (b *Bus) next() *Message {
 	if len(links) == 0 {
 		return nil
 	}
-	slices.SortFunc(links, func(x, y link) int {
-		return cmp.Or(cmp.Compare(x.from, y.from), cmp.Compare(x.to, y.to), cmp.Compare(x.class, y.class))
+	slices.SortFunc(links, func(p, q link) int {
+		return cmp.Or(cmp.Compare(p.from, q.from), cmp.Compare(p.to, q.to), cmp.Compare(p.class, q.class), cmp.Compare(p.closure, q.closure))
 	})
-	k := links[b.rand.IntN(len(links))]
-	m := b.queues[k][0]
-	b.queues[k] = b.queues[k][1:]
+	k := links[x.rand.IntN(len(links))]
+	m := x.queues[k][0]
+	x.queues[k] = x.queues[k][1:]
 	return m
 }
 
-// Step delivers one message. It reports false when nothing is queued.
-func (b *Bus) Step() bool {
-	m := b.next()
+// Step delivers one message of any closure on the host's wire, under the
+// faults of the message's closure. It reports false when nothing is queued.
+func (b *Bus) Step() bool { return b.wire.step() }
+
+func (x *wire) step() bool {
+	m := x.next()
 	if m == nil {
 		return false
 	}
+	m.bus.apply(m)
+	return true
+}
+
+// apply runs the closure's faults on one of its messages and delivers it
+// unless dropped or held.
+func (b *Bus) apply(m *Message) {
 	action := Deliver
 	for _, f := range b.faults {
 		if a := f(m); a != Deliver {
@@ -166,17 +195,16 @@ func (b *Bus) Step() bool {
 	switch action {
 	case Drop:
 		b.Log = append(b.Log, "drop "+m.Label)
-		return true
+		return
 	case Hold:
 		b.held = append(b.held, m)
-		return true
+		return
 	case Duplicate:
 		copied := *m
 		copied.Copy = true
 		b.enqueue(&copied)
 	}
 	b.deliver(m)
-	return true
 }
 
 func (b *Bus) deliver(m *Message) {
@@ -220,16 +248,16 @@ func (b *Bus) check(from, to *machine, m *Message) error {
 	return nil
 }
 
-// Run delivers messages and lets A dispatch until nothing is queued.
+// Run delivers messages and lets every closure's A dispatch until nothing
+// is queued on the host's wire: the closures share the bus, so one closure's
+// run also moves the others' traffic.
 func (w *World) Run() {
 	w.T.Helper()
 	for range 20000 {
-		w.A.pump()
-		w.History.poll()
+		w.host.pump()
 		if !w.Bus.Step() {
-			w.A.pump()
-			w.History.poll()
-			if w.Bus.empty() {
+			w.host.pump()
+			if w.host.wire.empty() {
 				return
 			}
 		}
@@ -237,10 +265,18 @@ func (w *World) Run() {
 	w.fatal("simtest: bus did not quiesce")
 }
 
-func (b *Bus) empty() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, q := range b.queues {
+// pump lets every closure's A dispatch and records its replies.
+func (h *Host) pump() {
+	for _, c := range h.closures {
+		c.A.pump()
+		c.History.poll()
+	}
+}
+
+func (x *wire) empty() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, q := range x.queues {
 		if len(q) > 0 {
 			return false
 		}
@@ -253,8 +289,7 @@ func (b *Bus) empty() bool {
 func (w *World) RunUntil(cond func() bool) {
 	w.T.Helper()
 	for range 20000 {
-		w.A.pump()
-		w.History.poll()
+		w.host.pump()
 		if cond() {
 			return
 		}
