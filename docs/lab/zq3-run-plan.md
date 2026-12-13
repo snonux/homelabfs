@@ -1164,7 +1164,9 @@ Order matters; each step needs the previous one confirmed.
    `release_token`: spent once its release succeeded, still live for a case
    never released. Before anything is copied into `docs/lab/results`, redact
    the tokens or record next to each one whether it is spent; the unredacted
-   originals (whose hashes `state.json` records) stay private.
+   originals (whose hashes `state.json` records) stay private. Each dispatch
+   folder's `transport.json` (y15) carries no token and diagnoses a lost or
+   timed-out dispatch without `stdout.log`.
 2. Guest (still under the custom kernel): close probes; normal `umount` of
    `m0`/`m1` (busy: stop and preserve). Remove the observer line with
    `observer_key.py remove --run-id zq3-r1 --expect-sha256 <enrol after_sha256>`:

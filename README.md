@@ -33,6 +33,7 @@ the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 - SN06 (2026-12-13, sim only): F03 runs in simtest (`coordfault.go`, `trace_f03_test.go`): etcd-only then replication-only partition at A, B and C on 8 seeds × 3 rotations plus the three-primary world, with the four negatives refuted; F05 is simulated by EM21.
 - SN11 (2026-12-13, sim only): `simtest/trace_s02_test.go` runs S02 over 8 seeds (coord `RestoreRevision` hook, RC17 rollback, floor/authz/namespace refusals, L2 `registry-rollback`, G2 recovery, refuted mutant). The reissue-at-or-above-the-floor gap is closed by v15 (next line); authz still does not bind DATA records to the authority.
 - v15 (2026-12-13, pure code + sim, pre-zq3): retirement at kind 19 closes the S02 gap. A node installing a kind 19 writes `retired.hfsr` for each volume of the superseded authority (`promise.Store.Retire`, Takeover.md P1d) and then refuses every authority and promise of that generation over those volumes at any epoch; other closures on the node are untouched. `TestS02ReissueAtOrAboveFloorRefused` passes below, at and above the floor on 8 seeds. Calling `Retire` from the node wiring is W2.
+- y15 (2026-12-13, lab tooling, R33-1): the retained9p controller's guest and jump SSH keepalive is now 10 s × 6 (a pause under 60 s survives, loss declared by about 70 s, inside every dispatch bound) instead of 3 s × 1, and every dispatch writes a token-free `transport.json` (exit status and signal, last stderr line, dispatch-to-end and silent seconds, the last stdout event's allowlisted fields) so an uncertain dispatch is diagnosable without reading `stdout.log`; lost transport stays uncertain and is never replayed. Local tests only; the next fill re-pins `controller.py`.
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,
@@ -267,9 +268,10 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
   r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
   in zq3-r30) nor on the r32 candidate in zq3-r33 (T1 passed, T2
   dispatching-uncertain on R33-1); T6 last ran in zq3-r28, where it
-  blocked (R28-1); T5 needs re-planning. Before the next run: a decision
-  on R33-1 (T2's guest log and the controller's guest SSH keepalive) and
-  a new fill.
+  blocked (R28-1); T5 needs re-planning. Before the next run: a new fill
+  that re-pins `controller.py` (y15 widened the guest SSH keepalive to
+  10 s × 6 and added the token-free `transport.json`; R33-1's cause is
+  still unconfirmed).
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every

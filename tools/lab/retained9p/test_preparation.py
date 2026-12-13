@@ -350,7 +350,11 @@ class PreparationTests(unittest.TestCase):
                     mock.patch.object(controller.subprocess, "Popen", side_effect=spawn):
                 controller.bounded_child([sys.executable, "-I", "-c",
                                           "import sys; sys.stdin.buffer.read(); print('completed')"], {}, root, 2)
-            self.assertEqual(events, ["directory-synced", "spawn", "directory-synced"])
+            # The last sync is transport.json's own durable write (R33-1),
+            # after the final log data was synced.
+            self.assertEqual(events, ["directory-synced", "spawn", "directory-synced",
+                                      "directory-synced"])
+            self.assertTrue((root / "transport.json").exists())
 
     def test_final_case_directory_sync_failure_never_publishes_completion(self):
         with tempfile.TemporaryDirectory() as temporary:
