@@ -26,6 +26,7 @@ R04, R06–R10, D04 and D05 in `internal/recovery/*`, `internal/retention`,
 the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 
 **Layer-3 SN01 (2026-12-13):** Simulation.md now defines the R02, R03, R05 and F03 sim step lists, the role-rotation/three-primary/concurrent-cell matrix and the random runner's seed record and minimised history (spec only; suites are SN03/SN05/SN06/SN07, F05 is EM18).
+- SN02 (2026-12-13, sim only): simtest rotates A/B/C and hosts several closures on shared machines/bus; R01/R04 run 8 seeds × 3 rotations, R06 is one three-closure world.
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,

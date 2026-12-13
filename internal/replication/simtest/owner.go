@@ -212,8 +212,9 @@ func (h *History) ownerReplied(o *owner) {
 	tc.Reply, tc.Returned = reply, h.next()
 }
 
-// Crash stops a machine: unsynced disk state and all RAM are lost. Queued
-// messages it already sent still arrive; messages to it are lost.
+// Crash stops the machine playing n: unsynced disk state and all RAM are
+// lost, in every closure the machine serves. Queued messages it already sent
+// still arrive; messages to it are lost.
 func (w *World) Crash(n Node) {
 	if err := w.machines[n].node.Crash(); err != nil {
 		w.fatal("crash %s: %v", n, err)
@@ -221,14 +222,24 @@ func (w *World) Crash(n Node) {
 	w.machines[n].down = true
 }
 
-// Restart starts a fresh, never-resumed incarnation. Nobody else learns it
-// until Learn: delayed or unobserved restarts are the point of the traces.
+// Restart starts a fresh, never-resumed incarnation of the machine playing
+// n. The machine is shared: every closure of the host re-arms the role that
+// machine plays there. Nobody else learns it until Learn: delayed or
+// unobserved restarts are the point of the traces.
 func (w *World) Restart(n Node) {
 	m := w.machines[n]
 	if err := m.node.Restart(w.Ctx); err != nil {
 		w.fatal("restart %s: %v", n, err)
 	}
 	m.down = false
+	for _, c := range w.host.closures {
+		c.restarted(c.role(w.Rotation[n]))
+	}
+}
+
+// restarted gives role n of this closure the machine's new lifetime: a new
+// authorizer, and a fresh B memory recipient or reopened origin.
+func (w *World) restarted(n Node) {
 	w.authorize(n)
 	switch n {
 	case NodeB:
@@ -236,6 +247,17 @@ func (w *World) Restart(n Node) {
 	case NodeC, NodeD, NodeE:
 		w.O[n].open()
 	}
+}
+
+// role is the role physical machine i plays in this closure.
+func (w *World) role(i int) Node {
+	for r, p := range w.Rotation {
+		if p == i {
+			return Node(r)
+		}
+	}
+	w.fatal("simtest: machine %d plays no role", i)
+	return 0
 }
 
 // Learn makes every other live machine expect n's current origin

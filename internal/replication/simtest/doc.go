@@ -9,6 +9,10 @@
 //
 //   - every machine is a sim.Node with a fresh cluster incarnation and
 //     crashable simulated disks (vfs.Simulator behind the node's crash fence);
+//   - a Host owns the five machines and the bus; each World is one closure
+//     on it whose Rotation places roles A-E on the machines (SN02). Several
+//     closures may share a host, so one machine crash hits all of them; the
+//     bus interleaves their traffic while faults stay per closure;
 //   - A runs the sequencer (R05) with the evidence verifier (R04), the
 //     committed logical view, and the memory recipient (R07) for remote
 //     origins, sharing one creator stream through an owned ledger whose
