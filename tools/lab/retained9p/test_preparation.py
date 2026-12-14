@@ -27,8 +27,8 @@ def module(name):
 controller = module("controller")
 guest = module("guest")
 observer = module("observer")
-# xz3 r32 rebuild for zq3-r32 (built 2026-12-12); see controller.ADMITTED.
-ADMITTED = "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9"
+# xz3 r35 rebuild for zq3-r35 (built 2026-12-14); see controller.ADMITTED.
+ADMITTED = "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08"
 # e0cca0c (no d44 MKDIR-only lost reply), f44 (pre-r54 guest kernel), r54
 # (pre-w54 guest kernel, failed-bind kill_sb oops), w54 (pre-z54 daemon,
 # pre-acquire VIEW_POLL left unanswered), z54 (pre-964 guest kernel, fixed
@@ -82,7 +82,9 @@ ADMITTED = "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9"
 # would-block and T2's msync ended ETIMEDOUT, zq3-r29 R29-4) and the r30
 # rebuild 3b349df5 (periodic-tick kernel, jiffies at 0.68 to 0.95 of HZ
 # under bhyve, zq3-r30 R30-3) and the r31 rebuild b30c2d27 (one failed
-# guest phase probe fenced the guest admission for good, zq3-r31 R31-1).
+# guest phase probe fenced the guest admission for good, zq3-r31 R31-1)
+# and the r32 rebuild 349e7ec8 (no Reserve hold evidence in OBSERVE,
+# zq3-r34 R34-1, and the 2 s x 2 probe keepalive, PM-8).
 SUPERSEDED = ("3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -114,7 +116,8 @@ SUPERSEDED = ("3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788",
               "f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5",
               "3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6",
-              "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291")
+              "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
+              "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9")
 QUARANTINED = "7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"
 LAB = Path(__file__).resolve().parents[3] / "docs/lab"
 HOST_PIN = (LAB / "f3-host-known_hosts").read_bytes()
@@ -421,7 +424,8 @@ class PreparationTests(unittest.TestCase):
         # 8r4/kt4/at4 kernel, jt4 daemon and br4 exporter; f4669d5f: the
         # r30 ou4 daemon and bu4/bt4/ct4 kernel; 3b349df5: the r31 1y4
         # one-shot-tick kernel; b30c2d27: the r32 by4/cy4 probe
-        # diagnostics and retry).
+        # diagnostics and retry; 349e7ec8: the r35 225 Reserve hold
+        # evidence and 825 probe keepalive).
         # They must refuse distinctly from an unknown digest.
         for value in SUPERSEDED:
             with self.subTest(candidate=value), \

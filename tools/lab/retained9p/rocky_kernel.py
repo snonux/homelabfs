@@ -57,15 +57,16 @@ PHYSICAL_CONTRACT = "homelabfs-stop-adoption/1"
 ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # Same pins as controller.py (this file is staged alone on Rocky, so it
 # cannot import them; a local test asserts they stay equal).
-# r32 rebuild for zq3-r32 (built 2026-12-12 from e3440e6, also the baseline):
-# only the daemon rebuilt (b7b884b6, go1.27.4: qx4, by4's probe diagnostics,
-# cy4's one probe retry, tx4/1x4 live families on top of the
+# r35 rebuild for zq3-r35 (built 2026-12-14 from 5ecabfd8, also the baseline):
+# only the daemon rebuilt (dd18f811, go1.27.4: 225's Reserve hold evidence
+# in OBSERVE and 825's 5 s x 2 probe keepalive on top of qx4, by4's probe
+# diagnostics, cy4's one probe retry, tx4/1x4 live families and the
 # ou4/rt4/mv4/sv4/uv4/tv4 daemon); the guest kernel is the r31 rebuild's,
-# reused byte for byte (1y4's one-shot tick, rx4 and zx4 in patches 0003,
+# reused byte for byte by the r32 rebuild and again here (1y4's one-shot tick, rx4 and zx4 in patches 0003,
 # 0004 and 0005; build ID feefd6ba, c64 recipe with TICK_REQUIRED,
 # g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4+dt4+bu4+bt4+ct4+sv4+rx4+zx4
 # series, Fedora 45 binutils), and the br4 exporter 4be8a0b9, reused byte
-# for byte from b30c2d27.
+# for byte from 349e7ec8.
 # Superseded candidates refuse distinctly: e0cca0c cannot arm the d44
 # MKDIR-only lost reply, f44 (defd974) has the pre-r54 guest kernel whose
 # hfs1.4 mounts return EPROTO, r54 (ca920a2) has the pre-w54 guest kernel that
@@ -147,7 +148,11 @@ ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # jiffies ran at 0.68 to 0.95 of HZ under bhyve (zq3-r30 R30-3), and the
 # r31 rebuild b30c2d27 (bf7cfd2) has the daemon whose single failed guest
 # phase probe fenced the guest admission for good, without diagnostics
-# (zq3-r31 R31-1, answered by by4 and cy4).
+# (zq3-r31 R31-1, answered by by4 and cy4), and the r32 rebuild 349e7ec8
+# (e3440e6) has the daemon that records no Reserve WouldBlock hold in
+# OBSERVE (zq3-r34 R34-1, answered by 225's diagnostics) and whose guest
+# phase probe keeps the 2 s x 2 SSH keepalive (r35 pre-mortem PM-8,
+# answered by 825).
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -179,8 +184,9 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "86bc0cb7daac4f9af9164f740642d469621046ee65a1f826eee90aee09de6788",
               "f4669d5ff6d4413b57f70c0dbb8dd78ecbb1b49f843f5dd07b914c50c4ceece5",
               "3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6",
-              "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291"}
-ADMITTED = {"349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9"}
+              "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
+              "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9"}
+ADMITTED = {"9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08"}
 QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"}
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 BUILD_ID = re.compile(r"[0-9a-f]{16,128}\Z")  # Same bound as probe/installed.py.
@@ -409,7 +415,7 @@ def check_plan_shape(plan):
             not RELEASE.fullmatch(plan["kernel_release"]):
         raise Refused("plan run ID/kernel release")
     if plan["manifest_sha256"] in SUPERSEDED:
-        raise Refused("plan names a superseded xz3 candidate; use the r32 rebuild (349e7ec8)")
+        raise Refused("plan names a superseded xz3 candidate; use the r35 rebuild (9d4d5af8)")
     if plan["manifest_sha256"] in QUARANTINED or plan["manifest_sha256"] not in ADMITTED:
         raise Refused("plan names a candidate manifest that is not admitted")
     stock = plan["stock_default_kernel"]
@@ -476,7 +482,7 @@ def stock_release(plan):
 
 def read_manifest(package, expected):
     if expected in SUPERSEDED:
-        raise Refused("superseded xz3 candidate manifest; use the r32 rebuild (349e7ec8)")
+        raise Refused("superseded xz3 candidate manifest; use the r35 rebuild (9d4d5af8)")
     if expected in QUARANTINED or expected not in ADMITTED:
         raise Refused("candidate manifest is not admitted")
     raw = read_bounded(package / "manifest.json", JSON_LIMIT)

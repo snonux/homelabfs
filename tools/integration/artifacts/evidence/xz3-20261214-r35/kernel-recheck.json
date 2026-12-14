@@ -1,0 +1,23 @@
+{
+  "abi_negative_record_sha256": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+  "booted": false,
+  "bzImage_sha256": "c95c5de8c4eaad627ac8811c22bb2c35fdaf1b7de38b462638fb5f0c3f00aa15",
+  "compare_kernel_record_sha256": "88aa448ceb15e399e10f0eb9fcd6e3d2c178dd2a8602483b41745d8a4fd721b8",
+  "gnu_build_id": "feefd6ba43170c214290cd563bbc877e7b45edf3",
+  "installed": false,
+  "packaged_abi_negative_sha256": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+  "packaged_clean_repro_sha256": "88aa448ceb15e399e10f0eb9fcd6e3d2c178dd2a8602483b41745d8a4fd721b8",
+  "reason": "git diff e3440e6 5ecabfd8 is empty over tools/integration/linux9p outside tests/ and README.md, tools/integration/artifacts/kernel.config, every tools/integration/artifacts/*.py and tools/integration/lib9p; the kernel inputs are byte-identical (the r31 kernel, already reused by 349e7ec8)",
+  "reused_from_manifest": "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9",
+  "steps": {
+    "abi-negative": 0,
+    "abi-negative-record-equals-packaged": 0,
+    "admit-349e7ec8": 0,
+    "compare-record-equals-packaged": 0,
+    "compare-repro": 0,
+    "package-check-349e7ec8": 0
+  },
+  "tooling_commit": "5ecabfd88c256fcd201ec45b3b21e4dd1f718002",
+  "version": "homelabfs-kernel-recheck/1",
+  "vmlinux_sha256": "5d5eca9ce3dcdcff728c3d51cea0ebedc2fd4a5a7c7b1c46355ca2738a54f321"
+}

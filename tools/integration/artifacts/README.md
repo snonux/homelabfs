@@ -263,6 +263,13 @@ so the r31 kernel (build ID `feefd6ba…`) and the exporter `4be8a0b9…` are
 reused byte for byte; the kernel checks were rerun under the `e3440e6`
 tooling (`compare_kernel.py` and `check_abi_mismatch.py` records equal the
 packaged ones).
+The r35 rebuild for zq3-r35 (candidate `9d4d5af8…`,
+[evidence](evidence/xz3-20261214-r35/README.md)) uses the r15 method
+again: only the daemon was rebuilt, at `5ecabfd8`, the repository
+baseline (`dd18f811…`, two forced builds identical; 225, 825). Nothing
+the guest kernel or the exporter is built from changed since `e3440e6`,
+so the r31 kernel and the exporter are reused byte for byte from
+`349e7ec8…`; the kernel checks were rerun under the `5ecabfd8` tooling.
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace
