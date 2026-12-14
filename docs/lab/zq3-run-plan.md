@@ -150,10 +150,11 @@ runs `git` locally. It prints:
 - every changed, added and removed `pins.json` leaf. Run-ID spellings
   (`zq3-rNN`, `zq3rNN`, the fill directory, the private fill root) are
   renamed first, so a pure rename is not listed;
-- the facts files of both fills;
+- the names of the facts files of both fills (not their content);
 - `git diff --stat` of `tools/` and `docs/lab/` between the two pin
   commits (results excluded);
-- the procedure diff of the two plan docs;
+- for each plan doc, the procedure diff, then the full diff of its status
+  blocks;
 - the unified `run-sheet.md` diff after the rename.
 
 It exits 0 when a delta review may do, 1 when a full review is required,
@@ -170,15 +171,22 @@ and 2 on unreadable input (no verdict). Its tests are
   `candidate.kernel_build_id`) or Rocky's stock default kernel
   (`rocky_kernel_plan.stock_default_kernel`, a dnf kernel split) moved;
 - **new run scope**: the cases, the deferred cases, the sheet order or the
-  family mode moved (`run_scope.*`, `controller_batch.cases_planned` and
-  `.deferred`, the `LiveFamilies` views in `live_families_tx4`);
+  family mode moved (`run_scope.controller_cases`, `.deferred`,
+  `.family_mode`, `.sheet_order`, `controller_batch.cases_planned` and
+  `.deferred`, the `LiveFamilies` views and `stop_rather_than_legacy` in
+  `live_families_tx4`);
 - **plan change**: this plan or [run-sheet passes](Run-sheet-passes.md)
   differ between the two pin commits outside their status blocks. A
   status block is a paragraph starting `**State after zq3-rNN**` or
-  `**zq3-rNN fill**`, together with the bullet list right after it. Run
-  records and fill notes change only those, so they do not force a full
-  review. Neither does this section, which governs reviews and not what
-  a run does. Any other changed line does;
+  `**zq3-rNN fill**`, together with the bullet list right after it. This
+  section is left out too: it governs reviews, not what a run does. Any
+  other changed line counts;
+- **new obligations**: a status block's bullets changed. They are not
+  records. Each "The fill after zq3-rNN must also:" list binds the next
+  fill, so an added, removed or edited bullet forces a full review. Only a
+  status block's lead paragraph, the run record itself, may change in a
+  delta review. The tool still prints the full status-block diff, and the
+  reviewer reads it (checklist item 2);
 - the tool cannot decide: no `run_id` or `repo_commit`, a `pins.json`
   `version` change, a pin commit `git` does not have, or BASE equal to NEW.
 
@@ -197,13 +205,22 @@ BASE fill. Then:
    "What changed" table, by the new facts or by the tools diff. If one is
    not, the delta review stops: either the fill is fixed, or the review
    becomes a full one.
-2. Tools: read the full `git diff` (not only the stat) of every file the
+2. Read the printed status-block diff in full. Every "must also" item of
+   the plan, old or new, must be carried out by the new fill or explicitly
+   answered in its README (a changed bullet already forced a full review).
+3. Tools: read the full `git diff` (not only the stat) of every file the
    fill stages, pins, or runs from the sheet, between the two pin
    commits.
-3. Facts are always new. Check every facts file in full against
+4. Private helpers: the tool sees only committed files. Diff the private
+   tree's `session.sh`, `sh/*` and `bin/*` against BASE's private tree
+   after the same run-ID rename, and read every changed line.
+5. Facts are always new. Check every facts file in full against
    `pins.json`, `session.sh`, the helpers and the sheet, as for a full
-   review.
-4. Rerun the fill's scripted checks, which take minutes:
+   review. In particular, the tool's kernel check reads only the
+   `stock_default_kernel` pin: if the facts show a different running or
+   default kernel (`rocky-grub-*`, `rocky-phase1`) than that pin, the pin
+   is stale and the review is a full one.
+6. Rerun the fill's scripted checks, which take minutes:
    - hash every file-backed pin in `pins.json`;
    - `fill-helper-pins.py check` and `requests`;
    - Phase 0 block 1 from the committed sheet (`argv.py verify`,
@@ -212,7 +229,7 @@ BASE fill. Then:
    - the run-day comparison script's trial, if the fill has one;
    - confirm that the committed fill equals the private tree;
    - `gitleaks`.
-5. Anything carried over unchanged from BASE needs no second reading
+7. Anything carried over unchanged from BASE needs no second reading
    only because `fill-delta.py` shows it unchanged. If the tool's output
    is unclear, do a full review.
 

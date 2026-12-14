@@ -48,13 +48,38 @@ BASE_PINS = {
     "repo_commit": None,  # set per test
     "candidate": {"manifest_sha256": "a" * 64, "kernel_build_id": "k1"},
     "candidate_source_commit": "c1",
-    "controller_batch": {"candidate_manifest_sha256": "a" * 64, "cases_planned": ["T1", "T2"]},
+    "controller_batch": {"candidate_manifest_sha256": "a" * 64, "cases_planned": ["T1", "T2"],
+                         "deferred": "mapped-pressure"},
     "rocky_kernel_plan": {"stock_default_kernel": "741.34.1", "plan_sha256": "b" * 64,
+                          "kernel_build_id": "k1", "release": "6.1.190", "manifest_sha256": "e" * 64,
                           "path": "/home/x/hfs-xz3-20261201-r1/zq3-r1-fill/kernel/plan.json"},
-    "run_scope": {"controller_cases": ["T1", "T2"], "family_mode": "live", "go": "GO for zq3-r1"},
+    "run_scope": {"controller_cases": ["T1", "T2"], "family_mode": "live", "go": "GO for zq3-r1",
+                  "deferred": "T5", "sheet_order": "T1 T2"},
+    "live_families_tx4": {"spec_views_live_families": 92, "runtime_config_views_live_families": 92,
+                          "stop_rather_than_legacy": True, "watcher_sha256": "f" * 64},
     "phase1_facts": {"rocky_pid": 100, "collected_utc": "2026-12-01"},
     "refill_r1": {"why": "first"},
 }
+# Every pin path the tool documents as forcing a full review, with its reason label.
+TRIGGERS = (
+    ("candidate.manifest_sha256", "candidate moved"),
+    ("candidate.kernel_build_id", "candidate moved"),
+    ("candidate_source_commit", "candidate moved"),
+    ("controller_batch.candidate_manifest_sha256", "candidate moved"),
+    ("rocky_kernel_plan.kernel_build_id", "kernel moved"),
+    ("rocky_kernel_plan.release", "kernel moved"),
+    ("rocky_kernel_plan.manifest_sha256", "kernel moved"),
+    ("rocky_kernel_plan.stock_default_kernel", "kernel moved"),
+    ("run_scope.controller_cases", "run scope moved"),
+    ("run_scope.deferred", "run scope moved"),
+    ("run_scope.family_mode", "run scope moved"),
+    ("run_scope.sheet_order", "run scope moved"),
+    ("controller_batch.cases_planned", "run scope moved"),
+    ("controller_batch.deferred", "run scope moved"),
+    ("live_families_tx4.spec_views_live_families", "run scope moved"),
+    ("live_families_tx4.runtime_config_views_live_families", "run scope moved"),
+    ("live_families_tx4.stop_rather_than_legacy", "run scope moved"),
+)
 SHEET = "# zq3-r1 run sheet\n\nPhase 1: ps -p 100\nguard root hfs-zq3r1-fdq\nPhase 10: T1 T2\n"
 REVIEW_OK = "zq3-r1 fill review round 1: BLOCKED\n\n## Round 2 (2026-12-02): GO-READY\n"
 
@@ -161,6 +186,27 @@ class FillDelta(unittest.TestCase):
         rc, out, _ = self.run_tool(*self.pair(m))
         self.assertFull(rc, out, "reason: kernel moved: rocky_kernel_plan.stock_default_kernel")
 
+    def test_custom_kernel_build_id_alone_needs_full_review(self):
+        # Review round 1, B2: the custom guest kernel half of "new kernel".
+        def m(p):
+            p["rocky_kernel_plan"]["kernel_build_id"] = "k2"
+        rc, out, _ = self.run_tool(*self.pair(m))
+        self.assertFull(rc, out, "reason: kernel moved: rocky_kernel_plan.kernel_build_id")
+
+    def test_every_full_review_pin_alone_needs_full_review(self):
+        for path, label in TRIGGERS:
+            with self.subTest(path=path):
+                def m(p, path=path):
+                    obj, keys = p, path.split(".")
+                    for k in keys[:-1]:
+                        obj = obj[k]
+                    obj[keys[-1]] = "MOVED"
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                self.root = Path(tmp.name)
+                rc, out, _ = self.run_tool(*self.pair(m))
+                self.assertFull(rc, out, f"reason: {label}: {path}")
+
     def test_kernel_plan_hash_alone_is_a_delta(self):
         # The plan's hash moves with run_id at every fill (r33 -> r34 did).
         def m(p):
@@ -196,11 +242,28 @@ class FillDelta(unittest.TestCase):
         rc, out, _ = self.run_tool(*self.pair(new_commit=c2))
         self.assertFull(rc, out, "reason: plan moved: docs/lab/Run-sheet-passes.md")
 
-    def test_status_block_and_tools_change_alone_is_a_delta(self):
+    def test_new_must_also_obligation_needs_full_review_and_is_printed(self):
+        # Review round 1, B1: a status block's "must also" bullets bind the next
+        # fill. A new obligation must force a full review and be shown in full.
         plan = PLAN.replace("Mid-release failure", "**State after zq3-r2** (2026-12-02): T2 failed. "
-                            "The fill after zq3-r2 must also:\n\n- fix it.\n\n**zq3-r3 fill** (x): under review.\n\n"
-                            "Mid-release failure")
-        plan = plan.replace("- do one thing;", "- do one other thing;")
+                            "The fill after zq3-r2 must also:\n\n"
+                            "- stop Rocky only after the new R34-1 check passes.\n\nMid-release failure")
+        c2 = self.commit(plan, PASSES)
+        rc, out, _ = self.run_tool(*self.pair(new_commit=c2))
+        self.assertFull(rc, out, "reason: status-block obligations moved: docs/lab/zq3-run-plan.md")
+        self.assertIn("+- stop Rocky only after the new R34-1 check passes.", out)
+        self.assertIn("status blocks (read in full", out)
+
+    def test_edited_must_also_obligation_needs_full_review(self):
+        c2 = self.commit(PLAN.replace("- do one thing;", "- do one other thing;"), PASSES)
+        rc, out, _ = self.run_tool(*self.pair(new_commit=c2))
+        self.assertFull(rc, out, "reason: status-block obligations moved")
+        self.assertIn("-- do one thing;", out)
+        self.assertIn("+- do one other thing;", out)
+
+    def test_status_lead_paragraph_and_tools_change_alone_is_a_delta_but_printed(self):
+        plan = PLAN.replace("Mid-release failure", "**zq3-r3 fill** (x): under review.\n\nMid-release failure")
+        plan = plan.replace("T1 passed.", "T1 passed and was released.")
         (self.repo / "tools").mkdir()
         (self.repo / "tools" / "controller.py").write_text("x = 1\n")
         c2 = self.commit(plan, PASSES)
@@ -208,6 +271,9 @@ class FillDelta(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("tools/controller.py", out)
         self.assertNotIn("outside its status blocks", out)
+        self.assertIn("== docs/lab/zq3-run-plan.md status blocks (read in full", out)
+        self.assertIn("+**zq3-r3 fill** (x): under review.", out)
+        self.assertIn("T1 passed and was released.", out)
 
     def test_status_block_does_not_hide_a_following_procedure_paragraph(self):
         plan = PLAN.replace("Mid-release failure: stop.", "Mid-release failure: continue.")
