@@ -27,6 +27,7 @@ class PreflightTests(base.Sandbox):
         self.manifest, built = self.built()
         self.request = base.request_for(built["manifest_sha256"])
         self.podman_runs, self.on_run = [], None
+        self.host.stats["/proc/swaps"] = os.stat(self.root)  # A guest kernel with swap.
         self.pod_listing = sorted(os.listdir(self.run_dir / "pod"))
 
     def podman(self, argv):
@@ -67,7 +68,8 @@ class PreflightTests(base.Sandbox):
         self.main()
         argv = self.podman_runs[0]
         pre = str(self.run_dir / "pod-preflight")
-        t7 = pod.run_args(pre, "r1", "w0", base.workload.VERSION)
+        t7 = pod.run_args(pre, "r1", "w0", base.workload.VERSION, True)
+        self.assertIn("--memory-swap=%d" % pod.MEMORY, argv)
         text = " ".join(argv)
         self.assertNotIn("/hfs/m0", text)
         self.assertNotIn("--interactive", argv)
@@ -83,6 +85,23 @@ class PreflightTests(base.Sandbox):
         for wanted in ("--cap-drop=all", "--security-opt=label=level:" + pod.LEVEL, "--read-only",
                        "--security-opt=seccomp=" + pod.RUNTIME["seccomp"], "--network=none"):
             self.assertIn(wanted, argv)
+
+    def test_swapless_guest_argv_drops_only_memory_swap(self):
+        """425 (PM-2): preflight rehearses T7's own swap decision for this guest."""
+        self.host.stats.pop("/proc/swaps")
+        self.host.missing.add("/proc/swaps")
+        code, result = self.main()
+        self.assertEqual(code, 0, result)
+        self.assertIs(result["swap"], False)
+        argv = self.podman_runs[0]
+        pre = str(self.run_dir / "pod-preflight")
+        self.assertFalse([a for a in argv if a.startswith("--memory-swap")])
+        self.assertIn("--memory=%d" % pod.MEMORY, argv)
+        self.assertEqual(argv, pod.preflight_args(pre, "r1", False))
+        self.assertEqual(pod.preflight_args(pre, "r1", True),
+                         argv[:argv.index("--memory=%d" % pod.MEMORY) + 1] +
+                         ["--memory-swap=%d" % pod.MEMORY] +
+                         argv[argv.index("--memory=%d" % pod.MEMORY) + 1:])
 
     def test_failed_container_fails(self):
         self.on_run = lambda argv: (125, b"", b"Error: crun: setns: permission denied\n")
@@ -141,7 +160,7 @@ class PreflightTests(base.Sandbox):
 
     def test_run_mode_is_unchanged(self):
         # The T7 argv builder is untouched by the preflight (it copies, never edits).
-        argv = pod.run_args("/var/tmp/hfs-zq3-r1/pod", "r1", "w0", base.workload.VERSION)
+        argv = pod.run_args("/var/tmp/hfs-zq3-r1/pod", "r1", "w0", base.workload.VERSION, True)
         self.assertIn("--interactive", argv)
         self.assertIn("--mount=type=bind,source=/var/tmp/hfs-zq3-r1/m0,destination=/hfs/m0,"
                       "bind-propagation=rprivate", argv)

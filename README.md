@@ -37,6 +37,11 @@ follows once R20-R22 are reassessed.
   yields to T9-T11 instead of costing them the 3600 s guard (725, PM-4;
   committed `tools/lab/guard-budget.py`, measured budget table in the
   [run plan](docs/lab/zq3-run-plan.md#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
+  T7's pod fixture no longer dies on the test kernel's missing
+  `memory.swap.max` (425, PM-2): the kernel has no `CONFIG_SWAP` (checked
+  on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
+  `--memory-swap` and requires the file absent; with swap it still requires
+  `0`. The next fill re-pins `pod_fixture.py`.
 - Harness (task 625, r35 pre-mortem PM-5): every Phase 10 line after T4
   (T6/T8 lock lines, `gbudget` steps, ARM/RESTART argv, three-argument
   `obs`, `lost-reply`, `k04`, `host_snapshot.py`) now runs at fill time and

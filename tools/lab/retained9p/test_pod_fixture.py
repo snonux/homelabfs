@@ -125,7 +125,7 @@ def scenario():
                {"event": "terminal", "success": True, "acceptance": False}],
     }
     return {"baseline": {"namespaces": dict(GUEST_NS), "hostname": "rocky",
-                         "m0": {"mount_id": 77, "tag": "hfs0", "dev": DEV}},
+                         "m0": {"mount_id": 77, "tag": "hfs0", "dev": DEV}, "swap": True},
             "outside": {"w0": outside_view("w0"), "w1": outside_view("w1")},
             "events": events, "statuses": {"w0": 0, "w1": 0}, "error": None, "audit": [],
             "after": {"enforcing": True, "rootfs": {"changed": [], "extras": []}}}
@@ -154,6 +154,8 @@ class FakeHost(pod.Host):
         self.files, self.links, self.labels = {}, {}, {}
         self.hashes, self.stats, self.handlers = {}, {}, []
         self.calls, self.spawned, self.spawner = [], [], None
+        self.spawned_argv = []
+        self.missing = set()  # Paths the guest kernel does not have.
 
     def run(self, argv, timeout, env=None):
         self.calls.append(list(argv))
@@ -169,6 +171,8 @@ class FakeHost(pod.Host):
         return process
 
     def read(self, path, limit=65536, offset=0):
+        if path in self.missing:
+            raise FileNotFoundError(2, "No such file or directory", path)
         if path in self.files:
             return self.files[path][offset:offset + limit]
         return super().read(path, limit, offset)
@@ -177,6 +181,8 @@ class FakeHost(pod.Host):
         return self.links[path] if path in self.links else os.readlink(path)
 
     def stat(self, path):
+        if path in self.missing:
+            raise FileNotFoundError(2, "No such file or directory", path)
         return self.stats[path] if path in self.stats else os.stat(path)
 
     def hash_file(self, path, limit=0):
@@ -427,6 +433,24 @@ class EvaluateTests(unittest.TestCase):
                          lambda case: find(case, "w0", "identity").update(hostname="rocky"))
         self.assertFails("memory.max is max", lambda case: case["outside"]["w0"]["limits"].update(
             {"memory.max": {"value": "max", "cgroup": "/"}}))
+
+    def test_guest_without_swap_needs_absent_swap_control(self):
+        """PM-2: a kernel without CONFIG_SWAP has no memory.swap.* files at all."""
+        def no_swap(case):
+            case["baseline"]["swap"] = False
+            for role in ("w0", "w1"):
+                case["outside"][role]["limits"]["memory.swap.max"]["value"] = "absent"
+        case = scenario()
+        no_swap(case)
+        self.assertEqual(judge(case), [])
+        # Negative: a guest with swap may not skip the "0" limit.
+        self.assertFails("memory.swap.max is absent", lambda case: case["outside"]["w0"][
+            "limits"]["memory.swap.max"].update(value="absent"))
+        # Negative: a swapless guest that shows the control anyway is refused too.
+        self.assertFails("memory.swap.max is 0", lambda case: (
+            no_swap(case), case["outside"]["w1"]["limits"]["memory.swap.max"].update(value="0")))
+        self.assertFails("memory.swap.max is max", lambda case: case["outside"]["w0"][
+            "limits"]["memory.swap.max"].update(value="max"))
 
     def test_lock_and_exit_failures(self):
         self.assertFails("GETLK did not report",
@@ -760,6 +784,10 @@ class AdmissionTests(Sandbox):
         baseline = pod.guest_baseline(self.host, request_for("0" * 64))
         self.assertEqual(baseline["m0"], {"mount_id": 77, "tag": "hfs0", "dev": DEV})
         self.assertEqual(baseline["namespaces"], GUEST_NS)
+        self.host.stats["/proc/swaps"] = types.SimpleNamespace(st_dev=1)
+        self.assertTrue(pod.guest_baseline(self.host, request_for("0" * 64))["swap"])
+        self.host.missing.add("/proc/swaps")
+        self.assertFalse(pod.guest_baseline(self.host, request_for("0" * 64))["swap"])
 
     def test_admission_refusals(self):
         m0 = str(self.run_dir / "m0")
@@ -881,9 +909,11 @@ class AdmissionTests(Sandbox):
 class PodmanArgvTests(unittest.TestCase):
     def test_exact_isolation_flags_and_no_weakening(self):
         pod_dir = "/var/tmp/hfs-zq3-r1/pod"
-        w0 = pod.run_args(pod_dir, "r1", "w0", workload.VERSION)
-        w1 = pod.run_args(pod_dir, "r1", "w1", workload.VERSION)
+        w0 = pod.run_args(pod_dir, "r1", "w0", workload.VERSION, True)
+        w1 = pod.run_args(pod_dir, "r1", "w1", workload.VERSION, True)
         for argv in (w0, w1):
+            self.assertIn("--memory=%d" % pod.MEMORY, argv)
+            self.assertIn("--memory-swap=%d" % pod.MEMORY, argv)
             text = " ".join(argv)
             for wanted in ("--userns=host", "--rootfs /var/tmp/hfs-zq3-r1/pod/rootfs", "--read-only",
                            "--cap-drop=all", "--security-opt=no-new-privileges",
@@ -900,6 +930,11 @@ class PodmanArgvTests(unittest.TestCase):
         self.assertIn("--hostname=" + pod.hostname("r1"), w0)
         for kind in ("network", "ipc", "uts", "pid"):
             self.assertIn("--%s=container:hfs-zq3-r1-w0" % kind, w1)
+        # PM-2: without CONFIG_SWAP there is no swap to limit; only that flag goes.
+        for role, argv in (("w0", w0), ("w1", w1)):
+            swapless = pod.run_args(pod_dir, "r1", role, workload.VERSION, False)
+            self.assertEqual(swapless, [arg for arg in argv if not arg.startswith("--memory-swap")])
+            self.assertIn("--memory=%d" % pod.MEMORY, swapless)
         params = json.loads(w1[-1])
         self.assertEqual(workload.parse_params(w1[-1]), params)
         files = pod.podman_files(pod_dir)
@@ -921,6 +956,7 @@ class RunTests(AdmissionTests):
         self.pre = {"w0": 2, "w1": 2}  # identity + ready before the barrier.
         for role, pid in (("w0", 4242), ("w1", 4343)):
             self.proc(role, pid)
+        self.host.stats["/proc/swaps"] = types.SimpleNamespace(st_dev=1)
         for name in sorted(list(workload.FILES) + list(workload.LOCK_FILES)):
             (self.run_dir / "m0" / "zq3-r1-pod").mkdir(exist_ok=True)
             (self.run_dir / "m0" / "zq3-r1-pod" / name).write_text(name)
@@ -953,6 +989,7 @@ class RunTests(AdmissionTests):
         raise AssertionError(argv)
 
     def spawn(self, argv, env):
+        self.host.spawned_argv.append(list(argv))
         self.assertEqual(env["CONTAINERS_REGISTRIES_CONF"], str(self.run_dir / "pod/registries.conf"))
         role = argv[argv.index("--name") + 1].rsplit("-", 1)[1]
         events = self.case["events"][role]
@@ -984,6 +1021,36 @@ class RunTests(AdmissionTests):
         self.assertFalse((self.run_dir / "m0" / "zq3-r1-pod").exists())
         removed = [call[-1] for call in self.host.calls if call[0] == "/usr/bin/podman" and "rm" in call]
         self.assertEqual(removed, ["hfs-zq3-r1-w1", "hfs-zq3-r1-w0"])
+
+    def swapless_guest(self):
+        """The candidate kernel: allnoconfig + fragment leaves CONFIG_SWAP off."""
+        self.host.missing.add("/proc/swaps")
+        for role in ("w0", "w1"):
+            scope = "/sys/fs/cgroup" + os.path.dirname(outside_view(role)["cgroup"])
+            for path in (scope, scope + "/container"):
+                self.host.files.pop(path + "/memory.swap.max")
+                self.host.missing.add(path + "/memory.swap.max")
+
+    def test_pass_on_a_guest_without_swap(self):
+        self.swapless_guest()
+        code, verdict = self.main()
+        self.assertEqual((code, verdict["failures"], verdict["t7_pass"]), (0, [], True))
+        self.assertFalse(verdict["baseline"]["swap"])
+        for role in ("w0", "w1"):
+            self.assertEqual(verdict["outside"][role]["limits"]["memory.swap.max"]["value"], "absent")
+        self.assertFalse([arg for argv in self.host.spawned_argv for arg in argv
+                          if arg.startswith("--memory-swap")])
+
+    def test_guest_with_swap_still_requires_the_file(self):
+        """Negative: /proc/swaps present but no memory.swap.max is a failure, not a skip."""
+        self.swapless_guest()
+        self.host.missing.discard("/proc/swaps")
+        code, verdict = self.main()
+        self.assertEqual(code, 1)
+        self.assertTrue(verdict["baseline"]["swap"])
+        self.assertTrue(any("FileNotFoundError" in failure for failure in verdict["failures"]),
+                        verdict["failures"])
+        self.assertTrue(all("--memory-swap=%d" % pod.MEMORY in argv for argv in self.host.spawned_argv))
 
     def test_failure_preserves_payload_and_containers(self):
         find(self.case, "w1", "identity")["namespaces"]["user"] = "user:[4026599999]"
