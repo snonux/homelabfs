@@ -1,0 +1,68 @@
+# Project direction (2026-12-14)
+
+Paul decided this on 2026-12-14 after a progress review. It applies to every
+agent working on HomelabFS until Paul changes it. It does not lift any hard
+rule in `AGENTS.md`.
+
+## Why
+
+The task count is not the problem. New tasks may appear as fast as old ones
+close. The problem is the critical path:
+
+- zq3 (single-node 9p deployment gate, open since 2026-10-27) reached T1-T4
+  for the first time in r28 on 2026-11-30. No run since has got further:
+  r29 failed at T2, r30 passed T1-T4 again but a fill defect stopped T6-T11,
+  r31 and r33 failed at T2.
+- Up to r28, each run exposed a new HomelabFS defect, and fixing it moved the
+  run forward. Since r29, most stops come from the harness and run procedure
+  (aborted attempts before any host change, a fill pin defect, the guest SSH
+  phase probe, SSH dispatch transport), not from the filesystem.
+- Each run costs about a day: a new fill, up to two review rounds and a
+  disruptive VM window. A stop at T2 throws all of that away and restarts at
+  T1.
+- Meanwhile the replication, recovery, emergency and layer-3 splits (R*, RC*,
+  EM*, SN*) merged a large amount of spec, TLA, codec and simulation code
+  that is explicitly "not wired". About 20 wiring tasks wait behind zq3. The
+  longer that code stays unwired, the more likely it is to need rework when
+  it meets the real fsservice, normalnode and daemon.
+
+## Direction
+
+1. **No new pre-zq3 spec, sim or codec work.** Do not split umbrella tasks
+   further and do not start new simulation-only, spec-only or codec-only
+   tasks. Finish what is already started; small review follow-ups to merged
+   work are fine. Exceptions need Paul.
+2. **Make one zq3 run finish.** zq3 work has priority over everything else:
+   - harden the harness and run procedure, especially SSH dispatch and the
+     guest phase probe, and catch harness defects before a VM window (for
+     example a rehearsal of the dispatch path that does not stop Rocky);
+   - let a run resume from the last released test instead of restarting at
+     T1, so a stop at T6 does not cost T1-T4 again;
+   - reduce per-run overhead: when only a few pins change, review the
+     difference from the last reviewed fill, not the whole fill.
+   A run still uses only a reviewed fill, and every hard rule still applies.
+3. **Start wiring once T1-T4 have passed.** The first wiring wave no longer
+   waits for the complete T1-T11 gate. T1-T4 passed in r28 and r30, so R10
+   (`wy4`), R11 (`xy4`) and W1 (`zz4`) no longer depend on zq3. Two
+   conditions:
+   - the single-node default path, which zq3 tests, must not change
+     behaviour: new wiring sits behind configuration that is off by default
+     until the distributed tests cover it;
+   - zq3 runs keep using their pinned candidate, so wiring on main does not
+     change what a zq3 run tests.
+   The later wiring and lab tasks (R20-R22, W2-W10, EW1-EW4) keep their zq3
+   dependency until the first wave has landed; then reassess them with Paul.
+4. **Measure progress by milestones.** The README's Current status leads with
+   the zq3 high-water mark (furthest test passed and released, run and date)
+   and the number of distributed-core parts that run in the real daemon. Do
+   not use the number of closed tasks as a progress measure.
+
+## How agents apply this
+
+- When choosing work, prefer in this order: zq3 run work and the zq3 harness
+  tasks, then the first wiring wave, then review follow-ups. Skip pending
+  spec, sim or codec tasks that would start new pre-zq3 work.
+- Every zq3 run record states the new high-water mark (or that it did not
+  move) and classifies the stop as a product defect or a harness/procedure
+  defect.
+- Update the high-water line in `README.md` with every run record.

@@ -12,7 +12,20 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-13.
+Last updated 2026-12-14.
+
+**Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
+spec, sim or codec work; zq3 work, and making one run finish, comes first
+(harness hardening, resume from the last released test, delta fill reviews);
+the first wiring wave (R10 `wy4`, R11 `xy4`, W1 `zz4`) starts now behind
+off-by-default configuration instead of waiting for all of T1-T11.
+
+**Milestones:**
+- zq3 high-water mark: **T1-T4 passed and released** (first in r28 on
+  2026-11-30, again in r30 on 2026-12-11). T5 is deferred, T6-T11 have not
+  passed. r31 and r33 stopped at T2 on harness transport and probe defects.
+- Distributed-core parts running in the real daemon: **none** (all R*, RC*,
+  EM* and SN* parts are spec, codec or simulation only).
 
 **Recovery split (2026-12-12/13):** tasks dr3, er3, fr3, gr3 and 8r3 were
 split into RC01–RC22 (plus RC02b) and W1–W4. All 23 pre-zq3 parts are merged:
