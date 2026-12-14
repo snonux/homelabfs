@@ -26,7 +26,10 @@ type Record struct {
 // ErrStepConflict, to replace an output already stored for the attempt
 // with other bytes. An output r leaves nil keeps what is stored: two
 // runners may resume one attempt, and one that loaded the record before
-// the other stored a later output saves a record without it.
+// the other stored a later output saves a record without it. Outputs a
+// resumed attempt recomputes must be byte-identical to the stored ones;
+// otherwise the stale runner ends with ErrStepConflict rather than the
+// registry conflict at its CAS (nothing is published either way).
 type StepStore interface {
 	Load(ctx context.Context, transition em.UUID) (Record, error)
 	Save(ctx context.Context, r Record) error

@@ -193,7 +193,8 @@ func TestE01ConcurrentRuns(t *testing.T) {
 // attempt, then hands back the now stale record.
 type staleSteps struct {
 	StepStore
-	run  func()
+	run func()
+	// done is not synchronised: only the stale runner's goroutine calls Load.
 	done bool
 }
 
