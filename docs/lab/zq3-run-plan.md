@@ -625,6 +625,16 @@ The sheet lines and passes are in
   on its own directory, and the sheet's Phase 0 repeats `check` and
   `requests`: a helper whose embedded pins do not match the fill's files
   stops here ([run-sheet passes](Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1)).
+  Since 625 (r35 pre-mortem PM-5) the fill and the sheet's Phase 0 also run
+  `tools/lab/p10-dryrun.py run $D`: every Phase 10 line after T4 (T6 and T8
+  lock lines, `gbudget` T6/T7/T9/T10/T8, ARM and RESTART argv, the
+  three-argument `obs`, `lost-reply`, `k04`, `host_snapshot.py`) runs on a
+  scratch copy of the fill against synthetic state built by the real
+  controller and correlator, with ssh replaced by a stand-in, so no
+  post-T4 line is first run inside the window. A finding stops before any
+  host change ([run-sheet passes](Run-sheet-passes.md#phase-10-dry-run-past-t4-625-r35-pre-mortem-pm-5)).
+  It does not replace the host rehearsal (025): f3's python3.12, Rocky's
+  podman and SELinux, the real daemon and timing need a host.
 - Changes: workstation files only.
 - No remaining Phase 0 gaps: the run config/enrollment generator (G2, s34)
   and the window plan filler (G12, v34) are implemented.
