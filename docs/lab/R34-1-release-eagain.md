@@ -1,8 +1,8 @@
 # R34-1: the zq3-r34 T2 release `EAGAIN` (task 225)
 
 This is a follow-up to [zq3-r34 R34-1](results/20261214-zq3-r34/README.md#r34-1-t2-sync-release-failed-with-eagain)
-and to [r35 pre-mortem PM-1](r35-premortem.md). It does not change the r34
-record. The task had no lab access; everything here comes from reading the
+and to [r35 pre-mortem PM-1](r35-premortem.md). It adds only the token-free
+transport fields to the r34 record. The task had no lab access; everything here comes from reading the
 code and running local tests. The one exception is the r34 release
 evidence, whose token-free fields the orchestrator read.
 

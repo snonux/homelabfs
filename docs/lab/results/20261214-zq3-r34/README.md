@@ -39,6 +39,8 @@ did not run. T5 `mapped-pressure` stays deferred.
   procedure failure. The classification stays provisional until someone
   allowed to read release tokens has read the release's `stdout.log` and
   confirmed which syscall failed (see [R34-1](#r34-1-t2-sync-release-failed-with-eagain)).
+  Superseded: the token-free transport fields show the payload `stat`
+  failed; see [the R34-1 note](../../R34-1-release-eagain.md).
 - **r33's R33-1 (lost guest SSH) did not recur.** With y15's keepalive at
   10 s × 6, all four dispatches (T1 probe and release, T2 `next` and
   release) kept their transport.
@@ -233,7 +235,8 @@ inside T2's release window.
   as evidence, and the sheet has no command to inspect the leaf, so
   nobody inspected it.
 
-**Guesses (not verified):**
+**Guesses (not verified; superseded by [the R34-1 note](../../R34-1-release-eagain.md),
+which places the failure at the payload `stat`):**
 - The release's unlink or rmdir of the `sync` payload met a host BLOCKED
   answer while recall `909555ea…` was running. The guest bridge then
   returned `EAGAIN` to user space instead of waiting and retrying, as
@@ -242,7 +245,7 @@ inside T2's release window.
 - `'sync'` is the name that guest.py's release step reports, so the
   failing call could be on the payload file named `sync` or on the leaf.
 
-**Next step (not started):** someone allowed to read release-token files
+**Next step (done by task 225 without reading `stdout.log`; kept as history):** someone allowed to read release-token files
 reads `ctrl-run/sync/release/stdout.log` for the failing syscall and the
 guest's last events. Then a reviewed task decides whether the guest
 bridge (or guest.py's release) must retry `EAGAIN` during a concurrent

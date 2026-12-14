@@ -29,7 +29,8 @@ follows once R20-R22 are reassessed.
   move it: T2's case passed and was correlated, but its release failed with
   a guest `EAGAIN` (R34-1). R34-1 is **not fixed and its cause is
   unproven**. The failing call was the release's payload `stat`, before
-  the retention record was consumed (r34 `stdout_events` 12). The leading
+  the retention record was consumed (r34 `stdout_events` 12 and the
+  published `'sync'` detail). The leading
   candidates are the kernel's silent `-EAGAIN` exits (PM-1). Task 225
   ([note](docs/lab/R34-1-release-eagain.md)) added diagnostics:
   - an OBSERVE count of daemon `Reserve` `WouldBlock` holds;
