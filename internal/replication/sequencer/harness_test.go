@@ -141,6 +141,10 @@ type fixture struct {
 	machine   *sequencer.Machine
 	origins   map[record.UUID]*origin
 	bSequence uint64 // B's own stream, for owner-origin acceptances
+	verifier  *verify.Verifier
+	budget    *admission.Budget
+	shared    *sequencer.StreamAllocator // A's stream when the shared allocator is configured
+	grantRaw  []byte                     // one real grant frame, for allocator tests
 }
 
 func newAuthority() record.NormalAuthority {
@@ -188,12 +192,47 @@ func newFixture(t *testing.T) *fixture {
 	if f.planner, err = fsservice.NewLogicalPlanner(fsservice.LogicalConfig{View: f.view, Permissions: permissions, Clock: fixedClock{}}); err != nil {
 		t.Fatal(err)
 	}
-	f.machine, err = sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: f.planner, View: f.view, Verifier: verifier, Ledger: f.ledger, Frames: f.flaky, Network: f.net, Budget: budget})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.verifier, f.budget = verifier, budget
+	f.rebuildMachine(f.ledger)
 	return f
+}
+
+// rebuildMachine replaces the machine before any submission, with ledger as
+// A's own stream.
+func (f *fixture) rebuildMachine(ledger sequencer.Ledger) {
+	f.t.Helper()
+	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
+		Planner: f.planner, View: f.view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.machine = m
+}
+
+// aNext is the next free position of A's own stream.
+func (f *fixture) aNext() uint64 {
+	if f.shared != nil {
+		return f.shared.Next()
+	}
+	return f.ledger.Next()
+}
+
+// aWrite places one frame in A's own stream: through the shared allocator
+// when configured (as the origin role for O = A), else through the ledger.
+func (f *fixture) aWrite(ref record.NormalRef, raw []byte, asOrigin bool) {
+	f.t.Helper()
+	var err error
+	switch {
+	case f.shared != nil && asOrigin:
+		_, err = f.shared.Append(f.t.Context(), raw)
+	case f.shared != nil:
+		err = f.shared.Install(f.t.Context(), ref, raw)
+	default:
+		err = f.ledger.Install(f.t.Context(), ref, raw)
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) stream(node record.UUID) record.OriginStream {
@@ -248,7 +287,11 @@ func (f *fixture) submit(from record.Launch, op byte, c fsapi.Command) record.UU
 	wire := record.Request{Operation: claim, Origin: f.stream(from.Node), Credentials: record.Credentials{UID: owner.UID, GID: owner.GID, Groups: owner.Groups},
 		Document: record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, ID: record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uid(60), Subject: "u"}, Anchor: volume, Nonce: uid(61)}, Number: uint64(op)},
 			NamespaceVolume: volume, View: uid(41)}}} // A selects the intent
-	if err := f.machine.Submit(sequencer.Request{Wire: wire, Launch: from, Command: c, Cred: owner}); err != nil {
+	var allocation fsapi.ObjectID
+	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
+		allocation = fsapi.ObjectID{Home: volume, Allocation: uid(150 + op)}
+	}
+	if err := f.machine.Submit(sequencer.Request{Wire: wire, Launch: from, Command: c, Cred: owner, Allocation: allocation}); err != nil {
 		f.t.Fatal(err)
 	}
 	return claim

@@ -1,9 +1,15 @@
 // Package origin implements the origin (O) side of one normal3 ordinary
-// operation for a remote origin (O != A, so the memory recipient M is A):
+// operation, for a remote origin (O != A, so the memory recipient M is A) and,
+// with a shared stream, for the owner origin (O = A, M = B):
 // submit the immutable claim to A, independently check A's grant, durably
 // stage the grant fragment while sending it to M, choose COMMIT only after a
 // matching PREPARED_ACCEPT (or DECLINE when cancelled first), durably record
 // the selected result and reply only after a verified PUBLISHED.
+//
+// The owner-origin case (O = A, so M is the owner partner B) runs only when
+// Config.Shared supplies the sequencer's shared stream allocator: A's grants
+// and selections and this origin's frames then share A's one stream. Without
+// it (the default) O = A is refused.
 //
 // It is a pre-integration state machine: no Endpoint, fsservice or daemon
 // drives it yet. Durable bytes go through the Source interface and peer
@@ -67,7 +73,19 @@ type Peer interface {
 	Control(ctx context.Context, to record.Launch, c record.NormalControl) error
 }
 
+// SharedStream is A's one origin stream, shared between the sequencer and A's
+// own origin role (O = A). Next is the next free position; Append accepts
+// only a frame encoded at exactly that position and returns after it and its
+// prefix are synced. *sequencer.StreamAllocator satisfies it.
+type SharedStream interface {
+	Source
+	Stream() record.OriginStream
+	Next() uint64
+}
+
 // Config binds one origin lifetime to the installed authority and its stream.
+// Shared configures the owner-origin case and replaces Source and Next; it is
+// nil (off) by default.
 type Config struct {
 	Authority record.NormalAuthority
 	Stream    record.OriginStream
@@ -75,6 +93,7 @@ type Config struct {
 	Session   record.UUID
 	Next      uint64 // next free local sequence of Stream in Source
 	Source    Source
+	Shared    SharedStream
 	Peer      Peer
 	Now       func() record.Time
 }
@@ -124,17 +143,17 @@ type Origin struct {
 	blocked  error
 }
 
-// New checks the configuration. The owner-origin case (O = A, M = B) is
-// refused: it needs the sequencer's shared stream allocator (R10 wiring).
+// New checks the configuration. The owner-origin case (O = A, M = B) needs
+// cfg.Shared, the sequencer's shared stream allocator; without it O = A is
+// refused.
 func New(cfg Config) (*Origin, error) {
 	a := cfg.Authority
-	switch {
-	case cfg.Source == nil || cfg.Peer == nil || cfg.Next == 0:
-		return nil, fmt.Errorf("%w: incomplete origin config", ErrRefused)
-	case cfg.Launch.Node != cfg.Stream.Origin || cfg.Stream.Cluster != a.Cluster || !admitted(a, cfg.Launch.Node):
+	m, err := recipient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Launch.Node != cfg.Stream.Origin || cfg.Stream.Cluster != a.Cluster || !admitted(a, cfg.Launch.Node) {
 		return nil, fmt.Errorf("%w: origin not admitted for stream", ErrRefused)
-	case cfg.Launch.Node == a.Sequencer.Node:
-		return nil, fmt.Errorf("%w: owner-origin (O = A) is not implemented", ErrRefused)
 	}
 	h, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -146,7 +165,37 @@ func New(cfg Config) (*Origin, error) {
 			return record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}
 		}
 	}
-	return &Origin{cfg: cfg, hash: h, m: a.Sequencer, next: cfg.Next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}, nil
+	next := cfg.Next
+	if cfg.Shared != nil {
+		cfg.Source, next = cfg.Shared, cfg.Shared.Next()
+	}
+	return &Origin{cfg: cfg, hash: h, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}, nil
+}
+
+// recipient checks the stream configuration and returns M: A for a remote
+// origin with its own Source, or B for O = A on the shared stream.
+func recipient(cfg Config) (record.Launch, error) {
+	a := cfg.Authority
+	owner := cfg.Launch.Node == a.Sequencer.Node
+	switch {
+	case cfg.Peer == nil:
+		return record.Launch{}, fmt.Errorf("%w: incomplete origin config", ErrRefused)
+	case cfg.Shared == nil && owner:
+		return record.Launch{}, fmt.Errorf("%w: owner-origin (O = A) is not implemented", ErrRefused)
+	case cfg.Shared == nil && (cfg.Source == nil || cfg.Next == 0):
+		return record.Launch{}, fmt.Errorf("%w: incomplete origin config", ErrRefused)
+	case cfg.Shared == nil:
+		return a.Sequencer, nil
+	case !owner:
+		return record.Launch{}, fmt.Errorf("%w: the shared stream is only for the owner-origin case", ErrRefused)
+	case cfg.Source != nil || cfg.Next != 0:
+		return record.Launch{}, fmt.Errorf("%w: the shared stream replaces Source and Next", ErrRefused)
+	case cfg.Shared.Stream() != cfg.Stream:
+		return record.Launch{}, fmt.Errorf("%w: shared stream is not the origin stream", ErrRefused)
+	case !a.OwnerPartner.Node.Valid() || !a.OwnerPartner.Incarnation.Valid() || a.OwnerPartner.Node == a.Sequencer.Node:
+		return record.Launch{}, fmt.Errorf("%w: owner-origin needs a distinct owner partner B", ErrRefused)
+	}
+	return a.OwnerPartner, nil
 }
 
 func admitted(a record.NormalAuthority, node record.UUID) bool {

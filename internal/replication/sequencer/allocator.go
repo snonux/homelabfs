@@ -1,0 +1,102 @@
+package sequencer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// ErrStreamGated reports that A's shared stream had an uncertain sync. No
+// further frame is placed by either role until recovery reopens the stream.
+var ErrStreamGated = errors.New(errPrefix + ": shared stream gated")
+
+// Source is A's durable origin stream. Append returns only after the frame
+// and its whole contiguous prefix are synced; any error is uncertain.
+// *segment.OriginSource satisfies it.
+type Source interface {
+	Append(ctx context.Context, frame []byte) (record.NormalRef, error)
+}
+
+// StreamAllocator is the sequencer's shared stream allocator (R10 first cut).
+// A's one origin stream carries the frames A creates as sequencer (grants,
+// selection certificates and, as M for a remote origin, acceptances) and, in
+// the owner-origin case O = A, the frames A creates as origin (fragment,
+// choice, result, barrier). Both roles encode a frame at Next and place it
+// here; the allocator accepts only the exact next position, so the stream
+// stays contiguous whichever role writes.
+//
+// It is a Ledger for the Machine and a shared stream for origin.Config.Shared.
+// Each placement is synced before it returns, which is stricter than the
+// Ledger contract needs (its sync is not a precondition for sending). A
+// refused frame writes nothing; a failed sync gates the allocator.
+//
+// Nothing constructs it by default: it is off until a caller configures it.
+type StreamAllocator struct {
+	mu     sync.Mutex
+	stream record.OriginStream
+	next   uint64
+	source Source
+	gated  error
+}
+
+// NewStreamAllocator binds A's stream whose next free position is next.
+func NewStreamAllocator(stream record.OriginStream, next uint64, source Source) (*StreamAllocator, error) {
+	if source == nil || next == 0 || !stream.Journal.Valid() || !stream.Origin.Valid() {
+		return nil, reject(fsapi.Invalid, "incomplete shared stream")
+	}
+	return &StreamAllocator{stream: stream, next: next, source: source}, nil
+}
+
+// Stream returns the one stream this allocator places frames in.
+func (s *StreamAllocator) Stream() record.OriginStream { return s.stream }
+
+// Next returns the next free position.
+func (s *StreamAllocator) Next() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.next
+}
+
+// Install places one sequencer frame whose ref the caller already computed.
+func (s *StreamAllocator) Install(ctx context.Context, ref record.NormalRef, frame []byte) error {
+	_, err := s.place(ctx, &ref, frame)
+	return err
+}
+
+// Append places one frame A created as origin (O = A).
+func (s *StreamAllocator) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	return s.place(ctx, nil, frame)
+}
+
+func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, frame []byte) (record.NormalRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gated != nil {
+		return record.NormalRef{}, s.gated
+	}
+	ref, err := record.NormalReference(frame)
+	switch {
+	case err != nil:
+		return record.NormalRef{}, reject(fsapi.Invalid, "frame does not decode")
+	case want != nil && *want != ref:
+		return record.NormalRef{}, reject(fsapi.Invalid, "ref differs from the frame bytes")
+	case ref.Stream != s.stream:
+		return record.NormalRef{}, reject(fsapi.Invalid, "frame for another stream")
+	case ref.Sequence != s.next:
+		return record.NormalRef{}, reject(fsapi.Invalid, fmt.Sprintf("frame at position %d, next is %d", ref.Sequence, s.next))
+	}
+	got, err := s.source.Append(ctx, frame)
+	if err == nil && got != ref {
+		err = fmt.Errorf("source returned %+v, want %+v", got, ref)
+	}
+	if err != nil {
+		s.gated = fmt.Errorf("%w: uncertain sync at position %d: %v", ErrStreamGated, s.next, err)
+		return record.NormalRef{}, s.gated
+	}
+	s.next++
+	return ref, nil
+}
