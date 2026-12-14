@@ -1184,6 +1184,106 @@ systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
   python3 -B -m unittest discover -s tools/lab -p 'test_rocky_iormesh_check.py' -v
 ```
 
+## Pre-window dispatch rehearsal (025)
+
+Applies from the first fill after zq3-r34 (r34 ran its pinned sheet
+without it). The why and what are in the
+[run plan](zq3-run-plan.md#pre-window-dispatch-rehearsal-task-025-fills-after-zq3-r34).
+The fill adds `rehearsal.py` to Phase 0's `sha256sum -c` list and its
+template pins (`TEMPLATE_SHA256` for the controller batch template,
+`POD_TEMPLATE_SHA256` for `pod/pod-request.TEMPLATE.json`) to the lines
+below, and replaces `rNN` with the run's number. Each line runs on its own.
+Every leg runs while Rocky runs its stock kernel: none stops Rocky, none
+touches the received sink, iormesh or key material.
+
+```bash
+# ==== BEGIN 025 rehearsal, dispatch leg (last block of Phase 1; Rocky running stock, the hfs-test guests stopped) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 6 min (320 s hold); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
+pgrant p1-rehearsal fields $E/p1-rehearsal.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, dispatch leg ====
+
+# ==== BEGIN 025 rehearsal, T8-form lock probe (last block of Phase 3, after the pod build; Rocky still stock) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-request --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/rh-lock-m1.json > $E/rh-lock-request.json; echo rc=$?   # rc=0
+if n="$E/rh-t8-lock" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-tools/guest-lock-probe.py" < "$E/rh-lock-m1.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; } && [ -f "$n.verdict" ] && [ ! -L "$n.verdict" ] && v=$(head -c 16384 "$n.verdict") && case $rc in 0) [[ $v == "{"*"\"verdict\": \"pass\"}" ]];; 10) [[ $v == "{"*"\"verdict\": \"fail\"}" ]];; *) true;; esac; then printf "%s\nrc=%s\n" "$v" "$rc"; else echo "rehearsal lock probe UNCERTAIN: its results were not saved or do not agree; never run it again"; fi; else echo "rehearsal lock probe NOT STARTED, no verdict: could not claim its files; never run it again"; fi   # T8's own line, own prefix; about 1 s; expected rc=10 (the probe refuses: no 9p mount on stock Rocky)
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-check --prefix $E/rh-t8-lock > $E/rh-lock-check.json; echo rc=$?   # rc=0 and "verdict": "pass": rc 10, exactly T8's refusal, all ten checks not run, no crash
+pgrant p3-rehearsal-lock fields $E/rh-lock-check.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, T8-form lock probe ====
+
+# ==== BEGIN 025 rehearsal, pod preflight and SELinux queries (Phase 3, after the lock probe) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py pod-request --template $D/pod/pod-request.TEMPLATE.json --template-sha256 POD_TEMPLATE_SHA256 --manifest-sha256 $PM --output $E/rh-pod-request.json > $E/rh-pod-request-written.json; echo rc=$?   # rc=0; m0 gets the rehearsal ID 1 (never bound)
+rocky 'test ! -e /root/hfs-zq3-zq3-rNN-pod/preflight-request.json && (umask 077; cat > /root/hfs-zq3-zq3-rNN-pod/preflight-request.json)' < $E/rh-pod-request.json
+rocky 'sha256sum /root/hfs-zq3-zq3-rNN-pod/preflight-request.json' > $E/rh-pod-request.sha256sum   # must equal the next line
+sha $E/rh-pod-request.json
+pgrant p3-rehearsal-pod-request lines $E/rh-pod-request.sha256sum "$(sha $E/rh-pod-request.json)  /root/hfs-zq3-zq3-rNN-pod/preflight-request.json"
+pneed p3-rehearsal-pod-request && rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-pod/pod_fixture.py preflight --request /root/hfs-zq3-zq3-rNN-pod/preflight-request.json' > $E/rh-pod-preflight.json; echo rc=$?   # about 1 min, tool timeout >= 300 s; rc=0 and "preflight_pass": true required; rc 1 or 2: no window, read failures/detail
+pgrant p3-rehearsal-pod fields $E/rh-pod-preflight.json preflight_pass=true t7_pod_touched=false container_removed=true
+rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-pod/pod_fixture.py selinux' > $E/rh-selinux.json; echo rc=$?   # read-only, evidence for Paul (PM-3), never a pass and never a policy change
+# ==== END 025 rehearsal, pod preflight and SELinux queries ====
+
+# ==== BEGIN 025 rehearsal, hold through rocky (Phase 3, after the pod preflight) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-source --output $E/rh-hold.py > $E/rh-hold-source.json; echo rc=$?   # rc=0
+rocky "/usr/bin/python3.9 -I -B - 320" < $E/rh-hold.py > $E/rh-hold-rocky.json; echo rc=$?   # 320 s silent through session.sh's rocky (ServerAlive 15 s x 8); rc=0
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-check --file $E/rh-hold-rocky.json --seconds 320 > $E/rh-hold-check.json; echo rc=$?   # rc=0 and "verdict": "pass"
+pgrant p3-rehearsal-hold fields $E/rh-hold-check.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, hold through rocky ====
+
+# ==== BEGIN 025 rehearsal, f3 host snapshot on scratch (Phase 3, any time after Phase 2 staged $R/bin) ====
+f3 "doas -n mkdir -m 700 $R/rehearsal-snapshot"   # fails if it exists: never reused
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host_snapshot.py --run-id zq3-rNN --path $R/rehearsal-snapshot --label rehearsal" > $E/rh-snapshot.json; echo rc=$?   # rc=0
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py snapshot-check --file $E/rh-snapshot.json --path $R/rehearsal-snapshot > $E/rh-snapshot-check.json; echo rc=$?   # rc=0 and "verdict": "pass": label rehearsal, empty directory, no mountpoint
+pgrant p3-rehearsal-snapshot fields $E/rh-snapshot-check.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, f3 host snapshot on scratch ====
+
+# ==== BEGIN 025 rehearsal, phase-probe leg (Phase 4, right after the observer enrol line, before Phase 5) ====
+p4ok && f3 "doas -n sh -c 'umask 277; test ! -e $R/rehearsal-installed.py && cat > $R/rehearsal-installed.py'" < $S/internal/controlledruntime/probe/installed.py
+p4ok && f3 "doas -n /usr/local/bin/python3.12 -I -B - phase-probe --ssh /usr/bin/ssh --ssh-sha256 F1_SSH_SHA256 --known-hosts $R/observer/rocky-known_hosts --known-hosts-sha256 d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5 --identity $R/observer/id_ed25519 --probe $R/rehearsal-installed.py --probe-sha256 a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8 --output $R/rehearsal-probe" < $S/tools/lab/retained9p/rehearsal.py > $E/p4-rehearsal.json; echo rc=$?   # about 10 s; rc=0 and "verdict": "pass" required; otherwise the Phase 5x abort (observer key removed on Rocky and f3), no window
+pgrant p4-rehearsal fields $E/p4-rehearsal.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, phase-probe leg ====
+```
+
+- **`p5ok select` needs every pass.** The fill adds `p1-rehearsal`,
+  `p3-rehearsal-lock`, `p3-rehearsal-pod`, `p3-rehearsal-hold`,
+  `p3-rehearsal-snapshot` and `p4-rehearsal` to the `select)` list of
+  `pneed` names in `p5ok`. A failed rehearsal therefore stops `select` and
+  `stop-rocky` by itself, not only by being read. The SELinux query is
+  evidence, not a pass: Paul decides from `rh-selinux.json` (PM-3) whether
+  T7 runs, takes a `context=` mount option or is recorded unsupported.
+- **The T8-form lock line is T8's own 9r4 line** with its own prefix
+  (`$E/rh-t8-lock`) and request (`$E/rh-lock-m1.json`, m1 with the
+  rehearsal mount ID 2), so `t6-lock` and `t8-lock-refusal` stay
+  unclaimed for the window. Like T8 it never reruns on claimed files.
+- **The pod preflight never touches T7's tree:** it reads `$G/pod`
+  (`check_rootfs`), copies the rootfs to its own `$G/pod-preflight` (made
+  exclusively, so a second preflight refuses), runs one `podman run
+  --rootfs` of `print('hfs-preflight-ok')` without the m0 bind, checks the
+  audit log for AVC denials, verifies its copy is unchanged and removes
+  the container. `$G/pod-preflight` stays, like `$G/pod`. Phase 8 still
+  writes T7's own `pod-request.json` with the real m0 ID.
+- **The Phase 10 dry run is not part of this rehearsal:** task 625 owns
+  it.
+- **A new Phase 1 attempt repeats the dispatch leg** into a new
+  `--output` (`$E/p1-rehearsal-2`, …): the tool refuses an existing output
+  directory, and `pgrant` names the new file.
+- **The pass's own rule:** `verdict` is `pass` only if every check passed.
+  `window_blocked`, `execution_authorized: false` and `acceptance: false`
+  are repeated in every report. The report never holds guest stdout. A
+  token-bearing guest event fails the leg with "do not read stdout.log".
+- **The f3 lines are plain strings**: only `$R`, which the workstation
+  expands; the copy uses the sheet's existing `umask 277; test ! -e X &&
+  cat > X` form, so it never overwrites. The fill runs `f3-csh-lint.py` over
+  it like every other f3 line. `$R/rehearsal-installed.py` and
+  `$R/rehearsal-probe` stay with the run's other files on f3. Phase 11
+  removes only the observer key, as before.
+- **What it changes on the hosts:** on Rocky, the dispatch, hold and lock
+  legs change nothing (`python3 -I -c`, `-I -B -` and `-I -B`, so no
+  `.pyc`); the pod preflight writes only
+  `/root/hfs-zq3-zq3-rNN-pod/preflight-request.json` and
+  `$G/pod-preflight`. The phase probe runs only through the observer key
+  that Phase 4 enrolled anyway. On f3, the legs write only
+  `$R/rehearsal-installed.py`, `$R/rehearsal-probe` and the empty
+  `$R/rehearsal-snapshot`. correlate.py's k04 never accepts a `rehearsal`
+  snapshot.
+
 ## Local verification
 
 ```bash
