@@ -137,6 +137,7 @@ func (p *Provider) Reserve(ctx context.Context, b guestbridge.Binding) (guestbri
 		return guestbridge.ClaimState{}, fsapi.Invalid
 	}
 	var out guestbridge.ClaimState
+	var heldBy *entry // a PENDING holder that refused this CALL (reserve_hold.go)
 	err = p.updateOpen(func(tx *bolt.Tx) error {
 		ps, err := p.principal(tx, b.Call.Claim)
 		if err != nil {
@@ -159,7 +160,7 @@ func (p *Provider) Reserve(ctx context.Context, b guestbridge.Binding) (guestbri
 			out = state(e)
 			return nil
 		}
-		if err = p.checkPendingStage(tx, b.Context, fsapi.UUID{}); err != nil {
+		if err = p.checkReserveHold(tx, b.Context, &heldBy); err != nil {
 			return err
 		}
 		b.Operation, err = p.reserveUUID(tx, "operations")
@@ -197,6 +198,7 @@ func (p *Provider) Reserve(ctx context.Context, b guestbridge.Binding) (guestbri
 		out = state(e)
 		return nil
 	})
+	p.noteReserveHeld(b, heldBy)
 	return out, err
 }
 

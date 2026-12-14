@@ -77,6 +77,10 @@ type ClaimEvidence struct {
 	// that never abandoned anything.
 	Abandoned       uint64 `json:",omitempty"`
 	AbandonedCredit uint64 `json:",omitempty"`
+	// Holds is the latest Reserve refused WouldBlock behind a
+	// PENDING operation of its scope, with a lifetime count (reserve_hold.go,
+	// task 225). nil (omitted) until the first such refusal.
+	Holds *ReserveHoldEvidence `json:",omitempty"`
 }
 
 // ClaimSummary is one claim entry without its binding: the public number,
@@ -121,10 +125,11 @@ const (
 	// MaxClaimEvidenceBytes bounds the JSON encoding of one provider's
 	// ClaimEvidence at the list bounds above, with every number and string
 	// at its maximum, Age included on every Pending summary and the hh4
-	// abandon counters at their maximum (TestClaimEvidenceWorstCaseBound). The lifecycle reply
+	// abandon counters at their maximum and a maximal Holds record
+	// (task 225; TestClaimEvidenceWorstCaseBound). The lifecycle reply
 	// budget (controlledruntime TestObserveClaimEvidenceFitsReply) counts it
 	// once per provider.
-	MaxClaimEvidenceBytes = 4608
+	MaxClaimEvidenceBytes = 4744
 )
 
 // claimEvidence reads the principals and claims buckets (and the hh4
@@ -159,6 +164,7 @@ func (p *Provider) claimEvidence(tx *bolt.Tx, now int64) (ClaimEvidence, error) 
 	}
 	e.Abandoned, e.AbandonedCredit = abandoned.Claims, abandoned.Credit
 	e.Recent = newestClaims(present, claimEvidenceRecent)
+	e.Holds = p.reserveHoldEvidence()
 	return e, nil
 }
 

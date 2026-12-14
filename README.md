@@ -27,12 +27,18 @@ follows once R20-R22 are reassessed.
   passed. r31 and r33 stopped at T2 on harness transport and probe defects.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
   move it: T2's case passed and was correlated, but its release failed with
-  a guest `EAGAIN` (R34-1, provisionally a product defect). Task 225 fixed a
-  daemon path that answered a transient `Reserve` hold as `REJECTED
-  WouldBlock` (guest `EAGAIN`). It also added a bounded, visible `EAGAIN`
-  retry to the release and token-free failure evidence in `transport.json`
-  ([note](docs/lab/R34-1-release-eagain.md)). The next fill needs a daemon
-  rebuild.
+  a guest `EAGAIN` (R34-1). R34-1 is **not fixed and its cause is
+  unproven**. The failing call was the release's payload `stat`, before
+  the retention record was consumed (r34 `stdout_events` 12). The leading
+  candidates are the kernel's silent `-EAGAIN` exits (PM-1). Task 225
+  ([note](docs/lab/R34-1-release-eagain.md)) added diagnostics:
+  - an OBSERVE count of daemon `Reserve` `WouldBlock` holds;
+  - token-free release failure evidence (syscall, role, `wall_ns`) in
+    `transport.json`.
+
+  It also made any release `EAGAIN` stop the run as a finding, with no
+  retry. The kernel log line for each silent exit is an r35 obligation
+  and needs a guest kernel rebuild.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 

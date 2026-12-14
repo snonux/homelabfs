@@ -219,16 +219,6 @@ func (s *Service) call(ctx context.Context, c Command) (any, error) {
 	}
 	state, err := s.config.Claims.Reserve(ctx, binding)
 	if err != nil {
-		// R34-1 (zq3-r34): WouldBlock here is a transient hold (another
-		// PENDING operation of this scope, controlledvalidation
-		// checkPendingStage), not a definite refusal. Reserve wrote nothing,
-		// so the error goes back to the transport, whose retry ring re-runs
-		// the identical cell while the guest polls within its own request
-		// deadline. A REJECTED "WouldBlock" reached guest user space as
-		// EAGAIN (T2's release unlink). Definite refusals stay REJECTED.
-		if errors.Is(err, fsapi.WouldBlock) {
-			return nil, err
-		}
 		return callPayload(call.Claim, "REJECTED", code(err)), nil
 	}
 	if !sameBinding(binding, state.Binding) || !state.Binding.Operation.Valid() {

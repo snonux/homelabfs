@@ -162,9 +162,16 @@ func TestClaimEvidenceWorstCaseBound(t *testing.T) {
 		}
 		return nil
 	}))
+	// Task 225: a maximal Reserve hold record (strings at holdText).
+	cut := long[:holdText]
+	f.provider.holds.last = &ReserveHoldEvidence{Count: ^uint64(0), Op: cut, No: ^uint64(0),
+		HNo: ^uint64(0), HOp: cut, HSt: cut, LastMs: -1 << 63, HeldMs: ^uint32(0)}
 	evidence, err := f.provider.LedgerEvidence(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if evidence.Claims.Holds == nil {
+		t.Fatal("worst case lost its Reserve hold record")
 	}
 	raw, err := json.Marshal(evidence.Claims)
 	if err != nil {

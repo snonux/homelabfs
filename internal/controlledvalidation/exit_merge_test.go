@@ -300,10 +300,10 @@ func TestExitMarkerOverCreditFailsClosed(t *testing.T) {
 	if _, err := h.send("ALLOCATE", again); err != nil {
 		t.Fatalf("ALLOCATE: %v", err)
 	}
-	// R34-1: held for the transport retry (WouldBlock, no answer), never a
-	// REJECTED "WouldBlock" that the guest returns to user space as EAGAIN.
-	if raw, err := h.send("CALL", again); !errors.Is(err, fsapi.WouldBlock) || raw != nil {
-		t.Fatalf("CALL by the exited process: %s, %v; want held with WouldBlock", raw, err)
+	raw, err := h.send("CALL", again)
+	mustAllocation(t, err)
+	if payload := allocationPayload(t, raw); payload["status"] != "REJECTED" || payload["code"] != "WouldBlock" {
+		t.Fatalf("CALL by the exited process: %s, want REJECTED WouldBlock", raw)
 	}
 	if stored, _ := h.stored(again); stored.Status == "TERMINAL" {
 		t.Fatal("the exited process's CALL ran")

@@ -279,6 +279,8 @@ class TransportEvidenceTests(unittest.TestCase):
 
         r34's transport.json kept only last_progress, the terminal; the
         failure (BlockingIOError errno 11 on 'sync') was in stdout.log only.
+        The release never retries (task 225 round 1), so the EAGAIN is the
+        failure itself, with its guest wall-clock instant.
         """
         folder = self.root / "release"
         folder.mkdir()
@@ -286,15 +288,10 @@ class TransportEvidenceTests(unittest.TestCase):
                    "args": {"name": "sync"}},
                   {"event": "reply", "sequence": 4, "operation": "unlink-released-payload",
                    "errno": 11},
-                  {"event": "release-retry", "syscall": "unlink", "role": "payload", "errno": 11,
-                   "attempt": 1, "record_consumed": True, "payload_index": 1,
-                   "pause_seconds": 0.5},
-                  {"event": "reply", "sequence": 5, "operation": "unlink-released-payload",
-                   "errno": 11},
                   {"event": "failure", "error": "BlockingIOError", "errno": 11,
                    "detail": "[Errno 11] Resource temporarily unavailable: 'sync' " + TOKEN,
                    "syscall": "unlink", "role": "payload", "record_consumed": True,
-                   "attempt": 2, "after_eagain": True, "payload_index": 1},
+                   "payload_index": 1, "wall_ns": 1_800_000_000_123_456_789},
                   {"event": "terminal", "action": "release", "syscall_success": False,
                    "release_token": TOKEN}]
         body = write_out(progress_lines(*events)) + "sys.exit(1)\n"
@@ -305,11 +302,11 @@ class TransportEvidenceTests(unittest.TestCase):
         self.assertEqual(record["last_failure"],
                          {"event": "failure", "error": "BlockingIOError", "errno": 11,
                           "syscall": "unlink", "role": "payload", "record_consumed": True,
-                          "attempt": 2, "after_eagain": True, "payload_index": 1})
+                          "payload_index": 1, "wall_ns": 1_800_000_000_123_456_789})
         self.assertEqual(record["last_failed_reply"],
-                         {"event": "reply", "sequence": 5,
+                         {"event": "reply", "sequence": 4,
                           "operation": "unlink-released-payload", "errno": 11})
-        self.assertEqual(record["release_retries"], 1)
+        self.assertNotIn("release_retries", record)
 
     def test_no_failure_records_null(self):
         folder = self.root / "case"
@@ -320,11 +317,10 @@ class TransportEvidenceTests(unittest.TestCase):
         record = self.evidence(folder)
         self.assertIsNone(record["last_failure"])
         self.assertIsNone(record["last_failed_reply"])
-        self.assertEqual(record["release_retries"], 0)
 
     def test_token_shaped_release_tags_are_dropped(self):
         event = {"event": "failure", "syscall": TOKEN, "role": "a" * 40, "error": "OSError",
-                 "record_consumed": "yes", "attempt": True, "payload_index": 1.0}
+                 "record_consumed": "yes", "wall_ns": True, "payload_index": 1.0}
         self.assertEqual(controller.project_progress(event),
                          {"event": "failure", "error": "OSError"})
 

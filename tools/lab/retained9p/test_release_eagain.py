@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """R34-1 (zq3-r34): an EAGAIN during the payload release.
 
-T2's release failed with BlockingIOError errno 11 on 'sync', either the
-authentication inventory's stat (record not yet consumed) or the payload
-unlink (record consumed). Real local syscalls as in GuestRetentionTests; the
+T2's release failed with BlockingIOError errno 11 on 'sync' at the
+authentication inventory's payload stat (r34 stdout_events 12; see
+docs/lab/R34-1-release-eagain.md). The release never retries (task 225 round
+1, B2): any EAGAIN ends it at once as a failure naming its syscall, so r35
+cannot hide a recurrence. Real local syscalls as in GuestRetentionTests; the
 EAGAIN is injected by wrapping os.unlink/os.stat for one name. Local logic
 only, never 9p or filesystem acceptance.
 """
@@ -64,85 +66,89 @@ class ReleaseEagainTests(test_preparation.GuestRetentionTests):
     def failure(self, events):
         return next(event for event in events if event["event"] == "failure")
 
-    def test_unlink_eagain_is_retried_and_releases(self):
-        retained = self.run_case()
-        code, events = self.release_main(
-            retained, unlink=failing(os.unlink, "sync", [errno.EAGAIN, errno.EAGAIN]))
-        self.assertEqual(code, 0, events)
-        self.assertFalse(self.leaf().exists())
-        self.assertTrue((self.run_dir / "released-sync.json").exists())
-        retries = [event for event in events if event["event"] == "release-retry"]
-        self.assertEqual([(e["syscall"], e["role"], e["errno"], e["attempt"], e["record_consumed"])
-                          for e in retries],
-                         [("unlink", "payload", errno.EAGAIN, 1, True),
-                          ("unlink", "payload", errno.EAGAIN, 2, True)])
-        self.assertEqual(self.sleeps.call_count, 2)
-        self.assertEqual(events[-1]["event"], "terminal")
-        self.assertTrue(events[-1]["payload_released"])
+    def assert_not_retried(self, events):
+        self.sleeps.assert_not_called()
+        self.assertFalse([event for event in events if event["event"] == "release-retry"])
 
-    def test_inventory_stat_eagain_is_retried_before_the_record_is_consumed(self):
+    def test_stat_eagain_fails_at_once_before_consumption(self):
+        """The r34 shape: one EAGAIN on the payload stat is a failure, not a retry."""
         retained = self.run_case()
-        code, events = self.release_main(retained, stat=failing(os.stat, "sync", [errno.EAGAIN]))
-        self.assertEqual(code, 0, events)
-        retry = next(event for event in events if event["event"] == "release-retry")
-        self.assertEqual((retry["syscall"], retry["role"], retry["record_consumed"]),
-                         ("stat", "payload", False))
-        self.assertFalse(self.leaf().exists())
-        # PM-1: the stat is a recorded call, so its errno is a reply event.
+        stat = mock.Mock(side_effect=failing(os.stat, "sync", [errno.EAGAIN]))
+        code, events = self.release_main(retained, stat=stat)
+        self.assertEqual(code, 1, events)
+        self.assert_not_retried(events)
+        self.assertEqual([call.args[0] for call in stat.call_args_list].count("sync"), 1)
+        failure = self.failure(events)
+        self.assertEqual((failure["syscall"], failure["role"], failure["errno"],
+                          failure["record_consumed"], failure["payload_index"]),
+                         ("stat", "payload", errno.EAGAIN, False, 1))
+        # PM-1: the stat is a recorded call, so its errno is also a reply event.
         failed = [event for event in events if event["event"] == "reply" and event["errno"]]
         self.assertEqual([(event["operation"], event["errno"]) for event in failed],
                          [("stat-retained-payload", errno.EAGAIN)])
-
-    def test_persistent_stat_eagain_fails_before_consumption(self):
-        retained = self.run_case()
-        code, events = self.release_main(retained, stat=failing(os.stat, "sync", [errno.EAGAIN] * 50))
-        self.assertEqual(code, 1)
-        failure = self.failure(events)
-        self.assertEqual((failure["syscall"], failure["role"], failure["record_consumed"],
-                          failure["payload_index"]), ("stat", "payload", False, 1))
         # Not consumed: the record and the whole leaf stay as they were.
         self.assertTrue((self.run_dir / "release-sync.json").exists())
         self.assertFalse((self.run_dir / "released-sync.json").exists())
         self.assertEqual(len(list(self.leaf().iterdir())), 4)
+        self.assertFalse(events[-1]["payload_released"])
 
-    def test_persistent_eagain_fails_bounded_and_names_the_syscall(self):
+    def test_unlink_eagain_fails_at_once_after_consumption(self):
         retained = self.run_case()
         code, events = self.release_main(
-            retained, unlink=failing(os.unlink, "sync", [errno.EAGAIN] * 50))
+            retained, unlink=failing(os.unlink, "sync", [errno.EAGAIN]))
         self.assertEqual(code, 1)
+        self.assert_not_retried(events)
         failure = self.failure(events)
         self.assertEqual((failure["syscall"], failure["role"], failure["errno"],
                           failure["record_consumed"], failure["payload_index"]),
                          ("unlink", "payload", errno.EAGAIN, True, 1))
-        self.assertEqual(failure["attempt"], len(guest.RELEASE_EAGAIN_PAUSES) + 1)
-        self.assertEqual(self.sleeps.call_count, len(guest.RELEASE_EAGAIN_PAUSES))
         # Consumed record, partial leaf: preserved, never a second release.
         self.assertTrue((self.run_dir / "released-sync.json").exists())
         self.assertTrue((self.leaf() / "sync").exists())
         self.assertFalse((self.leaf() / "ordinary").exists())
 
-    def test_enoent_after_eagain_stays_uncertain(self):
-        # Negative: the first unlink may have taken effect before its EAGAIN;
-        # ENOENT on the retry is never read as success.
+    def test_leaf_open_eagain_fails_at_once(self):
         retained = self.run_case()
-        code, events = self.release_main(
-            retained, unlink=failing(os.unlink, "sync", [errno.EAGAIN, errno.ENOENT]))
-        self.assertEqual(code, 1)
+        leaf, real, calls = "zq3-test-sync", guest.owned, {"n": 0}
+
+        def flaky(path, *args, **kwargs):
+            if path == leaf:
+                calls["n"] += 1
+                # 1st: the inventory's open; 2nd: the release's leaf open.
+                if calls["n"] == 2:
+                    raise OSError(errno.EAGAIN, os.strerror(errno.EAGAIN), path)
+            return real(path, *args, **kwargs)
+        with mock.patch.object(guest, "owned", flaky):
+            code, events = self.release_main(retained)
+        self.assertEqual(code, 1, events)
+        self.assert_not_retried(events)
         failure = self.failure(events)
-        self.assertEqual((failure["syscall"], failure["errno"], failure["after_eagain"]),
-                         ("unlink", errno.ENOENT, True))
-        self.assertFalse(events[-1]["payload_released"])
+        self.assertEqual((failure["syscall"], failure["role"], failure["record_consumed"]),
+                         ("open", "leaf", True))
+
+    def test_failure_carries_its_wall_clock_instant(self):
+        retained = self.run_case()
+        with mock.patch.object(guest.time, "time_ns", return_value=1_800_000_000_123_456_789):
+            _, events = self.release_main(
+                retained, stat=failing(os.stat, "sync", [errno.EAGAIN]))
+        self.assertEqual(self.failure(events)["wall_ns"], 1_800_000_000_123_456_789)
 
     def test_other_errno_is_not_retried(self):
         retained = self.run_case()
         code, events = self.release_main(
             retained, unlink=failing(os.unlink, "sync", [errno.EIO]))
         self.assertEqual(code, 1)
-        self.assertFalse([event for event in events if event["event"] == "release-retry"])
+        self.assert_not_retried(events)
         failure = self.failure(events)
-        self.assertEqual((failure["syscall"], failure["errno"], failure["attempt"],
-                          failure["after_eagain"]), ("unlink", errno.EIO, 1, False))
-        self.sleeps.assert_not_called()
+        self.assertEqual((failure["syscall"], failure["errno"]), ("unlink", errno.EIO))
+
+    def test_clean_release_has_no_failure(self):
+        retained = self.run_case()
+        code, events = self.release_main(retained)
+        self.assertEqual(code, 0, events)
+        self.assertFalse([event for event in events if event["event"] == "failure"])
+        self.assertTrue(events[-1]["payload_released"])
+        self.assertFalse(self.leaf().exists())
 
     def test_refused_token_is_tagged_before_consumption(self):
         retained = self.run_case()
@@ -156,35 +162,13 @@ class ReleaseEagainTests(test_preparation.GuestRetentionTests):
     def test_release_tags_are_token_free_words(self):
         retained = self.run_case()
         _, events = self.release_main(
-            retained, unlink=failing(os.unlink, "sync", [errno.EAGAIN] * 50))
-        for event in events:
-            if event["event"] in {"failure", "release-retry"}:
-                for name in ["syscall", "role"]:
-                    self.assertRegex(event[name], r"\A[a-z-]{1,24}\Z")
-                tags = json.dumps({k: event[k] for k in guest.RELEASE_TAGS if k in event})
-                self.assertIsNone(TOKEN_SHAPED.search(tags), tags)
-                self.assertNotIn(retained["release_token"], tags)
-
-    def test_leaf_open_eagain_is_retried(self):
-        retained = self.run_case()
-        leaf = "zq3-test-sync"
-        real = guest.owned
-
-        calls = {"n": 0}
-
-        def flaky(path, *args, **kwargs):
-            if path == leaf:
-                calls["n"] += 1
-                # 1st: the inventory's open; 2nd: the release's leaf open.
-                if calls["n"] == 2:
-                    raise OSError(errno.EAGAIN, os.strerror(errno.EAGAIN), path)
-            return real(path, *args, **kwargs)
-        with mock.patch.object(guest, "owned", flaky):
-            code, events = self.release_main(retained)
-        self.assertEqual(code, 0, events)
-        retry = next(event for event in events if event["event"] == "release-retry")
-        self.assertEqual((retry["syscall"], retry["role"], retry["record_consumed"]),
-                         ("open", "leaf", True))
+            retained, unlink=failing(os.unlink, "sync", [errno.EAGAIN]))
+        failure = self.failure(events)
+        for name in ["syscall", "role"]:
+            self.assertRegex(failure[name], r"\A[a-z-]{1,24}\Z")
+        tags = json.dumps({k: failure[k] for k in guest.RELEASE_TAGS if k in failure})
+        self.assertIsNone(TOKEN_SHAPED.search(tags), tags)
+        self.assertNotIn(retained["release_token"], tags)
 
 
 def load_tests(loader, tests, pattern):
