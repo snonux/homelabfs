@@ -343,6 +343,128 @@ A window large enough for every worst case (about 5400 s) was considered and
 not taken: it would change the proposal's `seconds`, `controller.py`
 `RUN_WINDOW`, `runtime-guard.py` and the Rocky downtime estimate.
 
+### Guard budget for a full matrix (725, r35 pre-mortem PM-4)
+
+The [r35 pre-mortem](r35-premortem.md#pm-4-the-guard-budget-can-stop-t9-on-an-ordinary-run)
+found that the 3600 s guard can stop T9 on an ordinary run: T9 must start
+by launch + 2310 s, and a run that is slow but within every measured time
+reaches T9 later than that if T7 runs first. This section rebuilds the
+budget from the measured times and changes the order rule for T7 only.
+**The per-step worst cases above, the 300 s reserve, the 3600 s guard and
+every GO/STOP gate stay as they are.**
+
+**Measured timeline (zq3-r28 to zq3-r34, launch-relative, from the run
+records' timelines).** r32 has a fill only. r30's case times are at
+minute granularity (about ±30 s).
+
+| Item | r28 | r29 (att. 4) | r30 | r31 | r33 | r34 | Max |
+|---|---|---|---|---|---|---|---|
+| Launch to Phase 9 start | 108 | 99 | 143 | 103 | 89 | about 108 | 143 |
+| Launch to T1 start | 148 | 133 | about 194 | 182 | 207 | 195 | **207** |
+| T1 wall (baseline OBSERVE to release end) | - | 339 | about 333 | 404 | 375 | 369 | 404 |
+| T1 probe / release | 171.7 / 116.9 | 185.7 / 115.8 | 191.9 / 121.5 | 193.5 / 176.4 | 198.5 / 123 | 200.8 / 124.8 | 200.8 / 176.4 |
+| Gap T1 end to T2 start | - | 10 | under 30 | 0 | 16 | 71 | **71** |
+| T2 probe / release | 109.3 / 84.6 | fail | 115.3 / 85.1 | fail | fail | 124.1 / fail | 124.1 / 85.1 |
+| T3 probe / release | 144.5 / 93.8 | - | 136.6 / 83.1 | - | - | - | 144.5 / 93.8 |
+| T4 probe / release | 46.6 / 59.4 | - | 48.0 / 61.0 | - | - | - | 48.0 / 61.0 |
+| T4's tick-rate line (fv4) | - | - | 54 | - | - | - | 54 |
+| T1 start to T4 end | 923 | - | about 916 | - | - | - | 923 |
+| T4 end to T6 start | 19 | - | - | - | - | - | 19 |
+| T6 line / with evidence | 101 / 169 | - | - | - | - | - | 169 |
+| T7, T9, T10, T11, T8 | never run | | | | | | be4 worst case |
+
+A case's wall time minus its probe and release (OBSERVEs, waits,
+correlation) was 34 to 54 s (r29, r31, r33, r34 T1).
+
+**Two predicted runs.** Each case is charged its maximum probe plus its
+maximum release plus 54 s plus the 71 s gap; T6 its 169 s plus 71 s.
+
+| Run | T6 start | T7 gate | T7 then T9 (be4 order) |
+|---|---|---|---|
+| Typical (r28 as measured) | + 1090 | + 1259 | T9 gate by + 1945 if T7 takes its full 615 s: GO (≤ 2310) |
+| Every measured maximum | + 1694 | + 1934 | T7 GO (≤ 2685), T9 gate at + 2620 or later: **STOP**, T9, T10, T11 unrun |
+
+T1 to T4 at every maximum: 502 + 334 + 363 + 288 (with the tick-rate line)
+= 1487 s from + 207. The pre-mortem's estimate (T9 between about + 2100 and
++ 2365 s) lies between the two rows.
+
+**Decision (725): T7 yields to T9 when both cannot fit; the guard stays
+3600 s.** T7 needs m0 bound and T9 blocks m0 on purpose, so T7 can never
+run after T9; "T9 to T11 before T7" therefore means "T7 unrun in that run".
+`gbudget T7` now charges T7 **and** T9 (T9 includes T10): 615 + 990 + 300
+reserve, so T7 starts only up to launch + **1695 s** (28:15), the latest
+moment at which a worst-case T7 still leaves T9 its own GO. When
+`gbudget T7` prints STOP its new field `then` names what follows:
+
+- `"then": "T9"` (T9's own gate is GO at that moment): record T7
+  **unrun (guard budget, yielded to T9)** and go straight to the T9 block,
+  whose `gbudget T9` line runs as written;
+- `"then": "phase11"`: T7 and the rest unrun, Phase 11 through the
+  guard-SIGTERM branch, as before.
+
+Why T9 over T7: the T9 slot opens T9, T10, T11 and (after a FENCED T10)
+T8, four rows, against T7's one; and T7 has two open pre-window findings
+(PM-2 kernel swap file, PM-3 SELinux label) that may fail it whatever the
+budget. In the typical row nothing changes: T7 runs first and T9 keeps its
+GO. A STOP of T7 cannot hide a defect, because T7 never starts. The rule
+weakens no stop condition: every step still starts only when its own
+worst case plus the reserve fits, and the gate for T7 is stricter than
+before, never looser.
+
+`T7run` charges T7 alone (615 s, latest start 2685 s). If a fill keeps a
+`budgetok` on a later line of a started T7 (the r34 sheet had one on the
+`pod_fixture.py run` line, although the [sheet pass](Run-sheet-passes.md)
+prefixes only the request upload), that line uses `budgetok T7run`, so the
+joint charge never cuts a T7 that its first line admitted. With
+`PM=skip` T7 is skipped as before and the matrix goes to T9.
+
+**The helper is now committed:** `tools/lab/guard-budget.py`, tested by
+`tools/lab/test_guard_budget.py` on synthetic `/3` journals with the
+measured times above. Until zq3-r34 each fill wrote its own private
+`sh/guard-budget.py`. Its interface stays: `gbudget` (remaining seconds,
+exit 0), `gbudget STEP` (one JSON line, exit 0 GO, 1 STOP), exit 2 with
+`REFUSED` on stderr for an unreadable, torn, malformed or non-`/3` journal,
+for anything but exactly one `launch` intent, or for an unknown step. The
+JSON adds `charged`, `then` and `latest_start_offset_s`, and lists every
+step's `latest_start_utc` (T7 at + 1695 s).
+
+**Pins that move in the next fill:**
+
+- `sh/guard-budget.py`: a byte copy of `tools/lab/guard-budget.py` at the
+  fill commit (`cmp` it in the fill checks); its new SHA256 goes into
+  `session.sh`'s `hpin` list and `pins.json`, so `session.sh`'s own hash
+  moves too (the sheet's Phase 0 line and `pins.json`). The number of
+  `sh/*` helpers does not change.
+- Run sheet Phase 10: the order line gains "T7 only while `gbudget T7`
+  says GO; on STOP with `then` T9, T7 is unrun and T9 follows"; the budget
+  table's T7 row reads 1605 (T7 615 + T9 with T10 990), latest start
+  1695 s (28:15), with a `T7run` row at 615 / 2685 s; block 8's `gbudget
+  T7` comment names both STOP paths above; any `budgetok T7` after the
+  request upload becomes `budgetok T7run`; the "no measured timeline past
+  T4" paragraph points here instead.
+- Run log template: the guard-budget line records T7 as GO, STOP→T9
+  (yielded) or STOP→Phase 11.
+- No [sheet pass](Run-sheet-passes.md) changes: `budgetok T7` on the
+  request upload stays, and `budgetok` only reads the exit code.
+
+**Facts only a lab host can confirm.** The gate assumes the guard really
+stops at 3600 s after its start: `runtime-guard.py` caps `max_seconds` at
+3600 (tighten-only), and the fills pass no `--max-seconds`. The run's own
+record confirms it read-only after Phase 8:
+`f3 "grep -o '\"max_seconds\": [0-9]*' <guard run dir>/intent.json"` must
+print 3600. A smaller value makes every `gbudget` too optimistic: treat it
+like a `gbudget` refusal (judge each step by hand against that value). T7,
+T9, T10 and T8 times can only be measured by a run; their gates use the
+be4 worst cases, so the rule is safe whatever they turn out to be.
+
+**Not decided here (Paul's call, be4).** A longer guard, about 5400 s,
+would fit every worst case, so T7 would not need to yield. It changes the
+signed proposal `seconds`, `controller.py` `RUN_WINDOW`,
+`runtime-guard.py`'s `max_seconds` ceiling, `guard-budget.py`'s
+`GUARD_SECONDS`, the in-run cutoff arithmetic and the Rocky downtime
+estimate, and it needs a new candidate. If resume (z15) applies to a later
+run, a T7 that yielded can run in that run instead.
+
 ## Phases
 
 Every phase writes a durable intent record before a mutating step and a result
@@ -1070,6 +1192,9 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T8 | K04 guest side: no writes to an empty fallback | **runs last, after T11** (orchestrator decision: T9 before T8; T11 needs m1 mounted): normal `umount m1`; a probe naming `m1` must refuse at admission ("exact mountpoint not present once") before any open; the empty directory stays empty. Needs no live runtime; if the unmount refuses or hangs after host loss, T8 is unrun and Phase 11 handles the mount |
 
 Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while it is deferred, q64).
+T7 runs only while `gbudget T7` (T7 plus T9 with T10) says GO; on a STOP
+whose `then` is T9, T7 is unrun (guard budget, yielded to T9) and T9
+follows ([725](#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
 
 **Resuming from the last released test (z15, Direction item 2).** A later
 run of the **same candidate** need not repeat the T1-T4 cases that an
