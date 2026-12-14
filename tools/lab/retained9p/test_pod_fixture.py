@@ -183,7 +183,11 @@ class FakeHost(pod.Host):
     def stat(self, path):
         if path in self.missing:
             raise FileNotFoundError(2, "No such file or directory", path)
-        return self.stats[path] if path in self.stats else os.stat(path)
+        if path in self.stats:
+            return self.stats[path]
+        if path in self.files:  # A simulated file exists for stat as for read.
+            return types.SimpleNamespace(st_size=len(self.files[path]))
+        return os.stat(path)
 
     def hash_file(self, path, limit=0):
         return self.hashes[path]
@@ -1040,6 +1044,23 @@ class RunTests(AdmissionTests):
             self.assertEqual(verdict["outside"][role]["limits"]["memory.swap.max"]["value"], "absent")
         self.assertFalse([arg for argv in self.host.spawned_argv for arg in argv
                           if arg.startswith("--memory-swap")])
+
+    def test_swapless_guest_with_swap_control_on_container_fails(self):
+        """Negative (c25): no /proc/swaps, yet memory.swap.max exists on w1's container cgroup.
+
+        cgroup_limits must read the file instead of recording "absent", so T7 fails.
+        """
+        self.swapless_guest()
+        scope = "/sys/fs/cgroup" + os.path.dirname(outside_view("w1")["cgroup"])
+        for path, value in ((scope + "/container", b"max\n"), (scope, b"0\n")):
+            self.host.missing.discard(path + "/memory.swap.max")
+            self.host.files[path + "/memory.swap.max"] = value
+        code, verdict = self.main()
+        self.assertEqual((code, verdict["t7_pass"]), (1, False))
+        self.assertFalse(verdict["baseline"]["swap"])
+        self.assertEqual(verdict["outside"]["w1"]["limits"]["memory.swap.max"]["value"], "0")
+        self.assertEqual(verdict["outside"]["w0"]["limits"]["memory.swap.max"]["value"], "absent")
+        self.assertIn("w1: memory.swap.max is 0", verdict["failures"])
 
     def test_guest_with_swap_still_requires_the_file(self):
         """Negative: /proc/swaps present but no memory.swap.max is a failure, not a skip."""

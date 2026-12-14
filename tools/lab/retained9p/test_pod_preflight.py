@@ -65,7 +65,9 @@ class PreflightTests(base.Sandbox):
         self.assertEqual(rm[-1][-1], pod.container_name("r1", "preflight"))
 
     def test_argv_is_t7_w0_without_the_m0_bind_and_with_a_noop(self):
-        self.main()
+        code, result = self.main()
+        self.assertEqual(code, 0, result)
+        self.assertIs(result["swap"], True)
         argv = self.podman_runs[0]
         pre = str(self.run_dir / "pod-preflight")
         t7 = pod.run_args(pre, "r1", "w0", base.workload.VERSION, True)
