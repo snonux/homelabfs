@@ -390,8 +390,12 @@ STDERR_LINE_LIMIT = 256  # Characters of the last stderr line kept.
 # The only stdout event fields projected into transport.json, with their exact
 # types. Everything else (inventory, args, detail, release_token, digests) is
 # dropped; a string must be a short word and never token-shaped.
+# R34-1: plus guest.py's RELEASE_TAGS, so a failed release names its syscall,
+# path role (never a name), errno and whether the record was consumed.
 PROGRESS_FIELDS = {"event": str, "sequence": int, "operation": str, "errno": (int, type(None)),
-                   "stage": str, "step": str, "error": str, "syscall_success": bool}
+                   "stage": str, "step": str, "error": str, "syscall_success": bool,
+                   "syscall": str, "role": str, "record_consumed": bool, "attempt": int,
+                   "after_eagain": bool, "payload_index": (int, type(None))}
 PROGRESS_WORD = re.compile(r"[A-Za-z0-9_.:-]{1,64}\Z")
 TOKEN_SHAPED = re.compile(r"[0-9A-Fa-f]{32,}")
 
@@ -853,6 +857,8 @@ class Progress:
     def __init__(self):
         self.pending, self.skipping = b"", False
         self.events, self.last, self.first_ns, self.last_ns = 0, None, None, None
+        # R34-1: the terminal follows a failure, so last alone hides it.
+        self.failure, self.failed_reply, self.retries = None, None, 0
 
     def feed(self, chunk):
         lines = (self.pending + chunk).split(b"\n")
@@ -874,6 +880,13 @@ class Progress:
             self.last = {"event": "<unparsed>"}
             return
         self.last = project_progress(event)
+        kind = event.get("event")
+        if kind == "failure":
+            self.failure = self.last
+        elif kind == "reply" and event.get("errno") not in (0, None):
+            self.failed_reply = self.last
+        elif kind == "release-retry":
+            self.retries += 1
         stamp = event.get("monotonic_ns")
         if type(stamp) is int:
             self.first_ns = stamp if self.first_ns is None else self.first_ns
@@ -1028,6 +1041,9 @@ class Transport:
                 "stderr_last_line": redact(lines[-1], STDERR_LINE_LIMIT) if lines else "",
                 "bytes": dict(self.counts), "stdout_events": guest.events,
                 "last_progress": guest.last,
+                "last_failure": guest.failure,
+                "last_failed_reply": guest.failed_reply,
+                "release_retries": guest.retries,
                 "guest_seconds_first_to_last_event": (
                     None if guest.first_ns is None else (guest.last_ns - guest.first_ns) / 1e9),
                 "keepalive": {"interval_seconds": KEEPALIVE_INTERVAL, "count_max": KEEPALIVE_COUNT}}

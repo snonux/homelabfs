@@ -23,9 +23,10 @@ import (
 type localNative struct{ expected Native }
 type localAttestor struct{}
 type localClaims struct {
-	mu     sync.Mutex
-	states map[string]ClaimState
-	next   byte
+	mu         sync.Mutex
+	states     map[string]ClaimState
+	next       byte
+	reserveErr error // R34-1 tests: Reserve's injected refusal
 }
 type localViews struct{}
 type localVerifier struct{}
@@ -89,6 +90,9 @@ func (c *localClaims) Resolve(_ context.Context, scope Context, claim Claim) (Cl
 func (c *localClaims) Reserve(_ context.Context, b Binding) (ClaimState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.reserveErr != nil {
+		return ClaimState{}, c.reserveErr
+	}
 	key := claimKey(b.Call.Claim)
 	if old, ok := c.states[key]; ok {
 		return old, nil

@@ -112,6 +112,20 @@ REQUEST_LIMIT = 16384
 REPLY_LIMIT = 65536
 PAYLOAD = 4 << 20
 DENIED = {errno.EACCES, errno.EPERM, errno.EOPNOTSUPP}
+# R34-1 (zq3-r34): T2's release got EAGAIN on 'sync' near a recall. A release
+# syscall that returns EAGAIN is retried after each of these pauses, never
+# when fewer than RELEASE_PAUSE_RESERVE seconds of the request deadline would
+# be left after the pause. EAGAIN is a hold, not an answer: a retried unlink
+# or rmdir that succeeds shows the earlier attempt had no effect, and one that
+# then fails ENOENT stays uncertain (after_eagain), never success. Read-only
+# authentication steps retry the same way before the record is consumed.
+RELEASE_EAGAIN_PAUSES = (0.5, 1.0, 2.0, 4.0)
+RELEASE_PAUSE_RESERVE = 10
+# Token-free fields a release failure carries (main's failure event): the
+# syscall, the role of its path (never a name or token), whether the retention
+# record was already consumed, the attempt and the payload's list position.
+RELEASE_TAGS = ("syscall", "role", "record_consumed", "attempt", "after_eagain",
+                "payload_index")
 # Exact entries each successful case leaves; directories are removed after files.
 PAYLOAD_FILES = {
     "credentials": ["setgid/created", "group", "group-tail", "sticky/owned"],
@@ -690,12 +704,21 @@ class Retention:
                     info.st_dev not in domains, "root-private local run directory required")
             yield fd
 
-    def inventory(self, fd):
-        """Exact payload identity: names, types, inode, owner, mode, size, links."""
+    def inventory(self, fd, step=None):
+        """Exact payload identity: names, types, inode, owner, mode, size, links.
+
+        R34-1 (r35 pre-mortem PM-1): on a release, step(syscall, role, index)
+        names each syscall before it runs and each one is a recorded
+        Probe.call (invoke/reply events), so a failed stat is told apart from
+        a failed unlink without stdout.log. retain() keeps plain calls."""
+        call = (lambda operation, function, **args: function()) if step is None else self.probe.call
+        step = step or (lambda *step: None)
         case = self.request["case"]
         entries = []
-        for name in PAYLOAD_DIRS.get(case, []) + payload_files(self.request):
-            seen = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        for index, name in enumerate(PAYLOAD_DIRS.get(case, []) + payload_files(self.request)):
+            step("stat", "payload", index)
+            seen = call("stat-retained-payload",
+                        lambda n=name: os.stat(n, dir_fd=fd, follow_symlinks=False), name=name)
             regular = stat.S_ISREG(seen.st_mode)
             checked(regular or stat.S_ISDIR(seen.st_mode), "payload entry type")
             entries.append({"name": name, "type": "file" if regular else "dir",
@@ -703,12 +726,18 @@ class Retention:
                             "mode": stat.S_IMODE(seen.st_mode),
                             "size": seen.st_size if regular else None,
                             "nlink": seen.st_nlink if regular else None})
-        return {"leaf": self.probe.leaf_name(), "leaf_ino": os.fstat(fd).st_ino,
-                "listing": sorted(os.listdir(fd)), "entries": entries}
+        step("fstat", "leaf", None)
+        leaf_ino = call("fstat-retained-leaf", lambda: os.fstat(fd)).st_ino
+        step("listdir", "leaf", None)
+        listing = call("listdir-retained-leaf", lambda: os.listdir(fd))
+        return {"leaf": self.probe.leaf_name(), "leaf_ino": leaf_ino,
+                "listing": sorted(listing), "entries": entries}
 
-    def current_inventory(self):
+    def current_inventory(self, step=None):
+        if step:
+            step("open", "leaf", None)
         with self.probe.open_leaf() as fd:
-            return self.inventory(fd)
+            return self.inventory(fd, step)
 
     def write_record(self, record):
         with self.run_directory() as run:
@@ -748,8 +777,9 @@ class Retention:
         checked(len(raw) <= RECORD_LIMIT, "retention record bound")
         return json.loads(raw, object_pairs_hook=unique)
 
-    def authenticate(self, record):
+    def authenticate(self, record, step=lambda *step: None, retry=lambda action: action()):
         request = self.request
+        step("authenticate", "record", None)
         checked(record.get("version") == RECORD_VERSION and
                 all(record.get(key) == request[key] for key in
                     ["run_id", "case", "boot_id", "provider_nonce", "inventory_sha256"]),
@@ -759,33 +789,109 @@ class Retention:
                 "release token refused")
         # The inventory covers names, types, inodes, owners, modes, sizes and
         # links, not file contents; the error must not claim more than that.
-        current = self.current_inventory()
+        current = retry(lambda: self.current_inventory(step))
+        step("compare", "record", None)
         checked(current == record.get("inventory") and
                 hashlib.sha256(canonical(current)).hexdigest() == request["inventory_sha256"],
                 "retained payload inventory changed (names/inodes/owners/modes/sizes/links; "
                 "contents not hashed)")
 
     def release(self):
-        """One-shot release after authentication; any refusal preserves all."""
+        """One-shot release after authentication; any refusal preserves all.
+
+        R34-1: every step is named before it runs, so a failure carries its
+        syscall, path role and whether the record was consumed (RELEASE_TAGS,
+        reported by main's failure event and projected token-free into the
+        release's transport.json). EAGAIN is retried (retry_eagain)."""
+        self.consumed, self.step, self.attempt, self.after_eagain = False, None, 1, False
+        try:
+            self.release_steps()
+        except BaseException as failure:
+            if not hasattr(failure, "release") and self.step is not None:
+                syscall, role, index = self.step
+                failure.release = {"syscall": syscall, "role": role,
+                                   "record_consumed": self.consumed, "attempt": self.attempt,
+                                   "after_eagain": self.after_eagain, "payload_index": index}
+            raise
+
+    def name_step(self, syscall, role, index=None):
+        self.step, self.attempt, self.after_eagain = (syscall, role, index), 1, False
+
+    def retry_eagain(self, action):
+        """Run action; after an EAGAIN pause and run it again, bounded.
+
+        Only EAGAIN is retried, at most len(RELEASE_EAGAIN_PAUSES) times and
+        never into the last RELEASE_PAUSE_RESERVE seconds of the request.
+        Each retry is one token-free release-retry event. A later attempt's
+        own failure (ENOENT after an EAGAIN included) ends the release with
+        after_eagain set: the earlier attempt's effect is then uncertain.
+        """
+        retried = 0
+        while True:
+            try:
+                return action()
+            except OSError as failure:
+                pauses = RELEASE_EAGAIN_PAUSES
+                if (failure.errno != errno.EAGAIN or retried == len(pauses) or
+                        self.probe.ends - time.monotonic() < pauses[retried] + RELEASE_PAUSE_RESERVE):
+                    raise
+                syscall, role, index = self.step
+                emit("release-retry", syscall=syscall, role=role, errno=failure.errno,
+                     attempt=self.attempt, record_consumed=self.consumed,
+                     payload_index=index, pause_seconds=pauses[retried])
+                time.sleep(pauses[retried])
+                retried += 1
+                # name_step resets these when the action names a new step.
+                self.attempt, self.after_eagain = retried + 1, True
+
+    def payload_step(self, operation, syscall, role, index, function, **args):
+        """One named, recorded, EAGAIN-retried payload/leaf removal."""
+        self.name_step(syscall, role, index)
+        return self.retry_eagain(lambda: self.probe.call(operation, function, **args))
+
+    def release_steps(self):
         case, p = self.request["case"], self.probe
+        self.name_step("open", "run-directory")
         with self.run_directory() as run:
-            self.authenticate(self.read_record(run))
+            self.name_step("read", "record")
+            record = self.read_record(run)
+            self.authenticate(record, step=self.inventory_step, retry=self.retry_inventory)
             # Consume before deleting: a replay finds no record and refuses.
             # If an unlink below then fails, part of the payload remains with
             # the record already consumed; that state needs root's manual
             # inspection against released-CASE.json, never a second release.
+            self.name_step("rename", "record")
             os.rename(self.record_name(), self.record_name("released-"),
                       src_dir_fd=run, dst_dir_fd=run)
+            self.consumed = True
+            self.name_step("fsync", "run-directory")
             os.fsync(run)
-        with p.open_leaf() as fd:
-            for name in payload_files(self.request):
-                p.call("unlink-released-payload", lambda n=name: os.unlink(n, dir_fd=fd), name=name)
-            for name in PAYLOAD_DIRS.get(case, []):
-                p.call("rmdir-released-payload", lambda n=name: os.rmdir(n, dir_fd=fd), name=name)
-        p.call("rmdir-released-leaf", lambda: os.rmdir(p.leaf_name(), dir_fd=p.roots[0]),
-               name=p.leaf_name())
+        self.name_step("open", "leaf")
+        with contextlib.ExitStack() as stack:
+            # open_leaf opens on enter, so the retry wraps the enter.
+            fd = self.retry_eagain(lambda: stack.enter_context(p.open_leaf()))
+            files = payload_files(self.request)
+            for index, name in enumerate(files):
+                self.payload_step("unlink-released-payload", "unlink", "payload", index,
+                                  lambda n=name: os.unlink(n, dir_fd=fd), name=name)
+            for index, name in enumerate(PAYLOAD_DIRS.get(case, []), len(files)):
+                self.payload_step("rmdir-released-payload", "rmdir", "payload", index,
+                                  lambda n=name: os.rmdir(n, dir_fd=fd), name=name)
+        self.payload_step("rmdir-released-leaf", "rmdir", "leaf", None,
+                          lambda: os.rmdir(p.leaf_name(), dir_fd=p.roots[0]), name=p.leaf_name())
         emit("payload-released", leaf=p.leaf_name(), journal_preserved=True,
              correlation_sha256=self.request["correlation_sha256"])
+
+    def inventory_step(self, syscall, role, index):
+        """authenticate's step callback: keeps the attempt across a retry."""
+        attempt, after = self.attempt, self.after_eagain
+        self.step = (syscall, role, index)
+        self.attempt, self.after_eagain = attempt, after
+
+    def retry_inventory(self, action):
+        """The read-only inventory, retried whole on EAGAIN (record unconsumed)."""
+        self.attempt, self.after_eagain = 1, False
+        return self.retry_eagain(action)
 
 
 def read_child(directory, name):
@@ -1312,8 +1418,10 @@ def main():
             p = run_case(request, roots, started)
         success = True
     except BaseException as failure:
+        tags = getattr(failure, "release", None)
         emit("failure", error=type(failure).__name__, detail=str(failure)[:1024],
-             errno=getattr(failure, "errno", None))
+             errno=getattr(failure, "errno", None),
+             **{name: tags[name] for name in RELEASE_TAGS} if isinstance(tags, dict) else {})
     finally:
         signal.alarm(0)
         close_errors = close_roots(roots)

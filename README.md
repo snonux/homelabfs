@@ -27,7 +27,12 @@ follows once R20-R22 are reassessed.
   passed. r31 and r33 stopped at T2 on harness transport and probe defects.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
   move it: T2's case passed and was correlated, but its release failed with
-  a guest `EAGAIN` (R34-1, provisionally a product defect).
+  a guest `EAGAIN` (R34-1, provisionally a product defect). Task 225 fixed a
+  daemon path that answered a transient `Reserve` hold as `REJECTED
+  WouldBlock` (guest `EAGAIN`). It also added a bounded, visible `EAGAIN`
+  retry to the release and token-free failure evidence in `transport.json`
+  ([note](docs/lab/R34-1-release-eagain.md)). The next fill needs a daemon
+  rebuild.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 

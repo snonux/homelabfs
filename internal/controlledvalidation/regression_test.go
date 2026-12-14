@@ -80,6 +80,23 @@ func (h *bridgeHarness) send(op string, payload any) []byte {
 	}
 	return response
 }
+
+// sendHeld sends a CALL that another PENDING operation of the scope holds
+// (checkPendingStage). Since R34-1 the bridge returns that WouldBlock to the
+// transport, which retries the identical cell, instead of a REJECTED
+// "WouldBlock" the guest returned to user space as EAGAIN.
+func (h *bridgeHarness) sendHeld(op string, payload any) {
+	h.f.t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		h.f.t.Fatal(err)
+	}
+	h.cell++
+	response, err := h.s.Execute(h.f.t.Context(), h.n, guestbridge.Command{Cell: h.cell, Context: h.f.pc.Authorization.Enrollment.Scope, Op: op, Payload: raw})
+	if !errors.Is(err, fsapi.WouldBlock) || response != nil {
+		h.f.t.Fatalf("held %s: %s, %v; want no answer and WouldBlock for the transport retry", op, response, err)
+	}
+}
 func (h *bridgeHarness) query(b guestbridge.Binding) wireResult {
 	h.f.t.Helper()
 	response := h.send("QUERY", map[string]any{"claim": b.Call.Claim})
@@ -423,10 +440,7 @@ func TestBridgePendingOpenBlocksNewSnapshotUntilExactRecovery(t *testing.T) {
 	h.f.provider.config.Failpoint = nil
 	original := bytes.Clone(h.entry(open).ProposedResult)
 	attempted := h.f.newBinding("GETATTR", map[string]any{"object": created.Capabilities[0]}, false)
-	reply := h.send("CALL", attempted.Call)
-	if !bytes.Contains(reply, []byte("REJECTED")) {
-		t.Fatalf("new snapshot bypassed pending OPEN: %s", reply)
-	}
+	h.sendHeld("CALL", attempted.Call) // not admitted while the OPEN is PENDING
 	gap := h.assertUnadmittedGap(attempted)
 	recovered := h.query(open)
 	var expected wireResult
@@ -461,10 +475,7 @@ func TestBridgePendingExitCannotLoseExitedMarker(t *testing.T) {
 	h.send("CALL", exit.Call)
 	h.f.provider.config.Failpoint = nil
 	attempted := h.f.newBinding("GETATTR", map[string]any{"object": created.Capabilities[0]}, false)
-	reply := h.send("CALL", attempted.Call)
-	if !bytes.Contains(reply, []byte("REJECTED")) {
-		t.Fatalf("new snapshot bypassed pending exit: %s", reply)
-	}
+	h.sendHeld("CALL", attempted.Call) // not admitted while the exit is PENDING
 	gap := h.assertUnadmittedGap(attempted)
 	if result := h.query(exit); result.Code != "OK" {
 		t.Fatalf("exit recovery %+v", result)
@@ -476,7 +487,7 @@ func TestBridgePendingExitCannotLoseExitedMarker(t *testing.T) {
 		t.Fatalf("unrelated process after recovery: %+v", result)
 	}
 	old := h.f.newBinding("GETATTR", map[string]any{"object": created.Capabilities[0]}, false)
-	reply = h.send("CALL", old.Call)
+	reply := h.send("CALL", old.Call)
 	if !bytes.Contains(reply, []byte("REJECTED")) {
 		t.Fatalf("exited marker was overwritten: %s", reply)
 	}
