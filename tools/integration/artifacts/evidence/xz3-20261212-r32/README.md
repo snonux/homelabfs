@@ -1,5 +1,18 @@
 # xz3 r32 rebuild (2026-12-12): zq3-r32 candidate 349e7ec8
 
+**Superseded on 2026-12-14** by the [r35 rebuild](../xz3-20261214-r35/README.md)
+(`9d4d5af8…`, source `5ecabfd8`) for zq3-r35. zq3-r33 and zq3-r34 ran this
+candidate on 2026-12-13 and 2026-12-14
+([r34 record](../../../../../docs/lab/results/20261214-zq3-r34/README.md)).
+The daemon `b7b884b6…` passed the f3 observer check in both runs, live
+family mode ran, and T1 passed and was released in both. In zq3-r34 T2's
+case passed but its release failed `EAGAIN` at the payload `stat` (R34-1,
+cause unproven; 225 adds host-side Reserve hold evidence, and 825 the
+probe keepalive of PM-8). So r35 rebuilt only the daemon; its guest
+kernel and exporter are this candidate's, byte for byte. The tooling now
+refuses this manifest as superseded, and `FD_ATTR` holds `9d4d5af8…`
+instead. The text below is the record as written before zq3-r33 ran.
+
 **Candidate manifest
 `349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9`**
 (194 files), at `/home/paul/tmp/claude/hfs-xz3-20261212-r32/package`.

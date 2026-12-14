@@ -302,6 +302,12 @@ changed packages the test binary links, so the test binary is now
 `0d59d871…` and the cross-built daemon equals the new candidate daemon
 `b7b884b6…`. The helper `5fc9aff8…` again differs only in DWARF; stripped
 it is still `7872b1b4…`.
+The r35 rebuild for zq3-r35 (`9d4d5af8…`, 2026-12-14) rebuilt them from
+`5ecabfd8` (exit 0, five `toolchain.sha256` lines). 225 and 825 changed
+packages the test binary links, so the test binary is now `9f9d5160…`
+and the cross-built daemon equals the new candidate daemon `dd18f811…`.
+The helper `94546d77…` again differs only in DWARF; stripped it is still
+`7872b1b4…`.
 Two things follow for the next fill (dv4). `toolchain.sha256` now has five
 lines (the cross wrapper, `go`, `clang`, `ld.lld` and `capture.json`), or
 six when the archive is still there, so the next fill's record maker must

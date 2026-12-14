@@ -13,13 +13,18 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r32 rebuild for
-zq3-r32 (built 2026-12-12), manifest `349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9`
-(source and repository baseline `e3440e6`; see its
-[evidence](../../integration/artifacts/evidence/xz3-20261212-r32/README.md)).
-Only its CGO daemon has new bytes (`b7b884b6…`: qx4, by4's guest probe
-diagnostics, cy4's one probe retry, tx4's live families); the zq3 spec
-at `e3440e6` signs `LiveFamilies` 92, so zq3-r32 runs live family mode.
+**The controller pins exactly one candidate:** the xz3 r35 rebuild for
+zq3-r35 (built 2026-12-14), manifest `9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08`
+(source and repository baseline `5ecabfd8`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261214-r35/README.md)).
+Only its CGO daemon has new bytes (`dd18f811…`: 225's Reserve hold
+evidence in OBSERVE `ClaimEvidence.Holds` and 825's 5 s × 2 guest
+phase-probe keepalive). It replaces the r32 rebuild (`349e7ec8…`, source
+`e3440e6`, now superseded, ran in zq3-r33 and zq3-r34: T1 passed, T2's
+release failed `EAGAIN`, R34-1), whose daemon `b7b884b6…` added qx4,
+by4's guest probe diagnostics, cy4's one probe retry and tx4's live
+families; the zq3 spec signs `LiveFamilies` 92 since `e3440e6`, so every
+run since zq3-r32 runs live family mode.
 Its guest kernel and exporter are the r31 rebuild's (`b30c2d27…`, source
 `bf7cfd2`, now superseded, ran in zq3-r31: T1 passed, T2 failed on
 R31-1), reused byte for byte. In the r31 rebuild only the guest kernel

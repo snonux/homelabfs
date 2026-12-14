@@ -447,8 +447,16 @@ did not run once, within the time left. So on 2026-12-12 only the
 daemon was rebuilt for zq3-r32 (`349e7ec8…`, daemon `b7b884b6…`); the
 kernel (`feefd6ba…`) and bhyve (`4be8a0b9…`) are the same files as in
 zq3-r31. The zq3 settings on `main` now also turn on the live
-view-family bound (92), so zq3-r32 is the first run in that mode. It is
-the package now allowed to mount with `hfs_fdattr`.
+view-family bound (92), so zq3-r32 is the first run in that mode.
+zq3-r34 (2026-12-14) passed T1; T2's test itself passed, but the
+clean-up of its files failed with "try again" (`EAGAIN`) on a file
+status call, and nothing on the host side recorded why (R34-1, cause
+unproven). 225 makes the daemon record when it holds a call back behind
+another of the same session, so a repeat can be attributed, and 825
+lets the daemon's check of the test machine's state ride out a short
+pause. So on 2026-12-14 only the daemon was rebuilt for zq3-r35
+(`9d4d5af8…`, daemon `dd18f811…`); the kernel and bhyve are again the
+same files. It is the package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a
