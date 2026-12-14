@@ -143,7 +143,7 @@ GUEST_ALIAS = "rocky"
 ROCKY_HOST_KEY = "SHA256:UCoipW2LqGWOpaRnuShloHwgo0w2sHAUthKdvPt5KsA"  # controller.HOST_KEYS
 PROBE_SHA256 = "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8"  # observer_key.py
 PHASE_PROBE_SECONDS = 10  # phaseProbeTimeout (probe_retry.go)
-PHASE_KEEPALIVE = (2, 2)  # execProbe's ServerAliveInterval/ServerAliveCountMax
+PHASE_KEEPALIVE = (5, 2)  # execProbe's ServerAliveInterval/ServerAliveCountMax (5 s x 2 since 825)
 ROUNDS_DEFAULT, ROUNDS_MAX = 5, 50
 PROBE_PASS = ("probe-refused", "observed")
 # The last stderr line of a probe that ran in the guest and raised: what
