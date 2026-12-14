@@ -24,6 +24,20 @@ deferral is bound into the plan digest, and every state, status and check
 output repeats it. A deferred case is never run and never counted as passed:
 zq3 acceptance stays incomplete while anything is deferred (and this
 controller never claims it anyway).
+
+A plan may also resume (z15): an optional `resumed` list credits the leading
+planned cases that an EARLIER run of the same candidate already released, one
+entry per case naming that run and pinning its plan.json and state.json. The
+plan then holds only the remaining requests (none when every planned case is
+resumed; the guest identity for the lifecycle steps is then the plan's
+`session`). The earlier evidence must show the case dispatched by that run
+and `released` there (correlated and released, so every per-case check
+passed), with the same candidate, installed manifest, probe and fd_attr. The
+earlier plan and state are staged with this run's inputs and rechecked on
+every reopen; state, status and check repeat which run released each case.
+A case that failed, stayed uncertain or was never run in the earlier run is
+not released and cannot be credited. Absent `resumed`, plan bytes, state and
+outputs are exactly as before.
 """
 import argparse
 import base64
@@ -318,7 +332,17 @@ DEFERRAL_REASON_LIMIT = 512  # Characters; a reason is a sentence, not evidence.
 # guest.py expects the option in mountinfo (and refuses it otherwise).
 PLAN_FIELDS = ["version", "run_id", "ssh", "host", "guest", "probe_sha256",
                "candidate_manifest_sha256", "installed_manifest_sha256", "requests", "seconds"]
-OPTIONAL_PLAN_FIELDS = ["deferred", "fd_attr"]
+OPTIONAL_PLAN_FIELDS = ["deferred", "fd_attr", "resumed", "session"]
+# z15 resume: one `resumed` entry, and the guest identity fields of `session`
+# (a request without version, case and seconds) for a plan whose every planned
+# case is resumed and which therefore holds no request to take them from.
+RESUMED_FIELDS = ["case", "run_id", "plan", "state"]
+SESSION_FIELDS = ["run_id", "boot_id", "provider_nonce", "manifest_sha256", "mounts"]
+RESUMED_STATE_LIMIT = 512 << 10
+# What a resumed case's earlier run must share with this plan: the same
+# candidate, installed manifest, guest probe bytes and hfs_fdattr choice, so
+# the credited per-case checks ran against what this run runs.
+SAME_CANDIDATE = ["candidate_manifest_sha256", "installed_manifest_sha256", "probe_sha256"]
 REQUEST_FIELDS = ["version", "run_id", "boot_id", "provider_nonce", "manifest_sha256",
                   "mounts", "case", "seconds"]
 RELEASE_VERSION = "homelabfs-retained9p-release/1"  # Same as guest.py.
@@ -587,6 +611,12 @@ def pinned_sources(plan):
     for name in ["host", "guest"]:
         sources[name + "-known_hosts"] = (plan[name]["known_hosts"],
                                           plan[name]["known_hosts_sha256"], 65536)
+    # z15: the earlier runs' evidence is a pinned input like any other, so it
+    # is staged with the run and rechecked on every reopen.
+    for item in plan.get("resumed", []):
+        for kind in ["plan", "state"]:
+            sources["resumed-" + item["case"] + "-" + kind + ".json"] = (
+                item[kind]["path"], item[kind]["sha256"], RESUMED_STATE_LIMIT)
     return sources
 
 
@@ -598,6 +628,9 @@ def validate(plan):
     inputs["probe.py"].decode("utf-8")
     for name in ["host", "guest"]:
         check_pin(inputs[name + "-known_hosts"], plan[name])
+    for item in plan.get("resumed", []):
+        check_resumed(plan, item, inputs["resumed-" + item["case"] + "-plan.json"],
+                      inputs["resumed-" + item["case"] + "-state.json"])
     return inputs
 
 
@@ -706,6 +739,88 @@ def validate_deferred(plan):
     return names
 
 
+def validate_resumed(plan):
+    """The resumed case names (z15), a leading prefix of the planned cases; [] when absent.
+
+    Static shape only; check_resumed reads the pinned earlier evidence. A
+    present list must be non-empty (an empty one would be a second digest for
+    the same plan). Only a leading prefix may be resumed: the run continues at
+    the first planned case not yet released, so no case is skipped and a
+    deferred case can never be credited.
+    """
+    if "resumed" not in plan:
+        return []
+    resumed = plan["resumed"]
+    if not isinstance(resumed, list) or not resumed:
+        raise Refused("resumed must be a non-empty list; omit it to resume nothing")
+    names = []
+    for item in resumed:
+        closed(item, RESUMED_FIELDS)
+        if not isinstance(item["run_id"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,23}", item["run_id"]) \
+                or item["run_id"] == plan["run_id"]:
+            raise Refused("resumed run ID must name an earlier run, not this one: " + repr(item["run_id"]))
+        for kind in ["plan", "state"]:
+            closed(item[kind], ["path", "sha256"])
+            if not isinstance(item[kind]["path"], str) or not isinstance(item[kind]["sha256"], str) or \
+                    not HASH.fullmatch(item[kind]["sha256"]):
+                raise Refused("resumed case needs the exact plan/state digest of its earlier run")
+        names.append(item["case"])
+    if names != planned_cases(plan)[:len(names)]:
+        raise Refused("resumed cases must be a leading prefix of the planned cases " +
+                      repr(planned_cases(plan)) + ", each once: " + repr(names))
+    return names
+
+
+def check_resumed(plan, item, plan_raw, state_raw):
+    """The pinned earlier run dispatched and released `item`'s case, same candidate."""
+    case, run_id = item["case"], item["run_id"]
+    earlier = parse(plan_raw)
+    validate_shape(earlier)
+    if earlier["run_id"] != run_id:
+        raise Refused("resumed " + case + " names run " + run_id + " but the pinned plan is of run " +
+                      earlier["run_id"])
+    if any(earlier[key] != plan[key] for key in SAME_CANDIDATE) or ("fd_attr" in earlier) != ("fd_attr" in plan):
+        raise Refused("resumed " + case + ": run " + run_id + " is not the same candidate, installed "
+                      "manifest, probe and fd_attr as this plan")
+    if case not in [request["case"] for request in earlier["requests"]]:
+        raise Refused("resumed run " + run_id + " did not dispatch " + case +
+                      "; name the run that released it")
+    state = parse(state_raw)
+    if not isinstance(state, dict) or state.get("version") != VERSION or \
+            state.get("plan_sha256") != item["plan"]["sha256"] or not isinstance(state.get("cases"), list):
+        raise Refused("resumed " + case + ": run " + run_id + "'s state is not of the pinned plan")
+    found = [entry for entry in state["cases"] if isinstance(entry, dict) and entry.get("name") == case]
+    release = found[0].get("release") if len(found) == 1 else None
+    if (len(found) != 1 or found[0].get("state") != "released" or not isinstance(release, dict) or
+            release.get("payload") != "released" or release.get("syscall_success") is not True or
+            not HASH.fullmatch(str(found[0].get("correlation_sha256"))) or
+            not HASH.fullmatch(str(release.get("stdout_sha256")))):
+        raise Refused("resumed " + case + " was not released in run " + run_id)
+    return {"case": case, "run_id": run_id, "plan_sha256": item["plan"]["sha256"],
+            "state_sha256": item["state"]["sha256"], "correlation_sha256": found[0]["correlation_sha256"],
+            "release_stdout_sha256": release["stdout_sha256"]}
+
+
+def resumed_record(plan, inputs):
+    """Which earlier run released each resumed case, from the verified inputs."""
+    return [check_resumed(plan, item, inputs["resumed-" + item["case"] + "-plan.json"],
+                          inputs["resumed-" + item["case"] + "-state.json"])
+            for item in plan.get("resumed", [])]
+
+
+def dispatched_cases(plan):
+    """The cases this run dispatches: the planned ones minus the resumed prefix."""
+    return planned_cases(plan)[len(plan.get("resumed", [])):]
+
+
+def session_identity(plan):
+    """The run's guest identity: the first request's, or `session` when all are resumed."""
+    if plan["requests"]:
+        return {key: value for key, value in plan["requests"][0].items()
+                if key not in {"version", "case", "seconds"}}
+    return dict(plan["session"])
+
+
 def planned_cases(plan):
     """The cases a validated plan runs: CASES minus its deferrals, in order."""
     deferred = [item["case"] for item in plan.get("deferred", [])]
@@ -713,26 +828,42 @@ def planned_cases(plan):
 
 
 def deferral_record(plan):
-    """What every state, status and check output repeats about the deferral."""
-    return {"cases_planned": planned_cases(plan), "deferred": plan.get("deferred", [])}
+    """What every state, status and check output repeats about the deferral.
+
+    A resuming plan (z15) adds which earlier run releases each resumed case;
+    a plan without `resumed` keeps exactly the earlier output.
+    """
+    record = {"cases_planned": planned_cases(plan), "deferred": plan.get("deferred", [])}
+    if "resumed" in plan:
+        record["resumed"] = [{"case": item["case"], "run_id": item["run_id"]} for item in plan["resumed"]]
+    return record
 
 
 def validate_requests(plan):
-    """Exactly CASES minus the declared deferrals, one shared identity, in order."""
-    expected = [case for case in CASES if case not in validate_deferred(plan)]
-    requests = plan["requests"]
-    if not expected:
+    """Exactly CASES minus the declared deferrals and the resumed prefix, one
+    shared identity, in order."""
+    planned = [case for case in CASES if case not in validate_deferred(plan)]
+    if not planned:
         raise Refused("empty syscall batch: at least one case must run")
+    expected = planned[len(validate_resumed(plan)):]
+    requests = plan["requests"]
     if (plan["guest"]["user"] != "root" or not isinstance(requests, list) or
             len(requests) != len(expected)):
         raise Refused("trusted-root exact five-case syscall batch minus declared deferrals")
+    # z15: `session` carries the identity exactly when no request does.
+    if ("session" in plan) != (not expected):
+        raise Refused("session only, and then required, when every planned case is resumed")
     original = None
+    if "session" in plan:
+        closed(plan["session"], SESSION_FIELDS + (["fd_attr"] if "fd_attr" in plan else []))
+        validate_request(plan, {**plan["session"], "version": "homelabfs-retained9p-syscalls/1",
+                                "case": planned[0], "seconds": REQUEST_SECONDS_MIN}, None)
     for request in requests:
         original = validate_request(plan, request, original)
     # A missing case without its declaration refuses here (or on the length
     # above): a case is never dropped silently.
     if [request["case"] for request in requests] != expected:
-        raise Refused("exact ordered syscall cases required (CASES minus declared deferrals)")
+        raise Refused("exact ordered syscall cases required (CASES minus declared deferrals and resumed cases)")
 
 
 def validate_request(plan, request, original):
@@ -1185,9 +1316,7 @@ def check_step_order(state, step):
 
 def step_request(plan, step):
     """The plan's exact boot/provider/manifest/mount identity naming one step."""
-    identity = {key: value for key, value in plan["requests"][0].items()
-                if key not in {"version", "case", "seconds"}}
-    return {**identity, "version": STEP_VERSION, "step": step, "seconds": STEP_SECONDS}
+    return {**session_identity(plan), "version": STEP_VERSION, "step": step, "seconds": STEP_SECONDS}
 
 
 def check_correlation(value, run_id, case):
@@ -1218,7 +1347,7 @@ def dispatch_seconds(plan, request):
     return min(request["seconds"] + DISPATCH_MARGIN, plan["seconds"])
 
 
-def new_state(expected_hash, plan):
+def new_state(expected_hash, plan, resumed=None):
     """Fresh run state. `syscall_batch_success` will mean every PLANNED case
     released; the deferral is repeated here and in `missing`, so status shows
     which cases never ran and acceptance can never look complete."""
@@ -1233,7 +1362,7 @@ def new_state(expected_hash, plan):
             "started_epoch": time.time(), "cases": [], "syscall_batch_success": False,
             **deferral_record(plan),
             "zq3_acceptance_complete": False, "deployment_eligible": False, "publication": None,
-            "missing": missing}
+            "missing": missing, **({"resumed": resumed} if "resumed" in plan else {})}
 
 
 class Run:
@@ -1322,8 +1451,9 @@ class Run:
         # With a declared deferral that is fewer than five cases; the state's
         # `deferred` and `missing` keep saying so, and zq3 acceptance stays
         # false regardless.
+        # z15: a resumed prefix was released by the earlier runs the state names.
         self.state["syscall_batch_success"] = (
-            [item["name"] for item in self.state["cases"]] == planned_cases(self.plan) and
+            [item["name"] for item in self.state["cases"]] == dispatched_cases(self.plan) and
             all(item["state"] == "released" for item in self.state["cases"]))
         self.save()
 
@@ -1385,13 +1515,19 @@ def probe(plan_path, expected_hash, output):
     lock = open(output / "owner.lock", "xb")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.fsync(lock.fileno())
-    run = Run(output, plan, new_state(expected_hash, plan), lock, None, verified["probe.py"])
+    state = new_state(expected_hash, plan, resumed_record(plan, verified))
+    run = Run(output, plan, state, lock, None, verified["probe.py"])
     persist_bytes(output / "plan.json", raw)
     run.save()
 
     def first():
         run.inputs = stage_inputs(output, verified)
-        run.run_case(0)
+        if plan["requests"]:
+            run.run_case(0)
+        else:
+            # z15: every planned case was released by an earlier run (state
+            # `resumed`); nothing is dispatched and the lifecycle steps follow.
+            run.state["syscall_batch_success"] = True
     return run.step(first)
 
 

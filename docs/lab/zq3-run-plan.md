@@ -132,6 +132,110 @@ host test binaries under the bounded guard, lifecycle OBSERVE, guest probes in
 the run-owned directories, the lock probe, evidence collection, and normal
 unmounts of run-owned mounts.
 
+## Fill review: full or delta (task 125)
+
+Every fill is reviewed before a run, and a run uses only a fill whose
+review passed (GO-READY). That does not change. What changes
+([Direction](../Direction.md) item 2): when a new fill only re-pins the
+last reviewed fill, the review may read the difference from that fill
+instead of the whole fill. A delta review reads less. It checks no less:
+every per-test check, every stop condition and every `AGENTS.md` hard rule
+stay as they are.
+
+**The tool.** [`tools/lab/fill-delta.py`](../../tools/lab/fill-delta.py)
+`BASE NEW` takes two committed fill directories under `docs/lab/results/`.
+BASE is the last fill whose review passed. The tool only reads files and
+runs `git` locally. It prints:
+- the verdict and every reason for a full review;
+- every changed, added and removed `pins.json` leaf. Run-ID spellings
+  (`zq3-rNN`, `zq3rNN`, the fill directory, the private fill root) are
+  renamed first, so a pure rename is not listed;
+- the names of the facts files of both fills (not their content);
+- `git diff --stat` of `tools/` and `docs/lab/` between the two pin
+  commits (results excluded);
+- for each plan doc, the procedure diff, then the full diff of its status
+  blocks;
+- the unified `run-sheet.md` diff after the rename.
+
+It exits 0 when a delta review may do, 1 when a full review is required,
+and 2 on unreadable input (no verdict). Its tests are
+[`test_fill_delta.py`](../../tools/lab/test_fill_delta.py).
+
+**A full review is still required** (exit 1) when:
+- BASE has no review file, or its last verdict is not GO-READY. A delta is
+  always against a fill that passed review, never against a draft;
+- **new candidate**: any `candidate.*` pin, `candidate_source_commit` or
+  `controller_batch.candidate_manifest_sha256` moved;
+- **new kernel**: the custom guest kernel (`rocky_kernel_plan`
+  `kernel_build_id`, `release`, `manifest_sha256`, or
+  `candidate.kernel_build_id`) or Rocky's stock default kernel
+  (`rocky_kernel_plan.stock_default_kernel`, a dnf kernel split) moved;
+- **new run scope**: the cases, the deferred cases, the sheet order or the
+  family mode moved (`run_scope.controller_cases`, `.deferred`,
+  `.family_mode`, `.sheet_order`, `controller_batch.cases_planned` and
+  `.deferred`, the `LiveFamilies` views and `stop_rather_than_legacy` in
+  `live_families_tx4`);
+- **plan change**: this plan or [run-sheet passes](Run-sheet-passes.md)
+  differ between the two pin commits outside their status blocks. A
+  status block is a paragraph starting `**State after zq3-rNN**` or
+  `**zq3-rNN fill**`, together with the bullet list right after it. This
+  section is left out too: it governs reviews, not what a run does. Any
+  other changed line counts;
+- **new obligations**: a status block's bullets changed. They are not
+  records. Each "The fill after zq3-rNN must also:" list binds the next
+  fill, so an added, removed or edited bullet forces a full review. Only a
+  status block's lead paragraph, the run record itself, may change in a
+  delta review. The tool still prints the full status-block diff, and the
+  reviewer reads it (checklist item 2);
+- the tool cannot decide: no `run_id` or `repo_commit`, a `pins.json`
+  `version` change, a pin commit `git` does not have, or BASE equal to NEW.
+
+The fill author or the reviewer may still choose a full review on any
+fill. Under this rule the zq3-r34 fill would still have needed one: y15
+added a sentence to Phase 11 step 1 (`transport.json`). No candidate,
+kernel or scope pin moved, though, so only that sentence forced it. A fill
+on the same pin commit as zq3-r34 that only re-pins facts would qualify for
+a delta review.
+
+**Delta review checklist.** The reviewer writes `REVIEW-<run>-fill.md` as
+usual and records in it the `fill-delta.py` command, its exit code and the
+BASE fill. Then:
+1. Read every line `fill-delta.py` prints. Each moved pin, each added or
+   removed pin and each sheet hunk must be explained by the fill README's
+   "What changed" table, by the new facts or by the tools diff. If one is
+   not, the delta review stops: either the fill is fixed, or the review
+   becomes a full one.
+2. Read the printed status-block diff in full. Every "must also" item of
+   the plan, old or new, must be carried out by the new fill or explicitly
+   answered in its README (a changed bullet already forced a full review).
+3. Tools: read the full `git diff` (not only the stat) of every file the
+   fill stages, pins, or runs from the sheet, between the two pin
+   commits.
+4. Private helpers: the tool sees only committed files. Diff the private
+   tree's `session.sh`, `sh/*` and `bin/*` against BASE's private tree
+   after the same run-ID rename, and read every changed line.
+5. Facts are always new. Check every facts file in full against
+   `pins.json`, `session.sh`, the helpers and the sheet, as for a full
+   review. In particular, the tool's kernel check reads only the
+   `stock_default_kernel` pin: if the facts show a different running or
+   default kernel (`rocky-grub-*`, `rocky-phase1`) than that pin, the pin
+   is stale and the review is a full one.
+6. Rerun the fill's scripted checks, which take minutes:
+   - hash every file-backed pin in `pins.json`;
+   - `fill-helper-pins.py check` and `requests`;
+   - Phase 0 block 1 from the committed sheet (`argv.py verify`,
+     `check-argv`);
+   - the stage tarballs' second build;
+   - the run-day comparison script's trial, if the fill has one;
+   - confirm that the committed fill equals the private tree;
+   - `gitleaks`.
+7. Anything carried over unchanged from BASE needs no second reading
+   only because `fill-delta.py` shows it unchanged. If the tool's output
+   is unclear, do a full review.
+
+The verdict lines are the same as for a full review (`round N: GO-READY`
+or `BLOCKED`). A later round of the same review may stay a delta review.
+
 ## Limits
 
 | Limit | Value | Source |
@@ -239,6 +343,136 @@ A window large enough for every worst case (about 5400 s) was considered and
 not taken: it would change the proposal's `seconds`, `controller.py`
 `RUN_WINDOW`, `runtime-guard.py` and the Rocky downtime estimate.
 
+### Guard budget for a full matrix (725, r35 pre-mortem PM-4)
+
+The [r35 pre-mortem](r35-premortem.md#pm-4-the-guard-budget-can-stop-t9-on-an-ordinary-run)
+found that the 3600 s guard can stop T9 on an ordinary run: T9 must start
+by launch + 2310 s, and a run that is slow but within every measured time
+reaches T9 later than that if T7 runs first. This section rebuilds the
+budget from the measured times and changes the order rule for T7 only.
+**The per-step worst cases above, the 300 s reserve, the 3600 s guard and
+every GO/STOP gate stay as they are.**
+
+**Measured timeline (zq3-r28 to zq3-r34, launch-relative, from the run
+records' timelines).** r32 has a fill only. r30's case times are at
+minute granularity (about ±30 s).
+
+| Item | r28 | r29 (att. 4) | r30 | r31 | r33 | r34 | Max |
+|---|---|---|---|---|---|---|---|
+| Launch to Phase 9 start | 108 | 99 | 143 | 103 | 89 | about 108 | 143 |
+| Launch to T1 start | 148 | 133 | about 194 | 182 | 207 | 195 | **207** |
+| T1 wall (baseline OBSERVE to release end) | - | 339 | about 333 | 404 | 375 | 369 | 404 |
+| T1 probe / release | 171.7 / 116.9 | 185.7 / 115.8 | 191.9 / 121.5 | 193.5 / 176.4 | 198.5 / 123 | 200.8 / 124.8 | 200.8 / 176.4 |
+| Gap T1 end to T2 start | - | 10 | under 30 | 0 | 16 | 71 | **71** |
+| T2 probe / release | 109.3 / 84.6 | fail | 115.3 / 85.1 | fail | fail | 124.1 / fail | 124.1 / 85.1 |
+| T3 probe / release | 144.5 / 93.8 | - | 136.6 / 83.1 | - | - | - | 144.5 / 93.8 |
+| T4 probe / release | 46.6 / 59.4 | - | 48.0 / 61.0 | - | - | - | 48.0 / 61.0 |
+| T4's tick-rate line (fv4) | - | - | 54 | - | - | - | 54 |
+| T1 start to T4 end | 923 | - | about 916 | - | - | - | 923 |
+| T4 end to T6 start | 19 | - | - | - | - | - | 19 |
+| T6 line / with evidence | 101 / 169 | - | - | - | - | - | 169 |
+| T7, T9, T10, T11, T8 | never run | | | | | | be4 worst case |
+
+A case's wall time minus its probe and release (OBSERVEs, waits,
+correlation) was 34 to 54 s (r29, r31, r33, r34 T1).
+
+**Two predicted runs.** Each case is charged its maximum probe plus its
+maximum release plus 54 s plus the 71 s gap; T6 its 169 s plus 71 s.
+
+| Run | T6 start | T7 gate | T7 then T9 (be4 order) |
+|---|---|---|---|
+| Typical (r28 as measured) | + 1090 | + 1259 | T9 gate by + 1945 if T7 takes its full 615 s: GO (≤ 2310) |
+| Every measured maximum | + 1694 | + 1934 | T7 GO (≤ 2685), T9 gate at + 2620 or later: **STOP**, T9, T10, T11 unrun |
+
+T1 to T4 at every maximum: 502 + 334 + 363 + 288 (with the tick-rate line)
+= 1487 s from + 207. The pre-mortem's estimate (T9 between about + 2100 and
++ 2365 s) lies between the two rows.
+
+**Decision (725): T7 yields to T9 when both cannot fit; the guard stays
+3600 s.** T7 needs m0 bound and T9 blocks m0 on purpose, so T7 can never
+run after T9; "T9 to T11 before T7" therefore means "T7 unrun in that run".
+`gbudget T7` now charges T7 **and** T9 (T9 includes T10), with the
+largest measured gap between two steps (71 s, r34) between them: 615 + 71
++ 990 + 300 reserve, so T7 starts only up to launch + **1624 s** (27:04),
+the latest moment at which a worst-case T7 followed by a 71 s gap still
+leaves T9 its own GO (review round 1: without the gap, a T7 started in
+(+ 1624, + 1695] could still cost T9 its slot). When
+`gbudget T7` prints STOP its new field `then` names what follows:
+
+- `"then": "T9"` (T9's own gate is GO at that moment): record T7
+  **unrun (guard budget, yielded to T9)** and go straight to the T9 block,
+  whose `gbudget T9` line runs as written;
+- `"then": "phase11"`: T7 and the rest unrun, Phase 11 through the
+  guard-SIGTERM branch, as before.
+
+Why T9 over T7: the T9 slot opens T9, T10, T11 and (after a FENCED T10)
+T8, four rows, against T7's one; and T7 has two open pre-window findings
+(PM-2 kernel swap file, PM-3 SELinux label) that may fail it whatever the
+budget. In the typical row nothing changes: T7 runs first and T9 keeps its
+GO. A STOP of T7 cannot hide a defect, because T7 never starts. The rule
+weakens no stop condition: every step still starts only when its own
+worst case plus the reserve fits, and the gate for T7 is stricter than
+before, never looser.
+
+`T7run` charges T7 alone (615 s, latest start 2685 s). If a fill keeps a
+`budgetok` on a later line of a started T7 (the r34 sheet had one on the
+`pod_fixture.py run` line, although the [sheet pass](Run-sheet-passes.md)
+prefixes only the request upload), that line uses `budgetok T7run`, so the
+joint charge never cuts a T7 that its first line admitted. With
+`PM=skip` T7 is skipped as before and the matrix goes to T9.
+
+**The helper is now committed:** `tools/lab/guard-budget.py`, tested by
+`tools/lab/test_guard_budget.py` on synthetic `/3` journals with the
+measured times above. Until zq3-r34 each fill wrote its own private
+`sh/guard-budget.py`. Its interface stays: `gbudget` (remaining seconds,
+exit 0), `gbudget STEP` (one JSON line, exit 0 GO, 1 STOP), exit 2 with
+`REFUSED` on stderr for an unreadable, torn, malformed or non-`/3` journal,
+for anything but exactly one `launch` intent, or for an unknown step. The
+JSON adds `charged`, `then` and `latest_start_offset_s`, and lists every
+step's `latest_start_utc` (T7 at + 1624 s).
+
+**Pins that move in the next fill:**
+
+- `sh/guard-budget.py`: a byte copy of `tools/lab/guard-budget.py` at the
+  fill commit (`cmp` it in the fill checks); its new SHA256 goes into
+  `session.sh`'s `hpin` list and `pins.json`, so `session.sh`'s own hash
+  moves too (the sheet's Phase 0 line and `pins.json`). The number of
+  `sh/*` helpers does not change.
+- Run sheet Phase 10: the order line gains "T7 only while `gbudget T7`
+  says GO; on STOP with `then` T9, T7 is unrun and T9 follows"; the budget
+  table's T7 row reads 1676 (T7 615 + gap 71 + T9 with T10 990), latest
+  start 1624 s (27:04), with a `T7run` row at 615 / 2685 s; block 8's `gbudget
+  T7` comment names both STOP paths above; any `budgetok T7` after the
+  request upload becomes `budgetok T7run`; the "no measured timeline past
+  T4" paragraph points here instead.
+- Run log template: the guard-budget line records T7 as GO, STOP→T9
+  (yielded) or STOP→Phase 11.
+- No [sheet pass](Run-sheet-passes.md) changes: `budgetok T7` on the
+  request upload stays, and `budgetok` only reads the exit code.
+
+**Facts only a lab host can confirm.** The gate assumes the guard really
+stops at 3600 s after its start: `runtime-guard.py` caps `max_seconds` at
+3600 (tighten-only), and the fills pass no `--max-seconds`. The run's own
+record confirms it read-only after Phase 8. `intent.json` is written by
+the guard running as root (mode 0600), so the read goes through `doas`, as
+every other read of `$R/guard/*` in the sheet does:
+`f3 "doas -n grep -o '\"max_seconds\": [0-9]*' $R/guard/intent.json"`
+must print exactly `"max_seconds": 3600`. An error (`doas` refused, file
+missing, permission denied) or no output is handled like a `gbudget`
+refusal: record it and judge each step by hand from the journal's launch
+line. A smaller value makes every `gbudget` too optimistic: handle it the
+same way, judging each step against that value. T7,
+T9, T10 and T8 times can only be measured by a run; their gates use the
+be4 worst cases, so the rule is safe whatever they turn out to be.
+
+**Not decided here (Paul's call, be4).** A longer guard, about 5400 s,
+would fit every worst case, so T7 would not need to yield. It changes the
+signed proposal `seconds`, `controller.py` `RUN_WINDOW`,
+`runtime-guard.py`'s `max_seconds` ceiling, `guard-budget.py`'s
+`GUARD_SECONDS`, the in-run cutoff arithmetic and the Rocky downtime
+estimate, and it needs a new candidate. If resume (z15) applies to a later
+run, a T7 that yielded can run in that run instead.
+
 ## Phases
 
 Every phase writes a durable intent record before a mutating step and a result
@@ -255,6 +489,113 @@ through a file that the later line checks itself. The next fill applies the
 drain, `select` and `stop-rocky`, and the host changes of Phases 2-4 and 7-8
 and the T1-T10 starts, need passes that this Phase 1 attempt's checks wrote.
 Cleanup and restore lines never need one.
+
+### Pre-window dispatch rehearsal (task 025; fills after zq3-r34)
+
+zq3-r31 (R31-1, a guest phase probe that failed) and zq3-r33 (R33-1, a
+guest SSH session the controller lost) both stopped at T2 on harness
+defects after a full window. y15 changed the controller's keepalive and
+added `transport.json`, but only local tests ran it before
+[zq3-r34](results/20261214-zq3-r34/README.md), where R33-1 did not recur.
+From the first fill
+after zq3-r34, every run rehearses the dispatch path against the
+**running, stock Rocky** before the window, with
+[`tools/lab/retained9p/rehearsal.py`](../../tools/lab/retained9p/rehearsal.py).
+The rehearsal stops nothing and changes nothing on f3 or Rocky beyond what
+the sheet already does (plus its own scratch: `$G/pod-preflight`, the
+preflight request and three `$R/rehearsal-*` paths), needs no change to the reviewed fill's host state,
+and never counts as a zq3 test. **Any `fail` blocks the window**: no
+`select` and no `stop-rocky` in that attempt. Fix the cause, and if the fix
+changes a pinned input, the fill gets a new review.
+
+- **Dispatch leg (end of Phase 1, workstation, read-only).**
+  `rehearsal.py dispatch` loads the fill's reviewed controller batch
+  template (pinned by SHA256) and sets its Phase 8 placeholders to values
+  that no guest can have (all-zero boot ID, provider nonce and manifest
+  digest). The plan must pass the controller's own `validate` (candidate,
+  f3 and Rocky targets, host-key pin files, the pinned `ssh` and `guest.py`).
+  Then, through the controller's own `invocation` argv (guest SSH via the
+  f3 jump, the 10 s × 6 keepalive on both) and `bounded_child`, it sends:
+  - one `guest.py` case request. The real pinned `guest.py` refuses it at
+    its boot check (`guest boot changed`), before it opens, creates or
+    changes anything and before any path that could print a release token.
+    Pass: exit 1 from `guest.py` (not OpenSSH's 255), exactly that refusal,
+    a terminal with `syscall_success` false, and `transport.json` saying
+    `exited`;
+  - one silent **hold** (default 320 s, longer than a T1 probe at about
+    200 s and a T7 run at 315 s, and at least two keepalive loss windows):
+    the same argv runs a small fixed program that waits and then prints one
+    terminal line. Pass: the session survives the silence. T2's dispatch in
+    zq3-r33 was a 105 s session.
+- **Stock-Rocky legs (end of Phase 3, after the pod build; added from the
+  [r35 pre-mortem](r35-premortem.md#what-the-pre-window-rehearsal-025-should-exercise)).**
+  - **T8-form lock probe.** T8's own 9r4 line, with its own file prefix
+    (`rh-t8-lock`) and a request for m1 with the rehearsal mount ID
+    (`rehearsal.py lock-request`), so `t6-lock` and `t8-lock-refusal` stay
+    unclaimed. With no 9p mount the probe refuses exactly as T8 expects
+    (`Refused: exact mountpoint, 9p source and mount ID required`, rc 10,
+    ten `checks_not_run`). `rehearsal.py lock-check` checks the claim,
+    status, verdict and check files. That runs the claim files, `rocky`,
+    python3.9, the staged probe and `check-lock-report.py` end to end.
+  - **Pod preflight.** `pod_fixture.py preflight` (opt-in mode; `build`
+    and `run` are unchanged) runs `check_runtime` (podman, crun, conmon,
+    seccomp hashes and NEVRAs), `check_rootfs` (read-only, on T7's own
+    `$G/pod`), then copies the rootfs to its own `$G/pod-preflight` and
+    runs one `podman run --rootfs` of `print('hfs-preflight-ok')` with T7's
+    run-owned storage roots, MCS level and cgroup settings, but without the
+    m0 bind. Pass: exit 0, exactly the marker, no new AVC denial, its copy
+    unchanged and the container removed. The request comes from the fill's
+    pod template, the Phase 3 manifest and the rehearsal m0 ID
+    (`rehearsal.py pod-request`); T7's own request is still written at
+    Phase 8.
+  - **SELinux queries (evidence only).** `pod_fixture.py selinux` reads
+    `seinfo --genfscon=9p`, `sesearch -A -s container_t -t <type>` for
+    file and dir, and `getsebool virt_use_nfs`. It changes no policy and
+    is never a pass; a missing tool is recorded as `unavailable`. Paul
+    decides from it (PM-3) whether T7 runs as is, takes a `context=` mount
+    option or is recorded unsupported.
+  - **Hold through `rocky`.** The same 320 s silence, through
+    session.sh's `rocky` (ServerAlive 15 s × 8), which T6 and T7 use: the
+    program arrives on stdin (`python3.9 -I -B - 320`, from
+    `rehearsal.py hold-source`) and `rehearsal.py hold-check` checks its
+    one terminal line.
+  - **f3 host snapshot.** `host_snapshot.py --label rehearsal` against an
+    empty, fresh `$R/rehearsal-snapshot`, then `rehearsal.py
+    snapshot-check`. That proves f3's python3.12 path and the record shape.
+    correlate.py's k04 never accepts a `rehearsal` record.
+- **Phase-probe leg (Phase 4, f3 as root, right after the observer enrol
+  and before Phase 5).** `rehearsal.py phase-probe` runs the runtime's
+  exact phase-probe SSH argv (`execProbe`; a test compares the two, the 2 s
+  × 2 keepalive included) with the exact `installed.py` bytes
+  (observer_key.py's forced-command pin), five rounds each of the full and
+  the `phase` probe, from f3 to Rocky with the run's own enrolled observer
+  key, the F1 `ssh` pin and `$R/observer/rocky-known_hosts`. On the stock
+  kernel the probe raises inside the guest (no installed admission). That
+  is the expected `probe-refused` outcome: SSH, the key's `from=`, the
+  forced command and python all ran the exact probe inside its 10 s bound.
+  OpenSSH's 255, `observer refused`, a timeout or any other exit fails. On
+  a failure the attempt takes the existing Phase 5x abort, which removes the
+  observer key on Rocky and f3.
+- **What it does not show.** It cannot reproduce a guest pause under the
+  test kernel (R33-1's suspected cause, PM-8) or an ALL-scope recall racing
+  the probe's two reads (R31-1's leading candidate). Nor can it show PM-1
+  (R34-1's `EAGAIN` elsewhere), PM-2 (the stock kernel has swap, so
+  `memory.swap.max` exists), PM-6 (a real T6 lock run) or PM-7 (T10/T11).
+  Those need the window and the test kernel. The Phase 10 dry run (PM-5)
+  belongs to task 625, not to this rehearsal. It does catch, before Rocky
+  stops, every defect of the paths themselves: pins, host keys, targets,
+  jump, `from=`, the forced command, python, stdin delivery,
+  `transport.json`, the lock line's files, the container runtime pins and
+  a container start, f3's snapshot path, and anything that ends a quiet
+  session.
+- **Standalone use.** The dispatch leg can also run any day before a fill
+  against the latest reviewed template (it changes nothing). The
+  phase-probe leg needs an enrolled observer key, so outside a run it would
+  need its own observer_key.py enrol and remove. Do not do that without
+  recording it on the task, and check that `restored_pre_run` is true.
+
+The sheet lines and passes are in
+[Run-sheet passes](Run-sheet-passes.md#pre-window-dispatch-rehearsal-025).
 
 ### Phase 0: local preparation (workstation, B)
 
@@ -284,6 +625,16 @@ Cleanup and restore lines never need one.
   on its own directory, and the sheet's Phase 0 repeats `check` and
   `requests`: a helper whose embedded pins do not match the fill's files
   stops here ([run-sheet passes](Run-sheet-passes.md#helper-pins-before-the-window-0y4-r30-1)).
+  Since 625 (r35 pre-mortem PM-5) the fill and the sheet's Phase 0 also run
+  `tools/lab/p10-dryrun.py run $D`: every Phase 10 line after T4 (T6 and T8
+  lock lines, `gbudget` T6/T7/T9/T10/T8, ARM and RESTART argv, the
+  three-argument `obs`, `lost-reply`, `k04`, `host_snapshot.py`) runs on a
+  scratch copy of the fill against synthetic state built by the real
+  controller and correlator, with ssh replaced by a stand-in, so no
+  post-T4 line is first run inside the window. A finding stops before any
+  host change ([run-sheet passes](Run-sheet-passes.md#phase-10-dry-run-past-t4-625-r35-pre-mortem-pm-5)).
+  It does not replace the host rehearsal (025): f3's python3.12, Rocky's
+  podman and SELinux, the real daemon and timing need a host.
 - Changes: workstation files only.
 - No remaining Phase 0 gaps: the run config/enrollment generator (G2, s34)
   and the window plan filler (G12, v34) are implemented.
@@ -386,6 +737,52 @@ the run's baseline, the `== pod-runtime` section above:
 - If Rocky upgrades podman or crun between the fill's facts and T7 (a nightly
   run crossed), T7 refuses at `check_runtime` (SHA256 or `runtime_nevra`
   differs); re-collect the facts and refill instead of editing the request.
+
+#### T7 swap limit on a kernel without swap (425, r35 pre-mortem PM-2)
+
+The test kernel is `allnoconfig` + `kernel.config` + `olddefconfig`, which
+leaves `CONFIG_SWAP` off. Linux 6.1 creates `/proc/swaps` and registers the
+cgroup v2 `memory.swap.*` files only under `CONFIG_SWAP`, so the guest has no
+`memory.swap.max`, and every earlier `pod_fixture.py` (r34's pin
+`7c1e545f…` and every pin before it, and main's `3de7d3b1…` after 025's
+preflight) died in `observe` with `FileNotFoundError` before any T7 check
+ran. 425 resolved the fragment on the pinned v6.1.190 source (`CONFIG_SWAP`,
+`CONFIG_BPF_SYSCALL` and therefore `CONFIG_CGROUP_BPF` all unset) and booted that kernel in QEMU: a
+child cgroup with `+memory +pids` has no `memory.swap.*` files and
+`/proc/swaps` is absent. That build lacked the HomelabFS patches (they touch
+no swap or cgroup Kconfig).
+
+`pod_fixture.py` now decides from the guest itself and records it in the
+verdict's `baseline.swap`:
+
+- `/proc/swaps` absent (no `CONFIG_SWAP`, the candidate): `podman run` gets no
+  `--memory-swap`, and `memory.swap.max` must be **absent** from the
+  container's cgroup (`limits.memory.swap.max.value` = `"absent"`). Nothing in
+  that guest can swap. A file that is there anyway fails T7.
+- `/proc/swaps` present (any kernel with swap, even with no swap device
+  active): unchanged, `--memory-swap=268435456`, and `memory.swap.max` must
+  read `0`; a missing file still fails T7. This includes a kernel with
+  `CONFIG_SWAP` but swap accounting off (`swapaccount=0` or
+  `cgroup.memory=noswap`): it has `/proc/swaps` and no `memory.swap.max`, so
+  it still fails T7, as before.
+
+The 025 `preflight` mode builds its argv from the same guest fact, so the
+pre-window rehearsal runs exactly the flags T7 will use, and records `swap`
+in `preflight.json`.
+
+Pins: the next fill moves `pod_fixture.py` from main's `3de7d3b1…` (and any
+earlier pin, r34's `7c1e545f…` included) to the 425 digest in that fill's
+`pins.json` (`cde57d9b…` at the 425 merge).
+
+`memory.max` and `pids.max` checks are unchanged. Read-only confirmation on a
+lab host, not needed for the change to be correct (both branches are tested):
+`grep -E '^(# )?CONFIG_(SWAP|BPF_SYSCALL|CGROUP_BPF)[ =]' <candidate package>/linux/config`
+on the workstation, or `test -e /proc/swaps` on Rocky booted into the test
+kernel. Still open, not covered by this change: whether crun and systemd
+accept the missing `CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF` (cgroup v2
+device rules use eBPF). If they do not, T7 fails at `podman run` with
+crun/systemd's error in `w0.stderr`, and the fix is a kernel change (a new
+candidate), not a fixture change.
 
 ### Phase 2: stage the candidate on f3 (A2)
 
@@ -859,6 +1256,75 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T8 | K04 guest side: no writes to an empty fallback | **runs last, after T11** (orchestrator decision: T9 before T8; T11 needs m1 mounted): normal `umount m1`; a probe naming `m1` must refuse at admission ("exact mountpoint not present once") before any open; the empty directory stays empty. Needs no live runtime; if the unmount refuses or hangs after host loss, T8 is unrun and Phase 11 handles the mount |
 
 Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while it is deferred, q64).
+T7 runs only while `gbudget T7` (T7 plus T9 with T10) says GO; on a STOP
+whose `then` is T9, T7 is unrun (guard budget, yielded to T9) and T9
+follows ([725](#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
+
+**Resuming from the last released test (z15, Direction item 2).** A later
+run of the **same candidate** need not repeat the T1-T4 cases that an
+earlier run already correlated and released. Its batch template declares
+them in an optional `resumed` list, one entry per credited case:
+`{"case", "run_id", "plan": {"path", "sha256"}, "state": {"path",
+"sha256"}}`, where `run_id` is the run that **released** that case and
+`plan`/`state` pin that run's own `plan.json` and final `state.json` from
+its archived controller directory. The template then holds only the
+remaining requests. If every planned case is resumed it holds no request
+and a `session` object instead: the request identity fields without
+`version`, `case` and `seconds` (`run_id`, `boot_id`, `provider_nonce`,
+`manifest_sha256`, `mounts`, plus `fd_attr` when the plan has it), filled
+in Phase 8 by `fill_plan.py batch` like a request. `controller.py check`,
+`probe` and every reopen refuse unless:
+
+- the resumed cases are a leading prefix of the planned cases (T1, or T1
+  and T2, ...), each once; a deferred case is never planned, so it cannot
+  be resumed, and no case in the middle can be skipped;
+- the pinned plan is a valid batch plan of the named run, which is an
+  earlier run (not this run's ID), and has the same
+  `candidate_manifest_sha256`, `installed_manifest_sha256`, `probe_sha256`
+  and `fd_attr` as this plan. The installed manifest has no boot ID in it
+  (`rocky_kernel.py build_admission`), so the same installed kernel and
+  modules give the same digest; if it differs, nothing can be resumed and
+  the run starts at T1;
+- that plan dispatched the case itself (a case the named run had resumed
+  must name the run that released it, so chains of resumed runs stay
+  exact), and the pinned state belongs to that plan and shows the case
+  `released` with its correlation digest and a successful release
+  terminal. A case that failed, stayed `dispatching-uncertain` or
+  `release-dispatching-uncertain`, or never ran is not released and
+  cannot be credited. The earlier run may have ended in an error after
+  the credited case (zq3-r31 and r33 released T1, then T2 failed).
+
+The earlier plan and state are staged into the new run's `inputs/` as
+`resumed-CASE-plan.json` and `resumed-CASE-state.json` and checked again
+on every reopen. `probe` dispatches the first remaining case, or nothing
+when every planned case is resumed (`syscall_batch_success` is then true at
+once, so the T9-T11 steps and the T9 ARM may follow). `check`, `status`,
+the run state and the `correlate.py` T9/T11 and command outputs repeat
+which run released each case (`resumed`); the state adds each credited
+case's earlier correlation and release stdout digests.
+`zq3_acceptance_complete` stays false as before. A plan without `resumed`
+keeps its bytes, digest, state and outputs exactly as before.
+
+What resume does **not** change: a resumed run is a new run with a new run
+ID, fresh facts, its own reviewed fill (rule unchanged; Direction item 2's
+delta review only shortens it), its own VM window and every AGENTS.md
+hard rule. Every case it dispatches gets every
+per-case check (retained terminal, host correlation, bound release), and
+every stop condition and failure block applies as written. T6, T7, T9-T11
+and T8 are not controller cases and are never credited: they run in the
+resumed run, in order, after its last planned release. The run record
+lists each test with the run that passed and released it, and states the
+high-water mark across the chain.
+
+Sheet changes for a resuming fill (the fill's own Phase 0 and Phase 10;
+no [sheet pass](Run-sheet-passes.md) changes): copy the earlier runs'
+`plan.json` and `state.json` into the fill as reviewed facts and pin their
+digests in the template; the T-table starts at the first remaining case
+(its `probe` replaces the T1 `probe` line) and the expected-sequence table
+loses the OBSERVE pairs of the resumed cases (two per case, so the T9
+pre-arm is L+2 plus twice the number of dispatched cases); with every
+planned case resumed, `probe` comes right before T6, and T4's "release
+completes the batch" applies to the earlier run.
 
 T6 result (9r4, zq3-r28 R28-2): the next sheet copies the lines and the result
 table from [Guest-lock-probe](Guest-lock-probe.md#run-sheet-lines-9r4), for T6
@@ -1146,6 +1612,70 @@ With it, the T9 expectation becomes `dropped-reply-effect-committed-and-visible`
 directory, m0 still blocked), and T10 is still expected to FENCE because the
 blocked guest never re-reads the dropped response. Without the rebuild, run
 T9 unfiltered as above.
+
+**T10 precondition after T9's block (task 925, r35 pre-mortem PM-7).**
+T10 issues RESTART only when the post-quiesce OBSERVE shows view-controller
+`Leases` 0, `Reservations` 0, no `Recall` and `Matches` true
+(`correlate.py` `quiesced`). The exchanges themselves are exempt on a
+blocked session: VIEW_RELEASE and VIEW_RETIRE are on the
+`hfs_after_block_operation` list (patch 0002; dh4 added DRAIN_WRITE and
+GAP_RESOLVE to it, hh4 ABANDON). The code path the quiesce drives does not
+reach them on m0, though. `drop_caches` only evicts the cache entries;
+`hfs_mmap_dispose` queues the view cleanup work, and that worker,
+`hfs_mmap_cleanup`, returns early once `control->error` is set and keeps its
+leases ("retained in control->cleanup", patch 0004). `hfs_mmap_fail` sets
+`control->error` when the view worker's VIEW_WAIT fails, and VIEW_WAIT is
+not exempt: on a blocked session the poll halt returns `-EHOSTDOWN` and
+`hfs_mmap_poll_busy` does not retry once the session is blocked. So a lease
+m0 still holds when T9 blocks it is expected to stay, as zq3-r26 showed
+(Leases 1 and Tickets 4: "its view worker stopped with a lease still
+held"). Only leases m0 released before its view worker stopped are gone.
+`TestLifecycleT10PreconditionAfterBlockedLostReply`
+(`internal/controlledruntime/lifecycle_lostreply_test.go`) pins what the
+host does, with the real runtime, endpoint and C exporter fixture:
+
+- a lease m0 released and retired before the lost reply, or held when it
+  blocked and released and retired afterwards, leaves no row: the counts
+  reach 0 with m0 blocked, and the RESTART is FENCED at `suspend` (the
+  expected T10 outcome). The released-after-block subtest models a guest
+  that still issues the release, for example one whose view worker had not
+  stopped yet; the patched guest's quiesce does not do that once it has;
+- a lease the blocked guest never releases stays: `Leases` stays 1, also
+  after m1 traffic. No host path removes it: a participant fence needs no
+  active lease, and fenced retirement (fh4) is a host API only, not on HSC1.
+
+So `Leases` 0 at T10 depends on m0 holding no lease when its view worker
+stopped. The pre-mortem guesses that (the block comes about 30 s after the
+dropped reply, after the walk's observation leases were released), but no
+run has shown it. zq3-r26's count does not answer it either: r26's fill had
+`--step quiesce`, but r26 stopped at T1, so its count came from T1's
+failure OBSERVE, without a quiesce. Run rule when the counts are not 0:
+
+1. `correlate.py command --operation restart` refuses and writes nothing.
+   That is the stop: no RESTART, **T10 and T11 unrun**. Never run the
+   client's `--operation restart` by hand, repeat the quiesce, unmount m0,
+   reboot the guest or retire a session to get the counts to 0.
+2. Record the refused counts as printed and keep `$E/t10-post-quiesce.json`
+   (the OBSERVE that holds them) with the T9 records, and point the record
+   at m0's guest `dmesg` lines in the run's guest evidence. Then run T8
+   (only if its request `$E/lock-m1-t8.json` exists) and Phase 11 through
+   its guard-SIGTERM branch, as on any refused T10.
+3. Classify a non-zero count as the expected PM-7 outcome: a lease held
+   when T9 blocked m0, retained by the guest's view cleanup worker after
+   its VIEW_WAIT failed. It is not a harness or procedure defect. Flag it
+   as a finding only if the guest `dmesg` shows something else, for
+   example a failed VIEW_RELEASE or VIEW_RETIRE (`unexpected lease release
+   status`) or a run-owned process that pinned an inode on m0. The
+   high-water mark does not move past the tests the run released before
+   T10.
+4. T10 cannot be resumed on its own (z15): it needs T9's blocked m0 in the
+   same runtime, so a later run repeats T9 before T10.
+5. Making T10 runnable in that case is a guest design question for Paul,
+   not a run-time workaround: should the view cleanup worker
+   (`hfs_mmap_cleanup`) still release and retire its leases through the
+   exempt VIEW_RELEASE and VIEW_RETIRE after its VIEW_WAIT failed on a
+   blocked session, instead of retaining them? That would be a guest
+   kernel change and a candidate rebuild.
 
 A step deadline ends the step as failed and uncertain; it is never
 recorded as an errno or a refusal. See the

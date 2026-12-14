@@ -187,3 +187,54 @@ func TestE01ConcurrentRuns(t *testing.T) {
 		t.Fatalf("installs %d syncs %d activations %d", w.policy.installs, len(w.local.syncs), len(w.activator.activated))
 	}
 }
+
+// staleSteps returns a step record loaded before another runner finished
+// the attempt: its first Load reads the store, then lets run complete the
+// attempt, then hands back the now stale record.
+type staleSteps struct {
+	StepStore
+	run func()
+	// done is not synchronised: only the stale runner's goroutine calls Load.
+	done bool
+}
+
+func (s *staleSteps) Load(ctx context.Context, tr em.UUID) (Record, error) {
+	r, err := s.StepStore.Load(ctx, tr)
+	if !s.done {
+		s.done = true
+		s.run()
+	}
+	return r, err
+}
+
+// TestE01StaleRunnerSavesAfterSelections (b25) is the interleaving that
+// made TestE01ConcurrentRuns flaky: a runner in its EXCLUDING step loads
+// the empty step record, another runner then stores Launch and Closures
+// and finishes the attempt, and the stale runner saves its Launch-only
+// record. That save keeps the stored Closures; the stale runner ends with
+// a registry conflict, never with ErrStepConflict.
+func TestE01StaleRunnerSavesAfterSelections(t *testing.T) {
+	w := newWorld(t)
+	req, plan := w.request()
+	if _, err := w.controller().Start(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	steps := &staleSteps{StepStore: w.steps, run: func() {
+		if err := w.controller().Run(t.Context(), plan.Transition); err != nil {
+			t.Errorf("other runner: %v", err)
+		}
+	}}
+	cfg := w.config()
+	cfg.Steps = steps
+	stale, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, stale.Run(t.Context(), plan.Transition), registry.ErrConflict)
+	if c, _ := w.current(); c.Phase != em.PhaseEmergencyActive || c.Revision != 7 {
+		t.Fatalf("phase %d revision %d", c.Phase, c.Revision)
+	}
+	if r, err := w.steps.Load(t.Context(), plan.Transition); err != nil || len(r.Launch) != 1 || len(r.Closures) != 1 {
+		t.Fatalf("stored record lost an output: %+v %v", r, err)
+	}
+}

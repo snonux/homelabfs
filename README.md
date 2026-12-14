@@ -39,6 +39,36 @@ follows once R20-R22 are reassessed.
   It also made any release `EAGAIN` stop the run as a finding, with no
   retry. The kernel log line for each silent exit is an r35 obligation
   and needs a guest kernel rebuild.
+  The first standalone 025 rehearsal on stock Rocky ([record](docs/lab/results/20261214-zq3-rehearsal/README.md), 2026-12-14) passed dispatch, the T8-form lock line and the `rocky` hold. The pod, snapshot and phase-probe legs wait for the next fill's staging. Rocky labels 9p `nfs_t`, and `container_t` may use it via `virt_use_nfs` (on), so PM-3 is probably not a T7 blocker (525).
+  From the next fill a run of the same candidate can resume after the cases
+  an earlier run released instead of restarting at T1 (z15); the high-water
+  mark counts a test once it has passed and been released in any run of the
+  chain, and the record names that run.
+  From the next fill `gbudget T7` also charges T9 with T10, so a late T7
+  yields to T9-T11 instead of costing them the 3600 s guard (725, PM-4;
+  committed `tools/lab/guard-budget.py`, measured budget table in the
+  [run plan](docs/lab/zq3-run-plan.md#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
+  T7's pod fixture no longer dies on the test kernel's missing
+  `memory.swap.max` (425, PM-2): the kernel has no `CONFIG_SWAP` (checked
+  on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
+  `--memory-swap` and requires the file absent; with swap it still requires
+  `0`. The next fill re-pins `pod_fixture.py`.
+- Harness (task 625, r35 pre-mortem PM-5): every Phase 10 line after T4
+  (T6/T8 lock lines, `gbudget` steps, ARM/RESTART argv, three-argument
+  `obs`, `lost-reply`, `k04`, `host_snapshot.py`) now runs at fill time and
+  in Phase 0 on synthetic state with no host (`tools/lab/p10-dryrun.py`;
+  all 40 post-T4 lines of the r34 sheet pass against a stand-in
+  `session.sh`; a fill's private one first runs at the next fill), so none is first run in
+  the window ([lines](docs/lab/Run-sheet-passes.md#phase-10-dry-run-past-t4-625-r35-pre-mortem-pm-5)).
+- Task 925 (2026-12-14, PM-7): a test pins T10's precondition after T9's
+  block. A view lease m0 releases before or after the block leaves `Leases`
+  and `Reservations` at 0, and RESTART fences as expected. A lease m0 still
+  holds when T9 blocks it is expected to stay: the release exchanges are
+  exempt, but the guest's view cleanup worker keeps its leases once the
+  blocked session's VIEW_WAIT failed (as zq3-r26 showed). Then T10 and T11
+  are unrun, the [run rule](docs/lab/zq3-run-plan.md) records it as the
+  expected PM-7 outcome, and whether the worker should release is a guest
+  question for Paul. Test and docs only, so the candidate is not rebuilt.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
@@ -61,7 +91,11 @@ the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 - SN06 (2026-12-13, sim only): F03 runs in simtest (`coordfault.go`, `trace_f03_test.go`): etcd-only then replication-only partition at A, B and C on 8 seeds × 3 rotations plus the three-primary world, with the four negatives refuted; F05 is simulated by EM21.
 - SN11 (2026-12-13, sim only): `simtest/trace_s02_test.go` runs S02 over 8 seeds (coord `RestoreRevision` hook, RC17 rollback, floor/authz/namespace refusals, L2 `registry-rollback`, G2 recovery, refuted mutant). The reissue-at-or-above-the-floor gap is closed by v15 (next line); authz still does not bind DATA records to the authority.
 - v15 (2026-12-13, pure code + sim, pre-zq3): retirement at kind 19 closes the S02 gap. A node installing a kind 19 writes `retired.hfsr` for each volume of the superseded authority (`promise.Store.Retire`, Takeover.md P1d) and then refuses every authority and promise of that generation over those volumes at any epoch; other closures on the node are untouched. `TestS02ReissueAtOrAboveFloorRefused` passes below, at and above the floor on 8 seeds. Calling `Retire` from the node wiring is W2.
+- z15 (2026-12-14, lab tooling, Direction item 2): a zq3 run of the same candidate can resume after the T1-T4 cases an earlier run released: the batch plan's optional `resumed` list pins each case's releasing run (its `plan.json` and `state.json`); the controller refuses a non-prefix, another candidate/installed manifest/probe, or a case not `released` there, dispatches only the remaining cases (none, then straight to T6-T11), and state, `check` and the T9/T11 records say which run released each case; every per-case check, stop rule and the reviewed-fill rule are unchanged ([procedure](docs/lab/zq3-run-plan.md#phase-10-gate-matrix-b-inside-the-window)). Local tests only; the next fill re-pins `controller.py`, `correlate.py` and `fill_plan.py`.
 - y15 (2026-12-13, lab tooling, R33-1): the retained9p controller's guest and jump SSH keepalive is now 10 s × 6 (a pause under 60 s survives, loss declared by about 70 s, inside every dispatch bound) instead of 3 s × 1, and every dispatch writes a token-free `transport.json` (exit status and signal, last stderr line, dispatch-to-end and silent seconds, the last stdout event's allowlisted fields) so an uncertain dispatch is diagnosable without reading `stdout.log`; lost transport stays uncertain and is never replayed. Local tests only; the next fill re-pins `controller.py`.
+- Task 025 (2026-12-14, lab tooling, Direction item 2): a pre-window dispatch rehearsal, [`rehearsal.py`](tools/lab/retained9p/rehearsal.py). It runs against the running stock Rocky, with no stop and no host change beyond the sheet's own. The dispatch leg sends a `guest.py` request through the controller's own argv and `bounded_child` (f3 jump, keepalive, `transport.json`); the real `guest.py` must refuse it at its boot check. A silent hold must then survive. The phase-probe leg runs on f3 after the Phase 4 observer enrol: the runtime's exact `execProbe` argv and `installed.py` must reach the probe. Any fail blocks `select`/`stop-rocky` (new passes `p1-rehearsal`/`p4-rehearsal`, [procedure](docs/lab/zq3-run-plan.md#pre-window-dispatch-rehearsal-task-025-fills-after-zq3-r34)). It applies to fills after r34 and has run in local tests only, not yet on the lab. Round 2 (r35 pre-mortem) adds, still without a Rocky stop: hold 320 s instead of 150 s, plus the same hold through session.sh's `rocky`; T8's lock-probe line on stock Rocky under its own prefix (rc 10, T8's refusal); an opt-in `pod_fixture.py preflight` (runtime pins, rootfs, one no-op `podman run --rootfs` without the m0 bind) and a read-only `selinux` query (evidence for PM-3); `host_snapshot.py --label rehearsal` on an f3 scratch directory. New passes `p3-rehearsal-lock`/`-pod`/`-hold`/`-snapshot`. The Phase 10 dry run stays with task 625.
+- Task 125 (2026-12-14, lab procedure, Direction item 2): delta fill reviews. [`tools/lab/fill-delta.py`](tools/lab/fill-delta.py) `BASE NEW` prints the diff from the last fill that passed review: pins after the run-ID rename, the sheet diff, the facts file names, the tools stat, the plan's procedure diff and its full status-block diff. A full review is still required for a new candidate, a new kernel (custom or stock), a new run scope, a plan change outside the status blocks, a changed "must also" obligation in a status block, or a base fill that is not GO-READY, and whenever the tool cannot decide. The rule and the delta-review checklist are in [zq3-run-plan.md](docs/lab/zq3-run-plan.md#fill-review-full-or-delta-task-125). Every fill is still reviewed before a run. Nothing is pinned by the r34 fill.
+- 825 (2026-12-14, product, r35 pre-mortem PM-8, the R33-1 class in the daemon): the daemon's guest phase-probe SSH keepalive is now 5 s × 2 instead of 2 s × 2, so a guest pause under the probe's 10 s bound no longer fails as `GUEST_PROBE:SSH` (and no longer eats a VIEW_ACK's retry budget); a longer stall still ends at the bound as `TIMEOUT`, timing budget and retry rule unchanged. Local tests only; changes `homelabfs-daemon`, so the zq3 candidate must be rebuilt and re-qualified before r35.
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into
 R01–R22 (plus R02b). All 18 pre-zq3 parts are merged: the specs (R01, R12,

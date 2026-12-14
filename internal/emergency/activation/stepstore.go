@@ -23,7 +23,13 @@ type Record struct {
 
 // StepStore keeps step records durably. Load returns ErrNoRecord for an
 // unknown transition. Save is durable when it returns and refuses, with
-// ErrStepConflict, to replace an output already stored for the attempt.
+// ErrStepConflict, to replace an output already stored for the attempt
+// with other bytes. An output r leaves nil keeps what is stored: two
+// runners may resume one attempt, and one that loaded the record before
+// the other stored a later output saves a record without it. Outputs a
+// resumed attempt recomputes must be byte-identical to the stored ones;
+// otherwise the stale runner ends with ErrStepConflict rather than the
+// registry conflict at its CAS (nothing is published either way).
 type StepStore interface {
 	Load(ctx context.Context, transition em.UUID) (Record, error)
 	Save(ctx context.Context, r Record) error
@@ -54,23 +60,30 @@ func (s *MemStepStore) Save(_ context.Context, r Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, ok := s.records[r.Transition]; ok {
-		if err := extends(old, r); err != nil {
+		merged, err := extends(old, r)
+		if err != nil {
 			return err
 		}
+		r = merged
 	}
 	s.records[r.Transition] = cloneRecord(r)
 	return nil
 }
 
-// extends: a stored output is never replaced or dropped.
-func extends(old, r Record) error {
-	if old.Launch != nil && !reflect.DeepEqual(old.Launch, r.Launch) {
-		return fmt.Errorf("%w: launch evidence of %x", ErrStepConflict, r.Transition[:4])
+// extends merges r into the stored record old: a stored output is never
+// replaced or dropped, and an output r leaves nil keeps the stored one.
+func extends(old, r Record) (Record, error) {
+	if r.Launch == nil {
+		r.Launch = old.Launch
+	} else if old.Launch != nil && !reflect.DeepEqual(old.Launch, r.Launch) {
+		return Record{}, fmt.Errorf("%w: launch evidence of %x", ErrStepConflict, r.Transition[:4])
 	}
-	if old.Closures != nil && !reflect.DeepEqual(old.Closures, r.Closures) {
-		return fmt.Errorf("%w: selections of %x", ErrStepConflict, r.Transition[:4])
+	if r.Closures == nil {
+		r.Closures = old.Closures
+	} else if old.Closures != nil && !reflect.DeepEqual(old.Closures, r.Closures) {
+		return Record{}, fmt.Errorf("%w: selections of %x", ErrStepConflict, r.Transition[:4])
 	}
-	return nil
+	return r, nil
 }
 
 func cloneRecord(r Record) Record {

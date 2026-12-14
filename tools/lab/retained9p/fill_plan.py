@@ -15,7 +15,10 @@ is error-prone, so this tool writes the final plans from recorded evidence:
   `deferred` list of {case, reason} and only the remaining requests. The fill
   copies it unchanged, so the reviewed template pin, the filled plan and its
   SHA256 all carry it, and the report repeats it. A template without the key
-  is the five-case batch, filled exactly as before.
+  is the five-case batch, filled exactly as before. A resume (controller.py
+  `resumed`, z15) is declared the same way: the `resumed` entries and only
+  the remaining requests, or none and a `session` identity object when every
+  planned case is resumed; the fill fills the session like a request.
 * `bootstrap` fills the bootstrap plan's `observer.ssh_sha256` (F1) from the
   Phase 4 fact file `sha256 -r /usr/bin/ssh` printed on f3.
 
@@ -254,9 +257,14 @@ def fill_batch(template, facts):
     check_fd_attr(plan, facts)
     put(plan, "installed_manifest_sha256", MANIFEST, facts["manifest_sha256"], "plan")
     requests = plan.get("requests")
-    require(isinstance(requests, list) and requests, "template holds no requests")
-    for number, request in enumerate(requests):
-        where = "requests[{}]".format(number)
+    require(isinstance(requests, list), "template holds no requests")
+    # z15: a template resuming every planned case holds no request; its guest
+    # identity is the `session` object, filled the same way.
+    holders = [("requests[{}]".format(number), request) for number, request in enumerate(requests)]
+    if "session" in plan:
+        holders.append(("session", plan["session"]))
+    require(holders, "template holds no requests (and no session)")
+    for where, request in holders:
         put(request, "boot_id", BOOT, facts["boot_id"], where)
         put(request, "provider_nonce", NONCE, facts["provider_nonce"], where)
         put(request, "manifest_sha256", MANIFEST, facts["manifest_sha256"], where)

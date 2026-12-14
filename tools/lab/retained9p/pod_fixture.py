@@ -28,6 +28,18 @@ any registry pull would add a network dependency and unpinned bytes, and
   rootfs state, and judges everything. Pass removes only the exact payload and
   the two exited containers normally; any failure preserves everything.
 
+- `preflight` (task 025, opt-in, before the window on the normal stock Rocky)
+  checks the runtime pins and the built RUN/pod/rootfs read-only, copies that
+  rootfs into its own RUN/pod-preflight, and runs ONE no-op container with
+  T7's w0 flags but without the m0 bind, in its own storage roots. It never
+  touches RUN/pod (the real `run` needs it fresh), never mounts m0 and leaves
+  the exited container removed. It covers podman, crun, conmon, seccomp, the
+  MCS level and the cgroup path on Rocky's real userland.
+- `selinux` (task 025, read-only) records which type the policy's `genfscon
+  9p` rule gives the mounts and the `container_t` allow rules on it (r35
+  pre-mortem PM-3). It changes no policy, boolean or label, installs
+  nothing, and reports `unavailable` when setools is absent.
+
 A pass is T7 evidence only, never zq3 acceptance (`acceptance: false`).
 """
 import argparse
@@ -429,7 +441,7 @@ def verify_tree(host, root, manifest):
     return {"changed": changed, "extras": extras}
 
 
-def materialise(host, rootfs, entry):
+def materialise(host, rootfs, entry, read=None):
     full = rootfs + ("" if entry["path"] == "/" else entry["path"])
     if entry["type"] == "dir":
         if entry["path"] != "/":
@@ -438,7 +450,7 @@ def materialise(host, rootfs, entry):
     elif entry["type"] == "link":
         os.symlink(entry["target"], full)
     else:
-        raw = entry_bytes(entry)
+        raw = (read or entry_bytes)(entry)
         require(digest(raw) == entry["sha256"], "source changed since manifest: " + entry["path"])
         fd = os.open(full, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         try:
@@ -531,8 +543,24 @@ def m0_mount(host, path, request):
     return {"mount_id": mount_id, "tag": tag, "dev": host.stat(path).st_dev}
 
 
+def swap_support(host):
+    """Whether the guest kernel has swap at all (CONFIG_SWAP), from /proc/swaps.
+
+    Linux creates /proc/swaps and registers the cgroup v2 memory.swap.* files
+    only under CONFIG_SWAP (mm/swapfile.c, mm/memcontrol.c). The zq3 test
+    kernel is allnoconfig plus kernel.config, which leaves it off (PM-2), so
+    nothing in that guest can swap and there is no memory.swap.max to set or
+    read. A kernel with swap keeps the exact `memory.swap.max` = 0 check.
+    """
+    try:
+        host.stat("/proc/swaps")
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def guest_baseline(host, request):
-    """Guest init's namespaces (the driver must share them), map, UTS, SELinux."""
+    """Guest init's namespaces (the driver must share them), map, UTS, SELinux, swap."""
     require(os.geteuid() == TRUSTED_UID and sys.platform == "linux", "trusted Linux guest root required")
     require(host.read("/sys/fs/selinux/enforce", 2).strip() == b"1", "SELinux enforcing required")
     namespaces = {}
@@ -547,7 +575,8 @@ def guest_baseline(host, request):
     mount = m0_mount(host, m0, request)
     run_directory(request["run_id"], mount["dev"])
     return {"namespaces": namespaces, "m0": mount, "m0_label": label_or_error(host, m0),
-            "hostname": host.read("/proc/sys/kernel/hostname").decode().strip()}
+            "hostname": host.read("/proc/sys/kernel/hostname").decode().strip(),
+            "swap": swap_support(host)}
 
 
 def label_or_error(host, path):
@@ -688,8 +717,12 @@ def workload_params(run_id, role, version):
                        "seconds": WORKLOAD_SECONDS}, sort_keys=True, separators=(",", ":"))
 
 
-def run_args(pod, run_id, role, version):
-    """Exact `podman run` argv. Never privileged, never label=disable, no :z."""
+def run_args(pod, run_id, role, version, swap):
+    """Exact `podman run` argv. Never privileged, never label=disable, no :z.
+
+    `--memory-swap` only when the guest kernel has swap (`swap_support`):
+    without CONFIG_SWAP there is no swap to limit and no file to write.
+    """
     name, peer = container_name(run_id, role), container_name(run_id, "w0")
     args = global_args(pod) + [
         "run", "--interactive", "--name", name, "--rootfs", pod + "/rootfs",
@@ -697,8 +730,9 @@ def run_args(pod, run_id, role, version):
         "--passwd=false", "--cgroupns=private", "--cap-drop=all"]
     args += ["--cap-add=" + cap for cap in CAPS]
     args += ["--security-opt=no-new-privileges", "--security-opt=seccomp=" + RUNTIME["seccomp"],
-             "--security-opt=label=level:" + LEVEL, "--memory=%d" % MEMORY,
-             "--memory-swap=%d" % MEMORY, "--pids-limit=%d" % PIDS,
+             "--security-opt=label=level:" + LEVEL, "--memory=%d" % MEMORY]
+    args += ["--memory-swap=%d" % MEMORY] if swap else []
+    args += ["--pids-limit=%d" % PIDS,
              "--mount=type=bind,source=%s/m0,destination=/hfs/m0,bind-propagation=rprivate"
              % os.path.dirname(pod),
              "--log-driver=k8s-file", "--log-opt=path=%s/%s.log" % (pod, name),
@@ -776,10 +810,22 @@ def wait_until(workloads, predicate, deadline, what):
         pump(workloads, min(remaining, 0.2))
 
 
-def cgroup_limits(host, relative):
-    """Nearest limiting value of each control on the container's cgroup path."""
+def cgroup_limits(host, relative, swap):
+    """Nearest limiting value of each control on the container's cgroup path.
+
+    On a guest without swap, memory.swap.max must be absent from the
+    container's own cgroup: it is recorded as "absent", or read like the rest
+    if it is there (and then fails the check). With swap, a missing file still
+    raises, so T7 fails as before.
+    """
     limits = {}
     for control in ("memory.max", "memory.swap.max", "pids.max"):
+        if control == "memory.swap.max" and not swap:
+            try:
+                host.stat("/sys/fs/cgroup" + relative.rstrip("/") + "/" + control)
+            except FileNotFoundError:
+                limits[control] = {"value": "absent", "cgroup": relative}
+                continue
         path = relative
         while True:
             value = host.read("/sys/fs/cgroup" + path.rstrip("/") + "/" + control, 64).decode().strip()
@@ -790,7 +836,7 @@ def cgroup_limits(host, relative):
     return limits
 
 
-def observe(host, pod, name, env):
+def observe(host, pod, name, env, swap):
     """Outside view of a running container's init process, from guest root."""
     code, out, err = host.run(global_args(pod) + ["inspect", "--format", "{{.State.Pid}}", name],
                               30, env)
@@ -810,20 +856,20 @@ def observe(host, pod, name, env):
                                                          "CapPrm", "CapBnd", "CapAmb",
                                                          "NoNewPrivs", "Seccomp")},
             "selinux": host.read(proc + "attr/current").decode().rstrip("\0\n"),
-            "cgroup": cgroup[3:], "limits": cgroup_limits(host, cgroup[3:])}
+            "cgroup": cgroup[3:], "limits": cgroup_limits(host, cgroup[3:], swap)}
 
 
-def start_and_observe(host, pod, run_id, role, version, env, workloads, deadline):
-    item = Workload(host, role, run_args(pod, run_id, role, version), env)
+def start_and_observe(host, pod, run_id, role, version, swap, env, workloads, deadline):
+    item = Workload(host, role, run_args(pod, run_id, role, version, swap), env)
     workloads.append(item)
     wait_until(workloads, lambda: item.has("ready") or item.finished(), deadline, role + " ready")
     require(item.has("ready"), role + " exited before ready")
-    outside = observe(host, pod, container_name(run_id, role), env)
+    outside = observe(host, pod, container_name(run_id, role), env, swap)
     item.release()
     return item, outside
 
 
-def run_containers(host, request, pod, version):
+def run_containers(host, request, pod, version, swap):
     """w0, then w1 joined to it; every partial result is kept for evidence."""
     env, workloads, outside = podman_env(pod), [], {}
     deadline = time.monotonic() + RUN_SECONDS
@@ -831,7 +877,7 @@ def run_containers(host, request, pod, version):
     try:
         for role in ("w0", "w1"):
             outside[role] = start_and_observe(host, pod, request["run_id"], role, version,
-                                              env, workloads, deadline)[1]
+                                              swap, env, workloads, deadline)[1]
         wait_until(workloads, lambda: all(item.finished() for item in workloads),
                    deadline, "both workloads to exit")
     except (Refused, OSError, ValueError, subprocess.SubprocessError) as failure:
@@ -915,7 +961,8 @@ def check_environment(role, run_id, baseline, outside, ident):
             mounts[0]["source"] != baseline["m0"]["tag"] or
             ident.get("mount_dev") != baseline["m0"]["dev"]):
         failures.append(role + ": /hfs/m0 is not exactly one bind of the guest m0 9p mount")
-    wanted = {"memory.max": str(MEMORY), "memory.swap.max": "0", "pids.max": str(PIDS)}
+    wanted = {"memory.max": str(MEMORY), "memory.swap.max": "0" if baseline["swap"] else "absent",
+              "pids.max": str(PIDS)}
     for control, value in wanted.items():
         if outside["limits"][control]["value"] != value:
             failures.append(role + ": " + control + " is " + outside["limits"][control]["value"])
@@ -1080,7 +1127,7 @@ def run(host, request_raw):
     mark = audit_mark(host)  # Before any write: no audit log refuses cleanly.
     prepare_podman(pod)  # Exclusive: a second run in this pod directory refuses.
     persist(pod, "request.json", request_raw)
-    workloads, outside, error = run_containers(host, request, pod, w["VERSION"])
+    workloads, outside, error = run_containers(host, request, pod, w["VERSION"], baseline["swap"])
     audit = audit_delta(host, mark)
     after = {"enforcing": host.read("/sys/fs/selinux/enforce", 2).strip() == b"1",
              "rootfs": verify_tree(host, pod + "/rootfs", manifest)}
@@ -1107,6 +1154,115 @@ def run(host, request_raw):
     return verdict
 
 
+# --- preflight and SELinux queries (task 025, opt-in) ----------------------------
+
+PREFLIGHT_MARKER = "hfs-preflight-ok"
+PREFLIGHT_SECONDS = 120
+SELINUX_LIMIT = 64  # Rule lines kept.
+GENFSCON = re.compile(r"\s*genfscon\s+9p\s+/\s+[^:\s]+:[^:\s]+:([A-Za-z0-9_]+):")
+
+
+def preflight_args(pre, run_id, swap):
+    """T7's w0 argv (run_args) without the m0 bind and stdin barrier, running a no-op.
+
+    `swap` is the guest's own fact (swap_support), as T7 decides it (425).
+    """
+    args = run_args(pre, run_id, "w0", "preflight", swap)
+    args = args[:args.index(PYTHON)]
+    args = [a for a in args if a != "--interactive" and not a.startswith("--mount=type=bind")]
+    args[args.index("--name") + 1] = container_name(run_id, "preflight")
+    return args + [PYTHON, "-I", "-B", "-S", "-c", "print(%r)" % PREFLIGHT_MARKER]
+
+
+def preflight(host, request_raw):
+    request = parse_request(request_raw)
+    require(os.geteuid() == TRUSTED_UID, "trusted guest root required")
+    run_id = request["run_id"]
+    run = run_directory(run_id)
+    runtime = check_runtime(host, request)
+    built = run + "/pod/rootfs"
+    manifest = check_rootfs(host, request, run + "/pod")  # Read-only: T7's own tree.
+    pre, failures = run + "/pod-preflight", []
+    os.mkdir(pre, 0o700)  # Exclusive: one preflight per run directory.
+    os.mkdir(pre + "/rootfs", 0o755)
+
+    def from_built(entry):
+        with open(built + entry["path"], "rb") as stream:
+            return stream.read()
+    for entry in manifest["entries"]:
+        materialise(host, pre + "/rootfs", entry, from_built)
+    before = verify_tree(host, pre + "/rootfs", manifest)
+    require(before == {"changed": [], "extras": []}, "preflight rootfs copy differs: " + json.dumps(before))
+    prepare_podman(pre)
+    env, name = podman_env(pre), container_name(run_id, "preflight")
+    swap = swap_support(host)
+    mark = audit_mark(host)
+    code, out, err = host.run(preflight_args(pre, run_id, swap), PREFLIGHT_SECONDS, env)
+    audit = audit_delta(host, mark)
+    after = verify_tree(host, pre + "/rootfs", manifest)
+    removed, rm_err = host.run(global_args(pre) + ["rm", "--ignore", name], 60, env)[0::2]
+    if code != 0:
+        failures.append("podman run exited %d" % code)
+    if out != PREFLIGHT_MARKER.encode() + b"\n":
+        failures.append("no-op output differs")
+    if audit is None:
+        failures.append("audit log rotated or overflowed: AVCs unknown")
+    elif audit:
+        failures.append("AVC denial during the no-op container")
+    if after != {"changed": [], "extras": []}:
+        failures.append("rootfs changed by the runtime: " + json.dumps(after)[:512])
+    if removed != 0:
+        failures.append("podman rm failed: " + err_text(rm_err))
+    result = {"version": VERSION, "action": "preflight", "run_id": run_id,
+              "preflight_pass": not failures, "failures": failures, "runtime": runtime, "swap": swap,
+              "podman": {"returncode": code, "stdout_tail": err_text(out), "stderr_tail": err_text(err)},
+              "audit_avc": audit, "after": after, "container_removed": removed == 0,
+              "t7_pod_touched": False, "acceptance": False, "publication": None}
+    persist(pre, "preflight.json", result)
+    return result
+
+
+def err_text(raw):
+    return raw[-512:].decode("utf-8", "replace")
+
+
+def selinux_query(host):
+    """Read-only policy queries; a missing tool is recorded, never installed."""
+    result = {"version": VERSION, "action": "selinux", "genfscon_9p": None, "genfscon_9p_type": None,
+              "rules": [], "booleans": {}, "unavailable": [], "policy_changed": False}
+
+    def ask(argv):
+        try:
+            code, out, err = host.run(argv, 30)
+        except OSError:
+            result["unavailable"].append(argv[0])
+            return None
+        if code != 0:
+            result["unavailable"].append(argv[0] + " exited %d: %s" % (code, err_text(err)[:128]))
+            return None
+        return out.decode("utf-8", "replace")
+
+    out = ask(["seinfo", "--genfscon=9p"])
+    for line in (out or "").splitlines():
+        found = GENFSCON.match(line)
+        if found:
+            result["genfscon_9p"], result["genfscon_9p_type"] = line.strip(), found.group(1)
+    kind = result["genfscon_9p_type"]
+    if kind:
+        rules = ask(["sesearch", "-A", "-s", "container_t", "-t", kind, "-c", "file", "-c", "dir"])
+        result["rules"] = [line.strip() for line in (rules or "").splitlines() if line.strip()][:SELINUX_LIMIT]
+        boolean = ask(["getsebool", "virt_use_nfs"])
+        if boolean and "-->" in boolean:
+            result["booleans"]["virt_use_nfs"] = boolean.split("-->", 1)[1].strip()
+        found = rules is not None
+    else:
+        found = False
+        if out is not None:
+            result["unavailable"].append("genfscon 9p not parsed")
+    result["verdict"] = ("unavailable" if not found else "rules-found" if result["rules"] else "no-rules")
+    return result
+
+
 def manifest_report(host):
     manifest = compute_manifest(host)
     return {"version": VERSION, "action": "manifest",
@@ -1122,6 +1278,9 @@ def parse_args(argv):
     built.add_argument("--expect-manifest-sha256", required=True)
     ran = commands.add_parser("run", help="run the T7 pod fixture from a request file")
     ran.add_argument("--request", required=True)
+    checked = commands.add_parser("preflight", help="opt-in: runtime pins and one no-op container, no m0")
+    checked.add_argument("--request", required=True)
+    commands.add_parser("selinux", help="read-only: 9p genfscon type and container_t rules")
     return parser.parse_args(argv)
 
 
@@ -1132,6 +1291,12 @@ def main(argv=None, host=None):
             result = manifest_report(host)
         elif args.command == "build":
             result = build(host, args.run_id, args.expect_manifest_sha256)
+        elif args.command == "selinux":
+            result = selinux_query(host)
+        elif args.command == "preflight":
+            require(os.path.isabs(args.request), "absolute request path required")
+            with open(args.request, "rb") as stream:
+                result = preflight(host, stream.read(16385))
         else:
             require(os.path.isabs(args.request), "absolute request path required")
             with open(args.request, "rb") as stream:
@@ -1142,7 +1307,7 @@ def main(argv=None, host=None):
               end="")
         return 2
     print(canonical(result).decode(), end="")
-    return 0 if result.get("t7_pass", True) else 1
+    return 0 if result.get("t7_pass", True) and result.get("preflight_pass", True) else 1
 
 
 if __name__ == "__main__":
