@@ -462,10 +462,9 @@ func (p *Provider) reserveUUID(tx *bolt.Tx, namespace string) (fsapi.UUID, error
 // PENDING entry with a plan in the latest committed state, and applies the full predicate to
 // their stored bytes in tx.
 func (p *Provider) checkPendingStage(tx *bolt.Tx, scope guestbridge.Context, except fsapi.UUID) error {
-	return p.forEachPendingCandidate(tx, func(e entry) error {
-		if e.Binding.Context == scope && e.Binding.Operation != except && e.Status == "PENDING" && e.Plan != nil && len(e.BridgeState) > 0 {
-			return fsapi.WouldBlock
-		}
-		return nil
-	})
+	_, held, err := p.pendingHolder(tx, scope, except)
+	if err == nil && held {
+		err = fsapi.WouldBlock
+	}
+	return err
 }

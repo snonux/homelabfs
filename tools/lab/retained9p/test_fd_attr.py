@@ -609,7 +609,8 @@ class FdAttrRetentionTests(unittest.TestCase):
     def test_release_unlinks_peer_renamed_before_the_leaf_rmdir(self):
         events = self.release(self.run_case())
         invoked = [(event["operation"], event["args"].get("name")) for event in events
-                   if event["event"] == "invoke" and event["operation"] != "open-leaf"]
+                   # R34-1: the inventory's recorded stat/fstat/listdir are not removals.
+                   if event["event"] == "invoke" and event["operation"].endswith(("released-payload", "released-leaf"))]
         self.assertEqual(invoked, [("unlink-released-payload", "renamed"), ("unlink-released-payload", "linked"),
                                    ("unlink-released-payload", "peer-renamed"),
                                    ("rmdir-released-leaf", "zq3-test-metadata")])

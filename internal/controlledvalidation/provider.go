@@ -84,6 +84,8 @@ type Provider struct {
 	// nil is time.Now. Tests set it to step through the per-class rate limit
 	// and to pin ages.
 	now func() time.Time
+	// holds is the latest Reserve hold for OBSERVE (reserve_hold.go).
+	holds reserveHolds
 }
 
 // entry retains original bytes and exact recovery plan before any service effect.

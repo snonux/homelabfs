@@ -112,6 +112,12 @@ REQUEST_LIMIT = 16384
 REPLY_LIMIT = 65536
 PAYLOAD = 4 << 20
 DENIED = {errno.EACCES, errno.EPERM, errno.EOPNOTSUPP}
+# R34-1 (task 225): token-free fields a failed release adds to main's failure
+# event: the syscall, its path role (payload, leaf, record or run-directory;
+# never a name or token), whether the retention record was already consumed
+# and the payload's list position. A release never retries: an EAGAIN (or any
+# errno) ends it at once, as a finding, never hidden by a retry.
+RELEASE_TAGS = ("syscall", "role", "record_consumed", "payload_index")
 # Exact entries each successful case leaves; directories are removed after files.
 PAYLOAD_FILES = {
     "credentials": ["setgid/created", "group", "group-tail", "sticky/owned"],
@@ -690,12 +696,21 @@ class Retention:
                     info.st_dev not in domains, "root-private local run directory required")
             yield fd
 
-    def inventory(self, fd):
-        """Exact payload identity: names, types, inode, owner, mode, size, links."""
+    def inventory(self, fd, step=None):
+        """Exact payload identity: names, types, inode, owner, mode, size, links.
+
+        R34-1 (r35 pre-mortem PM-1): on a release, step(syscall, role, index)
+        names each syscall before it runs and each is a recorded Probe.call
+        (invoke/reply), so a failed stat is told apart from a failed unlink
+        without stdout.log. retain() passes no step and keeps plain calls."""
+        call = (lambda operation, function, **args: function()) if step is None else self.probe.call
+        step = step or (lambda *named: None)
         case = self.request["case"]
         entries = []
-        for name in PAYLOAD_DIRS.get(case, []) + payload_files(self.request):
-            seen = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        for index, name in enumerate(PAYLOAD_DIRS.get(case, []) + payload_files(self.request)):
+            step("stat", "payload", index)
+            seen = call("stat-retained-payload",
+                        lambda n=name: os.stat(n, dir_fd=fd, follow_symlinks=False), name=name)
             regular = stat.S_ISREG(seen.st_mode)
             checked(regular or stat.S_ISDIR(seen.st_mode), "payload entry type")
             entries.append({"name": name, "type": "file" if regular else "dir",
@@ -703,12 +718,18 @@ class Retention:
                             "mode": stat.S_IMODE(seen.st_mode),
                             "size": seen.st_size if regular else None,
                             "nlink": seen.st_nlink if regular else None})
-        return {"leaf": self.probe.leaf_name(), "leaf_ino": os.fstat(fd).st_ino,
-                "listing": sorted(os.listdir(fd)), "entries": entries}
+        step("fstat", "leaf", None)
+        leaf_ino = call("fstat-retained-leaf", lambda: os.fstat(fd)).st_ino
+        step("listdir", "leaf", None)
+        listing = call("listdir-retained-leaf", lambda: os.listdir(fd))
+        return {"leaf": self.probe.leaf_name(), "leaf_ino": leaf_ino,
+                "listing": sorted(listing), "entries": entries}
 
-    def current_inventory(self):
+    def current_inventory(self, step=None):
+        if step:
+            step("open", "leaf", None)
         with self.probe.open_leaf() as fd:
-            return self.inventory(fd)
+            return self.inventory(fd, step)
 
     def write_record(self, record):
         with self.run_directory() as run:
@@ -748,8 +769,9 @@ class Retention:
         checked(len(raw) <= RECORD_LIMIT, "retention record bound")
         return json.loads(raw, object_pairs_hook=unique)
 
-    def authenticate(self, record):
+    def authenticate(self, record, step=lambda *named: None):
         request = self.request
+        step("authenticate", "record", None)
         checked(record.get("version") == RECORD_VERSION and
                 all(record.get(key) == request[key] for key in
                     ["run_id", "case", "boot_id", "provider_nonce", "inventory_sha256"]),
@@ -759,29 +781,60 @@ class Retention:
                 "release token refused")
         # The inventory covers names, types, inodes, owners, modes, sizes and
         # links, not file contents; the error must not claim more than that.
-        current = self.current_inventory()
+        current = self.current_inventory(step)
+        step("compare", "record", None)
         checked(current == record.get("inventory") and
                 hashlib.sha256(canonical(current)).hexdigest() == request["inventory_sha256"],
                 "retained payload inventory changed (names/inodes/owners/modes/sizes/links; "
                 "contents not hashed)")
 
     def release(self):
-        """One-shot release after authentication; any refusal preserves all."""
+        """One-shot release after authentication; any refusal preserves all.
+
+        R34-1: each step is named before it runs, so a failure carries its
+        syscall, path role and whether the record was consumed (RELEASE_TAGS,
+        in main's failure event, projected token-free into the release's
+        transport.json). Nothing is retried."""
+        self.consumed, self.step = False, None
+        try:
+            self.release_steps()
+        except BaseException as failure:
+            if self.step is not None and not hasattr(failure, "release"):
+                syscall, role, index = self.step
+                failure.release = {"syscall": syscall, "role": role,
+                                   "record_consumed": self.consumed, "payload_index": index}
+            raise
+
+    def name_step(self, syscall, role, index=None):
+        self.step = (syscall, role, index)
+
+    def release_steps(self):
         case, p = self.request["case"], self.probe
+        self.name_step("open", "run-directory")
         with self.run_directory() as run:
-            self.authenticate(self.read_record(run))
+            self.name_step("read", "record")
+            record = self.read_record(run)
+            self.authenticate(record, step=self.name_step)
             # Consume before deleting: a replay finds no record and refuses.
             # If an unlink below then fails, part of the payload remains with
             # the record already consumed; that state needs root's manual
             # inspection against released-CASE.json, never a second release.
+            self.name_step("rename", "record")
             os.rename(self.record_name(), self.record_name("released-"),
                       src_dir_fd=run, dst_dir_fd=run)
+            self.consumed = True
+            self.name_step("fsync", "run-directory")
             os.fsync(run)
+        self.name_step("open", "leaf")
         with p.open_leaf() as fd:
-            for name in payload_files(self.request):
+            files = payload_files(self.request)
+            for index, name in enumerate(files):
+                self.name_step("unlink", "payload", index)
                 p.call("unlink-released-payload", lambda n=name: os.unlink(n, dir_fd=fd), name=name)
-            for name in PAYLOAD_DIRS.get(case, []):
+            for index, name in enumerate(PAYLOAD_DIRS.get(case, []), len(files)):
+                self.name_step("rmdir", "payload", index)
                 p.call("rmdir-released-payload", lambda n=name: os.rmdir(n, dir_fd=fd), name=name)
+        self.name_step("rmdir", "leaf")
         p.call("rmdir-released-leaf", lambda: os.rmdir(p.leaf_name(), dir_fd=p.roots[0]),
                name=p.leaf_name())
         emit("payload-released", leaf=p.leaf_name(), journal_preserved=True,
@@ -1312,8 +1365,12 @@ def main():
             p = run_case(request, roots, started)
         success = True
     except BaseException as failure:
+        # wall_ns (R34-1): the failure instant on the guest's CLOCK_REALTIME,
+        # to line up with the host's recall history and OBSERVE Holds.LastMs.
+        tags = getattr(failure, "release", None)
         emit("failure", error=type(failure).__name__, detail=str(failure)[:1024],
-             errno=getattr(failure, "errno", None))
+             errno=getattr(failure, "errno", None), wall_ns=time.time_ns(),
+             **{name: tags[name] for name in RELEASE_TAGS} if isinstance(tags, dict) else {})
     finally:
         signal.alarm(0)
         close_errors = close_roots(roots)

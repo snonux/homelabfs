@@ -52,6 +52,12 @@ did not run. T5 `mapped-pressure` stays deferred.
   `failure: BlockingIOError [Errno 11] Resource temporarily unavailable:
   'sync'` at +28.3 s, and the terminal event at +32.2 s. `etimedout` was
   false. No guest kernel line came near the failure.
+  The orchestrator read the token-free fields of the private
+  `evidence/t2-release-transport.json` on 2026-12-14 (task 225):
+  - `stdout_events` 12;
+  - `outcome` exited, `returncode` 1;
+  - `guest_seconds_first_to_last_event` 32.19;
+  - `last_progress.event` `terminal`, `syscall_success` false.
 - **T2's case itself passed:** `next` took 124.1 s with `syscall_success`
   true (admission 7.9 s, no deadline, no `ETIMEDOUT`). The transport
   exited 0, and the correlator accepted the case (`3e6a0657…`). So r34 is

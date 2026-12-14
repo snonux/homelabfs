@@ -27,7 +27,18 @@ follows once R20-R22 are reassessed.
   passed. r31 and r33 stopped at T2 on harness transport and probe defects.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
   move it: T2's case passed and was correlated, but its release failed with
-  a guest `EAGAIN` (R34-1, provisionally a product defect).
+  a guest `EAGAIN` (R34-1). R34-1 is **not fixed and its cause is
+  unproven**. The failing call was the release's payload `stat`, before
+  the retention record was consumed (r34 `stdout_events` 12). The leading
+  candidates are the kernel's silent `-EAGAIN` exits (PM-1). Task 225
+  ([note](docs/lab/R34-1-release-eagain.md)) added diagnostics:
+  - an OBSERVE count of daemon `Reserve` `WouldBlock` holds;
+  - token-free release failure evidence (syscall, role, `wall_ns`) in
+    `transport.json`.
+
+  It also made any release `EAGAIN` stop the run as a finding, with no
+  retry. The kernel log line for each silent exit is an r35 obligation
+  and needs a guest kernel rebuild.
   The first standalone 025 rehearsal on stock Rocky ([record](docs/lab/results/20261214-zq3-rehearsal/README.md), 2026-12-14) passed dispatch, the T8-form lock line and the `rocky` hold. The pod, snapshot and phase-probe legs wait for the next fill's staging. Rocky labels 9p `nfs_t`, and `container_t` may use it via `virt_use_nfs` (on), so PM-3 is probably not a T7 blocker (525).
   From the next fill a run of the same candidate can resume after the cases
   an earlier run released instead of restarting at T1 (z15); the high-water
