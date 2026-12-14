@@ -33,10 +33,13 @@ follows once R20-R22 are reassessed.
   mark counts a test once it has passed and been released in any run of the
   chain, and the record names that run.
 - Task 925 (2026-12-14, PM-7): a test pins T10's precondition after T9's
-  block. A view lease m0 released before the lost reply leaves `Leases` and
-  `Reservations` at 0 and RESTART fences as expected. A lease m0 still held
-  when it blocked stays at 1, and then T10 and T11 are unrun by the
-  [run rule](docs/lab/zq3-run-plan.md). Test only, so the candidate is not rebuilt.
+  block. A blocked guest still sends VIEW_RELEASE and VIEW_RETIRE, so a view
+  lease m0 releases before or after the block (as the T10 quiesce does)
+  leaves `Leases` and `Reservations` at 0, and RESTART fences as expected.
+  A lease the guest never releases stays at 1; then T10 and T11 are unrun
+  and the stop is a new finding under the
+  [run rule](docs/lab/zq3-run-plan.md). Test and docs only, so the
+  candidate is not rebuilt.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
