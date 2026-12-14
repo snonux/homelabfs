@@ -422,8 +422,15 @@ func (o GuestObserver) stagePinnedInputs() (string, error) {
 // execProbe runs the probe over the pinned ssh descriptor within its own
 // ten-second bound and returns its bounded stdout. Only the stderr tail is
 // kept, for the failure's excerpt.
+//
+// Keepalive (task 825, r35 pre-mortem PM-8, the R33-1 class): OpenSSH
+// survives a server silence shorter than ServerAliveInterval *
+// ServerAliveCountMax and declares the server lost at interval * (count + 1).
+// 5 s x 2 survives any pause under the 10 s bound (the old 2 s x 2 dropped a
+// 4 to 6 s pause as SSH and spent the retry's budget); a probe that pauses
+// longer ends at the bound as TIMEOUT, before the keepalive's 15 s.
 func (o GuestObserver) execProbe(ctx context.Context, ssh *os.File, stage, phaseArgument string) ([]byte, error) {
-	args := []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=2", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
+	args := []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=5", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
 	args = append(args, "--", "root@"+o.Host, "python3 -I -c '"+strings.ReplaceAll(installedProbe, "'", "'\\''")+"'"+phaseArgument)
 	bounded, cancel := context.WithTimeout(ctx, phaseProbeTimeout)
 	defer cancel()
