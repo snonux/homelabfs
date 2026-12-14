@@ -28,6 +28,10 @@ follows once R20-R22 are reassessed.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
   move it: T2's case passed and was correlated, but its release failed with
   a guest `EAGAIN` (R34-1, provisionally a product defect).
+  From the next fill a run of the same candidate can resume after the cases
+  an earlier run released instead of restarting at T1 (z15); the high-water
+  mark counts a test once it has passed and been released in any run of the
+  chain, and the record names that run.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
@@ -50,6 +54,7 @@ the daemon. The wiring and lab parts (W1–W4) wait for the zq3 gate.
 - SN06 (2026-12-13, sim only): F03 runs in simtest (`coordfault.go`, `trace_f03_test.go`): etcd-only then replication-only partition at A, B and C on 8 seeds × 3 rotations plus the three-primary world, with the four negatives refuted; F05 is simulated by EM21.
 - SN11 (2026-12-13, sim only): `simtest/trace_s02_test.go` runs S02 over 8 seeds (coord `RestoreRevision` hook, RC17 rollback, floor/authz/namespace refusals, L2 `registry-rollback`, G2 recovery, refuted mutant). The reissue-at-or-above-the-floor gap is closed by v15 (next line); authz still does not bind DATA records to the authority.
 - v15 (2026-12-13, pure code + sim, pre-zq3): retirement at kind 19 closes the S02 gap. A node installing a kind 19 writes `retired.hfsr` for each volume of the superseded authority (`promise.Store.Retire`, Takeover.md P1d) and then refuses every authority and promise of that generation over those volumes at any epoch; other closures on the node are untouched. `TestS02ReissueAtOrAboveFloorRefused` passes below, at and above the floor on 8 seeds. Calling `Retire` from the node wiring is W2.
+- z15 (2026-12-14, lab tooling, Direction item 2): a zq3 run of the same candidate can resume after the T1-T4 cases an earlier run released: the batch plan's optional `resumed` list pins each case's releasing run (its `plan.json` and `state.json`); the controller refuses a non-prefix, another candidate/installed manifest/probe, or a case not `released` there, dispatches only the remaining cases (none, then straight to T6-T11), and state, `check` and the T9/T11 records say which run released each case; every per-case check, stop rule and the reviewed-fill rule are unchanged ([procedure](docs/lab/zq3-run-plan.md#phase-10-gate-matrix-b-inside-the-window)). Local tests only; the next fill re-pins `controller.py`, `correlate.py` and `fill_plan.py`.
 - y15 (2026-12-13, lab tooling, R33-1): the retained9p controller's guest and jump SSH keepalive is now 10 s × 6 (a pause under 60 s survives, loss declared by about 70 s, inside every dispatch bound) instead of 3 s × 1, and every dispatch writes a token-free `transport.json` (exit status and signal, last stderr line, dispatch-to-end and silent seconds, the last stdout event's allowlisted fields) so an uncertain dispatch is diagnosable without reading `stdout.log`; lost transport stays uncertain and is never replayed. Local tests only; the next fill re-pins `controller.py`.
 
 **Replication split (2026-12-12):** tasks 4r3, 5r3 and 7r3 were split into

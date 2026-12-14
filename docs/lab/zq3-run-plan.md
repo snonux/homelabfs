@@ -860,6 +860,72 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 
 Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while it is deferred, q64).
 
+**Resuming from the last released test (z15, Direction item 2).** A later
+run of the **same candidate** need not repeat the T1-T4 cases that an
+earlier run already correlated and released. Its batch template declares
+them in an optional `resumed` list, one entry per credited case:
+`{"case", "run_id", "plan": {"path", "sha256"}, "state": {"path",
+"sha256"}}`, where `run_id` is the run that **released** that case and
+`plan`/`state` pin that run's own `plan.json` and final `state.json` from
+its archived controller directory. The template then holds only the
+remaining requests. If every planned case is resumed it holds no request
+and a `session` object instead: the request identity fields without
+`version`, `case` and `seconds` (`run_id`, `boot_id`, `provider_nonce`,
+`manifest_sha256`, `mounts`, plus `fd_attr` when the plan has it), filled
+in Phase 8 by `fill_plan.py batch` like a request. `controller.py check`,
+`probe` and every reopen refuse unless:
+
+- the resumed cases are a leading prefix of the planned cases (T1, or T1
+  and T2, ...), each once; a deferred case is never planned, so it cannot
+  be resumed, and no case in the middle can be skipped;
+- the pinned plan is a valid batch plan of the named run, which is an
+  earlier run (not this run's ID), and has the same
+  `candidate_manifest_sha256`, `installed_manifest_sha256`, `probe_sha256`
+  and `fd_attr` as this plan. The installed manifest has no boot ID in it
+  (`rocky_kernel.py build_admission`), so the same installed kernel and
+  modules give the same digest; if it differs, nothing can be resumed and
+  the run starts at T1;
+- that plan dispatched the case itself (a case the named run had resumed
+  must name the run that released it, so chains of resumed runs stay
+  exact), and the pinned state belongs to that plan and shows the case
+  `released` with its correlation digest and a successful release
+  terminal. A case that failed, stayed `dispatching-uncertain` or
+  `release-dispatching-uncertain`, or never ran is not released and
+  cannot be credited. The earlier run may have ended in an error after
+  the credited case (zq3-r31 and r33 released T1, then T2 failed).
+
+The earlier plan and state are staged into the new run's `inputs/` as
+`resumed-CASE-plan.json` and `resumed-CASE-state.json` and checked again
+on every reopen. `probe` dispatches the first remaining case, or nothing
+when every planned case is resumed (`syscall_batch_success` is then true at
+once, so the T9-T11 steps and the T9 ARM may follow). `check`, `status`,
+the run state and the `correlate.py` T9/T11 and command outputs repeat
+which run released each case (`resumed`); the state adds each credited
+case's earlier correlation and release stdout digests.
+`zq3_acceptance_complete` stays false as before. A plan without `resumed`
+keeps its bytes, digest, state and outputs exactly as before.
+
+What resume does **not** change: a resumed run is a new run with a new run
+ID, fresh facts, its own reviewed fill (rule unchanged; Direction item 2's
+delta review only shortens it), its own VM window and every AGENTS.md
+hard rule. Every case it dispatches gets every
+per-case check (retained terminal, host correlation, bound release), and
+every stop condition and failure block applies as written. T6, T7, T9-T11
+and T8 are not controller cases and are never credited: they run in the
+resumed run, in order, after its last planned release. The run record
+lists each test with the run that passed and released it, and states the
+high-water mark across the chain.
+
+Sheet changes for a resuming fill (the fill's own Phase 0 and Phase 10;
+no [sheet pass](Run-sheet-passes.md) changes): copy the earlier runs'
+`plan.json` and `state.json` into the fill as reviewed facts and pin their
+digests in the template; the T-table starts at the first remaining case
+(its `probe` replaces the T1 `probe` line) and the expected-sequence table
+loses the OBSERVE pairs of the resumed cases (two per case, so the T9
+pre-arm is L+2 plus twice the number of dispatched cases); with every
+planned case resumed, `probe` comes right before T6, and T4's "release
+completes the batch" applies to the earlier run.
+
 T6 result (9r4, zq3-r28 R28-2): the next sheet copies the lines and the result
 table from [Guest-lock-probe](Guest-lock-probe.md#run-sheet-lines-9r4), for T6
 and for T8's refusal probe. Each line claims new files, saves the probe's own
