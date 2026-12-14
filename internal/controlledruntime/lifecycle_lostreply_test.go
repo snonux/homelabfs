@@ -179,6 +179,107 @@ func checkRestartBeforeReplay(t *testing.T, binary string) {
 	checkFencedExit(t, run)
 }
 
+// TestLifecycleT10PreconditionAfterBlockedLostReply pins the zq3 T10 RESTART
+// precondition after T9 (task 925, r35 pre-mortem PM-7). correlate.py's
+// `command --operation restart` issues RESTART only on a post-quiesce OBSERVE
+// whose view-controller ledger shows Leases 0, Reservations 0, no Recall and
+// Matches true (`quiesced`). T9 blocks m0 on purpose after its lost reply; a
+// blocked guest session sends no VIEW_RELEASE or VIEW_RETIRE (patch 0003
+// hfs_session_poll_halt; only DRAIN_WRITE and GAP_RESOLVE are exempt, dh4), so
+// here "blocked" means session 0 sends nothing after the lost FETCH.
+//
+//   - A lease m0 released and retired before the lost reply leaves no row:
+//     the counts reach 0 with m0 blocked, and the RESTART that then follows
+//     is FENCED, the sheet's expected T10 outcome, because the blocked guest
+//     never re-reads the dropped response.
+//   - A lease m0 still held when it blocked stays in the ledger: no host path
+//     removes it (a participant fence needs no active lease; fenced
+//     retirement is a host API only, fh4), so Leases stays 1 and the run rule
+//     in docs/lab/zq3-run-plan.md applies (no RESTART, T10 and T11 unrun).
+func TestLifecycleT10PreconditionAfterBlockedLostReply(t *testing.T) {
+	binary := buildRestartChild(t)
+	t.Run("lease-released-before-block-reaches-zero", func(t *testing.T) {
+		run := startLifecycleRun(t, binary, nil)
+		root := lostReplyRoot(t, run)
+		lease, id := blockedPeerLease(t, run, root)
+		run.d.releaseAndRetireFamily(run.signed.Authorization.Enrollment.TicketFamilies[0], lease, id)
+		lost := blockAfterLostReply(t, run)
+		counts := checkT10Ledger(t, run.observe(4))
+		if counts.Leases != 0 || counts.Reservations != 0 || counts.Recall || !counts.Matches {
+			t.Fatalf("T10 precondition not reached with a blocked m0: %+v", counts)
+		}
+		_, restarted := run.command(LifecycleRestart, 5, run.ready.Runtime, run.ready.Cut, 1)
+		if restarted.Status != lifecycleFenced || restarted.Step != "suspend" {
+			t.Fatalf("RESTART after a blocked lost reply: %+v", restarted)
+		}
+		if e := restarted.Evidence; e == nil || e.LostReply == nil || *e.LostReply.Exposure.Claim != lost.call.Claim {
+			t.Fatalf("fenced RESTART lost the fired record: %+v", restarted.Evidence)
+		}
+		checkFencedExit(t, run)
+	})
+	t.Run("lease-held-at-block-stays-nonzero", func(t *testing.T) {
+		run := startLifecycleRun(t, binary, nil)
+		root := lostReplyRoot(t, run)
+		blockedPeerLease(t, run, root)
+		blockAfterLostReply(t, run)
+		first := checkT10Ledger(t, run.observe(4))
+		// The unblocked peer keeps working; that clears nothing of m0's.
+		if _, other := run.d.root(1); len(other) == 0 {
+			t.Fatal("peer traffic failed beside the blocked session")
+		}
+		second := checkT10Ledger(t, run.observe(5))
+		for _, counts := range []viewcontrol.LedgerEvidence{first, second} {
+			if counts.Leases != 1 || counts.Reservations != 0 || counts.Recall || !counts.Matches || counts.Fenced != 0 {
+				t.Fatalf("held lease of a blocked m0: %+v", counts)
+			}
+		}
+		run.cancel()
+		require(t, run.finish())
+	})
+}
+
+// blockedPeerLease takes one DOMAIN READ view lease for session 0 through
+// the runtime's own acquisition family, as a guest view refresh does.
+func blockedPeerLease(t *testing.T, run *lifecycleRun, root []guestbridge.Capability) (guestbridge.ViewLease, string) {
+	t.Helper()
+	family := run.signed.Authorization.Enrollment.TicketFamilies[0].Acquisition
+	ticket := guestbridge.Ticket{Anchor: family.Anchor, Nonce: family.Nonce, Number: 1, Credentials: run.r.credentials}
+	_, wire := run.d.exchange(0, "VIEW_ACQUIRE", map[string]any{"request": ticket, "domain": root[1], "access": guestbridge.ViewAccess{Kind: "DOMAIN"}, "mode": "READ", "target": nil}, nil)
+	var acquired struct {
+		ID    string
+		Lease guestbridge.ViewLease
+	}
+	require(t, json.Unmarshal(restartPayload(t, wire), &acquired))
+	if acquired.ID == "" {
+		t.Fatalf("VIEW_ACQUIRE granted no lease: %s", wire)
+	}
+	return acquired.Lease, acquired.ID
+}
+
+// blockAfterLostReply arms the one-shot on session 0 and loses one claimed
+// CALL reply; session 0 then sends nothing more, as T9's blocked m0.
+func blockAfterLostReply(t *testing.T, run *lifecycleRun) lostCall {
+	t.Helper()
+	if armed := run.arm(2, run.ready.Runtime, run.ready.Cut, 1, run.r.peers[0].scope.Session, lostReplyOperationCall); armed.Status != "ARMED" {
+		t.Fatalf("ARM: %+v", armed)
+	}
+	lost := run.d.loseCall(0, "ROOT", map[string]any{})
+	if e := run.observe(3); e.LostReply == nil || e.LostReply.Exposure.State != guestbridge.LostReplyFired {
+		t.Fatalf("fired evidence: %+v", e.LostReply)
+	}
+	return lost
+}
+
+// checkT10Ledger returns the controller ledger counts correlate.py's
+// `quiesced` reads from a post-quiesce OBSERVE.
+func checkT10Ledger(t *testing.T, e *lifecycleEvidence) viewcontrol.LedgerEvidence {
+	t.Helper()
+	if e.Controller.Ledger == nil {
+		t.Fatalf("OBSERVE without controller ledger: %+v", e.Controller)
+	}
+	return *e.Controller.Ledger
+}
+
 // lostReplyRoot resolves the actual ROOT/DOMAIN capabilities of session 0.
 func lostReplyRoot(t *testing.T, run *lifecycleRun) []guestbridge.Capability {
 	t.Helper()

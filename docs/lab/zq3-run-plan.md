@@ -1424,6 +1424,46 @@ directory, m0 still blocked), and T10 is still expected to FENCE because the
 blocked guest never re-reads the dropped response. Without the rebuild, run
 T9 unfiltered as above.
 
+**T10 precondition after T9's block (task 925, r35 pre-mortem PM-7).**
+T10 issues RESTART only when the post-quiesce OBSERVE shows view-controller
+`Leases` 0, `Reservations` 0, no `Recall` and `Matches` true
+(`correlate.py` `quiesced`). The blocked m0 sends no VIEW_RELEASE or
+VIEW_RETIRE (patch 0003 `hfs_session_poll_halt`; only DRAIN_WRITE and
+GAP_RESOLVE are exempt, dh4), so the T10 quiesce cannot release anything m0
+still held when T9 blocked it.
+`TestLifecycleT10PreconditionAfterBlockedLostReply`
+(`internal/controlledruntime/lifecycle_lostreply_test.go`) pins what the
+host does, with the real runtime, endpoint and C exporter fixture:
+
+- a lease m0 released and retired before the lost reply leaves no row: the
+  counts reach 0 with m0 blocked, and the RESTART is FENCED at `suspend`
+  (the expected T10 outcome);
+- a lease m0 still held when it blocked stays: `Leases` stays 1, also after
+  m1 traffic. No host path removes it: a participant fence needs no active
+  lease, and fenced retirement (fh4) is a host API only, not on HSC1.
+
+Which case T9 produces is not known from tests (the pre-mortem guesses the
+first: the block comes about 30 s after the dropped reply; r26's blocked m0
+held 1 lease and 4 tickets). Run rule when the counts are not 0:
+
+1. `correlate.py command --operation restart` refuses and writes nothing.
+   That is the stop: no RESTART, **T10 and T11 unrun**. Never run the
+   client's `--operation restart` by hand, repeat the quiesce, unmount m0,
+   reboot the guest or retire a session to get the counts to 0.
+2. Record the refused counts as printed and keep `$E/t10-post-quiesce.json`
+   (the OBSERVE that holds them) with the T9 records. Then run T8 (only if
+   its request `$E/lock-m1-t8.json` exists) and Phase 11 through its
+   guard-SIGTERM branch, as on any refused T10.
+3. Classify the stop as the known product/design limit PM-7, not a harness
+   or procedure defect and not a new finding. The high-water mark does not
+   move past the tests the run released before T10.
+4. T10 cannot be resumed on its own (z15): it needs T9's blocked m0 in the
+   same runtime, so a later run repeats T9 before T10.
+5. Making T10 runnable in that case needs a decision by Paul, not a run-time
+   workaround: for example a guest patch that lets a blocked session release
+   and retire its observation leases (a kernel rebuild), or a sheet change
+   that ends m0's session before T10.
+
 A step deadline ends the step as failed and uncertain; it is never
 recorded as an errno or a refusal. See the
 [probe tools](../../tools/lab/retained9p/README.md#guest-lifecycle-steps-zq3-g10-g11).
