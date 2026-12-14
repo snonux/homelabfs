@@ -32,6 +32,11 @@ follows once R20-R22 are reassessed.
   an earlier run released instead of restarting at T1 (z15); the high-water
   mark counts a test once it has passed and been released in any run of the
   chain, and the record names that run.
+  T7's pod fixture no longer dies on the test kernel's missing
+  `memory.swap.max` (425, PM-2): the kernel has no `CONFIG_SWAP` (checked
+  on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
+  `--memory-swap` and requires the file absent; with swap it still requires
+  `0`. The next fill re-pins `pod_fixture.py`.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 

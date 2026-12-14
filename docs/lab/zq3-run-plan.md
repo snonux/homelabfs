@@ -387,6 +387,40 @@ the run's baseline, the `== pod-runtime` section above:
   run crossed), T7 refuses at `check_runtime` (SHA256 or `runtime_nevra`
   differs); re-collect the facts and refill instead of editing the request.
 
+#### T7 swap limit on a kernel without swap (425, r35 pre-mortem PM-2)
+
+The test kernel is `allnoconfig` + `kernel.config` + `olddefconfig`, which
+leaves `CONFIG_SWAP` off. Linux 6.1 creates `/proc/swaps` and registers the
+cgroup v2 `memory.swap.*` files only under `CONFIG_SWAP`, so the guest has no
+`memory.swap.max`, and `pod_fixture.py` up to `7c1e545f…` (r34's pin) died
+in `observe` with `FileNotFoundError` before any T7 check ran. 425 resolved
+the fragment on the pinned v6.1.190 source (`CONFIG_SWAP`, `CONFIG_BPF_SYSCALL`
+and therefore `CONFIG_CGROUP_BPF` all unset) and booted that kernel in QEMU: a
+child cgroup with `+memory +pids` has no `memory.swap.*` files and
+`/proc/swaps` is absent. That build lacked the HomelabFS patches (they touch
+no swap or cgroup Kconfig).
+
+`pod_fixture.py` now decides from the guest itself and records it in the
+verdict's `baseline.swap`:
+
+- `/proc/swaps` absent (no `CONFIG_SWAP`, the candidate): `podman run` gets no
+  `--memory-swap`, and `memory.swap.max` must be **absent** from the
+  container's cgroup (`limits.memory.swap.max.value` = `"absent"`). Nothing in
+  that guest can swap. A file that is there anyway fails T7.
+- `/proc/swaps` present (any kernel with swap, even with no swap device
+  active): unchanged, `--memory-swap=268435456`, and `memory.swap.max` must
+  read `0`; a missing file still fails T7.
+
+`memory.max` and `pids.max` checks are unchanged. Read-only confirmation on a
+lab host, not needed for the change to be correct (both branches are tested):
+`grep -E '^(# )?CONFIG_(SWAP|BPF_SYSCALL|CGROUP_BPF)[ =]' <candidate package>/linux/config`
+on the workstation, or `test -e /proc/swaps` on Rocky booted into the test
+kernel. Still open, not covered by this change: whether crun and systemd
+accept the missing `CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF` (cgroup v2
+device rules use eBPF). If they do not, T7 fails at `podman run` with
+crun/systemd's error in `w0.stderr`, and the fix is a kernel change (a new
+candidate), not a fixture change.
+
 ### Phase 2: stage the candidate on f3 (A2)
 
 - Machine: f3. Actions: create `/var/tmp/hfs-validation-xz3/zq3-r1` root-owned
