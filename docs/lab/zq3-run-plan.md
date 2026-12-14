@@ -268,7 +268,8 @@ after zq3-r34, every run rehearses the dispatch path against the
 **running, stock Rocky** before the window, with
 [`tools/lab/retained9p/rehearsal.py`](../../tools/lab/retained9p/rehearsal.py).
 The rehearsal stops nothing and changes nothing on f3 or Rocky beyond what
-the sheet already does, needs no change to the reviewed fill's host state,
+the sheet already does (plus its own scratch: `$G/pod-preflight`, the
+preflight request and three `$R/rehearsal-*` paths), needs no change to the reviewed fill's host state,
 and never counts as a zq3 test. **Any `fail` blocks the window**: no
 `select` and no `stop-rocky` in that attempt. Fix the cause, and if the fix
 changes a pinned input, the fill gets a new review.
@@ -287,10 +288,47 @@ changes a pinned input, the fill gets a new review.
     Pass: exit 1 from `guest.py` (not OpenSSH's 255), exactly that refusal,
     a terminal with `syscall_success` false, and `transport.json` saying
     `exited`;
-  - one silent **hold** (default 150 s, at least two keepalive loss
-    windows): the same argv runs a small fixed program that waits and then
-    prints one terminal line. Pass: the session survives the silence. T2's
-    dispatch in zq3-r33 was a 105 s session.
+  - one silent **hold** (default 320 s, longer than a T1 probe at about
+    200 s and a T7 run at 315 s, and at least two keepalive loss windows):
+    the same argv runs a small fixed program that waits and then prints one
+    terminal line. Pass: the session survives the silence. T2's dispatch in
+    zq3-r33 was a 105 s session.
+- **Stock-Rocky legs (end of Phase 3, after the pod build; added from the
+  [r35 pre-mortem](r35-premortem.md#what-the-pre-window-rehearsal-025-should-exercise)).**
+  - **T8-form lock probe.** T8's own 9r4 line, with its own file prefix
+    (`rh-t8-lock`) and a request for m1 with the rehearsal mount ID
+    (`rehearsal.py lock-request`), so `t6-lock` and `t8-lock-refusal` stay
+    unclaimed. With no 9p mount the probe refuses exactly as T8 expects
+    (`Refused: exact mountpoint, 9p source and mount ID required`, rc 10,
+    ten `checks_not_run`). `rehearsal.py lock-check` checks the claim,
+    status, verdict and check files. That runs the claim files, `rocky`,
+    python3.9, the staged probe and `check-lock-report.py` end to end.
+  - **Pod preflight.** `pod_fixture.py preflight` (opt-in mode; `build`
+    and `run` are unchanged) runs `check_runtime` (podman, crun, conmon,
+    seccomp hashes and NEVRAs), `check_rootfs` (read-only, on T7's own
+    `$G/pod`), then copies the rootfs to its own `$G/pod-preflight` and
+    runs one `podman run --rootfs` of `print('hfs-preflight-ok')` with T7's
+    run-owned storage roots, MCS level and cgroup settings, but without the
+    m0 bind. Pass: exit 0, exactly the marker, no new AVC denial, its copy
+    unchanged and the container removed. The request comes from the fill's
+    pod template, the Phase 3 manifest and the rehearsal m0 ID
+    (`rehearsal.py pod-request`); T7's own request is still written at
+    Phase 8.
+  - **SELinux queries (evidence only).** `pod_fixture.py selinux` reads
+    `seinfo --genfscon=9p`, `sesearch -A -s container_t -t <type>` for
+    file and dir, and `getsebool virt_use_nfs`. It changes no policy and
+    is never a pass; a missing tool is recorded as `unavailable`. Paul
+    decides from it (PM-3) whether T7 runs as is, takes a `context=` mount
+    option or is recorded unsupported.
+  - **Hold through `rocky`.** The same 320 s silence, through
+    session.sh's `rocky` (ServerAlive 15 s × 8), which T6 and T7 use: the
+    program arrives on stdin (`python3.9 -I -B - 320`, from
+    `rehearsal.py hold-source`) and `rehearsal.py hold-check` checks its
+    one terminal line.
+  - **f3 host snapshot.** `host_snapshot.py --label rehearsal` against an
+    empty, fresh `$R/rehearsal-snapshot`, then `rehearsal.py
+    snapshot-check`. That proves f3's python3.12 path and the record shape.
+    correlate.py's k04 never accepts a `rehearsal` record.
 - **Phase-probe leg (Phase 4, f3 as root, right after the observer enrol
   and before Phase 5).** `rehearsal.py phase-probe` runs the runtime's
   exact phase-probe SSH argv (`execProbe`; a test compares the two, the 2 s
@@ -305,11 +343,17 @@ changes a pinned input, the fill gets a new review.
   a failure the attempt takes the existing Phase 5x abort, which removes the
   observer key on Rocky and f3.
 - **What it does not show.** It cannot reproduce a guest pause under the
-  test kernel (R33-1's suspected cause) or an ALL-scope recall racing the
-  probe's two reads (R31-1's leading candidate). Those need the window. It
-  does catch, before Rocky stops, every defect of the paths themselves:
-  pins, host keys, targets, jump, `from=`, the forced command, python,
-  stdin delivery, `transport.json`, and anything that ends a quiet session.
+  test kernel (R33-1's suspected cause, PM-8) or an ALL-scope recall racing
+  the probe's two reads (R31-1's leading candidate). Nor can it show PM-1
+  (R34-1's `EAGAIN` elsewhere), PM-2 (the stock kernel has swap, so
+  `memory.swap.max` exists), PM-6 (a real T6 lock run) or PM-7 (T10/T11).
+  Those need the window and the test kernel. The Phase 10 dry run (PM-5)
+  belongs to task 625, not to this rehearsal. It does catch, before Rocky
+  stops, every defect of the paths themselves: pins, host keys, targets,
+  jump, `from=`, the forced command, python, stdin delivery,
+  `transport.json`, the lock line's files, the container runtime pins and
+  a container start, f3's snapshot path, and anything that ends a quiet
+  session.
 - **Standalone use.** The dispatch leg can also run any day before a fill
   against the latest reviewed template (it changes nothing). The
   phase-probe leg needs an enrolled observer key, so outside a run it would

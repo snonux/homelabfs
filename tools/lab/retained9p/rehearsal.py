@@ -44,6 +44,19 @@ Two legs, each with its own fresh run-owned output directory:
   unclassified exit is a `fail`. This is self-contained (no sibling imports)
   so it can run as `python3 -I -B - phase-probe … < rehearsal.py` on f3.
 
+Helpers for the legs the r35 pre-mortem added (all on stock Rocky, no stop):
+
+* `lock-request` writes the T8-form lock request for m1 (rehearsal mount ID);
+  `lock-check` checks the saved files of the sheet's own T8-form line run
+  under a separate prefix: on stock Rocky the probe must refuse exactly as T8
+  does (rc 10, every check not run).
+* `pod-request` writes the request for `pod_fixture.py preflight` from the
+  fill's pod template, the Phase 3 manifest and a rehearsal m0 ID.
+* `hold-source` writes the argv form of the hold program, run through the
+  sheet's `rocky` function; `hold-check` checks its saved stdout.
+* `snapshot-check` checks a `host_snapshot.py --label rehearsal` record of
+  an empty f3 scratch directory.
+
 The tool reads no key material (the identity is only passed by path to ssh)
 and never prints or keeps guest stdout beyond the token-free projection; a
 token-shaped guest event is itself a `fail` with "do not read stdout.log".
@@ -80,7 +93,10 @@ REHEARSAL_MOUNT_IDS = (1, 2)
 EXPECTED_REFUSAL = "guest boot changed"
 
 HOLD_VERSION = "homelabfs-retained9p-rehearsal-hold/1"
-HOLD_SECONDS_DEFAULT, HOLD_SECONDS_MAX = 150, 600
+# 320 s: longer than a T1 probe (about 200 s) and a T7 pod run (315 s,
+# pod_fixture.RUN_SECONDS), the longest quiet sessions of the matrix (r35
+# pre-mortem).
+HOLD_SECONDS_DEFAULT, HOLD_SECONDS_MAX = 320, 600
 # The hold program: fixed bytes, sent like guest.py with `python3 -I -c`.
 HOLD_SOURCE = (
     "import json, sys, time\n"
@@ -94,6 +110,31 @@ HOLD_SOURCE = (
     "                  'slept_seconds': round(time.monotonic() - started, 3),\n"
     "                  'monotonic_ns': time.monotonic_ns()}), flush=True)\n"
 ) % (HOLD_VERSION, HOLD_SECONDS_MAX, HOLD_VERSION)
+
+# The same hold for session.sh's `rocky` (T6/T7 use it, 15 s x 8): the program
+# itself arrives on stdin (`python3.9 -I -B - SECONDS`), so the seconds are its
+# one argument and nothing else is read.
+HOLD_ARGV_SOURCE = (
+    "import json, sys, time\n"
+    "if len(sys.argv) != 2 or not sys.argv[1].isdigit() or not 1 <= int(sys.argv[1]) <= %d:\n"
+    "    raise SystemExit('hold seconds')\n"
+    "seconds = int(sys.argv[1])\n"
+    "started = time.monotonic()\n"
+    "time.sleep(seconds)\n"
+    "print(json.dumps({'version': %r, 'event': 'terminal', 'seconds': seconds,\n"
+    "                  'slept_seconds': round(time.monotonic() - started, 3)}), flush=True)\n"
+) % (HOLD_SECONDS_MAX, HOLD_VERSION)
+
+# T8-form lock probe on stock Rocky (guest-lock-probe.py, 9r4 line). With no
+# hfs mount the probe refuses exactly as T8 expects after m1's unmount.
+LOCK_PROTOCOL = "hfs-guest-lock-v1"  # guest-lock-probe.PROTOCOL
+LOCK_BUDGETS = {"overall_seconds": 240, "case_seconds": 150}  # the probe's maxima
+LOCK_ERROR = "Refused: exact mountpoint, 9p source and mount ID required"
+LOCK_CHECKS = ["posix-conflict-disjoint-getlk", "posix-blocking-wakeup", "posix-close-any-fd",
+               "posix-exit-cleanup", "flock-conflict", "flock-blocking-wakeup",
+               "flock-dup-and-unrelated-close-retain", "flock-final-description-close",
+               "flock-exit-cleanup", "flock-shared-shared-exclusive-conflict"]  # check-lock-report.CHECKS
+SNAPSHOT_VERSION = "homelabfs-retained9p-host-path-snapshot/1"  # host_snapshot.VERSION
 
 # Phase probe: the runtime's constants, repeated so this leg runs alone on f3.
 # test_rehearsal.py compares every one with its source.
@@ -173,16 +214,46 @@ def write_new(path, raw, mode=0o600):
         os.fsync(stream.fileno())
 
 
+def verdict(leg, checks, details):
+    failed = sorted(name for name, ok in checks.items() if not ok)
+    return {"version": VERSION, "leg": leg, "verdict": "fail" if failed else "pass",
+            "failed_checks": failed, "checks": checks, **details,
+            "window_blocked": bool(failed), "execution_authorized": False,
+            "acceptance": False, "publication": None}
+
+
+def emit(leg, checks, details):
+    """A check leg: the verdict JSON on stdout only; exit 0 only on pass."""
+    value = verdict(leg, checks, details)
+    print(json.dumps(value, sort_keys=True))
+    return 1 if value["failed_checks"] else 0
+
+
 def report(output, leg, checks, details):
     """rehearsal.json plus the same JSON on stdout; exit 0 only on pass."""
-    failed = sorted(name for name, ok in checks.items() if not ok)
-    value = {"version": VERSION, "leg": leg, "verdict": "fail" if failed else "pass",
-             "failed_checks": failed, "checks": checks, **details,
-             "window_blocked": bool(failed), "execution_authorized": False,
-             "acceptance": False, "publication": None}
+    value = verdict(leg, checks, details)
     write_new(output / "rehearsal.json", canonical(value))
     print(json.dumps(value, sort_keys=True))
-    return 1 if failed else 0
+    return 1 if value["failed_checks"] else 0
+
+
+def json_file(path, bound=1 << 20):
+    """A small JSON object from a saved file, or None (missing, unreadable, other)."""
+    try:
+        with open(path, "rb") as stream:
+            raw = stream.read(bound + 1)
+        value = json.loads(raw) if len(raw) <= bound else None
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def text_file(path, bound=4096):
+    try:
+        with open(path, "rb") as stream:
+            return stream.read(bound).decode("utf-8", "replace")
+    except OSError:
+        return None
 
 
 # --------------------------------------------------------------------------
@@ -357,6 +428,93 @@ def dispatch(args):
     return report(output, "dispatch", checks, details)
 
 
+def lock_request(args):
+    """The T8-form request for m1 of the template's run, rehearsal mount ID."""
+    fill = fill_module()
+    template = fill.load_template(args.template, args.template_sha256)
+    mounts = template.get("requests", [{}])[0].get("mounts")
+    require(isinstance(mounts, list) and len(mounts) == 2 and isinstance(mounts[1], dict),
+            "template requests[0] must hold two mounts")
+    value = {"protocol": LOCK_PROTOCOL, "run_id": template.get("run_id"), "mountpoint": mounts[1].get("path"),
+             "tag": mounts[1].get("tag"), "mount_id": REHEARSAL_MOUNT_IDS[1], "budgets": dict(LOCK_BUDGETS)}
+    require(all(isinstance(value[k], str) for k in ("run_id", "mountpoint", "tag")), "template m1 shape")
+    write_new(safe_path(args.output, "output"), (json.dumps(value, sort_keys=True) + "\n").encode())
+    return emit("lock-request", {"lock_request_written": True}, {"request": value})
+
+
+def pod_request(args):
+    """The preflight request: the fill's pod template, the Phase 3 manifest, rehearsal m0 ID.
+
+    pod_fixture.py preflight never binds m0, so the ID only satisfies the
+    request shape; the real T7 request is still written at Phase 8.
+    """
+    template = json.loads(read_pinned(args.template, args.template_sha256, 16384))
+    require(isinstance(template, dict) and isinstance(template.get("m0"), dict), "pod template shape")
+    require(template.get("rootfs_manifest_sha256") == "PHASE3_POD_MANIFEST_SHA256",
+            "template must hold the manifest placeholder")
+    require(template["m0"].get("mount_id") == "PHASE8_M0_MOUNT_ID", "template must hold the m0 placeholder")
+    require(HASH.fullmatch(args.manifest_sha256) is not None, "manifest sha256 hex required")
+    value = {**template, "rootfs_manifest_sha256": args.manifest_sha256,
+             "m0": {**template["m0"], "mount_id": REHEARSAL_MOUNT_IDS[0]}}
+    write_new(safe_path(args.output, "output"), (json.dumps(value, sort_keys=True) + "\n").encode())
+    return emit("pod-request", {"pod_request_written": True}, {"request": value})
+
+
+def lock_check(args):
+    """The saved files of the T8-form line: claimed, rc=10, exactly T8's refusal."""
+    prefix = args.prefix
+    found = json_file(prefix + ".verdict") or {}
+    checks = {
+        "lock_claimed": os.path.isdir(prefix + ".claim"),
+        "lock_status_10": text_file(prefix + ".status") == "10\n",
+        "lock_check_rc_10": text_file(prefix + ".check") == "rc=10\n",
+        "lock_verdict_fail": found.get("verdict") == "fail",
+        "lock_error_is_the_t8_refusal": found.get("error") == LOCK_ERROR,
+        "lock_all_checks_not_run": (found.get("checks_not_run") == LOCK_CHECKS and found.get("checks") == []
+                                    and found.get("check_unfinished") is None),
+        "lock_no_crash_or_close_error": found.get("crashes") == [] and found.get("close_errors") == [],
+    }
+    error = found.get("error")
+    return emit("lock", checks, {"prefix": prefix, "error": redact(error) if isinstance(error, str) else error})
+
+
+def hold_source(args):
+    write_new(safe_path(args.output, "output"), HOLD_ARGV_SOURCE.encode())
+    return emit("hold-source", {"hold_source_written": True}, {"sha256": digest(HOLD_ARGV_SOURCE.encode())})
+
+
+def hold_check(args):
+    """The saved stdout of the `rocky` hold: one terminal line after the full silence."""
+    raw = text_file(args.file, 65536)
+    lines = [line for line in (raw or "").splitlines() if line.strip()]
+    try:
+        event = json.loads(lines[0]) if len(lines) == 1 else {}
+    except ValueError:
+        event = {}
+    event = event if isinstance(event, dict) else {}
+    slept = event.get("slept_seconds")
+    checks = {
+        "hold_terminal": event.get("event") == "terminal" and event.get("version") == HOLD_VERSION,
+        "hold_seconds_as_asked": event.get("seconds") == args.seconds,
+        "hold_survived_silence": isinstance(slept, (int, float)) and slept >= args.seconds,
+    }
+    return emit("rocky-hold", checks, {"seconds": args.seconds, "slept_seconds": slept})
+
+
+def snapshot_check(args):
+    """host_snapshot.py --label rehearsal of a fresh, empty scratch directory on f3."""
+    found = json_file(args.file) or {}
+    target, listing = found.get("target") or {}, found.get("listing") or {}
+    checks = {
+        "snapshot_version": found.get("version") == SNAPSHOT_VERSION,
+        "snapshot_label_rehearsal": found.get("label") == "rehearsal",
+        "snapshot_path": found.get("path") == args.path,
+        "snapshot_dir_not_a_mountpoint": target.get("type") == "dir" and found.get("mountpoint") is False,
+        "snapshot_empty_scratch": listing == {"errno": None, "names": [], "truncated": False},
+    }
+    return emit("snapshot", checks, {"path": args.path})
+
+
 # --------------------------------------------------------------------------
 # phase-probe leg (f3, root; self-contained)
 
@@ -489,12 +647,34 @@ def arguments(argv=None):
     leg.add_argument("--probe-sha256", required=True)
     leg.add_argument("--output", required=True)
     leg.add_argument("--rounds", type=int, default=ROUNDS_DEFAULT)
+    leg = sub.add_parser("lock-request")
+    leg.add_argument("--template", required=True)
+    leg.add_argument("--template-sha256", required=True)
+    leg.add_argument("--output", required=True)
+    sub.add_parser("lock-check").add_argument("--prefix", required=True)
+    leg = sub.add_parser("pod-request")
+    leg.add_argument("--template", required=True)
+    leg.add_argument("--template-sha256", required=True)
+    leg.add_argument("--manifest-sha256", required=True)
+    leg.add_argument("--output", required=True)
+    sub.add_parser("hold-source").add_argument("--output", required=True)
+    leg = sub.add_parser("hold-check")
+    leg.add_argument("--file", required=True)
+    leg.add_argument("--seconds", type=int, required=True)
+    leg = sub.add_parser("snapshot-check")
+    leg.add_argument("--file", required=True)
+    leg.add_argument("--path", required=True)
     return parser.parse_args(argv)
+
+
+ACTIONS = {"dispatch": dispatch, "phase-probe": phase_probe, "lock-request": lock_request,
+           "lock-check": lock_check, "pod-request": pod_request, "hold-source": hold_source, "hold-check": hold_check,
+           "snapshot-check": snapshot_check}
 
 
 def main(argv=None):
     args = arguments(argv)
-    return dispatch(args) if args.action == "dispatch" else phase_probe(args)
+    return ACTIONS[args.action](args)
 
 
 if __name__ == "__main__":

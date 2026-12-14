@@ -8,6 +8,7 @@ lost transport. One test runs the REAL guest.py bytes with the rehearsal
 request (as root on Linux only) to pin where guest.py refuses it.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -431,6 +432,239 @@ class PhaseProbeTests(Case):
         with self.assertRaisesRegex(rehearsal.Refused, "mode 0600"):
             self.run_main(argv)
         self.assertEqual(self.calls(), [])
+
+
+LOCK_ERROR = "Refused: exact mountpoint, 9p source and mount ID required"
+host_snapshot = module("rehearsal_host_snapshot", "host_snapshot.py")
+LOCK_PROBE = HERE.parent / "guest-lock-probe.py"
+
+
+def sheet_block(name):
+    """One `==== BEGIN name` … `==== END` block of Run-sheet-passes.md, as lines."""
+    text = (LAB / "Run-sheet-passes.md").read_text()
+    body = text.split("# ==== BEGIN " + name, 1)[1].split("\n", 1)[1].split("# ==== END", 1)[0]
+    return [line for line in body.splitlines() if line.strip()]
+
+
+class CheckCase(Case):
+    def check(self, *argv):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = rehearsal.main([str(a) for a in argv])
+        return code, json.loads(stdout.getvalue())
+
+
+class DefaultHoldTests(Case):
+    def test_default_hold_is_longer_than_a_t7_run(self):
+        self.assertEqual(rehearsal.HOLD_SECONDS_DEFAULT, 320)
+        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT, 315)  # pod_fixture RUN_SECONDS
+        template, digest = template_fixture(self.root)
+        code, result = self.run_main(["dispatch", "--template", template, "--template-sha256", digest,
+                                      "--output", self.output])
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["hold"]["seconds"], 320)
+
+
+class RockyHoldTests(CheckCase):
+    """The hold through session.sh's `rocky` (15 s x 8): argv-mode program + hold-check."""
+
+    def run_hold(self, seconds):
+        source = self.root / "rh-hold.py"
+        code, _ = self.check("hold-source", "--output", source)
+        self.assertEqual(code, 0)
+        done = subprocess.run([sys.executable, "-I", "-B", "-", str(seconds)], input=source.read_bytes(),
+                              capture_output=True, timeout=30)
+        saved = self.root / "rh-hold-rocky.json"
+        saved.write_bytes(done.stdout)
+        return done, saved
+
+    def test_hold_program_from_stdin_and_its_check_pass(self):
+        done, saved = self.run_hold(1)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        code, result = self.check("hold-check", "--file", saved, "--seconds", 1)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["verdict"], "pass")
+
+    def test_check_refuses_short_missing_and_other_output(self):
+        _, saved = self.run_hold(1)
+        code, result = self.check("hold-check", "--file", saved, "--seconds", 2)
+        self.assertEqual(code, 1)
+        self.assertIn("hold_survived_silence", result["failed_checks"])
+        saved.write_text("Timeout, server not responding\n")
+        code, result = self.check("hold-check", "--file", saved, "--seconds", 1)
+        self.assertEqual(code, 1)
+        code, result = self.check("hold-check", "--file", self.root / "missing.json", "--seconds", 1)
+        self.assertEqual(code, 1)
+        self.assertIn("hold_terminal", result["failed_checks"])
+
+    def test_hold_source_output_is_never_overwritten(self):
+        target = self.root / "rh-hold.py"
+        target.write_text("old")
+        with self.assertRaises(FileExistsError):
+            self.check("hold-source", "--output", target)
+        self.assertEqual(target.read_text(), "old")
+
+    def test_argv_hold_program_refuses_bad_seconds(self):
+        source = self.root / "rh-hold.py"
+        self.check("hold-source", "--output", source)
+        for value in ["0", "601", "x"]:
+            with self.subTest(value=value):
+                done = subprocess.run([sys.executable, "-I", "-B", "-", value], input=source.read_bytes(),
+                                      capture_output=True, timeout=30)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stdout, b"")
+
+
+class LockTests(CheckCase):
+    """The T8-form lock probe on stock Rocky: request, the sheet line, lock-check."""
+
+    def request(self):
+        template, digest = template_fixture(self.root)
+        path = self.root / "rh-lock-m1.json"
+        code, result = self.check("lock-request", "--template", template, "--template-sha256", digest,
+                                  "--output", path)
+        self.assertEqual(code, 0, result)
+        return path
+
+    def test_request_is_the_t8_form_for_m1(self):
+        value = json.loads(self.request().read_text())
+        self.assertEqual(value, {"protocol": "hfs-guest-lock-v1", "run_id": "zq3-r99",
+                                 "mountpoint": "/var/tmp/hfs-zq3-zq3-r99/m1", "tag": "hfs1",
+                                 "mount_id": rehearsal.REHEARSAL_MOUNT_IDS[1],
+                                 "budgets": {"overall_seconds": 240, "case_seconds": 150}})
+        probe = module("rehearsal_lock_probe", "../guest-lock-probe.py")
+        probe.check_request(value)  # accepted up to the mount check
+        self.assertEqual(rehearsal.LOCK_PROTOCOL, probe.PROTOCOL)
+
+    def run_sheet_line(self, request, probe=LOCK_PROBE):
+        """The documented 9r4-form line, in bash, with `rocky` running the probe locally."""
+        line, = [l for l in sheet_block("025 rehearsal, T8-form lock probe") if "guest-lock-probe.py" in l]
+        evidence = self.root / "E"
+        evidence.mkdir(exist_ok=True)
+        (evidence / "rh-lock-m1.json").write_bytes(request.read_bytes())
+        script = ('rocky() { case "$1" in *"/guest-lock-probe.py") python3 -I -B "$PROBE";; *) return 99;; esac; }\n'
+                  + line + "\n")
+        done = subprocess.run(["bash", "-c", script], capture_output=True, timeout=120,
+                              env={"PATH": os.environ["PATH"], "E": str(evidence), "S": str(REPO),
+                                   "PROBE": str(probe)})
+        return done, evidence / "rh-t8-lock"
+
+    def test_sheet_line_and_lock_check_pass_on_a_host_without_the_mount(self):
+        done, prefix = self.run_sheet_line(self.request())
+        self.assertIn("rc=10", done.stdout.decode(), done.stderr)
+        code, result = self.check("lock-check", "--prefix", prefix)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(result["error"], LOCK_ERROR)
+
+    def test_sheet_line_never_reruns_on_claimed_files(self):
+        request = self.request()
+        self.run_sheet_line(request)
+        done, _ = self.run_sheet_line(request)
+        self.assertIn("NOT STARTED", done.stdout.decode())
+
+    def test_other_outcomes_fail(self):
+        done, prefix = self.run_sheet_line(self.request())
+        verdict = json.loads(Path(str(prefix) + ".verdict").read_text())
+        cases = [("lock_error_is_the_t8_refusal", ".verdict", {**verdict, "error": "Refused: invalid mount ID"}),
+                 ("lock_verdict_fail", ".verdict", {**verdict, "verdict": "pass"}),
+                 ("lock_all_checks_not_run", ".verdict", {**verdict, "checks_not_run": verdict["checks_not_run"][1:]})]
+        for name, suffix, value in cases:
+            with self.subTest(name=name):
+                Path(str(prefix) + suffix).write_text(json.dumps(value) + "\n")
+                code, result = self.check("lock-check", "--prefix", prefix)
+                self.assertEqual(code, 1)
+                self.assertIn(name, result["failed_checks"])
+        Path(str(prefix) + ".verdict").write_text(json.dumps(verdict) + "\n")
+        Path(str(prefix) + ".check").write_text("rc=20\n")
+        code, result = self.check("lock-check", "--prefix", prefix)
+        self.assertIn("lock_check_rc_10", result["failed_checks"])
+        code, result = self.check("lock-check", "--prefix", self.root / "never-ran")
+        self.assertEqual(code, 1)
+        self.assertIn("lock_claimed", result["failed_checks"])
+
+
+class SnapshotTests(CheckCase):
+    def snapshot(self, label="rehearsal", extra=None):
+        prefix = self.root / "staging"
+        scratch = prefix / "zq3-r99" / "rehearsal-snapshot"
+        scratch.mkdir(parents=True)
+        if extra:
+            (scratch / extra).write_text("x")
+        with unittest.mock.patch.object(host_snapshot, "PREFIX", str(prefix) + "/"):
+            value = host_snapshot.snapshot("zq3-r99", str(scratch), label)
+        saved = self.root / "rh-snapshot.json"
+        saved.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n")
+        return saved, scratch
+
+    def test_rehearsal_label_is_accepted_by_host_snapshot(self):
+        with unittest.mock.patch.object(sys, "argv", ["host_snapshot.py"]):
+            with self.assertRaises(SystemExit) as caught, contextlib.redirect_stderr(io.StringIO()):
+                host_snapshot.main(["--run-id", "x", "--path", "/x", "--label", "bogus"])
+        self.assertEqual(caught.exception.code, 2)
+        with self.assertRaises(host_snapshot.Refused):  # label accepted; the path then refuses
+            host_snapshot.main(["--run-id", "zq3-r99", "--path", "/x", "--label", "rehearsal"])
+
+    def test_scratch_snapshot_passes(self):
+        saved, scratch = self.snapshot()
+        code, result = self.check("snapshot-check", "--file", saved, "--path", scratch)
+        self.assertEqual(code, 0, result)
+
+    def test_wrong_label_path_or_listing_fails(self):
+        for label, extra, path, name in [("baseline", None, None, "snapshot_label_rehearsal"),
+                                         ("rehearsal", "left", None, "snapshot_empty_scratch"),
+                                         ("rehearsal", None, "/var/tmp/other", "snapshot_path")]:
+            with self.subTest(name=name):
+                self.setUp()
+                saved, scratch = self.snapshot(label, extra)
+                code, result = self.check("snapshot-check", "--file", saved, "--path", path or scratch)
+                self.assertEqual(code, 1)
+                self.assertIn(name, result["failed_checks"])
+
+
+class PodRequestTests(CheckCase):
+    """The preflight request: the fill's pod template, manifest and a rehearsal m0 ID."""
+
+    TEMPLATE = {"version": "homelabfs-retained9p-pod/2", "run_id": "zq3-r99", "fixture_sha256": "a" * 64,
+                "rootfs_manifest_sha256": "PHASE3_POD_MANIFEST_SHA256",
+                "runtime_sha256": {"podman": "b" * 64}, "runtime_nevra": {"podman": "podman-5.8.5-3.el9_9.x86_64"},
+                "m0": {"tag": "hfs0", "mount_id": "PHASE8_M0_MOUNT_ID"}}
+
+    def write(self, value):
+        raw = (json.dumps(value, sort_keys=True) + "\n").encode()
+        path = self.root / "pod-request.TEMPLATE.json"
+        path.write_bytes(raw)
+        return path, hashlib.sha256(raw).hexdigest()
+
+    def run_request(self, value, manifest="c" * 64, digest=None):
+        path, real = self.write(value)
+        output = self.root / "rh-pod-request.json"
+        code, result = self.check("pod-request", "--template", path, "--template-sha256", digest or real,
+                                  "--manifest-sha256", manifest, "--output", output)
+        return code, result, output
+
+    def test_fills_manifest_and_rehearsal_m0(self):
+        code, result, output = self.run_request(self.TEMPLATE)
+        self.assertEqual(code, 0, result)
+        value = json.loads(output.read_text())
+        self.assertEqual(value, {**self.TEMPLATE, "rootfs_manifest_sha256": "c" * 64,
+                                 "m0": {"tag": "hfs0", "mount_id": rehearsal.REHEARSAL_MOUNT_IDS[0]}})
+
+    def test_refuses_wrong_pin_filled_template_bad_manifest_and_existing_output(self):
+        for text, value, manifest, digest in [
+                ("pinned input changed", self.TEMPLATE, "c" * 64, "d" * 64),
+                ("m0 placeholder", {**self.TEMPLATE, "m0": {"tag": "hfs0", "mount_id": 7}}, "c" * 64, None),
+                ("manifest placeholder", {**self.TEMPLATE, "rootfs_manifest_sha256": "e" * 64}, "c" * 64, None),
+                ("manifest sha256", self.TEMPLATE, "PHASE3", None)]:
+            with self.subTest(text=text):
+                self.setUp()
+                with self.assertRaisesRegex(Exception, text):
+                    self.run_request(value, manifest, digest)
+                self.assertFalse((self.root / "rh-pod-request.json").exists())
+        self.setUp()
+        self.run_request(self.TEMPLATE)
+        with self.assertRaises(FileExistsError):
+            self.run_request(self.TEMPLATE)
 
 
 if __name__ == "__main__":

@@ -332,14 +332,41 @@ Any `fail` blocks the window. It authorizes nothing and is never a zq3 test.
   by the controller's `validate`, then sent through the controller's own
   `invocation` and `bounded_child`. The real `guest.py` must refuse at its
   boot check (`guest boot changed`, exit 1, `transport.json` `exited`), and
-  a silent hold of at least two keepalive loss windows (default 150 s) must
-  survive.
+  a silent hold of at least two keepalive loss windows (default 320 s,
+  longer than a T1 probe or a T7 run) must survive.
 - `phase-probe --ssh … --known-hosts … --identity … --probe … --output
   FRESH_ABS [--rounds N]` (f3, root, `python3 -I -B - … < rehearsal.py`):
   the runtime's exact `execProbe` argv and the pinned `installed.py`. Every
   round must reach the probe (on a stock kernel it raises in the guest:
   `probe-refused`). A 255, `observer refused`, a timeout or any other exit
   fails.
+- Stock-Rocky legs after Phase 3 (r35 pre-mortem). Each helper prints a
+  verdict JSON on stdout and exits 0 only on pass; outputs are created
+  exclusively, never overwritten:
+  - `lock-request --template ABS --template-sha256 SHA --output ABS` writes
+    the T8-form `guest-lock-probe.py` request for m1 with the rehearsal
+    mount ID 2; `lock-check --prefix ABS` checks the files of T8's own line
+    run under its own prefix: claimed, rc 10, exactly T8's refusal, all ten
+    checks not run.
+  - `pod-request --template ABS --template-sha256 SHA --manifest-sha256 PM
+    --output ABS` fills the pod template's manifest and m0 (rehearsal ID 1)
+    for `pod_fixture.py preflight`.
+  - `hold-source --output ABS` writes the argv hold program (`python3.9 -I
+    -B - SECONDS`, 1 to 600) for session.sh's `rocky`; `hold-check --file
+    ABS --seconds N` needs its one terminal line after the full silence.
+  - `snapshot-check --file ABS --path ABS` checks a `host_snapshot.py
+    --label rehearsal` record: that path, an empty directory, no
+    mountpoint.
+
+`pod_fixture.py preflight --request ABS` (opt-in) runs `check_runtime`,
+`check_rootfs` (read-only on `RUN/pod`) and one no-op `podman run
+--rootfs` from a copy in its own exclusive `RUN/pod-preflight`, without
+the m0 bind, then checks the audit log, the copy and the container's
+removal (`evidence/preflight.json`). `pod_fixture.py selinux` is
+read-only (`seinfo --genfscon=9p`, `sesearch -A -s container_t`,
+`getsebool virt_use_nfs`) and changes no policy. `host_snapshot.py`
+accepts `--label rehearsal`, which correlate.py's k04 never accepts.
+Tests: `test_pod_preflight.py`.
 
 The report (`rehearsal.json`, also on stdout) holds only token-free
 fields. The tool never opens the identity file. Local tests:

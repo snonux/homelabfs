@@ -12,7 +12,9 @@ Labels: `baseline` (the empty raw mount point before the runtime starts),
 and `after` (immediately after it). A dead FUSE mount still covering the path
 reports its errno (typically ENOTCONN) instead of a listing: nothing reaches
 the raw directory through it. A path that is no longer a mount point is the
-raw directory, and its listing must not change.
+raw directory, and its listing must not change. `rehearsal` (task 025) is
+the pre-window rehearsal's snapshot of a scratch directory; correlate.py k04
+never accepts it, so it can never stand in for K04 evidence.
 
 Bounds: a 10 s alarm. Its expiry refuses the snapshot (exit 1, nothing
 printed): a hang is uncertain, never a dead mount's errno. A call stuck in an
@@ -118,7 +120,7 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--path", required=True)
-    parser.add_argument("--label", required=True, choices=["baseline", "before", "after"])
+    parser.add_argument("--label", required=True, choices=["baseline", "before", "after", "rehearsal"])
     args = parser.parse_args(argv)
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(SECONDS)
