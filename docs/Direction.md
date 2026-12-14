@@ -69,3 +69,23 @@ close. The problem is the critical path:
   move) and classifies the stop as a product defect or a harness/procedure
   defect.
 - Update the high-water line in `README.md` with every run record.
+
+## Model choice for stuck work (Paul, 2026-12-14)
+
+When a task is stuck, the orchestrator moves it to Claude Fable 5.2
+(`claude-fable-5-2`), starting at effort `medium`, as a sub-agent. Default
+work stays on the session's normal model. A task counts as stuck when any of
+these holds:
+
+- the same zq3 stop class or test (for example T2) recurs in two runs, or a
+  run finding (R<n>-<m>) is not root-caused after one fix attempt;
+- a task needs a third review round, or a worker has handed it back twice;
+- a task has made no merged progress for more than a day of active work.
+
+Uses that fit Fable best: root-causing product defects found by zq3 runs,
+the pre-mortem of the next run (read the recent run records, the harness and
+the T2-T11 code paths, list every way the run can still fail), and fill
+reviews. Raise to `high` only if `medium` does not crack it. Record the model
+and effort on the task. Cloud workers take `--model claude-fable-5-2 --effort
+medium` where the launcher passes them through; otherwise a local Agent with
+model `fable` is acceptable for these tasks.
