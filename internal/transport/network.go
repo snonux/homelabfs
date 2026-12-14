@@ -10,6 +10,8 @@ import (
 // Network substitutes transport mechanics in deterministic simulators. An
 // implementation must report exact numeric local/remote addresses on sockets.
 // It never substitutes for registry authentication or stream authorization.
+// A socket's Write must return on Close or at the write deadline, or a Send
+// waiting for its writer's verdict can hang.
 type Network interface {
 	Listen(context.Context, netip.AddrPort) (net.Listener, error)
 	Dial(context.Context, netip.AddrPort, netip.AddrPort) (net.Conn, error)

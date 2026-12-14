@@ -150,12 +150,15 @@ func (c *Conn) sendFrame(ctx context.Context, f Frame) error {
 		return fmt.Errorf("transport queue capacity")
 	}
 
+	// Wait for the writer's own verdict, not c.done: a peer that closes the
+	// session in reaction to this very frame would otherwise turn a written
+	// frame into net.ErrClosed. Every queued request gets a result: the
+	// writer answers the one it takes, and drainQueue (after stop, under
+	// budgetMu) answers the rest. Writes are bounded by the write deadline.
 	select {
 	case <-ctx.Done():
 		c.stop()
 		return ctx.Err()
-	case <-c.done:
-		return net.ErrClosed
 	case err := <-req.result:
 		return err
 	}

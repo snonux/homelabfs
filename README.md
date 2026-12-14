@@ -70,6 +70,13 @@ follows once R20-R22 are reassessed.
   are unrun, the [run rule](docs/lab/zq3-run-plan.md) records it as the
   expected PM-7 outcome, and whether the worker should release is a guest
   question for Paul. Test and docs only, so the candidate is not rebuilt.
+- Task d25 (2026-12-14, transport fix): `Conn.Send` now returns the
+  writer's verdict on a frame. Before, if the peer closed the session in
+  reaction to that very frame, `Send` could return `ErrClosed` for a frame
+  it had already written. This made the emergency gate's loopback test fail
+  about 3% of the time under CPU load (85 of 2700 runs; 0 of 2700 after the
+  fix). No binary under `cmd/` links `internal/transport` yet, so the zq3
+  candidate is not rebuilt.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
