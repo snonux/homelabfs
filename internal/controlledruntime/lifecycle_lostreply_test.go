@@ -183,27 +183,30 @@ func checkRestartBeforeReplay(t *testing.T, binary string) {
 // precondition after T9 (task 925, r35 pre-mortem PM-7). correlate.py's
 // `command --operation restart` issues RESTART only on a post-quiesce OBSERVE
 // whose view-controller ledger shows Leases 0, Reservations 0, no Recall and
-// Matches true (`quiesced`). T9 blocks m0 on purpose after its lost reply. A
-// blocked guest session still sends VIEW_RELEASE and VIEW_RETIRE: both are on
-// the hfs_after_block_operation exempt list (patch 0002), and patch 0004's
-// hfs_lease_release_locked sends VIEW_RELEASE through hfs_view_exchange with
-// that after_block flag. The T10 quiesce (syncfs, drop_caches 3 twice) is what
-// makes the guest release its view leases.
+// Matches true (`quiesced`). T9 blocks m0 on purpose after its lost reply.
+// VIEW_RELEASE and VIEW_RETIRE are exempt on a blocked session (the
+// hfs_after_block_operation list, patch 0002), but the quiesce's releases
+// (syncfs, drop_caches 3 twice) run on the guest's view cleanup worker,
+// hfs_mmap_cleanup (patch 0004), which returns early once control->error is
+// set. A blocked m0's VIEW_WAIT is not exempt and fails, which sets it, so a
+// lease m0 holds when it blocks is expected to stay (zq3-r26: Leases 1, "its
+// view worker stopped with a lease still held").
 //
 //   - A lease m0 released and retired before the lost reply leaves no row.
-//   - A lease m0 held when it blocked and released and retired afterwards, as
-//     the quiesce does, leaves no row either.
+//   - A lease m0 held when it blocked and released and retired afterwards
+//     leaves no row either. This models a guest that still issues the
+//     release (for example before its view worker stopped); the patched
+//     guest's quiesce does not, once the worker has failed.
 //
 // In both the counts reach 0 with m0 blocked and the RESTART is FENCED, the
 // sheet's expected T10 outcome, because the guest never re-reads the dropped
 // response.
 //
-//   - A lease the blocked guest never releases (for example an inode still
-//     pinned by an open file, or a failed release that blocks or fences the
-//     session) stays in the ledger: no host path removes it (a participant
-//     fence needs no active lease; fenced retirement is a host API only,
-//     fh4), so Leases stays 1 and the run rule in docs/lab/zq3-run-plan.md
-//     applies (no RESTART, T10 and T11 unrun).
+//   - A lease the blocked guest never releases, the expected case above,
+//     stays in the ledger: no host path removes it (a participant fence
+//     needs no active lease; fenced retirement is a host API only, fh4), so
+//     Leases stays 1 and the run rule in docs/lab/zq3-run-plan.md applies
+//     (no RESTART, T10 and T11 unrun, the expected PM-7 outcome).
 func TestLifecycleT10PreconditionAfterBlockedLostReply(t *testing.T) {
 	binary := buildRestartChild(t)
 	t.Run("lease-released-before-block-reaches-zero", func(t *testing.T) {
@@ -216,8 +219,8 @@ func TestLifecycleT10PreconditionAfterBlockedLostReply(t *testing.T) {
 		run := startLifecycleRun(t, binary, nil)
 		lease, id := sessionZeroLease(t, run, lostReplyRoot(t, run))
 		lost := blockAfterLostReply(t, run)
-		// The quiesce on the blocked m0: VIEW_RELEASE and VIEW_RETIRE are
-		// after-block exempt, so they still reach the host.
+		// A blocked m0 that still issues the release: VIEW_RELEASE and
+		// VIEW_RETIRE are after-block exempt, so they reach the host.
 		run.d.releaseAndRetireFamily(run.signed.Authorization.Enrollment.TicketFamilies[0], lease, id)
 		checkT10Restart(t, run, lost)
 	})

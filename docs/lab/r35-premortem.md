@@ -217,14 +217,18 @@ numbers are patch-file lines.
 - **class:** product/design.
 - **where:** sheet 5297-5312; `correlate.py command --operation restart`.
 - **mechanism, facts:** RESTART is refused unless the post-quiesce OBSERVE
-  shows `Leases` and `Reservations` 0. T9 blocks m0 on purpose. A blocked
-  session still sends VIEW_RELEASE and VIEW_RETIRE: both are on the
-  `hfs_after_block_operation` exempt list (patch 0002; dh4 added
-  DRAIN_WRITE and GAP_RESOLVE to it), and patch 0004 sends VIEW_RELEASE
-  with that `after_block` flag (corrected by task 925's review; this line
-  first said only DRAIN_WRITE and GAP_RESOLVE were exempt). The sheet says "Whether T10 gets that far is
-  uncertain"; r26's blocked m0 held 1 lease and 4 tickets. T11 runs only
-  after a FENCED T10.
+  shows `Leases` and `Reservations` 0. T9 blocks m0 on purpose.
+  VIEW_RELEASE and VIEW_RETIRE are exempt on a blocked session
+  (`hfs_after_block_operation`, patch 0002; dh4 added DRAIN_WRITE and
+  GAP_RESOLVE to that list), but the quiesce's releases run on the view
+  cleanup worker (`hfs_mmap_cleanup`, patch 0004), which returns early once
+  `control->error` is set. A blocked m0's VIEW_WAIT is not exempt and
+  fails, which sets it, so a lease held at block time is expected to stay
+  (task 925 corrected this line; it first said only DRAIN_WRITE and
+  GAP_RESOLVE were exempt). The sheet says "Whether T10 gets that far is
+  uncertain"; r26's blocked m0 held 1 lease and 4 tickets ("its view
+  worker stopped with a lease still held", at T1's failure OBSERVE, with
+  no quiesce). T11 runs only after a FENCED T10.
 - **guess:** in T9 the block comes about 30 s after the dropped reply, long
   after the walk's observation leases were released, so `Leases` 0 is
   likely. PM-2's leftover containers could change that.
