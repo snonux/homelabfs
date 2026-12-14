@@ -272,17 +272,22 @@ def runtime_reply(state, helpers, words):
         state["applied"] += 1
         changes = {}
         if state.get("armed"):
-            post = helpers.armed(0, state["armed_applied"], intent=state["armed"])["lost_reply"]
-            changes["lost_reply"] = {**post, "exposure": helpers.fired(intent=state["armed"],
-                                                                       dropped_opcode=state["armed"])}
+            # A runtime armed without a filter names none: no intent, no dropped opcode (test_correlate's shape).
+            filtered = {} if state["intent"] is None else {"intent": state["intent"]}
+            post = helpers.armed(0, state["armed_applied"], **filtered)["lost_reply"]
+            dropped = {} if state["intent"] is None else {"dropped_opcode": state["intent"]}
+            changes["lost_reply"] = {**post, "exposure": helpers.fired(**filtered, **dropped)}
         return json.dumps(helpers.observed(sequence, state["applied"], **changes)), 0
     if args.get("--cut") != "cut-1" or args.get("--epoch") != "1":
         return None
     if operation == "arm-lost-reply":
         if args.get("--session") != "session0" or args.get("--lost-operation") != "CALL":
             return None
-        state["armed"], state["armed_applied"] = args.get("--lost-intent", "MKDIR"), state["applied"]
-        return json.dumps(helpers.armed(sequence, state["applied"], intent=state["armed"])), 0
+        # No default: an ARM without --lost-intent is recorded as None and judged a finding (review round 1).
+        state["armed"], state["armed_applied"] = True, state["applied"]
+        state["intent"] = args.get("--lost-intent")
+        filtered = {} if state["intent"] is None else {"intent": state["intent"]}
+        return json.dumps(helpers.armed(sequence, state["applied"], **filtered)), 0
     if operation == "restart":
         return json.dumps({"status": "FENCED", "sequence": sequence, "outcome": "dry run: fenced"}), 0
     return None
@@ -398,7 +403,7 @@ class Scratch:
     def build(self):
         session = (self.fill / "session.sh").read_text()
         if str(self.fill) not in session or "/usr/bin/ssh" not in session:
-            raise Unusable("session.sh names neither FILL (%s) nor /usr/bin/ssh: cannot redirect it" % self.fill)
+            raise Unusable("session.sh does not name both FILL (%s) and /usr/bin/ssh: cannot redirect it" % self.fill)
         for path in [self.fill / "sh", self.fill / "snapshot" / "tools" / "lab", self.fill / "run-sheet.md"]:
             if not path.exists() or path.is_symlink():
                 raise Unusable("FILL lacks %s (or it is a link)" % path.relative_to(self.fill))
@@ -613,6 +618,16 @@ def outcome_findings(e, run_id):
     return found
 
 
+def arm_findings(world):
+    """The ARM the stand-in received must have carried --lost-intent MKDIR (the d44 filter)."""
+    state = load_world(world)
+    if not state.get("armed"):
+        return ["ARM never reached the runtime stand-in"]
+    if state.get("intent") != "MKDIR":
+        return ["ARM sent without --lost-intent MKDIR (got %r): the fixture would arm unfiltered" % state.get("intent")]
+    return []
+
+
 def budget_stop_findings(scratch, run_id):
     """gbudget on a journal near the guard's end must STOP, and budgetok must then run nothing."""
     path = scratch.d / "bootstrap-run" / "journal.jsonl"
@@ -660,7 +675,7 @@ def run(fill, keep=False):
         calls = [json.loads(row) for row in (scratch.world / "calls.jsonl").read_text().splitlines()]
         findings += ["%s: no synthetic answer for %s" % (call.get("host", "ssh"), call.get("command", call))
                      for call in calls if call.get("unmatched")]
-        findings += outcome_findings(scratch.e, run_id)
+        findings += outcome_findings(scratch.e, run_id) + arm_findings(scratch.world)
         findings += budget_stop_findings(scratch, run_id)
     except Unusable:
         if not keep:

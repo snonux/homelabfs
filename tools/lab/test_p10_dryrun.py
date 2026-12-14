@@ -184,6 +184,16 @@ class BrokenFill(DryRun):
                   'rocky "uname -r" | tee $E/t8-uname.txt\n# ==== END Phase-10 block 12 ====')
         self.assert_findings("rocky: no synthetic answer for uname -r")
 
+    def test_arm_line_without_the_mkdir_intent_is_found(self):
+        # correlate.py adds --lost-intent only when given: the fixture would arm without the d44 filter.
+        self.edit("run-sheet.md", "command --operation arm-lost-reply --lost-intent MKDIR ",
+                  "command --operation arm-lost-reply ")
+        self.assert_findings("ARM sent without --lost-intent", "t9.json: the ARM did not carry --lost-intent MKDIR")
+
+    def test_a_line_that_fails_without_printing_a_marker_is_found(self):
+        self.edit("run-sheet.md", "jf $E/t9-armed.json status    #", "jf $E/t9-armed.json status && false   #")
+        self.assert_findings("Phase-10 block 9: rc 1: jf $E/t9-armed.json status && false")
+
     def test_wrong_staging_path_in_a_k04_snapshot_is_found(self):
         self.edit("run-sheet.md", "--run-id zq3-r34 --path $R/runtime/mnt --label after",
                   "--run-id zq3-r34 --path /var/tmp/hfs-validation-xz3/zq3-r33/runtime/mnt --label after")

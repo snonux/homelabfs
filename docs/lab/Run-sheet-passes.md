@@ -1031,10 +1031,14 @@ on synthetic state, with no host:
 
 - **The fill's own files, on a scratch copy.** `session.sh` is copied with
   the fill path rewritten to the scratch fill and every `/usr/bin/ssh`
-  replaced by the tool's stand-in; a `session.sh` that names neither
+  replaced by the tool's stand-in; a `session.sh` that does not name both
   refuses (exit 2), so nothing can reach a host. The `sh/*` helpers are
   copied byte for byte, so the hpin-pinned bytes run. The snapshot's
-  `tools/lab` and `docs/lab` are copied. Nothing in `FILL` is written.
+  `tools/lab` and `docs/lab` are copied. The tool itself writes nothing in
+  `FILL`. A helper runs as it is, so one that wrote to a hard-coded `FILL`
+  path would write there: the Phase 10 helpers (`p10-argv.py`,
+  `guard-budget.py`, `p10-requests.py`) write only where their arguments
+  say, which the fill review confirms for each fill's real helpers.
 - **Synthetic state built by the real tools.** A bootstrap journal launched
   900 s ago (for `gbudget`), `p1begin`, `seqinit`, the case OBSERVEs through
   the session's own `nextseq`/`obsfile`, T1 to T4 released by the real
@@ -1050,7 +1054,8 @@ on synthetic state, with no host:
   has it.
 - **The stand-in answers what a host would.** f3: the runtime client
   (observe, ARM, RESTART, with the exact binary, control socket, runtime,
-  rising sequence, cut, epoch, session and `--lost-intent`), the guard
+  rising sequence, cut, epoch and session; ARM records `--lost-intent` as
+  sent, with no default, so an ARM without it is a finding), the guard
   receipt, and `host_snapshot.py` (its own argument and staging-prefix checks
   with the real prefix, then a scratch directory). Rocky: the real
   `guest-lock-probe.py`, run locally, which with no hfs mount refuses exactly
@@ -1065,8 +1070,9 @@ on synthetic state, with no host:
   their `.check` files hold `rc=10` and their saved verdicts name `Refused:
   exact mountpoint, 9p source and mount ID required`; `pass t7-request` and
   the request's `sha256sum` line; ARM `ARMED`, `pass t9-armed`, a lost-reply
-  record of `dropped-reply-effect-committed-and-visible` with `MKDIR`
-  carried through; RESTART `FENCED`; the receipt `False`; a k04 record that
+  record of `dropped-reply-effect-committed-and-visible`, an ARM argv that
+  carried `--lost-intent MKDIR` (the stand-in saw it) and a record whose
+  `armed_intent` and `dropped_opcode` are both `MKDIR`; RESTART `FENCED`; the receipt `False`; a k04 record that
   holds; every required line group present. Then, on a journal launched
   3590 s ago, `gbudget T6`/`T7`/`T9`/`T10`/`T8` must each print `STOP` and
   `budgetok` must run nothing: the dry run checks that the stop still stops.
@@ -1094,8 +1100,10 @@ jq -c '{pass, run_id, lines, findings, scratch}' $E/p0-p10-dryrun.json   # "pass
   `pod_fixture.py` (PM-2, PM-3), the real daemon's replies (PM-1, PM-6,
   PM-7) or any timing (PM-4). The synthetic replies use the shapes that
   `test_correlate.py` pins, so a daemon whose reply shape changed is not
-  seen here. Read-only commands that settle the host parts belong to the
-  pre-window rehearsal (025): on f3, `doas -n /usr/local/bin/python3.12 -I
+  seen here. The T6 line runs only down its `rc=10` branch (the refusal);
+  its `rc=0` branch, the expected real result, is covered by
+  `test_guest_lock_probe_sheet.py`, not here. Read-only commands that
+  settle the host parts belong to the pre-window rehearsal (025): on f3, `doas -n /usr/local/bin/python3.12 -I
   -B $R/bin/host_snapshot.py --run-id <run> --path $R/<scratch> --label
   baseline` after Phase 2 staging (a refusal or a JSON line with
   `"version": "homelabfs-retained9p-host-path-snapshot/1"` both answer it;
@@ -1116,7 +1124,10 @@ jq -c '{pass, run_id, lines, findings, scratch}' $E/p0-p10-dryrun.json   # "pass
   `guest.py`, `host_snapshot.py`, the lock probe, the pod tools, the stage
   tarballs, `session.sh`, the `sh/*` helpers and `hpin` keep their bytes,
   so `probe_sha256`, the candidate and installed manifests are unchanged
-  and a z15 resume is not affected.
+  and a z15 resume is not affected. This follows from the change adding
+  only workstation files; the fill review confirms it by comparing the
+  stage digests in the fill's `pins.json` before and after the snapshot
+  moves.
 
 ### A pinned helper refuses inside the window
 

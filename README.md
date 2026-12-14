@@ -36,7 +36,8 @@ follows once R20-R22 are reassessed.
   (T6/T8 lock lines, `gbudget` steps, ARM/RESTART argv, three-argument
   `obs`, `lost-reply`, `k04`, `host_snapshot.py`) now runs at fill time and
   in Phase 0 on synthetic state with no host (`tools/lab/p10-dryrun.py`;
-  all 40 post-T4 lines of the r34 sheet pass), so none is first run in
+  all 40 post-T4 lines of the r34 sheet pass against a stand-in
+  `session.sh`; a fill's private one first runs at the next fill), so none is first run in
   the window ([lines](docs/lab/Run-sheet-passes.md#phase-10-dry-run-past-t4-625-r35-pre-mortem-pm-5)).
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
