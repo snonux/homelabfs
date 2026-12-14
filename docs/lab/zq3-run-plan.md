@@ -132,6 +132,93 @@ host test binaries under the bounded guard, lifecycle OBSERVE, guest probes in
 the run-owned directories, the lock probe, evidence collection, and normal
 unmounts of run-owned mounts.
 
+## Fill review: full or delta (task 125)
+
+Every fill is reviewed before a run, and a run uses only a fill whose
+review passed (GO-READY). That does not change. What changes
+([Direction](../Direction.md) item 2): when a new fill only re-pins the
+last reviewed fill, the review may read the difference from that fill
+instead of the whole fill. A delta review reads less. It checks no less:
+every per-test check, every stop condition and every `AGENTS.md` hard rule
+stay as they are.
+
+**The tool.** [`tools/lab/fill-delta.py`](../../tools/lab/fill-delta.py)
+`BASE NEW` takes two committed fill directories under `docs/lab/results/`.
+BASE is the last fill whose review passed. The tool only reads files and
+runs `git` locally. It prints:
+- the verdict and every reason for a full review;
+- every changed, added and removed `pins.json` leaf. Run-ID spellings
+  (`zq3-rNN`, `zq3rNN`, the fill directory, the private fill root) are
+  renamed first, so a pure rename is not listed;
+- the facts files of both fills;
+- `git diff --stat` of `tools/` and `docs/lab/` between the two pin
+  commits (results excluded);
+- the procedure diff of the two plan docs;
+- the unified `run-sheet.md` diff after the rename.
+
+It exits 0 when a delta review may do, 1 when a full review is required,
+and 2 on unreadable input (no verdict). Its tests are
+[`test_fill_delta.py`](../../tools/lab/test_fill_delta.py).
+
+**A full review is still required** (exit 1) when:
+- BASE has no review file, or its last verdict is not GO-READY. A delta is
+  always against a fill that passed review, never against a draft;
+- **new candidate**: any `candidate.*` pin, `candidate_source_commit` or
+  `controller_batch.candidate_manifest_sha256` moved;
+- **new kernel**: the custom guest kernel (`rocky_kernel_plan`
+  `kernel_build_id`, `release`, `manifest_sha256`, or
+  `candidate.kernel_build_id`) or Rocky's stock default kernel
+  (`rocky_kernel_plan.stock_default_kernel`, a dnf kernel split) moved;
+- **new run scope**: the cases, the deferred cases, the sheet order or the
+  family mode moved (`run_scope.*`, `controller_batch.cases_planned` and
+  `.deferred`, the `LiveFamilies` views in `live_families_tx4`);
+- **plan change**: this plan or [run-sheet passes](Run-sheet-passes.md)
+  differ between the two pin commits outside their status blocks. A
+  status block is a paragraph starting `**State after zq3-rNN**` or
+  `**zq3-rNN fill**`, together with the bullet list right after it. Run
+  records and fill notes change only those, so they do not force a full
+  review. Neither does this section, which governs reviews and not what
+  a run does. Any other changed line does;
+- the tool cannot decide: no `run_id` or `repo_commit`, a `pins.json`
+  `version` change, a pin commit `git` does not have, or BASE equal to NEW.
+
+The fill author or the reviewer may still choose a full review on any
+fill. Under this rule the zq3-r34 fill would still have needed one: y15
+added a sentence to Phase 11 step 1 (`transport.json`). No candidate,
+kernel or scope pin moved, though, so only that sentence forced it. A fill
+on the same pin commit as zq3-r34 that only re-pins facts would qualify for
+a delta review.
+
+**Delta review checklist.** The reviewer writes `REVIEW-<run>-fill.md` as
+usual and records in it the `fill-delta.py` command, its exit code and the
+BASE fill. Then:
+1. Read every line `fill-delta.py` prints. Each moved pin, each added or
+   removed pin and each sheet hunk must be explained by the fill README's
+   "What changed" table, by the new facts or by the tools diff. If one is
+   not, the delta review stops: either the fill is fixed, or the review
+   becomes a full one.
+2. Tools: read the full `git diff` (not only the stat) of every file the
+   fill stages, pins, or runs from the sheet, between the two pin
+   commits.
+3. Facts are always new. Check every facts file in full against
+   `pins.json`, `session.sh`, the helpers and the sheet, as for a full
+   review.
+4. Rerun the fill's scripted checks, which take minutes:
+   - hash every file-backed pin in `pins.json`;
+   - `fill-helper-pins.py check` and `requests`;
+   - Phase 0 block 1 from the committed sheet (`argv.py verify`,
+     `check-argv`);
+   - the stage tarballs' second build;
+   - the run-day comparison script's trial, if the fill has one;
+   - confirm that the committed fill equals the private tree;
+   - `gitleaks`.
+5. Anything carried over unchanged from BASE needs no second reading
+   only because `fill-delta.py` shows it unchanged. If the tool's output
+   is unclear, do a full review.
+
+The verdict lines are the same as for a full review (`round N: GO-READY`
+or `BLOCKED`). A later round of the same review may stay a delta review.
+
 ## Limits
 
 | Limit | Value | Source |
