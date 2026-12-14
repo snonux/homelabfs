@@ -43,15 +43,18 @@ close. The problem is the critical path:
    A run still uses only a reviewed fill, and every hard rule still applies.
 3. **Start wiring once T1-T4 have passed.** The first wiring wave no longer
    waits for the complete T1-T11 gate. T1-T4 passed in r28 and r30, so R10
-   (`wy4`), R11 (`xy4`) and W1 (`zz4`) no longer depend on zq3. Two
+   (`wy4`) and R11 (`xy4`, after R10) no longer depend on zq3. W1 (`zz4`) is
+   not in this wave: it also depends on R20-R22 (`6z4`, `7z4`, `8z4`), which
+   keep their zq3 dependency, so W1 follows the next reassessment. Two
    conditions:
    - the single-node default path, which zq3 tests, must not change
      behaviour: new wiring sits behind configuration that is off by default
      until the distributed tests cover it;
    - zq3 runs keep using their pinned candidate, so wiring on main does not
      change what a zq3 run tests.
-   The later wiring and lab tasks (R20-R22, W2-W10, EW1-EW4) keep their zq3
-   dependency until the first wave has landed; then reassess them with Paul.
+   The later wiring and lab tasks (R20-R22, W1-W10, EW1-EW4) keep their zq3
+   dependency until R10 and R11 have landed; then reassess them with Paul,
+   starting with R20-R22 because W1 needs them.
 4. **Measure progress by milestones.** The README's Current status leads with
    the zq3 high-water mark (furthest test passed and released, run and date)
    and the number of distributed-core parts that run in the real daemon. Do

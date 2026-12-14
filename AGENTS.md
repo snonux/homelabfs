@@ -54,7 +54,7 @@ Before working on the lab, read `docs/Lab-operations.md` and
 
 Follow `docs/Direction.md` (Paul, 2026-12-14): no new pre-zq3 spec, sim or
 codec work; making one zq3 run finish comes first; the first wiring wave
-(R10, R11, W1) starts behind off-by-default configuration; measure progress
+(R10, then R11) starts behind off-by-default configuration; measure progress
 by the zq3 high-water mark and by the parts that run in the real daemon.
 
 Keep `README.md` current. Whenever progress was made — a task completed, a

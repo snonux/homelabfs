@@ -17,8 +17,9 @@ Last updated 2026-12-14.
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
 (harness hardening, resume from the last released test, delta fill reviews);
-the first wiring wave (R10 `wy4`, R11 `xy4`, W1 `zz4`) starts now behind
-off-by-default configuration instead of waiting for all of T1-T11.
+the first wiring wave (R10 `wy4`, then R11 `xy4`) starts now behind
+off-by-default configuration instead of waiting for all of T1-T11; W1 `zz4`
+follows once R20-R22 are reassessed.
 
 **Milestones:**
 - zq3 high-water mark: **T1-T4 passed and released** (first in r28 on
