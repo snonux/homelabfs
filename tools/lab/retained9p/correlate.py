@@ -31,7 +31,10 @@ records; every record says acceptance:false.
 A plan's declared deferrals (controller.py `deferred`, z64; T5
 mapped-pressure per q64) are repeated as `deferred` in the lost-reply and k04
 records and the command output: "after the released batch" then means every
-PLANNED case released, and nothing here lets a deferred case look run.
+PLANNED case released, and nothing here lets a deferred case look run. A
+resuming plan (controller.py `resumed`, z15) counts its resumed cases as
+released by the earlier runs the controller state names; the records carry
+`resumed` (case and run) only for such a plan.
 
 A binding problem (wrong run, digest, runtime, stale cut, wrong case) refuses
 and writes nothing. For T9/T11 the observed outcome, good or bad, is the
@@ -143,8 +146,15 @@ def check_same_binding(first, second, labels):
         raise Refused("stale or rotated cut/epoch between " + " and ".join(labels))
 
 
+def resumed_of(plan):
+    """z15: which earlier run released each resumed case; {} for any other plan."""
+    record = controller.deferral_record(plan)
+    return {"resumed": record["resumed"]} if "resumed" in record else {}
+
+
 def plan_identity(plan):
-    request = plan["requests"][0]
+    # z15: a plan whose every planned case is resumed carries it in `session`.
+    request = controller.session_identity(plan)
     return {"boot_id": request["boot_id"], "provider_nonce": request["provider_nonce"],
             "sessions": [mount["session"] for mount in request["mounts"]]}
 
@@ -599,7 +609,7 @@ def lost_reply_record(output, plan_sha256, before, armed, after):
     call, reread = steps["lost-reply-call"], steps["lost-reply-reread"]
     seen = effect_seen(reread["observation"])
     return {"version": LOST_REPLY_VERSION, "run_id": plan["run_id"], "acceptance": False,
-            "deferred": plan.get("deferred", []),
+            "deferred": plan.get("deferred", []), **resumed_of(plan),
             "classification": classify(exposure, committed, call["observation"], seen),
             "fixture": view["fixture"], "session": session, "exposure": exposure,
             "armed_intent": view["exposure"].get("intent"),
@@ -730,7 +740,7 @@ def k04_record(output, plan_sha256, snapshot_args):
         "guest_io_refused", "marker_absent", "raw_directory_unchanged",
         "host_path_unchanged_during_attempt"])
     return {"version": K04_VERSION, "run_id": plan["run_id"], "acceptance": False,
-            "deferred": plan.get("deferred", []),
+            "deferred": plan.get("deferred", []), **resumed_of(plan),
             "k04_refusal_observed": held, "probe": probe, "checks": checks,
             "guest": steps["after-loss"], "snapshots": snapshots, "limits": K04_LIMITS}
 
@@ -813,7 +823,7 @@ def client_command(args):
             argv += ["--lost-intent", args.lost_intent]
     return {"argv": argv, "operation": args.operation, "sequence": last["sequence"] + 1,
             "lost_intent": args.lost_intent, "quiesce": quiesce,
-            "deferred": plan.get("deferred", []),
+            "deferred": plan.get("deferred", []), **resumed_of(plan),
             "execution_authorized": False, "acceptance": False}
 
 

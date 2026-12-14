@@ -318,6 +318,24 @@ case in `missing`, and `zq3_acceptance_complete` stays false. A plan without
 the key is the five-case batch, byte-identical to a pre-z64 plan, so its digest
 does not change.
 
+**Resumed cases (z15).** A plan may credit the leading planned cases that an
+earlier run of the same candidate released: an optional `resumed` list of
+`{"case", "run_id", "plan": {"path", "sha256"}, "state": {"path",
+"sha256"}}`, pinning that run's `plan.json` and `state.json`. `requests` then
+holds only the remaining planned cases; with none left it is empty and a
+`session` object carries the request identity (without `version`, `case`,
+`seconds`) for the lifecycle steps. Validation refuses a non-prefix,
+duplicate or empty list, this run's own ID, a pinned plan of another run or
+with another candidate, installed manifest, probe or fd_attr, a run that did
+not dispatch the case itself, a state of another plan, and a case not
+`released` there. The earlier plan and state are staged as
+`inputs/resumed-CASE-{plan,state}.json` and rechecked on every reopen;
+`probe` dispatches the first remaining case or, with none, nothing and sets
+`syscall_batch_success`. `check`, the state and the correlator's T9/T11 and
+command outputs carry `resumed` (which run released each case); a plan
+without the key is unchanged. Procedure:
+[zq3 run plan](../../../docs/lab/zq3-run-plan.md#phase-10-gate-matrix-b-inside-the-window).
+
 ### `hfs_fdattr` mounts (bl4, s64)
 
 s64 lets the guest send GETATTR and SETATTR through an open file
