@@ -230,6 +230,13 @@ long-deadline refresh is bounded by 22.2 s whatever its deadline, the
 lifecycle runs OBSERVE and restart under one mutex, and Go's mutex hands
 itself to a waiter queued for over 1 ms.
 
+The probe's SSH keepalive is `ServerAliveInterval=5`, `ServerAliveCountMax=2`
+(task 825, r35 pre-mortem PM-8): a guest pause under 10 s survives, so the
+probe's own 10 s bound, not the keepalive, ends a stalled probe (as `TIMEOUT`,
+before the keepalive's 15 s loss). The earlier 2 s × 2 dropped a 4 to 6 s
+pause as `SSH` and could leave a VIEW_ACK too little for its retry. The
+timing budget above is unchanged.
+
 The probe double-reads boot ID, admission record and module inventory. A
 changed boot ID or module inventory fails at once. Only a changed
 `admission_v1` (both domains of an ALL-scope recall rewrite it at nearly the
