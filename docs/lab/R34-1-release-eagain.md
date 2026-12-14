@@ -4,7 +4,7 @@ This is a follow-up to [zq3-r34 R34-1](results/20261214-zq3-r34/README.md#r34-1-
 and to [r35 pre-mortem PM-1](r35-premortem.md). It does not change the r34
 record. The task had no lab access; everything here comes from reading the
 code and running local tests. The one exception is the r34 release
-evidence, which the round-1 reviewer read token-free.
+evidence, whose token-free fields the orchestrator read.
 
 **Status: R34-1 is not fixed. Its cause is unproven.** Task 225 adds
 diagnostics so that a recurrence in r35 can be attributed. It also makes
@@ -13,17 +13,37 @@ hide one.
 
 ## Which call failed (fact)
 
-r34's private `t2-release-transport.json`, read token-free by the round-1
-reviewer, shows:
+The orchestrator read r34's private
+`evidence/t2-release-transport.json` token-free on 2026-12-14. It shows:
 
 - `stdout_events` 12
 - `outcome` exited, `returncode` 1
 - `guest_seconds_first_to_last_event` 32.19
-- `last_progress` was `terminal` with `syscall_success` false
+- `last_progress.event` `terminal`, with `syscall_success` false
+
+The committed source for these values is the
+[r34 record](results/20261214-zq3-r34/README.md#outcome).
 
 **The release failed at the payload `stat`**, before the retention record
 was consumed. The leaf and the record were complete when the release
-stopped.
+stopped. Two facts pin it:
+
+- **The count of 12.** It narrows the failure to the authentication
+  inventory, before consumption (see the mapping below).
+- **The published `'sync'` detail.** The r34 record
+  (`results/20261214-zq3-r34/README.md:52-53`) gives the failure as
+  `BlockingIOError [Errno 11] … 'sync'`.
+
+The count alone does not pin the stat. A failed inventory `open-leaf`
+gives 8 + 2 + 2 = 12 as well: its `invoke` and its errno `reply`, then
+`failure` and `terminal`. So would a failed bare `fstat` or `listdir` of
+the leaf. Those three would not name `'sync'`:
+
+- the leaf open would name `zq3-<run>-sync`;
+- `fstat` and `listdir` act on a descriptor and name no path.
+
+Only the stat of the payload named `sync` matches both facts, so the
+failing call is called the payload stat on that basis.
 
 The count of 12 can be mapped to a call by reading r34's `guest.py`. It has
 not changed between the r34 pin `207720b0` and `e2a9a17`; the line numbers
@@ -53,14 +73,30 @@ below are from `e2a9a17`.
   - `failure` and `terminal` (2).
 - The local tests agree, and the cloud review of 6556fef confirmed them
   against r34's `guest.py`. With admission mocked, a failed stat gives 4
-  events and a failed unlink gives 10. Adding the 8 admission events, r34's
-  12 is the stat.
+  events and a failed unlink gives 10. Adding the 8 admission events,
+  r34's 12 is in the inventory, and the `'sync'` detail makes it the
+  stat.
 
 **From r35 on, the 12/18 rule no longer applies.** The new `guest.py`
 records the inventory's `stat`, `fstat` and `listdir` as calls, which
 changes the counts. The failing syscall is read directly from
 `last_failure` (syscall, role, `record_consumed`, `payload_index`,
 `wall_ns`) and `last_failed_reply` instead.
+
+How to read `last_failure`:
+
+- **`record_consumed` false** means the record was not renamed. The leaf
+  and the record are intact, as in r34.
+- **`payload_index`** counts in a different order depending on the
+  syscall:
+  - the inventory `stat` walks the case's payload directories, then its
+    files;
+  - the release `unlink`s the files first (index 0 to `len(files)-1`),
+    then `rmdir`s the directories at `len(files)` onward.
+
+  So the same index can name different payloads for a `stat` and for an
+  `rmdir`. `test_rmdir_failure_index_is_offset_by_the_files` pins the
+  `rmdir` offset.
 
 ## Where the `EAGAIN` came from: candidates, none proven
 
@@ -150,9 +186,19 @@ and was reverted:
      OBSERVE reply budget still fits 16 providers
      (`TestObserveClaimEvidenceFitsReply`).
    - How to read it:
+     - `Holds` covers only the `Reserve` part of candidate 3. It does not
+       see:
+       - a TERMINAL result `WouldBlock`;
+       - a CALL rejected by `credentials()` before `Reserve`
+         (`service.go:217-218`).
      - If r35's OBSERVEs show `Holds` absent or unchanged across a release
-       `EAGAIN`, candidate 3 is ruled out for that event.
-     - If `LastMs` matches the failure instant, candidate 3 is confirmed.
+       `EAGAIN`, the `Reserve` hold is ruled out for that event. The other
+       parts of candidate 3 are not.
+     - If `LastMs` matches the failure instant, the `Reserve` hold is
+       confirmed.
+     - `Holds` lives in memory only. A daemon restart between the failure
+       and the next OBSERVE loses it, so read it from the OBSERVE nearest
+       the failure, in the same daemon incarnation.
 2. **`guest.py`'s release never retries** (B2). The first version retried
    an `EAGAIN` after 0.5, 1, 2 and 4 s, which could have hidden a
    recurrence. That retry is gone:
@@ -185,7 +231,8 @@ and was reverted:
   It can be lined up with the host's UTC recall history and with
   `Holds.LastMs`.
 - **Host side.** `Holds` is written when the refusal is made, not when the
-  next OBSERVE runs. That covers candidate 3 at the right instant.
+  next OBSERVE runs. That covers the `Reserve` part of candidate 3 at the
+  right instant, unless the daemon restarts first (it is in memory only).
 - **What cannot be captured.** The guest and controller cannot snapshot the
   host's recall or claim state at the failure instant. The controller only
   sees the exit, and it reaches the daemon only through the run's later

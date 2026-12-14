@@ -133,6 +133,46 @@ class ReleaseEagainTests(test_preparation.GuestRetentionTests):
                 retained, stat=failing(os.stat, "sync", [errno.EAGAIN]))
         self.assertEqual(self.failure(events)["wall_ns"], 1_800_000_000_123_456_789)
 
+    def with_directory(self):
+        """The sync case plus a payload directory "d" holding "d/f", in the
+        shape of credentials' setgid/created (PAYLOAD_DIRS, PAYLOAD_FILES)."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.dict(guest.PAYLOAD_DIRS, {"sync": ["d"]}))
+        stack.enter_context(mock.patch.dict(
+            guest.PAYLOAD_FILES, {"sync": guest.PAYLOAD_FILES["sync"] + ["d/f"]}))
+        self.addCleanup(stack.close)
+
+    def run_case_with_directory(self):
+        real_sync = guest.sync
+
+        def sync_and_mkdir(probe):
+            real_sync(probe)
+            (self.leaf() / "d").mkdir()
+            (self.leaf() / "d" / "f").touch()
+        self.with_directory()
+        with mock.patch.object(guest, "sync", sync_and_mkdir):
+            return self.run_case()
+
+    def test_rmdir_failure_index_is_offset_by_the_files(self):
+        """payload_index: the release unlinks files 0..n-1, then rmdirs at n.."""
+        retained = self.run_case_with_directory()
+        code, events = self.release_main(retained, rmdir=failing(os.rmdir, "d", [errno.EAGAIN]))
+        self.assertEqual(code, 1, events)
+        failure = self.failure(events)
+        files = guest.payload_files(self.request)
+        self.assertEqual((failure["syscall"], failure["role"], failure["record_consumed"],
+                          failure["payload_index"]), ("rmdir", "payload", True, len(files)))
+        self.assertTrue((self.leaf() / "d").is_dir())
+
+    def test_inventory_stat_index_puts_directories_first(self):
+        """The inventory stat walks directories, then files: "d" is index 0."""
+        retained = self.run_case_with_directory()
+        code, events = self.release_main(retained, stat=failing(os.stat, "d", [errno.EAGAIN]))
+        self.assertEqual(code, 1, events)
+        failure = self.failure(events)
+        self.assertEqual((failure["syscall"], failure["record_consumed"], failure["payload_index"]),
+                         ("stat", False, 0))
+
     def test_other_errno_is_not_retried(self):
         retained = self.run_case()
         code, events = self.release_main(

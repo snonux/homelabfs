@@ -11,8 +11,9 @@ import (
 // scope holds back (checkPendingStage) answers REJECTED "WouldBlock", which
 // the guest returns to user space as EAGAIN. OBSERVE now records each such
 // hold, so a recurrence can be attributed without a log: the refused
-// opcode and number, the holder's number, opcode, status and stage, and the
-// first and latest refusal (Unix ms) while that holder held the scope.
+// opcode and number, the holder's number, opcode and status, the latest
+// refusal (LastMs, Unix ms) and how long the same holder has held new CALLs
+// back (HeldMs).
 func TestReserveHoldIsRecordedInObserve(t *testing.T) {
 	h := newBridgeHarness(t)
 	_, created := h.create()
