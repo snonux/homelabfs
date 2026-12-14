@@ -1567,6 +1567,70 @@ directory, m0 still blocked), and T10 is still expected to FENCE because the
 blocked guest never re-reads the dropped response. Without the rebuild, run
 T9 unfiltered as above.
 
+**T10 precondition after T9's block (task 925, r35 pre-mortem PM-7).**
+T10 issues RESTART only when the post-quiesce OBSERVE shows view-controller
+`Leases` 0, `Reservations` 0, no `Recall` and `Matches` true
+(`correlate.py` `quiesced`). The exchanges themselves are exempt on a
+blocked session: VIEW_RELEASE and VIEW_RETIRE are on the
+`hfs_after_block_operation` list (patch 0002; dh4 added DRAIN_WRITE and
+GAP_RESOLVE to it, hh4 ABANDON). The code path the quiesce drives does not
+reach them on m0, though. `drop_caches` only evicts the cache entries;
+`hfs_mmap_dispose` queues the view cleanup work, and that worker,
+`hfs_mmap_cleanup`, returns early once `control->error` is set and keeps its
+leases ("retained in control->cleanup", patch 0004). `hfs_mmap_fail` sets
+`control->error` when the view worker's VIEW_WAIT fails, and VIEW_WAIT is
+not exempt: on a blocked session the poll halt returns `-EHOSTDOWN` and
+`hfs_mmap_poll_busy` does not retry once the session is blocked. So a lease
+m0 still holds when T9 blocks it is expected to stay, as zq3-r26 showed
+(Leases 1 and Tickets 4: "its view worker stopped with a lease still
+held"). Only leases m0 released before its view worker stopped are gone.
+`TestLifecycleT10PreconditionAfterBlockedLostReply`
+(`internal/controlledruntime/lifecycle_lostreply_test.go`) pins what the
+host does, with the real runtime, endpoint and C exporter fixture:
+
+- a lease m0 released and retired before the lost reply, or held when it
+  blocked and released and retired afterwards, leaves no row: the counts
+  reach 0 with m0 blocked, and the RESTART is FENCED at `suspend` (the
+  expected T10 outcome). The released-after-block subtest models a guest
+  that still issues the release, for example one whose view worker had not
+  stopped yet; the patched guest's quiesce does not do that once it has;
+- a lease the blocked guest never releases stays: `Leases` stays 1, also
+  after m1 traffic. No host path removes it: a participant fence needs no
+  active lease, and fenced retirement (fh4) is a host API only, not on HSC1.
+
+So `Leases` 0 at T10 depends on m0 holding no lease when its view worker
+stopped. The pre-mortem guesses that (the block comes about 30 s after the
+dropped reply, after the walk's observation leases were released), but no
+run has shown it. zq3-r26's count does not answer it either: r26's fill had
+`--step quiesce`, but r26 stopped at T1, so its count came from T1's
+failure OBSERVE, without a quiesce. Run rule when the counts are not 0:
+
+1. `correlate.py command --operation restart` refuses and writes nothing.
+   That is the stop: no RESTART, **T10 and T11 unrun**. Never run the
+   client's `--operation restart` by hand, repeat the quiesce, unmount m0,
+   reboot the guest or retire a session to get the counts to 0.
+2. Record the refused counts as printed and keep `$E/t10-post-quiesce.json`
+   (the OBSERVE that holds them) with the T9 records, and point the record
+   at m0's guest `dmesg` lines in the run's guest evidence. Then run T8
+   (only if its request `$E/lock-m1-t8.json` exists) and Phase 11 through
+   its guard-SIGTERM branch, as on any refused T10.
+3. Classify a non-zero count as the expected PM-7 outcome: a lease held
+   when T9 blocked m0, retained by the guest's view cleanup worker after
+   its VIEW_WAIT failed. It is not a harness or procedure defect. Flag it
+   as a finding only if the guest `dmesg` shows something else, for
+   example a failed VIEW_RELEASE or VIEW_RETIRE (`unexpected lease release
+   status`) or a run-owned process that pinned an inode on m0. The
+   high-water mark does not move past the tests the run released before
+   T10.
+4. T10 cannot be resumed on its own (z15): it needs T9's blocked m0 in the
+   same runtime, so a later run repeats T9 before T10.
+5. Making T10 runnable in that case is a guest design question for Paul,
+   not a run-time workaround: should the view cleanup worker
+   (`hfs_mmap_cleanup`) still release and retire its leases through the
+   exempt VIEW_RELEASE and VIEW_RETIRE after its VIEW_WAIT failed on a
+   blocked session, instead of retaining them? That would be a guest
+   kernel change and a candidate rebuild.
+
 A step deadline ends the step as failed and uncertain; it is never
 recorded as an errno or a refusal. See the
 [probe tools](../../tools/lab/retained9p/README.md#guest-lifecycle-steps-zq3-g10-g11).

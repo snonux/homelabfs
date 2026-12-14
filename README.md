@@ -44,6 +44,15 @@ follows once R20-R22 are reassessed.
   all 40 post-T4 lines of the r34 sheet pass against a stand-in
   `session.sh`; a fill's private one first runs at the next fill), so none is first run in
   the window ([lines](docs/lab/Run-sheet-passes.md#phase-10-dry-run-past-t4-625-r35-pre-mortem-pm-5)).
+- Task 925 (2026-12-14, PM-7): a test pins T10's precondition after T9's
+  block. A view lease m0 releases before or after the block leaves `Leases`
+  and `Reservations` at 0, and RESTART fences as expected. A lease m0 still
+  holds when T9 blocks it is expected to stay: the release exchanges are
+  exempt, but the guest's view cleanup worker keeps its leases once the
+  blocked session's VIEW_WAIT failed (as zq3-r26 showed). Then T10 and T11
+  are unrun, the [run rule](docs/lab/zq3-run-plan.md) records it as the
+  expected PM-7 outcome, and whether the worker should release is a guest
+  question for Paul. Test and docs only, so the candidate is not rebuilt.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
