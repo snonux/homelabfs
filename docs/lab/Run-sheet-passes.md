@@ -1014,6 +1014,121 @@ hpin && python3 -I -B $S/tools/lab/fill-helper-pins.py requests $D $D/controller
     digest belongs to this fill and not to an earlier one, which alone
     would have caught R30-1.
 
+### Phase 10 dry run past T4 (625, r35 pre-mortem PM-5)
+
+No zq3 run has got past T4, so every Phase 10 line after T4's release is
+still a first exposure: the T6 and T8 lock-probe lines in their 9r4 form,
+`gbudget T6`/`T7`/`T9`/`T10`/`T8`, ARM and RESTART through `correlate.py
+command` and `sh/p10-argv.py`, the three-argument `obs`, `pgrant`/`pneed
+t9-armed`, `correlate.py lost-reply` and `k04`, and `host_snapshot.py`
+([pre-mortem](r35-premortem.md#pm-5-no-phase-10-line-after-t4-is-dry-run-before-the-window)).
+A wrong path, run ID, step name or argument there would first show after
+Rocky has stopped (the R30-1 class), and an interrupted T6 line or an unclear
+ARM ends the matrix for good.
+
+[`p10-dryrun.py`](../../tools/lab/p10-dryrun.py) `run FILL` runs those lines
+on synthetic state, with no host:
+
+- **The fill's own files, on a scratch copy.** `session.sh` is copied with
+  the fill path rewritten to the scratch fill and every `/usr/bin/ssh`
+  replaced by the tool's stand-in; a `session.sh` that does not name both
+  refuses (exit 2), so nothing can reach a host. The `sh/*` helpers are
+  copied byte for byte, so the hpin-pinned bytes run. The snapshot's
+  `tools/lab` and `docs/lab` are copied. The tool itself writes nothing in
+  `FILL`. A helper runs as it is, so one that wrote to a hard-coded `FILL`
+  path would write there: the Phase 10 helpers (`p10-argv.py`,
+  `guard-budget.py`, `p10-requests.py`) write only where their arguments
+  say, which the fill review confirms for each fill's real helpers.
+- **Synthetic state built by the real tools.** A bootstrap journal launched
+  900 s ago (for `gbudget`), `p1begin`, `seqinit`, the case OBSERVEs through
+  the session's own `nextseq`/`obsfile`, T1 to T4 released by the real
+  `controller.py` and `correlate.py` (only the guest dispatch is a stand-in),
+  the three requests from the fill's `sh/p10-requests.py`, and Phase 7's
+  `k04-baseline.json` line from the sheet. `vars.env` gets `B`, `L`, `U`,
+  `PM`, `RT` and the sheet's own `C=`, `CTL=`, `CR=` and `OUT=` lines.
+- **The sheet's lines, as written.** Every runnable line of Phase 10 from the
+  first block with a `gbudget T6` line to the end of Phase 10, in order, each
+  in a new bash that sources `session.sh` and `vars.env` (the sheet's
+  wrapper); a top-level `NAME=` line is appended to `vars.env`, as the sheet
+  tells the operator to. A reordered matrix (PM-4) is followed as the sheet
+  has it.
+- **The stand-in answers what a host would.** f3: the runtime client
+  (observe, ARM, RESTART, with the exact binary, control socket, runtime,
+  rising sequence, cut, epoch and session; ARM records `--lost-intent` as
+  sent, with no default, so an ARM without it is a finding), the guard
+  receipt, and `host_snapshot.py` (its own argument and staging-prefix checks
+  with the real prefix, then a scratch directory). Rocky: the real
+  `guest-lock-probe.py`, run locally, which with no hfs mount refuses exactly
+  as T8 expects; the T7 request upload and its `sha256sum`; `pod_fixture.py
+  run` (not run: it needs Rocky's podman); `mountinfo`, `dmesg`, `umount`,
+  `ls`. The controller's own guest dispatch (`$CTL lifecycle`) goes through
+  the plan's pinned ssh, which is the same stand-in, and gets guest-shaped
+  step evidence. Any other remote command exits 97 and is a finding.
+- **What must hold.** Every line exits 0 and prints no `STOP`,
+  `UNCERTAIN`, `NOT STARTED`, `refuse:`, `refused:`, `Traceback` or "not
+  found"; every remote command had an answer; T6 and T8 end with `rc=10`,
+  their `.check` files hold `rc=10` and their saved verdicts name `Refused:
+  exact mountpoint, 9p source and mount ID required`; `pass t7-request` and
+  the request's `sha256sum` line; ARM `ARMED`, `pass t9-armed`, a lost-reply
+  record of `dropped-reply-effect-committed-and-visible`, an ARM argv that
+  carried `--lost-intent MKDIR` (the stand-in saw it) and a record whose
+  `armed_intent` and `dropped_opcode` are both `MKDIR`; RESTART `FENCED`; the receipt `False`; a k04 record that
+  holds; every required line group present. Then, on a journal launched
+  3590 s ago, `gbudget T6`/`T7`/`T9`/`T10`/`T8` must each print `STOP` and
+  `budgetok` must run nothing: the dry run checks that the stop still stops.
+
+It prints one JSON report (`pass`, `findings`, `lines`, `transcript`) and
+exits 0 clean, 1 with findings, 2 if it cannot be set up. A failed dry run
+keeps its scratch directory (named in the report) for inspection.
+
+**Every fill runs it** after `fill-helper-pins.py` and puts the report in
+the fill README's checks; the review runs it again. **The sheet's Phase 0
+runs it** (block 1, after the 0y4 lines), so it runs again on the run day,
+before any host change. The fill adds `p10-dryrun.py` to Phase 0's
+`sha256sum -c` list.
+
+```bash
+# ==== BEGIN 625 Phase-0 Phase 10 dry run (run each line on its own) ====
+hpin && python3 -I -B $S/tools/lab/p10-dryrun.py run $D > $E/p0-p10-dryrun.json; echo rc=$?   # 625 (PM-5): rc=0 required; rc=1 (findings) or rc=2 (cannot set up): stop, no GO; the fill is fixed and reviewed again
+jq -c '{pass, run_id, lines, findings, scratch}' $E/p0-p10-dryrun.json   # "pass":true, "findings":[] and the sheet's post-T4 line count (40 in the zq3-r34 sheet) required
+# ==== END 625 Phase-0 Phase 10 dry run ====
+```
+
+- **It stops by being read**, like the 0y4 lines; no pass is involved.
+- **It is a dry run, not a rehearsal.** It cannot show f3's python3.12
+  running `host_snapshot.py`, Rocky's python3.9, podman or SELinux under
+  `pod_fixture.py` (PM-2, PM-3), the real daemon's replies (PM-1, PM-6,
+  PM-7) or any timing (PM-4). The synthetic replies use the shapes that
+  `test_correlate.py` pins, so a daemon whose reply shape changed is not
+  seen here. The T6 line runs only down its `rc=10` branch (the refusal);
+  its `rc=0` branch, the expected real result, is covered by
+  `test_guest_lock_probe_sheet.py`, not here. Read-only commands that
+  settle the host parts belong to the pre-window rehearsal (025): on f3, `doas -n /usr/local/bin/python3.12 -I
+  -B $R/bin/host_snapshot.py --run-id <run> --path $R/<scratch> --label
+  baseline` after Phase 2 staging (a refusal or a JSON line with
+  `"version": "homelabfs-retained9p-host-path-snapshot/1"` both answer it;
+  the path must be a scratch entry under `$R`, never the runtime mount); on
+  Rocky, the T8-form lock-probe line with its own file prefix after Phase 3.
+- **It runs the fill's private `session.sh` for the first time at the next
+  fill.** The repository's tests use a stand-in `session.sh` written from
+  the sheet's session summary. If the real `obs`, `obsfile`, `nextseq`,
+  `seqinit` or `gbudget` differ from that summary, the dry run reports it
+  at fill time (a setup line failed, exit 2, with the output): fix the fill
+  or extend the stand-in's answers, never weaken a check.
+- **Pins the next fill moves.** The pin commit and the tools snapshot move
+  to a commit with 625, so the tools diff from the pin commit holds
+  `p10-dryrun.py`, its test and `testdata/p10-dryrun/`. Phase 0's
+  `sha256sum -c` list gains `p10-dryrun.py`, Phase 0 block 1 gains the two
+  lines above and `run-sheet.md` and `pins.json` move with it. Nothing
+  staged on f3 or Rocky changes: `controller.py`, `correlate.py`,
+  `guest.py`, `host_snapshot.py`, the lock probe, the pod tools, the stage
+  tarballs, `session.sh`, the `sh/*` helpers and `hpin` keep their bytes,
+  so `probe_sha256`, the candidate and installed manifests are unchanged
+  and a z15 resume is not affected. This follows from the change adding
+  only workstation files; the fill review confirms it by comparing the
+  stage digests in the fill's `pins.json` before and after the snapshot
+  moves.
+
 ### A pinned helper refuses inside the window
 
 The zq3-r30 sheet named two kinds of refusal in Phase 8 block 4: a wrong
@@ -1183,6 +1298,106 @@ systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
   timeout -k 30 300 nice -n 10 \
   python3 -B -m unittest discover -s tools/lab -p 'test_rocky_iormesh_check.py' -v
 ```
+
+## Pre-window dispatch rehearsal (025)
+
+Applies from the first fill after zq3-r34 (r34 ran its pinned sheet
+without it). The why and what are in the
+[run plan](zq3-run-plan.md#pre-window-dispatch-rehearsal-task-025-fills-after-zq3-r34).
+The fill adds `rehearsal.py` to Phase 0's `sha256sum -c` list and its
+template pins (`TEMPLATE_SHA256` for the controller batch template,
+`POD_TEMPLATE_SHA256` for `pod/pod-request.TEMPLATE.json`) to the lines
+below, and replaces `rNN` with the run's number. Each line runs on its own.
+Every leg runs while Rocky runs its stock kernel: none stops Rocky, none
+touches the received sink, iormesh or key material.
+
+```bash
+# ==== BEGIN 025 rehearsal, dispatch leg (last block of Phase 1; Rocky running stock, the hfs-test guests stopped) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 6 min (320 s hold); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
+pgrant p1-rehearsal fields $E/p1-rehearsal.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, dispatch leg ====
+
+# ==== BEGIN 025 rehearsal, T8-form lock probe (last block of Phase 3, after the pod build; Rocky still stock) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-request --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/rh-lock-m1.json > $E/rh-lock-request.json; echo rc=$?   # rc=0
+if n="$E/rh-t8-lock" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-tools/guest-lock-probe.py" < "$E/rh-lock-m1.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; } && [ -f "$n.verdict" ] && [ ! -L "$n.verdict" ] && v=$(head -c 16384 "$n.verdict") && case $rc in 0) [[ $v == "{"*"\"verdict\": \"pass\"}" ]];; 10) [[ $v == "{"*"\"verdict\": \"fail\"}" ]];; *) true;; esac; then printf "%s\nrc=%s\n" "$v" "$rc"; else echo "rehearsal lock probe UNCERTAIN: its results were not saved or do not agree; never run it again"; fi; else echo "rehearsal lock probe NOT STARTED, no verdict: could not claim its files; never run it again"; fi   # T8's own line, own prefix; about 1 s; expected rc=10 (the probe refuses: no 9p mount on stock Rocky)
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-check --prefix $E/rh-t8-lock > $E/rh-lock-check.json; echo rc=$?   # rc=0 and "verdict": "pass": rc 10, exactly T8's refusal, all ten checks not run, no crash
+pgrant p3-rehearsal-lock fields $E/rh-lock-check.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, T8-form lock probe ====
+
+# ==== BEGIN 025 rehearsal, pod preflight and SELinux queries (Phase 3, after the lock probe) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py pod-request --template $D/pod/pod-request.TEMPLATE.json --template-sha256 POD_TEMPLATE_SHA256 --manifest-sha256 $PM --output $E/rh-pod-request.json > $E/rh-pod-request-written.json; echo rc=$?   # rc=0; m0 gets the rehearsal ID 1 (never bound)
+rocky 'test ! -e /root/hfs-zq3-zq3-rNN-pod/preflight-request.json && (umask 077; cat > /root/hfs-zq3-zq3-rNN-pod/preflight-request.json)' < $E/rh-pod-request.json
+rocky 'sha256sum /root/hfs-zq3-zq3-rNN-pod/preflight-request.json' > $E/rh-pod-request.sha256sum   # must equal the next line
+sha $E/rh-pod-request.json
+pgrant p3-rehearsal-pod-request lines $E/rh-pod-request.sha256sum "$(sha $E/rh-pod-request.json)  /root/hfs-zq3-zq3-rNN-pod/preflight-request.json"
+pneed p3-rehearsal-pod-request && rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-pod/pod_fixture.py preflight --request /root/hfs-zq3-zq3-rNN-pod/preflight-request.json' > $E/rh-pod-preflight.json; echo rc=$?   # about 1 min, tool timeout >= 300 s; rc=0 and "preflight_pass": true required; rc 1 or 2: no window, read failures/detail
+pgrant p3-rehearsal-pod fields $E/rh-pod-preflight.json preflight_pass=true t7_pod_touched=false container_removed=true
+rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-pod/pod_fixture.py selinux' > $E/rh-selinux.json; echo rc=$?   # read-only, evidence for Paul (PM-3), never a pass and never a policy change
+# ==== END 025 rehearsal, pod preflight and SELinux queries ====
+
+# ==== BEGIN 025 rehearsal, hold through rocky (Phase 3, after the pod preflight) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-source --output $E/rh-hold.py > $E/rh-hold-source.json; echo rc=$?   # rc=0
+rocky "/usr/bin/python3.9 -I -B - 320" < $E/rh-hold.py > $E/rh-hold-rocky.json; echo rc=$?   # 320 s silent through session.sh's rocky (ServerAlive 15 s x 8); rc=0
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-check --file $E/rh-hold-rocky.json --seconds 320 > $E/rh-hold-check.json; echo rc=$?   # rc=0 and "verdict": "pass"
+pgrant p3-rehearsal-hold fields $E/rh-hold-check.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, hold through rocky ====
+
+# ==== BEGIN 025 rehearsal, f3 host snapshot on scratch (Phase 3, any time after Phase 2 staged $R/bin) ====
+f3 "doas -n mkdir -m 700 $R/rehearsal-snapshot"   # fails if it exists: never reused
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host_snapshot.py --run-id zq3-rNN --path $R/rehearsal-snapshot --label rehearsal" > $E/rh-snapshot.json; echo rc=$?   # rc=0
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py snapshot-check --file $E/rh-snapshot.json --path $R/rehearsal-snapshot > $E/rh-snapshot-check.json; echo rc=$?   # rc=0 and "verdict": "pass": label rehearsal, empty directory, no mountpoint
+pgrant p3-rehearsal-snapshot fields $E/rh-snapshot-check.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, f3 host snapshot on scratch ====
+
+# ==== BEGIN 025 rehearsal, phase-probe leg (Phase 4, right after the observer enrol line, before Phase 5) ====
+p4ok && f3 "doas -n sh -c 'umask 277; test ! -e $R/rehearsal-installed.py && cat > $R/rehearsal-installed.py'" < $S/internal/controlledruntime/probe/installed.py
+p4ok && f3 "doas -n /usr/local/bin/python3.12 -I -B - phase-probe --ssh /usr/bin/ssh --ssh-sha256 F1_SSH_SHA256 --known-hosts $R/observer/rocky-known_hosts --known-hosts-sha256 d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5 --identity $R/observer/id_ed25519 --probe $R/rehearsal-installed.py --probe-sha256 a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8 --output $R/rehearsal-probe" < $S/tools/lab/retained9p/rehearsal.py > $E/p4-rehearsal.json; echo rc=$?   # about 10 s; rc=0 and "verdict": "pass" required; otherwise the Phase 5x abort (observer key removed on Rocky and f3), no window
+pgrant p4-rehearsal fields $E/p4-rehearsal.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, phase-probe leg ====
+```
+
+- **`p5ok select` needs every pass.** The fill adds `p1-rehearsal`,
+  `p3-rehearsal-lock`, `p3-rehearsal-pod`, `p3-rehearsal-hold`,
+  `p3-rehearsal-snapshot` and `p4-rehearsal` to the `select)` list of
+  `pneed` names in `p5ok`. A failed rehearsal therefore stops `select` and
+  `stop-rocky` by itself, not only by being read. The SELinux query is
+  evidence, not a pass: Paul decides from `rh-selinux.json` (PM-3) whether
+  T7 runs, takes a `context=` mount option or is recorded unsupported.
+- **The T8-form lock line is T8's own 9r4 line** with its own prefix
+  (`$E/rh-t8-lock`) and request (`$E/rh-lock-m1.json`, m1 with the
+  rehearsal mount ID 2), so `t6-lock` and `t8-lock-refusal` stay
+  unclaimed for the window. Like T8 it never reruns on claimed files.
+- **The pod preflight never touches T7's tree:** it reads `$G/pod`
+  (`check_rootfs`), copies the rootfs to its own `$G/pod-preflight` (made
+  exclusively, so a second preflight refuses), runs one `podman run
+  --rootfs` of `print('hfs-preflight-ok')` without the m0 bind, checks the
+  audit log for AVC denials, verifies its copy is unchanged and removes
+  the container. `$G/pod-preflight` stays, like `$G/pod`. Phase 8 still
+  writes T7's own `pod-request.json` with the real m0 ID.
+- **The Phase 10 dry run is not part of this rehearsal:** task 625 owns
+  it.
+- **A new Phase 1 attempt repeats the dispatch leg** into a new
+  `--output` (`$E/p1-rehearsal-2`, …): the tool refuses an existing output
+  directory, and `pgrant` names the new file.
+- **The pass's own rule:** `verdict` is `pass` only if every check passed.
+  `window_blocked`, `execution_authorized: false` and `acceptance: false`
+  are repeated in every report. The report never holds guest stdout. A
+  token-bearing guest event fails the leg with "do not read stdout.log".
+- **The f3 lines are plain strings**: only `$R`, which the workstation
+  expands; the copy uses the sheet's existing `umask 277; test ! -e X &&
+  cat > X` form, so it never overwrites. The fill runs `f3-csh-lint.py` over
+  it like every other f3 line. `$R/rehearsal-installed.py` and
+  `$R/rehearsal-probe` stay with the run's other files on f3. Phase 11
+  removes only the observer key, as before.
+- **What it changes on the hosts:** on Rocky, the dispatch, hold and lock
+  legs change nothing (`python3 -I -c`, `-I -B -` and `-I -B`, so no
+  `.pyc`); the pod preflight writes only
+  `/root/hfs-zq3-zq3-rNN-pod/preflight-request.json` and
+  `$G/pod-preflight`. The phase probe runs only through the observer key
+  that Phase 4 enrolled anyway. On f3, the legs write only
+  `$R/rehearsal-installed.py`, `$R/rehearsal-probe` and the empty
+  `$R/rehearsal-snapshot`. correlate.py's k04 never accepts a `rehearsal`
+  snapshot.
 
 ## Local verification
 

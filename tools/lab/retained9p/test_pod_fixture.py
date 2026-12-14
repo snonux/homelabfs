@@ -154,6 +154,7 @@ class FakeHost(pod.Host):
         self.files, self.links, self.labels = {}, {}, {}
         self.hashes, self.stats, self.handlers = {}, {}, []
         self.calls, self.spawned, self.spawner = [], [], None
+        self.spawned_argv = []
         self.missing = set()  # Paths the guest kernel does not have.
 
     def run(self, argv, timeout, env=None):
@@ -988,7 +989,7 @@ class RunTests(AdmissionTests):
         raise AssertionError(argv)
 
     def spawn(self, argv, env):
-        self.host.spawned_argv = getattr(self.host, "spawned_argv", []) + [list(argv)]
+        self.host.spawned_argv.append(list(argv))
         self.assertEqual(env["CONTAINERS_REGISTRIES_CONF"], str(self.run_dir / "pod/registries.conf"))
         role = argv[argv.index("--name") + 1].rsplit("-", 1)[1]
         events = self.case["events"][role]
@@ -1037,8 +1038,8 @@ class RunTests(AdmissionTests):
         self.assertFalse(verdict["baseline"]["swap"])
         for role in ("w0", "w1"):
             self.assertEqual(verdict["outside"][role]["limits"]["memory.swap.max"]["value"], "absent")
-        spawned = [call for call in self.host.spawned_argv]
-        self.assertFalse([arg for argv in spawned for arg in argv if arg.startswith("--memory-swap")])
+        self.assertFalse([arg for argv in self.host.spawned_argv for arg in argv
+                          if arg.startswith("--memory-swap")])
 
     def test_guest_with_swap_still_requires_the_file(self):
         """Negative: /proc/swaps present but no memory.swap.max is a failure, not a skip."""
