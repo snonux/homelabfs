@@ -31,6 +31,30 @@ func TestStepStoreNeverReplacesAnOutput(t *testing.T) {
 	}
 }
 
+// TestStepStoreKeepsOutputsAStaleSaveOmits (b25): a runner that loaded the
+// record before another stored Closures saves a record without them. The
+// stored Closures stay; a different Launch is still refused.
+func TestStepStoreKeepsOutputsAStaleSaveOmits(t *testing.T) {
+	s := NewMemStepStore()
+	tr := id(0x03)
+	full := Record{Transition: tr, Launch: [][]byte{{1, 2}},
+		Closures: []Imports{{Transition: tr, Closure: id(0x99), Selection: []byte{3}}}}
+	if err := s.Save(t.Context(), full); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(t.Context(), Record{Transition: tr, Launch: [][]byte{{1, 2}}}); err != nil {
+		t.Fatalf("stale Launch-only save: %v", err)
+	}
+	if err := s.Save(t.Context(), Record{Transition: tr}); err != nil {
+		t.Fatalf("stale empty save: %v", err)
+	}
+	wantErr(t, s.Save(t.Context(), Record{Transition: tr, Launch: [][]byte{{9}}}), ErrStepConflict)
+	got, err := s.Load(t.Context(), tr)
+	if err != nil || len(got.Launch) != 1 || len(got.Closures) != 1 || got.Closures[0].Closure != id(0x99) {
+		t.Fatalf("stored record lost an output: %+v %v", got, err)
+	}
+}
+
 func TestNewRefusesIncompleteConfig(t *testing.T) {
 	w := newWorld(t)
 	for name, mut := range map[string]func(*Config){
