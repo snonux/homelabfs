@@ -73,8 +73,8 @@ class Decisions(unittest.TestCase):
         rc, report = run(journal, "T7", R28_T7_GATE)
         self.assertEqual((rc, report["decision"]), (0, "GO"))
         self.assertEqual(report["charged"], ["T7", "T9"])
-        # A worst-case T7 still leaves T9 its own GO.
-        rc, report = run(journal, "T9", R28_T7_GATE + GB.STEP_SECONDS["T7"])
+        # A worst-case T7 plus the measured 71 s gap still leaves T9 its own GO.
+        rc, report = run(journal, "T9", R28_T7_GATE + GB.STEP_SECONDS["T7"] + GB.T7_T9_GAP_SECONDS)
         self.assertEqual((rc, report["decision"]), (0, "GO"))
 
     def test_measured_max_run_yields_t7_to_t9(self):
@@ -99,13 +99,23 @@ class Decisions(unittest.TestCase):
 
     def test_t7_joint_latest_start_is_exact(self):
         journal = Journal(self)
-        latest = GB.GUARD_SECONDS - GB.RESERVE_SECONDS - GB.STEP_SECONDS["T7"] - GB.STEP_SECONDS["T9"]
-        self.assertEqual(latest, 1695)
+        latest = (GB.GUARD_SECONDS - GB.RESERVE_SECONDS - GB.STEP_SECONDS["T7"]
+                  - GB.T7_T9_GAP_SECONDS - GB.STEP_SECONDS["T9"])
+        self.assertEqual((GB.T7_T9_GAP_SECONDS, latest), (71, 1624))
         rc, report = run(journal, "T7", latest)
         self.assertEqual(rc, 0)
-        self.assertEqual(report["latest_start_offset_s"], 1695)
+        self.assertEqual(report["latest_start_offset_s"], 1624)
         rc, _ = run(journal, "T7", latest + 1)
         self.assertEqual(rc, 1)
+
+    def test_t7_in_the_gap_window_yields(self):
+        # Review round 1: a T7 started in (+1624, +1695] that uses all 615 s
+        # plus the 71 s gap would reach T9 after +2310 and lose T9-T11.
+        journal = Journal(self)
+        rc, report = run(journal, "T7", 1660)
+        self.assertEqual((rc, report["then"]), (1, "T9"))
+        self.assertEqual(report["step_s"], 615 + 71 + 990)
+        self.assertEqual(run(journal, "T9", 1660 + 615 + 71)[0], 1)
 
     def test_t7_stop_goes_to_phase11_when_t9_cannot_start_either(self):
         journal = Journal(self)
@@ -132,7 +142,7 @@ class Decisions(unittest.TestCase):
         self.assertEqual(report["launch_utc"], utc(0))
         self.assertEqual(report["guard_end_utc"], utc(3600))
         self.assertEqual(report["remaining_s"], 3492)
-        self.assertEqual(report["latest_start_utc"]["T7"], utc(1695))
+        self.assertEqual(report["latest_start_utc"]["T7"], utc(1624))
         self.assertEqual(report["latest_start_utc"]["T9"], utc(2310))
 
     def test_no_step_prints_remaining_seconds(self):

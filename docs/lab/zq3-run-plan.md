@@ -391,9 +391,12 @@ T1 to T4 at every maximum: 502 + 334 + 363 + 288 (with the tick-rate line)
 **Decision (725): T7 yields to T9 when both cannot fit; the guard stays
 3600 s.** T7 needs m0 bound and T9 blocks m0 on purpose, so T7 can never
 run after T9; "T9 to T11 before T7" therefore means "T7 unrun in that run".
-`gbudget T7` now charges T7 **and** T9 (T9 includes T10): 615 + 990 + 300
-reserve, so T7 starts only up to launch + **1695 s** (28:15), the latest
-moment at which a worst-case T7 still leaves T9 its own GO. When
+`gbudget T7` now charges T7 **and** T9 (T9 includes T10), with the
+largest measured gap between two steps (71 s, r34) between them: 615 + 71
++ 990 + 300 reserve, so T7 starts only up to launch + **1624 s** (27:04),
+the latest moment at which a worst-case T7 followed by a 71 s gap still
+leaves T9 its own GO (review round 1: without the gap, a T7 started in
+(+ 1624, + 1695] could still cost T9 its slot). When
 `gbudget T7` prints STOP its new field `then` names what follows:
 
 - `"then": "T9"` (T9's own gate is GO at that moment): record T7
@@ -426,7 +429,7 @@ exit 0), `gbudget STEP` (one JSON line, exit 0 GO, 1 STOP), exit 2 with
 `REFUSED` on stderr for an unreadable, torn, malformed or non-`/3` journal,
 for anything but exactly one `launch` intent, or for an unknown step. The
 JSON adds `charged`, `then` and `latest_start_offset_s`, and lists every
-step's `latest_start_utc` (T7 at + 1695 s).
+step's `latest_start_utc` (T7 at + 1624 s).
 
 **Pins that move in the next fill:**
 
@@ -437,8 +440,8 @@ step's `latest_start_utc` (T7 at + 1695 s).
   `sh/*` helpers does not change.
 - Run sheet Phase 10: the order line gains "T7 only while `gbudget T7`
   says GO; on STOP with `then` T9, T7 is unrun and T9 follows"; the budget
-  table's T7 row reads 1605 (T7 615 + T9 with T10 990), latest start
-  1695 s (28:15), with a `T7run` row at 615 / 2685 s; block 8's `gbudget
+  table's T7 row reads 1676 (T7 615 + gap 71 + T9 with T10 990), latest
+  start 1624 s (27:04), with a `T7run` row at 615 / 2685 s; block 8's `gbudget
   T7` comment names both STOP paths above; any `budgetok T7` after the
   request upload becomes `budgetok T7run`; the "no measured timeline past
   T4" paragraph points here instead.
@@ -450,10 +453,15 @@ step's `latest_start_utc` (T7 at + 1695 s).
 **Facts only a lab host can confirm.** The gate assumes the guard really
 stops at 3600 s after its start: `runtime-guard.py` caps `max_seconds` at
 3600 (tighten-only), and the fills pass no `--max-seconds`. The run's own
-record confirms it read-only after Phase 8:
-`f3 "grep -o '\"max_seconds\": [0-9]*' <guard run dir>/intent.json"` must
-print 3600. A smaller value makes every `gbudget` too optimistic: treat it
-like a `gbudget` refusal (judge each step by hand against that value). T7,
+record confirms it read-only after Phase 8. `intent.json` is written by
+the guard running as root (mode 0600), so the read goes through `doas`, as
+every other read of `$R/guard/*` in the sheet does:
+`f3 "doas -n grep -o '\"max_seconds\": [0-9]*' $R/guard/intent.json"`
+must print exactly `"max_seconds": 3600`. An error (`doas` refused, file
+missing, permission denied) or no output is handled like a `gbudget`
+refusal: record it and judge each step by hand from the journal's launch
+line. A smaller value makes every `gbudget` too optimistic: handle it the
+same way, judging each step against that value. T7,
 T9, T10 and T8 times can only be measured by a run; their gates use the
 be4 worst cases, so the rule is safe whatever they turn out to be.
 

@@ -24,8 +24,9 @@ a broken run, judged by hand from the journal's launch line.
 
 Step seconds are the run plan's be4 worst cases and are never lowered here
 (the measured r28-r34 times only predict when a step will start). T7 is
-charged together with T9 (T9 includes T10): T7 starts only if a worst-case
-T7 still leaves T9 its own GO. T7 needs m0 bound and T9 blocks m0 on
+charged together with T9 (T9 includes T10) and the measured 71 s gap
+between steps: T7 starts only if a worst-case T7 plus that gap still leaves
+T9 its own GO. T7 needs m0 bound and T9 blocks m0 on
 purpose, so T7 can never follow T9; when T7 would cost T9, T10 and T11
 their slot, T7 yields (STOP with "then": "T9") and T9 gets its own gate.
 T7run charges T7 alone, for a line inside an already started T7.
@@ -44,6 +45,11 @@ RESERVE_SECONDS = 300         # case-failure capture + Phase 11 pgrep and one SI
 # be4 worst cases (docs/lab/zq3-run-plan.md, "Guest deadlines and the guard budget").
 STEP_SECONDS = {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066, "T4": 1101,
                 "T6": 300, "T7": 615, "T7run": 615, "T9": 990, "T10": 390, "T8": 540}
+# The largest measured gap between two steps (zq3-r34, T1 end to T2 start),
+# charged between a worst-case T7 and T9's own gbudget line (review round 1).
+T7_T9_GAP_SECONDS = 71
+# Extra seconds charged with a step beyond its CHARGED steps.
+EXTRA_SECONDS = {"T7": T7_T9_GAP_SECONDS}
 # Steps charged together with the named step (in this order, the step first).
 CHARGED = dict({step: (step,) for step in STEP_SECONDS}, T7=("T7", "T9"))
 # Where the matrix continues after a STOP of the step, if that step's own gate
@@ -98,7 +104,7 @@ def launch_epoch(path):
 
 
 def charged_seconds(step):
-    return sum(STEP_SECONDS[name] for name in CHARGED[step])
+    return sum(STEP_SECONDS[name] for name in CHARGED[step]) + EXTRA_SECONDS.get(step, 0)
 
 
 def latest_start(launch, step):
