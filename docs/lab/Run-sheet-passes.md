@@ -1184,6 +1184,49 @@ systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 \
   python3 -B -m unittest discover -s tools/lab -p 'test_rocky_iormesh_check.py' -v
 ```
 
+## Pre-window dispatch rehearsal (025)
+
+Applies from the first fill after zq3-r34 (r34 ran its pinned sheet
+without it). The why and what are in the
+[run plan](zq3-run-plan.md#pre-window-dispatch-rehearsal-task-025-fills-after-zq3-r34).
+The fill adds `rehearsal.py` to Phase 0's `sha256sum -c` list and its
+template pin to the lines below. Each line runs on its own.
+
+```bash
+# ==== BEGIN 025 rehearsal, dispatch leg (last block of Phase 1; Rocky running stock, the hfs-test guests stopped) ====
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 3 min (150 s hold); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
+pgrant p1-rehearsal fields $E/p1-rehearsal.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, dispatch leg ====
+
+# ==== BEGIN 025 rehearsal, phase-probe leg (Phase 4, right after the observer enrol line, before Phase 5) ====
+p4ok && f3 "doas -n sh -c 'umask 277; test ! -e $R/rehearsal-installed.py && cat > $R/rehearsal-installed.py'" < $S/internal/controlledruntime/probe/installed.py
+p4ok && f3 "doas -n /usr/local/bin/python3.12 -I -B - phase-probe --ssh /usr/bin/ssh --ssh-sha256 F1_SSH_SHA256 --known-hosts $R/observer/rocky-known_hosts --known-hosts-sha256 d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5 --identity $R/observer/id_ed25519 --probe $R/rehearsal-installed.py --probe-sha256 a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8 --output $R/rehearsal-probe" < $S/tools/lab/retained9p/rehearsal.py > $E/p4-rehearsal.json; echo rc=$?   # about 10 s; rc=0 and "verdict": "pass" required; otherwise the Phase 5x abort (observer key removed on Rocky and f3), no window
+pgrant p4-rehearsal fields $E/p4-rehearsal.json verdict='"pass"' window_blocked=false
+# ==== END 025 rehearsal, phase-probe leg ====
+```
+
+- **`p5ok select` needs both passes.** The fill adds `p1-rehearsal` and
+  `p4-rehearsal` to the `select)` list of `pneed` names in `p5ok`. A
+  failed rehearsal therefore stops `select` and `stop-rocky` by itself, not
+  only by being read.
+- **A new Phase 1 attempt repeats the dispatch leg** into a new
+  `--output` (`$E/p1-rehearsal-2`, …): the tool refuses an existing output
+  directory, and `pgrant` names the new file.
+- **The pass's own rule:** `verdict` is `pass` only if every check passed.
+  `window_blocked`, `execution_authorized: false` and `acceptance: false`
+  are repeated in every report. The report never holds guest stdout. A
+  token-bearing guest event fails the leg with "do not read stdout.log".
+- **The f3 lines are plain strings**: only `$R`, which the workstation
+  expands; the copy uses the sheet's existing `umask 277; test ! -e X &&
+  cat > X` form, so it never overwrites. The fill runs `f3-csh-lint.py` over
+  it like every other f3 line. `$R/rehearsal-installed.py` and
+  `$R/rehearsal-probe` stay with the run's other files on f3. Phase 11
+  removes only the observer key, as before.
+- **What it changes on the hosts:** on Rocky, nothing. `guest.py` and the
+  hold program run as `python3 -I -c`, so they write no `.pyc`. The phase
+  probe runs only through the observer key that Phase 4 enrolled anyway.
+  On f3, the phase-probe leg writes only the two `$R` paths above.
+
 ## Local verification
 
 ```bash

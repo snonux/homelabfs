@@ -256,6 +256,69 @@ drain, `select` and `stop-rocky`, and the host changes of Phases 2-4 and 7-8
 and the T1-T10 starts, need passes that this Phase 1 attempt's checks wrote.
 Cleanup and restore lines never need one.
 
+### Pre-window dispatch rehearsal (task 025; fills after zq3-r34)
+
+zq3-r31 (R31-1, a guest phase probe that failed) and zq3-r33 (R33-1, a
+guest SSH session the controller lost) both stopped at T2 on harness
+defects after a full window. y15 changed the controller's keepalive and
+added `transport.json`, but only local tests ran it before
+[zq3-r34](results/20261214-zq3-r34/README.md), where R33-1 did not recur.
+From the first fill
+after zq3-r34, every run rehearses the dispatch path against the
+**running, stock Rocky** before the window, with
+[`tools/lab/retained9p/rehearsal.py`](../../tools/lab/retained9p/rehearsal.py).
+The rehearsal stops nothing and changes nothing on f3 or Rocky beyond what
+the sheet already does, needs no change to the reviewed fill's host state,
+and never counts as a zq3 test. **Any `fail` blocks the window**: no
+`select` and no `stop-rocky` in that attempt. Fix the cause, and if the fix
+changes a pinned input, the fill gets a new review.
+
+- **Dispatch leg (end of Phase 1, workstation, read-only).**
+  `rehearsal.py dispatch` loads the fill's reviewed controller batch
+  template (pinned by SHA256) and sets its Phase 8 placeholders to values
+  that no guest can have (all-zero boot ID, provider nonce and manifest
+  digest). The plan must pass the controller's own `validate` (candidate,
+  f3 and Rocky targets, host-key pin files, the pinned `ssh` and `guest.py`).
+  Then, through the controller's own `invocation` argv (guest SSH via the
+  f3 jump, the 10 s × 6 keepalive on both) and `bounded_child`, it sends:
+  - one `guest.py` case request. The real pinned `guest.py` refuses it at
+    its boot check (`guest boot changed`), before it opens, creates or
+    changes anything and before any path that could print a release token.
+    Pass: exit 1 from `guest.py` (not OpenSSH's 255), exactly that refusal,
+    a terminal with `syscall_success` false, and `transport.json` saying
+    `exited`;
+  - one silent **hold** (default 150 s, at least two keepalive loss
+    windows): the same argv runs a small fixed program that waits and then
+    prints one terminal line. Pass: the session survives the silence. T2's
+    dispatch in zq3-r33 was a 105 s session.
+- **Phase-probe leg (Phase 4, f3 as root, right after the observer enrol
+  and before Phase 5).** `rehearsal.py phase-probe` runs the runtime's
+  exact phase-probe SSH argv (`execProbe`; a test compares the two, the 2 s
+  × 2 keepalive included) with the exact `installed.py` bytes
+  (observer_key.py's forced-command pin), five rounds each of the full and
+  the `phase` probe, from f3 to Rocky with the run's own enrolled observer
+  key, the F1 `ssh` pin and `$R/observer/rocky-known_hosts`. On the stock
+  kernel the probe raises inside the guest (no installed admission). That
+  is the expected `probe-refused` outcome: SSH, the key's `from=`, the
+  forced command and python all ran the exact probe inside its 10 s bound.
+  OpenSSH's 255, `observer refused`, a timeout or any other exit fails. On
+  a failure the attempt takes the existing Phase 5x abort, which removes the
+  observer key on Rocky and f3.
+- **What it does not show.** It cannot reproduce a guest pause under the
+  test kernel (R33-1's suspected cause) or an ALL-scope recall racing the
+  probe's two reads (R31-1's leading candidate). Those need the window. It
+  does catch, before Rocky stops, every defect of the paths themselves:
+  pins, host keys, targets, jump, `from=`, the forced command, python,
+  stdin delivery, `transport.json`, and anything that ends a quiet session.
+- **Standalone use.** The dispatch leg can also run any day before a fill
+  against the latest reviewed template (it changes nothing). The
+  phase-probe leg needs an enrolled observer key, so outside a run it would
+  need its own observer_key.py enrol and remove. Do not do that without
+  recording it on the task, and check that `restored_pre_run` is true.
+
+The sheet lines and passes are in
+[Run-sheet passes](Run-sheet-passes.md#pre-window-dispatch-rehearsal-025).
+
 ### Phase 0: local preparation (workstation, B)
 
 - Actions: the FreeBSD CGO `controlledruntime.test` binary (for the host FD

@@ -318,6 +318,34 @@ case in `missing`, and `zq3_acceptance_complete` stays false. A plan without
 the key is the five-case batch, byte-identical to a pre-z64 plan, so its digest
 does not change.
 
+### Pre-window dispatch rehearsal (task 025)
+
+`rehearsal.py` exercises the dispatch path against the running, stock Rocky
+before a window, without stopping it
+([run plan](../../../docs/lab/zq3-run-plan.md#pre-window-dispatch-rehearsal-task-025-fills-after-zq3-r34),
+[sheet lines](../../../docs/lab/Run-sheet-passes.md#pre-window-dispatch-rehearsal-025)).
+Any `fail` blocks the window. It authorizes nothing and is never a zq3 test.
+
+- `dispatch --template ABS --template-sha256 SHA --output FRESH_ABS
+  [--hold-seconds N]` (workstation): the reviewed batch template with
+  impossible Phase 8 values (all-zero boot ID, nonce and manifest), checked
+  by the controller's `validate`, then sent through the controller's own
+  `invocation` and `bounded_child`. The real `guest.py` must refuse at its
+  boot check (`guest boot changed`, exit 1, `transport.json` `exited`), and
+  a silent hold of at least two keepalive loss windows (default 150 s) must
+  survive.
+- `phase-probe --ssh … --known-hosts … --identity … --probe … --output
+  FRESH_ABS [--rounds N]` (f3, root, `python3 -I -B - … < rehearsal.py`):
+  the runtime's exact `execProbe` argv and the pinned `installed.py`. Every
+  round must reach the probe (on a stock kernel it raises in the guest:
+  `probe-refused`). A 255, `observer refused`, a timeout or any other exit
+  fails.
+
+The report (`rehearsal.json`, also on stdout) holds only token-free
+fields. The tool never opens the identity file. Local tests:
+`test_rehearsal.py`, which also runs the real `guest.py` on the rehearsal
+request when run as Linux root.
+
 ### `hfs_fdattr` mounts (bl4, s64)
 
 s64 lets the guest send GETATTR and SETATTR through an open file
