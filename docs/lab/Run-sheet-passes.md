@@ -1014,6 +1014,110 @@ hpin && python3 -I -B $S/tools/lab/fill-helper-pins.py requests $D $D/controller
     digest belongs to this fill and not to an earlier one, which alone
     would have caught R30-1.
 
+### Phase 10 dry run past T4 (625, r35 pre-mortem PM-5)
+
+No zq3 run has got past T4, so every Phase 10 line after T4's release is
+still a first exposure: the T6 and T8 lock-probe lines in their 9r4 form,
+`gbudget T6`/`T7`/`T9`/`T10`/`T8`, ARM and RESTART through `correlate.py
+command` and `sh/p10-argv.py`, the three-argument `obs`, `pgrant`/`pneed
+t9-armed`, `correlate.py lost-reply` and `k04`, and `host_snapshot.py`
+([pre-mortem](r35-premortem.md#pm-5-no-phase-10-line-after-t4-is-dry-run-before-the-window)).
+A wrong path, run ID, step name or argument there would first show after
+Rocky has stopped (the R30-1 class), and an interrupted T6 line or an unclear
+ARM ends the matrix for good.
+
+[`p10-dryrun.py`](../../tools/lab/p10-dryrun.py) `run FILL` runs those lines
+on synthetic state, with no host:
+
+- **The fill's own files, on a scratch copy.** `session.sh` is copied with
+  the fill path rewritten to the scratch fill and every `/usr/bin/ssh`
+  replaced by the tool's stand-in; a `session.sh` that names neither
+  refuses (exit 2), so nothing can reach a host. The `sh/*` helpers are
+  copied byte for byte, so the hpin-pinned bytes run. The snapshot's
+  `tools/lab` and `docs/lab` are copied. Nothing in `FILL` is written.
+- **Synthetic state built by the real tools.** A bootstrap journal launched
+  900 s ago (for `gbudget`), `p1begin`, `seqinit`, the case OBSERVEs through
+  the session's own `nextseq`/`obsfile`, T1 to T4 released by the real
+  `controller.py` and `correlate.py` (only the guest dispatch is a stand-in),
+  the three requests from the fill's `sh/p10-requests.py`, and Phase 7's
+  `k04-baseline.json` line from the sheet. `vars.env` gets `B`, `L`, `U`,
+  `PM`, `RT` and the sheet's own `C=`, `CTL=`, `CR=` and `OUT=` lines.
+- **The sheet's lines, as written.** Every runnable line of Phase 10 from the
+  first block with a `gbudget T6` line to the end of Phase 10, in order, each
+  in a new bash that sources `session.sh` and `vars.env` (the sheet's
+  wrapper); a top-level `NAME=` line is appended to `vars.env`, as the sheet
+  tells the operator to. A reordered matrix (PM-4) is followed as the sheet
+  has it.
+- **The stand-in answers what a host would.** f3: the runtime client
+  (observe, ARM, RESTART, with the exact binary, control socket, runtime,
+  rising sequence, cut, epoch, session and `--lost-intent`), the guard
+  receipt, and `host_snapshot.py` (its own argument and staging-prefix checks
+  with the real prefix, then a scratch directory). Rocky: the real
+  `guest-lock-probe.py`, run locally, which with no hfs mount refuses exactly
+  as T8 expects; the T7 request upload and its `sha256sum`; `pod_fixture.py
+  run` (not run: it needs Rocky's podman); `mountinfo`, `dmesg`, `umount`,
+  `ls`. The controller's own guest dispatch (`$CTL lifecycle`) goes through
+  the plan's pinned ssh, which is the same stand-in, and gets guest-shaped
+  step evidence. Any other remote command exits 97 and is a finding.
+- **What must hold.** Every line exits 0 and prints no `STOP`,
+  `UNCERTAIN`, `NOT STARTED`, `refuse:`, `refused:`, `Traceback` or "not
+  found"; every remote command had an answer; T6 and T8 end with `rc=10`,
+  their `.check` files hold `rc=10` and their saved verdicts name `Refused:
+  exact mountpoint, 9p source and mount ID required`; `pass t7-request` and
+  the request's `sha256sum` line; ARM `ARMED`, `pass t9-armed`, a lost-reply
+  record of `dropped-reply-effect-committed-and-visible` with `MKDIR`
+  carried through; RESTART `FENCED`; the receipt `False`; a k04 record that
+  holds; every required line group present. Then, on a journal launched
+  3590 s ago, `gbudget T6`/`T7`/`T9`/`T10`/`T8` must each print `STOP` and
+  `budgetok` must run nothing: the dry run checks that the stop still stops.
+
+It prints one JSON report (`pass`, `findings`, `lines`, `transcript`) and
+exits 0 clean, 1 with findings, 2 if it cannot be set up. A failed dry run
+keeps its scratch directory (named in the report) for inspection.
+
+**Every fill runs it** after `fill-helper-pins.py` and puts the report in
+the fill README's checks; the review runs it again. **The sheet's Phase 0
+runs it** (block 1, after the 0y4 lines), so it runs again on the run day,
+before any host change. The fill adds `p10-dryrun.py` to Phase 0's
+`sha256sum -c` list.
+
+```bash
+# ==== BEGIN 625 Phase-0 Phase 10 dry run (run each line on its own) ====
+hpin && python3 -I -B $S/tools/lab/p10-dryrun.py run $D > $E/p0-p10-dryrun.json; echo rc=$?   # 625 (PM-5): rc=0 required; rc=1 (findings) or rc=2 (cannot set up): stop, no GO; the fill is fixed and reviewed again
+jq -c '{pass, run_id, lines, findings, scratch}' $E/p0-p10-dryrun.json   # "pass":true, "findings":[] and the sheet's post-T4 line count (40 in the zq3-r34 sheet) required
+# ==== END 625 Phase-0 Phase 10 dry run ====
+```
+
+- **It stops by being read**, like the 0y4 lines; no pass is involved.
+- **It is a dry run, not a rehearsal.** It cannot show f3's python3.12
+  running `host_snapshot.py`, Rocky's python3.9, podman or SELinux under
+  `pod_fixture.py` (PM-2, PM-3), the real daemon's replies (PM-1, PM-6,
+  PM-7) or any timing (PM-4). The synthetic replies use the shapes that
+  `test_correlate.py` pins, so a daemon whose reply shape changed is not
+  seen here. Read-only commands that settle the host parts belong to the
+  pre-window rehearsal (025): on f3, `doas -n /usr/local/bin/python3.12 -I
+  -B $R/bin/host_snapshot.py --run-id <run> --path $R/<scratch> --label
+  baseline` after Phase 2 staging (a refusal or a JSON line with
+  `"version": "homelabfs-retained9p-host-path-snapshot/1"` both answer it;
+  the path must be a scratch entry under `$R`, never the runtime mount); on
+  Rocky, the T8-form lock-probe line with its own file prefix after Phase 3.
+- **It runs the fill's private `session.sh` for the first time at the next
+  fill.** The repository's tests use a stand-in `session.sh` written from
+  the sheet's session summary. If the real `obs`, `obsfile`, `nextseq`,
+  `seqinit` or `gbudget` differ from that summary, the dry run reports it
+  at fill time (a setup line failed, exit 2, with the output): fix the fill
+  or extend the stand-in's answers, never weaken a check.
+- **Pins the next fill moves.** The pin commit and the tools snapshot move
+  to a commit with 625, so the tools diff from the pin commit holds
+  `p10-dryrun.py`, its test and `testdata/p10-dryrun/`. Phase 0's
+  `sha256sum -c` list gains `p10-dryrun.py`, Phase 0 block 1 gains the two
+  lines above and `run-sheet.md` and `pins.json` move with it. Nothing
+  staged on f3 or Rocky changes: `controller.py`, `correlate.py`,
+  `guest.py`, `host_snapshot.py`, the lock probe, the pod tools, the stage
+  tarballs, `session.sh`, the `sh/*` helpers and `hpin` keep their bytes,
+  so `probe_sha256`, the candidate and installed manifests are unchanged
+  and a z15 resume is not affected.
+
 ### A pinned helper refuses inside the window
 
 The zq3-r30 sheet named two kinds of refusal in Phase 8 block 4: a wrong
