@@ -17,7 +17,14 @@ Checks run:
   origin/main (574 run, same single error): environmental.
 - `python3 -m unittest test_correlate`: 83 OK on the branch (77 on main;
   3 new methods x 2 classes).
-- tools/lab `python3 -m unittest`: still running at this commit; result follows in the next commit
+- tools/lab `python3 -m unittest`: branch 658 run, 3 failures, 1 error,
+  23 skipped. Current origin/main (4 commits past the branch base, which
+  adds 11 tests) gives 669 run with the same 3 failures and 1 error, all
+  environmental: test_native_single_node generated_transport...,
+  test_fill_delta r33_to_r34..., test_guest_lock_probe_faults
+  signal_just_before_cleanup (SIGINT), test_runtime_guard
+  record_failure_still_stops_runtime. These are the four the worker named;
+  u25 touches no tools/lab top-level file.
 - Red first: the branch's test_correlate.py against main's correlate.py
   gives 8 failures and 4 errors (the r36 EACCES test fails on
   armed_domain_blocked False; errno_findings missing). The commit message
