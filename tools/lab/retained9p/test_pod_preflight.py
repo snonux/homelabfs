@@ -75,7 +75,8 @@ class PreflightTests(base.Sandbox):
         text = " ".join(argv)
         self.assertNotIn("/hfs/m0", text)
         self.assertNotIn("--interactive", argv)
-        self.assertIn("--rootfs " + pre + "/rootfs", text)
+        self.assertIn("--rootfs", argv)
+        self.assertEqual(argv[-7], pre + "/rootfs")  # The image positional, before python (h25).
         self.assertEqual(argv[argv.index("--name") + 1], pod.container_name("r1", "preflight"))
         self.assertEqual(argv[-6:], [pod.PYTHON, "-I", "-B", "-S", "-c",
                                      "print(%r)" % pod.PREFLIGHT_MARKER])
@@ -132,12 +133,44 @@ class PreflightTests(base.Sandbox):
 
     def test_runtime_writing_into_the_rootfs_fails(self):
         def writes(argv):
-            Path(argv[argv.index("--rootfs") + 1], "tmp", "left").write_text("x")
+            Path(argv[argv.index(pod.PYTHON) - 1], "tmp", "left").write_text("x")
             return 0, NOOP_OUT, b""
         self.on_run = writes
         code, result = self.main()
         self.assertEqual(code, 1)
         self.assertIn("rootfs changed", " ".join(result["failures"]))
+
+    @staticmethod
+    def podman_like(stubs):
+        """What real podman does to the host-side rootfs (h25 workstation runs):
+        Symlinkat /etc/mtab (EEXIST is fine); with r35's argv, also /run stubs."""
+        def run(argv):
+            rootfs = Path(argv[argv.index(pod.PYTHON) - 1])
+            try:
+                os.symlink("/proc/mounts", rootfs / "etc" / "mtab")
+            except FileExistsError:
+                pass
+            if stubs:
+                (rootfs / "run" / ".containerenv").touch()
+                (rootfs / "run" / "secrets").mkdir()
+            return 0, NOOP_OUT, b""
+        return run
+
+    def test_podmans_mtab_link_finds_the_staged_one(self):
+        """h25 (R35-1): the staged /etc/mtab keeps the exact check passing."""
+        self.on_run = self.podman_like(False)
+        code, result = self.main()
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["after"], {"changed": [], "extras": []})
+
+    def test_r35_run_stubs_still_fail(self):
+        """Negative: the empty /run stubs r35 saw (options never applied) fail."""
+        self.on_run = self.podman_like(True)
+        code, result = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn("rootfs changed", " ".join(result["failures"]))
+        self.assertEqual([extra["path"] for extra in result["after"]["extras"]],
+                         ["/run/.containerenv", "/run/secrets"])
 
     def test_refusals_before_any_podman_run(self):
         cases = [("rootfs manifest differs", {**self.request, "rootfs_manifest_sha256": "1" * 64}),

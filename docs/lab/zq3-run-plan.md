@@ -544,7 +544,10 @@ changes a pinned input, the fill gets a new review.
     runs one `podman run --rootfs` of `print('hfs-preflight-ok')` with T7's
     run-owned storage roots, MCS level and cgroup settings, but without the
     m0 bind. Pass: exit 0, exactly the marker, no new AVC denial, its copy
-    unchanged and the container removed. The request comes from the fill's
+    unchanged (no changed entry and no extra; `/etc/mtab` is staged, see
+    [h25](#t7-podman-run-argv-and-the-staged-etcmtab-h25-r35-1)) and the
+    container removed. The rootfs path is the argv's first positional,
+    right before python. The request comes from the fill's
     pod template, the Phase 3 manifest and the rehearsal m0 ID
     (`rehearsal.py pod-request`); T7's own request is still written at
     Phase 8.
@@ -783,6 +786,45 @@ accept the missing `CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF` (cgroup v2
 device rules use eBPF). If they do not, T7 fails at `podman run` with
 crun/systemd's error in `w0.stderr`, and the fix is a kernel change (a new
 candidate), not a fixture change.
+
+#### T7 `podman run` argv and the staged `/etc/mtab` (h25, R35-1)
+
+r35's pod preflight exited 127: `run_args()` put `POD/rootfs` right after
+`--rootfs`, which is a boolean flag, so podman took the path as the image
+and `--read-only` and every later option as the command. Now:
+
+- `--rootfs` stays among the options and `POD/rootfs` is the first
+  positional, right before `python3.9`, for T7's `w0` and `w1` and for the
+  025 preflight (which derives from `w0`). Tests parse the argv as podman
+  does and pin this; r35's order is a negative test.
+- `w0` drops `--dns=none`. With the order fixed, podman refuses it with
+  `--network=none` (`conflicting options: dns and the network mode: none`,
+  rc 125; upstream v5.8.5 `cmd/podman/containers/create.go`, and podman 6.2
+  on the workstation). Under `--network=none` podman mounts nothing over
+  `/etc/resolv.conf`, so the rootfs's empty file is what the pod sees.
+- The rootfs manifest stages `/etc/mtab` -> `/proc/mounts` (`origin:
+  fixture`). podman creates that link in the host-side tree on every start
+  and leaves an existing name alone. Workstation evidence (rootless podman
+  6.2.0, crun 1.31, SELinux disabled, the exact fixed preflight argv with a
+  static no-op as the command; every option was accepted, the label level
+  had no effect there): without staging, the only extra is the
+  `/etc/mtab` link; with staging, zero changes and zero extras. With r35's
+  argv the extras were exactly r35's three (`/etc/mtab`, empty
+  `/run/.containerenv`, `/run/secrets`) and crun printed r35's error. So
+  `/run` stubs only appear when the options are not applied; the preflight
+  check stays exact and fails on them.
+- `no-op output differs` in r35 followed from the 127: crun never ran
+  python, so stdout was empty and not the marker.
+
+What the lab still has to show (Phase 3 preflight): rc 0, the marker, no
+AVC, and `after` = no change and no extra under enforcing SELinux with
+podman 5.8.5. T7's own check still tolerates empty added files and dirs,
+unchanged.
+
+Pins: the next fill moves `pod_fixture.py` from r35's `cde57d9b…` to the h25
+digest in its `pins.json`. The rootfs manifest gains one entry, so its
+digest changes too: the fill's read-only `pod_fixture.py manifest` digest
+and Phase 3's `PHASE3_POD_MANIFEST_SHA256` both come from the new fixture.
 
 ### Phase 2: stage the candidate on f3 (A2)
 

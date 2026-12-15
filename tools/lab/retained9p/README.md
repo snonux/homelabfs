@@ -385,7 +385,8 @@ Any `fail` blocks the window. It authorizes nothing and is never a zq3 test.
 `check_rootfs` (read-only on `RUN/pod`) and one no-op `podman run
 --rootfs` from a copy in its own exclusive `RUN/pod-preflight`, without
 the m0 bind, then checks the audit log, the copy and the container's
-removal (`evidence/preflight.json`). `pod_fixture.py selinux` is
+removal (`evidence/preflight.json`). Its rootfs check is exact: no
+pinned entry changed and no extra at all. `pod_fixture.py selinux` is
 read-only (`seinfo --genfscon=9p`, `sesearch -A -s container_t`,
 `getsebool virt_use_nfs`) and changes no policy. `host_snapshot.py`
 accepts `--label rehearsal`, which correlate.py's k04 never accepts.
@@ -838,7 +839,14 @@ had to skip T7 (e94). Containers are rootful, use `--userns=host` (`init_user_ns
 storage in fresh run-owned roots, and run-owned `containers.conf`,
 `storage.conf` and an empty `registries.conf`. The rootfs is **not an image**.
 It is a directory built from Rocky's own installed files and started with
-`--rootfs --read-only`. Why this choice:
+`--rootfs --read-only`. `--rootfs` is a boolean flag, so the rootfs path is
+the first positional argument, after every option and right before
+`python3.9` (h25, R35-1: r35's argv had the path right after `--rootfs`, so
+podman ran `--read-only` as the command and crun exited 127). `w0` has no
+`--dns=none`: podman 5.8.5 and 6.2 refuse any `--dns*` with
+`--network=none` or `container:` (rc 125), and under `--network=none`
+podman mounts nothing over the rootfs's empty `/etc/resolv.conf`. Why this
+choice:
 
 - `buildah` and `skopeo` are absent. Any registry pull would add a network
   dependency and bytes nobody reviewed.
@@ -970,9 +978,18 @@ gate of the matrix, not zq3 acceptance.
   (which would write xattrs into the tested volume) or `label=disable`. A
   denial fails T7 with its AVC lines. Fixing it (for example a `context=`
   option in Phase 8's mount, or a boolean) is a decision for Paul.
-- Whether podman relabels or adds files in a `--rootfs` tree. A relabel shows
-  as changed pinned entries and fails T7. Added empty mount points are
-  tolerated and reported.
+- Whether podman relabels files in a `--rootfs` tree. A relabel shows as
+  changed pinned entries and fails T7. Added empty mount points are
+  tolerated and reported. What podman adds is known since h25: on every
+  start libpod symlinks `/etc/mtab` -> `/proc/mounts` into the host-side
+  tree unless the name exists (`makePlatformMtabLink`, the same code in
+  podman v5.8.5 and the workstation's 6.2), so the manifest stages exactly
+  that link (`origin: fixture`). With the options applied, `/run/.containerenv`
+  and `/run/secrets` land on the `--read-only-tmpfs` `/run` and never in
+  the tree (rootless podman 6.2.0 / crun 1.31 on the workstation, the fixed
+  preflight argv: zero extras). r35 saw them only because its options were
+  never applied. Whether the staged link keeps its label under enforcing
+  SELinux (podman leaves an existing entry alone) is for the lab to show.
 - The container root's exact supplementary group list, `[]` or `[0]`. Both are
   accepted; anything else fails.
 
