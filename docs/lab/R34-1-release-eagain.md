@@ -87,16 +87,16 @@ How to read `last_failure`:
 
 - **`record_consumed` false** means the record was not renamed. The leaf
   and the record are intact, as in r34.
-- **`payload_index`** counts in a different order depending on the
-  syscall:
-  - the inventory `stat` walks the case's payload directories, then its
-    files;
-  - the release `unlink`s the files first (index 0 to `len(files)-1`),
-    then `rmdir`s the directories at `len(files)` onward.
+- **`payload_index`** counts in one order for every syscall (e25; before
+  e25 the inventory `stat` walked the directories first, so the same index
+  could name different payloads for a `stat` and an `rmdir`):
+  - the files are indexes 0 to `len(files)-1`, the case's payload
+    directories `len(files)` onward (`payload_entries` in `guest.py`);
+  - the inventory `stat`s and the release `unlink`s and `rmdir`s walk
+    that list, so an index names the same payload in either step.
 
-  So the same index can name different payloads for a `stat` and for an
-  `rmdir`. `test_rmdir_failure_index_is_offset_by_the_files` pins the
-  `rmdir` offset.
+  `test_rmdir_failure_index_is_offset_by_the_files` and the three
+  `*_index_*_matches_*` tests in `test_release_eagain.py` pin it.
 
 ## Where the `EAGAIN` came from: candidates, none proven
 
@@ -177,12 +177,13 @@ and was reverted:
      `ClaimEvidence.Holds`:
      - `Count`: refusals since start, saturating;
      - `Op` and `No`: the refused CALL's opcode and claim number;
-     - `HNo`, `HOp` and `HSt`: the holding claim's number, opcode and
-       status;
+     - `HNo` and `HOp`: the holding claim's number and opcode (e25
+       dropped `HSt`, the holder's status: it was always `PENDING`);
      - `LastMs`: the Unix ms of the latest refusal;
      - `HeldMs`: how long the same holder has held new CALLs back.
    - The answer is unchanged (`REJECTED` `"WouldBlock"`).
-   - `MaxClaimEvidenceBytes` is now 4744; the worst case is 4738. The
+   - `MaxClaimEvidenceBytes` is now 4715; the worst case is 4709 (4744
+     and 4738 with `HSt`, as pinned for r35 and r36). The
      OBSERVE reply budget still fits 16 providers
      (`TestObserveClaimEvidenceFitsReply`).
    - How to read it:

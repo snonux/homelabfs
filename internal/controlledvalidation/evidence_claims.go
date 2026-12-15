@@ -126,10 +126,11 @@ const (
 	// ClaimEvidence at the list bounds above, with every number and string
 	// at its maximum, Age included on every Pending summary and the hh4
 	// abandon counters at their maximum and a maximal Holds record
-	// (task 225; TestClaimEvidenceWorstCaseBound). The lifecycle reply
+	// (task 225, without HSt since e25; TestClaimEvidenceWorstCaseBound,
+	// worst case 4709). The lifecycle reply
 	// budget (controlledruntime TestObserveClaimEvidenceFitsReply) counts it
 	// once per provider.
-	MaxClaimEvidenceBytes = 4744
+	MaxClaimEvidenceBytes = 4715
 )
 
 // claimEvidence reads the principals and claims buckets (and the hh4

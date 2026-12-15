@@ -165,7 +165,7 @@ func TestClaimEvidenceWorstCaseBound(t *testing.T) {
 	// Task 225: a maximal Reserve hold record (strings at holdText).
 	cut := long[:holdText]
 	f.provider.holds.last = &ReserveHoldEvidence{Count: ^uint64(0), Op: cut, No: ^uint64(0),
-		HNo: ^uint64(0), HOp: cut, HSt: cut, LastMs: -1 << 63, HeldMs: ^uint32(0)}
+		HNo: ^uint64(0), HOp: cut, LastMs: -1 << 63, HeldMs: ^uint32(0)}
 	evidence, err := f.provider.LedgerEvidence(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -179,6 +179,14 @@ func TestClaimEvidenceWorstCaseBound(t *testing.T) {
 	}
 	if len(raw) > MaxClaimEvidenceBytes {
 		t.Fatalf("claim evidence %d bytes > %d", len(raw), MaxClaimEvidenceBytes)
+	}
+	// e25: the bound follows the worst case (no stale slack) and the hold
+	// record no longer carries the holder's status, which is always PENDING.
+	if MaxClaimEvidenceBytes-len(raw) > 8 {
+		t.Fatalf("MaxClaimEvidenceBytes %d is stale: worst case %d", MaxClaimEvidenceBytes, len(raw))
+	}
+	if strings.Contains(string(raw), `"HSt"`) {
+		t.Fatal("hold record still carries HSt")
 	}
 	c := evidence.Claims
 	if c.Abandoned != ^uint64(0) || c.AbandonedCredit != ^uint64(0) {
