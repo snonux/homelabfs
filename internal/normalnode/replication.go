@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/authz"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,10 +30,13 @@ import (
 //
 // Dependencies supplies this node's manifest coverage for each session. Nil
 // means no role state is attached, and the node never becomes READY.
+//
+// Reads is A's read source (AttachReads). Nil builds no read server.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
 	Dependencies  Dependencies
+	Reads         ReadSource
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -72,6 +75,8 @@ type Replication struct {
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
 	onClose   []func(record.UUID)
+	source    ReadSource            // A's read source (AttachReads), or nil
+	reads     *sequencer.ReadServer // A's read server for authority, or nil
 	closed    bool
 }
 
@@ -101,13 +106,16 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 		return fmt.Errorf("normalnode: replication closed")
 	}
 	dropped := r.dropAllLocked()
+	hooks := r.hooksLocked()
 	err = r.auth.Install(authority)
+	if err == nil {
+		err = r.buildReadsLocked(authority)
+	}
 	if err == nil {
 		r.authority, r.hash = &authority, hash
 	} else {
-		r.authority = nil
+		r.authority, r.reads = nil, nil
 	}
-	hooks := slices.Clone(r.onClose)
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return err
@@ -166,7 +174,8 @@ func (r *Replication) Close() error {
 	r.mu.Lock()
 	r.closed = true
 	dropped := r.dropAllLocked()
-	hooks := slices.Clone(r.onClose)
+	hooks := r.hooksLocked()
+	r.reads = nil
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return nil

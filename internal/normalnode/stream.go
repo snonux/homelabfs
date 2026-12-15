@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -23,13 +22,19 @@ import (
 // the ctx of its call through to Install), so an Install outside Sequence,
 // or from another caller whose context lacks that token, is refused even
 // while a Sequence runs; the Machine then poisons, failing closed. Code that
-// hands the call's ctx to another goroutine shares the token. The Machine's Network must
+// hands the call's ctx to another goroutine shares the token. The token check
+// and the install run as one step under installMu, and Sequence clears its
+// token under the same lock before it releases the stream, so an Install
+// carrying the token either finishes while its call still holds the stream
+// or is refused. The Machine's Network must
 // not call back into Place synchronously from inside Sequence: an
 // in-process O = A loopback delivers after Sequence returns.
 type SerialStream struct {
-	mu     sync.Mutex
-	alloc  *sequencer.StreamAllocator
-	holder atomic.Pointer[holderToken]
+	mu    sync.Mutex
+	alloc *sequencer.StreamAllocator
+
+	installMu sync.Mutex   // orders token checks and installs with holder changes
+	holder    *holderToken // the running Sequence call's token, under installMu
 }
 
 // holderToken identifies one Sequence call; only its address matters.
@@ -51,9 +56,16 @@ func (s *SerialStream) Sequence(ctx context.Context, fn func(ctx context.Context
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	token := new(holderToken)
-	s.holder.Store(token)
-	defer s.holder.Store(nil)
+	s.setHolder(token)
+	defer s.setHolder(nil)
 	return fn(context.WithValue(ctx, holderKey{}, token))
+}
+
+// setHolder waits for an in-flight token Install before changing the holder.
+func (s *SerialStream) setHolder(token *holderToken) {
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+	s.holder = token
 }
 
 // Ledger is the sequencer.Ledger to configure the Machine with.
@@ -79,7 +91,9 @@ func (l serialLedger) Next() uint64 { return l.s.alloc.Next() }
 
 func (l serialLedger) Install(ctx context.Context, ref record.NormalRef, frame []byte) error {
 	token, _ := ctx.Value(holderKey{}).(*holderToken)
-	if token == nil || token != l.s.holder.Load() {
+	l.s.installMu.Lock()
+	defer l.s.installMu.Unlock()
+	if token == nil || token != l.s.holder {
 		return fmt.Errorf("normalnode: sequencer install outside its Sequence call")
 	}
 	return l.s.alloc.Install(ctx, ref, frame)

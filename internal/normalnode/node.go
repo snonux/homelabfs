@@ -101,6 +101,11 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 	if c.AuthorityFile == "" {
 		return fmt.Errorf("replication enabled without an authority file")
 	}
+	if c.Reads != nil {
+		if err := r.AttachReads(c.Reads); err != nil {
+			return err
+		}
+	}
 	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
 	switch {
 	case err != nil:

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -341,4 +342,87 @@ func mustReady(t *testing.T, w *simWorld, session fsapi.UUID) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// After Sequence has returned (nothing running), an Install carrying that
+// finished call's ctx is refused unwritten: the holder token is reset.
+func TestSerialStreamRefusesFinishedCallAfterSequence(t *testing.T) {
+	s, stream := serialStream(t)
+	var stale context.Context
+	if err := s.Sequence(t.Context(), func(ctx context.Context) error { stale = ctx; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ref, raw := frame(t, stream, s.Next())
+	if err := s.Ledger().Install(stale, ref, raw); err == nil || s.Next() != 1 {
+		t.Fatalf("install with a finished call's ctx: %v, next %d", err, s.Next())
+	}
+}
+
+// blockingSource holds the first Append until release is closed.
+type blockingSource struct {
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (s *blockingSource) Append(_ context.Context, raw []byte) (record.NormalRef, error) {
+	s.once.Do(func() { close(s.entered); <-s.release })
+	return record.NormalReference(raw)
+}
+
+// The token check and the install are one step under the install lock: a
+// Sequence call whose token an in-flight Install carries does not return
+// (and release the stream) until that Install has finished.
+func TestSerialStreamSequenceWaitsForTokenInstall(t *testing.T) {
+	stream := record.OriginStream{Cluster: id(1), Volume: id(13), Generation: id(14), Configuration: id(15), Epoch: 1, Origin: id(3), Journal: id(16)}
+	src := &blockingSource{entered: make(chan struct{}), release: make(chan struct{})}
+	alloc, err := sequencer.NewStreamAllocator(stream, 1, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSerialStream(alloc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done atomic.Bool
+	err = s.Sequence(t.Context(), func(ctx context.Context) error {
+		ref, raw := frame(t, stream, s.Ledger().Next())
+		go func() {
+			if s.Ledger().Install(ctx, ref, raw) == nil {
+				done.Store(true)
+			}
+		}()
+		<-src.entered
+		go func() { time.Sleep(50 * time.Millisecond); close(src.release) }()
+		return nil
+	})
+	if err != nil || !done.Load() {
+		t.Fatalf("Sequence returned before the token's install finished: %v", err)
+	}
+}
+
+// A configured read source is attached at start. A node that is not the
+// installed sequencer builds no read server and serves no read.
+func TestEnabledStartAttachesReadSource(t *testing.T) {
+	cfg, _ := setup(t)
+	calls := 0
+	cfg.Replication = ReplicationConfig{Enabled: true, AuthorityFile: writeAuthority(t, cfg, id(1), 0o600),
+		Reads: ReadSourceFunc(func(record.NormalAuthority) (sequencer.ReadConfig, error) {
+			calls++
+			return sequencer.ReadConfig{}, nil
+		})}
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	r := n.Replication()
+	if r.source == nil || r.reads != nil || calls != 0 {
+		t.Fatalf("source attached %v, server %v, calls %d", r.source != nil, r.reads != nil, calls)
+	}
+	if err := r.AttachReads(cfg.Replication.Reads); err == nil {
+		t.Fatal("second read source attached")
+	}
+	if _, err := r.Reads().Serve(t.Context(), record.NormalControl{}); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("non-sequencer served: %v", err)
+	}
 }
