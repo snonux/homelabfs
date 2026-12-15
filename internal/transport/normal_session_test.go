@@ -236,3 +236,63 @@ func receiveWire(t *testing.T, c *Conn) []byte {
 	}
 	return wire
 }
+
+// A default Endpoint whose Authorizer is a Negotiator (as normalnode's
+// authz.Authorizer is) accepts no 3.0 control greeting: a peer that forces
+// one is refused, and the acceptor's Negotiator is never called (review
+// round 1 of task 135; pins acceptHandshake's Config.Normal guard).
+func TestDefaultAcceptorRefusesForcedNormalGreeting(t *testing.T) {
+	acc := normalConfig(t, 3, 3)
+	acc.Normal = false
+	a := endpoint(t, normalConfig(t, 2, 3))
+	b, err := New(acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Listen(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	addr, _ := b.Address()
+	if c, err := a.Dial(ctx, uid(3), addr, Control); err == nil {
+		_ = c.Close()
+		t.Fatal("a default acceptor took a forced 3.0 control greeting")
+	}
+	_ = b.Close() // drains the acceptor's handshake worker before the check
+	if n := acc.Authorizer.(*negotiator); n.got != nil || n.session.Valid() {
+		t.Fatalf("the default acceptor's Negotiator was called: %x", n.got)
+	}
+}
+
+// A live or bulk connection on a normal Endpoint fails its handshake when
+// its control session is gone or replaced before it adopts the session's
+// 3.0 protocol, instead of staying 1.0 (review round 1 of task 135). A
+// default Endpoint adopts nothing and needs nothing.
+func TestAdoptSessionProtocolFailsClosed(t *testing.T) {
+	e := endpoint(t, normalConfig(t, 2, 3))
+	c := &Conn{class: Live, peer: uid(3), session: uid(40)}
+	if err := e.adoptSessionProtocol(c); err == nil {
+		t.Fatal("adopted without a control session")
+	}
+	e.mu.Lock()
+	e.sessions[uid(3)] = &session{id: uid(41), normal: &runtimeCapability}
+	e.mu.Unlock()
+	if err := e.adoptSessionProtocol(c); err == nil || c.normal.Load() != nil {
+		t.Fatal("adopted a replaced control session's protocol")
+	}
+	e.mu.Lock()
+	e.sessions[uid(3)] = &session{id: uid(40), normal: &runtimeCapability}
+	e.mu.Unlock()
+	if err := e.adoptSessionProtocol(c); err != nil || c.normal.Load() == nil {
+		t.Fatalf("current session not adopted: %v", err)
+	}
+	control := &Conn{class: Control, peer: uid(3), session: uid(40)}
+	if err := e.adoptSessionProtocol(control); err != nil {
+		t.Fatal("a control connection adopts nothing:", err)
+	}
+	plain := endpoint(t, config(t, 2))
+	if err := plain.adoptSessionProtocol(&Conn{class: Live, peer: uid(3), session: uid(40)}); err != nil {
+		t.Fatal("a default endpoint failed adoption:", err)
+	}
+}

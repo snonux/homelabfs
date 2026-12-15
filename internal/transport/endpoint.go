@@ -204,6 +204,13 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 	if err != nil {
 		return nil, err
 	}
+	return e.authenticateDial(dialCtx, raw, peer, remote, class)
+}
+
+// authenticateDial checks the dialled socket's pinned destination, then
+// runs the dialer's handshake (offering the normal capability on a normal
+// Endpoint's control connection) and starts its reader.
+func (e *Endpoint) authenticateDial(ctx context.Context, raw net.Conn, peer fsapi.UUID, remote netip.AddrPort, class Class) (*Conn, error) {
 	actual, err := observed(raw.RemoteAddr())
 	if err != nil || actual != remote {
 		_ = raw.Close()
@@ -217,7 +224,7 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 		_ = c.Close()
 		return nil, err
 	}
-	if err := e.handshake(dialCtx, c, peer, class, true); err != nil {
+	if err := e.handshake(ctx, c, peer, class, true); err != nil {
 		_ = c.Close()
 		return nil, err
 	}

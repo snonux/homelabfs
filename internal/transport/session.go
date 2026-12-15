@@ -114,18 +114,27 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 			return err
 		}
 	}
-	e.adoptSessionProtocol(c)
-	return nil
+	return e.adoptSessionProtocol(c)
 }
 
 // adoptSessionProtocol switches a live or bulk connection to its control
-// session's protocol once its 1.0 handshake is complete.
-func (e *Endpoint) adoptSessionProtocol(c *Conn) {
+// session's protocol once its 1.0 handshake is complete. On a normal
+// Endpoint it fails closed when the control session is gone, was replaced
+// or is not a normal one: the connection never stays 1.0 there.
+func (e *Endpoint) adoptSessionProtocol(c *Conn) error {
+	if c.class == Control {
+		return nil
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s := e.sessions[c.peer]; c.class != Control && s != nil && s.id == c.session {
+	s := e.sessions[c.peer]
+	if s != nil && s.id == c.session {
 		c.normal.Store(s.normal)
 	}
+	if e.cfg.Normal && c.normal.Load() == nil {
+		return fmt.Errorf("normal session changed before the connection adopted it")
+	}
+	return nil
 }
 func (e *Endpoint) initial(c *Conn, peer fsapi.UUID, class Class) (Frame, error) {
 	connection, err := e.newUUID()

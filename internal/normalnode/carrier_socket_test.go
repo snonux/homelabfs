@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/authz"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -22,6 +24,7 @@ type socketNet struct {
 	w         *simWorld
 	carriers  [roles]*SessionCarrier
 	endpoints [roles]*transport.Endpoint
+	auths     [roles]*watchedAuth
 	clusterID fsapi.UUID
 }
 
@@ -41,7 +44,7 @@ func newSocketNet(t *testing.T, seed uint64, normal bool) *socketNet {
 	for m, n := range w.nodes {
 		cfg := transport.Config{Registry: registry, Identity: n.identity(), Local: netip.AddrPortFrom(loopback(m), 0), Network: transport.TCP{},
 			Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64}, MaxConnections: 8, Timeout: 10 * time.Second,
-			Authorizer: n.r.Authorizer(), Normal: normal}
+			Authorizer: s.watch(m, n.r.Authorizer()), Normal: normal}
 		e, err := transport.New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -99,14 +102,16 @@ func (s *socketNet) open(x, y int) (fsapi.UUID, *SocketLink) {
 	if err := s.carriers[x].OpenSocket(t.Context(), s.clusterID, mine); err != nil {
 		t.Fatal(err)
 	}
-	// x's manifest reaches y's socket reader before y opens: the handshake
-	// already bound the session in y's Authorizer, so the Endpoint holds it
-	// for y's carrier instead of denying it.
-	time.Sleep(20 * time.Millisecond)
+	// x's manifest reaches y's socket reader, and y's Endpoint allows it,
+	// before y opens: the handshake already bound the session in y's
+	// Authorizer, so the Endpoint holds it for y's carrier instead of
+	// denying it (the hold-until-Open contract). READY below shows it was
+	// then delivered.
+	s.auths[y].awaitManifest(t, sessionOfLink(mine))
 	if err := s.carriers[y].OpenSocket(t.Context(), s.clusterID, theirs); err != nil {
 		t.Fatal(err)
 	}
-	id := mine.control.Info().Session
+	id := sessionOfLink(mine)
 	s.await(fmt.Sprintf("session %d-%d READY", x, y), func() bool {
 		return s.w.nodes[x].r.SessionReady(id) && s.w.nodes[y].r.SessionReady(id)
 	})
@@ -222,5 +227,62 @@ func TestSocketLinkNeedsNormalSession(t *testing.T) {
 	}
 	if _, err := NewSocketLink(nil, nil); err == nil {
 		t.Fatal("a link without a control connection")
+	}
+}
+
+func sessionOfLink(l *SocketLink) fsapi.UUID { return l.control.Info().Session }
+
+// watchedAuth is a node's normal-role Authorizer as its Endpoint sees it. It
+// records every inbound SessionManifest the Endpoint allowed, by session, so
+// a test can wait until a peer's manifest was read and checked by the
+// transport (which happens before the frame is handed to any reader).
+type watchedAuth struct {
+	*authz.Authorizer
+	mu        sync.Mutex
+	manifests map[fsapi.UUID]bool
+	seen      chan struct{}
+}
+
+func (s *socketNet) watch(m int, a *authz.Authorizer) *watchedAuth {
+	s.auths[m] = &watchedAuth{Authorizer: a, manifests: map[fsapi.UUID]bool{}, seen: make(chan struct{}, 1)}
+	return s.auths[m]
+}
+
+func (w *watchedAuth) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	err := w.Authorizer.Check(peer, f, d)
+	if err != nil || d != transport.Incoming || f.Kind != transport.NormalControl {
+		return err
+	}
+	if c, decodeErr := record.DecodeControl(f.Body); decodeErr == nil {
+		if _, ok := c.Payload.(record.SessionManifest); ok {
+			w.mu.Lock()
+			w.manifests[f.Session] = true
+			w.mu.Unlock()
+			select {
+			case w.seen <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return nil
+}
+
+// awaitManifest waits until the Endpoint allowed an inbound manifest on
+// session.
+func (w *watchedAuth) awaitManifest(t *testing.T, session fsapi.UUID) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		w.mu.Lock()
+		ok := w.manifests[session]
+		w.mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-w.seen:
+		case <-timeout:
+			t.Fatal("the peer's manifest never reached the transport")
+		}
 	}
 }

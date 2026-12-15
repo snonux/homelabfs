@@ -264,7 +264,11 @@ rule ("always assume the default": fail closed, smallest scope):
 - Live and bulk connections keep the 1.0 handshake, because the codec carries
   the runtime greeting on the control class only. They bind to a control
   session that negotiated the capability and carry only 3.0 envelopes after
-  it.
+  it. On a normal Endpoint a live or bulk connection whose control session
+  is gone, was replaced or is not normal when its handshake completes fails
+  that handshake instead of staying 1.0. A default Endpoint never reads a
+  3.0 greeting, even when its Authorizer is a Negotiator: a peer that forces
+  one is refused before the Negotiator is called.
 - Once the control session is installed, the handshake binds it with the
   Negotiator (`Negotiate` with the peer's descriptor): the acceptor before its
   final HELLO_OK, the dialer before `Dial` returns and its reader starts. A
