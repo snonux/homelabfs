@@ -2483,7 +2483,7 @@ diff --git a/fs/9p/hfs_lease.h b/fs/9p/hfs_lease.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,191 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_LEASE_H
 +#define FS_9P_HFS_LEASE_H
@@ -2572,6 +2572,12 @@ new file mode 100644
 +	u64 number;
 +	u8 request_hash[32];
 +	char operation[24];
++	/* z25: this exchange serves a syscall that gets its -EAGAIN (an
++	 * observation's VIEW_ACQUIRE, hfs_lease_acquire_ex with blocked). A
++	 * worker's or a fault's exchange is retried instead; the eagain-exit
++	 * lines keep the two apart (hfs_view_round_note).
++	 */
++	bool syscall;
 +	bool control;
 +	bool bound;
 +	bool terminal;
@@ -2673,7 +2679,7 @@ diff --git a/fs/9p/hfs_lease.c b/fs/9p/hfs_lease.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.c
-@@ -0,0 +1,2755 @@
+@@ -0,0 +1,2785 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Exact bridge1.1 ticket/lease transport; no physical or source-proof defaults. */
 +#include <linux/slab.h>
@@ -3914,6 +3920,31 @@ new file mode 100644
 + * else happened); *check is the reply check's error (hfs_ticket_reply, or
 + * the copy of an initial response), which the caller blocks on.
 + */
++/* z25 (PM-1): the eagain-exit line of a view exchange round that ended
++ * -EAGAIN: refused by hfs_control before an answer (no free cell, a refused
++ * charge), or answered RETIRED_ID (retired). The same round names serve a
++ * syscall and a worker: the VIEW_QUERY rounds of a DIRTY_FREEZE or
++ * VIEW_RELEASE ticket are the event executor's and the cleanup worker's,
++ * retried every 10 ms without a bound, and a fault's VIEW_ACQUIRE is
++ * retried too. So the site goes by whom the ticket serves (ticket->syscall),
++ * one hfs_eagain_note call each, and a worker's retries cannot use up the
++ * rate limit of a syscall's line (review round 2). op is the round's wire
++ * operation, number the ticket's.
++ */
++static void hfs_view_round_note(struct hfs_session *session,
++				const struct hfs_view_ticket *ticket, const char *op,
++				bool retired)
++{
++	if (retired && ticket->syscall)
++		hfs_eagain_note(session, op, "view-retired-id", ticket->number);
++	else if (retired)
++		hfs_eagain_note(session, op, "view-retired-id-internal", ticket->number);
++	else if (ticket->syscall)
++		hfs_eagain_note(session, op, "view-round-refused", ticket->number);
++	else
++		hfs_eagain_note(session, op, "view-round-refused-internal", ticket->number);
++}
++
 +static int hfs_view_exchange_send(struct hfs_session *session,
 +				  struct hfs_view_ticket *ticket,
 +				  const struct hfs_view_round *round,
@@ -3931,6 +3962,8 @@ new file mode 100644
 +		if (initial)
 +			mutex_unlock(&ticket->family->dispatch);
 +		ticket->uncertain = true;
++		if (err == -EAGAIN)
++			hfs_view_round_note(session, ticket, round->op, false);
 +		return err;
 +	}
 +	*body = hfs_json_field(*reply, 0, "payload");
@@ -4089,10 +4122,11 @@ new file mode 100644
 +	else
 +		err = hfs_view_exchange_pending(*reply, body, invalid);
 +	/* z25 (PM-1): a RETIRED_ID answer ends the exchange with -EAGAIN and
-+	 * had no line (a terminal BLOCKED has its caller's).
++	 * had no line (a terminal BLOCKED has its caller's). The site goes by
++	 * whom the ticket serves.
 +	 */
 +	if (!terminal && !*invalid && err == -EAGAIN)
-+		hfs_eagain_note(session, round->op, "view-retired-id", ticket->number);
++		hfs_view_round_note(session, ticket, round->op, true);
 +	if (*invalid)
 +		return err;
 +	hfs_json_free(*reply);
@@ -4534,14 +4568,16 @@ new file mode 100644
 +	/* A payload error goes through the grant handling, as before 5f4. */
 +	hfs_lease_acquire_payload(&payload, session, ticket, &access, dirty, expected_target,
 +				  advance);
++	ticket->syscall = blocked != NULL; /* z25: only hfs_mmap_attempt passes it */
 +	err = payload.error ?: hfs_view_exchange(session, ticket, "VIEW_ACQUIRE", &payload, &response);
 +	if (err == -EAGAIN && blocked && ticket->terminal)
 +		*blocked = true;
-+	else if (err == -EAGAIN && !ticket->terminal)
-+		/* z25 (PM-1): not the host's terminal BLOCKED, which a
-+		 * caller without *blocked (a fault, a drain) answers by
-+		 * retrying, but a RETIRED_ID, a busy cell or a refused
-+		 * charge: no back-off exists for these.
++	else if (err == -EAGAIN && !ticket->terminal && blocked)
++		/* z25 (PM-1): not the host's terminal BLOCKED but a
++		 * RETIRED_ID, a busy cell or a refused charge: no back-off
++		 * exists for these. Only for a syscall's acquisition; a
++		 * fault or a drain (no *blocked) retries, and its exchange
++		 * has the -internal lines of hfs_view_round_note.
 +		 */
 +		hfs_eagain_note(session, "VIEW_ACQUIRE", "lease-exchange", ticket->number);
 +	err = hfs_lease_acquire_grant(session, &ticket, &want, err, response, out, &result);

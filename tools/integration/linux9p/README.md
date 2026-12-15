@@ -7332,11 +7332,24 @@ for the exits table and the ranking. z25 changes patches 0003 and 0004.
 
 printk keeps the rate-limit state per expansion of the macro, not per
 `site=` text. So every `site=` has exactly one expansion of its own: no site
-is chosen by a ternary or a variable (`hfs_cells_busy_note` and the switch in
-`hfs_call_eagain_note`; review round 1 found both sharing one). A refused
-`VIEW_WAIT` or `VIEW_ACK` prints no line, because the poll worker re-posts a
-refused `VIEW_WAIT` every 10 ms and would use up a limit; other worker
-exchanges use the `-internal` sites. The macro's first parameter
+is chosen by a ternary or a variable (review round 1).
+
+Sites go by whom the failed step serves, not by its wire name (review round
+2): the executor's `DIRTY_FREEZE` ticket polls with `VIEW_QUERY` and its
+`DRAIN_WRITE` sends `ALLOCATE`, `CALL` and `QUERY`, the same names a syscall
+uses, and it retries every 10 ms without a bound.
+- `hfs_cells_busy_note` (in `hfs_control_request`, which sees only the wire
+  name) prints nothing for `VIEW_WAIT`, `VIEW_ACK`, `VIEW_ACQUIRE`,
+  `VIEW_QUERY`, `ALLOCATE`, `CALL` and `QUERY`, and the `-internal` cell
+  site for everything else.
+- `hfs_view_round_note` prints a refused or `RETIRED_ID` round by
+  `ticket->syscall`, which only `hfs_lease_acquire_ex` with `blocked` (the
+  syscall observation) sets.
+- `hfs_request_eagain_note` prints `hfs_request_run`'s five stages, and
+  nothing for a worker's opcode (`hfs_opcode_internal`: the cleanup opcodes
+  and `DRAIN_WRITE`). Such a call's only line is `call-exit-internal`.
+
+The macro's first parameter
 must not be named `session`: the preprocessor would also replace the
 enrollment member of that name (the first build failed on exactly that).
 
@@ -7376,11 +7389,10 @@ want 0`.
 - `compat.h` of `controlled_received` models `pr_warn_ratelimited` as the
   kernel does: one static state per expansion, 10 lines per 5 s.
 - `z25_site_limits`: with every cell in flight, 40 refused `VIEW_WAIT` and
-  `VIEW_ACK` print nothing; 40 refused `VIEW_RETIRE` print 10
-  `control-cells-busy-internal` lines; the one `VIEW_QUERY` after them
-  still prints `control-cells-busy`; `VIEW_ACQUIRE`, `ALLOCATE` and
-  `DIRTY_RESERVE` print the ordinary sites; after a burst of `call-exit`,
-  each fence site still prints its line.
+  `VIEW_ACK` print nothing, and neither do `VIEW_QUERY`, `VIEW_ACQUIRE` and
+  `ALLOCATE` at the cell layer; 40 refused `VIEW_RETIRE` print 10
+  `control-cells-busy-internal` lines; `DIRTY_RESERVE` prints the ordinary
+  one; after a burst of `call-exit`, each fence site still prints its line.
 - Exact line format is asserted for `call-view-unbound` and
   `inode-register-unbound`.
 - The et4 step asserts that the inode is on the view's recall inventory
@@ -7390,13 +7402,32 @@ want 0`.
   `VIEW_ACK` printed 10 `control-cells-busy` lines and used up the limit
   that a syscall's `VIEW_QUERY` shared.
 
+**Round 3 tests.**
+- `z25_origin_limits` drives the actual `hfs_view_exchange_send`: 40
+  refused `VIEW_QUERY` rounds of a `DIRTY_FREEZE` ticket print 10
+  `view-round-refused-internal` lines, and the one round of a syscall's
+  `VIEW_ACQUIRE` ticket after them still prints `view-round-refused`.
+- 40 refusals at each `hfs_request_run` stage for `DRAIN_WRITE`, `FORGET`
+  and `PROCESS_EXIT` print nothing; 40 `hfs_call` exits of `DRAIN_WRITE`
+  print 10 `call-exit-internal` lines; a syscall's `call-exit`,
+  `allocate-refused`, `call-refused`, `call-rejected`, `query-refused` and
+  `terminal-result` each still print, with the exact format asserted.
+- The test starts every limit afresh (`primitive_note_epoch`), so its
+  counts do not depend on what ran before it.
+- Red first, against the round-2 patches (`931f2292`): `z25 a syscall's
+  VIEW_QUERY round refused after a DIRTY_FREEZE ticket's retried rounds
+  printed no line of its own`.
+- `dirty/run.py` now defines `hfs_eagain_note` as an abort itself (no case
+  there expects the line); the real macro left parameters unused under
+  that harness's `pr_warn_ratelimited`.
+
 **Harness upkeep.** `controlled`, `dirty` and `view --pressure` extract
 code by span or name and needed the macro, `HFS_EVIEW` and a
 `hfs_view_live_wait` stub; `view/run.py` ends its `hfs_inode_get_fail` span
 before the new `hfs_inode_view_register`.
 
 **Run (2026-12-15, workstation, 6 GiB cap, tarball pinned in
-`source.json`; round 2, after the merge of main).**
+`source.json`; round 3).**
 - `export.py --task z25`, then a fresh `prepare.py` tree: 78739 files
   verified, fuzz zero.
 - `build.py --module-objects` (`make -j2`, `fs/9p/` and `net/9p/` in both
@@ -7405,11 +7436,14 @@ before the new `hfs_inode_view_register`.
 - Full sweep with all three inputs (`--timeout 1800`): 22 passed, 0 failed,
   2 skipped (it includes `controlled`, `controlled_received` and
   `view-pressure`).
-- `controlled_received --scenario et4` (the z25 inode steps): 8 tests pass
-  (304 s).
+- `controlled_received --scenario et4` (the z25 inode steps): 8 tests pass.
 
 **Gaps.**
 - The cause of R34-1 and R37-1 is unproven; no lab access in this task.
+- A fault's `READ` call prints at the syscall sites (`op=READ`), so a
+  retried fault can still use up the limit of `call-exit` and the stage
+  sites. Operations at one `-internal` site share its limit.
+- The executor's `VIEW_ACK` retry is unbounded and has no line.
 - No live-family test of an observation across a real recall: the tests put
   the view into a recall by hand.
 - Not built as a kernel image, not booted. The next zq3 run needs a new

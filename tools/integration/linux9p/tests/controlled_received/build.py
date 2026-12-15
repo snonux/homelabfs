@@ -309,6 +309,14 @@ def main():
     # z25 round 2: the busy-cells line, one expansion per site (absent in
     # the round-1 patches, which z25_site_limits' red-first run uses).
     z25_cells = ['hfs_cells_busy_note'] if 'static void hfs_cells_busy_note(' in session else []
+    # z25 round 3: sites go by whom the step serves. hfs_opcode_internal is
+    # defined after hfs_cleanup_opcode and declared before
+    # hfs_request_eagain_note, so the declaration is written here. Absent in
+    # the round-2 patches (931f2292), the red-first target of the
+    # DIRTY_FREEZE case in z25_site_limits (Z25_ORIGIN 0).
+    z25_round3 = 'static bool hfs_opcode_internal(' in session
+    z25_request = ['hfs_request_eagain_note'] if z25_round3 else []
+    z25_origin = ['hfs_opcode_internal'] if z25_round3 else []
     z25_names = ['hfs_call_eagain_note', 'hfs_call_view_wait', 'hfs_call_again'] if z25 else []
     selected = ['hfs_field_u64', 'hfs_uuid', 'hfs_cred_write', 'hfs_cred_free',
                 # rx4: a record's view family places and the end of an
@@ -334,11 +342,11 @@ def main():
                 'hfs_abandon_check', 'hfs_abandon_exchange', 'hfs_abandon_apply',
                 'hfs_session_abandon', 'hfs_session_abandon_work',
                 # et4: hfs_request_run's closed-result check (D8).
-                'hfs_request_result_borrow', 'hfs_result_closed', 'hfs_request_run',
+                'hfs_request_result_borrow', 'hfs_result_closed', *z25_request, 'hfs_request_run',
                 # et4: the claim window (G11), before its first user.
                 'hfs_cleanup_prepaid_session', 'hfs_window_room_locked', 'hfs_window_full',
                 'hfs_request_earmark', 'hfs_request_cancel_earmark', 'hfs_request_earmark_admitted',
-                'hfs_request_bind_drain', 'hfs_request_drain', 'hfs_cleanup_opcode', 'hfs_call_control_bytes',
+                'hfs_request_bind_drain', 'hfs_request_drain', 'hfs_cleanup_opcode', *z25_origin, 'hfs_call_control_bytes',
                 'hfs_call_admit_locked', 'hfs_call_dequeue', 'hfs_call_woken', 'hfs_call_sleep',
                 'hfs_call_admit', 'hfs_call_request_free', 'hfs_charge', 'hfs_call_reserve',
                 # et4: unit charge and put, and the cleanup call.
@@ -360,7 +368,9 @@ def main():
                 'hfs_retire_shared_failed', 'hfs_retire_generation',
                 'hfs_retire_generation_advance', 'hfs_retire_shared', 'hfs_result_adopt',
                 'hfs_readdir_cleanup', 'hfs_readdir_forget', 'hfs_session_free', 'hfs_session_destroy', 'hfs_enrollment_validate', 'hfs_enrollment_lanes', 'v9fs_hfs_register_provider']
-    definitions = ['#define Z25_VIEW_WAIT %d\n' % z25]
+    definitions = ['#define Z25_VIEW_WAIT %d\n#define Z25_ORIGIN %d\n' % (z25, z25_round3)]
+    if z25_round3:
+        definitions.append('static bool hfs_opcode_internal(const char *opcode);\n')
     for name in selected:
         definitions.append(function(session, name))
         if name == 'hfs_transport':

@@ -132,40 +132,85 @@ static void z25_refused(struct hfs_session *s,const char *operation,bool reserve
  if(err!=-EAGAIN||reply||s->next_cell!=cell){fprintf(stderr,"z25 %s with busy cells gave %d, want %d and nothing sent\n",operation,err,-EAGAIN);abort();}
 }
 
-/* Review round 1: printk's rate limit belongs to each expansion of
- * hfs_eagain_note, so two sites that shared one expansion shared its 10
- * lines per 5 s. The bu4 poll worker re-posts a refused VIEW_WAIT every
- * 10 ms; before the fix each printed control-cells-busy and used that limit
- * up, and the one refusal that reaches a syscall (a VIEW_ACQUIRE, an
- * ALLOCATE) printed nothing. Now:
+/* One VIEW_QUERY round of an admitted view ticket while every reserved cell
+ * is in flight: the actual hfs_view_exchange_send, refused before anything
+ * is sent. */
+static void z25_round_refused(struct hfs_session *s,struct hfs_view_ticket *ticket) {
+ struct hfs_buf payload={.data="{}",.len=2};struct hfs_json *reply=NULL;int body,check;
+ struct hfs_view_round round={.op="VIEW_QUERY",.sent=&payload,.control=true};
+ ticket->uncertain=false;
+ assert(hfs_view_exchange_send(s,ticket,&round,&reply,&body,&check)==-EAGAIN&&!reply&&ticket->uncertain);
+}
+
+/* Review round 2: the event executor retries a DIRTY_FREEZE every 10 ms
+ * without a bound, and its admitted ticket's rounds are VIEW_QUERY, the same
+ * wire name as a syscall's lease round. Classified by that name they shared
+ * one rate limit, so the executor's retries could hide the syscall's line.
+ * Sites now go by whom the ticket serves. */
+static void z25_origin_limits(struct hfs_session *s) {
+ struct hfs_view_ticket freeze={.session=s,.admitted=true,.number=5,.operation="DIRTY_FREEZE"};
+ struct hfs_view_ticket acquire={.session=s,.admitted=true,.number=6,.operation="VIEW_ACQUIRE"};
+ unsigned lines=primitive_note_lines;
+#if Z25_ORIGIN
+ acquire.syscall=true;
+#endif
+ for(unsigned i=0;i<40;i++)z25_round_refused(s,&freeze);
+ assert(primitive_note_lines==lines+10); /* the worker's own site, limited */
+ z25_round_refused(s,&acquire);
+ if(primitive_note_lines!=lines+11||!z25_last_line("VIEW_QUERY","view-round-refused",6)){
+  fprintf(stderr,"z25 a syscall's VIEW_QUERY round refused after a DIRTY_FREEZE ticket's retried rounds printed no line of its own\n");abort();}
+#if Z25_ORIGIN
+ assert(strstr(primitive_note_last," site=view-round-refused number=6 "));
+ primitive_note_epoch++;lines=primitive_note_lines;
+ z25_round_refused(s,&freeze);assert(z25_last_line("VIEW_QUERY","view-round-refused-internal",5));
+ /* A worker's opcode: nothing from hfs_request_run's stages, and one site
+  * of its own from hfs_call; a syscall's opcode still prints after it. */
+ lines=primitive_note_lines;
+ for(unsigned i=0;i<40;i++){
+  hfs_request_eagain_note(s,"DRAIN_WRITE",'A',3,-EAGAIN);hfs_request_eagain_note(s,"DRAIN_WRITE",'C',3,-EAGAIN);
+  hfs_request_eagain_note(s,"FORGET",'Q',3,-EAGAIN);hfs_request_eagain_note(s,"PROCESS_EXIT",'T',3,-EAGAIN);
+  hfs_request_eagain_note(s,"GETATTR",'C',3,-EIO);
+ }
+ assert(primitive_note_lines==lines);
+ for(unsigned i=0;i<40;i++)hfs_call_eagain_note(s,"DRAIN_WRITE");
+ assert(primitive_note_lines==lines+10&&z25_last_line("DRAIN_WRITE","call-exit-internal",0));
+ hfs_call_eagain_note(s,"GETATTR");assert(z25_last_line("GETATTR","call-exit",0));
+ hfs_request_eagain_note(s,"CREATE",'A',8,-EAGAIN);assert(z25_last_line("CREATE","allocate-refused",8));
+ hfs_request_eagain_note(s,"CREATE",'C',8,-EAGAIN);assert(z25_last_line("CREATE","call-refused",8));
+ hfs_request_eagain_note(s,"CREATE",'R',8,-EAGAIN);assert(z25_last_line("CREATE","call-rejected",8));
+ hfs_request_eagain_note(s,"LOOKUP",'Q',9,-EAGAIN);assert(z25_last_line("LOOKUP","query-refused",9));
+ hfs_request_eagain_note(s,"LOOKUP",'T',9,-EAGAIN);assert(z25_last_line("LOOKUP","terminal-result",9));
+ assert(primitive_note_lines==lines+16);
+#endif
+}
+
+/* Review rounds 1 and 2: printk's rate limit belongs to each expansion of
+ * hfs_eagain_note, so sites that share an expansion share its 10 lines per
+ * 5 s, and a retried refusal can hide the one that reaches a syscall. Now:
  * - the poll's VIEW_WAIT and the executor's VIEW_ACK print no line;
- * - a syscall's operations, internal ones and the two cell classes each
- *   have their own limit;
+ * - at the cell layer, which sees only the wire name, the operations that
+ *   serve both a syscall and a worker print nothing; the layer that knows
+ *   the origin prints (z25_origin_limits);
+ * - every other operation prints at its cell class's -internal site;
  * - each of hfs_call's sites has its own limit. */
 static void z25_site_limits(struct fixture_session *f) {
  struct hfs_session *s=f->session;
  for(unsigned i=0;i<ARRAY_SIZE(s->cells);i++){s->cells[i].active=true;s->cells[i].ack_ready=false;s->cells[i].reserved=false;}
+ primitive_note_epoch++; /* every limit starts afresh, whatever ran before */
+ z25_origin_limits(s);
+ primitive_note_epoch++;
  unsigned lines=primitive_note_lines;
  for(unsigned i=0;i<40;i++){z25_refused(s,"VIEW_WAIT",true);z25_refused(s,"VIEW_ACK",true);}
  assert(primitive_note_lines==lines); /* the retry storm is silent */
+ z25_refused(s,"VIEW_QUERY",true);z25_refused(s,"VIEW_ACQUIRE",false);z25_refused(s,"ALLOCATE",false);
+ assert(primitive_note_lines==lines); /* their own layers print, not this one */
  for(unsigned i=0;i<40;i++)z25_refused(s,"VIEW_RETIRE",true);
  assert(primitive_note_lines==lines+10&&z25_last_line("VIEW_RETIRE","control-cells-busy-internal",s->next_cell));
- /* A syscall's lease round (VIEW_QUERY is the reserved one, VIEW_ACQUIRE
-  * the ordinary one) still has its line after that burst. */
- z25_refused(s,"VIEW_QUERY",true);
- if(primitive_note_lines!=lines+11||!z25_last_line("VIEW_QUERY","control-cells-busy",s->next_cell)){
-  fprintf(stderr,"z25 a VIEW_QUERY refused after a storm of retried refusals printed no line of its own\n");abort();}
- for(unsigned i=0;i<40;i++)z25_refused(s,"VIEW_QUERY",true); /* its own site's burst: 9 more */
- assert(primitive_note_lines==lines+20);
  /* Another operation at a used-up site shares its limit: no line. */
  z25_refused(s,"VIEW_RELEASE",true);
- assert(primitive_note_lines==lines+20);
- z25_refused(s,"VIEW_ACQUIRE",false);
- assert(primitive_note_lines==lines+21&&z25_last_line("VIEW_ACQUIRE","ordinary-cells-busy",s->next_cell));
- z25_refused(s,"ALLOCATE",false);
- assert(primitive_note_lines==lines+22&&z25_last_line("ALLOCATE","ordinary-cells-busy",s->next_cell));
+ assert(primitive_note_lines==lines+10);
  z25_refused(s,"DIRTY_RESERVE",false);
- assert(primitive_note_lines==lines+23&&z25_last_line("DIRTY_RESERVE","ordinary-cells-busy-internal",s->next_cell));
+ assert(primitive_note_lines==lines+11&&z25_last_line("DIRTY_RESERVE","ordinary-cells-busy-internal",s->next_cell));
 #if Z25_VIEW_WAIT
  /* hfs_call's own line: a burst of call-exit, then each fence site. */
  struct hfs_request owner={.number=7,.earmarked=true};

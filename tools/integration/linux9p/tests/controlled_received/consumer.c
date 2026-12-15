@@ -110,13 +110,13 @@ void destroy_workqueue(struct workqueue_struct *queue) { if(queue){flush_workque
 unsigned hfs_test_alloc_call,hfs_test_alloc_fail;
 /* z25: pr_warn_ratelimited's model (compat.h): limit is the calling macro
  * expansion's own state, 10 lines per 5 s as printk's default. */
-unsigned primitive_note_lines;
+unsigned primitive_note_lines,primitive_note_epoch;
 char primitive_note_last[512];
 void primitive_note(struct primitive_ratelimit *limit,const char *format,...) {
  static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
  char line[sizeof(primitive_note_last)];va_list args;
  pthread_mutex_lock(&lock);
- if(!limit->printed||jiffies-limit->begin>=5000){limit->begin=jiffies;limit->printed=0;}
+ if(!limit->printed||jiffies-limit->begin>=5000||limit->epoch!=primitive_note_epoch){limit->begin=jiffies;limit->printed=0;limit->epoch=primitive_note_epoch;}
  if(limit->printed<10){
   limit->printed++;
   va_start(args,format);vsnprintf(line,sizeof(line),format,args);va_end(args);

@@ -69,7 +69,7 @@
     "drivers/char/random.c": "27c47ba7886b54b5b6a021c165238de0d5d5f9ea29d22888e3d4cca48f4edfe8",
     "fs/9p/Kconfig": "b775679a976451178fb663b2c9b70cbd040bea8be6b061a69b930a67a77087d3",
     "fs/9p/Makefile": "8e952a6cc9a66bbcc3bd9c39a49f3b5c5a1bae8f71a5345ba31b080e8f5c605f",
-    "fs/9p/hfs.h": "fdf77d3d97036453de75ed34923a829b63db16ca7c72a4160059afbc04537c98",
+    "fs/9p/hfs.h": "49b4669776bbacc19a7a7273113392a3e65b255de5a9433da8e5884e8cbf345b",
     "fs/9p/hfs_admission.c": "a608e6c8f9bf3b3b36eccfac65ae967e2d72972a88488ed9728d34441b80151f",
     "fs/9p/hfs_admission.h": "52365264648d9b2087bafb036b3495f0523a0778533322398405c802da13df7c",
     "fs/9p/hfs_completion.inc": "090aebc376ea011a6e9264c798e6dc14fa39e179e82d45434a01a33fbd956364",
@@ -96,8 +96,8 @@
     "fs/9p/hfs_enrollment.h": "baa1c749bc95960789a856f3a16943eae86225bb1c2b27a39f651e068a269078",
     "fs/9p/hfs_file.c": "f3a103496650f8304025c9abd7d6cae1142b9a5d38ea77fd16354fcc22ea28ce",
     "fs/9p/hfs_inode.c": "a4b4f250653b03937c932c6dc8863e8eea2fbc8b78bd94a348cb91836ccd947b",
-    "fs/9p/hfs_lease.c": "6be93e17adda37d549c4a13f1dc1fc8dedd097f8a96db9edd2c6f940b9f20fba",
-    "fs/9p/hfs_lease.h": "24b56c39d41580921a750fb12f6c56f0113613709166d482f6e5488159a6c737",
+    "fs/9p/hfs_lease.c": "6a71d78d54fce073f8feca5f4ea74ddb543e7437303611dcd6e0b79f30199295",
+    "fs/9p/hfs_lease.h": "99afd13913ce19101100e8389cfd5eb77cd28081a5687ed8d0e6fa7633eab2f2",
     "fs/9p/hfs_mmap.c": "cff4791bf3a28dfebcb181f1e8bc3f750a1f8b3cbb3d7ba105c5bfa5c3eab149",
     "fs/9p/hfs_policy.c": "9a16bbe38bf3bc109a8cb724949e25077b92b441fe91379b3f0aded384ba3df0",
     "fs/9p/hfs_policy.h": "d06677b71f785dc98395aaf37d4a3079a98a41ecb9bb0b567e313149cf4ce7f2",
@@ -105,7 +105,7 @@
     "fs/9p/hfs_protocol.h": "28995ae21705abfa32cc422f492eecee3ff9b67f56a40394d57348cacb964626",
     "fs/9p/hfs_received.h": "79fb93d92153a23b3d649836319a018aa235a07d68006b708deede6a2d07ce59",
     "fs/9p/hfs_received.inc": "483f588e92988c1a1f68a46e17c0c5d68bd3f0d25a288fbd416a71aabe523530",
-    "fs/9p/hfs_session.c": "76c31ebc9c666d4caa19a08daa79dda1fc668e752686d6494fe0faf13bffaa14",
+    "fs/9p/hfs_session.c": "f0890e41dde067da5d5efdc2d17b49bdc4cbc529d6a60f5bf58b43625863e86f",
     "fs/9p/hfs_view.c": "91296fb40cf428fb806413f311be317034fdd725766595442956b2f797660831",
     "fs/9p/hfs_view.h": "56617440462bc691b7de7a94b1df1688577fedf94588804346c99b96d77ca298",
     "fs/9p/vfs_super.c": "dd56d86dc97e5eeeaead54e4b065eb830da277ec4a887088a83226e3641d031f",
@@ -135,14 +135,14 @@
       "sha256": "727578b287ab7d98186b21c06ad48c713a0bc12aa9a78d4879fc7127ed0a9ea8"
     },
     {
-      "bytes": 318034,
+      "bytes": 321177,
       "file": "0003-hfs1-guest-vfs.patch",
-      "sha256": "126bfaad784217cc96fe4abe1682a4d77c8d14af43a4faef80fc13d1191e0215"
+      "sha256": "7988cdef40346617ca25184c7afc6e57b9822be0bcaec87552d71b1fdae31c4d"
     },
     {
-      "bytes": 315448,
+      "bytes": 317257,
       "file": "0004-hfs1-physical-views.patch",
-      "sha256": "903df131c43e5fda1e5554a32a9bbed2ea1570f0d054dd028710983e6d1000f2"
+      "sha256": "77b196c5962e1c9020cc36c7bb7883a4c8da41c50109b559364b2eb7489b5ab2"
     },
     {
       "bytes": 374355,

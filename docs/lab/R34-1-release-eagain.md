@@ -304,13 +304,25 @@ Every exit below that had no log line now prints one:
   every such line a finding.
 - **Rate limit.** Each `site=` value has its own limit (printk's default,
   10 lines per 5 s), so a burst at one site cannot hide another site.
-  Different operations at the same site share its limit. Review round 1
-  found two shared limits (the two cell classes, and all of `hfs_call`'s
-  sites); round 2 split them and a test pins it.
-- **No line for worker retries.** The poll worker re-posts a refused
-  `VIEW_WAIT` every 10 ms, and the event executor sends `VIEW_ACK`. Neither
-  prints `eagain-exit`: no syscall sees those refusals, and the worker
-  prints `view control worker stopped` when it gives up.
+  Different operations at the same site share its limit.
+- **Sites go by whom the failed step serves, not by its wire name.** A
+  syscall's exits and a worker's retried ones never share a site. The event
+  executor retries a `DIRTY_FREEZE` exchange and a `DRAIN_WRITE` every
+  10 ms with no bound, and their rounds use the same wire names as a
+  syscall's (`VIEW_QUERY`, `CALL`, `QUERY`, `ALLOCATE`). Such retried steps
+  print at the `-internal` sites, or not at all. Review round 1 found
+  sites sharing one limit, and round 2 found the wire-name mix-up; tests
+  pin both.
+- **A fault counts as a worker here.** A page fault's lease exchange
+  (`VIEW_ACQUIRE`, `DIRTY_RESERVE`) is retried, so it prints at the
+  `-internal` sites although a user access caused it. A fault's `READ`
+  call is the exception: it prints at the syscall sites with `op=READ`.
+- **No line for two worker retries.** The poll worker re-posts a refused
+  `VIEW_WAIT` every 10 ms and prints `view control worker stopped` after
+  its retry bound. The event executor retries a refused `VIEW_ACK` every
+  10 ms and never gives up, so a stuck ACK leaves no line of its own. The
+  syscalls waiting for that recall print their `-ETIMEDOUT` lines after
+  30 s.
 
 ### The exits (audit of patches 0003 and 0004)
 
@@ -321,20 +333,33 @@ first.
 | Site | Where | What it means | `number` |
 |---|---|---|---|
 | `provider-enter` | `hfs_begin_cap` → `provider->enter` | The provider's operation cookies are used up. A blocked or closing session also ends here, after its own line | 0 |
-| `view-retired-id` | `hfs_view_exchange_round` | The host answered a `VIEW_ACQUIRE` or `VIEW_QUERY` round `RETIRED_ID` (candidate 1) | ticket |
-| `lease-exchange` | `hfs_lease_acquire_ex` | A `VIEW_ACQUIRE` exchange ended `-EAGAIN` and it was not the host's terminal BLOCKED: `RETIRED_ID`, no free cell, or a refused charge. Faults and drains reach this too | ticket |
+| `view-retired-id` | `hfs_view_exchange_round` | The host answered a round of a syscall's lease exchange `RETIRED_ID` (candidate 1) | ticket |
+| `view-round-refused` | `hfs_view_exchange_send` | A round of a syscall's lease exchange (`VIEW_ACQUIRE`, then `VIEW_QUERY`) was refused before an answer: no free cell, or a refused charge | ticket |
+| `lease-exchange` | `hfs_lease_acquire_ex` | A syscall's `VIEW_ACQUIRE` exchange ended `-EAGAIN` and it was not the host's terminal BLOCKED. One of the two lines above precedes it | ticket |
 | `observation-begin` | `hfs_mmap_attempt` | The syscall's lease acquisition returned `-EAGAIN` "at once" (candidate 1's exit to userspace) | 0 |
-| `control-cells-busy`, `ordinary-cells-busy` | `hfs_control_request` | Every control cell of the class is in flight, so nothing was sent. Only for the operations a syscall waits for: `VIEW_ACQUIRE`, `VIEW_QUERY`, `ALLOCATE`, `CALL`, `QUERY` | next cell |
-| `control-cells-busy-internal`, `ordinary-cells-busy-internal` | `hfs_control_request` | The same refusal for any other operation (retirement, release, cleanup, gap and abandon exchanges). Their callers retry or keep their state. `VIEW_WAIT` and `VIEW_ACK` print nothing | next cell |
 | `call-fence-earmarked` | `hfs_call` admission | The allocation fence is held by an earmarked owner (candidate 2) | owner's claim |
 | `call-fence-failed`, `call-fence-uncertain` | `hfs_call` admission | The fence owner's ALLOCATE failed, or its outcome is unknown | owner's claim |
 | `call-fence-closing`, `call-fence-pending` | `hfs_call` admission | The session is closing, or the fence was still held at the 30 s deadline or on a fatal signal | owner's claim |
 | `call-view-unbound` | `hfs_call_view_wait` | The request could not be stamped because the view is UNBOUND (no recall to wait for) | 0 |
 | `allocate-refused` | `hfs_request_run` | The caller's own ALLOCATE was refused before or without an answer. It leaves a failed fence | claim |
+| `call-refused`, `query-refused` | `hfs_request_run` | The CALL or a QUERY poll was refused before an answer: no free cell, or a refused charge | claim |
 | `call-rejected` | `hfs_request_run` | The host answered CALL `REJECTED` `WouldBlock` (candidate 3, the `Reserve` hold) | claim |
 | `terminal-result` | `hfs_request_run` | The TERMINAL result has code `WouldBlock` (candidate 3) | claim |
 | `call-exit` | `hfs_call` | `hfs_call` returns `-EAGAIN` with no fence set. An inner line usually precedes it | 0 |
 | `inode-register-unbound` | `hfs_inode_get` | A new inode could not be registered because the view is UNBOUND | 0 |
+
+The sites above are a syscall's (or a fault's `READ`). These are the
+`-internal` sites, printed for retried worker and fault steps only:
+
+| Site | Where | What it means | `number` |
+|---|---|---|---|
+| `view-round-refused-internal`, `view-retired-id-internal` | `hfs_view_exchange_send`, `hfs_view_exchange_round` | The same two round exits for any other ticket: the executor's `DIRTY_FREEZE`, the cleanup worker's `VIEW_RELEASE`, a fault's `VIEW_ACQUIRE` or `DIRTY_RESERVE` | ticket |
+| `control-cells-busy-internal`, `ordinary-cells-busy-internal` | `hfs_control_request` | Every control cell of the class is in flight, for an operation no syscall sends directly (retirement, release, dirty, cleanup, gap and abandon exchanges). A fault's `DIRTY_RESERVE` prints `ordinary-cells-busy-internal` | next cell |
+| `call-exit-internal` | `hfs_call` | A worker's call (`DRAIN_WRITE`, `FORGET`, `DESCRIPTION_CLOSE`, `DESCRIPTION_RELEASE`, `PROCESS_EXIT`) returned `-EAGAIN`, whatever the cause. It is that call's only line | 0 |
+
+`hfs_control_request` prints nothing for `VIEW_ACQUIRE`, `VIEW_QUERY`,
+`ALLOCATE`, `CALL` and `QUERY`: it sees only the wire name, so the rows
+above print for it.
 
 Two exits are no longer `-EAGAIN` at all (the fixes below). When their wait
 runs out they return `-ETIMEDOUT` with a line of their own:
@@ -415,7 +440,7 @@ failure within about 0.1 s of the recall's end) and r34 (payload `stat`):
 | 3 | New inode's registration during a recall (fixed) | none; `-ETIMEDOUT` line if the wait runs out | A wide gap (the whole CALL round trip). Fits r34's `stat` of a path not yet cached | The host would have a claim for the LOOKUP or CREATE. r37 found none naming `group-tail` (its record's caveat: the ledgers may prune retired claims, which looks unlikely there) |
 | 4 | Earmarked allocation fence (candidate 2) | `call-fence-earmarked` | Fails at once, silently | Needs a dirty mmap reservation. T1 `credentials` maps nothing. r34's T2 did `msync` |
 | 5 | `Reserve` hold (candidate 3) | `call-rejected`, `terminal-result` | Silent on the guest | r37's `Holds` was null and no claim exists |
-| 6 | Cells or cookies used up | `control-cells-busy`, `provider-enter` | Silent | Needs 16 reserved cells or all operation cookies in use at once. T1 runs one process at a time |
+| 6 | Cells or cookies used up | `view-round-refused`, `call-refused`, `query-refused`, `allocate-refused`, `provider-enter` | Silent | Needs 16 reserved cells or all operation cookies in use at once. T1 runs one process at a time |
 
 One offline check would separate rank 3 from the rest for r37: whether
 `group-tail` exists in T1's retained directory. If it does, the CREATE

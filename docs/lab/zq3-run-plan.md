@@ -1950,11 +1950,17 @@ with the z25 guest patches must have them.
   at one site may show fewer lines than failures, but cannot hide a line
   of another site. Treat a site's count as a lower bound. Different
   operations at one site share its limit.
-- A refused `VIEW_WAIT` or `VIEW_ACK` prints no `eagain-exit` line: the
-  poll worker retries it, and prints `view control worker stopped` if it
-  gives up.
-- Sites that end in `-internal` come from worker exchanges (retirement,
-  release, cleanup), not from a syscall. They are still findings.
+- A refused `VIEW_WAIT` or `VIEW_ACK` prints no `eagain-exit` line. The
+  poll worker retries a `VIEW_WAIT` and prints `view control worker
+  stopped` if it gives up. The event executor retries a `VIEW_ACK` without
+  a bound and prints nothing; a stuck ACK shows only as the waiting
+  syscalls' `-ETIMEDOUT` lines.
+- Sites that end in `-internal` come from retried steps: worker exchanges
+  (retirement, release, the executor's `DIRTY_FREEZE` and `DRAIN_WRITE`,
+  cleanup calls) and a page fault's lease exchange (`VIEW_ACQUIRE`,
+  `DIRTY_RESERVE`). No syscall prints there, and none of them prints at a
+  syscall's site, so their retries cannot hide a syscall's line. They are
+  still findings.
 - The block grep's old rule stands: `no-hfs-block` means a clean guest log,
   and any other output at a step that expects none is a finding.
 
