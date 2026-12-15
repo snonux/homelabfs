@@ -103,8 +103,7 @@ follows once R20-R22 are reassessed.
   it is sent, option (a) of open gap G-13, not the spec's delegated choice
   (b).
   No command links either package (a test pins this), so the zq3 candidate
-  is not rebuilt. The fsservice adapter is not built: it still waits on
-  decisions G-07, G-08 and G-09.
+  is not rebuilt. The fsservice adapter followed in task g25.
 - Task f25 (2026-12-15, R10 hardening before R11, off by default): the
   allocator now assigns the origin's position under its own lock through an
   encode callback (`StreamAllocator.Place`), so a sequencer install just
@@ -118,7 +117,11 @@ follows once R20-R22 are reassessed.
   serialize it with the origin's `Place`; R11 must drop a read session's
   gate when its transport session closes (i25: the gate map grows by one
   entry per gated session), and must record each PUBLISHED in the read
-  server's history before (or atomically with) sending it.
+  server's history before (or atomically with) sending it. Open before
+  the g25 adapter is wired: kernel READs are handle reads (fsservice answers
+  Handle 0 with Stale) but the adapter routes only handle-less reads, so
+  wired READs would all be Unsupported; its READDIR results lack the
+  `DirectoryRevision` and directory `Attr` of the zp4/R26-1 page contract.
 - Task i25 (2026-12-15, R11 read path, off by default): read-gate scope
   settled by the owner decision of 2026-12-15 (the default under Paul's
   standing rule) and implemented in `sequencer.ReadServer`. An `AtLeast` is
@@ -130,6 +133,15 @@ follows once R20-R22 are reassessed.
   transport session); the gate lifts once A's committed view reaches the
   highest gating `AtLeast`. One admitted non-owner can no longer stop all
   reads. Still linked into no command.
+- Task g25 (2026-12-15, R10 part 2, off by default): the fsservice
+  all-origin adapter (`internal/replication/allorigin`) routes admitted
+  internal requests and grants to the origin and non-owner reads to A's read
+  server. Decided by default: G-07 thin non-owner role, G-08 empty mounted
+  domains only, G-09 application writes refused until their grant
+  representation exists. Review round 1 added tests for the surviving
+  mutants and bounds a READ_REPLY code to fsapi's Errno set (an unknown code
+  fails Unavailable). Linked into no command, so the zq3 candidate is not
+  rebuilt.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 

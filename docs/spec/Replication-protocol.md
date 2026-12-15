@@ -433,7 +433,8 @@ therefore defines two new versioned record kinds, `LifetimeReport` and
 `LifetimeSeal`; their codec is a follow-up to the R02 control-body codec.
 
 **Out of scope here:** the BARRIER submission and result schema, transaction
-phases (`8w3`), public-document grants (G-09, R05/R06), and where O durably
+phases (`8w3`), public-document grants (G-09, R05/R06; deferred, see
+[All-origin adapter](#all-origin-adapter-r10-part-2)), and where O durably
 keeps A's selection certificate bytes rather than only its ref (G-03, R13).
 
 ## Committed reads, caches and barriers
@@ -487,6 +488,34 @@ transitively. Later unsynchronized writes are excluded. O_SYNC,
 O_DSYNC, fsync/fdatasync and directory fsync use [Durability](Durability.md); no
 second durable copy or implicit cross-file transaction is added. Requests not
 yet submitted by a buffered guest require the verified frontend drain contract.
+
+### All-origin adapter (R10 part 2)
+
+`internal/replication/allorigin` is the first fsservice all-origin adapter. It
+is off by default (its `Config.Enabled` is false and no command links it). It
+routes admitted internal (class 2) requests to the origin state machine and a
+non-owner's LOOKUP, GETATTR, READDIR (first page), READ (by object, no handle)
+and READLINK to A's READ_REQUEST server, passing the newest cut it has seen as
+`AtLeast` and refusing a reply that does not answer the request. Three open
+owner items were settled on 2026-12-15 under Paul's standing rule ("always
+assume the default": the safest default, smallest scope, feature deferred):
+
+- **G-07 (non-owner role): decided, thin role.** The non-owner verifies and
+  journals A's grant through the origin state machine and is not a full
+  fsservice Service; it never applies application state itself.
+- **G-08 (mounted domains): first adapter, empty domains only.** A
+  configuration naming any mounted cache domain is refused `Unsupported`. The
+  view barrier that lets a mounted domain close or receive publication is
+  still open.
+- **G-09 (grant representation for application writes): deferred.** The
+  adapter refuses every application write and every public (class 1) request
+  document `Unsupported`. Defining how an application write becomes a granted
+  request document is the next step before the adapter can serve writes.
+
+Everything else fails closed: unknown operations and document classes, a read
+on A itself (A reads locally), another mount, a handle, a required source cut,
+READDIR continuation, and a directory larger than A's first page or the
+caller's limit.
 
 ## Claims, unknown results and transaction composition
 
