@@ -44,7 +44,9 @@ at fill time and in Phase 0, on a scratch copy of the fill, with no host.
          lost-reply record classifies the MKDIR drop; RESTART is FENCED; the
          receipt, the three snapshots and the guest block capture
          (`--guest-blocks`, w25: without it the T11 probe is unproven) give
-         a k04 record that holds; the
+         a k04 record that holds on the host exchange (task 035: the
+         stand-in guest shows zq3-r36's block lines, m0's after the ARM and
+         m1's VIEW_WAIT ERROR 5 after the FENCED RESTART); the
          required line groups are all present; the sheet uses one order's
          gates (T7 and T6, or T7early and T6late); and every post-T4
          `gbudget` step on a journal launched NEAR_END seconds ago STOPs and
@@ -223,10 +225,32 @@ def step_observations(run_id):
         "quiesce": {"domains": [{"index": 0, "open_errno": blocked, "syncfs_errno": None},
                                 {"index": 1, "open_errno": 0, "syncfs_errno": 0}],
                     "drop_caches_errno": [0, 0], "settle_seconds": 2},
+        # zq3-r36: the FENCED RESTART blocked m1 first, so its after-loss
+        # captures are the blocked session's local EACCES (task 035).
         "after-loss": {"domain": 1, "marker": "zq3-%s-after-loss" % run_id, "io_refused": True,
-                       "attempts": [{"operation": name, "errno": errno.ENOTCONN}
+                       "attempts": [{"operation": name, "errno": errno.EACCES}
                                     for name in ["lstat-root-after-loss", "listdir-after-loss", "create-after-loss"]]},
     }
+
+
+# The guest's block lines as zq3-r36 logged them (sessions as the synthetic
+# plan names them): m0's once T9's ARM fired its CALL, m1's VIEW_WAIT refused
+# exporter ERROR 5 once the RESTART FENCED (task 035's host exchange).
+M0_BLOCK_LINES = (
+    "[ 1679.232804] 9p-hfs: session session0 blocked by uncertain control result on CALL (-71), "
+    "exporter ERROR 1; later operations on this mount fail with EACCES or EHOSTDOWN\n")
+M1_BLOCK_LINES = (
+    "[ 1751.680913] 9p-hfs: session session1 blocked by uncertain control result on VIEW_WAIT (-112), "
+    "exporter ERROR 5; later operations on this mount fail with EACCES or EHOSTDOWN\n"
+    "[ 1751.680925] 9p-hfs: session session1 view control worker stopped, error -112, exporter ERROR 5, "
+    "at VIEW_WAIT (event -, ack -, host status -, view phase LIVE, recall -); later operations on this "
+    "mount fail\n")
+
+
+def guest_blocks(state):
+    """The sheet's dmesg block capture as the guest would answer it now."""
+    text = (M0_BLOCK_LINES if state.get("armed") else "") + (M1_BLOCK_LINES if state.get("fenced") else "")
+    return text or "no-hfs-block\n"
 
 
 # --------------------------------------------------------------------------
@@ -299,6 +323,7 @@ def runtime_reply(state, helpers, words):
         filtered = {} if state["intent"] is None else {"intent": state["intent"]}
         return json.dumps(helpers.armed(sequence, state["applied"], **filtered)), 0
     if operation == "restart":
+        state["fenced"] = True
         return json.dumps({"status": "FENCED", "sequence": sequence, "outcome": "dry run: fenced"}), 0
     return None
 
@@ -365,7 +390,7 @@ def answer_rocky(state, world, command, payload):
     if command == "grep ' 9p ' /proc/self/mountinfo; grep -c ' 9p ' /proc/self/mountinfo":
         return "".join("%d 1 0:%d / %s/m%d rw - 9p hfs%d rw\n" % (40 + i, 60 + i, G, i, i) for i in range(2)) + "2\n", 0
     if command.startswith("dmesg | grep -E ") and command.endswith("|| echo no-hfs-block"):
-        return "no-hfs-block\n", 0
+        return guest_blocks(state), 0
     if command in ("umount %s/m1" % G, "ls -A %s/m1" % G):
         return "", 0
     return None
@@ -615,6 +640,9 @@ def outcome_findings(e, run_id):
                  "cmd-t9-arm.json", "cmd-t10-restart.json"]:
         if json_file(e / name) is None:
             found.append("%s: missing or not JSON" % name)
+    data = json_file(e / "t11.json") or {}
+    if data.get("k04_basis") != "host-exchange":
+        found.append("t11.json: k04_basis is not 'host-exchange' (m1's VIEW_WAIT refused ERROR 5, task 035)")
     data = json_file(e / "t9.json") or {}
     if (data.get("armed_intent"), data.get("dropped_opcode")) != ("MKDIR", "MKDIR"):
         found.append("t9.json: the ARM did not carry --lost-intent MKDIR to the record")

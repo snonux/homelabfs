@@ -162,6 +162,12 @@ class CleanFill(DryRun):
             self.assertTrue((evidence / name).is_file(), name)
         self.assertEqual(json.loads((evidence / "t9.json").read_text())["classification"],
                          "dropped-reply-effect-committed-and-visible")
+        # 035: after the FENCED RESTART the stand-in guest shows zq3-r36's m1
+        # VIEW_WAIT block (-112, exporter ERROR 5), so the after-loss data
+        # probe is vacuous and K04 rests on m1's own exchange.
+        t11 = json.loads((evidence / "t11.json").read_text())
+        self.assertEqual((t11["k04_refusal_observed"], t11["k04_basis"], t11["probe"]["validity"],
+                          t11["host_exchange"]["operation"]), (True, "host-exchange", "vacuous", "VIEW_WAIT"))
         calls = (Path(report["scratch"]) / "world" / "calls.jsonl").read_text().splitlines()
         calls = [json.loads(row) for row in calls]
         self.assertFalse([call for call in calls if call["unmatched"]])
@@ -269,7 +275,8 @@ class BrokenFill(DryRun):
         # w25: the r34-shaped k04 line leaves the T11 probe unproven.
         self.edit("run-sheet.md", "--guest-blocks $E/t11-guest-blocks.txt "
                   "--guest-blocks-sha256 $(sha $E/t11-guest-blocks.txt) ", "")
-        self.assert_findings("sheet: no k04 guest block capture in", "t11.json: k04_refusal_observed is not True")
+        self.assert_findings("sheet: no k04 guest block capture in", "t11.json: k04_refusal_observed is not True",
+                             "t11.json: k04_basis is not 'host-exchange'")
 
 
 class SheetLines(DryRun):

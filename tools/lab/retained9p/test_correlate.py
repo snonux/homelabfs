@@ -692,10 +692,18 @@ class K04CorrelationTests(CorrelatorBase):
             attempt["errno"] = errno.EACCES
         self.run_steps("lost-reply-call", "lost-reply-reread", "quiesce")
 
-    def test_r36_shape_eacces_after_an_m1_block_line_is_vacuous(self):
+    def test_r36_shape_data_probe_is_vacuous_but_m1s_exchange_reached_the_host(self):
+        # 035: the after-loss lstat/listdir/create were m1's local refusals
+        # (vacuous), but m1's own VIEW_WAIT was answered exporter ERROR 5 by
+        # the exporter's opcode-independent endpoint check: that exchange
+        # reached the host after the loss, so K04 holds on the host side.
         self.r36_shape()
         record = self.k04(self.triple(dead=True), self.blocks(R36_BLOCKS))
-        self.assertFalse(record["k04_refusal_observed"])
+        self.assertIs(record["k04_refusal_observed"], True)
+        self.assertEqual(record["k04_basis"], "host-exchange")
+        self.assertEqual(record["host_exchange"], {
+            "validity": "valid", "operation": "VIEW_WAIT", "reached_exporter": True,
+            "line": R36_BLOCKS.splitlines()[2]})
         self.assertTrue(record["checks"]["guest_io_refused"])
         probe = record["probe"]
         self.assertEqual((probe["validity"], probe["probe_reached_host"], probe["blocked_evidence"]),
@@ -705,6 +713,45 @@ class K04CorrelationTests(CorrelatorBase):
         self.assertEqual(len(probe["block_lines"]), 2)
         self.assertTrue(all("session session1 " in line for line in probe["block_lines"]))
 
+    def test_r36_shape_host_exchange_negatives_fail_closed(self):
+        # Anything but exactly one m1 "uncertain control result ... (-112),
+        # exporter ERROR 5" block line, with every m1 line on ERROR 5, is not
+        # proof that an m1 exchange reached the exporter after the loss.
+        m0 = "".join(line + "\n" for line in R36_BLOCKS.splitlines() if "session0" in line)
+        m1 = [line for line in R36_BLOCKS.splitlines() if "session1" in line]
+        cases = {
+            "R28-5's ERROR 2": m0 + "".join(line.replace("ERROR 5", "ERROR 2") + "\n" for line in m1),
+            "-71, not -112": m0 + m1[0].replace("(-112)", "(-71)") + "\n" + m1[1] + "\n",
+            "worker stop line alone": m0 + m1[1] + "\n",
+            "another block reason": m0 + m1[0].replace("uncertain control result", "QUERY timeout") + "\n",
+            "worker line on ERROR 1": m0 + m1[0] + "\n" + m1[1].replace("ERROR 5", "ERROR 1") + "\n"}
+        self.r36_shape()
+        self.run_steps("after-loss")
+        for label, text in cases.items():
+            with self.subTest(label):
+                record = correlate.k04_record(str(self.output), self.hash, self.triple(dead=True),
+                                              self.blocks(text))
+                self.assertIs(record["k04_refusal_observed"], False)
+                self.assertIsNone(record["k04_basis"])
+                self.assertEqual((record["host_exchange"]["validity"],
+                                  record["host_exchange"]["reached_exporter"]), ("other", False))
+
+    def test_host_exchange_after_a_pre_loss_m1_block_is_vacuous(self):
+        # m1 already refused in the T9 re-read: its block line may predate the loss.
+        self.r36_shape(m1_lstat=errno.EACCES)
+        record = self.k04(self.triple(dead=True), self.blocks(R36_BLOCKS))
+        self.assertIs(record["k04_refusal_observed"], False)
+        self.assertEqual((record["host_exchange"]["validity"], record["k04_basis"]), ("vacuous", None))
+
+    def test_host_exchange_never_waives_a_raw_directory_change(self):
+        self.r36_shape()
+        baseline, before = self.snapshot("baseline"), self.snapshot("before")
+        (self.mountpoint / "stray").write_text("")
+        record = self.k04({"baseline": baseline, "before": before, "after": self.snapshot("after")},
+                          self.blocks(R36_BLOCKS))
+        self.assertEqual(record["host_exchange"]["validity"], "valid")
+        self.assertIs(record["k04_refusal_observed"], False)
+
     def test_r36_shape_without_a_block_capture_is_unproven_never_a_pass(self):
         # zq3-r36 as recorded: correlate.py had no block capture, saw [] and said "not vacuous".
         self.r36_shape()
@@ -712,6 +759,7 @@ class K04CorrelationTests(CorrelatorBase):
         self.assertIs(record["k04_refusal_observed"], False)
         self.assertEqual((record["probe"]["validity"], record["probe"]["probe_reached_host"],
                           record["probe"]["blocked_evidence"]), ("unproven", None, []))
+        self.assertEqual((record["host_exchange"]["validity"], record["k04_basis"]), ("unproven", None))
 
     def test_eacces_with_a_capture_showing_m1_unblocked_counts_as_the_host(self):
         # Only m0's T9 lines: m1 was not blocked, so its EACCES came from the host.
@@ -720,6 +768,7 @@ class K04CorrelationTests(CorrelatorBase):
         record = self.k04(self.triple(dead=True), self.blocks(m0_only))
         self.assertTrue(record["k04_refusal_observed"])
         self.assertEqual((record["probe"]["validity"], record["probe"]["block_lines"]), ("valid", []))
+        self.assertEqual((record["k04_basis"], record["host_exchange"]["validity"]), ("data-probe", "absent"))
 
     def test_m1_eacces_in_the_reread_is_blocked_evidence(self):
         self.r36_shape(m1_lstat=errno.EACCES)
