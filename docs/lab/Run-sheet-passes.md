@@ -1073,7 +1073,8 @@ on synthetic state, with no host:
   record of `dropped-reply-effect-committed-and-visible`, an ARM argv that
   carried `--lost-intent MKDIR` (the stand-in saw it) and a record whose
   `armed_intent` and `dropped_opcode` are both `MKDIR`; RESTART `FENCED`; the receipt `False`; a k04 record that
-  holds; every required line group present. Then, on a journal launched
+  holds, which needs the k04 line's `--guest-blocks` capture (w25: without
+  it the T11 probe is `unproven`); every required line group present. Then, on a journal launched
   3590 s ago, `gbudget T6`/`T7`/`T9`/`T10`/`T8` must each print `STOP` and
   `budgetok` must run nothing: the dry run checks that the stop still stops.
 

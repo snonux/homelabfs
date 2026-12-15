@@ -46,6 +46,24 @@ RECALLS = {"capacity": 64, "total": 1, "advances": 0, "blocked": {
               "blocked_us": 600, "check_us": 30}]}]}
 
 
+# The guest's dmesg block capture, in the run sheet's usual form
+# (`dmesg | grep -E "hfs.*blocked|view control worker stopped|timed out behind
+# a recall" || echo no-hfs-block`). R36_BLOCKS is zq3-r36's t8-block-before.txt
+# with the plan's session UUIDs mapped to session0 (m0) and session1 (m1).
+NO_BLOCK = "no-hfs-block\n"
+R36_BLOCKS = (
+    "[ 1679.232804] 9p-hfs: session session0 blocked by uncertain control result on CALL (-71), "
+    "exporter ERROR 1; later operations on this mount fail with EACCES or EHOSTDOWN\n"
+    "[ 1679.245280] 9p-hfs: session session0 view control worker stopped, error -112, exporter ERROR 1, "
+    "at VIEW_WAIT (event -, ack -, host status -, view phase LIVE, recall -); later operations on this "
+    "mount fail\n"
+    "[ 1751.680913] 9p-hfs: session session1 blocked by uncertain control result on VIEW_WAIT (-112), "
+    "exporter ERROR 5; later operations on this mount fail with EACCES or EHOSTDOWN\n"
+    "[ 1751.680925] 9p-hfs: session session1 view control worker stopped, error -112, exporter ERROR 5, "
+    "at VIEW_WAIT (event -, ack -, host status -, view phase LIVE, recall -); later operations on this "
+    "mount fail\n")
+
+
 def evidence(applied, cut="cut-1", epoch=1, runtime="runtime-1"):
     """One complete SERVING OBSERVE evidence record of the plan's guest."""
     domains = [{"session": "session" + str(i), "phase": "ADMITTED", "revision": applied, "fence": 0}
@@ -630,16 +648,105 @@ class K04CorrelationTests(CorrelatorBase):
         for name in names:
             self.assertEqual(quiet(controller.lifecycle, self.output, self.hash, name), 0)
 
-    def k04(self, snapshots):
+    def blocks(self, text=NO_BLOCK):
+        """The guest's dmesg block capture, taken after the after-loss step, pinned."""
+        return self.reply(None, raw=text.encode())
+
+    def k04(self, snapshots, blocks=None):
         self.run_steps("after-loss")
-        return correlate.k04_record(str(self.output), self.hash, snapshots)
+        return correlate.k04_record(str(self.output), self.hash, snapshots, blocks)
 
     def test_dead_mount_records_refusal_reaching_host(self):
-        record = self.k04(self.triple(dead=True))
+        record = self.k04(self.triple(dead=True), self.blocks())
         self.assertTrue(record["k04_refusal_observed"])
-        self.assertEqual(record["probe"], {"domain": 1, "blocked_evidence": [], "probe_reached_host": True})
+        self.assertEqual(record["probe"], {"domain": 1, "session": "session1", "block_lines": [],
+                                           "blocked_evidence": [], "blocked_errno_attempts": [],
+                                           "validity": "valid", "probe_reached_host": True})
         self.assertFalse(record["checks"]["raw_directory_reachable"])
         self.assertFalse(record["acceptance"])
+
+    def test_without_a_guest_block_capture_the_probe_is_unproven(self):
+        # w25: no signal besides the errnos shows m1 was not blocked locally.
+        record = self.k04(self.triple(dead=True))
+        self.assertIs(record["k04_refusal_observed"], False)
+        self.assertEqual((record["probe"]["validity"], record["probe"]["probe_reached_host"],
+                          record["probe"]["block_lines"]), ("unproven", None, None))
+
+    def r36_shape(self, m1_lstat=0):
+        """zq3-r36's T9-T11: m0 blocked by T9, m1 answered the re-read and the
+        quiesce, then the FENCED RESTART blocked m1 too and the after-loss
+        lstat/listdir/create all failed EACCES (the blocked session's capture
+        refusal)."""
+        self.observations.update({
+            "lost-reply-call": {"armed_domain": 0, "leaf": "zq3-test-lost-reply",
+                                "mkdir_errno": errno.EPROTO, "retried": False},
+            "lost-reply-reread": {"leaf": "zq3-test-lost-reply", "mkdir_retried": False, "domains": [
+                {"index": 1, "present": True, "lstat_errno": m1_lstat, "type": "dir", "listing_errno": 0,
+                 "listing_matches": 1},
+                {"index": 0, "present": True, "lstat_errno": errno.EACCES, "type": None,
+                 "listing_errno": errno.EACCES, "listing_matches": None}]},
+            "quiesce": {"domains": [{"index": 0, "open_errno": errno.EACCES, "syncfs_errno": None},
+                                    {"index": 1, "open_errno": 0, "syncfs_errno": 0}],
+                        "drop_caches_errno": [0, 0], "settle_seconds": 2}})
+        for attempt in self.observations["after-loss"]["attempts"]:
+            attempt["errno"] = errno.EACCES
+        self.run_steps("lost-reply-call", "lost-reply-reread", "quiesce")
+
+    def test_r36_shape_eacces_after_an_m1_block_line_is_vacuous(self):
+        self.r36_shape()
+        record = self.k04(self.triple(dead=True), self.blocks(R36_BLOCKS))
+        self.assertFalse(record["k04_refusal_observed"])
+        self.assertTrue(record["checks"]["guest_io_refused"])
+        probe = record["probe"]
+        self.assertEqual((probe["validity"], probe["probe_reached_host"], probe["blocked_evidence"]),
+                         ("vacuous", False, ["guest block line"]))
+        self.assertEqual(probe["blocked_errno_attempts"],
+                         ["lstat-root-after-loss", "listdir-after-loss", "create-after-loss"])
+        self.assertEqual(len(probe["block_lines"]), 2)
+        self.assertTrue(all("session session1 " in line for line in probe["block_lines"]))
+
+    def test_r36_shape_without_a_block_capture_is_unproven_never_a_pass(self):
+        # zq3-r36 as recorded: correlate.py had no block capture, saw [] and said "not vacuous".
+        self.r36_shape()
+        record = self.k04(self.triple(dead=True))
+        self.assertIs(record["k04_refusal_observed"], False)
+        self.assertEqual((record["probe"]["validity"], record["probe"]["probe_reached_host"],
+                          record["probe"]["blocked_evidence"]), ("unproven", None, []))
+
+    def test_eacces_with_a_capture_showing_m1_unblocked_counts_as_the_host(self):
+        # Only m0's T9 lines: m1 was not blocked, so its EACCES came from the host.
+        self.r36_shape()
+        m0_only = "".join(line + "\n" for line in R36_BLOCKS.splitlines() if "session0" in line)
+        record = self.k04(self.triple(dead=True), self.blocks(m0_only))
+        self.assertTrue(record["k04_refusal_observed"])
+        self.assertEqual((record["probe"]["validity"], record["probe"]["block_lines"]), ("valid", []))
+
+    def test_m1_eacces_in_the_reread_is_blocked_evidence(self):
+        self.r36_shape(m1_lstat=errno.EACCES)
+        record = self.k04(self.triple(dead=True), self.blocks())
+        self.assertEqual((record["probe"]["validity"], record["probe"]["blocked_evidence"]),
+                         ("vacuous", ["lost-reply-reread"]))
+
+    def test_cli_passes_the_pinned_guest_block_capture(self):
+        self.run_steps("after-loss")
+        argv = ["k04", "--output", str(self.output), "--sha256", self.hash, "--record", str(self.root / "t11.json")]
+        for label, (path, sha) in self.triple(dead=True).items():
+            argv += ["--" + label, path, "--" + label + "-sha256", sha]
+        path, sha = self.blocks()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(correlate.main(argv + ["--guest-blocks", path, "--guest-blocks-sha256", sha]), 0)
+        record = json.loads((self.root / "t11.json").read_bytes())
+        self.assertEqual((record["k04_refusal_observed"], record["guest_blocks"]["sha256"]), (True, sha))
+
+    def test_malformed_guest_block_capture_refuses(self):
+        self.run_steps("after-loss")
+        for text in ["", "no-hfs-block\nextra\n", "Traceback (most recent call last):\n",
+                     "no-hfs-block\n[ 1.0] 9p-hfs: session session1 blocked by x\n"]:
+            with self.subTest(text=text), self.assertRaisesRegex(correlate.Refused, "guest block capture"):
+                correlate.k04_record(str(self.output), self.hash, self.triple(dead=True), self.blocks(text))
+        with self.assertRaisesRegex(correlate.Refused, "pinned input changed"):
+            correlate.k04_record(str(self.output), self.hash, self.triple(dead=True),
+                                 (self.blocks()[0], "0" * 64))
 
     def test_locally_blocked_probe_domain_is_vacuous(self):
         # m1 already refused by the guest itself: its refusals never reached the host.
@@ -655,11 +762,12 @@ class K04CorrelationTests(CorrelatorBase):
                         "drop_caches_errno": [0, 0], "settle_seconds": 2}})
         self.observations["after-loss"]["attempts"][0]["errno"] = errno.EHOSTDOWN
         self.run_steps("lost-reply-call", "lost-reply-reread", "quiesce")
-        record = self.k04(self.triple(dead=True))
+        record = self.k04(self.triple(dead=True), self.blocks())
         self.assertFalse(record["k04_refusal_observed"])
         self.assertTrue(record["checks"]["guest_io_refused"])
-        self.assertEqual(record["probe"]["blocked_evidence"],
-                         ["lost-reply-reread", "quiesce", "after-loss first attempt"])
+        self.assertEqual(record["probe"]["blocked_evidence"], ["lost-reply-reread", "quiesce"])
+        self.assertEqual(record["probe"]["blocked_errno_attempts"], ["lstat-root-after-loss"])
+        self.assertEqual(record["probe"]["validity"], "vacuous")
 
     def test_blocked_m0_alone_does_not_invalidate_the_m1_probe(self):
         self.observations["quiesce"] = {
@@ -667,7 +775,7 @@ class K04CorrelationTests(CorrelatorBase):
                         {"index": 1, "open_errno": 0, "syncfs_errno": 0}],
             "drop_caches_errno": [0, 0], "settle_seconds": 2}
         self.run_steps("quiesce")
-        self.assertTrue(self.k04(self.triple(dead=True))["probe"]["probe_reached_host"])
+        self.assertTrue(self.k04(self.triple(dead=True), self.blocks())["probe"]["probe_reached_host"])
 
     def test_raw_directory_with_guest_marker_is_recorded_as_not_holding(self):
         baseline = self.snapshot("baseline")
@@ -683,7 +791,7 @@ class K04CorrelationTests(CorrelatorBase):
                           "raw_directory_reachable": True, "raw_directory_unchanged": False})
 
     def test_unchanged_raw_directory_holds_against_baseline(self):
-        record = self.k04(self.triple())
+        record = self.k04(self.triple(), self.blocks())
         self.assertTrue(record["k04_refusal_observed"])
         self.assertTrue(record["checks"]["raw_directory_reachable"])
 
@@ -846,7 +954,7 @@ class DeferredK04CorrelationTests(K04CorrelationTests):
     DEFERRED = DEFER_T5
 
     def test_record_repeats_the_deferral(self):
-        record = self.k04(self.triple(dead=True))
+        record = self.k04(self.triple(dead=True), self.blocks())
         self.assertEqual((record["deferred"], record["acceptance"]), (DEFER_T5, False))
 
 

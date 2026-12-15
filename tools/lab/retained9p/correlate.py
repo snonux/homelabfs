@@ -18,10 +18,14 @@ records; every record says acceptance:false.
               and intent filter, the fired UNCERTAIN exposure and its dropped
               opcode, source effect since arming and the guest CALL/re-read
               observations.
-  k04         homelabfs-retained9p-k04-after-loss/1 (T11): guest I/O on the
-              unblocked m1 after host loss failed and the host path (baseline,
-              before, after snapshots) showed no raw-directory effect; a probe
-              the guest refused locally (EHOSTDOWN) is flagged as vacuous.
+  k04         homelabfs-retained9p-k04-after-loss/1 (T11): guest I/O on m1
+              after host loss failed and the host path (baseline, before,
+              after snapshots) showed no raw-directory effect. A blocked
+              session refuses locally with EACCES or EHOSTDOWN, the same
+              errnos a host refusal maps to, so the errno never decides
+              (w25): the probe counts only with the guest's dmesg block
+              capture (--guest-blocks) showing no m1 block line; an m1 block
+              line makes it vacuous, no capture leaves it unproven.
   command     the exact lifecycle client argv for observe, arm-lost-reply
               (optionally --lost-intent MKDIR, d44) or restart from the
               latest OBSERVE; restart only after the quiesce
@@ -47,6 +51,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -74,7 +79,9 @@ SNAPSHOT_VERSION = "homelabfs-retained9p-host-path-snapshot/1"  # Same as host_s
 STAGING_PREFIX = "/var/tmp/hfs-validation-xz3/"  # Same as host_snapshot.PREFIX.
 SNAPSHOT_ORDER = ["baseline", "before", "after"]
 # T11 probes the unarmed m1: T9 leaves m0's guest session blocked, so m0's
-# refusals would be local (EHOSTDOWN) and say nothing about the host.
+# refusals would be local (EACCES or EHOSTDOWN) and say nothing about the host.
+# m1 can block too: in zq3-r36 its VIEW_WAIT failed about 1 s after the FENCED
+# RESTART (exporter ERROR 5), 9 s before the after-loss probe (w25).
 K04_DOMAIN = 1
 # Intent filters a runtime with the d44 fixture accepts (lost_reply.go
 # LostReplyIntentMkdir). A guest mkdir(2) always sends GETATTR and LOOKUP CALLs
@@ -716,15 +723,64 @@ def after_loss_observation(steps, run_id):
 
 
 def blocked_errno(row, keys):
-    return row is not None and errno.EHOSTDOWN in [row.get(key) for key in keys]
+    """A blocked session's local refusal errno (EACCES or EHOSTDOWN) on m1.
+
+    m1 is expected to answer the T9 re-read and the T10 quiesce itself, so
+    either errno there is taken as a block (fail closed), even though a host
+    refusal maps to the same errnos.
+    """
+    return row is not None and any(row.get(key) in BLOCKED_ERRNOS for key in keys)
 
 
-def probe_validity(steps, observation):
-    """Whether the after-loss probe could reach the host at all.
+# The run sheet's usual guest block capture: `dmesg | grep -E "hfs.*blocked|
+# view control worker stopped|timed out behind a recall" || echo no-hfs-block`,
+# taken on Rocky after the after-loss step. Either exactly the no-block marker
+# or only dmesg lines; anything else is the wrong file and refuses.
+NO_HFS_BLOCK = "no-hfs-block"
+DMESG_LINE = re.compile(r"\[ *[0-9]+\.[0-9]+\] \S.*")
+BLOCKS_LIMIT = 64 << 10
+# The two guest lines that say a session refuses later operations locally.
+BLOCK_MARKERS = (" blocked by ", " view control worker stopped")
 
-    EHOSTDOWN is the guest's own refusal for a session it already blocked. If
-    m1 showed it in the T9 re-read or T10 quiesce, or on the first after-loss
-    attempt, the refusals are local and K04 is not observed (vacuous).
+
+def load_guest_blocks(path, sha256):
+    """The guest block capture pinned by digest, as a list of dmesg lines."""
+    if not isinstance(sha256, str) or not controller.HASH.fullmatch(sha256):
+        raise Refused("exact guest block capture digest required")
+    raw = controller.verified_bytes(path, sha256, BLOCKS_LIMIT)
+    try:
+        lines = raw.decode("ascii").splitlines()
+    except UnicodeDecodeError:
+        raise Refused("guest block capture is not ASCII") from None
+    if lines == [NO_HFS_BLOCK]:
+        lines = []
+    elif not lines or not all(DMESG_LINE.fullmatch(line) for line in lines):
+        raise Refused("guest block capture malformed: dmesg lines or exactly " + NO_HFS_BLOCK)
+    return {"sha256": sha256, "lines": lines}
+
+
+def session_block_lines(blocks, session):
+    """The capture's lines saying this session refuses locally."""
+    needle = "9p-hfs: session " + session + " "
+    return [line for line in blocks["lines"]
+            if needle in line and any(marker in line for marker in BLOCK_MARKERS)]
+
+
+def probe_validity(steps, observation, session, blocks):
+    """Whether the after-loss probe's refusals can be the host's (fail closed).
+
+    A blocked guest session refuses userspace captures (lstat, listdir, open)
+    with EACCES and ordinary requests with EHOSTDOWN without sending them,
+    and a host refusal maps to the same errnos (permission -> EACCES,
+    UNAVAILABLE -> EHOSTDOWN). So the errno alone never shows the probe
+    reached the host (zq3-r36 counted three local EACCES as K04, w25):
+      vacuous   m1 shows a block: an m1 block line in the capture, or a
+                blocked errno on m1 in the T9 re-read or T10 quiesce;
+      unproven  no capture (blocks None): nothing but errnos to go on;
+      valid     a capture taken after the probe with no m1 block line, and
+                no blocked errno on m1 before it.
+    The capture cannot date a block line against the probe, so any m1 block
+    line counts as vacuous. Only "valid" lets the K04 record hold.
     """
     blocked = []
     if "lost-reply-reread" in steps:
@@ -736,9 +792,16 @@ def probe_validity(steps, observation):
                 if isinstance(row, dict) and row.get("index") == K04_DOMAIN]
         if any(blocked_errno(row, ["open_errno", "syncfs_errno"]) for row in rows):
             blocked.append("quiesce")
-    if observation["attempts"][0]["errno"] == errno.EHOSTDOWN:
-        blocked.append("after-loss first attempt")
-    return {"domain": K04_DOMAIN, "blocked_evidence": blocked, "probe_reached_host": not blocked}
+    lines = None if blocks is None else session_block_lines(blocks, session)
+    if lines:
+        blocked.append("guest block line")
+    validity = "vacuous" if blocked else ("unproven" if blocks is None else "valid")
+    return {"domain": K04_DOMAIN, "session": session, "block_lines": lines,
+            "blocked_evidence": blocked,
+            "blocked_errno_attempts": [item.get("operation") for item in observation["attempts"]
+                                       if item["errno"] in BLOCKED_ERRNOS],
+            "validity": validity,
+            "probe_reached_host": {"valid": True, "vacuous": False}.get(validity)}
 
 
 def names_of(snapshot):
@@ -762,12 +825,19 @@ def k04_checks(observation, snapshots):
 K04_LIMITS = [
     "one host path only; another raw path the exporter could reach is not covered",
     "probes m1 only: m0's session is blocked by T9; a blocked m1 makes the probe vacuous",
+    "EACCES/EHOSTDOWN are both a blocked session's local refusal and a mapped host refusal; "
+    "the probe counts only with a guest block capture showing no m1 block line (validity), "
+    "and the capture's time order against the probe is the run sheet's, not checked here",
     "replacement FUSE/exporter and guest RESUME refusals are recorded separately",
 ]
 
 
-def k04_record(output, plan_sha256, snapshot_args):
-    """homelabfs-retained9p-k04-after-loss/1 for T11 (G11)."""
+def k04_record(output, plan_sha256, snapshot_args, guest_blocks=None):
+    """homelabfs-retained9p-k04-after-loss/1 for T11 (G11).
+
+    guest_blocks is the optional (path, sha256) of the guest block capture
+    taken after the after-loss step; without it the probe stays unproven.
+    """
     output, plan, state = retained_run(output, plan_sha256)
     steps = completed_steps(output, state)
     require_steps(steps, ["after-loss"])
@@ -776,13 +846,16 @@ def k04_record(output, plan_sha256, snapshot_args):
                  for label, (path, sha256) in snapshot_args.items()}
     check_snapshot_set(snapshots, plan["run_id"])
     checks = k04_checks(observation, snapshots)
-    probe = probe_validity(steps, observation)
-    held = probe["probe_reached_host"] and all(checks[key] for key in [
+    blocks = None if guest_blocks is None else load_guest_blocks(*guest_blocks)
+    session = plan_identity(plan)["sessions"][K04_DOMAIN]
+    probe = probe_validity(steps, observation, session, blocks)
+    held = probe["validity"] == "valid" and all(checks[key] for key in [
         "guest_io_refused", "marker_absent", "raw_directory_unchanged",
         "host_path_unchanged_during_attempt"])
     return {"version": K04_VERSION, "run_id": plan["run_id"], "acceptance": False,
             "deferred": plan.get("deferred", []), **resumed_of(plan),
             "k04_refusal_observed": held, "probe": probe, "checks": checks,
+            "guest_blocks": None if blocks is None else {"sha256": blocks["sha256"]},
             "guest": steps["after-loss"], "snapshots": snapshots, "limits": K04_LIMITS}
 
 
@@ -908,6 +981,9 @@ def arguments(argv=None):
     for name in ["before", "after"]:
         pinned(commands["k04"], name)
     pinned(commands["k04"], "baseline")
+    # w25: the guest block capture after the after-loss step; without it the
+    # T11 probe is recorded unproven and the K04 record never holds.
+    pinned(commands["k04"], "guest-blocks", required=False)
     command = commands["command"]
     command.add_argument("--operation", required=True, choices=["observe", "arm-lost-reply", "restart"])
     command.add_argument("--runtime-binary", required=True)
@@ -930,8 +1006,13 @@ def build(args):
                                  load_reply(args.before, args.before_sha256),
                                  load_reply(args.armed, args.armed_sha256),
                                  load_reply(args.after, args.after_sha256))
+    blocks = None
+    if args.guest_blocks is not None or args.guest_blocks_sha256 is not None:
+        if args.guest_blocks is None or args.guest_blocks_sha256 is None:
+            raise Refused("--guest-blocks and --guest-blocks-sha256 go together")
+        blocks = (args.guest_blocks, args.guest_blocks_sha256)
     return k04_record(args.output, args.sha256, {label: (getattr(args, label), getattr(args, label + "_sha256"))
-                                                 for label in SNAPSHOT_ORDER})
+                                                 for label in SNAPSHOT_ORDER}, blocks)
 
 
 def main(argv=None):
