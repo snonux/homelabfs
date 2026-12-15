@@ -51,7 +51,7 @@ this candidate.
 - **Daemon.** Main has 10 merges since `5ecabfd8` that change Go code
   the daemon links. `git diff --name-only 5ecabfd8 43fbbcf5`, limited to
   the package directories in its `go list -deps` and with tests
-  excluded, gives 38 files:
+  excluded, gives 38 Go files (plus `internal/guestbridge/README.md`):
   - e25 (the 225 follow-ups: one `payload_index` order,
     `pendingHolder` stops at the first holder, `HSt` dropped) in
     `internal/controlledvalidation`;
