@@ -28,7 +28,12 @@ Before working on the lab, read `docs/Lab-operations.md` and
     review;
   - opening disruptive lab VM windows;
   - cleanly rebooting Rocky onto a new stock kernel (a dnf kernel split);
-  - copying the operator key.
+  - copying the operator key;
+  - design, spec and owner decisions (G-items, spec ambiguities). Paul,
+    2026-12-15: "from now on dont ask me anymore and always assume the
+    default". Take the safest sensible default (fail closed, smallest
+    scope, defer the feature), record it on the task and in the spec or
+    report, and proceed. Do not park a task on such a question.
 
   Record each such decision on the task and report what was done. "Needs
   Paul's approval" or "needs human" wording left in older task text and
