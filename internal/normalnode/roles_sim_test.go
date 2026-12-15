@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -200,7 +201,7 @@ func newRoleWorldWith(t *testing.T, seed uint64, edit func(role int, c *RoleConf
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := RoleConfig{Committed: StoreBaseline{Store: roleStore(t, w.authority), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
+		cfg := RoleConfig{Committed: StoreBaseline{Store: roleStore(t, w.authority), Exclusive: new(sync.Mutex), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
 			Journals: SegmentJournals{Backend: disk}, Carrier: carrier{b, i}, Journal: sim.UUID(seed, fmt.Sprintf("journal/%d", i)), PermissionView: w.view, Budget: viewBudget(t),
 			Limits: simLimits}
 		edit(i, &cfg)

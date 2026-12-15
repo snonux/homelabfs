@@ -35,8 +35,8 @@ import (
 //   - Trust is the external trust delegate (logicalview.Verifier) for the
 //     baseline, read and handle phases. There is deliberately no default: a
 //     nil Trust fails A's install closed.
-//   - Carrier is the outbound carrier for A's and the origin's messages. The
-//     socket carrier (G-01) is task y25; a nil Carrier refuses every send, so
+//   - Carrier is the outbound carrier for A's and the origin's messages
+//     (SessionCarrier, G-01, task y25). A nil Carrier refuses every send, so
 //     a Machine or origin built without one never issues a message.
 //   - One closure volume per authority; any other count fails A's install.
 //   - Budget and Limits are required: no calibrated capacity profile exists
@@ -51,8 +51,10 @@ import (
 //     committed view, published history). Any other install, a failed one
 //     and Close release it: its journal is fenced and its view closed, which
 //     returns the budget. A view that still retains published claims cannot
-//     close before their retirement (RC/W); its reservation stays, so a new
-//     authority that does not fit beside it fails A's install closed.
+//     close before their retirement (RC/W): the released closure is held
+//     (fenced, unreachable, reservation counted, retried on every reset),
+//     and while one is held A builds no new closure: such an install fails
+//     closed with fsapi.Busy, and Replication.Close reports it (task y25).
 //   - A's closure starts at its committed baseline with no trusted selected
 //     cut; restoring an existing normal3 history (RC21, W1) is not wired.
 type RoleConfig struct {
@@ -74,20 +76,25 @@ type Committed interface {
 
 // StoreBaseline captures the real local store's installed cut
 // (storage.Store.Capture). Capture requires the caller to exclude all other
-// Store use while it runs; nothing here enforces that. It is safe while no
-// daemon path sets Roles (daemoncli never does); the y25 wiring that attaches
-// a live store must hold that exclusion across A's install.
+// Store use while it runs. Exclusion rule (x25 review, recorded for the
+// daemon wiring): Exclusive is the lock every local writer of Store holds,
+// and Baseline holds it across Capture. A nil Exclusive refuses the capture,
+// so a daemon path that sets Roles (daemoncli never does yet) must supply
+// the store's writer lock; it cannot capture while local writers run.
 type StoreBaseline struct {
-	Store    *storage.Store
-	Limits   storage.Limits
-	MaxBytes int64
+	Store     *storage.Store
+	Exclusive sync.Locker
+	Limits    storage.Limits
+	MaxBytes  int64
 }
 
-// Baseline captures the store.
+// Baseline captures the store under its writer exclusion.
 func (b StoreBaseline) Baseline(ctx context.Context) (storage.Snapshot, storage.Limits, error) {
-	if b.Store == nil {
-		return storage.Snapshot{}, storage.Limits{}, fmt.Errorf("normalnode: no committed store")
+	if b.Store == nil || b.Exclusive == nil {
+		return storage.Snapshot{}, storage.Limits{}, fmt.Errorf("normalnode: no committed store or no writer exclusion")
 	}
+	b.Exclusive.Lock()
+	defer b.Exclusive.Unlock()
 	s, err := b.Store.Capture(ctx, b.MaxBytes)
 	return s, b.Limits, err
 }
@@ -138,7 +145,8 @@ type roleState struct {
 	local record.Launch
 
 	mu      sync.Mutex
-	closure *closure // A's closure state of the last built authority
+	closure *closure   // A's closure state of the last built authority
+	held    []*closure // released closures whose view still retains claims
 	origin  *boundOrigin
 }
 
@@ -213,7 +221,7 @@ func (s *roleState) sessionClosed(id fsapi.UUID) {
 	}
 }
 
-// errNoCarrier refuses a send when no carrier is attached (G-01, task y25).
+// errNoCarrier refuses a send when no carrier is attached (G-01).
 var errNoCarrier = fmt.Errorf("%w: no replication carrier attached (G-01)", ErrNotReady)
 
 type noCarrier struct{}

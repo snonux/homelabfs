@@ -537,7 +537,12 @@ default": fail closed, smallest scope, feature deferred):
   never discovers one from peers, etcd or an allocation. An absent file is no authority: the node stays
   unready, negotiates nothing and serves nothing. A present file that is not
   private, not canonical or for another cluster fails startup closed. The
-  installer itself (and its R17/R19 transition rules) is not implemented.
+  installer (task y25) is `homelabfs authority-install`
+  (`normalnode.InstallAuthorityFile`, [Configuration](Configuration.md)):
+  first install only, offline, private file linked into place without
+  replacing anything and read back through the loader. Replacing an
+  installed authority (the R17/R19 transition rules) is not implemented
+  and is refused.
 - **Session READY.** Each session is negotiated under the installed authority,
   then exchanges `SessionManifest` frames once and `SessionReady` frames that
   name both exact manifests (`record.CheckSessionReady`). A side whose manifest
@@ -583,7 +588,13 @@ default": fail closed, smallest scope, feature deferred):
   A's published history before it is sent (`normalnode.PublishedLog`).
 - **G-13 stays at option (a)** in the wiring: the allocator syncs each grant
   before it is sent. Moving the sync to the FIFO append queue of decision (b)
-  is deferred; (a) is the fail-closed choice.
+  is deferred; (a) is the fail-closed choice. Task y25 re-took this decision
+  on 2026-12-15 under Paul's standing rule (defer the feature): option (b)
+  removes A's grant sync from the send path, so it needs the FIFO append
+  queue with its poisoning rule (decision 2, point 3), the
+  sync-before-seal/drain/release rules (point 2) and crash tests for an
+  unsynced grant frame; until those exist, (a) keeps every sent grant
+  durable on A.
 
 - **Role state in a running node (task x25).** With `ReplicationConfig.Roles`
   set (nil by default, and refused unless `Enabled` is set, so it never
@@ -602,8 +613,13 @@ default": fail closed, smallest scope, feature deferred):
   install of another authority, a failed install and `Close` release it:
   its journal source is fenced and its view is closed, returning its
   reservation to the shared `Budget`. A view still retaining published
-  claims cannot close before retirement, so a new authority that does not
-  fit beside it fails closed (`NO_SPACE`) and installs nothing. Every node
+  claims cannot close before retirement (RC/W). Task y25 (x25 review): such
+  a released closure is held, fenced and unreachable with its reservation
+  still counted, and retried on every later reset instead of being dropped;
+  while one is held, A builds no new closure, so an install of another
+  authority fails closed with `BUSY` and installs nothing, and
+  `Replication.Close` reports `BUSY` (the node then keeps its lifetime
+  pinned for inspection). Every node
   builds its origin on its first READY session with its memory recipient M (A for O != A; B for O = A, on A's shared stream).
   Inbound REQUEST, DATA and DURABLE/PUBLISHED reach the Machine, the
   recipient and the origin only through the READY gate
@@ -622,8 +638,10 @@ default": fail closed, smallest scope, feature deferred):
   not fit a small admission budget); one origin per install, revoked (gated,
   durable state kept) when its session closes or an install releases it,
   its journal source fenced, and rebuilt on the next READY session with M;
-  `StoreBaseline` does not itself hold the local store's Capture exclusion,
-  so the y25 serve path must exclude local writers while A captures; the
+  `StoreBaseline` holds `Exclusive`, the store's writer lock, across
+  `Capture` and refuses to capture without one (task y25, x25 review
+  exclusion rule): a daemon path that sets `Roles` must pass the lock every
+  local writer of that store holds; the
   baseline hash input (domain tag and length-prefixed fields) is pinned by
   `normalnode.TestBaselineHashIsDomainSeparated`; A's closure starts from its committed baseline with no
   trusted selected cut (restoring an existing normal3 history is RC21/W1
@@ -634,13 +652,43 @@ default": fail closed, smallest scope, feature deferred):
   daemon links `origin` through `normalnode` but `daemoncli` never sets
   `Roles`: it has no normal-node serve path or carrier yet.
 
-Not in this slice: a wire carrier for manifests, READY and the role
-messages on the socket transport (the transport's normal seam carries none,
-G-01, task y25), reconciliation of the peer's unresolved grants and retained
-acceptances, CANCEL and BARRIER routing in the node, the authority installer
-and G-13 option (b) (task y25), and the adapter's fidelity gaps (handle
-reads, READDIR `DirectoryRevision` and directory `Attr`), which are carried:
-the wiring does not route a mounted frontend through the adapter yet.
+- **Session carrier (G-01, task y25).** `normalnode.SessionCarrier` carries
+  session manifests, READY and every role message (REQUEST, grant,
+  fragment, acceptance, choice, DURABLE, result, selection, PUBLISHED,
+  replies and reads). Each travels as one exact normal 3.0 transport
+  envelope (`transport.EncodeNormalFrame`, runtime capability features 3,
+  binding the closure ID, class fixed by kind) on a `Link` of the
+  authenticated session it belongs to, and the lifetime's normal-role
+  Authorizer checks it in both directions (`Outgoing` before the send,
+  `Incoming` before dispatch), as the socket Endpoint checks every stream
+  frame. `Open` binds the session and sends the local manifest; the peer's
+  manifest triggers READY unless a dependency is missing. Delivery is
+  asynchronous (x25 review): `Deliver` only decodes, matches the transport
+  identity and connection to the registered session and queues; one worker
+  dispatches outside every Replication, role-state, stream and origin lock,
+  and sends take only the carrier's own lock. Defaults recorded 2026-12-15
+  under Paul's standing rule: the `Link` is supplied by the caller, because
+  the live socket Endpoint speaks protocol 1.0 only (3.0 envelope I/O and
+  the HFSNCAP exchange in the greeting are not wired); an inbound message
+  the Authorizer or Replication refuses closes its session (the peer
+  reconnects under a new one), except a READ_REQUEST the read server
+  refuses, which stays unanswered and keeps the session; a REQUEST is
+  refused without a `Planner` (G-09); a message to the local launch is
+  refused (an O = A loopback is no transport session); RequestReply and
+  ReadReply go to `Observe` (nil drops them); CANCEL and barriers close the
+  session (not routed); the inbox holds 1024 messages, and a full inbox
+  refuses the envelope (`BUSY`) and closes its session. A three-node test
+  (4 seeds) carries every message of C's create to publication and C's read
+  through the carrier. `daemoncli` constructs no carrier.
+
+Not in this slice: the `Link` over the live socket Endpoint (3.0 envelope
+I/O and HFSNCAP exchange in the greeting), a daemon serve path that
+constructs `Roles` and the carrier, reconciliation of the peer's unresolved
+grants and retained acceptances, CANCEL and BARRIER routing in the node, an
+O = A loopback, replacing an installed authority (R17/R19), G-13 option
+(b), and the adapter's fidelity gaps (handle reads, READDIR
+`DirectoryRevision` and directory `Attr`), which are carried: the wiring
+does not route a mounted frontend through the adapter yet.
 
 ## Claims, unknown results and transaction composition
 

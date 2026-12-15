@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/cluster"
@@ -23,7 +24,7 @@ func roleConfig(t *testing.T) RoleConfig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return RoleConfig{Committed: StoreBaseline{Store: roleStore(t, a), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
+	return RoleConfig{Committed: StoreBaseline{Store: roleStore(t, a), Exclusive: new(sync.Mutex), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
 		Journals: SegmentJournals{Backend: disk}, Journal: id(60), PermissionView: id(61), Budget: viewBudget(t), Limits: simLimits}
 }
 
