@@ -152,6 +152,56 @@ class CleanFill(DryRun):
         self.assertEqual({call["host"] for call in calls}, {"f3", "rocky", "guest-dispatch"})
 
 
+class T7EarlyOrder(DryRun):
+    """t25 (R36-1): the T7-early order, T1-T4, T7, T6, T9, T10, T11, T8.
+
+    The r34 sheet with blocks 7 (T6) and 8 (T7) swapped and the gates renamed
+    as the run plan's "Next fill must (t25)" list prescribes: `gbudget T7early`
+    and `gbudget T6late` (and their `budgetok` lines).
+    """
+
+    def reorder(self, rename_t6=True):
+        path = self.d / "run-sheet.md"
+        text = path.read_text()
+        spans = []
+        for number in (7, 8):
+            start = text.index("# ==== BEGIN Phase-10 block %d " % number)
+            end_mark = "# ==== END Phase-10 block %d ====\n" % number
+            spans.append((start, text.index(end_mark) + len(end_mark)))
+        (s7, e7), (s8, e8) = spans
+        t6, t7 = text[s7:e7], text[s8:e8]
+        self.assertEqual(t7.count("gbudget T7 |"), 1)
+        t7 = t7.replace("gbudget T7 |", "gbudget T7early |").replace("budgetok T7 &&", "budgetok T7early &&")
+        if rename_t6:
+            self.assertEqual(t6.count("gbudget T6 |"), 1)
+            t6 = t6.replace("gbudget T6 |", "gbudget T6late |").replace("budgetok T6 &&", "budgetok T6late &&")
+        path.write_text(text[:s7] + t7 + text[e7:s8] + t6 + text[e8:])
+
+    def test_the_t7_early_order_runs_every_line_clean(self):
+        self.reorder()
+        result, report = self.run_tool()
+        self.assertEqual(result.returncode, 0, (report or {}).get("findings") or result.stderr[-3000:])
+        self.assertTrue(report["pass"])
+        self.assertEqual(report["lines"], R34_LINES)
+        lines = [entry["line"] for entry in report["transcript"]]
+        self.assertTrue(lines[0].startswith("gbudget T7early "))
+        # The transcript keeps 160 characters a line, so T6 is found by its gate.
+        self.assertLess(next(i for i, line in enumerate(lines) if "pod_fixture.py run" in line),
+                        next(i for i, line in enumerate(lines) if line.startswith("gbudget T6late ")))
+        output = "\n".join(entry["output"] for entry in report["transcript"])
+        self.assertIn("pass t7-request", output)
+
+    def test_a_half_renamed_t7_early_order_is_found(self):
+        # T7early before an unrenamed `gbudget T6`: T6 would not yield to T9.
+        self.reorder(rename_t6=False)
+        self.assert_findings("sheet: mixed T7-early and table-order gates")
+
+    def test_a_budget_helper_without_the_t7_early_steps_is_found(self):
+        self.reorder()
+        self.edit("sh/guard-budget.py", ', "T7early": 1624, "T6late": 1939', "")
+        self.assert_findings("prints 'unknown step'", "gbudget T7early: no STOP")
+
+
 class BrokenFill(DryRun):
     """Each test breaks one post-T4 line or helper the way a fill can; none may pass."""
 

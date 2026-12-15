@@ -167,6 +167,7 @@ def r36(clock):
 
     From the private evidence's *-budget.json and RUN-LOG.md: the launch
     intent at 08:35:40.291651Z, the gbudget lines' now_utc and the step ends.
+    The repo record has the same times to the second.
     """
     launch = datetime.datetime(2026, 12, 15, 8, 35, 40, 291651, tzinfo=datetime.timezone.utc)
     moment = datetime.datetime.strptime("2026-12-15T" + clock + "+0000", "%Y-%m-%dT%H:%M:%S.%f%z")
@@ -217,11 +218,13 @@ class R36Timings(unittest.TestCase):
         self.assertEqual((rc, report["decision"]), (0, "GO"))
         self.assertLessEqual(t9_gate + GB.STEP_SECONDS["T9"], GB.GUARD_SECONDS - GB.RESERVE_SECONDS)
         self.assertEqual(run(journal, "T10", t9_gate + (R36_T10_GATE - R36_T9_GATE))[0], 0)
-        # T8 while the runtime still serves (T10 not FENCED) after r36's T9/T10.
+        # T8 while the runtime still serves (T10 not FENCED), timed at r36's
+        # FENCED T10 end: T8's own gate is the stricter case, so it still fits.
         self.assertEqual(run(journal, "T8", t9_gate + (R36_T10_END - R36_T9_GATE) + R36_GAP)[0], 0)
 
     def test_r37_bounded_t7_keeps_t6_and_the_rest(self):
-        # T7 ends at its pod run bound (RUN_SECONDS 315): T6late runs, then
+        # A T7 that takes 315 s (a scenario: RUN_SECONDS bounds only the
+        # container wait): T6late runs, then
         # T9 at r36's T6 wall time, still with its own GO.
         journal = Journal(self)
         t6_gate = R36_FIRST_AFTER_T4 + 315 + R36_GAP

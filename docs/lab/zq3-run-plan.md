@@ -484,7 +484,7 @@ was the first run past T6. Its real times, launch-relative (launch intent
 | Phase 9 gate | + 105 | - |
 | T1-T4 (T1 gate to the end of T4's block) | + 184 to + 1447 (1,263 s) | 4 × 1066-1101 |
 | Gaps between steps | 5 to 15 s | 71 (r34's maximum) |
-| T6 (gate to end) | + 1461 to + 1654 (192 s) | 300 |
+| T6 (gate to end; the record's 188 s counts from the T6 line at 09:00:06) | + 1461 to + 1654 (192 s) | 300 |
 | `gbudget T7` | + 1659: **STOP**, 35 s past + 1624; then T9 | 615 + 71 + 990 |
 | T9 and T10 (T9 gate to RESTART → FENCED) | + 1667 to + 1759 (92 s) | 990 |
 | T11 and T8 (no live runtime after FENCED) | + 1763 to + 1805 | none |
@@ -527,8 +527,10 @@ With r36's times, `gbudget T7early` runs at + 1461 s: **GO**, 163 s before
 its latest start. A worst-case T7 (615 s) then brings `gbudget T6late` to
 about + 2091 s: STOP, then T9, which starts at about + 2098 s, GO; its
 worst case ends by + 3088 s, inside the + 3300 s the reserve leaves, and
-T10's and (unfenced) T8's own gates stay GO. A T7 that ends at its 315 s
-pod bound leaves T6late GO at about + 1791 s and T9 GO at about + 1991 s.
+T10's and (unfenced) T8's own gates stay GO. A T7 that takes 315 s (a
+scenario, not a bound: `RUN_SECONDS` covers only the container wait)
+leaves T6late GO at about + 1791 s and T9 GO at about + 1991 s. T11 has
+no gate: after a FENCED T10 it needs no live runtime, as T8 then does not.
 `tools/lab/test_guard_budget.py` (`R36Timings`, `T7EarlyStops`) checks
 these with r36's real times.
 
@@ -538,12 +540,20 @@ has never run, so for one run T7 gets the earlier slot and T6, like T7
 under 725, yields to T9 when both cannot fit. Case semantics do not
 change: T7 and T6 each use their own run-owned paths on m0, both run with
 m0 bound and the runtime serving, and neither depends on the other's
-result; T9 still follows both, because it blocks m0. One rule is new:
-**after an uncertain T7** (no complete `t7-pod.json`, a tool timeout, or
-any result other than a definite `t7_pass` true or false), T6 is unrun,
-because a preserved container may still hold m0; the matrix goes on as
-the sheet says for an uncertain T7. After a definite T7 pass or failure,
-or a T7 that never started (STOP), the `gbudget T6late` line decides.
+result; T9 still follows both, because it blocks m0. One rule is new and
+fails closed (review round 1): **T6 runs only after `t7_pass: true`**
+(`pod_fixture.py` then removed both containers and the pod payload) **or
+after a T7 that never started** (`gbudget T7early` STOP, or no T7 line
+ran). After any other T7 outcome T6 is unrun, because a preserved
+container may still hold m0: `t7_pass: false` (including
+`pod_fixture.py`'s own wait timeout, "uncertain: timed out waiting for
+both workloads to exit; resources preserved", which still writes a
+complete `t7-pod.json`), an `uncertain` result, a missing or incomplete
+`t7-pod.json`, or a tool timeout. The matrix then goes on with T9 as the
+sheet says for that T7 outcome. Only when T6 may run does the
+`gbudget T6late` line decide. No helper encodes this rule; it is a sheet
+line the operator reads (`jf $E/t7-pod.json t7_pass` must print exactly
+`True`, Python's form of the JSON `true`).
 Fills after r37 return to the table order (`T7`, `T6`) unless a later
 decision keeps the T7-early order. Not taken: z15's resume after r36's
 released T1-T4. It has not run in a real run yet and needs an unchanged
@@ -552,21 +562,32 @@ candidate; it remains open for a later run.
 **Next fill must (t25):**
 
 - Copy `tools/lab/guard-budget.py` byte for byte to `sh/guard-budget.py`
-  (`cmp` in the fill checks). Its SHA256 moves from `5585c268…`, so
+  (`cmp` in the fill checks). Its SHA256 moves from `5585c268…` to
+  `9c53b72d0f52e38d6ac5123ed101267981ed48db4b3fb0666a18e249882eb2f5`, so
   `session.sh`'s `hpin` list, `pins.json` and `session.sh`'s own hash
   (the sheet's Phase 0 line and `pins.json`) move too.
+- `tools/lab/p10-dryrun.py` moved (t25 round 2, committed): it starts at
+  the first post-T4 gate of `T6`, `T6late` or `T7early`, accepts `T7early`
+  and `T6late` for its required T7 and T6 gates, STOP-probes every
+  post-T4 `gbudget` step the sheet names, and reports a sheet that mixes
+  the two orders' gates. Its SHA256 moves from `49b2f902…` to the
+  committed file's hash at the fill commit (`sha256sum
+  tools/lab/p10-dryrun.py`), so the sheet's snapshot `sha256sum` line, the
+  625 Phase 0 line and `pins.json`'s `tool_sha256`, `p10-dryrun.py` and
+  `p10_dryrun_sha256` entries move. `test_p10_dryrun.py`'s `T7EarlyOrder`
+  dry-runs the r34 sheet reordered this way (40 lines, all groups); the
+  table order still runs as before.
 - Run sheet Phase 10: move block 8 (T7) before block 7 (T6). Block 8's
   first line becomes `gbudget T7early` (with its `then` paths above) and
   the request upload's `budgetok T7` becomes `budgetok T7early`;
   `budgetok T7run` stays on the run line. Block 7's `gbudget T6` and
   `budgetok T6` become `gbudget T6late` and `budgetok T6late`, preceded by
-  the uncertain-T7 rule. The order line reads "T1-T4, T7, T6, T9, T10,
+  the fail-closed T7 rule above: T6 only after `t7_pass: true` or a T7
+  that never started; after `t7_pass: false`, an uncertain result, a
+  missing `t7-pod.json` or a tool timeout, T6 is unrun and T9 follows. The order line reads "T1-T4, T7, T6, T9, T10,
   T11, T8". The budget table gains rows T7early 1676 / 1624 s (27:04) and
   T6late 1361 / 1939 s (32:19), and its "no measured timeline past T4"
   paragraph points here.
-- `p10-dryrun.py`'s synthetic run must cover the reordered blocks (its
-  committed `testdata/p10-dryrun/sh/guard-budget.py` is a separate stub
-  and does not move).
 - Run log template: the T7 line records GO, STOP→T6late, STOP→T9 or
   STOP→Phase 11; the T6 line records GO, STOP→T9 or STOP→Phase 11.
 

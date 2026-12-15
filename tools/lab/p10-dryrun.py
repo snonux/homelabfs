@@ -31,7 +31,8 @@ at fill time and in Phase 0, on a scratch copy of the fill, with no host.
          stand-in), the three requests from the fill's sh/p10-requests.py,
          and Phase 7's `k04-baseline.json` line from the sheet;
       3. runs every sheet line of Phase 10 from the first block with a
-         `gbudget T6` line to the end of Phase 10, in order, each in a new
+         `gbudget T6` line (or `gbudget T7early` in the T7-early order,
+         t25) to the end of Phase 10, in order, each in a new
          bash that sources session.sh and vars.env first, as the sheet's
          wrapper does (a top-level `NAME=` line is appended to vars.env, as
          the sheet tells the operator to). Text blocks are not run;
@@ -42,9 +43,10 @@ at fill time and in Phase 0, on a scratch copy of the fill, with no host.
          request pass holds; ARM is ARMED and `pgrant t9-armed` holds; the
          lost-reply record classifies the MKDIR drop; RESTART is FENCED; the
          receipt and the three snapshots give a k04 record that holds; the
-         required line groups are all present; and `gbudget` on a journal
-         launched NEAR_END seconds ago STOPs and `budgetok` then runs
-         nothing (the stop is not weakened).
+         required line groups are all present; the sheet uses one order's
+         gates (T7 and T6, or T7early and T6late); and every post-T4
+         `gbudget` step on a journal launched NEAR_END seconds ago STOPs and
+         `budgetok` then runs nothing (the stop is not weakened).
       It prints one JSON report (pass, findings, transcript) and exits 0 if
       clean, 1 with findings, 2 if the dry run could not be set up. The
       scratch directory is removed when clean and kept (its path is in the
@@ -100,8 +102,13 @@ SHAPECHECK = "controller/batch-plan.SYNTHETIC-shapecheck.json"
 BAD_OUTPUT = re.compile(r"STOP|UNCERTAIN|NOT STARTED|(?<![A-Za-z_])refused?:|Traceback|not found|No such file|"
                         r"unknown step")
 ASSIGNMENT = re.compile(r"^([A-Z][A-Z0-9_]*)=")
+# The first post-T4 gate: T6 in the table order, T7early in the T7-early order
+# (t25, R36-1: T1-T4, T7, T6, T9, T10, T11, T8), T6late if a sheet starts there.
+FIRST_POST_T4 = ("gbudget T6 ", "gbudget T6late ", "gbudget T7early ")
 # (label, regex a post-T4 line must match). Each label needs at least one line.
-REQUIRED = [("gbudget " + step, r"^gbudget %s \|" % step) for step in ("T6", "T7", "T9", "T10", "T8")] + [
+# "gbudget T6" and "gbudget T7" accept their T7-early names (T6late, T7early).
+REQUIRED = [("gbudget " + step, r"^gbudget %s(late|early)? \|" % step) for step in ("T6", "T7")] + [
+    ("gbudget " + step, r"^gbudget %s \|" % step) for step in ("T9", "T10", "T8")] + [
     ("T6 lock line", r'guest-lock-probe\.py.*"\$E/lock-m0\.json"'),
     ("T8 lock line", r'guest-lock-probe\.py.*"\$E/lock-m1-t8\.json"'),
     ("T7 request pass", r"^pgrant t7-request "),
@@ -150,11 +157,11 @@ def sheet_blocks(text):
 
 
 def post_t4_lines(blocks):
-    """Phase 10's runnable lines from the first block with `gbudget T6` on."""
+    """Phase 10's runnable lines from the first block with a FIRST_POST_T4 gate on."""
     phase10 = [block for block in blocks if block[0].startswith("Phase-10 block ")
                and "text: not a command" not in block[1]]
-    start = next((i for i, block in enumerate(phase10) if any(line.startswith("gbudget T6 ") for line in block[2])),
-                 None)
+    start = next((i for i, block in enumerate(phase10)
+                  if any(line.startswith(FIRST_POST_T4) for line in block[2])), None)
     if start is None:
         return []
     return [(name, line) for name, _, lines in phase10[start:] for line in lines]
@@ -628,14 +635,35 @@ def arm_findings(world):
     return []
 
 
-def budget_stop_findings(scratch, run_id):
+def gate_steps(lines):
+    """The steps of the post-T4 `gbudget STEP |` lines, in sheet order, each once."""
+    steps = []
+    for _, line in lines:
+        found = re.match(r"gbudget (\S+) \|", line)
+        if found and found.group(1) not in steps:
+            steps.append(found.group(1))
+    return steps
+
+
+def order_findings(lines):
+    """One order per sheet: T7early and T6late together, never next to T7 or T6 (t25)."""
+    steps = set(gate_steps(lines))
+    early, table = steps & {"T7early", "T6late"}, steps & {"T7", "T6"}
+    if early and (table or early != {"T7early", "T6late"}):
+        named = " ".join(sorted(steps & {"T6", "T6late", "T7", "T7early"}))
+        return ["sheet: mixed T7-early and table-order gates (%s): in the T7-early order T7 and T6 "
+                "gate as T7early and T6late, both yielding to T9" % named]
+    return []
+
+
+def budget_stop_findings(scratch, run_id, steps):
     """gbudget on a journal near the guard's end must STOP, and budgetok must then run nothing."""
     path = scratch.d / "bootstrap-run" / "journal.jsonl"
     kept = path.read_bytes()
     found = []
     try:
         scratch.journal(None, NEAR_END, run_id)
-        for step in ("T6", "T7", "T9", "T10", "T8"):
+        for step in steps:
             code, output = scratch.bash("gbudget %s" % step)
             if code == 0 or "STOP" not in output:
                 found.append("gbudget %s: no STOP (rc %d) on a journal launched %d s ago" % (step, code, NEAR_END))
@@ -654,7 +682,7 @@ def run(fill, keep=False):
     blocks = sheet_blocks((fill / "run-sheet.md").read_text())
     lines = post_t4_lines(blocks)
     findings = ["sheet: no %s in Phase 10 after T4" % label for label, pattern in REQUIRED
-                if not any(re.search(pattern, line) for _, line in lines)]
+                if not any(re.search(pattern, line) for _, line in lines)] + order_findings(lines)
     run_ids = set(re.findall(r"--run-id (\S+)", "\n".join(line for _, _, ls in blocks for line in ls)))
     if len(run_ids) != 1:
         raise Unusable("the sheet's host_snapshot lines name %s run IDs, not exactly one" % (sorted(run_ids) or "no"))
@@ -676,7 +704,8 @@ def run(fill, keep=False):
         findings += ["%s: no synthetic answer for %s" % (call.get("host", "ssh"), call.get("command", call))
                      for call in calls if call.get("unmatched")]
         findings += outcome_findings(scratch.e, run_id) + arm_findings(scratch.world)
-        findings += budget_stop_findings(scratch, run_id)
+        # Every gate the sheet runs after T4 (T6, T7, T9, T10, T8 in the table order).
+        findings += budget_stop_findings(scratch, run_id, gate_steps(lines))
     except Unusable:
         if not keep:
             shutil.rmtree(base, ignore_errors=True)

@@ -74,8 +74,10 @@ follows once R20-R22 are reassessed.
   bounds), so the next fill (r37) instead runs T7 right after T4
   (`gbudget T7early`, then T6 under `gbudget T6late`, which yields to T9
   like T7); with r36's times T7 gets GO 163 s early and T9-T11 and T8
-  still fit the guard (default under Paul's standing rule; the fill
-  re-pins `guard-budget.py` and reorders blocks 7 and 8).
+  still fit the guard (default under Paul's standing rule; T6 runs only
+  after `t7_pass: true` or an unstarted T7; `p10-dryrun.py` now dry-runs
+  that order; the fill re-pins `guard-budget.py` and `p10-dryrun.py` and
+  reorders blocks 7 and 8).
   T7's pod fixture no longer dies on the test kernel's missing
   `memory.swap.max` (425, PM-2): the kernel has no `CONFIG_SWAP` (checked
   on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
