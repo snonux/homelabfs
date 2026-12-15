@@ -28,7 +28,10 @@
 // source cut, another mount), and a read on A itself (A reads locally). A
 // READ_REPLY code outside fsapi's Errno set fails Unavailable.
 //
-// Fidelity gaps to close before this is wired (README, "Open for R11"):
+// Fidelity gaps to close before this serves a mounted frontend (README,
+// "Open for R11"). Task x25 carries them: the node wiring constructs the
+// Machine, origin and read server but routes no frontend through this
+// adapter yet, so neither gap is reachable:
 //
 //   - fsapi.Read is a handle read, and fsservice answers Handle 0 with Stale.
 //     The adapter routes only handle-less reads, so a wired kernel READ (which

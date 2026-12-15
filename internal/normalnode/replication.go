@@ -32,11 +32,17 @@ import (
 // means no role state is attached, and the node never becomes READY.
 //
 // Reads is A's read source (AttachReads). Nil builds no read server.
+//
+// Roles is the role state the node constructs per installed authority
+// (AttachRoles: A's committed view, Machine, memory recipient and read
+// server, and every node's origin). Nil, the default, builds none. It
+// replaces Dependencies and Reads, which must then be nil.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
 	Dependencies  Dependencies
 	Reads         ReadSource
+	Roles         *RoleConfig
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -77,6 +83,7 @@ type Replication struct {
 	onClose   []func(record.UUID)
 	source    ReadSource            // A's read source (AttachReads), or nil
 	reads     *sequencer.ReadServer // A's read server for authority, or nil
+	roles     *roleState            // constructed role state (AttachRoles), or nil
 	closed    bool
 }
 
@@ -111,6 +118,7 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads = nil, nil
+	r.resetRolesLocked(hash)                  // the previous install's roles are released first
 	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
 	if err == nil {
 		err = r.auth.Install(authority)
@@ -119,10 +127,19 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 		r.authority, r.hash, r.reads = &authority, hash, reads
 	} else {
 		r.auth.Uninstall()
+		r.resetRolesLocked(record.Hash{})
 	}
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return err
+}
+
+// resetRolesLocked releases the role state of an earlier install, keeping
+// A's closure only for the identical authority keep.
+func (r *Replication) resetRolesLocked(keep record.Hash) {
+	if r.roles != nil {
+		r.roles.reset(keep)
+	}
 }
 
 // ExpectIncarnation installs the expected incarnation of an origin in S
@@ -146,6 +163,10 @@ func (r *Replication) OnSessionClose(hook func(record.UUID)) {
 func (r *Replication) Ready() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.readyLocked()
+}
+
+func (r *Replication) readyLocked() error {
 	if r.closed || r.authority == nil || r.auth.Permitted(r.local) == 0 {
 		return ErrNotReady
 	}
@@ -180,6 +201,7 @@ func (r *Replication) Close() error {
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.reads = nil
+	r.resetRolesLocked(record.Hash{})
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return nil
