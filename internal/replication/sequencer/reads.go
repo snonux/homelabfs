@@ -77,9 +77,10 @@ type ReadConfig struct {
 // its installed authority and sequencer launch: PublishedAt returns the
 // selected cut A published at serial, or false if A never published one or
 // no longer retains it. The R11 caller records each PUBLISHED the Machine
-// sends before (or atomically with) sending it; otherwise a fast reader that
-// names the new cut gets a spurious invalid-request refusal. A serial it does
-// not answer for makes a read naming it invalid.
+// sends before (or atomically with) sending it (normalnode.PublishedLog);
+// otherwise a fast reader that names the new cut gets a spurious
+// invalid-request refusal. A serial it does not answer for makes a read
+// naming it invalid.
 type PublishedHistory interface {
 	PublishedAt(serial uint64) (record.SelectedRef, bool)
 }
@@ -102,7 +103,7 @@ type PublishedHistory interface {
 // older cut and checks after another read lifted the gate is answered at
 // that cut, never older than its own AtLeast. Gates are kept until lifted, one
 // map entry per gated session: R11 must drop a session's gate when its
-// transport session closes. Nothing constructs it by default.
+// transport session closes (DropSession). Nothing constructs it by default.
 type ReadServer struct {
 	config ReadConfig
 	hash   record.Hash
@@ -130,6 +131,19 @@ func NewReadServer(c ReadConfig) (*ReadServer, error) {
 	}
 	unix, err := fsservice.NewUnixPermissions(c.PermissionView) // UnixPermissions is comparable
 	return &ReadServer{config: c, hash: hash, unix: err == nil && c.Permissions == fsservice.PermissionPolicy(unix), gates: map[readerSession]record.SelectedRef{}}, nil
+}
+
+// DropSession forgets the gates of a closed transport session, whatever its
+// sender launch. The node wiring (R11) calls it when the session closes, so
+// the gate map does not grow with sessions that ended.
+func (s *ReadServer) DropSession(session record.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.gates {
+		if key.session == session {
+			delete(s.gates, key)
+		}
+	}
 }
 
 // Serve answers one READ_REQUEST with the READ_REPLY to send back on the same

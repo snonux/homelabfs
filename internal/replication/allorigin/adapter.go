@@ -6,7 +6,7 @@
 // tree.
 //
 // It is off by default: New refuses a Config without Enabled, and no command
-// links this package (sequencer's TestR10FirstCutIsNotLinkedIntoAnyCommand
+// links this package (sequencer's TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig
 // pins that). Owner decisions taken under Paul's standing rule of 2026-12-15
 // ("always assume the default"; Replication-protocol.md, "All-origin adapter
 // (R10 part 2)"):

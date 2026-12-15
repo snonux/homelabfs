@@ -33,6 +33,11 @@ type Config struct {
 	VolumeDir       string          `json:"volume_dir"`
 	Mountpoint      string          `json:"mountpoint"`
 	EnableTestHooks bool            `json:"enable_test_hooks,omitempty"`
+	// AllOrigin turns on the all-origin replication wiring (R11). It is off by
+	// default; AllOriginAuthority names the installed authority file (G-06)
+	// and is allowed only with AllOrigin.
+	AllOrigin          bool   `json:"all_origin,omitempty"`
+	AllOriginAuthority string `json:"all_origin_authority,omitempty"`
 }
 
 type nodeIdentity struct {
@@ -78,6 +83,9 @@ func loadConfigMode(ctx context.Context, name string, statusOnly bool) (Config, 
 		if _, err := fsapi.ParseUUID(id); err != nil {
 			return c, err
 		}
+	}
+	if err := checkAllOrigin(c); err != nil {
+		return c, err
 	}
 	paths := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
 	for i, p := range paths {
@@ -209,7 +217,7 @@ func jsonFields(dest any) ([]string, error) {
 	case *behaviorLayout:
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
-		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks"}, nil
+		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority"}, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil
 	case *volumeIdentity:

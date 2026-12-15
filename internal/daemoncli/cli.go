@@ -111,6 +111,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		}
 		return json.NewEncoder(output).Encode(v)
 	}
+	if replicationConfig(c).Enabled {
+		return errAllOriginServe
+	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	return serve(ctx, c, *selfTest, output, logger)
 }

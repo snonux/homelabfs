@@ -268,8 +268,9 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 }
 
 // install records one own frame in retained frames and A's ledger. The frame
-// was encoded at Ledger.Next outside the allocator's lock; see the
-// StreamAllocator type comment for the gap this leaves for R11.
+// was encoded at Ledger.Next outside the allocator's lock; the R11 caller
+// serializes the whole call against origin placements
+// (normalnode.SerialStream; see the StreamAllocator type comment).
 func (m *Machine) install(ctx context.Context, ref record.NormalRef, raw []byte) error {
 	if err := m.config.Frames.Retain(ref, raw); err != nil {
 		return fmt.Errorf("%s: retain own frame: %w", errPrefix, err)

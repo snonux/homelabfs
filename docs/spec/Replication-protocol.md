@@ -517,6 +517,61 @@ on A itself (A reads locally), another mount, a handle, a required source cut,
 READDIR continuation, and a directory larger than A's first page or the
 caller's limit.
 
+### Daemon wiring (R11, first slice)
+
+`internal/normalnode` carries the replication wiring behind
+`ReplicationConfig`, whose zero value is off: `Start` then builds no
+replication service. The daemon sets it only from the off-by-default
+`all_origin` and `all_origin_authority` configuration keys
+(`internal/daemoncli`), and the disposable validation daemon (`serve`,
+`mount` and the controlled runtime) refuses to serve with `all_origin` set, because it has no normal node start (registry,
+transport, role state) and so can never reach READY. Decisions taken on
+2026-12-15 as the default under Paul's standing rule ("always assume the
+default": fail closed, smallest scope, feature deferred):
+
+- **G-06 (authority installation): local installer file only.** A node learns
+  its installed `NormalAuthority` only from a private (0600), canonical local
+  file written by an explicit installer, checked like the cluster
+  configuration: opened without following a symlink or blocking, a regular
+  file of mode exactly 0600, owned by the daemon UID and singly linked. It
+  never discovers one from peers, etcd or an allocation. An absent file is no authority: the node stays
+  unready, negotiates nothing and serves nothing. A present file that is not
+  private, not canonical or for another cluster fails startup closed. The
+  installer itself (and its R17/R19 transition rules) is not implemented.
+- **Session READY.** Each session is negotiated under the installed authority,
+  then exchanges `SessionManifest` frames once and `SessionReady` frames that
+  name both exact manifests (`record.CheckSessionReady`). A side whose manifest
+  lists a missing dependency cannot send READY; a manifest is never replaced,
+  so the side reconnects under a new session once the dependency arrived. A
+  new session of a peer drops the old one and never imports its READY. A node
+  without attached role state (no coverage provider) never becomes READY.
+- **Node READY (smallest scope).** A node is READY only with an installed
+  authority that admits its launch and a READY session with its dependency: A
+  for every node other than A, and B (the owner-origin memory partner) for A.
+  Reads are served only when the node is READY and the request arrives on a
+  READY session from that session's bound peer, under the same authority and
+  closure. Closing a session calls every registered close hook
+  (`Replication.OnSessionClose`); `sequencer.ReadServer.DropSession` is the
+  hook that drops a session's read gate. No node constructs a read server yet,
+  so nothing connects the two; the node that does must register it.
+- **A's shared stream.** Every Machine call runs under the stream lock that
+  the origin's `Place` also takes (`normalnode.SerialStream`); the Machine's
+  ledger refuses an install that does not carry the current call's holder
+  token in its context, so an install from another goroutine is refused. Each PUBLISHED is recorded in
+  A's published history before it is sent (`normalnode.PublishedLog`).
+- **G-13 stays at option (a)** in the wiring: the allocator syncs each grant
+  before it is sent. Moving the sync to the FIFO append queue of decision (b)
+  is deferred; (a) is the fail-closed choice.
+
+Not in this slice: a wire carrier for manifests and READY on the socket
+transport (the transport's normal seam carries none, G-01), coverage built
+from real origin, sequencer and memory-recipient state (including
+reconciliation of the peer's unresolved grants and retained acceptances),
+constructing the Machine, origin and read server in a running node, the
+authority installer, and the adapter's fidelity gaps (handle reads, READDIR
+`DirectoryRevision` and directory `Attr`), which wiring does not need until
+the adapter serves a mounted frontend.
+
 ## Claims, unknown results and transaction composition
 
 Protocol retries retain exact operation, grant, source bytes and anchored claim.
