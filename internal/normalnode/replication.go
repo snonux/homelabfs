@@ -94,7 +94,10 @@ func NewReplication(local record.Launch, deps Dependencies) (*Replication, error
 func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 
 // Install installs authority. Every session is closed first: sessions
-// renegotiate under the new authority and never import readiness.
+// renegotiate under the new authority and never import readiness. A failed
+// install (an authority the Authorizer refuses, or A's read source failing)
+// leaves no authority installed anywhere: neither here nor in the
+// Authorizer, whose expectations are cleared too.
 func (r *Replication) Install(authority record.NormalAuthority) error {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
@@ -107,14 +110,15 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 	}
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
-	err = r.auth.Install(authority)
+	r.authority, r.reads = nil, nil
+	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
 	if err == nil {
-		err = r.buildReadsLocked(authority)
+		err = r.auth.Install(authority)
 	}
 	if err == nil {
-		r.authority, r.hash = &authority, hash
+		r.authority, r.hash, r.reads = &authority, hash, reads
 	} else {
-		r.authority, r.reads = nil, nil
+		r.auth.Uninstall()
 	}
 	r.mu.Unlock()
 	notify(hooks, dropped)

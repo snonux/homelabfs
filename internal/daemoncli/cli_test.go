@@ -323,3 +323,19 @@ func TestReplayExclusiveWriterAndPermanentReservations(t *testing.T) {
 		t.Fatal("old replay workspace not preserved", err, workspaces)
 	}
 }
+
+// volume-init without --disposable-validation is refused before the
+// configuration is read, and creates nothing.
+func TestVolumeInitRequiresDisposableValidation(t *testing.T) {
+	c, name := fixtureConfig(t)
+	var out bytes.Buffer
+	for _, args := range [][]string{{}, {"--disposable-validation", "--self-client"}, {"--disposable-validation", "--self-test"}} {
+		err := Run(t.Context(), append([]string{"volume-init", "--config", name}, args...), &out, &out)
+		if err == nil || !strings.Contains(err.Error(), "volume-init requires --disposable-validation") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if _, err := os.Lstat(c.VolumeDir); !os.IsNotExist(err) || out.Len() != 0 {
+		t.Fatalf("refused volume-init created the volume: %v %q", err, out.String())
+	}
+}

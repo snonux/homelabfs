@@ -174,53 +174,113 @@ func (w *simWorld) gateThenReconnect(src *readsSource, ac fsapi.UUID) {
 	}
 }
 
-// A re-install builds a new read server bound to the new authority; a
-// request under the replaced authority is refused, and a source that fails
-// fails the install closed: no authority is left installed, so nothing
-// negotiates, nothing is READY and nothing is served.
+// A re-install builds a new read server bound to the new authority, and a
+// request under the replaced authority is refused, by the READY gate and by
+// the new server itself, while one under the new authority reaches A's view.
 func TestSequencerReadServerFollowsInstalledAuthority(t *testing.T) {
 	w := newSimWorld(t, 3)
 	sources := w.withReadSources()
 	w.install()
 	old := w.authority
 	w.authority.ManifestVersion++
-	if err := w.nodes[roleA].r.Install(w.authority); err != nil {
-		t.Fatal(err)
-	}
+	w.install()
 	if got := sources[roleA].built; len(got) != 2 || got[1].ManifestVersion != w.authority.ManifestVersion {
 		t.Fatalf("re-install built %d servers", len(got))
 	}
-	sources[roleA].fail = errors.New("no committed view")
+	for _, p := range [][2]int{{roleA, roleB}, {roleA, roleC}} {
+		if _, errs := w.connect(p[0], p[1]); errs[0] != nil || errs[1] != nil {
+			t.Fatal(errs)
+		}
+	}
+	ac := sim.UUID(3, "session/2")
+	current := w.readRequest(roleC, ac, nil)
 	w.authority = old
-	if err := w.nodes[roleA].r.Install(old); err == nil {
-		t.Fatal("install with a failing read source succeeded")
+	stale := w.readRequest(roleC, ac, nil)
+	if _, err := w.nodes[roleA].r.Reads().Serve(t.Context(), stale); err == nil || errors.Is(err, sequencer.ErrNoPublishedCut) {
+		t.Fatalf("request under the replaced authority: %v", err)
 	}
-	w.wantReady(roleA, false)
-	descriptor, err := w.nodes[roleB].r.Authorizer().Advertise()
-	if err != nil {
-		t.Fatal(err)
+	if _, err := w.nodes[roleA].r.reads.Serve(t.Context(), stale); !errors.Is(err, fsapi.Permission) {
+		t.Fatalf("new server answered the replaced authority: %v", err)
 	}
-	if err := w.nodes[roleA].r.Open(w.nodes[roleB].identity(), sim.UUID(3, "after"), descriptor); !errors.Is(err, ErrNotReady) {
-		t.Fatalf("session opened after a failed install: %v", err)
-	}
-	if _, err := w.nodes[roleA].r.Reads().Serve(t.Context(), w.readRequest(roleC, sim.UUID(3, "x"), nil)); !errors.Is(err, ErrNotReady) {
-		t.Fatalf("served after a failed install: %v", err)
+	if _, err := w.nodes[roleA].r.Reads().Serve(t.Context(), current); !errors.Is(err, sequencer.ErrNoPublishedCut) {
+		t.Fatalf("request under the new authority: %v", err)
 	}
 }
 
+// wantUninstalled checks that node i holds no authority anywhere and no read
+// server: nothing is advertised, negotiated, READY or served.
+func (w *simWorld) wantUninstalled(i int) {
+	w.t.Helper()
+	r := w.nodes[i].r
+	if r.authority != nil || r.reads != nil {
+		w.t.Fatalf("authority %v or read server %v left installed", r.authority != nil, r.reads != nil)
+	}
+	if _, err := r.Authorizer().Advertise(); err == nil || r.Authorizer().Permitted(w.nodes[i].launch) != 0 {
+		w.t.Fatal("the Authorizer kept an authority")
+	}
+	w.wantReady(i, false)
+	peer := w.nodes[(i+1)%roles]
+	descriptor, err := peer.r.Authorizer().Advertise()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := r.Open(peer.identity(), sim.UUID(w.seed, "after"), descriptor); !errors.Is(err, ErrNotReady) {
+		w.t.Fatalf("session opened without an authority: %v", err)
+	}
+	if _, err := r.Reads().Serve(w.t.Context(), w.readRequest(roleC, sim.UUID(w.seed, "x"), nil)); !errors.Is(err, ErrNotReady) {
+		w.t.Fatalf("served without an authority: %v", err)
+	}
+}
+
+// A source that fails fails the install closed before the Authorizer sees
+// the new authority, and the earlier authority is uninstalled too.
+func TestFailedReadBuildInstallsNoAuthority(t *testing.T) {
+	w := newSimWorld(t, 6)
+	sources := w.withReadSources()
+	w.install()
+	sources[roleA].fail = errors.New("no committed view")
+	w.authority.ManifestVersion++
+	if err := w.nodes[roleA].r.Install(w.authority); err == nil {
+		t.Fatal("install with a failing read source succeeded")
+	}
+	w.wantUninstalled(roleA)
+}
+
 // A read source attached after the authority is installed builds A's server
-// at once; only one source can be attached.
+// at once; only one source can be attached; Close drops the server.
 func TestAttachReadsAfterInstall(t *testing.T) {
 	w := newSimWorld(t, 4)
 	w.install()
 	src := &readsSource{t: t, view: sim.UUID(4, "namespace-view"), history: fakeHistory{}}
-	if err := w.nodes[roleA].r.AttachReads(ReadSourceFunc(src.source)); err != nil || len(src.built) != 1 {
+	r := w.nodes[roleA].r
+	if err := r.AttachReads(ReadSourceFunc(src.source)); err != nil || len(src.built) != 1 || r.reads == nil {
 		t.Fatalf("attach after install: %v, built %d", err, len(src.built))
 	}
-	if err := w.nodes[roleA].r.AttachReads(ReadSourceFunc(src.source)); err == nil {
+	if err := r.AttachReads(ReadSourceFunc(src.source)); err == nil {
 		t.Fatal("second source attached")
 	}
-	if err := w.nodes[roleA].r.AttachReads(nil); err == nil {
+	if err := r.AttachReads(nil); err == nil {
 		t.Fatal("nil source attached")
 	}
+	if err := r.Close(); err != nil || r.reads != nil {
+		t.Fatalf("close kept the read server: %v", err)
+	}
+}
+
+// A failing source attached after the install fails closed as a failed
+// install does: the open session is dropped and no authority is left.
+func TestAttachReadsFailingAfterInstall(t *testing.T) {
+	w := newSimWorld(t, 7)
+	w.install()
+	if _, errs := w.connect(roleA, roleB); errs[0] != nil || errs[1] != nil {
+		t.Fatal(errs)
+	}
+	src := &readsSource{t: t, view: sim.UUID(7, "namespace-view"), history: fakeHistory{}, fail: errors.New("no committed view")}
+	if err := w.nodes[roleA].r.AttachReads(ReadSourceFunc(src.source)); err == nil {
+		t.Fatal("failing source attached cleanly")
+	}
+	if ab := sim.UUID(7, "session/1"); w.nodes[roleA].r.SessionReady(ab) || len(w.nodes[roleA].dropped) != 1 {
+		t.Fatal("the open session survived the failed attach")
+	}
+	w.wantUninstalled(roleA)
 }

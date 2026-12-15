@@ -232,3 +232,32 @@ func TestFailedUnmountPreservesOwnership(t *testing.T) {
 		t.Fatal("failed unmount kept admission open", err)
 	}
 }
+
+// The status client checks that the reply names its configured node: a
+// daemon answering on the socket for another node ID is refused.
+func TestAdminStatusRefusesAnotherNode(t *testing.T) {
+	c, name, _, _ := adminFixture(t, false)
+	other, err := freshID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := filepath.Join(c.ControlDir, "node.json")
+	if err := os.Remove(node); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNewJSON(node, nodeIdentity{FormatVersion: formatVersion, NodeID: other.String()}); err != nil {
+		t.Fatal(err)
+	}
+	c.NodeID = other.String()
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), []string{"status", "--config", name}, &out, &out); err == nil || err.Error() != "admin status target mismatch" || out.Len() != 0 {
+		t.Fatalf("status for another node: %v %q", err, out.String())
+	}
+}

@@ -358,14 +358,16 @@ func TestSerialStreamRefusesFinishedCallAfterSequence(t *testing.T) {
 	}
 }
 
-// blockingSource holds the first Append until release is closed.
+// blockingSource holds the first Append until release is closed. finished
+// is set inside Append, so inside alloc.Install and under installMu.
 type blockingSource struct {
 	entered, release chan struct{}
 	once             sync.Once
+	finished         atomic.Bool
 }
 
 func (s *blockingSource) Append(_ context.Context, raw []byte) (record.NormalRef, error) {
-	s.once.Do(func() { close(s.entered); <-s.release })
+	s.once.Do(func() { close(s.entered); <-s.release; s.finished.Store(true) })
 	return record.NormalReference(raw)
 }
 
@@ -383,19 +385,19 @@ func TestSerialStreamSequenceWaitsForTokenInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var done atomic.Bool
+	installed := make(chan error, 1)
 	err = s.Sequence(t.Context(), func(ctx context.Context) error {
 		ref, raw := frame(t, stream, s.Ledger().Next())
-		go func() {
-			if s.Ledger().Install(ctx, ref, raw) == nil {
-				done.Store(true)
-			}
-		}()
+		go func() { installed <- s.Ledger().Install(ctx, ref, raw) }()
 		<-src.entered
 		go func() { time.Sleep(50 * time.Millisecond); close(src.release) }()
 		return nil
 	})
-	if err != nil || !done.Load() {
+	finished := src.finished.Load() // before waiting for the installer
+	if err := <-installed; err != nil {
+		t.Fatalf("token install refused: %v", err)
+	}
+	if err != nil || !finished {
 		t.Fatalf("Sequence returned before the token's install finished: %v", err)
 	}
 }

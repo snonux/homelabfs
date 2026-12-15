@@ -558,8 +558,16 @@ default": fail closed, smallest scope, feature deferred):
   builds a new `sequencer.ReadServer` on every install whose sequencer is its
   own launch, bound to that authority, and drops the previous one; any other
   node builds none. The source supplies the committed view, observer,
-  namespace view and published history for that exact authority. A source
-  that fails fails the install closed: no authority is left installed.
+  namespace view and published history for that exact authority. The
+  server is built before the authorizer sees the new authority. A source
+  that fails, or an authority the authorizer refuses, fails the install
+  closed: every session is dropped and no authority is left installed,
+  neither in `Replication` nor in the authorizer
+  (`authz.Authorizer.Uninstall`, which also clears installed incarnation
+  expectations), so nothing negotiates, is READY or is served until the
+  next successful install. A source attached after an install
+  (`AttachReads`) that fails fails closed the same way; it stays attached,
+  so the next install builds from it again.
   `Replication.Reads` serves only through the READY gate and only through
   the server of the installed authority; before it exists, on a node other
   than A, and after close, a read is refused unanswered. Owner default

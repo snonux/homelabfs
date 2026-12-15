@@ -30,40 +30,51 @@ func (f ReadSourceFunc) ReadConfig(a record.NormalAuthority) (sequencer.ReadConf
 // authority and drops the previous one; on any other node it builds none.
 // Each closed session's read gates are dropped with the session
 // (ReadServer.DropSession). Reads served through Reads only. An authority
-// already installed gets its server now.
+// already installed gets its server now; if that build fails, it fails
+// closed as a failed Install does: every session is dropped and no
+// authority is left installed. The source stays attached, so the next
+// Install builds from it again.
 func (r *Replication) AttachReads(source ReadSource) error {
 	if source == nil {
 		return fmt.Errorf("normalnode: no read source")
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed || r.source != nil {
+		r.mu.Unlock()
 		return fmt.Errorf("normalnode: read source closed or already attached")
 	}
 	r.source = source
 	if r.authority == nil {
+		r.mu.Unlock()
 		return nil
 	}
-	return r.buildReadsLocked(*r.authority)
+	reads, err := r.newReadsLocked(*r.authority)
+	if err == nil {
+		r.reads = reads
+		r.mu.Unlock()
+		return nil
+	}
+	dropped := r.dropAllLocked()
+	hooks := r.hooksLocked()
+	r.authority, r.reads = nil, nil
+	r.auth.Uninstall()
+	r.mu.Unlock()
+	notify(hooks, dropped)
+	return err
 }
 
-// buildReadsLocked replaces the read server for authority. Only A builds one.
-func (r *Replication) buildReadsLocked(authority record.NormalAuthority) error {
-	r.reads = nil
+// newReadsLocked builds the read server for authority: nil on a node other
+// than its sequencer or without a source.
+func (r *Replication) newReadsLocked(authority record.NormalAuthority) (*sequencer.ReadServer, error) {
 	if r.source == nil || authority.Sequencer != r.local {
-		return nil
+		return nil, nil
 	}
 	c, err := r.source.ReadConfig(authority)
 	if err != nil {
-		return fmt.Errorf("normalnode: read source: %w", err)
+		return nil, fmt.Errorf("normalnode: read source: %w", err)
 	}
 	c.Authority = authority
-	reads, err := sequencer.NewReadServer(c)
-	if err != nil {
-		return err
-	}
-	r.reads = reads
-	return nil
+	return sequencer.NewReadServer(c)
 }
 
 // Reads is A's read service behind the READY gate (GatedReads): it serves
