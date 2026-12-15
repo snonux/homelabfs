@@ -100,6 +100,11 @@ ROOTFS_DIRS = ("/", "/dev", "/etc", "/hfs", "/hfs/m0", "/proc", "/run", "/sys",
 GENERATED = {"/etc/passwd": b"root:x:0:0:root:/:/usr/bin/python3.9\n",
              "/etc/group": b"root:x:0:\n", "/etc/hosts": b"", "/etc/hostname": b"",
              "/etc/resolv.conf": b""}
+# h25 (R35-1): podman symlinks /etc/mtab -> /proc/mounts into the rootfs on
+# every start (libpod makePlatformMtabLink, Symlinkat into the host-side tree,
+# before the read-only mount), and leaves an existing entry untouched. Staged
+# in the tree and the manifest, so the rootfs-unchanged checks stay exact.
+MTAB_PATH, MTAB_TARGET = "/etc/mtab", "/proc/mounts"
 TOP_LINKS = ("bin", "lib", "lib64", "sbin")  # usrmerge links, e.g. PT_INTERP /lib64.
 # The one mapped file outside /usr the closure skips (pl4). It is ldconfig's
 # generated loader cache, not RPM-attestable content, and the rootfs needs no
@@ -370,9 +375,10 @@ def read_source(path, limit=64 << 20):
 
 
 def fixture_entries(paths):
-    """Directories, generated /etc files and the workload; never from rpm."""
+    """Directories, generated /etc files, the /etc/mtab link and the workload; never from rpm."""
     entries = [{"path": name, "type": "file", "mode": 0o644, "size": len(raw),
                 "sha256": digest(raw), "origin": "fixture"} for name, raw in GENERATED.items()]
+    entries.append({"path": MTAB_PATH, "type": "link", "target": MTAB_TARGET, "origin": "fixture"})
     _, raw = workload_source()
     entries.append({"path": WORKLOAD_PATH, "type": "file", "mode": 0o444, "size": len(raw),
                     "sha256": digest(raw), "origin": "fixture"})
@@ -720,12 +726,20 @@ def workload_params(run_id, role, version):
 def run_args(pod, run_id, role, version, swap):
     """Exact `podman run` argv. Never privileged, never label=disable, no :z.
 
+    `--rootfs` is a boolean flag ("the first argument is not an image but the
+    rootfs"), so POD/rootfs is the first positional, after every option and
+    right before PYTHON. r35 (R35-1) put the path right after `--rootfs`, and
+    podman took `--read-only` and every later option as the command (crun 127).
+
     `--memory-swap` only when the guest kernel has swap (`swap_support`):
     without CONFIG_SWAP there is no swap to limit and no file to write.
+    No `--dns=none`: podman (5.8.5 and 6.2) refuses any `--dns*` with
+    `--network=none` or `container:` (rc 125). Under `--network=none` podman
+    mounts nothing over /etc/resolv.conf, so the rootfs's empty file stays.
     """
     name, peer = container_name(run_id, role), container_name(run_id, "w0")
     args = global_args(pod) + [
-        "run", "--interactive", "--name", name, "--rootfs", pod + "/rootfs",
+        "run", "--interactive", "--name", name, "--rootfs",
         "--read-only", "--read-only-tmpfs=true", "--userns=host", "--user=0:0",
         "--passwd=false", "--cgroupns=private", "--cap-drop=all"]
     args += ["--cap-add=" + cap for cap in CAPS]
@@ -740,10 +754,10 @@ def run_args(pod, run_id, role, version, swap):
              "--env=LC_ALL=C", "--workdir=/"]
     if role == "w0":
         args += ["--network=none", "--ipc=private", "--uts=private", "--pid=private",
-                 "--hostname=" + hostname(run_id), "--no-hosts", "--dns=none"]
+                 "--hostname=" + hostname(run_id), "--no-hosts"]
     else:
         args += ["--%s=container:%s" % (kind, peer) for kind in ("network", "ipc", "uts", "pid")]
-    return args + [PYTHON, "-I", "-B", "-S", WORKLOAD_PATH, "workload",
+    return args + [pod + "/rootfs", PYTHON, "-I", "-B", "-S", WORKLOAD_PATH, "workload",
                    workload_params(run_id, role, version)]
 
 
@@ -1168,7 +1182,7 @@ def preflight_args(pre, run_id, swap):
     `swap` is the guest's own fact (swap_support), as T7 decides it (425).
     """
     args = run_args(pre, run_id, "w0", "preflight", swap)
-    args = args[:args.index(PYTHON)]
+    args = args[:args.index(PYTHON)]  # Keeps the rootfs positional, last (h25).
     args = [a for a in args if a != "--interactive" and not a.startswith("--mount=type=bind")]
     args[args.index("--name") + 1] = container_name(run_id, "preflight")
     return args + [PYTHON, "-I", "-B", "-S", "-c", "print(%r)" % PREFLIGHT_MARKER]

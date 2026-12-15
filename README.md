@@ -32,7 +32,12 @@ follows once R20-R22 are reassessed.
   move it either. It stopped in Phase 3, before `stop-rocky`, with no case
   run and Rocky never stopped. The 025 pod preflight found that T7's
   `podman run` argv puts every option after `--rootfs PATH`, so crun tried
-  to exec `--read-only` (R35-1, a harness defect).
+  to exec `--read-only` (R35-1, a harness defect). h25 fixes the argv
+  (the rootfs path is now the first positional, right before python), drops
+  `w0`'s `--dns=none` (podman refuses it with `--network=none`), and stages
+  podman's `/etc/mtab` link in the rootfs manifest, checked with real
+  rootless podman on the workstation. The next fill re-pins `pod_fixture.py`
+  and the rootfs manifest digest.
   R34-1 is **not fixed and its cause is
   unproven**. The failing call was the release's payload `stat`, before
   the retention record was consumed (r34 `stdout_events` 12 and the

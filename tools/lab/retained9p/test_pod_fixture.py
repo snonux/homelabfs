@@ -731,6 +731,20 @@ class ManifestTests(Sandbox):
         self.assertEqual(state["changed"], ["/usr/bin/python3.9", "/usr/lib64/libc.so.6"])
         self.assertEqual(state["extras"], [{"path": "/etc/extra", "type": "dir", "size": None}])
 
+    def test_etc_mtab_is_staged_as_podmans_own_link(self):
+        """h25 (R35-1): podman symlinks /etc/mtab -> /proc/mounts into the rootfs
+        unless it exists; staged, the runtime leaves the pinned tree exact."""
+        manifest, _ = self.built()
+        entry = [e for e in manifest["entries"] if e["path"] == pod.MTAB_PATH]
+        self.assertEqual(entry, [{"path": "/etc/mtab", "type": "link", "target": "/proc/mounts",
+                                  "origin": "fixture"}])
+        rootfs = str(self.run_dir / "pod" / "rootfs")
+        self.assertEqual(os.readlink(rootfs + "/etc/mtab"), "/proc/mounts")
+        # Negative: the link gone (or retargeted) is a pinned-entry change.
+        os.unlink(rootfs + "/etc/mtab")
+        os.symlink("/proc/self/mounts", rootfs + "/etc/mtab")
+        self.assertEqual(pod.verify_tree(self.host, rootfs, manifest)["changed"], ["/etc/mtab"])
+
 
 def request_for(manifest_sha256):
     return {"version": pod.VERSION, "run_id": "r1", "fixture_sha256": sha(HERE / "pod_fixture.py"),
@@ -910,7 +924,74 @@ class AdmissionTests(Sandbox):
                     pod.parse_request(json.dumps({**good, **change}).encode())
 
 
+def podman_positionals(argv):
+    """`podman run` as podman parses it: (options, image, command).
+
+    Every `run` option here is `--flag` or `--flag=value`, except `--name`,
+    which takes the next word; `--rootfs` and `--interactive` are booleans. The
+    first other word is the image (with `--rootfs`, the rootfs path), and
+    everything after it is the container command (h25, R35-1).
+    """
+    words = argv[argv.index("run") + 1:]
+    options, index = [], 0
+    while words[index].startswith("--"):
+        options.append(words[index])
+        if words[index] == "--name":
+            options.append(words[index + 1])
+            index += 1
+        index += 1
+    return options, words[index], words[index + 1:]
+
+
 class PodmanArgvTests(unittest.TestCase):
+    def assert_rootfs_positional(self, argv, rootfs, command):
+        options, image, rest = podman_positionals(argv)
+        self.assertIn("--rootfs", options)
+        self.assertEqual(image, rootfs)
+        self.assertEqual(rest, command)
+        self.assertEqual(argv.count(rootfs), 1)
+        self.assertEqual(argv[argv.index(rootfs) + 1], pod.PYTHON)
+
+    def test_rootfs_path_is_the_image_positional_before_python(self):
+        """h25 (R35-1): `--rootfs` is a boolean; the path is the first positional.
+
+        r35's argv put the path right after `--rootfs`, so podman took
+        `--read-only` and every later option as the command (crun exit 127).
+        """
+        pod_dir, pre = "/var/tmp/hfs-zq3-r1/pod", "/var/tmp/hfs-zq3-r1/pod-preflight"
+        for role in ("w0", "w1"):
+            for swap in (True, False):
+                argv = pod.run_args(pod_dir, "r1", role, workload.VERSION, swap)
+                self.assert_rootfs_positional(argv, pod_dir + "/rootfs", argv[argv.index(pod.PYTHON):])
+                self.assertEqual(argv[-7:-1], [pod.PYTHON, "-I", "-B", "-S", pod.WORKLOAD_PATH,
+                                               "workload"])
+        for swap in (True, False):
+            argv = pod.preflight_args(pre, "r1", swap)
+            self.assert_rootfs_positional(argv, pre + "/rootfs", [
+                pod.PYTHON, "-I", "-B", "-S", "-c", "print(%r)" % pod.PREFLIGHT_MARKER])
+
+    def test_r35_argv_order_is_caught(self):
+        """Negative: the parser sees r35's order as image + an option command."""
+        argv = pod.run_args("/p", "r1", "w0", workload.VERSION, True)
+        bad = argv[:argv.index("--rootfs") + 1] + ["/p/rootfs"] + [
+            a for a in argv[argv.index("--rootfs") + 1:] if a != "/p/rootfs"]
+        _, image, command = podman_positionals(bad)
+        self.assertEqual(image, "/p/rootfs")
+        self.assertEqual(command[:2], ["--read-only", "--read-only-tmpfs=true"])
+        with self.assertRaises(AssertionError):
+            self.assert_rootfs_positional(bad, "/p/rootfs", argv[argv.index(pod.PYTHON):])
+
+    def test_no_dns_option_with_network_none_or_container(self):
+        """h25: podman 5.8.5 (cmd/podman/containers/create.go) refuses any --dns*
+        with --network=none or container:, rc 125 before the container exists;
+        podman 6.2 on the workstation did the same with the fixed order."""
+        for argv in (pod.run_args("/p", "r1", "w0", workload.VERSION, True),
+                     pod.run_args("/p", "r1", "w1", workload.VERSION, True),
+                     pod.preflight_args("/p", "r1", True)):
+            self.assertEqual([a for a in argv if a.startswith("--dns")], [])
+            self.assertTrue([a for a in argv if a in ("--network=none", "--network=container:"
+                                                       + pod.container_name("r1", "w0"))])
+
     def test_exact_isolation_flags_and_no_weakening(self):
         pod_dir = "/var/tmp/hfs-zq3-r1/pod"
         w0 = pod.run_args(pod_dir, "r1", "w0", workload.VERSION, True)
@@ -919,7 +1000,9 @@ class PodmanArgvTests(unittest.TestCase):
             self.assertIn("--memory=%d" % pod.MEMORY, argv)
             self.assertIn("--memory-swap=%d" % pod.MEMORY, argv)
             text = " ".join(argv)
-            for wanted in ("--userns=host", "--rootfs /var/tmp/hfs-zq3-r1/pod/rootfs", "--read-only",
+            self.assertIn("--rootfs", argv)  # A boolean: the path is the image positional (h25).
+            self.assertEqual(argv[argv.index(pod.PYTHON) - 1], "/var/tmp/hfs-zq3-r1/pod/rootfs")
+            for wanted in ("--userns=host", "--read-only",
                            "--cap-drop=all", "--security-opt=no-new-privileges",
                            "--security-opt=label=level:" + pod.LEVEL, "--storage-driver vfs",
                            "--runtime /usr/bin/crun", "--pids-limit=64",
