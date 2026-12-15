@@ -46,7 +46,7 @@ type memLink struct {
 	from, to int
 	conns    map[transport.Class]fsapi.UUID
 
-	mu      sync.Mutex
+	mu      sync.Mutex // orders delivery on this link
 	live    bool
 	pending []func() error
 }
@@ -72,27 +72,25 @@ func (l *memLink) Send(_ context.Context, class transport.Class, wire []byte) er
 		}
 		return l.net.carriers[l.to].Deliver(class, wire)
 	}
-	l.mu.Lock()
+	l.mu.Lock() // held across delivery: one link delivers in send order
+	defer l.mu.Unlock()
 	if !l.live {
 		l.pending = append(l.pending, deliver)
-		l.mu.Unlock()
 		return nil
 	}
-	l.mu.Unlock()
 	return deliver()
 }
 
 // start delivers the held frames and every later one directly.
 func (l *memLink) start() error {
 	l.mu.Lock()
-	pending := l.pending
-	l.pending, l.live = nil, true
-	l.mu.Unlock()
-	for _, d := range pending {
+	defer l.mu.Unlock()
+	for _, d := range l.pending {
 		if err := d(); err != nil {
 			return err
 		}
 	}
+	l.pending, l.live = nil, true
 	return nil
 }
 
@@ -201,6 +199,9 @@ func (n *memNet) open(x, y int) fsapi.UUID {
 	}
 	for _, l := range links {
 		if err := l.start(); err != nil {
+			for i, c := range n.carriers {
+				w.t.Logf("carrier %d: %v", i, c.LastError())
+			}
 			w.t.Fatal(err)
 		}
 	}

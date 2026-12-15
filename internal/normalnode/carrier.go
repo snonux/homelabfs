@@ -62,7 +62,9 @@ type SessionCarrier struct {
 	done    chan struct{}
 }
 
-// Link is one authenticated session's path to its peer.
+// Link is one authenticated session's path to its peer. It must deliver in
+// send order (as one socket per class does): READY may only follow the
+// manifest it names.
 type Link interface {
 	// Connection is the authenticated connection ID of class on the session.
 	Connection(class transport.Class) (fsapi.UUID, error)
