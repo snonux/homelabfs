@@ -697,7 +697,7 @@
   "pod_fixture_h25": "pod_fixture.py 682cdfcb in the snapshot, the pod template's fixture_sha256, the Rocky stage tarball, hpin (via the template pins in p10-requests.py) and the Phase 3 pod leg's expected manifest digest (pod_section.rootfs_manifest_sha256)",
   "preflight_scope_risk": "Phase 3's pod preflight runs only the w0 argv; w1's --network=container: argv and the staged /etc/mtab link's label under enforcing SELinux are first seen on Rocky in T7 itself (README open risks)",
   "r10_2_line": "Phase 10's R10-2 check names this run's m1 session (zq3-r35's sheet still named zq3-r34's caafea66)",
-  "review_notes": "the r35 sheet's first-fill 'Re-pinned'/'Unchanged' bullets marked superseded; text3-tests.py's rules tuple fixed; Phase 3's SELinux query is expected 'unavailable' (no seinfo on Rocky); the r35 reviewers' run-day items R5-R8 carried into the sheet, with `pneed p9-virt-use-nfs` on T7's upload line"
+  "review_notes": "the r35 sheet's first-fill 'Re-pinned'/'Unchanged' bullets marked superseded; text3-tests.py's rules tuple fixed; Phase 3's SELinux query is expected 'unavailable' (no seinfo on Rocky); the r35 reviewers' run-day items R5-R8 carried into the sheet, with a comment on T7's upload line naming the Phase 9 pass p9-virt-use-nfs (a pneed there failed p10-dryrun, which creates no Phase 9 pass; Phase 9's grant line stops before T1 if virt_use_nfs is off)"
  },
  "refill_r36": {
   "candidate": "unchanged and not rebuilt: 9d4d5af8 (daemon dd18f811, kernel feefd6ba, exporter 4be8a0b9), referenced in the r35 run root (not copied)",

@@ -696,7 +696,7 @@ them into those lines (Phase 10 T8 and T10, Phase 11 before step 0 and steps
 
   ```bash
   # ==== BEGIN Execution-notes-from-the-zq3-r5-run-2026-11-09 block 1 (run each line on its own) ====
-  f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r35/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r35/observer/id_ed25519.pub"
+  f3 "doas -n rm -- /var/tmp/hfs-validation-xz3/zq3-r36/observer/id_ed25519 /var/tmp/hfs-validation-xz3/zq3-r36/observer/id_ed25519.pub"
   # ==== END Execution-notes-from-the-zq3-r5-run-2026-11-09 block 1 ====
   ```
 
@@ -705,7 +705,7 @@ them into those lines (Phase 10 T8 and T10, Phase 11 before step 0 and steps
   `p11-window-restore.txt` is empty). An `rc` reported through `| tee` or any
   other output filter is the filter's status, not the restore's. Phase 11
   step 10 therefore reads
-  `/var/tmp/hfs-fdescfs-windows/zq3-r35/restoration-summary.json`: the restore
+  `/var/tmp/hfs-fdescfs-windows/zq3-r36/restoration-summary.json`: the restore
   succeeded only if it exists with `"mount_restored": true`.
 - **Rocky's first boot after `start-rocky` rebooted itself after about
   5 minutes** in zq3-r1 to zq3-r6. The zq3-r6 record explains it (R6-3): a
@@ -722,7 +722,7 @@ These notes are written into the lines they name:
   prints rockyt's own exit status (124 = bound expired), not tee's (Phase 10
   T8, Phase 11 step 2).
 - **Window restore:** judged only by
-  `/var/tmp/hfs-fdescfs-windows/zq3-r35/restoration-summary.json` (Phase 11
+  `/var/tmp/hfs-fdescfs-windows/zq3-r36/restoration-summary.json` (Phase 11
   step 10), as in the zq3-r5 notes. zq3-r6 to zq3-r13 all restored with
   `"mount_restored": true`.
 - **f3 observer key deletion:** the plain literal-path line of Phase 11
@@ -2690,7 +2690,10 @@ boot time). D1-b (a reviewed tool change) and D1-c (an f3 reboot) remain
 plan revisions, not options at run time. Phase 4 loads `fdescfs` in
 `setup` and `fusefs` in step 4, and both stay loaded after this run. A
 stop between Phase 1a and Phase 4's `setup` reloads both ("f3 modules on
-an early stop", after Phase 1a), so no stop leaves f3 without them.
+an early stop", after Phase 1a). A stop after `setup` and before Phase 4
+block 5's fusefs `kldload` takes block 7, which leaves fusefs unloaded:
+after block 7 on that path, run "f3 modules on an early stop" too (it
+loads only a missing module), and record the final `kldstat`.
 
 ## Phase 0: local preparation (B, done; rerun about 5 min)
 
