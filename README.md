@@ -26,7 +26,11 @@ follows once R20-R22 are reassessed.
   [r36](docs/lab/results/20261215-zq3-r36/README.md) (2026-12-15).
   T1-T4 passed and were released. T6 passed (first time). T9 reached its
   expected classification, T10 FENCED as accepted, and T11/T8 showed the
-  K04 refusal. T7 has never run (r36: guard budget), and T5 is deferred, so
+  K04 refusal. **Caveat (2026-12-15, task w25):** T11's three EACCES
+  refusals may have been the blocked guest's own local refusals rather
+  than the host's (the u25 review's errno model), so whether T11's probe
+  reached the host is unproven until w25 re-checks r36's evidence.
+  T7 has never run (r36: guard budget), and T5 is deferred, so
   zq3 is not complete. Before r36 the mark was T1-T4 (r28 on 2026-11-30,
   r30 on 2026-12-11). r31 and r33 stopped at T2 on harness transport and
   probe defects.
