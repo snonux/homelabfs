@@ -450,7 +450,7 @@ item 3); R20–R22 wait for the zq3 gate.
   T11 observed the K04 refusal. R33-1's cause is still unconfirmed, and
   R34-1 did not recur in r36. r37 stopped at T1 on a guest `EAGAIN` with no
   host claim (R37-1), the same class as R34-1: the guest's silent
-  `-EAGAIN` exits are now the main blocker before T7 can run.
+  `-EAGAIN` exits are now the main blocker before T7 can run (task z25).
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every

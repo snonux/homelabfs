@@ -253,6 +253,20 @@ and was reverted:
   as the code above enforces. Attribute it from `last_failure.wall_ns`,
   OBSERVE `Holds` and the kernel line.
 
+## After zq3-r37 (2026-12-15)
+
+- **R37-1 is the same class, outside a release.** r37's T1 `credentials`
+  failed with a guest `EAGAIN` on `create-exclusive` `group-tail`, about
+  0.1 s after an m0 RELEASE recall completed, with no host claim naming the
+  file and no `Holds` entry ([r37 record](results/20261215-zq3-r37/README.md#r37-1-t1-credentials-failed-with-a-guest-eagain-on-create-exclusive-group-tail-about-01-s-after-an-m0-recall-completed)).
+  The absent host claim argues against candidate 3 (a `Reserve` hold) and
+  for a kernel-internal exit (candidates 1 or 2). PM-1's kernel line is
+  still not built, so the path stays unproven. Task z25 owns both.
+- **e25 boundary.** Task e25 (merged after r37) changed `guest.py`'s
+  `payload_index` order and `pendingHolder`'s scan. Release evidence from
+  runs before and after e25 does not cross that `guest.py` boundary: its
+  probe digest moves, and z15's resume rule resets credit.
+
 ## Pins
 
 - `guest.py` and `controller.py` change, so their sha256 pins move in the
