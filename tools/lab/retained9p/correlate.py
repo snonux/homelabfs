@@ -26,7 +26,22 @@ records; every record says acceptance:false.
               (w25): the probe counts only with the guest's dmesg block
               capture (--guest-blocks) showing no m1 block line and no m1
               blocked errno in the T9 re-read or T10 quiesce; either makes it
-              vacuous, and no capture leaves it unproven.
+              vacuous, and no capture leaves it unproven. A FENCED T10 blocks
+              m1 through its always-pending VIEW_WAIT about 1 s after the
+              RESTART (zq3-r36), so that data probe is vacuous by design.
+              Since task 035 K04 can instead rest on that exchange itself
+              (`k04_basis` "host-exchange"): exactly one m1 "blocked by
+              uncertain control result on OP (-112), exporter ERROR 5" line,
+              every m1 line on ERROR 5 and no earlier m1 block. ERROR 5
+              (UNAVAILABLE, hfs9p.c _error_reason(EHOSTDOWN)) comes from the
+              exporter's endpoint check, from _native_begin inside a native
+              read or write, or from the runtime's Unavailable on a native
+              read: it shows the host side answered an m1 exchange
+              UNAVAILABLE after the loss, not that no byte moved. The
+              raw-directory checks are the no-effect evidence and still
+              have to hold. This basis is weaker than K04's goal: it
+              observes a refused VIEW_WAIT, not a refused guest write
+              reaching the host ("K04 (host-exchange, weaker)").
   command     the exact lifecycle client argv for observe, arm-lost-reply
               (optionally --lost-intent MKDIR, d44) or restart from the
               latest OBSERVE; restart only after the quiesce
@@ -740,8 +755,11 @@ def blocked_errno(row, keys):
 NO_HFS_BLOCK = "no-hfs-block"
 DMESG_LINE = re.compile(r"\[ *[0-9]+\.[0-9]+\] \S.*")
 BLOCKS_LIMIT = 64 << 10
-# The two guest lines that say a session refuses later operations locally.
-BLOCK_MARKERS = (" blocked by ", " view control worker stopped")
+# The guest lines that say a session refuses later operations locally, plus
+# the capture's recall-timeout line.
+# 035 review: the capture's third pattern counts too (fail closed); it
+# names no exporter ERROR, so it also makes the host exchange "other".
+BLOCK_MARKERS = (" blocked by ", " view control worker stopped", " timed out behind a recall")
 
 
 def load_guest_blocks(path, sha256):
@@ -767,6 +785,21 @@ def session_block_lines(blocks, session):
             if needle in line and any(marker in line for marker in BLOCK_MARKERS)]
 
 
+def step_blocks(steps):
+    """The T9/T10 steps in which m1 already showed a blocked errno (before the loss)."""
+    blocked = []
+    if "lost-reply-reread" in steps:
+        row = reread_rows(steps["lost-reply-reread"]["observation"]).get(K04_DOMAIN)
+        if blocked_errno(row, ["lstat_errno", "listing_errno"]):
+            blocked.append("lost-reply-reread")
+    if "quiesce" in steps:
+        rows = [row for row in steps["quiesce"]["observation"].get("domains", [])
+                if isinstance(row, dict) and row.get("index") == K04_DOMAIN]
+        if any(blocked_errno(row, ["open_errno", "syncfs_errno"]) for row in rows):
+            blocked.append("quiesce")
+    return blocked
+
+
 def probe_validity(steps, observation, session, blocks):
     """Whether the after-loss probe's refusals can be the host's (fail closed).
 
@@ -781,18 +814,10 @@ def probe_validity(steps, observation, session, blocks):
       valid     a capture taken after the probe with no m1 block line, and
                 no blocked errno on m1 before it.
     The capture cannot date a block line against the probe, so any m1 block
-    line counts as vacuous. Only "valid" lets the K04 record hold.
+    line counts as vacuous. Only "valid" makes this probe a K04 basis
+    (`data-probe`); host_exchange is the other basis (task 035).
     """
-    blocked = []
-    if "lost-reply-reread" in steps:
-        row = reread_rows(steps["lost-reply-reread"]["observation"]).get(K04_DOMAIN)
-        if blocked_errno(row, ["lstat_errno", "listing_errno"]):
-            blocked.append("lost-reply-reread")
-    if "quiesce" in steps:
-        rows = [row for row in steps["quiesce"]["observation"].get("domains", [])
-                if isinstance(row, dict) and row.get("index") == K04_DOMAIN]
-        if any(blocked_errno(row, ["open_errno", "syncfs_errno"]) for row in rows):
-            blocked.append("quiesce")
+    blocked = step_blocks(steps)
     lines = None if blocks is None else session_block_lines(blocks, session)
     if lines:
         blocked.append("guest block line")
@@ -803,6 +828,46 @@ def probe_validity(steps, observation, session, blocks):
                                        if item["errno"] in BLOCKED_ERRNOS],
             "validity": validity,
             "probe_reached_host": {"valid": True, "vacuous": False}.get(validity)}
+
+
+# Task 035: the guest's block line for an exchange the exporter answered
+# ERROR 5 (UNAVAILABLE), which the guest maps to -EHOSTDOWN (-112, pc4).
+HOST_EXCHANGE_LINE = re.compile(r"9p-hfs: session \S+ blocked by uncertain control result on "
+                                r"(?P<operation>[A-Z_]+) \(-112\), exporter ERROR 5; ")
+EXPORTER_ERROR = re.compile(r", exporter ERROR ([^,;]+)[,;]")
+
+
+def host_exchange(lines, prior_blocks):
+    """Whether m1's own after-loss exchange reached the exporter (task 035).
+
+    lines are m1's block lines from the capture (None without one);
+    prior_blocks the T9/T10 steps in which m1 already looked blocked. Valid
+    only for exactly one m1 "blocked by uncertain control result on OP
+    (-112), exporter ERROR 5" line with every m1 line on ERROR 5. ERROR 5
+    is hfs9p.c's _error_reason(EHOSTDOWN): the endpoint check, a failed
+    _native_begin inside the exchange, or the runtime's Unavailable on a
+    native read, all only once the runtime endpoint or guest transport is
+    gone, failed or fenced (pc4, br4). So it shows the host side answered
+    an m1 exchange UNAVAILABLE after the loss; it does not show that no
+    native byte moved, and it is m1's (VIEW_WAIT) exchange, not a write.
+    The guest prints the session's last recorded ERROR reason. A guest
+    session logs its first block only (block_reported), so a block before
+    the loss would hide it: m1 blocked in T9/T10 makes this vacuous.
+      unproven  no capture; absent  no m1 block line (the data probe decides);
+      other     any other m1 line shape; vacuous  m1 blocked before the loss.
+    """
+    if lines is None or not lines:
+        validity = "unproven" if lines is None else "absent"
+        return {"validity": validity, "operation": None, "reached_exporter": None, "line": None}
+    blocked_by = [line for line in lines if " blocked by " in line]
+    errors = [EXPORTER_ERROR.search(line) for line in lines]
+    match = HOST_EXCHANGE_LINE.search(blocked_by[0]) if len(blocked_by) == 1 else None
+    if match is None or not all(error and error.group(1) == "5" for error in errors):
+        validity = "other"
+    else:
+        validity = "vacuous" if prior_blocks else "valid"
+    return {"validity": validity, "operation": match and match.group("operation"),
+            "reached_exporter": validity == "valid", "line": blocked_by[0] if match else None}
 
 
 def names_of(snapshot):
@@ -826,6 +891,9 @@ def k04_checks(observation, snapshots):
 K04_LIMITS = [
     "one host path only; another raw path the exporter could reach is not covered",
     "probes m1 only: m0's session is blocked by T9; a blocked m1 makes the probe vacuous",
+    "host-exchange basis (035, weaker): the exchange the host side answered UNAVAILABLE is m1's "
+    "own (in zq3-r36 its VIEW_WAIT), not the after-loss write, which never left the blocked guest; "
+    "that a write would get the same answer rests on reading hfs9p.c, not on an observed write",
     "EACCES/EHOSTDOWN are both a blocked session's local refusal and a mapped host refusal; "
     "the probe counts only with a guest block capture showing no m1 block line (validity), "
     "and the capture's time order against the probe is the run sheet's, not checked here",
@@ -837,7 +905,9 @@ def k04_record(output, plan_sha256, snapshot_args, guest_blocks=None):
     """homelabfs-retained9p-k04-after-loss/1 for T11 (G11).
 
     guest_blocks is the optional (path, sha256) of the guest block capture
-    taken after the after-loss step; without it the probe stays unproven.
+    taken after the after-loss step; without it the probe and the host
+    exchange stay unproven. k04_basis names the valid basis (or None);
+    K04 holds only with a basis and every host check.
     """
     output, plan, state = retained_run(output, plan_sha256)
     steps = completed_steps(output, state)
@@ -850,12 +920,16 @@ def k04_record(output, plan_sha256, snapshot_args, guest_blocks=None):
     blocks = None if guest_blocks is None else load_guest_blocks(*guest_blocks)
     session = plan_identity(plan)["sessions"][K04_DOMAIN]
     probe = probe_validity(steps, observation, session, blocks)
-    held = probe["validity"] == "valid" and all(checks[key] for key in [
+    exchange = host_exchange(probe["block_lines"], step_blocks(steps))
+    basis = ("data-probe" if probe["validity"] == "valid" else
+             "host-exchange" if exchange["validity"] == "valid" else None)
+    held = basis is not None and all(checks[key] for key in [
         "guest_io_refused", "marker_absent", "raw_directory_unchanged",
         "host_path_unchanged_during_attempt"])
     return {"version": K04_VERSION, "run_id": plan["run_id"], "acceptance": False,
             "deferred": plan.get("deferred", []), **resumed_of(plan),
-            "k04_refusal_observed": held, "probe": probe, "checks": checks,
+            "k04_refusal_observed": held, "k04_basis": basis, "probe": probe,
+            "host_exchange": exchange, "checks": checks,
             "guest_blocks": None if blocks is None else {"sha256": blocks["sha256"]},
             "guest": steps["after-loss"], "snapshots": snapshots, "limits": K04_LIMITS}
 
