@@ -1,0 +1,1331 @@
+{
+ "argv_record": {
+  "args": [
+   "-s",
+   "0,hostbridge",
+   "-s",
+   "31,lpc",
+   "-s",
+   "0:4:0,nvme,/zroot/bhyve/rocky/disk0.img",
+   "-s",
+   "0:5:0,virtio-net,tap100,mac=58:9c:fc:4c:38:84",
+   "-c",
+   "4",
+   "-m",
+   "6G",
+   "-AHPw",
+   "-l",
+   "bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/var/tmp/hfs-validation-xz3/zq3-r37/launch/uefi-vars.fd",
+   "-s",
+   "0:7:0,virtio-9p",
+   "-o",
+   "pci.0.7.0.sharename=hfs0",
+   "-o",
+   "pci.0.7.0.hfs-controller=a25163de-e191-4750-a17f-2d9c4d07e470",
+   "-s",
+   "0:8:0,virtio-9p",
+   "-o",
+   "pci.0.8.0.sharename=hfs1",
+   "-o",
+   "pci.0.8.0.hfs-controller=a0a4c958-e49e-49da-8278-c45707e460f1",
+   "-U",
+   "e10b6225-44d0-11f1-882a-e8ff1ed7f3d7",
+   "-u",
+   "-l",
+   "com1,/dev/nmdm-hfs-zq3-r37.1A",
+   "hfs-zq3-r37"
+  ],
+  "args_sha256": "443e56dfa8016ab8720dcbbe6fa127f176ecb7681b4741749bcf12dbda277907",
+  "argv_verify": "pass",
+  "check_argv": "pass",
+  "exporter": {
+   "path": "/var/tmp/hfs-validation-xz3/zq3-r37/bin/bhyve",
+   "sha256": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e"
+  },
+  "facts_sha256": "75f46da5c70238994cb1a3976d2e99518b123b9b8dc76db5e66fdf4e454f6dec",
+  "note": "generated from the 20261215T103415Z launch facts (tap100); the UEFI vars are those after zq3-r36's Phase 12 restart of Rocky (2026-12-15 09:07:44Z; d37b2504 at the r36 fill, 6e780fd3 at the first r35 fill, 7d3441fc at the r34 fill); any later Rocky boot changes them, so the record holds only for a run in this Rocky boot",
+  "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/argv/bhyve-argv.json",
+  "record_sha256": "e76f9989ae566e2c2fc5fb2e9464659ff90898d2eb434ed69dc1058429047818",
+  "tap": "tap100",
+  "uefi_vars_sha256": "71a10bde52748137732aee5631990a64cbe099a644d96608d0dba5ce2b64eb76"
+ },
+ "authority": "none by itself: hashes/paths/argv. Paul's standing approval of 2026-12-13 (AGENTS.md: no per-run GO; the run needs a reviewed fill); the run starts only after this fill's fresh review passes",
+ "bootstrap": {
+  "F1_observer_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",
+  "F1_source": "facts/f3-usr-bin-ssh-20261215T103415Z.sha256, filled by fill_plan.py bootstrap; Phase 4 step 0 rechecks it",
+  "bootstrap_py_sha256": "b871412040a080ab231ea031cfe522818e574dd7c4f1058041059c086252b9cf",
+  "filled_plan": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bootstrap/bootstrap-plan.json",
+  "filled_plan_check": "pass (bootstrap.py check, fd_attr fields included)",
+  "filled_plan_sha256": "34c37ded976a5091c090baf60f61278d03df1df6aaee7dcf25b9bd38af54f75a",
+  "guard_script_sha256": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
+  "journal_version": "homelabfs-zq3-bootstrap-journal/3",
+  "kernel_plan_sha256": "00d2c0b7150abbbeaae1909f9a834a22293979c03effdca679121a5227a900f6",
+  "kernel_script_sha256": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
+  "prep_config_sha256": "0b781e9e8e2e9064f3974eeec3d62bdb8a7832a58e3a17f4c85f11abe99db5a2",
+  "prep_sha256": "2198bcaae9777e3b9083f297472c539a234a0f50a7f4234aced43e974b76bee3",
+  "prep_template_sha256": "05eb6a074b30e5d66e72d15a68818c454d071615996a2a7adac496a26c37e8a7",
+  "remote_sha256": "5155ff0883996c909a9afa16fbbc5f398f23d211f6c3d121ccf3083a803b0246",
+  "runtime_sha256": "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517",
+  "sign_watch": {
+   "local_test": "scratch/watch-test.py with a fake signer: a live 92 proposal signs enroll and bind; legacy, 91, '92', true, a LiveFamilies not last and another proposal path refuse sign-enroll; a repeat refuses; the real signer pin 5c76e8d2 refuses the fake binary (scratch/watch.out, 9/9)",
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bin/sign_watch.py",
+   "sha256": "9d0fa5259f38a73a03201bfea59213f127dd4d32583f652450f0be38bde86255",
+   "signer_sha256": "5c76e8d286da414d3602edbe12d713396c40173f7d8ebc4bd62133554acb4e9a"
+  },
+  "signer_bind": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bin/hfs-retained9p-operator bind --request /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bootstrap-run/work/bind-request.json --output /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bootstrap-run/work/signer-binding",
+  "signer_enroll": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bin/hfs-retained9p-operator enroll --request /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bootstrap-run/work/enroll-request.json --output /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bootstrap-run/work/signer-enrollment",
+  "ssh_sha256": "d4c70b09427314b14b57f62507cb855acd28bb9dd84d835c2a7a606002296694",
+  "template_check": "refuses as expected: 'observer.ssh_sha256: SHA256 hex'",
+  "template_sha256": "8632bc514390757ff2d473aa30dd66abd1f9ca7038611dc6245bfdd0eac381f9"
+ },
+ "candidate": {
+  "evidence": "tools/integration/artifacts/evidence/xz3-20261214-r35/README.md",
+  "files_from_manifest": {
+   "freebsd/bhyve": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e",
+   "freebsd/hfs-controlled-runtime": "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517",
+   "linux/Module.symvers": "32929a84469157139d1e151c3fdc3b62e00409c7f812a6b22f120e829ac62564",
+   "linux/System.map": "0a848d3733293de9a7891b7130484b7fe17070539f7d76f785d2b99b7de90f6d",
+   "linux/bzImage": "c95c5de8c4eaad627ac8811c22bb2c35fdaf1b7de38b462638fb5f0c3f00aa15",
+   "linux/config": "1a4d2db111827e261349060b23a5e763da6f2bcf0d2b904898c2a16f50f4efb5",
+   "linux/vmlinux": "5d5eca9ce3dcdcff728c3d51cea0ebedc2fd4a5a7c7b1c46355ca2738a54f321"
+  },
+  "files_on_disk": {
+   "System.map": "0a848d3733293de9a7891b7130484b7fe17070539f7d76f785d2b99b7de90f6d",
+   "bzImage": "c95c5de8c4eaad627ac8811c22bb2c35fdaf1b7de38b462638fb5f0c3f00aa15",
+   "config": "1a4d2db111827e261349060b23a5e763da6f2bcf0d2b904898c2a16f50f4efb5",
+   "daemon": "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517",
+   "exporter": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e"
+  },
+  "first_run_of": "none: the daemon dd18f811, 225's OBSERVE Holds record and 825's probe keepalive first ran in zq3-r36 (Phase 4 step 1a qualified it; the matrix but T7 ran on it). The kernel feefd6ba ran in zq3-r31, zq3-r33, zq3-r34 and zq3-r36 and the exporter 4be8a0b9 in zq3-r29 to zq3-r34 and zq3-r36",
+  "guest_suites": "on the r35 tree, before the fill was called ready: see the fill README's checks (view, view-pressure, capture, requests, dirty, controlled, object-check, controlled-provider and controlled_received --scenario both)",
+  "kernel_build_id": "feefd6ba43170c214290cd563bbc877e7b45edf3",
+  "kernel_config_facts": "linux/config (1a4d2db1): CONFIG_BPF_SYSCALL, CONFIG_KPROBES, CONFIG_SWAP and CONFIG_DEBUG_FS 'is not set'; CONFIG_CGROUP_BPF and CONFIG_KPROBE_EVENTS absent (their dependencies are unset); CONFIG_UPROBE_EVENTS, CONFIG_EVENT_TRACING, CONFIG_TRACEPOINTS, CONFIG_PERF_EVENTS and CONFIG_FTRACE set (read from the package, not changed)",
+  "manifest_sha256": "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+  "package": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/package",
+  "rebuilt": "the CGO daemon dd18f811 (two builds, identical; GNU build ID 3393c906, 12,207,552 bytes): 225's Reserve-hold record in OBSERVE ClaimEvidence.Holds (MaxClaimEvidenceBytes 4744) and 825's guest phase-probe SSH keepalive 5 s x 2 (PM-8), on top of by4, cy4, tx4/1x4, qx4 and N3. The window artifacts were rebuilt with it",
+  "reused": "the guest kernel feefd6ba (bzImage, vmlinux, System.map, Module.symvers, config and the five modules, each checked against the r31 package; no kernel input changed: the linux9p patches and the config fragment are unchanged since r31) and the exporter 4be8a0b9 with all 88 native files; the kernel checks (package check, admit, compare, ABI negative) ran again under 5ecabfd8 (evidence/xz3-20261214-r35/kernel-recheck.json, 6 steps rc 0)",
+  "source_and_baseline": "source checkout and repository baseline 5ecabfd88c256fcd201ec45b3b21e4dd1f718002 (main with 225, 825, 925, 725, 625, 425/c25 and 025 merged; no unmerged branch, wy4/xy4 parked and not in it, no inputs/repository-changes.patch; only the daemon was rebuilt there, the guest kernel and the exporter are reused byte for byte)",
+  "superseded": "the r32 rebuild 349e7ec8 (ran in zq3-r33 and zq3-r34), the r31 rebuild b30c2d27, the r30 rebuild 3b349df5, the r29 rebuild f4669d5f, the r28 rebuild 86bc0cb7, the r27 rebuild 63b9060b, the r26 rebuild 80cd01bb, the r25 rebuild a3eac923, the r24 rebuild c9500232, the r23 rebuild 21c49a55, the r22 rebuild 2c85b230, the second r21 rebuild f21450ec, the first r21 rebuild 1428d4db and every earlier candidate; rocky_kernel.py plan and controller.py refuse them",
+  "toolchain": "Fedora 45: the daemon and the window artifacts rebuilt twice each with go1.27.4 from 5ecabfd8 (the r15 method: CGO sysroot recipe 4aeff6b1 verified); the guest kernel is the r31 build (binutils 2.47, clang 23); the exporter is r29's, built natively on f3 under 4u4's guard",
+  "window_artifacts": {
+   "controlledruntime.test": "9f9d5160081996afdb8fd962330c211edb1f008a10c407e3e8f87faf95dbb175",
+   "fdescfs-namespace": "94546d77b89d5054e901459d2b1932751da3080abf4acfc7cb6645e55cf26cf0"
+  }
+ },
+ "candidate_source_commit": "5ecabfd88c256fcd201ec45b3b21e4dd1f718002",
+ "controller_batch": {
+  "candidate_manifest_sha256": "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+  "case_seconds": 240,
+  "cases_planned": [
+   "credentials",
+   "sync",
+   "metadata",
+   "namespace"
+  ],
+  "deferred": [
+   {
+    "case": "mapped-pressure",
+    "reason": "q64/f84 (merged) fixed the view-lifetime wall: retired view tickets are recycled and the ACK archive and recall UUIDs are pruned. T5 is not yet re-planned or sized for the full 4 MiB canary on the 4 GiB host budget, so it stays deferred until that re-plan"
+   }
+  ],
+  "fd_attr": true,
+  "phase8_fields": [
+   "boot_id",
+   "provider_nonce",
+   "installed_manifest_sha256 (+ manifest_sha256 in all 4 requests)",
+   "m0/m1 mount_id"
+  ],
+  "probe_sha256": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+  "seconds": 255,
+  "ssh_sha256": "d4c70b09427314b14b57f62507cb855acd28bb9dd84d835c2a7a606002296694",
+  "synthetic_check": "pass (cases_planned the four, deferred mapped-pressure, fd_attr true)",
+  "synthetic_checks": {
+   "defer-credentials": "refuse: case may not be deferred: credentials (only mapped-pressure, per q64)",
+   "fd-attr-false": "refuse: fd_attr must be true; omit it to mount without hfs_fdattr",
+   "fd-attr-one-request-missing": "refuse: closed input shape: version,run_id,boot_id,provider_nonce,manifest_sha256,mounts,case,seconds,fd_attr",
+   "fd-attr-requests-only": "refuse: closed input shape: version,run_id,boot_id,provider_nonce,manifest_sha256,mounts,case,seconds",
+   "first-r21": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "no-fd-attr": "accepted: {\"plan_sha256\": \"0ecdf4365fff030b3da2f1e9efb81630fe0af43a61ed98f731875b14a1dff48b\", \"cases",
+   "old": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r14-plan-seconds": "refuse: per-dispatch deadline cap 255..600 seconds",
+   "r14-request-seconds": "refuse: case differs from exact batch",
+   "r14-seconds": "refuse: per-dispatch deadline cap 255..600 seconds",
+   "r20": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r21": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r22": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r23": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r24": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r25": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r26": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r27": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r28": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r29": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r30": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "r31": "refuse: superseded xz3 candidate: use the r35 rebuild (9d4d5af8; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive)",
+   "synthetic": "accepted: {\"plan_sha256\": \"6aa581e0df88eeced2e3ea63ef4fa3b0c3ade3adfe533b76da1e16a128e6c249\", \"cases",
+   "template": "refuse: probe/installed-manifest pin",
+   "undeclared": "refuse: trusted-root exact five-case syscall batch minus declared deferrals"
+  },
+  "synthetic_shapecheck_sha256_NOT_A_PIN": "6aa581e0df88eeced2e3ea63ef4fa3b0c3ade3adfe533b76da1e16a128e6c249",
+  "template": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/controller/batch-plan.TEMPLATE.json",
+  "template_check": "refuses as expected (placeholders): 'probe/installed-manifest pin'",
+  "template_sha256": "ab181279aeeb6cbde2a93ee76f7349684388aaef6bfbd86ec14a4a4c016e253f"
+ },
+ "fd_attr": {
+  "batch_requests_fd_attr": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "batch_template_fd_attr": true,
+  "bootstrap": {
+   "fd_attr_candidate_manifest": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/package/manifest.json",
+   "fd_attr_candidate_sha256": "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+   "fd_attr_kernel_plan": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/kernel/rocky-kernel-plan.json"
+  },
+  "bootstrap_kernel_plan_sha256": "00d2c0b7150abbbeaae1909f9a834a22293979c03effdca679121a5227a900f6",
+  "controller_FD_ATTR_holds_candidate": true,
+  "decision": "enabled, as in zq3-r21 to zq3-r34 (both mountinfo rows showed hfs_fdattr right after cache=mmap): 9d4d5af8 is controller.FD_ATTR's one entry (s64 in kernel, exporter and daemon); the retained9p README's hfs_fdattr section names no other precondition, and nothing is missing",
+  "mount_options": "trans=virtio,version=9P2000.L.hfs1.4,cache=mmap,hfs_fdattr,msize=65536",
+  "mountinfo_rule": "hfs_fdattr exactly once, right after cache=mmap (guest.py check_tuple, bootstrap_remote.py fd_attr_shown, fill_plan.py batch)",
+  "negatives": {
+   "batch fd_attr false": "refused: fd_attr must be true; omit it to mount without hfs_fdattr",
+   "batch request without fd_attr": "refused: closed input shape",
+   "bootstrap naming the r31 manifest b30c2d27": "refused: superseded xz3 candidate",
+   "bootstrap naming the r32 manifest 349e7ec8": "refused: superseded xz3 candidate",
+   "bootstrap with a missing candidate manifest": "refused: No such file or directory",
+   "bootstrap with the r21/r22 daemon c7b89648 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r23/r24 km4 daemon 43238fe9 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r25 gn4 daemon 43414d7f as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r26 hp4 daemon 024528a4 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r27 zp4 daemon 3e7dc2a2 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r28 1q4/7q4 daemon 6d8719af as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r29 jt4/kt4 daemon 1ff46ea3 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r30/r31 daemon 26d1f3a7 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with the r32 daemon b7b884b6 as runtime.sha256": "refused: not the candidate's daemon",
+   "bootstrap with zq3-r31's kernel plan": "refused: pinned input changed (kernel.plan_sha256 pins its bytes)",
+   "bootstrap with zq3-r34's kernel plan": "refused: pinned input changed (kernel.plan_sha256 pins its bytes)",
+   "bootstrap without fd_attr_kernel_plan": "refused: plan: closed keys",
+   "fill_plan.py batch on a READY run without hfs_fdattr rows": "refused: bootstrap plan names fd_attr candidate 9d4d5af8... but its mounts do not show hfs_fdattr (fill_plan.py's message; the r28 dry run that showed it was not rerun)",
+   "requests with fd_attr under a plan without it": "refused: closed input shape"
+  },
+  "t3": "metadata adds the peer-rename guard: stat(old name) through m0 ENOENT, fstat(fd) the same file"
+ },
+ "fdescfs_window": {
+  "directory": "/var/tmp/hfs-fdescfs-windows/zq3-r37",
+  "pins": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/fdescfs-pins/pins.json",
+  "pins_derived_from": "docs/lab/zq3-fdescfs-window/pins.json at fe4079d5 (bc17e89d, where the r35 pin commit moved its artifact pins to the inspector daemon, helper and test binary built from 5ecabfd8) with zq3-r1 -> zq3-r37; against zq3-r34's renamed pins only the three artifact hashes differ",
+  "pins_sha256": "49055e863d30553ac1a34256a0e13755fca4e66d0c07875414617dfc38b908f7",
+  "synthetic_fill": [
+   "== modules absent, r35 artifacts (this run's, unchanged candidate)",
+   "34a189f073f07a02f1dec6b123159e260be050083654f9585e6b629363d516e5",
+   "== modules absent, r32 artifact hashes (zq3-r33/r34)",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r31 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r30 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r29 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r28 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r27 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r26 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r25 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r24 (= r23) artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r22 (= r21) artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, r20 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules absent, xc4/xd4 artifact hashes",
+   "FillRefused: pinned artifact differs or missing: /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "== modules loaded (f3's state at the r37 facts, before Phase 1a's unload)",
+   "FillRefused: fdescfs module present; plan is for absent"
+  ]
+ },
+ "fill_helpers": {
+  "bin/sign_watch.py": "9d0fa5259f38a73a03201bfea59213f127dd4d32583f652450f0be38bde86255",
+  "build-stage.sh": "86c827b3f21d46ec15691506f17ce88771bdb466f3bfb7eee9ed7eb78deb288b",
+  "derive-templates.py": "bd67836c0fde1b421a7793e15c568032b34f2b196df7fdb3e6d4ccb2b3ff6874",
+  "make-pins.py": "fe4d6ab720dacd5eb9fa7d284353a593e38b2082713925e912e8300c95dfbcf8",
+  "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
+  "session.sh": "fa0fcdba2ebdfe21c00d87537f4ce6795e76f21f97a985fd80f892d06a94c05c",
+  "sh/gate-pass.py": "1ac7d0c52b3d194300c765c99fbf5780569246bc624f4ffc64c43973bddbd1a7",
+  "sh/guard-budget.py": "9c53b72d0f52e38d6ac5123ed101267981ed48db4b3fb0666a18e249882eb2f5",
+  "sh/mem-floor.py": "5c54d0258aa09f24059cc45b73d9c3d744129c2b87f6f0e298126769f9eb3a1a",
+  "sh/n1-gate.py": "10407742427b80b979078a285de19884e145b01b45d482d0880eaa6ec40c5a8f",
+  "sh/p0b-cycle.sh": "37c674e689ec3e8f9cc6c02dfd4415b63fcd1bc7d405673a8c310aaba2565bcc",
+  "sh/p0b-swap.py": "64d781b7f1c15369ade9a74d6c4664d698c6bb242ec443f9f62863131c560db8",
+  "sh/p1-f3.sh": "6ea945a335fa78de641b84acdc5ea0b7d42113b68bce6ebc527cd94ac4fda248",
+  "sh/p10-admission.py": "66a08f7c6ece5267d8f2e78dfb54bcb9d4a6b90306ff620bd46cbb6da1c3b8ec",
+  "sh/p10-argv.py": "9134d37ab711edf54c3610b432cdd39d0ac71e526bb82a8c500a8cb5f5621646",
+  "sh/p10-baseline.py": "1c3a288f8d7be7f88c60720a53589c06016faa44adf7d7b464d01d5b179265ae",
+  "sh/p10-requests.py": "c89528f1118f07c6d7384a71f584839839ade49f2bd3b7e786503bd577abed55",
+  "sh/p10-retained.py": "982e8f8672257ca4c13748d33347a7e9b23b595333b00832b7fc7bfe4f7fc5ce",
+  "sh/p10-seq.py": "a5b7342e63c14f9f319f59eab905c9f0e885283593eac115974a16c54795dcb1",
+  "sh/p11-fence.py": "292045ea4b1da258f7011cb60f83b753718a856a3aa53da3a62e05e7ba15afd7",
+  "sh/p4-libs.sh": "bfd4a1e744278224df696319a55a1f60fc4f80363af5a69d10caa11b1919a209",
+  "sh/p4-observer.py": "1672ec9a8c825a073d9d97834436796d55614996f031a659d3d15d7b0ca08dac",
+  "sh/p5-estimate.py": "427302d74ec9f49012c187498f118c11c0001964d247948a1f67613fecff1c30",
+  "sh/p5-recheck.py": "8b1a7755a10e78a77c5256d31a751ee5324d6ca295ff46247478272af9da4a7c",
+  "sh/p5-uma-stat.sh": "55e4dbd74fb335ae4f336c20ac9d5038c016af17b5223c537fc1b6d2fa21747e",
+  "sh/p6-admission.py": "ace24c52376db47e0c5deff760ca6f805b6b8056daabcbe6d970bc20930c0b77",
+  "sh/p9-observe.py": "91e6cb459b95776ad52b0e9a2add4249fe70babdc9b6385a3bb032791ea76868",
+  "sh/p9-ready.py": "478af533cbbbfad6bd88fcd87a86d3bc597569433466fb0c44b6f0c8d24bea50",
+  "sh/p9-timing.py": "bbd3fd75964937fe48462d2f13f6ba2a236d3acb47a49f029fb47b7fb15b87e7",
+  "sh/recalls.py": "4d6673063ec965ae29bfda40c2b1965f7e30183a8097a5a42c5731815e9e5144"
+ },
+ "filled_utc": "2026-12-15",
+ "guard_budget_725": {
+  "case_parts": {
+   "baseline_observe": 55,
+   "basewait": 174,
+   "caseok": 11,
+   "probe_or_next": 259,
+   "release": 259,
+   "retained_observe": 55,
+   "retainwait": 163,
+   "slack_not_enforced": 90
+  },
+  "charged": {
+   "T1": [
+    "T1"
+   ],
+   "T10": [
+    "T10"
+   ],
+   "T2": [
+    "T2"
+   ],
+   "T3": [
+    "T3"
+   ],
+   "T4": [
+    "T4"
+   ],
+   "T6": [
+    "T6"
+   ],
+   "T6late": [
+    "T6late",
+    "T9"
+   ],
+   "T7": [
+    "T7",
+    "T9"
+   ],
+   "T7early": [
+    "T7early",
+    "T9"
+   ],
+   "T7run": [
+    "T7run"
+   ],
+   "T8": [
+    "T8"
+   ],
+   "T9": [
+    "T9"
+   ],
+   "phase9": [
+    "phase9"
+   ]
+  },
+  "charged_seconds": {
+   "T1": 1066,
+   "T10": 390,
+   "T2": 1066,
+   "T3": 1066,
+   "T4": 1101,
+   "T6": 300,
+   "T6late": 1361,
+   "T7": 1676,
+   "T7early": 1676,
+   "T7run": 615,
+   "T8": 540,
+   "T9": 990,
+   "phase9": 215
+  },
+  "fv4_tick_rate_seconds": 35,
+  "guard_seconds": 3600,
+  "latest_start": {
+   "T1": 2234,
+   "T10": 2910,
+   "T2": 2234,
+   "T3": 2234,
+   "T4": 2199,
+   "T6": 3000,
+   "T6late": 1939,
+   "T7": 1624,
+   "T7early": 1624,
+   "T7run": 2685,
+   "T8": 2760,
+   "T9": 2310,
+   "phase9": 3085
+  },
+  "max_seconds_check": "Phase 9 reads the guard's intent.json read-only: '\"max_seconds\": 3600' required (725); otherwise each step is judged by hand against the printed value",
+  "memgate_phase1_max": 520,
+  "memgate_phase4_max": 58,
+  "on_stop": {
+   "T6late": "T9",
+   "T7": "T9",
+   "T7early": "T6late"
+  },
+  "phase1_pass_max_age": 900,
+  "release_evidence_225_worst_case_seconds": {
+   "clock_dmesg_and_local_lines_estimate": 10,
+   "post_release_observe": 55,
+   "pre_release_observe": 55
+  },
+  "release_evidence_note": "not in the committed step seconds: the two OBSERVEs (55 s each, f3o) and about 10 s for the clock, dmesg and local lines add up to 120 s per case, against the 90 s of slack in each T1-T4 row; a case that started at its latest start and hit every bound would end up to 30 s into the 300 s reserve. Measured cases are far below their bounds (zq3-r34: T1 probe 200.8 s, release 124.8 s). Open risk in the README",
+  "reserve": 300,
+  "sheet_tests": [
+   "OK  no launch intent | guard-budget: REFUSED: journal holds 0 launch intents, not exactly one",
+   "OK  missing journal | guard-budget: REFUSED: cannot read journal: [Errno 2] No such file or directory: '/home/paul/tmp/claude/budget37-f4kf7izp/budget/absent.jsonl'",
+   "ALL-OK"
+  ],
+  "steps": {
+   "T1": 1066,
+   "T10": 390,
+   "T2": 1066,
+   "T3": 1066,
+   "T4": 1101,
+   "T6": 300,
+   "T6late": 300,
+   "T7": 615,
+   "T7early": 615,
+   "T7run": 615,
+   "T8": 540,
+   "T9": 990,
+   "phase9": 215
+  },
+  "t25_t7_early_order": "this sheet's order T1-T4, T7, T6, T9, T10, T11, T8 gates T7 with T7early (charged as T7: T7 + 71 + T9, latest start 1624 s; STOP then T6late, T9 or phase11) and T6 with T6late (T6 + 71 + T9, latest start 1939 s; STOP then T9 or phase11); T7run unchanged; no budget number changed",
+  "t7_t9_gap_seconds": 71,
+  "worst_case_sum_with_reserve": 6719
+ },
+ "helper_pins_0y4": {
+  "check_and_requests": "run after this file exists (check reads it); their outputs are in the fill README; both passed, or the fill would not have been published",
+  "helpers": 24,
+  "order": "derive-templates.py first, then the helpers, then fill-helper-pins.py refresh, then session.sh's hpin and this file, then check and requests",
+  "phase0": "the sheet's Phase 0 block 1 runs check and requests again behind hpin; both must print rc=0",
+  "refresh": [
+   "sh/p10-requests.py: 3dddc5e0f13acb3ce0734051730f0cf376ed77ff2d64d85cbe07b46c7b38f08d -> ad5eb601bd04acdab5212d19d0a8bbcd3c11cc2ab78559dedaae381e93da2765",
+   "sh/p10-requests.py: be23efe6e5788ae6a9d4998e09a8454a3596795bc06939bd28c86b5810ee66ac -> c7646439f74f283bdfabf9ae37279473148096a79a8b66fa125bfd569df52f27",
+   "sh/p10-requests.py: 647725ca092c596aa75d031e3ec41cb546b41c168223b03fa474de16b7a6dc5c -> d313d256979687d4b4b1590b1378b2b85e84b23bfaaac8305e5decf2493019ef",
+   "fill-helper-pins: refreshed 1 helpers; recompute hpin and pins.json"
+  ],
+  "tool_sha256": "3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663"
+ },
+ "high_water_mark": {
+  "now": "T1-T4, T6, T8-T11 (zq3-r36, 2026-12-15: T1-T4, T6, T8 and T11 passed, T9 classified as expected, T10 FENCED as expected; T7 never ran, T5 deferred)",
+  "to_move_it": "r37 must run T7 to a result; the other steps again do not move it"
+ },
+ "iormesh_check": {
+  "at_the_facts": [
+   "== time",
+   "Tue Dec 15 10:34:25 AM UTC 2026",
+   "== directories (recorded only)",
+   "no-iormesh-directory",
+   "== processes by command line",
+   "no-iormesh-process",
+   "== processes by cwd and exe",
+   "no-process-in-an-iormesh-directory (142 processes read)",
+   "== network namespaces",
+   "named=0 run-netns-entries=0",
+   "other-netns pid=770 net:[4026532197]",
+   "== eBPF programs",
+   "      5 cgroup_device sd_devices",
+   "      5 cgroup_skb sd_fw_egress",
+   "      5 cgroup_skb sd_fw_ingress",
+   "15 programs, all systemd's",
+   "iormesh-check: clean"
+  ],
+  "earlier_runs": "the zq3-r31 to zq3-r34 fills, their runs' Phases 0 and 5 and the r32 and r34 run-day refreshes ran it on the real Rocky (read-only, rc 0, clean each time); at these facts other-netns pid=769 is listed (768 at the zq3-r34 fill, in Rocky's previous boot)",
+  "facts": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/facts/rocky-iormesh-check-20261215T103415Z.txt",
+   "sha256": "a7c05ff23e4e8f921d9bde43f0ffa0b88ad7692218c8c828ce484f93a6929292"
+  },
+  "replaces": "zq3-r30's private sh/p0-iormesh.sh (gone since zq3-r31)",
+  "rule": "Phase 0 and Phase 5 (right before select) send tools/lab/rocky-iormesh-check.sh from the tools snapshot to Rocky on stdin, read-only: rc 0 and a last line 'iormesh-check: clean' are required; the operator also asks the iormesh session before the GO window; /opt/iormesh-* is never read, written or removed",
+  "tool_sha256": "bdf7f0c132a420423829eec16ad0d28b985a5e19ee041b34827292ee4e8d24ac"
+ },
+ "live_families_tx4": {
+  "check": [
+   "snapshot spec: Views.LiveFamilies = 92",
+   "fill spec: Views.LiveFamilies = 92",
+   "bundle runtime config: Views.LiveFamilies = 92",
+   "family-mode-check (live 92): JSON files holding the key: bundle/runtime-config.json, spec/zq3-r37-spec.json, stage/f3/hfs-validation-xz3/zq3-r37/runtime/runtime-config.json; 0 findings"
+  ],
+  "observed_not_gated": [
+   "Families rows per session in the view ledger copy (runtime/owner/controller/viewcontrol-v1.db in f3-evidence.tar): at most 93 (L+1); a run that never reaches 93 families says so and claims no sweep",
+   "no NO_SPACE cell class, no exit read answered Unavailable/Permission/Stale, no PROCESS_EXIT left PENDING, no LedgerBytes NoSpace",
+   "Exited markers and live family sweeps in the runtime's records",
+   "internal/runtimeprep/README.md 'Live mode in the lab' lists the same"
+  ],
+  "runtime_config_views_live_families": 92,
+  "source": "internal/runtimeprep/testdata/zq3-spec.json at the pin commit (tx4 added the bound)",
+  "spec_views_live_families": 92,
+  "stop_rather_than_legacy": "bin/sign_watch.py refuses sign-enroll unless the enroll request names the driver's work/proposal.json and its Bounds end with \"LiveFamilies\": 92; an unsigned enrollment makes the driver time out (fail closed). The sheet's Phase 8 lines then check the proposal and the signed enrollment again, and stop before T1 if either lacks the bound",
+  "watcher_sha256": "9d0fa5259f38a73a03201bfea59213f127dd4d32583f652450f0be38bde86255",
+  "watcher_test": [
+   "live 92: enroll and bind signed    PASS [('sign-enroll', 'signed', ''), ('sign-bind', 'signed', '')]",
+   "legacy proposal refused            PASS [('sign-enroll', 'refused', 'proposal is not in live family mode (no trailing LiveFamilies bound)')]",
+   "LiveFamilies 91 refused            PASS [('sign-enroll', 'refused', 'proposal LiveFamilies is 91, want 92')]",
+   "LiveFamilies '92' (string) refused PASS [('sign-enroll', 'refused', \"proposal LiveFamilies is '92', want 92\")]",
+   "LiveFamilies true refused          PASS [('sign-enroll', 'refused', 'proposal LiveFamilies is True, want 92')]",
+   "LiveFamilies not last refused      PASS [('sign-enroll', 'refused', 'proposal is not in live family mode (no trailing LiveFamilies bound)')]",
+   "other proposal path refused        PASS [('sign-enroll', 'refused', \"enroll request does not name the driver's proposal\")]",
+   "repeat refused                     PASS [('sign-enroll', 'signed', ''), ('sign-enroll', 'refused', 'unexpected or repeated action')]",
+   "real signer pin: fake binary refused PASS [('sign-enroll', 'refused', 'signer binary hash mismatch'), ('sign-bind', 'refused', 'signer binary hash mismatch')]",
+   "watch-test PASS 9/9"
+  ]
+ },
+ "lsm_pattern_r31_4": "Phase 9 greps 'LSM: Security Framework initializing' (the line Linux 6.1.190 prints at every boot, security/security.c); 'LSM: initializing' needs lsm.debug and never matched in zq3-r29 to zq3-r31",
+ "native_guard": {
+  "local_reserved_bytes": 4294967296,
+  "max_seconds": 60,
+  "memory_rule": "au4 (e709b00, Paul's decision of 2026-12-05): free >= 1 GiB (never counting the ARC; it protects Rocky), and free + inactive + max(0, arcstats.size - c_min) >= 3.5 GiB, all from one strictly parsed sysctl -i -e call (4u4's rule in native_guard.py)",
+  "rocky_birth_utc": "Tue Dec 15 09:07:44 2026",
+  "rocky_config_sha256": "c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581",
+  "rocky_pid": 32615,
+  "root": "/var/tmp/hfs-20261215-zq3r37-fdq",
+  "script_sha256": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
+  "stages": [
+   "unsupported-before",
+   "process-observer (required in every run; these daemon bytes, dd18f811, have never run on f3: this run's step 1a is their first qualification)",
+   "qualify"
+  ]
+ },
+ "obligations_r35": {
+  "1_phase9_selinux": "run-sheet Phase 9 block 1 (ls -Zd $G/m0, getsebool virt_use_nfs; off: stop)",
+  "2_rehearsal_legs": "run-sheet Phase 1 block 1 (dispatch), Phase 3 blocks 2-5 (lock, pod preflight, hold, host snapshot), Phase 4 block 6 (phase probe); all before stop-rocky, all six passes needed by p5ok select",
+  "3_t9_counts": "run-sheet Phase 10 block 9 (t9-post-call-counts.json)",
+  "4_t10_signature": "run-sheet Phase 10 block 10 (t10-view-wait.txt) and the T10 rule text after it",
+  "5_release_evidence": "run-sheet Phase 10 blocks 3-6 (every release) and the 'Release evidence (225)' rule text before block 3; (f) is recorded as unavailable",
+  "6_a25_cgroup_bpf": "README open risks and run-sheet Phase 10 T7 text",
+  "7_pm1_kernel_line": "README open risks (known gap) and run-sheet release rule text",
+  "8_high_water_mark": "README header and run-sheet header: T1-T4, T6, T8-T11 (zq3-r36); r37 must run T7 to a result to move it"
+ },
+ "observer": {
+  "authorized_keys_note": "R29-3: the two-key file (657 bytes, RSA paul@computer plus Paul's ED25519 paul@zen, kept); see rocky_authorized_keys",
+  "authorized_keys_sha256_pre_run": "48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7",
+  "f3_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",
+  "from": "10.20.0.133 (on vm-public at the facts)",
+  "guest": "10.20.0.123",
+  "identity_on_f3": "/var/tmp/hfs-validation-xz3/zq3-r37/observer/id_ed25519",
+  "installed_probe_sha256": "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8",
+  "interpreter": "/usr/bin/python3.9",
+  "interpreter_note": "as at zq3-r31, the zq3-r32 to zq3-r34 fills, zq3-r33's and zq3-r34's runs and this fill (dnf #79 and #80, refreshed 2026-12-15); Phases 1, 3 and 4 pin it; a dnf transaction before the run day may change it (run_day_refresh)",
+  "interpreter_sha256": "f52d9accf11772abe1bc01c42e8cee395cebbd7d80a428128016d9f08582ae1a",
+  "observer_key_py_sha256": "b941600da205e52dc18ee441861fc4bfb8747d65867d739e79224504f68ed720",
+  "observer_py_sha256": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
+  "qualification": {
+   "check": "sh/p4-observer.py; zq3-r34's real records, renamed to this run and this daemon, pass; renamed but with their own daemon b7b884b6 they are refused for the sha256; unrenamed also for the staged path and the guard argv (scratch/helper-tests.out)",
+   "command": "f3 \"$NG --stage process-observer /var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime --check-process-observer\"",
+   "daemon_sha256": "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517"
+  }
+ },
+ "p10_dryrun_625": {
+  "fill_run": {
+   "findings": [],
+   "lines": 43,
+   "pass": true,
+   "run_id": "zq3-r37"
+  },
+  "first_line": "gbudget T7early",
+  "guard_budget": "the dry run calls the fill's real sh/guard-budget.py (9c53b72d) through session.sh's gbudget, not the tool's testdata stub (which lacks T7run)",
+  "order": "t25's T7-early order: block 8 (T7) before block 7 (T6); the T6-after-T7 check block is not a 'Phase-10 block N' and is not dry-run",
+  "phase0": "Phase 0 block 1 runs it again behind hpin; rc=0, pass true and no finding required",
+  "tool_sha256": "982962b13df67791593985f2e979e9c0b7a146431f1a03ac38d38bf555eb9bd8"
+ },
+ "phase0b_swap_cycle": {
+  "checks_sha256": "64d781b7f1c15369ade9a74d6c4664d698c6bb242ec443f9f62863131c560db8",
+  "class": "A (inside the GO window, right before Phase 1)",
+  "command": "hpin && ... && rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh, only if swap is in use (R29-2: tcsh only parses 'doas -n sh -s'; sh runs swapoff -a, then always swapon -a, stderr kept, last line 'p0b-cycle: swapoff=N swapon=M', exit 0 only if both are 0; once per evidence directory)",
+  "cycle_script_sha256": "37c674e689ec3e8f9cc6c02dfd4415b63fcd1bc7d405673a8c310aaba2565bcc",
+  "evidence_dir": "E=$D/evidence (a new run ID and fill: a fresh directory). R29-2's rule stays: a fill revision that must repeat Phase 0b takes a new directory and never deletes, moves or reuses an old one",
+  "facts_free_bytes": 10269450240,
+  "facts_free_covers_needed": true,
+  "facts_needed_bytes": 1073741824,
+  "facts_reclaimable_arc_bytes_not_counted": 3279736280,
+  "facts_swap_used_kib": 0,
+  "go_must_cover": "Phase 0b: the skip if swap is at 0 used at the pre-check (the facts' state; zq3-r31 and zq3-r33 to zq3-r36 took it; 0 used at the zq3-r32 to zq3-r37 facts), or one swap cycle on f3. The script form sh/p0b-cycle.sh ran to its end in zq3-r30 (about 1 s, rc 0, swap 0 afterwards)",
+  "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; p1ok refuses Phase 1a; swapon has already run once after any swapoff result; if swapon failed, Paul is asked to approve f3 'doas -n swapon -a' so f3 keeps swap, after the operator read p0b-post.txt (device present, used 0?); after a swapoff EBUSY that swapon also fails, harmlessly",
+  "passes": [
+   "p0b-pre (rocky Running (32615), every other VM Stopped, /dev/vmm only rocky, free pages alone >= swap in use + 1 GiB; the ARC never counts)",
+   "p0b-skip (the pre reading shows a device and 0 KiB used; no cycle)",
+   "p0b-swap-rc (the saved rc is 0; after a cycle only)",
+   "p0b-post (swapinfo -k: at least one device, every row Used 0)"
+  ],
+  "phase1a_gate": "p1ok runs p0b-swap.py done, which passes on the clean cycle (once marker, pre pass with cycle true, rc 0, the cycle's last line 'p0b-cycle: swapoff=0 swapon=0', a post table after the rc with a device and no swap used) or on the skip (no once marker; p0b-pre and p0b-skip passes of one attempt on the current p0b-pre.json by sha256, the skip after the pre pass; the reading shows a device and 0 used); and p1ok needs Phase 1's p1-vms pass (r29 review round 1, R29-2, r29 fill3 review round 1); in zq3-r37 p1ok guards Phase 1a's two kldunload lines (as in zq3-r36)",
+  "skip": "r29 fill3 review round 1, option (i): if the pre-check reading shows at least one swap device and 0 KiB used, pgrant p0b-skip fields $E/p0b-pre.json pass=true skip=true swap_used_kib=0 and no cycle; the cycle line runs only on the reading's \"cycle\": true (swap in use)"
+ },
+ "phase1_facts": {
+  "collected_utc": "20261215T103415Z (read-only, pinned host keys: f3 Phase 1 batch, host.py facts, net/modules, f3 ssh, the Phase 4 step 0 system and python3.12 library hashes; Rocky Phase 1 batch, grub, pod runtime, upgrade, uptime, the root key file's fingerprints, the iormesh check and the newest dnf transaction (#80, `dnf history info last`) with needs-restarting and systemd state; taken for zq3-r37 after zq3-r36's run and restore; a run on 2026-12-15 with Phase 5 by 21:25 UTC uses them as they are, a later run reads them again (run_day_refresh); Rocky runs the incarnation zq3-r36's Phase 12 started at 09:07:44Z on the stock 741.35.1)",
+  "f2_zrepl": "not read again for zq3-r36, zq3-r37 or the zq3-r35 refresh; the first r35 fill's read-only reading at 16:05Z on 2026-12-14: f0, f1 and f2 (10.20.0.130-132) answer again from the workstation and from f3 (unreachable since 2026-12-13 22:15Z); zrepl job f3_to_f2_freebsd last ran 18:03:10 EET with replication 'done' for homelabfs-lab and hfs-test0-2 (also rocky and freebsd); newest lab snapshot zrepl_20261214_160306_000; pruning sender/receiver completed for the lab, but the job reports ExecErr while pruning non-lab zroot/ROOT/default snapshots (recorded, not fixed); UPS ONLINE, 100 %, 23.1 min",
+  "f3_arc_bytes": 3807231192,
+  "f3_arc_c_min_bytes": 527494912,
+  "f3_kern_boottime": "{ sec = 1796721150, usec = 836058 } Tue Dec  8 11:12:30 2026 (f3 rebooted 2026-12-08 09:12:30Z, not by a lab run; unchanged since zq3-r31, through zq3-r36's run)",
+  "f3_mem_guard_floor": {
+   "counted_pages": {
+    "20261215T103415Z": 3436641
+   },
+   "floor_met": true,
+   "floor_pages": 917504,
+   "free_floor_met": true,
+   "free_floor_pages": 262144,
+   "free_pages": 2507190,
+   "free_plus_inactive_pages": {
+    "20261215T103415Z": 2635925
+   },
+   "margin_pages": {
+    "20261215T103415Z": 2519137
+   },
+   "reclaimable_arc_pages": 800716,
+   "rule": "au4: native-test-guard.py refuses below 1 GiB free (ARC never counted) or below 3.5 GiB of free + inactive + reclaimable ARC (host profile, Phase 4); memgate checks both, from one sysctl -i -e reading, before Phase 1a and right before Phase 4's first guarded step; while it is short the run cannot start",
+   "short_by_pages_without_arc": {
+    "20261215T103415Z": 0
+   }
+  },
+  "f3_mem_note": "a record only, not a headroom judgement: the iormesh session runs its VMs on f3 at times; Phase 5 and the Phase 6 bar decide at run time",
+  "f3_mem_pages": {
+   "active": 268488,
+   "free": 2507190,
+   "inactive": 128735,
+   "pagesize": 4096,
+   "physmem": 16879837184,
+   "wire": 1113161
+  },
+  "f3_modules_loaded": "fdescfs.ko (id 30) and fusefs.ko (id 31), loaded by zq3-r36's Phase 4 after its Phase 1a unloaded the orchestrator's pair (fusefs 29, fdescfs 30), and left loaded by its run; no fuse or fdesc mount; Phase 1a unloads both (a normal kldunload each, behind p1ok), and every stop path between Phase 1a and Phase 4 reloads them (the sheet's 'f3 modules on an early stop' lines)",
+  "f3_network": "10.20.0.133 on vm-public (members tap0, re0)",
+  "f3_staging": "the r37 staging, window and guard-root paths are absent; zq3-r36's /var/tmp/hfs-validation-xz3/zq3-r36 and /var/tmp/hfs-20261215-zq3r36-fdq (and zq3-r35's and zq3-r34's) stay as evidence (its record lists them; the sheet's absence checks name this run only)",
+  "f3_swap": "0 of 2,097,152 KiB used at the facts (0 since zq3-r30's cycle; zq3-r31 and zq3-r33 to zq3-r36 took the skip); Phase 0b's skip is the expected path; if swap is in use on the run day, Phase 0b (A) cycles it once before Phase 1 (sh/p0b-cycle.sh behind sh/p0b-swap.py's pre-check pass, then its post-check); Phase 1 still stops before Phase 1a while any swap is in use",
+  "f3_vms": "rocky Running (32615); every other VM Stopped (iom1, iom2, iom3, freebsd, hfs-test0-2); /dev/vmm holds only rocky; no iormesh VM running",
+  "f3_zroot": "ONLINE, 340G free",
+  "files_sha256": {
+   "STAMP": "0a55a1a7bb57c7852517f7ef0f7172b9367b53b6eb2e68c29cd0e1db055f1cf7",
+   "f3-launch-facts-20261215T103415Z.json": "75f46da5c70238994cb1a3976d2e99518b123b9b8dc76db5e66fdf4e454f6dec",
+   "f3-net-mods-20261215T103415Z.txt": "bea4ee3660d72a4702478f3c93ed2de22000da0158faf9b8c0f778d630b80f68",
+   "f3-p4-python-libs-20261215T103415Z.sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e",
+   "f3-p4-system-20261215T103415Z.sha256": "2c4dfbc4b1007ef0c0d4db14698f8a75006b715cd8123260e64aca51378f1123",
+   "f3-phase1-20261215T103415Z.txt": "b9c563d31d656b413c3886c65a9cb3019e6da1255f1f510fb0cff7bc82c2ab0c",
+   "f3-usr-bin-ssh-20261215T103415Z.sha256": "49f48f61c619888080a6ed3ec75e34dd4b1eafe427e674a1556971ab94e3011b",
+   "rocky-akeys-20261215T103415Z.txt": "fffaf5aa3f39e2466d71bbce53cfc08d2987aa14a0a0b073fe1634ea0b75dc88",
+   "rocky-dnflast-20261215T103415Z.txt": "8aff7257fdeb17be068aebf411a62744b0fac4abb27dd9aef4c49cc2cdd5ecaa",
+   "rocky-grub-20261215T103415Z.txt": "9bc0bdc3b8e6d97c081cedaec429e41bba6ba0931b803b9eff838590c6931c21",
+   "rocky-iormesh-check-20261215T103415Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
+   "rocky-iormesh-check-20261215T103415Z.rc": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494",
+   "rocky-iormesh-check-20261215T103415Z.txt": "a7c05ff23e4e8f921d9bde43f0ffa0b88ad7692218c8c828ce484f93a6929292",
+   "rocky-iormesh-raw-20261215T103415Z.txt": "1b4a87b0e95d6aae123e2aa48d04383deee7562070c2d0fa6d0a2e9ec3403a9a",
+   "rocky-phase1-20261215T103415Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
+   "rocky-phase1-20261215T103415Z.txt": "9b6cbaa49727cf6476eb5e9755f9495a3d39d770ee2e69449675d02588f59614",
+   "rocky-pod-runtime-20261215T103415Z.txt": "57bba75a84e4ebc12f973f32f374a1995f05df654e4bda441ac6d3f516c907f7",
+   "rocky-upgrade-20261215T103415Z.txt": "68da83b84494454c9d88358d3785657c5495a963b624d84b7df5d19653c301e5",
+   "rocky-uptime-20261215T103415Z.txt": "30987687e810e1b2593065f892f181d2b073048c721bcead08f0ea2e936ab3ae"
+  },
+  "firmware": {
+   "link": "../edk2-bhyve/BHYVE_UEFI.fd",
+   "target_sha256": "6b48e9673915110037a54835dca217bcb262c1de3606a482f0ff3890687499e2"
+  },
+  "rocky_autorelabel": "absent",
+  "rocky_boot_id": "2b65781e-a0ba-477c-98c6-c4098555f377",
+  "rocky_conf_sha256": "c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581",
+  "rocky_grub_default_kernel": "/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64",
+  "rocky_iormesh": "see iormesh_check: no /opt/iormesh-* directory, no iormesh process, no named network namespace and only systemd's eBPF programs at the facts",
+  "rocky_kdump": "enabled and active (recorded, not judged)",
+  "rocky_leftovers": "/root/hfs-zq3-zq3-r36-* and /var/tmp/hfs-zq3-zq3-r36 stay as zq3-r36's evidence, /root/hfs-zq3-zq3-r35-* and /var/tmp/hfs-zq3-zq3-r35 as zq3-r35's (and zq3-r34's and the older runs'); the sheet's Phase 1 and Phase 3 absence checks name zq3-r37 paths only",
+  "rocky_lstart_utc": "Tue Dec 15 09:07:44 2026",
+  "rocky_memory": "11,697 MB total, 11,230 MB available (free -m)",
+  "rocky_next_entry": "",
+  "rocky_pid": 32615,
+  "rocky_restart": "zq3-r36's Phase 12 started Rocky again on the stock default (2026-12-15 09:07:44Z): bhyve PID 32615, boot 2b65781e, uname 741.35.1, systemd running; the r36 fill's incarnation (PID 27, boot fe834313, started by the orchestrator's clean reboot at 05:30:52Z) ended with zq3-r36's stop-rocky",
+  "rocky_running_kernel": "5.14.0-741.35.1.el9_9.x86_64",
+  "rocky_saved_entry": "b26c0ac534534d7fb81b3e0698558bc3-5.14.0-741.35.1.el9_9.x86_64",
+  "rocky_selinux": "Enforcing",
+  "rocky_test_kernel": "none in /boot; /etc/homelabfs absent",
+  "rocky_upgrade": {
+   "dnf_newest": "#80, 2026-12-15 00:55, 18 packages, kernel packages only: it installed the stock kernel 741.35.1 (the grub default, running since the 05:30:52Z reboot and again since 09:07:44Z), upgraded kernel-tools, kernel-tools-libs and kernel-headers and removed 741.32.1; no pod runtime or python3.9 change",
+   "needs_restarting": "no reboot needed (rc 0)",
+   "next_dnf_run": "2026-12-16 00:55 EET = 2026-12-15 22:55 UTC",
+   "stamp": "2026-12-15 (00:59:01 EET; that nightly run wrote #80)",
+   "systemd": "running",
+   "time_zone": "Europe/Sofia (EET, +0200), synchronized"
+  },
+  "rocky_uptime": "1:26 at 10:34:23Z (since zq3-r36's Phase 12 restart, 09:07:44Z)",
+  "run_timing": "the run may be on 2026-12-15 itself (Phase 5 no later than 21:25 UTC, the facts are of 10:34Z that day and no nightly run lies between) or on a later day, after which at least one nightly dnf run lies between these facts and the run and the run day first refreshes Phase 0 and Phase 1 after that day's nightly dnf (the N1 gate refuses a Phase 5 start sooner than 35 minutes after it; a kernel split stops for a clean Rocky reboot under the standing approval and a new fill); see run_day_refresh",
+  "uefi_vars_sha256": "71a10bde52748137732aee5631990a64cbe099a644d96608d0dba5ce2b64eb76",
+  "vm_run_sha256": "43753bc83263c26a25f49e7ccd3c1da79dca7a6361442b3c61a1831bd2782db0"
+ },
+ "phase4_python_libs": {
+  "built_artifacts": "the reused exporter 4be8a0b9 and slirp helper need only FreeBSD base libraries; the daemon dd18f811 and controlledruntime.test need libthr and libc, fdescfs-namespace libc only. python3.12 only interprets the guards, host.py and fdescfs-window.py; no guard pins a library hash, and the window plan takes Phase 4's live hashes",
+  "finding": "R29-1 (docs/lab/results/20261206-zq3-r29/README.md): zq3-r29's run day found the two libraries changed by f3's package update of 2026-12-02",
+  "now": "the same bytes as zq3-r29's attempt 4 and the zq3-r31 to zq3-r34 fills read (libpython3.12.so.1.0 6f980455, libintl.so.8.4.6 3217a619, the other five equal too)",
+  "phase4_expected_libs": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/facts/f3-p4-python-libs-20261215T103415Z.sha256",
+   "sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e"
+  },
+  "phase4_system_facts": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/facts/f3-p4-system-20261215T103415Z.sha256",
+   "sha256": "2c4dfbc4b1007ef0c0d4db14698f8a75006b715cd8123260e64aca51378f1123"
+  },
+  "source": "this fill's own read-only readings at 20261215T103415Z",
+  "system": "python3.12 a66eb370, the f3 kernel d5f20198, fdescfs.ko 847cd1f2, fusefs.ko b207adf6, the base tools and libraries and /usr/bin/ssh 6a9e5573 all equal zq3-r29's Phase 4 step 0 hashes and the zq3-r31 to zq3-r34 fills'"
+ },
+ "phase6_bar_bytes": 14763950080,
+ "pod": {
+  "fixture_sha256": "682cdfcbe20983dba1c32f5bfcbf7d47d4acd8ce5e1a27292021665a87f3b92e",
+  "refill": "runtime pins rewritten from the 20261215T103415Z facts, equal to zq3-r35's (podman 5.8.5-5.el9_9 since dnf #67); fixture_sha256 is h25's pod_fixture.py 682cdfcb (R35-1: the rootfs path is the first positional, right before the command; no --dns=none; /etc/mtab staged); pod_fixture.py's check_nevra_pins and parse_request accept the template and refuse the malformed variants and the stale fixture pins cde57d9b (zq3-r35, R35-1), 7c1e545f (zq3-r34) and 3de7d3b1",
+  "request_template_sha256": "d313d256979687d4b4b1590b1378b2b85e84b23bfaaac8305e5decf2493019ef",
+  "rootfs_manifest_sha256": "Phase 3 fill (PM). Expected: 4591e6a20383a46fa7a1d7fdd1ba680e81b98ecb8dd36d2f9e994950f77c2cdb with 83 entries, as measured in zq3-r36's Phase 3 (dnf #80, as now; the r36 fill had predicted it offline from zq3-r35's manifest add5bdcc301ea44c200dc0f34c80fc30c449821d71a1aa8ac7873619e6119646, 82 entries, plus h25's /etc/mtab -> /proc/mounts). Valid if no dnf transaction between the fill and the run replaces a file of the rootfs; another digest is explained against zq3-r36's entries before build",
+  "runtime_nevra": {
+   "crun": "crun-1.29.1-1.el9.x86_64",
+   "podman": "podman-6:5.8.5-5.el9_9.x86_64"
+  },
+  "runtime_sha256": {
+   "conmon": "1ac2a8db88daa908fa37911960d9e27215b1d9acfb6d4bf07a4ef32ee658742e",
+   "crun": "659867c7bc8c03c6832fbccc220ac116e21e406bd735af00b149f1344f84b8b7",
+   "podman": "8d94a8fb8fb09bfd753f6ace9641aa11cb547446c6cf167fbce0b393d7904b54",
+   "seccomp": "7dd441197a3e60c424a6e7844667eafc09c1b7ed3d635e62789fc77447388e9b"
+  },
+  "version": "homelabfs-retained9p-pod/2",
+  "workload_sha256": "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0"
+ },
+ "pod_kernel_425_a25": {
+  "cgroup_bpf_a25": "CONFIG_BPF_SYSCALL is not set and CONFIG_CGROUP_BPF is absent in linux/config; not changed in this fill. On cgroup v2 crun sets device rules through a cgroup BPF program, so T7's podman run may fail: the pod JSON then shows t7_pass false with a crun or systemd error naming bpf (for example 'bpf_prog_load', 'Function not implemented' or 'Operation not permitted', or 'Failed to add conmon to systemd sandbox cgroup') in w0's stderr. That is a T7 finding (record it with the stderr excerpt), never a harness stop: T6 is then unrun and the matrix goes on with T9 as after any failed T7",
+  "pod_fixture_sha256": "682cdfcbe20983dba1c32f5bfcbf7d47d4acd8ce5e1a27292021665a87f3b92e",
+  "swap": "pod_fixture.py no longer passes --memory-swap and accepts a missing memory.swap.max when /proc/swaps is empty (425/c25)"
+ },
+ "probe_retry_by4_cy4_825": {
+  "batch_probe_sha256": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+  "daemon_sha256": "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517",
+  "finding": "R31-1 (docs/lab/results/20261212-zq3-r31/README.md): a failed guest phase probe fenced the admission for good and its stderr was thrown away",
+  "guest_py_sha256": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+  "installed_probe_sha256": "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8",
+  "keepalive_825": "the daemon's execProbe SSH runs ServerAliveInterval=5, ServerAliveCountMax=2 inside its 10 s bound (was 2 s x 2, PM-8), so a guest pause shorter than about 10 s no longer kills a probe that would finish in time",
+  "never_ran_in_the_lab": "the retry path has unit tests only: zq3-r33 and zq3-r34 ran with probe_retries 0 in every OBSERVE",
+  "observed_not_gated": [
+   "probe_retries and last_probe_retry in each admission of every OBSERVE (omitted when 0; correlate.py tolerates the extra keys)",
+   "GUEST_PROBE:<class> refusals (UNSTABLE, REFUSED, SSH, TIMEOUT, EXIT, START; ':RETRY' when the retry failed too) in the runtime's records and stderr",
+   "guest.py's terminal line when closing a root descriptor fails"
+  ],
+  "observer_key_py_sha256": "b941600da205e52dc18ee441861fc4bfb8747d65867d739e79224504f68ed720"
+ },
+ "r37_changes": {
+  "guard_budget_copy": "sh/guard-budget.py is t25's tools/lab/guard-budget.py byte for byte (9c53b72d; budget_section and scratch/budget-tests.py check it); its hpin line in session.sh, session.sh's own hash in the sheet's Phase 0 list and fill_helpers moved with it",
+  "order_line_and_budget_table": "the order line reads T1-T4, T7, T6, T9, T10, T11, T8; the budget table has rows T7early 1676 / 1624 s (27:04), T7run and T6late 1361 / 1939 s (32:19); its timeline paragraph gives zq3-r36's measured times and points to the run plan's R36-1",
+  "p10_dryrun_at_fill": "p10-dryrun.py run on this fill: pass, 43 lines, no finding, starting at gbudget T7early (p10_dryrun_625); Phase 0 runs it with the real sh/guard-budget.py, not the tool's testdata stub (which lacks T7run)",
+  "p10_dryrun_pins": "p10-dryrun.py 982962b1 in the sheet's snapshot sha256sum list (Phase 0), the 625 Phase 0 text, p10_dryrun_625.tool_sha256, workstation_tools.lab_tools['p10-dryrun.py'] and workstation_tools.p10_dryrun_sha256",
+  "phase10_reorder": "block 8 (T7) now stands before block 7 (T6): gbudget T7early / budgetok T7early, budgetok T7run unchanged, gbudget T6late / budgetok T6late",
+  "pod_digest_measured": "4591e6a2 with 83 entries, measured in zq3-r36's Phase 3 (pod.rootfs_manifest_sha256)",
+  "preflight_scope_risk": "Phase 3's pod preflight runs only the w0 argv; w1's --network=container: argv and the staged /etc/mtab link's label under enforcing SELinux are first seen on Rocky in T7 itself (README open risks)",
+  "r36_2_known": "Phase 10 T9 notes that m0's errno 71 then EACCES and the correlator's armed_domain_blocked false are R36-2 (task u25, not fixed), not new findings; zq3-r36's T9 lines are kept",
+  "review_items": "zq3-r36's fill review B1 class (run IDs in the execution notes) handled by make-sheet37.py's notes substitution; R1-R8 carried; gate-tests labels from facts/STAMP and temporary directories for the gate and budget tests (N2, N3)",
+  "run_log_template": "the T7 line records GO, STOP then T6late, STOP then T9 or STOP then phase11, the check's output; the T6 line GO, STOP then T9 or STOP then phase11",
+  "t6_after_t7_rule": "a 'Phase-10 T6-after-T7 check' block between them: `jf $E/t7-pod.json t7_pass` must print exactly True, else T6 is unrun and T9 follows; skipped when T7 never started (gbudget T7early STOP with then T6late, or PM=skip). Its block name is not 'Phase-10 block N', so p10-dryrun.py does not run it (its stand-in pod_fixture.py run writes no t7_pass)"
+ },
+ "refill_r37": {
+  "candidate": "unchanged and not rebuilt: 9d4d5af8 (daemon dd18f811, kernel feefd6ba, exporter 4be8a0b9), referenced in the r35 run root (not copied)",
+  "facts": "2026-12-15 10:34:15Z, read-only: Rocky PID 32615, lstart Tue Dec 15 09:07:44 2026 (zq3-r36's Phase 12), boot 2b65781e, stock 741.35.1, dnf #80, authorized_keys 48ca9084 (mtime moved, bytes equal), UEFI vars 71a10bde (d37b2504 at the r36 fill); f3 modules fdescfs 30 and fusefs 31 (r36's facts: fusefs 29, fdescfs 30), swap 0 used, boot 1796721150",
+  "moved_against_r36_fill": {
+   "argv/bhyve-argv.json": {
+    "r36": "911371a7d4d4524e2725b6383fd9f6867d2bd43298bd21bed326ca638c8c444b",
+    "r37": "e76f9989ae566e2c2fc5fb2e9464659ff90898d2eb434ed69dc1058429047818"
+   },
+   "bin/sign_watch.py": {
+    "r36": "076d6fe49cf4c30ce6a738b10cbdcc45577d2a5274b9173250d715188cf6aca8",
+    "r37": "9d0fa5259f38a73a03201bfea59213f127dd4d32583f652450f0be38bde86255"
+   },
+   "bootstrap/bootstrap-plan.TEMPLATE.json": {
+    "r36": "13ef997502bc1dcd72c20fa409ef4f70540b6b933539d6566e471413c28e97f5",
+    "r37": "8632bc514390757ff2d473aa30dd66abd1f9ca7038611dc6245bfdd0eac381f9"
+   },
+   "bootstrap/bootstrap-plan.json": {
+    "r36": "57fb87f3f84b99393975d595da9168db51562516507a2749cf15075d33251fbc",
+    "r37": "34c37ded976a5091c090baf60f61278d03df1df6aaee7dcf25b9bd38af54f75a"
+   },
+   "build-stage.sh": {
+    "r36": "b59bfa48512d5391c9d5972ec8b0d569cc05a5d70411e7ff0e648833882c2d89",
+    "r37": "86c827b3f21d46ec15691506f17ce88771bdb466f3bfb7eee9ed7eb78deb288b"
+   },
+   "bundle/generation.json": {
+    "r36": "107f5625c7a2d6f5e28ed89a61f058c7fd3adb05a00f86564509c559d3920014",
+    "r37": "f4b9b5ccfeb5e5d7f443aceb77373609891e065529dd21bc9f549ff3ccaa3487"
+   },
+   "bundle/request-template.json": {
+    "r36": "3964bcebfd94d4dbaa5ae101c5b70f59a84e073fae489586683a50e458215301",
+    "r37": "05eb6a074b30e5d66e72d15a68818c454d071615996a2a7adac496a26c37e8a7"
+   },
+   "bundle/runtime-config.json": {
+    "r36": "26a4f13f39937fa364391957d1d8b3295e7df1b6161d0179547f972df4f440ad",
+    "r37": "0b781e9e8e2e9064f3974eeec3d62bdb8a7832a58e3a17f4c85f11abe99db5a2"
+   },
+   "bundle/volume-init.json": {
+    "r36": "46461d18138b071fba9167b7848e4ebe1ca168d54f8a362e2aa40c1bc5ce5f5b",
+    "r37": "0a38c1d7da7b02c873f7f952844d1416460df5be752c1f7d46e7791ccbf15034"
+   },
+   "controller/batch-plan.TEMPLATE.json": {
+    "r36": "1c506c57d8e70aba8ae72a171355162a490bfe2c235397894060e5d43df13a54",
+    "r37": "ab181279aeeb6cbde2a93ee76f7349684388aaef6bfbd86ec14a4a4c016e253f"
+   },
+   "derive-templates.py": {
+    "r36": "eee4c12916ad353710303b4cf60c3d89acfef7660129060f9122d9a86ba5cebc",
+    "r37": "bd67836c0fde1b421a7793e15c568032b34f2b196df7fdb3e6d4ccb2b3ff6874"
+   },
+   "fdescfs-pins/pins.json": {
+    "r36": "bc096b4dd7bbeb1437fb4d3e2e5beeba0beb020a4f208e297421760c92d6da83",
+    "r37": "49055e863d30553ac1a34256a0e13755fca4e66d0c07875414617dfc38b908f7"
+   },
+   "guard/guard-argv.json": {
+    "r36": "35d4f57e95a2a07335b6f0c6d1d43f80aff9f7d099ca35efb46bbde7202df28f",
+    "r37": "15e665e2cbeec3805f0fd8121cc30f5c6a79486e85c083f62f5fbd441e463254"
+   },
+   "kernel/rocky-kernel-plan.json": {
+    "r36": "40503b59ff18f8c8ce818577f10b4a0425d2ecb9dd859898ab84a82167fd76e6",
+    "r37": "00d2c0b7150abbbeaae1909f9a834a22293979c03effdca679121a5227a900f6"
+   },
+   "make-pins.py": {
+    "r36": "8b0c66da9737bcac39ca541e3497fa087778f5b6de1188eefc2f336b7fc63fc9",
+    "r37": "fe4d6ab720dacd5eb9fa7d284353a593e38b2082713925e912e8300c95dfbcf8"
+   },
+   "pod/pod-request.TEMPLATE.json": {
+    "r36": "647725ca092c596aa75d031e3ec41cb546b41c168223b03fa474de16b7a6dc5c",
+    "r37": "d313d256979687d4b4b1590b1378b2b85e84b23bfaaac8305e5decf2493019ef"
+   },
+   "run-inputs/lock-probe-m0.TEMPLATE.json": {
+    "r36": "3dddc5e0f13acb3ce0734051730f0cf376ed77ff2d64d85cbe07b46c7b38f08d",
+    "r37": "ad5eb601bd04acdab5212d19d0a8bbcd3c11cc2ab78559dedaae381e93da2765"
+   },
+   "run-inputs/lock-probe-m1-T8-refusal.TEMPLATE.json": {
+    "r36": "be23efe6e5788ae6a9d4998e09a8454a3596795bc06939bd28c86b5810ee66ac",
+    "r37": "c7646439f74f283bdfabf9ae37279473148096a79a8b66fa125bfd569df52f27"
+   },
+   "session.sh": {
+    "r36": "417fef69bd5f0c0c5d760189a3740aaf24b319b7215b30754a12e1fa22e9ac68",
+    "r37": "fa0fcdba2ebdfe21c00d87537f4ce6795e76f21f97a985fd80f892d06a94c05c"
+   },
+   "sh/gate-pass.py": {
+    "r36": "8f13f2774e05712a47a50577bb644c30939723a73083c4adf4e2e28b6d5afe77",
+    "r37": "1ac7d0c52b3d194300c765c99fbf5780569246bc624f4ffc64c43973bddbd1a7"
+   },
+   "sh/guard-budget.py": {
+    "r36": "5585c268abf896505449565dc4b8372cbc099bde305d7216ebac709b1a744fc8",
+    "r37": "9c53b72d0f52e38d6ac5123ed101267981ed48db4b3fb0666a18e249882eb2f5"
+   },
+   "sh/mem-floor.py": {
+    "r36": "ca26c586ba84ff2412deb0afe3f7d3502222cf665210d56a1939e2e8dcbdc265",
+    "r37": "5c54d0258aa09f24059cc45b73d9c3d744129c2b87f6f0e298126769f9eb3a1a"
+   },
+   "sh/n1-gate.py": {
+    "r36": "c48813420000fe72132df35569ac3d64f6311747b6a80d6d6c709c93fc3c2cfc",
+    "r37": "10407742427b80b979078a285de19884e145b01b45d482d0880eaa6ec40c5a8f"
+   },
+   "sh/p0b-cycle.sh": {
+    "r36": "8ad0bef14ad3b619666f65038f7a0ce42cb4d6246e5e287fc05db6d4425d5f88",
+    "r37": "37c674e689ec3e8f9cc6c02dfd4415b63fcd1bc7d405673a8c310aaba2565bcc"
+   },
+   "sh/p0b-swap.py": {
+    "r36": "fb2f8d61b88e04b9fdb9dd5e6f005b2d8575a03c045208a1f27c963b00cb488e",
+    "r37": "64d781b7f1c15369ade9a74d6c4664d698c6bb242ec443f9f62863131c560db8"
+   },
+   "sh/p1-f3.sh": {
+    "r36": "8e214c2aea4d66205a623a4ca51cbe234aede2355c35dcb9cd41b6bdd84e0281",
+    "r37": "6ea945a335fa78de641b84acdc5ea0b7d42113b68bce6ebc527cd94ac4fda248"
+   },
+   "sh/p10-admission.py": {
+    "r36": "10de7eef0e4251894a3c5a277c1eca2a684250562fbae78412f0291d3810c765",
+    "r37": "66a08f7c6ece5267d8f2e78dfb54bcb9d4a6b90306ff620bd46cbb6da1c3b8ec"
+   },
+   "sh/p10-argv.py": {
+    "r36": "de8e5826094e90610b9d02fbbb1caee728d68989c9e105322514d22b4f59406b",
+    "r37": "9134d37ab711edf54c3610b432cdd39d0ac71e526bb82a8c500a8cb5f5621646"
+   },
+   "sh/p10-baseline.py": {
+    "r36": "dbae23e19b6ba2a8cacab31e0cf889ccc4cf9f385b41eca8f968660a0814484c",
+    "r37": "1c3a288f8d7be7f88c60720a53589c06016faa44adf7d7b464d01d5b179265ae"
+   },
+   "sh/p10-requests.py": {
+    "r36": "0581f6c31a830c547d8f9d95cf066e98978913e9ace6ab189ccbf8c6a3f1751c",
+    "r37": "c89528f1118f07c6d7384a71f584839839ade49f2bd3b7e786503bd577abed55"
+   },
+   "sh/p10-retained.py": {
+    "r36": "cd2d31f443e0ea99e46f9d909e765bff246e1440375593c9d21f4d20d1649d18",
+    "r37": "982e8f8672257ca4c13748d33347a7e9b23b595333b00832b7fc7bfe4f7fc5ce"
+   },
+   "sh/p10-seq.py": {
+    "r36": "fdc261847f482a58bf2972985caf27044be313d57c9da4628272e3113345b6d4",
+    "r37": "a5b7342e63c14f9f319f59eab905c9f0e885283593eac115974a16c54795dcb1"
+   },
+   "sh/p11-fence.py": {
+    "r36": "dbb8df2b1921e7cbdbd83f29c103f3a9b1de210fb71b647ceb9bbb85b4f149f8",
+    "r37": "292045ea4b1da258f7011cb60f83b753718a856a3aa53da3a62e05e7ba15afd7"
+   },
+   "sh/p4-libs.sh": {
+    "r36": "9f38a70a5a98bacbbb2a1181e3c5b0cf3b27848cb4ebf627408f9dcce35fb1bc",
+    "r37": "bfd4a1e744278224df696319a55a1f60fc4f80363af5a69d10caa11b1919a209"
+   },
+   "sh/p4-observer.py": {
+    "r36": "2c4eb7df0f9378496f2fa4442d376571db6ebd1cbaaea2b8ff1e82ede1359add",
+    "r37": "1672ec9a8c825a073d9d97834436796d55614996f031a659d3d15d7b0ca08dac"
+   },
+   "sh/p5-estimate.py": {
+    "r36": "18bb5a0c70169a4334eae6701c456b5b090438f88a4aa57877e367c4478221d1",
+    "r37": "427302d74ec9f49012c187498f118c11c0001964d247948a1f67613fecff1c30"
+   },
+   "sh/p5-recheck.py": {
+    "r36": "b15fa4efd2b7c301b1c83d5f66f7980802e8cfcdca0bb2fae54bd53c84e13aa6",
+    "r37": "8b1a7755a10e78a77c5256d31a751ee5324d6ca295ff46247478272af9da4a7c"
+   },
+   "sh/p5-uma-stat.sh": {
+    "r36": "884ce1d4f70db59d88a5d636629da1583ec176a40b4d54341415d3014865968e",
+    "r37": "55e4dbd74fb335ae4f336c20ac9d5038c016af17b5223c537fc1b6d2fa21747e"
+   },
+   "sh/p6-admission.py": {
+    "r36": "f940f05b7be602c385cec1346756158721db848351396443ce625ee73b685af0",
+    "r37": "ace24c52376db47e0c5deff760ca6f805b6b8056daabcbe6d970bc20930c0b77"
+   },
+   "sh/p9-observe.py": {
+    "r36": "d415e790d20695df5c125dc7c5789f867697ed43294932a6f6e6f461de9fa626",
+    "r37": "91e6cb459b95776ad52b0e9a2add4249fe70babdc9b6385a3bb032791ea76868"
+   },
+   "sh/p9-ready.py": {
+    "r36": "4647f694429f806c52c589e99cf5058c1881dc3dd550d40c284a6e90fdbb6373",
+    "r37": "478af533cbbbfad6bd88fcd87a86d3bc597569433466fb0c44b6f0c8d24bea50"
+   },
+   "sh/p9-timing.py": {
+    "r36": "c896942c824e4ed54836f0620a99e560353230b4ba7b9be9402a847aa53dad9a",
+    "r37": "bbd3fd75964937fe48462d2f13f6ba2a236d3acb47a49f029fb47b7fb15b87e7"
+   },
+   "sh/recalls.py": {
+    "r36": "d2776e67a73aaacf509cc14a7461b16d63ba523587a0db7a38603a7eb20e7917",
+    "r37": "4d6673063ec965ae29bfda40c2b1965f7e30183a8097a5a42c5731815e9e5144"
+   },
+   "stage/f3-stage.tar": {
+    "r36": "10a2d6418b2b748d41aa8494b38afcce8c457568bdfb73ca71cd3ce2d560b9d9",
+    "r37": "073fc7bf3d9dd359a0b51b863217e8ef7a77e826dc03fad255273d6a652b3ccd"
+   },
+   "stage/rocky-stage.tar": {
+    "r36": "7b7dcfff5d692c93b6f4ffe2af9c95f9a30b136d2f1025dfb9837d00073b229b",
+    "r37": "915c195f5bf5d131dcadf5173c0e37f7a1e250c512b2771a29d80cfe23caaa2f"
+   }
+  },
+  "pin_commit": {
+   "content": "main after the t25 and xy4 merges; against 2eb1b46d the tools/ diff is t25's alone (guard-budget.py, p10-dryrun.py, their tests and the dry run's testdata stub); xy4 adds Go under internal/normalnode, internal/daemoncli and internal/replication (off by default), which hfs-runtime-prep and the signer would link (go list -deps), so they are not rebuilt: the r35 fill's 1a3236fd builds are reused",
+   "r36": "2eb1b46d",
+   "r37": "fe4079d5d58b1f1fabda737a99c9555a11ef663a"
+  },
+  "reused_byte_for_byte": {
+   "bin/hfs-retained9p-operator": "5c76e8d286da414d3602edbe12d713396c40173f7d8ebc4bd62133554acb4e9a",
+   "bin/hfs-runtime-prep": "2198bcaae9777e3b9083f297472c539a234a0f50a7f4234aced43e974b76bee3",
+   "init-helper/homelabfs": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80",
+   "spec/zq3-r37-spec.json": "6890d13186aaebfb0591b0608042160894639f55d254a897710b181a6b9bf28d"
+  },
+  "run_id": "zq3-r36 -> zq3-r37: staging /var/tmp/hfs-validation-xz3/zq3-r37, guard root /var/tmp/hfs-20261215-zq3r37-fdq, Rocky /root/hfs-zq3-zq3-r37-* and /var/tmp/hfs-zq3-zq3-r37; zq3-r35's and zq3-r36's staged files stay on f3 and Rocky as evidence and are never touched",
+  "tools_against_r36_pin": {
+   "guard-budget.py": {
+    "r36": "5585c268abf896505449565dc4b8372cbc099bde305d7216ebac709b1a744fc8",
+    "r37": "9c53b72d0f52e38d6ac5123ed101267981ed48db4b3fb0666a18e249882eb2f5"
+   },
+   "p10-dryrun.py": {
+    "r36": "49b2f902228a33a8b0d00ea440e3ed6437afae8b553a14680d76a4bfd7087a24",
+    "r37": "982962b13df67791593985f2e979e9c0b7a146431f1a03ac38d38bf555eb9bd8"
+   },
+   "retained9p/controller.py": {
+    "r36": "b851b32601c2b8a6bfae3c36c3a6e65f3459b1890bcdedeb89ddf99f7d0abbc6",
+    "r37": "b851b32601c2b8a6bfae3c36c3a6e65f3459b1890bcdedeb89ddf99f7d0abbc6"
+   },
+   "retained9p/guest.py": {
+    "r36": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+    "r37": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d"
+   },
+   "retained9p/host_snapshot.py": {
+    "r36": "1fe47ca7015de5b1a352c5b012a664c7254de7ea65cfb4eb9b622e21d11a13fd",
+    "r37": "1fe47ca7015de5b1a352c5b012a664c7254de7ea65cfb4eb9b622e21d11a13fd"
+   },
+   "retained9p/pod_fixture.py": {
+    "r36": "682cdfcbe20983dba1c32f5bfcbf7d47d4acd8ce5e1a27292021665a87f3b92e",
+    "r37": "682cdfcbe20983dba1c32f5bfcbf7d47d4acd8ce5e1a27292021665a87f3b92e"
+   },
+   "retained9p/rehearsal.py": {
+    "r36": "9760b7ce49a14e576d7b4d578840500a3dd4390dd9ec509ac47101e71fa157b2",
+    "r37": "9760b7ce49a14e576d7b4d578840500a3dd4390dd9ec509ac47101e71fa157b2"
+   },
+   "retained9p/rocky_kernel.py": {
+    "r36": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
+    "r37": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3"
+   }
+  },
+  "unchanged_against_r36_fill": [],
+  "why": "zq3-r36 (2026-12-15) ran the matrix except T7 and T5: T1-T4, T6, T8 and T11 passed, T9 was classified as expected (with R36-2's errno 71 / EACCES and armed_domain_blocked false) and T10 FENCED as expected; gbudget T7 stopped 35 s past its latest start, so T7 never ran (R36-1). t25 (fe4079d5) adds the T7-early order (T7early, T6late) to guard-budget.py and p10-dryrun.py; this fill runs T1-T4, T7, T6, T9, T10, T11, T8"
+ },
+ "rehearsal_025": {
+  "f1_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",
+  "legs": {
+   "p1-rehearsal": "Phase 1 block 1, after the p1-vms pass and before memgate (keeps p1ok's 900 s memory-pass age for Phase 1a; Run-sheet-passes.md says 'last block of Phase 1')",
+   "p3-rehearsal-hold": "Phase 3 block 4 (320 s through rocky)",
+   "p3-rehearsal-lock": "Phase 3 block 2, after the pod build",
+   "p3-rehearsal-pod": "Phase 3 block 3 (pod preflight; the SELinux query is evidence only)",
+   "p3-rehearsal-snapshot": "Phase 3 block 5 (f3 host_snapshot.py --label rehearsal)",
+   "p4-rehearsal": "Phase 4 block 6, right after the observer enrol line (phase probe)"
+  },
+  "pod_template_sha256": "d313d256979687d4b4b1590b1378b2b85e84b23bfaaac8305e5decf2493019ef",
+  "rehearsal_of_2026_12_14": "docs/lab/results/20261214-zq3-rehearsal/README.md: dispatch, T8-form lock and hold PASS; pod preflight, host snapshot and phase probe SKIPPED (they need a fill's staging); this sheet runs all six",
+  "select_needs_all": "session.sh's p5ok select) pneed list carries the six passes, so a failed or missing leg stops select and stop-rocky",
+  "sha256": "9760b7ce49a14e576d7b4d578840500a3dd4390dd9ec509ac47101e71fa157b2",
+  "template_sha256": "ab181279aeeb6cbde2a93ee76f7349684388aaef6bfbd86ec14a4a4c016e253f",
+  "tool": "tools/lab/retained9p/rehearsal.py"
+ },
+ "release_evidence_225": {
+  "batch_probe_sha256": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+  "controller_py_sha256": "b851b32601c2b8a6bfae3c36c3a6e65f3459b1890bcdedeb89ddf99f7d0abbc6",
+  "finding": "R34-1 (docs/lab/R34-1-release-eagain.md): T2's release failed with EAGAIN at the payload stat; candidates 1 (RETIRED_ID/local -EAGAIN on lease acquisition), 2 (earmarked allocation fence) and 3 (a host CALL/TERMINAL WouldBlock, incl. the Reserve hold); none proven",
+  "guest_py_sha256": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+  "known_gap_pm1": "PM-1's rate-limited guest kernel line on every silent -EAGAIN exit is NOT in r35, r36 or r37 (same kernel) (it needs a guest kernel patch and a rebuild); without it candidates 1 and 2 cannot be told apart",
+  "per_release": [
+   "(a) a clock sample right before and right after the release dispatch: workstation, guest (date +%s.%N, /proc/uptime) and f3 (python3.12 time.time_ns) readings, each bracketed by workstation readings (wall_ns is guest CLOCK_REALTIME, Holds.LastMs is f3's Unix ms)",
+   "(b) an OBSERVE immediately before (obs $RT obs-CASE-pre-release) and after (the direct form, nextseq + obsfile obs-CASE-post-release, which also works after a failed release) the release, so Holds.Count has a baseline",
+   "(c) the sheet's rule at a release failure: read transport.json last_failure (syscall, role, record_consumed, payload_index, wall_ns) and last_failed_reply, then look in the post-release (failure) OBSERVE's Claims.Recent of m0's provider for the LOOKUP or GETATTR of the failed call: none means a kernel-local exit (PM-1 candidates 1/2), one means candidate 3; Holds present and changed with LastMs at wall_ns confirms the Reserve hold",
+   "(d) a guest dmesg cut bracketing wall_ns: the full guest dmesg with /proc/uptime and date right after the release, cut after the run between the two clock samples",
+   "(e) any release EAGAIN or other failure is a stop and a finding (release-dispatching-uncertain), never retried: guest.py stops at the first errno and the controller raises",
+   "(f) no kretprobe: the test kernel has no KPROBE_EVENTS (CONFIG_KPROBES is not set); the kernel is not changed in this fill"
+  ]
+ },
+ "repo_commit": "fe4079d5d58b1f1fabda737a99c9555a11ef663a",
+ "restore_gate_pu4": {
+  "check": "scratch/step8-sheet37.py: tools/lab/test_sheet_pass_step8.py's tests on this sheet's Phase 11 block 3, and every restore line is gated (6 of 6)",
+  "csh_lint": {
+   "result": "exit 0 on run-sheet.md and session.sh (cu4); Phase 0 block 1 repeats it",
+   "tool_sha256": "f3ef59e377dcfa389b0d70e0064aa8bdefaebaf5b9e392ce333cf0ff25e09878"
+  },
+  "restore_places": "eight places in the run plan are six gated command lines in this sheet (two pairs share a block): Phase 4 block 7, Phase 5 block 1a, Phase 5 block 8 step 5a, Phase 6 block 2, Phase 7 block 2 and Phase 11 block 3",
+  "restore_precheck_3y4_4y4": {
+   "fdescfs_window_py_sha256": "a19bd9ec35edeb5ad8787ce3b2394c1d3770bb030b99bcddc8a1e0be4738325b",
+   "meaning": "restore compares the live mount table with its baseline before it writes its intent file; each refusal that ends with 'nothing dispatched' leaves the one shot unused; the sheet's Phase 11 table says what the operator does"
+  },
+  "rule": "pu4: no Rocky restore (rocky_kernel.py restore) runs without the p11-unmounted pass of the same attempt",
+  "sheet_pass_sha256": "506c67d0bafb2e39dc71b7ce46c2c9d6f4e587efedfd0424540bf7ad9bf515e8",
+  "step8_required_2y4": "the sheet words step 8's native unmount as a required step: the runtime's stop on SIGTERM exits 0 and never unmounts (R30-2)"
+ },
+ "rocky_authorized_keys": {
+  "decision": "Paul's deliberate change (confirmed 2026-12-06 about 18:18Z): the paul@zen key stays",
+  "enrolment_and_restore": "observer_key.py enrol appends its one line to the LIVE file only if it has the pinned hash; remove deletes only that line (restored_pre_run proves the pre-run bytes), so the restore is the live two-key file; no sheet line or helper writes a copy, backup or pinned version of the key file",
+  "expectations": "Phase 1 (p1-rocky reading), Phase 4 step 5 (enrol --expect-sha256), Phase 5x step 6 and Phase 12 expect the two-key hash",
+  "facts": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/facts/rocky-akeys-20261215T103415Z.txt",
+   "sha256": "fffaf5aa3f39e2466d71bbce53cfc08d2987aa14a0a0b073fe1634ea0b75dc88"
+  },
+  "file": "/root/.ssh/authorized_keys on Rocky",
+  "finding": "R29-3 (docs/lab/results/20261206-zq3-r29/README.md): zq3-r29's attempt 3 stopped on the then-new second key; fill4 re-pinned the file and attempt 4 ran with it",
+  "never": "the one-key file e08542dc (567 bytes) of zq3-r28 and earlier",
+  "pin": {
+   "bytes": 657,
+   "keys": [
+    "RSA 3072 SHA256:rzvwz15PkOvKZWtqfwMuwoug+zNTSILwFnXpejrn/Zk paul@computer",
+    "ED25519 SHA256:evvSnhS/e5lA7daVrkK0fD1QbnBR3GwrLKiena0iwVc paul@zen"
+   ],
+   "mtime_utc": "2026-12-14 06:54:34Z (zq3-r34's Phase 11 removed its observer line and left the pre-run bytes, restored_pre_run true; the hash is the one zq3-r29 to zq3-r34 pinned; only the mtime moved, 2026-12-13 20:03:58Z at the r34 fill)",
+   "sha256": "48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7"
+  },
+  "rocky_backups": "authorized_keys.bak-zen-20261206 (567 B) and authorized_keys.bak-zen2-20261206 (1129 B) are Paul's; the run never reads or touches them",
+  "source": "this fill's own read-only reading at 20261215T103415Z (sizes, hash and public fingerprints only)"
+ },
+ "rocky_kernel_plan": {
+  "default_rule": "install adds a non-default BLS entry (never --make-default); select sets only the one-shot next_entry; the Phase 8 boot consumes it; Phase 12 boots the stock default 741.35.1 and checks it; U2 removes the test kernel",
+  "files_vs_r34_plan": "equal (the kernel is reused byte for byte); only manifest_sha256 (the r35 package), run_id and, since the 2026-12-15 refresh, stock_default_kernel (741.34.1 -> 741.35.1, dnf #80) differ",
+  "kernel_build_id": "feefd6ba43170c214290cd563bbc877e7b45edf3",
+  "manifest_sha256": "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+  "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/kernel/rocky-kernel-plan.json",
+  "plan_sha256": "00d2c0b7150abbbeaae1909f9a834a22293979c03effdca679121a5227a900f6",
+  "release": "6.1.190-hfs-xz3",
+  "script_sha256": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
+  "stage": "/root/hfs-zq3-zq3-r37-kernel-stage",
+  "state": "/root/hfs-zq3-zq3-r37-kernel-state",
+  "stock_default_kernel": "/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64",
+  "superseded_negative": "plan for the r32 rebuild 349e7ec8 refused (rc 2): superseded xz3 candidate manifest; use the r35 rebuild (9d4d5af8)"
+ },
+ "run_day_refresh": {
+  "always_different_on_a_later_day": "the upgrade stamp (the run day's local date; Phase 1 requires today's stamp)",
+  "if_dnf_newest_is_not_80": {
+   "new_stock_kernel": "an N1 kernel split: stop; under Paul's standing approval of 2026-12-13 the orchestrator may reboot Rocky cleanly onto the new stock kernel, and then a new fill (kernel plan, argv record, session.sh) and its review",
+   "no_fact_change_otherwise": "refill sh/n1-gate.py's FACTS_TOP, then its hpin line in session.sh (make-session37.py), then session.sh's pin in the sheet's Phase 0 list and in this file (with the #80 texts here), then rerun fill-helper-pins.py check and requests, p10-dryrun.py and the gate tests: a reviewed update, no new candidate",
+   "podman_crun_conmon_or_seccomp_changed": "also pod/pod-request.TEMPLATE.json (derive-templates.py from fresh facts), then fill-helper-pins.py refresh (p10-requests.py pins that template), hpin, the 025 pod leg's POD_TEMPLATE_SHA256, this file",
+   "python3.9_changed": "also the Phase 1, 3 and 4 expectations and observer.interpreter_sha256; the pod rootfs digest is then not the predicted one"
+  },
+  "if_f3_rebooted": "the boot time changes and both modules are gone: sh/p5-recheck.py and sh/p1-f3.sh's expectations, D1 and Phase 1a: a new fill revision and review",
+  "if_rocky_rebooted": "PID, start time, boot ID and the UEFI vars hash change: the argv record, session.sh (NG, RPID, RLSTART), sh/p5-recheck.py, sh/p5-estimate.py and sh/p0b-swap.py are refilled: a new fill revision and review",
+  "never": "no fact is edited inside the window; any difference stops before Rocky is stopped",
+  "quick_comparison": "the README's Run-day refresh, step 3: one read-only f3 batch and one Rocky batch with the pinned keys, compared field by field with the facts here",
+  "read_again_by_the_sheet": [
+   "Phase 0 block 2: every fact of the header's run-day order",
+   "Phase 1: phase1 (dnf_unchanged), the python3.9 and pod runtime hashes, Rocky's PID, start time and kernel",
+   "Phase 5: the N1 gate, the rechecks"
+  ],
+  "why": "these facts are of 20261215T103415Z; Rocky's dnf-automatic runs every night at 22:55 UTC. A run on 2026-12-15 with Phase 5 by 21:25 UTC has no nightly run between the facts and the run; a later run day reads every fact again (the README's Run-day refresh: a quick comparison, then a small reviewed update if dnf #81 or later changed something)"
+ },
+ "run_id": "zq3-r37",
+ "run_inputs": {
+  "guest_lock_probe_sha256": "5c594ab9052b5eea44a904bfade3507dd43cae879eed4f164d585964d355f42b",
+  "lock_probe_budgets": "case_seconds 150, overall_seconds 240 (be4)",
+  "lock_probe_m0_template_sha256": "ad5eb601bd04acdab5212d19d0a8bbcd3c11cc2ab78559dedaae381e93da2765",
+  "lock_probe_m1_T8_template_sha256": "c7646439f74f283bdfabf9ae37279473148096a79a8b66fa125bfd569df52f27"
+ },
+ "run_scope": {
+  "controller_cases": [
+   "credentials",
+   "sync",
+   "metadata",
+   "namespace"
+  ],
+  "decisions_kept": {
+   "go_condition_3": "the memory rule: a Phase 5 re-estimate short of the bar stops nothing after either Phase 0b path (cycle or skip); Phase 6 is the hard gate",
+   "helper_refusal_rule": "the rule 'A pinned helper refuses inside the window' with its per-step table (docs/lab/Run-sheet-passes.md, 0y4), as confirmed for zq3-r31, zq3-r33 and zq3-r34",
+   "live_family_mode": "LiveFamilies 92: the watcher refuses to sign an enrollment without it, so the run stops rather than run legacy",
+   "review": "a fresh reviewer reviews this fill before the run",
+   "t7_yields_to_t9": "725 and t25 (merged): T7 starts only while gbudget T7early (charged with T9 and the 71 s gap) says GO; T6 only after t7_pass exactly True or a T7 that never started, and only while gbudget T6late says GO; otherwise each is unrun and T9 follows; the guard stays 3600 s"
+  },
+  "deferred": {
+   "T5": "mapped-pressure: not re-planned or sized (the batch template's deferred entry); it runs zero times in this run"
+  },
+  "family_mode": "LIVE: the committed zq3 spec signs Views.LiveFamilies 92 (tx4); see live_families_tx4",
+  "go": "Paul's standing approval of 2026-12-13 (AGENTS.md: no per-run GO; the run needs a reviewed fill). The answers Paul gave for zq3-r31, zq3-r33 and zq3-r34 (zq3-r35 to zq3-r37 asked nothing new) stand and are not reopened: the helper-refusal rule, GO condition 3 (the memory rule on both Phase 0b paths, Phase 6 the hard gate) and live family mode",
+  "observation_points_no_gate": "live family counts and sweeps, Exited markers, probe_retries and last_probe_retry, the GUEST_PROBE classes, 1y4 (tick verdict, clock lines), R31-4's LSM line, 225's OBSERVE Holds and the release evidence lines are captured where the sheet says; none is a new gate",
+  "purpose": "move the zq3 high-water mark (T1-T4, T6, T8-T11, zq3-r36) by running T7 to a result: the full matrix in t25's T7-early order T1-T4, T7, T6, T9, T10, T11 and T8 on the candidate zq3-r36 ran (225's Reserve holds in OBSERVE, 825's probe keepalive), with release evidence around every release (R34-1 is not fixed; its cause is unproven) and the post-T4 lines dry-run at the fill and in Phase 0 (625)",
+  "resume_z15_and_delta_review_125": "not taken (run plan R36-1): r37 starts at T1. The candidate and the retained9p tools equal r36's; the order, guard-budget.py, p10-dryrun.py, the run ID, the volume and the sheet moved, so a fresh reviewer reviews the fill",
+  "sheet_order": [
+   "T1",
+   "T2",
+   "T3",
+   "T4",
+   "T7",
+   "T6",
+   "T9",
+   "T10",
+   "T11",
+   "T8"
+  ]
+ },
+ "runtime_guard": {
+  "argv": [
+   "/usr/local/bin/doas",
+   "-n",
+   "/usr/local/bin/python3.12",
+   "-I",
+   "-B",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/runtime-guard.py",
+   "--run-dir",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/guard",
+   "--runtime-sha256",
+   "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517",
+   "--vm-name",
+   "hfs-zq3-r37",
+   "--disk-root",
+   "/var/tmp/hfs-validation-xz3/zq3-r37",
+   "--disk-root",
+   "/var/tmp/hfs-fdescfs-windows/zq3-r37",
+   "--skip-path",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/runtime/mnt",
+   "--",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime",
+   "--config",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/runtime/runtime-config.json",
+   "--disposable-validation"
+  ],
+  "check": "equal to bootstrap.py SshRemote.guard_argv() for the filled plan (shell and argv); ends with --disposable-validation; passes runtime-guard.py parse_args + check_command; --runtime-sha256 is the package daemon dd18f811",
+  "limits": "runtime-guard.py defaults = plan ceilings (bootstrap.py passes no limit options): max_seconds 3600, runtime_rss_bytes 4 GiB+256 MiB, exporter_rss_bytes 6 GiB+512 MiB, disk_bytes 4 GiB, free_disk_bytes 8 GiB, memory_floor_bytes 512 MiB, swap_limit_bytes 0, on-breach stop-runtime, stop-grace 30 s, observe-after-stop 300 s, interval 1 s",
+  "script_sha256": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
+  "sha256": "15e665e2cbeec3805f0fd8121cc30f5c6a79486e85c083f62f5fbd441e463254"
+ },
+ "runtime_prep_bundle": {
+  "dir": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bundle",
+  "exporter_args_sha256": "b44eb7125134d85b7e5e8a4612ed3d879d998c17275d51b00752fcbca9369215",
+  "exporter_sha256": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e",
+  "format_check": "generation.json, volume-init.json and request-template.json have zq3-r34's key structure; runtime-config.json differs from zq3-r34's in its session-UUID map keys and values only; generation.json Source is the pin commit 1a3236fd",
+  "generated_utc": "2026-12-15T10:35:14Z",
+  "generation_json_sha256": "f4b9b5ccfeb5e5d7f443aceb77373609891e065529dd21bc9f549ff3ccaa3487",
+  "guest_budget": {
+   "control_bytes": 536870912,
+   "cookies": 64,
+   "ordinary_bytes": 536870912,
+   "received": 256,
+   "reservations": 1024
+  },
+  "operator_key_path_recorded_never_read": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/operator/operator-signing-key",
+  "private_key_files": "keys/{host,guest}-{0,1}.key and runtime-config.json host receipt keys stay in the private fill dir and on f3 only; never committed (their hashes are not published)",
+  "request_template_sha256": "05eb6a074b30e5d66e72d15a68818c454d071615996a2a7adac496a26c37e8a7",
+  "runtime_config_sha256": "0b781e9e8e2e9064f3974eeec3d62bdb8a7832a58e3a17f4c85f11abe99db5a2",
+  "sessions": [
+   {
+    "guest_public_key": "230f27d8a8cef5a1a02e9600b29f1de181e17b3f7653a4b39bb20d13d9f7daab",
+    "host_public_key": "8453685ea59b3d6df3977a1350e3fee4d61ce4a91ce465cd0eb4c2f7520472ef",
+    "pci": "0:7:0",
+    "session": "a25163de-e191-4750-a17f-2d9c4d07e470",
+    "tag": "hfs0"
+   },
+   {
+    "guest_public_key": "9c293f1eb80c492ff6eb84bcaef1d81d3249f2a5b25b334ef11f968eb53727f3",
+    "host_public_key": "16b105daf36a99a99607cb432b1952fd926d34659bc37643a47e7d90cd52f181",
+    "pci": "0:8:0",
+    "session": "a0a4c958-e49e-49da-8278-c45707e460f1",
+    "tag": "hfs1"
+   }
+  ],
+  "source": "1a3236fd5e61fe43852afee853970fd95ae507fc",
+  "spec_differs_from_testdata_only_in": "run ID zq3-r1 -> zq3-r37 in RunID, paths, nmdm and VM name; OperatorKey path (make-spec.py); it equals zq3-r34's spec renamed (r34 -> r35 in the run ID and fill path); tx4's Views.LiveFamilies 92 (live family mode, see live_families_tx4)",
+  "spec_sha256": "6890d13186aaebfb0591b0608042160894639f55d254a897710b181a6b9bf28d",
+  "views_control_tickets": 24,
+  "views_live_families": 92,
+  "vm_uuid": "e10b6225-44d0-11f1-882a-e8ff1ed7f3d7",
+  "volume_id": "d0025573-316f-44a7-b21c-cd79929c69e2",
+  "volume_init_sha256": "0a38c1d7da7b02c873f7f952844d1416460df5be752c1f7d46e7791ccbf15034"
+ },
+ "selinux_525": {
+  "facts": "the rehearsal of 2026-12-14 (08:41Z, read-only on stock Rocky): genfscon 9p labels nfs_t; container_t may use nfs_t files and directories only through the virt_use_nfs boolean, which was on",
+  "phase3": "the 025 SELinux query (pod_fixture.py selinux) is evidence only",
+  "phase9": "Phase 9 block 1 lists ls -Zd $G/m0 and reads getsebool virt_use_nfs (read-only); 'virt_use_nfs --> on' is required, off stops before T1 (Phase 11, guard-SIGTERM branch); nothing is set or relabelled"
+ },
+ "staged_files": {
+  "f3": {
+   "/var/tmp/hfs-20261215-zq3r37-fdq/native-test-guard.py": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
+   "/var/tmp/hfs-20261215-zq3r37-fdq/runner_process.py": "91310cb7aac7c58e7a16271e69cd88c0443fa3be84d7843b2dd2b9a577ca4c10",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/argv.py": "361999e41906e72421aa1f311e2295769bab9d2897bda794cb9d017a424d992e",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/bhyve": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/controlledruntime.test": "9f9d5160081996afdb8fd962330c211edb1f008a10c407e3e8f87faf95dbb175",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/fdescfs-namespace": "94546d77b89d5054e901459d2b1932751da3080abf4acfc7cb6645e55cf26cf0",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/fdescfs-window.py": "a19bd9ec35edeb5ad8787ce3b2394c1d3770bb030b99bcddc8a1e0be4738325b",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/hfs-controlled-runtime": "dd18f811d7bf1ab280588a4ec6497788e7e18ff0772f7d26a8eb0bea83770517",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/homelabfs": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/host.py": "738e1ca55a460bf6dfb596a3e60c90a5ceef3ec4d4f5c908f94ceb3ca8a929ec",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/host_snapshot.py": "1fe47ca7015de5b1a352c5b012a664c7254de7ea65cfb4eb9b622e21d11a13fd",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/runtime-guard.py": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/bin/runtime-volume-init.py": "7fad74a11499de5ecb69b2a43dffcb6ff3b4cbad4dba3b7990410671483eb554",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/observer/rocky-known_hosts": "d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/records/bhyve-argv.json": "e76f9989ae566e2c2fc5fb2e9464659ff90898d2eb434ed69dc1058429047818",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/records/volume-init.json": "0a38c1d7da7b02c873f7f952844d1416460df5be752c1f7d46e7791ccbf15034",
+   "/var/tmp/hfs-validation-xz3/zq3-r37/runtime/runtime-config.json": "0b781e9e8e2e9064f3974eeec3d62bdb8a7832a58e3a17f4c85f11abe99db5a2"
+  },
+  "f3_tar_recipe": "tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=2026-12-15T00:00:00Z --format=gnu -C /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/stage/f3 -cf /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/stage/f3-stage.tar hfs-20261215-zq3r37-fdq hfs-validation-xz3/zq3-r37",
+  "f3_tar_sha256": "073fc7bf3d9dd359a0b51b863217e8ef7a77e826dc03fad255273d6a652b3ccd",
+  "rocky": {
+   "/root/hfs-zq3-zq3-r37-incoming/installed.py": "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8",
+   "/root/hfs-zq3-zq3-r37-incoming/observer.py": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/System.map": "0a848d3733293de9a7891b7130484b7fe17070539f7d76f785d2b99b7de90f6d",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/bzImage": "c95c5de8c4eaad627ac8811c22bb2c35fdaf1b7de38b462638fb5f0c3f00aa15",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/config": "1a4d2db111827e261349060b23a5e763da6f2bcf0d2b904898c2a16f50f4efb5",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules.builtin": "1f33442939e7faf978dc707cb69f99015328b39b3125cea6d6de25715f8bebf1",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules.builtin.modinfo": "c53973bb5c4498e6fc6e61d0143353782a5628374b2b00624f422ed6f2236cf2",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules.order": "f820618416411197b17fe7795d067e9687d905c487bffb207589bec3c173019a",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules/drivers/net/net_failover.ko": "2ecbd9049403f1ff1b29f7bdaf854cb9290d1b974ca810fd98f2f0f01765d211",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules/drivers/net/virtio_net.ko": "bacf6f3c362af9cc4056901b3225c1ef93fb5aadb989e94221b9bebf5914306b",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules/drivers/thermal/intel/x86_pkg_temp_thermal.ko": "d1d0208c1dc095639c6a43977abba2a1ee3cc43c6017409fd8024dd7264caea5",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules/fs/efivarfs/efivarfs.ko": "92adf2bed920c1b44d50520a97e2966b70929a3570611f7d8a15ae024074cee0",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/linux/modules/net/core/failover.ko": "88babeea201107d2be9b3696bb24a2b92c3c46d1ac16636ad6e7126be8323e6f",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/rocky-kernel-plan.json": "00d2c0b7150abbbeaae1909f9a834a22293979c03effdca679121a5227a900f6",
+   "/root/hfs-zq3-zq3-r37-kernel-stage/rocky_kernel.py": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
+   "/root/hfs-zq3-zq3-r37-pod/pod_fixture.py": "682cdfcbe20983dba1c32f5bfcbf7d47d4acd8ce5e1a27292021665a87f3b92e",
+   "/root/hfs-zq3-zq3-r37-pod/pod_workload.py": "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0",
+   "/root/hfs-zq3-zq3-r37-tools/guest-lock-probe.py": "5c594ab9052b5eea44a904bfade3507dd43cae879eed4f164d585964d355f42b"
+  },
+  "rocky_tar_recipe": "tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=2026-12-15T00:00:00Z --format=gnu -C /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/stage/rocky -cf /home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/stage/rocky-stage.tar hfs-zq3-zq3-r37-incoming hfs-zq3-zq3-r37-kernel-stage hfs-zq3-zq3-r37-pod hfs-zq3-zq3-r37-tools",
+  "rocky_tar_sha256": "915c195f5bf5d131dcadf5173c0e37f7a1e250c512b2771a29d80cfe23caaa2f",
+  "verification": "both tarballs extracted locally: all 35 files matched; the f3 tarball holds only 0/0 entries (modes 0700/0500/0400) and no parent entry; a second tar run gave the same hashes; the extract was deleted (it held the runtime config)"
+ },
+ "t10_rule_925": {
+  "classification": "a non-zero count is the expected PM-7 outcome only if guest dmesg holds that line (t10-view-wait.txt); otherwise it is a finding",
+  "m0_session": "a25163de-e191-4750-a17f-2d9c4d07e470",
+  "pm7_signature": "9p-hfs: session a25163de-e191-4750-a17f-2d9c4d07e470 view control worker stopped ... at VIEW_WAIT",
+  "t10_rule": "correlate.py command --operation restart refuses unless Leases and Reservations are 0: then T10 and T11 are unrun, the refused counts and t10-post-quiesce.json are kept, T8 runs if its request exists, then Phase 11 (guard-SIGTERM branch)",
+  "t9": "the post-CALL OBSERVE's view-controller Leases, Reservations, Tickets, Recall and Matches and m0's provider Claims (Open, Pending, Holds) are recorded (t9-post-call-counts.json)"
+ },
+ "tick_rate_fv4": {
+  "budget": "each guest line about 32 s of the guard's 3600 s: Phase 9 215 s (was 180), T4 1101 s (was 1066); see guard_budget",
+  "clock_lines_1y4": "the workstation's date +%s.%N right before each guest line, into tick-wall-before-t1.txt and tick-wall-after-t5.txt (local, set -C); after the run the guest's t0_ns difference must match the workstation's within a few seconds",
+  "expected_1y4": "verdict ok on all three (ratio 0.98 to 1.02), the kernel line with TICK_ONESHOT=y, HZ_PERIODIC=n, NO_HZ_IDLE=y, HIGH_RES_TIMERS=y and HZ=250, every tick device mode=1 with hrtimer_interrupt; zq3-r31 measured 1.0000, 1.0001 and 1.0000 on this kernel (zq3-r30: 0.8490, 0.9484 and 0.6776 on the periodic tick). Kept although they reached 0.98 (Run-sheet-passes.md lets a fill drop them): a second run on the same kernel confirms the fix",
+  "gate": "none: advisory; a slow verdict is a finding (R-numbered), not a stop; a failed line is recorded and the run goes on",
+  "lines": [
+   "end of Phase 9 (idle guest): tick-rate-before-t1.txt",
+   "after T4's release (or once in Phase 11 if the matrix stopped earlier): tick-rate-after-t5.txt (the doc's file name; T5 is deferred)",
+   "Phase 11, local join of the two: tick-rate-t1-t5.txt"
+  ],
+  "tool": "tools/lab/guest-tick-rate.sh (in the tools snapshot; piped over ssh, nothing is staged on Rocky)",
+  "tool_sha256": "eba8b9d8cf15643fa68a39f279013edd963778eb79b8689bccf03dbd58150f88"
+ },
+ "version": "homelabfs-zq3-filled-plan-pins/1",
+ "volume_lv4": {
+  "guarantee": [
+   "the bundle was generated anew for this fill (new volume ID and session IDs; checked here against zq3-r31's, the zq3-r32 fill's, zq3-r33's, zq3-r34's, zq3-r35's and zq3-r36's generation.json)",
+   "Phase 2's p2-absent pass: the staging prefix /var/tmp/hfs-validation-xz3/zq3-r37 does not exist before the extraction",
+   "Phase 7's p7-volume pass: volume init reports exactly `initialised` there, and the launch needs that pass"
+  ],
+  "rule": "lv4: SourceBytes is a budget for the volume's lifetime (removed files and receipts stay charged), so a run never reuses a volume, and T5 runs at most once per volume",
+  "t5_runs": 0,
+  "volume_id": "d0025573-316f-44a7-b21c-cd79929c69e2",
+  "volume_ids_not_reused": {
+   "zq3-r31": "6b2e977a-33d6-4f99-8626-9f3644527cbe",
+   "zq3-r32 fill": "4f9674c9-a2ca-49fe-a56c-86f7b256f370",
+   "zq3-r33": "cb8d6709-fb24-46b9-900d-6ae6ae65cd97",
+   "zq3-r34": "42e7228e-6f10-49ba-8aca-5f883351817c",
+   "zq3-r35": "ab9bfced-a557-4bc0-a853-223726f44923",
+   "zq3-r36": "de75b388-5a52-4de8-83e0-2c4449f4322b"
+  }
+ },
+ "workstation_tools": {
+  "built_from": "1a3236fd (the r35 fill's pin commit) with go1.27.4-X:nodwarf5 (-trimpath, CGO_ENABLED=1, VCS-stamped: go version -m shows vcs.revision 1a3236fd, vcs.modified=false); reused byte for byte by the r36 and r37 fills, not rebuilt from fe4079d5 (the r36 pins said 'the pin commit 2eb1b46d'; the binaries' own stamp says 1a3236fd)",
+  "fill_helper_pins_sha256": "3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663",
+  "guard_budget_tool_sha256": "9c53b72d0f52e38d6ac5123ed101267981ed48db4b3fb0666a18e249882eb2f5",
+  "hfs-retained9p-operator": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bin/hfs-retained9p-operator",
+   "sha256": "5c76e8d286da414d3602edbe12d713396c40173f7d8ebc4bd62133554acb4e9a"
+  },
+  "hfs-runtime-prep": {
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/bin/hfs-runtime-prep",
+   "sha256": "2198bcaae9777e3b9083f297472c539a234a0f50a7f4234aced43e974b76bee3"
+  },
+  "init_helper": {
+   "reproduced": true,
+   "sha256": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80",
+   "source": "e0cca0c"
+  },
+  "lab_tools": {
+   "argv.py": "361999e41906e72421aa1f311e2295769bab9d2897bda794cb9d017a424d992e",
+   "bootstrap.py": "b871412040a080ab231ea031cfe522818e574dd7c4f1058041059c086252b9cf",
+   "bootstrap_remote.py": "5155ff0883996c909a9afa16fbbc5f398f23d211f6c3d121ccf3083a803b0246",
+   "check-lock-report.py": "0631472e5c1ba46f74a2d20616c508807e74471ced5bda7404be289be8252c22",
+   "check-retained9p.sh": "bd1d6346f64f8bb0f5cc8aff6c3bce692da98732a027bc448b39e780e4b336f2",
+   "controller.py": "b851b32601c2b8a6bfae3c36c3a6e65f3459b1890bcdedeb89ddf99f7d0abbc6",
+   "correlate.py": "665ce56bb9448b32f600a571814c6f677262ee41f664337c151c3c1084296a55",
+   "fdescfs-window-plan.py": "56ef5bb4aaf845ef1d975cc6598ac0b186e70f9539e1d0300bd8c7253fe98c54",
+   "fdescfs-window.py": "a19bd9ec35edeb5ad8787ce3b2394c1d3770bb030b99bcddc8a1e0be4738325b",
+   "fill_plan.py": "162b2ff81b351fc57f7d75b839b7d8a3f53e27d2b69f3fa1f4646612a8aff59e",
+   "guard-budget.py": "9c53b72d0f52e38d6ac5123ed101267981ed48db4b3fb0666a18e249882eb2f5",
+   "guest-lock-probe.py": "5c594ab9052b5eea44a904bfade3507dd43cae879eed4f164d585964d355f42b",
+   "guest.py": "adb0ec3dceb24819b0e41b252af275c18e01e67d77e1ff19a2d2f055b6d51e7d",
+   "host.py": "738e1ca55a460bf6dfb596a3e60c90a5ceef3ec4d4f5c908f94ceb3ca8a929ec",
+   "host_snapshot.py": "1fe47ca7015de5b1a352c5b012a664c7254de7ea65cfb4eb9b622e21d11a13fd",
+   "native-test-guard.py": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
+   "observer.py": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
+   "observer_key.py": "b941600da205e52dc18ee441861fc4bfb8747d65867d739e79224504f68ed720",
+   "p10-dryrun.py": "982962b13df67791593985f2e979e9c0b7a146431f1a03ac38d38bf555eb9bd8",
+   "pod_fixture.py": "682cdfcbe20983dba1c32f5bfcbf7d47d4acd8ce5e1a27292021665a87f3b92e",
+   "pod_workload.py": "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0",
+   "rehearsal.py": "9760b7ce49a14e576d7b4d578840500a3dd4390dd9ec509ac47101e71fa157b2",
+   "rocky_kernel.py": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
+   "runtime-guard.py": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
+   "vms.sh": "136c8c0b364b7eed99b954bb231456ec3b10e032870260c91c9921eb003de6eb"
+  },
+  "p10_dryrun_sha256": "982962b13df67791593985f2e979e9c0b7a146431f1a03ac38d38bf555eb9bd8",
+  "prep_source_vs_candidate": "git diff 5ecabfd8 1a3236fd changes no .go file, go.mod or go.sum: the prep and signer are built from the daemon's own source; fe4079d5's xy4 Go would be linked by both (go list -deps), so they are not rebuilt",
+  "rehearsal_sha256": "9760b7ce49a14e576d7b4d578840500a3dd4390dd9ec509ac47101e71fa157b2",
+  "rocky_iormesh_check_sha256": "bdf7f0c132a420423829eec16ad0d28b985a5e19ee041b34827292ee4e8d24ac",
+  "sheet_pass_sha256": "506c67d0bafb2e39dc71b7ce46c2c9d6f4e587efedfd0424540bf7ad9bf515e8",
+  "snapshot": "/home/paul/tmp/claude/hfs-xz3-20261215-r37/zq3-r37-fill/snapshot (git archive of the pin commit fe4079d5, main 5ecabfd8 plus the r35 pins: docs internal tools; it holds 625's p10-dryrun.py, 725's guard-budget.py, 025's rehearsal.py, 225's guest.py and controller.py, 425/c25's pod_fixture.py, pu4's sheet-pass.py, cu4's f3-csh-lint.py, fv4's guest-tick-rate.sh, 0y4's fill-helper-pins.py and rocky-iormesh-check.sh and 3y4/4y4's fdescfs-window.py)",
+  "workstation_ssh": {
+   "package": "openssh-clients-10.6p1-1.fc45 (unchanged since zq3-r21)",
+   "path": "/usr/bin/ssh",
+   "sha256": "d4c70b09427314b14b57f62507cb855acd28bb9dd84d835c2a7a606002296694"
+  }
+ }
+}
