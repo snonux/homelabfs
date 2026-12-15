@@ -16,7 +16,7 @@ T7-early order, and xy4).
 
 **zq3-r37 is the zq3-r36 fill refreshed, with T7 run early.** zq3-r36
 (2026-12-15) ran the whole matrix except T7 and T5: T1-T4, T6, T8 and
-T11 passed, T9 was classified as expected and T10 FENCED as expected.
+T11 passed (T11 with the w25 caveat: its EACCES refusals may have been the blocked guest's own, so whether T11's probe reached the host is unproven), T9 was classified as expected and T10 FENCED as expected.
 `gbudget T7` said STOP 35 s past its latest start after a 192 s T6, so
 **T7 never ran** (R36-1). t25 added the T7-early order: **T1-T4, T7, T6,
 T9, T10, T11, T8**, with the gates `gbudget T7early` and `gbudget T6late`

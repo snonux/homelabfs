@@ -422,7 +422,7 @@
   "tool_sha256": "3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663"
  },
  "high_water_mark": {
-  "now": "T1-T4, T6, T8-T11 (zq3-r36, 2026-12-15: T1-T4, T6, T8 and T11 passed, T9 classified as expected, T10 FENCED as expected; T7 never ran, T5 deferred)",
+  "now": "T1-T4, T6, T8-T11 (zq3-r36, 2026-12-15: T1-T4, T6, T8 and T11 passed (T11 with the w25 caveat: its EACCES refusals may have been the blocked guest's own, so whether its probe reached the host is unproven), T9 classified as expected, T10 FENCED as expected; T7 never ran, T5 deferred)",
   "to_move_it": "r37 must run T7 to a result; the other steps again do not move it"
  },
  "iormesh_check": {
@@ -960,7 +960,7 @@
    }
   },
   "unchanged_against_r36_fill": [],
-  "why": "zq3-r36 (2026-12-15) ran the matrix except T7 and T5: T1-T4, T6, T8 and T11 passed, T9 was classified as expected (with R36-2's errno 71 / EACCES and armed_domain_blocked false) and T10 FENCED as expected; gbudget T7 stopped 35 s past its latest start, so T7 never ran (R36-1). t25 (fe4079d5) adds the T7-early order (T7early, T6late) to guard-budget.py and p10-dryrun.py; this fill runs T1-T4, T7, T6, T9, T10, T11, T8"
+  "why": "zq3-r36 (2026-12-15) ran the matrix except T7 and T5: T1-T4, T6, T8 and T11 passed (T11 with the w25 caveat: its EACCES refusals may have been the blocked guest's own, so whether its probe reached the host is unproven), T9 was classified as expected (with R36-2's errno 71 / EACCES and armed_domain_blocked false) and T10 FENCED as expected; gbudget T7 stopped 35 s past its latest start, so T7 never ran (R36-1). t25 (fe4079d5) adds the T7-early order (T7early, T6late) to guard-budget.py and p10-dryrun.py; this fill runs T1-T4, T7, T6, T9, T10, T11, T8"
  },
  "rehearsal_025": {
   "f1_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",

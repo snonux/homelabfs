@@ -42,7 +42,7 @@ with Rocky, never touch the received sink or iormesh, never read release
 tokens or key material, preserve failed resources) bind every line.
 
 **High-water mark: T1-T4, T6, T8-T11** (zq3-r36, 2026-12-15: T1-T4,
-T6, T8 and T11 passed, T9 was classified as expected and T10 FENCED as
+T6, T8 and T11 passed (T11 with the w25 caveat: its EACCES refusals may have been the blocked guest's own, so whether T11's probe reached the host is unproven), T9 was classified as expected and T10 FENCED as
 expected; T7 never ran, T5 is deferred). **To move it, zq3-r37 must run
 T7 to a result** (pass, or a classified T7 finding); passing the other
 steps again does not move it.
@@ -1871,7 +1871,7 @@ stay loaded on f3 until it reboots.
 ## New for zq3-r37
 
 - **Why this fill:** zq3-r36 (2026-12-15) ran the whole matrix except T7
-  and T5: T1-T4, T6, T8 and T11 passed, T9 was classified and T10 FENCED
+  and T5: T1-T4, T6, T8 and T11 passed (T11 with the w25 caveat: its EACCES refusals may have been the blocked guest's own, so whether T11's probe reached the host is unproven), T9 was classified and T10 FENCED
   ([zq3-r36 record](../20261215-zq3-r36/README.md)). **T7 never ran:**
   `gbudget T7` said STOP 35 s past its latest start (+ 1624 s) after a
   192 s T6 (R36-1). The high-water mark is now **T1-T4, T6, T8-T11**.
@@ -2628,7 +2628,7 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py b941600d… check… }   # before every stdin invocation of observer_key.py (new pin: by4 changed observer_key.py; its forced command pins installed.py a9854c20)
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (9d0fa525…), the signer bin/hfs-retained9p-operator (5c76e8d2…, built at 1a3236fd with go1.27.4, reused byte for byte) and the twenty-four `sh/*` helpers (zq3-r31's list; `p4-observer.py` pins the daemon dd18f811, never run on f3 before this run; `guard-budget.py` is t25's committed tool, `9c53b72d…`, with T7early and T6late)… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (9d0fa525…), the signer bin/hfs-retained9p-operator (5c76e8d2…, built at 1a3236fd with go1.27.4, reused byte for byte) and the twenty-four `sh/*` helpers (zq3-r31's list; `p4-observer.py` pins the daemon dd18f811, first run on f3 in zq3-r36; `guard-budget.py` is t25's committed tool, `9c53b72d…`, with T7early and T6late)… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r37-kernel-stage/rocky_kernel.py'
 KP='--plan /root/hfs-zq3-zq3-r37-kernel-stage/rocky-kernel-plan.json --plan-sha256 00d2c0b7150abbbeaae1909f9a834a22293979c03effdca679121a5227a900f6 --state /root/hfs-zq3-zq3-r37-kernel-state'
@@ -3746,8 +3746,8 @@ are absent since Phase 1a.
 
 Step 1a (B, **required**): process observer qualification of the exact
 daemon bytes. The r35 package carries the daemon `dd18f811…`
-(go1.27.4, rebuilt twice from `5ecabfd8`), **never run on f3** (zq3-r35
-stopped before Phase 4): **this step qualifies it for the first time** (zq3-r33 and zq3-r34 qualified the r32
+(go1.27.4, rebuilt twice from `5ecabfd8`), first qualified on f3 in zq3-r36 (zq3-r35
+stopped before Phase 4): **this step qualifies it again** (zq3-r33 and zq3-r34 qualified the r32
 daemon `b7b884b6…`, zq3-r30 and zq3-r31 `26d1f3a7…`); every run
 qualifies its daemon. The check needs
 `--check-process-observer` on this run's staged copy under the
