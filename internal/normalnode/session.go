@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -62,7 +63,7 @@ func (r *Replication) Open(peer cluster.Identity, id fsapi.UUID, descriptor []by
 		}
 	}
 	r.sessions[id] = &session{peer: launch, header: record.ControlHeader{Authority: r.hash, Closure: r.authority.Closure, Sender: r.local, Receiver: launch, Session: id}}
-	hooks := r.onClose
+	hooks := slices.Clone(r.onClose)
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return nil
@@ -75,7 +76,7 @@ func (r *Replication) CloseSession(id fsapi.UUID) {
 	_, ok := r.sessions[id]
 	delete(r.sessions, id)
 	r.auth.Drop(id)
-	hooks := r.onClose
+	hooks := slices.Clone(r.onClose)
 	r.mu.Unlock()
 	if ok {
 		notify(hooks, []fsapi.UUID{id})

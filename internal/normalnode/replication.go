@@ -8,11 +8,11 @@ import (
 	"os"
 	"slices"
 	"sync"
-	"syscall"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/authz"
+	"golang.org/x/sys/unix"
 )
 
 // ReplicationConfig turns on the all-origin replication wiring (R11). The zero
@@ -191,23 +191,28 @@ func notify(hooks []func(record.UUID), ids []fsapi.UUID) {
 }
 
 // LoadAuthorityFile reads the installed authority (G-06). It reports false
-// with no error only when the file does not exist. The file must be a
-// private (0600) regular file holding exactly the canonical encoding.
+// with no error only when the file does not exist. The file must be private
+// exactly as the cluster and daemon configuration files are
+// (cluster.openPrivate, daemoncli.readJSON): opened without following a
+// symlink or blocking, a regular file of mode exactly 0600, owned by the
+// daemon's effective UID, singly linked and bounded, holding exactly the
+// canonical encoding.
 func LoadAuthorityFile(name string) (record.NormalAuthority, bool, error) {
-	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return record.NormalAuthority{}, false, nil
 	}
 	if err != nil {
-		return record.NormalAuthority{}, false, err
+		return record.NormalAuthority{}, false, fmt.Errorf("installed authority: %w", err)
 	}
+	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
 		return record.NormalAuthority{}, false, err
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm() != 0o600 || st.Size() > maxAuthorityBytes {
-		return record.NormalAuthority{}, false, fmt.Errorf("installed authority must be a private bounded regular file: %s", name)
+	if err := checkPrivate(st); err != nil {
+		return record.NormalAuthority{}, false, fmt.Errorf("%w: %s", err, name)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxAuthorityBytes+1))
 	if err != nil {
@@ -221,4 +226,14 @@ func LoadAuthorityFile(name string) (record.NormalAuthority, bool, error) {
 		return record.NormalAuthority{}, false, fmt.Errorf("installed authority is not canonical")
 	}
 	return a, true, nil
+}
+
+// checkPrivate is the private-file rule of cluster.openPrivate: S_IFREG with
+// mode exactly 0600 (no setuid, setgid or sticky bit), owner equal to the
+// effective UID, one link, bounded size.
+func checkPrivate(st unix.Stat_t) error {
+	if uint32(st.Mode) != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > maxAuthorityBytes {
+		return fmt.Errorf("installed authority must be a private, singly linked, bounded regular file owned by the daemon UID")
+	}
+	return nil
 }

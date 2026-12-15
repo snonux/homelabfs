@@ -23,7 +23,14 @@ func checkAllOrigin(c Config) error {
 	case !filepath.IsAbs(c.AllOriginAuthority) || filepath.Clean(c.AllOriginAuthority) != c.AllOriginAuthority || c.AllOriginAuthority == "/":
 		return fmt.Errorf("all_origin_authority must be clean, absolute and below root: %q", c.AllOriginAuthority)
 	}
-	return nil
+	// The served volume and mount trees never hold the authority; the control
+	// directory may. Every ancestor must be a real directory (no symlink).
+	for _, tree := range []string{c.VolumeDir, c.Mountpoint} {
+		if containsPath(tree, c.AllOriginAuthority) || containsPath(c.AllOriginAuthority, tree) {
+			return fmt.Errorf("all_origin_authority overlaps %s", tree)
+		}
+	}
+	return checkPath(filepath.Dir(c.AllOriginAuthority), false)
 }
 
 // replicationConfig maps the configuration to the node's replication wiring.

@@ -18,15 +18,24 @@ import (
 // takes the same lock, so no origin frame can take a position between the
 // Machine's encode and its Install.
 //
-// The Ledger it hands the Machine refuses Install outside Sequence (the
-// Machine then poisons, failing closed). The Machine's Network must not call
-// back into Place synchronously from inside Sequence: an in-process O = A
-// loopback delivers after Sequence returns.
+// The Ledger it hands the Machine refuses an Install that does not carry the
+// current Sequence call's holder token in its context (the Machine passes
+// the ctx of its call through to Install), so an Install outside Sequence,
+// or from another caller whose context lacks that token, is refused even
+// while a Sequence runs; the Machine then poisons, failing closed. Code that
+// hands the call's ctx to another goroutine shares the token. The Machine's Network must
+// not call back into Place synchronously from inside Sequence: an
+// in-process O = A loopback delivers after Sequence returns.
 type SerialStream struct {
 	mu     sync.Mutex
 	alloc  *sequencer.StreamAllocator
-	inside atomic.Bool
+	holder atomic.Pointer[holderToken]
 }
+
+// holderToken identifies one Sequence call; only its address matters.
+type holderToken struct{ _ byte }
+
+type holderKey struct{}
 
 // NewSerialStream wraps A's shared stream allocator.
 func NewSerialStream(alloc *sequencer.StreamAllocator) (*SerialStream, error) {
@@ -36,13 +45,15 @@ func NewSerialStream(alloc *sequencer.StreamAllocator) (*SerialStream, error) {
 	return &SerialStream{alloc: alloc}, nil
 }
 
-// Sequence runs one Machine call with the stream lock held.
-func (s *SerialStream) Sequence(fn func() error) error {
+// Sequence runs one Machine call with the stream lock held. fn must pass the
+// ctx it receives to the Machine, which hands it to the Ledger's Install.
+func (s *SerialStream) Sequence(ctx context.Context, fn func(ctx context.Context) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.inside.Store(true)
-	defer s.inside.Store(false)
-	return fn()
+	token := new(holderToken)
+	s.holder.Store(token)
+	defer s.holder.Store(nil)
+	return fn(context.WithValue(ctx, holderKey{}, token))
 }
 
 // Ledger is the sequencer.Ledger to configure the Machine with.
@@ -67,8 +78,9 @@ type serialLedger struct{ s *SerialStream }
 func (l serialLedger) Next() uint64 { return l.s.alloc.Next() }
 
 func (l serialLedger) Install(ctx context.Context, ref record.NormalRef, frame []byte) error {
-	if !l.s.inside.Load() {
-		return fmt.Errorf("normalnode: sequencer install outside the stream lock")
+	token, _ := ctx.Value(holderKey{}).(*holderToken)
+	if token == nil || token != l.s.holder.Load() {
+		return fmt.Errorf("normalnode: sequencer install outside its Sequence call")
 	}
 	return l.s.alloc.Install(ctx, ref, frame)
 }

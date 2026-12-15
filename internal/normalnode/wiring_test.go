@@ -108,11 +108,18 @@ func TestEnabledStartRefusesBadAuthority(t *testing.T) {
 	}
 	cases := map[string]string{"foreign cluster": writeAuthority(t, cfg, id(9), 0o600), "not private": writeAuthority(t, cfg, id(1), 0o644), "not canonical": trailing, "no file named": ""}
 	for name, file := range cases {
-		n, err := enabledStart(t, file)
-		if err == nil {
+		start, _ := setup(t)
+		start.Replication = ReplicationConfig{Enabled: true, AuthorityFile: file}
+		if n, err := Start(context.Background(), start); err == nil {
+			_ = n.Close()
 			t.Fatalf("%s: started", name)
 		}
-		_ = n
+		// The failed start released the lifetime: a new one starts.
+		next, err := cluster.Start(context.Background(), start.ControlDir, id(1), id(2))
+		if err != nil {
+			t.Fatalf("%s: lifetime not released: %v", name, err)
+		}
+		_ = next.Close()
 	}
 }
 
@@ -160,14 +167,14 @@ func TestSerialStreamSerializesMachineAndOriginPlace(t *testing.T) {
 	s, stream := serialStream(t)
 	ledger := s.Ledger()
 	placed := make(chan error, 1)
-	err := s.Sequence(func() error {
+	err := s.Sequence(t.Context(), func(ctx context.Context) error {
 		ref, raw := frame(t, stream, ledger.Next())
 		go func() {
 			_, err := s.Place(context.Background(), func(p uint64) ([]byte, error) { _, raw := frame(t, stream, p); return raw, nil })
 			placed <- err
 		}()
 		time.Sleep(20 * time.Millisecond) // give an unserialized Place the position
-		return ledger.Install(context.Background(), ref, raw)
+		return ledger.Install(ctx, ref, raw)
 	})
 	if err != nil {
 		t.Fatalf("machine install: %v", err)
@@ -183,6 +190,33 @@ func TestSerialStreamRefusesInstallOutsideSequence(t *testing.T) {
 	ref, raw := frame(t, stream, s.Next())
 	if err := s.Ledger().Install(context.Background(), ref, raw); err == nil || s.Next() != 1 {
 		t.Fatalf("install outside the lock: %v, next %d", err, s.Next())
+	}
+}
+
+// While one Sequence call holds the stream, an Install from another
+// goroutine (without that call's holder token) is refused unwritten, and so
+// is an Install carrying the token of an earlier, finished call.
+func TestSerialStreamRefusesInstallFromAnotherHolder(t *testing.T) {
+	s, stream := serialStream(t)
+	ledger := s.Ledger()
+	var stale context.Context
+	if err := s.Sequence(t.Context(), func(ctx context.Context) error { stale = ctx; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Sequence(t.Context(), func(context.Context) error {
+		ref, raw := frame(t, stream, ledger.Next())
+		other := make(chan error, 1)
+		go func() { other <- ledger.Install(context.Background(), ref, raw) }()
+		if err := <-other; err == nil {
+			return errors.New("install from another goroutine accepted")
+		}
+		if err := ledger.Install(stale, ref, raw); err == nil {
+			return errors.New("install with a finished call's token accepted")
+		}
+		return nil
+	})
+	if err != nil || s.Next() != 1 {
+		t.Fatalf("%v, next %d", err, s.Next())
 	}
 }
 

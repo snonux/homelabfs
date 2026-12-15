@@ -76,6 +76,19 @@ func TestAllOriginConfigNegatives(t *testing.T) {
 		"relative authority":           func(c *Config) { c.AllOrigin, c.AllOriginAuthority = true, "authority" },
 		"unclean authority":            func(c *Config) { c.AllOrigin, c.AllOriginAuthority = true, c.ControlDir+"/../authority" },
 		"no authority":                 func(c *Config) { c.AllOrigin = true },
+		"authority in the volume":      func(c *Config) { c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.VolumeDir, "authority") },
+		"authority in the mount":       func(c *Config) { c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.Mountpoint, "authority") },
+		"authority is the mount":       func(c *Config) { c.AllOrigin, c.AllOriginAuthority = true, c.Mountpoint },
+		"missing parent": func(c *Config) {
+			c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "absent", "authority")
+		},
+		"symlink parent": func(c *Config) {
+			link := filepath.Join(filepath.Dir(c.ControlDir), "link")
+			if err := os.Symlink(c.ControlDir, link); err != nil {
+				panic(err)
+			}
+			c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(link, "authority")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, file := fixtureConfig(t)

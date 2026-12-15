@@ -179,11 +179,17 @@ func (w *simWorld) connect(x, y int) (fsapi.UUID, [2]error) {
 
 // read sends one READ_REQUEST from role from to A over session id.
 func (w *simWorld) read(from int, id fsapi.UUID) error {
+	return w.readWith(from, id, func(*record.ControlHeader) {})
+}
+
+// readWith is read with the header changed by edit before it is sent.
+func (w *simWorld) readWith(from int, id fsapi.UUID, edit func(*record.ControlHeader)) error {
 	hash, err := record.NormalAuthorityHash(w.authority)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	h := record.ControlHeader{Authority: hash, Closure: w.authority.Closure, Sender: w.nodes[from].launch, Receiver: w.nodes[roleA].launch, Session: id}
+	edit(&h)
 	_, err = w.nodes[roleA].gated.Serve(w.t.Context(), record.NormalControl{Header: h, Payload: record.ReadRequest{}})
 	return err
 }
@@ -270,5 +276,34 @@ func runThreeNodeReady(t *testing.T, seed uint64) {
 	}
 	if err := w.read(roleC, next); err != nil || w.nodes[roleA].reads.served != 1 {
 		t.Fatalf("READY session not served: %v", err)
+	}
+}
+
+// On a READY session, A serves only a request from that session's bound
+// peer, addressed to A, under the installed authority and closure: another
+// admitted sender, another receiver, a wrong authority hash or a wrong
+// closure is refused and nothing is served.
+func TestAdmitBindsSenderReceiverAndAuthority(t *testing.T) {
+	w := newSimWorld(t, 5)
+	w.install()
+	for _, p := range [][2]int{{roleA, roleB}, {roleA, roleC}} {
+		if _, errs := w.connect(p[0], p[1]); errs[0] != nil || errs[1] != nil {
+			t.Fatal(errs)
+		}
+	}
+	ac := sim.UUID(5, "session/2") // the A-C session
+	if err := w.read(roleC, ac); err != nil || w.nodes[roleA].reads.served != 1 {
+		t.Fatalf("bound read not served: %v", err)
+	}
+	cases := map[string]func(*record.ControlHeader){
+		"another admitted sender": func(h *record.ControlHeader) { h.Sender = w.nodes[roleB].launch },
+		"another receiver":        func(h *record.ControlHeader) { h.Receiver = w.nodes[roleB].launch },
+		"wrong authority hash":    func(h *record.ControlHeader) { h.Authority[0] ^= 1 },
+		"wrong closure":           func(h *record.ControlHeader) { h.Closure[0] ^= 1 },
+	}
+	for name, edit := range cases {
+		if err := w.readWith(roleC, ac, edit); !errors.Is(err, ErrNotReady) || w.nodes[roleA].reads.served != 1 {
+			t.Errorf("%s: %v, served %d", name, err, w.nodes[roleA].reads.served)
+		}
 	}
 }

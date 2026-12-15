@@ -531,8 +531,10 @@ default": fail closed, smallest scope, feature deferred):
 
 - **G-06 (authority installation): local installer file only.** A node learns
   its installed `NormalAuthority` only from a private (0600), canonical local
-  file written by an explicit installer. It never discovers one from peers,
-  etcd or an allocation. An absent file is no authority: the node stays
+  file written by an explicit installer, checked like the cluster
+  configuration: opened without following a symlink or blocking, a regular
+  file of mode exactly 0600, owned by the daemon UID and singly linked. It
+  never discovers one from peers, etcd or an allocation. An absent file is no authority: the node stays
   unready, negotiates nothing and serves nothing. A present file that is not
   private, not canonical or for another cluster fails startup closed. The
   installer itself (and its R17/R19 transition rules) is not implemented.
@@ -548,11 +550,14 @@ default": fail closed, smallest scope, feature deferred):
   for every node other than A, and B (the owner-origin memory partner) for A.
   Reads are served only when the node is READY and the request arrives on a
   READY session from that session's bound peer, under the same authority and
-  closure. Closing a session drops its per-session state, including its read
-  gate (`sequencer.ReadServer.DropSession`).
+  closure. Closing a session calls every registered close hook
+  (`Replication.OnSessionClose`); `sequencer.ReadServer.DropSession` is the
+  hook that drops a session's read gate. No node constructs a read server yet,
+  so nothing connects the two; the node that does must register it.
 - **A's shared stream.** Every Machine call runs under the stream lock that
   the origin's `Place` also takes (`normalnode.SerialStream`); the Machine's
-  ledger refuses an install outside that lock. Each PUBLISHED is recorded in
+  ledger refuses an install that does not carry the current call's holder
+  token in its context, so an install from another goroutine is refused. Each PUBLISHED is recorded in
   A's published history before it is sent (`normalnode.PublishedLog`).
 - **G-13 stays at option (a)** in the wiring: the allocator syncs each grant
   before it is sent. Moving the sync to the FIFO append queue of decision (b)
