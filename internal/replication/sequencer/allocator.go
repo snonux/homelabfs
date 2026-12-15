@@ -25,9 +25,14 @@ type Source interface {
 // A's one origin stream carries the frames A creates as sequencer (grants,
 // selection certificates and, as M for a remote origin, acceptances) and, in
 // the owner-origin case O = A, the frames A creates as origin (fragment,
-// choice, result, barrier). Both roles encode a frame at Next and place it
-// here; the allocator accepts only the exact next position, so the stream
-// stays contiguous whichever role writes.
+// choice, result, barrier). The sequencer installs a frame it encoded at
+// Next; the origin role hands Place an encoder, so its position is assigned
+// under the allocator's lock. The allocator accepts only the exact next
+// position, so the stream stays contiguous whichever role writes. The
+// sequencer side still encodes at Next before Install, outside the lock: an
+// origin Place in between makes the install stale, it is refused unwritten
+// and the Machine poisons. R11 must serialize the Machine's encode and
+// Install against the origin's Place.
 //
 // It is a Ledger for the Machine and a shared stream for origin.Config.Shared.
 // Each placement is synced before it returns, so a grant is durable on A
@@ -67,18 +72,43 @@ func (s *StreamAllocator) Next() uint64 {
 
 // Install places one sequencer frame whose ref the caller already computed.
 func (s *StreamAllocator) Install(ctx context.Context, ref record.NormalRef, frame []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, err := s.place(ctx, &ref, frame)
 	return err
 }
 
-// Append places one frame A created as origin (O = A).
+// Append places one frame already encoded at Next. A frame another writer
+// placed meanwhile makes it stale, and it is refused unwritten; an origin
+// sharing the stream uses Place instead.
 func (s *StreamAllocator) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.place(ctx, nil, frame)
 }
 
-func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, frame []byte) (record.NormalRef, error) {
+// Place assigns the next position under the allocator's lock: it calls
+// encode with that position and places the frame encode returns, so no other
+// frame can take the position between encoding and placement. This is how
+// A's origin role (O = A) writes. An encode error is returned as is and
+// writes nothing. The encoded frame is still checked like any other: a frame
+// for another stream or another position is refused unwritten, and a sync
+// whose result differs from the frame gates the allocator.
+func (s *StreamAllocator) Place(ctx context.Context, encode func(position uint64) ([]byte, error)) (record.NormalRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gated != nil {
+		return record.NormalRef{}, s.gated
+	}
+	frame, err := encode(s.next)
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	return s.place(ctx, nil, frame)
+}
+
+// place checks and syncs one frame at the next position; s.mu is held.
+func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, frame []byte) (record.NormalRef, error) {
 	if s.gated != nil {
 		return record.NormalRef{}, s.gated
 	}

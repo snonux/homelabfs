@@ -166,6 +166,12 @@ func baseline() storage.Snapshot {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureWith(t, baseline(), logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 32, Claims: 32, Handles: 8, Readers: 4, Dependencies: 32, Identities: 64})
+}
+
+// newFixtureWith builds the fixture over another baseline and view limits.
+func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.Limits) *fixture {
+	t.Helper()
 	f := &fixture{t: t, authority: newAuthority(), frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
 	f.flaky = &flakyFrames{FrameStore: f.frames}
 	config := admission.DefaultConfig()
@@ -180,8 +186,8 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.view, err = logicalview.New(t.Context(), logicalview.Config{Authority: f.authority, Generation: uid(40), Baseline: []storage.Snapshot{baseline()}, Budget: budget, Verifier: verifier,
-		Limits: logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 32, Claims: 32, Handles: 8, Readers: 4, Dependencies: 32, Identities: 64}})
+	f.view, err = logicalview.New(t.Context(), logicalview.Config{Authority: f.authority, Generation: uid(40), Baseline: []storage.Snapshot{snapshot}, Budget: budget, Verifier: verifier,
+		Limits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}

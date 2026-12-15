@@ -74,13 +74,15 @@ type Peer interface {
 }
 
 // SharedStream is A's one origin stream, shared between the sequencer and A's
-// own origin role (O = A). Next is the next free position; Append accepts
-// only a frame encoded at exactly that position and returns after it and its
-// prefix are synced. *sequencer.StreamAllocator satisfies it.
+// own origin role (O = A). Next is the next free position. Place assigns that
+// position under the stream's own lock, calls encode with it, and returns
+// after the encoded frame and its prefix are synced; an encode error is
+// returned unchanged and writes nothing. *sequencer.StreamAllocator
+// satisfies it.
 type SharedStream interface {
-	Source
 	Stream() record.OriginStream
 	Next() uint64
+	Place(ctx context.Context, encode func(position uint64) ([]byte, error)) (record.NormalRef, error)
 }
 
 // Config binds one origin lifetime to the installed authority and its stream.
@@ -167,7 +169,7 @@ func New(cfg Config) (*Origin, error) {
 	}
 	next := cfg.Next
 	if cfg.Shared != nil {
-		cfg.Source, next = cfg.Shared, cfg.Shared.Next()
+		next = cfg.Shared.Next()
 	}
 	return &Origin{cfg: cfg, hash: h, m: m, next: next, ops: map[record.UUID]*operation{}, grants: map[record.NormalRef]*operation{}}, nil
 }

@@ -160,11 +160,10 @@ func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.
 	if err := o.checkBarrier(body); err != nil {
 		return err
 	}
-	frame, err := o.encodeID(id, body)
-	if err != nil {
-		return refused("%v", err)
+	frame, ref, encErr, err := o.place(ctx, id, body, nil)
+	if encErr != nil {
+		return refused("%v", encErr)
 	}
-	ref, err := o.sync(ctx, frame)
 	if err != nil {
 		b.finish(BarrierUncertain)
 		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
