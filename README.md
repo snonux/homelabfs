@@ -98,6 +98,15 @@ follows once R20-R22 are reassessed.
   on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
   `--memory-swap` and requires the file absent; with swap it still requires
   `0`. The next fill re-pins `pod_fixture.py`.
+  T7's pod also needs cgroup BPF (a25, r37 review D2): crun's cgroup v2
+  device rules are an eBPF program, and every candidate up to r37 lacks
+  `CONFIG_BPF_SYSCALL` and `CONFIG_CGROUP_BPF`, so T7 is expected to fail
+  at w0's start on them. `kernel.config` now sets both and
+  `CONFIG_CGROUP_DEVICE` (still `CONFIG_SWAP` off), and `kernel.py`
+  requires the first two, so the current candidate no longer admits: the
+  next zq3 run needs a local kernel rebuild, bundled with z25's patch
+  changes, and a new fill. The olddefconfig result is from the 6.1 Kconfig,
+  not yet run ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
   T9's expected errnos now match the guest (u25, R36-2): the dropped CALL
   fails `EPROTO`, the blocked m0 then fails `EACCES` or `EHOSTDOWN`, and
   `correlate.py` sets `armed_domain_blocked` for either and lists any other

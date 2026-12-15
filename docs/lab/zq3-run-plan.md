@@ -900,11 +900,38 @@ earlier pin, r34's `7c1e545f…` included) to the 425 digest in that fill's
 lab host, not needed for the change to be correct (both branches are tested):
 `grep -E '^(# )?CONFIG_(SWAP|BPF_SYSCALL|CGROUP_BPF)[ =]' <candidate package>/linux/config`
 on the workstation, or `test -e /proc/swaps` on Rocky booted into the test
-kernel. Still open, not covered by this change: whether crun and systemd
-accept the missing `CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF` (cgroup v2
-device rules use eBPF). If they do not, T7 fails at `podman run` with
-crun/systemd's error in `w0.stderr`, and the fix is a kernel change (a new
-candidate), not a fixture change.
+kernel. The open point this left, the missing
+`CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF`, is the kernel change a25 made
+(next section). `CONFIG_SWAP` stays off after a25: turning it on would move
+T7 to the swap branch above, which this kernel has never exercised.
+
+#### T7 cgroup v2 device rules need cgroup BPF (a25, zq3-r37 review D2)
+
+Every candidate up to r37 (`allnoconfig` + `kernel.config` +
+`olddefconfig`) has no `CONFIG_BPF_SYSCALL`, no `CONFIG_CGROUP_BPF` and no
+`CONFIG_CGROUP_DEVICE`. On cgroup v2 crun applies the container's device
+rules by loading a `BPF_PROG_TYPE_CGROUP_DEVICE` program with `bpf()` and
+attaching it to the container cgroup, so on those kernels T7 is expected to
+fail at w0's start (`t7_pass` false, "w0 exited before ready", crun's error
+in `w0.stderr`); the r37 fill review recorded that as D2.
+
+a25 adds `CONFIG_BPF_SYSCALL=y`, `CONFIG_CGROUP_BPF=y` and
+`CONFIG_CGROUP_DEVICE=y` (the v1 controller still exists in 6.1; set as in
+Rocky's stock kernel) to `kernel.config`, nothing else; the fragment's
+SHA-256 moves from `ae1cd44e…` to `b4f3a5a0…`. `kernel.POD_REQUIRED` now
+lists `BPF_SYSCALL` and `CGROUP_BPF`, so `abi.py` and `admit.py` refuse the
+r35-r37 candidate. What olddefconfig adds (the selects of `BPF_SYSCALL`,
+`SOCK_CGROUP_DATA`, probably `BPF_EVENTS`; no JIT, no `BPF_LSM`) is in the
+[artifacts README](../../tools/integration/artifacts/README.md); it was
+written from the 6.1 Kconfig without running `make olddefconfig`, which the
+review does locally.
+
+**Before the next zq3 run:** a new candidate (a local kernel rebuild, then a
+new fill). Task z25 changes the guest patches in parallel; build one
+candidate that carries both. Until then, a fill on the old candidate keeps
+D2's expectation for T7. Not covered: whether systemd's own device BPF
+for the scope and SELinux's `bpf` checks for `container_runtime_t` pass on
+the booted kernel; only the run shows that.
 
 #### T7 `podman run` argv and the staged `/etc/mtab` (h25, R35-1)
 

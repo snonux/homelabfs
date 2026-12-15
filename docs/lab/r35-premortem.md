@@ -109,7 +109,12 @@ numbers are patch-file lines.
 - **second guess, same root:** `CONFIG_BPF_SYSCALL` and `CONFIG_CGROUP_BPF`
   are also absent. On cgroup v2 crun and systemd set device rules through
   eBPF. Whether they tolerate its absence for a rootful container I did not
-  verify.
+  verify. **Later (a25, 2026-12-15):** the zq3-r37 fill review (D2) expects
+  T7 to fail at w0's start for this reason; a25 sets
+  `CONFIG_BPF_SYSCALL=y`, `CONFIG_CGROUP_BPF=y` and `CONFIG_CGROUP_DEVICE=y`
+  in `kernel.config` (`CONFIG_SWAP` stays off, the 425 fixture branch) and
+  requires the first two in `POD_REQUIRED`. Effective only with a rebuilt
+  candidate ([run plan](zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
 - **evidence:** code as cited. "T7 has never run for real" (sheet 5219).
   The fixture's tests use a fake host (`test_pod_fixture.py:85, 936`).
 - **likelihood and impact:** near certain if the kernel fact holds. T7
