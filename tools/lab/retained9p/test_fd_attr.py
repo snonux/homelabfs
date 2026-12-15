@@ -83,15 +83,16 @@ class ControllerPlanTests(unittest.TestCase):
         return plan
 
     def test_only_the_admitted_candidate_carries_s64(self):
-        # The r35 rebuild carries s64 in all three parts and is the one
+        # The r38 rebuild carries s64 in all three parts and is the one
         # FD_ATTR digest. Every superseded candidate refuses: the second r21
         # rebuild f21450ec, the r22 rebuild 2c85b230, the r23 rebuild
         # 21c49a55, the r24 rebuild c9500232, the r25 rebuild a3eac923, the
         # r26 rebuild 80cd01bb, the r27 rebuild 63b9060b, the r28 rebuild
         # 86bc0cb7, the r29 rebuild f4669d5f, the r30 rebuild 3b349df5, the
-        # r31 rebuild b30c2d27 and the r32 rebuild 349e7ec8 carried s64 but
-        # are superseded (R21-1, R22-1, R23-1, R24-1, R25-1, R26-1, R27-2,
-        # R28-1, R29-4, R30-3, R31-1, R34-1),
+        # r31 rebuild b30c2d27, the r32 rebuild 349e7ec8 and the r35 rebuild
+        # 9d4d5af8 carried s64 but are superseded (R21-1, R22-1, R23-1,
+        # R24-1, R25-1, R26-1, R27-2, R28-1, R29-4, R30-3, R31-1, R34-1,
+        # a25/R37-1),
         # and every older one (the first r21 rebuild 1428d4db included)
         # predates s64.
         self.assertEqual(controller.FD_ATTR, frozenset({ADMITTED}))
@@ -376,14 +377,15 @@ class BootstrapPlanTests(test_bootstrap.Case):
     def test_pre_s64_candidate_refuses_before_launch(self):
         # ADMITTED is in FD_ATTR now; with FD_ATTR emptied it stands for an
         # admitted pre-s64 candidate, next to the superseded pre-s64
-        # 1428d4db (SUPERSEDED[-13]; the last twelve entries, f21450ec,
+        # 1428d4db (SUPERSEDED[-14]; the last thirteen entries, f21450ec,
         # 2c85b230, 21c49a55, c9500232, a3eac923, 80cd01bb, 63b9060b,
-        # 86bc0cb7, f4669d5f, 3b349df5, b30c2d27 and 349e7ec8, have s64).
+        # 86bc0cb7, f4669d5f, 3b349df5, b30c2d27, 349e7ec8 and 9d4d5af8,
+        # have s64).
         with mock.patch.object(test_bootstrap.bootstrap.controller, "FD_ATTR", frozenset()):
             self.pre_s64_candidates_refuse()
 
     def pre_s64_candidates_refuse(self):
-        for number, value in enumerate([ADMITTED, SUPERSEDED[-13], "a" * 64, "nothex"]):
+        for number, value in enumerate([ADMITTED, SUPERSEDED[-14], "a" * 64, "nothex"]):
             with self.subTest(value=value):
                 root = self.root / str(number)
                 root.mkdir()

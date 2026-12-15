@@ -13,11 +13,19 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r35 rebuild for
-zq3-r35 (built 2026-12-14), manifest `9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08`
-(source and repository baseline `5ecabfd8`; see its
-[evidence](../../integration/artifacts/evidence/xz3-20261214-r35/README.md)).
-Only its CGO daemon has new bytes (`dd18f811…`: 225's Reserve hold
+**The controller pins exactly one candidate:** the xz3 r38 rebuild for
+the next zq3 run (built 2026-12-15, task 735), manifest
+`8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d`
+(source and repository baseline `43fbbcf5`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261215-r38/README.md)).
+Its guest kernel (build ID `04b09fb2…`: a25's `BPF_SYSCALL`,
+`CGROUP_BPF` and `CGROUP_DEVICE` for T7's pod, z25's `eagain-exit` line)
+and its CGO daemon (`8c936d1e…`: e25 and the off-by-default R10/R11
+wiring) have new bytes; the br4 exporter is reused. Nothing of it has
+booted yet. It replaces the r35 rebuild (`9d4d5af8…`, source `5ecabfd8`,
+now superseded, ran in zq3-r35 to zq3-r37: R37-1, and its r31 kernel
+lacks the pod config).
+In the r35 rebuild only the CGO daemon had new bytes (`dd18f811…`: 225's Reserve hold
 evidence in OBSERVE `ClaimEvidence.Holds` and 825's 5 s × 2 guest
 phase-probe keepalive). It replaces the r32 rebuild (`349e7ec8…`, source
 `e3440e6`, now superseded, ran in zq3-r33 and zq3-r34: T1 passed, T2's

@@ -1,5 +1,17 @@
 # xz3 r35 rebuild (2026-12-14): zq3-r35 candidate 9d4d5af8
 
+**Superseded on 2026-12-15** by the [r38 rebuild](../xz3-20261215-r38/README.md)
+(`8a8770b9…`, source `43fbbcf5`; task 735). zq3-r35, zq3-r36 and zq3-r37
+ran this candidate
+([r37 record](../../../../../docs/lab/results/20261215-zq3-r37/README.md)).
+zq3-r36 set the high-water mark (T1-T4, T6, T8-T10). zq3-r37 stopped at
+T1 on a guest `EAGAIN` with no host claim (R37-1). a25's kernel config for
+T7's pod (bpf and cgroup BPF; `POD_REQUIRED` refuses this candidate's r31
+kernel) and z25's eagain-exit kernel line needed a new guest kernel, so r38
+rebuilt the kernel and the daemon and reused the exporter. The tooling now
+refuses this manifest as superseded, and `FD_ATTR` holds `8a8770b9…`
+instead. The text below is the record as written before zq3-r35 ran.
+
 **Candidate manifest
 `9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08`**
 (194 files), at `/home/paul/tmp/claude/hfs-xz3-20261214-r35/package`.

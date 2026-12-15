@@ -114,10 +114,11 @@ follows once R20-R22 are reassessed.
   `CONFIG_BPF_SYSCALL` and `CONFIG_CGROUP_BPF`, so T7 is expected to fail
   at w0's start on them. `kernel.config` now sets both and
   `CONFIG_CGROUP_DEVICE` (still `CONFIG_SWAP` off), and `kernel.py`
-  requires the first two, so the current candidate no longer admits: the
-  next zq3 run needs a local kernel rebuild, bundled with z25's patch
-  changes, and a new fill. olddefconfig was run locally on the pinned
-  6.1.190 tree and adds exactly the predicted options ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
+  requires the first two, so `9d4d5af8…` no longer admits. The r38
+  candidate below carries the new config, bundled with z25's patch
+  changes; the next zq3 run still needs a new fill. olddefconfig was run
+  locally on the pinned 6.1.190 tree and adds exactly the predicted
+  options ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
   T9's expected errnos now match the guest (u25, R36-2): the dropped CALL
   fails `EPROTO`, the blocked m0 then fails `EACCES` or `EHOSTDOWN`, and
   `correlate.py` sets `armed_domain_blocked` for either and lists any other
@@ -486,14 +487,30 @@ item 3); R20–R22 wait for the zq3 gate.
   side. R33-1's cause is still unconfirmed, and R34-1 did not recur in
   r36. r37 stopped at T1 on a guest `EAGAIN` with no host claim (R37-1),
   the same class as R34-1: the guest's silent `-EAGAIN` exits are now the main blocker before T7 can run (task z25).
-- **z25 (2026-12-15), guest patches, not yet in a candidate**: every silent
+- **z25 (2026-12-15), guest patches, in the r38 candidate (unbooted)**: every silent
   guest `-EAGAIN` exit now logs a rate-limited `eagain-exit` line (PM-1),
   and two defects of that class are fixed (a recall landing mid-syscall
   failed the request's view stamp or a new inode's registration with
   `EAGAIN`; both now wait for the recall). The cause of R34-1 and R37-1 is
   still unproven ([note](docs/lab/R34-1-release-eagain.md#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)).
-  The next zq3 run needs a new candidate: a kernel rebuild and a re-pinned,
-  reviewed fill whose block grep includes `eagain-exit`.
+  The r38 candidate below carries them; the next zq3 run needs a
+  re-pinned, reviewed fill whose block grep includes `eagain-exit`.
+- **r38 candidate `8a8770b9…` (task 735, 2026-12-15, build and offline
+  admission only, nothing booted)** ([evidence](tools/integration/artifacts/evidence/xz3-20261215-r38/README.md)).
+  It is built from `43fbbcf5`. The guest kernel was rebuilt with a25's
+  pod config and z25's `eagain-exit` line (build ID `04b09fb2…`, two
+  builds identical). The daemon `8c936d1e…` was rebuilt (e25, plus the
+  off-by-default R10/R11 wiring it now links). The exporter `4be8a0b9…`
+  is reused. `assemble.py`, `admit.py` and `check_candidate.py` passed,
+  and all 26 controls refused as expected. The guest harness suites
+  passed; `object-check` needed one retry after a `tree_bytes()` budget
+  walk race in `linux9p/build.py`. **`controlled_received --scenario
+  both` failed once and was not rerun.** In `et4`, the new z25 assertion
+  `et4_test.inc:685` failed, most likely on its 1000 ms bound (unproven);
+  32 of the 33 scenarios passed. That has to be explained before a fill
+  of this candidate is called ready. The retained9p and window pins now
+  admit it, and `9d4d5af8…` is superseded. The next zq3 fill qualifies
+  it.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every

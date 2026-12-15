@@ -297,6 +297,16 @@ baseline (`dd18f811…`, two forced builds identical; 225, 825). Nothing
 the guest kernel or the exporter is built from changed since `e3440e6`,
 so the r31 kernel and the exporter are reused byte for byte from
 `349e7ec8…`; the kernel checks were rerun under the `5ecabfd8` tooling.
+The r38 rebuild for the next zq3 run (candidate `8a8770b9…`,
+[evidence](evidence/xz3-20261215-r38/README.md), task 735) uses the r31
+method at `43fbbcf5`, the repository baseline. The guest kernel was
+rebuilt from a fresh prepared tree, with a25's fragment above and z25's
+patches 0003 and 0004 (the eagain-exit line). Its build ID is
+`04b09fb2…`, and two builds at the same O path were byte-identical. The
+daemon was rebuilt too (`8c936d1e…`, two forced builds identical), and
+the exporter `4be8a0b9…` is reused byte for byte. The resolved config
+adds exactly the nine options listed above, plus the hidden
+`TASKS_RCU_GENERIC`. The kernel has not booted yet.
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

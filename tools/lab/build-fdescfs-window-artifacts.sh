@@ -9,7 +9,7 @@
 # Usage: build-fdescfs-window-artifacts.sh OUT_DIR [COMMIT]
 #
 # OUT_DIR must not exist yet; its parent must. COMMIT defaults to the zq3 candidate source
-# 5ecabfd88c256fcd201ec45b3b21e4dd1f718002 (r35 rebuild for zq3-r35, 225 and 825; earlier e3440e6 for the r32 rebuild, qx4, by4, cy4 and tx4; bf7cfd2 for the r31 rebuild, the same daemon bytes as r30; 31e7803 for the r30 rebuild, ou4, rt4, mv4, sv4, uv4 and tv4; 3564a52 for the r29 rebuild, jt4/kt4 and the module path move; 64a9e58 for the r28 rebuild, 1q4/7q4; 0795549 for the r27 rebuild, zp4; 9994339 for the r26 rebuild, hp4; e9ae706 for the r25 rebuild, gn4; 21d8478 for the r23 rebuild, km4, reused by r24; 3081d31 for the second r21 rebuild, Fedora 45 go1.27.4, reused by r22; 91b9ee1 for the first r21 rebuild, d71ae02 for r20, e160370 for r19, 633509e for r18, 3430758 for r17, 2f34b60 for r15, b7d107b for xc4, 1b0a306 for 5a4, dfdcdd9 for b94, cc6beed for r84, e92eaa1 for l84, b869710 for
+# 43fbbcf56229a186ce101d5f90100ea49ffff5d9 (r38 rebuild for the next zq3 run, task 735: a25, z25, e25 and the off-by-default R10/R11 wiring; earlier 5ecabfd8 for the r35 rebuild, 225 and 825; e3440e6 for the r32 rebuild, qx4, by4, cy4 and tx4; bf7cfd2 for the r31 rebuild, the same daemon bytes as r30; 31e7803 for the r30 rebuild, ou4, rt4, mv4, sv4, uv4 and tv4; 3564a52 for the r29 rebuild, jt4/kt4 and the module path move; 64a9e58 for the r28 rebuild, 1q4/7q4; 0795549 for the r27 rebuild, zp4; 9994339 for the r26 rebuild, hp4; e9ae706 for the r25 rebuild, gn4; 21d8478 for the r23 rebuild, km4, reused by r24; 3081d31 for the second r21 rebuild, Fedora 45 go1.27.4, reused by r22; 91b9ee1 for the first r21 rebuild, d71ae02 for r20, e160370 for r19, 633509e for r18, 3430758 for r17, 2f34b60 for r15, b7d107b for xc4, 1b0a306 for 5a4, dfdcdd9 for b94, cc6beed for r84, e92eaa1 for l84, b869710 for
 # y64, 060dea0 for c64+d64, a20aca1 for z54, defd974 for f44 and e0cca0c). The source is exported with
 # `git archive`, so no worktree state or VCS metadata reaches the build.
 # Every artifact is built twice with separate fresh Go caches; the script
@@ -25,7 +25,7 @@
 # was unpacked from, is what toolchain.sha256 and sysroot-record.txt record.
 set -euo pipefail
 
-readonly CANDIDATE=5ecabfd88c256fcd201ec45b3b21e4dd1f718002
+readonly CANDIDATE=43fbbcf56229a186ce101d5f90100ea49ffff5d9
 readonly TOOLROOT=/home/paul/tmp/codex/hfs-r24-20261105-0h1d6esn
 readonly CC_WRAPPER=$TOOLROOT/freebsd-cc
 readonly SYSROOT=$TOOLROOT/sysroot-capture/root
