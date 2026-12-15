@@ -570,9 +570,10 @@ candidate; it remains open for a later run.
   the first post-T4 gate of `T6`, `T6late` or `T7early`, accepts `T7early`
   and `T6late` for its required T7 and T6 gates, STOP-probes every
   post-T4 `gbudget` step the sheet names, and reports a sheet that mixes
-  the two orders' gates. Its SHA256 moves from `49b2f902…` to the
-  committed file's hash at the fill commit (`sha256sum
-  tools/lab/p10-dryrun.py`), so the sheet's snapshot `sha256sum` line, the
+  the two orders' gates. Its SHA256 moves from `49b2f902…` to
+  `982962b13df67791593985f2e979e9c0b7a146431f1a03ac38d38bf555eb9bd8`
+  (t25 round 2; recheck with `sha256sum tools/lab/p10-dryrun.py` at the
+  fill commit), so the sheet's snapshot `sha256sum` line, the
   625 Phase 0 line and `pins.json`'s `tool_sha256`, `p10-dryrun.py` and
   `p10_dryrun_sha256` entries move. `test_p10_dryrun.py`'s `T7EarlyOrder`
   dry-runs the r34 sheet reordered this way (40 lines, all groups); the
