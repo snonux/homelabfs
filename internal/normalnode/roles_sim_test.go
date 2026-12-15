@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -27,6 +28,7 @@ type roleBus struct {
 	sessions map[[2]int]fsapi.UUID
 	claims   map[record.UUID]record.Request // O's submitted claims (G-09 glue)
 	replies  []record.RequestReply
+	sent     map[uint16][]byte // the last frame of each kind C sent to A
 }
 
 func (b *roleBus) enqueue(f func() error) { b.queue = append(b.queue, f) }
@@ -74,6 +76,9 @@ type carrier struct {
 
 func (c carrier) data(to record.Launch, frame []byte) error {
 	y, f := c.b.role(to), append([]byte(nil), frame...)
+	if ref, err := record.NormalReference(f); err == nil && c.from == roleC && y == roleA {
+		c.b.sent[ref.Kind] = f
+	}
 	c.b.enqueue(func() error { return c.b.w.nodes[y].r.Data(c.b.w.t.Context(), c.b.header(c.from, y), f) })
 	return nil
 }
@@ -185,7 +190,7 @@ func newRoleWorldWith(t *testing.T, seed uint64, edit func(role int, c *RoleConf
 	t.Helper()
 	w := newSimWorld(t, seed)
 	w.view = sim.UUID(seed, "namespace-view")
-	b := &roleBus{w: w, sessions: map[[2]int]fsapi.UUID{}, claims: map[record.UUID]record.Request{}}
+	b := &roleBus{w: w, sessions: map[[2]int]fsapi.UUID{}, claims: map[record.UUID]record.Request{}, sent: map[uint16][]byte{}}
 	for i, n := range w.nodes {
 		r, err := NewReplication(n.launch, nil)
 		if err != nil {
@@ -197,7 +202,7 @@ func newRoleWorldWith(t *testing.T, seed uint64, edit func(role int, c *RoleConf
 		}
 		cfg := RoleConfig{Committed: StoreBaseline{Store: roleStore(t, w.authority), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
 			Journals: SegmentJournals{Backend: disk}, Carrier: carrier{b, i}, Journal: sim.UUID(seed, fmt.Sprintf("journal/%d", i)), PermissionView: w.view, Budget: viewBudget(t),
-			Limits: logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 256, Readers: 8, Dependencies: 64, Identities: 128}}
+			Limits: simLimits}
 		edit(i, &cfg)
 		if err := r.AttachRoles(cfg); err != nil {
 			t.Fatal(err)
@@ -291,16 +296,54 @@ func runRoles(t *testing.T, seed uint64) {
 	if first.Visible != nil {
 		t.Fatal("A's manifest names a cut before publishing")
 	}
-	b.enqueue(func() error {
-		_, err := w.nodes[roleA].r.Request(t.Context(), record.NormalControl{Header: b.header(roleC, roleA), Payload: q}, p)
-		return err
-	})
+	b.request(q, p)
 	b.wantUnresolvedWhileStaged(q.Operation)
 	if err := b.drain(); err != nil {
 		t.Fatal(err)
 	}
-	b.wantPublished(q.Operation, p.Allocation)
+	b.wantResolved()
+	q2, p2 := b.claim(roleC, "second")
+	b.request(q2, p2)
+	if err := b.drain(); err != nil {
+		t.Fatal(err)
+	}
+	b.wantSenderChecked()
+	b.wantPublished(map[string]fsapi.ObjectID{"file": p.Allocation, "second": p2.Allocation}, q.Operation, q2.Operation)
 	b.wantRevokedAfterClose(q.Operation)
+}
+
+// request queues REQUEST C -> A on their session.
+func (b *roleBus) request(q record.Request, p Planning) {
+	b.enqueue(func() error {
+		_, err := b.w.nodes[roleA].r.Request(b.w.t.Context(), record.NormalControl{Header: b.header(roleC, roleA), Payload: q}, p)
+		return err
+	})
+}
+
+// wantResolved: once A published C's slot, C's coverage lists no grant.
+func (b *roleBus) wantResolved() {
+	r := b.w.nodes[roleC].r
+	if c, err := r.roles.coverage(r.hash, false); err != nil || len(c.Unresolved) != 0 {
+		b.w.t.Fatalf("C's coverage after publication: %+v %v", c, err)
+	}
+}
+
+// wantSenderChecked replays C's own fragment and its DURABLE for its choice
+// on B's session: A refuses both, as frames from another sender.
+func (b *roleBus) wantSenderChecked() {
+	w := b.w
+	a, h := w.nodes[roleA].r, b.header(roleB, roleA)
+	if err := a.Data(w.t.Context(), h, b.sent[record.NormalFragmentKind]); !errors.Is(err, fsapi.Permission) {
+		w.t.Fatalf("C's fragment accepted from B: %v", err)
+	}
+	choice, err := record.NormalReference(b.sent[record.NormalChoiceKind])
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	d := record.Durable{Stream: choice.Stream, Through: choice.Sequence, Last: choice}
+	if err := a.Control(w.t.Context(), record.NormalControl{Header: h, Payload: d}); !errors.Is(err, fsapi.Invalid) || !strings.Contains(err.Error(), "from its sender") {
+		w.t.Fatalf("C's DURABLE accepted from B: %v", err)
+	}
 }
 
 // wantUnresolvedWhileStaged delivers until C's origin staged A's grant and
@@ -345,36 +388,40 @@ func (b *roleBus) wantRevokedAfterClose(op record.UUID) {
 
 // wantPublished checks C's origin replied, C's read is served at A's
 // newest published cut, and A's next manifest names that cut.
-func (b *roleBus) wantPublished(op record.UUID, alloc fsapi.ObjectID) {
+func (b *roleBus) wantPublished(objects map[string]fsapi.ObjectID, ops ...record.UUID) {
 	w := b.w
 	o, err := w.nodes[roleC].r.Origin()
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if st, _ := o.Status(op); st.State != origin.Replied || len(b.replies) != 0 {
-		w.t.Fatalf("C's operation: %+v, replies %v", st, b.replies)
+	for _, op := range ops {
+		if st, _ := o.Status(op); st.State != origin.Replied || len(b.replies) != 0 {
+			w.t.Fatalf("C's operation: %+v, replies %v", st, b.replies)
+		}
 	}
 	cl, err := w.nodes[roleA].r.roles.closureFor(w.nodes[roleA].r.hash)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	cut, ok := cl.published.Newest()
-	if !ok || cut.Slot.Serial != 1 {
+	if !ok || cut.Slot.Serial != uint64(len(ops)) {
 		w.t.Fatalf("A published %v", cut)
 	}
-	reply, err := b.lookup(roleC, "file")
-	if err != nil {
-		w.t.Fatalf("READY read: %v", err)
-	}
-	if r := reply.Payload.(record.ReadReply); r.Code != 0 || r.Object == nil || *r.Object != alloc || r.Cut != cut {
-		w.t.Fatalf("read reply %+v", r)
+	for name, object := range objects {
+		reply, err := b.lookup(roleC, name)
+		if err != nil {
+			w.t.Fatalf("READY read: %v", err)
+		}
+		if r := reply.Payload.(record.ReadReply); r.Code != 0 || r.Object == nil || *r.Object != object || r.Cut != cut {
+			w.t.Fatalf("read reply %+v", r)
+		}
 	}
 	id, errs := w.connect(roleA, roleC)
 	if errs[0] != nil || errs[1] != nil {
 		w.t.Fatal(errs)
 	}
 	if m := b.manifest(roleA, id); m.Visible == nil || *m.Visible != cut || *m.Selected != cut {
-		w.t.Fatal("A's manifest does not carry its published cut")
+		w.t.Fatal("A's manifest does not carry its newest published cut")
 	}
 }
 
@@ -389,3 +436,6 @@ func (b *roleBus) manifest(i int, id fsapi.UUID) record.SessionManifest {
 	}
 	return c.Payload.(record.SessionManifest)
 }
+
+// simLimits bound the sim's committed views.
+var simLimits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 256, Readers: 8, Dependencies: 64, Identities: 128}

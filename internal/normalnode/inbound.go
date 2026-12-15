@@ -136,11 +136,11 @@ func (r *Replication) admitOrigin(header record.ControlHeader) (*origin.Origin, 
 }
 
 func (r *Replication) admitRoles(header record.ControlHeader) (record.Hash, *roleState, error) {
-	if err := r.Admit(header); err != nil {
+	r.mu.Lock() // the admitted session and the hash are read together
+	defer r.mu.Unlock()
+	if err := r.admitLocked(header); err != nil {
 		return record.Hash{}, nil, err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.roles == nil {
 		return record.Hash{}, nil, fmt.Errorf("%w: no role state attached", ErrNotReady)
 	}

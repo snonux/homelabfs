@@ -588,7 +588,7 @@ default": fail closed, smallest scope, feature deferred):
 - **Role state in a running node (task x25).** With `ReplicationConfig.Roles`
   set (nil by default, and refused unless `Enabled` is set, so it never
   reaches zq3's single-node path; `normalnode.TestDefaultStartBuildsNoRoleState`),
-  A builds on every install, bound to that authority and before the
+  A builds on an install of a new authority, bound to it and before the
   authorizer sees it: the committed view over a verified baseline captured
   from A's real local store (`normalnode.StoreBaseline`,
   `storage.Store.Capture`; the baseline hash is a domain-separated SHA-256
@@ -597,8 +597,14 @@ default": fail closed, smallest scope, feature deferred):
   (`normalnode.SegmentJournals`) behind `SerialStream`, the PUBLISHED-first
   history (`PublishedLog`), the sequencer Machine, A's memory recipient for
   remote origins and the read server, which serves from that same committed
-  view. Every node builds its origin on its first READY session with its
-  memory recipient M (A for O != A; B for O = A, on A's shared stream).
+  view. A re-install of the identical authority keeps A's closure (its
+  Machine, view and published history, which readers' cuts still name); an
+  install of another authority, a failed install and `Close` release it:
+  its journal source is fenced and its view is closed, returning its
+  reservation to the shared `Budget`. A view still retaining published
+  claims cannot close before retirement, so a new authority that does not
+  fit beside it fails closed (`NO_SPACE`) and installs nothing. Every node
+  builds its origin on its first READY session with its memory recipient M (A for O != A; B for O = A, on A's shared stream).
   Inbound REQUEST, DATA and DURABLE/PUBLISHED reach the Machine, the
   recipient and the origin only through the READY gate
   (`Replication.Request`, `Data`, `Control`); every Machine and recipient
@@ -611,9 +617,15 @@ default": fail closed, smallest scope, feature deferred):
   that cut. Defaults recorded 2026-12-15 under Paul's standing rule: no
   default trust delegate (a nil `Trust` fails A's install closed); a nil
   `Carrier` refuses every send (the socket carrier is G-01, task y25); one
-  closure volume per authority; one origin per install, revoked (gated,
-  durable state kept) when its session closes and not rebuilt before the
-  next install; A's closure starts from its committed baseline with no
+  closure volume per authority; `Budget` and `Limits` have no default and
+  a config without them is refused (the logical view's default limits do
+  not fit a small admission budget); one origin per install, revoked (gated,
+  durable state kept) when its session closes or an install releases it,
+  its journal source fenced, and rebuilt on the next READY session with M;
+  `StoreBaseline` does not itself hold the local store's Capture exclusion,
+  so the y25 serve path must exclude local writers while A captures; the
+  baseline hash input (domain tag and length-prefixed fields) is pinned by
+  `normalnode.TestBaselineHashIsDomainSeparated`; A's closure starts from its committed baseline with no
   trusted selected cut (restoring an existing normal3 history is RC21/W1
   work); retained acceptances and missing dependencies are not yet reported
   in manifests (reconciliation is RC/W work), so nothing is claimed that is

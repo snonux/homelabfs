@@ -17,7 +17,7 @@ import (
 )
 
 // RoleConfig is the role state a running node constructs per installed
-// authority (task x25; Replication-protocol.md, "Daemon wiring (R11)"). It is
+// authority (task x25; Replication-protocol.md, "Daemon wiring (R11, first slice)"). It is
 // nil in ReplicationConfig by default, and then nothing below is built.
 //
 // On A (the installed sequencer) each install captures A's committed state
@@ -39,9 +39,20 @@ import (
 //     socket carrier (G-01) is task y25; a nil Carrier refuses every send, so
 //     a Machine or origin built without one never issues a message.
 //   - One closure volume per authority; any other count fails A's install.
-//   - One origin per installed authority: when the session it is bound to
-//     closes it is revoked (gated, durable state kept), and only the next
-//     install builds a new one. Recovery reopening it is RC/W work.
+//   - Budget and Limits are required: no calibrated capacity profile exists
+//     (admission.DefaultConfig cannot hold A's committed view), so role
+//     state without them is refused at attach.
+//   - One origin per install: when the session it is bound to closes it is
+//     revoked (gated, durable state kept) and its journal fenced. Every
+//     install (the identical authority included) releases it, and the next
+//     READY session with M builds a new one over the reopened journal.
+//     Recovery reopening a revoked origin without an install is RC/W work.
+//   - A re-install of the identical authority keeps A's closure (Machine,
+//     committed view, published history). Any other install, a failed one
+//     and Close release it: its journal is fenced and its view closed, which
+//     returns the budget. A view that still retains published claims cannot
+//     close before their retirement (RC/W); its reservation stays, so a new
+//     authority that does not fit beside it fails A's install closed.
 //   - A's closure starts at its committed baseline with no trusted selected
 //     cut; restoring an existing normal3 history (RC21, W1) is not wired.
 type RoleConfig struct {
@@ -62,8 +73,10 @@ type Committed interface {
 }
 
 // StoreBaseline captures the real local store's installed cut
-// (storage.Store.Capture). The caller excludes all other Store use while the
-// capture runs, as Capture requires.
+// (storage.Store.Capture). Capture requires the caller to exclude all other
+// Store use while it runs; nothing here enforces that. It is safe while no
+// daemon path sets Roles (daemoncli never does); the y25 wiring that attaches
+// a live store must hold that exclusion across A's install.
 type StoreBaseline struct {
 	Store    *storage.Store
 	Limits   storage.Limits
@@ -93,11 +106,8 @@ type Carrier interface {
 	origin.Peer
 }
 
-// defaultLimits bound A's committed view when RoleConfig.Limits is zero.
-var defaultLimits = logicalview.Limits{MaxSnapshotBytes: 8 << 20, MaxClaimBytes: 1 << 20, Versions: 64, Claims: 64, Handles: 256, Readers: 8, Dependencies: 64, Identities: 4096}
-
 func (c RoleConfig) check() error {
-	if c.Committed == nil || c.Journals == nil || !c.Journal.Valid() || !c.PermissionView.Valid() {
+	if c.Committed == nil || c.Journals == nil || !c.Journal.Valid() || !c.PermissionView.Valid() || c.Budget == nil || c.Limits == (logicalview.Limits{}) {
 		return fmt.Errorf("normalnode: incomplete role configuration")
 	}
 	return nil
@@ -138,12 +148,23 @@ type boundOrigin struct {
 	origin  *origin.Origin
 	hash    record.Hash
 	session fsapi.UUID
+	source  *fencedSource // the journal it owns; nil on A's shared stream
 }
 
 // ReadConfig builds A's closure state for authority and returns the read
 // configuration over its committed view (ReadSource). It runs under the
 // replication lock before the authorizer sees the authority.
 func (s *roleState) ReadConfig(a record.NormalAuthority) (sequencer.ReadConfig, error) {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return sequencer.ReadConfig{}, err
+	}
+	s.mu.Lock()
+	kept := s.closure
+	s.mu.Unlock()
+	if kept != nil && kept.hash == hash {
+		return kept.readConfig(), nil // the identical authority re-installed
+	}
 	c, err := s.build(context.Background(), a)
 	if err != nil {
 		return sequencer.ReadConfig{}, err

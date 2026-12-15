@@ -24,7 +24,7 @@ func roleConfig(t *testing.T) RoleConfig {
 		t.Fatal(err)
 	}
 	return RoleConfig{Committed: StoreBaseline{Store: roleStore(t, a), Limits: storeLimits, MaxBytes: 1 << 20}, Trust: allowChecks{},
-		Journals: SegmentJournals{Backend: disk}, Journal: id(60), PermissionView: id(61)}
+		Journals: SegmentJournals{Backend: disk}, Journal: id(60), PermissionView: id(61), Budget: viewBudget(t), Limits: simLimits}
 }
 
 // The default daemon path is unchanged (docs/Direction.md item 3): with

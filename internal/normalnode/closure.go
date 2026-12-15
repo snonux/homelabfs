@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -27,6 +28,7 @@ type closure struct {
 	permissions    fsservice.UnixPermissions
 	permissionView fsapi.UUID
 	frames         *sequencer.FrameStore
+	source         *fencedSource // A's journal, fenced on release
 	budget         *admission.Budget
 	verifier       *verify.Verifier
 	serial         *SerialStream
@@ -55,17 +57,19 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 		return nil, err
 	}
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier()}
-	if c.budget, err = s.budget(); err != nil { // one budget for the view and the Machine
-		return nil, err
-	}
+	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	baseline, err := s.view(ctx, a, c)
+	if err == nil {
+		err = s.stream(ctx, a, c)
+	}
+	if err == nil {
+		err = s.sequencer(a, c, baseline)
+	}
 	if err != nil {
+		c.release() // a partial build keeps no view reservation or journal
 		return nil, err
 	}
-	if err := s.stream(ctx, a, c); err != nil {
-		return nil, err
-	}
-	return c, s.sequencer(a, c, baseline)
+	return c, nil
 }
 
 // view builds the committed view over A's captured baseline and its planner.
@@ -86,9 +90,6 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		return record.Hash{}, err
 	}
 	limit := s.cfg.Limits
-	if limit == (logicalview.Limits{}) {
-		limit = defaultLimits
-	}
 	if c.view, err = logicalview.New(ctx, logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Limits: limit}); err != nil {
 		return record.Hash{}, fmt.Errorf("normalnode: committed view: %w", err)
 	}
@@ -100,13 +101,6 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 	return baseline, err
 }
 
-func (s *roleState) budget() (*admission.Budget, error) {
-	if s.cfg.Budget != nil {
-		return s.cfg.Budget, nil
-	}
-	return admission.New(admission.DefaultConfig())
-}
-
 // stream opens A's journal as its shared stream and the PUBLISHED history.
 func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *closure) error {
 	stream := originStream(a, s.local.Node, s.cfg.Journal)
@@ -114,7 +108,8 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	if err != nil {
 		return fmt.Errorf("normalnode: A's journal: %w", err)
 	}
-	alloc, err := sequencer.NewStreamAllocator(stream, next, src)
+	c.source = &fencedSource{source: src}
+	alloc, err := sequencer.NewStreamAllocator(stream, next, c.source)
 	if err != nil {
 		return err
 	}
@@ -182,6 +177,8 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	if s.origin != nil && s.origin.hash == hash {
 		return nil // one origin per install, even after its session closed
 	}
+	s.origin.release()
+	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier()}
 	if s.local == a.Sequencer {
 		if s.closure == nil || s.closure.hash != hash {
@@ -193,12 +190,80 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 		if err != nil {
 			return fmt.Errorf("normalnode: origin journal: %w", err)
 		}
-		cfg.Source, cfg.Next = src, next
+		source = &fencedSource{source: src}
+		cfg.Source, cfg.Next = source, next
 	}
 	o, err := origin.New(cfg)
 	if err != nil {
 		return err
 	}
-	s.origin = &boundOrigin{origin: o, hash: hash, session: session}
+	s.origin = &boundOrigin{origin: o, hash: hash, session: session, source: source}
 	return nil
+}
+
+// fencedSource is a journal source that refuses every append once fenced:
+// a released closure or origin can never write its journal again, so a
+// rebuilt one is the only writer (segment.OriginSource needs exactly one
+// instance per directory and holds no handle to close).
+type fencedSource struct {
+	source origin.Source
+	fenced atomic.Bool
+}
+
+func (f *fencedSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	if f.fenced.Load() {
+		return record.NormalRef{}, fmt.Errorf("%w: journal of a released role", ErrNotReady)
+	}
+	return f.source.Append(ctx, frame)
+}
+
+// release fences A's journal after any running Machine or origin placement
+// (it waits for the stream lock) and closes the committed view, which
+// returns its budget reservation. A view still holding claims or readers
+// stays open (logicalview.Store.Close: uncertain state is kept for
+// inspection); it is unreachable either way.
+func (c *closure) release() {
+	if c == nil {
+		return
+	}
+	if c.serial != nil {
+		c.serial.mu.Lock() // no Machine call or origin placement is running
+		defer c.serial.mu.Unlock()
+	}
+	if c.source != nil {
+		c.source.fenced.Store(true)
+	}
+	if c.view != nil {
+		_ = c.view.Close()
+	}
+}
+
+// release revokes the origin (waiting for its handlers) and fences the
+// journal it owns; the owner origin writes A's stream, fenced with A's
+// closure.
+func (b *boundOrigin) release() {
+	if b == nil {
+		return
+	}
+	b.origin.Revoke(fmt.Errorf("role state released"))
+	if b.source != nil {
+		b.source.fenced.Store(true)
+	}
+}
+
+// reset releases the roles of an earlier install. The origin is always
+// released (its session ended with the install). A's closure is kept only
+// when keep names its authority: a re-install of the identical authority
+// keeps A's Machine, committed view and published history, which readers'
+// AtLeast cuts still name. Replication calls it with the new authority
+// before each install, with no hash after a failed one, and on Close.
+func (s *roleState) reset(keep record.Hash) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.origin.release()
+	s.origin = nil
+	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
+		s.closure.release()
+		s.closure = nil
+	}
 }

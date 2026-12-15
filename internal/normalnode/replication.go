@@ -118,6 +118,7 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads = nil, nil
+	r.resetRolesLocked(hash)                  // the previous install's roles are released first
 	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
 	if err == nil {
 		err = r.auth.Install(authority)
@@ -126,10 +127,19 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 		r.authority, r.hash, r.reads = &authority, hash, reads
 	} else {
 		r.auth.Uninstall()
+		r.resetRolesLocked(record.Hash{})
 	}
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return err
+}
+
+// resetRolesLocked releases the role state of an earlier install, keeping
+// A's closure only for the identical authority keep.
+func (r *Replication) resetRolesLocked(keep record.Hash) {
+	if r.roles != nil {
+		r.roles.reset(keep)
+	}
 }
 
 // ExpectIncarnation installs the expected incarnation of an origin in S
@@ -153,6 +163,10 @@ func (r *Replication) OnSessionClose(hook func(record.UUID)) {
 func (r *Replication) Ready() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.readyLocked()
+}
+
+func (r *Replication) readyLocked() error {
 	if r.closed || r.authority == nil || r.auth.Permitted(r.local) == 0 {
 		return ErrNotReady
 	}
@@ -187,6 +201,7 @@ func (r *Replication) Close() error {
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.reads = nil
+	r.resetRolesLocked(record.Hash{})
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return nil
