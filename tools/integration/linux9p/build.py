@@ -45,7 +45,10 @@ def tree_bytes(root):
 
     make deletes temporaries between rglob's listing and the lstat, so an
     entry that vanished counts 0 bytes (d35). Any other stat error, and a
-    missing root, still fail the budget check closed.
+    missing root, still fail the budget check closed. A directory that
+    vanishes before rglob descends into it is skipped by rglob itself only on
+    Python 3.12+ (the README requires 3.12+ for build.py); 3.11 and older
+    raise FileNotFoundError from rglob (d35 review note).
     """
     def blocks(path):
         try:
