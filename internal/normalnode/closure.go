@@ -52,6 +52,9 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if s.cfg.Trust == nil {
 		return nil, fmt.Errorf("normalnode: no trust delegate for A's committed view")
 	}
+	if err := s.heldErr(); err != nil {
+		return nil, err // owner default: no second view beside a held one
+	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return nil, err
@@ -219,12 +222,13 @@ func (f *fencedSource) Append(ctx context.Context, frame []byte) (record.NormalR
 
 // release fences A's journal after any running Machine or origin placement
 // (it waits for the stream lock) and closes the committed view, which
-// returns its budget reservation. A view still holding claims or readers
-// stays open (logicalview.Store.Close: uncertain state is kept for
-// inspection); it is unreachable either way.
-func (c *closure) release() {
+// returns its budget reservation. It reports whether the view closed: a view
+// still holding claims, handles or readers stays open (logicalview.Store.Close
+// keeps uncertain state for inspection) and keeps its reservation; the
+// caller holds such a closure (roleState.held) instead of dropping it.
+func (c *closure) release() bool {
 	if c == nil {
-		return
+		return true
 	}
 	if c.serial != nil {
 		c.serial.mu.Lock() // no Machine call or origin placement is running
@@ -233,9 +237,7 @@ func (c *closure) release() {
 	if c.source != nil {
 		c.source.fenced.Store(true)
 	}
-	if c.view != nil {
-		_ = c.view.Close()
-	}
+	return c.view == nil || c.view.Close() == nil
 }
 
 // release revokes the origin (waiting for its handlers) and fences the
@@ -257,13 +259,39 @@ func (b *boundOrigin) release() {
 // keeps A's Machine, committed view and published history, which readers'
 // AtLeast cuts still name. Replication calls it with the new authority
 // before each install, with no hash after a failed one, and on Close.
+//
+// A released closure whose view does not close (it still retains published
+// claims, which only retirement against a verified durable replacement may
+// release, RC/W) is held: fenced, unreachable, its reservation still
+// counted, and retried on every later reset. It is never dropped silently.
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.origin.release()
 	s.origin = nil
 	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
-		s.closure.release()
+		s.held = append(s.held, s.closure)
 		s.closure = nil
 	}
+	kept := s.held[:0]
+	for _, c := range s.held {
+		if !c.release() {
+			kept = append(kept, c)
+		}
+	}
+	clear(s.held[len(kept):])
+	s.held = kept
+}
+
+// errHeld refuses a new closure while a released one is still held.
+var errHeld = fmt.Errorf("normalnode: A's released closure still retains published claims; retirement is RC/W: %w", fsapi.Busy)
+
+// heldErr reports whether a released closure is still held.
+func (s *roleState) heldErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.held) > 0 {
+		return errHeld
+	}
+	return nil
 }

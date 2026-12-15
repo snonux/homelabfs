@@ -221,6 +221,17 @@ func (r *Replication) buildOriginLocked(id fsapi.UUID, s *session) error {
 	return r.roles.buildOrigin(*r.authority, r.hash, id)
 }
 
+// sessionHeader is the control header of a bound session, local to peer.
+func (r *Replication) sessionHeader(id fsapi.UUID) (record.ControlHeader, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, err := r.sessionLocked(id)
+	if err != nil {
+		return record.ControlHeader{}, err
+	}
+	return s.header, nil
+}
+
 func (r *Replication) sessionLocked(id fsapi.UUID) (*session, error) {
 	s, ok := r.sessions[id]
 	if r.closed || !ok {

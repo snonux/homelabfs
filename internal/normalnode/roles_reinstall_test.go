@@ -97,23 +97,38 @@ func TestNewAuthorityReleasesClosure(t *testing.T) {
 	b.publish("file")
 }
 
-// After a publication, the old view's retained claims keep its reservation
-// until retirement; a new authority whose view does not fit fails A's
-// install closed, with no authority and no closure left.
+// After a publication, the old view's retained claims keep it open until
+// retirement (RC/W). An authority change does not leak it: the released
+// closure is held (journal fenced, reservation still counted) and A builds
+// no second view beside it, so the install fails closed with fsapi.Busy even
+// when the budget would fit, with no authority and no closure left. Each
+// later install retries the held closure and is refused the same way, and
+// Close reports it (x25 review must-do 1).
 func TestNewAuthorityAfterPublication(t *testing.T) {
 	w, b := newRoleWorld(t, 5)
 	w.install()
 	b.connectAll()
 	b.publish("file")
+	a := w.nodes[roleA].r
+	old, _ := a.roles.closureFor(a.hash)
+	used := a.roles.cfg.Budget.Usage()
 	w.authority.ManifestVersion++
 	installPeers(t, w)
-	if err := w.nodes[roleA].r.Install(w.authority); !errors.Is(err, fsapi.NoSpace) {
-		t.Fatalf("install beside a retained view: %v", err)
+	for range 2 {
+		if err := a.Install(w.authority); !errors.Is(err, fsapi.Busy) {
+			t.Fatalf("install beside a held view: %v", err)
+		}
+		if a.roles.closure != nil || len(a.roles.held) != 1 || a.roles.held[0] != old || !old.source.fenced.Load() {
+			t.Fatal("the released closure was not held and fenced")
+		}
+		if a.roles.cfg.Budget.Usage() != used {
+			t.Fatal("the held view's reservation changed")
+		}
+		w.wantUninstalled(roleA)
 	}
-	if w.nodes[roleA].r.roles.closure != nil {
-		t.Fatal("a failed install kept a closure")
+	if err := a.Close(); !errors.Is(err, fsapi.Busy) {
+		t.Fatalf("Close with a held closure: %v", err)
 	}
-	w.wantUninstalled(roleA)
 }
 
 // A failed install releases the closure it built and the previous one: the

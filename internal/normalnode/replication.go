@@ -194,7 +194,10 @@ func (r *Replication) readyWithLocked(peer record.Launch) bool {
 	return false
 }
 
-// Close drops every session and refuses further use.
+// Close drops every session, releases the role state and refuses further
+// use. It reports fsapi.Busy while A's released closure is still held (its
+// view retains published claims): Node.Close then keeps the lifetime pinned,
+// so the uncertain state is preserved for inspection. A later Close retries.
 func (r *Replication) Close() error {
 	r.mu.Lock()
 	r.closed = true
@@ -202,9 +205,13 @@ func (r *Replication) Close() error {
 	hooks := r.hooksLocked()
 	r.reads = nil
 	r.resetRolesLocked(record.Hash{})
+	var err error
+	if r.roles != nil {
+		err = r.roles.heldErr()
+	}
 	r.mu.Unlock()
 	notify(hooks, dropped)
-	return nil
+	return err
 }
 
 func (r *Replication) dropAllLocked() []fsapi.UUID {

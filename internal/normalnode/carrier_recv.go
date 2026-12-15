@@ -1,0 +1,233 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// Inbound half of the SessionCarrier.
+
+// Deliver accepts one exact normal 3.0 envelope that arrived on class of a
+// registered session. It decodes the envelope, matches its transport
+// identity to the session and queues it; it never calls Replication, so a
+// link may call it from any goroutine, even one inside a Replication, role,
+// stream or origin lock. The Authorizer check and the dispatch run on the
+// carrier's worker. An envelope that arrives before Open registered its
+// session is refused, so a link holds what it reads until Open returned (as
+// a socket reader started after Open does).
+func (s *SessionCarrier) Deliver(class transport.Class, wire []byte) error {
+	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, runtimeCapability)
+	if err != nil {
+		return err
+	}
+	if f.Class != class {
+		return fmt.Errorf("normalnode: envelope class differs from its connection")
+	}
+	l, err := s.sessionOf(f)
+	if err != nil {
+		return err
+	}
+	if conn, err := l.link.Connection(class); err != nil || conn != f.Connection {
+		return fmt.Errorf("normalnode: envelope connection is not the session's")
+	}
+	return s.enqueue(inbound{session: l.header.Session, frame: f})
+}
+
+// sessionOf returns the registered session f was sent on, to this launch.
+func (s *SessionCarrier) sessionOf(f transport.Frame) (carrierLink, error) {
+	local := s.repl.local
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.links[f.Source]
+	switch {
+	case s.closed:
+		return carrierLink{}, ErrCarrierClosed
+	case !ok || f.SourceIncarnation != l.launch.Incarnation || f.Session != l.header.Session:
+		return carrierLink{}, fmt.Errorf("%w: envelope for no registered session", ErrNotReady)
+	case f.Destination != local.Node || f.DestinationIncarnation != local.Incarnation:
+		return carrierLink{}, fmt.Errorf("normalnode: envelope for another launch")
+	}
+	return *l, nil
+}
+
+// enqueue queues one message. A full inbox drops it and closes its session
+// on the worker: a lost message breaks the session's protocol state.
+func (s *SessionCarrier) enqueue(m inbound) error {
+	s.mu.Lock()
+	full := len(s.inbox) >= maxInbox
+	if full {
+		s.closing = append(s.closing, m.session)
+	} else {
+		s.inbox = append(s.inbox, m)
+	}
+	s.mu.Unlock()
+	s.signal()
+	if full {
+		return fmt.Errorf("normalnode: carrier inbox full: %w", fsapi.Busy)
+	}
+	return nil
+}
+
+// run is the worker: it dispatches the inbox in arrival order, outside every
+// lock, until Close.
+func (s *SessionCarrier) run() {
+	defer close(s.done)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for range s.wake {
+		for {
+			m, closing, ok := s.next()
+			if !ok {
+				return
+			}
+			for _, id := range closing {
+				s.repl.CloseSession(id)
+			}
+			if m != nil {
+				if err := s.dispatch(ctx, *m); err != nil {
+					s.fail(m.session, err)
+				}
+			}
+			s.idle()
+			if m == nil {
+				break
+			}
+		}
+	}
+}
+
+// next takes the pending session closes and the oldest message; ok is false
+// once the carrier is closed.
+func (s *SessionCarrier) next() (*inbound, []fsapi.UUID, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, nil, false
+	}
+	closing := s.closing
+	s.closing = nil
+	s.busy = len(closing) > 0 || len(s.inbox) > 0
+	if len(s.inbox) == 0 {
+		return nil, closing, true
+	}
+	m := s.inbox[0]
+	s.inbox = s.inbox[1:]
+	return &m, closing, true
+}
+
+// fail records a refusal and closes the session it arrived on.
+func (s *SessionCarrier) fail(id fsapi.UUID, err error) {
+	s.mu.Lock()
+	s.lastErr = err
+	s.mu.Unlock()
+	s.repl.CloseSession(id)
+}
+
+// dispatch checks one message with the Authorizer (Incoming) and hands it to
+// Replication. A message whose session was dropped meanwhile is discarded.
+func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
+	l, ok := s.current(m.session)
+	if !ok {
+		return nil
+	}
+	if err := s.repl.auth.Check(l.peer, m.frame, transport.Incoming); err != nil {
+		return fmt.Errorf("normalnode: inbound refused: %w", err)
+	}
+	if m.frame.Kind == transport.NormalControl {
+		return s.control(ctx, l, m.frame.Body)
+	}
+	return s.repl.Data(ctx, reversed(l.header), m.frame.Body)
+}
+
+// idle marks the worker done with what next handed it.
+func (s *SessionCarrier) idle() {
+	s.mu.Lock()
+	s.busy = false
+	s.mu.Unlock()
+}
+
+func (s *SessionCarrier) current(id fsapi.UUID) (carrierLink, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.links {
+		if l.header.Session == id {
+			return *l, true
+		}
+	}
+	return carrierLink{}, false
+}
+
+// control routes one control body: the session facts drive READY, REQUEST
+// needs the Planner (G-09), READ_REQUEST is served and answered, replies go
+// to Observe and every other body to Replication.Control.
+func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte) error {
+	c, err := record.DecodeControl(raw)
+	if err != nil {
+		return err
+	}
+	id := l.header.Session
+	switch c.Payload.(type) {
+	case record.SessionManifest:
+		return s.peerManifest(ctx, l, raw)
+	case record.SessionReady:
+		return s.repl.PeerReady(id, raw)
+	case record.Request:
+		return s.request(ctx, c)
+	case record.ReadRequest:
+		return s.read(ctx, l, c)
+	case record.RequestReply, record.ReadReply:
+		if s.observe != nil {
+			s.observe(c)
+		}
+		return nil
+	}
+	return s.repl.Control(ctx, c)
+}
+
+// peerManifest records the peer's manifest and sends READY unless the local
+// manifest still names a missing dependency.
+func (s *SessionCarrier) peerManifest(ctx context.Context, l carrierLink, raw []byte) error {
+	id := l.header.Session
+	if err := s.repl.PeerManifest(id, raw); err != nil {
+		return err
+	}
+	ready, err := s.repl.LocalReady(id)
+	if errors.Is(err, ErrDependencyMissing) {
+		return nil // reconnect once the dependency arrived
+	}
+	if err != nil {
+		return err
+	}
+	return s.sendControl(ctx, l.launch, ready, transport.Control)
+}
+
+// read serves one READ_REQUEST and sends its reply. A read the server
+// refuses (no published cut, an unknown object) stays unanswered and is
+// recorded, but keeps the session: a read carries no protocol state.
+func (s *SessionCarrier) read(ctx context.Context, l carrierLink, c record.NormalControl) error {
+	reply, err := s.repl.Reads().Serve(ctx, c)
+	if err != nil {
+		s.mu.Lock()
+		s.lastErr = fmt.Errorf("normalnode: read refused: %w", err)
+		s.mu.Unlock()
+		return nil
+	}
+	return s.controlTo(ctx, l.launch, reply.Payload)
+}
+
+func (s *SessionCarrier) request(ctx context.Context, c record.NormalControl) error {
+	if s.planner == nil {
+		return fmt.Errorf("normalnode: no REQUEST planner (G-09): %w", fsapi.Unsupported)
+	}
+	p, err := s.planner(ctx, c)
+	if err != nil {
+		return err
+	}
+	_, err = s.repl.Request(ctx, c, p)
+	return err
+}
