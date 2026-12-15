@@ -243,3 +243,63 @@ func kindName(p any) string {
 	}
 	return "other"
 }
+
+// Place hands encode the next position under the allocator's lock and places
+// what it returns: an install between two placements moves the position the
+// next encode sees, so the origin's frame is never stale.
+func TestStreamAllocatorPlaceEncodesAtNext(t *testing.T) {
+	f := newFixture(t)
+	source := &memorySource{}
+	a := newAllocator(t, f, source)
+	stream := f.stream(launchA.Node)
+	var seen []uint64
+	encode := func(position uint64) ([]byte, error) {
+		seen = append(seen, position)
+		_, raw := frameAt(t, f, stream, position)
+		return raw, nil
+	}
+	if _, err := a.Place(t.Context(), encode); err != nil {
+		t.Fatal(err)
+	}
+	ref, raw := frameAt(t, f, stream, 2)
+	if err := a.Install(t.Context(), ref, raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.Place(t.Context(), encode)
+	if err != nil || got.Sequence != 3 {
+		t.Fatalf("place after install: %+v %v", got, err)
+	}
+	if len(seen) != 2 || seen[0] != 1 || seen[1] != 3 || len(source.frames) != 3 || a.Next() != 4 {
+		t.Fatalf("positions %v frames %d next %d", seen, len(source.frames), a.Next())
+	}
+}
+
+// An encode error is returned unchanged and writes nothing; a frame encoded
+// for another position is still refused unwritten (fail closed). Neither
+// gates; a gated allocator does not call encode at all.
+func TestStreamAllocatorPlaceRefusals(t *testing.T) {
+	f := newFixture(t)
+	source := &memorySource{}
+	a := newAllocator(t, f, source)
+	stream := f.stream(launchA.Node)
+	boom := errors.New("encode refused")
+	if _, err := a.Place(t.Context(), func(uint64) ([]byte, error) { return nil, boom }); !errors.Is(err, boom) {
+		t.Fatalf("encode error: %v", err)
+	}
+	stale := func(position uint64) ([]byte, error) { _, raw := frameAt(t, f, stream, position+1); return raw, nil }
+	if _, err := a.Place(t.Context(), stale); !errors.Is(err, fsapi.Invalid) {
+		t.Fatalf("mismatched position: %v", err)
+	}
+	if len(source.frames) != 0 || a.Next() != 1 {
+		t.Fatalf("refusals wrote %d frames, next %d", len(source.frames), a.Next())
+	}
+	source.fail = true
+	ok := func(position uint64) ([]byte, error) { _, raw := frameAt(t, f, stream, position); return raw, nil }
+	if _, err := a.Place(t.Context(), ok); !errors.Is(err, sequencer.ErrStreamGated) {
+		t.Fatalf("uncertain sync: %v", err)
+	}
+	called := false
+	if _, err := a.Place(t.Context(), func(p uint64) ([]byte, error) { called = true; return ok(p) }); !errors.Is(err, sequencer.ErrStreamGated) || called {
+		t.Fatalf("gated place: %v, encode called %v", err, called)
+	}
+}

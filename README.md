@@ -12,7 +12,7 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-14.
+Last updated 2026-12-15.
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
@@ -84,12 +84,24 @@ follows once R20-R22 are reassessed.
   sequencer-side READ_REQUEST server answers the six read kinds from the
   committed view with no cache rights; READDIR serves only its first page,
   and ACCESS answers only under the built-in Unix policy. A read behind its
-  `AtLeast` returns `ErrReadBehind`: the spec's hold is left to the R11
-  wiring. The allocator syncs each grant before it is sent, option (a) of
-  open gap G-13, not the spec's delegated choice (b).
+  `AtLeast` returns `ErrReadBehind`. The allocator syncs each grant before
+  it is sent, option (a) of open gap G-13, not the spec's delegated choice
+  (b).
   No command links either package (a test pins this), so the zq3 candidate
   is not rebuilt. The fsservice adapter is not built: it still waits on
   decisions G-07, G-08 and G-09.
+- Task f25 (2026-12-15, R10 hardening before R11, off by default): the
+  allocator now assigns the origin's position under its own lock through an
+  encode callback (`StreamAllocator.Place`), so a sequencer install just
+  before an origin frame no longer gates the owner origin; a frame at a real
+  mismatched position still fails closed. A read behind its `AtLeast` now
+  gates the read server: it and every later read return `ErrReadBehind`
+  with no reply (the spec's "refuses with an error and gates"; what else the
+  gate covers is left to R11 and the spec). ACCESS answers only under the
+  Unix policy bound to the configured namespace view. A real-planner test
+  pins READDIR's 1024-entry page. Still linked into no command. Open for
+  R11: the Machine still encodes at `Next` before `Install`, so R11 must
+  serialize it with the origin's `Place`.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 

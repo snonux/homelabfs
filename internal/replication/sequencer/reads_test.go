@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 const (
@@ -169,19 +170,50 @@ func TestReadServerAnswersRefusalsWithCode(t *testing.T) {
 }
 
 // A read that needs a newer cut than A's visible one is refused without a
-// reply; A never answers older.
+// reply; A never answers older. The refusal gates the server: every later
+// READ_REQUEST, even one A could answer, is refused with the same error and
+// no reply (Replication-protocol.md, "Read routing": "A refuses with an
+// error and gates").
 func TestReadServerNeverAnswersOlderThanAtLeast(t *testing.T) {
 	f := newFixture(t)
 	cut := f.published()
-	s := f.readServer()
 	newer := cut
 	newer.Slot.Serial++
 	other := cut
 	other.Certificate.SHA256[0] ^= 1
 	for name, at := range map[string]record.SelectedRef{"newer serial": newer, "conflicting cut": other} {
+		s := f.readServer()
 		if _, err := s.Serve(t.Context(), f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &at})); !errors.Is(err, sequencer.ErrReadBehind) {
 			t.Fatalf("%s: %v", name, err)
 		}
+		for _, q := range []record.ReadRequest{{Kind: readGetattr, Object: file, AtLeast: &cut}, {Kind: readGetattr, Object: file}} {
+			if reply, err := s.Serve(t.Context(), f.readRequest(q)); !errors.Is(err, sequencer.ErrReadBehind) || reply.Payload != nil {
+				t.Fatalf("%s: read after the hold: %+v %v, want gated", name, reply, err)
+			}
+		}
+	}
+}
+
+// Only a read behind its AtLeast gates: a refusal with a code, an unbound
+// request or a baseline view leaves the server answering.
+func TestReadServerOtherRefusalsDoNotGate(t *testing.T) {
+	f := newFixture(t)
+	s := f.readServer()
+	if _, err := s.Serve(t.Context(), f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file})); !errors.Is(err, sequencer.ErrNoPublishedCut) {
+		t.Fatalf("baseline: %v", err)
+	}
+	cut := f.published()
+	unbound := f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file})
+	unbound.Header.Receiver = launchB
+	if _, err := s.Serve(t.Context(), unbound); err == nil {
+		t.Fatal("unbound request answered")
+	}
+	missing := "missing"
+	if r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readLookup, Object: root, Name: &missing})); r.Code != uint16(fsapi.NotFound) {
+		t.Fatalf("missing name: %+v", r)
+	}
+	if r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &cut})); r.Code != 0 || r.Cut != cut {
+		t.Fatalf("read at its AtLeast: %+v", r)
 	}
 }
 
@@ -231,6 +263,10 @@ func TestReadServerRefusesUnboundRequests(t *testing.T) {
 		"volume":        {withRead(func(q *record.ReadRequest) { q.Volume = uid(95) }), "read volume outside the closure"},
 		"view":          {withRead(func(q *record.ReadRequest) { q.View = uid(94) }), "read names another namespace view"},
 		"invalid shape": {withRead(func(q *record.ReadRequest) { q.Length = 1 }), "malformed READ_REQUEST"},
+		"too many groups": {withRead(func(q *record.ReadRequest) {
+			q.Kind, q.Mask, q.Credentials.Groups = readAccess, 4, make([]uint32, 1025)
+		}),
+			"malformed READ_REQUEST"},
 	}
 	for name, c := range cases {
 		request := f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file})
@@ -296,12 +332,20 @@ func (otherPolicy) Check(context.Context, fsapi.Cred, fsservice.PermissionContex
 	return fsservice.PermissionDecision{}, nil
 }
 
-// Without the asserted Unix policy ACCESS fails closed as Unsupported, even
-// for UID 0; the other kinds still answer through the Observer.
+// Without the asserted Unix policy, bound to the request's namespace view,
+// ACCESS fails closed as Unsupported, even for UID 0; the other kinds still
+// answer through the Observer. A zero-value UnixPermissions and one bound to
+// another view are not that policy.
 func TestReadServerAccessFailsClosedWithoutUnixPolicy(t *testing.T) {
 	f := newFixture(t)
 	f.published()
-	for name, policy := range map[string]fsservice.PermissionPolicy{"other policy": otherPolicy{}, "no policy": nil} {
+	otherView, err := fsservice.NewUnixPermissions(uid(42))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies := map[string]fsservice.PermissionPolicy{"other policy": otherPolicy{}, "no policy": nil,
+		"zero-value Unix policy": fsservice.UnixPermissions{}, "Unix policy for another view": otherView}
+	for name, policy := range policies {
 		s := f.readServerWith(f.planner, policy)
 		r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readAccess, Object: file, Mask: 4, Credentials: record.Credentials{Groups: []uint32{0}}}))
 		if r.Code != uint16(fsapi.Unsupported) {
@@ -341,6 +385,53 @@ func TestReadServerFullReaddirPageIsNotEOF(t *testing.T) {
 		if len(r.Entries) != n || r.EOF != eof || r.Entries[n-1].Cookie != uint64(n) {
 			t.Fatalf("%d entries: got %d, EOF %v, want %v", n, len(r.Entries), r.EOF, eof)
 		}
+	}
+}
+
+// linkedBaseline is baseline plus one empty file g with n hard links in the
+// root, named e0000 upwards so they sort before "f". The links are g's, not
+// f's, so a write to f stays within the fixture's claim bound.
+func linkedBaseline(n int) storage.Snapshot {
+	snap := baseline()
+	img := &snap.Image
+	g := fsapi.ObjectID{Home: volume, Allocation: uid(4)}
+	linked := storage.Object{Descriptor: storage.Descriptor{Object: g, Kind: fsapi.Regular, Creation: uid(8)},
+		Attr: fsapi.Attr{Object: g, Kind: fsapi.Regular, Mode: 0o644, UID: 1000, GID: 1000, Nlink: uint64(n), Revision: 1}, LedgerRevision: 1}
+	var entries []storage.Entry
+	for i := range n {
+		name := fmt.Sprintf("e%04d", i)
+		linked.References = append(linked.References, storage.Reference{Parent: root, Name: name, Revision: 1})
+		entries = append(entries, storage.Entry{Parent: root, Name: name, Revision: 1, Target: &g})
+	}
+	img.Objects = append(img.Objects, linked)
+	img.Entries = append(entries, img.Entries...) // canonical name order
+	img.Payloads = append(img.Payloads, storage.Payload{Object: g, SHA256: img.Payloads[0].SHA256})
+	snap.Data = append(snap.Data, []byte{})
+	return snap
+}
+
+// The real planner caps a READDIR page at the server's 1024 entries: with
+// 1025 committed entries in the root the first page holds the first 1024 in
+// name order, the 1025th is not in it, and the page is not EOF. The second
+// page cannot be asked for yet: a continuation cookie is Unsupported until
+// the protocol defines a cut-independent cookie (see readdir).
+func TestReadServerReaddirPageCapWithRealPlanner(t *testing.T) {
+	f := newFixtureWith(t, linkedBaseline(1023), logicalview.Limits{MaxSnapshotBytes: 1 << 20, MaxClaimBytes: 64 << 10, Versions: 8, Claims: 32, Handles: 8,
+		Readers: 4, Dependencies: 32, Identities: 64})
+	f.published() // adds "l": 1023 links, "f" and "l" make 1025 entries
+	s := f.readServer()
+	r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readReaddir, Object: root}))
+	if len(r.Entries) != 1024 || r.EOF || r.Entries[0].Name != "e0000" || r.Entries[1023].Name != "f" || r.Entries[1023].Cookie != 1024 {
+		t.Fatalf("first page: %d entries, EOF %v", len(r.Entries), r.EOF)
+	}
+	for _, e := range r.Entries {
+		if e.Name == "l" {
+			t.Fatal("the 1025th entry is in the first page")
+		}
+	}
+	next := serve(t, s, f.readRequest(record.ReadRequest{Kind: readReaddir, Object: root, Cookie: 1024}))
+	if next.Code != uint16(fsapi.Unsupported) {
+		t.Fatalf("second page: %+v, want Unsupported", next)
 	}
 }
 

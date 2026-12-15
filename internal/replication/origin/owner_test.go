@@ -200,10 +200,10 @@ func TestOwnerOriginSelfCountingRefusedByCodec(t *testing.T) {
 	}
 }
 
-// An A frame installed between the origin's encode and its sync takes the
-// position: the allocator refuses the origin's stale frame, and the origin
-// gates as uncertain instead of writing out of order.
-func TestOwnerOriginLostPositionGates(t *testing.T) {
+// An A frame installed just before the origin places its fragment takes the
+// position it would have read; the allocator encodes the fragment under its
+// own lock at the position after it, so the origin stages without gating.
+func TestOwnerOriginRacingInstallDoesNotGate(t *testing.T) {
 	w, shared := ownerWorld(t)
 	racing := &racingStream{StreamAllocator: shared}
 	var err error
@@ -218,8 +218,41 @@ func TestOwnerOriginLostPositionGates(t *testing.T) {
 	racing.race = func() {
 		install(t, w, shared, func() ([]byte, record.NormalRef) { return w.grant(0xae, 1, toB) }) // a stand-in A frame
 	}
+	if err := w.o.HandleGrant(ctx, frame); err != nil {
+		t.Fatalf("racing install gated the origin: %v", err)
+	}
+	if st, _ := w.o.Status(uid(0xad)); st.State != Staged {
+		t.Fatalf("state %v, want Staged", st.State)
+	}
+	kinds := w.source.kinds(t)
+	if len(kinds) != 3 || shared.Next() != 4 {
+		t.Fatalf("stream %d frames next %d, want grant, grant, fragment", len(kinds), shared.Next())
+	}
+	if _, ok := kinds[2].(record.OriginFragment); !ok {
+		t.Fatalf("frame 3 is %T, want the fragment after the racing frame", kinds[2])
+	}
+	if _, err := w.o.Submit(ctx, w.request(0xaf)); err != nil {
+		t.Fatalf("origin gated after a racing install: %v", err)
+	}
+}
+
+// A real mismatch still fails closed: a shared stream that hands the origin
+// a stale position gets a frame the allocator refuses unwritten, and the
+// origin gates as uncertain instead of writing out of order.
+func TestOwnerOriginStalePositionGates(t *testing.T) {
+	w, shared := ownerWorld(t)
+	stale := &staleStream{StreamAllocator: shared}
+	var err error
+	if w.o, err = New(w.ownerConfig(stale)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.o.Submit(ctx, w.request(0xad)); err != nil {
+		t.Fatal(err)
+	}
+	toB := func(g *record.NormalGrant) { g.Recipient = w.authority.OwnerPartner }
+	frame, _ := install(t, w, shared, func() ([]byte, record.NormalRef) { return w.grant(0xad, 1, toB) })
 	if err := w.o.HandleGrant(ctx, frame); !errors.Is(err, ErrUncertain) {
-		t.Fatalf("lost position: %v", err)
+		t.Fatalf("stale position: %v", err)
 	}
 	if _, err := w.o.Submit(ctx, w.request(0xaf)); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("origin not gated: %v", err)
@@ -231,18 +264,62 @@ func TestOwnerOriginLostPositionGates(t *testing.T) {
 	}
 }
 
-// racingStream lets the sequencer take the next position once, between the
-// origin's encode and its append.
+// An origin frame that does not encode on the shared stream is refused, not
+// uncertain: nothing is written and neither the origin nor the allocator is
+// gated. Position 0 never encodes.
+func TestOwnerOriginEncodeRefusalDoesNotGate(t *testing.T) {
+	w, shared := ownerWorld(t)
+	zero := &zeroStream{StreamAllocator: shared}
+	var err error
+	if w.o, err = New(w.ownerConfig(zero)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.o.Submit(ctx, w.request(0xad)); err != nil {
+		t.Fatal(err)
+	}
+	toB := func(g *record.NormalGrant) { g.Recipient = w.authority.OwnerPartner }
+	frame, _ := install(t, w, shared, func() ([]byte, record.NormalRef) { return w.grant(0xad, 1, toB) })
+	if err := w.o.HandleGrant(ctx, frame); !errors.Is(err, ErrRefused) || errors.Is(err, ErrUncertain) {
+		t.Fatalf("encode refusal: %v", err)
+	}
+	if _, err := w.o.Submit(ctx, w.request(0xaf)); err != nil {
+		t.Fatalf("origin gated by an encode refusal: %v", err)
+	}
+	if n := len(w.source.kinds(t)); n != 1 || shared.Next() != 2 {
+		t.Fatalf("encode refusal wrote: %d frames, next %d", n, shared.Next())
+	}
+}
+
+// zeroStream hands the origin position 0, at which no frame encodes.
+type zeroStream struct {
+	*sequencer.StreamAllocator
+}
+
+func (z *zeroStream) Place(c context.Context, encode func(uint64) ([]byte, error)) (record.NormalRef, error) {
+	return z.StreamAllocator.Place(c, func(uint64) ([]byte, error) { return encode(0) })
+}
+
+// racingStream lets the sequencer install one frame just before the
+// origin's placement, the moment a pre-encoded origin frame went stale.
 type racingStream struct {
 	*sequencer.StreamAllocator
 	race func()
 }
 
-func (r *racingStream) Append(c context.Context, frame []byte) (record.NormalRef, error) {
+func (r *racingStream) Place(c context.Context, encode func(uint64) ([]byte, error)) (record.NormalRef, error) {
 	if r.race != nil {
 		race := r.race
 		r.race = nil
 		race()
 	}
-	return r.StreamAllocator.Append(c, frame)
+	return r.StreamAllocator.Place(c, encode)
+}
+
+// staleStream encodes the origin's frame one position behind the allocator's.
+type staleStream struct {
+	*sequencer.StreamAllocator
+}
+
+func (s *staleStream) Place(c context.Context, encode func(uint64) ([]byte, error)) (record.NormalRef, error) {
+	return s.StreamAllocator.Place(c, func(position uint64) ([]byte, error) { return encode(position - 1) })
 }

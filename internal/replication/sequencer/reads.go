@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -33,9 +34,14 @@ var (
 	ErrNoPublishedCut = errors.New(errPrefix + ": no published cut to name")
 	// ErrReadBehind reports that A's visible cut is older than (or conflicts
 	// with) the request's AtLeast. A never answers older; nothing is sent.
-	// Serve only returns it: the spec's hold ("A refuses with an error and
-	// gates", Replication-protocol.md:378-379) is not implemented here and
-	// must be implemented by the R11 wiring that calls Serve.
+	// It is the spec's hold ("A refuses with an error and gates",
+	// Replication-protocol.md, "Read routing"): the ReadServer gates, and
+	// every later Serve returns it too, with no reply, for the server's
+	// lifetime. The server's part ends there. The R11 caller must send no
+	// READ_REPLY and not retry the read on this error, and must not clear
+	// the hold: reads reopen only with a new ReadServer. The spec does not
+	// say what else the gate covers or what lifts it; R11 must take that
+	// from the spec owner, not from this server.
 	ErrReadBehind = errors.New(errPrefix + ": committed view older than the read requires")
 )
 
@@ -55,9 +61,10 @@ type Observer interface {
 //
 // Permissions is the policy the Observer enforces. ACCESS has no fsapi
 // operation, so the server applies the traditional Unix mode rule itself; it
-// does so only when Permissions is fsservice.UnixPermissions (as
-// LogicalPlanner.DelegatedGeneration checks) and answers ACCESS Unsupported
-// under any other or no policy, failing closed.
+// does so only when Permissions equals
+// fsservice.NewUnixPermissions(PermissionView) and answers ACCESS Unsupported
+// under any other or no policy, failing closed: a zero-value UnixPermissions
+// or one bound to another namespace view is not that policy.
 type ReadConfig struct {
 	Authority      record.NormalAuthority
 	View           ReadView
@@ -73,12 +80,15 @@ type ReadConfig struct {
 // that exact cut and its generation (the published serial, as PUBLISHED does)
 // and carries no cache rights: a READ opens and releases its handle inside
 // the one observation. Transport role checks (authz: READER to SEQUENCER)
-// stay in front of it. A read behind its AtLeast returns ErrReadBehind; the
-// hold the spec requires is the caller's (R11). Nothing constructs it by
-// default.
+// stay in front of it. A read behind its AtLeast returns ErrReadBehind and
+// gates the server (see ErrReadBehind). Nothing constructs it by default.
 type ReadServer struct {
 	config ReadConfig
 	hash   record.Hash
+	unix   bool // Permissions is the Unix policy of PermissionView
+
+	mu    sync.Mutex
+	gated error // set once by a read behind its AtLeast; never cleared
 }
 
 // NewReadServer validates the configuration and installed authority.
@@ -90,14 +100,18 @@ func NewReadServer(c ReadConfig) (*ReadServer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: installed authority: %w", errPrefix, err)
 	}
-	return &ReadServer{config: c, hash: hash}, nil
+	unix, err := fsservice.NewUnixPermissions(c.PermissionView) // UnixPermissions is comparable
+	return &ReadServer{config: c, hash: hash, unix: err == nil && c.Permissions == fsservice.PermissionPolicy(unix)}, nil
 }
 
 // Serve answers one READ_REQUEST with the READ_REPLY to send back on the same
 // session. A filesystem refusal is a reply with Code; an unbound request, a
-// baseline view, a cut behind AtLeast or a transient failure is an error and
-// no reply.
+// baseline view, a cut behind AtLeast, a gated server or a transient failure
+// is an error and no reply.
 func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (record.NormalControl, error) {
+	if err := s.gate(nil); err != nil {
+		return record.NormalControl{}, err
+	}
 	q, err := s.bind(request)
 	if err != nil {
 		return record.NormalControl{}, err
@@ -114,7 +128,7 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 	case cut == nil:
 		return record.NormalControl{}, ErrNoPublishedCut
 	case !atLeast(q.AtLeast, *cut):
-		return record.NormalControl{}, ErrReadBehind
+		return record.NormalControl{}, s.gate(ErrReadBehind)
 	}
 	p := record.ReadReply{Read: q.Read, Cut: *cut, Generation: cut.Slot.Serial}
 	if err := s.answer(ctx, o, q, &p); err != nil {
@@ -130,6 +144,17 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 		return record.NormalControl{}, fmt.Errorf("%s: reply self-check: %w", errPrefix, err)
 	}
 	return reply, nil
+}
+
+// gate returns the server's hold, first setting it to cause if none is set
+// and cause is not nil.
+func (s *ReadServer) gate(cause error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gated == nil {
+		s.gated = cause
+	}
+	return s.gated
 }
 
 // bind checks that the request is a well-formed READ_REQUEST from an admitted
@@ -281,11 +306,16 @@ func (s *ReadServer) read(ctx context.Context, o *logicalview.Observation, cred 
 // access answers ACCESS (mask r=4, w=2, x=1) with the traditional Unix mode
 // rule of fsservice.UnixPermissions against the committed attributes; the
 // observation itself authorizes the object's existence. UID 0 is privileged.
-// Under any policy other than UnixPermissions it is Unsupported.
+// Under any policy other than the Unix policy of the configured view it is
+// Unsupported.
 func (s *ReadServer) access(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest) error {
-	if _, ok := s.config.Permissions.(fsservice.UnixPermissions); !ok {
+	if !s.unix {
 		return fsapi.Unsupported
 	}
+	// The mode rule below does not bound cred.Groups itself. It relies on
+	// this GETATTR Observe, whose UnixPermissions.Check refuses more than 1024
+	// groups (fsservice/permissions.go:38), to fail first. bind's wire bound
+	// (record.Credentials, max=1024) already refuses such a request.
 	r, err := s.config.Observer.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Volume, Object: q.Object})
 	if err != nil {
 		return err

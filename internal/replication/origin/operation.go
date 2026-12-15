@@ -68,42 +68,59 @@ func (o *Origin) position() uint64 {
 	return o.next
 }
 
-// encode builds this origin's next creator frame.
-func (o *Origin) encode(op *operation, payload any) ([]byte, error) {
-	return o.encodeID(op.id, payload)
+// encodeAt builds this origin's creator frame at position.
+func (o *Origin) encodeAt(position uint64, id record.UUID, payload any) ([]byte, error) {
+	return record.EncodeNormal(record.NormalRecord{Stream: o.cfg.Stream, Sequence: position, Operation: id, Creator: o.cfg.Launch, Observed: o.cfg.Now(), Payload: payload})
 }
 
-func (o *Origin) encodeID(id record.UUID, payload any) ([]byte, error) {
-	return record.EncodeNormal(record.NormalRecord{Stream: o.cfg.Stream, Sequence: o.position(), Operation: id, Creator: o.cfg.Launch, Observed: o.cfg.Now(), Payload: payload})
-}
-
-// sync appends one frame encoded at position(). On the shared stream a frame
-// whose position the sequencer took meanwhile is refused unwritten; the
-// caller still treats every error as uncertain.
-func (o *Origin) sync(ctx context.Context, frame []byte) (record.NormalRef, error) {
-	want := o.position()
-	ref, err := o.cfg.Source.Append(ctx, frame)
-	if err == nil && ref.Sequence != want {
-		err = fmt.Errorf("source returned sequence %d, want %d", ref.Sequence, want)
+// place encodes one creator frame at the stream's next free position and
+// syncs it. On the shared stream (O = A) the allocator assigns the position
+// and calls the encoder under its own lock, so a sequencer frame placed just
+// before cannot make the origin's frame stale. A non-nil encoded sees each
+// frame once it is encoded, before its sync, so a send can overlap the sync.
+// An encoding failure (encErr) writes nothing; any other error is uncertain.
+func (o *Origin) place(ctx context.Context, id record.UUID, payload any, encoded func([]byte)) (frame []byte, ref record.NormalRef, encErr, err error) {
+	encode := func(position uint64) ([]byte, error) {
+		frame, encErr = o.encodeAt(position, id, payload)
+		if encErr == nil && encoded != nil {
+			encoded(frame)
+		}
+		return frame, encErr
 	}
-	if err != nil {
-		return record.NormalRef{}, err
+	if o.cfg.Shared != nil {
+		ref, err = o.cfg.Shared.Place(ctx, encode)
+	} else if _, encErr = encode(o.next); encErr == nil {
+		ref, err = o.cfg.Source.Append(ctx, frame)
+		if err == nil && ref.Sequence != o.next {
+			err = fmt.Errorf("source returned sequence %d, want %d", ref.Sequence, o.next)
+		}
 	}
-	o.next = want + 1
-	return ref, nil
+	switch {
+	case encErr != nil:
+		return nil, record.NormalRef{}, encErr, nil
+	case err != nil:
+		return nil, record.NormalRef{}, nil, err
+	}
+	o.next = ref.Sequence + 1
+	return frame, ref, nil, nil
 }
 
-// append syncs one frame. Any failure, including cancellation, is uncertain:
-// the op and the origin are gated, and nothing is retried or reversed.
-func (o *Origin) append(ctx context.Context, op *operation, frame []byte) (record.NormalRef, error) {
-	ref, err := o.sync(ctx, frame)
+// append encodes and syncs one frame of op. A refused encoding writes
+// nothing and is ErrRefused. Any sync failure, including cancellation and a
+// frame the shared stream refuses, is uncertain: the op and the origin are
+// gated, and nothing is retried or reversed.
+func (o *Origin) append(ctx context.Context, op *operation, payload any, encoded func([]byte)) ([]byte, record.NormalRef, error) {
+	frame, ref, encErr, err := o.place(ctx, op.id, payload, encoded)
+	if encErr != nil {
+		return nil, record.NormalRef{}, fmt.Errorf("%w: %v", ErrRefused, encErr)
+	}
 	if err != nil {
 		op.state = Uncertain
 		op.finish()
 		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
-		return record.NormalRef{}, fmt.Errorf("%w: %v", ErrUncertain, err)
+		return nil, record.NormalRef{}, fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
-	return ref, nil
+	return frame, ref, nil
 }
 
 // durable sends O's authenticated durable-coverage assertion to M.
@@ -113,11 +130,7 @@ func (o *Origin) durable(ctx context.Context, last record.NormalRef) error {
 
 // write syncs one frame and only then sends it and DURABLE to M.
 func (o *Origin) write(ctx context.Context, op *operation, payload any) (record.NormalRef, error) {
-	frame, err := o.encode(op, payload)
-	if err != nil {
-		return record.NormalRef{}, fmt.Errorf("%w: %v", ErrRefused, err)
-	}
-	ref, err := o.append(ctx, op, frame)
+	frame, ref, err := o.append(ctx, op, payload, nil)
 	if err != nil {
 		return record.NormalRef{}, err
 	}
@@ -131,14 +144,16 @@ func (o *Origin) write(ctx context.Context, op *operation, payload any) (record.
 // transfer of the same bytes to M; DURABLE follows only a successful sync.
 // A cancelled op is DECLINEd at once.
 func (o *Origin) stage(ctx context.Context, op *operation) error {
-	frame, err := o.encode(op, record.OriginFragment{GrantBytes: op.grantFrame})
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRefused, err)
+	var sendErr chan error
+	send := func(frame []byte) {
+		sendErr = make(chan error, 1)
+		go func() { sendErr <- o.cfg.Peer.Data(ctx, o.m, frame) }()
 	}
-	sendErr := make(chan error, 1)
-	go func() { sendErr <- o.cfg.Peer.Data(ctx, o.m, frame) }()
-	ref, err := o.append(ctx, op, frame)
-	serr := <-sendErr
+	_, ref, err := o.append(ctx, op, record.OriginFragment{GrantBytes: op.grantFrame}, send)
+	var serr error
+	if sendErr != nil {
+		serr = <-sendErr
+	}
 	if err != nil {
 		return err
 	}
@@ -158,11 +173,7 @@ func (o *Origin) stage(ctx context.Context, op *operation) error {
 // names the matching PREPARED_ACCEPT; DECLINE names none.
 func (o *Origin) choose(ctx context.Context, op *operation, choice uint8, prepared *record.NormalRef) error {
 	c := record.OriginChoice{Grant: op.grantRef, Slot: op.grant.Slot, Choice: choice, Prepared: prepared, Fragment: []record.NormalRef{op.fragment}}
-	frame, err := o.encode(op, c)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRefused, err)
-	}
-	ref, err := o.append(ctx, op, frame)
+	frame, ref, err := o.append(ctx, op, c, nil)
 	if err != nil {
 		return err
 	}
