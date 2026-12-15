@@ -14,6 +14,53 @@ private on the workstation (see [Private evidence](#private-evidence)).
 **zq3 is not complete.** T5 `mapped-pressure` is still deferred (re-plan
 pending), and T7 has never run. No correlator record is acceptance.
 
+## Correction (2026-12-15, task w25): T11 was vacuous
+
+This section corrects the record below, which stays as written. **T11 did
+not observe the K04 refusal: its probe never reached the host.** The
+high-water mark after this run is **T1-T4, T6, T8, T9 and T10**; T11 counts
+as run but vacuous, not as a pass.
+
+Evidence (private, under `zq3-r36-fill/evidence/`; guest dmesg times
+converted with the guest boot time 1797323747.54-.55 s, which every
+`t1`-`t4-release-clock-*.txt` file gives as wall clock minus uptime):
+
+- `t8-block-before.txt` and `p11-guest-dmesg.txt` line 471: `[1751.680913]
+  9p-hfs: session 3879ed6e-… blocked by uncertain control result on
+  VIEW_WAIT (-112), exporter ERROR 5; later operations on this mount fail
+  with EACCES or EHOSTDOWN`, followed by its view worker stop line at
+  `[1751.680925]`. Session `3879ed6e` is m1 (`RUN-LOG.md`, T8). Guest
+  1751.68 s is **09:04:59.2Z**.
+- `RUN-LOG.md`: RESTART → FENCED at 09:04:58Z; the after-loss step at
+  **09:05:08Z** (0.66 s), m1 lstat, listdir and create all errno 13.
+  So m1 was blocked about 9 s before the probe.
+- Clock cross-checks: m0's T9 block line `[1679.232804]` maps to
+  09:03:46.8Z, the end of T9's CALL (09:03:38Z-09:03:46Z), and the two
+  quiesce `drop_caches` lines `[1735.745206]`/`[1737.759906]` map to
+  09:04:43.3Z/09:04:45.3Z, inside T10's quiesce (09:04:36Z-09:04:45Z).
+- `t11.json`: `blocked_evidence` `[]` and `probe_reached_host` true. The
+  correlator then looked only for `EHOSTDOWN` on m1 and had no block
+  capture, so it could not see the block.
+
+Reading: a blocked session refuses userspace captures (lstat, listdir,
+open) with `EACCES` without sending them (the u25 model; the block line
+says so). The three `EACCES` were m1's local refusals, and the host path
+checks (marker absent, raw directory unchanged) say nothing about K04. The
+block was caused by the FENCED RESTART: m1's VIEW_WAIT got exporter ERROR 5
+(UNAVAILABLE) about 1 s later. That ERROR 5 shows that the host-side
+exporter refused m1's control call after the loss. It is not the T11 data
+probe, though, and is not counted as K04. A FENCED T10 may block m1 this way
+every time, so T11 as designed may always come out vacuous.
+
+Fix: `correlate.py k04` now fails closed (w25). The errno never decides.
+The probe is `valid` only with a guest block capture that has no m1 block
+line, `vacuous` with an m1 block line, and `unproven` without a capture. This
+run's shape is a test fixture: with its block lines it is `vacuous`, and
+without them `unproven`. The [run plan](../../zq3-run-plan.md)'s T11 row and
+"What the next fill must do (w25)" carry the sheet change. Superseded below:
+the T11 bullets under "High-water mark", "Cases" and "Results by phase",
+and the T11 part of the title.
+
 ## High-water mark and stop classification
 
 - **zq3 high-water mark after this run: T1-T4, T6, T8, T9, T10 and T11.**
