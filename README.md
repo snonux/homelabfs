@@ -12,7 +12,7 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-14.
+Last updated 2026-12-15.
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
@@ -27,7 +27,13 @@ follows once R20-R22 are reassessed.
   passed. r31 and r33 stopped at T2 on harness transport and probe defects.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
   move it: T2's case passed and was correlated, but its release failed with
-  a guest `EAGAIN` (R34-1). R34-1 is **not fixed and its cause is
+  a guest `EAGAIN` (R34-1).
+  [r35](docs/lab/results/20261214-zq3-r35/README.md) (2026-12-15) did not
+  move it either. It stopped in Phase 3, before `stop-rocky`, with no case
+  run and Rocky never stopped. The 025 pod preflight found that T7's
+  `podman run` argv puts every option after `--rootfs PATH`, so crun tried
+  to exec `--read-only` (R35-1, a harness defect).
+  R34-1 is **not fixed and its cause is
   unproven**. The failing call was the release's payload `stat`, before
   the retention record was consumed (r34 `stdout_events` 12 and the
   published `'sync'` detail). The leading
@@ -40,7 +46,7 @@ follows once R20-R22 are reassessed.
   It also made any release `EAGAIN` stop the run as a finding, with no
   retry. The kernel log line for each silent exit is an r35 obligation
   and needs a guest kernel rebuild.
-  The first standalone 025 rehearsal on stock Rocky ([record](docs/lab/results/20261214-zq3-rehearsal/README.md), 2026-12-14) passed dispatch, the T8-form lock line and the `rocky` hold. The pod, snapshot and phase-probe legs needed a fill's staging; the r35 filled plan (under review) runs them before `stop-rocky`. Rocky labels 9p `nfs_t`, and `container_t` may use it via `virt_use_nfs` (on), so PM-3 is probably not a T7 blocker (525).
+  The first standalone 025 rehearsal on stock Rocky ([record](docs/lab/results/20261214-zq3-rehearsal/README.md), 2026-12-14) passed dispatch, the T8-form lock line and the `rocky` hold. The pod, snapshot and phase-probe legs needed a fill's staging; r35 ran the pod leg before `stop-rocky` on 2026-12-15, and it found R35-1. The snapshot and phase-probe legs have still not run on the lab. Rocky labels 9p `nfs_t`, and `container_t` may use it via `virt_use_nfs` (on), so PM-3 is probably not a T7 blocker (525).
   From the next fill a run of the same candidate can resume after the cases
   an earlier run released instead of restarting at T1 (z15); the high-water
   mark counts a test once it has passed and been released in any run of the
@@ -332,7 +338,8 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
   **zq3-r34 filled 2026-12-13; fresh review round 1 BLOCKED on the run-day comparison script and step 4 (B1), fixed on 2026-12-14; round 2 GO-READY** ([review](docs/lab/results/20261213-zq3-r34-filled-plan/REVIEW-zq3-r34-fill.md)) ([filled plan](docs/lab/results/20261213-zq3-r34-filled-plan/README.md)): the r33 fill moved to the new pin commit `207720b0` (y15's R33-1 fix: controller guest SSH keepalive 10 s × 6 and a token-free `transport.json` per dispatch, which Phase 10 now saves on a case failure) and re-pinned for Rocky's restart by zq3-r33's Phase 12 (PID 18064, UEFI vars, argv record, `session.sh`, stage tarballs); candidate `349e7ec8…` and the 968128c-built prep and signer reused; new volume; for a run on 2026-12-14 or later with a scripted run-day comparison; Paul's advance GO of 20:14Z takes effect when the review passes.
   **[zq3-r34](docs/lab/results/20261214-zq3-r34/README.md) ran on 2026-12-14 (06:28–06:57Z) on the y15 pin `207720b0`: T1 passed, was correlated and released; T2 `sync` ran (`msync` case `syscall_success` true, transport kept, R33-1 did not recur) and was correlated, but its release failed with a guest `BlockingIOError` `EAGAIN` on `'sync'` (R34-1: `release-dispatching-uncertain`, transport exited rc 1, no fence, no block line; provisionally a product defect), so T3–T11 and T8 did not run; T5 stays deferred.** High-water mark unchanged (T1–T4, r28/r30); tick rate 1.0000; Rocky down 20 min 40 s and back on stock 741.34.1 (PID 79643, boot `fa5ae449…`); zq3 acceptance is not complete.
   **zq3-r35 filled 2026-12-14; full review (new candidate): GO after B1, fixed** ([review](docs/lab/results/20261214-zq3-r35-filled-plan/REVIEW-zq3-r35-fill.md)) ([filled plan](docs/lab/results/20261214-zq3-r35-filled-plan/README.md)): candidate `9d4d5af8…` from `5ecabfd8` (new daemon `dd18f811…` with 225's Reserve hold evidence and 825's probe keepalive; guest kernel `feefd6ba…` and exporter reused byte for byte) at the pin commit `1a3236fd`, re-pinned for Rocky's restart by zq3-r34's Phase 12 (PID 79643, boot `fa5ae449…`), new volume. It wraps every release in 225's evidence (OBSERVE before and after, clock samples, the Recent-claims rule, a `dmesg` cut; any release failure stops the run, never retried), runs the 025 rehearsal legs before `stop-rocky`, checks Phase 9's 9p label and `virt_use_nfs` (525), records T9's leases and the T10 VIEW_WAIT signature (925), and carries 625's dry run, 725's budget and 425's pod fixture. z15's resume and 125's delta review do not apply (PM-9), so it starts at T1. R34-1 stays unfixed; PM-1's kernel log line and a kretprobe are not available (known gaps). For a run on 2026-12-14 (Phase 5 by 21:25 UTC) or later.
-  **zq3-r35 fill refreshed 2026-12-15 (refresh under review)** ([refresh](docs/lab/results/20261214-zq3-r35-filled-plan/README.md#refresh-2026-12-15-dnf-80-kernel-split-rocky-reboot)): dnf #80 split the kernel (stock 741.35.1, kernel packages only) and Rocky was rebooted cleanly onto it under the standing approval, so the fill re-pins Rocky (PID 27, boot `fe834313…`, UEFI vars `d37b2504…`), the kernel plan, argv record, bootstrap plan, `session.sh`, four helpers (`FACTS_TOP` #80) and both stage tarballs from read-only facts of 05:32Z; the candidate `9d4d5af8…` is unchanged. All fill checks pass again and a fresh run-day comparison gives rc 0. For a run on 2026-12-15 (Phase 5 by 21:25 UTC) or later.
+  **zq3-r35 fill refreshed 2026-12-15, reviewed GO-READY** ([refresh](docs/lab/results/20261214-zq3-r35-filled-plan/README.md#refresh-2026-12-15-dnf-80-kernel-split-rocky-reboot)): dnf #80 split the kernel (stock 741.35.1, kernel packages only) and Rocky was rebooted cleanly onto it under the standing approval, so the fill re-pins Rocky (PID 27, boot `fe834313…`, UEFI vars `d37b2504…`), the kernel plan, argv record, bootstrap plan, `session.sh`, four helpers (`FACTS_TOP` #80) and both stage tarballs from read-only facts of 05:32Z; the candidate `9d4d5af8…` is unchanged. All fill checks pass again and a fresh run-day comparison gives rc 0. For a run on 2026-12-15 (Phase 5 by 21:25 UTC) or later.
+  **[zq3-r35](docs/lab/results/20261214-zq3-r35/README.md) ran on 2026-12-15 (05:59–06:11Z) and stopped in Phase 3, before `select` and `stop-rocky`: Phases 0–2, the 025 dispatch leg and the T8-form lock line passed, but the 025 pod preflight failed (podman exit 127; crun tried to exec `--read-only` because `pod_fixture.py` `run_args()` puts options after the `--rootfs` path; R35-1, harness defect, T7 would have failed the same way in the window).** No case ran; high-water mark unchanged (T1–T4); Rocky was never stopped (PID 27, boot `fe834313…`, stock 741.35.1, test kernel removed by U2); operator key copy removed; fusefs and fdescfs stay unloaded on f3 after Phase 1a. zq3 acceptance is not complete.
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
 - **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 
