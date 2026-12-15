@@ -28,7 +28,9 @@ type AuthorityCommitted interface {
 // smallest scope): daemoncli has no normal volume store, and restoring an
 // existing normal3 history is RC21/W1 work, so A's closure starts empty and
 // nothing of the local disposable volume is read or exported. The store
-// lives only for the capture.
+// lives only for the capture: storage.Store and vfs.Simulator hold no OS
+// resource and have no Close, so the store and its two RAM filesystems are
+// dropped (unreferenced) once BaselineFor returns.
 type EmptyBaseline struct {
 	Limits   storage.Limits
 	MaxBytes int64

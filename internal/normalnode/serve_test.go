@@ -85,6 +85,19 @@ func TestStartBuildsCarrierAndPicksUpAuthority(t *testing.T) {
 	if ok, err := n.InstallAuthority(); ok || err != nil {
 		t.Fatalf("installed without a file: %v %v", ok, err)
 	}
+	foreign, err := os.ReadFile(writeAuthority(t, cfg, id(9), 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, foreign, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := n.InstallAuthority(); ok || err == nil || n.Replication().Installed() {
+		t.Fatalf("installed an authority of another cluster: %v %v", ok, err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
 	src := writeAuthority(t, cfg, id(1), 0o600)
 	raw, err := os.ReadFile(src)
 	if err != nil {
@@ -165,6 +178,20 @@ func TestDialPeers(t *testing.T) {
 	a, b := w.nodes[roleA].launch, w.nodes[roleB].launch
 	if got := w.nodes[roleC].r.DialPeers(); !slices.Equal(got, []record.Launch{a}) {
 		t.Fatalf("C dials %v", got)
+	}
+	// A restarted A (same node, new incarnation) is not admitted: it dials
+	// nobody, although its launch is no longer the authority's sequencer.
+	stale := w.nodes[roleA].launch
+	stale.Incarnation = sim.UUID(42, "restarted")
+	r, err := NewReplication(stale, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Install(w.authority); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.DialPeers(); got != nil {
+		t.Fatalf("an unadmitted node dials %v", got)
 	}
 	aDials, bDials := w.nodes[roleA].r.DialPeers(), w.nodes[roleB].r.DialPeers()
 	smallerA := slices.Compare(a.Node[:], b.Node[:]) < 0

@@ -11,7 +11,7 @@ import (
 // errAllOriginServe refuses serving with the all-origin wiring on: the
 // disposable validation daemon has no normal node start (cluster registry,
 // transport, role state), so it cannot reach READY and must not serve.
-var errAllOriginServe = errors.New("all_origin is set: the all-origin replication wiring (R11, off by default) needs a normal node start that this disposable validation daemon does not have; refusing to serve")
+var errAllOriginServe = errors.New("all_origin is set: the all-origin replication wiring (R11, off by default) needs a normal node start that this disposable validation daemon does not have; refusing to serve (the normal node start is homelabfs replication-serve)")
 
 // checkAllOrigin validates the off-by-default all-origin keys. It runs after
 // the administrative paths are validated. Status admission (statusOnly) does

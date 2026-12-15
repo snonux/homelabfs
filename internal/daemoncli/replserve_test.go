@@ -17,6 +17,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
@@ -28,7 +29,7 @@ type serveCluster struct {
 	configs [3]Config
 	serves  [3]*replicationServe
 	done    [3]chan error
-	cancel  func()
+	cancels [3]func()
 	logs    [3]*syncBuffer
 }
 
@@ -112,9 +113,9 @@ func newServeCluster(t *testing.T) *serveCluster {
 // start starts every daemon through loadConfig and runs its loops.
 func (s *serveCluster) start(opts serveOptions) {
 	t := s.t
-	ctx, cancel := context.WithCancel(t.Context())
-	s.cancel = cancel
 	for m, c := range s.configs {
+		ctx, cancel := context.WithCancel(t.Context())
+		s.cancels[m] = cancel
 		loaded, err := loadConfig(ctx, filepath.Join(filepath.Dir(c.ControlDir), "config.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -132,16 +133,21 @@ func (s *serveCluster) start(opts serveOptions) {
 
 // stop cancels every daemon and waits for its clean close.
 func (s *serveCluster) stop() {
-	s.cancel()
-	for m, done := range s.done {
-		if done == nil {
-			continue
-		}
-		if err := <-done; err != nil {
-			s.t.Errorf("daemon %d closed with %v", m, err)
-		}
-		s.done[m] = nil
+	for m := range s.done {
+		s.stopOne(m)
 	}
+}
+
+// stopOne cancels daemon m and waits for its clean close.
+func (s *serveCluster) stopOne(m int) {
+	if s.done[m] == nil {
+		return
+	}
+	s.cancels[m]()
+	if err := <-s.done[m]; err != nil {
+		s.t.Errorf("daemon %d closed with %v", m, err)
+	}
+	s.done[m] = nil
 }
 
 // install writes the authority naming daemon a as A and b as B, each with
@@ -230,7 +236,7 @@ func TestReplicationServeThreeDaemonsReady(t *testing.T) {
 // the dial loop redials it under a new session, which becomes READY again.
 func TestReplicationServeReconnectsIdleSession(t *testing.T) {
 	s := newServeCluster(t)
-	s.start(serveOptions{timeout: 1500 * time.Millisecond, tick: 50 * time.Millisecond})
+	s.start(serveOptions{timeout: 1500 * time.Millisecond, tick: 50 * time.Millisecond, maxBackoff: 200 * time.Millisecond})
 	s.install(2, 0)
 	s.await("three daemons READY", s.allReady)
 	c := s.serves[1].node.Replication()
@@ -298,5 +304,68 @@ func TestReplicationServeConfigNegatives(t *testing.T) {
 		if _, err := loadConfig(t.Context(), name); err == nil {
 			t.Fatalf("%s: accepted", field)
 		}
+	}
+}
+
+// The serve path's trust delegate accepts only the Baseline phase: every
+// other logicalview phase is refused (the recorded fail-closed default).
+func TestBaselineOnlyTrustRefusesEveryOtherPhase(t *testing.T) {
+	if err := (baselineOnlyTrust{}).Check(t.Context(), logicalview.Check{Phase: logicalview.Baseline}); err != nil {
+		t.Fatalf("baseline refused: %v", err)
+	}
+	for phase := logicalview.ReadObservation; phase <= logicalview.Recovery; phase++ {
+		if err := (baselineOnlyTrust{}).Check(t.Context(), logicalview.Check{Phase: phase}); err == nil {
+			t.Fatalf("phase %d accepted", phase)
+		}
+	}
+	for _, phase := range []logicalview.Phase{0, logicalview.Recovery + 1} {
+		if err := (baselineOnlyTrust{}).Check(t.Context(), logicalview.Check{Phase: phase}); err == nil {
+			t.Fatalf("unknown phase %d accepted", phase)
+		}
+	}
+}
+
+// End to end on a serve-path A: C's READY read of A's root reaches A's read
+// server over the READY gate and is refused by the trust delegate (the
+// ReadObservation phase), not served.
+func TestReplicationServeRefusesReadOnA(t *testing.T) {
+	s := newServeCluster(t)
+	s.start(defaultServeOptions)
+	auth := s.install(0, 1)
+	s.await("three daemons READY", s.allReady)
+	a, c := s.serves[0], s.serves[2]
+	session, ok := a.node.Replication().SessionWith(c.node.Identity().Node)
+	if !ok {
+		t.Fatal("A has no session with C")
+	}
+	hash, err := record.NormalAuthorityHash(auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, al := c.node.Identity(), a.node.Identity()
+	name := "x"
+	read := record.ReadRequest{Kind: 1, Read: uuidN(90), Volume: uuidN(7), View: a.roles.PermissionView, Object: record.ObjectID{Home: uuidN(7), Allocation: uuidN(91)}, Name: &name}
+	request := record.NormalControl{Header: record.ControlHeader{Authority: hash, Closure: auth.Closure, Sender: record.Launch{Node: cl.Node, Incarnation: cl.Incarnation},
+		Receiver: record.Launch{Node: al.Node, Incarnation: al.Incarnation}, Session: session}, Payload: read}
+	reply, err := a.node.Replication().Reads().Serve(t.Context(), request)
+	if err == nil || !strings.Contains(err.Error(), "no trust delegate for phase 2") {
+		t.Fatalf("A served a read: %+v %v", reply, err)
+	}
+}
+
+// A dependency that is down is redialled with the capped backoff, not on
+// every tick: with A stopped, C's failed dials over 300 ms at a 10 ms tick
+// stay near log2 of the ticks (10, 20, 40, 80, 160 ms waits).
+func TestReplicationServeBacksOffADownPeer(t *testing.T) {
+	s := newServeCluster(t)
+	s.start(serveOptions{timeout: 1500 * time.Millisecond, tick: 10 * time.Millisecond, maxBackoff: time.Second})
+	auth := s.install(0, 1)
+	s.await("three daemons READY", s.allReady)
+	s.stopOne(0)
+	time.Sleep(300 * time.Millisecond)
+	s.stopOne(2) // the dial loop has returned: its backoff is safe to read
+	failures := s.serves[2].backoff.failures[auth.Sequencer.Node]
+	if failures < 1 || failures > 8 {
+		t.Fatalf("C failed %d dials of a down A in 300 ms", failures)
 	}
 }

@@ -35,12 +35,13 @@ import (
 // serveOptions are the serve path's fixed resources. Owner defaults of
 // 2026-12-15 (standing rule; no calibrated profile exists): a 30 s transport
 // timeout, which is also how long an idle normal session lives (no PING on
-// 3.0), and a 1 s dial tick, which redials a closed session.
+// 3.0), a 1 s dial tick, which redials a closed session, and a failed
+// dial's backoff doubling from the tick up to 30 s (review round 1).
 type serveOptions struct {
-	timeout, tick time.Duration
+	timeout, tick, maxBackoff time.Duration
 }
 
-var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second}
+var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second}
 
 // serveStoreLimits are the storage defaults a zero storage.Config selects.
 var serveStoreLimits = storage.Limits{Objects: 4096, Entries: 16384, Operations: 16384, Pins: 4096, FileBytes: 16 << 20}
@@ -55,7 +56,9 @@ type replicationServe struct {
 	journal  *vfs.OS
 	log      *slog.Logger
 	opts     serveOptions
-	ready    bool // dial loop only
+	roles    *normalnode.RoleConfig // the role state handed to Start
+	ready    bool                   // dial loop only
+	backoff  dialBackoff            // dial loop only
 
 	mu      sync.Mutex // guards lastErr (both loops report)
 	lastErr string
@@ -96,9 +99,8 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
-	var roles *normalnode.RoleConfig
 	if err == nil {
-		roles, err = serveRoles(s.journal)
+		s.roles, err = serveRoles(s.journal)
 	}
 	if err != nil {
 		return nil, s.closeJournal(err)
@@ -107,7 +109,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: 16, Timeout: opts.timeout, Normal: true},
-		Replication: normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: roles, Carrier: &normalnode.CarrierOptions{}}})
+		Replication: normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: s.roles, Carrier: &normalnode.CarrierOptions{}}})
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}

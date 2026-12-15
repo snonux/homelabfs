@@ -743,13 +743,19 @@ publishes nothing: nothing is served to a workload. Defaults recorded
   phase (of that self-formatted empty baseline) and refuses every other
   phase, so reads, handles, candidates, selection, publication, backing,
   retirement and recovery all fail closed until a real delegate exists.
+  Pinned per phase, and end to end: C's READY read on a serve-path A is
+  refused by the delegate at `ReadObservation` (review round 1).
   No `Planner` is set either, so every REQUEST is refused (G-09).
 - **Resources: fixed.** Origin journals on disk under
   `control_dir/normal-journal` (a fresh journal ID and permission-view ID
   per lifetime, so each lifetime writes a new stream and earlier ones are
   kept), a 128 MiB recovery admission pool (64 MiB per volume), the role
   tests' view limits, transport timeout 30 s, dial tick 1 s, at most 16
-  connections and 16 pending accepted half-sessions.
+  connections and 16 pending accepted half-sessions. A failed dial of a
+  peer is retried after tick*2^(n-1) for n consecutive failures, capped at
+  30 s, and a successful dial resets it (review round 1). Each paired
+  accepted session is opened in a goroutine of its own, so a peer whose
+  Open stalls holds no other accept.
 - **Who dials.** Each node dials its dependency: A for a node other than A,
   B for A; of the mutual pair A-B only the smaller node ID dials, since a
   second session of a peer replaces the first (`Replication.DialPeers`).
