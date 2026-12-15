@@ -25,7 +25,17 @@
 //
 // Everything else fails closed: an unknown operation or document class, a
 // read outside the first cut (handles, READDIR continuation, a required
-// source cut, another mount), and a read on A itself (A reads locally).
+// source cut, another mount), and a read on A itself (A reads locally). A
+// READ_REPLY code outside fsapi's Errno set fails Unavailable.
+//
+// Fidelity gaps to close before this is wired (README, "Open for R11"):
+//
+//   - fsapi.Read is a handle read, and fsservice answers Handle 0 with Stale.
+//     The adapter routes only handle-less reads, so a wired kernel READ (which
+//     always carries a handle) would be refused Unsupported.
+//   - READDIR results carry neither DirectoryRevision nor the listed
+//     directory's Attr, which the zp4 (R26-1) page contract requires
+//     (fsservice/observation.go).
 package allorigin
 
 import (

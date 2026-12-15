@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/allorigin"
@@ -187,16 +189,44 @@ func TestHandleGrantRoutesToOrigin(t *testing.T) {
 }
 
 func TestAdapterHoldsNoApplicationState(t *testing.T) {
-	typ := reflect.TypeOf(allorigin.Adapter{})
-	for i := range typ.NumField() {
-		f := typ.Field(i).Type
-		for f.Kind() == reflect.Pointer || f.Kind() == reflect.Slice || f.Kind() == reflect.Map {
-			f = f.Elem()
+	if p := applicationState(reflect.TypeOf(allorigin.Adapter{}), map[reflect.Type]bool{}); p != "" {
+		t.Fatalf("adapter holds application state: %s", p)
+	}
+	// The walk itself must see a Service nested inside a struct field.
+	type nested struct {
+		Inner struct{ S []*fsservice.Service }
+	}
+	if applicationState(reflect.TypeOf(nested{}), map[reflect.Type]bool{}) == "" {
+		t.Fatal("the walk misses a nested fsservice.Service")
+	}
+}
+
+// applicationState walks t's fields, elements and keys (Config included) and
+// returns the path to the first type from fsservice, apply or storage.
+func applicationState(t reflect.Type, seen map[reflect.Type]bool) string {
+	if seen[t] {
+		return ""
+	}
+	seen[t] = true
+	if p := t.PkgPath(); strings.HasSuffix(p, "/internal/fsservice") || strings.HasSuffix(p, "/internal/apply") || strings.HasSuffix(p, "/internal/storage") {
+		return t.String()
+	}
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
+		return applicationState(t.Elem(), seen)
+	case reflect.Map:
+		if p := applicationState(t.Key(), seen); p != "" {
+			return p
 		}
-		if p := f.PkgPath(); strings.HasSuffix(p, "/internal/fsservice") || strings.HasSuffix(p, "/internal/apply") || strings.HasSuffix(p, "/internal/storage") {
-			t.Fatalf("adapter field %s holds %s state", typ.Field(i).Name, p)
+		return applicationState(t.Elem(), seen)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if p := applicationState(t.Field(i).Type, seen); p != "" {
+				return t.Field(i).Name + "." + p
+			}
 		}
 	}
+	return ""
 }
 
 // G-09: public (application) request documents are refused Unsupported.
@@ -213,7 +243,8 @@ func TestSubmitRefusesPublicDocument(t *testing.T) {
 
 func TestSubmitFailsClosedOnUnknownDocument(t *testing.T) {
 	a, h := newAdapter(t)
-	for _, doc := range []record.RequestDocument{{}, {Class: 2}, {Class: 3, Internal: &record.InternalRequest{}}, {Class: 1}, {Class: 255}} {
+	for _, doc := range []record.RequestDocument{{}, {Class: 2}, {Class: 3, Internal: &record.InternalRequest{}}, {Class: 1}, {Class: 255},
+		{Class: 2, Internal: &record.InternalRequest{Version: 1, NamespaceVolume: volume, View: view}, Original: &record.OriginalRequest{Version: 1}}} {
 		if _, err := a.Submit(t.Context(), record.Request{Operation: uid(70), Document: doc}); err == nil {
 			t.Errorf("class %d accepted", doc.Class)
 		}
@@ -385,12 +416,15 @@ func TestReadsFailClosedOutsideTheFirstCut(t *testing.T) {
 	a, h := newAdapter(t)
 	cases := map[string]fsapi.Command{
 		"other mount":      {Operation: fsapi.Getattr, Mount: uid(99), Object: file},
-		"handle read":      {Operation: fsapi.Read, Mount: volume, Object: file, Handle: 1, Generation: uid(5), Size: 1},
+		"handle read":      {Operation: fsapi.Read, Mount: volume, Object: file, Handle: 1, Size: 1},
+		"generation read":  {Operation: fsapi.Read, Mount: volume, Object: file, Generation: uid(5), Size: 1},
 		"negative offset":  {Operation: fsapi.Read, Mount: volume, Object: file, Offset: -1, Size: 1},
 		"oversized read":   {Operation: fsapi.Read, Mount: volume, Object: file, Size: 1<<20 + 1},
 		"negative size":    {Operation: fsapi.Read, Mount: volume, Object: file, Size: -1},
 		"continued readir": {Operation: fsapi.Readdir, Mount: volume, Object: file, After: "a"},
 		"resumed readdir":  {Operation: fsapi.Readdir, Mount: volume, Object: file, DirectoryRevision: 2, Generation: uid(5)},
+		"revision readdir": {Operation: fsapi.Readdir, Mount: volume, Object: file, DirectoryRevision: 2},
+		"negative limit":   {Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: -1},
 		"required cut":     {Operation: fsapi.Getattr, Mount: volume, Object: file, Required: fsapi.Position{Volume: volume, Epoch: 1}},
 	}
 	for name, c := range cases {
@@ -435,5 +469,76 @@ func TestOwnerReadsAreNotRouted(t *testing.T) {
 	}
 	if len(h.reads.requests) != 0 {
 		t.Fatal("owner read routed to the read server")
+	}
+}
+
+// Replies may arrive out of order: an older reply that lands after a newer
+// one never moves the adapter's newest seen cut backwards.
+func TestSeenCutOnlyMovesForward(t *testing.T) {
+	a, h := newAdapter(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	calls := 0
+	h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) {
+		calls++
+		p.Attr = meta()
+		if calls == 1 { // the first read stalls inside A and is answered at serial 3
+			p.Cut, p.Generation = cut(3), 3
+			close(entered)
+			<-release
+			return
+		}
+		p.Cut, p.Generation = cut(5), 5
+	}
+	get := fsapi.Command{Operation: fsapi.Getattr, Mount: volume, Object: file}
+	done := make(chan error)
+	go func() { _, err := a.Dispatch(t.Context(), reader, get); done <- err }()
+	<-entered
+	if _, err := a.Dispatch(t.Context(), reader, get); err != nil { // answered at serial 5 first
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil { // its own AtLeast was nil, so serial 3 answers it
+		t.Fatal(err)
+	}
+	if _, err := a.Dispatch(t.Context(), reader, get); err != nil {
+		t.Fatal(err)
+	}
+	if q := h.reads.requests[2].Payload.(record.ReadRequest); q.AtLeast == nil || *q.AtLeast != cut(5) {
+		t.Fatalf("AtLeast after a late older reply %+v", q.AtLeast)
+	}
+}
+
+func TestReaddirRefusesMoreThanOnePage(t *testing.T) {
+	a, h := newAdapter(t)
+	h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) {
+		for i := range 1025 {
+			p.Entries = append(p.Entries, record.ReadEntry{Name: fmt.Sprint(i), Object: file, EntryRevision: 1, Cookie: uint64(i + 1)})
+		}
+		p.EOF = true
+	}
+	if _, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file}); !errors.Is(err, fsapi.Unsupported) {
+		t.Fatalf("page beyond 1024 entries: %v", err)
+	}
+}
+
+func TestShortReadCountsReturnedBytes(t *testing.T) {
+	a, h := newAdapter(t)
+	h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) { p.Data, p.EOF = []byte("he"), true }
+	r, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Read, Mount: volume, Object: file, Size: 5})
+	if err != nil || string(r.Data) != "he" || r.Count != 2 {
+		t.Fatalf("short read %+v %v", r, err)
+	}
+}
+
+// A reply code outside fsapi's Errno set fails closed as Unavailable, never
+// as an unknown Errno.
+func TestUnknownReplyCodeFailsClosed(t *testing.T) {
+	a, h := newAdapter(t)
+	for _, code := range []uint16{uint16(len(fsapi.Errnos())), 300} {
+		h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) { p.Code = code }
+		_, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Getattr, Mount: volume, Object: file})
+		if !errors.Is(err, fsapi.Unavailable) {
+			t.Errorf("code %d: %v", code, err)
+		}
 	}
 }

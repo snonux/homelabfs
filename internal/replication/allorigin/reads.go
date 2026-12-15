@@ -116,7 +116,10 @@ func (a *Adapter) route(ctx context.Context, q record.ReadRequest) (record.ReadR
 
 // result maps A's reply to the command's result. A nonzero code is the error.
 func result(c fsapi.Command, p record.ReadReply) (fsapi.Result, error) {
-	if p.Code != 0 {
+	switch {
+	case int(p.Code) >= len(fsapi.Errnos()):
+		return fsapi.Result{}, reject(fsapi.Unavailable, fmt.Sprintf("reply code %d is no fsapi.Errno", p.Code))
+	case p.Code != 0:
 		return fsapi.Result{}, fmt.Errorf("%s: A refused the read: %w", errPrefix, fsapi.Errno(p.Code))
 	}
 	var r fsapi.Result
