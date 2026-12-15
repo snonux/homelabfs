@@ -82,7 +82,11 @@ follows once R20-R22 are reassessed.
   origin take the owner-origin case (O = A, M = B) on A's one stream when
   `origin.Config.Shared` is set; without it O = A is still refused. A
   sequencer-side READ_REQUEST server answers the six read kinds from the
-  committed view with no cache rights; READDIR serves only its first page.
+  committed view with no cache rights; READDIR serves only its first page,
+  and ACCESS answers only under the built-in Unix policy. A read behind its
+  `AtLeast` returns `ErrReadBehind`: the spec's hold is left to the R11
+  wiring. The allocator syncs each grant before it is sent, option (a) of
+  open gap G-13, not the spec's delegated choice (b).
   No command links either package (a test pins this), so the zq3 candidate
   is not rebuilt. The fsservice adapter is not built: it still waits on
   decisions G-07, G-08 and G-09.

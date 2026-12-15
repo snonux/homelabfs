@@ -162,17 +162,26 @@ func TestSharedStreamMisuseIsRefused(t *testing.T) {
 	}
 }
 
-// In owner-origin mode A cannot count itself as M: neither a grant naming A
-// as recipient nor an acceptance A creates for its own op encodes, so the
-// staged op waits for B and no choice is written.
-func TestOwnerOriginRefusesSelfCounting(t *testing.T) {
+// In owner-origin mode A cannot count itself as M. This pins the codec's
+// refusal: a complete owner-origin grant encodes only with recipient B (not
+// A, a third node or a stale B), and an acceptance A creates for its own op
+// does not encode, so the staged op waits for B and no choice is written.
+// The origin's own g.Recipient != o.m check (checkGrant) stays as defense in
+// depth; no decodable owner-origin frame reaches it.
+func TestOwnerOriginSelfCountingRefusedByCodec(t *testing.T) {
 	w, shared := ownerWorld(t)
 	if _, err := w.o.Submit(ctx, w.request(0xad)); err != nil {
 		t.Fatal(err)
 	}
-	g := record.NormalGrant{Authority: w.authority, Slot: w.slot(1), Origin: w.origin, OriginLaunch: w.launch, Recipient: w.authority.Sequencer}
-	if _, err := record.EncodeNormal(record.NormalRecord{Stream: w.aStream, Sequence: 1, Operation: uid(0xad), Creator: w.authority.Sequencer, Payload: g}); err == nil {
-		t.Fatal("a self-recipient owner-origin grant encodes")
+	b := w.authority.OwnerPartner
+	for name, r := range map[string]record.Launch{"A": w.authority.Sequencer, "third node": {Node: uid(0x88), Incarnation: uid(0x89)}, "stale B": {Node: b.Node, Incarnation: uid(0x99)}, "B": b} {
+		g := record.NormalGrant{Authority: w.authority, Slot: w.slot(1), Baseline: [32]byte{1}, Origin: w.origin, OriginLaunch: w.launch, Recipient: r,
+			Operation: uid(0xad), Document: grantDocument(0xad), Credentials: record.Credentials{UID: 1000, GID: 1000, Groups: []uint32{1000}},
+			Mutation: writeMutation(), Result: record.GrantResult{AcceptedBytes: 3}, NoEffectResult: record.GrantResult{Code: 1}}
+		_, err := record.EncodeNormal(record.NormalRecord{Stream: w.aStream, Sequence: 1, Operation: uid(0xad), Creator: w.authority.Sequencer, Payload: g})
+		if (err == nil) != (name == "B") {
+			t.Fatalf("grant with recipient %s: encode err %v", name, err)
+		}
 	}
 	toB := func(g *record.NormalGrant) { g.Recipient = w.authority.OwnerPartner }
 	frame, grant := install(t, w, shared, func() ([]byte, record.NormalRef) { return w.grant(0xad, 1, toB) })

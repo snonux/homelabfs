@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -31,8 +32,10 @@ var (
 	// READ_REPLY must name a selected certificate, so nothing is sent.
 	ErrNoPublishedCut = errors.New(errPrefix + ": no published cut to name")
 	// ErrReadBehind reports that A's visible cut is older than (or conflicts
-	// with) the request's AtLeast. A never answers older; nothing is sent and
-	// the caller holds the read until a later publication.
+	// with) the request's AtLeast. A never answers older; nothing is sent.
+	// Serve only returns it: the spec's hold ("A refuses with an error and
+	// gates", Replication-protocol.md:378-379) is not implemented here and
+	// must be implemented by the R11 wiring that calls Serve.
 	ErrReadBehind = errors.New(errPrefix + ": committed view older than the read requires")
 )
 
@@ -49,11 +52,18 @@ type Observer interface {
 
 // ReadConfig binds a read server to A's installed authority, its committed
 // view and the namespace (permission) view that every READ_REQUEST must name.
+//
+// Permissions is the policy the Observer enforces. ACCESS has no fsapi
+// operation, so the server applies the traditional Unix mode rule itself; it
+// does so only when Permissions is fsservice.UnixPermissions (as
+// LogicalPlanner.DelegatedGeneration checks) and answers ACCESS Unsupported
+// under any other or no policy, failing closed.
 type ReadConfig struct {
 	Authority      record.NormalAuthority
 	View           ReadView
 	Observer       Observer
 	PermissionView fsapi.UUID
+	Permissions    fsservice.PermissionPolicy
 }
 
 // ReadServer is A's side of non-owner read routing (Replication-protocol.md,
@@ -63,7 +73,9 @@ type ReadConfig struct {
 // that exact cut and its generation (the published serial, as PUBLISHED does)
 // and carries no cache rights: a READ opens and releases its handle inside
 // the one observation. Transport role checks (authz: READER to SEQUENCER)
-// stay in front of it. Nothing constructs it by default.
+// stay in front of it. A read behind its AtLeast returns ErrReadBehind; the
+// hold the spec requires is the caller's (R11). Nothing constructs it by
+// default.
 type ReadServer struct {
 	config ReadConfig
 	hash   record.Hash
@@ -269,7 +281,11 @@ func (s *ReadServer) read(ctx context.Context, o *logicalview.Observation, cred 
 // access answers ACCESS (mask r=4, w=2, x=1) with the traditional Unix mode
 // rule of fsservice.UnixPermissions against the committed attributes; the
 // observation itself authorizes the object's existence. UID 0 is privileged.
+// Under any policy other than UnixPermissions it is Unsupported.
 func (s *ReadServer) access(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest) error {
+	if _, ok := s.config.Permissions.(fsservice.UnixPermissions); !ok {
+		return fsapi.Unsupported
+	}
 	r, err := s.config.Observer.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Volume, Object: q.Object})
 	if err != nil {
 		return err

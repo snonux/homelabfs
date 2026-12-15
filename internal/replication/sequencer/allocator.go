@@ -30,9 +30,13 @@ type Source interface {
 // stays contiguous whichever role writes.
 //
 // It is a Ledger for the Machine and a shared stream for origin.Config.Shared.
-// Each placement is synced before it returns, which is stricter than the
-// Ledger contract needs (its sync is not a precondition for sending). A
-// refused frame writes nothing; a failed sync gates the allocator.
+// Each placement is synced before it returns, so a grant is durable on A
+// before the Machine sends it. That is option (a) of open gap G-13
+// (Replication-protocol.md, "Decision 2 (G-13)"), which the spec's delegated
+// decision (b) rejects for adding an A fsync to every remote write; the owner
+// may override (b), so the choice is not settled, and R11 must either move
+// the sync to the FIFO append queue of (b) or record the override. A refused
+// frame writes nothing; a failed sync gates the allocator.
 //
 // Nothing constructs it by default: it is off until a caller configures it.
 type StreamAllocator struct {

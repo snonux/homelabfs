@@ -149,6 +149,31 @@ func TestStreamAllocatorGatesAfterUncertainSync(t *testing.T) {
 	}
 }
 
+// lyingSource syncs the frame but reports another ref, as a source bug or a
+// misdirected write would.
+type lyingSource struct{ memorySource }
+
+func (s *lyingSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	ref, err := s.memorySource.Append(ctx, frame)
+	ref.SHA256[0] ^= 1
+	return ref, err
+}
+
+// A source that reports a ref other than the frame's leaves the position
+// uncertain: the allocator gates and does not advance.
+func TestStreamAllocatorGatesWhenSourceReportsAnotherRef(t *testing.T) {
+	f := newFixture(t)
+	source := &lyingSource{}
+	a := newAllocator(t, f, source)
+	ref, raw := frameAt(t, f, f.stream(launchA.Node), 1)
+	if err := a.Install(t.Context(), ref, raw); !errors.Is(err, sequencer.ErrStreamGated) {
+		t.Fatalf("install with a lying source: %v", err)
+	}
+	if _, err := a.Append(t.Context(), raw); !errors.Is(err, sequencer.ErrStreamGated) || a.Next() != 1 {
+		t.Fatalf("after a lying source: err %v next %d", err, a.Next())
+	}
+}
+
 func TestStreamAllocatorRefusesIncompleteConfig(t *testing.T) {
 	f := newFixture(t)
 	if _, err := sequencer.NewStreamAllocator(f.stream(launchA.Node), 0, &memorySource{}); !errors.Is(err, fsapi.Invalid) {

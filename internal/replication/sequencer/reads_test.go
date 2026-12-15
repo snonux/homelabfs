@@ -1,11 +1,16 @@
 package sequencer_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -22,7 +27,16 @@ var stranger = record.Credentials{UID: 2000, GID: 2000}
 
 func (f *fixture) readServer() *sequencer.ReadServer {
 	f.t.Helper()
-	s, err := sequencer.NewReadServer(sequencer.ReadConfig{Authority: f.authority, View: f.view, Observer: f.planner, PermissionView: uid(41)})
+	unix, err := fsservice.NewUnixPermissions(uid(41))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return f.readServerWith(f.planner, unix)
+}
+
+func (f *fixture) readServerWith(observer sequencer.Observer, policy fsservice.PermissionPolicy) *sequencer.ReadServer {
+	f.t.Helper()
+	s, err := sequencer.NewReadServer(sequencer.ReadConfig{Authority: f.authority, View: f.view, Observer: observer, PermissionView: uid(41), Permissions: policy})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -37,7 +51,7 @@ func (f *fixture) readRequest(q record.ReadRequest) record.NormalControl {
 		f.t.Fatal(err)
 	}
 	q.Read, q.Volume, q.View = uid(80), volume, uid(41)
-	if q.Credentials.UID == 0 && q.Credentials.GID == 0 {
+	if q.Credentials.UID == 0 && q.Credentials.GID == 0 && q.Credentials.Groups == nil { // zero value: default to the owner
 		q.Credentials = record.Credentials{UID: owner.UID, GID: owner.GID, Groups: owner.Groups}
 	}
 	return record.NormalControl{Header: record.ControlHeader{Authority: hash, Closure: f.authority.Closure, Sender: launchO1, Receiver: launchA, Session: uid(81)}, Payload: q}
@@ -186,28 +200,146 @@ func TestReadServerNeverShowsStagedCandidate(t *testing.T) {
 }
 
 // Requests not bound to this authority, closure, sequencer launch or an
-// admitted non-owner sender, or to another volume or view, get no reply.
+// admitted non-owner sender, or to another volume or view, get no reply; each
+// case is pinned to the check that refused it.
 func TestReadServerRefusesUnboundRequests(t *testing.T) {
 	f := newFixture(t)
 	f.published()
 	s := f.readServer()
-	cases := map[string]func(*record.NormalControl){
-		"authority":     func(c *record.NormalControl) { c.Header.Authority[0] ^= 1 },
-		"closure":       func(c *record.NormalControl) { c.Header.Closure = uid(99) },
-		"receiver":      func(c *record.NormalControl) { c.Header.Receiver = launchB },
-		"stale A":       func(c *record.NormalControl) { c.Header.Receiver.Incarnation = uid(98) },
-		"not admitted":  func(c *record.NormalControl) { c.Header.Sender = record.Launch{Node: uid(97), Incarnation: uid(96)} },
-		"sender is A":   func(c *record.NormalControl) { c.Header.Sender = launchA },
-		"not a request": func(c *record.NormalControl) { c.Payload = record.ReadReply{} },
-		"volume":        func(c *record.NormalControl) { q := c.Payload.(record.ReadRequest); q.Volume = uid(95); c.Payload = q },
-		"view":          func(c *record.NormalControl) { q := c.Payload.(record.ReadRequest); q.View = uid(94); c.Payload = q },
-		"invalid shape": func(c *record.NormalControl) { q := c.Payload.(record.ReadRequest); q.Length = 1; c.Payload = q },
+	const (
+		authority = "read not under the installed authority"
+		receiver  = "read not addressed to this sequencer launch"
+		sender    = "read sender is not an admitted non-owner"
+	)
+	withRead := func(edit func(*record.ReadRequest)) func(*record.NormalControl) {
+		return func(c *record.NormalControl) { q := c.Payload.(record.ReadRequest); edit(&q); c.Payload = q }
 	}
-	for name, edit := range cases {
-		c := f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file})
-		edit(&c)
-		if _, err := s.Serve(t.Context(), c); !errors.Is(err, fsapi.Permission) && !errors.Is(err, fsapi.Invalid) {
-			t.Fatalf("%s: %v", name, err)
+	cases := map[string]struct {
+		edit func(*record.NormalControl)
+		want string
+	}{
+		"authority":    {func(c *record.NormalControl) { c.Header.Authority[0] ^= 1 }, authority},
+		"closure":      {func(c *record.NormalControl) { c.Header.Closure = uid(99) }, authority},
+		"receiver B":   {func(c *record.NormalControl) { c.Header.Receiver = launchB }, receiver},
+		"stale A":      {func(c *record.NormalControl) { c.Header.Receiver.Incarnation = uid(98) }, receiver},
+		"not admitted": {func(c *record.NormalControl) { c.Header.Sender = record.Launch{Node: uid(97), Incarnation: uid(96)} }, sender},
+		"sender is A":  {func(c *record.NormalControl) { c.Header.Sender = launchA }, sender},
+		"sender other A life": {func(c *record.NormalControl) {
+			c.Header.Sender = record.Launch{Node: launchA.Node, Incarnation: uid(93)}
+		}, sender},
+		"not a request": {func(c *record.NormalControl) { c.Payload = record.ReadReply{} }, "not a READ_REQUEST"},
+		"volume":        {withRead(func(q *record.ReadRequest) { q.Volume = uid(95) }), "read volume outside the closure"},
+		"view":          {withRead(func(q *record.ReadRequest) { q.View = uid(94) }), "read names another namespace view"},
+		"invalid shape": {withRead(func(q *record.ReadRequest) { q.Length = 1 }), "malformed READ_REQUEST"},
+	}
+	for name, c := range cases {
+		request := f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file})
+		c.edit(&request)
+		if _, err := s.Serve(t.Context(), request); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// ACCESS applies the Unix mode rule to f owned by 1000:1000 after a chmod
+// to 0640, so owner, group and other differ: owner rw, group r, other
+// nothing, UID 0 everything, and every requested bit must be granted.
+func TestReadServerAccessUnixRule(t *testing.T) {
+	f := newFixture(t)
+	f.published()
+	mode := uint16(0o640)
+	f.submit(launchO1, 3, fsapi.Command{Operation: fsapi.Setattr, Object: file, Attributes: fsapi.Attributes{Mode: &mode}})
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+	s := f.readServer()
+	member := record.Credentials{UID: 3000, GID: 3000, Groups: []uint32{1000}}
+	root := record.Credentials{UID: 0, GID: 0, Groups: []uint32{0}} // a group keeps readRequest from defaulting it
+	cases := []struct {
+		name string
+		cred record.Credentials
+		mask uint8
+		want fsapi.Errno
+	}{
+		{"owner rw", record.Credentials{}, 6, fsapi.OK},
+		{"owner x", record.Credentials{}, 1, fsapi.Permission},
+		{"group member r", member, 4, fsapi.OK},
+		{"group member rw", member, 6, fsapi.Permission},
+		{"stranger r", stranger, 4, fsapi.Permission},
+		{"stranger rw", stranger, 6, fsapi.Permission},
+		{"uid 0 rwx", root, 7, fsapi.OK},
+		{"existence", stranger, 0, fsapi.OK},
+	}
+	for _, c := range cases {
+		r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readAccess, Object: file, Mask: c.mask, Credentials: c.cred}))
+		if r.Code != uint16(c.want) {
+			t.Fatalf("%s: code %d, want %d", c.name, r.Code, c.want)
+		}
+	}
+}
+
+// On the 0644 file group and other both read: a stranger may read, not write.
+func TestReadServerAccessStrangerOn0644(t *testing.T) {
+	f := newFixture(t)
+	f.published()
+	s := f.readServer()
+	for mask, want := range map[uint8]fsapi.Errno{4: fsapi.OK, 6: fsapi.Permission, 2: fsapi.Permission} {
+		if r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readAccess, Object: file, Mask: mask, Credentials: stranger})); r.Code != uint16(want) {
+			t.Fatalf("stranger mask %d: code %d, want %d", mask, r.Code, want)
+		}
+	}
+}
+
+// otherPolicy is any permission policy but the built-in Unix one.
+type otherPolicy struct{}
+
+func (otherPolicy) Check(context.Context, fsapi.Cred, fsservice.PermissionContext) (fsservice.PermissionDecision, error) {
+	return fsservice.PermissionDecision{}, nil
+}
+
+// Without the asserted Unix policy ACCESS fails closed as Unsupported, even
+// for UID 0; the other kinds still answer through the Observer.
+func TestReadServerAccessFailsClosedWithoutUnixPolicy(t *testing.T) {
+	f := newFixture(t)
+	f.published()
+	for name, policy := range map[string]fsservice.PermissionPolicy{"other policy": otherPolicy{}, "no policy": nil} {
+		s := f.readServerWith(f.planner, policy)
+		r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readAccess, Object: file, Mask: 4, Credentials: record.Credentials{Groups: []uint32{0}}}))
+		if r.Code != uint16(fsapi.Unsupported) {
+			t.Fatalf("%s: ACCESS code %d, want Unsupported", name, r.Code)
+		}
+		if g := serve(t, s, f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file})); g.Code != 0 {
+			t.Fatalf("%s: GETATTR code %d", name, g.Code)
+		}
+	}
+}
+
+// pagedObserver answers READDIR with n synthetic entries and passes every
+// other observation to the real planner.
+type pagedObserver struct {
+	sequencer.Observer
+	n int
+}
+
+func (p pagedObserver) Observe(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command) (fsapi.Result, error) {
+	if c.Operation != fsapi.Readdir {
+		return p.Observer.Observe(ctx, o, cred, c)
+	}
+	r := fsapi.Result{}
+	for i := range p.n {
+		r.Entries = append(r.Entries, fsapi.DirEntry{Name: fmt.Sprintf("e%04d", i), Object: file, Revision: 1, Kind: fsapi.Regular})
+	}
+	return r, nil
+}
+
+// A full page of 1024 entries may have more behind it, so it is not EOF; one
+// entry fewer is.
+func TestReadServerFullReaddirPageIsNotEOF(t *testing.T) {
+	f := newFixture(t)
+	f.published()
+	for n, eof := range map[int]bool{1024: false, 1023: true} {
+		r := serve(t, f.readServerWith(pagedObserver{Observer: f.planner, n: n}, nil), f.readRequest(record.ReadRequest{Kind: readReaddir, Object: root}))
+		if len(r.Entries) != n || r.EOF != eof || r.Entries[n-1].Cookie != uint64(n) {
+			t.Fatalf("%d entries: got %d, EOF %v, want %v", n, len(r.Entries), r.EOF, eof)
 		}
 	}
 }
