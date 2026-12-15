@@ -121,6 +121,18 @@ func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	return nil
 }
 
+// Uninstall removes the installed authority, every session binding and every
+// installed expectation: the Authorizer denies all traffic again, as after
+// New, until the next Install. Node wiring (R11) calls it when an install
+// fails after this Authorizer would otherwise hold the new authority.
+func (a *Authorizer) Uninstall() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.auth = nil
+	a.sessions = map[fsapi.UUID]*binding{}
+	a.expected = map[fsapi.UUID]fsapi.UUID{}
+}
+
 // Permitted returns the roles of a launch: none unless it is the installed
 // expected incarnation of its node (see Expected) and permitted by authority.
 func (a *Authorizer) Permitted(l record.Launch) Role {

@@ -385,3 +385,25 @@ func TestDefaultDenyAndCapability(t *testing.T) {
 		t.Fatal("local node outside S negotiated")
 	}
 }
+
+// Uninstall returns the Authorizer to default-deny: no authority, no
+// session bindings and no installed expectations; nothing is advertised,
+// negotiated or permitted until the next Install.
+func TestUninstallDeniesEverything(t *testing.T) {
+	a := installedFor(t, nodeA)
+	negotiate(t, a, nodeC, id(0x70))
+	a.Uninstall()
+	if _, err := a.Advertise(); err == nil {
+		t.Fatal("advertised without authority")
+	}
+	if a.Permitted(nodeA) != 0 || a.Permitted(nodeC) != 0 || a.expectations() != 0 {
+		t.Fatal("roles or expectations survived Uninstall")
+	}
+	d, _ := transport.EncodeNormalCapability(runtimeCapability)
+	if err := a.Negotiate(ident(nodeC), id(0x71), d); err == nil {
+		t.Fatal("negotiated without authority")
+	}
+	if err := a.Install(authority()); err != nil || a.Permitted(nodeC) != 0 || a.Permitted(nodeB) == 0 {
+		t.Fatalf("reinstall: %v; C must be expected again", err)
+	}
+}

@@ -118,3 +118,63 @@ func TestAllOriginConfigRefusesControlledRuntime(t *testing.T) {
 		t.Fatalf("controlled runtime: %v, want the all-origin refusal", err)
 	}
 }
+
+// The authority path may not be an ancestor of volume_dir or mountpoint: the
+// served trees never sit below the authority. The error names the field.
+func TestAllOriginAuthorityAncestorOfServedTree(t *testing.T) {
+	for field, set := range map[string]func(*Config, string){
+		"volume_dir": func(c *Config, d string) { c.VolumeDir = filepath.Join(d, "volume") },
+		"mountpoint": func(c *Config, d string) { c.Mountpoint = filepath.Join(d, "mount") },
+	} {
+		t.Run(field, func(t *testing.T) {
+			c, file := fixtureConfig(t)
+			nest := filepath.Join(filepath.Dir(c.ControlDir), "nest")
+			if err := os.Mkdir(nest, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			set(&c, nest)
+			if field == "mountpoint" {
+				if err := os.Mkdir(c.Mountpoint, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeAllOrigin(t, file, c)
+			if _, err := loadConfig(t.Context(), file); err != nil {
+				t.Fatalf("nested %s without all_origin: %v", field, err)
+			}
+			c.AllOrigin, c.AllOriginAuthority = true, nest
+			writeAllOrigin(t, file, c)
+			if _, err := loadConfig(t.Context(), file); err == nil || !strings.Contains(err.Error(), "overlaps "+field) {
+				t.Fatalf("authority above %s: %v", field, err)
+			}
+		})
+	}
+}
+
+// The served paths are validated before the all-origin keys, so an invalid
+// volume_dir is reported as such and not as an authority overlap.
+func TestAllOriginConfigValidatesPathsFirst(t *testing.T) {
+	c, file := fixtureConfig(t)
+	c.VolumeDir = ""
+	c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+	writeAllOrigin(t, file, c)
+	_, err := loadConfig(t.Context(), file)
+	if err == nil || strings.Contains(err.Error(), "all_origin_authority") || !strings.Contains(err.Error(), "path must be clean") {
+		t.Fatalf("invalid volume_dir reported as %v", err)
+	}
+}
+
+// Status admission checks only the control directory on disk: it does not
+// walk the authority's parent, while the full load still refuses it.
+func TestAllOriginStatusSkipsAuthorityParent(t *testing.T) {
+	c, file := fixtureConfig(t)
+	c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.Mountpoint, "..", "absent", "authority")
+	c.AllOriginAuthority = filepath.Clean(c.AllOriginAuthority)
+	writeAllOrigin(t, file, c)
+	if _, err := loadStatusConfig(t.Context(), file); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if _, err := loadConfig(t.Context(), file); err == nil {
+		t.Fatal("full load accepted a missing authority parent")
+	}
+}

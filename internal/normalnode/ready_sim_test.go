@@ -75,6 +75,7 @@ type simWorld struct {
 	nodes     [roles]*simNode // by role
 	authority record.NormalAuthority
 	sessions  int
+	view      fsapi.UUID // namespace view of the read sources
 }
 
 func newSimWorld(t *testing.T, seed uint64) *simWorld {

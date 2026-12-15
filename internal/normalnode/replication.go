@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/authz"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,10 +30,13 @@ import (
 //
 // Dependencies supplies this node's manifest coverage for each session. Nil
 // means no role state is attached, and the node never becomes READY.
+//
+// Reads is A's read source (AttachReads). Nil builds no read server.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
 	Dependencies  Dependencies
+	Reads         ReadSource
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -72,6 +75,8 @@ type Replication struct {
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
 	onClose   []func(record.UUID)
+	source    ReadSource            // A's read source (AttachReads), or nil
+	reads     *sequencer.ReadServer // A's read server for authority, or nil
 	closed    bool
 }
 
@@ -89,7 +94,10 @@ func NewReplication(local record.Launch, deps Dependencies) (*Replication, error
 func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 
 // Install installs authority. Every session is closed first: sessions
-// renegotiate under the new authority and never import readiness.
+// renegotiate under the new authority and never import readiness. A failed
+// install (an authority the Authorizer refuses, or A's read source failing)
+// leaves no authority installed anywhere: neither here nor in the
+// Authorizer, whose expectations are cleared too.
 func (r *Replication) Install(authority record.NormalAuthority) error {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
@@ -101,13 +109,17 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 		return fmt.Errorf("normalnode: replication closed")
 	}
 	dropped := r.dropAllLocked()
-	err = r.auth.Install(authority)
+	hooks := r.hooksLocked()
+	r.authority, r.reads = nil, nil
+	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
 	if err == nil {
-		r.authority, r.hash = &authority, hash
-	} else {
-		r.authority = nil
+		err = r.auth.Install(authority)
 	}
-	hooks := slices.Clone(r.onClose)
+	if err == nil {
+		r.authority, r.hash, r.reads = &authority, hash, reads
+	} else {
+		r.auth.Uninstall()
+	}
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return err
@@ -166,7 +178,8 @@ func (r *Replication) Close() error {
 	r.mu.Lock()
 	r.closed = true
 	dropped := r.dropAllLocked()
-	hooks := slices.Clone(r.onClose)
+	hooks := r.hooksLocked()
+	r.reads = nil
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	return nil

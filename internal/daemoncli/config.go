@@ -84,9 +84,6 @@ func loadConfigMode(ctx context.Context, name string, statusOnly bool) (Config, 
 			return c, err
 		}
 	}
-	if err := checkAllOrigin(c); err != nil {
-		return c, err
-	}
 	paths := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
 	for i, p := range paths {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
@@ -103,7 +100,7 @@ func loadConfigMode(ctx context.Context, name string, statusOnly bool) (Config, 
 			}
 		}
 	}
-	return c, nil
+	return c, checkAllOrigin(c, statusOnly)
 }
 
 func checkPath(name string, missingFinal bool) error {

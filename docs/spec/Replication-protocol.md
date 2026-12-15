@@ -551,13 +551,35 @@ default": fail closed, smallest scope, feature deferred):
   Reads are served only when the node is READY and the request arrives on a
   READY session from that session's bound peer, under the same authority and
   closure. Closing a session calls every registered close hook
-  (`Replication.OnSessionClose`); `sequencer.ReadServer.DropSession` is the
-  hook that drops a session's read gate. No node constructs a read server yet,
-  so nothing connects the two; the node that does must register it.
+  (`Replication.OnSessionClose`), and A's read server's
+  `sequencer.ReadServer.DropSession`, which drops that session's read gates.
+- **A's read server (task v25).** With a read source attached
+  (`ReplicationConfig.Reads`, `Replication.AttachReads`; nil by default), A
+  builds a new `sequencer.ReadServer` on every install whose sequencer is its
+  own launch, bound to that authority, and drops the previous one; any other
+  node builds none. The source supplies the committed view, observer,
+  namespace view and published history for that exact authority. The
+  server is built before the authorizer sees the new authority. A source
+  that fails, or an authority the authorizer refuses, fails the install
+  closed: every session is dropped and no authority is left installed,
+  neither in `Replication` nor in the authorizer
+  (`authz.Authorizer.Uninstall`, which also clears installed incarnation
+  expectations), so nothing negotiates, is READY or is served until the
+  next successful install. A source attached after an install
+  (`AttachReads`) that fails fails closed the same way; it stays attached,
+  so the next install builds from it again.
+  `Replication.Reads` serves only through the READY gate and only through
+  the server of the installed authority; before it exists, on a node other
+  than A, and after close, a read is refused unanswered. Owner default
+  (standing rule): one source per lifetime, and no read server outlives the
+  authority it was built for.
 - **A's shared stream.** Every Machine call runs under the stream lock that
   the origin's `Place` also takes (`normalnode.SerialStream`); the Machine's
-  ledger refuses an install that does not carry the current call's holder
-  token in its context, so an install from another goroutine is refused. Each PUBLISHED is recorded in
+  ledger refuses an install whose context lacks the current call's token
+  (outside Sequence, a finished call, or an unrelated caller). The token
+  check and the install are one step under the ledger's install lock, and
+  Sequence clears its token under that lock before releasing the stream, so
+  an install carrying the token cannot run after its call has ended. Each PUBLISHED is recorded in
   A's published history before it is sent (`normalnode.PublishedLog`).
 - **G-13 stays at option (a)** in the wiring: the allocator syncs each grant
   before it is sent. Moving the sync to the FIFO append queue of decision (b)
@@ -567,8 +589,8 @@ Not in this slice: a wire carrier for manifests and READY on the socket
 transport (the transport's normal seam carries none, G-01), coverage built
 from real origin, sequencer and memory-recipient state (including
 reconciliation of the peer's unresolved grants and retained acceptances),
-constructing the Machine, origin and read server in a running node, the
-authority installer, and the adapter's fidelity gaps (handle reads, READDIR
+constructing the Machine and origin in a running node (and a production read
+source: a committed view fed by the Machine), the authority installer, and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which wiring does not need until
 the adapter serves a mounted frontend.
 
