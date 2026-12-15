@@ -473,6 +473,103 @@ signed proposal `seconds`, `controller.py` `RUN_WINDOW`,
 estimate, and it needs a new candidate. If resume (z15) applies to a later
 run, a T7 that yielded can run in that run instead.
 
+#### R36-1 (t25): the charges checked against zq3-r36, and the T7-early order
+
+zq3-r36 ([record](results/20261215-zq3-r36/README.md#r36-1-t7-still-never-ran-the-guard-budget-cut-it-by-35-s))
+was the first run past T6. Its real times, launch-relative (launch intent
+08:35:40.29Z; from the `*-budget.json` lines and the run log):
+
+| Item | r36 | Charged |
+|---|---|---|
+| Phase 9 gate | + 105 | - |
+| T1-T4 (T1 gate to the end of T4's block) | + 184 to + 1447 (1,263 s) | 4 × 1066-1101 |
+| Gaps between steps | 5 to 15 s | 71 (r34's maximum) |
+| T6 (gate to end) | + 1461 to + 1654 (192 s) | 300 |
+| `gbudget T7` | + 1659: **STOP**, 35 s past + 1624; then T9 | 615 + 71 + 990 |
+| T9 and T10 (T9 gate to RESTART → FENCED) | + 1667 to + 1759 (92 s) | 990 |
+| T11 and T8 (no live runtime after FENCED) | + 1763 to + 1805 | none |
+| Guard left at the end of T8 | about 1,795 s | - |
+
+**Are the charges too conservative?** As predictions, yes (T9 with T10 used
+92 s of 990). As worst cases, no, and the gate's guarantee rests on worst
+cases, so **no number changes** (default under Paul's standing rule,
+2026-12-15):
+
+- T9 with T10 runs three lifecycle steps (CALL, reread, quiesce) at their
+  195 s dispatch bound (585 s) and three OBSERVEs at 55 s (165 s): 750 s
+  are enforced bounds before ARM, RESTART, the local correlator lines and
+  any slack (240 s). r36's 92 s is one healthy run; a T9 that hits its
+  bounds would run into the reserve if the charge were cut to fit r36.
+- T7's 615 s: `RUN_SECONDS` 315 bounds only `pod_fixture.py`'s container
+  wait; its runtime check, audit mark, preflight and teardown lie outside
+  it, and no committed bound covers the whole `run` (the sheet's 420 s
+  tool timeout ends the ssh, not the remote run). Cutting it needs a new
+  enforced whole-run bound first.
+- The 71 s gap is the largest measured gap (r36's were 5-15 s) and the
+  300 s reserve is the case-failure capture and Phase 11's SIGTERM; both
+  stay.
+
+**The T7-early order (option, the fill picks it).** T7's latest start
+(+ 1624 s) falls inside the time T1-T4 and T6 take: r36 reached it 35 s
+late after a 192 s T6. Running T7 right after T4, before T6, gains T6's
+time plus a gap. Run order: **T1-T4, T7, T6, T9, T10, T11, T8.**
+`guard-budget.py` has two steps for it, with the same worst cases:
+
+- `gbudget T7early`: charges T7 + 71 + T9 (latest start + 1624 s, as
+  `T7`). On STOP, `then` names `T6late` if its gate is GO, else `T9` if
+  its gate is GO, else `phase11`.
+- `gbudget T6late`: charges T6 + 71 + T9 (latest start + **1939 s**,
+  32:19), so a T6 moved behind T7 yields to T9 exactly as T7 does under
+  725. On STOP, `then` is `T9` or `phase11`.
+- `T7run` is unchanged and still gates the started T7's run line.
+
+With r36's times, `gbudget T7early` runs at + 1461 s: **GO**, 163 s before
+its latest start. A worst-case T7 (615 s) then brings `gbudget T6late` to
+about + 2091 s: STOP, then T9, which starts at about + 2098 s, GO; its
+worst case ends by + 3088 s, inside the + 3300 s the reserve leaves, and
+T10's and (unfenced) T8's own gates stay GO. A T7 that ends at its 315 s
+pod bound leaves T6late GO at about + 1791 s and T9 GO at about + 1991 s.
+`tools/lab/test_guard_budget.py` (`R36Timings`, `T7EarlyStops`) checks
+these with r36's real times.
+
+**Order decision (default under Paul's standing rule, 2026-12-15).** The
+next fill (zq3-r37) uses the T7-early order. Why: T6 passed in r36 and T7
+has never run, so for one run T7 gets the earlier slot and T6, like T7
+under 725, yields to T9 when both cannot fit. Case semantics do not
+change: T7 and T6 each use their own run-owned paths on m0, both run with
+m0 bound and the runtime serving, and neither depends on the other's
+result; T9 still follows both, because it blocks m0. One rule is new:
+**after an uncertain T7** (no complete `t7-pod.json`, a tool timeout, or
+any result other than a definite `t7_pass` true or false), T6 is unrun,
+because a preserved container may still hold m0; the matrix goes on as
+the sheet says for an uncertain T7. After a definite T7 pass or failure,
+or a T7 that never started (STOP), the `gbudget T6late` line decides.
+Fills after r37 return to the table order (`T7`, `T6`) unless a later
+decision keeps the T7-early order. Not taken: z15's resume after r36's
+released T1-T4. It has not run in a real run yet and needs an unchanged
+candidate; it remains open for a later run.
+
+**Next fill must (t25):**
+
+- Copy `tools/lab/guard-budget.py` byte for byte to `sh/guard-budget.py`
+  (`cmp` in the fill checks). Its SHA256 moves from `5585c268…`, so
+  `session.sh`'s `hpin` list, `pins.json` and `session.sh`'s own hash
+  (the sheet's Phase 0 line and `pins.json`) move too.
+- Run sheet Phase 10: move block 8 (T7) before block 7 (T6). Block 8's
+  first line becomes `gbudget T7early` (with its `then` paths above) and
+  the request upload's `budgetok T7` becomes `budgetok T7early`;
+  `budgetok T7run` stays on the run line. Block 7's `gbudget T6` and
+  `budgetok T6` become `gbudget T6late` and `budgetok T6late`, preceded by
+  the uncertain-T7 rule. The order line reads "T1-T4, T7, T6, T9, T10,
+  T11, T8". The budget table gains rows T7early 1676 / 1624 s (27:04) and
+  T6late 1361 / 1939 s (32:19), and its "no measured timeline past T4"
+  paragraph points here.
+- `p10-dryrun.py`'s synthetic run must cover the reordered blocks (its
+  committed `testdata/p10-dryrun/sh/guard-budget.py` is a separate stub
+  and does not move).
+- Run log template: the T7 line records GO, STOP→T6late, STOP→T9 or
+  STOP→Phase 11; the T6 line records GO, STOP→T9 or STOP→Phase 11.
+
 ## Phases
 
 Every phase writes a durable intent record before a mutating step and a result
@@ -1291,7 +1388,7 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T5 | `cache=mmap`: full 4 MiB mapped canary, cross-domain hash | **deferred (q64)**: the canary's view lifetimes exceed the 4 GiB budget and running it would block both sessions for T6-T11, so the batch plan declares `mapped-pressure` in `deferred` (z64) and runs T1-T4 only; recorded as deferred, never as a pass. Once q64 is fixed: case `mapped-pressure` + correlation + `release` |
 | T6 | locks within one guest mount | `tools/lab/guest-lock-probe.py` on `m0` (POSIX/flock conflicts, blocking waits, GETLK, close/exit cleanup), run and checked with the [9r4 lines](Guest-lock-probe.md#run-sheet-lines-9r4); see "T6 result" below |
 | T6b | locks across clients | same probe across `m0`/`m1`: **recorded as unsupported** per the accepted lock scope, never as a pass |
-| T7 | ordinary pod namespace profile: separate mount/PID/net/UTS/IPC namespaces in `init_user_ns`, numeric IDs/full groups, SELinux enforcing, two workloads bind-sharing `m0` | under A8, after T6: `pod_fixture.py run --request ABS` (rootfs built earlier with `build`, see G9); pass = `t7_pass: true`, which also removes the two exited containers and the pod payload normally; any failure or `uncertain` preserves both. The SELinux access of `container_t` to the 9p label is only known now: a denial is a T7 failure, never relabelled or disabled |
+| T7 | ordinary pod namespace profile: separate mount/PID/net/UTS/IPC namespaces in `init_user_ns`, numeric IDs/full groups, SELinux enforcing, two workloads bind-sharing `m0` | under A8, after T6 (or right after T4 in the [T7-early order](#r36-1-t25-the-charges-checked-against-zq3-r36-and-the-t7-early-order), t25): `pod_fixture.py run --request ABS` (rootfs built earlier with `build`, see G9); pass = `t7_pass: true`, which also removes the two exited containers and the pod payload normally; any failure or `uncertain` preserves both. The SELinux access of `container_t` to the 9p label is only known now: a denial is a T7 failure, never relabelled or disabled |
 | T9 | v24 lost reply | OBSERVE; `correlate.py command --operation arm-lost-reply` prints the ARM argv (m0's session, current cut/epoch); root runs it; `lifecycle --step lost-reply-call` (one mkdir in m0); OBSERVE; `lifecycle --step lost-reply-reread` (m1 then m0, no second mkdir); `correlate.py lost-reply` records the exposure (UNCERTAIN expected), source effect since arming and a classification decided by the unarmed m1 (expected: `dropped-before-mutation` with m0 blocked, `EHOSTDOWN`; with a d44-rebuilt runtime and `--lost-intent MKDIR`: `dropped-reply-effect-committed-and-visible`, see below), never a pass |
 | T10 | daemon restart via u24 | `lifecycle --step quiesce` (syncfs, guest `drop_caches` 3 twice: view leases released, lookups FORGET; no VIEW_ACQUIRE refresh; on the blocked m0 the open and FORGETs fail), OBSERVE taken after the quiesce result, then `correlate.py command --operation restart` (refuses unless that OBSERVE is later than every bound one and shows view-controller `Leases`/`Reservations` 0, no `Recall`, `Matches`; then recorded as unrun) and root runs the printed `--operation restart`; RESTARTED or FENCED are both recorded (FENCED, fencing then runtime exit, is Paul's accepted behavior and the expected outcome after T9); **last step that needs the live runtime** |
 | T11 | remount / VM restart need, K04 host side | after the runtime exited (FENCED T10), with m1 still mounted: root takes `host_snapshot.py --label before` of the runtime's FUSE mount point on f3, `lifecycle --step after-loss` (lstat, list, exclusive create in **m1**, never retried), `host_snapshot.py --label after`; `correlate.py k04` (with the Phase 7 `baseline` snapshot of the empty mount point, required) records whether guest I/O failed and nothing reached a raw directory. **Limitation:** m0 cannot be probed (T9 blocked its session, so its refusals are local); if m1 also shows the guest's own `EHOSTDOWN` (T9 re-read, T10 quiesce or the first after-loss attempt) the record flags the probe as vacuous and K04 is not observed. If T10 is RESTARTED, the runtime keeps serving, no supported stop exists here and T11 is unrun. Replacement FUSE/exporter and guest RESUME are blocked by design, so the recorded answer is "VM restart required", with the refusals as evidence |
@@ -1301,6 +1398,9 @@ Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while i
 T7 runs only while `gbudget T7` (T7 plus T9 with T10) says GO; on a STOP
 whose `then` is T9, T7 is unrun (guard budget, yielded to T9) and T9
 follows ([725](#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
+In the T7-early order (t25, zq3-r37's default) the order is **T1-T4, T7,
+T6, T9, T10, T11, T8**, gated by `gbudget T7early` and `gbudget T6late`
+([R36-1](#r36-1-t25-the-charges-checked-against-zq3-r36-and-the-t7-early-order)).
 
 **Resuming from the last released test (z15, Direction item 2).** A later
 run of the **same candidate** need not repeat the T1-T4 cases that an

@@ -69,6 +69,13 @@ follows once R20-R22 are reassessed.
   yields to T9-T11 instead of costing them the 3600 s guard (725, PM-4;
   committed `tools/lab/guard-budget.py`, measured budget table in the
   [run plan](docs/lab/zq3-run-plan.md#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
+  R36-1 (t25): r36's real times leave every worst-case charge as it is
+  (T9 with T10 took 92 s of 990, but 750 s of the 990 are enforced
+  bounds), so the next fill (r37) instead runs T7 right after T4
+  (`gbudget T7early`, then T6 under `gbudget T6late`, which yields to T9
+  like T7); with r36's times T7 gets GO 163 s early and T9-T11 and T8
+  still fit the guard (default under Paul's standing rule; the fill
+  re-pins `guard-budget.py` and reorders blocks 7 and 8).
   T7's pod fixture no longer dies on the test kernel's missing
   `memory.swap.max` (425, PM-2): the kernel has no `CONFIG_SWAP` (checked
   on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
