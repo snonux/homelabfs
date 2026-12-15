@@ -37,10 +37,8 @@ func (o *origin) own(payload any) (record.NormalRef, []byte) {
 	o.f.t.Helper()
 	if o.launch == launchA { // O=A: one stream shared with A's own frames
 		f := o.f
-		ref, raw := f.encode(o.stream, o.launch, f.ledger.Next(), o.g.Operation, payload)
-		if err := f.ledger.Install(f.t.Context(), ref, raw); err != nil {
-			f.t.Fatal(err)
-		}
+		ref, raw := f.encode(o.stream, o.launch, f.aNext(), o.g.Operation, payload)
+		f.aWrite(ref, raw, true)
 		o.durable = ref.Sequence
 		return ref, raw
 	}
@@ -64,10 +62,8 @@ func (o *origin) accept(phase uint8, target record.NormalRef) record.NormalRef {
 		ref, _ := f.encode(f.stream(launchB.Node), launchB, f.bSequence, o.g.Operation, a)
 		return ref
 	}
-	ref, raw := f.encode(f.stream(launchA.Node), launchA, f.ledger.Next(), o.g.Operation, a)
-	if err := f.ledger.Install(f.t.Context(), ref, raw); err != nil {
-		f.t.Fatal(err)
-	}
+	ref, raw := f.encode(f.stream(launchA.Node), launchA, f.aNext(), o.g.Operation, a)
+	f.aWrite(ref, raw, false)
 	return ref
 }
 

@@ -160,20 +160,16 @@ func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.
 	if err := o.checkBarrier(body); err != nil {
 		return err
 	}
-	frame, err := record.EncodeNormal(record.NormalRecord{Stream: o.cfg.Stream, Sequence: o.next, Operation: id, Creator: o.cfg.Launch, Observed: o.cfg.Now(), Payload: body})
+	frame, err := o.encodeID(id, body)
 	if err != nil {
 		return refused("%v", err)
 	}
-	ref, err := o.cfg.Source.Append(ctx, frame)
-	if err == nil && ref.Sequence != o.next {
-		err = fmt.Errorf("source returned sequence %d, want %d", ref.Sequence, o.next)
-	}
+	ref, err := o.sync(ctx, frame)
 	if err != nil {
 		b.finish(BarrierUncertain)
 		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
 		return fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
-	o.next++
 	b.frame, b.ref, b.state = frame, &ref, BarrierSynced
 	return o.sendBarrier(ctx, b)
 }
@@ -238,7 +234,7 @@ func (o *Origin) checkBarrier(b record.NormalBarrier) error {
 		}
 	}
 	for _, s := range b.Sources {
-		if s.Stream == o.cfg.Stream && (s.Holder != o.cfg.Launch || s.Through >= o.next) {
+		if s.Stream == o.cfg.Stream && (s.Holder != o.cfg.Launch || s.Through >= o.position()) {
 			return refused("barrier claims coverage of origin frames it does not hold")
 		}
 	}

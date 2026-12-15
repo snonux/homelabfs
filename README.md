@@ -77,6 +77,19 @@ follows once R20-R22 are reassessed.
   about 3% of the time under CPU load (85 of 2700 runs; 0 of 2700 after the
   fix). No binary under `cmd/` links `internal/transport` yet, so the zq3
   candidate is not rebuilt.
+- Task wy4 first cut (2026-12-14, R10 wiring, off by default): two library
+  parts now run in tests. The sequencer's shared stream allocator lets the
+  origin take the owner-origin case (O = A, M = B) on A's one stream when
+  `origin.Config.Shared` is set; without it O = A is still refused. A
+  sequencer-side READ_REQUEST server answers the six read kinds from the
+  committed view with no cache rights; READDIR serves only its first page,
+  and ACCESS answers only under the built-in Unix policy. A read behind its
+  `AtLeast` returns `ErrReadBehind`: the spec's hold is left to the R11
+  wiring. The allocator syncs each grant before it is sent, option (a) of
+  open gap G-13, not the spec's delegated choice (b).
+  No command links either package (a test pins this), so the zq3 candidate
+  is not rebuilt. The fsservice adapter is not built: it still waits on
+  decisions G-07, G-08 and G-09.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 

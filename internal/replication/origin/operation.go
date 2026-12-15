@@ -58,25 +58,51 @@ func (op *operation) finish() {
 	}
 }
 
+// position is the next free position of this origin's stream. On the shared
+// stream (O = A) the sequencer may have placed frames since this origin's
+// last one, so it is read from the allocator.
+func (o *Origin) position() uint64 {
+	if o.cfg.Shared != nil {
+		return o.cfg.Shared.Next()
+	}
+	return o.next
+}
+
 // encode builds this origin's next creator frame.
 func (o *Origin) encode(op *operation, payload any) ([]byte, error) {
-	return record.EncodeNormal(record.NormalRecord{Stream: o.cfg.Stream, Sequence: o.next, Operation: op.id, Creator: o.cfg.Launch, Observed: o.cfg.Now(), Payload: payload})
+	return o.encodeID(op.id, payload)
+}
+
+func (o *Origin) encodeID(id record.UUID, payload any) ([]byte, error) {
+	return record.EncodeNormal(record.NormalRecord{Stream: o.cfg.Stream, Sequence: o.position(), Operation: id, Creator: o.cfg.Launch, Observed: o.cfg.Now(), Payload: payload})
+}
+
+// sync appends one frame encoded at position(). On the shared stream a frame
+// whose position the sequencer took meanwhile is refused unwritten; the
+// caller still treats every error as uncertain.
+func (o *Origin) sync(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	want := o.position()
+	ref, err := o.cfg.Source.Append(ctx, frame)
+	if err == nil && ref.Sequence != want {
+		err = fmt.Errorf("source returned sequence %d, want %d", ref.Sequence, want)
+	}
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	o.next = want + 1
+	return ref, nil
 }
 
 // append syncs one frame. Any failure, including cancellation, is uncertain:
 // the op and the origin are gated, and nothing is retried or reversed.
 func (o *Origin) append(ctx context.Context, op *operation, frame []byte) (record.NormalRef, error) {
-	ref, err := o.cfg.Source.Append(ctx, frame)
-	if err == nil && ref.Sequence != o.next {
-		err = fmt.Errorf("source returned sequence %d, want %d", ref.Sequence, o.next)
-	}
+	ref, err := o.sync(ctx, frame)
 	if err != nil {
 		op.state = Uncertain
 		op.finish()
 		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
 		return record.NormalRef{}, fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
-	o.next++
 	return ref, nil
 }
 
