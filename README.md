@@ -105,8 +105,8 @@ follows once R20-R22 are reassessed.
   `CONFIG_CGROUP_DEVICE` (still `CONFIG_SWAP` off), and `kernel.py`
   requires the first two, so the current candidate no longer admits: the
   next zq3 run needs a local kernel rebuild, bundled with z25's patch
-  changes, and a new fill. The olddefconfig result is from the 6.1 Kconfig,
-  not yet run ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
+  changes, and a new fill. olddefconfig was run locally on the pinned
+  6.1.190 tree and adds exactly the predicted options ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
   T9's expected errnos now match the guest (u25, R36-2): the dropped CALL
   fails `EPROTO`, the blocked m0 then fails `EACCES` or `EHOSTDOWN`, and
   `correlate.py` sets `armed_domain_blocked` for either and lists any other

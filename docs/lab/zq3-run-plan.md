@@ -920,18 +920,15 @@ a25 adds `CONFIG_BPF_SYSCALL=y`, `CONFIG_CGROUP_BPF=y` and
 Rocky's stock kernel) to `kernel.config`, nothing else; the fragment's
 SHA-256 moves from `ae1cd44e…` to `b4f3a5a0…`. `kernel.POD_REQUIRED` now
 lists `BPF_SYSCALL` and `CGROUP_BPF`, so `abi.py` and `admit.py` refuse the
-r35-r37 candidate. What olddefconfig adds (the selects of `BPF_SYSCALL`,
-`SOCK_CGROUP_DATA`, probably `BPF_EVENTS`; no JIT, no `BPF_LSM`) is in the
-[artifacts README](../../tools/integration/artifacts/README.md); it was
-written from the 6.1 Kconfig without running `make olddefconfig`, which the
-review does locally.
+r35-r37 candidate. What olddefconfig adds is in the
+[artifacts README](../../tools/integration/artifacts/README.md): the orchestrator's local `make olddefconfig` on the pinned 6.1.190 tree (tarball sha256 `4f3c00db…`) gave exactly these nine options: the three set here plus `BPF_EVENTS`, `BPF_UNPRIV_DEFAULT_OFF`, `NET_SOCK_MSG`, `PAGE_POOL`, `SOCK_CGROUP_DATA` and `TASKS_TRACE_RCU`; no JIT, no `BPF_LSM`.
 
 **Before the next zq3 run:** a new candidate (a local kernel rebuild, then a
 new fill). Task z25 changes the guest patches in parallel; build one
 candidate that carries both. Until then, a fill on the old candidate keeps
 D2's expectation for T7. Not covered: whether systemd's own device BPF
 for the scope and SELinux's `bpf` checks for `container_runtime_t` pass on
-the booted kernel; only the run shows that.
+the booted kernel; only the run shows that. `kernel.py` changed too, so the package's recorded `recipe_sha256` moves with `config_sha256`.
 
 #### T7 `podman run` argv and the staged `/etc/mtab` (h25, R35-1)
 

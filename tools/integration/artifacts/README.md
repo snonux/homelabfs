@@ -55,7 +55,8 @@ written that choice into the `.config` the fragment is appended to;
 olddefconfig reports "NO_HZ_IDLE changes choice state" and takes it). The
 fragment's SHA-256 was `ae1cd44e…` from r31 to r37 (1y4); it was
 `692ed3fa…` for every candidate from r21 to r30, whose recorded pins
-stay as they are. a25 changed it again (cgroup BPF, below). `assert_config` refuses a resolved config without
+stay as they are. a25 changed it again (cgroup BPF, below).
+`assert_config` refuses a resolved config without
 `NO_HZ_IDLE`, `HIGH_RES_TIMERS`, `TICK_ONESHOT`, `HPET_TIMER`,
 `X86_LOCAL_APIC` or `X86_TSC` (`kernel.TICK_REQUIRED`), so the r30 candidate
 and older ones no longer pass `abi.py` or `admit.py` from this tree: the
@@ -76,10 +77,13 @@ SHA-256 is now `b4f3a5a0237618b8e0a10383847de547a637dd68d7c5d7d4d58fb8af4f913510
 `kernel.POD_REQUIRED` lists `BPF_SYSCALL` and `CGROUP_BPF`, so `abi.py` and
 `admit.py` refuse every candidate up to r37: the next zq3 run needs a rebuilt
 kernel (bundle it with z25's patch changes). What olddefconfig adds was
-checked against the 6.1 Kconfig from memory, not by running it (no network
-in the cloud session); the review runs `make olddefconfig` locally:
+checked locally: the orchestrator's local `make olddefconfig` on the pinned
+6.1.190 tree (tarball sha256 `4f3c00db…`) gave exactly these nine options:
+the three set here plus `BPF_EVENTS`, `BPF_UNPRIV_DEFAULT_OFF`,
+`NET_SOCK_MSG`, `PAGE_POOL`, `SOCK_CGROUP_DATA` and `TASKS_TRACE_RCU`; no
+JIT, no `BPF_LSM`. Per option:
 
-| Option | 6.1 Kconfig (unverified) | olddefconfig effect |
+| Option | 6.1 Kconfig | olddefconfig effect |
 |---|---|---|
 | `BPF_SYSCALL` | `kernel/bpf/Kconfig`; no `depends on`; `select BPF, IRQ_WORK, TASKS_TRACE_RCU, BINARY_PRINTF`, `TASKS_RCU if PREEMPTION` (not with allnoconfig's `PREEMPT_NONE`), `NET_SOCK_MSG if NET`, `PAGE_POOL if NET` | those selects; `BPF_UNPRIV_DEFAULT_OFF=y` (default y); `BPF_EVENTS=y` if `UPROBE_EVENTS` or `KPROBE_EVENTS` is already on (default y, `depends on BPF_SYSCALL` and `PERF_EVENTS`); `BPF_JIT`, `BPF_PRELOAD`, `BPF_STREAM_PARSER`, `BPF_KPROBE_OVERRIDE` stay off (no default) |
 | `CGROUP_BPF` | `init/Kconfig`, inside `if CGROUPS`; `depends on BPF_SYSCALL`; `select SOCK_CGROUP_DATA` | `SOCK_CGROUP_DATA=y` |
