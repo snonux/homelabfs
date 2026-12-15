@@ -108,6 +108,17 @@ func (n *network) Published(_ context.Context, to record.Launch, p record.Publis
 	return n.record(message{kind: "published", to: to, pub: p})
 }
 
+// PublishedAt makes the PUBLISHED messages A sent its published history
+// (sequencer.PublishedHistory), as the R11 caller records them.
+func (n *network) PublishedAt(serial uint64) (record.SelectedRef, bool) {
+	for _, m := range n.sent {
+		if m.kind == "published" && m.pub.Visible.Slot.Serial == serial {
+			return m.pub.Visible, true
+		}
+	}
+	return record.SelectedRef{}, false
+}
+
 func (n *network) last(t *testing.T, kind string) message {
 	t.Helper()
 	for i := len(n.sent) - 1; i >= 0; i-- {

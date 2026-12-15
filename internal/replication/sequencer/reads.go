@@ -32,19 +32,15 @@ var (
 	// ErrNoPublishedCut reports that A's view is still at its baseline. A
 	// READ_REPLY must name a selected certificate, so nothing is sent.
 	ErrNoPublishedCut = errors.New(errPrefix + ": no published cut to name")
-	// ErrReadBehind reports that A's visible cut is older than (or conflicts
-	// with) the request's AtLeast. A never answers older; nothing is sent.
-	// Replication-protocol.md:378-379 says "A refuses with an error and
-	// gates" but states neither the gate's scope nor what lifts it. Gating
-	// this whole ReadServer for its lifetime, so that every later Serve also
-	// returns ErrReadBehind with no reply, is an INTERPRETATION, not the
-	// spec's text. A conflicting AtLeast (equal serial, other certificate)
-	// gates too. AtLeast is not verified against A's own published history,
-	// so one admitted non-owner can stop all reads with a forged or stale
-	// AtLeast. Scope, lift and verify-before-gate are an open owner question
-	// to settle before R11 wires Serve. Until then the R11 caller must send
-	// no READ_REPLY, not retry the read, and not clear the hold: reads
-	// reopen only with a new ReadServer.
+	// ErrReadBehind reports that A's committed view is older than the
+	// request's verified AtLeast, or than the highest AtLeast that gated the
+	// request's reader session. A never answers older; nothing is sent.
+	// Owner decision of 2026-12-15 (the default under Paul's standing rule;
+	// Replication-protocol.md, "Read routing"): the refusal gates only that
+	// reader session (sender launch and transport session), never the
+	// server or another session, and the gate lifts once A's committed view
+	// reaches that AtLeast. The R11 caller sends no READ_REPLY and does not
+	// retry on the reader's behalf.
 	ErrReadBehind = errors.New(errPrefix + ": committed view older than the read requires")
 )
 
@@ -74,6 +70,18 @@ type ReadConfig struct {
 	Observer       Observer
 	PermissionView fsapi.UUID
 	Permissions    fsservice.PermissionPolicy
+	History        PublishedHistory
+}
+
+// PublishedHistory is A's own record of the certificates it published under
+// its installed authority and sequencer launch: PublishedAt returns the
+// selected cut A published at serial, or false if A never published one or
+// no longer retains it. The R11 caller records each PUBLISHED the Machine
+// sends before (or atomically with) sending it; otherwise a fast reader that
+// names the new cut gets a spurious invalid-request refusal. A serial it does
+// not answer for makes a read naming it invalid.
+type PublishedHistory interface {
+	PublishedAt(serial uint64) (record.SelectedRef, bool)
 }
 
 // ReadServer is A's side of non-owner read routing (Replication-protocol.md,
@@ -83,23 +91,37 @@ type ReadConfig struct {
 // that exact cut and its generation (the published serial, as PUBLISHED does)
 // and carries no cache rights: a READ opens and releases its handle inside
 // the one observation. Transport role checks (authz: READER to SEQUENCER)
-// stay in front of it. A read behind its AtLeast returns ErrReadBehind and
-// gates the server (see ErrReadBehind). The hold is checked once, at the
-// start of Serve: a Serve already past that check can still reply after
-// another request gated the server, and that reply is never older than its
-// own AtLeast. Nothing constructs it by default.
+// stay in front of it. An AtLeast is first verified against A's own
+// PublishedHistory: one A never published, or one that conflicts with the
+// certificate A published at its serial, is an invalid request (fsapi.Invalid)
+// that gates nothing. A read behind a verified AtLeast returns ErrReadBehind
+// and gates its reader session only (see ErrReadBehind). A session's gate is
+// checked against the view the read captured, so a read of that session
+// already past the check when another read gated it can still reply; that
+// reply is never older than its own AtLeast. Likewise a read that captured an
+// older cut and checks after another read lifted the gate is answered at
+// that cut, never older than its own AtLeast. Gates are kept until lifted, one
+// map entry per gated session: R11 must drop a session's gate when its
+// transport session closes. Nothing constructs it by default.
 type ReadServer struct {
 	config ReadConfig
 	hash   record.Hash
 	unix   bool // Permissions is the Unix policy of PermissionView
 
 	mu    sync.Mutex
-	gated error // set once by a read behind its AtLeast; never cleared
+	gates map[readerSession]record.SelectedRef // highest verified AtLeast that gated each session
+}
+
+// readerSession identifies one reader session: the sender launch and the
+// authenticated transport session of its READ_REQUEST header.
+type readerSession struct {
+	sender  record.Launch
+	session record.UUID
 }
 
 // NewReadServer validates the configuration and installed authority.
 func NewReadServer(c ReadConfig) (*ReadServer, error) {
-	if c.View == nil || c.Observer == nil || !c.PermissionView.Valid() {
+	if c.View == nil || c.Observer == nil || c.History == nil || !c.PermissionView.Valid() {
 		return nil, reject(fsapi.Invalid, "incomplete read configuration")
 	}
 	hash, err := record.NormalAuthorityHash(c.Authority)
@@ -107,19 +129,19 @@ func NewReadServer(c ReadConfig) (*ReadServer, error) {
 		return nil, fmt.Errorf("%s: installed authority: %w", errPrefix, err)
 	}
 	unix, err := fsservice.NewUnixPermissions(c.PermissionView) // UnixPermissions is comparable
-	return &ReadServer{config: c, hash: hash, unix: err == nil && c.Permissions == fsservice.PermissionPolicy(unix)}, nil
+	return &ReadServer{config: c, hash: hash, unix: err == nil && c.Permissions == fsservice.PermissionPolicy(unix), gates: map[readerSession]record.SelectedRef{}}, nil
 }
 
 // Serve answers one READ_REQUEST with the READ_REPLY to send back on the same
-// session. A filesystem refusal is a reply with Code; an unbound request, a
-// baseline view, a cut behind AtLeast, a gated server or a transient failure
-// is an error and no reply.
+// session. A filesystem refusal is a reply with Code; an unbound request, an
+// unverified AtLeast, a baseline view, a cut behind AtLeast, a gated session
+// or a transient failure is an error and no reply.
 func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (record.NormalControl, error) {
-	if err := s.gate(nil); err != nil {
-		return record.NormalControl{}, err
-	}
 	q, err := s.bind(request)
 	if err != nil {
+		return record.NormalControl{}, err
+	}
+	if err := s.verify(q.AtLeast); err != nil {
 		return record.NormalControl{}, err
 	}
 	o, err := s.config.View.Begin(ctx)
@@ -128,13 +150,14 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 	}
 	defer func() { _ = o.Close() }()
 	cut, err := o.Cut()
-	switch {
-	case err != nil:
+	if err != nil {
 		return record.NormalControl{}, err
-	case cut == nil:
+	}
+	if err := s.admit(readerSession{request.Header.Sender, request.Header.Session}, q.AtLeast, cut); err != nil {
+		return record.NormalControl{}, err
+	}
+	if cut == nil {
 		return record.NormalControl{}, ErrNoPublishedCut
-	case !atLeast(q.AtLeast, *cut):
-		return record.NormalControl{}, s.gate(ErrReadBehind)
 	}
 	p := record.ReadReply{Read: q.Read, Cut: *cut, Generation: cut.Slot.Serial}
 	if err := s.answer(ctx, o, q, &p); err != nil {
@@ -152,15 +175,46 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 	return reply, nil
 }
 
-// gate returns the server's hold, first setting it to cause if none is set
-// and cause is not nil.
-func (s *ReadServer) gate(cause error) error {
+// verify checks a request's AtLeast against A's own published history
+// before it can gate anything: it must name A's authority and launch and the
+// exact certificate A published at its serial.
+func (s *ReadServer) verify(min *record.SelectedRef) error {
+	if min == nil {
+		return nil
+	}
+	if min.Slot.Authority != s.hash || min.Slot.Sequencer != s.config.Authority.Sequencer {
+		return reject(fsapi.Invalid, "AtLeast names another authority or sequencer launch")
+	}
+	published, ok := s.config.History.PublishedAt(min.Slot.Serial)
+	switch {
+	case !ok:
+		return reject(fsapi.Invalid, "AtLeast names a serial A never published")
+	case published != *min:
+		return reject(fsapi.Invalid, "AtLeast conflicts with the certificate A published")
+	}
+	return nil
+}
+
+// admit applies the session's gate to the captured cut (nil at the
+// baseline). A read behind its own verified AtLeast or the session's gate
+// raises the gate to the higher of the two and is refused; a read the cut
+// satisfies lifts the gate.
+func (s *ReadServer) admit(key readerSession, min, cut *record.SelectedRef) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.gated == nil {
-		s.gated = cause
+	need, gated := s.gates[key]
+	if min != nil && (!gated || min.Slot.Serial > need.Slot.Serial) {
+		need, gated = *min, true
 	}
-	return s.gated
+	if !gated {
+		return nil
+	}
+	if cut == nil || !atLeast(&need, *cut) {
+		s.gates[key] = need
+		return ErrReadBehind
+	}
+	delete(s.gates, key)
+	return nil
 }
 
 // bind checks that the request is a well-formed READ_REQUEST from an admitted
