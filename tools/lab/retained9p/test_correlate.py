@@ -724,7 +724,11 @@ class K04CorrelationTests(CorrelatorBase):
             "-71, not -112": m0 + m1[0].replace("(-112)", "(-71)") + "\n" + m1[1] + "\n",
             "worker stop line alone": m0 + m1[1] + "\n",
             "another block reason": m0 + m1[0].replace("uncertain control result", "QUERY timeout") + "\n",
-            "worker line on ERROR 1": m0 + m1[0] + "\n" + m1[1].replace("ERROR 5", "ERROR 1") + "\n"}
+            "worker line on ERROR 1": m0 + m1[0] + "\n" + m1[1].replace("ERROR 5", "ERROR 1") + "\n",
+            "two m1 blocked-by lines": m0 + m1[0] + "\n" + m1[0].replace("VIEW_WAIT", "CALL") + "\n",
+            "an m1 recall-timeout line": m0 + "".join(line + "\n" for line in m1) +
+            "[ 1752.000000] 9p-hfs: session session1 MKDIR committed but its initial attributes timed out "
+            "behind a recall (-ETIMEDOUT); result retained unadopted, retirement floor pinned\n"}
         self.r36_shape()
         self.run_steps("after-loss")
         for label, text in cases.items():
@@ -744,12 +748,16 @@ class K04CorrelationTests(CorrelatorBase):
         self.assertEqual((record["host_exchange"]["validity"], record["k04_basis"]), ("vacuous", None))
 
     def test_host_exchange_never_waives_a_raw_directory_change(self):
+        # The stray name lands between baseline and before, so only
+        # raw_directory_unchanged fails (nothing changes across the attempt).
         self.r36_shape()
-        baseline, before = self.snapshot("baseline"), self.snapshot("before")
+        baseline = self.snapshot("baseline")
         (self.mountpoint / "stray").write_text("")
-        record = self.k04({"baseline": baseline, "before": before, "after": self.snapshot("after")},
-                          self.blocks(R36_BLOCKS))
+        record = self.k04({"baseline": baseline, "before": self.snapshot("before"),
+                           "after": self.snapshot("after")}, self.blocks(R36_BLOCKS))
         self.assertEqual(record["host_exchange"]["validity"], "valid")
+        self.assertEqual({key for key, value in record["checks"].items() if value is False},
+                         {"raw_directory_unchanged"})
         self.assertIs(record["k04_refusal_observed"], False)
 
     def test_r36_shape_without_a_block_capture_is_unproven_never_a_pass(self):

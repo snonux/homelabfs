@@ -34,8 +34,11 @@ follows once R20-R22 are reassessed.
   never reached the host. **T11 redesign (task 035, 2026-12-15):**
   `correlate.py k04` can now base K04 on m1's own after-loss exchange
   (`k04_basis` `host-exchange`): one m1 `(-112), exporter ERROR 5` block
-  line, which the exporter's opcode-independent endpoint check answers,
-  plus the unchanged raw directory; the after-loss syscalls never decide.
+  line (the host side answered m1's VIEW_WAIT UNAVAILABLE after the loss)
+  plus the unchanged raw directory. This is weaker than K04's goal: it
+  observes a refused VIEW_WAIT, not a refused guest write reaching the
+  host, so a T11 counted on it is "K04 (host-exchange, weaker)"; the
+  after-loss syscalls never decide.
   r36's lines have that shape, but its T11 is not re-correlated, so the
   mark stays; the next fill re-pins `correlate.py` and `p10-dryrun.py`.
   T7 has never run (r36: guard budget; r37: the matrix stopped at T1),
@@ -122,7 +125,8 @@ follows once R20-R22 are reassessed.
   T11's K04 probe now fails closed (w25): `correlate.py k04` counts m1's
   refusals as the host's only with a guest block capture
   (`--guest-blocks`) that has no m1 block line. An m1 block line makes the
-  probe `vacuous` and no capture leaves it `unproven`, never a pass,
+  probe `vacuous` (the data probe; see 035 above for the host-exchange
+  basis) and no capture leaves it `unproven`, never a pass,
   because a blocked session's local `EACCES`/`EHOSTDOWN` match mapped host
   refusals. The next fill re-pins `correlate.py` and `p10-dryrun.py` and
   adds the capture line before `$CR k04`.

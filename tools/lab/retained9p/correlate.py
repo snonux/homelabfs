@@ -32,12 +32,16 @@ records; every record says acceptance:false.
               Since task 035 K04 can instead rest on that exchange itself
               (`k04_basis` "host-exchange"): exactly one m1 "blocked by
               uncertain control result on OP (-112), exporter ERROR 5" line,
-              every m1 line on ERROR 5 and no earlier m1 block. The exporter
-              answers ERROR 5 (UNAVAILABLE) from hfs9p_exchange's endpoint
-              check, which runs first for every exchange whatever its opcode
-              and before any native byte moves, so an m1 exchange reached the
-              exporter after the loss and was refused there. The raw-directory
-              checks still have to hold.
+              every m1 line on ERROR 5 and no earlier m1 block. ERROR 5
+              (UNAVAILABLE, hfs9p.c _error_reason(EHOSTDOWN)) comes from the
+              exporter's endpoint check, from _native_begin inside a native
+              read or write, or from the runtime's Unavailable on a native
+              read: it shows the host side answered an m1 exchange
+              UNAVAILABLE after the loss, not that no byte moved. The
+              raw-directory checks are the no-effect evidence and still
+              have to hold. This basis is weaker than K04's goal: it
+              observes a refused VIEW_WAIT, not a refused guest write
+              reaching the host ("K04 (host-exchange, weaker)").
   command     the exact lifecycle client argv for observe, arm-lost-reply
               (optionally --lost-intent MKDIR, d44) or restart from the
               latest OBSERVE; restart only after the quiesce
@@ -751,8 +755,11 @@ def blocked_errno(row, keys):
 NO_HFS_BLOCK = "no-hfs-block"
 DMESG_LINE = re.compile(r"\[ *[0-9]+\.[0-9]+\] \S.*")
 BLOCKS_LIMIT = 64 << 10
-# The two guest lines that say a session refuses later operations locally.
-BLOCK_MARKERS = (" blocked by ", " view control worker stopped")
+# The guest lines that say a session refuses later operations locally, plus
+# the capture's recall-timeout line.
+# 035 review: the capture's third pattern counts too (fail closed); it
+# names no exporter ERROR, so it also makes the host exchange "other".
+BLOCK_MARKERS = (" blocked by ", " view control worker stopped", " timed out behind a recall")
 
 
 def load_guest_blocks(path, sha256):
@@ -836,11 +843,14 @@ def host_exchange(lines, prior_blocks):
     lines are m1's block lines from the capture (None without one);
     prior_blocks the T9/T10 steps in which m1 already looked blocked. Valid
     only for exactly one m1 "blocked by uncertain control result on OP
-    (-112), exporter ERROR 5" line with every m1 line on ERROR 5: the
-    exporter answers ERROR 5 from hfs9p_exchange's endpoint check, which
-    runs for every exchange whatever its opcode, before any native byte
-    moves, and only for a host outage: the runtime endpoint no longer
-    verifies or its guest transport failed or was fenced (pc4, br4). A guest
+    (-112), exporter ERROR 5" line with every m1 line on ERROR 5. ERROR 5
+    is hfs9p.c's _error_reason(EHOSTDOWN): the endpoint check, a failed
+    _native_begin inside the exchange, or the runtime's Unavailable on a
+    native read, all only once the runtime endpoint or guest transport is
+    gone, failed or fenced (pc4, br4). So it shows the host side answered
+    an m1 exchange UNAVAILABLE after the loss; it does not show that no
+    native byte moved, and it is m1's (VIEW_WAIT) exchange, not a write.
+    The guest prints the session's last recorded ERROR reason. A guest
     session logs its first block only (block_reported), so a block before
     the loss would hide it: m1 blocked in T9/T10 makes this vacuous.
       unproven  no capture; absent  no m1 block line (the data probe decides);
@@ -881,9 +891,9 @@ def k04_checks(observation, snapshots):
 K04_LIMITS = [
     "one host path only; another raw path the exporter could reach is not covered",
     "probes m1 only: m0's session is blocked by T9; a blocked m1 makes the probe vacuous",
-    "host-exchange basis (035): the exchange the exporter refused is m1's own (in zq3-r36 its "
-    "VIEW_WAIT), not the after-loss write; that a write gets the same ERROR 5 rests on "
-    "hfs9p_exchange checking the endpoint first for every opcode (source reading, not observed)",
+    "host-exchange basis (035, weaker): the exchange the host side answered UNAVAILABLE is m1's "
+    "own (in zq3-r36 its VIEW_WAIT), not the after-loss write, which never left the blocked guest; "
+    "that a write would get the same answer rests on reading hfs9p.c, not on an observed write",
     "EACCES/EHOSTDOWN are both a blocked session's local refusal and a mapped host refusal; "
     "the probe counts only with a guest block capture showing no m1 block line (validity), "
     "and the capture's time order against the probe is the run sheet's, not checked here",
