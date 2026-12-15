@@ -142,7 +142,9 @@ func (o *Origin) write(ctx context.Context, op *operation, payload any) (record.
 
 // stage durably records the complete grant fragment. The sync overlaps the
 // transfer of the same bytes to M; DURABLE follows only a successful sync.
-// A cancelled op is DECLINEd at once.
+// A cancelled op is DECLINEd at once. The send starts inside the encoder, so
+// a frame that Place then refuses (or fails to sync) has already been sent
+// to M; the origin gates as uncertain.
 func (o *Origin) stage(ctx context.Context, op *operation) error {
 	var sendErr chan error
 	send := func(frame []byte) {

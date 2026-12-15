@@ -94,10 +94,15 @@ follows once R20-R22 are reassessed.
   allocator now assigns the origin's position under its own lock through an
   encode callback (`StreamAllocator.Place`), so a sequencer install just
   before an origin frame no longer gates the owner origin; a frame at a real
-  mismatched position still fails closed. A read behind its `AtLeast` now
-  gates the read server: it and every later read return `ErrReadBehind`
-  with no reply (the spec's "refuses with an error and gates"; what else the
-  gate covers is left to R11 and the spec). ACCESS answers only under the
+  mismatched position still fails closed. A read behind its `AtLeast` (or
+  with a conflicting `AtLeast` of equal serial) now gates the whole read
+  server for its lifetime: it and every later read return `ErrReadBehind`
+  with no reply. That is an interpretation of the spec's "refuses with an
+  error and gates" (Replication-protocol.md:378-379), which states neither
+  scope nor lift. `AtLeast` is not verified against A's published history,
+  so one admitted non-owner can stop all reads; scope, lift and
+  verify-before-gate are an open owner question to settle before R11 wires
+  `Serve`. ACCESS answers only under the
   Unix policy bound to the configured namespace view. A real-planner test
   pins READDIR's 1024-entry page. Still linked into no command. Open for
   R11: the Machine still encodes at `Next` before `Install`, so R11 must

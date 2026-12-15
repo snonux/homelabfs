@@ -34,14 +34,17 @@ var (
 	ErrNoPublishedCut = errors.New(errPrefix + ": no published cut to name")
 	// ErrReadBehind reports that A's visible cut is older than (or conflicts
 	// with) the request's AtLeast. A never answers older; nothing is sent.
-	// It is the spec's hold ("A refuses with an error and gates",
-	// Replication-protocol.md, "Read routing"): the ReadServer gates, and
-	// every later Serve returns it too, with no reply, for the server's
-	// lifetime. The server's part ends there. The R11 caller must send no
-	// READ_REPLY and not retry the read on this error, and must not clear
-	// the hold: reads reopen only with a new ReadServer. The spec does not
-	// say what else the gate covers or what lifts it; R11 must take that
-	// from the spec owner, not from this server.
+	// Replication-protocol.md:378-379 says "A refuses with an error and
+	// gates" but states neither the gate's scope nor what lifts it. Gating
+	// this whole ReadServer for its lifetime, so that every later Serve also
+	// returns ErrReadBehind with no reply, is an INTERPRETATION, not the
+	// spec's text. A conflicting AtLeast (equal serial, other certificate)
+	// gates too. AtLeast is not verified against A's own published history,
+	// so one admitted non-owner can stop all reads with a forged or stale
+	// AtLeast. Scope, lift and verify-before-gate are an open owner question
+	// to settle before R11 wires Serve. Until then the R11 caller must send
+	// no READ_REPLY, not retry the read, and not clear the hold: reads
+	// reopen only with a new ReadServer.
 	ErrReadBehind = errors.New(errPrefix + ": committed view older than the read requires")
 )
 
@@ -81,7 +84,10 @@ type ReadConfig struct {
 // and carries no cache rights: a READ opens and releases its handle inside
 // the one observation. Transport role checks (authz: READER to SEQUENCER)
 // stay in front of it. A read behind its AtLeast returns ErrReadBehind and
-// gates the server (see ErrReadBehind). Nothing constructs it by default.
+// gates the server (see ErrReadBehind). The hold is checked once, at the
+// start of Serve: a Serve already past that check can still reply after
+// another request gated the server, and that reply is never older than its
+// own AtLeast. Nothing constructs it by default.
 type ReadServer struct {
 	config ReadConfig
 	hash   record.Hash
