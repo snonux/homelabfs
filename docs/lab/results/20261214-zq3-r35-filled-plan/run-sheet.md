@@ -1,4 +1,4 @@
-# zq3-r35 run sheet (filled 2026-12-14)
+# zq3-r35 run sheet (filled 2026-12-14, refreshed 2026-12-15)
 
 [Summary](README.md) · [Pins](pins.json) · [Run plan](../../zq3-run-plan.md) ·
 [Phase 1 facts](facts/) · [zq3-r34 fill](../20261213-zq3-r34-filled-plan/run-sheet.md) ·
@@ -12,10 +12,13 @@ the values filled on 2026-12-14 from the pin commit `1a3236fd` (`main`
 the r35 rebuild `9d4d5af8…`**: tasks 225 (R34-1 evidence) and 825 (PM-8)
 changed the daemon, so it was rebuilt; the guest kernel and the exporter
 are reused byte for byte. Everything else is re-pinned from read-only
-facts of 2026-12-14 16:04:52Z, taken in the Rocky incarnation that
-zq3-r34's Phase 12 started (2026-12-14 06:56:27Z, bhyve PID 79643, boot
-`fa5ae449-…`). **The run is on 2026-12-14 (Phase 5 by 21:25 UTC) or on a
-later day** ("Run timing" below).
+facts, **refreshed on 2026-12-15 at 05:32:44Z** after dnf #80's kernel
+split and the orchestrator's clean reboot of Rocky (05:30:52Z): Rocky runs
+the stock `5.14.0-741.35.1.el9_9` (bhyve PID 27, lstart 2026-12-15
+05:30:56Z, boot `fe834313-…`). The first fill's facts of 2026-12-14
+16:04:52Z stay in [facts/](facts/) as history ("Refresh 2026-12-15"
+below). **The run is on 2026-12-15 (Phase 5 by 21:25 UTC) or on a later
+day** ("Run timing" below).
 
 **No per-run GO (Paul's standing approval of 2026-12-13, AGENTS.md: "you
 never ever need my GOs and approvals").** The run needs only this fill's
@@ -173,9 +176,10 @@ also its repository baseline; no unmerged branch is in it). Its parts:
   zq3-r34, where it ran as written;
 - **the iormesh check is the repository's `rocky-iormesh-check.sh`**
   (`bdf7f0c1…`) in Phase 0 and right before Phase 5's `select`. The fill
-  ran it read-only on 2026-12-14 16:04Z, in Rocky's current boot:
-  `iormesh-check: clean`, exit 0
-  (`facts/rocky-iormesh-check-20261214T160452Z.txt`);
+  ran it read-only at the 2026-12-15 refresh, 05:32Z, in Rocky's current
+  boot: `iormesh-check: clean`, exit 0
+  (`facts/rocky-iormesh-check-20261215T053244Z.txt`; clean at the first
+  fill's 2026-12-14 16:04Z facts too);
 - **f3 strings are csh-safe (cu4, R29-2):** `f3-csh-lint.py` is clean on
   this sheet and `session.sh` (README);
 - **passes (lq4), T6 and T8 (9r4), Phase 11 archives (br4):** as in
@@ -195,11 +199,11 @@ also its repository baseline; no unmerged branch is in it). Its parts:
   that, never `stdout.log` (release tokens). **225's guest.py
   (`adb0ec3d…`) stops a release at the first `EAGAIN`** and reports it;
   the batch template's `probe_sha256` pins it;
-- **Rocky runs the stock `5.14.0-741.34.1.el9_9`** (dnf #79) = grub
-  default = `saved_entry`, `next_entry` empty (facts `20261214T160452Z`;
-  bhyve PID 79643, started 2026-12-14 06:56:27Z by zq3-r34's Phase 12
-  `start-rocky`, boot `fa5ae449-…`; zq3-r34's U2 removed its test
-  kernel).
+- **Rocky runs the stock `5.14.0-741.35.1.el9_9`** (dnf #80) = grub
+  default = `saved_entry`, `next_entry` empty (facts `20261215T053244Z`;
+  bhyve PID 27, started 2026-12-15 05:30:56Z by the orchestrator's clean
+  reboot after dnf #80's kernel split, boot `fe834313-…`; zq3-r34's U2
+  removed its test kernel).
   **The custom kernel never becomes Rocky's default:** Phase 5 sets only
   the one-shot `next_entry`, Phase 12 boots and checks the stock kernel,
   and U2 removes the test kernel;
@@ -233,14 +237,14 @@ also its repository baseline; no unmerged branch is in it). Its parts:
   stays the hard gate (Phase 5, step 1c);
 - **f3's python3.12 libraries** equal zq3-r31's to zq3-r34's facts (R29-1): Phase 4
   step 0 checks all five hashes byte for byte (pass `p4-libs`) against
-  `facts/f3-p4-python-libs-20261214T160452Z.sha256`;
+  `facts/f3-p4-python-libs-20261215T053244Z.sha256` (equal to the 2026-12-14 file);
 - **Rocky's root key file** is the two-key file `48ca9084…` (R29-3: RSA
   `paul@computer` and ED25519 `paul@zen`, 657 bytes; the `zen` key stays).
   Phase 1, Phase 4 step 5's enrolment (`--expect-sha256`), Phase 5x and
   Phase 12 expect it. No line writes a copy or backup of the key file;
   Paul's backups `authorized_keys.bak-zen-20261206` and
   `.bak-zen2-20261206` are never read or touched. Facts:
-  `facts/rocky-akeys-20261214T160452Z.txt`;
+  `facts/rocky-akeys-20261215T053244Z.txt` (equal to the 2026-12-14 file);
 - **python3.9 on Rocky** is `f52d9acc…`, as in zq3-r31 to zq3-r34: Phases 1, 3 and 4
   pin it. The pod rootfs digest is expected to be zq3-r31's, zq3-r33's and zq3-r34's `add5bdcc…`
   if no dnf transaction changes its inputs before the run; it is recorded,
@@ -266,14 +270,14 @@ also its repository baseline; no unmerged branch is in it). Its parts:
   finding**; `charge still failed after the retry` always one), R25-1
   again, and the R25-2 owner-snapshot retry.
 
-**Run timing: this fill is for a run on 2026-12-14 or later.**
-The facts are of 2026-12-14 16:04:52Z (`20261214T160452Z`), after that
-day's nightly dnf run (stamp 2026-12-14, no new transaction: the newest is
-still #79) and after zq3-r34's Phase 12 restarted Rocky. A run on
-2026-12-14 whose Phase 5 starts by 21:25 UTC has no nightly dnf run
+**Run timing: this refreshed fill is for a run on 2026-12-15 or later.**
+The facts are of 2026-12-15 05:32:44Z (`20261215T053244Z`), after that
+day's nightly dnf run (stamp 2026-12-15; it wrote #80, the kernel split)
+and after the orchestrator's clean reboot of Rocky onto 741.35.1. A run on
+2026-12-15 whose Phase 5 starts by 21:25 UTC has no nightly dnf run
 between these facts and the run; step 3 below then finds no difference
 (the same day's stamp). A run on a later day has Rocky's nightly dnf run
-of 2026-12-14 22:55 UTC, and one more for each later day, between these
+of 2026-12-15 22:55 UTC, and one more for each later day, between these
 facts and the run: the stamp then reads the run day's date, and each
 night that finds an update writes a new transaction. The
 [README](README.md#run-day-refresh) gives the quick comparison commands,
@@ -311,17 +315,17 @@ do not start Phase 2 before then either. **The fixed UTC times in this
 sheet assume winter time (EET, UTC+2).** In summer time (EEST, UTC+3) they
 would be an hour too late, so Phase 1's EET check stops the run, and the
 sheet needs a reviewed update. What a difference means:
-- none (the newest dnf transaction is still `#79`, and the
+- none (the newest dnf transaction is still `#80`, and the
   pod runtime, kernel facts, Rocky PID/boot, UEFI vars, f3 boot and f3
   `ssh` are unchanged): the sheet runs as filled, with new Phase 1
   records. That needs every nightly run between the fill and the run to
   have found nothing to update;
-- **a new transaction (#80 or later): STOP before Phase 1a for a reviewed
+- **a new transaction (#81 or later): STOP before Phase 1a for a reviewed
   update**, also if it changed nothing pinned (`phase1` exits 3 and the
-  gate says STOP). The 2026-12-13 nightly run wrote #79 (00:55 EET), the
-  kernel split that made the zq3-r32 fill stale; the zq3-r33 and zq3-r34
-  fills pinned it and this fill keeps it (the 2026-12-14 nightly run
-  wrote none). If nothing pinned changed, the update is
+  gate says STOP). The 2026-12-14 nightly run wrote #80 (2026-12-15
+  00:55 EET, kernel packages only), the kernel split that made the first
+  r35 fill stale; this refreshed fill pins it (as #79 of 2026-12-13 split
+  the kernel before the zq3-r33 fill). If nothing pinned changed, the update is
   (README, "Run-day refresh", step 3): `sh/n1-gate.py`'s expected transaction (`FACTS_TOP`) and the
   sheet's N1 lines; then n1-gate.py's hash in `session.sh`'s `hpin`; then
   `session.sh`'s pin in the Phase 0 `sha256sum` list and in `pins.json`
@@ -366,7 +370,7 @@ start after that day's run has stamped and finish before the next one
 (**22:55 UTC on the run day**); the gate before Phase 5 enforces it (latest
 Phase 5 start 21:25 UTC on the run day; the gate computes the dates from
 its own clock). Phase 1 rechecks the stamp, the dnf history (newest
-transaction **`#79`** at the fill), the pod-runtime NEVRAs
+transaction **`#80`** at the refreshed fill), the pod-runtime NEVRAs
 and SHA256s and the kernel facts, and any difference stops the run (rules
 above).
 
@@ -1837,6 +1841,41 @@ and Rocky came back on stock `741.33.1` at 06:28:27Z (PID 9454, boot
 `bdc47857-…`), U2 done. `fdescfs.ko` (id 26) and `fusefs.ko` (id 27)
 stay loaded on f3 until it reboots.
 
+## Refresh 2026-12-15 (dnf #80 kernel split, Rocky reboot)
+
+The run-day comparison of 2026-12-15 05:29Z found dnf **#80**
+(2026-12-15 00:55 EET, 18 packages, kernel packages only): it made
+`5.14.0-741.35.1.el9_9` the grub default while Rocky ran 741.34.1, the
+N1 kernel split. Everything else compared OK or expected; f3 did not
+reboot, but its sshd, wg-quick, node_exporter, dserver and uptimed have
+new PIDs (a service restart, expected and noted). Under Paul's standing
+approval the orchestrator rebooted Rocky cleanly at 05:30:52Z
+(`systemctl reboot` inside). Rocky came back on 741.35.1 = grub default,
+bhyve PID 27 (lstart 05:30:56Z), boot `fe834313-…`, systemd `running`
+with 0 failed units, Enforcing, `authorized_keys` `48ca9084…`
+unchanged, no 9p or fuse mount, the iormesh check clean. The facts were
+taken again, read-only, at 05:32:44Z (`20261215T053244Z`); the
+README's "Refresh 2026-12-15" lists every moved pin. In this sheet:
+- **Rocky's incarnation:** PID `27`, lstart `Tue Dec 15 05:30:56 2026`,
+  boot `fe834313-18da-4ed1-ae3f-f172e18b4fcc`, UEFI vars `d37b2504…`
+  (Phases 0b, 1, 4, 5 and 7 and the run log);
+- **the stock kernel `5.14.0-741.35.1.el9_9`** wherever a line or check
+  expects the stock default (N1, Phases 0, 1, 3, 5, 8 and 12; the kernel
+  plan `6597760f…`); 741.34.1 is history only;
+- **dnf #80** in the header, N1 and Phase 1 (`FACTS_TOP` of
+  `sh/n1-gate.py`);
+- **re-pinned:** the argv record `0757f30e…` (args `e2422c5e…`
+  unchanged), the bootstrap template `2b5a924c…` and the filled plan
+  `df5f8979…`, `session.sh` `2c725be1…`, `sh/n1-gate.py`,
+  `sh/p5-recheck.py`, `sh/p5-estimate.py` and `sh/p0b-swap.py` (in
+  `hpin`), the stage tarballs `9f3a84fd…` / `8eaafe4a…` and `pins.json`
+  (`refresh_20261215`);
+- **unchanged:** the candidate `9d4d5af8…` (daemon `dd18f811…`, kernel
+  `feefd6ba…`, exporter `4be8a0b9…`), the bundle, the other templates,
+  the window pins, the signer and watcher, f3's boot, modules (ids 28
+  and 29), swap (0 used), `ssh` and Phase 4 hashes, python3.9, the pod
+  runtime and `authorized_keys`.
+
 ## New for zq3-r35
 
 - **Why this fill:** zq3-r34 (2026-12-14) passed and released T1; T2
@@ -2326,35 +2365,36 @@ rocky requires explicit maintenance approval"). The test guest that boots
 Rocky's disk also starts the timer (`OnBootSec=10min`), but the stamp
 already holds today's local date, so it only logs the deferred reboot.
 
-The fill's facts (2026-12-14 16:04:52Z = 18:04:52 EET,
-`rocky-upgrade-20261214T160452Z.txt`): stamp `2026-12-14`, written
-00:55:04 EET by the 2026-12-13 22:55 UTC nightly run (in Rocky's previous
-incarnation), which found no update and wrote no transaction. The newest
-is still **#79** (2026-12-13 00:55, 18 packages,
-`rocky-dnflast-20261214T160452Z.txt`). #79 installed **the stock kernel
-`5.14.0-741.34.1.el9_9`** as the grub default; the zq3-r33 fill pinned it
-after Rocky's reboot onto it. Rocky runs it in the incarnation that
-zq3-r34's Phase 12 started (bhyve PID 79643, lstart 2026-12-14 06:56:27Z,
-boot `fa5ae449-…`) = grub default = `saved_entry` = the kernel plan's
-stock default, and `needs-restarting -r` is clean. This boot's journal
-holds only the hourly ticks (the last before the facts at 17:55 EET);
-each found today's stamp and only logged "reboot deferred: standalone
-rocky requires explicit maintenance approval". python3.9 is `f52d9acc…`,
-as at the zq3-r31 to zq3-r34 fills, and Phases 1, 3 and 4 pin it. podman
-(`8d94a8fb…`, `podman-6:5.8.5-5.el9_9.x86_64`, from dnf #67 of
-2026-11-25), crun, conmon and seccomp.json hash as at the zq3-r21 to
-zq3-r34 fills, so the pod template's pins equal zq3-r34's. The NEVRAs are
-pins too (e94). Expect the `OnBootSec` tick after this run's Phase 12.
+The refreshed facts (2026-12-15 05:32:44Z = 07:32:44 EET,
+`rocky-upgrade-20261215T053244Z.txt`): stamp `2026-12-15`, written
+00:59:01 EET by the 2026-12-14 22:55 UTC nightly run, which wrote
+**#80** (2026-12-15 00:55, 18 packages, kernel packages only,
+`rocky-dnflast-20261215T053244Z.txt`). #80 installed **the stock kernel
+`5.14.0-741.35.1.el9_9`** as the grub default while Rocky still ran
+741.34.1 (the N1 kernel split). Under Paul's standing approval the
+orchestrator rebooted Rocky cleanly onto it (`systemctl reboot` inside,
+05:30:52Z), and this refresh pins it. Rocky runs it in that incarnation
+(bhyve PID 27, lstart 2026-12-15 05:30:56Z, boot `fe834313-…`) = grub
+default = `saved_entry` = the kernel plan's stock default, and
+`needs-restarting -r` is clean. #80 changed no pod runtime file and not
+python3.9: python3.9 is `f52d9acc…`, as at the zq3-r31 to zq3-r34
+fills, and Phases 1, 3 and 4 pin it. podman (`8d94a8fb…`,
+`podman-6:5.8.5-5.el9_9.x86_64`, from dnf #67 of 2026-11-25), crun,
+conmon and seccomp.json hash as at the zq3-r21 to zq3-r34 fills, so the
+pod template's pins equal zq3-r34's. The NEVRAs are pins too (e94). The
+first r35 fill's facts (2026-12-14 16:04:52Z: stamp 2026-12-14, #79,
+741.34.1, PID 79643, boot `fa5ae449-…`) stay in [facts/](facts/) as
+history. Expect the `OnBootSec` tick after this run's Phase 12.
 
-**These dnf facts are of 2026-12-14, 16:04Z.** A run on 2026-12-14 whose
-Phase 5 starts by 21:25 UTC sees the same stamp and #79, and Phase 1's
+**These dnf facts are of 2026-12-15, 05:32Z.** A run on 2026-12-15 whose
+Phase 5 starts by 21:25 UTC sees the same stamp and #80, and Phase 1's
 fresh records must say so. A run on a later day has at least one nightly
-run (2026-12-14 22:55 UTC) between the facts and the run: the stamp then
+run (2026-12-15 22:55 UTC) between the facts and the run: the stamp then
 reads the run day's local date, which Phase 1 requires, and the newest
-transaction may be #80 or later. The header's list says what each
+transaction may be #81 or later. The header's list says what each
 difference means, and the [README](README.md#run-day-refresh) gives the
 quick comparison and names every file and pin that an update touches.
-Nothing in this sheet treats the fill's dnf facts as a later run day's.
+Nothing in this sheet treats the refreshed dnf facts as a later run day's.
 
 **Run-day order.** Every run follows the header's order, from that
 day's dnf stamp to a new Phase 1.
@@ -2366,7 +2406,7 @@ upgrade can replace the kernel, python3.9, podman or crun:
 - Phase 1 records the stamp and the dnf history (`p1-upgrade.txt`,
   `n1-gate.py phase1`). **Unless `dnf_unchanged` is exactly `true`, the
   run stops before Phase 1a**, whatever else matches: `phase1` exits 3
-  for a newest transaction other than #79 and 2 for a malformed record,
+  for a newest transaction other than #80 and 2 for a malformed record,
   `gate` refuses `false`, a missing or malformed field and a saved
   `p1-upgrade.json` that differs from the record, and Phase 1a's
   grant runs only behind `p1ok`, which runs `gate`. Record
@@ -2392,26 +2432,27 @@ transaction rule. It stops the run if:
   run had not stamped at Phase 1, so it may still be pending; added in
   zq3-r13).
 
-The fill tested the exact helper at fixed times (`--now`, which the run
-never passes; zq3-r34's tests moved on by one day). On the fill day
-2026-12-14: 12:30Z GO, the real 16:04Z Phase 1 and upgrade records GO at
-21:15Z and 21:25Z and STOP at 21:26Z, 21:20Z GO, 21:25Z GO, 21:30Z STOP,
-22:56Z STOP, 23:10Z STOP. On later days: the 14th's Phase 1 (synthetic or
-real) STOP on the 15th; the 15th with a fresh Phase 1, that day's stamp
-and #79 still the newest transaction GO, and the same two days after the
-fill; the 15th at 21:26Z STOP; a stale stamp STOP; a fresh Phase 1 at
+The refresh tested the exact helper at fixed times (`--now`, which the
+run never passes; the first r35 fill's tests moved on by one day,
+`scratch/gate-tests.py`, 28 checks, ALL-OK). On the run day 2026-12-15:
+12:30Z GO, the real 05:32Z Phase 1 and upgrade records GO at 21:15Z and
+21:25Z and STOP at 21:26Z, 21:20Z GO, 21:25Z GO, 21:30Z STOP, 22:56Z
+STOP, 23:10Z STOP. On later days: the 15th's Phase 1 (synthetic or real)
+STOP on the 16th; the 16th with a fresh Phase 1, that day's stamp and #80
+still the newest transaction GO, and the same two days after the
+refresh; the 16th at 21:26Z STOP; a stale stamp STOP; a fresh Phase 1 at
 23:20Z (25 minutes after the upgrade) STOP and at 23:30Z (35 minutes
 after) GO; and 01:00Z (2 h after the upgrade) GO. `phase1` reports
-`dnf_unchanged` true (exit 0) for the real #79 facts and false (exit 3)
-for a synthetic #80, a #78 record (the zq3-r32 fill's expectation) and a
-#76 record, and `gate` says STOP for each of those three (the #80 one
-judged on the 15th with that day's Phase 1: this is what the run day sees
+`dnf_unchanged` true (exit 0) for the real #80 facts and false (exit 3)
+for a synthetic #81, a #79 record (the first r35 fill's expectation) and
+a #78 record, and `gate` says STOP for each of those three (the #81 one
+judged on the 16th with that day's Phase 1: this is what the run day sees
 if the nightly upgrade changed a package, and the reviewed update in the
-header's run-day order is the way on); the zq3-r32 fill's own gate (which
-expects #78) and zq3-r29's (which expects #75) report it false for the
-real #79 facts. A missing, false, non-boolean, duplicated or malformed
-saved field, a saved record that differs, and missing files are refused
-too (README).
+header's run-day order is the way on); the first r35 fill's own gate
+(which expects #79), the zq3-r32 fill's (#78) and zq3-r29's (#75) report
+it false for the real #80 facts. A missing, false, non-boolean,
+duplicated or malformed saved field, a saved record that differs, and
+missing files are refused too (README).
 The 35-minute rule tests the gate's own clock, not the Phase 1 time: the
 gate refuses a Phase 5 start sooner, so Phase 2 does not start before
 then either. If the run slips to a later day, nothing here is retyped:
@@ -2435,7 +2476,7 @@ source /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`8fc9bf5c…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`2c725be1…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from the zq3-r34 fill's (a summary, not runnable as written; bash only):
 
 ```text
@@ -2455,8 +2496,8 @@ rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; e
 hpin()  { …sha256sum -c of bin/sign_watch.py (ec248418…), the signer bin/hfs-retained9p-operator (5c76e8d2…, built at the pin commit 1a3236fd with go1.27.4) and the twenty-four `sh/*` helpers (zq3-r31's list; `p4-observer.py` pins the daemon dd18f811, never run on f3 before this run; `guard-budget.py` is 725's committed tool)… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r35-kernel-stage/rocky_kernel.py'
-KP='--plan /root/hfs-zq3-zq3-r35-kernel-stage/rocky-kernel-plan.json --plan-sha256 9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696 --state /root/hfs-zq3-zq3-r35-kernel-state'
-NG="doas -n /usr/local/bin/python3.12 -B /var/tmp/hfs-20261214-zq3r35-fdq/native-test-guard.py --root /var/tmp/hfs-20261214-zq3r35-fdq --local-reserved-bytes 4294967296 --profile host --rocky-pid 79643 --rocky-birth 'Mon Dec 14 06:56:27 2026' --rocky-config-sha256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 --max-seconds 60"
+KP='--plan /root/hfs-zq3-zq3-r35-kernel-stage/rocky-kernel-plan.json --plan-sha256 6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288 --state /root/hfs-zq3-zq3-r35-kernel-state'
+NG="doas -n /usr/local/bin/python3.12 -B /var/tmp/hfs-20261214-zq3r35-fdq/native-test-guard.py --root /var/tmp/hfs-20261214-zq3r35-fdq --local-reserved-bytes 4294967296 --profile host --rocky-pid 27 --rocky-birth 'Tue Dec 15 05:30:56 2026' --rocky-config-sha256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 --max-seconds 60"
 gbudget() { …Phases 9-10: sh/guard-budget.py over $D/bootstrap-run/journal.jsonl; `gbudget` prints the remaining guard seconds, `gbudget STEP` one JSON line with "decision" GO|STOP (exit 1 on STOP)… }
 sha()   { …SHA256 of one local file… }
 jf()    { …one field of a recorded JSON file: jf FILE KEY…… }
@@ -2521,7 +2562,7 @@ bash -c 'source /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/session.
 
 ## D1: f3 module state (decided: D1-a, Phase 1a)
 
-The 16:04Z facts show `fdescfs.ko` (id 28) and `fusefs.ko` (id 29) loaded
+The 2026-12-15 05:32Z facts (as the first fill's of 2026-12-14 16:04Z) show `fdescfs.ko` (id 28) and `fusefs.ko` (id 29) loaded
 on f3, left by zq3-r34 (its Phase 1a unloaded zq3-r33's ids 27 and 28,
 its Phase 4 loaded them again, its window restore kept them, and f3 has
 not rebooted since 2026-12-08 09:12:30 UTC), with no
@@ -2590,10 +2631,10 @@ Done on 2026-12-14 by the fill:
 - the bundle (the committed spec, whose exporter pin is the br4 exporter
   `4be8a0b9…`; `ControlTickets` 24; **`LiveFamilies` 92: live family
   mode, tx4**; **new sessions and a new volume ID**, lv4);
-- the argv record (from the 16:04Z launch facts, UEFI vars `6e780fd3…`,
+- the argv record (from the 2026-12-15 05:32Z launch facts, UEFI vars `d37b2504…`,
   exporter `4be8a0b9…`);
 - the kernel plan (r35 candidate `9d4d5af8…`: kernel `feefd6ba…`;
-  stock default `741.34.1.el9_9`; the files equal the r34 plan's);
+  stock default `741.35.1.el9_9`; the files equal the r34 plan's);
 - the templates, derived from zq3-r34's (T5 still deferred, r9 reason;
   be4 request `seconds` 240, plan `seconds` 255, lock-probe budgets
   150/240; **`fd_attr` on in the batch template and the bootstrap
@@ -2619,7 +2660,7 @@ Done on 2026-12-14 by the fill:
 Local tests passed at `1a3236fd` (see [README](README.md#checks)), among
 them the retained9p unit tests, `test_guard_budget.py`,
 `test_p10_dryrun.py` and the fill's own `p10-dryrun.py run`.
-**Run day:** the fill's facts are of 2026-12-14 16:04Z. On 2026-12-14
+**Run day:** the fill's facts are of 2026-12-15 05:32Z (refreshed). On 2026-12-15
 itself (Phase 5 by 21:25 UTC) no nightly dnf run lies between them and
 the run; on a later day at least one does (header, "Run timing"). This
 block runs **twice** in the header's order: as step 2, once that day's
@@ -2630,21 +2671,21 @@ The header lists what a difference means:
 ```bash
 # ==== BEGIN Phase-0 block 1 (run each line on its own) ====
 cd $S/tools/lab/directlaunch && python3 -I -B argv.py verify --record $D/argv/bhyve-argv.json \
-  --record-sha256 d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22 --runtime-config $D/bundle/runtime-config.json
+  --record-sha256 0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75 --runtime-config $D/bundle/runtime-config.json
 $D/bin/hfs-runtime-prep check-argv --bundle $D/bundle --record $D/argv/bhyve-argv.json \
-  --record-sha256 d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22
+  --record-sha256 0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75
 python3 -I -B $S/tools/lab/retained9p/bootstrap.py check --plan $D/bootstrap/bootstrap-plan.json \
-  --plan-sha256 51af6d4ae3cf2b9186323269c35e5a33ca49f37f1682dab37bd1cf806a5c8cca
+  --plan-sha256 df5f8979ae03d0536113698458e8988a02394578dc4fd3174ae14da1254054a8
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.SYNTHETIC-shapecheck.json   # cases_planned: the four, deferred: mapped-pressure
 sha256sum /usr/bin/ssh                                   # d4c70b09… (Fedora 45; the batch template and the bootstrap plan pin it)
 hpin && okpin && sha256sum -c <<'EOF'
-ac833b2434279ce7518bcb45991470960142dc2d6b81d9ffb41531fbb9664b48  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/f3-stage.tar
-2e414ea67bacbdd669ffcb9f92d095972820911ece526416ec29fa022482d31d  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/rocky-stage.tar
-9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/kernel/rocky-kernel-plan.json
+9f3a84fd23038a30dcedca28ca448e117085547810e14089775e0adac290c90f  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/f3-stage.tar
+8eaafe4ad90ee048987b2edddbabe1329e5b69f4cddb8bc31bd830959fde6a82  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/rocky-stage.tar
+6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/kernel/rocky-kernel-plan.json
 9415ad25fe2d7a4b0d4f1e0d2593b4e8937eb210d39161fd3fd8b6edc68c8d2e  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/controller/batch-plan.TEMPLATE.json
 260b19a2d0cc73ec1941cf8690071c2eeb15e30c45fdcb987def77957a633853  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/fdescfs-pins/pins.json
-8fc9bf5c1539d9a666d8bfa96f2ad27f778a261c6beffec3e32da59b5a794126  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/session.sh
-4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/f3-p4-python-libs-20261214T160452Z.sha256
+2c725be15ff38cdf85671d89a1780efdd6f015841a7a7e66466fe783f11925d9  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/session.sh
+4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/f3-p4-python-libs-20261215T053244Z.sha256
 eba8b9d8cf15643fa68a39f279013edd963778eb79b8689bccf03dbd58150f88  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/snapshot/tools/lab/guest-tick-rate.sh
 3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/snapshot/tools/lab/fill-helper-pins.py
 bdf7f0c132a420423829eec16ad0d28b985a5e19ee041b34827292ee4e8d24ac  /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/snapshot/tools/lab/rocky-iormesh-check.sh
@@ -2710,11 +2751,11 @@ hpin && rocky 'bash -s' < $S/tools/lab/rocky-iormesh-check.sh | tee $D/p0-iormes
   tools snapshot and is sent on stdin; it only lists, and its output is
   saved outside `$E` (not a Phase 1 record).
 - **Expect `rc=0` and the last line `iormesh-check: clean`.** At the
-  facts (`facts/rocky-iormesh-check-20261214T160452Z.txt`; zq3-r31's
+  facts (`facts/rocky-iormesh-check-20261215T053244Z.txt`; zq3-r31's
   fill and run ran it four times, each clean): `no-iormesh-directory`,
-  `no-iormesh-process`, `no-process-in-an-iormesh-directory (142
+  `no-iormesh-process`, `no-process-in-an-iormesh-directory (150
   processes read)`, `named=0 run-netns-entries=0`, one `other-netns`
-  line (PID 772, recorded and not judged: a systemd unit with its own
+  line (PID 769, recorded and not judged: a systemd unit with its own
   network namespace), and 15 eBPF programs, all systemd's (5 each of
   `sd_devices`, `sd_fw_egress`, `sd_fw_ingress`). **Read the whole
   output, not only the last line.**
@@ -2811,7 +2852,7 @@ step, for the Phase 6 bar only.
 
 ## Phase 0b: skip at 0 used, otherwise cycle f3's swap once (A, Paul's decision of 2026-12-05; about 2 min)
 
-**f3 swap was 0 KiB used at the 2026-12-14 16:04Z facts**
+**f3 swap was 0 KiB used at the 2026-12-15 05:32Z facts** (and at 2026-12-14 16:04Z)
 (`/dev/ada0p3`, 2,097,152 KiB; 0 since zq3-r30's Phase 0b cycle, and
 zq3-r31's, zq3-r33's and zq3-r34's Phase 0b took the skip), and Phase
 1 stops on any swap in use. Paul decided (2026-12-05, via the coordinator)
@@ -2832,7 +2873,7 @@ nothing here runs. Each line on its own:
 hpin
 p1begin   # an attempt for this block's passes only; Phase 1 starts its own; p1-attempt-started required
 f3 'doas -n vm list; echo == vmm; doas -n ls /dev/vmm; swapinfo -k; sysctl -i -e hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min' > $E/p0b-pre.txt; echo rc=$?   # rc=0 required
-hpin && python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 79643 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # hpin first: a changed helper never runs; rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
+hpin && python3 -I -B $D/sh/p0b-swap.py pre $E/p0b-pre.txt 27 | tee $E/p0b-pre.json; echo rc=${PIPESTATUS[0]}   # hpin first: a changed helper never runs; rc=0 and "pass": true required; 3 or 2: STOP, nothing changed
 pgrant p0b-pre fields $E/p0b-pre.json pass=true
 pneed p0b-pre && sp check "$E" fields $E/p0b-pre.json skip=true && pgrant p0b-skip fields $E/p0b-pre.json pass=true skip=true swap_used_kib=0   # the skip: "pass p0b-skip" means a device and 0 KiB used; skip the cycle and its rc line. "... skip is not true" here means swap is in use: run the cycle line
 hpin && pneed p0b-pre && sp check "$E" fields $E/p0b-pre.json cycle=true && sp once "$E" swap-cycle && rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh   # A, only if swap is in use ("... cycle is not true" after a skip: nothing ran); R29-2: tcsh only sees "doas -n sh -s", sh runs the hpin-pinned script (swapoff -a, then always swapon -a, stderr kept); tool timeout >= 600 s; rc=0 and the last line "p0b-cycle: swapoff=0 swapon=0" required; anything else: STOP (no retry: the once marker refuses a second run)
@@ -2844,7 +2885,7 @@ pgrant p0b-post fields $E/p0b-post.json pass=true
 ```
 
 - **Pre-check (`sh/p0b-swap.py pre`, hpin-pinned and run only behind
-  `hpin`):** `rocky` is `Running (79643)` and every other VM `Stopped`
+  `hpin`):** `rocky` is `Running (27)` and every other VM `Stopped`
   (iom1-3 and the hfs-test guests included); `/dev/vmm` holds exactly
   `rocky`; the `swapinfo -k` table parses, with at least one device; the
   memory reading parses with `mem-floor.py`'s strict rule; and **free
@@ -2932,7 +2973,7 @@ requires swap unused, because `runtime-guard.py` admits no swap use.
 
 ## Phase 1: re-verify the Phase 1 facts (B, about 5 min)
 
-The 2026-12-14 16:04Z facts ([facts/](facts/)) are the baseline
+The refreshed 2026-12-15 05:32Z facts ([facts/](facts/), `20261215T053244Z`) are the baseline
 unless a reviewed new fill replaced them. This is step 7 of the header's
 order: a **new** Phase 1 after the fill's review passed, never the comparison facts of
 step 3. Every check below compares against the fill's facts. Phase 1a
@@ -2946,14 +2987,14 @@ f3 doas -n /usr/local/bin/python3.12 -I -B - facts < $S/tools/lab/directlaunch/h
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); f=d["files"]; print([f[p]["sha256"] for p in ("/zroot/bhyve/rocky/rocky.conf", "/usr/local/lib/vm-bhyve/vm-run", "/usr/local/share/uefi-firmware/BHYVE_UEFI.fd", "/zroot/bhyve/rocky/uefi-vars.fd")], f["/usr/local/share/uefi-firmware/BHYVE_UEFI.fd"]["link"], d["bridge_members"], d["vmm"], d["interfaces"])' $E/p1-launch-facts.json
 f3 sh -s < $D/sh/p1-f3.sh > $E/p1-f3.txt
 f3 'doas -n vm list; swapinfo -k' > $E/p1-vms-swap.txt; echo rc=$?   # review round 1: p1ok needs the next pass
-pgrant p1-vms vms $E/p1-vms-swap.txt $RPID   # rocky Running (79643), every other VM Stopped, at least one swap device, each Used 0; no pass: STOP before Phase 1a
+pgrant p1-vms vms $E/p1-vms-swap.txt $RPID   # rocky Running (27), every other VM Stopped, at least one swap device, each Used 0; no pass: STOP before Phase 1a
 # 025 rehearsal, dispatch leg (Run-sheet passes, verbatim with r35's pins; here before memgate so that p1ok's 900 s memory-pass age still holds at Phase 1a; Rocky running stock, the hfs-test guests stopped; tool timeout >= 600 s)
 python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 9415ad25fe2d7a4b0d4f1e0d2593b4e8937eb210d39161fd3fd8b6edc68c8d2e --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 6 min (320 s hold); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
 pgrant p1-rehearsal fields $E/p1-rehearsal.json verdict='"pass"' window_blocked=false
 memgate p1 8   # the native guard's memory floors, at most 8 readings 30 s apart (520 s at most, tool timeout >= 600 s); mem-ok required; mem-short or anything else: STOP, before Phase 1a
 rocky 'date -u; timedatectl; cat /proc/sys/kernel/random/boot_id; uname -r; grubby --default-kernel; grub2-editenv - list; getenforce; sha256sum /root/.ssh/authorized_keys /usr/bin/python3.9; df -B1 /boot /; ls /boot | grep -c hfs-xz3; ls -d /etc/homelabfs /root/hfs-zq3-zq3-r35-* /var/tmp/hfs-zq3-zq3-r35 2>&1; ls -l /.autorelabel 2>&1; grep -E "^SELINUX(TYPE)?=" /etc/selinux/config' > $E/p1-rocky.txt
 rocky 'echo "== stamp"; cat /var/lib/unattended-upgrade/last-daily; echo "== dnf-history"; dnf history list | head -n 3; echo "== timer"; systemctl list-timers --all --no-pager unattended-upgrade-rocky.timer | sed -n 2p' > $E/p1-upgrade.txt
-python3 -I -B $D/sh/n1-gate.py phase1 $E/p1-upgrade.txt | tee $E/p1-upgrade.json; echo rc=${PIPESTATUS[0]}   # rc=0 required: stamp = today (Europe/Sofia), dnf_unchanged: true (newest #79); rc=3 (a new transaction) or rc=2: STOP, before Phase 1a
+python3 -I -B $D/sh/n1-gate.py phase1 $E/p1-upgrade.txt | tee $E/p1-upgrade.json; echo rc=${PIPESTATUS[0]}   # rc=0 required: stamp = today (Europe/Sofia), dnf_unchanged: true (newest #80); rc=3 (a new transaction) or rc=2: STOP, before Phase 1a
 python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p1-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # early go/no-go (review round 1): GO and rc=0 required; STOP stops here, before Phase 1a
 rocky "sha256sum /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/share/containers/seccomp.json; rpm -qf --qf '%{NEVRA}\n' -- /usr/bin/podman /usr/bin/crun" > $E/p1-pod-runtime.txt
 python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])); w=open(sys.argv[2]).read().split(); h=dict(zip(w[1:8:2], w[0:8:2])); now=[h[p] for p in ("/usr/bin/podman", "/usr/bin/crun", "/usr/bin/conmon", "/usr/share/containers/seccomp.json")] + w[8:]; pin=[t["runtime_sha256"][n] for n in ("podman", "crun", "conmon", "seccomp")] + [t["runtime_nevra"][n] for n in ("podman", "crun")]; print("pod-runtime-unchanged:", now == pin)' $D/pod/pod-request.TEMPLATE.json $E/p1-pod-runtime.txt
@@ -2966,7 +3007,7 @@ Continue only if all of these hold:
   - kern.boottime is `{ sec = 1796721150, usec = 836058 } Tue Dec  8
     11:12:30 2026` (f3 prints local time, UTC+2: 09:12:30 UTC; unchanged
     since zq3-r29's reboot);
-  - Rocky's bhyve PID is `79643` with UTC lstart `Mon Dec 14 06:56:27 2026`;
+  - Rocky's bhyve PID is `27` with UTC lstart `Tue Dec 15 05:30:56 2026`;
   - freebsd/hfs-test0..2 **and every iormesh VM** (iom1, iom2, iom3 and
     the iormesh k3s test VM if `vm list` shows one) are Stopped and
     `/dev/vmm` = `rocky` (all Stopped at the fill's facts; the iormesh
@@ -2975,7 +3016,7 @@ Continue only if all of these hold:
     (nothing has changed yet) and coordinate with the iormesh session
     through Paul or the orchestrator: the window is scheduled while they are
     stopped. This sheet never stops or starts one;
-  - swap: the `swapinfo` line shows **0 used** (16:04Z facts: 0 used;
+  - swap: the `swapinfo` line shows **0 used** (05:32Z facts: 0 used;
     Phase 0b comes first: its skip at 0 used, or its cycle). Swap in use here: stop before Phase 1a, with
     nothing changed, and ask Paul (Phase 6 requires swap unused, because
     `runtime-guard.py` admits no swap use);
@@ -3005,7 +3046,7 @@ Continue only if all of these hold:
     block's order. **An old pass stops counting only after `p1begin`
     starts a new attempt**, so `p1begin` comes first. A refusal between the two `kldunload` lines
     stops like a refused unload;
-  - **`fdescfs.ko` and `fusefs.ko` are both in `kldstat`** (16:04Z: ids 28
+  - **`fdescfs.ko` and `fusefs.ko` are both in `kldstat`** (05:32Z: ids 28
     and 29, left by zq3-r34), `no-fuse-fdesc-mounts`, and `/dev/fd` is on
     devfs. Phase 1a unloads them;
   - `/var/tmp/hfs-validation-xz3` and `/var/tmp/hfs-fdescfs-windows` are both
@@ -3016,14 +3057,14 @@ Continue only if all of these hold:
     `from="10.20.0.133"` would no longer match f3's source address;
   - the PoC share is present and f3 `/usr/bin/ssh` is `6a9e5573…`.
 - **Launch facts:** `rocky.conf` `c101adf1…`, vm-run `43753bc8…`, firmware
-  `6b48e967…` (link `../edk2-bhyve/BHYVE_UEFI.fd`), **vars `6e780fd3…`**,
+  `6b48e967…` (link `../edk2-bhyve/BHYVE_UEFI.fd`), **vars `d37b2504…`**,
   bridge members `re0 tap0` (no `tap100`).
 - **Rocky:**
-  - boot ID `fa5ae449-399b-45a0-b2d6-03bb62142444`;
+  - boot ID `fe834313-18da-4ed1-ae3f-f172e18b4fcc`;
   - **the running kernel equals the grub default**, and both equal the
-    kernel plan's stock default `5.14.0-741.34.1.el9_9.x86_64`
+    kernel plan's stock default `5.14.0-741.35.1.el9_9.x86_64`
     (`grubby --default-kernel` prints
-    `/boot/vmlinuz-5.14.0-741.34.1.el9_9.x86_64`, `saved_entry` names the
+    `/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64`, `saved_entry` names the
     same kernel), `next_entry=` empty (N1; zq3-r11's S1 showed how a
     nightly upgrade without a reboot splits them). A mismatch, or a boot ID
     other than the one above (for example after the nightly 00:55 `dnf -y
@@ -3034,8 +3075,8 @@ Continue only if all of these hold:
     Phase 5 nightly gate computes in `Europe/Sofia`;
   - **`p1-upgrade.json`**: `stamp` is the run day's local date
     (Europe/Sofia: that day's run has stamped) and
-    `dnf_unchanged: true` (newest transaction #79 of 2026-12-13 00:55, as at
-    the fill's facts), with `rc=0`. **Anything else stops here, before
+    `dnf_unchanged: true` (newest transaction #80 of 2026-12-15 00:55, as at
+    the refreshed facts), with `rc=0`. **Anything else stops here, before
     Phase 1a**: `dnf_unchanged: false` (`rc=3`, a dnf run since the
     facts), or no line at all (`rc=2`). Record `rocky 'dnf history info
     <ID>'` in the run log, then start again at step 1 of the header's order
@@ -3068,9 +3109,9 @@ Continue only if all of these hold:
 at the zq3-r30 to zq3-r35 fills (zq3-r7 to zq3-r29 saw `boot_indeterminate=7`; it is
 not a start counter). Record the value; only
 `saved_entry` and an empty `next_entry` are checked. The interface order
-in the launch facts may differ (16:04Z: `re0 lo0 vm-public pflog0
-vm-hfslab wg0 tap0`, as at the r34 fill; the r33 fill read `… tap0
-wg0`); only the set and the bridge members count. The f3
+in the launch facts may differ (05:32Z: `re0 lo0 vm-public pflog0
+vm-hfslab tap0 wg0`, as the r33 fill read; 2026-12-14 16:04Z and the r34
+fill read `… wg0 tap0`); only the set and the bridge members count. The f3
 run directories now include zq3-r30's, zq3-r31's, zq3-r33's and zq3-r34's
 (`/var/tmp/hfs-20261211-zq3r30-fdq`, `/var/tmp/hfs-20261211-zq3r31-fdq`,
 `/var/tmp/hfs-20261213-zq3r33-fdq`, `/var/tmp/hfs-20261213-zq3r34-fdq` and their window and staging
@@ -3089,7 +3130,7 @@ the same rules.
 **`/.autorelabel` present: stop** before Phase 1a, with nothing changed. The
 test kernel's boot under the exporter would find it, relabel and reboot the
 guest in the middle of Phase 8. Report it: it means a boot without SELinux
-happened since 16:04Z. **A fusefs or fdescfs mount, or a module state other
+happened since 05:32Z on 2026-12-15. **A fusefs or fdescfs mount, or a module state other
 than both loaded: stop** (a new fill decides, D1). Any other difference also
 stops and revises the plan. A changed vars hash means a new argv record.
 Another f3 boot or Rocky restart means a new boot time, PID and lstart for
@@ -3268,7 +3309,7 @@ release `6.1.190-hfs-xz3` and the five modules named as in zq3-r13 to zq3-r31 (a
 whose BLS entry was
 `b26c0ac534534d7fb81b3e0698558bc3-6.1.190-hfs-xz3`; the same release gives
 the same entry ID), default still the
-plan's stock kernel `5.14.0-741.34.1.el9_9.x86_64` (N1), `saved_entry`
+plan's stock kernel `5.14.0-741.35.1.el9_9.x86_64` (N1), `saved_entry`
 unchanged, `next_entry` empty (`install` never uses `--make-default`: the
 custom kernel never becomes Rocky's default);
 observer stage writes `$G/observer.py` and `$G/installed-probe.py` (`0400`;
@@ -3312,7 +3353,7 @@ moved those pins into the request: the pod template
 (`homelabfs-retained9p-pod/2`)
 pins `runtime_nevra` `podman-6:5.8.5-5.el9_9.x86_64` (dnf #67) and
 `crun-1.29.1-1.el9.x86_64` and the four `runtime_sha256` values, all from
-the 16:04:52Z facts, and `check_runtime` requires `rpm -qf` and the hashes
+the 16:04:52Z facts (equal at the 2026-12-15 refresh), and `check_runtime` requires `rpm -qf` and the hashes
 to match them exactly. So both pod lines above run (A8), and `PM` is the
 reviewed manifest digest, persisted in `vars.env`. `PM=skip` only if Paul
 declines A8 (T7 then unrun). Failure: stop before Phase 5 and run U2
@@ -3337,12 +3378,12 @@ f3 doas -n sha256 -r /usr/local/bin/python3.12 /boot/kernel/kernel /sbin/mount /
 f3 'ldd /usr/local/bin/python3.12' > $E/p4-python-ldd.txt
 f3 sh -s < $D/sh/p4-libs.sh > $E/p4-python-libs.sha256
 cat $E/p4-python-libs.sha256 >> $E/p4-host.sha256
-pgrant p4-libs same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261214T160452Z.sha256   # R29-1 (local, read-only): pass p4-libs required (blocks 2 and 3 need it); no pass: a python3.12 library changed after the 2026-12-14 16:04Z facts: stop, a fact change to review
+pgrant p4-libs same $E/p4-python-libs.sha256 $D/facts/f3-p4-python-libs-20261215T053244Z.sha256   # R29-1 (local, read-only): pass p4-libs required (blocks 2 and 3 need it); no pass: a python3.12 library changed after the 2026-12-15 05:32Z facts: stop, a fact change to review
 f3 "stat -f '%Sp %Su %Sg %N' /usr/local/bin/python3.12 /usr/local/bin /usr/local /usr /" > $E/p4-python-stat.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime; date -u +%s" > $E/p4-facts-and-now.txt
 f3 'sha256 -r /usr/bin/ssh' > $E/p4-f3-ssh.sha256r
-pgrant p4-f1 same $E/p4-f3-ssh.sha256r $D/facts/f3-usr-bin-ssh-20261214T160452Z.sha256
-f3 'env TZ=UTC ps -p 79643 -o lstart=; doas -n ls /dev/vmm; kldstat' > $E/p4-rocky-pin.txt
+pgrant p4-f1 same $E/p4-f3-ssh.sha256r $D/facts/f3-usr-bin-ssh-20261215T053244Z.sha256
+f3 'env TZ=UTC ps -p 27 -o lstart=; doas -n ls /dev/vmm; kldstat' > $E/p4-rocky-pin.txt
 pgrant p4-rocky-pin rocky-pin $E/p4-rocky-pin.txt "$RLSTART"
 # ==== END Phase-4 block 1 ====
 ```
@@ -3351,13 +3392,13 @@ Expect `p4-python-libs.sha256` to list exactly the real paths
 `/usr/local/lib/libpython3.12.so.1.0`, `/usr/local/lib/libintl.so.8.4.6`,
 `/usr/lib/libdl.so.1`, `/lib/libutil.so.10`, `/lib/libm.so.5` (the closure of
 zq3-r1 to zq3-r13), with exactly the hashes in
-`facts/f3-p4-python-libs-20261214T160452Z.sha256` (the `p4-libs` pass above;
+`facts/f3-p4-python-libs-20261215T053244Z.sha256` (the `p4-libs` pass above;
 the plan upload in block 2 and the first guard in block 3 need it).
 **R29-1:** f3's package update of
 2026-12-02 22:17Z (`python312-3.12.16_1`, `gettext-runtime-1.0_2`)
 changed two of them, and this fill read all five and the system files
-itself (`facts/f3-p4-python-libs-20261214T160452Z.sha256`,
-`facts/f3-p4-system-20261214T160452Z.sha256`; equal to zq3-r30's and
+itself (`facts/f3-p4-python-libs-20261215T053244Z.sha256`,
+`facts/f3-p4-system-20261215T053244Z.sha256`; equal to zq3-r30's and
 zq3-r31's facts and to zq3-r29's run-day values): `libpython3.12.so.1.0` is
 `6f9804558285460218c7977296833bf2de6bf741639855492513aae034d16d11`
 (zq3-r8 to zq3-r28: `6fc7b9b073e45288924c7b65c56a5727fbf4568d9ac3547462d68b877bc46bb4`)
@@ -3371,7 +3412,7 @@ this is a record change. Any other library or another changed hash is a
 fact change to review),
 `F1-unchanged` (otherwise stop: the filled bootstrap plan pins `6a9e5573…`,
 and refilling F1 is a plan revision; every stop in step 0 takes step 1a's
-failure path, U2 and Phase 12 block 3 included), and `Mon Dec 14 06:56:27 2026` with
+failure path, U2 and Phase 12 block 3 included), and `Tue Dec 15 05:30:56 2026` with
 `/dev/vmm` = `rocky` and neither module in `kldstat`.
 
 Split the facts and fill the window plan on the workstation (B) with the r35
@@ -3397,8 +3438,8 @@ pgrant p4-plan lines $E/p4-plan.sha256r "$WP $R/records/fdescfs-plan.json"
 # ==== END Phase-4 block 2 ====
 ```
 
-F1 (bootstrap `observer.ssh_sha256`) was filled at fill time from the 16:04Z
-fact (`fill_plan.py bootstrap`, plan `51af6d4a…`, `bootstrap.py check`
+F1 (bootstrap `observer.ssh_sha256`) was filled at the refresh from the 05:32Z
+fact (`6a9e5573…`, as at 16:04Z on 2026-12-14; `fill_plan.py bootstrap`, plan `df5f8979…`, `bootstrap.py check`
 passed); the `F1-unchanged` line above is its recheck. Nothing to fill here.
 
 Step 1, negative before setup (B; a skip counts as unrun). No `--` before the
@@ -3678,7 +3719,7 @@ and stop then ran on the new instance. These compare with the Phase 1 facts:
 # ==== BEGIN Phase-5 block 2 (run each line on its own) ====
 hpin
 f3 'sysctl -n kern.boottime' > $E/p5-boottime.txt              # expect: { sec = 1796721150, usec = 836058 } Tue Dec  8 11:12:30 2026
-f3 'env TZ=UTC ps -p 79643 -o lstart=' > $E/p5-rocky-lstart.txt  # expect: Mon Dec 14 06:56:27 2026
+f3 'env TZ=UTC ps -p 27 -o lstart=' > $E/p5-rocky-lstart.txt  # expect: Tue Dec 15 05:30:56 2026
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5-facts.json
 f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r35/owned.json > $E/p5-owned.json
 python3 -I -B $D/sh/p5-recheck.py $E/p5-boottime.txt $E/p5-rocky-lstart.txt $E/p5-facts.json $E/p5-owned.json | tee $E/p5-recheck.json
@@ -3705,7 +3746,7 @@ Step 1a, memory pre-estimate (B) and the disk-level reference:
 ```bash
 # ==== BEGIN Phase-5 block 3 (run each line on its own) ====
 f3 'doas -n vm list; swapinfo; zfs list -t snapshot -o name,guid -s creation zroot/bhyve/rocky | tail -1' > $E/p5-prestop.txt
-f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p 79643 -o rss=' > $E/p5-mem.txt
+f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p 27 -o rss=' > $E/p5-mem.txt
 python3 -I -B $D/sh/p5-estimate.py $E/p5-mem.txt | tee $E/p5-estimate.json
 # ==== END Phase-5 block 3 ====
 ```
@@ -3744,13 +3785,13 @@ drained once, the re-estimate after it +0.24 GB, Phase 6 margin
 0.14 GB; zq3-r30, after its Phase 0b swap cycle: drained once, the
 re-estimate after it −0.47 GB, Phase 6 margin 0.41 GB; zq3-r31, after
 its Phase 0b skip: see its record; zq3-r33 and zq3-r34, after their
-skips: see their records). At 16:04Z on 2026-12-14 (f3 up 6 days, Rocky
-up 9 h 08 min since zq3-r34's Phase 12, iom1-3 stopped) free was
-10.52 GB, inactive 1.50 GB, active 0.25 GB, wired 4.20 GB, ARC 3.41 GB
-(`c_min` 0.53 GB) and no swap in use.
+skips: see their records). At 05:32Z on 2026-12-15 (f3 up almost 7 days,
+Rocky up 2 min since the orchestrator's clean reboot, iom1-3 stopped)
+free was 8.79 GB, inactive 2.58 GB, active 0.62 GB, wired 4.47 GB, ARC
+3.60 GB (`c_min` 0.53 GB) and no swap in use.
 These are recorded facts only: the iormesh session runs its VMs on f3 at
-times, so Phase 5 measures afresh. **`active_based` was +0.38 GB at the
-facts** (15,141,523,984 bytes against the bar's 14,763,950,080;
+times, so Phase 5 measures afresh. **`active_based` was +0.29 GB at the
+refreshed facts** (15,057,875,600 bytes against the bar's 14,763,950,080;
 `p5-estimate.py` on the facts' reading, with laundry and Rocky's RSS set
 to 0: `active_based` uses neither). So `short_of_bar` is false and
 `drain_recommended` true: expect the one drain. The run's reading will
@@ -3834,7 +3875,7 @@ everything below. Two cases (run plan, Phase 5):
 
 ```bash
 # ==== BEGIN Phase-5 block 4a (step 1c; only after block 4 ran; run each line on its own) ====
-f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p 79643 -o rss=' > $E/p5-mem-2.txt
+f3 'sysctl -n hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_active_count vm.stats.vm.v_laundry_count vm.stats.vm.v_wire_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min; ps -p 27 -o rss=' > $E/p5-mem-2.txt
 python3 -I -B $D/sh/p5-estimate.py $E/p5-mem-2.txt | tee $E/p5-estimate-2.json
 jf $E/p5-estimate-2.json short_of_bar   # False: go on; True: go on (Paul's answer (b), which stands; the rule below); anything else: stop (step 1 failure path)
 test -e $E/p0b-swap.rc && echo p0b-cycled || echo p0b-skipped   # local: which path Phase 0b took in this run; recorded only, the rule below no longer depends on it
@@ -3908,7 +3949,7 @@ next line.
 - `p5-recheck.json` is one JSON object in which all six fields are `true`:
   `boottime_equal`, `facts_boot_equal`, `rocky_lstart_equal`,
   `descriptor_equals_owned`, `owned_supported_fdescfs` and `pass`;
-- `p5-iom-swap.txt` has both tables. `rocky` is `Running (79643)`, every
+- `p5-iom-swap.txt` has both tables. `rocky` is `Running (27)`, every
   other VM is `Stopped`, and each swap device shows `Used` 0;
 - `p5-vmm.txt` holds exactly one line, `rocky`;
 - block 3a printed `True` and block 4 ran once, or it printed `False` and
@@ -3934,11 +3975,11 @@ hpin && rocky 'bash -s' < $S/tools/lab/rocky-iormesh-check.sh | tee $D/p5-iormes
 pgrant p5-drain drain $E/p5-estimate.json $E/p5-uma-before.txt $E/p5-uma-reclaim.txt $E/p5-uma-after.txt
 python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5a-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # nightly-gate: GO and rc=0
 f3 'sysctl -n kern.boottime' > $E/p5a-boottime.txt
-f3 'env TZ=UTC ps -p 79643 -o lstart=' > $E/p5a-rocky-lstart.txt
+f3 'env TZ=UTC ps -p 27 -o lstart=' > $E/p5a-rocky-lstart.txt
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/fdescfs-window.py facts --inspector $R/bin/hfs-controlled-runtime" > $E/p5a-facts.json
 f3 doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r35/owned.json > $E/p5a-owned.json
 python3 -I -B $D/sh/p5-recheck.py $E/p5a-boottime.txt $E/p5a-rocky-lstart.txt $E/p5a-facts.json $E/p5a-owned.json | tee $E/p5a-recheck.json   # all six fields true
-f3 'doas -n vm list; swapinfo -k' | tee $E/p5a-iom-swap.txt   # rocky Running (79643), every other VM Stopped, swap used 0
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5a-iom-swap.txt   # rocky Running (27), every other VM Stopped, swap used 0
 f3 'doas -n ls /dev/vmm' | tee $E/p5a-vmm.txt   # exactly rocky
 p5pass A p5a
 # ==== END Phase-5 block 5 ====
@@ -3966,11 +4007,11 @@ p5ok select && rocky "$K select $KP" | tee $E/p5-select.json        # exits 0 ev
 jf $E/p5-select.json step                     # exactly: select
 jf $E/p5-select.json state next_entry         # exactly the same as the next line, and not empty
 jf $E/p3-kernel-install.json entry_id         # this run's test kernel entry
-jf $E/p5-select.json state default_kernel     # exactly: /boot/vmlinuz-5.14.0-741.34.1.el9_9.x86_64
+jf $E/p5-select.json state default_kernel     # exactly: /boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64
 jf $E/p5-select.json state saved_entry        # exactly the stock entry after saved_entry= in p3-kernel-check.txt, and not empty
 python3 -I -B $D/sh/n1-gate.py gate $E/p1-rocky.txt $E/p1-upgrade.txt $E/p1-upgrade.json | tee $E/p5b-nightly-gate.txt; echo rc=${PIPESTATUS[0]}   # nightly-gate: GO and rc=0
-f3 'env TZ=UTC ps -p 79643 -o lstart=' > $E/p5b-rocky-lstart.txt   # exactly: Mon Dec 14 06:56:27 2026
-f3 'doas -n vm list; swapinfo -k' | tee $E/p5b-iom-swap.txt   # rocky Running (79643), every other VM Stopped, swap used 0
+f3 'env TZ=UTC ps -p 27 -o lstart=' > $E/p5b-rocky-lstart.txt   # exactly: Tue Dec 15 05:30:56 2026
+f3 'doas -n vm list; swapinfo -k' | tee $E/p5b-iom-swap.txt   # rocky Running (27), every other VM Stopped, swap used 0
 f3 'doas -n ls /dev/vmm' | tee $E/p5b-vmm.txt   # exactly rocky
 p5pass B p5b
 # ==== END Phase-5 block 7 ====
@@ -3989,14 +4030,14 @@ repeat those four with new names (`p5b2-…`).
    `select`:** it assumes an empty `next_entry`. After an f3 reboot, Rocky
    may have started the test kernel by itself; U1 and U2 never run on it.
 2. **Otherwise, and only while Rocky runs its stock kernel, run U1.** The
-   line before U1 must show `"release": "5.14.0-741.34.1.el9_9.x86_64"`;
+   line before U1 must show `"release": "5.14.0-741.35.1.el9_9.x86_64"`;
    its `"ok"` may be `false` only because `next_entry` is set. After U1
    (`rc=0`), `p5x-after-u1.txt` must show:
    - `"ok": true` and `"problems": []`;
    - an empty `next_entry`, in the JSON and in the GRUB list (or no
      `next_entry` line there);
    - `default_kernel` and the last `grubby` line exactly
-     `/boot/vmlinuz-5.14.0-741.34.1.el9_9.x86_64`;
+     `/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64`;
    - `saved_entry` equal to the stock entry in `p3-kernel-check.txt`, in
      the JSON and in the GRUB list.
 
@@ -4169,7 +4210,7 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-r35/restoration-summary.json" |
 
 ```bash
 # ==== BEGIN Phase-7 block 1 (run each line on its own) ====
-pneed p5-stopped p6-idle p6-bar p6-descriptor && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py setup --record $R/records/bhyve-argv.json --record-sha256 d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22" | tee $E/p7-host-setup.json
+pneed p5-stopped p6-idle p6-bar p6-descriptor && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py setup --record $R/records/bhyve-argv.json --record-sha256 0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75" | tee $E/p7-host-setup.json
 pgrant p7-setup fields $E/p7-host-setup.json vmm_absent_before=true nmdm_absent_before=true
 pneed p7-setup && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/runtime-volume-init.py --plan $R/records/volume-init.json --plan-sha256 2015cb807a7517b45a2d6dc34aad1ff0d71f6d1642191271fc4ac7471cdfbde7 --record $R/records/volume-init-result.json" | tee $E/p7-volume-init.json
 pgrant p7-volume fields $E/p7-volume-init.json status='"initialised"'
@@ -4178,9 +4219,10 @@ f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host_snapshot.py --run-id zq3
 ```
 
 If `host.py setup` refuses only because the UEFI vars hash drifted from
-`6e780fd3…` (any Rocky boot since 16:04Z changes it; it was `7d3441fc…`
-at the zq3-r34 fill, and Rocky's last start was zq3-r34's Phase 12
-`start-rocky` at 2026-12-14 06:56:27 UTC): stop;
+`d37b2504…` (any Rocky boot since 05:32Z on 2026-12-15 changes it; it
+was `6e780fd3…` at the first r35 fill and `7d3441fc…` at the zq3-r34
+fill, and Rocky's last start was the orchestrator's clean reboot at
+2026-12-15 05:30:52 UTC): stop;
 regenerating the argv record from fresh facts (same sessions,
 same args) is a plan revision for review, never an on-the-spot edit. Failure
 with no child started: `host.py cleanup --record … --record-sha256 …
@@ -4263,7 +4305,7 @@ then go straight to block 2a:
 ```bash
 # ==== BEGIN Phase-8 block 2 (run each line on its own) ====
 pneed p7-setup p7-volume && hpin && python3 -I -B $S/tools/lab/retained9p/bootstrap.py run --plan $P \
-  --plan-sha256 51af6d4ae3cf2b9186323269c35e5a33ca49f37f1682dab37bd1cf806a5c8cca --output $D/bootstrap-run \
+  --plan-sha256 df5f8979ae03d0536113698458e8988a02394578dc4fd3174ae14da1254054a8 --output $D/bootstrap-run \
   | python3 -I -B $D/bin/sign_watch.py | tee $E/p8-bootstrap.jsonl
 # ==== END Phase-8 block 2 ====
 ```
@@ -4292,8 +4334,8 @@ READY, `usable`, T1 and T2's case in live mode). It pins:
 - the daemon `dd18f811…` (go1.27.4, rebuilt twice from `5ecabfd8`; new bytes; `runtime.sha256`, also the guard's
   `--runtime-sha256` below; Phase 4 step 1a qualifies it for the first time; the `usable` gate's
   `host-observe` runs it in client mode);
-- the zq3-r35 kernel plan `9f7e3296…` (kernel `feefd6ba…`, stock default
-  `741.34.1`) and `rocky_kernel.py` `346ad100…`;
+- the zq3-r35 kernel plan `6597760f…` (kernel `feefd6ba…`, stock default
+  `741.35.1`) and `rocky_kernel.py` `346ad100…`;
 - `bootstrap_remote.py` `5155ff08…` (`remote_sha256`; the b84 `guest-stat`
   and `host-observe` actions, and since bl4 the `--fd-attr` mount option
   with its mountinfo rule);
@@ -4617,7 +4659,7 @@ jq -e '.Bounds.LiveFamilies == 92' $D/bootstrap-run/work/proposal.json; echo rc=
 jq -e '.Authorization.Enrollment.Bounds.LiveFamilies == 92' $D/bootstrap-run/work/signer-enrollment/enrollment.json; echo rc=$?   # tx4: the signed enrollment carries the same bound; "true" and rc=0 required; anything else: stop as above
 python3 -I -B $S/tools/lab/retained9p/fill_plan.py batch --template $D/controller/batch-plan.TEMPLATE.json \
   --template-sha256 9415ad25fe2d7a4b0d4f1e0d2593b4e8937eb210d39161fd3fd8b6edc68c8d2e \
-  --bootstrap-run $D/bootstrap-run --bootstrap-plan-sha256 51af6d4ae3cf2b9186323269c35e5a33ca49f37f1682dab37bd1cf806a5c8cca \
+  --bootstrap-run $D/bootstrap-run --bootstrap-plan-sha256 df5f8979ae03d0536113698458e8988a02394578dc4fd3174ae14da1254054a8 \
   --output $D/controller/batch-plan.json | tee $E/p8-batch-fill.json
 B=$(jf $E/p8-batch-fill.json sha256); echo "$B"
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.json | tee $E/p8-batch-check.json   # plan_sha256 must equal $B
@@ -5948,8 +5990,8 @@ rocky 'systemctl poweroff'
 # 6. wait for the child: this one bounded loop (pattern [h]fs-zq3-r35, never another run's; zq3-r14 slip) checks every 10 s, at most 90 times (15 min), matching the EXACT line child-gone with grep -x (zq3-r18 slip); tool timeout >= 1200 s; h64: the vmm context stays until step 7
 gone=no; for i in $(seq 90); do if f3 'ps -ax -ww | grep "[h]fs-zq3-r35" || echo child-gone' | grep -qx child-gone; then gone=yes; break; fi; sleep 10; done; echo "child-wait gone=$gone tries=$i $(date -u +%H:%M:%SZ)"   # gone=yes required; gone=no: stop, no forced power-off
 # 7. host cleanup (tap, VM context, vars copy): run exactly ONE of the next two lines; the --child-pid line is the normal case
-f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22 --child-pid $XP" | tee $E/p11-host-cleanup.json   # NORMAL: when step 0 set XP to a PID
-f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22 --no-child" | tee $E/p11-host-cleanup.json   # ONLY if the exporter is None (step 0 printed None and XP is unset); never as a first try (zq3-r18 slip)
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75 --child-pid $XP" | tee $E/p11-host-cleanup.json   # NORMAL: when step 0 set XP to a PID
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75 --no-child" | tee $E/p11-host-cleanup.json   # ONLY if the exporter is None (step 0 printed None and XP is unset); never as a first try (zq3-r18 slip)
 # 8. native FUSE mount, a REQUIRED step (2y4, R30-2): check, unmount, then always recheck; the recheck grants p11-unmounted (pu4, R29-5)
 f3 "mount -p | grep -E '[[:space:]]$R/runtime/mnt[[:space:]]' || echo no-native-mount" | tee $E/p11-native-check.txt   # EXPECTED: the mount is listed (the runtime never unmounts, also not on its exit 0 after SIGTERM); no-native-mount is expected only if the runtime never mounted
 f3 "doas -n umount $R/runtime/mnt"; echo rc=$?   # REQUIRED whenever the check listed the mount, which is the normal case after a launch; skip it only after a check that printed no-native-mount; normal unmount only, never -f; busy or error (rc not 0): stop and preserve
@@ -6090,7 +6132,7 @@ Paul's decision.
 f3 'ls -ld /var/tmp/homelabfs-9p-poc/share'           # R6: vm-bhyve's normal start needs it
 $S/tools/lab/vms.sh --approved-action start-rocky    # only after Phase 11 verified next_entry empty and the child gone
 rockywait 36                                         # in bash that sourced session.sh (the wrapper is fine), never a bare bash -c; tool timeout >= 900 s (up to about 720 s); prints rocky-ssh-up try N HH:MM:SSZ
-rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m"   # check --expect stock: running = grub default = 5.14.0-741.34.1.el9_9 (never 6.1.190-hfs-xz3); authorized_keys must be 48ca9084… (R29-3: two keys, paul@zen kept)
+rocky "$K check --expect stock $KP; getenforce; sha256sum /root/.ssh/authorized_keys; free -m"   # check --expect stock: running = grub default = 5.14.0-741.35.1.el9_9 (never 6.1.190-hfs-xz3); authorized_keys must be 48ca9084… (R29-3: two keys, paul@zen kept)
 rocky 'ls -l /.autorelabel 2>&1; cat /proc/sys/kernel/random/boot_id; journalctl --list-boots --no-pager | tail -n 4' | tee $E/p12-relabel.txt
 f3 'doas -n tail -n 30 /zroot/bhyve/rocky/vm-bhyve.log' > $E/p12-vm-bhyve-log.txt
 f3 'env TZ=UTC ps -ax -o pid= -o lstart= -o command= | grep "[b]hyve: rocky"' | tee $E/p12-rocky-pid.txt
@@ -6162,9 +6204,9 @@ two (zq3-r1's U3: 16 s). With one, it answers after about 5 more minutes:
 on `rocky-ssh-timeout` run `rockywait 36` once more; if Rocky still does not
 answer, stop and inspect (vm-bhyve log, `vm list`), never force. Run the
 `check` line only once SSH answers. Record the new PID, lstart and boot ID
-for the next fill. The stock boot is `741.34.1.el9_9`, Rocky's grub
+for the next fill. The stock boot is `741.35.1.el9_9`, Rocky's grub
 default and `saved_entry` (an ordinary stock boot, as zq3-r27's Phase 12
-start was): **the restored kernel must be the stock `5.14.0-741.34.1.el9_9`, and
+start was): **the restored kernel must be the stock `5.14.0-741.35.1.el9_9`, and
 the custom `6.1.190-hfs-xz3` never becomes Rocky's default** (it is only
 ever the one-shot `next_entry`, consumed by the Phase 8 boot and verified
 empty in Phase 11; U2 then removes it). Expect Rocky's upgrade timer to tick about 10 minutes
@@ -6236,7 +6278,7 @@ evidence (225), T7 (725, a25), T9 and T10 (925) lines:
 # ==== BEGIN Run-log-template block 1 (text: not a command, never run) ====
 - <UTC> Session: every line in bash through the wrapper (session.sh + vars.env); zsh never used: yes|no.
 - <UTC> N1: Rocky clock Europe/Sofia (timedatectl, R1): yes|no; stamp .. and dnf newest #.. (p1-upgrade.json, dnf_unchanged True|False); Phase 5 nightly-gate GO|STOP at ..Z; Phase 1 pod runtime (p1-pod-runtime.txt) unchanged: True|False; kernel facts unchanged: yes|no.
-- <UTC> Phase 1 passed: ... fusefs.ko (id ..) and fdescfs.ko (id ..) loaded, no fuse/fdesc mount, inet 10.20.0.133 on vm-public, vars .., swap 0 used yes|no, Rocky PID 79643 running .. = default .. (741.34.1)
+- <UTC> Phase 1 passed: ... fusefs.ko (id ..) and fdescfs.ko (id ..) loaded, no fuse/fdesc mount, inet 10.20.0.133 on vm-public, vars .., swap 0 used yes|no, Rocky PID 27 running .. = default .. (741.35.1)
 - <UTC> Run decision: no per-run GO (Paul's standing approval of 2026-12-13, AGENTS.md); this fill's review passed at ..Z (round .., verdict ..), recorded on zq3 at ..Z; answers that stand: (a) helper-refusal rule, (b) GO condition 3, (c) live family mode; (d) n/a (new candidate 9d4d5af8); run-day update needed|not needed (dnf newest #..), its review ..Z: pass|..; run started at step 6 after the second Phase 0 at ..Z.
 - <UTC> Phase 0 helper pins (0y4): fill-helper-pins.py check rc ..; requests rc .., pass true yes|no, three request names yes|no; p10-dryrun.py (625) rc .., pass .., lines .., findings none|.. (each time block 1 ran).
 - <UTC> Rehearsal (025): p1-rehearsal verdict ..|stop (failed_checks ..); p3-rehearsal-lock rc=10 and pass yes|no; p3-rehearsal-pod preflight_pass .. (rh-selinux.json: 9p label .., virt_use_nfs ..); p3-rehearsal-hold ..; p3-rehearsal-snapshot ..; p4-rehearsal ..; p5ok select needed all six yes|no.
@@ -6300,7 +6342,7 @@ evidence (225), T7 (725, a25), T9 and T10 (925) lines:
 # ==== END Run-log-template block 1 ====
 ```
 
-**zq3-r15 review round 1 (2026-11-19), kept:** tool-timeout comments on every $CTL, lock-probe (>= 300 s) and T7 pod run (>= 420 s) line; the D1 module state (zq3-r35: both modules loaded at the 16:04Z facts, ids 28 and 29); the facts time in EET.
+**zq3-r15 review round 1 (2026-11-19), kept:** tool-timeout comments on every $CTL, lock-probe (>= 300 s) and T7 pod run (>= 420 s) line; the D1 module state (zq3-r35: both modules loaded at the 2026-12-15 05:32Z facts, as at 16:04Z on 2026-12-14, ids 28 and 29); the facts time in EET.
 
 **zq3-r16 review round 1 (2026-11-20), kept:** the zq3-r14 note's boot ID (`b4d9ee31`), the git-diff scope wording, a tool-timeout comment on `$CTL status`.
 
@@ -6414,6 +6456,10 @@ rules (the bare stamp date line is `expected`, the clock pattern is
 by `make-session35.py`. zq3-r34 then ran: T1 passed, T2's release failed
 (R34-1).
 
-**zq3-r35 fill review:** none yet. This fill gets a full review (fresh
-reviewer; z15 and 125 do not apply, PM-9) before the run; its findings
-and any run-day update are recorded here.
+**zq3-r35 fill review (2026-12-14), kept:** a full review (fresh
+reviewer, Fable 5.2 at effort medium; z15 and 125 do not apply, PM-9):
+GO after B1 (the abort-path key removal and the restore summary named
+zq3-r35, fixed in 0d6b09c5; `REVIEW-zq3-r35-fill.md`). **The 2026-12-15
+refresh** (dnf #80 kernel split, Rocky reboot; "Refresh 2026-12-15"
+above) gets its own review before the run; its findings are recorded
+here.

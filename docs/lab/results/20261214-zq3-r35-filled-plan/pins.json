@@ -42,24 +42,24 @@
    "path": "/var/tmp/hfs-validation-xz3/zq3-r35/bin/bhyve",
    "sha256": "4be8a0b9f4c61ed204f8ed7b306f5d6196ec19e4e3e6b2ecff5d3c9a5d51448e"
   },
-  "facts_sha256": "ca7c4887a86ffda72f39c7995538cf15c357b48b761d3818a5d679b70a7fa3e0",
-  "note": "generated from the 20261214T160452Z launch facts (tap100); the UEFI vars are those after zq3-r34's Phase 12 started Rocky (2026-12-14 06:56:27Z; 7d3441fc at the r34 fill); any later Rocky boot changes them, so the record holds only for a run in this Rocky boot",
+  "facts_sha256": "cfed053a868ea64d3a3f2ce3280e603a5e851af798d8301cff2f5d5cb6b9d676",
+  "note": "generated from the 20261215T053244Z launch facts (tap100); the UEFI vars are those after the orchestrator's clean reboot of Rocky (2026-12-15 05:30:52Z, after dnf #80's kernel split; 6e780fd3 at the first r35 fill, 7d3441fc at the r34 fill); any later Rocky boot changes them, so the record holds only for a run in this Rocky boot",
   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/argv/bhyve-argv.json",
-  "record_sha256": "d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22",
+  "record_sha256": "0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75",
   "tap": "tap100",
-  "uefi_vars_sha256": "6e780fd3bf2603b55f4c012303096081b0629a3ce447da789cbf78745100ed9c"
+  "uefi_vars_sha256": "d37b2504e0259d3a793d6ca4e13cf19396841be9e07cc233a7408cca2764a15f"
  },
  "authority": "none by itself: hashes/paths/argv. Paul's standing approval of 2026-12-13 (AGENTS.md: no per-run GO; the run needs a reviewed fill); the run starts only after this fill's fresh review passes",
  "bootstrap": {
   "F1_observer_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",
-  "F1_source": "facts/f3-usr-bin-ssh-20261214T160452Z.sha256, filled by fill_plan.py bootstrap; Phase 4 step 0 rechecks it",
+  "F1_source": "facts/f3-usr-bin-ssh-20261215T053244Z.sha256, filled by fill_plan.py bootstrap; Phase 4 step 0 rechecks it",
   "bootstrap_py_sha256": "b871412040a080ab231ea031cfe522818e574dd7c4f1058041059c086252b9cf",
   "filled_plan": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/bootstrap/bootstrap-plan.json",
   "filled_plan_check": "pass (bootstrap.py check, fd_attr fields included)",
-  "filled_plan_sha256": "51af6d4ae3cf2b9186323269c35e5a33ca49f37f1682dab37bd1cf806a5c8cca",
+  "filled_plan_sha256": "df5f8979ae03d0536113698458e8988a02394578dc4fd3174ae14da1254054a8",
   "guard_script_sha256": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
   "journal_version": "homelabfs-zq3-bootstrap-journal/3",
-  "kernel_plan_sha256": "9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696",
+  "kernel_plan_sha256": "6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288",
   "kernel_script_sha256": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
   "prep_config_sha256": "8395ba05765cf8e47030bf9f5f276d7ccd7522e8eeae3c9956920433ec40cf74",
   "prep_sha256": "2198bcaae9777e3b9083f297472c539a234a0f50a7f4234aced43e974b76bee3",
@@ -76,7 +76,7 @@
   "signer_enroll": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/bin/hfs-retained9p-operator enroll --request /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/bootstrap-run/work/enroll-request.json --output /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/bootstrap-run/work/signer-enrollment",
   "ssh_sha256": "d4c70b09427314b14b57f62507cb855acd28bb9dd84d835c2a7a606002296694",
   "template_check": "refuses as expected: 'observer.ssh_sha256: SHA256 hex'",
-  "template_sha256": "8d25c70dd08bb0eaf52374fd405bf90cd6f881692a36124c43f1537d51ded7e3"
+  "template_sha256": "2b5a924caa1386a9c95a095bf226922fe8cb300b2e569d8c81222d642845f255"
  },
  "candidate": {
   "evidence": "tools/integration/artifacts/evidence/xz3-20261214-r35/README.md",
@@ -184,7 +184,7 @@
    "fd_attr_candidate_sha256": "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
    "fd_attr_kernel_plan": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/kernel/rocky-kernel-plan.json"
   },
-  "bootstrap_kernel_plan_sha256": "9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696",
+  "bootstrap_kernel_plan_sha256": "6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288",
   "controller_FD_ATTR_holds_candidate": true,
   "decision": "enabled, as in zq3-r21 to zq3-r34 (both mountinfo rows showed hfs_fdattr right after cache=mmap): 9d4d5af8 is controller.FD_ATTR's one entry (s64 in kernel, exporter and daemon); the retained9p README's hfs_fdattr section names no other precondition, and nothing is missing",
   "mount_options": "trans=virtio,version=9P2000.L.hfs1.4,cache=mmap,hfs_fdattr,msize=65536",
@@ -250,17 +250,17 @@
  },
  "fill_helpers": {
   "bin/sign_watch.py": "ec2484183d41694be87adb1ed1005000ac94b8cba650ae7bea10ef374dc0fb7c",
-  "build-stage.sh": "f4afa47eaf7754fcc385e30cc5a415c1a791e273aa3d82cae10fd71875b90a2c",
-  "derive-templates.py": "372af5f519c4d963c52503c813052712bc585101a5a4d88481d5ec32462a8b32",
-  "make-pins.py": "a49b040e74188425303f861620ac909b3f8c352f929a84f1ea641273cfdcc08e",
+  "build-stage.sh": "d47e5c2dc1e4eae2b27ece92a798af2b3f759468f0a052bc4edac56076a7b409",
+  "derive-templates.py": "9190638a8851937b7713365a7968454e4d0af61ad915427f894857c26d4ab1a5",
+  "make-pins.py": "fc2287541687a3816abfe7fe7788062d3ec96774ffe73c1fd4992b607eddb374",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
-  "session.sh": "8fc9bf5c1539d9a666d8bfa96f2ad27f778a261c6beffec3e32da59b5a794126",
+  "session.sh": "2c725be15ff38cdf85671d89a1780efdd6f015841a7a7e66466fe783f11925d9",
   "sh/gate-pass.py": "020d0a0f72b0b2fb3d36fcfc83f5b3e9beecb2a144ff5a69d84cdb777f588d06",
   "sh/guard-budget.py": "5585c268abf896505449565dc4b8372cbc099bde305d7216ebac709b1a744fc8",
   "sh/mem-floor.py": "2c9a9f840b64c496b5fc25d06e008168189fce7b47ba9a57d9940a0214e46239",
-  "sh/n1-gate.py": "4249d994e24d96a45cda0df4fc2039b0d8a3d58ad63d2343303524b717a9268e",
+  "sh/n1-gate.py": "b313b8abc105cb2dd55b83a57fbdc1dccc7a4b152b221019211c70f8eb1ba6e7",
   "sh/p0b-cycle.sh": "7af7387fc0a4569019147801721d6b8bd0affff612d570e222f168bc51160744",
-  "sh/p0b-swap.py": "4babf04b9b9765754da945371f8611803e5029d196f835fa2db6b66841f8332f",
+  "sh/p0b-swap.py": "7054e2adf01804e06f924c8ad528d9649f71729f3bb08c72af48ab8fdf0e1aef",
   "sh/p1-f3.sh": "e40020eb598ce96af296b45d032b5234b23fb24288eeea5c501c647974f303fe",
   "sh/p10-admission.py": "41b40334752695bb9a917b143feebdf04458cad4794b8d0901828b1f20c4f13c",
   "sh/p10-argv.py": "36f57e45eea3ea24f536e2ed65897ba2d44fd0655c7da2e73be30c30f3f63e9a",
@@ -271,8 +271,8 @@
   "sh/p11-fence.py": "5f8163638ff50b4658bea6e39e85d3b67f0cd6ac02794d2e91bb7ee738d30167",
   "sh/p4-libs.sh": "1856bd6b3d2e43a60e7dfc572346e241d7a752ec20d1af10ff1f231496632e44",
   "sh/p4-observer.py": "684d199d103eb5a43346200fd4381a009aff13e09156dc093f907f0f579c3fdf",
-  "sh/p5-estimate.py": "1f900d667aed77df3981a7c193ca78f37eec75f5239028df625f420f3c1d7dd7",
-  "sh/p5-recheck.py": "1dfb08ba32cb8bee37211feeb8cc8e41e1b3279f6fb5a33e4c3722c002d93378",
+  "sh/p5-estimate.py": "4dc39f3731a68a247c9f710e1f935834ceb0bccd107904fa547c8be5e5c2f129",
+  "sh/p5-recheck.py": "dc5c09267653b46e400c0de7450d6dea2bb9248ee46b0a014597e2a1b2212fb3",
   "sh/p5-uma-stat.sh": "4bc5b9383780192c3707046d3dd0203c946b36fcdadbeb7a365dd6b1bd83ec02",
   "sh/p6-admission.py": "1f64602ca88ad56959935c7609e96f54b58100b045cc567684266ea5e2c9e9e4",
   "sh/p9-observe.py": "67919313eb0379bde71f1c1cc4cf3347d1423480ca8f43e96984d271181cb8e9",
@@ -414,13 +414,13 @@
  "iormesh_check": {
   "at_the_facts": [
    "== time",
-   "Mon Dec 14 04:05:02 PM UTC 2026",
+   "Tue Dec 15 05:32:54 AM UTC 2026",
    "== directories (recorded only)",
    "no-iormesh-directory",
    "== processes by command line",
    "no-iormesh-process",
    "== processes by cwd and exe",
-   "no-process-in-an-iormesh-directory (143 processes read)",
+   "no-process-in-an-iormesh-directory (150 processes read)",
    "== network namespaces",
    "named=0 run-netns-entries=0",
    "other-netns pid=769 net:[4026532197]",
@@ -433,8 +433,8 @@
   ],
   "earlier_runs": "the zq3-r31 to zq3-r34 fills, their runs' Phases 0 and 5 and the r32 and r34 run-day refreshes ran it on the real Rocky (read-only, rc 0, clean each time); at these facts other-netns pid=769 is listed (768 at the zq3-r34 fill, in Rocky's previous boot)",
   "facts": {
-   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/rocky-iormesh-check-20261214T160452Z.txt",
-   "sha256": "4ca146229db6b28fd0b2c69405b1bb092e3acb72c03ef4660c3500e6a712de2c"
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/rocky-iormesh-check-20261215T053244Z.txt",
+   "sha256": "f5a6131abbbf97038fdc50fc0045fee500354ce237e3f47b1475911c7a0a5678"
   },
   "replaces": "zq3-r30's private sh/p0-iormesh.sh (gone since zq3-r31)",
   "rule": "Phase 0 and Phase 5 (right before select) send tools/lab/rocky-iormesh-check.sh from the tools snapshot to Rocky on stdin, read-only: rc 0 and a last line 'iormesh-check: clean' are required; the operator also asks the iormesh session before the GO window; /opt/iormesh-* is never read, written or removed",
@@ -476,9 +476,9 @@
   "local_reserved_bytes": 4294967296,
   "max_seconds": 60,
   "memory_rule": "au4 (e709b00, Paul's decision of 2026-12-05): free >= 1 GiB (never counting the ARC; it protects Rocky), and free + inactive + max(0, arcstats.size - c_min) >= 3.5 GiB, all from one strictly parsed sysctl -i -e call (4u4's rule in native_guard.py)",
-  "rocky_birth_utc": "Mon Dec 14 06:56:27 2026",
+  "rocky_birth_utc": "Tue Dec 15 05:30:56 2026",
   "rocky_config_sha256": "c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581",
-  "rocky_pid": 79643,
+  "rocky_pid": 27,
   "root": "/var/tmp/hfs-20261214-zq3r35-fdq",
   "script_sha256": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
   "stages": [
@@ -506,7 +506,7 @@
   "identity_on_f3": "/var/tmp/hfs-validation-xz3/zq3-r35/observer/id_ed25519",
   "installed_probe_sha256": "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8",
   "interpreter": "/usr/bin/python3.9",
-  "interpreter_note": "as at zq3-r31, the zq3-r32 to zq3-r34 fills, zq3-r33's and zq3-r34's runs and this fill (dnf #79); Phases 1, 3 and 4 pin it; a dnf transaction before the run day may change it (run_day_refresh)",
+  "interpreter_note": "as at zq3-r31, the zq3-r32 to zq3-r34 fills, zq3-r33's and zq3-r34's runs and this fill (dnf #79 and #80, refreshed 2026-12-15); Phases 1, 3 and 4 pin it; a dnf transaction before the run day may change it (run_day_refresh)",
   "interpreter_sha256": "f52d9accf11772abe1bc01c42e8cee395cebbd7d80a428128016d9f08582ae1a",
   "observer_key_py_sha256": "b941600da205e52dc18ee441861fc4bfb8747d65867d739e79224504f68ed720",
   "observer_py_sha256": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
@@ -527,20 +527,20 @@
   "tool_sha256": "49b2f902228a33a8b0d00ea440e3ed6437afae8b553a14680d76a4bfd7087a24"
  },
  "phase0b_swap_cycle": {
-  "checks_sha256": "4babf04b9b9765754da945371f8611803e5029d196f835fa2db6b66841f8332f",
+  "checks_sha256": "7054e2adf01804e06f924c8ad528d9649f71729f3bb08c72af48ab8fdf0e1aef",
   "class": "A (inside the GO window, right before Phase 1)",
   "command": "hpin && ... && rcsave p0b-swap f3 doas -n sh -s < $D/sh/p0b-cycle.sh, only if swap is in use (R29-2: tcsh only parses 'doas -n sh -s'; sh runs swapoff -a, then always swapon -a, stderr kept, last line 'p0b-cycle: swapoff=N swapon=M', exit 0 only if both are 0; once per evidence directory)",
   "cycle_script_sha256": "7af7387fc0a4569019147801721d6b8bd0affff612d570e222f168bc51160744",
   "evidence_dir": "E=$D/evidence (a new run ID and fill: a fresh directory). R29-2's rule stays: a fill revision that must repeat Phase 0b takes a new directory and never deletes, moves or reuses an old one",
-  "facts_free_bytes": 10516008960,
+  "facts_free_bytes": 8785657856,
   "facts_free_covers_needed": true,
   "facts_needed_bytes": 1073741824,
-  "facts_reclaimable_arc_bytes_not_counted": 2883756560,
+  "facts_reclaimable_arc_bytes_not_counted": 3073147536,
   "facts_swap_used_kib": 0,
   "go_must_cover": "Phase 0b: the skip if swap is at 0 used at the pre-check (the facts' state; zq3-r31, zq3-r33 and zq3-r34 took it; 0 used at the zq3-r32 to zq3-r35 facts), or one swap cycle on f3. The script form sh/p0b-cycle.sh ran to its end in zq3-r30 (about 1 s, rc 0, swap 0 afterwards)",
   "on_failure": "STOP: no retry (the once marker refuses a second run), nothing forced; p1ok refuses Phase 1a; swapon has already run once after any swapoff result; if swapon failed, Paul is asked to approve f3 'doas -n swapon -a' so f3 keeps swap, after the operator read p0b-post.txt (device present, used 0?); after a swapoff EBUSY that swapon also fails, harmlessly",
   "passes": [
-   "p0b-pre (rocky Running (79643), every other VM Stopped, /dev/vmm only rocky, free pages alone >= swap in use + 1 GiB; the ARC never counts)",
+   "p0b-pre (rocky Running (27), every other VM Stopped, /dev/vmm only rocky, free pages alone >= swap in use + 1 GiB; the ARC never counts)",
    "p0b-skip (the pre reading shows a device and 0 KiB used; no cycle)",
    "p0b-swap-rc (the saved rc is 0; after a cycle only)",
    "p0b-post (swapinfo -k: at least one device, every row Used 0)"
@@ -549,99 +549,118 @@
   "skip": "r29 fill3 review round 1, option (i): if the pre-check reading shows at least one swap device and 0 KiB used, pgrant p0b-skip fields $E/p0b-pre.json pass=true skip=true swap_used_kib=0 and no cycle; the cycle line runs only on the reading's \"cycle\": true (swap in use)"
  },
  "phase1_facts": {
-  "collected_utc": "20261214T160452Z (read-only, pinned host keys: f3 Phase 1 batch, host.py facts, net/modules, f3 ssh, the Phase 4 step 0 system and python3.12 library hashes; Rocky Phase 1 batch, grub, pod runtime, upgrade, uptime, the root key file's fingerprints, the iormesh check and the newest dnf transaction (#79, `dnf history info last`) with needs-restarting and systemd state; taken after zq3-r34's Phase 12 restarted Rocky (06:56:27Z) and after the 2026-12-13 22:55 UTC nightly run (stamp 2026-12-14, no new transaction); a run on 2026-12-14 with Phase 5 by 21:25 UTC uses them as they are, a later run reads them again (run_day_refresh); Rocky runs the incarnation started 06:56:27Z on the stock 741.34.1)",
-  "f2_zrepl": "read-only at 16:05Z: f0, f1 and f2 (10.20.0.130-132) answer again from the workstation and from f3 (unreachable since 2026-12-13 22:15Z); zrepl job f3_to_f2_freebsd last ran 18:03:10 EET with replication 'done' for homelabfs-lab and hfs-test0-2 (also rocky and freebsd); newest lab snapshot zrepl_20261214_160306_000; pruning sender/receiver completed for the lab, but the job reports ExecErr while pruning non-lab zroot/ROOT/default snapshots (recorded, not fixed); UPS ONLINE, 100 %, 23.1 min",
-  "f3_arc_bytes": 3411251472,
+  "collected_utc": "20261215T053244Z (read-only, pinned host keys: f3 Phase 1 batch, host.py facts, net/modules, f3 ssh, the Phase 4 step 0 system and python3.12 library hashes; Rocky Phase 1 batch, grub, pod runtime, upgrade, uptime, the root key file's fingerprints, the iormesh check and the newest dnf transaction (#80, `dnf history info last`) with needs-restarting and systemd state; the 2026-12-15 refresh, taken after dnf #80 (2026-12-15 00:55 EET, the kernel split) and the orchestrator's clean reboot of Rocky (05:30:52Z); a run on 2026-12-15 with Phase 5 by 21:25 UTC uses them as they are, a later run reads them again (run_day_refresh); Rocky runs the incarnation started 05:30:56Z on the stock 741.35.1; the first fill's facts of 20261214T160452Z stay in facts/ as history)",
+  "f2_zrepl": "not read again at the 2026-12-15 refresh; the first fill's read-only reading at 16:05Z on 2026-12-14: f0, f1 and f2 (10.20.0.130-132) answer again from the workstation and from f3 (unreachable since 2026-12-13 22:15Z); zrepl job f3_to_f2_freebsd last ran 18:03:10 EET with replication 'done' for homelabfs-lab and hfs-test0-2 (also rocky and freebsd); newest lab snapshot zrepl_20261214_160306_000; pruning sender/receiver completed for the lab, but the job reports ExecErr while pruning non-lab zroot/ROOT/default snapshots (recorded, not fixed); UPS ONLINE, 100 %, 23.1 min",
+  "f3_arc_bytes": 3600642448,
   "f3_arc_c_min_bytes": 527494912,
   "f3_kern_boottime": "{ sec = 1796721150, usec = 836058 } Tue Dec  8 11:12:30 2026 (f3 rebooted 2026-12-08 09:12:30Z, not by a lab run; unchanged since zq3-r31, through zq3-r34's run)",
   "f3_mem_guard_floor": {
    "counted_pages": {
-    "20261214T160452Z": 3636749
+    "20261215T053244Z": 3525213
    },
    "floor_met": true,
    "floor_pages": 917504,
    "free_floor_met": true,
    "free_floor_pages": 262144,
-   "free_pages": 2567385,
+   "free_pages": 2144936,
    "free_plus_inactive_pages": {
-    "20261214T160452Z": 2932707
+    "20261215T053244Z": 2774933
    },
    "margin_pages": {
-    "20261214T160452Z": 2719245
+    "20261215T053244Z": 2607709
    },
-   "reclaimable_arc_pages": 704042,
+   "reclaimable_arc_pages": 750280,
    "rule": "au4: native-test-guard.py refuses below 1 GiB free (ARC never counted) or below 3.5 GiB of free + inactive + reclaimable ARC (host profile, Phase 4); memgate checks both, from one sysctl -i -e reading, before Phase 1a and right before Phase 4's first guarded step; while it is short the run cannot start",
    "short_by_pages_without_arc": {
-    "20261214T160452Z": 0
+    "20261215T053244Z": 0
    }
   },
   "f3_mem_note": "a record only, not a headroom judgement: the iormesh session runs its VMs on f3 at times; Phase 5 and the Phase 6 bar decide at run time",
   "f3_mem_pages": {
-   "active": 59912,
-   "free": 2567385,
-   "inactive": 365322,
+   "active": 151026,
+   "free": 2144936,
+   "inactive": 629997,
    "pagesize": 4096,
    "physmem": 16879837184,
-   "wire": 1024771
+   "wire": 1091720
   },
   "f3_modules_loaded": "fdescfs.ko (id 28) and fusefs.ko (id 29), loaded by zq3-r34's window after its Phase 1a unloaded zq3-r33's ids 27 and 28; no fuse or fdesc mount; Phase 1a unloads both (a normal kldunload each, behind p1ok)",
   "f3_network": "10.20.0.133 on vm-public (members tap0, re0)",
   "f3_staging": "the r35 staging, window and guard-root paths are absent; zq3-r34's three stay as its evidence (its record lists them; the sheet's absence checks name this run only)",
   "f3_swap": "0 of 2,097,152 KiB used at the facts (0 since zq3-r30's cycle; zq3-r31, zq3-r33 and zq3-r34 took the skip); Phase 0b's skip is the expected path; if swap is in use on the run day, Phase 0b (A) cycles it once before Phase 1 (sh/p0b-cycle.sh behind sh/p0b-swap.py's pre-check pass, then its post-check); Phase 1 still stops before Phase 1a while any swap is in use",
-  "f3_vms": "rocky Running (79643); every other VM Stopped (iom1, iom2, iom3, freebsd, hfs-test0-2); /dev/vmm holds only rocky; no iormesh VM running",
+  "f3_vms": "rocky Running (27); every other VM Stopped (iom1, iom2, iom3, freebsd, hfs-test0-2); /dev/vmm holds only rocky; no iormesh VM running",
   "f3_zroot": "ONLINE, 341G free",
   "files_sha256": {
-   "STAMP": "540e73259188227967847294a95f3bcedfd456ac7895f51a55bdfed3050298a8",
+   "STAMP": "d0ff384c9b2cdb037b133217c62bab5846456fc581377a7e116ed4c4eae46f64",
+   "STAMP.20261214T160452Z": "540e73259188227967847294a95f3bcedfd456ac7895f51a55bdfed3050298a8",
    "f3-launch-facts-20261214T160452Z.json": "ca7c4887a86ffda72f39c7995538cf15c357b48b761d3818a5d679b70a7fa3e0",
+   "f3-launch-facts-20261215T053244Z.json": "cfed053a868ea64d3a3f2ce3280e603a5e851af798d8301cff2f5d5cb6b9d676",
    "f3-net-mods-20261214T160452Z.txt": "c2f3a3f969edbb310d4327b072feec0686ccc984982c8632e3ec0bd65bb956d4",
+   "f3-net-mods-20261215T053244Z.txt": "c2f3a3f969edbb310d4327b072feec0686ccc984982c8632e3ec0bd65bb956d4",
    "f3-p4-python-libs-20261214T160452Z.sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e",
+   "f3-p4-python-libs-20261215T053244Z.sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e",
    "f3-p4-system-20261214T160452Z.sha256": "2c4dfbc4b1007ef0c0d4db14698f8a75006b715cd8123260e64aca51378f1123",
+   "f3-p4-system-20261215T053244Z.sha256": "2c4dfbc4b1007ef0c0d4db14698f8a75006b715cd8123260e64aca51378f1123",
    "f3-phase1-20261214T160452Z.txt": "52f0dd3bf2ef8aeff22367201d0e7dceb5b3e5fe32d3939226e0587ccba4ada5",
+   "f3-phase1-20261215T053244Z.txt": "cb0eae93306bfacb7c7dd0cea98f50c1a0b4cf6780220bb8736528519e09f3c3",
    "f3-usr-bin-ssh-20261214T160452Z.sha256": "49f48f61c619888080a6ed3ec75e34dd4b1eafe427e674a1556971ab94e3011b",
+   "f3-usr-bin-ssh-20261215T053244Z.sha256": "49f48f61c619888080a6ed3ec75e34dd4b1eafe427e674a1556971ab94e3011b",
    "rocky-akeys-20261214T160452Z.txt": "bbc58ef4e04fe41afb3e5790d38bfc0d6ed6daeaef2a8cebff54a381b1c7dcc9",
+   "rocky-akeys-20261215T053244Z.txt": "bbc58ef4e04fe41afb3e5790d38bfc0d6ed6daeaef2a8cebff54a381b1c7dcc9",
    "rocky-dnflast-20261214T160452Z.txt": "71e95020e2e7bb68032cf789682349794e181c756fd422554b6bd5bfcf9d8be2",
+   "rocky-dnflast-20261215T053244Z.txt": "2ad683a704e52c83c1cd5d06e4b6b6b9f7fe0f4e1ac186545d0e405271d8316f",
    "rocky-grub-20261214T160452Z.txt": "01afb8602999c8cc0d356d79f3639493da52cee1b8ef7caa2bc30111bc08a1d2",
+   "rocky-grub-20261215T053244Z.txt": "9bc0bdc3b8e6d97c081cedaec429e41bba6ba0931b803b9eff838590c6931c21",
    "rocky-iormesh-check-20261214T160452Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
    "rocky-iormesh-check-20261214T160452Z.rc": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494",
    "rocky-iormesh-check-20261214T160452Z.txt": "4ca146229db6b28fd0b2c69405b1bb092e3acb72c03ef4660c3500e6a712de2c",
+   "rocky-iormesh-check-20261215T053244Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
+   "rocky-iormesh-check-20261215T053244Z.rc": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494",
+   "rocky-iormesh-check-20261215T053244Z.txt": "f5a6131abbbf97038fdc50fc0045fee500354ce237e3f47b1475911c7a0a5678",
    "rocky-iormesh-raw-20261214T160452Z.txt": "f2c8ae68bdb7189b00f92edd8b041fbe8ddd0f34f3a3445fc4de8f4ce9c4515d",
+   "rocky-iormesh-raw-20261215T053244Z.txt": "60c6cb2d0f6fe0d6e1e7e7f57ce97be945ce98600fb7e029076518fe38d39e90",
    "rocky-phase1-20261214T160452Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
    "rocky-phase1-20261214T160452Z.txt": "4cc5f0d3a805083304b9a8be59d93ef72e5998d90be219d5e746063843603805",
+   "rocky-phase1-20261215T053244Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
+   "rocky-phase1-20261215T053244Z.txt": "b5cc395b3b41b108ee475a038c8c3c32c9b6a36164168d14398a5144a8617813",
    "rocky-pod-runtime-20261214T160452Z.txt": "57bba75a84e4ebc12f973f32f374a1995f05df654e4bda441ac6d3f516c907f7",
+   "rocky-pod-runtime-20261215T053244Z.txt": "57bba75a84e4ebc12f973f32f374a1995f05df654e4bda441ac6d3f516c907f7",
    "rocky-upgrade-20261214T160452Z.txt": "a8e6dce05438c5ceb658d078a321d1b08119545b953074e5471bbd95a77b377f",
-   "rocky-uptime-20261214T160452Z.txt": "707b353835663f5079760b961c373e48c96f6d5646657e12f5784642ec44395c"
+   "rocky-upgrade-20261215T053244Z.txt": "5917a913f49fa7970ed3a38f1b1642068bfb367ebab9346e73d06060a133191b",
+   "rocky-uptime-20261214T160452Z.txt": "707b353835663f5079760b961c373e48c96f6d5646657e12f5784642ec44395c",
+   "rocky-uptime-20261215T053244Z.txt": "fd3b6ef8ebb7e965e7858145f2e896c7006a8e740279310401702a9624b4c0b0"
   },
   "firmware": {
    "link": "../edk2-bhyve/BHYVE_UEFI.fd",
    "target_sha256": "6b48e9673915110037a54835dca217bcb262c1de3606a482f0ff3890687499e2"
   },
   "rocky_autorelabel": "absent",
-  "rocky_boot_id": "fa5ae449-399b-45a0-b2d6-03bb62142444",
+  "rocky_boot_id": "fe834313-18da-4ed1-ae3f-f172e18b4fcc",
   "rocky_conf_sha256": "c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581",
-  "rocky_grub_default_kernel": "/boot/vmlinuz-5.14.0-741.34.1.el9_9.x86_64",
+  "rocky_grub_default_kernel": "/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64",
   "rocky_iormesh": "see iormesh_check: no /opt/iormesh-* directory, no iormesh process, no named network namespace and only systemd's eBPF programs at the facts",
   "rocky_kdump": "enabled and active (recorded, not judged)",
   "rocky_leftovers": "/root/hfs-zq3-zq3-r34-* and /var/tmp/hfs-zq3-zq3-r34 stay as zq3-r34's evidence (and the older runs'); the sheet's Phase 1 and Phase 3 absence checks name zq3-r35 paths only",
-  "rocky_lstart_utc": "Mon Dec 14 06:56:27 2026",
-  "rocky_memory": "11,697 MB total, 11,213 MB available (free -m)",
+  "rocky_lstart_utc": "Tue Dec 15 05:30:56 2026",
+  "rocky_memory": "11,697 MB total, 11,183 MB available (free -m)",
   "rocky_next_entry": "",
-  "rocky_pid": 79643,
-  "rocky_restart": "zq3-r34's Phase 12 start-rocky after its window: bhyve PID 79643, lstart 06:56:27Z, boot fa5ae449, uname 741.34.1 (the zq3-r34 record's final state); the r34 fill's incarnation (PID 18064, boot 209010c8) ended with zq3-r34's stop-rocky (06:36:08Z)",
-  "rocky_running_kernel": "5.14.0-741.34.1.el9_9.x86_64",
-  "rocky_saved_entry": "b26c0ac534534d7fb81b3e0698558bc3-5.14.0-741.34.1.el9_9.x86_64",
+  "rocky_pid": 27,
+  "rocky_restart": "the orchestrator's clean reboot of Rocky (`systemctl reboot` inside, 2026-12-15 05:30:52Z, under the standing approval, after dnf #80's kernel split): bhyve PID 27, lstart 05:30:56Z, boot fe834313, uname 741.35.1, systemd running with 0 failed units; the first r35 fill's incarnation (PID 79643, boot fa5ae449, 741.34.1, started by zq3-r34's Phase 12 at 06:56:27Z) ended with that reboot",
+  "rocky_running_kernel": "5.14.0-741.35.1.el9_9.x86_64",
+  "rocky_saved_entry": "b26c0ac534534d7fb81b3e0698558bc3-5.14.0-741.35.1.el9_9.x86_64",
   "rocky_selinux": "Enforcing",
   "rocky_test_kernel": "none in /boot; /etc/homelabfs absent",
   "rocky_upgrade": {
-   "dnf_newest": "#79, 2026-12-13 00:55, 18 packages: it installed the stock kernel 741.34.1 (now the grub default and running), upgraded kernel-tools, kernel-tools-libs and kernel-headers and removed 741.29.1; no pod runtime or python3.9 change",
-   "needs_restarting": "no reboot needed (rc 0); this boot's journal holds only hourly daily-mode ticks, each logging 'reboot deferred: standalone rocky requires explicit maintenance approval' (the stamp is today's, so no dnf ran; nothing reboots)",
-   "next_dnf_run": "2026-12-15 00:55 EET = 2026-12-14 22:55 UTC",
-   "stamp": "2026-12-14 (00:55:04 EET; that nightly run found no update and wrote no transaction)",
+   "dnf_newest": "#80, 2026-12-15 00:55, 18 packages, kernel packages only: it installed the stock kernel 741.35.1 (the grub default, running since the 05:30:52Z reboot), upgraded kernel-tools, kernel-tools-libs and kernel-headers and removed 741.32.1; no pod runtime or python3.9 change",
+   "needs_restarting": "no reboot needed (rc 0) in the new boot; before the reboot it reported the kernel (rc 1)",
+   "next_dnf_run": "2026-12-16 00:55 EET = 2026-12-15 22:55 UTC",
+   "stamp": "2026-12-15 (00:59:01 EET; that nightly run wrote #80)",
    "systemd": "running",
    "time_zone": "Europe/Sofia (EET, +0200), synchronized"
   },
-  "rocky_uptime": "9 h 08 min at 16:04:59Z (zq3-r34's Phase 12 start-rocky, 06:56:27Z)",
-  "run_timing": "the run may be on 2026-12-14 itself (Phase 5 no later than 21:25 UTC, the facts are of 16:04Z that day and no nightly run lies between) or on a later day, after which at least one nightly dnf run lies between these facts and the run and the run day first refreshes Phase 0 and Phase 1 after that day's nightly dnf (the N1 gate refuses a Phase 5 start sooner than 35 minutes after it; a kernel split stops for a clean Rocky reboot under the standing approval and a new fill); see run_day_refresh",
-  "uefi_vars_sha256": "6e780fd3bf2603b55f4c012303096081b0629a3ce447da789cbf78745100ed9c",
+  "rocky_uptime": "1 min at 05:32:51Z (the orchestrator's clean reboot, 05:30:52Z)",
+  "run_timing": "the run may be on 2026-12-15 itself (Phase 5 no later than 21:25 UTC, the refreshed facts are of 05:32Z that day and no nightly run lies between) or on a later day, after which at least one nightly dnf run lies between these facts and the run and the run day first refreshes Phase 0 and Phase 1 after that day's nightly dnf (the N1 gate refuses a Phase 5 start sooner than 35 minutes after it; a kernel split stops for a clean Rocky reboot under the standing approval and a new fill); see run_day_refresh",
+  "uefi_vars_sha256": "d37b2504e0259d3a793d6ca4e13cf19396841be9e07cc233a7408cca2764a15f",
   "vm_run_sha256": "43753bc83263c26a25f49e7ccd3c1da79dca7a6361442b3c61a1831bd2782db0"
  },
  "phase4_python_libs": {
@@ -649,22 +668,22 @@
   "finding": "R29-1 (docs/lab/results/20261206-zq3-r29/README.md): zq3-r29's run day found the two libraries changed by f3's package update of 2026-12-02",
   "now": "the same bytes as zq3-r29's attempt 4 and the zq3-r31 to zq3-r34 fills read (libpython3.12.so.1.0 6f980455, libintl.so.8.4.6 3217a619, the other five equal too)",
   "phase4_expected_libs": {
-   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/f3-p4-python-libs-20261214T160452Z.sha256",
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/f3-p4-python-libs-20261215T053244Z.sha256",
    "sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e"
   },
   "phase4_system_facts": {
-   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/f3-p4-system-20261214T160452Z.sha256",
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/f3-p4-system-20261215T053244Z.sha256",
    "sha256": "2c4dfbc4b1007ef0c0d4db14698f8a75006b715cd8123260e64aca51378f1123"
   },
-  "source": "this fill's own read-only readings at 20261214T160452Z",
+  "source": "this fill's own read-only readings at 20261215T053244Z",
   "system": "python3.12 a66eb370, the f3 kernel d5f20198, fdescfs.ko 847cd1f2, fusefs.ko b207adf6, the base tools and libraries and /usr/bin/ssh 6a9e5573 all equal zq3-r29's Phase 4 step 0 hashes and the zq3-r31 to zq3-r34 fills'"
  },
  "phase6_bar_bytes": 14763950080,
  "pod": {
   "fixture_sha256": "cde57d9b57d10987101c044a4cea3904f4a3a705f97f990f156ac44bc21992b7",
-  "refill": "runtime pins rewritten from the 20261214T160452Z facts, equal to zq3-r34's (podman 5.8.5-5.el9_9 since dnf #67); fixture_sha256 is 425/c25's pod_fixture.py cde57d9b (no --memory-swap, a missing memory.swap.max accepted with no swap); pod_fixture.py's check_nevra_pins and parse_request accept the template and refuse the malformed variants and the stale fixture pins 7c1e545f (zq3-r34) and 3de7d3b1",
+  "refill": "runtime pins rewritten from the 20261215T053244Z facts, equal to zq3-r34's (podman 5.8.5-5.el9_9 since dnf #67); fixture_sha256 is 425/c25's pod_fixture.py cde57d9b (no --memory-swap, a missing memory.swap.max accepted with no swap); pod_fixture.py's check_nevra_pins and parse_request accept the template and refuse the malformed variants and the stale fixture pins 7c1e545f (zq3-r34) and 3de7d3b1",
   "request_template_sha256": "1120842098e6376209d232cfd8df805af19c935533df0bc67a30cd2701067da0",
-  "rootfs_manifest_sha256": "Phase 3 fill (PM). Expected: zq3-r34's add5bdcc301ea44c200dc0f34c80fc30c449821d71a1aa8ac7873619e6119646 (also zq3-r30/r31/r33's; python3.9 f52d9acc, as now; dnf #79 touched kernel packages only), if no dnf transaction between the fill and the run replaces a file of the rootfs. The fill cannot compute it (that needs Rocky); another digest is explained against zq3-r34's entries before build",
+  "rootfs_manifest_sha256": "Phase 3 fill (PM). Expected: zq3-r34's add5bdcc301ea44c200dc0f34c80fc30c449821d71a1aa8ac7873619e6119646 (also zq3-r30/r31/r33's; python3.9 f52d9acc, as now; dnf #79 and #80 touched kernel packages only), if no dnf transaction between the fill and the run replaces a file of the rootfs. The fill cannot compute it (that needs Rocky); another digest is explained against zq3-r34's entries before build",
   "runtime_nevra": {
    "crun": "crun-1.29.1-1.el9.x86_64",
    "podman": "podman-6:5.8.5-5.el9_9.x86_64"
@@ -705,12 +724,12 @@
    "r34": "349e7ec8 (daemon b7b884b6)",
    "r35": "9d4d5af8 (daemon dd18f811)"
   },
-  "changed_facts": "Rocky bhyve PID 18064 -> 79643, lstart 2026-12-13 20:05:19Z -> 2026-12-14 06:56:27Z, boot ID 209010c8 -> fa5ae449, the UEFI vars, module ids fdescfs 27 -> 28 and fusefs 28 -> 29 (both still loaded), the upgrade stamp 2026-12-13 -> 2026-12-14 (no new transaction), authorized_keys mtime (hash unchanged), f3 memory readings, zq3-r34's leftover directories on f3 and Rocky (kept as evidence), f2 reachable again",
+  "changed_facts": "at the first r35 fill (2026-12-14 facts): Rocky bhyve PID 18064 -> 79643, lstart 2026-12-13 20:05:19Z -> 2026-12-14 06:56:27Z, boot ID 209010c8 -> fa5ae449, the UEFI vars, module ids fdescfs 27 -> 28 and fusefs 28 -> 29 (both still loaded), the upgrade stamp 2026-12-13 -> 2026-12-14 (no new transaction), authorized_keys mtime (hash unchanged), f3 memory readings, zq3-r34's leftover directories on f3 and Rocky (kept as evidence), f2 reachable again",
   "fixed_from_r34_review": "N1/N3 of the r34 fill review: session.sh's header comment is rewritten whole for r35 and the operator-key text says the copy is placed once the review passed (no GO); B1's runday-diff.py rules (bare stamp line expected, '(AM |PM )?' clock) are kept in the r35 port",
   "moved_against_r34_fill": {
    "argv/bhyve-argv.json": {
     "r34": "227f6da19ad4efd083c40f88442a81752b01e63f0a35651c3ae8a0a639cbaac6",
-    "r35": "d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22"
+    "r35": "0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75"
    },
    "bin/hfs-retained9p-operator": {
     "r34": "8d7b70bc7f8d601c2b2fad3009634f89df09bae01f10c3a95d69be6bc6e3c82d",
@@ -726,11 +745,11 @@
    },
    "bootstrap/bootstrap-plan.TEMPLATE.json": {
     "r34": "0e3871f0bc4cc6112e972e2d463b8060ad85d878c5bd34a0ba2e6e3f997f4686",
-    "r35": "8d25c70dd08bb0eaf52374fd405bf90cd6f881692a36124c43f1537d51ded7e3"
+    "r35": "2b5a924caa1386a9c95a095bf226922fe8cb300b2e569d8c81222d642845f255"
    },
    "bootstrap/bootstrap-plan.json": {
     "r34": "51ef86f80a25d228e08e969a0b427b8dca0fc3a5a8bd82cc86ba7a018796b87b",
-    "r35": "51af6d4ae3cf2b9186323269c35e5a33ca49f37f1682dab37bd1cf806a5c8cca"
+    "r35": "df5f8979ae03d0536113698458e8988a02394578dc4fd3174ae14da1254054a8"
    },
    "bundle/request-template.json": {
     "r34": "c17aa2415210edfa91a47f63b2e31e9a7dd68624efa0f92dc7c26d9348664e12",
@@ -758,7 +777,7 @@
    },
    "kernel/rocky-kernel-plan.json": {
     "r34": "be58519b0aab7141c3e28f8d9a89f676f014afe3f7b4c8cf87a99b336f6c4833",
-    "r35": "9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696"
+    "r35": "6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288"
    },
    "pod/pod-request.TEMPLATE.json": {
     "r34": "8ae4310876beeee44f9a8bfba8646b7a2ef22af1ae0cd5e2655844c723ad424b",
@@ -774,7 +793,7 @@
    },
    "session.sh": {
     "r34": "c0cbb4d7069fd844e28ce3dde74ac58d78e0ab9315aad0034cf7540295e14238",
-    "r35": "8fc9bf5c1539d9a666d8bfa96f2ad27f778a261c6beffec3e32da59b5a794126"
+    "r35": "2c725be15ff38cdf85671d89a1780efdd6f015841a7a7e66466fe783f11925d9"
    },
    "sh/guard-budget.py": {
     "r34": "7344c079890c09fb90be3fc69837d05efafb0a66c519e4f697429488dc2c78ca",
@@ -782,11 +801,11 @@
    },
    "sh/n1-gate.py": {
     "r34": "8e4ef4d90238525e18278a9edf7f9b07a1d5c3e34ab381f4b90837ac05555466",
-    "r35": "4249d994e24d96a45cda0df4fc2039b0d8a3d58ad63d2343303524b717a9268e"
+    "r35": "b313b8abc105cb2dd55b83a57fbdc1dccc7a4b152b221019211c70f8eb1ba6e7"
    },
    "sh/p0b-swap.py": {
     "r34": "d7a97c125ebf2d942d446359549bd102e6e870566a0b98561f9ba95c659a6109",
-    "r35": "4babf04b9b9765754da945371f8611803e5029d196f835fa2db6b66841f8332f"
+    "r35": "7054e2adf01804e06f924c8ad528d9649f71729f3bb08c72af48ab8fdf0e1aef"
    },
    "sh/p1-f3.sh": {
     "r34": "61cd9257a1ae4cf035525db7c25086e06d50b002abba8898f4455ddb17df12e2",
@@ -802,19 +821,19 @@
    },
    "sh/p5-estimate.py": {
     "r34": "341014895e53bc459c07337dfd1a44bcd8f672e356d93ef933aa7db006dd0a0b",
-    "r35": "1f900d667aed77df3981a7c193ca78f37eec75f5239028df625f420f3c1d7dd7"
+    "r35": "4dc39f3731a68a247c9f710e1f935834ceb0bccd107904fa547c8be5e5c2f129"
    },
    "sh/p5-recheck.py": {
     "r34": "bef5019aedf7dd3517a83c058dd1ccb6ac5936655cca2bfb89adeebbb7035c40",
-    "r35": "1dfb08ba32cb8bee37211feeb8cc8e41e1b3279f6fb5a33e4c3722c002d93378"
+    "r35": "dc5c09267653b46e400c0de7450d6dea2bb9248ee46b0a014597e2a1b2212fb3"
    },
    "stage/f3-stage.tar": {
     "r34": "33dda33948a5a5e51ecf2a2817faa8505864ac3251be7895774dbcf3ddc9e0ef",
-    "r35": "ac833b2434279ce7518bcb45991470960142dc2d6b81d9ffb41531fbb9664b48"
+    "r35": "9f3a84fd23038a30dcedca28ca448e117085547810e14089775e0adac290c90f"
    },
    "stage/rocky-stage.tar": {
     "r34": "a5a971cbccef6ff9bd224f598bced483daf5766242fbf0fb9277f5f1f8b81ed4",
-    "r35": "2e414ea67bacbdd669ffcb9f92d095972820911ece526416ec29fa022482d31d"
+    "r35": "8eaafe4ad90ee048987b2edddbabe1329e5b69f4cddb8bc31bd830959fde6a82"
    }
   },
   "moved_tools": {
@@ -847,9 +866,73 @@
   "unchanged": {
    "init-helper/homelabfs": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80"
   },
-  "unchanged_facts": "dnf #79, stock 741.34.1 = grub default = saved_entry, next_entry empty, pod runtime hashes and NEVRAs, python3.9 f52d9acc, authorized_keys 48ca9084 (two keys, 657 bytes), f3 boot 1796721150, f3 ssh 6a9e5573, the f3 Phase 4 system and library hashes, swap 0 used, iormesh clean, rocky.conf c101adf1, workstation ssh d4c70b09, observer_key.py b941600d (okpin)",
+  "unchanged_facts": "at the first r35 fill (2026-12-14 facts; refresh_20261215 supersedes the Rocky facts): dnf #79, stock 741.34.1 = grub default = saved_entry, next_entry empty, pod runtime hashes and NEVRAs, python3.9 f52d9acc, authorized_keys 48ca9084 (two keys, 657 bytes), f3 boot 1796721150, f3 ssh 6a9e5573, the f3 Phase 4 system and library hashes, swap 0 used, iormesh clean, rocky.conf c101adf1, workstation ssh d4c70b09, observer_key.py b941600d (okpin)",
   "why": "zq3-r34 (2026-12-14) passed and released T1; T2 sync ran and was correlated, but its release failed with a guest EAGAIN (R34-1, release-dispatching-uncertain), so T3 to T11 did not run and the high-water mark stayed T1-T4. Tasks 225 (R34-1 evidence; the cause is unproven and NOT fixed), 825 (PM-8), 925 (PM-7), 725 (PM-4), 625 (PM-5), 425/c25 (PM-2) and 025 (rehearsal) merged on main 5ecabfd8. 225 and 825 change the daemon, so r35 runs a new candidate (the r35 rebuild 9d4d5af8) from a new pin commit"
  },
+ "refresh_20261215": {
+  "facts": {
+   "new": "20261215T053244Z",
+   "old": "20261214T160452Z"
+  },
+  "moved": {
+   "argv/bhyve-argv.json": {
+    "new": "0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75",
+    "old": "d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22"
+   },
+   "bootstrap/bootstrap-plan.TEMPLATE.json": {
+    "new": "2b5a924caa1386a9c95a095bf226922fe8cb300b2e569d8c81222d642845f255",
+    "old": "8d25c70dd08bb0eaf52374fd405bf90cd6f881692a36124c43f1537d51ded7e3"
+   },
+   "bootstrap/bootstrap-plan.json": {
+    "new": "df5f8979ae03d0536113698458e8988a02394578dc4fd3174ae14da1254054a8",
+    "old": "51af6d4ae3cf2b9186323269c35e5a33ca49f37f1682dab37bd1cf806a5c8cca"
+   },
+   "kernel/rocky-kernel-plan.json": {
+    "new": "6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288",
+    "old": "9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696"
+   },
+   "session.sh": {
+    "new": "2c725be15ff38cdf85671d89a1780efdd6f015841a7a7e66466fe783f11925d9",
+    "old": "8fc9bf5c1539d9a666d8bfa96f2ad27f778a261c6beffec3e32da59b5a794126"
+   },
+   "sh/n1-gate.py": {
+    "new": "b313b8abc105cb2dd55b83a57fbdc1dccc7a4b152b221019211c70f8eb1ba6e7",
+    "old": "4249d994e24d96a45cda0df4fc2039b0d8a3d58ad63d2343303524b717a9268e"
+   },
+   "sh/p0b-swap.py": {
+    "new": "7054e2adf01804e06f924c8ad528d9649f71729f3bb08c72af48ab8fdf0e1aef",
+    "old": "4babf04b9b9765754da945371f8611803e5029d196f835fa2db6b66841f8332f"
+   },
+   "sh/p5-estimate.py": {
+    "new": "4dc39f3731a68a247c9f710e1f935834ceb0bccd107904fa547c8be5e5c2f129",
+    "old": "1f900d667aed77df3981a7c193ca78f37eec75f5239028df625f420f3c1d7dd7"
+   },
+   "sh/p5-recheck.py": {
+    "new": "dc5c09267653b46e400c0de7450d6dea2bb9248ee46b0a014597e2a1b2212fb3",
+    "old": "1dfb08ba32cb8bee37211feeb8cc8e41e1b3279f6fb5a33e4c3722c002d93378"
+   },
+   "stage/f3-stage.tar": {
+    "new": "9f3a84fd23038a30dcedca28ca448e117085547810e14089775e0adac290c90f",
+    "old": "ac833b2434279ce7518bcb45991470960142dc2d6b81d9ffb41531fbb9664b48"
+   },
+   "stage/rocky-stage.tar": {
+    "new": "8eaafe4ad90ee048987b2edddbabe1329e5b69f4cddb8bc31bd830959fde6a82",
+    "old": "2e414ea67bacbdd669ffcb9f92d095972820911ece526416ec29fa022482d31d"
+   }
+  },
+  "rebuilt_tarballs": "only the two stage tarballs, with the fill's own build-stage.sh after set-stage-pins.py moved exactly the argv record and kernel plan pins; a second tar run gave the same hashes",
+  "rocky": {
+   "boot_id": "fa5ae449-399b-45a0-b2d6-03bb62142444 -> fe834313-18da-4ed1-ae3f-f172e18b4fcc",
+   "dnf_newest": "#79 (2026-12-13 00:55) -> #80 (2026-12-15 00:55)",
+   "lstart_utc": "Mon Dec 14 06:56:27 2026 -> Tue Dec 15 05:30:56 2026",
+   "pid": "79643 -> 27",
+   "stock_kernel": "5.14.0-741.34.1.el9_9 -> 5.14.0-741.35.1.el9_9",
+   "uefi_vars": "6e780fd3 -> d37b2504"
+  },
+  "unchanged": "the candidate (package 9d4d5af8, daemon dd18f811, kernel feefd6ba, exporter 4be8a0b9), the bundle, every other template, the window pins, the signer and watcher, the other 20 helpers, the pin commit 1a3236fd; f3's boot, modules (ids 28/29), swap (0 used), ssh, Phase 4 system and library hashes; Rocky's python3.9, pod runtime, authorized_keys 48ca9084, rocky.conf c101adf1; the iormesh check (clean)",
+  "why": "the run-day comparison of 2026-12-15 05:29Z found dnf #80 (2026-12-15 00:55 EET, 18 packages, kernel packages only): 741.35.1 became the grub default while Rocky ran 741.34.1 (a kernel split). Under Paul's standing approval the orchestrator rebooted Rocky cleanly (`systemctl reboot` inside, 05:30:52Z); f3 did not reboot (its sshd, wg-quick, node_exporter, dserver and uptimed have new PIDs: a service restart, expected and noted)"
+ },
+ "refreshed_utc": "2026-12-15",
  "rehearsal_025": {
   "f1_ssh_sha256": "6a9e5573eda7dfaef1addf1b199872fe41af2027ef19430d4aa7e0a7919a369b",
   "legs": {
@@ -903,7 +986,7 @@
   "enrolment_and_restore": "observer_key.py enrol appends its one line to the LIVE file only if it has the pinned hash; remove deletes only that line (restored_pre_run proves the pre-run bytes), so the restore is the live two-key file; no sheet line or helper writes a copy, backup or pinned version of the key file",
   "expectations": "Phase 1 (p1-rocky reading), Phase 4 step 5 (enrol --expect-sha256), Phase 5x step 6 and Phase 12 expect the two-key hash",
   "facts": {
-   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/rocky-akeys-20261214T160452Z.txt",
+   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/facts/rocky-akeys-20261215T053244Z.txt",
    "sha256": "bbc58ef4e04fe41afb3e5790d38bfc0d6ed6daeaef2a8cebff54a381b1c7dcc9"
   },
   "file": "/root/.ssh/authorized_keys on Rocky",
@@ -919,27 +1002,27 @@
    "sha256": "48ca90841690aedffaaaceed6ecf8aabf3bc611264c944e8c10f1d4cb7d3a5f7"
   },
   "rocky_backups": "authorized_keys.bak-zen-20261206 (567 B) and authorized_keys.bak-zen2-20261206 (1129 B) are Paul's; the run never reads or touches them",
-  "source": "this fill's own read-only reading at 20261214T160452Z (sizes, hash and public fingerprints only)"
+  "source": "this fill's own read-only reading at 20261215T053244Z (sizes, hash and public fingerprints only)"
  },
  "rocky_kernel_plan": {
-  "default_rule": "install adds a non-default BLS entry (never --make-default); select sets only the one-shot next_entry; the Phase 8 boot consumes it; Phase 12 boots the stock default 741.34.1 and checks it; U2 removes the test kernel",
-  "files_vs_r34_plan": "equal (the kernel is reused byte for byte); only manifest_sha256 (the r35 package) and run_id differ (the stock default 741.34.1 is unchanged)",
+  "default_rule": "install adds a non-default BLS entry (never --make-default); select sets only the one-shot next_entry; the Phase 8 boot consumes it; Phase 12 boots the stock default 741.35.1 and checks it; U2 removes the test kernel",
+  "files_vs_r34_plan": "equal (the kernel is reused byte for byte); only manifest_sha256 (the r35 package), run_id and, since the 2026-12-15 refresh, stock_default_kernel (741.34.1 -> 741.35.1, dnf #80) differ",
   "kernel_build_id": "feefd6ba43170c214290cd563bbc877e7b45edf3",
   "manifest_sha256": "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
   "path": "/home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/kernel/rocky-kernel-plan.json",
-  "plan_sha256": "9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696",
+  "plan_sha256": "6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288",
   "release": "6.1.190-hfs-xz3",
   "script_sha256": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
   "stage": "/root/hfs-zq3-zq3-r35-kernel-stage",
   "state": "/root/hfs-zq3-zq3-r35-kernel-state",
-  "stock_default_kernel": "/boot/vmlinuz-5.14.0-741.34.1.el9_9.x86_64",
+  "stock_default_kernel": "/boot/vmlinuz-5.14.0-741.35.1.el9_9.x86_64",
   "superseded_negative": "plan for the r32 rebuild 349e7ec8 refused (rc 2): superseded xz3 candidate manifest; use the r35 rebuild (9d4d5af8)"
  },
  "run_day_refresh": {
   "always_different_on_a_later_day": "the upgrade stamp (the run day's local date; Phase 1 requires today's stamp)",
-  "if_dnf_newest_is_not_79": {
+  "if_dnf_newest_is_not_80": {
    "new_stock_kernel": "an N1 kernel split: stop; under Paul's standing approval of 2026-12-13 the orchestrator may reboot Rocky cleanly onto the new stock kernel, and then a new fill (kernel plan, argv record, session.sh) and its review",
-   "no_fact_change_otherwise": "refill sh/n1-gate.py's FACTS_TOP, then its hpin line in session.sh (make-session35.py), then session.sh's pin in the sheet's Phase 0 list and in this file (with the #79 texts here), then rerun fill-helper-pins.py check and requests, p10-dryrun.py and the gate tests: a reviewed update, no new candidate",
+   "no_fact_change_otherwise": "refill sh/n1-gate.py's FACTS_TOP, then its hpin line in session.sh (make-session35.py), then session.sh's pin in the sheet's Phase 0 list and in this file (with the #80 texts here), then rerun fill-helper-pins.py check and requests, p10-dryrun.py and the gate tests: a reviewed update, no new candidate",
    "podman_crun_conmon_or_seccomp_changed": "also pod/pod-request.TEMPLATE.json (derive-templates.py from fresh facts), then fill-helper-pins.py refresh (p10-requests.py pins that template), hpin, the 025 pod leg's POD_TEMPLATE_SHA256, this file",
    "python3.9_changed": "also the Phase 1, 3 and 4 expectations and observer.interpreter_sha256; the pod rootfs digest is then not zq3-r34's"
   },
@@ -952,7 +1035,7 @@
    "Phase 1: phase1 (dnf_unchanged), the python3.9 and pod runtime hashes, Rocky's PID, start time and kernel",
    "Phase 5: the N1 gate, the rechecks"
   ],
-  "why": "these facts are of 20261214T160452Z; Rocky's dnf-automatic runs every night at 22:55 UTC. A run on 2026-12-14 with Phase 5 by 21:25 UTC has no nightly run between the facts and the run; a later run day reads every fact again (the README's Run-day refresh: a quick comparison, then a small reviewed update if dnf #80 or later changed something)"
+  "why": "these facts are of 20261215T053244Z; Rocky's dnf-automatic runs every night at 22:55 UTC. A run on 2026-12-15 with Phase 5 by 21:25 UTC has no nightly run between the facts and the run; a later run day reads every fact again (the README's Run-day refresh: a quick comparison, then a small reviewed update if dnf #81 or later changed something)"
  },
  "run_id": "zq3-r35",
  "run_inputs": {
@@ -1091,12 +1174,12 @@
    "/var/tmp/hfs-validation-xz3/zq3-r35/bin/runtime-guard.py": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
    "/var/tmp/hfs-validation-xz3/zq3-r35/bin/runtime-volume-init.py": "7fad74a11499de5ecb69b2a43dffcb6ff3b4cbad4dba3b7990410671483eb554",
    "/var/tmp/hfs-validation-xz3/zq3-r35/observer/rocky-known_hosts": "d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5",
-   "/var/tmp/hfs-validation-xz3/zq3-r35/records/bhyve-argv.json": "d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22",
+   "/var/tmp/hfs-validation-xz3/zq3-r35/records/bhyve-argv.json": "0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75",
    "/var/tmp/hfs-validation-xz3/zq3-r35/records/volume-init.json": "2015cb807a7517b45a2d6dc34aad1ff0d71f6d1642191271fc4ac7471cdfbde7",
    "/var/tmp/hfs-validation-xz3/zq3-r35/runtime/runtime-config.json": "8395ba05765cf8e47030bf9f5f276d7ccd7522e8eeae3c9956920433ec40cf74"
   },
   "f3_tar_recipe": "tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=2026-12-14T00:00:00Z --format=gnu -C /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/f3 -cf /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/f3-stage.tar hfs-20261214-zq3r35-fdq hfs-validation-xz3/zq3-r35",
-  "f3_tar_sha256": "ac833b2434279ce7518bcb45991470960142dc2d6b81d9ffb41531fbb9664b48",
+  "f3_tar_sha256": "9f3a84fd23038a30dcedca28ca448e117085547810e14089775e0adac290c90f",
   "rocky": {
    "/root/hfs-zq3-zq3-r35-incoming/installed.py": "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8",
    "/root/hfs-zq3-zq3-r35-incoming/observer.py": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
@@ -1111,14 +1194,14 @@
    "/root/hfs-zq3-zq3-r35-kernel-stage/linux/modules/drivers/thermal/intel/x86_pkg_temp_thermal.ko": "d1d0208c1dc095639c6a43977abba2a1ee3cc43c6017409fd8024dd7264caea5",
    "/root/hfs-zq3-zq3-r35-kernel-stage/linux/modules/fs/efivarfs/efivarfs.ko": "92adf2bed920c1b44d50520a97e2966b70929a3570611f7d8a15ae024074cee0",
    "/root/hfs-zq3-zq3-r35-kernel-stage/linux/modules/net/core/failover.ko": "88babeea201107d2be9b3696bb24a2b92c3c46d1ac16636ad6e7126be8323e6f",
-   "/root/hfs-zq3-zq3-r35-kernel-stage/rocky-kernel-plan.json": "9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696",
+   "/root/hfs-zq3-zq3-r35-kernel-stage/rocky-kernel-plan.json": "6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288",
    "/root/hfs-zq3-zq3-r35-kernel-stage/rocky_kernel.py": "346ad100518a4b8b303b6897166ac8d4191af40675bef8fe4b6bd504362892c3",
    "/root/hfs-zq3-zq3-r35-pod/pod_fixture.py": "cde57d9b57d10987101c044a4cea3904f4a3a705f97f990f156ac44bc21992b7",
    "/root/hfs-zq3-zq3-r35-pod/pod_workload.py": "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0",
    "/root/hfs-zq3-zq3-r35-tools/guest-lock-probe.py": "5c594ab9052b5eea44a904bfade3507dd43cae879eed4f164d585964d355f42b"
   },
   "rocky_tar_recipe": "tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=2026-12-14T00:00:00Z --format=gnu -C /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/rocky -cf /home/paul/tmp/claude/hfs-xz3-20261214-r35/zq3-r35-fill/stage/rocky-stage.tar hfs-zq3-zq3-r35-incoming hfs-zq3-zq3-r35-kernel-stage hfs-zq3-zq3-r35-pod hfs-zq3-zq3-r35-tools",
-  "rocky_tar_sha256": "2e414ea67bacbdd669ffcb9f92d095972820911ece526416ec29fa022482d31d",
+  "rocky_tar_sha256": "8eaafe4ad90ee048987b2edddbabe1329e5b69f4cddb8bc31bd830959fde6a82",
   "verification": "both tarballs extracted locally: all 35 files matched; the f3 tarball holds only 0/0 entries (modes 0700/0500/0400) and no parent entry; a second tar run gave the same hashes; the extract was deleted (it held the runtime config)"
  },
  "t10_rule_925": {
