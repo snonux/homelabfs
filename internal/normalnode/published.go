@@ -44,6 +44,19 @@ func (p *PublishedLog) PublishedAt(serial uint64) (record.SelectedRef, bool) {
 	return ref, ok
 }
 
+// Newest returns the cut A published at the highest recorded serial.
+func (p *PublishedLog) Newest() (record.SelectedRef, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var newest record.SelectedRef
+	for serial, ref := range p.published {
+		if serial > newest.Slot.Serial {
+			newest = ref
+		}
+	}
+	return newest, newest.Slot.Serial != 0
+}
+
 // Published records the visible cut, then sends. A resend of the same
 // certificate is recorded once; a send error keeps the record, since the
 // Machine resends the exact message.

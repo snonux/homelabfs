@@ -1,0 +1,77 @@
+package normalnode
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// AttachRoles attaches this lifetime's role state (RoleConfig) before any
+// authority is installed. It becomes A's read source, the session coverage
+// (in place of test-provided Dependencies) and the origin built on READY.
+// Owner default (standing rule): role state and test coverage or a separate
+// read source are exclusive, and role state is attached once.
+func (r *Replication) AttachRoles(c RoleConfig) error {
+	if err := c.check(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.closed || r.roles != nil || r.source != nil || r.deps != nil:
+		return fmt.Errorf("normalnode: role state closed, attached twice or with other coverage or reads")
+	case r.authority != nil:
+		return fmt.Errorf("normalnode: attach role state before the authority is installed")
+	}
+	r.roles = &roleState{cfg: c, local: r.local}
+	r.source = r.roles
+	return nil
+}
+
+// coverageLocked is this side's manifest content for a session with peer:
+// from role state when attached, else from Dependencies.
+func (r *Replication) coverageLocked(peer record.Launch) (Coverage, error) {
+	if r.roles != nil {
+		return r.roles.coverage(r.hash, r.local == r.authority.Sequencer)
+	}
+	if r.deps == nil {
+		return Coverage{}, fmt.Errorf("%w: no role state attached", ErrNotReady)
+	}
+	return r.deps.Coverage(peer)
+}
+
+// coverage derives a session manifest from real role state: on A the newest
+// cut A published (selected and visible) from its PUBLISHED history, and on
+// every node the grants its origin staged that are not yet selected. A
+// that has no closure for the installed authority cannot build a manifest.
+// Retained acceptances and missing dependencies wait for the reconciliation
+// work (RC/W); none is reported, so nothing is claimed that is not held.
+func (s *roleState) coverage(hash record.Hash, sequencer bool) (Coverage, error) {
+	var c Coverage
+	if sequencer {
+		cl, err := s.closureFor(hash)
+		if err != nil {
+			return Coverage{}, err
+		}
+		if cut, ok := cl.published.Newest(); ok {
+			c.Selected, c.Visible = &cut, &cut
+		}
+	}
+	if o, err := s.originFor(hash); err == nil {
+		c.Unresolved = sortRefs(o.Unresolved())
+	}
+	return c, nil
+}
+
+// sortRefs orders refs canonically (stream, sequence, then the rest).
+func sortRefs(refs []record.NormalRef) []record.NormalRef {
+	out := slices.Clone(refs)
+	slices.SortFunc(out, func(x, y record.NormalRef) int {
+		return cmp.Or(bytes.Compare(x.Stream.Origin[:], y.Stream.Origin[:]), bytes.Compare(x.Stream.Journal[:], y.Stream.Journal[:]),
+			cmp.Compare(x.Sequence, y.Sequence), bytes.Compare(x.SHA256[:], y.SHA256[:]))
+	})
+	return slices.Compact(out)
+}

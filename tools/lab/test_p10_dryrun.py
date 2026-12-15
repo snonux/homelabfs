@@ -46,8 +46,24 @@ TEMPLATES = {"0dde5150c200f6381747f5794a5b7cf03e54b4b0d914ba02e95cca8591d02135":
              "636b71963a50451ca627e4571218eba3ce4aa52b1ccfc84b0279bf3de66bff8a":
              "pod/pod-request.TEMPLATE.json"}
 SECONDS = 300
-# The r34 sheet's post-T4 lines: Phase 10 blocks 7 to 12 (block 13 is text).
-R34_LINES = 40
+# The r34 sheet's post-T4 lines: Phase 10 blocks 7 to 12 (block 13 is text),
+# plus the guest block capture next_fill_k04 adds.
+R34_LINES = 41
+# w25: a T11 record holds only with the guest block capture taken after the
+# after-loss step. The r34 sheet predates it, so each test's copy gets the
+# capture line and the k04 flag the next fill must carry.
+R34_K04 = "--after-sha256 $(sha $E/k04-after.json) --record $E/t11.json"
+GUEST_BLOCKS = ("rocky 'dmesg | grep -E \"hfs.*blocked|view control worker stopped|timed out behind a recall\" "
+                "|| echo no-hfs-block' | tee $E/t11-guest-blocks.txt\n")
+
+
+def next_fill_k04(text):
+    """The r34 sheet with w25's guest block capture before its k04 line."""
+    head, k04, tail = text.partition("python3 -I -B $CR k04 ")
+    assert k04 and text.count(R34_K04) == 1
+    tail = tail.replace(R34_K04, "--after-sha256 $(sha $E/k04-after.json) --guest-blocks $E/t11-guest-blocks.txt "
+                        "--guest-blocks-sha256 $(sha $E/t11-guest-blocks.txt) --record $E/t11.json")
+    return head + GUEST_BLOCKS + k04 + tail
 
 
 def tree_digest(root):
@@ -81,7 +97,7 @@ class DryRun(unittest.TestCase):
             (d / name).write_text((R30 / name).read_text().replace("zq3-r30", RUN))
             helper = helper.replace(old, hashlib.sha256((d / name).read_bytes()).hexdigest())
         (d / "sh" / "p10-requests.py").write_text(helper)
-        shutil.copy2(SHEET, d / "run-sheet.md")
+        (d / "run-sheet.md").write_text(next_fill_k04(SHEET.read_text()))
         shutil.copytree(HERE, d / "snapshot" / "tools" / "lab", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(REPO / "docs" / "lab", d / "snapshot" / "docs" / "lab",
                         ignore=shutil.ignore_patterns("results"))
@@ -248,6 +264,12 @@ class BrokenFill(DryRun):
         self.edit("run-sheet.md", "--run-id zq3-r34 --path $R/runtime/mnt --label after",
                   "--run-id zq3-r34 --path /var/tmp/hfs-validation-xz3/zq3-r33/runtime/mnt --label after")
         self.assert_findings("t11.json: k04_refusal_observed is not True")
+
+    def test_a_k04_line_without_the_guest_block_capture_is_found(self):
+        # w25: the r34-shaped k04 line leaves the T11 probe unproven.
+        self.edit("run-sheet.md", "--guest-blocks $E/t11-guest-blocks.txt "
+                  "--guest-blocks-sha256 $(sha $E/t11-guest-blocks.txt) ", "")
+        self.assert_findings("sheet: no k04 guest block capture in", "t11.json: k04_refusal_observed is not True")
 
 
 class SheetLines(DryRun):

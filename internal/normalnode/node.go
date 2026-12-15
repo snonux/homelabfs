@@ -89,6 +89,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 // installs the authority from the local installer file when one exists.
 func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error {
 	if !c.Enabled {
+		if c.Roles != nil {
+			return fmt.Errorf("replication role state without the all-origin wiring enabled")
+		}
 		return nil
 	}
 	id := n.lifetime.Identity()
@@ -101,10 +104,8 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 	if c.AuthorityFile == "" {
 		return fmt.Errorf("replication enabled without an authority file")
 	}
-	if c.Reads != nil {
-		if err := r.AttachReads(c.Reads); err != nil {
-			return err
-		}
+	if err := attachConfigured(r, c); err != nil {
+		return err
 	}
 	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
 	switch {
@@ -116,6 +117,19 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 		return fmt.Errorf("installed authority names another cluster")
 	}
 	return r.Install(authority)
+}
+
+// attachConfigured attaches the configured role state or read source.
+func attachConfigured(r *Replication, c ReplicationConfig) error {
+	switch {
+	case c.Roles != nil && (c.Dependencies != nil || c.Reads != nil):
+		return fmt.Errorf("replication role state replaces dependencies and reads")
+	case c.Roles != nil:
+		return r.AttachRoles(*c.Roles)
+	case c.Reads != nil:
+		return r.AttachReads(c.Reads)
+	}
+	return nil
 }
 
 // Replication returns the replication wiring, or nil when it is off.

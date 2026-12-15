@@ -27,7 +27,9 @@ POD_REQUIRED = ('MULTIUSER', 'NAMESPACES', 'UTS_NS', 'IPC_NS', 'PID_NS', 'NET_NS
                 'CGROUPS', 'CGROUP_PIDS', 'MEMCG', 'PROC_FS', 'SYSFS', 'TMPFS',
                 'TMPFS_XATTR', 'UNIX98_PTYS', 'SECCOMP', 'SECCOMP_FILTER',
                 'SECURITY', 'SECURITY_NETWORK', 'SECURITYFS', 'SECURITY_SELINUX',
-                'AUDIT', 'AUDITSYSCALL', 'FILE_LOCKING')
+                'AUDIT', 'AUDITSYSCALL', 'FILE_LOCKING',
+                # a25: crun's cgroup v2 device rules are a cgroup eBPF program.
+                'BPF_SYSCALL', 'CGROUP_BPF')
 # Jiffies must follow the clocksource (1y4, zq3-r30 R30-3): with a one-shot
 # tick (TICK_ONESHOT, selected by NO_HZ_IDLE and by HIGH_RES_TIMERS) the tick
 # calls tick_do_update_jiffies64, which adds every jiffy the clock says has

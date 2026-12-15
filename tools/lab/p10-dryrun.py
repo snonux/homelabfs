@@ -42,7 +42,9 @@ at fill time and in Phase 0, on a scratch copy of the fill, with no host.
          refusal T8 expects (`rc=10`, saved verdict and check file); T7's
          request pass holds; ARM is ARMED and `pgrant t9-armed` holds; the
          lost-reply record classifies the MKDIR drop; RESTART is FENCED; the
-         receipt and the three snapshots give a k04 record that holds; the
+         receipt, the three snapshots and the guest block capture
+         (`--guest-blocks`, w25: without it the T11 probe is unproven) give
+         a k04 record that holds; the
          required line groups are all present; the sheet uses one order's
          gates (T7 and T6, or T7early and T6late); and every post-T4
          `gbudget` step on a journal launched NEAR_END seconds ago STOPs and
@@ -125,6 +127,7 @@ REQUIRED = [("gbudget " + step, r"^gbudget %s(late|early)? \|" % step) for step 
     ("k04 snapshot before", r"host_snapshot\.py .*--label before"),
     ("k04 snapshot after", r"host_snapshot\.py .*--label after"),
     ("k04 record", r"\$CR k04 "),
+    ("k04 guest block capture", r"\$CR k04 .*--guest-blocks "),
 ] + [("lifecycle " + step, r"--step %s\b" % step)
      for step in ("lost-reply-call", "lost-reply-reread", "quiesce", "after-loss")]
 

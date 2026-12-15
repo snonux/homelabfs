@@ -23,6 +23,8 @@ acceptance.
   (T11's three EACCES refusals may have been the blocked guest's own
   local refusals, so whether its probe reached the host is unproven
   until w25 re-checks r36's evidence).
+  **Correction (2026-12-15, w25):** r36's T11 was vacuous, so the mark is
+  now T1-T4, T6, T8-T10 (see the [r36 correction](../20261215-zq3-r36/README.md)).
 - **This run:** Phases 0-9 passed. Rocky stopped cleanly, READY came
   about 32 s after the launch in live mode, both signatures came from the
   watcher, `usable` passed (L = 2) and Phase 9 passed. Then **T1

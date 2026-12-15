@@ -900,11 +900,35 @@ earlier pin, r34's `7c1e545f…` included) to the 425 digest in that fill's
 lab host, not needed for the change to be correct (both branches are tested):
 `grep -E '^(# )?CONFIG_(SWAP|BPF_SYSCALL|CGROUP_BPF)[ =]' <candidate package>/linux/config`
 on the workstation, or `test -e /proc/swaps` on Rocky booted into the test
-kernel. Still open, not covered by this change: whether crun and systemd
-accept the missing `CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF` (cgroup v2
-device rules use eBPF). If they do not, T7 fails at `podman run` with
-crun/systemd's error in `w0.stderr`, and the fix is a kernel change (a new
-candidate), not a fixture change.
+kernel. The open point this left, the missing
+`CONFIG_BPF_SYSCALL`/`CONFIG_CGROUP_BPF`, is the kernel change a25 made
+(next section). `CONFIG_SWAP` stays off after a25: turning it on would move
+T7 to the swap branch above, which this kernel has never exercised.
+
+#### T7 cgroup v2 device rules need cgroup BPF (a25, zq3-r37 review D2)
+
+Every candidate up to r37 (`allnoconfig` + `kernel.config` +
+`olddefconfig`) has no `CONFIG_BPF_SYSCALL`, no `CONFIG_CGROUP_BPF` and no
+`CONFIG_CGROUP_DEVICE`. On cgroup v2 crun applies the container's device
+rules by loading a `BPF_PROG_TYPE_CGROUP_DEVICE` program with `bpf()` and
+attaching it to the container cgroup, so on those kernels T7 is expected to
+fail at w0's start (`t7_pass` false, "w0 exited before ready", crun's error
+in `w0.stderr`); the r37 fill review recorded that as D2.
+
+a25 adds `CONFIG_BPF_SYSCALL=y`, `CONFIG_CGROUP_BPF=y` and
+`CONFIG_CGROUP_DEVICE=y` (the v1 controller still exists in 6.1; set as in
+Rocky's stock kernel) to `kernel.config`, nothing else; the fragment's
+SHA-256 moves from `ae1cd44e…` to `b4f3a5a0…`. `kernel.POD_REQUIRED` now
+lists `BPF_SYSCALL` and `CGROUP_BPF`, so `abi.py` and `admit.py` refuse the
+r35-r37 candidate. What olddefconfig adds is in the
+[artifacts README](../../tools/integration/artifacts/README.md): the orchestrator's local `make olddefconfig` on the pinned 6.1.190 tree (tarball sha256 `4f3c00db…`) gave exactly these nine options: the three set here plus `BPF_EVENTS`, `BPF_UNPRIV_DEFAULT_OFF`, `NET_SOCK_MSG`, `PAGE_POOL`, `SOCK_CGROUP_DATA` and `TASKS_TRACE_RCU`; no JIT, no `BPF_LSM`.
+
+**Before the next zq3 run:** a new candidate (a local kernel rebuild, then a
+new fill). Task z25 changes the guest patches in parallel; build one
+candidate that carries both. Until then, a fill on the old candidate keeps
+D2's expectation for T7. Not covered: whether systemd's own device BPF
+for the scope and SELinux's `bpf` checks for `container_runtime_t` pass on
+the booted kernel; only the run shows that. `kernel.py` changed too, so the package's recorded `recipe_sha256` moves with `config_sha256`.
 
 #### T7 `podman run` argv and the staged `/etc/mtab` (h25, R35-1)
 
@@ -1413,7 +1437,7 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T7 | ordinary pod namespace profile: separate mount/PID/net/UTS/IPC namespaces in `init_user_ns`, numeric IDs/full groups, SELinux enforcing, two workloads bind-sharing `m0` | under A8, after T6 (or right after T4 in the [T7-early order](#r36-1-t25-the-charges-checked-against-zq3-r36-and-the-t7-early-order), t25): `pod_fixture.py run --request ABS` (rootfs built earlier with `build`, see G9); pass = `t7_pass: true`, which also removes the two exited containers and the pod payload normally; any failure or `uncertain` preserves both. The SELinux access of `container_t` to the 9p label is only known now: a denial is a T7 failure, never relabelled or disabled |
 | T9 | v24 lost reply | OBSERVE; `correlate.py command --operation arm-lost-reply` prints the ARM argv (m0's session, current cut/epoch); root runs it; `lifecycle --step lost-reply-call` (one mkdir in m0); OBSERVE; `lifecycle --step lost-reply-reread` (m1 then m0, no second mkdir); `correlate.py lost-reply` records the exposure (UNCERTAIN expected), source effect since arming and a classification decided by the unarmed m1 (expected: `dropped-before-mutation` with m0 blocked; with a d44-rebuilt runtime and `--lost-intent MKDIR`: `dropped-reply-effect-committed-and-visible`, see below). Expected errnos (R36-2, u25): the CALL's mkdir fails `EPROTO` (71); m0's re-read then fails `EACCES` (13) or `EHOSTDOWN` (112), and either sets `armed_domain_blocked`; any other errno is listed in the record's `errno_findings` and is a finding, never a pass |
 | T10 | daemon restart via u24 | `lifecycle --step quiesce` (syncfs, guest `drop_caches` 3 twice: view leases released, lookups FORGET; no VIEW_ACQUIRE refresh; on the blocked m0 the open and FORGETs fail), OBSERVE taken after the quiesce result, then `correlate.py command --operation restart` (refuses unless that OBSERVE is later than every bound one and shows view-controller `Leases`/`Reservations` 0, no `Recall`, `Matches`; then recorded as unrun) and root runs the printed `--operation restart`; RESTARTED or FENCED are both recorded (FENCED, fencing then runtime exit, is Paul's accepted behavior and the expected outcome after T9); **last step that needs the live runtime** |
-| T11 | remount / VM restart need, K04 host side | after the runtime exited (FENCED T10), with m1 still mounted: root takes `host_snapshot.py --label before` of the runtime's FUSE mount point on f3, `lifecycle --step after-loss` (lstat, list, exclusive create in **m1**, never retried), `host_snapshot.py --label after`; `correlate.py k04` (with the Phase 7 `baseline` snapshot of the empty mount point, required) records whether guest I/O failed and nothing reached a raw directory. **Limitation:** m0 cannot be probed (T9 blocked its session, so its refusals are local); if m1 also shows the guest's own `EHOSTDOWN` (T9 re-read, T10 quiesce or the first after-loss attempt) the record flags the probe as vacuous and K04 is not observed. If T10 is RESTARTED, the runtime keeps serving, no supported stop exists here and T11 is unrun. Replacement FUSE/exporter and guest RESUME are blocked by design, so the recorded answer is "VM restart required", with the refusals as evidence |
+| T11 | remount / VM restart need, K04 host side | after the runtime exited (FENCED T10), with m1 still mounted: root takes `host_snapshot.py --label before` of the runtime's FUSE mount point on f3, `lifecycle --step after-loss` (lstat, list, exclusive create in **m1**, never retried), `host_snapshot.py --label after`, then the guest block capture (`dmesg \| grep -E "hfs.*blocked\|view control worker stopped\|timed out behind a recall" \|\| echo no-hfs-block` to `$E/t11-guest-blocks.txt`, w25); `correlate.py k04` (with the Phase 7 `baseline` snapshot of the empty mount point, required, and `--guest-blocks` with that capture) records whether guest I/O failed and nothing reached a raw directory. **Limitation:** m0 cannot be probed (T9 blocked its session, so its refusals are local). A blocked session refuses locally with `EACCES` (userspace captures: lstat, listdir, open) or `EHOSTDOWN`, the same errnos a host refusal maps to, so the errno never decides (w25, fail closed): the probe is `vacuous` if the capture has an m1 block line or m1 showed `EACCES`/`EHOSTDOWN` in the T9 re-read or T10 quiesce, `unproven` without a capture, and only `valid` (capture without an m1 block line) lets K04 count as observed. zq3-r36 shows the catch: m1 blocked on its VIEW_WAIT (`-112`, exporter ERROR 5) about 1 s after the FENCED RESTART, 9 s before the after-loss probe, so its three `EACCES` were local and T11 was vacuous; a FENCED T10 may always do this, and then T11 is recorded vacuous, never a pass. If T10 is RESTARTED, the runtime keeps serving, no supported stop exists here and T11 is unrun. Replacement FUSE/exporter and guest RESUME are blocked by design, so the recorded answer is "VM restart required", with the refusals as evidence |
 | T8 | K04 guest side: no writes to an empty fallback | **runs last, after T11** (orchestrator decision: T9 before T8; T11 needs m1 mounted): normal `umount m1`; a probe naming `m1` must refuse at admission ("exact mountpoint not present once") before any open; the empty directory stays empty. Needs no live runtime; if the unmount refuses or hangs after host loss, T8 is unrun and Phase 11 handles the mount |
 
 Execution order: **T1-T7, T9, T10, T11, T8** (table order; T5 is skipped while it is deferred, q64).
@@ -1800,6 +1824,25 @@ candidate package and every guest or f3 pin are unchanged. The sheet's T9
 expectation must read: mkdir `EPROTO`, m0 re-read `EACCES` or `EHOSTDOWN`,
 `armed_domain_blocked` true, `errno_findings` empty; a non-empty
 `errno_findings` is recorded as a finding, never waived.
+
+**What the next fill must do (w25, T11 validity).** w25 changed only
+`tools/lab/retained9p/correlate.py` (`k04` takes the optional pinned
+`--guest-blocks`/`--guest-blocks-sha256` capture; the record's `probe` gains
+`session`, `block_lines`, `blocked_errno_attempts` and `validity`, and
+`probe_reached_host` is null when unproven) and `tools/lab/p10-dryrun.py`
+(it requires the flag on the k04 line). The fill re-pins both, adds the
+guest block capture line after `host_snapshot.py --label after` (`rocky
+'dmesg | grep -E "hfs.*blocked|view control worker stopped|timed out behind
+a recall" || echo no-hfs-block' | tee $E/t11-guest-blocks.txt`) and passes it
+to `$CR k04` as `--guest-blocks $E/t11-guest-blocks.txt --guest-blocks-sha256
+$(sha $E/t11-guest-blocks.txt)`. The sheet's T11 expectation must read:
+`validity` `valid` and `k04_refusal_observed` true count as K04 observed;
+`vacuous` (an m1 block line, as in zq3-r36) or `unproven` is recorded as T11
+not observed, never a pass. `guest.py` is unchanged: its comments still say
+the blocked m0 refuses with `EHOSTDOWN` and that the first after-loss attempt
+reaches the host; both are stale (a blocked session refuses captures with
+`EACCES`, and m1 can be blocked before the first attempt). Fix them the next
+time `guest.py`'s pin moves anyway.
 
 **T10 precondition after T9's block (task 925, r35 pre-mortem PM-7).**
 T10 issues RESTART only when the post-quiesce OBSERVE shows view-controller
@@ -2224,7 +2267,9 @@ reviewed and pinned, and this plan is re-filled:
 - G11 **Implemented (u34)**: `guest.py` step `after-loss`, read-only
   [`host_snapshot.py`](../../tools/lab/retained9p/host_snapshot.py) on f3
   (pinned python3.12, root) and `correlate.py k04`, probing m1 (T9 blocks m0)
-  and flagging a probe the guest refused locally as vacuous. Needs the
+  and flagging a probe the guest refused locally as vacuous (w25: only a
+  guest block capture without an m1 block line makes it valid; no capture
+  leaves it unproven). Needs the
   runtime's FUSE mount point path from the G2 config at fill time.
 - G12 *Prepared (v34)*: rebuilt, reproducible `controlledruntime.test`
   `0d59d871…` and `fdescfs-namespace` `5fc9aff8…` from `e3440e6`, r32

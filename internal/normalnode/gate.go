@@ -39,11 +39,15 @@ func (g *GatedReads) Serve(ctx context.Context, request record.NormalControl) (r
 // Admit returns nil only when this node is READY and header names a READY
 // session bound to its sender, addressed to this launch.
 func (r *Replication) Admit(header record.ControlHeader) error {
-	if err := r.Ready(); err != nil {
-		return err
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.admitLocked(header)
+}
+
+func (r *Replication) admitLocked(header record.ControlHeader) error {
+	if err := r.readyLocked(); err != nil {
+		return err
+	}
 	s, ok := r.sessions[header.Session]
 	if r.authority == nil || !ok || !s.ready || s.peer != header.Sender || header.Receiver != r.local || header.Authority != r.hash || header.Closure != r.authority.Closure {
 		return fmt.Errorf("%w: session not READY", ErrNotReady)

@@ -118,6 +118,34 @@ class KernelConfigTests(unittest.TestCase):
         self.assertEqual(values.get('CONFIG_HZ_PERIODIC'), 'n')
         self.assertNotEqual(values.get('CONFIG_NO_HZ_FULL'), 'y')
 
+    def test_fragment_enables_cgroup_v2_device_control(self):
+        # a25 (zq3-r37 review D2): T7's rootful crun pod on cgroup v2 applies
+        # device rules through a BPF_PROG_TYPE_CGROUP_DEVICE program. The
+        # fragment must enable bpf() and cgroup BPF, keep the v1 device
+        # controller as Rocky's stock kernel does, and still leave swap off
+        # (pod_fixture.py's swapless branch, r35 PM-2 / 425).
+        values = kernel.config_values(kernel.HERE / 'kernel.config')
+        for symbol in ('BPF_SYSCALL', 'CGROUP_BPF', 'CGROUP_DEVICE'):
+            self.assertEqual(values.get('CONFIG_' + symbol), 'y', symbol)
+        self.assertNotIn('CONFIG_SWAP', values)
+        self.assertNotEqual(values.get('CONFIG_BPF_JIT'), 'y')
+
+    def test_resolved_config_must_have_cgroup_bpf(self):
+        # The resolved .config: every candidate up to r37 lacks both symbols
+        # and must no longer pass abi.py or admit.py.
+        for symbol in ('BPF_SYSCALL', 'CGROUP_BPF'):
+            self.assertIn(symbol, kernel.POD_REQUIRED)
+        self.assertNotIn('SWAP', kernel.REQUIRED)
+        for symbol in ('BPF_SYSCALL', 'CGROUP_BPF'):
+            with self.subTest(symbol=symbol):
+                saved = self.values.pop('CONFIG_' + symbol)
+                self.write()
+                with self.assertRaisesRegex(ValueError, 'required full-kernel configuration: ' + symbol):
+                    kernel.assert_config(self.path, self.key)
+                self.values['CONFIG_' + symbol] = saved
+        self.write()
+        kernel.assert_config(self.path, self.key)
+
     def test_resolved_config_must_keep_clock_driven_jiffies(self):
         # The resolved .config, not the fragment: a periodic, low-resolution
         # kernel (every candidate up to zq3-r30) is refused, as is one without

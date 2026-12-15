@@ -1,0 +1,227 @@
+package normalnode
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
+	"git.buetow.org/homelabfs/internal/replication/origin"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// Inbound replication messages (task x25). The carrier delivers each one
+// with the header of the authenticated session it arrived on; nothing is
+// handled before the node is READY and that session is READY from its bound
+// sender (Admit), so nothing reaches the Machine or the origin before
+// authority and READY.
+
+// Planning is the decoded planning input of one REQUEST. Mapping the request
+// document to a command is the open gap G-09, so the caller supplies it.
+type Planning struct {
+	Command    fsapi.Command
+	Cred       fsapi.Cred
+	Allocation fsapi.ObjectID
+}
+
+// Request is REQUEST O -> A: A's Machine queues it and dispatches under the
+// stream lock. It returns the Machine's last event.
+func (r *Replication) Request(ctx context.Context, c record.NormalControl, p Planning) (sequencer.Event, error) {
+	q, ok := c.Payload.(record.Request)
+	if !ok {
+		return sequencer.Event{}, fmt.Errorf("normalnode: not a REQUEST: %w", fsapi.Invalid)
+	}
+	cl, err := r.admitClosure(c.Header)
+	if err != nil {
+		return sequencer.Event{}, err
+	}
+	var e sequencer.Event
+	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
+		if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: c.Header.Sender, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
+			return err
+		}
+		e, err = cl.pump(ctx)
+		return err
+	})
+	return e, err
+}
+
+// Data is one creator frame on a READY session: A's grant, selection
+// certificate or M's acceptance go to this node's origin; an origin's
+// fragment, choice or result go to A's closure. Anything else is refused.
+func (r *Replication) Data(ctx context.Context, header record.ControlHeader, frame []byte) error {
+	ref, err := record.NormalReference(frame)
+	if err != nil {
+		return err
+	}
+	switch ref.Kind {
+	case record.NormalGrantKind, record.NormalAcceptanceKind, record.NormalSelectionKind:
+		o, err := r.admitOrigin(header)
+		if err != nil {
+			return err
+		}
+		return toOrigin(ctx, o, ref.Kind, frame)
+	case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
+		cl, err := r.admitClosure(header)
+		if err != nil {
+			return err
+		}
+		return cl.data(ctx, header.Sender, ref, frame)
+	}
+	return fmt.Errorf("normalnode: DATA kind %d is not routed: %w", ref.Kind, fsapi.Unsupported)
+}
+
+func toOrigin(ctx context.Context, o *origin.Origin, kind uint16, frame []byte) error {
+	switch kind {
+	case record.NormalGrantKind:
+		return o.HandleGrant(ctx, frame)
+	case record.NormalAcceptanceKind:
+		return o.HandleAcceptance(ctx, frame)
+	}
+	return o.HandleSelection(ctx, frame)
+}
+
+// Control is one control body on a READY session: DURABLE goes to A's
+// closure, PUBLISHED to this node's origin. REQUEST takes Request; every
+// other body (CANCEL, barriers) is not routed yet and is refused.
+func (r *Replication) Control(ctx context.Context, c record.NormalControl) error {
+	switch body := c.Payload.(type) {
+	case record.Durable:
+		cl, err := r.admitClosure(c.Header)
+		if err != nil {
+			return err
+		}
+		return cl.durable(ctx, c.Header.Sender, body)
+	case record.Published:
+		o, err := r.admitOrigin(c.Header)
+		if err != nil {
+			return err
+		}
+		return o.HandlePublished(ctx, c)
+	}
+	return fmt.Errorf("normalnode: control %T is not routed: %w", c.Payload, fsapi.Unsupported)
+}
+
+// Origin returns this node's origin for the installed authority; it exists
+// once the node's first session with its memory recipient is READY.
+func (r *Replication) Origin() (*origin.Origin, error) {
+	r.mu.Lock()
+	hash, s := r.hash, r.roles
+	installed := r.authority != nil
+	r.mu.Unlock()
+	if s == nil || !installed {
+		return nil, fmt.Errorf("%w: no origin role", ErrNotReady)
+	}
+	return s.originFor(hash)
+}
+
+// admitClosure admits header and returns A's closure for the installed
+// authority; a node other than A has none.
+func (r *Replication) admitClosure(header record.ControlHeader) (*closure, error) {
+	hash, s, err := r.admitRoles(header)
+	if err != nil {
+		return nil, err
+	}
+	return s.closureFor(hash)
+}
+
+func (r *Replication) admitOrigin(header record.ControlHeader) (*origin.Origin, error) {
+	hash, s, err := r.admitRoles(header)
+	if err != nil {
+		return nil, err
+	}
+	return s.originFor(hash)
+}
+
+func (r *Replication) admitRoles(header record.ControlHeader) (record.Hash, *roleState, error) {
+	r.mu.Lock() // the admitted session and the hash are read together
+	defer r.mu.Unlock()
+	if err := r.admitLocked(header); err != nil {
+		return record.Hash{}, nil, err
+	}
+	if r.roles == nil {
+		return record.Hash{}, nil, fmt.Errorf("%w: no role state attached", ErrNotReady)
+	}
+	return r.hash, r.roles, nil
+}
+
+// data retains an origin frame at A; a fragment is prepared at once and its
+// PREPARED_ACCEPT is installed on A's stream and sent back to O.
+func (c *closure) data(ctx context.Context, from record.Launch, ref record.NormalRef, frame []byte) error {
+	if ref.Stream.Origin != from.Node || ref.Creator != from {
+		return fmt.Errorf("normalnode: origin frame from another sender: %w", fsapi.Permission)
+	}
+	if err := c.frames.Retain(ref, frame); err != nil {
+		return err
+	}
+	if ref.Kind != record.NormalFragmentKind {
+		return nil
+	}
+	return c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil)
+}
+
+// accept runs one memory-recipient step and the Machine step that follows it
+// inside one Sequence call: the acceptance is installed on A's stream and
+// retained, the Machine is fed and pumped. The acceptance is sent after.
+func (c *closure) accept(ctx context.Context, to record.Launch, step func() (memory.Acceptance, error), next func(context.Context, record.NormalRef) error) error {
+	var a memory.Acceptance
+	err := c.serial.Sequence(ctx, func(ctx context.Context) error {
+		var err error
+		if a, err = step(); err != nil {
+			return err
+		}
+		if err := c.serial.Ledger().Install(ctx, a.Ref, a.Frame); err != nil {
+			return err
+		}
+		if err := c.frames.Retain(a.Ref, a.Frame); err != nil || next == nil {
+			return err
+		}
+		if err := next(ctx, a.Ref); err != nil {
+			return err
+		}
+		_, err = c.pump(ctx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return c.carrier.Data(ctx, to, slices.Clone(a.Frame))
+}
+
+// durable is O's DURABLE assertion at A for a frame A already retains: a
+// choice yields COMMIT_ACCEPT and feeds the Machine's Choose, a result
+// RESULT_ACCEPT and Protect, which publishes.
+func (c *closure) durable(ctx context.Context, from record.Launch, d record.Durable) error {
+	raw, ok := c.frames.Frame(d.Last)
+	if !ok || d.Last.Creator != from {
+		return fmt.Errorf("normalnode: DURABLE names a frame A does not hold from its sender: %w", fsapi.Invalid)
+	}
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		return err
+	}
+	sources := []record.SourceCoverage{{Stream: d.Stream, Holder: from, Through: d.Through, Last: d.Last}}
+	switch p := r.Payload.(type) {
+	case record.OriginChoice:
+		return c.accept(ctx, from, func() (memory.Acceptance, error) {
+			return c.recipient.Choose(memory.Choice{Grant: p.Grant, Choice: raw, Durable: d})
+		}, func(ctx context.Context, accepted record.NormalRef) error {
+			return c.machine.Choose(ctx, sequencer.Choice{Grant: p.Grant, Choice: d.Last, Acceptance: accepted, Sources: sources})
+		})
+	case record.NormalResult:
+		selection, ok := c.frames.Frame(p.Selected.Certificate)
+		if !ok {
+			return fmt.Errorf("normalnode: result names a certificate A does not hold: %w", fsapi.Invalid)
+		}
+		return c.accept(ctx, from, func() (memory.Acceptance, error) {
+			return c.recipient.Result(memory.Result{Grant: p.Grant, Result: raw, Selection: selection, Durable: d})
+		}, func(ctx context.Context, accepted record.NormalRef) error {
+			return c.machine.Protect(ctx, sequencer.Protected{Result: raw, ResultAccept: accepted, Sources: sources})
+		})
+	case record.OriginFragment:
+		return nil // the fragment's coverage arrives with the choice's sources
+	}
+	return fmt.Errorf("normalnode: DURABLE for %T is not routed: %w", r.Payload, fsapi.Unsupported)
+}
