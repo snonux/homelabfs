@@ -94,10 +94,7 @@ func (r *Replication) Manifest(id fsapi.UUID) ([]byte, error) {
 	if s.local != nil {
 		return s.local, nil
 	}
-	if r.deps == nil {
-		return nil, fmt.Errorf("%w: no role state attached", ErrNotReady)
-	}
-	c, err := r.deps.Coverage(s.peer)
+	c, err := r.coverageLocked(s.peer)
 	if err != nil {
 		return nil, err
 	}
@@ -205,11 +202,23 @@ func (r *Replication) markLocked(id fsapi.UUID, s *session) error {
 	if !s.sentReady || !s.peerReady || s.ready {
 		return nil
 	}
+	if err := r.buildOriginLocked(id, s); err != nil {
+		return err
+	}
 	if err := r.auth.MarkReady(id); err != nil {
 		return err
 	}
 	s.ready = true
 	return nil
+}
+
+// buildOriginLocked builds this node's origin when s is its first READY
+// session with its memory recipient M (A for O != A, B for O = A).
+func (r *Replication) buildOriginLocked(id fsapi.UUID, s *session) error {
+	if r.roles == nil || s.peer != r.dependenciesLocked()[0] {
+		return nil
+	}
+	return r.roles.buildOrigin(*r.authority, r.hash, id)
 }
 
 func (r *Replication) sessionLocked(id fsapi.UUID) (*session, error) {

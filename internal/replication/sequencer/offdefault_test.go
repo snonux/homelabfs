@@ -11,11 +11,13 @@ import (
 const module = "git.buetow.org/homelabfs/internal/"
 
 // The R10 first cut and the R11 wiring are off by default. Since R11 the
-// daemon links the sequencer and the normal-role authorizer, but only through
-// internal/normalnode, and normalnode only through daemoncli, which builds
-// the replication wiring solely when the off-by-default all_origin
-// configuration key is set (daemoncli's TestDefaultDaemonBuildsNoReplication
-// Service pins the default). No command links the origin package or the
+// daemon links the sequencer, the normal-role authorizer and (since task
+// x25, which constructs the Machine and the origin in normalnode) the origin
+// state machine, but only through internal/normalnode, and normalnode only
+// through daemoncli, which builds the replication wiring solely when the
+// off-by-default all_origin configuration key is set (daemoncli's
+// TestDefaultDaemonBuildsNoReplicationService and normalnode's
+// TestDefaultStartBuildsNoRoleState pin the default). No command links the
 // all-origin fsservice adapter (R10 part 2).
 func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 	gomod, err := exec.Command("go", "env", "GOMOD").Output()
@@ -33,7 +35,7 @@ func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 		module + "replication/sequencer": {module + "normalnode"},
 		module + "replication/authz":     {module + "normalnode"},
 		module + "normalnode":            {module + "daemoncli"},
-		module + "replication/origin":    nil,
+		module + "replication/origin":    {module + "normalnode"},
 		module + "replication/allorigin": nil,
 	}
 	linked := false

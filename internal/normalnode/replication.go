@@ -32,11 +32,17 @@ import (
 // means no role state is attached, and the node never becomes READY.
 //
 // Reads is A's read source (AttachReads). Nil builds no read server.
+//
+// Roles is the role state the node constructs per installed authority
+// (AttachRoles: A's committed view, Machine, memory recipient and read
+// server, and every node's origin). Nil, the default, builds none. It
+// replaces Dependencies and Reads, which must then be nil.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
 	Dependencies  Dependencies
 	Reads         ReadSource
+	Roles         *RoleConfig
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -77,6 +83,7 @@ type Replication struct {
 	onClose   []func(record.UUID)
 	source    ReadSource            // A's read source (AttachReads), or nil
 	reads     *sequencer.ReadServer // A's read server for authority, or nil
+	roles     *roleState            // constructed role state (AttachRoles), or nil
 	closed    bool
 }
 

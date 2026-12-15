@@ -96,12 +96,16 @@ func (i installedReads) Serve(ctx context.Context, request record.NormalControl)
 	return reads.Serve(ctx, request)
 }
 
-// hooksLocked returns the session-close hooks, the read server's included.
+// hooksLocked returns the session-close hooks, the read server's and the
+// role state's (which revokes the origin bound to the session) included.
 func (r *Replication) hooksLocked() []func(record.UUID) {
-	hooks := make([]func(record.UUID), 0, len(r.onClose)+1)
+	hooks := make([]func(record.UUID), 0, len(r.onClose)+2)
 	hooks = append(hooks, r.onClose...)
 	if r.reads != nil {
 		hooks = append(hooks, r.reads.DropSession)
+	}
+	if r.roles != nil {
+		hooks = append(hooks, r.roles.sessionClosed)
 	}
 	return hooks
 }

@@ -287,6 +287,20 @@ func (o *Origin) Status(id record.UUID) (Status, bool) {
 	return op.status(), true
 }
 
+// Unresolved lists the grants this origin staged whose slot it has not yet
+// seen selected (a session manifest's unresolved grants), in no order.
+func (o *Origin) Unresolved() []record.NormalRef {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []record.NormalRef
+	for ref, op := range o.grants {
+		if op.selected == nil {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 // Wait blocks until the operation is Replied or Uncertain. Cancelling ctx only
 // detaches the waiter; it never changes the operation.
 func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
