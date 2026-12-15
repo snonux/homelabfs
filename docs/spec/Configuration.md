@@ -61,17 +61,23 @@ real directory. The file itself must be a private regular file: mode exactly
 `all_origin:true` this disposable profile refuses `serve`, `mount` and the
 controlled runtime: it has no normal node start and can never reach READY
 ([Daemon wiring (R11)](Replication-protocol.md#daemon-wiring-r11-first-slice)).
-`homelabfs authority-install --config FILE --authority FILE` is the local
-authority installer (G-06, task y25). It runs offline (it never starts or
-contacts a daemon) and refuses a configuration without `all_origin:true`. The
-`--authority` file must be a regular file (not a symlink) of at most 1 MiB
-holding exactly one canonical `NormalAuthority` encoding; the authority must
-admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
+`homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
+the local authority installer (G-06, task y25). It runs offline (it never
+starts or contacts a daemon) and refuses a configuration without
+`all_origin:true`. The `--authority` file must be a regular file (not a
+symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
+`NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
+configuration names no cluster, and a node start refuses an authority of
+another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
 authority is the R17/R19 transition, not implemented). The file is written
 private (0600, synced) under a temporary name, linked into place without
 replacing anything, and read back through the startup loader; it prints the
-installed path and the authority hash as JSON.
+installed path and the authority hash as JSON. A crash between linking and
+removing the temporary name leaves a `.authority-install-*` file next to
+`all_origin_authority` and the authority file with two links, which startup
+refuses (fail closed); both names stay for inspection, and the operator
+removes the temporary name after checking it.
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this
 disposable CLI profile.

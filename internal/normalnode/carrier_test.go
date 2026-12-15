@@ -1,8 +1,10 @@
 package normalnode
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,14 +92,18 @@ func TestCarrierDeliverHoldsNoNodeLock(t *testing.T) {
 		}
 		done <- err
 	}()
+	var waited bool
 	select {
 	case err = <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("Deliver waited for a node lock")
+		waited = true
 	}
-	cl.serial.mu.Unlock()
+	cl.serial.mu.Unlock() // before any t.Fatal: cleanup needs these locks
 	a.roles.mu.Unlock()
 	a.mu.Unlock()
+	if waited {
+		t.Fatal("Deliver waited for a node lock")
+	}
 	if !errors.Is(err, fsapi.Busy) {
 		t.Fatalf("a full inbox accepted: %v", err)
 	}
@@ -115,12 +121,16 @@ func TestCarrierSendHoldsNoNodeLock(t *testing.T) {
 	a.mu.Lock()
 	done := make(chan error, 1)
 	go func() { done <- n.carriers[roleA].Published(t.Context(), w.nodes[roleC].launch, record.Published{}) }()
+	var waited bool
 	select {
 	case <-done: // refused by the codec or delivered; either way it returned
 	case <-time.After(10 * time.Second):
+		waited = true
+	}
+	a.mu.Unlock() // before t.Fatal: cleanup needs A's lock
+	if waited {
 		t.Fatal("a send waited for A's replication lock")
 	}
-	a.mu.Unlock()
 }
 
 // Every refusal fails closed: a malformed or misrouted envelope is refused at
@@ -193,4 +203,121 @@ func TestCarrierRequestNeedsPlanner(t *testing.T) {
 	if _, ok := cl.published.Newest(); ok {
 		t.Fatal("published without a planner")
 	}
+}
+
+// Open builds the local manifest before it registers the link (y25 review):
+// while A's manifest is still being built, no envelope of the session is
+// accepted, so a fast peer's manifest cannot meet a session without its
+// local half (which would fail its READY and close the session).
+func TestCarrierOpenBuildsManifestBeforeRegistering(t *testing.T) {
+	w := newSimWorld(t, 25)
+	w.install()
+	a, c := w.nodes[roleA], w.nodes[roleC]
+	carrier, err := NewSessionCarrier(CarrierConfig{Replication: a.r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = carrier.Close() })
+	id := sim.UUID(25, "session")
+	conns := map[transport.Class]fsapi.UUID{transport.Control: sim.UUID(25, "c"), transport.Live: sim.UUID(25, "l")}
+	descriptor, err := c.r.Authorizer().Advertise()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.deps.mu.Lock() // A's coverage, and so its manifest, blocks
+	opened := make(chan error, 1)
+	link := &heldLink{conns: conns}
+	go func() { opened <- carrier.Open(t.Context(), c.identity(), id, descriptor, link) }()
+	deadline := time.Now().Add(100 * time.Millisecond)
+	registered := false
+	for time.Now().Before(deadline) && !registered {
+		carrier.mu.Lock()
+		_, registered = carrier.links[c.launch.Node]
+		carrier.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	a.deps.mu.Unlock()
+	if registered {
+		t.Fatal("the link was registered before the local manifest existed")
+	}
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+	if link.sends() != 1 {
+		t.Fatal("Open did not send exactly its manifest")
+	}
+}
+
+// heldLink records what is sent and delivers nothing.
+type heldLink struct {
+	conns map[transport.Class]fsapi.UUID
+	mu    sync.Mutex
+	sent  [][]byte
+}
+
+func (l *heldLink) Connection(class transport.Class) (fsapi.UUID, error) { return l.conns[class], nil }
+func (l *heldLink) Send(_ context.Context, _ transport.Class, wire []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sent = append(l.sent, wire)
+	return nil
+}
+func (l *heldLink) sends() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.sent)
+}
+
+// Deliver matches every transport identity to the registered session: an
+// envelope on another connection, from a stale source incarnation or to
+// another destination launch is refused and never dispatched.
+func TestCarrierDeliverIdentityChecks(t *testing.T) {
+	w, n, ac := carried(t, 26, true)
+	ca := n.carriers[roleA]
+	good := n.forge(ac, roleC, roleA, record.Cancel{Operation: sim.UUID(26, "op")})
+	f, err := transport.DecodeNormalFrame(good, transport.MaxMessage, runtimeCapability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*transport.Frame)
+	}{
+		{"other connection", func(f *transport.Frame) { f.Connection = sim.UUID(26, "other-conn") }},
+		{"stale source incarnation", func(f *transport.Frame) { f.SourceIncarnation = sim.UUID(26, "old-c") }},
+		{"other destination launch", func(f *transport.Frame) { f.DestinationIncarnation = sim.UUID(26, "old-a") }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bad := f
+			test.mutate(&bad)
+			wire := reframe(t, bad)
+			if err := ca.Deliver(transport.Live, wire); err == nil {
+				t.Fatal("a misidentified envelope was delivered")
+			}
+		})
+	}
+	n.settle()
+	if !w.nodes[roleA].r.SessionReady(ac) {
+		t.Fatal("a refused envelope reached dispatch and closed the session")
+	}
+}
+
+// reframe encodes f, rewriting its control header to match the (mutated)
+// transport identity, so only the carrier's own identity check can refuse it.
+func reframe(t *testing.T, f transport.Frame) []byte {
+	t.Helper()
+	c, err := record.DecodeControl(f.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Header.Sender = record.Launch{Node: f.Source, Incarnation: f.SourceIncarnation}
+	c.Header.Receiver = record.Launch{Node: f.Destination, Incarnation: f.DestinationIncarnation}
+	if f.Body, err = record.EncodeControl(c); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wire
 }

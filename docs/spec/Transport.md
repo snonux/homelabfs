@@ -185,7 +185,10 @@ fresh reporter evidence. No default permissive protocol implementation exists.
 
 Status: specified by task `ny4`/R01 on 2026-12-12. The representation is
 implemented by task `oy4`/R02 in `internal/transport/normal_codec.go`
-(`NormalControl`, `NormalGreeting`); no Endpoint negotiates or sends it.
+(`NormalControl`, `NormalGreeting`). Since task 135 (2026-12-15) an Endpoint
+with `Config.Normal` set (off by default) negotiates and carries it on live
+sockets ([Runtime normal sessions](#runtime-normal-sessions-task-135)); every
+other Endpoint stays strictly 1.0.
 Decided under the owner's delegation; the owner may override. The 1.0 envelope,
 tags 1–21, the HELLO body and every existing golden are unchanged.
 
@@ -241,6 +244,41 @@ The future Authorizer checks each control kind against the roles that
 
 A control body never authorizes historical forwarding: it is not a creator
 record.
+
+### Runtime normal sessions (task 135)
+
+`transport.Config.Normal` turns an Endpoint into a runtime normal Endpoint. It
+is off by default: unset, the Endpoint sends and accepts only the 1.0 HELLO and
+envelope and offers no normal capability, whatever its Authorizer can
+advertise (`transport.TestDefaultEndpointOffersNoNormalCapability`). Set, it
+requires an Authorizer that is a `Negotiator` and limits that admit the
+216-byte normal HELLO. Defaults recorded 2026-12-15 under Paul's standing
+rule ("always assume the default": fail closed, smallest scope):
+
+- The control connection's HELLO and HELLO_OK use the 3.0 envelope with the
+  72-byte runtime greeting, carrying the descriptor the Negotiator advertises.
+  Only features 3 is offered; without an advertisement (for example no
+  installed authority) nothing is offered and every control handshake fails.
+  Each side requires the peer's descriptor to equal its own. A normal Endpoint
+  refuses a 1.0 control greeting and a 1.0 Endpoint refuses the 3.0 one.
+- Live and bulk connections keep the 1.0 handshake, because the codec carries
+  the runtime greeting on the control class only. They bind to a control
+  session that negotiated the capability and carry only 3.0 envelopes after
+  it.
+- Once the control session is installed, the handshake binds it with the
+  Negotiator (`Negotiate` with the peer's descriptor): the acceptor before its
+  final HELLO_OK, the dialer before `Dial` returns and its reader starts. A
+  peer's first stream frame therefore never meets an unbound session, which
+  the Authorizer would deny (closing the socket). A refusal fails the
+  handshake. The session's owner may repeat the binding: the normal-role
+  Authorizer accepts a repeat by the same launch of a session it has not
+  declared yet, and refuses any other rebinding.
+- Every frame after the handshake is a 3.0 envelope: tag 22 CONTROL on the
+  class its kind fixes, and the `HFSNREC` typed frames. 1.0 PING, CLOSE and
+  ERROR are not sent on a normal session, so an idle normal session expires at
+  the configured read timeout. `Conn.SendNormal` sends an exact envelope its
+  owner built; its identities must be the connection's own, and the
+  Authorizer checks it as for `Send`.
 
 ## Normal-node lifetime
 

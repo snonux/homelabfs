@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -34,6 +35,12 @@ type Conn struct {
 	queuedOps                          uint32
 	peer, peerInc, session, connection fsapi.UUID
 	class                              Class
+
+	// normal is the negotiated runtime capability of a normal 3.0 session
+	// (nil: protocol 1.0). offer is a normal acceptor's own capability,
+	// used only to read the first frame.
+	normal atomic.Pointer[NormalCapability]
+	offer  *NormalCapability
 }
 
 // Info is an immutable authenticated connection description.
@@ -120,14 +127,14 @@ func (c *Conn) sendFrame(ctx context.Context, f Frame) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateFrame(f, c.limits.Message); err != nil {
+	if err := c.check(f); err != nil {
 		return err
 	}
 	size := uint64(HeaderSize) + uint64(len(f.Body))
 	if !c.reserve(size) {
 		return fmt.Errorf("transport queue capacity")
 	}
-	b, err := Encode(f, c.limits.Message)
+	b, err := c.encode(f)
 	if err != nil {
 		c.release(size)
 		return err
@@ -209,11 +216,14 @@ func (c *Conn) readFrame(ctx context.Context, limit uint32) (Frame, error) {
 			<-finished
 		}
 	}()
-	f, err := ReadFrame(c.raw, limit)
+	b, err := readRaw(c.raw, limit)
 	if ctx.Err() != nil {
 		return Frame{}, ctx.Err()
 	}
-	return f, err
+	if err != nil {
+		return Frame{}, err
+	}
+	return c.decode(b, limit)
 }
 func writeAll(w io.Writer, b []byte) error {
 	for len(b) > 0 {
@@ -236,6 +246,8 @@ func allowedClass(k Kind, c Class) bool {
 		return c == Bulk
 	case Error, Close, Ping, Pong:
 		return true
+	case NormalControl:
+		return c == Control || c == Live // the control kind fixes which
 	default:
 		return c == Control
 	}

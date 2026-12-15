@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/cluster"
@@ -31,9 +32,8 @@ import (
 //
 // Defaults recorded 2026-12-15 under Paul's standing rule ("always assume the
 // default": fail closed, smallest scope):
-//   - The live socket Endpoint still speaks protocol 1.0 only, so the Link
-//     over transport.Conn (3.0 envelope I/O after HFSNCAP negotiation) is not
-//     wired; a Link is supplied by the caller.
+//   - A Link is supplied by the caller: SocketLink over a live normal 3.0
+//     socket session (OpenSocket, task 135), or any other in-order Link.
 //   - An inbound message that is refused, by the Authorizer or by
 //     Replication, closes its session: the peer reconnects under a new
 //     session, which never imports READY. One exception: a READ_REQUEST the
@@ -60,6 +60,10 @@ type SessionCarrier struct {
 	closed  bool
 	wake    chan struct{}
 	done    chan struct{}
+
+	readCtx     context.Context // socket readers (OpenSocket) stop with it
+	stopReaders context.CancelFunc
+	readers     sync.WaitGroup
 }
 
 // Link is one authenticated session's path to its peer. It must deliver in
@@ -112,14 +116,18 @@ func NewSessionCarrier(c CarrierConfig) (*SessionCarrier, error) {
 	}
 	s := &SessionCarrier{repl: c.Replication, planner: c.Planner, observe: c.Observe, links: map[fsapi.UUID]*carrierLink{},
 		wake: make(chan struct{}, 1), done: make(chan struct{})}
+	s.readCtx, s.stopReaders = context.WithCancel(context.Background())
 	c.Replication.OnSessionClose(s.forget)
 	go s.run()
 	return s, nil
 }
 
 // Open binds a new session with an authenticated peer (Replication.Open),
-// registers its link and sends the local SessionManifest. Any earlier
-// session of that peer node is closed by Replication and forgotten here.
+// builds the local SessionManifest, registers the link and sends the
+// manifest. The manifest exists before the link is registered (y25 review),
+// so a peer manifest delivered as soon as the session is registered always
+// finds both manifests' local half. Any earlier session of that peer node
+// is closed by Replication and forgotten here.
 func (s *SessionCarrier) Open(ctx context.Context, peer cluster.Identity, id fsapi.UUID, descriptor []byte, link Link) error {
 	if link == nil {
 		return fmt.Errorf("normalnode: session without a link")
@@ -128,12 +136,12 @@ func (s *SessionCarrier) Open(ctx context.Context, peer cluster.Identity, id fsa
 		return err
 	}
 	header, err := s.repl.sessionHeader(id)
-	if err == nil {
-		err = s.register(peer, header, link)
-	}
 	var manifest []byte
 	if err == nil {
 		manifest, err = s.repl.Manifest(id)
+	}
+	if err == nil {
+		err = s.register(peer, header, link)
 	}
 	if err == nil {
 		err = s.sendControl(ctx, header.Receiver, manifest, transport.Control)
@@ -154,14 +162,22 @@ func (s *SessionCarrier) register(peer cluster.Identity, header record.ControlHe
 	return nil
 }
 
-// forget drops a closed session's link (the OnSessionClose hook). It takes
-// only the carrier's lock.
+// forget drops a closed session's link (the OnSessionClose hook) and closes
+// it when the link can be closed (a SocketLink's sockets). It takes only the
+// carrier's lock, and closes outside it.
 func (s *SessionCarrier) forget(id record.UUID) {
+	var gone []Link
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for node, l := range s.links {
 		if l.header.Session == id {
 			delete(s.links, node)
+			gone = append(gone, l.link)
+		}
+	}
+	s.mu.Unlock()
+	for _, l := range gone {
+		if c, ok := l.(io.Closer); ok {
+			_ = c.Close()
 		}
 	}
 }
@@ -181,8 +197,10 @@ func (s *SessionCarrier) settled() bool {
 	return len(s.inbox) == 0 && len(s.closing) == 0 && !s.busy
 }
 
-// Close stops the worker; queued messages are dropped and every later send
-// or delivery is refused. Sessions stay bound in Replication.
+// Close stops the worker and the socket readers; queued messages are
+// dropped and every later send or delivery is refused. Sessions opened with
+// a caller's Link stay bound in Replication; a socket session (OpenSocket)
+// is closed with its sockets when its readers stop.
 func (s *SessionCarrier) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -192,6 +210,8 @@ func (s *SessionCarrier) Close() error {
 	s.closed = true
 	s.inbox = nil
 	s.mu.Unlock()
+	s.stopReaders()
+	s.readers.Wait()
 	s.signal()
 	<-s.done
 	return nil

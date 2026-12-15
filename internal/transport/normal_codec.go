@@ -11,7 +11,8 @@ import (
 
 // NormalCapability names the indivisible normal all-origin representation.
 // Features 1 is representation only; features 3 adds tag 22 CONTROL and the
-// runtime greeting. No live Endpoint negotiates this capability yet. Emergency 2.0 is separate;
+// runtime greeting. Only an Endpoint with Config.Normal set (off by default)
+// negotiates features 3 in its control greeting. Emergency 2.0 is separate;
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -50,7 +51,8 @@ const NormalControl Kind = 22
 const normalGreetingSize = helloSize + 24
 
 // NormalGreeting is the HELLO/HELLO_OK body of a runtime normal 3.0 session.
-// It is a representation helper: no current Endpoint sends or accepts it.
+// An Endpoint with Config.Normal set sends and requires it on the control
+// class; every other Endpoint sends and accepts only the 1.0 body.
 type NormalGreeting struct {
 	Revision   uint64
 	Limits     Limits
@@ -94,17 +96,10 @@ func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 // authenticated forwarder; creator identities inside Body are preserved exactly.
 // Capability validation is mandatory but is not peer authentication/readiness.
 func EncodeNormalFrame(f Frame, limit uint32, c NormalCapability) ([]byte, error) {
-	if err := validateNormalCapability(c); err != nil {
+	if err := checkNormalFrame(f, limit, c); err != nil {
 		return nil, err
 	}
-	if err := validateNormalMessage(f, c); err != nil {
-		return nil, err
-	}
-	stand := f
-	if f.Kind == NormalControl {
-		stand.Kind = Data // same identity and stream-binding rules as DATA
-	}
-	b, err := Encode(stand, limit)
+	b, err := Encode(standIn(f), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +108,28 @@ func EncodeNormalFrame(f Frame, limit uint32, c NormalCapability) ([]byte, error
 	return b, nil
 }
 
-// DecodeNormalFrame owns envelope and creator bytes. Existing Decode and every
-// current Endpoint remain strictly 1.0 and reject this envelope.
+// checkNormalFrame validates f as a 3.0 envelope without encoding it.
+func checkNormalFrame(f Frame, limit uint32, c NormalCapability) error {
+	if err := validateNormalCapability(c); err != nil {
+		return err
+	}
+	if err := validateNormalMessage(f, c); err != nil {
+		return err
+	}
+	return validateFrame(standIn(f), limit)
+}
+
+// standIn maps tag 22 to DATA, whose identity and stream-binding rules it
+// shares, so the 1.0 layout checks apply.
+func standIn(f Frame) Frame {
+	if f.Kind == NormalControl {
+		f.Kind = Data
+	}
+	return f
+}
+
+// DecodeNormalFrame owns envelope and creator bytes. Decode stays strictly
+// 1.0 and rejects this envelope; only a normal session's Conn reads it.
 func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error) {
 	if err := validateNormalCapability(c); err != nil {
 		return Frame{}, err
