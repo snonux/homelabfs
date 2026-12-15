@@ -49,6 +49,13 @@ Unknown/duplicate fields, trailing JSON, malformed UTF-8, unsupported versions,
 invalid UUID spelling and identity mismatches are errors. Values are read once
 per invocation; no hot reload exists. `enable_test_hooks:true` explicitly enables
 the bounded administrative journal-failure toggle; see [local administration](Administration.md).
+The optional `all_origin` boolean (default `false`, absent by default) turns on
+the all-origin replication wiring (R11); `all_origin_authority`, an absolute
+clean path to the installed authority file, is allowed only with it. With
+`all_origin:true` this disposable profile refuses `serve`, `mount` and the
+controlled runtime: it has
+no normal node start and can never reach READY ([Daemon wiring
+(R11)](Replication-protocol.md#daemon-wiring-r11-first-slice)).
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this
 disposable CLI profile.

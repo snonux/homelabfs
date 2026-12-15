@@ -194,3 +194,23 @@ func TestReadServerGateKeepsHighestAtLeast(t *testing.T) {
 		t.Fatalf("after lift: %+v", r)
 	}
 }
+
+// DropSession forgets a closed session's gate (the R11 duty): a later read
+// reusing that session id is no longer gated, while another gated session
+// stays gated.
+func TestReadServerDropSessionForgetsItsGate(t *testing.T) {
+	s, lag, first, second := behind(t)
+	closed, open := uid(81), uid(82)
+	for _, session := range []record.UUID{closed, open} {
+		if _, err := s.Serve(t.Context(), onSession(lag.readRequest(record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &second}), session)); !errors.Is(err, sequencer.ErrReadBehind) {
+			t.Fatalf("gate %v: %v", session, err)
+		}
+	}
+	s.DropSession(closed)
+	if r := serve(t, s, onSession(lag.readRequest(record.ReadRequest{Kind: readGetattr, Object: file}), closed)); r.Cut != first {
+		t.Fatalf("dropped session still gated: %+v", r)
+	}
+	if _, err := s.Serve(t.Context(), onSession(lag.readRequest(record.ReadRequest{Kind: readGetattr, Object: file}), open)); !errors.Is(err, sequencer.ErrReadBehind) {
+		t.Fatalf("other session lost its gate: %v", err)
+	}
+}

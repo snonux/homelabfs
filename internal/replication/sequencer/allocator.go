@@ -31,8 +31,9 @@ type Source interface {
 // position, so the stream stays contiguous whichever role writes. The
 // sequencer side still encodes at Next before Install, outside the lock: an
 // origin Place in between makes the install stale, it is refused unwritten
-// and the Machine poisons. R11 must serialize the Machine's encode and
-// Install against the origin's Place.
+// and the Machine poisons. The R11 wiring serializes the Machine's encode and
+// Install against the origin's Place: normalnode.SerialStream runs every
+// Machine call under the stream lock that Place also takes.
 //
 // It is a Ledger for the Machine and a shared stream for origin.Config.Shared.
 // Each placement is synced before it returns, so a grant is durable on A

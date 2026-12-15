@@ -142,6 +142,7 @@ follows once R20-R22 are reassessed.
   mutants and bounds a READ_REPLY code to fsapi's Errno set (an unknown code
   fails Unavailable). Linked into no command, so the zq3 candidate is not
   rebuilt.
+- Task xy4 (2026-12-15, R11 first slice, off by default): `normalnode` builds the replication wiring only when `ReplicationConfig.Enabled` is set (daemon key `all_origin`, absent by default; the disposable daemon refuses to serve with it set), loads the installed authority from a private local installer file only (G-06, default under Paul's standing rule), gates READY on manifest and READY exchange with A (or B for A) where a missing dependency blocks READY, serves reads only on READY sessions, serializes the Machine with the origin's `Place`, records each PUBLISHED before sending and drops a closed session's read gate; a three-node sim test (8 seeds, rotated roles) pins no serving before authority and READY. Open for R11: a socket carrier for manifests/READY (G-01), coverage from real role state, constructing the Machine/origin/read server in a running node, the authority installer, G-13 option (b), and the adapter's handle-read and READDIR fidelity gaps. The daemon now links `normalnode`, `sequencer` and `authz` (not `origin` or `allorigin`); the default path is unchanged and zq3 runs keep their pinned candidate.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
@@ -176,7 +177,8 @@ R17), the normal3 control and lifetime codecs (R02, R02b), the OriginSource
 rollover, cursor and torn-tail repair (R13, R18), and the role machines and
 harness in `internal/replication` and `internal/recovery` (R03–R09, R14–R16,
 R19). They are Go and sim tests only; nothing is wired into fsservice or the
-daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
+daemon. R10 and R11 started behind off-by-default configuration (Direction
+item 3); R20–R22 wait for the zq3 gate.
 
 - **SN10 (task 315, 2026-12-13, pre-zq3):** `internal/snapshot/restore` validates a restored recovery set before anything is offered (seal, `CUT`/`RELEASED` bindings, allowlist, hold-acks, inventory, received GUIDs, gated private targets, closure checkpoint and streams, coordination digest) and routes one stopped replica to catch-up or the whole stopped closure to rollback, refusing a live sibling or an unknown daemon state; the RC17 `RESTORE_BASELINE` entry point (`loss.PreviewRollback`, `restore-baseline` approvals, guarded offer) is implemented; the S01 sim passes on 8 seeds; not wired.
 - **SN09 (task 215, 2026-12-13, pre-zq3):** `internal/snapshot` encodes normal3 kinds 24 `SnapshotBarrier`, 25 `SnapshotHoldAck` and 26 `BackupRelease` (golden vectors; HFSNREC union registration deferred), the pin rule and the recovery-set manifest/seal/inventory JSON; `internal/snapshot/barrier` runs B0–B5 (gate, `closure.Capture` cut, `SNAPSHOT` pins, hold-acks under deadlines, release) on a synced `vfs` log, crash-tested at every step boundary on `vfs.Simulator` (no second capture, no early release, aborted sets keep pins), retries a failed gate reopen (review round 1); `internal/admin/snapshot_codec.go` adds the request/allowlist/hold-ack/status codecs; not wired (admin server, I6 gate, kind 26 operation pending).

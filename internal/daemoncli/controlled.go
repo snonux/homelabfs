@@ -33,6 +33,9 @@ func OpenControlled(ctx context.Context, configPath string, limits fsservice.Lim
 	if c.EnableTestHooks {
 		return nil, fmt.Errorf("controlled runtime refuses self-client test hooks")
 	}
+	if replicationConfig(c).Enabled {
+		return nil, errAllOriginServe
+	}
 	l, err := openLocalMode(ctx, c, true, limits)
 	if err != nil {
 		return nil, err

@@ -1,5 +1,10 @@
 // Package normalnode owns the durable normal-node startup ordering. It is
 // separate from the disposable local validation CLI and grants no serving rights.
+//
+// The all-origin replication wiring (R11; Replication-protocol.md, "Daemon
+// wiring (R11, first slice)") is off by default: only a Config whose
+// Replication.Enabled is set builds the authorizer, loads the installed
+// authority and gates serving behind session READY.
 package normalnode
 
 import (
@@ -11,6 +16,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -21,6 +27,9 @@ type Config struct {
 	Node       fsapi.UUID
 	Loader     cluster.Loader
 	Transport  transport.Config
+	// Replication is the all-origin wiring (R11). Its zero value is off: no
+	// replication service is built and startup is unchanged.
+	Replication ReplicationConfig
 }
 
 // Node holds exclusive incarnation admission until sockets and attached services
@@ -30,6 +39,7 @@ type Node struct {
 	mu       sync.Mutex
 	lifetime *cluster.Lifetime
 	endpoint *transport.Endpoint
+	repl     *Replication
 	services []io.Closer
 	closed   bool
 	closeErr error
@@ -61,6 +71,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{lifetime: lifetime}
+	if err = n.startReplication(cfg.Replication, registry.Cluster()); err != nil {
+		return nil, errors.Join(err, n.Close())
+	}
 	cfg.Transport.Registry, cfg.Transport.Identity = registry, lifetime.Identity()
 	n.endpoint, err = transport.New(cfg.Transport)
 	if err != nil {
@@ -71,6 +84,37 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	return n, nil
 }
+
+// startReplication builds the replication wiring only when enabled, and
+// installs the authority from the local installer file when one exists.
+func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error {
+	if !c.Enabled {
+		return nil
+	}
+	id := n.lifetime.Identity()
+	r, err := NewReplication(record.Launch{Node: id.Node, Incarnation: id.Incarnation}, c.Dependencies)
+	if err != nil {
+		return err
+	}
+	n.repl = r
+	n.services = append(n.services, r)
+	if c.AuthorityFile == "" {
+		return fmt.Errorf("replication enabled without an authority file")
+	}
+	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return nil // not installed: unready, serves nothing
+	case authority.Cluster != clusterID:
+		return fmt.Errorf("installed authority names another cluster")
+	}
+	return r.Install(authority)
+}
+
+// Replication returns the replication wiring, or nil when it is off.
+func (n *Node) Replication() *Replication { return n.repl }
 
 // Transport exposes the authenticated transport while this Node remains open.
 func (n *Node) Transport() *transport.Endpoint { return n.endpoint }
