@@ -3394,9 +3394,9 @@ f3 doas -n stat -f "'%Sp %Su %Sg %N'" /var/tmp/hfs-validation-xz3 $R $R/bin $R/r
 ```
 
 Expect empty diffs and every directory `drwx------ root wheel`. Stages the
-daemon `dd18f811…` (go1.27.4, rebuilt twice from `5ecabfd8`: **new
-bytes**, 225 and 825 on top of by4, cy4 and tx4; Phase 4 step 1a
-qualifies it for the first time), the native exporter bhyve `4be8a0b9…` (br4's
+daemon `dd18f811…` (go1.27.4, rebuilt twice from `5ecabfd8`: 225 and
+825 on top of by4, cy4 and tx4; first qualified on f3 in zq3-r36, Phase
+4 step 1a qualifies it again), the native exporter bhyve `4be8a0b9…` (br4's
 `UNAVAILABLE` answer on top of s64 `_args`, the hh4 ABANDON forwarder and
 9h4; built on f3 for r29, unchanged bytes, it ran in zq3-r29 to zq3-r34),
 `controlledruntime.test` (`9f9d5160…`) and `fdescfs-namespace`
