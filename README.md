@@ -74,6 +74,10 @@ follows once R20-R22 are reassessed.
   on v6.1.190 and in QEMU), so with `/proc/swaps` absent the fixture drops
   `--memory-swap` and requires the file absent; with swap it still requires
   `0`. The next fill re-pins `pod_fixture.py`.
+  T9's expected errnos now match the guest (u25, R36-2): the dropped CALL
+  fails `EPROTO`, the blocked m0 then fails `EACCES` or `EHOSTDOWN`, and
+  `correlate.py` sets `armed_domain_blocked` for either and lists any other
+  errno in `errno_findings`; the next fill re-pins `correlate.py`.
 - Harness (task 625, r35 pre-mortem PM-5): every Phase 10 line after T4
   (T6/T8 lock lines, `gbudget` steps, ARM/RESTART argv, three-argument
   `obs`, `lost-reply`, `k04`, `host_snapshot.py`) now runs at fill time and

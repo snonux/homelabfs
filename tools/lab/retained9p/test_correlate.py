@@ -495,6 +495,44 @@ class LostReplyCorrelationTests(CorrelatorBase):
                          {"armed_domain_blocked": True, "armed_domain_errno": errno.EHOSTDOWN,
                           "decided_by_domain": 1})
 
+    def r36_shape(self, mkdir_errno=errno.EPROTO, m0=(errno.EACCES, errno.EACCES, None)):
+        """zq3-r36 T9 (R36-2): MKDIR-filtered drop, mkdir EPROTO, m1 sees the
+        leaf, m0's re-read refused with EACCES by its blocked guest session."""
+        self.observations["lost-reply-call"]["mkdir_errno"] = mkdir_errno
+        self.reread((0, 0, 1), m0)
+        self.observations["lost-reply-reread"]["domains"][0]["type"] = "dir"
+        self.steps()
+        return self.record(arm=armed(self.sequence + 2, 11, intent="MKDIR"), after=self.mkdir_fixture())
+
+    def test_r36_eacces_on_blocked_m0_is_armed_domain_blocked(self):
+        record = self.r36_shape()
+        self.assertEqual(record["classification"], "dropped-reply-effect-committed-and-visible")
+        self.assertEqual({key: record["effect_seen"][key] for key in
+                          ["armed_domain_blocked", "armed_domain_errno", "decided_by_domain"]},
+                         {"armed_domain_blocked": True, "armed_domain_errno": errno.EACCES,
+                          "decided_by_domain": 1})
+        self.assertEqual(record["errno_findings"], [])
+
+    def test_ehostdown_on_blocked_m0_is_still_expected(self):
+        record = self.r36_shape(m0=(errno.EHOSTDOWN, errno.EHOSTDOWN, None))
+        self.assertTrue(record["effect_seen"]["armed_domain_blocked"])
+        self.assertEqual(record["errno_findings"], [])
+
+    def test_unexpected_errnos_are_findings(self):
+        # Fail closed: an errno outside the guest's blocked-session set is
+        # neither read as a block nor passed silently.
+        for name, kwargs, blocked, finding in [
+                ("m0 lstat EIO", {"m0": (errno.EIO, errno.EACCES, None)}, False, "lstat_errno 5"),
+                ("m0 listing EIO", {"m0": (errno.EACCES, errno.EIO, None)}, True, "listing_errno 5"),
+                ("call EHOSTDOWN", {"mkdir_errno": errno.EHOSTDOWN}, True, "mkdir_errno 112"),
+                ("call succeeded", {"mkdir_errno": 0}, True, "mkdir_errno 0")]:
+            with self.subTest(name=name):
+                self.setUp()
+                record = self.r36_shape(**kwargs)
+                self.assertEqual(record["effect_seen"]["armed_domain_blocked"], blocked)
+                self.assertEqual(len(record["errno_findings"]), 1)
+                self.assertIn(finding, record["errno_findings"][0])
+
     def test_unmounted_m1_with_blocked_m0_is_undetermined(self):
         self.reread(None, (errno.EHOSTDOWN, errno.EHOSTDOWN, None))
         self.steps()

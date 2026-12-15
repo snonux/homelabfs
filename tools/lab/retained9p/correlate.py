@@ -546,21 +546,59 @@ def leaf_visible(row):
             row.get("listing_matches") == 1)
 
 
+# What the patched guest returns after a dropped CALL reply (R36-2, patch
+# 0003). The lib9p exporter answers the dropped read with an ERROR that is not
+# UNAVAILABLE (zq3-r36: "exporter ERROR 1"), hfs_transport turns it into
+# -EPROTO and hfs_control's fault path blocks the session ("uncertain control
+# result"). hfs_session_block's contract then refuses every later capture
+# (lstat, listdir, open from userspace) with EACCES and every ordinary request
+# or poll with EHOSTDOWN; its block line says "EACCES or EHOSTDOWN".
+LOST_REPLY_CALL_ERRNO = errno.EPROTO
+BLOCKED_ERRNOS = frozenset({errno.EACCES, errno.EHOSTDOWN})
+
+
 def effect_seen(reread):
     """Leaf state from the domains that can still answer.
 
     The unarmed m1 decides: the guest blocks the armed m0's session after a
-    dropped reply, so m0's EHOSTDOWN says nothing about the leaf. m0 counts
-    only when it answered itself (not blocked) and m1 is unmounted.
+    dropped reply, so m0's EACCES or EHOSTDOWN says nothing about the leaf. m0
+    counts only when it answered itself (not blocked) and m1 is unmounted.
     """
     rows = reread_rows(reread)
     armed, unarmed = rows.get(0), rows.get(1)
-    blocked = armed is not None and armed.get("lstat_errno") == errno.EHOSTDOWN
+    blocked = armed is not None and armed.get("lstat_errno") in BLOCKED_ERRNOS
     decider = unarmed if unarmed is not None else (None if blocked else armed)
     return {"armed_domain_blocked": blocked,
             "armed_domain_errno": None if armed is None else armed.get("lstat_errno"),
             "decided_by_domain": None if decider is None else decider.get("index"),
             "visible": leaf_visible(decider), "absent": leaf_absent(decider)}
+
+
+def errno_findings(exposure, call, reread):
+    """Every guest errno outside the expected set, as a finding (fail closed).
+
+    Fired: the CALL's mkdir fails with LOST_REPLY_CALL_ERRNO and m0's re-read
+    with BLOCKED_ERRNOS. Not fired: the mkdir succeeds and m0 answers itself.
+    The unarmed m1 always answers itself (lstat 0 or ENOENT, listing 0). The
+    classification does not read these; the record carries them for review.
+    """
+    fired = exposure is not None
+    findings = []
+
+    def expect(name, value, allowed):
+        if value not in allowed:
+            findings.append("%s %r not in %s" % (name, value, sorted(allowed)))
+
+    expect("lost-reply-call mkdir_errno", call.get("mkdir_errno"),
+           {LOST_REPLY_CALL_ERRNO} if fired else {0})
+    rows = reread_rows(reread)
+    for index, row in sorted(rows.items(), key=lambda item: str(item[0])):
+        armed = index == 0 and fired
+        prefix = "lost-reply-reread m%s " % index
+        expect(prefix + "lstat_errno", row.get("lstat_errno"),
+               BLOCKED_ERRNOS if armed else {0, errno.ENOENT})
+        expect(prefix + "listing_errno", row.get("listing_errno"), BLOCKED_ERRNOS if armed else {0})
+    return findings
 
 
 def classify(exposure, committed, call, seen):
@@ -582,8 +620,10 @@ LOST_REPLY_LIMITS = [
     "reply, otherwise one of those or a background FORGET/PROCESS_EXIT CALL takes the drop",
     "dropped_opcode is the daemon's own record of the dropped CALL's intent opcode; a runtime "
     "without the d44 filter omits it and only the committed source shows a MKDIR effect",
-    "the guest blocks the armed m0 session after a dropped reply (EHOSTDOWN); the unarmed m1 "
-    "re-read decides the leaf state, m0's error is recorded as armed_domain_blocked",
+    "the guest fails the CALL with EPROTO and blocks the armed m0 session after a dropped reply; "
+    "m0's later syscalls fail with EACCES (capture refused) or EHOSTDOWN; the unarmed m1 "
+    "re-read decides the leaf state, m0's error is recorded as armed_domain_blocked, and any "
+    "errno outside these sets is listed in errno_findings",
     "the fixture record lives in daemon memory only; a crash loses it",
 ]
 
@@ -615,6 +655,7 @@ def lost_reply_record(output, plan_sha256, before, armed, after):
             "armed_intent": view["exposure"].get("intent"),
             "dropped_opcode": None if exposure is None else exposure.get("dropped_opcode"),
             "committed_since_arm": committed, "effect_seen": seen,
+            "errno_findings": errno_findings(exposure, call["observation"], reread["observation"]),
             "guest": {"call": call, "reread": reread},
             "replies": {"pre_arm": entry_record(before), "armed": entry_record(armed),
                         "post_call": entry_record(after)},

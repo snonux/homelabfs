@@ -720,7 +720,12 @@ nothing.
   (`intent`) must show `dropped_opcode` MKDIR, and both are copied to the
   record as `armed_intent`/`dropped_opcode`. The leaf state is decided by the
   unarmed m1 (m0 only if m1 is unmounted and m0 answered itself); m0's
-  `EHOSTDOWN` is recorded as `effect_seen.armed_domain_blocked`. With whether
+  `EACCES` or `EHOSTDOWN` (the blocked guest session refuses captures with
+  the first and ordinary requests with the second) is recorded as
+  `effect_seen.armed_domain_blocked`. `errno_findings` lists every guest
+  errno outside the expected set (fired: mkdir `EPROTO`, m0 re-read `EACCES`
+  or `EHOSTDOWN`; not fired: mkdir 0, m0 answers itself; m1 always lstat 0 or
+  `ENOENT`, listing 0); a non-empty list is a finding (u25, zq3-r36 R36-2). With whether
   the source advanced since the arm baseline this gives `classification`:
   `dropped-reply-effect-committed-and-visible`, `dropped-before-mutation` (the
   expected T9 shape without the MKDIR filter: m1 ENOENT, m0 blocked, no
