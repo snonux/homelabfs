@@ -1,5 +1,7 @@
 // Package daemoncli implements the local disposable daemon lifecycle. It does
-// not implement normal replication, ownership admission or production mounts.
+// not implement ownership admission or production mounts; normal replication
+// is limited to the off-by-default replication-serve path (task 435), which
+// serves no filesystem.
 package daemoncli
 
 import (
@@ -38,6 +40,12 @@ type Config struct {
 	// and is allowed only with AllOrigin.
 	AllOrigin          bool   `json:"all_origin,omitempty"`
 	AllOriginAuthority string `json:"all_origin_authority,omitempty"`
+	// AllOriginCluster names the static cluster file (format 1) and
+	// AllOriginPort the TCP port every node's replication address listens
+	// on. Both are allowed only with AllOrigin and needed only by
+	// replication-serve (task 435).
+	AllOriginCluster string `json:"all_origin_cluster,omitempty"`
+	AllOriginPort    int    `json:"all_origin_port,omitempty"`
 }
 
 type nodeIdentity struct {
@@ -214,7 +222,7 @@ func jsonFields(dest any) ([]string, error) {
 	case *behaviorLayout:
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
-		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority"}, nil
+		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port"}, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil
 	case *volumeIdentity:

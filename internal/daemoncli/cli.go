@@ -20,7 +20,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | volume-init|inspect|status|mount|serve --config FILE | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE | volume-init|inspect|status|mount|serve --config FILE | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -30,6 +30,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if args[0] == "authority-install" {
 		return runAuthorityInstall(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "replication-serve" {
+		return runReplicationServe(ctx, args[1:], stderr)
 	}
 	return runVolumeCommand(ctx, args, stdout, stderr)
 }

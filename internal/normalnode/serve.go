@@ -1,0 +1,139 @@
+package normalnode
+
+import (
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// Serve-path support (task 435, R11; Replication-protocol.md, "Daemon serve
+// path (R11)"). Everything here is reached only with the all-origin wiring
+// enabled; the default path builds none of it.
+
+// CarrierOptions asks Start to build this lifetime's SessionCarrier over its
+// Replication and to make it the role state's Carrier. Planner and Observe
+// are passed to the carrier unchanged and may be nil (a nil Planner refuses
+// every REQUEST, G-09).
+type CarrierOptions struct {
+	Planner Planner
+	Observe func(record.NormalControl)
+}
+
+// Installed reports whether an authority is installed.
+func (r *Replication) Installed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.authority != nil
+}
+
+// SessionWith returns the bound session with peer node (READY or not). A
+// closed session is forgotten, so a serve loop redials it.
+func (r *Replication) SessionWith(node fsapi.UUID) (fsapi.UUID, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, s := range r.sessions {
+		if s.peer.Node == node {
+			return id, true
+		}
+	}
+	return fsapi.UUID{}, false
+}
+
+// DialPeers returns the dependencies this node dials under the installed
+// authority: A for a node other than A and B for A, except that of the
+// mutual pair A-B only the node with the smaller node ID dials (a second
+// session of a peer would replace the first). Nil without an admitted
+// authority.
+func (r *Replication) DialPeers() []record.Launch {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.authority == nil || r.auth.Permitted(r.local) == 0 {
+		return nil
+	}
+	a := r.authority
+	dep := a.Sequencer
+	if r.local == a.Sequencer {
+		dep = a.OwnerPartner
+	}
+	mutual := r.local == a.Sequencer || r.local == a.OwnerPartner
+	if mutual && slices.Compare(r.local.Node[:], dep.Node[:]) > 0 {
+		return nil
+	}
+	return []record.Launch{dep}
+}
+
+// pinFirst installs, on A only, the first incarnation of a node other than
+// A and B that negotiates under the installed authority (owner default of
+// task 435, standing rule; spec "Daemon serve path (R11)"): A's own launch
+// is bound into the authority, so A served every lifetime of that node that
+// could hold a grant of this closure. An expectation once installed is
+// never replaced here: a later incarnation is refused until reconciliation
+// (RC work) installs it.
+func (r *Replication) pinFirst(peer cluster.Identity) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a := r.authority
+	if r.closed || a == nil || r.local != a.Sequencer || peer.Cluster != a.Cluster || !slices.Contains(a.Admitted, peer.Node) ||
+		peer.Node == a.Sequencer.Node || peer.Node == a.OwnerPartner.Node {
+		return
+	}
+	if _, ok := r.auth.Expected(peer.Node); ok {
+		return
+	}
+	_ = r.auth.ExpectIncarnation(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) // a refusal leaves Negotiate to refuse
+}
+
+// endpointAuthorizer is the Authorizer a Normal Endpoint of this lifetime
+// uses: the normal-role Authorizer, with A's first-seen pin before each
+// negotiation.
+type endpointAuthorizer struct{ r *Replication }
+
+func (e endpointAuthorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	return e.r.auth.Check(peer, f, d)
+}
+
+func (e endpointAuthorizer) Advertise() ([]byte, error) { return e.r.auth.Advertise() }
+
+func (e endpointAuthorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
+	e.r.pinFirst(peer)
+	return e.r.auth.Negotiate(peer, session, descriptor)
+}
+
+// Carrier returns the SessionCarrier Start built (ReplicationConfig.Carrier),
+// or nil.
+func (n *Node) Carrier() *SessionCarrier { return n.carrier }
+
+// Identity is this node's lifetime identity (cluster, node, incarnation).
+func (n *Node) Identity() cluster.Identity { return n.lifetime.Identity() }
+
+// Cluster is the cluster of this node's lifetime.
+func (n *Node) Cluster() fsapi.UUID { return n.lifetime.Identity().Cluster }
+
+// InstallAuthority installs the authority file when none is installed yet
+// and reports whether one is installed. An authority installed while the
+// node runs (homelabfs authority-install) is so picked up without a
+// restart; an installed authority is never replaced (R17/R19). A file that
+// is present but not canonical, not private or of another cluster is an
+// error and installs nothing.
+func (n *Node) InstallAuthority() (bool, error) {
+	if n.repl == nil {
+		return false, fmt.Errorf("normalnode: replication wiring off")
+	}
+	n.installMu.Lock()
+	defer n.installMu.Unlock()
+	if n.repl.Installed() {
+		return true, nil
+	}
+	authority, ok, err := LoadAuthorityFile(n.authorityFile)
+	switch {
+	case err != nil || !ok:
+		return false, err
+	case authority.Cluster != n.Cluster():
+		return false, fmt.Errorf("installed authority names another cluster")
+	}
+	return true, n.repl.Install(authority)
+}

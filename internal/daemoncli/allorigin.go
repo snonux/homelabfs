@@ -18,19 +18,25 @@ var errAllOriginServe = errors.New("all_origin is set: the all-origin replicatio
 // not read the authority, so it does not walk the authority's parent.
 func checkAllOrigin(c Config, statusOnly bool) error {
 	switch {
-	case !c.AllOrigin && c.AllOriginAuthority != "":
-		return fmt.Errorf("all_origin_authority requires all_origin")
+	case !c.AllOrigin && (c.AllOriginAuthority != "" || c.AllOriginCluster != "" || c.AllOriginPort != 0):
+		return fmt.Errorf("all_origin_authority, all_origin_cluster and all_origin_port require all_origin")
 	case !c.AllOrigin:
 		return nil
+	case c.AllOriginPort < 0 || c.AllOriginPort > 65535:
+		return fmt.Errorf("all_origin_port out of range: %d", c.AllOriginPort)
+	case c.AllOriginCluster != "" && (!filepath.IsAbs(c.AllOriginCluster) || filepath.Clean(c.AllOriginCluster) != c.AllOriginCluster || c.AllOriginCluster == "/"):
+		return fmt.Errorf("all_origin_cluster must be clean, absolute and below root: %q", c.AllOriginCluster)
 	case !filepath.IsAbs(c.AllOriginAuthority) || filepath.Clean(c.AllOriginAuthority) != c.AllOriginAuthority || c.AllOriginAuthority == "/":
 		return fmt.Errorf("all_origin_authority must be clean, absolute and below root: %q", c.AllOriginAuthority)
 	}
-	// The served volume and mount trees never hold the authority, and the
-	// authority is never their ancestor; the control directory may hold it.
-	// Every ancestor must be a real directory (no symlink).
-	for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
-		if containsPath(tree.path, c.AllOriginAuthority) || containsPath(c.AllOriginAuthority, tree.path) {
-			return fmt.Errorf("all_origin_authority overlaps %s %s", tree.field, tree.path)
+	// The served volume and mount trees never hold the authority or the
+	// cluster file, and neither is their ancestor; the control directory may
+	// hold them. Every ancestor must be a real directory (no symlink).
+	for _, key := range []struct{ field, path string }{{"all_origin_authority", c.AllOriginAuthority}, {"all_origin_cluster", c.AllOriginCluster}} {
+		for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
+			if key.path != "" && (containsPath(tree.path, key.path) || containsPath(key.path, tree.path)) {
+				return fmt.Errorf("%s overlaps %s %s", key.field, tree.field, tree.path)
+			}
 		}
 	}
 	if statusOnly {

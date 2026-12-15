@@ -1,0 +1,202 @@
+package daemoncli
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// The replication serve path (task 435, R11, off by default;
+// Replication-protocol.md, "Daemon serve path (R11)"). Only
+// "replication-serve" with all_origin set constructs it: the static cluster
+// registry, a Normal transport Endpoint, the role state, the SessionCarrier
+// and the accept and dial loops that call OpenSocket. It mounts nothing,
+// publishes nothing and never opens the disposable local volume; serve,
+// mount and the controlled runtime still refuse all_origin.
+
+// serveOptions are the serve path's fixed resources. Owner defaults of
+// 2026-12-15 (standing rule; no calibrated profile exists): a 30 s transport
+// timeout, which is also how long an idle normal session lives (no PING on
+// 3.0), and a 1 s dial tick, which redials a closed session.
+type serveOptions struct {
+	timeout, tick time.Duration
+}
+
+var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second}
+
+// serveStoreLimits are the storage defaults a zero storage.Config selects.
+var serveStoreLimits = storage.Limits{Objects: 4096, Entries: 16384, Operations: 16384, Pins: 4096, FileBytes: 16 << 20}
+
+// serveViewLimits bound A's committed view over the empty baseline.
+var serveViewLimits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 256, Readers: 8, Dependencies: 64, Identities: 128}
+
+type replicationServe struct {
+	node     *normalnode.Node
+	registry *cluster.Registry
+	port     uint16
+	journal  *vfs.OS
+	log      *slog.Logger
+	opts     serveOptions
+	ready    bool // dial loop only
+
+	mu      sync.Mutex // guards lastErr (both loops report)
+	lastErr string
+}
+
+// runReplicationServe is "replication-serve --config FILE": it runs the
+// serve path until ctx is canceled.
+func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) error {
+	f := flag.NewFlagSet("replication-serve", flag.ContinueOnError)
+	f.SetOutput(stderr)
+	config := f.String("config", "", "private version 1 JSON configuration file with all_origin, all_origin_cluster and all_origin_port set")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if *config == "" || f.NArg() != 0 {
+		return fmt.Errorf("replication-serve requires --config FILE and no positional arguments")
+	}
+	c, err := loadConfig(ctx, *config)
+	if err != nil {
+		return err
+	}
+	s, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), defaultServeOptions)
+	if err != nil {
+		return err
+	}
+	return s.run(ctx)
+}
+
+// startReplicationServe builds the normal node start. Without all_origin it
+// constructs nothing.
+func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
+	if !c.AllOrigin || c.AllOriginCluster == "" || c.AllOriginPort < 1 {
+		return nil, fmt.Errorf("replication-serve requires all_origin, all_origin_cluster and all_origin_port (the all-origin wiring is off by default)")
+	}
+	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
+	loader := cluster.JSONFile{Path: c.AllOriginCluster}
+	local, err := s.localAddress(ctx, loader, c.NodeID)
+	if err == nil {
+		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
+	}
+	var roles *normalnode.RoleConfig
+	if err == nil {
+		roles, err = serveRoles(s.journal)
+	}
+	if err != nil {
+		return nil, s.closeJournal(err)
+	}
+	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
+	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
+		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
+			MaxConnections: 16, Timeout: opts.timeout, Normal: true},
+		Replication: normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: roles, Carrier: &normalnode.CarrierOptions{}}})
+	if err != nil {
+		return nil, s.closeJournal(err)
+	}
+	return s, nil
+}
+
+// localAddress loads the static registry and returns this admitted node's
+// first replication address at the configured port.
+func (s *replicationServe) localAddress(ctx context.Context, loader cluster.Loader, nodeID string) (netip.AddrPort, error) {
+	id, err := fsapi.ParseUUID(nodeID)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	if s.registry, err = cluster.Load(ctx, loader); err != nil {
+		return netip.AddrPort{}, err
+	}
+	n, ok := s.registry.Node(id)
+	if !ok || n.Admission != cluster.Admitted || len(n.Addresses) == 0 {
+		return netip.AddrPort{}, fmt.Errorf("node %s is not an admitted registry node with a replication address", id)
+	}
+	return netip.AddrPortFrom(n.Addresses[0], s.port), nil
+}
+
+// openJournalRoot opens (creating it 0700 once) the private directory of
+// this node's origin journals. Each lifetime writes a fresh journal stream;
+// earlier streams are preserved.
+func openJournalRoot(ctx context.Context, dir string) (*vfs.OS, error) {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	if err := checkPath(dir, false); err != nil {
+		return nil, err
+	}
+	return vfs.NewOS(ctx, dir)
+}
+
+func (s *replicationServe) closeJournal(err error) error {
+	if s.journal != nil {
+		err = errors.Join(err, s.journal.Close())
+	}
+	return err
+}
+
+// serveRoles is the serve path's role state: the empty committed baseline,
+// the baseline-only trust delegate, origin journals on disk, a fresh journal
+// and permission view ID per lifetime, and a fixed small budget.
+func serveRoles(journal *vfs.OS) (*normalnode.RoleConfig, error) {
+	var ids [2]fsapi.UUID
+	for i := range ids {
+		if _, err := rand.Read(ids[i][:]); err != nil {
+			return nil, err
+		}
+	}
+	config := admission.DefaultConfig()
+	pool := &config.Pools[admission.Recovery]
+	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
+	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = 64<<20, 64<<20
+	budget, err := admission.New(config)
+	if err != nil {
+		return nil, err
+	}
+	return &normalnode.RoleConfig{Committed: normalnode.EmptyBaseline{Limits: serveStoreLimits, MaxBytes: 1 << 20}, Trust: baselineOnlyTrust{},
+		Journals: normalnode.SegmentJournals{Backend: journal}, Journal: ids[0], PermissionView: ids[1], Budget: budget, Limits: serveViewLimits}, nil
+}
+
+// baselineOnlyTrust is the serve path's trust delegate (owner default,
+// standing rule: fail closed). It accepts only the Baseline phase, whose
+// baseline is the empty store A formatted itself (normalnode.EmptyBaseline),
+// and refuses every other phase: reads, handles, candidates, selection,
+// publication, backing, retirement and recovery stay refused until a real
+// trust delegate exists.
+type baselineOnlyTrust struct{}
+
+func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
+	if c.Phase != logicalview.Baseline {
+		return fmt.Errorf("replication-serve: no trust delegate for phase %d (fail closed)", c.Phase)
+	}
+	return ctx.Err()
+}
+
+// run runs the accept and dial loops until ctx is canceled, then closes the
+// node (sockets, carrier, replication, lifetime) and the journal root.
+func (s *replicationServe) run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { s.acceptLoop(ctx) })
+	s.dialLoop(ctx)
+	cancel()
+	err := s.node.Close()
+	wg.Wait()
+	return s.closeJournal(err)
+}

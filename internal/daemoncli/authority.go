@@ -33,7 +33,9 @@ const maxAuthorityInput = 1 << 20
 // another cluster, so the installer refuses it first), admit this node and
 // name this volume; and only a first install is allowed
 // (normalnode.InstallAuthorityFile). It runs offline: it never starts,
-// contacts or signals a daemon, which reads the file at its next start.
+// contacts or signals a daemon. A daemon reads the file at its next start,
+// and a running replication-serve without an installed authority at its next
+// dial tick (task 435).
 func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.Writer) error {
 	f := flag.NewFlagSet("authority-install", flag.ContinueOnError)
 	f.SetOutput(stderr)
