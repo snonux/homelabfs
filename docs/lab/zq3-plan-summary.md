@@ -455,8 +455,13 @@ unproven). 225 makes the daemon record when it holds a call back behind
 another of the same session, so a repeat can be attributed, and 825
 lets the daemon's check of the test machine's state ride out a short
 pause. So on 2026-12-14 only the daemon was rebuilt for zq3-r35
-(`9d4d5af8…`, daemon `dd18f811…`); the kernel and bhyve are again the
-same files. It is the package now allowed to mount with `hfs_fdattr`.
+(`9d4d5af8…`, daemon `dd18f811…`); the kernel and bhyve were again the
+same files. zq3-r35 to zq3-r37 ran it. On 2026-12-15 the test kernel was
+rebuilt for the next run (`8a8770b9…`, task 735): it now has the kernel
+features T7's container needs (a25) and prints a line for every silent
+"try again" exit (z25), and the daemon was rebuilt with it (`8c936d1e…`).
+bhyve is again the same file. Nothing of it has booted yet. It is the
+package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a
