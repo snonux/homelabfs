@@ -1,4 +1,4 @@
-# zq3-r35 filled run inputs (2026-12-14)
+# zq3-r35 filled run inputs (2026-12-14, refreshed 2026-12-15)
 
 [Run sheet](run-sheet.md) · [Pins](pins.json) · [Phase 1 facts](facts/) ·
 [Run plan](../../zq3-run-plan.md) · [Run-sheet passes](../../Run-sheet-passes.md) ·
@@ -12,6 +12,13 @@ Phases 0 and 1 of the [run plan](../../zq3-run-plan.md) only, made on the
 workstation from the **new pin commit
 `1a3236fd5e61fe43852afee853970fd95ae507fc`** (`main` `5ecabfd8` plus the
 r35 candidate pins).
+
+**Refreshed on 2026-12-15** after dnf #80's kernel split and the
+orchestrator's clean reboot of Rocky (05:30:52Z): the facts, Rocky's
+stock kernel (now `741.35.1`), PID 27, lstart, boot ID and UEFI vars, and
+the pins that carry them moved; the candidate did not. See
+[Refresh 2026-12-15](#refresh-2026-12-15-dnf-80-kernel-split-rocky-reboot).
+**The refresh needs its own review before the run.**
 
 **High-water mark: T1-T4** (the furthest test passed and released), first
 in zq3-r28 (2026-11-30) and again in zq3-r30 (2026-12-11). zq3-r31,
@@ -52,7 +59,10 @@ host contact was read-only:
   repository's iormesh check;
 - the f2/zrepl reading at 16:05Z;
 - one trial of the run-day comparison script at 20:03:18Z (the same
-  batches as the facts, written to the private `scratch/`).
+  batches as the facts, written to the private `scratch/`);
+- at the 2026-12-15 refresh: the facts again at 05:32:44Z (with the
+  iormesh check) and one run-day comparison at 05:43:37Z, both read-only
+  (the Rocky reboot before them was the orchestrator's).
 
 Nothing was written on a host. No VM was started, stopped or rebooted, and
 no module, swap or mount changed. zq3-r34's leftover directories on f3
@@ -66,7 +76,7 @@ was read, and no `stdout.log` with release tokens was read.
 | Family mode | **live, `LiveFamilies` 92** (tx4), as in zq3-r33 and zq3-r34 |
 | Candidate | **the r35 rebuild `9d4d5af8…`** (package `/home/paul/tmp/claude/hfs-xz3-20261214-r35/package`): new daemon `dd18f811…`, kernel `feefd6ba…` and exporter `4be8a0b9…` reused |
 | Volume | **new**: volume `ab9bfced-…`, sessions hfs0 (m0) `9065e61a-…`, hfs1 (m1) `8ecaccd8-…`; never an earlier run's (lv4) |
-| Run timing | **2026-12-14 (Phase 5 by 21:25 UTC) or later.** A later day has at least one nightly dnf run between these facts and the run; the [run-day refresh](#run-day-refresh) is a quick scripted comparison |
+| Run timing | **2026-12-15 (Phase 5 by 21:25 UTC) or later** (refreshed facts of 2026-12-15 05:32:44Z). A later day has at least one nightly dnf run between these facts and the run; the [run-day refresh](#run-day-refresh) is a quick scripted comparison |
 
 ## The r35 obligations: where each one is
 
@@ -172,7 +182,140 @@ overlaps), each change with the finding or task it answers:
 comment and the operator-key text) and B1's `runday-diff.py` rules (kept
 in the port).
 
-## Phase 1 facts (2026-12-14 16:04:52Z)
+## Refresh 2026-12-15 (dnf #80 kernel split, Rocky reboot)
+
+**Why.** The run-day comparison at 05:29Z on 2026-12-15 (README step 3;
+`runday-20261215/`) found dnf **#80** (2026-12-15 00:55 EET, 18
+packages, **kernel packages only**): it installed
+`5.14.0-741.35.1.el9_9` as the grub default while Rocky still ran
+741.34.1, the N1 kernel split. Every other verdict was OK and every other
+line expected or explained: f3 did not reboot, but its sshd, wg-quick,
+node_exporter, dserver and uptimed have new PIDs (a service restart;
+expected and noted, nothing pinned). Under Paul's standing approval the
+orchestrator rebooted Rocky cleanly at 05:30:52Z (`systemctl reboot`
+inside). Rocky came back at about 05:31Z: running kernel = grub default
+= `741.35.1`, boot ID `fe834313-18da-4ed1-ae3f-f172e18b4fcc`, bhyve PID
+27 (FreeBSD PIDs wrapped), systemd `running` with 0 failed units,
+Enforcing, `authorized_keys` `48ca9084…` unchanged, no 9p or fuse mount,
+the iormesh check clean. The table's rows for **the kernel split**, **a
+Rocky restart** and the **dnf** row apply; this refresh follows them with
+step 4's mechanics (each file from its generator, never a hand edit of a
+pinned helper).
+
+**What the refresh worker did on hosts:** read-only only. The facts were
+taken again at **05:32:44Z** (`scratch/take-facts2.sh`, the fill's
+batches, pinned host keys, f3's tcsh given `sh` scripts on stdin), with
+the repository's iormesh check (rc 0, `iormesh-check: clean`, 150
+processes read). They are new files in [facts/](facts/)
+(`*-20261215T053244Z.*`); `facts/STAMP` names them, and the 2026-12-14
+16:04:52Z files stay beside them as history (`STAMP.20261214T160452Z`).
+One fresh run-day comparison followed (05:43:37Z, below). Nothing was
+written on a host, no VM was started or stopped by the worker, no
+module, swap or mount changed, no key file or `operator/` was opened.
+
+**Facts that moved** (old -> new): Rocky bhyve PID 79643 -> **27**,
+lstart `Mon Dec 14 06:56:27 2026` -> **`Tue Dec 15 05:30:56 2026`**,
+boot ID `fa5ae449-…` -> **`fe834313-…`**, running kernel = grub default
+= `saved_entry` 741.34.1 -> **741.35.1** (`next_entry` empty), dnf
+newest #79 -> **#80**, stamp 2026-12-14 -> 2026-12-15, UEFI vars
+`6e780fd3…` -> **`d37b2504…`**, f3 memory (free 2,144,936 pages,
+inactive 629,997, active 151,026, wired 1,091,720, ARC 3,600,642,448
+bytes; `active_based` +0.38 GB -> **+0.29 GB**, still above the Phase 6
+bar), the launch facts' interface order (`… tap0 wg0`) and f3's service
+PIDs. **Unchanged:** f3 boot 1796721150, f3 `ssh` `6a9e5573…`, both
+modules loaded (fdescfs id 28, fusefs id 29), swap 0 used, the Phase 4
+system and python3.12 library hashes, `rocky.conf` `c101adf1…`,
+python3.9 `f52d9acc…`, the pod runtime hashes and NEVRAs,
+`authorized_keys` `48ca9084…`, the iormesh check.
+
+**The candidate is unchanged and was not rebuilt:** package `9d4d5af8…`,
+daemon `dd18f811…`, kernel `feefd6ba…`, exporter `4be8a0b9…`; nor the
+bundle, the other templates (batch `9415ad25…`, guard argv, pod
+`11208420…`, lock probes), the window pins, the signer, the watcher, the
+other 20 helpers or the pin commit `1a3236fd`.
+
+**Every changed pin** (old -> new):
+
+| Pin | Old | New |
+|---|---|---|
+| kernel plan (stock default 741.34.1 -> **741.35.1**) | `9f7e3296…` | **`6597760f…`** |
+| argv record (UEFI vars `6e780fd3…` -> **`d37b2504…`**; args `e2422c5e…` unchanged) | `d49bb223…` | **`0757f30e…`** |
+| bootstrap template (its `kernel.plan_sha256`) | `8d25c70d…` | **`2b5a924c…`** |
+| filled bootstrap plan (F1 `6a9e5573…` unchanged) | `51af6d4a…` | **`df5f8979…`** |
+| `sh/n1-gate.py` (`FACTS_TOP` (79, 2026-12-13 00:55) -> **(80, 2026-12-15 00:55)**) | `4249d994…` | **`b313b8ab…`** |
+| `sh/p5-recheck.py` (`LSTART` -> `Tue Dec 15 05:30:56 2026`) | `1dfb08ba…` | **`dc5c0926…`** |
+| `sh/p5-estimate.py` (`ps -p 27` in its docstring) | `1f900d66…` | **`4dc39f37…`** |
+| `sh/p0b-swap.py` (the refreshed swap reading in its docstring) | `4babf04b…` | **`7054e2ad…`** |
+| `session.sh` (`STOCK`, `RPID` 27, `RLSTART`, `NG`, `KP`, four `hpin` lines, header) | `8fc9bf5c…` | **`2c725be1…`** |
+| f3 stage tarball (only the argv record moved inside) | `ac833b24…` | **`9f3a84fd…`** |
+| Rocky stage tarball (only the kernel plan moved inside) | `2e414ea6…` | **`8eaafe4a…`** |
+| `pins.json` | `2c66e9b4…` | **`d6c53360…`** (new section `refresh_20261215`) |
+
+How each was made: `scratch/make-kernel-plan2.sh` (the fill's plan
+script with stock `741.35.1`; files equal the r34 plan's; the r32
+negative still refuses); `scratch/make-argv2.sh` (`argv.py generate` on
+the new launch facts, then `argv.py verify` and `check-argv`, both pass);
+`derive-templates.py` run again with its six outputs moved aside (only
+the bootstrap template moved; the other five are byte-identical);
+`scratch/check-plans.sh` (fills F1 and checks the plan; the controller
+refusals as before); `scratch/refresh1215/refresh-helpers.py` (exact
+edits to the four helpers); `fill-helper-pins.py refresh` (nothing to
+refresh); `scratch/make-session35.py` (its constants and header moved
+to the refreshed facts; it recomputes every `hpin` line and refuses a
+stale value); `scratch/set-stage-pins.py` (moved exactly the argv and
+kernel plan pins, 2 of 35) and the fill's own `build-stage.sh` (a second
+tar run gave the same hashes; all 35 extracted files match; no parent
+entry); `make-pins.py` (`scratch/refresh1215/edit-make-pins.py`: the
+Rocky constants and texts, and the new section `refresh_20261215`);
+`scratch/refresh1215/edit-sheet.py` for the sheet (below). Every
+previous file is kept in `scratch/refresh1215/before/`.
+
+**In the sheet:** the header (refreshed facts, run on 2026-12-15 or
+later, `#80`, "#81 or later"), a new section "Refresh 2026-12-15", N1
+(the #80 facts and the gate tests), and every run line and check from N1
+on: Rocky PID 27 and its lstart (Phases 0b, 1, 4, 5, the run log),
+boot `fe834313-…`, vars `d37b2504…`, the stock `741.35.1` (Phases 0, 1,
+3, 5, 8 and 12, U1), the moved hashes (Phase 0 block 1, Phases 7, 8 and
+11), the facts file names, the Phase 5 memory reading and the review
+note. 741.34.1, #79, 79643 and `fa5ae449` remain only as history.
+
+**Checks run again** (all on the workstation, memory-capped scopes; no
+scope killed):
+- **sheet text tests:** `text4-tests.py` 12 OK; `text3-tests.py` 15 OK
+  (ported: the refresh day may be named, "#81 or later", PID 27), both
+  without network on the published sheet and this README;
+- **`f3-csh-lint.py run-sheet.md session.sh`:** rc 0;
+- **step-8 gate** (`scratch/step8-sheet35.py snapshot/tools/lab
+  run-sheet.md`): 16 tests OK, six restore places, none ungated;
+- **`p10-dryrun.py run $D`:** rc 0, `"pass": true`, 43 lines, no finding;
+- **guard budget:** `scratch/budget-tests.py` ALL-OK (33 cases);
+  `test_guard_budget`, `test_p10_dryrun` and `test_sheet_pass_step8` in
+  the tools snapshot: 52 tests OK;
+- **N1 gate** (`scratch/gate-tests.py`, ported to #80 and moved on by one
+  day): ALL-OK, 28 checks; the first r35 fill's gate (#79), the r32
+  fill's (#78) and r29's (#75) report `dnf_unchanged` false on the real
+  #80 facts;
+- **helper pins:** `fill-helper-pins.py check` (`24 helpers, 4 pins, 0
+  findings`) and `requests` (`"pass": true`, three requests);
+- **fill tests:** `p0b-swap-tests.py` 31 OK (refreshed facts, PID 27),
+  `r29-1-tests.py` 8 OK (refreshed facts and lstart), `r29-2-tests.py` 12
+  OK, `r29-3-tests.py` 7 OK, `mem-floor-tests.py` 9 OK, `evpick-tests.py`
+  11 OK; `helper-tests.sh` and `helpers-run.sh` as before, with the NG
+  line passing `parse_args`/`check_request` for `27 'Tue Dec 15 05:30:56
+  2026'` and `p5-recheck.py` refusing the first r35 fill's lstart;
+- **run-day comparison:** `runday-diff.py` now expects #80, boot
+  `fe834313-…` and PID 27 (and allows ps's right-aligned short PIDs in
+  the facts batch's own processes); a fresh read-only
+  `runday-compare.sh` at **05:43:37Z** into `runday-20261215-refresh/`
+  gave **rc 0** (0 CHECK lines, all six verdicts OK). The 05:29Z
+  comparison from before the reboot now gives rc 1 (boot ID and PID),
+  as it should;
+- **`cmp`** of the private and the public sheet: equal.
+
+## Phase 1 facts of the first fill (2026-12-14 16:04:52Z, history)
+
+Superseded for the run by the refreshed facts of 2026-12-15 05:32:44Z
+(above); kept as the first fill's record.
 
 Read-only, with pinned host keys: `docs/lab/f3-host-known_hosts` with
 `HostKeyAlias f3`, `docs/lab/rocky-known_hosts`, and
@@ -227,11 +370,11 @@ snapshots. UPS ONLINE, 100 %. The received sink was not touched.
 
 ## Run-day refresh
 
-The facts above are of 2026-12-14 16:04Z. **The run is on 2026-12-14
-(Phase 5 by 21:25 UTC) or later.** Rocky's `dnf-automatic` runs every
-night at 22:55 UTC, so a run on a later day has at least one nightly run
-between these facts and the run, and the newest transaction may be #80
-or later. Do not rely on the nightly run having found nothing: the run
+The facts are the refreshed ones of 2026-12-15 05:32Z. **The run is on
+2026-12-15 (Phase 5 by 21:25 UTC) or later.** Rocky's `dnf-automatic`
+runs every night at 22:55 UTC, so a run on a later day has at least one
+nightly run between these facts and the run, and the newest transaction
+may be #81 or later. Do not rely on the nightly run having found nothing: the run
 day compares, quickly and by script.
 
 **Every run follows this one order**, the same as in the
@@ -267,26 +410,28 @@ changed file each line is `expected` (clocks, uptime, memory and disk
 figures, the timer and journal lines, process counts, the stamp's mtime
 and its bare date line, the launch facts' own collection processes and,
 new for r35, zrepl's transient `zfs` processes and zombies) or `CHECK`.
-Then it prints six verdicts: dnf newest is #79, the stamp is today's
-local date, Rocky's boot ID, bhyve PID 79643 with its lstart, module ids
-28/29, swap 0 used. **rc 0 (no `CHECK` line, every verdict OK) means no
-difference: go to step 5.** The fill's own trial at 20:03:18Z gave rc 0.
+Then it prints six verdicts: dnf newest is #80, the stamp is today's
+local date, Rocky's boot ID (`fe834313-…`), bhyve PID 27 with its lstart,
+module ids 28/29, swap 0 used. **rc 0 (no `CHECK` line, every verdict OK)
+means no difference: go to step 5.** The fill's own trial at 20:03:18Z
+gave rc 0; after the 2026-12-15 refresh, a fresh comparison at 05:43:37Z
+gave rc 0 against the refreshed facts.
 Read the `CHECK` lines against this table:
 
 | Read again (step 3) | If it differs from the fill | Pins that change |
 |---|---|---|
-| `dnf history` newest transaction (#79 at the fill) | **#80 or later: stop for the small reviewed update below**, even if nothing pinned changed | `sh/n1-gate.py` (`FACTS_TOP`) and the sheet's N1 lines; then `session.sh` (its `hpin`); then `session.sh`'s hash in the sheet and in `pins.json`; then the checks again. hpin refuses a stale pin |
+| `dnf history` newest transaction (#80 at the refreshed fill; #79 at the first fill) | **#81 or later: stop for the small reviewed update below**, even if nothing pinned changed | `sh/n1-gate.py` (`FACTS_TOP`) and the sheet's N1 lines; then `session.sh` (its `hpin`); then `session.sh`'s hash in the sheet and in `pins.json`; then the checks again. hpin refuses a stale pin |
 | the upgrade stamp | it must read the run day's local date | none (Phase 1 requires that day's stamp) |
 | running kernel against the grub default | **the kernel split** (the transaction installed a `kernel` package): under Paul's standing approval the orchestrator may reboot Rocky cleanly onto it; then a new fill and its review | the kernel plan (stock default), the argv record, `session.sh` (`STOCK`, `RPID`, `RLSTART`, `NG`), `p5-recheck.py`, `p0b-swap.py`, the stage tarballs |
 | `python3.9` SHA256 (`f52d9acc…`) | a reviewed update | its pin in Phases 1, 3 and 4 and the observer's interpreter pin |
 | `podman`, `crun`, `conmon`, `seccomp.json` (SHA256 and NEVRA) | a reviewed update | `pod/pod-request.TEMPLATE.json` (derived again), then `fill-helper-pins.py refresh` (never by hand), then `hpin`, `session.sh`'s pin, `pins.json` |
-| Rocky's PID (79643), start time (06:56:27Z) and boot ID (`fa5ae449-…`) | a Rocky restart: a new fill and its review | as for the kernel split, without the kernel plan |
+| Rocky's PID (27), start time (2026-12-15 05:30:56Z) and boot ID (`fe834313-…`) | a Rocky restart: a new fill and its review | as for the kernel split, without the kernel plan |
 | `authorized_keys` hash (`48ca9084…`) | stop and ask Paul | its pin in Phases 1, 4, 5x and 12 |
 | the iormesh check (Phase 0 block 2) | a finding line (exit 1): the run waits, and the orchestrator coordinates | none |
 
 On f3 the same step reads the boot time, the VM list, the modules, swap,
 memory, the UEFI vars and `ssh`:
-- **an f3 reboot or changed UEFI vars (`6e780fd3…`):** a new fill and its
+- **an f3 reboot or changed UEFI vars (`d37b2504…` since the refresh):** a new fill and its
   review. Changed UEFI vars also need a new argv record. After an f3
   reboot both modules are gone, which changes D1 and Phase 1a;
 - **a changed pod runtime or f3 `ssh`:** update the affected template or
@@ -298,15 +443,15 @@ memory, the UEFI vars and `ssh`:
 - **iormesh VMs on f3, or an iormesh run inside Rocky:** the run waits and
   the orchestrator coordinates. The sheet never touches them.
 
-**Step 4, the small reviewed update when dnf #80 (or later) changed
+**Step 4, the small reviewed update when dnf #81 (or later) changed
 nothing pinned.** Enter it only when all of these hold; anything else
 follows the table:
-- the `dnf newest transaction is #79` verdict says `DIFF` and every other
+- the `dnf newest transaction is #80` verdict says `DIFF` and every other
   verdict says `OK`;
 - the only `CHECK` lines are in `rocky-upgrade` and `rocky-dnflast`: the
   new top dnf row(s) and the bottom row(s) they push out of the three-row
   list, and in `rocky-dnflast` the new transaction's `Transaction ID`,
-  `Begin time` and package lines replacing #79's;
+  `Begin time` and package lines replacing #80's;
 - none of the new transaction's package lines names a pinned package
   (`kernel*`, `python3*`, `podman`, `crun`, `conmon`,
   `containers-common`);
@@ -322,14 +467,14 @@ follows the table:
    `session.sh` with the new `n1-gate.py` hash in `hpin` and prints the
    new hash.
 4. In `$D/run-sheet.md` replace the old `session.sh` hash (Phase 0
-   block 1 and the session-setup summary) and the "#79" expectations
+   block 1 and the session-setup summary) and the "#80" expectations
    (header list, N1, Phase 1's `p1-upgrade.json` line). In
-   `$D/make-pins.py` update the #79 texts to #<ID>. Then
+   `$D/make-pins.py` update the #80 texts to #<ID>. Then
    `mv $D/pins.json $D/scratch/` and `python3 -I -B $D/make-pins.py
    $D/pins.json`.
 5. Update the checkers to #<ID>: in `$D/scratch/runday-diff.py` the
-   verdict's `"79"` and its label; in `$D/scratch/gate-tests.py` the
-   default `top` row of `up()` and the "#79" labels. Run again:
+   verdict's `"80"` and its label; in `$D/scratch/gate-tests.py` the
+   default `top` row of `up()` and the "#80" labels. Run again:
    `scratch/gate-tests.py`, `fill-helper-pins.py check $D` and
    `requests`, `f3-csh-lint.py run-sheet.md session.sh`, `p10-dryrun.py
    run $D`, and the sheet's Phase 0 block 1. All must pass.
@@ -359,14 +504,14 @@ UTC+2).**
 | `hfs-runtime-prep` / signer | `2198bcaa…` / `5c76e8d2…` (go1.27.4 at `1a3236fd`) |
 | Spec | `91342617…` (LiveFamilies 92) |
 | Bundle: runtime config / request template / volume-init | `8395ba05…` / `6d5b9adb…` / `2015cb80…` |
-| Argv record | `d49bb22309f064c07851eef7f46658441e7c65be4abe58f0a92ff15f7efd8d22`, args `e2422c5e…` (UEFI vars `6e780fd3…`) |
-| Kernel plan | `9f7e32961f43472788843797cab9597566023f9c0a1d7796742c624c9e588696` (stock default `5.14.0-741.34.1.el9_9`) |
-| Bootstrap template / filled plan | `8d25c70d…` / `51af6d4a…` |
+| Argv record | `0757f30e752382380211662ee29ee75bb3689a07f0eae61a97bedd93c7807f75`, args `e2422c5e…` (UEFI vars `d37b2504…`; refreshed 2026-12-15) |
+| Kernel plan | `6597760f2753979f27ec775bad1ceed3a51dc099e70065d48617d9e19746f288` (stock default `5.14.0-741.35.1.el9_9`; refreshed 2026-12-15) |
+| Bootstrap template / filled plan | `2b5a924c…` / `df5f8979…` (refreshed 2026-12-15) |
 | Batch template / guard argv / pod template | `9415ad25…` / `b056216b…` / `11208420…` |
 | Lock-probe templates m0 / m1-T8 | `aff7a344…` / `f178ec4c…` |
 | Window pins | `260b19a2…` |
-| Staging tarballs f3 / Rocky | `ac833b2434279ce7518bcb45991470960142dc2d6b81d9ffb41531fbb9664b48` / `2e414ea67bacbdd669ffcb9f92d095972820911ece526416ec29fa022482d31d` |
-| `session.sh` / watcher | `8fc9bf5c1539d9a666d8bfa96f2ad27f778a261c6beffec3e32da59b5a794126` / `ec248418…` |
+| Staging tarballs f3 / Rocky | `9f3a84fd23038a30dcedca28ca448e117085547810e14089775e0adac290c90f` / `8eaafe4ad90ee048987b2edddbabe1329e5b69f4cddb8bc31bd830959fde6a82` (refreshed 2026-12-15) |
+| `session.sh` / watcher | `2c725be15ff38cdf85671d89a1780efdd6f015841a7a7e66466fe783f11925d9` / `ec248418…` (`session.sh` refreshed 2026-12-15) |
 | Rocky `authorized_keys` | `48ca9084…` (unchanged) |
 
 The private keys, the runtime config and the tarballs are never
@@ -378,6 +523,10 @@ copies the key there only after this fill's review passes, and removes
 the copy in Phase 12 block 3 and on every stop path after the copy.
 
 ## Checks
+
+The checks of the first fill (2026-12-14), as they ran then. The
+2026-12-15 refresh ran the affected ones again on the refreshed files;
+see [Refresh 2026-12-15](#refresh-2026-12-15-dnf-80-kernel-split-rocky-reboot).
 
 All checks ran on the workstation; the only host contact is named at the
 top. Heavy steps ran in memory-capped scopes (`systemd-run --user --scope
@@ -517,24 +666,30 @@ What is new:
   right after the Phase 4 enrol, as the doc says. A refusal of any leg
   stops before `select`. **Reviewer: please confirm the dispatch-leg
   placement.**
-- **R7 run timing.** It is a run on 2026-12-14 (Phase 5 by 21:25 UTC) or
-  later; on a later day, step 3's script decides quickly, and a #80 that
+- **R7 run timing.** It is a run on 2026-12-15 (Phase 5 by 21:25 UTC) or
+  later; on a later day, step 3's script decides quickly, and a #81 that
   changed nothing pinned needs the small update and its review.
-- **R8 Rocky's incarnation.** The fill pins PID 79643, boot
-  `fa5ae449-…` and UEFI vars `6e780fd3…`. Any restart before the run needs
-  a new fill.
-- **R9 memory.** `active_based` was +0.38 GB at the facts; the drain and
-  Phase 6, the hard gate, decide.
+- **R8 Rocky's incarnation.** The refreshed fill pins PID 27, boot
+  `fe834313-…` and UEFI vars `d37b2504…` (the first fill's 79643,
+  `fa5ae449-…` and `6e780fd3…` are gone with the 05:30:52Z reboot). Any
+  restart before the run needs a new fill.
+- **R9 memory.** `active_based` was +0.29 GB at the refreshed facts
+  (+0.38 GB at the first fill's), two minutes after Rocky's boot; the
+  drain and Phase 6, the hard gate, decide.
+- **R11 the refresh is not yet reviewed.** The first fill passed its
+  review (GO after B1); this refresh changes Rocky facts and pins only and
+  needs its own review before the run.
 - **R10 f2 replication.** zrepl reports `ExecErr` while pruning non-lab
   snapshots; the lab itself replicated. Not fixed here.
 
 ## Reviewer checklist
 
 1. The facts in `pins.json`, `session.sh`, `sh/p5-recheck.py`,
-   `sh/p5-estimate.py` and the sheet agree with [facts/](facts/): PID
-   79643, lstart `Mon Dec 14 06:56:27 2026`, boot `fa5ae449-…`, UEFI vars
-   `6e780fd3…`, module ids 28 and 29, dnf #79 of 2026-12-13 00:55, f3 boot
-   1796721150.
+   `sh/p5-estimate.py` and the sheet agree with the refreshed
+   [facts/](facts/) (`20261215T053244Z`): PID 27, lstart `Tue Dec 15
+   05:30:56 2026`, boot `fe834313-…`, UEFI vars `d37b2504…`, stock
+   `741.35.1`, module ids 28 and 29, dnf #80 of 2026-12-15 00:55, f3 boot
+   1796721150; 741.34.1, #79 and 79643 appear only as history.
 2. **The candidate is `9d4d5af8…`** (daemon `dd18f811…`, window artifacts
    `9f9d5160…`/`94546d77…`), the kernel and exporter are reused byte for
    byte, and the pin commit `1a3236fd` admits it.
