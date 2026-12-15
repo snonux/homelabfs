@@ -682,7 +682,19 @@ static void et4_inode_sites(struct fixture_session *f,const char *hex) {
  {
   unsigned lines=primitive_note_lines;unsigned long start=jiffies;
   z25_inode_unbound=true;
-  ET4_LOOKUP(-EAGAIN,present,inode);assert(!inode&&!z25_inode_unbound&&jiffies-start<1000);
+  ET4_LOOKUP(-EAGAIN,present,inode);
+  /* c35: three named asserts, so a failure says which part broke. The time
+   * bound means "fails at once, not after the recall wait": an UNBOUND view
+   * returns -EAGAIN from hfs_view_live_wait before hfs_view_enter_until.
+   * The span also holds the real host LOOKUP (a -race Producer), which took
+   * about 400 ms unloaded and 1.8 s on a busy host; the old 1000 ms bound
+   * failed the r38 controlled_received run that way. A third of
+   * HFS_VIEW_ENTER_WAIT_MS (10 s of 30 s) keeps the meaning with margin. */
+  unsigned long elapsed=jiffies-start;
+  fprintf(stderr,"et4 z25 unbound LOOKUP: -EAGAIN after %lu ms\n",elapsed);
+  assert(!inode); /* hfs_lookup_once hands back no inode on an error */
+  assert(!z25_inode_unbound); /* iget5_locked consumed the one shot */
+  assert(elapsed<HFS_VIEW_ENTER_WAIT_MS/3); /* no recall wait was entered */
   assert(primitive_note_lines==lines+1&&z25_last_line("inode","inode-register-unbound",0));
   et4_view_detach(s);
  }

@@ -7470,3 +7470,16 @@ before the new `hfs_inode_view_register`.
 - Not built as a kernel image, not booted. The next zq3 run needs a new
   candidate and a re-pinned fill.
 - `hfs_inode_get` was already over 50 lines and was not split here.
+
+**Follow-up c35 (2026-12-15): the UNBOUND-inode step's time bound.** The
+r38 candidate's `controlled_received --scenario both` failed once at
+`et4_test.inc`'s `assert(!inode&&!z25_inode_unbound&&jiffies-start<1000)`.
+The assertion is now three named asserts, and the step prints
+`et4 z25 unbound LOOKUP: -EAGAIN after N ms`. The time clause failed: the
+span holds the real host LOOKUP through the `-race` Producer, about 400 ms
+unloaded and 1,812 ms on a busy host, so the 1000 ms bound was only 2.5
+times the unloaded time. The other two clauses follow from the output
+(`hfs_lookup_once` hands back no inode on an error, and the
+`inode-register-unbound` line needs the one-shot UNBOUND view). The bound
+is now `HFS_VIEW_ENTER_WAIT_MS/3` (10 s): still far below the 30 s recall
+wait, so it still means "fails at once". No kernel change.
