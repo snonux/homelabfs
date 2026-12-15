@@ -61,9 +61,25 @@ real directory. The file itself must be a private regular file: mode exactly
 `all_origin:true` this disposable profile refuses `serve`, `mount` and the
 controlled runtime: it has no normal node start and can never reach READY
 ([Daemon wiring (R11)](Replication-protocol.md#daemon-wiring-r11-first-slice)).
+`all_origin_cluster` (the path of a format-1 [static cluster](Static-cluster.md)
+file) and `all_origin_port` (1-65535, the TCP port every node's first
+registry replication address listens on) are allowed only with
+`all_origin:true`; the cluster path follows the authority path's rules
+(absolute, clean, outside and not an ancestor of `volume_dir` and
+`mountpoint`). Both are needed only by
+`homelabfs replication-serve --config FILE` (task 435, R11, off by default;
+[Daemon serve path (R11)](Replication-protocol.md#daemon-serve-path-r11)),
+which refuses a configuration without all three keys before it starts a
+lifetime. It runs the normal node start (registry, a normal transport
+Endpoint, role state, the session carrier and the accept/dial loops) until
+interrupted, writes origin journals under `control_dir/normal-journal`
+(created 0700; a fresh stream per lifetime, earlier ones kept), never opens
+the disposable volume and serves no filesystem.
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
-starts or contacts a daemon) and refuses a configuration without
+starts, contacts or signals a daemon; a running `replication-serve` with no
+authority installed reads the file at its next dial tick, task 435) and
+refuses a configuration without
 `all_origin:true`. The `--authority` file must be a regular file (not a
 symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
 `NormalAuthority` encoding; the authority must name the `--cluster` UUID (this

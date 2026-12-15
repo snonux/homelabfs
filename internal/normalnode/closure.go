@@ -77,7 +77,14 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 
 // view builds the committed view over A's captured baseline and its planner.
 func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
-	snapshot, limits, err := s.cfg.Committed.Baseline(ctx)
+	var snapshot storage.Snapshot
+	var limits storage.Limits
+	var err error
+	if ac, ok := s.cfg.Committed.(AuthorityCommitted); ok {
+		snapshot, limits, err = ac.BaselineFor(ctx, a)
+	} else {
+		snapshot, limits, err = s.cfg.Committed.Baseline(ctx)
+	}
 	if err != nil {
 		return record.Hash{}, fmt.Errorf("normalnode: committed baseline: %w", err)
 	}

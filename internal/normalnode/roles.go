@@ -79,8 +79,10 @@ type Committed interface {
 // Store use while it runs. Exclusion rule (x25 review, recorded for the
 // daemon wiring): Exclusive is the lock every local writer of Store holds,
 // and Baseline holds it across Capture. A nil Exclusive refuses the capture,
-// so a daemon path that sets Roles (daemoncli never does yet) must supply
-// the store's writer lock; it cannot capture while local writers run.
+// so a daemon path that captures a real store with it must supply the
+// store's writer lock; it cannot capture while local writers run.
+// (daemoncli's replication-serve, task 435, captures only the RAM store
+// EmptyBaseline formats for the capture, which has no other writer.)
 type StoreBaseline struct {
 	Store     *storage.Store
 	Exclusive sync.Locker

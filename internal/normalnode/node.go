@@ -40,9 +40,13 @@ type Node struct {
 	lifetime *cluster.Lifetime
 	endpoint *transport.Endpoint
 	repl     *Replication
+	carrier  *SessionCarrier // ReplicationConfig.Carrier, or nil
 	services []io.Closer
-	closed   bool
-	closeErr error
+
+	installMu     sync.Mutex // serializes InstallAuthority
+	authorityFile string
+	closed        bool
+	closeErr      error
 }
 
 // An uncertain closer cannot safely release its local exclusion even if its
@@ -74,6 +78,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err = n.startReplication(cfg.Replication, registry.Cluster()); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
+	if err = n.normalAuthorizer(&cfg.Transport); err != nil {
+		return nil, errors.Join(err, n.Close())
+	}
 	cfg.Transport.Registry, cfg.Transport.Identity = registry, lifetime.Identity()
 	n.endpoint, err = transport.New(cfg.Transport)
 	if err != nil {
@@ -85,12 +92,26 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	return n, nil
 }
 
+// normalAuthorizer supplies a Normal Endpoint's Authorizer: this lifetime's
+// normal-role Authorizer (endpointAuthorizer). Normal needs the all-origin
+// wiring and no caller Authorizer; without Normal the caller's is kept.
+func (n *Node) normalAuthorizer(t *transport.Config) error {
+	switch {
+	case !t.Normal:
+		return nil
+	case n.repl == nil || t.Authorizer != nil:
+		return fmt.Errorf("a normal endpoint needs the all-origin wiring and takes its authorizer from it")
+	}
+	t.Authorizer = endpointAuthorizer{n.repl}
+	return nil
+}
+
 // startReplication builds the replication wiring only when enabled, and
 // installs the authority from the local installer file when one exists.
 func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error {
 	if !c.Enabled {
-		if c.Roles != nil {
-			return fmt.Errorf("replication role state without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil {
+			return fmt.Errorf("replication role state or carrier without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -103,6 +124,10 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 	n.services = append(n.services, r)
 	if c.AuthorityFile == "" {
 		return fmt.Errorf("replication enabled without an authority file")
+	}
+	n.authorityFile = c.AuthorityFile
+	if c, err = n.startCarrier(c); err != nil {
+		return err
 	}
 	if err := attachConfigured(r, c); err != nil {
 		return err
@@ -117,6 +142,28 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 		return fmt.Errorf("installed authority names another cluster")
 	}
 	return r.Install(authority)
+}
+
+// startCarrier builds the SessionCarrier when c.Carrier asks for one and
+// makes it the role state's Carrier. It needs role state without a carrier
+// of its own. The carrier is closed before the Replication.
+func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
+	if c.Carrier == nil {
+		return c, nil
+	}
+	if c.Roles == nil || c.Roles.Carrier != nil {
+		return c, fmt.Errorf("a session carrier needs role state without a carrier")
+	}
+	carrier, err := NewSessionCarrier(CarrierConfig{Replication: n.repl, Planner: c.Carrier.Planner, Observe: c.Carrier.Observe})
+	if err != nil {
+		return c, err
+	}
+	n.carrier = carrier
+	n.services = append(n.services, carrier)
+	roles := *c.Roles
+	roles.Carrier = carrier
+	c.Roles = &roles
+	return c, nil
 }
 
 // attachConfigured attaches the configured role state or read source.
