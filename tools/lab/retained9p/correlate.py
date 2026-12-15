@@ -24,8 +24,9 @@ records; every record says acceptance:false.
               session refuses locally with EACCES or EHOSTDOWN, the same
               errnos a host refusal maps to, so the errno never decides
               (w25): the probe counts only with the guest's dmesg block
-              capture (--guest-blocks) showing no m1 block line; an m1 block
-              line makes it vacuous, no capture leaves it unproven.
+              capture (--guest-blocks) showing no m1 block line and no m1
+              blocked errno in the T9 re-read or T10 quiesce; either makes it
+              vacuous, and no capture leaves it unproven.
   command     the exact lifecycle client argv for observe, arm-lost-reply
               (optionally --lost-intent MKDIR, d44) or restart from the
               latest OBSERVE; restart only after the quiesce
