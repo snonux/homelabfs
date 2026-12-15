@@ -36,8 +36,12 @@ follows once R20-R22 are reassessed.
   (the rootfs path is now the first positional, right before python), drops
   `w0`'s `--dns=none` (podman refuses it with `--network=none`), and stages
   podman's `/etc/mtab` link in the rootfs manifest, checked with real
-  rootless podman on the workstation. The next fill re-pins `pod_fixture.py`
-  and the rootfs manifest digest.
+  rootless podman on the workstation.
+  **zq3-r36 filled 2026-12-15, awaiting review** ([filled plan](docs/lab/results/20261215-zq3-r36-filled-plan/README.md)):
+  the zq3-r35 fill refreshed and fixed at pin commit `2eb1b46d`, same
+  candidate `9d4d5af8…`, h25's `pod_fixture.py` `682cdfcb…` (expected pod
+  rootfs digest `4591e6a2…`, 83 entries), fresh volume, f3 modules
+  fusefs 29/fdescfs 30 with a reload on every early stop; starts at T1.
   R34-1 is **not fixed and its cause is
   unproven**. The failing call was the release's payload `stat`, before
   the retention record was consumed (r34 `stdout_events` 12 and the
