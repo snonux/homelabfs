@@ -20,14 +20,18 @@ import (
 // maxAuthorityInput bounds the authority an operator hands the installer.
 const maxAuthorityInput = 1 << 20
 
-// runAuthorityInstall is "authority-install --config FILE --authority SRC"
-// (G-06 installer, task y25; Configuration.md). It installs the canonical
-// NormalAuthority in SRC as the configuration's all_origin_authority file.
+// runAuthorityInstall is "authority-install --config FILE --authority SRC
+// --cluster UUID" (G-06 installer, task y25; Configuration.md). It installs
+// the canonical NormalAuthority in SRC as the configuration's
+// all_origin_authority file.
 // Defaults recorded 2026-12-15 under Paul's standing rule (fail closed,
 // smallest scope): it needs all_origin set (off by default, so a default
 // configuration installs nothing); SRC must be a regular file (no symlink)
-// holding exactly the canonical encoding; the authority must admit this
-// node and name this volume; and only a first install is allowed
+// holding exactly the canonical encoding; the authority must name the
+// cluster the operator states with --cluster (task 135: the disposable
+// configuration has no cluster, and a node start refuses an authority of
+// another cluster, so the installer refuses it first), admit this node and
+// name this volume; and only a first install is allowed
 // (normalnode.InstallAuthorityFile). It runs offline: it never starts,
 // contacts or signals a daemon, which reads the file at its next start.
 func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.Writer) error {
@@ -35,11 +39,16 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 	f.SetOutput(stderr)
 	config := f.String("config", "", "private version 1 JSON configuration file with all_origin set")
 	source := f.String("authority", "", "file holding the canonical NormalAuthority to install")
+	clusterID := f.String("cluster", "", "UUID of the static cluster the authority must name")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *config == "" || *source == "" || f.NArg() != 0 {
-		return fmt.Errorf("authority-install requires --config FILE --authority FILE and no positional arguments")
+	if *config == "" || *source == "" || *clusterID == "" || f.NArg() != 0 {
+		return fmt.Errorf("authority-install requires --config FILE --authority FILE --cluster UUID and no positional arguments")
+	}
+	want, err := fsapi.ParseUUID(*clusterID)
+	if err != nil {
+		return fmt.Errorf("authority-install --cluster: %w", err)
 	}
 	c, err := loadConfig(ctx, *config)
 	if err != nil {
@@ -49,6 +58,9 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 		return fmt.Errorf("authority-install requires all_origin (the all-origin wiring is off by default)")
 	}
 	a, err := readAuthority(*source)
+	if err == nil && a.Cluster != want {
+		err = fmt.Errorf("authority names cluster %s, not %s", a.Cluster, want)
+	}
 	if err == nil {
 		err = checkAuthorityNode(c, a)
 	}

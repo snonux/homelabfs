@@ -383,8 +383,9 @@ then features:u64 forms the exact 24-byte normal capability descriptor. Two
 of the ez3 helpers) and 3 (normal records plus normal control, required by a
 runtime Endpoint; [control bodies](#control-bodies-r01-addendum)). Any missing
 or unknown version, and any other `features` value, fails. This is an
-indivisible future upgrade binding; no current Endpoint advertises, negotiates
-or installs it. The transport codec helpers accept 1 or 3 for the `HFSNREC`
+indivisible upgrade binding; only a runtime normal Endpoint (`transport.Config.Normal`,
+off by default, task 135) advertises and negotiates it, with features 3
+([Transport](Transport.md#runtime-normal-sessions-task-135)). The transport codec helpers accept 1 or 3 for the `HFSNREC`
 typed-frame seam below; tag 22 and the runtime HELLO require 3
 ([Transport](Transport.md#normal-control-carriage-r01-addendum)).
 

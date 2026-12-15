@@ -225,8 +225,10 @@ including the delayed-receipt schedule; no finite RPO or loss-free proof follows
 ### Message schema addendum (R01, gaps G-01 and G-13)
 
 Status: spec addendum, task `ny4`/R01, 2026-12-12. The codec and carriage
-representation exist since task `oy4`/R02 (2026-12-12); no Endpoint, role or
-runtime sends, accepts or acts on them. Byte schemas are in
+representation exist since task `oy4`/R02 (2026-12-12). The off-by-default
+wiring now carries them ([Daemon wiring (R11)](#daemon-wiring-r11-first-slice):
+role state x25, carrier y25, live sockets task 135); no daemon path constructs
+it. Byte schemas are in
 [Normal-format control bodies](Normal-format.md#control-bodies-r01-addendum);
 carriage and classes are in [Transport](Transport.md#normal-control-carriage-r01-addendum).
 v1, E2 and normal3 record goldens and the 13 closed `HFSNREC` 3.0 kinds stay
@@ -661,15 +663,16 @@ default": fail closed, smallest scope, feature deferred):
   authenticated session it belongs to, and the lifetime's normal-role
   Authorizer checks it in both directions (`Outgoing` before the send,
   `Incoming` before dispatch), as the socket Endpoint checks every stream
-  frame. `Open` binds the session and sends the local manifest; the peer's
-  manifest triggers READY unless a dependency is missing. Delivery is
+  frame. `Open` binds the session, builds the local manifest, registers the
+  link and sends the manifest (the manifest exists before the link is
+  registered, task 135); the peer's manifest triggers READY unless a
+  dependency is missing. Delivery is
   asynchronous (x25 review): `Deliver` only decodes, matches the transport
   identity and connection to the registered session and queues; one worker
   dispatches outside every Replication, role-state, stream and origin lock,
   and sends take only the carrier's own lock. Defaults recorded 2026-12-15
-  under Paul's standing rule: the `Link` is supplied by the caller, because
-  the live socket Endpoint speaks protocol 1.0 only (3.0 envelope I/O and
-  the HFSNCAP exchange in the greeting are not wired); an inbound message
+  under Paul's standing rule: the `Link` is supplied by the caller (since
+  task 135, `SocketLink` over a live normal socket session, below); an inbound message
   the Authorizer or Replication refuses closes its session (the peer
   reconnects under a new one), except a READ_REQUEST the read server
   refuses, which stays unanswered and keeps the session; a REQUEST is
@@ -681,9 +684,36 @@ default": fail closed, smallest scope, feature deferred):
   (4 seeds) carries every message of C's create to publication and C's read
   through the carrier. `daemoncli` constructs no carrier.
 
-Not in this slice: the `Link` over the live socket Endpoint (3.0 envelope
-I/O and HFSNCAP exchange in the greeting), a daemon serve path that
-constructs `Roles` and the carrier, reconciliation of the peer's unresolved
+- **The carrier over the live socket (task 135).** A `transport.Endpoint`
+  with `Config.Normal` set (off by default; Transport.md, "Runtime normal
+  sessions") negotiates HFSNCAP features 3 in its control greeting, binds the
+  session with the normal-role Authorizer during the handshake and carries
+  only 3.0 envelopes afterwards. `normalnode.SocketLink` is the carrier's
+  `Link` over one such session (its control and live connections; bulk is
+  not carried) and `SessionCarrier.OpenSocket` opens it: `Open` with the
+  negotiated descriptor, then one reader per connection that hands each
+  envelope, unchanged, to `Deliver` (the hold-until-Open contract: what
+  arrives earlier waits in the transport, within its handoff timeout). A
+  connection that ends, or an envelope `Deliver` refuses, closes the session
+  and its sockets; a session Replication closes closes its sockets (the
+  carrier's close hook); the carrier's `Close` stops its readers, which
+  close their sessions. A real-socket test (three nodes, two seeds) brings
+  A-B and A-C to READY over loopback sockets and carries C's READ_REQUEST
+  to A over the live connection. Defaults recorded 2026-12-15 under Paul's
+  standing rule: live and bulk keep the 1.0 handshake (the codec carries the
+  runtime greeting on control only); the authz `Negotiate` accepts a repeat
+  by the same launch of an undeclared session (the handshake binds, then
+  `Replication.Open` binds again) and refuses every other rebinding; no
+  PING on a normal session, so an idle session expires at the transport's
+  read timeout and the peer reconnects under a new session; `daemoncli`
+  still constructs no Endpoint, roles or carrier. The authority installer
+  now also requires `--cluster UUID` naming the authority's cluster
+  (Configuration.md).
+
+Not in this slice: a daemon serve path that constructs the normal node
+start (static cluster registry, a `Normal` Endpoint, `Roles` and the
+carrier, the accept and dial loops that call `OpenSocket`), keepalive or
+reconnect of an idle normal session, reconciliation of the peer's unresolved
 grants and retained acceptances, CANCEL and BARRIER routing in the node, an
 O = A loopback, replacing an installed authority (R17/R19), G-13 option
 (b), and the adapter's fidelity gaps (handle reads, READDIR

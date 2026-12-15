@@ -56,6 +56,12 @@ type Config struct {
 	// wall time and cryptographic randomness respectively.
 	Clock  Clock
 	Random io.Reader
+	// Normal turns on normal 3.0 sessions (task 135, R11; off by default):
+	// the control greeting exchanges the Authorizer's advertised HFSNCAP
+	// descriptor and every later frame is a 3.0 envelope. It requires an
+	// Authorizer that is a Negotiator. Unset, the Endpoint speaks protocol 1.0
+	// only and offers no normal capability, whatever its Authorizer offers.
+	Normal bool
 	// SecurityEvents optionally receives one bounded event per denied stream
 	// frame or refused normal negotiation (EM22). Nil discards them; the hook
 	// never changes a decision and is called outside the Endpoint lock.
@@ -92,6 +98,7 @@ type Endpoint struct {
 type session struct {
 	id, peerInc fsapi.UUID
 	control     *Conn
+	normal      *NormalCapability // negotiated on control; nil for 1.0
 }
 
 // New validates all policy before opening any socket. It starts no listener.
@@ -104,6 +111,9 @@ func New(cfg Config) (*Endpoint, error) {
 	}
 	if err := cfg.Registry.CheckPeer(cfg.Identity.Cluster, cfg.Identity.Node, cfg.Local.Addr()); err != nil {
 		return nil, err
+	}
+	if _, ok := cfg.Authorizer.(Negotiator); cfg.Normal && (!ok || cfg.Limits.Message < HeaderSize+normalGreetingSize) {
+		return nil, fmt.Errorf("normal endpoint needs a Negotiator and limits that carry the normal greeting")
 	}
 	networkCtx, cancelNetwork := context.WithCancel(context.Background())
 	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), accepted: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
@@ -194,6 +204,13 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 	if err != nil {
 		return nil, err
 	}
+	return e.authenticateDial(dialCtx, raw, peer, remote, class)
+}
+
+// authenticateDial checks the dialled socket's pinned destination, then
+// runs the dialer's handshake (offering the normal capability on a normal
+// Endpoint's control connection) and starts its reader.
+func (e *Endpoint) authenticateDial(ctx context.Context, raw net.Conn, peer fsapi.UUID, remote netip.AddrPort, class Class) (*Conn, error) {
 	actual, err := observed(raw.RemoteAddr())
 	if err != nil || actual != remote {
 		_ = raw.Close()
@@ -203,7 +220,11 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 	if err != nil {
 		return nil, err
 	}
-	if err := e.handshake(dialCtx, c, peer, class, true); err != nil {
+	if err := e.offerNormal(c, class); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	if err := e.handshake(ctx, c, peer, class, true); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
@@ -363,6 +384,9 @@ func (e *Endpoint) acceptHandshake(c *Conn, src netip.Addr) {
 	defer e.workers.Done()
 	ctx, cancel := e.cfg.Clock.WithTimeout(context.Background(), e.cfg.Timeout)
 	defer cancel()
+	if e.cfg.Normal {
+		c.offer, _ = e.normalCapability() // none offered: only 1.0 decodes
+	}
 	err := e.handshake(ctx, c, fsapi.UUID{}, 0, false)
 	e.releaseSource(src)
 	if err != nil {

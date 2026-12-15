@@ -274,7 +274,10 @@ func (a *Authorizer) emit(r secevent.Reason, peer cluster.Identity, k transport.
 // Negotiate requires the exact runtime descriptor and binds session to both
 // live incarnations. Only the installed expected incarnation may negotiate; a
 // late or unknown lifetime is refused and changes nothing. Any earlier session
-// of the same node is dropped, so readiness is never imported.
+// of the same node is dropped, so readiness is never imported. The same launch
+// may repeat the negotiation of a session it bound and has not declared (the
+// socket handshake binds it, then the session's owner opens it, task 135);
+// that changes nothing.
 func (a *Authorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
 	err := a.negotiate(peer, session, descriptor)
 	if err != nil {
@@ -303,8 +306,10 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return fmt.Errorf("local launch not admitted by installed authority")
 	case a.admitted(l) == 0:
 		return fmt.Errorf("incarnation is stale or not installed")
-	case a.sessions[session] != nil:
+	case a.sessions[session] != nil && (a.sessions[session].peer != l || a.sessions[session].declared):
 		return fmt.Errorf("session already bound")
+	case a.sessions[session] != nil:
+		return nil // the same launch repeats an undeclared session's binding
 	}
 	a.dropNodeLocked(l.Node)
 	a.sessions[session] = &binding{peer: l}

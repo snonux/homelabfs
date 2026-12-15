@@ -30,12 +30,16 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		if err != nil {
 			return err
 		}
-		local = Frame{Kind: Hello, Class: remote.Class, Connection: remote.Connection, Source: cfg.Identity.Node, SourceIncarnation: cfg.Identity.Incarnation, Destination: remote.Source, DestinationIncarnation: remote.SourceIncarnation, Correlation: remote.Correlation, Session: remote.Session, Body: encodeGreeting(greeting{cfg.Registry.Revision(), cfg.Limits, cfg.Identity.Cluster})}
+		body, err := encodeHello(greeting{cfg.Registry.Revision(), cfg.Limits, cfg.Identity.Cluster}, c.normal.Load())
+		if err != nil {
+			return err
+		}
+		local = Frame{Kind: Hello, Class: remote.Class, Connection: remote.Connection, Source: cfg.Identity.Node, SourceIncarnation: cfg.Identity.Incarnation, Destination: remote.Source, DestinationIncarnation: remote.SourceIncarnation, Correlation: remote.Correlation, Session: remote.Session, Body: body}
 	}
 	if err = e.checkHello(c, local, remote); err != nil {
 		return err
 	}
-	g, err := decodeGreeting(remote.Body)
+	g, err := decodeHello(remote.Body, c.normal.Load())
 	if err != nil {
 		return err
 	}
@@ -54,7 +58,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		if err != nil {
 			return err
 		}
-		if err = checkOK(local, remote, ok, negotiated); err != nil {
+		if err = checkOK(local, remote, ok, negotiated, c.normal.Load()); err != nil {
 			return err
 		}
 	} else {
@@ -68,7 +72,9 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		ok = local
 		ok.Kind = HelloOK
 		ok.Session = sessionID
-		ok.Body = encodeGreeting(greeting{cfg.Registry.Revision(), negotiated, cfg.Identity.Cluster})
+		if ok.Body, err = encodeHello(greeting{cfg.Registry.Revision(), negotiated, cfg.Identity.Cluster}, c.normal.Load()); err != nil {
+			return err
+		}
 		if err = c.sendFrame(ctx, ok); err != nil {
 			return err
 		}
@@ -100,10 +106,33 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 	if err = e.install(c, remote, ok.Session, negotiated); err != nil {
 		return err
 	}
+	if err = e.bindNormal(c); err != nil {
+		return err
+	}
 	if !dial {
 		if err = c.sendFrame(ctx, ok); err != nil {
 			return err
 		}
+	}
+	return e.adoptSessionProtocol(c)
+}
+
+// adoptSessionProtocol switches a live or bulk connection to its control
+// session's protocol once its 1.0 handshake is complete. On a normal
+// Endpoint it fails closed when the control session is gone, was replaced
+// or is not a normal one: the connection never stays 1.0 there.
+func (e *Endpoint) adoptSessionProtocol(c *Conn) error {
+	if c.class == Control {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[c.peer]
+	if s != nil && s.id == c.session {
+		c.normal.Store(s.normal)
+	}
+	if e.cfg.Normal && c.normal.Load() == nil {
+		return fmt.Errorf("normal session changed before the connection adopted it")
 	}
 	return nil
 }
@@ -119,7 +148,11 @@ func (e *Endpoint) initial(c *Conn, peer fsapi.UUID, class Class) (Frame, error)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id := e.cfg.Identity
-	f := Frame{Kind: Hello, Class: class, Connection: connection, Source: id.Node, SourceIncarnation: id.Incarnation, Destination: peer, Correlation: correlation, Body: encodeGreeting(greeting{e.cfg.Registry.Revision(), e.cfg.Limits, e.cfg.Identity.Cluster})}
+	body, err := encodeHello(greeting{e.cfg.Registry.Revision(), e.cfg.Limits, e.cfg.Identity.Cluster}, c.normal.Load())
+	if err != nil {
+		return Frame{}, err
+	}
+	f := Frame{Kind: Hello, Class: class, Connection: connection, Source: id.Node, SourceIncarnation: id.Incarnation, Destination: peer, Correlation: correlation, Body: body}
 	if class != Control {
 		s := e.sessions[peer]
 		if s == nil {
@@ -153,6 +186,9 @@ func (e *Endpoint) checkHello(c *Conn, local, remote Frame) error {
 		return fmt.Errorf("unexpected peer incarnation")
 	}
 	c.peer, c.peerInc, c.connection, c.class = remote.Source, remote.SourceIncarnation, remote.Connection, remote.Class
+	if err := e.checkNormalGreetingLocked(c); err != nil {
+		return err
+	}
 	if local.Class == Control {
 		if local.Session.Valid() || e.sessions[remote.Source] != nil {
 			return fmt.Errorf("duplicate control session")
@@ -180,7 +216,7 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 		if e.sessions[c.peer] != nil {
 			return fmt.Errorf("duplicate control session")
 		}
-		e.sessions[c.peer] = &session{id, c.peerInc, c}
+		e.sessions[c.peer] = &session{id, c.peerInc, c, c.normal.Load()}
 	} else {
 		s := e.sessions[c.peer]
 		if s == nil || s.id != id || s.peerInc != c.peerInc {
@@ -190,23 +226,25 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 	c.session, c.limits = id, limits
 	return nil
 }
-func checkOK(local, remote, ok Frame, limits Limits) error {
+func checkOK(local, remote, ok Frame, limits Limits, normal *NormalCapability) error {
 	expected := remote
 	expected.Kind = HelloOK
 	expected.Session = ok.Session
 	expected.DestinationIncarnation = local.SourceIncarnation
-	g, err := decodeGreeting(ok.Body)
+	g, err := decodeHello(ok.Body, normal)
 	if err != nil {
 		return err
 	}
-	rg, err := decodeGreeting(remote.Body)
+	rg, err := decodeHello(remote.Body, normal)
 	if err != nil {
 		return err
 	}
 	if g.cluster != rg.cluster || g.revision != rg.revision || !ok.Session.Valid() || g.limits != limits || (local.Class != Control && ok.Session != local.Session) {
 		return fmt.Errorf("session limits or identity mismatch")
 	}
-	expected.Body = encodeGreeting(greeting{g.revision, limits, g.cluster})
+	if expected.Body, err = encodeHello(greeting{g.revision, limits, g.cluster}, normal); err != nil {
+		return err
+	}
 	if !sameGreeting(ok, expected) {
 		return fmt.Errorf("HELLO_OK mismatch")
 	}

@@ -106,20 +106,30 @@ func Decode(b []byte, limit uint32) (Frame, error) {
 
 // ReadFrame checks the length before allocating a bounded message body.
 func ReadFrame(r io.Reader, limit uint32) (Frame, error) {
+	b, err := readRaw(r, limit)
+	if err != nil {
+		return Frame{}, err
+	}
+	return Decode(b, limit)
+}
+
+// readRaw reads one length-prefixed envelope of at most limit bytes, without
+// decoding it.
+func readRaw(r io.Reader, limit uint32) ([]byte, error) {
 	var prefix [4]byte
 	if _, err := io.ReadFull(r, prefix[:]); err != nil {
-		return Frame{}, err
+		return nil, err
 	}
 	n := binary.BigEndian.Uint32(prefix[:])
 	if limit < HeaderSize || limit > MaxMessage || n < HeaderSize || n > limit {
-		return Frame{}, fmt.Errorf("transport frame length %d", n)
+		return nil, fmt.Errorf("transport frame length %d", n)
 	}
 	b := make([]byte, int(n))
 	copy(b, prefix[:])
 	if _, err := io.ReadFull(r, b[4:]); err != nil {
-		return Frame{}, err
+		return nil, err
 	}
-	return Decode(b, limit)
+	return b, nil
 }
 
 func validateFrame(f Frame, limit uint32) error {
