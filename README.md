@@ -22,9 +22,14 @@ off-by-default configuration instead of waiting for all of T1-T11; W1 `zz4`
 follows once R20-R22 are reassessed.
 
 **Milestones:**
-- zq3 high-water mark: **T1-T4 passed and released** (first in r28 on
-  2026-11-30, again in r30 on 2026-12-11). T5 is deferred, T6-T11 have not
-  passed. r31 and r33 stopped at T2 on harness transport and probe defects.
+- zq3 high-water mark: **T1-T4, T6, T8, T9, T10 and T11** since
+  [r36](docs/lab/results/20261215-zq3-r36/README.md) (2026-12-15).
+  T1-T4 passed and were released. T6 passed (first time). T9 reached its
+  expected classification, T10 FENCED as accepted, and T11/T8 showed the
+  K04 refusal. T7 has never run (r36: guard budget), and T5 is deferred, so
+  zq3 is not complete. Before r36 the mark was T1-T4 (r28 on 2026-11-30,
+  r30 on 2026-12-11). r31 and r33 stopped at T2 on harness transport and
+  probe defects.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
   move it: T2's case passed and was correlated, but its release failed with
   a guest `EAGAIN` (R34-1).
@@ -37,7 +42,7 @@ follows once R20-R22 are reassessed.
   `w0`'s `--dns=none` (podman refuses it with `--network=none`), and stages
   podman's `/etc/mtab` link in the rootfs manifest, checked with real
   rootless podman on the workstation.
-  **zq3-r36 filled 2026-12-15, awaiting review** ([filled plan](docs/lab/results/20261215-zq3-r36-filled-plan/README.md)):
+  **zq3-r36 filled 2026-12-15, reviewed GO-READY and run the same day** ([filled plan](docs/lab/results/20261215-zq3-r36-filled-plan/README.md)):
   the zq3-r35 fill refreshed and fixed at pin commit `2eb1b46d`, same
   candidate `9d4d5af8…`, h25's `pod_fixture.py` `682cdfcb…` (expected pod
   rootfs digest `4591e6a2…`, 83 entries), fresh volume, f3 modules
@@ -366,6 +371,7 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
   **zq3-r35 filled 2026-12-14; full review (new candidate): GO after B1, fixed** ([review](docs/lab/results/20261214-zq3-r35-filled-plan/REVIEW-zq3-r35-fill.md)) ([filled plan](docs/lab/results/20261214-zq3-r35-filled-plan/README.md)): candidate `9d4d5af8…` from `5ecabfd8` (new daemon `dd18f811…` with 225's Reserve hold evidence and 825's probe keepalive; guest kernel `feefd6ba…` and exporter reused byte for byte) at the pin commit `1a3236fd`, re-pinned for Rocky's restart by zq3-r34's Phase 12 (PID 79643, boot `fa5ae449…`), new volume. It wraps every release in 225's evidence (OBSERVE before and after, clock samples, the Recent-claims rule, a `dmesg` cut; any release failure stops the run, never retried), runs the 025 rehearsal legs before `stop-rocky`, checks Phase 9's 9p label and `virt_use_nfs` (525), records T9's leases and the T10 VIEW_WAIT signature (925), and carries 625's dry run, 725's budget and 425's pod fixture. z15's resume and 125's delta review do not apply (PM-9), so it starts at T1. R34-1 stays unfixed; PM-1's kernel log line and a kretprobe are not available (known gaps). For a run on 2026-12-14 (Phase 5 by 21:25 UTC) or later.
   **zq3-r35 fill refreshed 2026-12-15, reviewed GO-READY** ([refresh](docs/lab/results/20261214-zq3-r35-filled-plan/README.md#refresh-2026-12-15-dnf-80-kernel-split-rocky-reboot)): dnf #80 split the kernel (stock 741.35.1, kernel packages only) and Rocky was rebooted cleanly onto it under the standing approval, so the fill re-pins Rocky (PID 27, boot `fe834313…`, UEFI vars `d37b2504…`), the kernel plan, argv record, bootstrap plan, `session.sh`, four helpers (`FACTS_TOP` #80) and both stage tarballs from read-only facts of 05:32Z; the candidate `9d4d5af8…` is unchanged. All fill checks pass again and a fresh run-day comparison gives rc 0. For a run on 2026-12-15 (Phase 5 by 21:25 UTC) or later.
   **[zq3-r35](docs/lab/results/20261215-zq3-r35/README.md) ran on 2026-12-15 (05:59–06:11Z) and stopped in Phase 3, before `select` and `stop-rocky`: Phases 0–2, the 025 dispatch leg and the T8-form lock line passed, but the 025 pod preflight failed (podman exit 127; crun tried to exec `--read-only` because `pod_fixture.py` `run_args()` puts options after the `--rootfs` path; R35-1, harness defect, T7 would have failed the same way in the window).** No case ran; high-water mark unchanged (T1–T4); Rocky was never stopped (PID 27, boot `fe834313…`, stock 741.35.1, test kernel removed by U2); operator key copy removed; fusefs and fdescfs stay unloaded on f3 after Phase 1a. zq3 acceptance is not complete.
+  **[zq3-r36](docs/lab/results/20261215-zq3-r36/README.md) ran on 2026-12-15 (08:14–09:08Z) on pin `2eb1b46d` with candidate `9d4d5af8…` and ran the whole planned matrix except T7.** T1–T4 passed and were released, and T2's release raised no `EAGAIN`, so R34-1 did not recur. T6 passed for the first time (`rc=0`, ten lock checks). T9 was classified `dropped-reply-effect-committed-and-visible` (expected). T10's RESTART returned FENCED (accepted; the first run to reach T10), with the view counts at 0. T11 observed the K04 refusal, and T8 passed with the exact `rc=10` refusal. T7 went unrun: `gbudget T7` said STOP then T9, 35 s late (R36-1). T5 stays deferred. R36-2 records that T9's m0 errnos (71, then EACCES) differ from the sheet's EHOSTDOWN wording. The new high-water mark is T1–T4, T6 and T8–T11. Rocky was down 32 min 46 s and is back on stock 741.35.1 (PID 32615, boot `2b65781e…`, no relabel, test kernel removed). The window was restored, the operator key copy removed, and fusefs/fdescfs stay loaded on f3. zq3 acceptance is not complete.
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
 - **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 
@@ -384,14 +390,12 @@ daemon. The five wiring parts (R10, R11, R20–R22) wait for the zq3 gate.
 - **R12 async-delivery spec addendum (yy4, 2026-12-12, spec only)**: the stream creator owns and sends each delivery obligation, verified durable copies may forward, replicas keep `replica-v3/` copies, a `NormalFrontier` frame is the receiver checkpoint (kept out of the owed set so delivery settles, and capped at 512 frames / 8 MiB per own-stream instance so origin frames keep the rest; review rounds 1–2), and gaps, duplicates and lag vectors are defined ([addendum](docs/spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)); R13–R16 implement it.
 - **Joint node and replica-set admission spec (o05/EM18, nr3, spec only, 2026-12-13)**: [Takeover.md section](docs/spec/Takeover.md#joint-node-and-replica-set-admission-nr3) admits a fourth node into S with no serving rights and moves one replica per closure transition (no majority counting, no rebalancing, crash outcome per step); sims M01/F05 defined in Simulation.md; record and policy formats landed in EM20, the model in EM19 and the unwired controller with the sims in EM21.
 - **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3). Implemented so far: the two 3.1 kinds `LifetimeReport`/`LifetimeSeal` (9z4/R02b), and the read-only stream inspection, torn-tail classification, sealed torn-evidence release and `HFSNEXA` exclusion-attestation codec (4z4/R18). The restart runtime (`EXCLUDING`…`SERVING`) is not implemented.
-- **zq3 matrix completion**: T3, T4, T6–T11 and T8 did not run on the
-  r31 candidate (T1 passed, T2 failed on R31-1 in zq3-r31; T1–T4 passed
-  in zq3-r30) nor on the r32 candidate in zq3-r33 (T1 passed, T2
-  dispatching-uncertain on R33-1); T6 last ran in zq3-r28, where it
-  blocked (R28-1); T5 needs re-planning. Before the next run: a new fill
-  that re-pins `controller.py` (y15 widened the guest SSH keepalive to
-  10 s × 6 and added the token-free `transport.json`; R33-1's cause is
-  still unconfirmed).
+- **zq3 matrix completion**: since zq3-r36 (candidate `9d4d5af8…`) only
+  T7 and T5 are missing. T7 has never run: r36 yielded it to T9 on the
+  guard budget (R36-1). T5 needs re-planning. Every other step ran in r36:
+  T1-T4, T6 and T8 passed; T9 was classified as expected; T10 FENCED;
+  T11 observed the K04 refusal. R33-1's cause is still unconfirmed, and
+  R34-1 did not recur in r36.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
