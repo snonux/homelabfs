@@ -298,6 +298,14 @@ def payload_files(request):
     return PAYLOAD_FILES[case] + extra
 
 
+def payload_entries(request):
+    """The one payload_index order (e25, PM6): payload_files, then the
+    case's PAYLOAD_DIRS. The release unlinks and rmdirs in this order (a
+    directory empties first) and the inventory stats in it, so an index
+    names the same entry in either step."""
+    return payload_files(request) + PAYLOAD_DIRS.get(request["case"], [])
+
+
 def is_release(request):
     return request_kind(request) == "release"
 
@@ -705,9 +713,8 @@ class Retention:
         without stdout.log. retain() passes no step and keeps plain calls."""
         call = (lambda operation, function, **args: function()) if step is None else self.probe.call
         step = step or (lambda *named: None)
-        case = self.request["case"]
         entries = []
-        for index, name in enumerate(PAYLOAD_DIRS.get(case, []) + payload_files(self.request)):
+        for index, name in enumerate(payload_entries(self.request)):
             step("stat", "payload", index)
             seen = call("stat-retained-payload",
                         lambda n=name: os.stat(n, dir_fd=fd, follow_symlinks=False), name=name)
@@ -809,7 +816,7 @@ class Retention:
         self.step = (syscall, role, index)
 
     def release_steps(self):
-        case, p = self.request["case"], self.probe
+        p = self.probe
         self.name_step("open", "run-directory")
         with self.run_directory() as run:
             self.name_step("read", "record")
@@ -827,13 +834,12 @@ class Retention:
             os.fsync(run)
         self.name_step("open", "leaf")
         with p.open_leaf() as fd:
-            files = payload_files(self.request)
-            for index, name in enumerate(files):
-                self.name_step("unlink", "payload", index)
-                p.call("unlink-released-payload", lambda n=name: os.unlink(n, dir_fd=fd), name=name)
-            for index, name in enumerate(PAYLOAD_DIRS.get(case, []), len(files)):
-                self.name_step("rmdir", "payload", index)
-                p.call("rmdir-released-payload", lambda n=name: os.rmdir(n, dir_fd=fd), name=name)
+            files = len(payload_files(self.request))
+            for index, name in enumerate(payload_entries(self.request)):
+                syscall, remove = ("unlink", os.unlink) if index < files else ("rmdir", os.rmdir)
+                self.name_step(syscall, "payload", index)
+                p.call(syscall + "-released-payload",
+                       lambda n=name, r=remove: r(n, dir_fd=fd), name=name)
         self.name_step("rmdir", "leaf")
         p.call("rmdir-released-leaf", lambda: os.rmdir(p.leaf_name(), dir_fd=p.roots[0]),
                name=p.leaf_name())

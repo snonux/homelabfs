@@ -164,14 +164,29 @@ class ReleaseEagainTests(test_preparation.GuestRetentionTests):
                           failure["payload_index"]), ("rmdir", "payload", True, len(files)))
         self.assertTrue((self.leaf() / "d").is_dir())
 
-    def test_inventory_stat_index_puts_directories_first(self):
-        """The inventory stat walks directories, then files: "d" is index 0."""
+    def failed_index(self, **patches):
+        """(syscall, payload_index) of a release of the sync case with "d"."""
         retained = self.run_case_with_directory()
-        code, events = self.release_main(retained, stat=failing(os.stat, "d", [errno.EAGAIN]))
+        code, events = self.release_main(retained, **patches)
         self.assertEqual(code, 1, events)
         failure = self.failure(events)
-        self.assertEqual((failure["syscall"], failure["record_consumed"], failure["payload_index"]),
-                         ("stat", False, 0))
+        return failure["syscall"], failure["payload_index"]
+
+    # e25 (PM6): one payload_index order. A name's inventory stat and its
+    # release unlink/rmdir carry the same index (files 0..n-1, then the
+    # directories from n, as test_rmdir_failure_index_is_offset_by_the_files
+    # pins for the rmdir), so the index alone names the entry.
+    def test_inventory_stat_index_of_a_directory_matches_its_rmdir(self):
+        self.assertEqual(self.failed_index(stat=failing(os.stat, "d", [errno.EAGAIN])),
+                         ("stat", len(guest.payload_files(self.request))))
+
+    def test_inventory_stat_index_of_a_file_matches_its_unlink(self):
+        stat = self.failed_index(stat=failing(os.stat, "d/f", [errno.EAGAIN]))
+        self.assertEqual(stat, ("stat", guest.payload_files(self.request).index("d/f")))
+
+    def test_unlink_index_of_a_file_matches_its_inventory_stat(self):
+        unlink = self.failed_index(unlink=failing(os.unlink, "d/f", [errno.EAGAIN]))
+        self.assertEqual(unlink, ("unlink", guest.payload_files(self.request).index("d/f")))
 
     def test_other_errno_is_not_retried(self):
         retained = self.run_case()

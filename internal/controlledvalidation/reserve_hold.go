@@ -1,6 +1,7 @@
 package controlledvalidation
 
 import (
+	"errors"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -25,7 +26,8 @@ type ReserveHoldEvidence struct {
 	No    uint64 `json:"No"`  // the refused claim number
 	HNo   uint64 `json:"HNo"` // the holding claim's number
 	HOp   string `json:"HOp"` // the holding claim's opcode
-	HSt   string `json:"HSt"` // its status (PENDING, as checkPendingStage requires)
+	// The holder's status is not carried: checkPendingStage refuses only
+	// behind a PENDING entry, so it would always read PENDING (e25).
 	// LastMs is the latest refusal (Unix ms); HeldMs how long the same
 	// holder has held new CALLs back, from its first refusal to LastMs
 	// (saturates at about 49 days).
@@ -51,18 +53,26 @@ type reserveHolds struct {
 	firstMs int64 // the first refusal by last's holder
 }
 
+// errHolderFound ends pendingHolder's walk at the first holder.
+var errHolderFound = errors.New("pending holder found")
+
 // pendingHolder returns the first PENDING planned entry of scope other than
-// except, the entry checkPendingStage refuses on.
+// except, the entry checkPendingStage refuses on. It stops there, as the
+// former full scan did, so a later candidate's decode error cannot replace
+// the WouldBlock (e25).
 func (p *Provider) pendingHolder(tx *bolt.Tx, scope guestbridge.Context, except fsapi.UUID) (entry, bool, error) {
 	var holder entry
-	found := false
 	err := p.forEachPendingCandidate(tx, func(e entry) error {
-		if !found && e.Binding.Context == scope && e.Binding.Operation != except && e.Status == "PENDING" && e.Plan != nil && len(e.BridgeState) > 0 {
-			holder, found = e, true
+		if e.Binding.Context == scope && e.Binding.Operation != except && e.Status == "PENDING" && e.Plan != nil && len(e.BridgeState) > 0 {
+			holder = e
+			return errHolderFound
 		}
 		return nil
 	})
-	return holder, found, err
+	if errors.Is(err, errHolderFound) {
+		return holder, true, nil
+	}
+	return entry{}, false, err
 }
 
 // checkReserveHold is Reserve's checkPendingStage: WouldBlock while scope has
@@ -89,8 +99,7 @@ func (p *Provider) noteReserveHold(b guestbridge.Binding, holder entry) {
 	p.holds.mu.Lock()
 	defer p.holds.mu.Unlock()
 	next := ReserveHoldEvidence{Count: 1, Op: holdString(b.Call.Intent.Opcode), No: b.Call.Claim.Number,
-		HNo: holder.Claim.Number, HOp: holdString(holder.Binding.Call.Intent.Opcode),
-		HSt: holdString(holder.Status), LastMs: now}
+		HNo: holder.Claim.Number, HOp: holdString(holder.Binding.Call.Intent.Opcode), LastMs: now}
 	first := now
 	if last := p.holds.last; last != nil {
 		next.Count = max(last.Count, last.Count+1) // saturates
