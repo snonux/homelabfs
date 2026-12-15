@@ -14,7 +14,7 @@ Checks run:
 - go test -race -count=1 ./internal/controlledvalidation : ok (55 s).
 - go test -race ./internal/controlledruntime : hit the default 10 min
   timeout on this 4-CPU VM (package unchanged by the diff); rerun with
-  -timeout 40m: pending at commit time (updated in a follow-up commit).
+  -timeout 40m: ok (832 s).
 - tools/lab/retained9p: python3 -m unittest : 576 tests, 1 error
   (test_pod_fixture reads /proc/self/attr/current, EINVAL without SELinux),
   same on origin/main. The new test_release_eagain tests pass.
