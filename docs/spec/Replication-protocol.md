@@ -743,8 +743,9 @@ publishes nothing: nothing is served to a workload. Defaults recorded
   phase (of that self-formatted empty baseline) and refuses every other
   phase, so reads, handles, candidates, selection, publication, backing,
   retirement and recovery all fail closed until a real delegate exists.
-  Pinned per phase, and end to end: C's READY read on a serve-path A is
-  refused by the delegate at `ReadObservation` (review round 1).
+  Pinned per phase, and in process: a read built on a serve-path A under
+  C's READY session (not carried from C over the socket) is refused by the
+  delegate at `ReadObservation` (review round 1).
   No `Planner` is set either, so every REQUEST is refused (G-09).
 - **Resources: fixed.** Origin journals on disk under
   `control_dir/normal-journal` (a fresh journal ID and permission-view ID
