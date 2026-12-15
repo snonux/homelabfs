@@ -275,6 +275,9 @@ def main():
         # it and hfs_attr_install, with their internal error code.
         moved = re.search(r'^#define HFS_ETARGET_MOVED .*$', inputs['fs/9p/hfs.h'], re.M)
         source.append(moved.group(0))
+        # z25: the eagain-exit line's macro (hfs_mmap_attempt and the view
+        # exchange use it), with its continuation lines.
+        source.insert(0, re.search(r'^#define hfs_eagain_note\((?:.*\\\n)*.*$', inputs['fs/9p/hfs.h'], re.M).group(0))
         inode = inputs['fs/9p/hfs_inode.c']
         start = inode.index('static void hfs_attr_timeout_warn(')
         source.append(inode[start:inode.index('\nint hfs_attr_install(', start)])
@@ -290,7 +293,9 @@ def main():
         # is taken alone.
         for first, last in (('struct hfs_inode_seed {', '\nstatic int hfs_test_inode('),
                             ('static void hfs_inode_link_forget(', '\n/* at4: takes the forget record'),
-                            ('static void hfs_inode_get_fail(', '\nstruct inode *hfs_inode_get('),
+                            # z25: up to hfs_inode_view_register's comment;
+                            # that wait belongs to hfs_inode_get, left out.
+                            ('static void hfs_inode_get_fail(', '\n/* z25 (zq3-r34 R34-1, zq3-r37 R37-1): register a new inode'),
                             ('static void hfs_forget_queue(', '\n/* at4: drops one reader reference'),
                             ('static void hfs_evict_inode(', '\nstatic int hfs_d_revalidate(')):
             start = inode.index(first)

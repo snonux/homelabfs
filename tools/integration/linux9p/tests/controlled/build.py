@@ -51,9 +51,12 @@ for filename, name in [('hfs_view.h', 'hfs_cache_page'), ('hfs_view.h', 'hfs_dir
     start=raw.index('struct '+name+' {')
     parts.append(raw[start:raw.index('\n};',start)+3])
 # hh4: hfs_session_abandon's batch and payload bounds, from hfs.h.
-# et4: hfs_call's internal window refusal.
-for macro in ('HFS_ABANDON_MAX', 'HFS_ABANDON_PAYLOAD', 'HFS_EWINDOW'):
+# et4: hfs_call's internal window refusal. z25: its internal "view in a
+# recall" code.
+for macro in ('HFS_ABANDON_MAX', 'HFS_ABANDON_PAYLOAD', 'HFS_EWINDOW', 'HFS_EVIEW'):
     parts.append(re.search(r'^#define ' + macro + ' .*$', header, re.M).group(0))
+# z25: the eagain-exit line's macro, with its continuation lines.
+parts.append(re.search(r'^#define hfs_eagain_note\((?:.*\\\n)*.*$', header, re.M).group(0))
 # et4: the unit charge and put are called before their definitions.
 for name in ('int hfs_cleanup_reserve_new(', 'void hfs_cleanup_reserve_put('):
     start = header.index(name)

@@ -305,6 +305,8 @@ def main():
     admin = re.sub(r'^static inline void mutex_(lock|unlock).*\n', '', admin, flags=re.M)
     (out/'controlled_compat.h').write_text(admin)
     session = read('fs/9p/hfs_session.c')
+    z25 = 'static int hfs_call_view_wait(' in session
+    z25_names = ['hfs_call_eagain_note', 'hfs_call_view_wait', 'hfs_call_again'] if z25 else []
     selected = ['hfs_field_u64', 'hfs_uuid', 'hfs_cred_write', 'hfs_cred_free',
                 # rx4: a record's view family places and the end of an
                 # answered PROCESS_EXIT, split out of hfs_process_exit_work.
@@ -339,7 +341,13 @@ def main():
                 # et4: unit charge and put, and the cleanup call.
                 'hfs_cleanup_window_take', 'hfs_cleanup_window_drop',
                 'hfs_cleanup_reserve_new', 'hfs_cleanup_reserve_put',
-                'hfs_call_prepare', 'hfs_call_number_locked', 'hfs_call_once', 'hfs_call_unit', 'hfs_call',
+                'hfs_call_prepare', 'hfs_call_number_locked', 'hfs_call_once',
+                # z25: hfs_call's line for an -EAGAIN it returns, its wait
+                # for a view in a recall and the two start-overs; each is
+                # extracted by name, so a new helper of hfs_call_unit must
+                # be added here. Absent before z25: z25_test.inc's red-first
+                # run is against that code (Z25_VIEW_WAIT 0).
+                *z25_names, 'hfs_call_unit', 'hfs_call',
                 'hfs_call_cleanup', 'hfs_retirement_cut_new', 'hfs_retirement_cut_free', 'hfs_retire',
                 # km4: hfs_retire_shared's counted retire and its log line;
                 # 9n4: the retirement generation its callers read.
@@ -349,7 +357,7 @@ def main():
                 'hfs_retire_shared_failed', 'hfs_retire_generation',
                 'hfs_retire_generation_advance', 'hfs_retire_shared', 'hfs_result_adopt',
                 'hfs_readdir_cleanup', 'hfs_readdir_forget', 'hfs_session_free', 'hfs_session_destroy', 'hfs_enrollment_validate', 'hfs_enrollment_lanes', 'v9fs_hfs_register_provider']
-    definitions = []
+    definitions = ['#define Z25_VIEW_WAIT %d\n' % z25]
     for name in selected:
         definitions.append(function(session, name))
         if name == 'hfs_transport':
@@ -376,8 +384,12 @@ def main():
     at4_names = ['hfs_forget_queue', 'hfs_inode_unlink_forget',
                  *(['hfs_grant_put', 'hfs_grant_retire', 'hfs_grant_detach'] if grants else []),
                  'hfs_dentry_forget'] if at4 else []
+    # z25: a new inode's registration waits out a recall
+    # (hfs_inode_view_register; absent before z25, whose hfs_inode_get
+    # registers directly: the red-first run of et4_inode_sites' z25 step).
+    z25_inode = ['hfs_inode_view_register'] if 'static int hfs_inode_view_register(' in inode else []
     inode_names = ['hfs_object_ino', 'hfs_test_inode', 'hfs_set_inode', 'hfs_inode_link_forget',
-                   'hfs_inode_get_fail', 'hfs_inode_get', 'hfs_free_inode', *at4_names,
+                   'hfs_inode_get_fail', *z25_inode, 'hfs_inode_get', 'hfs_free_inode', *at4_names,
                    'hfs_evict_inode', 'hfs_lookup_once']
     (out/'inode.inc').write_text(inode[seed_start:inode.index('\n};', seed_start) + 4] +
                                  (grant_lock if grants else '') +

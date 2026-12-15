@@ -7315,3 +7315,79 @@ been built from it; r31 (`bf7cfd2`) stays legacy mode.
   which harness evidence it should match (`--scenario live-bound`,
   `TestLiveFamiliesDropExitedLeaseProcesses`), is in
   [`internal/runtimeprep/README.md`](../../../internal/runtimeprep/README.md#live-mode-in-the-lab-what-the-first-run-must-observe-vv4-s6).
+
+## Every silent `-EAGAIN` exit has a line; a recall mid-syscall is waited for (`z25`)
+
+zq3-r34 (R34-1, a release's payload `stat`) and zq3-r37 (R37-1, T1's
+`create-exclusive`) each stopped on a guest `EAGAIN` with an empty guest
+log. The cause is **unproven**; see
+[`docs/lab/R34-1-release-eagain.md`](../../../docs/lab/R34-1-release-eagain.md#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)
+for the exits table and the ranking. z25 changes patches 0003 and 0004.
+
+**The line (PM-1).** `hfs_eagain_note` in `hfs.h` prints, rate-limited per
+call site:
+
+```
+9p-hfs: session <uuid> eagain-exit op=<OP> site=<site> number=<n> (-EAGAIN)
+```
+
+It is a macro so that each site has its own rate limit. Its first parameter
+must not be named `session`: the preprocessor would also replace the
+enrollment member of that name (the first build failed on exactly that).
+
+**Two fixes.** A recall's STOP waits for admitted view tokens only, not for
+a syscall that is past `hfs_begin`. Two later steps of such a syscall need
+a LIVE view and returned `-EAGAIN` to userspace at once:
+
+- `hfs_call_prepare`'s view stamp. It now returns the internal
+  `-HFS_EVIEW`; `hfs_call_unit` drops the request, waits
+  (`hfs_call_view_wait` → `hfs_view_live_wait`) and starts over
+  (`hfs_call_again` holds this and et4's window retry).
+- `hfs_inode_get`'s registration of a new inode, after the host committed.
+  `hfs_inode_view_register` waits and registers again.
+
+Both waits end at `HFS_VIEW_ENTER_WAIT_MS` (30 s) with `-ETIMEDOUT` and one
+line. An UNBOUND view keeps `-EAGAIN`, now with a line; a fenced view is
+`-ESTALE`.
+
+**Tests.**
+- `tests/controlled_received/z25_test.inc`: the actual `hfs_call` with the
+  view in a recall that a thread reopens after 50 ms; the UNBOUND and
+  fenced refusals; the bounded wait.
+- `et4_test.inc`, inode sites: a LOOKUP whose new inode meets a view in a
+  recall.
+- `tests/controlled/consumer.c`: the uncertain-fence `-EAGAIN` prints
+  exactly one `call-fence-uncertain` line with the owner's claim number.
+- `tests/pressure/test.c`: the `RETIRED_ID` pass-through prints exactly one
+  `observation-begin` line.
+
+**Red first**, against the unfixed sources:
+`z25 call during a recall gave -11 after 0 ms, want -12 after the reopen`,
+`z25 call on a fenced view gave -11, want -116`, and (with only
+`hfs_inode.c` unfixed) `et4 inode sites line 680: LOOKUP present gave -11,
+want 0`.
+
+**Harness upkeep.** `controlled`, `dirty` and `view --pressure` extract
+code by span or name and needed the macro, `HFS_EVIEW` and a
+`hfs_view_live_wait` stub; `view/run.py` ends its `hfs_inode_get_fail` span
+before the new `hfs_inode_view_register`.
+
+**Run (2026-12-15, workstation, 6 GiB cap, tarball pinned in
+`source.json`).**
+- `export.py --task z25`, then a fresh `prepare.py` tree: 78739 files
+  verified, fuzz zero.
+- `build.py --module-objects` (`make -j2`, `fs/9p/` and `net/9p/` in both
+  configurations): exit 0, no warning. This compiles the module objects; it
+  is not a full kernel image or a candidate.
+- Full sweep with all three inputs (`--timeout 1800`): 22 passed, 0 failed,
+  2 skipped.
+- `controlled_received --scenario et4` (the z25 inode step): 8 tests pass
+  (352 s).
+
+**Gaps.**
+- The cause of R34-1 and R37-1 is unproven; no lab access in this task.
+- No live-family test of an observation across a real recall: the tests put
+  the view into a recall by hand.
+- Not built as a kernel image, not booted. The next zq3 run needs a new
+  candidate and a re-pinned fill.
+- `hfs_inode_get` was already over 50 lines and was not split here.

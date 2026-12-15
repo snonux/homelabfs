@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -61,6 +62,10 @@ def main():
         body.append('\n'.join(x for x in inputs[name].splitlines() if not x.startswith('#include')))
     header=inputs[names[2]];start=header.index('struct hfs_request {')
     body.append(header[start:header.index('\n};',start)+3])
+    # z25: the eagain-exit line's macro (hfs_view_exchange_round's
+    # RETIRED_ID exit), with its continuation lines. compat.h makes any
+    # pr_warn_ratelimited an abort: no case here expects that exit.
+    body.append(re.search(r'^#define hfs_eagain_note\((?:.*\\\n)*.*$', header, re.M).group(0))
     source=inputs[names[0]]
     spans=[('int hfs_json_hash_fields(', '\nint hfs_view_target('),
            ('int hfs_view_ticket_activate(', '\nstatic int hfs_ticket_union('),

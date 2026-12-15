@@ -51,13 +51,15 @@ static int et4_attr_err;static bool et4_iget_null;
  * hfs_namespace_install checks the type. */
 static unsigned short et4_attr_mode=S_IFREG|0600;
 /* hfs_inode_get registers a new inode with the session's view, which must
- * be LIVE (-EAGAIN otherwise; -ESTALE without a view), while a call on a
- * session with a view that is not LIVE fails -EAGAIN at its snapshot
- * (hfs_call_prepare), and a LIVE one would stamp and check the LOOKUP
- * against a view target this harness has no lease for. So the inode cases
- * keep an unbound view aside (et4_view) and attach it, LIVE, only from
- * iget5_locked (a new inode) to hfs_attr_install (just after the
- * registration), and around eviction (the unregistration). */
+ * be LIVE (-ESTALE without a view; an UNBOUND one is -EAGAIN, and since z25
+ * a view in a recall is waited for), while a call on a session with an
+ * UNBOUND view fails -EAGAIN at its snapshot (hfs_call_prepare; z25: one in
+ * a recall is waited for there too), and a LIVE one would stamp and check
+ * the LOOKUP against a view target this harness has no lease for. So the
+ * inode cases keep an unbound view aside (et4_view) and attach it, LIVE,
+ * only from iget5_locked (a new inode) to hfs_attr_install (just after the
+ * registration), and around eviction (the unregistration). z25's step arms
+ * a recall for that window instead (z25_inode_recall, z25_test.inc). */
 static struct hfs_view *et4_view;static int et4_view_phase;
 static void et4_view_detach(struct hfs_session *session) {
  if(et4_view&&session->view==et4_view){et4_view->phase=et4_view_phase;session->view=NULL;}
@@ -91,6 +93,7 @@ static struct inode *iget5_locked(struct super_block *sb,unsigned long hash,int 
  if(et4_view){
   struct hfs_session *session=sb->s_fs_info;assert(!session->view);
   session->view=et4_view;et4_view_phase=et4_view->phase;et4_view->phase=HFS_VIEW_LIVE;
+  z25_inode_recall(et4_view); /* z25: when armed, a recall is in progress instead */
  }
  return &node->inode;
 }
@@ -666,8 +669,17 @@ static void et4_inode_sites(struct fixture_session *f,const char *hex) {
  ET4_LOOKUP(-ESTALE,present,inode);assert(!inode);
  et4_attr_err=0;
  assert(s->window_units==units);et4_adopt_strays(s);et4_settle(s);assert(et4_lane_equal(base,et4_lane()));
- /* Success (M1): the unit moves into the inode's forget record. */
+ /* Success (M1): the unit moves into the inode's forget record.
+  * z25 (zq3-r34 R34-1, zq3-r37 R37-1): a recall's STOP landed while this
+  * LOOKUP was in flight, so its new inode meets a view that is not LIVE.
+  * The registration waits for the reopen and the LOOKUP succeeds; before
+  * z25 it failed -EAGAIN at once (the LOOKUP "gave -11"), after the host
+  * had answered it. */
+ z25_inode_recall_ms=50;
+ unsigned long z25_start=jiffies;
  ET4_LOOKUP(0,present,inode);assert(cap&&inode);
+ assert(!z25_inode_recall_ms&&atomic_load(&z25_inode_reopen.reopened)&&jiffies-z25_start>=50);
+ z25_recall_join(&z25_inode_reopen);
  struct hfs_forget *forget=HFS_I(inode)->forget;
  assert(forget&&forget->unit&&forget->session==s&&forget->count==1&&s->window_units==units+1);
  hfs_cap_free(cap);cap=NULL; /* the dentry's grant */

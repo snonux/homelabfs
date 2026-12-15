@@ -538,6 +538,8 @@ static void fixture_set_current(struct fixture_session *f) {
  primitive_current_cred=primitive_real_cred=&f->native_cred;
 }
 #include "x84_test.inc"
+/* z25: a view in a recall under hfs_call and under a new inode. */
+#include "z25_test.inc"
 /* et4: et4_test.inc, after slot_command (it reuses the 8r4 watch). */
 static void et4_regressions(struct fixture_session *f);
 static void session_init(unsigned i) {
@@ -598,6 +600,7 @@ static void session_init(unsigned i) {
   }
  }
  if(!i)x84_admission_regression(f);
+ if(!i)z25_view_regression(f);
  if(!i)et4_regressions(f);
  accounting_regression(s);
  uuid_t user_namespace;u8 map[32];assert(!s->provider->map(s,&f->native_cred,&init_user_ns,&user_namespace,map));

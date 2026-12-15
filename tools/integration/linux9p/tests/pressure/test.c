@@ -612,13 +612,16 @@ static void retry_moved_target(struct hfs_view *view,int reserved)
 }
 /* Final review S1, kept by re4: a RETIRED_ID (-EAGAIN, no lease, not BLOCKED)
  * is returned at once: no re-check line, no back-off, no retirement, no
- * back-to-back VIEW_ACQUIRE.
+ * back-to-back VIEW_ACQUIRE. z25 (PM-1): it is no longer silent; exactly one
+ * line, the eagain-exit of hfs_mmap_attempt, names it (the acquisition is a
+ * fixture here, so the lease layer's own lines are not printed).
  */
 static void retry_host_blocked(int reserved)
 {
  void *cookie=(void *)1;unsigned int lines=warnings;
  assert(retry_begin(HOOK_RETIRED_ID,0,&cookie)==-EAGAIN && !cookie && acquire_calls==1);
- assert(nr_queued==1 && !queued[0]->lease && warnings==lines && !test_sleeps && !retire_calls);
+ assert(nr_queued==1 && !queued[0]->lease && warnings==lines+1 && !test_sleeps && !retire_calls);
+ assert(strstr(last_warning," eagain-exit op=observation site=observation-begin number=0 (-EAGAIN)\n"));
  run_cleanups();retry_no_leaks(reserved);
 }
 /* re4 (zq3-r16 R16-1): the host answers BLOCKED for tickets that a
