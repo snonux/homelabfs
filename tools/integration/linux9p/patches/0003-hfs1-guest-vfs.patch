@@ -112,7 +112,7 @@ diff --git a/fs/9p/hfs.h b/fs/9p/hfs.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs.h
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,730 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_H
 +#define FS_9P_HFS_H
@@ -173,9 +173,12 @@ new file mode 100644
 + * op is the opcode or control operation (or "observation"/"mutation" where
 + * no opcode is known yet), site the exit (docs/lab/R34-1-release-eagain.md
 + * lists them) and number the claim, ticket or cell number it concerns (0:
-+ * none). A macro, so each site has its own rate limit and a retried exit
-+ * (control-cells-busy) cannot hide another one. The zq3 guest-log rule greps
-+ * "eagain-exit". The first parameter must not be named session: the
++ * none). printk keeps the rate-limit state per expansion of this macro, not
++ * per site= text, so every site= has exactly one expansion of its own (no
++ * site chosen by a ternary or a variable): a burst at one site cannot use up
++ * another's limit. Different operations at one site still share its limit.
++ * The poll worker's retried VIEW_WAIT and the executor's VIEW_ACK get no
++ * line (hfs_cells_busy_note). The zq3 guest-log rule greps "eagain-exit". The first parameter must not be named session: the
 + * preprocessor would replace the enrollment's member of that name too.
 + */
 +#define hfs_eagain_note(hfs_s, op, site, number)				\
@@ -844,7 +847,7 @@ diff --git a/fs/9p/hfs_session.c b/fs/9p/hfs_session.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_session.c
-@@ -0,0 +1,4854 @@
+@@ -0,0 +1,4913 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Owned retained-9p guest session, request and credential lifetimes. */
 +#include "hfs.h"
@@ -1937,6 +1940,44 @@ new file mode 100644
 + * CAPACITY retries, so the writer alone would not order them). That is the
 + * guest's promise, independent of timing.
 + */
++/* z25 (PM-1): the eagain-exit line of a control request refused because
++ * every cell of its class is in flight (hfs_control_request, under
++ * session->lock). printk's rate-limit state belongs to each expansion of
++ * hfs_eagain_note, so every site= here is its own call, and the operations
++ * are split by who gets the -EAGAIN:
++ * - VIEW_WAIT and VIEW_ACK: no line. The poll worker re-posts a refused
++ *   VIEW_WAIT every HFS_POLL_BUSY_RETRY_MS (bu4), which would fill the log
++ *   and tell nothing a syscall saw; that worker and the event executor
++ *   print "view control worker stopped" when they give up.
++ * - The operations a syscall waits for (its lease round's VIEW_ACQUIRE or
++ *   VIEW_QUERY, its ALLOCATE, CALL and QUERY): control-cells-busy or
++ *   ordinary-cells-busy.
++ * - Everything else (retirement, releases, cleanup, gap and abandon
++ *   exchanges, whose callers retry or keep their state): the same with
++ *   -internal, so that a retried one cannot use up a syscall's limit.
++ */
++static void hfs_cells_busy_note(struct hfs_session *session, const char *operation,
++				bool reserved)
++{
++	u64 cell = session->next_cell;
++
++	if (!strcmp(operation, "VIEW_WAIT") || !strcmp(operation, "VIEW_ACK"))
++		return;
++	if (strcmp(operation, "VIEW_ACQUIRE") && strcmp(operation, "VIEW_QUERY") &&
++	    strcmp(operation, "ALLOCATE") && strcmp(operation, "CALL") &&
++	    strcmp(operation, "QUERY")) {
++		if (reserved)
++			hfs_eagain_note(session, operation, "control-cells-busy-internal", cell);
++		else
++			hfs_eagain_note(session, operation, "ordinary-cells-busy-internal", cell);
++		return;
++	}
++	if (reserved)
++		hfs_eagain_note(session, operation, "control-cells-busy", cell);
++	else
++		hfs_eagain_note(session, operation, "ordinary-cells-busy", cell);
++}
++
 +static int hfs_control_request(struct hfs_session *session, const char *operation,
 +			       const struct hfs_buf *payload, bool reserved, bool after_block,
 +			       struct hfs_request *owner, struct hfs_json **out)
@@ -2199,13 +2240,9 @@ new file mode 100644
 +			}
 +	if (!slot) {
 +		/* z25 (PM-1): every cell of the class is in flight; nothing was
-+		 * sent. Callers retry it (the poll worker, bu4; the event
-+		 * executor) or return it (an observation's VIEW_ACQUIRE or
-+		 * VIEW_QUERY round, an ALLOCATE).
++		 * sent.
 +		 */
-+		hfs_eagain_note(session, operation,
-+				reserved ? "control-cells-busy" : "ordinary-cells-busy",
-+				session->next_cell);
++		hfs_cells_busy_note(session, operation, reserved);
 +		err = -EAGAIN;
 +		goto unlock;
 +	}
@@ -3967,24 +4004,49 @@ new file mode 100644
 + * (hfs_request_run, hfs_control or the lane charge), whose own line, if it
 + * has one, was printed before this one. The state is read after the
 + * refusal, so a fence that changed in between names the later state.
++ *
++ * printk's rate-limit state belongs to each expansion of hfs_eagain_note,
++ * not to the site= text, so each site is its own call: a burst of one
++ * (call-exit behind a retried inner exit, say) cannot use up another's
++ * limit.
 + */
 +static void hfs_call_eagain_note(struct hfs_session *session, const char *opcode)
 +{
++	enum { NOTE_EXIT, NOTE_CLOSING, NOTE_UNCERTAIN, NOTE_FAILED, NOTE_EARMARKED,
++	       NOTE_PENDING } site = NOTE_EXIT;
 +	const struct hfs_request *pending;
-+	const char *site = "call-exit";
 +	u64 number = 0;
 +
 +	mutex_lock(&session->lock);
 +	pending = session->allocation_pending;
 +	if (pending) {
 +		number = pending->number;
-+		site = session->closing ? "call-fence-closing" :
-+		       session->allocation_uncertain ? "call-fence-uncertain" :
-+		       pending->allocation_failed ? "call-fence-failed" :
-+		       pending->earmarked ? "call-fence-earmarked" : "call-fence-pending";
++		site = session->closing ? NOTE_CLOSING :
++		       session->allocation_uncertain ? NOTE_UNCERTAIN :
++		       pending->allocation_failed ? NOTE_FAILED :
++		       pending->earmarked ? NOTE_EARMARKED : NOTE_PENDING;
 +	}
 +	mutex_unlock(&session->lock);
-+	hfs_eagain_note(session, opcode, site, number);
++	switch (site) {
++	case NOTE_EXIT:
++		hfs_eagain_note(session, opcode, "call-exit", number);
++		break;
++	case NOTE_CLOSING:
++		hfs_eagain_note(session, opcode, "call-fence-closing", number);
++		break;
++	case NOTE_UNCERTAIN:
++		hfs_eagain_note(session, opcode, "call-fence-uncertain", number);
++		break;
++	case NOTE_FAILED:
++		hfs_eagain_note(session, opcode, "call-fence-failed", number);
++		break;
++	case NOTE_EARMARKED:
++		hfs_eagain_note(session, opcode, "call-fence-earmarked", number);
++		break;
++	case NOTE_PENDING:
++		hfs_eagain_note(session, opcode, "call-fence-pending", number);
++		break;
++	}
 +}
 +
 +/* z25 (zq3-r34 R34-1, zq3-r37 R37-1): hfs_call_prepare found the view in a

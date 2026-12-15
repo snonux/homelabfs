@@ -1946,8 +1946,15 @@ with the z25 guest patches must have them.
   **`registration timed out behind a recall (-ETIMEDOUT)`** (z25). A
   syscall waited 30 s for a recall to end. Each is a finding. The second
   one means the host committed a result the guest did not adopt.
-- The lines are rate-limited per site, so a burst may show fewer lines than
-  failures. Treat the count as a lower bound.
+- Each `site=` value has its own rate limit (10 lines per 5 s), so a burst
+  at one site may show fewer lines than failures, but cannot hide a line
+  of another site. Treat a site's count as a lower bound. Different
+  operations at one site share its limit.
+- A refused `VIEW_WAIT` or `VIEW_ACK` prints no `eagain-exit` line: the
+  poll worker retries it, and prints `view control worker stopped` if it
+  gives up.
+- Sites that end in `-internal` come from worker exchanges (retirement,
+  release, cleanup), not from a syscall. They are still findings.
 - The block grep's old rule stands: `no-hfs-block` means a clean guest log,
   and any other output at a step that expects none is a finding.
 

@@ -289,8 +289,7 @@ and the r34 and r37 records, and from local harness and build runs.
 
 ### The line
 
-Every exit below that had no log line now prints one, rate-limited per exit
-site:
+Every exit below that had no log line now prints one:
 
 ```
 9p-hfs: session <uuid> eagain-exit op=<OP> site=<site> number=<n> (-EAGAIN)
@@ -303,6 +302,15 @@ site:
 - Grep for `eagain-exit`. The
   [run plan's guest-log rule](zq3-run-plan.md#guest-log-findings-z25) makes
   every such line a finding.
+- **Rate limit.** Each `site=` value has its own limit (printk's default,
+  10 lines per 5 s), so a burst at one site cannot hide another site.
+  Different operations at the same site share its limit. Review round 1
+  found two shared limits (the two cell classes, and all of `hfs_call`'s
+  sites); round 2 split them and a test pins it.
+- **No line for worker retries.** The poll worker re-posts a refused
+  `VIEW_WAIT` every 10 ms, and the event executor sends `VIEW_ACK`. Neither
+  prints `eagain-exit`: no syscall sees those refusals, and the worker
+  prints `view control worker stopped` when it gives up.
 
 ### The exits (audit of patches 0003 and 0004)
 
@@ -316,7 +324,8 @@ first.
 | `view-retired-id` | `hfs_view_exchange_round` | The host answered a `VIEW_ACQUIRE` or `VIEW_QUERY` round `RETIRED_ID` (candidate 1) | ticket |
 | `lease-exchange` | `hfs_lease_acquire_ex` | A `VIEW_ACQUIRE` exchange ended `-EAGAIN` and it was not the host's terminal BLOCKED: `RETIRED_ID`, no free cell, or a refused charge. Faults and drains reach this too | ticket |
 | `observation-begin` | `hfs_mmap_attempt` | The syscall's lease acquisition returned `-EAGAIN` "at once" (candidate 1's exit to userspace) | 0 |
-| `control-cells-busy`, `ordinary-cells-busy` | `hfs_control_request` | Every control cell of the class is in flight, so nothing was sent. Workers retry this; an observation's lease round and an ALLOCATE return it | next cell |
+| `control-cells-busy`, `ordinary-cells-busy` | `hfs_control_request` | Every control cell of the class is in flight, so nothing was sent. Only for the operations a syscall waits for: `VIEW_ACQUIRE`, `VIEW_QUERY`, `ALLOCATE`, `CALL`, `QUERY` | next cell |
+| `control-cells-busy-internal`, `ordinary-cells-busy-internal` | `hfs_control_request` | The same refusal for any other operation (retirement, release, cleanup, gap and abandon exchanges). Their callers retry or keep their state. `VIEW_WAIT` and `VIEW_ACK` print nothing | next cell |
 | `call-fence-earmarked` | `hfs_call` admission | The allocation fence is held by an earmarked owner (candidate 2) | owner's claim |
 | `call-fence-failed`, `call-fence-uncertain` | `hfs_call` admission | The fence owner's ALLOCATE failed, or its outcome is unknown | owner's claim |
 | `call-fence-closing`, `call-fence-pending` | `hfs_call` admission | The session is closing, or the fence was still held at the 30 s deadline or on a fatal signal | owner's claim |
@@ -361,6 +370,22 @@ The fix is the same for both. The syscall waits for the view to settle
 repeats the step. The first case drops its request and reservation before
 it waits and starts the call over, so nothing is numbered or sent twice.
 
+What the waits cost:
+
+- **Up to 60 s for one new inode.** The registration can wait 30 s, and
+  the attribute install right after it has its own 30 s wait (it had that
+  before z25).
+- **A page fault can wait too.** A fault's READ goes through `hfs_call`, so
+  it can now wait up to 30 s for the recall, holding `mmap_lock` for read.
+  The review found no deadlock. The wait does not help that fault: its
+  page's stamp predates the recall, so its grant fails `-ESTALE` afterwards
+  anyway. It was left as is (one rule for every call); failing fast in
+  fault context is a possible follow-up.
+- **Two fence transitions do not wake the wait** (a view revision at
+  `U64_MAX`, which cannot happen in practice), and a transport failure is
+  not a view refusal. A waiter then gets `-ETIMEDOUT` after 30 s instead of
+  `-ESTALE` at once. The existing attribute-install wait behaves the same.
+
 Defaults taken (Paul's "always assume the default" rule):
 
 - **Wait only for a recall.** An UNBOUND view keeps the old `-EAGAIN`, now
@@ -370,8 +395,9 @@ Defaults taken (Paul's "always assume the default" rule):
 - **No retry of an effect.** Nothing is re-sent after the host committed.
   The second fix only repeats the local registration.
 
-Test: `tests/controlled_received/z25_test.inc` and the z25 step in
-`et4_test.inc`'s inode sites. Red first, against the unfixed code:
+Test: `tests/controlled_received/z25_test.inc` and the z25 steps in
+`et4_test.inc`'s inode sites (the inode is checked to be on the view's
+recall inventory after the wait). Red first, against the unfixed code:
 `z25 call during a recall gave -11 after 0 ms, want -12 after the reopen`
 and `et4 inode sites line 680: LOOKUP present gave -11, want 0`.
 
@@ -400,6 +426,10 @@ reached the host. That needs lab access, which z25 did not have.
 - **A new candidate.** The guest patches changed (0003 and 0004), so the
   kernel must be rebuilt and the fill re-pinned and reviewed before the
   next zq3 run. Under z15's resume rule this resets resume credit.
+- **The same rebuild carries a25.** Task a25 changed
+  `tools/integration/artifacts/kernel.config` (`CONFIG_BPF_SYSCALL`,
+  `CONFIG_CGROUP_BPF`, `CONFIG_CGROUP_DEVICE`, for T7's pod). One kernel
+  rebuild bundles that config with the z25 patches.
 - **The guest-log rule.** The fill's block grep must include `eagain-exit`
   ([run plan](zq3-run-plan.md#guest-log-findings-z25)).
 - **Still open.** A live-family guest-side test of an observation across a

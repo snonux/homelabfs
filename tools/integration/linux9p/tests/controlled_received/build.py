@@ -306,6 +306,9 @@ def main():
     (out/'controlled_compat.h').write_text(admin)
     session = read('fs/9p/hfs_session.c')
     z25 = 'static int hfs_call_view_wait(' in session
+    # z25 round 2: the busy-cells line, one expansion per site (absent in
+    # the round-1 patches, which z25_site_limits' red-first run uses).
+    z25_cells = ['hfs_cells_busy_note'] if 'static void hfs_cells_busy_note(' in session else []
     z25_names = ['hfs_call_eagain_note', 'hfs_call_view_wait', 'hfs_call_again'] if z25 else []
     selected = ['hfs_field_u64', 'hfs_uuid', 'hfs_cred_write', 'hfs_cred_free',
                 # rx4: a record's view family places and the end of an
@@ -319,7 +322,7 @@ def main():
                 'hfs_transport_send', 'hfs_transport_fetch', 'hfs_transport_chunk',
                 'hfs_transport_collect', 'hfs_transport',
                 'hfs_result_needs_adoption',
-                'hfs_operation', 'hfs_allocation_candidate', 'hfs_terminal_controlled_mismatch', 'hfs_terminal_candidate', 'hfs_candidate_parse_put', 'hfs_control_owner_done', 'hfs_control_request', 'hfs_control_flagged', 'hfs_control',
+                'hfs_operation', 'hfs_allocation_candidate', 'hfs_terminal_controlled_mismatch', 'hfs_terminal_candidate', 'hfs_candidate_parse_put', 'hfs_control_owner_done', *z25_cells, 'hfs_control_request', 'hfs_control_flagged', 'hfs_control',
                 'hfs_copy_token', 'hfs_result_code', 'hfs_result_validate',
                 'hfs_args_init', 'hfs_cap_write', 'hfs_args_object',
                 'hfs_cap_free', 'hfs_cap_parse', 'hfs_reply_cap',

@@ -7324,14 +7324,19 @@ log. The cause is **unproven**; see
 [`docs/lab/R34-1-release-eagain.md`](../../../docs/lab/R34-1-release-eagain.md#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)
 for the exits table and the ranking. z25 changes patches 0003 and 0004.
 
-**The line (PM-1).** `hfs_eagain_note` in `hfs.h` prints, rate-limited per
-call site:
+**The line (PM-1).** `hfs_eagain_note` in `hfs.h` prints, rate-limited:
 
 ```
 9p-hfs: session <uuid> eagain-exit op=<OP> site=<site> number=<n> (-EAGAIN)
 ```
 
-It is a macro so that each site has its own rate limit. Its first parameter
+printk keeps the rate-limit state per expansion of the macro, not per
+`site=` text. So every `site=` has exactly one expansion of its own: no site
+is chosen by a ternary or a variable (`hfs_cells_busy_note` and the switch in
+`hfs_call_eagain_note`; review round 1 found both sharing one). A refused
+`VIEW_WAIT` or `VIEW_ACK` prints no line, because the poll worker re-posts a
+refused `VIEW_WAIT` every 10 ms and would use up a limit; other worker
+exchanges use the `-internal` sites. The macro's first parameter
 must not be named `session`: the preprocessor would also replace the
 enrollment member of that name (the first build failed on exactly that).
 
@@ -7367,22 +7372,41 @@ line. An UNBOUND view keeps `-EAGAIN`, now with a line; a fenced view is
 `hfs_inode.c` unfixed) `et4 inode sites line 680: LOOKUP present gave -11,
 want 0`.
 
+**Round 2 tests.**
+- `compat.h` of `controlled_received` models `pr_warn_ratelimited` as the
+  kernel does: one static state per expansion, 10 lines per 5 s.
+- `z25_site_limits`: with every cell in flight, 40 refused `VIEW_WAIT` and
+  `VIEW_ACK` print nothing; 40 refused `VIEW_RETIRE` print 10
+  `control-cells-busy-internal` lines; the one `VIEW_QUERY` after them
+  still prints `control-cells-busy`; `VIEW_ACQUIRE`, `ALLOCATE` and
+  `DIRTY_RESERVE` print the ordinary sites; after a burst of `call-exit`,
+  each fence site still prints its line.
+- Exact line format is asserted for `call-view-unbound` and
+  `inode-register-unbound`.
+- The et4 step asserts that the inode is on the view's recall inventory
+  after the wait.
+- Red first, against the round-1 patches: `z25_site_limits: Assertion
+  'primitive_note_lines==lines' failed`: 80 refused `VIEW_WAIT` and
+  `VIEW_ACK` printed 10 `control-cells-busy` lines and used up the limit
+  that a syscall's `VIEW_QUERY` shared.
+
 **Harness upkeep.** `controlled`, `dirty` and `view --pressure` extract
 code by span or name and needed the macro, `HFS_EVIEW` and a
 `hfs_view_live_wait` stub; `view/run.py` ends its `hfs_inode_get_fail` span
 before the new `hfs_inode_view_register`.
 
 **Run (2026-12-15, workstation, 6 GiB cap, tarball pinned in
-`source.json`).**
+`source.json`; round 2, after the merge of main).**
 - `export.py --task z25`, then a fresh `prepare.py` tree: 78739 files
   verified, fuzz zero.
 - `build.py --module-objects` (`make -j2`, `fs/9p/` and `net/9p/` in both
   configurations): exit 0, no warning. This compiles the module objects; it
   is not a full kernel image or a candidate.
 - Full sweep with all three inputs (`--timeout 1800`): 22 passed, 0 failed,
-  2 skipped.
-- `controlled_received --scenario et4` (the z25 inode step): 8 tests pass
-  (352 s).
+  2 skipped (it includes `controlled`, `controlled_received` and
+  `view-pressure`).
+- `controlled_received --scenario et4` (the z25 inode steps): 8 tests pass
+  (304 s).
 
 **Gaps.**
 - The cause of R34-1 and R37-1 is unproven; no lab access in this task.

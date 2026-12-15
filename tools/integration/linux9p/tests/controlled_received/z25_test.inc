@@ -22,6 +22,15 @@ struct z25_reopen {
  _Atomic bool reopened;
 };
 
+/* True if the last eagain-exit line printed is exactly this one (after the
+ * session uuid): the grep contract of docs/lab/zq3-run-plan.md. */
+static bool z25_last_line(const char *op,const char *site,u64 number) {
+ char want[160];
+ snprintf(want,sizeof(want)," eagain-exit op=%s site=%s number=%llu (-EAGAIN)\n",op,site,(unsigned long long)number);
+ const char *at=strstr(primitive_note_last,want);
+ return !strncmp(primitive_note_last,"9p-hfs: session ",16)&&at&&!at[strlen(want)];
+}
+
 /* The recall's REOPEN: back to LIVE under view->lock, as hfs_view_reopen
  * sets it. wake_up_all is a no-op here; the waits poll. */
 static void *z25_reopen(void *arg) {
@@ -85,8 +94,10 @@ static void z25_call_refuses(struct fixture_session *f) {
  struct hfs_session *s=f->session;
  assert(!s->view&&!hfs_view_new_unbound(s)&&s->view);
  u64 claim=s->next_claim,cell=s->next_cell;
- unsigned long start=jiffies;
+ unsigned long start=jiffies;unsigned lines=primitive_note_lines;
  assert(z25_call(f)==-EAGAIN&&jiffies-start<1000);
+ /* The grep contract: exactly the UNBOUND exit's own line. */
+ assert(primitive_note_lines==lines+1&&z25_last_line("GETATTR","call-view-unbound",0));
  hfs_view_fence(s->view);start=jiffies;
  int err=z25_call(f);
  if(err!=-ESTALE){fprintf(stderr,"z25 call on a fenced view gave %d, want %d\n",err,-ESTALE);abort();}
@@ -113,14 +124,75 @@ static void z25_wait_bounded(struct fixture_session *f) {
 }
 #endif
 
+/* One reserved (or ordinary) control request while every cell of its class
+ * is in flight: refused -EAGAIN before anything is sent. */
+static void z25_refused(struct hfs_session *s,const char *operation,bool reserved) {
+ struct hfs_buf payload={.data="{}",.len=2};struct hfs_json *reply=NULL;u64 cell=s->next_cell;
+ int err=hfs_control(s,operation,&payload,reserved,&reply);
+ if(err!=-EAGAIN||reply||s->next_cell!=cell){fprintf(stderr,"z25 %s with busy cells gave %d, want %d and nothing sent\n",operation,err,-EAGAIN);abort();}
+}
+
+/* Review round 1: printk's rate limit belongs to each expansion of
+ * hfs_eagain_note, so two sites that shared one expansion shared its 10
+ * lines per 5 s. The bu4 poll worker re-posts a refused VIEW_WAIT every
+ * 10 ms; before the fix each printed control-cells-busy and used that limit
+ * up, and the one refusal that reaches a syscall (a VIEW_ACQUIRE, an
+ * ALLOCATE) printed nothing. Now:
+ * - the poll's VIEW_WAIT and the executor's VIEW_ACK print no line;
+ * - a syscall's operations, internal ones and the two cell classes each
+ *   have their own limit;
+ * - each of hfs_call's sites has its own limit. */
+static void z25_site_limits(struct fixture_session *f) {
+ struct hfs_session *s=f->session;
+ for(unsigned i=0;i<ARRAY_SIZE(s->cells);i++){s->cells[i].active=true;s->cells[i].ack_ready=false;s->cells[i].reserved=false;}
+ unsigned lines=primitive_note_lines;
+ for(unsigned i=0;i<40;i++){z25_refused(s,"VIEW_WAIT",true);z25_refused(s,"VIEW_ACK",true);}
+ assert(primitive_note_lines==lines); /* the retry storm is silent */
+ for(unsigned i=0;i<40;i++)z25_refused(s,"VIEW_RETIRE",true);
+ assert(primitive_note_lines==lines+10&&z25_last_line("VIEW_RETIRE","control-cells-busy-internal",s->next_cell));
+ /* A syscall's lease round (VIEW_QUERY is the reserved one, VIEW_ACQUIRE
+  * the ordinary one) still has its line after that burst. */
+ z25_refused(s,"VIEW_QUERY",true);
+ if(primitive_note_lines!=lines+11||!z25_last_line("VIEW_QUERY","control-cells-busy",s->next_cell)){
+  fprintf(stderr,"z25 a VIEW_QUERY refused after a storm of retried refusals printed no line of its own\n");abort();}
+ for(unsigned i=0;i<40;i++)z25_refused(s,"VIEW_QUERY",true); /* its own site's burst: 9 more */
+ assert(primitive_note_lines==lines+20);
+ /* Another operation at a used-up site shares its limit: no line. */
+ z25_refused(s,"VIEW_RELEASE",true);
+ assert(primitive_note_lines==lines+20);
+ z25_refused(s,"VIEW_ACQUIRE",false);
+ assert(primitive_note_lines==lines+21&&z25_last_line("VIEW_ACQUIRE","ordinary-cells-busy",s->next_cell));
+ z25_refused(s,"ALLOCATE",false);
+ assert(primitive_note_lines==lines+22&&z25_last_line("ALLOCATE","ordinary-cells-busy",s->next_cell));
+ z25_refused(s,"DIRTY_RESERVE",false);
+ assert(primitive_note_lines==lines+23&&z25_last_line("DIRTY_RESERVE","ordinary-cells-busy-internal",s->next_cell));
+#if Z25_VIEW_WAIT
+ /* hfs_call's own line: a burst of call-exit, then each fence site. */
+ struct hfs_request owner={.number=7,.earmarked=true};
+ assert(!s->allocation_pending&&!s->closing&&!s->allocation_uncertain);
+ lines=primitive_note_lines;
+ for(unsigned i=0;i<40;i++)hfs_call_eagain_note(s,"GETATTR");
+ assert(primitive_note_lines==lines+10&&z25_last_line("GETATTR","call-exit",0));
+ s->allocation_pending=&owner;hfs_call_eagain_note(s,"CREATE");
+ if(!z25_last_line("CREATE","call-fence-earmarked",7)){fprintf(stderr,"z25 an earmarked fence after a call-exit burst printed no line of its own\n");abort();}
+ owner.earmarked=false;hfs_call_eagain_note(s,"CREATE");assert(z25_last_line("CREATE","call-fence-pending",7));
+ owner.allocation_failed=true;hfs_call_eagain_note(s,"CREATE");assert(z25_last_line("CREATE","call-fence-failed",7));
+ s->allocation_uncertain=true;hfs_call_eagain_note(s,"CREATE");assert(z25_last_line("CREATE","call-fence-uncertain",7));
+ s->closing=true;hfs_call_eagain_note(s,"CREATE");assert(z25_last_line("CREATE","call-fence-closing",7));
+ assert(primitive_note_lines==lines+15);
+ s->allocation_pending=NULL;s->closing=s->allocation_uncertain=false;
+#endif
+}
+
 static void z25_view_regression(struct fixture_session *f) {
  bool passed=regression_child("z25-call-waits",z25_call_waits,f);
  passed&=regression_child("z25-call-refuses",z25_call_refuses,f);
+ passed&=regression_child("z25-site-limits",z25_site_limits,f);
 #if Z25_VIEW_WAIT
  passed&=regression_child("z25-wait-bounded",z25_wait_bounded,f);
 #endif
  assert(passed);
- fprintf(stderr,"PASS: z25 view in a recall: hfs_call waits for the reopen and starts over with nothing charged, an UNBOUND view keeps -EAGAIN, a fenced one is -ESTALE, the wait is bounded\n");
+ fprintf(stderr,"PASS: z25 view in a recall: hfs_call waits for the reopen and starts over with nothing charged, an UNBOUND view keeps -EAGAIN with its line, a fenced one is -ESTALE, the wait is bounded; each eagain-exit site has its own rate limit and a retried VIEW_WAIT prints none\n");
 }
 
 /* For et4_inode_sites: the next new inode's registration meets a view in a
@@ -128,6 +200,9 @@ static void z25_view_regression(struct fixture_session *f) {
  * et4's iget5_locked fixture calls z25_inode_recall once it attached the
  * view. */
 static unsigned z25_inode_recall_ms;
+/* For et4's iget5_locked fixture: the next new inode meets an UNBOUND view
+ * (one shot). */
+static bool z25_inode_unbound;
 static struct z25_reopen z25_inode_reopen;
 static void z25_inode_recall(struct hfs_view *view) {
  unsigned delay=z25_inode_recall_ms;
