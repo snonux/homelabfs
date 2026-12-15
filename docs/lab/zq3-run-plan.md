@@ -1411,7 +1411,7 @@ finding, and so does any `DESCRIPTION_RELEASE failure`, `FORGET failure` or
 | T6 | locks within one guest mount | `tools/lab/guest-lock-probe.py` on `m0` (POSIX/flock conflicts, blocking waits, GETLK, close/exit cleanup), run and checked with the [9r4 lines](Guest-lock-probe.md#run-sheet-lines-9r4); see "T6 result" below |
 | T6b | locks across clients | same probe across `m0`/`m1`: **recorded as unsupported** per the accepted lock scope, never as a pass |
 | T7 | ordinary pod namespace profile: separate mount/PID/net/UTS/IPC namespaces in `init_user_ns`, numeric IDs/full groups, SELinux enforcing, two workloads bind-sharing `m0` | under A8, after T6 (or right after T4 in the [T7-early order](#r36-1-t25-the-charges-checked-against-zq3-r36-and-the-t7-early-order), t25): `pod_fixture.py run --request ABS` (rootfs built earlier with `build`, see G9); pass = `t7_pass: true`, which also removes the two exited containers and the pod payload normally; any failure or `uncertain` preserves both. The SELinux access of `container_t` to the 9p label is only known now: a denial is a T7 failure, never relabelled or disabled |
-| T9 | v24 lost reply | OBSERVE; `correlate.py command --operation arm-lost-reply` prints the ARM argv (m0's session, current cut/epoch); root runs it; `lifecycle --step lost-reply-call` (one mkdir in m0); OBSERVE; `lifecycle --step lost-reply-reread` (m1 then m0, no second mkdir); `correlate.py lost-reply` records the exposure (UNCERTAIN expected), source effect since arming and a classification decided by the unarmed m1 (expected: `dropped-before-mutation` with m0 blocked, `EHOSTDOWN`; with a d44-rebuilt runtime and `--lost-intent MKDIR`: `dropped-reply-effect-committed-and-visible`, see below), never a pass |
+| T9 | v24 lost reply | OBSERVE; `correlate.py command --operation arm-lost-reply` prints the ARM argv (m0's session, current cut/epoch); root runs it; `lifecycle --step lost-reply-call` (one mkdir in m0); OBSERVE; `lifecycle --step lost-reply-reread` (m1 then m0, no second mkdir); `correlate.py lost-reply` records the exposure (UNCERTAIN expected), source effect since arming and a classification decided by the unarmed m1 (expected: `dropped-before-mutation` with m0 blocked; with a d44-rebuilt runtime and `--lost-intent MKDIR`: `dropped-reply-effect-committed-and-visible`, see below). Expected errnos (R36-2, u25): the CALL's mkdir fails `EPROTO` (71); m0's re-read then fails `EACCES` (13) or `EHOSTDOWN` (112), and either sets `armed_domain_blocked`; any other errno is listed in the record's `errno_findings` and is a finding, never a pass |
 | T10 | daemon restart via u24 | `lifecycle --step quiesce` (syncfs, guest `drop_caches` 3 twice: view leases released, lookups FORGET; no VIEW_ACQUIRE refresh; on the blocked m0 the open and FORGETs fail), OBSERVE taken after the quiesce result, then `correlate.py command --operation restart` (refuses unless that OBSERVE is later than every bound one and shows view-controller `Leases`/`Reservations` 0, no `Recall`, `Matches`; then recorded as unrun) and root runs the printed `--operation restart`; RESTARTED or FENCED are both recorded (FENCED, fencing then runtime exit, is Paul's accepted behavior and the expected outcome after T9); **last step that needs the live runtime** |
 | T11 | remount / VM restart need, K04 host side | after the runtime exited (FENCED T10), with m1 still mounted: root takes `host_snapshot.py --label before` of the runtime's FUSE mount point on f3, `lifecycle --step after-loss` (lstat, list, exclusive create in **m1**, never retried), `host_snapshot.py --label after`; `correlate.py k04` (with the Phase 7 `baseline` snapshot of the empty mount point, required) records whether guest I/O failed and nothing reached a raw directory. **Limitation:** m0 cannot be probed (T9 blocked its session, so its refusals are local); if m1 also shows the guest's own `EHOSTDOWN` (T9 re-read, T10 quiesce or the first after-loss attempt) the record flags the probe as vacuous and K04 is not observed. If T10 is RESTARTED, the runtime keeps serving, no supported stop exists here and T11 is unrun. Replacement FUSE/exporter and guest RESUME are blocked by design, so the recorded answer is "VM restart required", with the refusals as evidence |
 | T8 | K04 guest side: no writes to an empty fallback | **runs last, after T11** (orchestrator decision: T9 before T8; T11 needs m1 mounted): normal `umount m1`; a probe naming `m1` must refuse at admission ("exact mountpoint not present once") before any open; the empty directory stays empty. Needs no live runtime; if the unmount refuses or hangs after host loss, T8 is unrun and Phase 11 handles the mount |
@@ -1732,8 +1732,9 @@ T9/T10, m1 for T11) from mountinfo without touching it and record the other
 as present or absent. Expect T9 not to show a clean MKDIR lost reply with the
 current guest kernel: its path walk sends GETATTR and LOOKUP CALLs before
 MKDIR, the fixture drops the first one (a background CALL on m0 could also
-take it), and the guest then blocks m0's session (`EHOSTDOWN`) with no
-userspace QUERY. The correlator decides the leaf state from the unarmed m1 and
+take it), and the guest then blocks m0's session with no userspace QUERY:
+the CALL fails `EPROTO` and m0's later syscalls fail `EACCES` (a refused
+credential capture) or `EHOSTDOWN` (R36-2). The correlator decides the leaf state from the unarmed m1 and
 records that as `dropped-before-mutation` (or `fixture-not-fired`), and the
 T10 RESTART is then expected to FENCE, which is the host loss T11 probes on
 m1.
@@ -1784,10 +1785,21 @@ daemon `013515a8…` from `91b9ee1`), the second r21 rebuild
 rebuild (`9d4d5af8…`, daemon `dd18f811…` from `5ecabfd8`), whose sources
 keep d44.
 With it, the T9 expectation becomes `dropped-reply-effect-committed-and-visible`
-(record `armed_intent`/`dropped_opcode` MKDIR, mkdir fails in m0, m1 sees the
-directory, m0 still blocked), and T10 is still expected to FENCE because the
+(record `armed_intent`/`dropped_opcode` MKDIR, mkdir fails `EPROTO` in m0, m1
+sees the directory, m0 still blocked with `EACCES` or `EHOSTDOWN`, empty
+`errno_findings`; zq3-r36 showed exactly this shape), and T10 is still expected to FENCE because the
 blocked guest never re-reads the dropped response. Without the rebuild, run
 T9 unfiltered as above.
+
+**What the next fill must do (u25, R36-2).** u25 changed only
+`tools/lab/retained9p/correlate.py` (`armed_domain_blocked` is set by m0's
+`EACCES` or `EHOSTDOWN`; the record gains `errno_findings`), so the fill
+re-pins `correlate.py`'s SHA256 and takes the workstation tools snapshot from
+a tree that has u25. `guest.py`, `controller.py`, the lock probe, the
+candidate package and every guest or f3 pin are unchanged. The sheet's T9
+expectation must read: mkdir `EPROTO`, m0 re-read `EACCES` or `EHOSTDOWN`,
+`armed_domain_blocked` true, `errno_findings` empty; a non-empty
+`errno_findings` is recorded as a finding, never waived.
 
 **T10 precondition after T9's block (task 925, r35 pre-mortem PM-7).**
 T10 issues RESTART only when the post-quiesce OBSERVE shows view-controller
