@@ -307,16 +307,22 @@ Every exit below that had no log line now prints one:
   Different operations at the same site share its limit.
 - **Sites go by whom the failed step serves, not by its wire name.** A
   syscall's exits and a worker's retried ones never share a site. The event
-  executor retries a `DIRTY_FREEZE` exchange and a `DRAIN_WRITE` every
-  10 ms with no bound, and their rounds use the same wire names as a
-  syscall's (`VIEW_QUERY`, `CALL`, `QUERY`, `ALLOCATE`). Such retried steps
-  print at the `-internal` sites, or not at all. Review round 1 found
-  sites sharing one limit, and round 2 found the wire-name mix-up; tests
-  pin both.
-- **A fault counts as a worker here.** A page fault's lease exchange
-  (`VIEW_ACQUIRE`, `DIRTY_RESERVE`) is retried, so it prints at the
-  `-internal` sites although a user access caused it. A fault's `READ`
+  executor retries a `DIRTY_FREEZE` exchange every 10 ms with no bound, and
+  its rounds use the same wire name as a syscall's lease round
+  (`VIEW_QUERY`). Such retried steps print at the `-internal` sites, or
+  not at all. Review round 1 found sites sharing one limit, and round 2
+  found the wire-name mix-up; tests pin both.
+- **A fault and the mount bootstrap count as retried steps.** A page
+  fault's lease exchange (`VIEW_ACQUIRE`, `DIRTY_RESERVE`) is retried, and
+  so is the mount bootstrap's `VIEW_ACQUIRE` (for 30 s). Both print at the
+  `-internal` sites, although a user access or `mount(2)` caused them. A
+  `mount(2)` that ends `EAGAIN` has only those lines. A fault's `READ`
   call is the exception: it prints at the syscall sites with `op=READ`.
+- **`close(2)` and the cleanup calls print at the syscall sites.**
+  `DESCRIPTION_CLOSE` is `close(2)`'s own call, and no cleanup call
+  (`DESCRIPTION_RELEASE`, `FORGET`, `PROCESS_EXIT`) is retried: their
+  workers block the session on an error. Review round 3 found them
+  wrongly classed as retried.
 - **No line for two worker retries.** The poll worker re-posts a refused
   `VIEW_WAIT` every 10 ms and prints `view control worker stopped` after
   its retry bound. The event executor retries a refused `VIEW_ACK` every
@@ -335,7 +341,7 @@ first.
 | `provider-enter` | `hfs_begin_cap` → `provider->enter` | The provider's operation cookies are used up. A blocked or closing session also ends here, after its own line | 0 |
 | `view-retired-id` | `hfs_view_exchange_round` | The host answered a round of a syscall's lease exchange `RETIRED_ID` (candidate 1) | ticket |
 | `view-round-refused` | `hfs_view_exchange_send` | A round of a syscall's lease exchange (`VIEW_ACQUIRE`, then `VIEW_QUERY`) was refused before an answer: no free cell, or a refused charge | ticket |
-| `lease-exchange` | `hfs_lease_acquire_ex` | A syscall's `VIEW_ACQUIRE` exchange ended `-EAGAIN` and it was not the host's terminal BLOCKED. One of the two lines above precedes it | ticket |
+| `lease-exchange` | `hfs_lease_acquire_ex` | A syscall's `VIEW_ACQUIRE` exchange ended `-EAGAIN` and it was not the host's terminal BLOCKED. One of the two lines above usually precedes it | ticket |
 | `observation-begin` | `hfs_mmap_attempt` | The syscall's lease acquisition returned `-EAGAIN` "at once" (candidate 1's exit to userspace) | 0 |
 | `call-fence-earmarked` | `hfs_call` admission | The allocation fence is held by an earmarked owner (candidate 2) | owner's claim |
 | `call-fence-failed`, `call-fence-uncertain` | `hfs_call` admission | The fence owner's ALLOCATE failed, or its outcome is unknown | owner's claim |
@@ -349,13 +355,14 @@ first.
 | `inode-register-unbound` | `hfs_inode_get` | A new inode could not be registered because the view is UNBOUND | 0 |
 
 The sites above are a syscall's (or a fault's `READ`). These are the
-`-internal` sites, printed for retried worker and fault steps only:
+`-internal` sites. They are printed for retried worker, fault and mount
+bootstrap steps, and for the executor's one-shot `DRAIN_WRITE`:
 
 | Site | Where | What it means | `number` |
 |---|---|---|---|
-| `view-round-refused-internal`, `view-retired-id-internal` | `hfs_view_exchange_send`, `hfs_view_exchange_round` | The same two round exits for any other ticket: the executor's `DIRTY_FREEZE`, the cleanup worker's `VIEW_RELEASE`, a fault's `VIEW_ACQUIRE` or `DIRTY_RESERVE` | ticket |
+| `view-round-refused-internal`, `view-retired-id-internal` | `hfs_view_exchange_send`, `hfs_view_exchange_round` | The same two round exits for any other ticket: the executor's `DIRTY_FREEZE`, the cleanup worker's `VIEW_RELEASE`, a fault's `VIEW_ACQUIRE` or `DIRTY_RESERVE`, the mount bootstrap's `VIEW_ACQUIRE` | ticket |
 | `control-cells-busy-internal`, `ordinary-cells-busy-internal` | `hfs_control_request` | Every control cell of the class is in flight, for an operation no syscall sends directly (retirement, release, dirty, cleanup, gap and abandon exchanges). A fault's `DIRTY_RESERVE` prints `ordinary-cells-busy-internal` | next cell |
-| `call-exit-internal` | `hfs_call` | A worker's call (`DRAIN_WRITE`, `FORGET`, `DESCRIPTION_CLOSE`, `DESCRIPTION_RELEASE`, `PROCESS_EXIT`) returned `-EAGAIN`, whatever the cause. It is that call's only line | 0 |
+| `drain-write-internal` | `hfs_request_run` | The executor's `DRAIN_WRITE` ended `-EAGAIN` at any stage (ALLOCATE, CALL, QUERY, REJECTED or TERMINAL `WouldBlock`). `DRAIN_WRITE` never goes through `hfs_call`, and it is not retried: the worker then stops with `view control worker stopped, error -11, ... at DRAIN_WRITE` | claim |
 
 `hfs_control_request` prints nothing for `VIEW_ACQUIRE`, `VIEW_QUERY`,
 `ALLOCATE`, `CALL` and `QUERY`: it sees only the wire name, so the rows

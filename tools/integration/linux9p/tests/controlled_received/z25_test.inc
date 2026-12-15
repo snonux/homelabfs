@@ -163,24 +163,34 @@ static void z25_origin_limits(struct hfs_session *s) {
  assert(strstr(primitive_note_last," site=view-round-refused number=6 "));
  primitive_note_epoch++;lines=primitive_note_lines;
  z25_round_refused(s,&freeze);assert(z25_last_line("VIEW_QUERY","view-round-refused-internal",5));
- /* A worker's opcode: nothing from hfs_request_run's stages, and one site
-  * of its own from hfs_call; a syscall's opcode still prints after it. */
- lines=primitive_note_lines;
- for(unsigned i=0;i<40;i++){
+ /* Review round 3: close(2) gets DESCRIPTION_CLOSE's error (hfs_flush) and
+  * no cleanup opcode is retried, so they print at the syscall sites, with
+  * the fence's cause and its owner's claim. */
+ {
+  struct hfs_request owner={.number=7,.earmarked=true};
+  assert(!s->allocation_pending&&!s->closing&&!s->allocation_uncertain);
+  s->allocation_pending=&owner;hfs_call_eagain_note(s,"DESCRIPTION_CLOSE");s->allocation_pending=NULL;
+  if(!z25_last_line("DESCRIPTION_CLOSE","call-fence-earmarked",7)){
+   fprintf(stderr,"z25 close(2)'s DESCRIPTION_CLOSE under an earmarked fence did not print call-fence-earmarked with the owner's claim: %s",primitive_note_last);abort();}
+  hfs_request_eagain_note(s,"DESCRIPTION_CLOSE",'R',4,-EAGAIN);assert(z25_last_line("DESCRIPTION_CLOSE","call-rejected",4));
+  hfs_request_eagain_note(s,"FORGET",'Q',4,-EAGAIN);assert(z25_last_line("FORGET","query-refused",4));
+ }
+ /* The executor's DRAIN_WRITE (hfs_request_run only; hfs_call refuses the
+  * opcode) has one site of its own at every stage, so a syscall's stage
+  * site keeps its limit; another err prints nothing. */
+ primitive_note_epoch++;lines=primitive_note_lines;
+ for(unsigned i=0;i<10;i++){
   hfs_request_eagain_note(s,"DRAIN_WRITE",'A',3,-EAGAIN);hfs_request_eagain_note(s,"DRAIN_WRITE",'C',3,-EAGAIN);
-  hfs_request_eagain_note(s,"FORGET",'Q',3,-EAGAIN);hfs_request_eagain_note(s,"PROCESS_EXIT",'T',3,-EAGAIN);
+  hfs_request_eagain_note(s,"DRAIN_WRITE",'Q',3,-EAGAIN);hfs_request_eagain_note(s,"DRAIN_WRITE",'T',3,-EAGAIN);
   hfs_request_eagain_note(s,"GETATTR",'C',3,-EIO);
  }
- assert(primitive_note_lines==lines);
- for(unsigned i=0;i<40;i++)hfs_call_eagain_note(s,"DRAIN_WRITE");
- assert(primitive_note_lines==lines+10&&z25_last_line("DRAIN_WRITE","call-exit-internal",0));
- hfs_call_eagain_note(s,"GETATTR");assert(z25_last_line("GETATTR","call-exit",0));
+ assert(primitive_note_lines==lines+10&&z25_last_line("DRAIN_WRITE","drain-write-internal",3));
  hfs_request_eagain_note(s,"CREATE",'A',8,-EAGAIN);assert(z25_last_line("CREATE","allocate-refused",8));
  hfs_request_eagain_note(s,"CREATE",'C',8,-EAGAIN);assert(z25_last_line("CREATE","call-refused",8));
  hfs_request_eagain_note(s,"CREATE",'R',8,-EAGAIN);assert(z25_last_line("CREATE","call-rejected",8));
  hfs_request_eagain_note(s,"LOOKUP",'Q',9,-EAGAIN);assert(z25_last_line("LOOKUP","query-refused",9));
  hfs_request_eagain_note(s,"LOOKUP",'T',9,-EAGAIN);assert(z25_last_line("LOOKUP","terminal-result",9));
- assert(primitive_note_lines==lines+16);
+ assert(primitive_note_lines==lines+15);
 #endif
 }
 

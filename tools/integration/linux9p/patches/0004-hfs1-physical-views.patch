@@ -3911,22 +3911,13 @@ new file mode 100644
 +	return 0;
 +}
 +
-+/* Send one round and check its reply (*reply, payload object *body).
-+ * Initial admissions are serialized per family, but terminal waits do not
-+ * own that mutex. Retries after protected initial observation QUERY
-+ * Current; they never reinterpret Initial GRANTED as fresh authority.
-+ *
-+ * Returns the transport error (the ticket is then uncertain and nothing
-+ * else happened); *check is the reply check's error (hfs_ticket_reply, or
-+ * the copy of an initial response), which the caller blocks on.
-+ */
 +/* z25 (PM-1): the eagain-exit line of a view exchange round that ended
 + * -EAGAIN: refused by hfs_control before an answer (no free cell, a refused
 + * charge), or answered RETIRED_ID (retired). The same round names serve a
 + * syscall and a worker: the VIEW_QUERY rounds of a DIRTY_FREEZE or
 + * VIEW_RELEASE ticket are the event executor's and the cleanup worker's,
-+ * retried every 10 ms without a bound, and a fault's VIEW_ACQUIRE is
-+ * retried too. So the site goes by whom the ticket serves (ticket->syscall),
++ * the executor's retried every 10 ms without a bound, and a fault's or the
++ * mount bootstrap's VIEW_ACQUIRE is retried too. So the site goes by whom the ticket serves (ticket->syscall),
 + * one hfs_eagain_note call each, and a worker's retries cannot use up the
 + * rate limit of a syscall's line (review round 2). op is the round's wire
 + * operation, number the ticket's.
@@ -3945,6 +3936,15 @@ new file mode 100644
 +		hfs_eagain_note(session, op, "view-round-refused-internal", ticket->number);
 +}
 +
++/* Send one round and check its reply (*reply, payload object *body).
++ * Initial admissions are serialized per family, but terminal waits do not
++ * own that mutex. Retries after protected initial observation QUERY
++ * Current; they never reinterpret Initial GRANTED as fresh authority.
++ *
++ * Returns the transport error (the ticket is then uncertain and nothing
++ * else happened); *check is the reply check's error (hfs_ticket_reply, or
++ * the copy of an initial response), which the caller blocks on.
++ */
 +static int hfs_view_exchange_send(struct hfs_session *session,
 +				  struct hfs_view_ticket *ticket,
 +				  const struct hfs_view_round *round,

@@ -7335,9 +7335,10 @@ printk keeps the rate-limit state per expansion of the macro, not per
 is chosen by a ternary or a variable (review round 1).
 
 Sites go by whom the failed step serves, not by its wire name (review round
-2): the executor's `DIRTY_FREEZE` ticket polls with `VIEW_QUERY` and its
-`DRAIN_WRITE` sends `ALLOCATE`, `CALL` and `QUERY`, the same names a syscall
-uses, and it retries every 10 ms without a bound.
+2): the executor's `DIRTY_FREEZE` ticket polls with `VIEW_QUERY`, the same
+name a syscall's lease round uses, and the executor retries it every 10 ms
+without a bound. Its `DRAIN_WRITE` sends `ALLOCATE`, `CALL` and `QUERY`
+too, but once per drain event.
 - `hfs_cells_busy_note` (in `hfs_control_request`, which sees only the wire
   name) prints nothing for `VIEW_WAIT`, `VIEW_ACK`, `VIEW_ACQUIRE`,
   `VIEW_QUERY`, `ALLOCATE`, `CALL` and `QUERY`, and the `-internal` cell
@@ -7345,9 +7346,15 @@ uses, and it retries every 10 ms without a bound.
 - `hfs_view_round_note` prints a refused or `RETIRED_ID` round by
   `ticket->syscall`, which only `hfs_lease_acquire_ex` with `blocked` (the
   syscall observation) sets.
-- `hfs_request_eagain_note` prints `hfs_request_run`'s five stages, and
-  nothing for a worker's opcode (`hfs_opcode_internal`: the cleanup opcodes
-  and `DRAIN_WRITE`). Such a call's only line is `call-exit-internal`.
+- `hfs_request_eagain_note` prints `hfs_request_run`'s five stages. For
+  `DRAIN_WRITE`, which only the executor sends (through `hfs_request_drain`;
+  `hfs_call` refuses the opcode at minor 2 and later), every stage prints
+  `drain-write-internal`. It is not retried: `hfs_mmap_drains` stops the
+  worker on an error.
+- The cleanup opcodes print at the syscall sites, `hfs_call`'s fence sites
+  included: `DESCRIPTION_CLOSE` is `close(2)`'s call (`hfs_flush`), and
+  none of them is retried (review round 3; round 3's `hfs_opcode_internal`
+  and `call-exit-internal` are gone).
 
 The macro's first parameter
 must not be named `session`: the preprocessor would also replace the
@@ -7407,9 +7414,8 @@ want 0`.
   refused `VIEW_QUERY` rounds of a `DIRTY_FREEZE` ticket print 10
   `view-round-refused-internal` lines, and the one round of a syscall's
   `VIEW_ACQUIRE` ticket after them still prints `view-round-refused`.
-- 40 refusals at each `hfs_request_run` stage for `DRAIN_WRITE`, `FORGET`
-  and `PROCESS_EXIT` print nothing; 40 `hfs_call` exits of `DRAIN_WRITE`
-  print 10 `call-exit-internal` lines; a syscall's `call-exit`,
+- `DRAIN_WRITE` refusals at four `hfs_request_run` stages print 10
+  `drain-write-internal` lines (one site, one limit); a syscall's
   `allocate-refused`, `call-refused`, `call-rejected`, `query-refused` and
   `terminal-result` each still print, with the exact format asserted.
 - The test starts every limit afresh (`primitive_note_epoch`), so its
@@ -7421,13 +7427,28 @@ want 0`.
   there expects the line); the real macro left parameters unused under
   that harness's `pr_warn_ratelimited`.
 
+**Round 4 tests.**
+- `DESCRIPTION_CLOSE` under an earmarked fence prints
+  `call-fence-earmarked` with the owner's claim; `DESCRIPTION_CLOSE` and
+  `FORGET` print the stage sites. Red first, against the round-3 patches
+  (`8af9a6d5`): `z25 close(2)'s DESCRIPTION_CLOSE under an earmarked fence
+  did not print call-fence-earmarked with the owner's claim: ...
+  site=call-exit-internal number=0`.
+- `build.py` pins who sets `ticket->syscall`: exactly one assignment, in
+  `hfs_lease_acquire_ex` from `blocked`, with `hfs_lease_acquire` passing
+  `NULL` and one `hfs_mmap.c` caller of the `_ex` form. It is a source
+  check, not a run: a real acquisition does not return with every cell in
+  flight in this fixture (a first attempt at such a test hung).
+- The round-3 case that called `hfs_call_eagain_note` for `DRAIN_WRITE`
+  is removed: that path cannot happen.
+
 **Harness upkeep.** `controlled`, `dirty` and `view --pressure` extract
 code by span or name and needed the macro, `HFS_EVIEW` and a
 `hfs_view_live_wait` stub; `view/run.py` ends its `hfs_inode_get_fail` span
 before the new `hfs_inode_view_register`.
 
 **Run (2026-12-15, workstation, 6 GiB cap, tarball pinned in
-`source.json`; round 3).**
+`source.json`; round 4).**
 - `export.py --task z25`, then a fresh `prepare.py` tree: 78739 files
   verified, fuzz zero.
 - `build.py --module-objects` (`make -j2`, `fs/9p/` and `net/9p/` in both
