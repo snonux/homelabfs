@@ -11,7 +11,7 @@ import sys
 import time
 
 LATEST = {"phase9": 3120, "T1": 2640, "T2": 2640, "T3": 2640, "T4": 2640, "T6": 3000, "T7": 2685,
-          "T9": 2310, "T10": 2910, "T8": 2760}
+          "T9": 2310, "T10": 2910, "T8": 2760, "T7early": 1624, "T6late": 1939}
 records = [json.loads(line) for line in open(sys.argv[1])]
 launch = next(r["utc"] for r in records if r.get("kind") == "intent" and r.get("step") == "launch")
 started = datetime.datetime.strptime(launch, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=datetime.timezone.utc)

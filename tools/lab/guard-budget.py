@@ -30,6 +30,14 @@ T9 its own GO. T7 needs m0 bound and T9 blocks m0 on
 purpose, so T7 can never follow T9; when T7 would cost T9, T10 and T11
 their slot, T7 yields (STOP with "then": "T9") and T9 gets its own gate.
 T7run charges T7 alone, for a line inside an already started T7.
+
+T7-early order (t25, R36-1; the fill picks it): T7 runs right after T4 and
+T6 after T7. T7early charges exactly what T7 does (T7, the gap, T9); its
+STOP names T6late if that gate is GO, else T9, else Phase 11. T6late
+charges T6 with the gap and T9, so a T6 moved behind T7 yields to T9 as T7
+does. No step's own worst case changes: zq3-r36's real times (T9 with T10
+in 92 s of 990) are one healthy run, and the guard's guarantee rests on
+the bounded worst cases, so they are kept.
 Read-only: the journal is only read; nothing is written or sent.
 """
 import datetime
@@ -43,18 +51,24 @@ JOURNAL_MAX_BYTES = 4 << 20
 GUARD_SECONDS = 3600          # runtime-guard.py max_seconds, controller.py RUN_WINDOW
 RESERVE_SECONDS = 300         # case-failure capture + Phase 11 pgrep and one SIGTERM
 # be4 worst cases (docs/lab/zq3-run-plan.md, "Guest deadlines and the guard budget").
+# T7early and T6late (t25) are T7 and T6 in the T7-early order: same worst cases.
 STEP_SECONDS = {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066, "T4": 1101,
-                "T6": 300, "T7": 615, "T7run": 615, "T9": 990, "T10": 390, "T8": 540}
-# The largest measured gap between two steps (zq3-r34, T1 end to T2 start),
-# charged between a worst-case T7 and T9's own gbudget line (review round 1).
+                "T6": 300, "T7": 615, "T7run": 615, "T9": 990, "T10": 390, "T8": 540,
+                "T7early": 615, "T6late": 300}
+# The largest measured gap between two steps (zq3-r34, T1 end to T2 start;
+# zq3-r36's were 5-15 s), charged between a worst-case T7 (or T6late) and
+# T9's own gbudget line (review round 1).
 T7_T9_GAP_SECONDS = 71
 # Extra seconds charged with a step beyond its CHARGED steps.
-EXTRA_SECONDS = {"T7": T7_T9_GAP_SECONDS}
+EXTRA_SECONDS = {"T7": T7_T9_GAP_SECONDS, "T7early": T7_T9_GAP_SECONDS,
+                 "T6late": T7_T9_GAP_SECONDS}
 # Steps charged together with the named step (in this order, the step first).
-CHARGED = dict({step: (step,) for step in STEP_SECONDS}, T7=("T7", "T9"))
-# Where the matrix continues after a STOP of the step, if that step's own gate
-# says GO at the same moment; otherwise Phase 11 (guard-SIGTERM branch).
-ON_STOP = {"T7": "T9"}
+CHARGED = dict({step: (step,) for step in STEP_SECONDS}, T7=("T7", "T9"),
+               T7early=("T7early", "T9"), T6late=("T6late", "T9"))
+# Where the matrix continues after a STOP of the step: the first step along
+# this chain whose own gate says GO at the same moment; otherwise Phase 11
+# (guard-SIGTERM branch). The chain has no cycle.
+ON_STOP = {"T7": "T9", "T7early": "T6late", "T6late": "T9"}
 
 
 class Refused(Exception):
@@ -115,6 +129,16 @@ def decide(launch, step, now):
     return "GO" if now <= latest_start(launch, step) else "STOP"
 
 
+def after_stop(launch, step, now):
+    """The first step on step's ON_STOP chain that is GO now, else phase11."""
+    nxt = ON_STOP.get(step)
+    while nxt is not None:
+        if decide(launch, nxt, now) == "GO":
+            return nxt
+        nxt = ON_STOP.get(nxt)
+    return "phase11"
+
+
 def report(launch, step, now):
     out = {"version": VERSION, "now_utc": format_utc(now), "launch_utc": format_utc(launch),
            "guard_end_utc": format_utc(launch + GUARD_SECONDS),
@@ -122,10 +146,7 @@ def report(launch, step, now):
            "latest_start_utc": {name: format_utc(latest_start(launch, name)) for name in STEP_SECONDS}}
     if step is not None:
         decision = decide(launch, step, now)
-        then = step
-        if decision == "STOP":
-            nxt = ON_STOP.get(step)
-            then = nxt if nxt and decide(launch, nxt, now) == "GO" else "phase11"
+        then = step if decision == "GO" else after_stop(launch, step, now)
         out.update({"step": step, "decision": decision, "charged": list(CHARGED[step]),
                     "step_s": charged_seconds(step), "reserve_s": RESERVE_SECONDS,
                     "latest_start_offset_s": int(latest_start(launch, step) - launch),
