@@ -11,6 +11,18 @@ diagnostics so that a recurrence in r35 can be attributed. It also makes
 the release stop at the first `EAGAIN` without retrying, so nothing can
 hide one.
 
+**Status after task z25 (2026-12-15): the cause of R34-1 and R37-1 is still
+unproven.** z25 changes the guest kernel patches:
+
+- Every silent `-EAGAIN` exit now logs a rate-limited `eagain-exit` line
+  (PM-1), so the next occurrence names its exit.
+- Two defects of this class were found by reading the code and are fixed.
+  Neither is shown to be what r34 or r37 hit.
+
+See [Task z25](#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15).
+The next zq3 run needs a new candidate: a kernel rebuild and a re-pinned
+fill.
+
 ## Which call failed (fact)
 
 The orchestrator read r34's private
@@ -242,7 +254,8 @@ and was reverted:
 
 ## r35 obligations (not implemented here)
 
-- **Needs a guest kernel rebuild.** Add PM-1's rate-limited kernel log
+- **Needs a guest kernel rebuild (done in the patches by z25; the rebuild
+  and fill are still to do).** Add PM-1's rate-limited kernel log
   line on every silent `-EAGAIN` exit: the `RETIRED_ID`/local exit on lease
   acquisition, the earmarked allocation fence, and a TERMINAL or CALL
   `WouldBlock` result. Each line should name the opcode, the exit and the
@@ -261,11 +274,199 @@ and was reverted:
   file and no `Holds` entry ([r37 record](results/20261215-zq3-r37/README.md#r37-1-t1-credentials-failed-with-a-guest-eagain-on-create-exclusive-group-tail-about-01-s-after-an-m0-recall-completed)).
   The absent host claim argues against candidate 3 (a `Reserve` hold) and
   for a kernel-internal exit (candidates 1 or 2). PM-1's kernel line is
-  still not built, so the path stays unproven. Task z25 owns both.
+  still not built, so the path stays unproven. Task z25 owns both; see
+  [its section](#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)
+  for the line and the ranking.
 - **e25 boundary.** Task e25 (merged after r37) changed `guest.py`'s
   `payload_index` order and `pendingHolder`'s scan. Release evidence from
   runs before and after e25 does not cross that `guest.py` boundary: its
   probe digest moves, and z15's resume rule resets credit.
+
+## Task z25: the kernel line, the exits and two fixes (2026-12-15)
+
+z25 had no lab access. Everything here comes from reading the guest patches
+and the r34 and r37 records, and from local harness and build runs.
+
+### The line
+
+Every exit below that had no log line now prints one:
+
+```
+9p-hfs: session <uuid> eagain-exit op=<OP> site=<site> number=<n> (-EAGAIN)
+```
+
+- `op` is the opcode or control operation. Where no opcode is known yet it
+  is `observation`, `mutation` or `inode`.
+- `site` is the exit, from the table below.
+- `number` is the claim, ticket or cell number the exit concerns, or 0.
+- Grep for `eagain-exit`. The
+  [run plan's guest-log rule](zq3-run-plan.md#guest-log-findings-z25) makes
+  every such line a finding.
+- **Rate limit.** Each `site=` value has its own limit (printk's default,
+  10 lines per 5 s), so a burst at one site cannot hide another site.
+  Different operations at the same site share its limit.
+- **Sites go by whom the failed step serves, not by its wire name.** A
+  syscall's exits and a worker's retried ones never share a site. The event
+  executor retries a `DIRTY_FREEZE` exchange every 10 ms with no bound, and
+  its rounds use the same wire name as a syscall's lease round
+  (`VIEW_QUERY`). Such retried steps print at the `-internal` sites, or
+  not at all. Review round 1 found sites sharing one limit, and round 2
+  found the wire-name mix-up; tests pin both.
+- **A fault and the mount bootstrap count as retried steps.** A page
+  fault's lease exchange (`VIEW_ACQUIRE`, `DIRTY_RESERVE`) is retried, and
+  so is the mount bootstrap's `VIEW_ACQUIRE` (for 30 s). Both print at the
+  `-internal` sites, although a user access or `mount(2)` caused them. A
+  `mount(2)` that ends `EAGAIN` has only those lines. A fault's `READ`
+  call is the exception: it prints at the syscall sites with `op=READ`.
+- **`close(2)` and the cleanup calls print at the syscall sites.**
+  `DESCRIPTION_CLOSE` is `close(2)`'s own call, and no cleanup call
+  (`DESCRIPTION_RELEASE`, `FORGET`, `PROCESS_EXIT`) is retried: their
+  workers block the session on an error. Review round 3 found them
+  wrongly classed as retried.
+- **No line for two worker retries.** The poll worker re-posts a refused
+  `VIEW_WAIT` every 10 ms and prints `view control worker stopped` after
+  its retry bound. The event executor retries a refused `VIEW_ACK` every
+  10 ms and never gives up, so a stuck ACK leaves no line of its own. The
+  syscalls waiting for that recall print their `-ETIMEDOUT` lines after
+  30 s.
+
+### The exits (audit of patches 0003 and 0004)
+
+These are all the places where `-EAGAIN` can reach a syscall without
+another log line. One syscall can print two or three lines, inner exit
+first.
+
+| Site | Where | What it means | `number` |
+|---|---|---|---|
+| `provider-enter` | `hfs_begin_cap` → `provider->enter` | The provider's operation cookies are used up. A blocked or closing session also ends here, after its own line | 0 |
+| `view-retired-id` | `hfs_view_exchange_round` | The host answered a round of a syscall's lease exchange `RETIRED_ID` (candidate 1) | ticket |
+| `view-round-refused` | `hfs_view_exchange_send` | A round of a syscall's lease exchange (`VIEW_ACQUIRE`, then `VIEW_QUERY`) was refused before an answer: no free cell, or a refused charge | ticket |
+| `lease-exchange` | `hfs_lease_acquire_ex` | A syscall's `VIEW_ACQUIRE` exchange ended `-EAGAIN` and it was not the host's terminal BLOCKED. One of the two lines above usually precedes it | ticket |
+| `observation-begin` | `hfs_mmap_attempt` | The syscall's lease acquisition returned `-EAGAIN` "at once" (candidate 1's exit to userspace) | 0 |
+| `call-fence-earmarked` | `hfs_call` admission | The allocation fence is held by an earmarked owner (candidate 2) | owner's claim |
+| `call-fence-failed`, `call-fence-uncertain` | `hfs_call` admission | The fence owner's ALLOCATE failed, or its outcome is unknown | owner's claim |
+| `call-fence-closing`, `call-fence-pending` | `hfs_call` admission | The session is closing, or the fence was still held at the 30 s deadline or on a fatal signal | owner's claim |
+| `call-view-unbound` | `hfs_call_view_wait` | The request could not be stamped because the view is UNBOUND (no recall to wait for) | 0 |
+| `allocate-refused` | `hfs_request_run` | The caller's own ALLOCATE was refused before or without an answer. It leaves a failed fence | claim |
+| `call-refused`, `query-refused` | `hfs_request_run` | The CALL or a QUERY poll was refused before an answer: no free cell, or a refused charge | claim |
+| `call-rejected` | `hfs_request_run` | The host answered CALL `REJECTED` `WouldBlock` (candidate 3, the `Reserve` hold) | claim |
+| `terminal-result` | `hfs_request_run` | The TERMINAL result has code `WouldBlock` (candidate 3) | claim |
+| `call-exit` | `hfs_call` | `hfs_call` returns `-EAGAIN` with no fence set. An inner line usually precedes it | 0 |
+| `inode-register-unbound` | `hfs_inode_get` | A new inode could not be registered because the view is UNBOUND | 0 |
+
+The sites above are a syscall's (or a fault's `READ`). These are the
+`-internal` sites. They are printed for retried worker, fault and mount
+bootstrap steps, and for the executor's one-shot `DRAIN_WRITE`:
+
+| Site | Where | What it means | `number` |
+|---|---|---|---|
+| `view-round-refused-internal`, `view-retired-id-internal` | `hfs_view_exchange_send`, `hfs_view_exchange_round` | The same two round exits for any other ticket: the executor's `DIRTY_FREEZE`, the cleanup worker's `VIEW_RELEASE`, a fault's `VIEW_ACQUIRE` or `DIRTY_RESERVE`, the mount bootstrap's `VIEW_ACQUIRE` | ticket |
+| `control-cells-busy-internal`, `ordinary-cells-busy-internal` | `hfs_control_request` | Every control cell of the class is in flight, for an operation no syscall sends directly (retirement, release, dirty, cleanup, gap and abandon exchanges). A fault's `DIRTY_RESERVE` prints `ordinary-cells-busy-internal` | next cell |
+| `drain-write-internal` | `hfs_request_run` | The executor's `DRAIN_WRITE` ended `-EAGAIN` at any stage (ALLOCATE, CALL, QUERY, REJECTED or TERMINAL `WouldBlock`). `DRAIN_WRITE` never goes through `hfs_call`, and it is not retried: the worker then stops with `view control worker stopped, error -11, ... at DRAIN_WRITE` | claim |
+
+`hfs_control_request` prints nothing for `VIEW_ACQUIRE`, `VIEW_QUERY`,
+`ALLOCATE`, `CALL` and `QUERY`: it sees only the wire name, so the rows
+above print for it.
+
+Two exits are no longer `-EAGAIN` at all (the fixes below). When their wait
+runs out they return `-ETIMEDOUT` with a line of their own:
+
+- `... <OP> not sent: the view did not settle before its request could be
+  stamped (-ETIMEDOUT)`
+- `... result committed but its new inode's registration timed out behind a
+  recall (-ETIMEDOUT); result retained unadopted, retirement floor pinned`
+
+Internal `-EAGAIN`s that never reach a syscall got no line: the transport's
+send retry, a `VIEW_ACK` BLOCKED, retirement rounds, the cleanup worker,
+fault retries, the bootstrap bind and `hfs_attr_enter` (handled by a
+restamp).
+
+### Two defects found and fixed
+
+A recall's STOP waits only for admitted view tokens. It does not wait for a
+syscall that has published its observation and is past `hfs_begin`. So the
+view can leave LIVE in the middle of a syscall. Two later steps of the same
+syscall need a LIVE view, and both returned `-EAGAIN` to userspace at once,
+with no log line:
+
+1. **The request's view stamp** (`hfs_call_prepare` →
+   `hfs_view_snapshot_target`). This runs before the request is numbered,
+   so the host never sees a claim. That matches r37's "no host claim names
+   the file".
+2. **A new inode's registration** (`hfs_inode_get` →
+   `hfs_view_register_inode`). This runs after the host answered the LOOKUP
+   or CREATE. The host has a claim, and for a CREATE the file exists.
+
+The fix is the same for both. The syscall waits for the view to settle
+(`hfs_view_live_wait`, at most `HFS_VIEW_ENTER_WAIT_MS`, 30 s) and then
+repeats the step. The first case drops its request and reservation before
+it waits and starts the call over, so nothing is numbered or sent twice.
+
+What the waits cost:
+
+- **Up to 60 s for one new inode.** The registration can wait 30 s, and
+  the attribute install right after it has its own 30 s wait (it had that
+  before z25).
+- **A page fault can wait too.** A fault's READ goes through `hfs_call`, so
+  it can now wait up to 30 s for the recall, holding `mmap_lock` for read.
+  The review found no deadlock. The wait does not help that fault: its
+  page's stamp predates the recall, so its grant fails `-ESTALE` afterwards
+  anyway. It was left as is (one rule for every call); failing fast in
+  fault context is a possible follow-up.
+- **Two fence transitions do not wake the wait** (a view revision at
+  `U64_MAX`, which cannot happen in practice), and a transport failure is
+  not a view refusal. A waiter then gets `-ETIMEDOUT` after 30 s instead of
+  `-ESTALE` at once. The existing attribute-install wait behaves the same.
+
+Defaults taken (Paul's "always assume the default" rule):
+
+- **Wait only for a recall.** An UNBOUND view keeps the old `-EAGAIN`, now
+  with a line. A fenced or failed view returns `-ESTALE`.
+- **Bounded.** The wait ends with `-ETIMEDOUT` and a line. It never blocks
+  the session.
+- **No retry of an effect.** Nothing is re-sent after the host committed.
+  The second fix only repeats the local registration.
+
+Test: `tests/controlled_received/z25_test.inc` and the z25 steps in
+`et4_test.inc`'s inode sites (the inode is checked to be on the view's
+recall inventory after the wait). Red first, against the unfixed code:
+`z25 call during a recall gave -11 after 0 ms, want -12 after the reopen`
+and `et4 inode sites line 680: LOOKUP present gave -11, want 0`.
+
+### Cause verdict: unproven
+
+Neither run can be attributed from its record. The guest log was empty in
+both, and that is what the new line changes. The candidates, ranked by how
+well they fit r37 (create-exclusive, no host claim, no `Holds` entry,
+failure within about 0.1 s of the recall's end) and r34 (payload `stat`):
+
+| Rank | Candidate | Next run's site | For | Against |
+|---|---|---|---|---|
+| 1 | Lease acquisition right after the reopen (candidate 1) | `view-retired-id`, `lease-exchange`, `observation-begin` | A syscall that arrives during a recall waits in `hfs_mmap_begin` and acquires its lease the moment the view reopens. That puts the failure at the recall's end in both runs. It leaves no host claim | By design the guest never sends a retired id. No concrete path is shown |
+| 2 | View stamp during a recall (fixed) | none; `-ETIMEDOUT` line if the wait runs out | No host claim, no line: fits r37 | The STOP must land in the short gap between `hfs_begin` and the stamp. The failure would be at the guest's STOP. Whether that is near the host recall's end is not in the record |
+| 3 | New inode's registration during a recall (fixed) | none; `-ETIMEDOUT` line if the wait runs out | A wide gap (the whole CALL round trip). Fits r34's `stat` of a path not yet cached | The host would have a claim for the LOOKUP or CREATE. r37 found none naming `group-tail` (its record's caveat: the ledgers may prune retired claims, which looks unlikely there) |
+| 4 | Earmarked allocation fence (candidate 2) | `call-fence-earmarked` | Fails at once, silently | Needs a dirty mmap reservation. T1 `credentials` maps nothing. r34's T2 did `msync` |
+| 5 | `Reserve` hold (candidate 3) | `call-rejected`, `terminal-result` | Silent on the guest | r37's `Holds` was null and no claim exists |
+| 6 | Cells or cookies used up | `view-round-refused`, `call-refused`, `query-refused`, `allocate-refused`, `provider-enter` | Silent | Needs 16 reserved cells or all operation cookies in use at once. T1 runs one process at a time |
+
+One offline check would separate rank 3 from the rest for r37: whether
+`group-tail` exists in T1's retained directory. If it does, the CREATE
+reached the host. That needs lab access, which z25 did not have.
+
+### What the next run needs
+
+- **A new candidate.** The guest patches changed (0003 and 0004), so the
+  kernel must be rebuilt and the fill re-pinned and reviewed before the
+  next zq3 run. Under z15's resume rule this resets resume credit.
+- **The same rebuild carries a25.** Task a25 changed
+  `tools/integration/artifacts/kernel.config` (`CONFIG_BPF_SYSCALL`,
+  `CONFIG_CGROUP_BPF`, `CONFIG_CGROUP_DEVICE`, for T7's pod). One kernel
+  rebuild bundles that config with the z25 patches.
+- **The guest-log rule.** The fill's block grep must include `eagain-exit`
+  ([run plan](zq3-run-plan.md#guest-log-findings-z25)).
+- **Still open.** A live-family guest-side test of an observation across a
+  completing recall (r35 obligation above) is not written. The z25 tests
+  drive the two fixed steps with a view put into a recall by hand.
 
 ## Pins
 
@@ -273,4 +474,6 @@ and was reverted:
   next fill. Under z15's resume rule (PM-9), this resets resume credit.
 - The OBSERVE `Holds` record is in the daemon. Getting it in r35 needs a
   daemon rebuild. It is diagnostic only, and changes no answer.
-- The guest kernel patches are unchanged.
+- Task 225 left the guest kernel patches unchanged. **Task z25 changes
+  them** (0003 and 0004; `source.json` moves), so the guest kernel pin
+  moves in the next fill.

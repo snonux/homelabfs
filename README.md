@@ -484,6 +484,14 @@ item 3); R20–R22 wait for the zq3 gate.
   side. R33-1's cause is still unconfirmed, and R34-1 did not recur in
   r36. r37 stopped at T1 on a guest `EAGAIN` with no host claim (R37-1),
   the same class as R34-1: the guest's silent `-EAGAIN` exits are now the main blocker before T7 can run (task z25).
+- **z25 (2026-12-15), guest patches, not yet in a candidate**: every silent
+  guest `-EAGAIN` exit now logs a rate-limited `eagain-exit` line (PM-1),
+  and two defects of that class are fixed (a recall landing mid-syscall
+  failed the request's view stamp or a new inode's registration with
+  `EAGAIN`; both now wait for the recall). The cause of R34-1 and R37-1 is
+  still unproven ([note](docs/lab/R34-1-release-eagain.md#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)).
+  The next zq3 run needs a new candidate: a kernel rebuild and a re-pinned,
+  reviewed fill whose block grep includes `eagain-exit`.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every

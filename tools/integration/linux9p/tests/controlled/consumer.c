@@ -66,6 +66,7 @@ struct work_struct {
 #define HFS_CONTEXT_MAX 4096U
 #define HFS_CAP_MAX 8192U
 #define HFS_ALLOCATION_WAIT_MS 30000U /* hfs.h, x84 */
+#define HFS_VIEW_ENTER_WAIT_MS 30000U /* hfs_view.h; z25: hfs_call's view wait bound */
 typedef int wait_queue_head_t; /* x84 session allocation_wait */
 #define HZ 100UL
 #define P9_NOTAG 65535
@@ -166,6 +167,21 @@ static __attribute__((format(printf, 1, 2))) void fixture_warn(const char *forma
 /* et4: the claim-window line and the missing-unit WARN (G10), which no
  * session here can reach (none prepays cleanups). */
 #define pr_info_ratelimited fixture_warn
+/* z25: the eagain-exit line of an -EAGAIN that hfs_call returns (PM-1), and
+ * its view wait's timeout line (never reached: no view here). They are kept
+ * apart from fixture_warn's count, which the hh4 cases use for the ABANDON
+ * line alone. */
+static char last_note[256];
+static unsigned notes;
+static __attribute__((format(printf, 1, 2))) void fixture_note(const char *format, ...) {
+   va_list args;
+   va_start(args, format);
+   vsnprintf(last_note, sizeof(last_note), format, args);
+   va_end(args);
+   fputs(last_note, stderr);
+   notes++;
+}
+#define pr_warn_ratelimited fixture_note
 #define WARN_ONCE(x, ...) ((x) ? (fixture_warn(__VA_ARGS__), assert(!(x)), 1) : 0)
 static u8 allocation_frame[HFS_HEADER_SIZE + HFS_CHUNK_MAX];
 static u32 allocation_frame_len;
@@ -231,6 +247,13 @@ static void hfs_view_put(struct hfs_view *v) {
 static int hfs_view_snapshot(struct hfs_view *v, struct hfs_view_stamp *s) {
    (void)v;
    (void)s;
+   return -EOPNOTSUPP;
+}
+/* z25: hfs_call waits here for a view in a recall. hfs_view_get above never
+ * returns a view, so no request is stamped and this is not reached. */
+static int hfs_view_live_wait(struct hfs_view *v, unsigned long deadline) {
+   (void)v;
+   (void)deadline;
    return -EOPNOTSUPP;
 }
 /* hfs_request_init stamps its view target through this; hfs_view_get above
@@ -753,8 +776,13 @@ int main(void) {
    assert(hfs_request_earmark(&session, &cred, &ticket, &dirty) == -EAGAIN &&
           !dirty);
    cred.gid++; /* new credentials cannot replace the pending original */
+   notes = 0;
    assert(hfs_call(&session, "ROOT", &args, &cred, true, &result) == -EAGAIN &&
           session.next_claim == 2 && !calls);
+   /* z25 (PM-1): that -EAGAIN is no longer silent. One line names the
+    * opcode, the exit and the fence owner's claim number. */
+   assert(notes == 1 &&
+          strstr(last_note, " eagain-exit op=ROOT site=call-fence-uncertain number=1 (-EAGAIN)\n"));
    cred.gid--;
    struct hfs_buf payload = {};
    assert(!hfs_buf_init(&payload, HFS_BODY_MAX));

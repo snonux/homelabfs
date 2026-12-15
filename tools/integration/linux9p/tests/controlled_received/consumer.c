@@ -108,6 +108,23 @@ void flush_workqueue(struct workqueue_struct *queue) {
 void destroy_workqueue(struct workqueue_struct *queue) { if(queue){flush_workqueue(queue);assert(!queue->count);free(queue);} }
 
 unsigned hfs_test_alloc_call,hfs_test_alloc_fail;
+/* z25: pr_warn_ratelimited's model (compat.h): limit is the calling macro
+ * expansion's own state, 10 lines per 5 s as printk's default. */
+unsigned primitive_note_lines,primitive_note_epoch;
+char primitive_note_last[512];
+void primitive_note(struct primitive_ratelimit *limit,const char *format,...) {
+ static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+ char line[sizeof(primitive_note_last)];va_list args;
+ pthread_mutex_lock(&lock);
+ if(!limit->printed||jiffies-limit->begin>=5000||limit->epoch!=primitive_note_epoch){limit->begin=jiffies;limit->printed=0;limit->epoch=primitive_note_epoch;}
+ if(limit->printed<10){
+  limit->printed++;
+  va_start(args,format);vsnprintf(line,sizeof(line),format,args);va_end(args);
+  memcpy(primitive_note_last,line,sizeof(line));primitive_note_lines++;
+  fputs(line,stderr);
+ }
+ pthread_mutex_unlock(&lock);
+}
 size_t hfs_test_last_allocation_size;
 struct user_namespace init_user_ns={.uid_map={1,{{0,0,UINT32_MAX}}},.gid_map={1,{{0,0,UINT32_MAX}}}};
 struct user_namespace foreign_user_ns;
@@ -538,6 +555,8 @@ static void fixture_set_current(struct fixture_session *f) {
  primitive_current_cred=primitive_real_cred=&f->native_cred;
 }
 #include "x84_test.inc"
+/* z25: a view in a recall under hfs_call and under a new inode. */
+#include "z25_test.inc"
 /* et4: et4_test.inc, after slot_command (it reuses the 8r4 watch). */
 static void et4_regressions(struct fixture_session *f);
 static void session_init(unsigned i) {
@@ -598,6 +617,7 @@ static void session_init(unsigned i) {
   }
  }
  if(!i)x84_admission_regression(f);
+ if(!i)z25_view_regression(f);
  if(!i)et4_regressions(f);
  accounting_regression(s);
  uuid_t user_namespace;u8 map[32];assert(!s->provider->map(s,&f->native_cred,&init_user_ns,&user_namespace,map));

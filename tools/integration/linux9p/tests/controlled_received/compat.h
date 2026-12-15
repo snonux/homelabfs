@@ -202,7 +202,22 @@ void primitive_sleep(unsigned long,unsigned long);
  * primitive_sleep: the wait is local to kill_sb.
  */
 #define msleep(ms) usleep((ms)*1000UL)
-#define pr_warn_ratelimited(...) fprintf(stderr,__VA_ARGS__)
+/* z25: printk_ratelimited keeps its state in one static per macro expansion
+ * (by default 10 lines per 5 s), not per message text. This model keeps
+ * that, so a test can show that a burst at one call site does not use up
+ * another's limit (z25_test.inc). primitive_note counts the lines it
+ * printed and keeps the last one, in the kernel's format. Two differences
+ * from the kernel that no test depends on: the window restarts at >= 5 s
+ * (the kernel: > 5 s), and a contended caller waits for a mutex (the kernel
+ * drops its line on a failed trylock). primitive_note_epoch is the model's
+ * own: a test advances it to start every expansion's window afresh,
+ * whatever ran before it.
+ */
+struct primitive_ratelimit { unsigned long begin; unsigned printed,epoch; };
+extern unsigned primitive_note_lines,primitive_note_epoch;
+extern char primitive_note_last[512];
+void primitive_note(struct primitive_ratelimit *,const char *,...) __attribute__((format(printf,2,3)));
+#define pr_warn_ratelimited(...) do { static struct primitive_ratelimit hfs_limit;primitive_note(&hfs_limit,__VA_ARGS__); } while(0)
 /* 2f4: hfs_view_grant_settle's lines (rate-limited pr_info in the kernel). */
 #define pr_info_ratelimited(...) fprintf(stderr,__VA_ARGS__)
 /* hfs_session_block's once-per-session line is a plain pr_warn since m64. */

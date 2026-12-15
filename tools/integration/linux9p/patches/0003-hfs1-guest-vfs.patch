@@ -112,7 +112,7 @@ diff --git a/fs/9p/hfs.h b/fs/9p/hfs.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs.h
-@@ -0,0 +1,702 @@
+@@ -0,0 +1,738 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_H
 +#define FS_9P_HFS_H
@@ -157,6 +157,42 @@ new file mode 100644
 + * userspace.
 + */
 +#define HFS_EWINDOW 602
++/* z25 (zq3-r34 R34-1, zq3-r37 R37-1): kernel-internal "the session's view is
++ * in a recall" from hfs_call_prepare's view stamp. hfs_call waits for the
++ * view to settle with nothing reserved and starts over (hfs_call_again);
++ * never returned to userspace.
++ */
++#define HFS_EVIEW 603
++/* z25 (r35 pre-mortem PM-1): the line of an -EAGAIN exit that had none.
++ * r34's release stat and r37's create-exclusive failed EAGAIN with an empty
++ * guest log, so the exit could not be named. Every exit that can hand
++ * -EAGAIN to a syscall without another line now prints
++ *
++ *   9p-hfs: session <uuid> eagain-exit op=<OP> site=<site> number=<n> (-EAGAIN)
++ *
++ * op is the opcode or control operation (or "observation"/"mutation" where
++ * no opcode is known yet), site the exit (docs/lab/R34-1-release-eagain.md
++ * lists them) and number the claim, ticket or cell number it concerns (0:
++ * none). printk keeps the rate-limit state per expansion of this macro, not
++ * per site= text, so every site= has exactly one expansion of its own (no
++ * site chosen by a ternary or a variable): a burst at one site cannot use up
++ * another's limit. Different operations at one site still share its limit.
++ *
++ * Sites go by whom the failed step serves, not by its wire name. A syscall's
++ * exits and a retried worker's or fault's ones (the event executor's
++ * DIRTY_FREEZE rounds, a fault's or the mount bootstrap's lease exchange)
++ * never share a site: the retried ones print at the -internal sites or not
++ * at all (hfs_cells_busy_note, hfs_view_round_note). The executor's
++ * one-shot DRAIN_WRITE has its own site too (hfs_request_eagain_note). The
++ * zq3 guest-log rule greps "eagain-exit".
++ *
++ * The first parameter must not be named session: the preprocessor would
++ * replace the enrollment's member of that name too.
++ */
++#define hfs_eagain_note(hfs_s, op, site, number)				\
++	pr_warn_ratelimited("9p-hfs: session %pUb eagain-exit op=%s site=%s number=%llu (-EAGAIN)\n", \
++			    &(hfs_s)->enrollment.session, (op), (site),		\
++			    (unsigned long long)(number))
 +/* kill_sb's bounded wait for a view to settle before the stop (z84). */
 +#define HFS_UNMOUNT_SETTLE_MS 2000U
 +/* session->block_reported bit of hfs_mmap_fail's once-per-session line (1a4). */
@@ -819,7 +855,7 @@ diff --git a/fs/9p/hfs_session.c b/fs/9p/hfs_session.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_session.c
-@@ -0,0 +1,4738 @@
+@@ -0,0 +1,4967 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Owned retained-9p guest session, request and credential lifetimes. */
 +#include "hfs.h"
@@ -1899,6 +1935,47 @@ new file mode 100644
 +	mutex_unlock(&session->lock);
 +}
 +
++/* z25 (PM-1): the eagain-exit line of a control request refused because
++ * every cell of its class is in flight (hfs_control_request, under
++ * session->lock). printk's rate-limit state belongs to each expansion of
++ * hfs_eagain_note, so each site= here is its own call.
++ *
++ * This layer sees only the wire operation, not whom the request serves, and
++ * one name serves both: a VIEW_QUERY round belongs to a syscall's
++ * VIEW_ACQUIRE or to the event executor's DIRTY_FREEZE, which the executor
++ * retries every 10 ms without a bound, and a CALL to a stat or to the
++ * executor's DRAIN_WRITE. A line here for those would let a worker's
++ * retries use up the limit of a syscall's refusal (review round 2). So:
++ * - VIEW_ACQUIRE, VIEW_QUERY, ALLOCATE, CALL and QUERY: no line here. The
++ *   layer that knows the origin prints it: hfs_view_round_note
++ *   (view-round-refused or -internal) and hfs_request_eagain_note
++ *   (allocate-refused, call-refused, query-refused, or DRAIN_WRITE's
++ *   drain-write-internal).
++ * - VIEW_WAIT and VIEW_ACK: no line at all. The poll worker re-posts a
++ *   refused VIEW_WAIT every HFS_POLL_BUSY_RETRY_MS (bu4) and prints "view
++ *   control worker stopped" after HFS_POLL_BUSY_RETRIES_MAX. The event
++ *   executor retries a refused VIEW_ACK every 10 ms and never gives up on
++ *   it, so a stuck ACK has no line of its own; the syscalls waiting for
++ *   that recall print their -ETIMEDOUT lines.
++ * - Every other operation (retirement, release, dirty and cleanup
++ *   exchanges, gap and abandon): the -internal site of its cell class.
++ */
++static void hfs_cells_busy_note(struct hfs_session *session, const char *operation,
++				bool reserved)
++{
++	u64 cell = session->next_cell;
++
++	if (!strcmp(operation, "VIEW_WAIT") || !strcmp(operation, "VIEW_ACK") ||
++	    !strcmp(operation, "VIEW_ACQUIRE") || !strcmp(operation, "VIEW_QUERY") ||
++	    !strcmp(operation, "ALLOCATE") || !strcmp(operation, "CALL") ||
++	    !strcmp(operation, "QUERY"))
++		return;
++	if (reserved)
++		hfs_eagain_note(session, operation, "control-cells-busy-internal", cell);
++	else
++		hfs_eagain_note(session, operation, "ordinary-cells-busy-internal", cell);
++}
++
 +/* hfs_control_flagged with the request (owner) the exchange serves, or NULL.
 + *
 + * hh4: under session->lock, at admission, an owner listed in an ABANDON
@@ -2173,6 +2250,10 @@ new file mode 100644
 +				break;
 +			}
 +	if (!slot) {
++		/* z25 (PM-1): every cell of the class is in flight; nothing was
++		 * sent.
++		 */
++		hfs_cells_busy_note(session, operation, reserved);
 +		err = -EAGAIN;
 +		goto unlock;
 +	}
@@ -2940,6 +3021,56 @@ new file mode 100644
 +	       hfs_json_is(result, hfs_json_field(result, 0, "data"), "\"\"");
 +}
 +
++/* z25 (PM-1): hfs_request_run's eagain-exit line for err == -EAGAIN at one
++ * of its stages; nothing for another err. One hfs_eagain_note call per
++ * site, so each has its own rate limit. stage is a letter (a plain char
++ * keeps this self-contained for the harnesses that extract functions by
++ * name):
++ * - 'A' allocate-refused: the ALLOCATE was refused before or without an
++ *   answer.
++ * - 'C' call-refused, 'Q' query-refused: hfs_control_request refused the
++ *   CALL or a QUERY poll (no free cell, or a refused charge);
++ *   hfs_cells_busy_note prints nothing for these operations.
++ * - 'R' call-rejected: REJECTED with code WouldBlock.
++ * - 'T' terminal-result: TERMINAL with code WouldBlock.
++ *
++ * DRAIN_WRITE is the one opcode here that no syscall or fault waits for:
++ * the event executor sends it (hfs_dirty_drain, through hfs_request_drain;
++ * hfs_call refuses the opcode). It prints drain-write-internal at any
++ * stage, so it shares no limit with a syscall's line. It runs once per
++ * drain event: on an error hfs_mmap_drains stops the worker with its own
++ * "view control worker stopped" line instead of retrying. The cleanup
++ * opcodes print at the syscall sites: DESCRIPTION_CLOSE is close(2)'s
++ * (hfs_flush), and none of them is retried (review round 3).
++ */
++static void hfs_request_eagain_note(struct hfs_session *session, const char *opcode,
++				    char stage, u64 number, int err)
++{
++	if (err != -EAGAIN)
++		return;
++	if (!strcmp(opcode, "DRAIN_WRITE")) {
++		hfs_eagain_note(session, opcode, "drain-write-internal", number);
++		return;
++	}
++	switch (stage) {
++	case 'A':
++		hfs_eagain_note(session, opcode, "allocate-refused", number);
++		break;
++	case 'C':
++		hfs_eagain_note(session, opcode, "call-refused", number);
++		break;
++	case 'R':
++		hfs_eagain_note(session, opcode, "call-rejected", number);
++		break;
++	case 'Q':
++		hfs_eagain_note(session, opcode, "query-refused", number);
++		break;
++	case 'T':
++		hfs_eagain_note(session, opcode, "terminal-result", number);
++		break;
++	}
++}
++
 +static int hfs_request_run(struct hfs_session *session, struct hfs_request *request,
 +			   const char *opcode, struct hfs_buf *payload, struct hfs_json **out)
 +{
@@ -2962,6 +3093,7 @@ new file mode 100644
 +		goto result_snapshot;
 +	}
 +	err = hfs_request_allocate(session, request, payload);
++	hfs_request_eagain_note(session, opcode, 'A', request->number, err);
 +	if (err)
 +		return err; /* allocation_pending fences all subsequent issuance */
 +	err = hfs_request_payload(request, payload);
@@ -2969,6 +3101,7 @@ new file mode 100644
 +		goto retained;
 +	err = hfs_control_request(session, "CALL", payload, control,
 +				  hfs_after_block_operation(opcode), request, &reply);
++	hfs_request_eagain_note(session, opcode, 'C', request->number, err);
 +	if (err)
 +		goto retained;
 +	token = hfs_json_field(reply, 0, "payload");
@@ -3001,6 +3134,7 @@ new file mode 100644
 +		request->refusal = reply;
 +		request->gap = true;
 +		mutex_unlock(&session->lock);
++		hfs_request_eagain_note(session, opcode, 'R', request->number, err);
 +		return err ?: -EPROTO;
 +	}
 +	if (!hfs_json_is(reply, hfs_json_field(reply, token, "code"), "\"OK\"")) {
@@ -3019,6 +3153,7 @@ new file mode 100644
 +		 */
 +		err = hfs_control_request(session, "QUERY", payload, true,
 +					  hfs_after_block_operation(opcode), request, &reply);
++		hfs_request_eagain_note(session, opcode, 'Q', request->number, err);
 +		if (err)
 +			goto retained;
 +		token = hfs_json_field(reply, 0, "payload");
@@ -3096,6 +3231,7 @@ new file mode 100644
 +	mutex_unlock(&session->lock);
 +	if (!err)
 +		err = hfs_result_code(*out);
++	hfs_request_eagain_note(session, opcode, 'T', request->number, err);
 +	hfs_json_free(reply);
 +	return err;
 +retained:
@@ -3793,8 +3929,9 @@ new file mode 100644
 +			err = hfs_view_snapshot_target(view, &request->view_stamp,
 +						       request->view_target);
 +			hfs_view_put(view);
++			/* z25: not LIVE. hfs_call waits and starts over. */
 +			if (err)
-+				return err;
++				return err == -EAGAIN ? -HFS_EVIEW : err;
 +			request->view_stamped = true;
 +		}
 +	}
@@ -3917,6 +4054,129 @@ new file mode 100644
 +	return err;
 +}
 +
++/* z25 (PM-1): the line of an -EAGAIN that hfs_call returns. With the
++ * allocation fence set it names the refusal x84 kept (hfs_call_admit_locked)
++ * and the fence owner's claim number: an earmarked owner (a dirty mmap
++ * reservation; an ordinary caller may hold VFS locks and does not wait), a
++ * failed or uncertain ALLOCATE, a closing session, or a fence that was still
++ * pending at the HFS_ALLOCATION_WAIT_MS deadline or on a fatal signal.
++ * Without a fence the site is call-exit: the -EAGAIN came from further in
++ * (hfs_request_run, hfs_control or the lane charge), whose own line, if it
++ * has one, was printed before this one. The state is read after the
++ * refusal, so a fence that changed in between names the later state.
++ *
++ * printk's rate-limit state belongs to each expansion of hfs_eagain_note,
++ * not to the site= text, so each site is its own call: a burst of one
++ * (call-exit behind a retried inner exit, say) cannot use up another's
++ * limit. Every opcode prints here, the cleanup ones too: close(2) gets
++ * DESCRIPTION_CLOSE's error (hfs_flush), and no hfs_call caller retries
++ * -EAGAIN in a loop. DRAIN_WRITE never comes here (hfs_call refuses it).
++ */
++static void hfs_call_eagain_note(struct hfs_session *session, const char *opcode)
++{
++	enum { NOTE_EXIT, NOTE_CLOSING, NOTE_UNCERTAIN, NOTE_FAILED, NOTE_EARMARKED,
++	       NOTE_PENDING } site = NOTE_EXIT;
++	const struct hfs_request *pending;
++	u64 number = 0;
++
++	mutex_lock(&session->lock);
++	pending = session->allocation_pending;
++	if (pending) {
++		number = pending->number;
++		site = session->closing ? NOTE_CLOSING :
++		       session->allocation_uncertain ? NOTE_UNCERTAIN :
++		       pending->allocation_failed ? NOTE_FAILED :
++		       pending->earmarked ? NOTE_EARMARKED : NOTE_PENDING;
++	}
++	mutex_unlock(&session->lock);
++	switch (site) {
++	case NOTE_EXIT:
++		hfs_eagain_note(session, opcode, "call-exit", number);
++		break;
++	case NOTE_CLOSING:
++		hfs_eagain_note(session, opcode, "call-fence-closing", number);
++		break;
++	case NOTE_UNCERTAIN:
++		hfs_eagain_note(session, opcode, "call-fence-uncertain", number);
++		break;
++	case NOTE_FAILED:
++		hfs_eagain_note(session, opcode, "call-fence-failed", number);
++		break;
++	case NOTE_EARMARKED:
++		hfs_eagain_note(session, opcode, "call-fence-earmarked", number);
++		break;
++	case NOTE_PENDING:
++		hfs_eagain_note(session, opcode, "call-fence-pending", number);
++		break;
++	}
++}
++
++/* z25 (zq3-r34 R34-1, zq3-r37 R37-1): hfs_call_prepare found the view in a
++ * recall (-HFS_EVIEW). Before z25 that was a local -EAGAIN handed to
++ * userspace with no line, although nothing was numbered or sent: r37's
++ * create-exclusive and r34's stat are the two zq3 runs that stopped on such
++ * an EAGAIN. The call has dropped its request and reservation
++ * (hfs_call_once), as for an x84 retry, so nothing is held across the wait
++ * that the recall's own exchanges could need. It waits for the view to
++ * settle (hfs_view_live_wait) until deadline, HFS_VIEW_ENTER_WAIT_MS from
++ * the call's start, and then starts over. Stamping after the recall is what
++ * a call that began after it would do; for a cache observation it is no
++ * weaker than hfs_attr_restamp, which keeps a result across a recall when
++ * the target is unchanged, and here the request is only sent afterwards.
++ *
++ * Each further round needs another STOP from the host between the wait and
++ * the next stamp, and the deadline is fixed, so this is no unbounded loop.
++ * -ETIMEDOUT gets one line; an UNBOUND view keeps the old -EAGAIN, now with
++ * its line.
++ */
++static int hfs_call_view_wait(struct hfs_session *session, const char *opcode,
++			      unsigned long deadline)
++{
++	struct hfs_view *view = hfs_view_get(session);
++	int err;
++
++	if (!view)
++		return -ESTALE;
++	err = hfs_view_live_wait(view, deadline);
++	hfs_view_put(view);
++	if (err == -ETIMEDOUT)
++		pr_warn_ratelimited("9p-hfs: session %pUb %s not sent: the view did not settle before its request could be stamped (-ETIMEDOUT)\n",
++				    &session->enrollment.session, opcode);
++	else if (err == -EAGAIN)
++		hfs_eagain_note(session, opcode, "call-view-unbound", 0);
++	return err;
++}
++
++/* What hfs_call does with a failed admission or attempt: true to start
++ * over, false with *err final.
++ * - -HFS_EVIEW (z25): wait for the view, then start over.
++ * - -HFS_EWINDOW (et4): one own-session hfs_retire, then start over; a
++ *   window still full is -ENOSPC.
++ * - -EAGAIN gets its line (hfs_call_eagain_note); every other error is
++ *   returned as it is.
++ */
++static bool hfs_call_again(struct hfs_session *session, const char *opcode,
++			   unsigned long view_deadline, bool *window_retired, int *err)
++{
++	if (*err == -HFS_EVIEW) {
++		*err = hfs_call_view_wait(session, opcode, view_deadline);
++		return !*err;
++	}
++	if (*err == -HFS_EWINDOW) {
++		if (*window_retired) {
++			hfs_window_full(session, opcode);
++			*err = -ENOSPC;
++			return false;
++		}
++		*window_retired = true;
++		hfs_retire(session);
++		return true;
++	}
++	if (*err == -EAGAIN)
++		hfs_call_eagain_note(session, opcode);
++	return false;
++}
++
 +/* hfs_call, or with slot (et4) a cleanup that uses its object's unit.
 + *
 + * A mandatory cleanup (slot given) that finds no unit on a session that
@@ -3930,12 +4190,17 @@ new file mode 100644
 + * Without one (-HFS_EWINDOW) the caller retires its own session once and
 + * retries; if the window is still full, the call fails with -ENOSPC before
 + * numbering: no claim, no cell, no native bytes.
++ *
++ * z25: a view in a recall when the request is stamped (-HFS_EVIEW) is
++ * waited for and the call starts over (hfs_call_view_wait); hfs_call_again
++ * holds both retries.
 + */
 +static int hfs_call_unit(struct hfs_session *session, const char *opcode,
 +			 const struct hfs_buf *args, const struct hfs_cred *cred, bool control,
 +			 struct hfs_cleanup_unit **slot, struct hfs_json **out)
 +{
 +	unsigned long deadline = jiffies + msecs_to_jiffies(HFS_ALLOCATION_WAIT_MS);
++	unsigned long view_deadline = jiffies + msecs_to_jiffies(HFS_VIEW_ENTER_WAIT_MS);
 +	bool cleanup = hfs_cleanup_opcode(opcode);
 +	struct hfs_allocation_waiter waiter;
 +	bool retry, prepaid = false, closing = false, window_retired = false;
@@ -3966,14 +4231,8 @@ new file mode 100644
 +			if (retry)
 +				continue;
 +		}
-+		if (err != -HFS_EWINDOW)
++		if (!hfs_call_again(session, opcode, view_deadline, &window_retired, &err))
 +			return err;
-+		if (window_retired) {
-+			hfs_window_full(session, opcode);
-+			return -ENOSPC;
-+		}
-+		window_retired = true;
-+		hfs_retire(session);
 +	}
 +}
 +
@@ -4259,6 +4518,12 @@ new file mode 100644
 +	if (err)
 +		return err;
 +	err = session->provider->enter(session, cap, mutation, &native);
++	/* z25 (PM-1): the provider's operation cookies are used up, or (hfs1.4)
++	 * the session is blocked or closing, which has its own line.
++	 */
++	if (err == -EAGAIN)
++		hfs_eagain_note(session, mutation ? "mutation" : "observation",
++				"provider-enter", 0);
 +	if (!err && session->bridge_minor) {
 +		err = hfs_mmap_begin(inode, mutation, *cred, native, cookie);
 +		if (err)
@@ -5562,7 +5827,7 @@ diff --git a/fs/9p/hfs_inode.c b/fs/9p/hfs_inode.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_inode.c
-@@ -0,0 +1,2018 @@
+@@ -0,0 +1,2060 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Authoritative retained-9p attributes and namespace VFS operations. */
 +#include <linux/magic.h>
@@ -5930,6 +6195,48 @@ new file mode 100644
 +	}
 +}
 +
++/* z25 (zq3-r34 R34-1, zq3-r37 R37-1): register a new inode with the view's
++ * recall inventory. A new registration needs a LIVE view
++ * (hfs_view_link_locked), and before z25 a view in a recall failed it with
++ * -EAGAIN at once and with no line: the host had already committed the
++ * LOOKUP, CREATE, MKDIR or SYMLINK, so userspace saw EAGAIN from a stat or
++ * from a create-exclusive whose file exists. A recall's STOP does not wait
++ * for the request's observation, so it can land while the CALL is in
++ * flight. Now the registration waits for the view to settle
++ * (hfs_view_live_wait), as hfs_attr_install's initial install does right
++ * after it, at most HFS_VIEW_ENTER_WAIT_MS in all, and tries again.
++ *
++ * At the deadline it fails like that install (hfs_attr_enter): -ETIMEDOUT
++ * with one line, the result retained unadopted. The line has the words the
++ * zq3 block grep already looks for. An UNBOUND view keeps the old -EAGAIN,
++ * now with its line.
++ */
++static int hfs_inode_view_register(struct inode *inode)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(HFS_VIEW_ENTER_WAIT_MS);
++	struct hfs_session *session = HFS_S(inode);
++	struct hfs_view *view;
++	int err;
++
++	for (;;) {
++		err = hfs_view_register_inode(inode);
++		if (err != -EAGAIN)
++			return err;
++		view = hfs_view_get(session);
++		if (!view)
++			return -ESTALE;
++		err = hfs_view_live_wait(view, deadline);
++		hfs_view_put(view);
++		if (err == -ETIMEDOUT)
++			pr_warn_ratelimited("9p-hfs: session %pUb result committed but its new inode's registration timed out behind a recall (-ETIMEDOUT); result retained unadopted, retirement floor pinned\n",
++					    &session->enrollment.session);
++		else if (err == -EAGAIN)
++			hfs_eagain_note(session, "inode", "inode-register-unbound", 0);
++		if (err)
++			return err;
++	}
++}
++
 +/* et4: *unit is the grant's FORGET unit (NULL for ROOT and on sessions that
 + * do not prepay cleanups). It moves into the new forget record as soon as
 + * that record exists; from then on the record owns it (linked to the inode,
@@ -5988,7 +6295,7 @@ new file mode 100644
 +	}
 +	if ((inode->i_state & I_NEW) && session->bridge_minor) {
 +		inode->i_mapping->a_ops = &hfs_cache_aops;
-+		err = hfs_view_register_inode(inode);
++		err = hfs_inode_view_register(inode); /* z25: waits out a recall */
 +		if (err) {
 +			iget_failed(inode);
 +			return ERR_PTR(err);

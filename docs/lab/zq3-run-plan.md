@@ -1937,6 +1937,59 @@ Not runnable in this run and reported as unrun: PTE/TLB/busy-pin/GUP
 exclusion and funded drains (**GAP G14**: no admitted pin primitive),
 distributed SAME-volume writers (ov3/pv3).
 
+#### Guest-log findings (z25)
+
+The guest kernel logs its own refusals. Every fill collects them with one
+block grep, at Phase 9, after any failed step, around T8 and before the
+Phase 11 unmount:
+
+```sh
+dmesg | grep -E "hfs.*blocked|view control worker stopped|timed out behind a recall|eagain-exit|did not settle before" || echo no-hfs-block
+```
+
+Fills made before z25 lack the last two patterns. A fill for a candidate
+with the z25 guest patches must have them.
+
+- **`eagain-exit`** (z25, PM-1). The kernel prints
+  `9p-hfs: session <uuid> eagain-exit op=<OP> site=<site> number=<n> (-EAGAIN)`
+  on every exit that hands `-EAGAIN` to a syscall and had no line before.
+  The sites are listed in
+  [R34-1-release-eagain.md](R34-1-release-eagain.md#the-exits-audit-of-patches-0003-and-0004).
+- **Every `eagain-exit` line is a finding.** No planned case expects one.
+  Record the whole line (session, `op`, `site`, `number`) in the run
+  record, next to the step that was running, even if that step passed.
+- **A guest `EAGAIN` with such a line** is attributed from it: name the
+  site in the finding. Line it up with `last_failure.wall_ns` and the
+  host's recall history as before.
+- **A guest `EAGAIN` with no such line** is a finding of its own: the audit
+  missed an exit. Say so in the record.
+- **`did not settle before its request could be stamped (-ETIMEDOUT)`** and
+  **`registration timed out behind a recall (-ETIMEDOUT)`** (z25). A
+  syscall waited 30 s for a recall to end. Each is a finding. The second
+  one means the host committed a result the guest did not adopt.
+- Each `site=` value has its own rate limit (10 lines per 5 s), so a burst
+  at one site may show fewer lines than failures, but cannot hide a line
+  of another site. Treat a site's count as a lower bound. Different
+  operations at one site share its limit.
+- A refused `VIEW_WAIT` or `VIEW_ACK` prints no `eagain-exit` line. The
+  poll worker retries a `VIEW_WAIT` and prints `view control worker
+  stopped` if it gives up. The event executor retries a `VIEW_ACK` without
+  a bound and prints nothing; a stuck ACK shows only as the waiting
+  syscalls' `-ETIMEDOUT` lines.
+- Sites that end in `-internal` come from steps no syscall waits for, or
+  from retried ones: worker exchanges (retirement, release, the executor's
+  `DIRTY_FREEZE`), the executor's one-shot `DRAIN_WRITE`
+  (`drain-write-internal`), a page fault's lease exchange (`VIEW_ACQUIRE`,
+  `DIRTY_RESERVE`) and the mount bootstrap's `VIEW_ACQUIRE`. None of them
+  prints at a syscall's site, so their retries cannot hide a syscall's
+  line. A `mount(2)` that fails `EAGAIN` has only `-internal` lines. They
+  are still findings.
+- `close(2)` and the cleanup calls (`DESCRIPTION_CLOSE`,
+  `DESCRIPTION_RELEASE`, `FORGET`, `PROCESS_EXIT`) print at the syscall
+  sites, fence sites included.
+- The block grep's old rule stands: `no-hfs-block` means a clean guest log,
+  and any other output at a step that expects none is a finding.
+
 ### Phase 11: cleanup (f3 + Rocky, within A1/A4/A5/A6)
 
 Order matters; each step needs the previous one confirmed.

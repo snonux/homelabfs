@@ -451,7 +451,7 @@ diff --git a/fs/9p/hfs_view.h b/fs/9p/hfs_view.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_view.h
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,351 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_VIEW_H
 +#define FS_9P_HFS_VIEW_H
@@ -769,6 +769,7 @@ new file mode 100644
 +		   bool wait, void **cookie);
 +int hfs_view_enter_until(struct hfs_view *view, const struct hfs_view_stamp *stamp,
 +			 bool wait, unsigned long deadline, void **cookie);
++int hfs_view_live_wait(struct hfs_view *view, unsigned long deadline);
 +const char *hfs_view_phase_name(enum hfs_view_phase phase);
 +void hfs_view_reopen_acked(struct hfs_view *view);
 +int hfs_view_reopen_wait(struct hfs_view *view, unsigned long acks,
@@ -806,7 +807,7 @@ diff --git a/fs/9p/hfs_view.c b/fs/9p/hfs_view.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_view.c
-@@ -0,0 +1,1645 @@
+@@ -0,0 +1,1671 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Physical retained-cache admission and all-alias PTE/TLB/MMU quiescence. */
 +#include <linux/mm.h>
@@ -1559,6 +1560,32 @@ new file mode 100644
 +		}
 +	}
 +	hfs_view_put(view);
++	return err;
++}
++
++/* z25 (zq3-r34 R34-1, zq3-r37 R37-1): wait until a recall has settled, for a
++ * syscall that entered while the view was LIVE and meets it again later. A
++ * recall's STOP waits only for admitted tokens (view->active), never for a
++ * published observation, so it can land between hfs_begin and a later step
++ * of the same syscall: the request's view stamp (hfs_call_prepare) or a new
++ * inode's registration (hfs_inode_get). Both steps need a LIVE view and
++ * returned -EAGAIN to userspace at once, with no line.
++ *
++ * Returns 0 once the view is LIVE (the caller repeats its step; another STOP
++ * may land again), hfs_view_enter_until's stop otherwise: -ETIMEDOUT at the
++ * deadline, -ESTALE for a refused view, -ERESTARTSYS on a fatal signal. No
++ * token is kept. An UNBOUND view has no recall to wait for (its first cut is
++ * not bound yet): -EAGAIN at once, as before z25.
++ */
++int hfs_view_live_wait(struct hfs_view *view, unsigned long deadline)
++{
++	void *cookie = NULL;
++	int err;
++
++	if (READ_ONCE(view->phase) == HFS_VIEW_UNBOUND)
++		return -EAGAIN;
++	err = hfs_view_enter_until(view, NULL, true, deadline, &cookie);
++	hfs_view_leave(cookie);
 +	return err;
 +}
 +
@@ -2456,7 +2483,7 @@ diff --git a/fs/9p/hfs_lease.h b/fs/9p/hfs_lease.h
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,191 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef FS_9P_HFS_LEASE_H
 +#define FS_9P_HFS_LEASE_H
@@ -2545,6 +2572,12 @@ new file mode 100644
 +	u64 number;
 +	u8 request_hash[32];
 +	char operation[24];
++	/* z25: this exchange serves a syscall that gets its -EAGAIN (an
++	 * observation's VIEW_ACQUIRE, hfs_lease_acquire_ex with blocked). A
++	 * worker's or a fault's exchange is retried instead; the eagain-exit
++	 * lines keep the two apart (hfs_view_round_note).
++	 */
++	bool syscall;
 +	bool control;
 +	bool bound;
 +	bool terminal;
@@ -2646,7 +2679,7 @@ diff --git a/fs/9p/hfs_lease.c b/fs/9p/hfs_lease.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_lease.c
-@@ -0,0 +1,2743 @@
+@@ -0,0 +1,2785 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Exact bridge1.1 ticket/lease transport; no physical or source-proof defaults. */
 +#include <linux/slab.h>
@@ -3878,6 +3911,31 @@ new file mode 100644
 +	return 0;
 +}
 +
++/* z25 (PM-1): the eagain-exit line of a view exchange round that ended
++ * -EAGAIN: refused by hfs_control before an answer (no free cell, a refused
++ * charge), or answered RETIRED_ID (retired). The same round names serve a
++ * syscall and a worker: the VIEW_QUERY rounds of a DIRTY_FREEZE or
++ * VIEW_RELEASE ticket are the event executor's and the cleanup worker's,
++ * the executor's retried every 10 ms without a bound, and a fault's or the
++ * mount bootstrap's VIEW_ACQUIRE is retried too. So the site goes by whom the ticket serves (ticket->syscall),
++ * one hfs_eagain_note call each, and a worker's retries cannot use up the
++ * rate limit of a syscall's line (review round 2). op is the round's wire
++ * operation, number the ticket's.
++ */
++static void hfs_view_round_note(struct hfs_session *session,
++				const struct hfs_view_ticket *ticket, const char *op,
++				bool retired)
++{
++	if (retired && ticket->syscall)
++		hfs_eagain_note(session, op, "view-retired-id", ticket->number);
++	else if (retired)
++		hfs_eagain_note(session, op, "view-retired-id-internal", ticket->number);
++	else if (ticket->syscall)
++		hfs_eagain_note(session, op, "view-round-refused", ticket->number);
++	else
++		hfs_eagain_note(session, op, "view-round-refused-internal", ticket->number);
++}
++
 +/* Send one round and check its reply (*reply, payload object *body).
 + * Initial admissions are serialized per family, but terminal waits do not
 + * own that mutex. Retries after protected initial observation QUERY
@@ -3904,6 +3962,8 @@ new file mode 100644
 +		if (initial)
 +			mutex_unlock(&ticket->family->dispatch);
 +		ticket->uncertain = true;
++		if (err == -EAGAIN)
++			hfs_view_round_note(session, ticket, round->op, false);
 +		return err;
 +	}
 +	*body = hfs_json_field(*reply, 0, "payload");
@@ -4061,6 +4121,12 @@ new file mode 100644
 +						 response, invalid);
 +	else
 +		err = hfs_view_exchange_pending(*reply, body, invalid);
++	/* z25 (PM-1): a RETIRED_ID answer ends the exchange with -EAGAIN and
++	 * had no line (a terminal BLOCKED has its caller's). The site goes by
++	 * whom the ticket serves.
++	 */
++	if (!terminal && !*invalid && err == -EAGAIN)
++		hfs_view_round_note(session, ticket, round->op, true);
 +	if (*invalid)
 +		return err;
 +	hfs_json_free(*reply);
@@ -4502,9 +4568,18 @@ new file mode 100644
 +	/* A payload error goes through the grant handling, as before 5f4. */
 +	hfs_lease_acquire_payload(&payload, session, ticket, &access, dirty, expected_target,
 +				  advance);
++	ticket->syscall = blocked != NULL; /* z25: only hfs_mmap_attempt passes it */
 +	err = payload.error ?: hfs_view_exchange(session, ticket, "VIEW_ACQUIRE", &payload, &response);
 +	if (err == -EAGAIN && blocked && ticket->terminal)
 +		*blocked = true;
++	else if (err == -EAGAIN && !ticket->terminal && blocked)
++		/* z25 (PM-1): not the host's terminal BLOCKED but a
++		 * RETIRED_ID, a busy cell or a refused charge: no back-off
++		 * exists for these. Only for a syscall's acquisition; a
++		 * fault or a drain (no *blocked) retries, and its exchange
++		 * has the -internal lines of hfs_view_round_note.
++		 */
++		hfs_eagain_note(session, "VIEW_ACQUIRE", "lease-exchange", ticket->number);
 +	err = hfs_lease_acquire_grant(session, &ticket, &want, err, response, out, &result);
 +free:
 +	if (err)
@@ -5394,7 +5469,7 @@ diff --git a/fs/9p/hfs_mmap.c b/fs/9p/hfs_mmap.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_mmap.c
-@@ -0,0 +1,2909 @@
+@@ -0,0 +1,2919 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Retained file mappings: physical stopped installation and reserved drains. */
 +#include <linux/mm.h>
@@ -8209,8 +8284,17 @@ new file mode 100644
 +		return hfs_mmap_moved(view, attempts) ?: 1;
 +	}
 +	hfs_mmap_cleanup_queue(cleanup);
-+	if (!blocked)
++	if (!blocked) {
++		/* z25 (PM-1): the -EAGAIN "returned at once" (hfs_mmap_begin):
++		 * not the host's terminal BLOCKED, whose give-up has its own
++		 * line, but a RETIRED_ID, a busy reserved cell or a local
++		 * charge, most with a line of their own before this one.
++		 */
++		if (err == -EAGAIN)
++			hfs_eagain_note(view->session, mutation ? "mutation" : "observation",
++					"observation-begin", 0);
 +		return err;
++	}
 +	if (reinstalled)
 +		return hfs_mmap_blocked_recheck(view, attempts) ?: 1;
 +	attempts->blocked++;
@@ -8226,7 +8310,8 @@ new file mode 100644
 + * HFS_VIEW_ENTER_WAIT_MS deadline from this call's start. Exhaustion after
 + * failed re-checks is -ETIMEDOUT, a BLOCKED that stands the host's -EAGAIN,
 + * each with one rate-limited line. A RETIRED_ID or local -EAGAIN is returned
-+ * at once.
++ * at once, since z25 with its own line (eagain-exit, site observation-begin;
++ * hfs_eagain_note in hfs.h).
 + *
 + * On -EXDEV the old lease is released only after the next attempt's own
 + * acquisition, so its release starts no recall that could fail the retry

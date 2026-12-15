@@ -305,6 +305,21 @@ def main():
     admin = re.sub(r'^static inline void mutex_(lock|unlock).*\n', '', admin, flags=re.M)
     (out/'controlled_compat.h').write_text(admin)
     session = read('fs/9p/hfs_session.c')
+    z25 = 'static int hfs_call_view_wait(' in session
+    # z25 round 2: the busy-cells line, one expansion per site (absent in
+    # the round-1 patches, which z25_site_limits' red-first run uses).
+    z25_cells = ['hfs_cells_busy_note'] if 'static void hfs_cells_busy_note(' in session else []
+    # z25 round 3: sites go by whom the step serves
+    # (hfs_request_eagain_note; Z25_ORIGIN 0 for the round-2 patches,
+    # 931f2292, the red-first target of the DIRTY_FREEZE case). Round 3's
+    # patches (8af9a6d5, the red-first target of the close(2) case) also had
+    # hfs_opcode_internal, defined after hfs_cleanup_opcode and declared
+    # before its first use, so the declaration is written here; round 4
+    # dropped the function.
+    z25_round3 = 'static void hfs_request_eagain_note(' in session
+    z25_request = ['hfs_request_eagain_note'] if z25_round3 else []
+    z25_origin = ['hfs_opcode_internal'] if 'static bool hfs_opcode_internal(' in session else []
+    z25_names = ['hfs_call_eagain_note', 'hfs_call_view_wait', 'hfs_call_again'] if z25 else []
     selected = ['hfs_field_u64', 'hfs_uuid', 'hfs_cred_write', 'hfs_cred_free',
                 # rx4: a record's view family places and the end of an
                 # answered PROCESS_EXIT, split out of hfs_process_exit_work.
@@ -317,7 +332,7 @@ def main():
                 'hfs_transport_send', 'hfs_transport_fetch', 'hfs_transport_chunk',
                 'hfs_transport_collect', 'hfs_transport',
                 'hfs_result_needs_adoption',
-                'hfs_operation', 'hfs_allocation_candidate', 'hfs_terminal_controlled_mismatch', 'hfs_terminal_candidate', 'hfs_candidate_parse_put', 'hfs_control_owner_done', 'hfs_control_request', 'hfs_control_flagged', 'hfs_control',
+                'hfs_operation', 'hfs_allocation_candidate', 'hfs_terminal_controlled_mismatch', 'hfs_terminal_candidate', 'hfs_candidate_parse_put', 'hfs_control_owner_done', *z25_cells, 'hfs_control_request', 'hfs_control_flagged', 'hfs_control',
                 'hfs_copy_token', 'hfs_result_code', 'hfs_result_validate',
                 'hfs_args_init', 'hfs_cap_write', 'hfs_args_object',
                 'hfs_cap_free', 'hfs_cap_parse', 'hfs_reply_cap',
@@ -329,17 +344,23 @@ def main():
                 'hfs_abandon_check', 'hfs_abandon_exchange', 'hfs_abandon_apply',
                 'hfs_session_abandon', 'hfs_session_abandon_work',
                 # et4: hfs_request_run's closed-result check (D8).
-                'hfs_request_result_borrow', 'hfs_result_closed', 'hfs_request_run',
+                'hfs_request_result_borrow', 'hfs_result_closed', *z25_request, 'hfs_request_run',
                 # et4: the claim window (G11), before its first user.
                 'hfs_cleanup_prepaid_session', 'hfs_window_room_locked', 'hfs_window_full',
                 'hfs_request_earmark', 'hfs_request_cancel_earmark', 'hfs_request_earmark_admitted',
-                'hfs_request_bind_drain', 'hfs_request_drain', 'hfs_cleanup_opcode', 'hfs_call_control_bytes',
+                'hfs_request_bind_drain', 'hfs_request_drain', 'hfs_cleanup_opcode', *z25_origin, 'hfs_call_control_bytes',
                 'hfs_call_admit_locked', 'hfs_call_dequeue', 'hfs_call_woken', 'hfs_call_sleep',
                 'hfs_call_admit', 'hfs_call_request_free', 'hfs_charge', 'hfs_call_reserve',
                 # et4: unit charge and put, and the cleanup call.
                 'hfs_cleanup_window_take', 'hfs_cleanup_window_drop',
                 'hfs_cleanup_reserve_new', 'hfs_cleanup_reserve_put',
-                'hfs_call_prepare', 'hfs_call_number_locked', 'hfs_call_once', 'hfs_call_unit', 'hfs_call',
+                'hfs_call_prepare', 'hfs_call_number_locked', 'hfs_call_once',
+                # z25: hfs_call's line for an -EAGAIN it returns, its wait
+                # for a view in a recall and the two start-overs; each is
+                # extracted by name, so a new helper of hfs_call_unit must
+                # be added here. Absent before z25: z25_test.inc's red-first
+                # run is against that code (Z25_VIEW_WAIT 0).
+                *z25_names, 'hfs_call_unit', 'hfs_call',
                 'hfs_call_cleanup', 'hfs_retirement_cut_new', 'hfs_retirement_cut_free', 'hfs_retire',
                 # km4: hfs_retire_shared's counted retire and its log line;
                 # 9n4: the retirement generation its callers read.
@@ -349,7 +370,9 @@ def main():
                 'hfs_retire_shared_failed', 'hfs_retire_generation',
                 'hfs_retire_generation_advance', 'hfs_retire_shared', 'hfs_result_adopt',
                 'hfs_readdir_cleanup', 'hfs_readdir_forget', 'hfs_session_free', 'hfs_session_destroy', 'hfs_enrollment_validate', 'hfs_enrollment_lanes', 'v9fs_hfs_register_provider']
-    definitions = []
+    definitions = ['#define Z25_VIEW_WAIT %d\n#define Z25_ORIGIN %d\n' % (z25, z25_round3)]
+    if z25_origin:
+        definitions.append('static bool hfs_opcode_internal(const char *opcode);\n')
     for name in selected:
         definitions.append(function(session, name))
         if name == 'hfs_transport':
@@ -376,8 +399,12 @@ def main():
     at4_names = ['hfs_forget_queue', 'hfs_inode_unlink_forget',
                  *(['hfs_grant_put', 'hfs_grant_retire', 'hfs_grant_detach'] if grants else []),
                  'hfs_dentry_forget'] if at4 else []
+    # z25: a new inode's registration waits out a recall
+    # (hfs_inode_view_register; absent before z25, whose hfs_inode_get
+    # registers directly: the red-first run of et4_inode_sites' z25 step).
+    z25_inode = ['hfs_inode_view_register'] if 'static int hfs_inode_view_register(' in inode else []
     inode_names = ['hfs_object_ino', 'hfs_test_inode', 'hfs_set_inode', 'hfs_inode_link_forget',
-                   'hfs_inode_get_fail', 'hfs_inode_get', 'hfs_free_inode', *at4_names,
+                   'hfs_inode_get_fail', *z25_inode, 'hfs_inode_get', 'hfs_free_inode', *at4_names,
                    'hfs_evict_inode', 'hfs_lookup_once']
     (out/'inode.inc').write_text(inode[seed_start:inode.index('\n};', seed_start) + 4] +
                                  (grant_lock if grants else '') +
@@ -418,6 +445,25 @@ def main():
                                       '#define fixture_actual_mount_fail hfs_mount_fail\n')
     lease = read('fs/9p/hfs_lease.c')
     (out/'lease.inc').write_text(portable(lease))
+    # z25 (review round 3): who marks a view ticket as a syscall's. The
+    # eagain-exit sites of a view round go by ticket->syscall, and
+    # z25_origin_limits sets the flag by hand, so pin the one place that
+    # sets it in production: hfs_lease_acquire_ex, from its blocked
+    # argument, which only the syscall observation (hfs_mmap_attempt)
+    # passes. A real acquisition cannot be driven to this exit here (it
+    # does not return with every cell in flight in this fixture).
+    if 'static void hfs_view_round_note(' in lease:
+        marks = re.findall(r'^.*->syscall\s*=[^=].*$', lease, re.M)
+        acquire = function(lease, 'hfs_lease_acquire_ex')
+        wrapper = function(lease, 'hfs_lease_acquire')
+        mmap_calls = re.findall(r'hfs_lease_acquire_ex\(', read('fs/9p/hfs_mmap.c'))
+        if (len(marks) != 1 or 'ticket->syscall = blocked != NULL;' not in marks[0] or
+                marks[0] not in acquire or
+                not re.search(r'hfs_lease_acquire_ex\([^;]*,\s*NULL\);', wrapper) or
+                len(mmap_calls) != 1):
+            raise SystemExit('refuse: z25 ticket->syscall must be set once, in '
+                             'hfs_lease_acquire_ex from blocked, with hfs_lease_acquire '
+                             'passing NULL and one hfs_mmap.c caller of the _ex form')
     exchange = function(lease, 'hfs_view_exchange')
     # 2f4: the prefix declares the grant-settle state too (voided below).
     # 5f4: that state is struct hfs_view_round; the prefix (validation and
