@@ -77,7 +77,9 @@ type ReadConfig struct {
 // its installed authority and sequencer launch: PublishedAt returns the
 // selected cut A published at serial, or false if A never published one or
 // no longer retains it. The R11 caller records each PUBLISHED the Machine
-// sends. A serial it does not answer for makes a read naming it invalid.
+// sends before (or atomically with) sending it; otherwise a fast reader that
+// names the new cut gets a spurious invalid-request refusal. A serial it does
+// not answer for makes a read naming it invalid.
 type PublishedHistory interface {
 	PublishedAt(serial uint64) (record.SelectedRef, bool)
 }
@@ -96,8 +98,11 @@ type PublishedHistory interface {
 // and gates its reader session only (see ErrReadBehind). A session's gate is
 // checked against the view the read captured, so a read of that session
 // already past the check when another read gated it can still reply; that
-// reply is never older than its own AtLeast. Gates are kept until lifted.
-// Nothing constructs it by default.
+// reply is never older than its own AtLeast. Likewise a read that captured an
+// older cut and checks after another read lifted the gate is answered at
+// that cut, never older than its own AtLeast. Gates are kept until lifted, one
+// map entry per gated session: R11 must drop a session's gate when its
+// transport session closes. Nothing constructs it by default.
 type ReadServer struct {
 	config ReadConfig
 	hash   record.Hash

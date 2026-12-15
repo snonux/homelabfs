@@ -123,3 +123,74 @@ func TestReadServerRefusesUnverifiedAtLeastWithoutGate(t *testing.T) {
 		}
 	}
 }
+
+// commitFirst and commitSecond commit published()'s two operations one at a
+// time on f and return each visible cut.
+func commitFirst(f *fixture) record.SelectedRef {
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.SymlinkOp, Parent: root, Name: "l", Data: []byte("target")})
+	f.step(sequencer.Granted)
+	o := f.origin(launchO1)
+	o.complete(true)
+	return o.cut
+}
+
+func commitSecond(f *fixture) record.SelectedRef {
+	f.submit(launchO2, 2, fsapi.Command{Operation: fsapi.Write, Handle: f.appendHandle(), Data: []byte("ab")})
+	f.step(sequencer.Granted)
+	o := f.origin(launchO2)
+	o.complete(true)
+	return o.cut
+}
+
+// atBaseline is A whose read view is still at its baseline while A has
+// published first and second; it returns the server, the lagging fixture and
+// both cuts.
+func atBaseline(t *testing.T) (*sequencer.ReadServer, *fixture, record.SelectedRef, record.SelectedRef) {
+	t.Helper()
+	ahead, lag := newFixture(t), newFixture(t)
+	first := commitFirst(ahead)
+	second := commitSecond(ahead)
+	return laggingServer(t, lag, ahead), lag, first, second
+}
+
+// refused asserts that q on session is refused as behind, with no reply.
+func refused(t *testing.T, s *sequencer.ReadServer, f *fixture, session record.UUID, q record.ReadRequest, what string) {
+	t.Helper()
+	if reply, err := s.Serve(t.Context(), onSession(f.readRequest(q), session)); !errors.Is(err, sequencer.ErrReadBehind) || reply.Payload != nil {
+		t.Fatalf("%s: %+v %v, want ErrReadBehind and no reply", what, reply, err)
+	}
+}
+
+// A gated session's read while A's view is still at the baseline does not
+// lift the gate: it is refused as behind, and so is its next read at a cut
+// still older than the gate.
+func TestReadServerBaselineReadKeepsGate(t *testing.T) {
+	s, lag, _, second := atBaseline(t)
+	gated := uid(81)
+	refused(t, s, lag, gated, record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &second}, "gating read at the baseline")
+	refused(t, s, lag, gated, record.ReadRequest{Kind: readGetattr, Object: file}, "read at the baseline")
+	if first := commitFirst(lag); first.Slot.Serial+1 != second.Slot.Serial {
+		t.Fatalf("first %+v, second %+v", first, second)
+	}
+	refused(t, s, lag, gated, record.ReadRequest{Kind: readGetattr, Object: file}, "read at a cut older than the gate")
+}
+
+// The gate keeps the highest gating AtLeast: a gate at first raised by a read
+// with AtLeast second still refuses once the view reaches only first, and
+// lifts at second.
+func TestReadServerGateKeepsHighestAtLeast(t *testing.T) {
+	s, lag, first, second := atBaseline(t)
+	gated := uid(81)
+	refused(t, s, lag, gated, record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &first}, "gate at first")
+	refused(t, s, lag, gated, record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &second}, "raise to second")
+	if cut := commitFirst(lag); cut != first {
+		t.Fatalf("view reached %+v, want %+v", cut, first)
+	}
+	refused(t, s, lag, gated, record.ReadRequest{Kind: readGetattr, Object: file}, "read at first under a gate at second")
+	if cut := commitSecond(lag); cut != second {
+		t.Fatalf("view reached %+v, want %+v", cut, second)
+	}
+	if r := serve(t, s, onSession(lag.readRequest(record.ReadRequest{Kind: readGetattr, Object: file}), gated)); r.Cut != second {
+		t.Fatalf("after lift: %+v", r)
+	}
+}

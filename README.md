@@ -115,7 +115,10 @@ follows once R20-R22 are reassessed.
   Unix policy bound to the configured namespace view. A real-planner test
   pins READDIR's 1024-entry page. Still linked into no command. Open for
   R11: the Machine still encodes at `Next` before `Install`, so R11 must
-  serialize it with the origin's `Place`.
+  serialize it with the origin's `Place`; R11 must drop a read session's
+  gate when its transport session closes (i25: the gate map grows by one
+  entry per gated session), and must record each PUBLISHED in the read
+  server's history before (or atomically with) sending it.
 - Task i25 (2026-12-15, R11 read path, off by default): read-gate scope
   settled by the owner decision of 2026-12-15 (the default under Paul's
   standing rule) and implemented in `sequencer.ReadServer`. An `AtLeast` is

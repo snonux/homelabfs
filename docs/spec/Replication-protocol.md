@@ -376,10 +376,11 @@ live class, for LOOKUP, GETATTR, READDIR, READ, ACCESS and READLINK. A captures 
 under the closure gate when the request arrives and answers from its committed
 logical view at a cut at least as new as that capture. A read that follows a
 completed write passes the PUBLISHED cut as `AtLeast`. A first checks
-`AtLeast` against the certificates it published itself: an `AtLeast` naming a
-serial A never published, or a certificate that conflicts with the one A
-published at that serial, is an invalid request, refused with no reply and no
-gate. If A's V is older than a verified `AtLeast`, A refuses that request with
+`AtLeast` against the certificates it published itself under its installed
+authority and sequencer launch: an `AtLeast` naming another authority or an
+earlier A launch, a serial A never published, or a certificate that conflicts
+with the one A published at that serial, is an invalid request, refused with
+no reply and no gate. If A's V is older than a verified `AtLeast`, A refuses that request with
 an error and no reply data and gates that reader session only: a later read on
 it is refused while V is older than the highest `AtLeast` that gated it, and
 the gate lifts once V reaches it. Other sessions are unaffected. A never
