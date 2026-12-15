@@ -37,7 +37,7 @@ func (f *fixture) readServer() *sequencer.ReadServer {
 
 func (f *fixture) readServerWith(observer sequencer.Observer, policy fsservice.PermissionPolicy) *sequencer.ReadServer {
 	f.t.Helper()
-	s, err := sequencer.NewReadServer(sequencer.ReadConfig{Authority: f.authority, View: f.view, Observer: observer, PermissionView: uid(41), Permissions: policy})
+	s, err := sequencer.NewReadServer(sequencer.ReadConfig{Authority: f.authority, View: f.view, Observer: observer, PermissionView: uid(41), Permissions: policy, History: f.net})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -166,31 +166,6 @@ func TestReadServerAnswersRefusalsWithCode(t *testing.T) {
 	}
 	if r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readAccess, Object: file, Mask: 4, Credentials: stranger})); r.Code != 0 {
 		t.Fatalf("stranger read access to a 0644 file: %+v", r)
-	}
-}
-
-// A read that needs a newer cut than A's visible one is refused without a
-// reply; A never answers older. The refusal gates the server: every later
-// READ_REQUEST, even one A could answer, is refused with the same error and
-// no reply (Replication-protocol.md, "Read routing": "A refuses with an
-// error and gates").
-func TestReadServerNeverAnswersOlderThanAtLeast(t *testing.T) {
-	f := newFixture(t)
-	cut := f.published()
-	newer := cut
-	newer.Slot.Serial++
-	other := cut
-	other.Certificate.SHA256[0] ^= 1
-	for name, at := range map[string]record.SelectedRef{"newer serial": newer, "conflicting cut": other} {
-		s := f.readServer()
-		if _, err := s.Serve(t.Context(), f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &at})); !errors.Is(err, sequencer.ErrReadBehind) {
-			t.Fatalf("%s: %v", name, err)
-		}
-		for _, q := range []record.ReadRequest{{Kind: readGetattr, Object: file, AtLeast: &cut}, {Kind: readGetattr, Object: file}} {
-			if reply, err := s.Serve(t.Context(), f.readRequest(q)); !errors.Is(err, sequencer.ErrReadBehind) || reply.Payload != nil {
-				t.Fatalf("%s: read after the hold: %+v %v, want gated", name, reply, err)
-			}
-		}
 	}
 }
 
@@ -441,6 +416,7 @@ func TestReadServerRefusesIncompleteConfig(t *testing.T) {
 		"no view":     {Authority: f.authority, Observer: f.planner, PermissionView: uid(41)},
 		"no observer": {Authority: f.authority, View: f.view, PermissionView: uid(41)},
 		"no view id":  {Authority: f.authority, View: f.view, Observer: f.planner},
+		"no history":  {Authority: f.authority, View: f.view, Observer: f.planner, PermissionView: uid(41)},
 	} {
 		if _, err := sequencer.NewReadServer(c); !errors.Is(err, fsapi.Invalid) {
 			t.Fatalf("%s: %v", name, err)

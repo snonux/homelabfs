@@ -109,19 +109,24 @@ follows once R20-R22 are reassessed.
   allocator now assigns the origin's position under its own lock through an
   encode callback (`StreamAllocator.Place`), so a sequencer install just
   before an origin frame no longer gates the owner origin; a frame at a real
-  mismatched position still fails closed. A read behind its `AtLeast` (or
-  with a conflicting `AtLeast` of equal serial) now gates the whole read
-  server for its lifetime: it and every later read return `ErrReadBehind`
-  with no reply. That is an interpretation of the spec's "refuses with an
-  error and gates" (Replication-protocol.md:378-379), which states neither
-  scope nor lift. `AtLeast` is not verified against A's published history,
-  so one admitted non-owner can stop all reads; scope, lift and
-  verify-before-gate are an open owner question to settle before R11 wires
-  `Serve`. ACCESS answers only under the
+  mismatched position still fails closed. A read behind its `AtLeast`
+  returns `ErrReadBehind` with no reply; its gate scope was narrowed by i25
+  (below). ACCESS answers only under the
   Unix policy bound to the configured namespace view. A real-planner test
   pins READDIR's 1024-entry page. Still linked into no command. Open for
   R11: the Machine still encodes at `Next` before `Install`, so R11 must
   serialize it with the origin's `Place`.
+- Task i25 (2026-12-15, R11 read path, off by default): read-gate scope
+  settled by the owner decision of 2026-12-15 (the default under Paul's
+  standing rule) and implemented in `sequencer.ReadServer`. An `AtLeast` is
+  first verified against A's own published history (new required
+  `ReadConfig.History`; the R11 caller records each PUBLISHED): an unknown
+  serial, a conflicting certificate or another authority or A launch is an
+  invalid request with no gate. A read behind a verified `AtLeast` returns
+  `ErrReadBehind` and gates only its reader session (sender launch plus
+  transport session); the gate lifts once A's committed view reaches the
+  highest gating `AtLeast`. One admitted non-owner can no longer stop all
+  reads. Still linked into no command.
 - Distributed-core parts running in the real daemon: **none** (all R*, RC*,
   EM* and SN* parts are spec, codec or simulation only).
 
