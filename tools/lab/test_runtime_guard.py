@@ -368,14 +368,18 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(skip, {mount, str(self.root / "volume/native")})
 
     def test_record_failure_still_stops_runtime(self):
-        def readonly(host):
-            os.chmod(self.root / "guard", 0o500)
-        self.addCleanup(lambda: os.chmod(self.root / "guard", 0o700))
+        def unwritable(host):
+            # Not chmod 0o500: root ignores directory modes, so the writes
+            # would still succeed. A file in the directory's place fails every
+            # later write under guard/ (ENOTDIR) whoever runs the test.
+            (self.root / "guard").rename(self.root / "guard.moved")
+            (self.root / "guard").write_bytes(b"")
         self.host.exit_after = None
-        self.host.hooks = {2: readonly}
+        self.host.hooks = {2: unwritable}
         self.assertEqual(self.run_guard(), 1)
         self.assert_only_runtime_signalled()
         self.assertFalse((self.root / "guard/receipt.json").exists())
+        self.assertFalse((self.root / "guard.moved/receipt.json").exists())
 
     def test_guard_bug_is_a_breach_and_stops_runtime(self):
         def broken(host):

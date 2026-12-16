@@ -349,9 +349,33 @@ class CommittedFills(unittest.TestCase):
                            capture_output=True, text=True, timeout=120, check=False)
         return r.returncode, r.stdout
 
+    def require_pinned_commits(self, *fills):
+        """Skip only in a shallow clone that lacks a fill's repo_commit.
+
+        Without it the tool rightly fails closed ("git cannot compare the plan
+        docs"), so the plan comparison this test pins cannot be made. In a full
+        clone, or on any other git error, the test runs and fails as before.
+        """
+        shallow = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+        self.assertIn(shallow, ("true", "false"))
+        if shallow != "true":
+            return
+        missing = []
+        for fill in fills:
+            commit = json.loads((fill / "pins.json").read_text())["repo_commit"]
+            found = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", commit + "^{commit}"],
+                                   capture_output=True, timeout=60, check=False)
+            if found.returncode != 0:
+                missing.append(commit[:12])
+        if missing:
+            self.skipTest(f"shallow clone lacks pinned commit(s) {', '.join(missing)} "
+                          "(git fetch --unshallow)")
+
     def test_r33_to_r34_only_the_y15_plan_sentence_forces_full_review(self):
         # r34 re-pinned r33 at 207720b0 (y15). No candidate, kernel or scope pin
         # moved; y15 added one Phase 11 sentence to the plan, so a full review.
+        self.require_pinned_commits(R33, R34)
         rc, out = self.run_tool(R33, R34)
         self.assertEqual(rc, 1, out[:2000])
         reasons = [l for l in out.splitlines() if l.startswith("  reason: ")]

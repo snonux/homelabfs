@@ -15,7 +15,9 @@ read this workstation's real RPM database read-only and start the built
 rootfs's interpreter in an unprivileged user-namespace chroot.
 """
 import ast
+import contextlib
 import copy
+import errno
 import gzip
 import hashlib
 import json
@@ -631,6 +633,45 @@ class LockProtocolTests(unittest.TestCase):
         self.assertIn("EOF", workload.waiter_line(raw, 7, ident, "flock"))
         self.assertIn(" 9 ", workload.waiter_line(raw, 9, ident, "posix"))
 
+    LABEL = "/proc/self/attr/current"
+
+    def task_label(self):
+        """This host's own label, or a stand-in where no LSM offers one.
+
+        Without SELinux (or another LSM that labels tasks), reading the label
+        file fails with EINVAL. The pod always has SELinux, and identity()
+        rightly fails closed without a label (see the test below), so only on
+        that exact error is the read replaced, and only for that file.
+        """
+        try:
+            workload.read_text(self.LABEL)
+        except OSError as error:
+            if error.errno != errno.EINVAL:
+                raise
+        else:
+            return contextlib.nullcontext()
+        real = workload.read_text
+
+        def read_text(path, *args):
+            if path == self.LABEL:
+                return "system_u:system_r:container_t:s0:c1,c2\0"
+            return real(path, *args)
+        return mock.patch.object(workload, "read_text", read_text)
+
+    def test_identity_fails_closed_without_a_task_label(self):
+        real = workload.read_text
+
+        def read_text(path, *args):
+            if path == self.LABEL:
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return real(path, *args)
+        with mock.patch.object(workload, "read_text", read_text), self.assertRaises(OSError):
+            workload.identity(with_mount=False)
+        with self.task_label():
+            label = workload.identity(with_mount=False)["selinux"]
+        self.assertTrue(label)
+        self.assertNotIn("\0", label)
+
     def test_workload_params_and_local_identity(self):
         for raw in ("{}", json.dumps({"version": workload.VERSION, "run_id": "r1", "role": "w2",
                                       "seconds": 30}),
@@ -641,7 +682,8 @@ class LockProtocolTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 with self.assertRaises(workload.Refused):
                     workload.parse_params(raw)
-        report = workload.identity(with_mount=False)
+        with self.task_label():
+            report = workload.identity(with_mount=False)
         self.assertEqual(set(report["namespaces"]), set(workload.NAMESPACES))
         root = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
         try:
