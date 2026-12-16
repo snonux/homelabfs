@@ -20,7 +20,8 @@ PROTOCOL = "hfs-guest-lock-v1"
 # case may last one worst-case syscall plus margin and the whole run as long
 # as a guest.py request. The alarms only catch hangs. ENTRY_SECONDS bounds the
 # stdin read and validation before the request's own overall budget applies.
-OVERALL_SECONDS_MIN, OVERALL_SECONDS_MAX = 5, 240
+# 045: zq3-r36's T6 line took 188 s; the overall maximum is at least 2x that.
+OVERALL_SECONDS_MIN, OVERALL_SECONDS_MAX = 5, 400
 CASE_SECONDS_MIN, CASE_SECONDS_MAX = 1, 150
 ENTRY_SECONDS = OVERALL_SECONDS_MAX - 2
 MAX_REQUEST = 8192

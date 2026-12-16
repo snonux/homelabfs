@@ -52,9 +52,12 @@ GUARD_SECONDS = 3600          # runtime-guard.py max_seconds, controller.py RUN_
 RESERVE_SECONDS = 300         # case-failure capture + Phase 11 pgrep and one SIGTERM
 # be4 worst cases (docs/lab/zq3-run-plan.md, "Guest deadlines and the guard budget").
 # T7early and T6late (t25) are T7 and T6 in the T7-early order: same worst cases.
+# 045: T6 is the lock probe's 400 s plus 60 s for SSH and the operator (was
+# 240 + 60), T7 pod_fixture.py's RUN_SECONDS 465 plus 300 s of setup and
+# teardown (was 315 + 300), each at least 2x the recorded run (r36, r39).
 STEP_SECONDS = {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066, "T4": 1101,
-                "T6": 300, "T7": 615, "T7run": 615, "T9": 990, "T10": 390, "T8": 540,
-                "T7early": 615, "T6late": 300}
+                "T6": 460, "T7": 765, "T7run": 765, "T9": 990, "T10": 390, "T8": 540,
+                "T7early": 765, "T6late": 460}
 # The largest measured gap between two steps (zq3-r34, T1 end to T2 start;
 # zq3-r36's were 5-15 s), charged between a worst-case T7 (or T6late) and
 # T9's own gbudget line (review round 1).

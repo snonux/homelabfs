@@ -456,13 +456,19 @@ class CheckCase(Case):
 
 class DefaultHoldTests(Case):
     def test_default_hold_is_longer_than_a_t7_run(self):
-        self.assertEqual(rehearsal.HOLD_SECONDS_DEFAULT, 320)
-        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT, 315)  # pod_fixture RUN_SECONDS
+        # 045: longer than T7's run (pod_fixture RUN_SECONDS 465) and T6's
+        # probe (guest-lock-probe OVERALL_SECONDS_MAX 400), at most the cap.
+        self.assertEqual(rehearsal.HOLD_SECONDS_DEFAULT, 480)
+        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT,
+                           module("rehearsal_pod_fixture", "pod_fixture.py").RUN_SECONDS)
+        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT,
+                           module("rehearsal_hold_probe", "../guest-lock-probe.py").OVERALL_SECONDS_MAX)
+        self.assertLessEqual(rehearsal.HOLD_SECONDS_DEFAULT, rehearsal.HOLD_SECONDS_MAX)
         template, digest = template_fixture(self.root)
         code, result = self.run_main(["dispatch", "--template", template, "--template-sha256", digest,
                                       "--output", self.output])
         self.assertEqual(code, 0, result)
-        self.assertEqual(result["hold"]["seconds"], 320)
+        self.assertEqual(result["hold"]["seconds"], 480)
 
 
 class RockyHoldTests(CheckCase):

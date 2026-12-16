@@ -289,8 +289,9 @@ at most two concurrent children and at most twelve owned descriptors (including
 transient socket pairs and duplicate descriptors). Each child closes inherited data descriptors
 before independently opening its case file. Child commands and replies have fixed
 small bounds; the report and `/proc/locks` reads are bounded. The standalone
-entry reserves two seconds from its 240-second ceiling for cleanup (a 238 s
-entry timer); the requested overall budget is 5–240 seconds including stdin,
+entry reserves two seconds from its 400-second ceiling for cleanup (a 398 s
+entry timer; 045 raised both from 240/238 s, at least 2x zq3-r36's 188 s T6
+line); the requested overall budget is 5–400 seconds including stdin,
 admission and cleanup. A budget-aware work alarm leaves that reservation before
 bounded cleanup starts. Each case/handshake deadline is 1–150 seconds (be4: on
 an hfs mount one syscall can wait about 90-120 s, so the alarms only catch

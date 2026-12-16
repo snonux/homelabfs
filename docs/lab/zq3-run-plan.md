@@ -1098,19 +1098,19 @@ bound / recorded.
 | `Host.run` stdout (`MANIFEST_LIMIT`) | 4 MiB | not recorded; largest is `rpm -q` of the 83-entry closure's packages | likely > 5x | open item 3 |
 | `memory.max` (`MEMORY`) | 256 MiB | r39 recorded the limit (268435456), not the peak | unknown | open item 3 |
 | `pids.max` (`PIDS`) | 64 | r39 recorded the limit (64), not the peak; one python plus one forked matrix child at a time | > 10x (by design) | ok |
-| Workload deadline (`WORKLOAD_SECONDS`) | 240 s | r39: whole T7 line 195 s; containers started at guest 1257.16 s and 1263.67 s (about 14:33:07, 5 s in), so each workload lived at most about 190 s | **≥ 1.26x, actual unknown** | **open item 1** |
-| Container wait (`RUN_SECONDS`) | 315 s | r39: at most about 190 s | **≥ 1.66x, actual unknown** | **open item 1** |
+| Workload deadline (`WORKLOAD_SECONDS`) | 240 s | r39: whole T7 line 195 s; containers started at guest 1257.16 s and 1263.67 s (about 14:33:07, 5 s in), so each workload lived at most about 190 s | **≥ 1.26x, actual unknown** | **raised to 390 s (045)** |
+| Container wait (`RUN_SECONDS`) | 315 s | r39: at most about 190 s | **≥ 1.66x, actual unknown** | **raised to 465 s (045)** |
 | Matrix child (`CHILD_SECONDS`, `pod_workload.py`) | 150 s each | not recorded | unknown | open item 1 |
 | Preflight pair (`PREFLIGHT_SECONDS`) | 120 s | r39: "w0 and w1 rc 0", no time; Phase 3 on stock Rocky, no 9p | unknown, likely > 5x | open item 3 |
 | `rpm` / `podman inspect` / `podman rm` / closure / SELinux query timeouts | 30-120 s | not recorded; each kills only its client | unknown | open item 3 |
 | Request read / `hash_file` / `read_source` | 16 KiB / 256 MiB / 64 MiB | small JSON / podman binary / stdlib files | > 5x | ok |
 | T7 sheet tool timeout (D1) | 420-600 s (r39: 600) | r39: 195 s | 3.1x | ok |
 | T7 guard charge (`T7`, `T7run`) | 615 s | r39: 195 s | 3.2x | ok |
-| T6 probe overall budget (`p10-requests.py`, the probe's maximum `OVERALL_SECONDS_MAX`) | 240 s | r36: the T6 line took 188 s (`rc=0`, ten checks) | **1.28x** | **open item 2** |
+| T6 probe overall budget (`p10-requests.py`, the probe's maximum `OVERALL_SECONDS_MAX`) | 240 s | r36: the T6 line took 188 s (`rc=0`, ten checks) | **1.28x** | **raised to 400 s (045)** |
 | T6 probe case budget (`CASE_SECONDS_MAX`) | 150 s | r36: per case not recorded | unknown | open item 2 |
 | T6 probe entry / report timers | 238 s / 10 s | not recorded | - | ok (hang detectors) |
-| T6 sheet tool timeout | ≥ 300 s | r36: 188 s | 1.6x | open item 2 |
-| T6 guard charge (`T6`, `T6late`) | 300 s | r36: 192 s gate to end | 1.56x | open item 2 |
+| T6 sheet tool timeout | ≥ 300 s | r36: 188 s | 1.6x | **≥ 460 s (045)** |
+| T6 guard charge (`T6`, `T6late`) | 300 s | r36: 192 s gate to end | 1.56x | **460 s (045)** |
 
 **T6 path against the current fixture and kernel.** The T6 line and its
 request are unchanged since r36: `guest-lock-probe.py` `5c594ab9…` and
@@ -1138,14 +1138,14 @@ preserving everything); it costs a run, not safety.
 
 Open items:
 
-1. **T7 workload time.** Read `monotonic_ns` of the first and last events
+1. **T7 workload time** (done in 045 from r39's container start times: raised to 390 s). Read `monotonic_ns` of the first and last events
    in r39's preserved `w0.stdout` and `w1.stdout`
    (`/var/tmp/hfs-zq3-zq3-r39/pod/evidence/` on Rocky, read only) or
    `t7-pod.json` in the r39 run log. If either workload ran more than
    120 s, raise `WORKLOAD_SECONDS_MAX`/`WORKLOAD_SECONDS` and
    `RUN_SECONDS` together (with the workload re-pin and a new PM digest)
    in its own task, keeping `RUN_SECONDS` plus setup under 600 s.
-2. **T6 time on the r38/r39 kernel.** r36's 188 s used 78% of the
+2. **T6 time on the r38/r39 kernel** (045 raised the chain to 400 s; per-case times are still unrecorded). r36's 188 s used 78% of the
    probe's 240 s on the older kernel. Either raise the T6 budget chain
    (probe maximum, request, sheet timeout, guard charge, `T6late`) in its
    own task, or record per-case times in the next T6 and decide then.
@@ -1153,6 +1153,97 @@ Open items:
    duration and each `Host.run` call's time. The verdict already holds
    the workload streams; a later fill can read their sizes from
    `t7-pod.json` and the evidence directory without a code change.
+
+#### T6 and T7 time limits raised to 2x (045)
+
+The z35 survey above left two limits under 2x the recorded value: T6's
+probe overall budget (240 s against r36's 188 s T6 line, 1.28x) and T7's
+workload deadline (240 s against r39's workloads, which lived up to
+about 190 s, ≥ 1.26x). A limit fails closed and preserves everything, so
+a too-tight one costs a run, not safety. Task 045 raises both to at least
+2x and moves every dependent bound with them. **Defaults taken (Paul's
+"always assume the default"):** the smallest raise at or above 2x on a
+round value; every other bound keeps its relation to these two; the
+gates' structure (725's "T7 yields to T9", t25's "T6late yields to T9")
+is unchanged.
+
+| Bound | Before | Now | Margin now | Where (test) |
+|---|---|---|---|---|
+| T6 probe overall maximum (`OVERALL_SECONDS_MAX`) / entry timer | 240 / 238 s | **400 / 398 s** | 2.13x r36's 188 s | `guest-lock-probe.py` (`test_guest_lock_probe.py`) |
+| T6 probe case maximum (`CASE_SECONDS_MAX`) | 150 s | 150 s (unchanged: one worst-case syscall, no per-case record) | - | same |
+| T6 request `budgets` (fill's `p10-requests.py`, T6 m0 template) | 240 / 150 | **400 / 150** | - | the next fill |
+| T8 request and the Phase 3 lock rehearsal (`rehearsal.py` `LOCK_BUDGETS`) | 240 / 150 | 240 / 150 (unchanged: T8 refuses in about 1 s) | - | `rehearsal.py` |
+| T6 sheet tool timeout (the T6 lock-probe line) | ≥ 300 s | **≥ 460 s** (probe 400 + 60) | - | the next fill's sheet |
+| T6 guard charge (`T6`, `T6late`) | 300 s | **460 s** (probe 400 + SSH and operator 60) | 2.4x r36's 192 s gate to end | `guard-budget.py` (`test_guard_budget.py`) |
+| T7 workload deadline (`WORKLOAD_SECONDS_MAX`, `WORKLOAD_SECONDS`) | 240 s | **390 s** | 2.05x r39's about 190 s | `pod_workload.py`, `pod_fixture.py` (`test_pod_fixture.py`) |
+| T7 matrix child (`CHILD_SECONDS`) | 150 s | 150 s (unchanged; capped by the workload's time left minus 5 s) | - | `pod_workload.py` |
+| T7 container wait (`RUN_SECONDS`) | 315 s | **465 s** (workload + the old 75 s) | 2.4x | `pod_fixture.py` (`test_pod_fixture.py`) |
+| T7 sheet tool timeout (D1) | 420-600 s | **570-750 s** (`RUN_SECONDS` + 105 to the charge − 15, the old offsets) | 2.9x r39's 195 s at the floor | the next fill's sheet |
+| T7 guard charge (`T7`, `T7run`, `T7early`) | 615 s | **765 s** (`RUN_SECONDS` 465 + 300 setup and teardown, as before) | 3.9x r39's 195 s | `guard-budget.py` (`test_guard_budget.py`) |
+| Phase 3 `rocky` hold (`HOLD_SECONDS_DEFAULT`) | 320 s | **480 s** (longer than `RUN_SECONDS` 465 and the T6 probe's 400 s; cap 600 unchanged) | - | `rehearsal.py` (`test_rehearsal.py`) |
+
+The order child alarm (150) < parent wait (151) < workload deadline (390)
+< `RUN_SECONDS` (465) < sheet tool timeout (570-750) < T7 charge (765)
+holds, as before. z35's audit read keeps its 285 s between `RUN_SECONDS`
+and the sheet's cap (465 to 750).
+
+**Pins that move in the next fill.** `pod_workload.py` moves
+`c714370f…` → `9415de7d72bee192462b623f9272496e54f6d4e7994a874bd6787a77a699f69f`
+(`WORKLOAD_SHA256` in `pod_fixture.py`, pinned by `test_pod_fixture.py`),
+so `pod_fixture.py`'s own digest moves too. The rootfs manifest holds the
+workload's digest twice (`workload_sha256` and the `/hfs/pod_workload.py`
+entry), so the PM digest `4591e6a2…` is void: Phase 3's `pod_fixture.py
+build` computes the new one on Rocky and the fill pins it (in every pod
+request template). `guest-lock-probe.py`, `rehearsal.py` and
+`guard-budget.py` move as well: the fill re-pins each (`sh/guard-budget.py`
+stays a byte copy, so `session.sh`'s `hpin` list, its own hash and
+`pins.json` move). The fill's sheet takes the new tool timeouts and the
+budget table below; the T6 m0 request template carries `overall_seconds`
+400.
+
+**The whole-matrix budget against the guard's 60 minutes** (045). The
+order is t25's: **T1-T4, T7, T6, T9, T10, T11, T8.** Durations are r39's
+real ones (launch intent 14:12:02.241Z, from its timeline), T6's from
+r36, plus w35's 71 s maximum wait before T9's re-read (r39 waited 59 s)
+and the T9 precondition's worst-case pods wait (8 × 30 s plus eight checks,
+about 285 s; r39's review). Launch-relative seconds:
+
+| Step | Real time (source) | Ends at | Its gate (latest start, new charges) |
+|---|---|---|---|
+| Phase 9 OBSERVE | + 103 (r39) | - | 3085 |
+| T1-T4, released | about + 178 to before + 1260 (r39; T1 330 s, T2 222 s, T3 223 s, T4 114 s of probe and release) | about + 1255 | T1-T3 2234, T4 2199 |
+| T7 | 195 s (r39: 14:33:02-14:36:17) | + 1455 | `T7early` **1474** (24:34): r39's line at + 1260 is GO with 214 s to spare |
+| T6 | 192 s gate to end (r36; the line 188 s) after 11 s (r39's T7 end to its T6 line) | + 1658 | `T6late` **1779** (29:39): GO at + 1466 with 313 s to spare |
+| T9 precondition, worst pods wait | 7 s (r39) + 285 s | + 1950 | `T9` **2310** (38:30): GO with 359 s to spare |
+| T9 to T8 (T9 with w35 at 71 s, T10, T11, T8) | 210 s + 12 s (r39: T9 precondition 14:36:35 to T8's end 14:40:05, w35 waited 59 s of its 71 s) | **+ 2172** | T10 2910, T8 2760 |
+| Phase 11 reserve | 300 s | the guard's end (+ 3600) | - |
+
+**The matrix fits**: it ends by about + 2172 s (36:12), 1,128 s before
+the reserve. This counts both T6 and the worst pods wait, which cannot
+happen in one run (T6 runs only after `t7_pass: true`, which removes
+both containers; the pods wait runs only after a T7 that left one
+running), so it overstates by up to 285 s. `tools/lab/test_guard_budget.py`
+(`R39Matrix`) checks these numbers.
+
+What the higher charges cost: `T7early`'s latest start moves from + 1624 to
++ 1474 s, and `T6late`'s from + 1939 to + 1779 s. With r36's slower
+T1-T4 (T4 ended at + 1447) `gbudget T7early` would say GO with 12 s to
+spare (`R36Timings`); a run 13 s slower than r36 to the end of T4 loses
+T7. A T7 that uses its full container wait (465 s) after r36's T1-T4
+brings `T6late` past + 1779: T6 yields to T9.
+
+**Priority when it does not fit (default, recorded):** a complete T7 and
+T6 come before repeating T9-T11, which r36 and r39 have already reached.
+The T7-early order does that while every gate says GO: T7 and T6 run
+first. **The guard itself still keeps 725's and t25's opposite rule:**
+on a slow run it drops, in this order, **T7** (`gbudget T7early` STOP
+after + 1474: then T6late, or T9) and **T6** (`gbudget T6late` STOP after
++ 1779, or after a worst-case T7: then T9), and only drops **T9, T10,
+T11** (and T8 while the runtime serves) when T9's own gate STOPs after
++ 2310 (then Phase 11). Making the guard prefer T7 and T6 (for example
+`T7early` charging T7 + gap + T6 instead of T9: latest start + 2004 s)
+is a gate change, not a limit; it is left open for its own task, and no
+gate here weakens a stop condition.
 
 ### Phase 2: stage the candidate on f3 (A2)
 

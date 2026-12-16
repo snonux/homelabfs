@@ -281,7 +281,7 @@ class GuestLockProbeTests(unittest.TestCase):
     def test_invalid_missing_and_symlink_mounts_refused_before_mutation(self):
         for changed in ({"run_id": "../escape"}, {"mount_id": 0},
                         {"mountpoint": self.temp.name + "/missing"},
-                        {"budgets": {"overall_seconds": 241, "case_seconds": 1}},
+                        {"budgets": {"overall_seconds": 401, "case_seconds": 1}},
                         {"budgets": {"overall_seconds": 30, "case_seconds": 151}},
                         {"budgets": {"overall_seconds": 4, "case_seconds": 1}}):
             with self.subTest(changed=changed), self.assertRaises(probe.Refused):
@@ -296,7 +296,14 @@ class GuestLockProbeTests(unittest.TestCase):
         self.assertGreaterEqual(probe.CASE_SECONDS_MAX, 150)
         self.assertLess(probe.CASE_SECONDS_MAX, probe.OVERALL_SECONDS_MAX)
         self.assertEqual(probe.ENTRY_SECONDS, probe.OVERALL_SECONDS_MAX - 2)
-        probe.validate_request(self.request(budgets={"overall_seconds": 240, "case_seconds": 150}))
+        probe.validate_request(self.request(budgets={"overall_seconds": 400, "case_seconds": 150}))
+
+    def test_overall_budget_is_twice_r36s_t6(self):
+        """045: zq3-r36's T6 line took 188 s; the probe's maximum must be at
+        least 2x that (376 s), and stays bounded (400 s)."""
+        self.assertEqual((probe.OVERALL_SECONDS_MAX, probe.CASE_SECONDS_MAX), (400, 150))
+        self.assertGreaterEqual(probe.OVERALL_SECONDS_MAX, 2 * 188)
+        self.assertEqual(probe.ENTRY_SECONDS, 398)
 
     def alarming_open(self, trigger):
         """os.open stand-in queuing SIGALRM before returning, as an hfs open

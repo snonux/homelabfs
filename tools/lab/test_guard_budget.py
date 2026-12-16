@@ -101,40 +101,41 @@ class Decisions(unittest.TestCase):
         journal = Journal(self)
         latest = (GB.GUARD_SECONDS - GB.RESERVE_SECONDS - GB.STEP_SECONDS["T7"]
                   - GB.T7_T9_GAP_SECONDS - GB.STEP_SECONDS["T9"])
-        self.assertEqual((GB.T7_T9_GAP_SECONDS, latest), (71, 1624))
+        self.assertEqual((GB.T7_T9_GAP_SECONDS, latest), (71, 1474))
         rc, report = run(journal, "T7", latest)
         self.assertEqual(rc, 0)
-        self.assertEqual(report["latest_start_offset_s"], 1624)
+        self.assertEqual(report["latest_start_offset_s"], 1474)
         rc, _ = run(journal, "T7", latest + 1)
         self.assertEqual(rc, 1)
 
     def test_t7_in_the_gap_window_yields(self):
-        # Review round 1: a T7 started in (+1624, +1695] that uses all 615 s
-        # plus the 71 s gap would reach T9 after +2310 and lose T9-T11.
+        # Review round 1: a T7 started in (+1474, +1545] that uses all 765 s
+        # (045) plus the 71 s gap would reach T9 after +2310 and lose T9-T11.
         journal = Journal(self)
-        rc, report = run(journal, "T7", 1660)
+        rc, report = run(journal, "T7", 1500)
         self.assertEqual((rc, report["then"]), (1, "T9"))
-        self.assertEqual(report["step_s"], 615 + 71 + 990)
-        self.assertEqual(run(journal, "T9", 1660 + 615 + 71)[0], 1)
+        self.assertEqual(report["step_s"], 765 + 71 + 990)
+        self.assertEqual(run(journal, "T9", 1500 + 765 + 71)[0], 1)
 
     def test_t7_stop_goes_to_phase11_when_t9_cannot_start_either(self):
         journal = Journal(self)
         rc, report = run(journal, "T7", 2311)
         self.assertEqual((rc, report["then"]), (1, "phase11"))
 
-    def test_be4_step_budgets_are_unchanged(self):
-        # Never weaken a stop condition: every be4 worst case stays (t25 kept
-        # them against zq3-r36's real times; T7early and T6late reuse T7's
-        # and T6's worst cases).
+    def test_step_budgets(self):
+        # Never weaken a stop condition: every be4 worst case stays or grows
+        # (t25 kept them against zq3-r36's real times; T7early and T6late
+        # reuse T7's and T6's worst cases). 045 raised T6 to 460 (probe 400
+        # + SSH and operator 60) and T7 to 765 (RUN_SECONDS 465 + 300).
         self.assertEqual(GB.STEP_SECONDS, {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066,
-                                           "T4": 1101, "T6": 300, "T7": 615, "T7run": 615,
+                                           "T4": 1101, "T6": 460, "T7": 765, "T7run": 765,
                                            "T9": 990, "T10": 390, "T8": 540,
-                                           "T7early": 615, "T6late": 300})
+                                           "T7early": 765, "T6late": 460})
         self.assertEqual((GB.GUARD_SECONDS, GB.RESERVE_SECONDS), (3600, 300))
         journal = Journal(self)
-        for step, latest in (("phase9", 3085), ("T1", 2234), ("T4", 2199), ("T6", 3000),
-                             ("T7run", 2685), ("T9", 2310), ("T10", 2910), ("T8", 2760),
-                             ("T7", 1624), ("T7early", 1624), ("T6late", 1939)):
+        for step, latest in (("phase9", 3085), ("T1", 2234), ("T4", 2199), ("T6", 2840),
+                             ("T7run", 2535), ("T9", 2310), ("T10", 2910), ("T8", 2760),
+                             ("T7", 1474), ("T7early", 1474), ("T6late", 1779)):
             with self.subTest(step=step):
                 self.assertEqual(run(journal, step, latest)[0], 0)
                 self.assertEqual(run(journal, step, latest + 1)[0], 1)
@@ -146,14 +147,14 @@ class Decisions(unittest.TestCase):
         self.assertEqual(report["launch_utc"], utc(0))
         self.assertEqual(report["guard_end_utc"], utc(3600))
         self.assertEqual(report["remaining_s"], 3492)
-        self.assertEqual(report["latest_start_utc"]["T7"], utc(1624))
+        self.assertEqual(report["latest_start_utc"]["T7"], utc(1474))
         self.assertEqual(report["latest_start_utc"]["T9"], utc(2310))
 
     def test_report_lists_the_t7_early_steps(self):
         journal = Journal(self)
         report = run(journal, None, 600)[1]
-        self.assertEqual(report["latest_start_utc"]["T7early"], utc(1624))
-        self.assertEqual(report["latest_start_utc"]["T6late"], utc(1939))
+        self.assertEqual(report["latest_start_utc"]["T7early"], utc(1474))
+        self.assertEqual(report["latest_start_utc"]["T6late"], utc(1779))
 
     def test_no_step_prints_remaining_seconds(self):
         journal = Journal(self)
@@ -192,7 +193,10 @@ class R36Timings(unittest.TestCase):
         journal = Journal(self)
         rc, report = run(journal, "T7", R36_T7_GATE)
         self.assertEqual((rc, report["decision"], report["then"]), (1, "STOP", "T9"))
-        self.assertEqual(int(R36_T7_GATE - report["latest_start_offset_s"]), 35)
+        # r36 ran with T7 charged 615 s (latest start + 1624): 35 s late.
+        # With 045's 765 s (latest start + 1474) it would be 185 s late.
+        self.assertEqual(int(R36_T7_GATE - 1624), 35)
+        self.assertEqual(int(R36_T7_GATE - report["latest_start_offset_s"]), 185)
         # T9 to T10 took 92 s of their 990 s charge; T11 and T8 ended 46 s later.
         self.assertLess(R36_T10_END - R36_T9_GATE, 95)
         self.assertGreater(GB.GUARD_SECONDS - R36_T8_END, 1790)  # about 30 min unused
@@ -202,12 +206,14 @@ class R36Timings(unittest.TestCase):
         rc, report = run(journal, "T7early", R36_FIRST_AFTER_T4)
         self.assertEqual((rc, report["decision"]), (0, "GO"))
         self.assertEqual(report["charged"], ["T7early", "T9"])
-        self.assertGreater(report["latest_start_offset_s"] - R36_FIRST_AFTER_T4, 160)
+        # 045: 12 s to spare (was 163 s with T7 charged 615 s). A run whose
+        # T1-T4 are 13 s slower than r36's loses T7 to T6late or T9.
+        self.assertEqual(int(report["latest_start_offset_s"] - R36_FIRST_AFTER_T4), 12)
         # The started T7's run line keeps its own gate.
         self.assertEqual(run(journal, "T7run", R36_FIRST_AFTER_T4 + 30)[0], 0)
 
     def test_r37_worst_case_t7_yields_t6_and_t9_to_t8_fit_the_guard(self):
-        # T7 uses all 615 s: T6late STOPs and hands over to T9, whose worst
+        # T7 uses all 765 s: T6late STOPs and hands over to T9, whose worst
         # case still ends before the reserve; T10 and T8 keep their own GO.
         journal = Journal(self)
         t6_gate = R36_FIRST_AFTER_T4 + GB.STEP_SECONDS["T7"] + R36_GAP
@@ -223,11 +229,10 @@ class R36Timings(unittest.TestCase):
         self.assertEqual(run(journal, "T8", t9_gate + (R36_T10_END - R36_T9_GATE) + R36_GAP)[0], 0)
 
     def test_r37_bounded_t7_keeps_t6_and_the_rest(self):
-        # A T7 that takes 315 s (a scenario: RUN_SECONDS bounds only the
-        # container wait): T6late runs, then
+        # A T7 that takes r39's 195 s after r36's T1-T4: T6late runs, then
         # T9 at r36's T6 wall time, still with its own GO.
         journal = Journal(self)
-        t6_gate = R36_FIRST_AFTER_T4 + 315 + R36_GAP
+        t6_gate = R36_FIRST_AFTER_T4 + 195 + R36_GAP
         rc, report = run(journal, "T6late", t6_gate)
         self.assertEqual((rc, report["decision"]), (0, "GO"))
         self.assertEqual(report["charged"], ["T6late", "T9"])
@@ -235,13 +240,76 @@ class R36Timings(unittest.TestCase):
         self.assertEqual(run(journal, "T9", t9_gate)[0], 0)
         self.assertLessEqual(t9_gate + GB.STEP_SECONDS["T9"], GB.GUARD_SECONDS - GB.RESERVE_SECONDS)
 
+    def test_t7_at_its_full_container_wait_after_r36_t1_t4_costs_t6(self):
+        # 045 negative: a T7 that uses all of RUN_SECONDS (465 s) after
+        # r36's T1-T4 brings T6late past + 1779: T6 yields to T9.
+        journal = Journal(self)
+        t6_gate = R36_FIRST_AFTER_T4 + 465 + R36_GAP
+        rc, report = run(journal, "T6late", t6_gate)
+        self.assertEqual((rc, report["then"]), (1, "T9"))
+
+
+def r39(clock):
+    """Launch-relative seconds of a zq3-r39 UTC time (045).
+
+    From the r39 record's timeline: the launch intent at 14:12:02.241Z,
+    T7 14:33:02-14:36:17 (195 s), T6 unrun at 14:36:28, the T9 precondition
+    at 14:36:35, T9 to 14:38:33 (w35 waited 59 s), T8's end at 14:40:05.
+    """
+    launch = datetime.datetime(2026, 12, 16, 14, 12, 2, 241000, tzinfo=datetime.timezone.utc)
+    moment = datetime.datetime.strptime("2026-12-16T" + clock + "+0000", "%Y-%m-%dT%H:%M:%S.%f%z")
+    return (moment - launch).total_seconds()
+
+
+R39_T7_START = r39("14:33:02.0")      # the gbudget T7early line ran just before
+R39_T7_END = r39("14:36:17.0")
+R39_T6_LINE = r39("14:36:28.0")       # where gbudget T6late would have run
+R39_T9_PRE = r39("14:36:35.0")
+R39_T9_END = r39("14:38:33.0")
+R39_T8_END = r39("14:40:05.0")
+R36_T6_SECONDS = R36_T6_END - R36_FIRST_AFTER_T4    # 192 s, gate to end
+W35_MAX_EXTRA = 71 - 59                # w35 waits at most 71 s; r39 waited 59 s
+PODS_WAIT_WORST = 8 * 30 + 45          # the T9 precondition's pods wait (r39 review: about 285 s)
+
+
+class R39Matrix(unittest.TestCase):
+    """045: the whole matrix at r39's real times plus r36's T6 fits the gates."""
+
+    def test_t7early_and_t6late_say_go(self):
+        journal = Journal(self)
+        rc, report = run(journal, "T7early", R39_T7_START)
+        self.assertEqual((rc, report["decision"]), (0, "GO"))
+        self.assertEqual(int(report["latest_start_offset_s"] - R39_T7_START), 214)
+        self.assertEqual(run(journal, "T7run", R39_T7_START + 1)[0], 0)
+        rc, report = run(journal, "T6late", R39_T6_LINE)
+        self.assertEqual((rc, report["decision"]), (0, "GO"))
+        self.assertEqual(int(report["latest_start_offset_s"] - R39_T6_LINE), 313)
+
+    def test_t9_keeps_its_go_after_t6_and_the_worst_pods_wait(self):
+        journal = Journal(self)
+        t6_end = R39_T6_LINE + R36_T6_SECONDS
+        t9_pre = t6_end + (R39_T9_PRE - R39_T6_LINE)
+        t9_gate = t9_pre + PODS_WAIT_WORST
+        rc, report = run(journal, "T9", t9_gate)
+        self.assertEqual((rc, report["decision"]), (0, "GO"))
+        self.assertEqual(int(report["latest_start_offset_s"] - t9_gate), 359)
+        end = t9_gate + (R39_T8_END - R39_T9_PRE) + W35_MAX_EXTRA
+        self.assertEqual(int(end), 2172)
+        self.assertGreater(GB.GUARD_SECONDS - GB.RESERVE_SECONDS - end, 1100)
+
+    def test_old_limits_were_under_twice_the_records(self):
+        # The survey's reason for 045: the T7 charge must cover two r39 T7s
+        # and the T6 charge two r36 T6 lines.
+        self.assertGreaterEqual(GB.STEP_SECONDS["T7"], 2 * (R39_T7_END - R39_T7_START) + 300)
+        self.assertGreaterEqual(GB.STEP_SECONDS["T6"], 2 * 188 + 60)
+
 
 class T7EarlyStops(unittest.TestCase):
     """Negative cases: the T7-early order never weakens 725's T9 priority."""
 
     def test_late_t7early_yields_to_t6late_then_t9_then_phase11(self):
         journal = Journal(self)
-        for offset, then in ((1625, "T6late"), (1939, "T6late"), (1940, "T9"),
+        for offset, then in ((1475, "T6late"), (1779, "T6late"), (1780, "T9"),
                              (2310, "T9"), (2311, "phase11")):
             with self.subTest(offset=offset):
                 rc, report = run(journal, "T7early", offset)
@@ -249,12 +317,12 @@ class T7EarlyStops(unittest.TestCase):
 
     def test_t6late_charges_t9_with_the_gap(self):
         journal = Journal(self)
-        rc, report = run(journal, "T6late", 1940)
+        rc, report = run(journal, "T6late", 1780)
         self.assertEqual((rc, report["then"]), (1, "T9"))
-        self.assertEqual(report["step_s"], 300 + 71 + 990)
+        self.assertEqual(report["step_s"], 460 + 71 + 990)
         # A worst-case T6 started at its latest start plus the gap leaves T9 its GO.
-        self.assertEqual(run(journal, "T9", 1939 + 300 + 71)[0], 0)
-        self.assertEqual(run(journal, "T9", 1940 + 300 + 71)[0], 1)
+        self.assertEqual(run(journal, "T9", 1779 + 460 + 71)[0], 0)
+        self.assertEqual(run(journal, "T9", 1780 + 460 + 71)[0], 1)
 
     def test_be4_order_t7_still_goes_straight_to_t9(self):
         # The default order is unchanged: T6 already ran, so T7's STOP never names T6late.
