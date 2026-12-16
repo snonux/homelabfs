@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 22:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 23:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -64,13 +64,16 @@ time since r36. The project's next question is the distributed part.**
 
 - **T5 is too slow to pass as it stands.** It is the last planned zq3 test that
   has not run. Its 1024 page writes fit all count and size limits (945, in
-  review), but it needs about 0.9 s per round of four pages:
-  - the off-lab test took about 5.3 s per round with page writes;
-  - recalls in r40 on the lab took 6.4 s (median) with nothing to write.
-  Task b45 is looking for the causes. The host's SSH check of the guest explains
-  at most about a third of the lab time; the rest is not attributed yet. Then
-  comes the choice: a speed fix with a new candidate, or a reviewed longer time
-  limit for T5 only. No T5 run is prepared before that.
+  review), but it needs about 0.9 s per round of four pages. Two separate costs
+  stand in the way:
+  - **Saving (a product problem, found off the lab, in review):** every save
+    rewrites the whole ledger, including copies of the file, so a page write
+    costs more the larger the file is (about 0.1 s at 64 KiB, 1 s at 4 MiB).
+    The fix is task c45, with its own durability review.
+  - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
+    explained yet; c45 adds the missing timings and d45 measures them in a small
+    lab run.
+  Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work waits on a decision by Paul.** The first two wiring steps
@@ -94,7 +97,8 @@ time since r36. The project's next question is the distributed part.**
 
 ## What would show real progress next
 
-1. The cause of the slow page writes found, then T5 passing in its own run.
+1. The save fix (c45) merged and the lab's recall time explained (d45), then T5
+   passing in its own run.
 2. The first distributed parts run together in a test through the real file
    service (R20), not only as separate pieces.
 3. Replication running between the three lab guests.
@@ -145,3 +149,4 @@ T11 proof, while the distributed work stays parked.
 | 12-16 21:35 | T5 plan merged; 945 (T5 scale test) running; 345 in review | none | suggested running the lab tool tests in parallel |
 | 12-16 22:05 | 945's draft result: T5 fits the limits but not the time; 345 passed review, follow-up in work | none | asked for a profile before any longer time limit |
 | 12-16 22:35 | 345 and b45's lab timing merged; 945's review and b45's profile in the cloud; f3 update hold confirmed | none | suggested the SSH check as a cause; r40 shows it is at most a third |
+| 12-16 23:05 | off-lab cause of slow page writes found; fix filed (c45); 945 and b45 in review | none | advised a small lab measurement (d45) instead of a full T5 run |
