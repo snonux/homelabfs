@@ -41,11 +41,16 @@ still held a lease at the moment it blocked.** The evidence:
 touches recall scope or ACK accounting. So this is not a regression of the
 r38 daemon. The path has existed since vj4 and was first reached in r38:
 
-1. m0 held two of its own observation leases (Targeted DOMAIN READ) when
-   its MKDIR CALL was admitted. Since vj4 a CALL does not conflict with its
-   own observation leases (`self_conflict.go`), so they stayed active on the
-   pre-MKDIR cut. The design expects the guest's queued release to end that
-   window.
+1. m0 held two leases (kinds not recorded) after its MKDIR CALL. One way
+   to get there, and the one the tests replay: m0 holds its own
+   observation leases (Targeted DOMAIN READ) when the CALL is admitted.
+   Since vj4 a CALL does not conflict with its own observation leases
+   (`self_conflict.go`), so they stay active on the pre-MKDIR cut, and the
+   design expects the guest's queued release to end that window. Inference
+   in favour: an own PAGE, OBJECT or untargeted lease held at admission
+   would have started a CALL_CONFLICT recall, and r38 records none (22
+   recalls: 16 RELEASE, 6 EXPECTED_TARGET). It does not cover a lease taken
+   during the 38 s the CALL was in flight.
 2. The lost reply blocked m0. A blocked guest never sends those releases:
    its view worker stops, and `hfs_mmap_cleanup` keeps its leases once
    `control->error` is set (patch 0004; r35 pre-mortem PM-7). That is the
@@ -53,8 +58,9 @@ r38 daemon. The path has existed since vj4 and was first reached in r38:
 3. m1's re-read expected its installed, pre-MKDIR view, so its
    VIEW_ACQUIRE hit `expectedMismatch`. `mismatchRecallScope` scopes that
    recall to the requester only when every active peer lease is on a cut
-   observably equal to the current one. m0's two leases were on the older
-   cut, so the recall was **all-domain**.
+   observably equal to the current one. At least one of m0's two leases
+   failed that check (on the older cut, or untargeted), so the recall was
+   **all-domain**.
 4. An all-domain recall waits in RECALL for every participant's STOPPED.
    m0 could not send one. The participant fence (0a4) does not apply: it
    needs the session's certified STOPPED and no active lease. So the recall
@@ -249,6 +255,11 @@ possible follow-up; it would remove the 60 s wait.
 
 - Not run on f3. The tests model the host side only; the guest's block is
   modelled as silence.
+- The silence clock counts only requests the daemon has absorbed. If the
+  daemon process itself stalls for 60 s or more (host load, as in c35), a
+  live guest's queued VIEW_WAITs are not yet counted when the other
+  participant's first poll after the stall runs the check, so a live guest
+  can be fenced spuriously. That fails closed, but it loses the session.
 - Why m0 held two leases at block time in r38 is unproven. A preserved T7
   w0 is the likely source; the record cannot confirm it or give the lease
   kinds (see the T7 confound). If one was a PAGE or OBJECT lease, this fix

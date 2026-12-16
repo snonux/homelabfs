@@ -9,9 +9,10 @@ import (
 // Fence of an observer that never stopped (task w35, zq3-r38 R38-3).
 //
 // In zq3-r38 T9 the armed CALL's lost reply blocked m0 while m0 still held
-// two of its own observation leases. Its MKDIR had been admitted beside
-// them (vj4, self_conflict.go), so they stayed active on the pre-MKDIR cut,
-// and the blocked guest never released them: its view worker stopped at
+// two leases. The record gives the count, not the kinds. If they were its
+// own observation leases, its MKDIR was admitted beside them (vj4,
+// self_conflict.go) and they stayed active on the pre-MKDIR cut. Whatever
+// their kind, the blocked guest never released them: its view worker stopped at
 // VIEW_WAIT and its cleanup worker keeps its leases once control->error is
 // set (patch 0004 hfs_mmap_cleanup; r35 pre-mortem PM-7). 5.3 s later m1's
 // re-read hit expectedMismatch; m0's leases on the older cut made that

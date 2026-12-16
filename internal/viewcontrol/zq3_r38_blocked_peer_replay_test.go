@@ -1,6 +1,7 @@
 package viewcontrol
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -23,10 +24,10 @@ const r38Gap = 5300 * time.Millisecond
 // and is idle; m0 holds an observation (its view worker polls), its own
 // MKDIR is admitted beside that lease (vj4) and then m0 sends nothing: no
 // poll, no ACK and no release, as the blocked guest. r38Gap later m1's
-// re-read starts the all-domain recall with both participants, and m1
-// acknowledges STOPPED (acks=1). It returns the clock, m0's lease and m1's
-// ticket.
-func r38Recall(t *testing.T, r *rig) (func(time.Duration), *guestbridge.ViewLease, guestbridge.Ticket) {
+// re-read starts the all-domain recall with both participants and, with
+// m1Stopped, m1 acknowledges STOPPED (acks=1). It returns the clock, m0's
+// lease and m1's ticket.
+func r38Open(t *testing.T, r *rig, m1Stopped bool) (func(time.Duration), *guestbridge.ViewLease, guestbridge.Ticket) {
 	t.Helper()
 	advance := r.testClock()
 	installed := r.observeReleased(1)
@@ -39,9 +40,62 @@ func r38Recall(t *testing.T, r *rig) (func(time.Duration), *guestbridge.ViewLeas
 	advance(r38Gap)
 	ticket := r.staleAcquire(1, installed.Target)
 	r.requireRecallScope(t, "", 0, 1)
-	r.ack(1, "STOPPED", r.emptyManifest())
+	if m1Stopped {
+		r.ack(1, "STOPPED", r.emptyManifest())
+	}
 	r.requirePhase("RECALL")
 	return advance, held, ticket
+}
+
+// r38Recall is the wedged recall as zq3-r38 showed it: m1's STOPPED is in.
+func r38Recall(t *testing.T, r *rig) (func(time.Duration), *guestbridge.ViewLease, guestbridge.Ticket) {
+	t.Helper()
+	return r38Open(t, r, true)
+}
+
+// TestUnstoppedFenceRevokesLeaseInItsOwnWrite: the fence itself
+// deactivates the lease. m1 has not sent its STOPPED, so the recall stays
+// in RECALL after the fence and no quiesce has run (quiesceParticipants
+// would deactivate every lease of an all-domain recall and hide a missing
+// revocation). The lease must be inactive at once, in memory and in the
+// protected ledger.
+func TestUnstoppedFenceRevokesLeaseInItsOwnWrite(t *testing.T) {
+	r := newZQ3Rig(t, 0)
+	advance, held, _ := r38Open(t, r, false)
+	advance(StalledParticipantBound)
+	r.poll(1)
+	r.requireFenced(0)
+	r.requirePhase("RECALL")
+	if r.leaseActive(held) {
+		t.Fatal("the fence left m0's observation lease active")
+	}
+	r.controller.mu.Lock()
+	defer r.controller.mu.Unlock()
+	raw, err := r.controller.rawState()
+	must(t, err)
+	var saved ledger
+	must(t, json.Unmarshal(raw, &saved))
+	if l, ok := saved.Leases[held.ID]; !ok || l.Active || !saved.validFenced() {
+		t.Fatalf("protected ledger after the fence: lease %+v present %v, validFenced %v", l, ok, saved.validFenced())
+	}
+}
+
+// TestStoppedParticipantSilentInRecallIsNotFenced (negative): m0 sent its
+// STOPPED and then went silent while the recall still waits in RECALL for
+// m1's. m0 owes nothing in this phase, so ten bounds of silence do not
+// fence it; the 0a4 fence decides about it in the later phases.
+func TestStoppedParticipantSilentInRecallIsNotFenced(t *testing.T) {
+	r := newZQ3Rig(t, 0)
+	advance, held, _ := r38Open(t, r, false)
+	r.ack(0, "STOPPED", r.emptyManifest())
+	advance(10 * StalledParticipantBound)
+	r.poll(1)
+	r.requireNotFenced(0)
+	r.requireRecallScope(t, "", 0, 1)
+	r.requirePhase("RECALL")
+	if !r.leaseActive(held) {
+		t.Fatal("m0's lease was revoked although m0 was not fenced")
+	}
 }
 
 // fenceR38 lets m0's silence reach StalledParticipantBound and requires

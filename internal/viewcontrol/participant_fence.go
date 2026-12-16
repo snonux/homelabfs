@@ -402,11 +402,11 @@ func (c *Controller) fenceStalled(ctx context.Context, except string) (bool, err
 // dropParticipant records session's fence and removes it from recall r:
 // its event, learned ACKs and manifest. The ledger moves to
 // LedgerSchemaFenced, which a binary before 0a4 refuses (it would serve the
-// session again). Its leases are already inactive (fenceable), and its
-// an unstopped fence revokes its observation leases here (revokeLeases,
-// unstopped_fence.go); its
-// drained FROZEN reservations are closed with the recall's others by
-// finishRecall. Its AckArchive rows stay: they prove its STOPPED
+// session again). A 0a4 fence finds the session's leases already inactive
+// (fenceable). An unstopped fence (unstopped_fence.go) finds its
+// observation leases still active, and revokeLeases deactivates them here,
+// in the same write as the fence row. The session's drained FROZEN
+// reservations are closed with the recall's others by finishRecall. Its AckArchive rows stay: they prove its STOPPED
 // (ArchivedStopped), and the session is refused anyway. An operator
 // retirement (fenced_retirement.go) releases them and its other rows later.
 func (c *Controller) dropParticipant(r *recallState, session string) {
