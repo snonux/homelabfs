@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 12:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 12:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -77,16 +77,18 @@ in r36, were not reached this time.**
   passed its second review and is merged, but has not run on the lab. It shuts
   out a client that has been silent for 60 s and revokes its leases.
 - **Limits of that fix:** it only helps if the blocked client holds nothing but
-  plain read leases, and T10 is still refused if that client held any lease when
-  it was blocked. So r39 starts T9 only when T7's containers are gone and the
-  client holds no leases; otherwise T9 to T11 are recorded as not run.
-- **x35** makes the daemon report each lease's kind, which r38 did not record.
-  It passed review and is ready to merge.
+  plain read leases, and T10 is refused while any lease is left in either
+  client, even an inactive one. So r39 starts T9 only if T10's own rule already
+  passes; otherwise T9 to T11 are recorded as not run. Before T9, r36 had 0
+  leases and r38 had 1, so this check would have caught r38.
+- **x35** is merged: the daemon now reports each lease's kind, which r38 did not
+  record.
 - **R38-1 and R38-2** blocked T7, and T6 after it. The fix (v35) is merged but
   not yet tried on the lab. r39 checks both containers on stock Rocky before
   the shutdown, so a failure there costs no downtime.
-- **Still to do before r39:** x35 merged, a new candidate build (w35 and x35
-  change the daemon), then the r39 fill and its review.
+- **Still to do before r39:** the candidate (y35) is built: new daemon, r38's
+  kernel unchanged. Its long final test suite is running. Then the r39 fill and
+  its review.
 - **Risk for r39:** a T7 failure that leaves its containers running would cost
   T9, T10 and T11 as well.
 
@@ -96,13 +98,13 @@ in r36, were not reached this time.**
   package updates on f3, so nightly updates should no longer invalidate fills.
   This is temporary (reminder: task u35).
 
-**Process friction:** finished cloud work sat unnoticed twice today (x35's push
-and its review, 7 and 9 minutes) because the agent's push watcher missed it. Reported to
-the agent both times.
+**Process friction:** finished cloud work sat unnoticed twice today (7 and 9
+minutes) because the agent's push watcher was not tracking those branches. The
+agent reports it fixed.
 
 ## What would show real progress next
 
-1. x35 merges and the new candidate builds.
+1. The r39 candidate passes its final test suite.
 2. r39's plan has the lease check before T9 and passes review.
 3. r39 gets T7 to pass, or T9 and T10 back, with no `EAGAIN`.
 
@@ -130,3 +132,4 @@ that could be done without them.
 | 12-16 11:05 | w35 in second review; x35 (lease kinds) with a cloud worker | none | none needed |
 | 12-16 11:35 | w35 merged; x35 pushed at 11:28Z but not picked up | none | told the agent x35 is ready for review |
 | 12-16 12:05 | x35 review passed at 11:56Z, not picked up; r39 fill brief drafted | none | told the agent; asked it to match the T9 lease check to T10's exact rule |
+| 12-16 12:35 | x35 merged; r39 candidate built, final suite running since 12:16Z | none | suggested starting the r39 fill during the suite; keeping the laptop awake |
