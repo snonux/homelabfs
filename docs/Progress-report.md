@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 09:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 09:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -60,24 +60,28 @@ in r36, were not reached this time.**
    pre-run check starts only one container, so it could not catch R38-1.
    **To break the loop:** run the whole two-container T7 fixture off the lab
    window, on stock Rocky, until its setup passes.
-3. **New: recall handling (R38-3).** A recall that needs every client waits for
-   a blocked one that can never answer, so the healthy client times out. T9 and
-   T10 worked in r36 with the older candidate. Whether the new code caused this
-   or it is timing is unknown. Earlier `EAGAIN` stops also involved recalls.
+3. **New: recall handling (R38-3): probably explained, fix in review.** A
+   recall that needs every client waited for a blocked one that can never
+   answer, so the healthy client timed out. The w35 worker reports this is not
+   a regression: that code is identical in the r36 and r38 candidates. The
+   difference was that the blocked client still held two leases, probably
+   because T7's leftover container was using it. The record cannot confirm
+   that part.
 4. **Harness stops.** Better than r29 to r35: no harness defect has ended a run
    early since r35, but one still cost r38 its T7 and T6 results.
 
 ## Current blockers
 
-- **R38-3 (probable product defect)** blocks T9, T10 and T11. Task w35 has
-  a draft fix and a replay test, still in testing. The fix ignores a client
-  that has been silent for 3 s; its review must show that a slow client that
-  comes back cannot serve stale data.
-- **R38-1 and R38-2** block T7, and T6 after it. Task v35 has a draft fix, still in
-  testing; its pre-run check now starts both containers, like T7 itself.
-- r39 will not be prepared until both are done (agreed with the agent).
-- The r38 record is in review on branch `zq3-r38-record`; results here come
-  from that unmerged record.
+- **R38-3 (probable product defect)** blocks T9, T10 and T11. The fix (w35) is
+  pushed; its review comes next. A first draft could have let a slow client
+  serve stale data. The new version shuts the silent client out and revokes its
+  leases after 60 s.
+- **R38-1 and R38-2** block T7, and T6 after it. The fix (v35) is pushed and in
+  review. Its pre-run check starts both containers, like T7 itself, and will be
+  tried on stock Rocky before r39.
+- **Risk for r39:** if T7 leaves leases behind again, T10 is still expected to
+  be refused, even with the w35 fix. The run plan needs a lease check before T9.
+- r39 will not be prepared until both fixes are done (agreed with the agent).
 
 **Known gaps:**
 - The fixed c35 test has not been run under load; planned on rocky.lan.
@@ -87,11 +91,11 @@ in r36, were not reached this time.**
 
 ## What would show real progress next
 
-1. R38-3 is reproduced off the lab and explained: new regression or timing.
+1. Both fixes pass review and merge.
 2. The full T7 fixture setup passes outside a run window.
 3. r39 gets T7 to pass, or T9 and T10 back, with no `EAGAIN`.
 
-**Warning sign:** r39 starting before R38-3 is reproduced, or T7 failing on yet
+**Warning sign:** r39 starting without the lease check before T9, or T7 failing on yet
 another setup problem. Either would mean lab runs are being used for debugging
 that could be done without them.
 
@@ -109,3 +113,4 @@ that could be done without them.
 | 12-16 08:35 | r38 at T4, past the r34 and r37 stop points | none | none needed |
 | 12-16 08:49 | r38 finished, Rocky restored; record in review, findings being filed as tasks | none | deployed the update hold to Rocky and f3 |
 | 12-16 09:05 | waiting on cloud workers v35 and w35; both have drafts and are running tests | none | asked for a safety review of w35's 3 s timeout |
+| 12-16 09:35 | r38 record merged; v35 in review; w35 pushed 5 minutes earlier | none | told the agent about the w35 push; asked for a lease check before T9 in r39 |
