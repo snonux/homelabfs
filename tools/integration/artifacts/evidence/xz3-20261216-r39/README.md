@@ -135,23 +135,29 @@ The kernel config facts are r38's: `CONFIG_BPF_SYSCALL`,
   `capture`, `requests`, `dirty`, `controlled`, `object-check` and
   `controlled-provider` all exited 0 (4, 5, 4, 2, 3, 31, 45 and 18 s), each
   on its first run.
-- **`controlled_received --scenario both`: still running at the pin
-  commit.** It started at 2026-12-16T12:17:20Z as one copy, in a 6G user
-  scope under the shared harness lock, from the clean worktree at
-  `1a9c605b` (which carries c35's et4 fix), launched detached
-  (`setsid nohup cr-run.sh cr-both`). The start rule was c35's: the lock
-  free, no other `go test`, the 1-minute load below 4 on two readings 60 s
-  apart (1.18 and 0.43 at 12:16:20Z and 12:17:20Z), and 26.2 GB
-  available. Its result is added in a follow-up commit; until then this
-  suite does not qualify the candidate. While it ran, only the four pin
-  test modules ran beside it (136 tests, niced, in a 1-CPU scope); the
-  full tools/lab and retained9p suites and `golangci-lint` run after it.
+- **`controlled_received --scenario both` passed (rc 0) on its first and
+  only run**: all 33 scenarios passed (`receipt.json` written, 33
+  stages), with 65 Go tests passed and none failed, in 2,876 s (12:17:20Z
+  to 13:05:16Z; no laptop suspend fell inside it). `et4`'s
+  `TestControlledReceivedActualEt4InodeSites` passed in 29.7 s. It ran as
+  one copy, in a 6G user scope under the shared harness lock, from the
+  clean worktree at `1a9c605b` (which carries c35's et4 fix), launched
+  detached (`setsid nohup cr-run.sh cr-both`). The start rule was c35's:
+  the lock free, no other `go test`, the 1-minute load below 4 on two
+  readings 60 s apart (1.18 and 0.43 at 12:16:20Z and 12:17:20Z), and
+  26.2 GB available; the load was 1.76 at its end. The pin commit
+  (`50de7dfb`) was pushed while it ran, at the orchestrator's request;
+  only the four pin test modules (136 tests, niced, in a 1-CPU scope) ran
+  beside it. The result changes no pin.
 - **Repository pins:** the r39 pin commit admits this candidate. It moves
   retained9p `controller.py`/`rocky_kernel.py` `ADMITTED` and `FD_ATTR`,
   and `8a8770b9` joins `SUPERSEDED` in both. It also moves the window
   `pins.json`, `build-record.json` and the recipe default `CANDIDATE`,
   their tests, and the run-plan rows. `argv.py`'s exporter pin, the probe
-  pin and the runtime spec did not move.
+  pin and the runtime spec did not move. Checks after the suite: retained9p
+  619 tests OK (1 skipped), tools/lab 670 OK (3 skipped),
+  `golangci-lint run ./...` 0 issues. No Go code changed, so there was no
+  Go `-race` run.
 - **Not yet run anywhere:** the daemon `597d6ad7…` has never run on f3 and
   still needs the f3 observer check; w35's fence and x35's lease summary
   have never run in the lab. The kernel booted in zq3-r38, and the

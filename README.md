@@ -558,8 +558,8 @@ item 3); R20–R22 wait for the zq3 gate.
   zq3-r38) and the exporter `4be8a0b9…` are reused byte for byte after
   the kernel checks were rerun. `assemble.py`, `admit.py` and all 26
   `check_candidate.py` controls passed, and the eight short guest suites
-  passed; `controlled_received --scenario both` was still running at
-  the pin commit (result in a follow-up). The retained9p and window pins now admit
+  passed, as did `controlled_received --scenario both` (33 of 33
+  scenarios, rc 0, 2,876 s). The retained9p and window pins now admit
   it, and `8a8770b9…` is superseded. The next zq3 fill (zq3-r39)
   qualifies the daemon on f3.
 - **r38 candidate `8a8770b9…` (task 735, 2026-12-15, built and admitted
