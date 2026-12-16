@@ -454,15 +454,55 @@ class CheckCase(Case):
         return code, json.loads(stdout.getvalue())
 
 
+class SheetHoldLineTests(unittest.TestCase):
+    """045 review round 1: the canonical sheet lines fills copy must hold
+    longer than T7's run and T6's probe, not only the dispatch default."""
+
+    SHEET = HERE.parent.parent.parent / "docs" / "lab" / "Run-sheet-passes.md"
+    PLAN = HERE.parent.parent.parent / "docs" / "lab" / "zq3-run-plan.md"
+
+    def setUp(self):
+        self.sheet = self.SHEET.read_text()
+        self.run_seconds = module("sheet_pod_fixture", "pod_fixture.py").RUN_SECONDS
+        self.probe_max = module("sheet_lock_probe", "../guest-lock-probe.py").OVERALL_SECONDS_MAX
+
+    def test_rocky_hold_lines_outlast_t7_and_t6(self):
+        held = re.findall(r'rocky "/usr/bin/python3\.9 -I -B - (\d+)" < \$E/rh-hold\.py', self.sheet)
+        checked = re.findall(r"hold-check --file \$E/rh-hold-rocky\.json --seconds (\d+)", self.sheet)
+        self.assertEqual(len(held), 1)
+        self.assertEqual(held, checked)
+        seconds = int(held[0])
+        self.assertGreater(seconds, self.run_seconds)
+        self.assertGreater(seconds, self.probe_max)
+        self.assertLessEqual(seconds, rehearsal.HOLD_SECONDS_MAX)
+        self.assertEqual(seconds, rehearsal.HOLD_SECONDS_DEFAULT)
+        plan = self.PLAN.read_text()
+        self.assertIn("`python3.9 -I -B - %d`" % seconds, plan)
+
+    def test_dispatch_line_tool_timeout_covers_both_legs(self):
+        line = next(l for l in self.sheet.splitlines() if "rehearsal.py dispatch " in l)
+        timeout = int(re.search(r"tool timeout >= (\d+) s", line).group(1))
+        controller = rehearsal.fill_module().controller
+        guest_leg = controller.PLAN_SECONDS_MIN   # the plan cap on one dispatch (255 s)
+        hold_leg = rehearsal.HOLD_SECONDS_DEFAULT + controller.DISPATCH_MARGIN
+        self.assertGreater(timeout, guest_leg + hold_leg)
+
+
 class DefaultHoldTests(Case):
     def test_default_hold_is_longer_than_a_t7_run(self):
-        self.assertEqual(rehearsal.HOLD_SECONDS_DEFAULT, 320)
-        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT, 315)  # pod_fixture RUN_SECONDS
+        # 045: longer than T7's run (pod_fixture RUN_SECONDS 465) and T6's
+        # probe (guest-lock-probe OVERALL_SECONDS_MAX 400), at most the cap.
+        self.assertEqual(rehearsal.HOLD_SECONDS_DEFAULT, 480)
+        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT,
+                           module("rehearsal_pod_fixture", "pod_fixture.py").RUN_SECONDS)
+        self.assertGreater(rehearsal.HOLD_SECONDS_DEFAULT,
+                           module("rehearsal_hold_probe", "../guest-lock-probe.py").OVERALL_SECONDS_MAX)
+        self.assertLessEqual(rehearsal.HOLD_SECONDS_DEFAULT, rehearsal.HOLD_SECONDS_MAX)
         template, digest = template_fixture(self.root)
         code, result = self.run_main(["dispatch", "--template", template, "--template-sha256", digest,
                                       "--output", self.output])
         self.assertEqual(code, 0, result)
-        self.assertEqual(result["hold"]["seconds"], 320)
+        self.assertEqual(result["hold"]["seconds"], 480)
 
 
 class RockyHoldTests(CheckCase):

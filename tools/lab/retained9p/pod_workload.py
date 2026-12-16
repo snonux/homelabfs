@@ -60,12 +60,12 @@ STATUS_KEYS = ("Uid", "Gid", "Groups", "CapInh", "CapPrm", "CapEff", "CapBnd",
 FLOCK = struct.Struct("=hhxxxxqqixxxx")
 # Deadlines (be4, zq3-r14 R14-1): one hfs syscall can wait about 90-120 s
 # (docs/Test-automation.md), so the alarms only catch hangs. A workload's
-# `seconds` (pod_fixture.py WORKLOAD_SECONDS) may be up to 240 s, as long as a
-# guest.py request; each matrix child (hfs reads as another UID) gets
+# `seconds` (pod_fixture.py WORKLOAD_SECONDS) may be up to 390 s (045: at
+# least 2x zq3-r39's workloads, which lived up to about 190 s); each matrix child (hfs reads as another UID) gets
 # CHILD_SECONDS, capped by the workload deadline minus CHILD_RESERVE, and the
 # parent waits one second past the child's alarm. Order: child alarm < parent
 # wait < workload deadline < pod_fixture.py RUN_SECONDS.
-WORKLOAD_SECONDS_MIN, WORKLOAD_SECONDS_MAX = 5, 240
+WORKLOAD_SECONDS_MIN, WORKLOAD_SECONDS_MAX = 5, 390
 CHILD_SECONDS, CHILD_RESERVE = 150, 5
 # Matrix fixture files: owner UID, owner GID, mode. Numeric only: the rootfs
 # has no passwd entries for these IDs, nothing resolves names.

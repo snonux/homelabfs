@@ -69,7 +69,7 @@ PYTHON = "/usr/bin/python3.9"
 STDLIB = "/usr/lib64/python3.9/"  # Rocky's platlibdir; -I -S keeps site-packages out.
 WORKLOAD = "pod_workload.py"
 # SHA256 of the sibling pod_workload.py; pinning this file pins the workload.
-WORKLOAD_SHA256 = "c714370f38685c2d79ba55e84d0f25096e9a9c755417b8aca3cca8e4e842deb0"
+WORKLOAD_SHA256 = "9415de7d72bee192462b623f9272496e54f6d4e7994a874bd6787a77a699f69f"
 WORKLOAD_PATH = "/hfs/pod_workload.py"  # Inside the rootfs.
 # Runtime files the pod uses. Every SHA256 comes from the request's
 # `runtime_sha256` and the podman/crun package NEVRAs from its `runtime_nevra`,
@@ -89,11 +89,11 @@ LEVEL = "s0:c731,c914"  # Fixed MCS pair: a numeric, reviewable container contex
 CAPS = ("CHOWN", "FOWNER", "SETGID", "SETUID")  # Matrix setup and ID switching only.
 CAP_HEX = "%016x" % ((1 << 0) | (1 << 3) | (1 << 6) | (1 << 7))
 # be4: a workload may wait behind recalls like any hfs client (one syscall
-# about 90-120 s), so it gets 240 s, as long as a guest.py request, and its
-# matrix children 150 s each (pod_workload.py). RUN_SECONDS keeps the old
-# 75 s on top for container start, outside observation and exit, so
-# workload deadline < RUN_SECONDS.
-MEMORY, PIDS, WORKLOAD_SECONDS, RUN_SECONDS = 256 << 20, 64, 240, 315
+# about 90-120 s), and its matrix children get 150 s each (pod_workload.py).
+# 045: the workload gets 390 s, at least 2x zq3-r39's (about 190 s).
+# RUN_SECONDS keeps the old 75 s on top for container start, outside
+# observation and exit, so workload deadline < RUN_SECONDS.
+MEMORY, PIDS, WORKLOAD_SECONDS, RUN_SECONDS = 256 << 20, 64, 390, 465
 NAMESPACES = ("mnt", "pid", "net", "uts", "ipc", "user", "cgroup")
 ISOLATED = ("mnt", "pid", "net", "uts", "ipc")
 SHARED_IN_POD = ("pid", "net", "uts", "ipc")

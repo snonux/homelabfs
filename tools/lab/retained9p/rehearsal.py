@@ -93,10 +93,11 @@ REHEARSAL_MOUNT_IDS = (1, 2)
 EXPECTED_REFUSAL = "guest boot changed"
 
 HOLD_VERSION = "homelabfs-retained9p-rehearsal-hold/1"
-# 320 s: longer than a T1 probe (about 200 s) and a T7 pod run (315 s,
-# pod_fixture.RUN_SECONDS), the longest quiet sessions of the matrix (r35
-# pre-mortem).
-HOLD_SECONDS_DEFAULT, HOLD_SECONDS_MAX = 320, 600
+# 480 s: longer than a T1 probe (about 200 s), a T7 pod run (465 s,
+# pod_fixture.RUN_SECONDS) and a T6 lock probe (400 s, guest-lock-probe's
+# OVERALL_SECONDS_MAX), the longest quiet sessions of the matrix (r35
+# pre-mortem; 045 raised the last two).
+HOLD_SECONDS_DEFAULT, HOLD_SECONDS_MAX = 480, 600
 # The hold program: fixed bytes, sent like guest.py with `python3 -I -c`.
 HOLD_SOURCE = (
     "import json, sys, time\n"
@@ -128,7 +129,7 @@ HOLD_ARGV_SOURCE = (
 # T8-form lock probe on stock Rocky (guest-lock-probe.py, 9r4 line). With no
 # hfs mount the probe refuses exactly as T8 expects after m1's unmount.
 LOCK_PROTOCOL = "hfs-guest-lock-v1"  # guest-lock-probe.PROTOCOL
-LOCK_BUDGETS = {"overall_seconds": 240, "case_seconds": 150}  # the probe's maxima
+LOCK_BUDGETS = {"overall_seconds": 240, "case_seconds": 150}  # T8's form (045 raised only T6's)
 LOCK_ERROR = "Refused: exact mountpoint, 9p source and mount ID required"
 LOCK_CHECKS = ["posix-conflict-disjoint-getlk", "posix-blocking-wakeup", "posix-close-any-fd",
                "posix-exit-cleanup", "flock-conflict", "flock-blocking-wakeup",

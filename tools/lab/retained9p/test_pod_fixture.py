@@ -637,7 +637,7 @@ class LockProtocolTests(unittest.TestCase):
                     json.dumps({"version": workload.VERSION, "run_id": "r1", "role": "w0",
                                 "seconds": 600}),
                     json.dumps({"version": workload.VERSION, "run_id": "r1", "role": "w0",
-                                "seconds": 241})):
+                                "seconds": 391})):
             with self.subTest(raw=raw):
                 with self.assertRaises(workload.Refused):
                     workload.parse_params(raw)
@@ -664,6 +664,18 @@ class WorkloadDeadlineTests(unittest.TestCase):
         self.assertLess(pod.WORKLOAD_SECONDS, pod.RUN_SECONDS)
         params = json.loads(pod.workload_params("r1", "w0", workload.VERSION))
         self.assertEqual(workload.parse_params(json.dumps(params))["seconds"], pod.WORKLOAD_SECONDS)
+
+    def test_workload_deadline_is_twice_r39s_workloads(self):
+        """045: zq3-r39's workloads lived up to about 190 s; the deadline is
+        at least 2x that, and RUN_SECONDS keeps its 75 s on top."""
+        self.assertEqual((workload.WORKLOAD_SECONDS_MAX, pod.WORKLOAD_SECONDS, pod.RUN_SECONDS),
+                         (390, 390, 465))
+        self.assertGreaterEqual(pod.WORKLOAD_SECONDS, 2 * 190)
+        self.assertEqual(pod.RUN_SECONDS - pod.WORKLOAD_SECONDS, 75)
+        params = json.loads(pod.workload_params("r1", "w0", workload.VERSION))
+        params["seconds"] = workload.WORKLOAD_SECONDS_MAX + 1
+        with self.assertRaises(workload.Refused):
+            workload.parse_params(json.dumps(params))
 
     def test_child_alarm_is_capped_by_the_workload_deadline(self):
         with mock.patch.object(workload.time, "monotonic", return_value=1000.0):
