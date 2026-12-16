@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 21:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 22:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -62,12 +62,13 @@ time since r36. The project's next question is the distributed part.**
 
 ## Current blockers
 
-- **T5** is the last planned zq3 test that has not run. The plan (645, merged)
-  finds that a smaller version would prove less, so it proposes a separate run
-  with the full-size test. Since 11-14 memory is no longer the obstacle; the
-  open questions are its time and whether 1024 page writes fit the other limits.
-  Task 945 is testing the limits off the lab; no T5 run is prepared before it
-  passes.
+- **T5 may be too slow to pass.** It is the last planned zq3 test that has not
+  run. The plan (645) is a separate run with the full-size test. The off-lab
+  scale test (945, draft result, not reviewed) shows that its 1024 page writes
+  fit all count and size limits, but took 1.33 s per page, about 23 minutes in
+  total. The test script allows 4 minutes. This was measured in a cloud
+  container, not on the lab, and the cause is not known yet. No T5 run is
+  prepared before that is settled.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work waits on a decision by Paul.** The first two wiring steps
@@ -91,7 +92,7 @@ time since r36. The project's next question is the distributed part.**
 
 ## What would show real progress next
 
-1. An off-lab test at T5's scale, then T5 passing in its own run.
+1. The cause of the slow page writes found, then T5 passing in its own run.
 2. The first distributed parts run together in a test through the real file
    service (R20), not only as separate pieces.
 3. Replication running between the three lab guests.
@@ -140,3 +141,4 @@ T11 proof, while the distributed work stays parked.
 | 12-16 20:35 | 545 merged; 645 (T5 plan) and 745's review in the cloud | none | suggested starting 345 and the loaded c35 test |
 | 12-16 21:05 | c35 passed under load on rocky.lan (845 merged); 745 merged; T5 plan in second review; 345 in work | none | asked for an off-lab test at T5's scale before any T5 run |
 | 12-16 21:35 | T5 plan merged; 945 (T5 scale test) running; 345 in review | none | suggested running the lab tool tests in parallel |
+| 12-16 22:05 | 945's draft result: T5 fits the limits but not the time; 345 passed review, follow-up in work | none | asked for a profile before any longer time limit |
