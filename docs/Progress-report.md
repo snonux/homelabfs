@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 17:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 17:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -73,14 +73,14 @@ on its test harness, not on HomelabFS.**
   second review and is merged; it has not run on the lab yet.
 - **Tight T6 and T7 time limits** were found before they could cost a run. T6
   had 240 s and took 188 s in r36; T7's workload had 240 s and took about 190 s
-  in r39. Task 045 raises both and is in its second review; the first found
-  that one related limit had not actually been changed in the run plan. By its estimate the whole run
-  still fits the 60-minute window, with about 19 minutes to spare.
-- **Order when time is short:** today's plan would drop T7 first in a slow run.
-  Task 145 changes that, so T9 to T11 are dropped before T7 and T6. It is with a
-  cloud worker and is the last change before r40; later ideas go to r41.
-- **Still to do before r40:** 045 and 145 merged, then the r40 fill and its
-  review. No new candidate build is expected.
+  in r39. Task 045 raised them to 400 s and 390 s and is merged.
+- **Order when time is short:** the old plan dropped T7 first in a slow run.
+  Task 145 makes it drop T9 to T11 before T7 and T6. It is in review and is the
+  last change before r40; later ideas go to r41. If T6 hangs until its limit, no
+  time is left over before the clean shutdown phase, whose own reserve is kept;
+  the review is checking that this is safe.
+- **Still to do before r40:** 145 merged, then the r40 fill and its review. No
+  new candidate build is expected.
 - The official high-water mark is per run, so it stays at r36 (the r39 record is
   reviewed and merged).
 
@@ -95,7 +95,7 @@ on its test harness, not on HomelabFS.**
 
 ## What would show real progress next
 
-1. 045 and 145 merge, so T7 and T6 have no known tight limits left.
+1. 145 merges, so T7 and T6 have no known tight limits left.
 2. r40 passes T7 and T6.
 3. One run reaches T1-T4 and T6-T11 together. Only T5 would then be missing.
 
@@ -133,3 +133,4 @@ of them were compared with r39's recorded values beforehand.
 | 12-16 16:05 | z35 in second review; 045 waiting behind it | none | suggested starting 045 on top of z35 now |
 | 12-16 16:35 | z35 merged; 045 in review; 145 filed | none | suggested stacking 145 on 045 and making it the last change before r40 |
 | 12-16 17:05 | 045 in second review; 145 with a cloud worker | none | none needed |
+| 12-16 17:35 | 045 merged; 145 in review | none | none needed |
