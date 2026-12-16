@@ -118,7 +118,9 @@ func (s *SessionCarrier) startReader(id fsapi.UUID, c *transport.Conn, link *Soc
 	s.mu.Unlock()
 	go func() {
 		defer s.readers.Done()
-		if err := s.readSocket(c); err != nil && s.readCtx.Err() == nil {
+		// readSocket only returns on an error; one after the carrier's
+		// own close (readCtx done) is the shutdown, not a refusal.
+		if err := s.readSocket(c); s.readCtx.Err() == nil {
 			s.record(fmt.Errorf("normalnode: socket session ended: %w", err))
 		}
 		s.repl.CloseSession(id)

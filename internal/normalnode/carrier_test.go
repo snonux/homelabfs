@@ -123,7 +123,8 @@ func TestCarrierSendHoldsNoNodeLock(t *testing.T) {
 	go func() { done <- n.carriers[roleA].Published(t.Context(), w.nodes[roleC].launch, record.Published{}) }()
 	var waited bool
 	select {
-	case <-done: // refused by the codec or delivered; either way it returned
+	case err := <-done: // refused by the codec or delivered; either way it returned
+		t.Logf("send returned without A's lock: %v", err)
 	case <-time.After(10 * time.Second):
 		waited = true
 	}
