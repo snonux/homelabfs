@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import select
 import shlex
@@ -21,6 +22,22 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / 'wait-lab-ready.py'
 NATIVE_KEYS = HERE.parents[1] / 'docs/lab/f3-known_hosts'
+# The driver's real per-command bound, read from the script, never changed here.
+COMMAND_SECONDS = int(re.search(r'^COMMAND_SECONDS = (\d+)$', SCRIPT.read_text(), re.MULTILINE).group(1))
+# A fake SSH child that prints nothing and keeps stdout open, as a stuck real
+# SSH does. Its only correct outcome is the driver's command timeout, so
+# run_cli moves the injected clock past that bound when it launches one
+# instead of waiting it out in real time. It sleeps far past RUN_CLI_SECONDS,
+# so a driver that stops enforcing the bound meets the guard below instead of
+# finishing when the child exits (review 345 M6).
+HANG = 'import time; time.sleep(600)'
+# Hard real-time guard on one in-process CLI run. A correct run takes well
+# under a second; the guard fails the test instead of hanging the suite.
+RUN_CLI_SECONDS = 60
+
+
+class GuardExpired(BaseException):
+    """run_cli's real-time guard fired; BaseException so the driver cannot absorb it."""
 
 
 def digest(path):
@@ -97,6 +114,8 @@ class ReadinessCLI(unittest.TestCase):
                           'else "blocked", flush=True); time.sleep(10)')
             child = real_popen([sys.executable, '-c', script], **kwargs)
             children.append(child)
+            if script == HANG:
+                offset[0] += COMMAND_SECONDS
             if spawn_signal:
                 self.assertTrue(select.select([child.stdout], [], [], 2)[0], 'fake child must start')
                 self.assertEqual(child.stdout.readline(), b'unblocked\n', 'child must restore its signal mask')
@@ -155,8 +174,14 @@ class ReadinessCLI(unittest.TestCase):
                 env_mutate(env)
             stdout = stdout_sink if stdout_sink is not None else io.StringIO()
             stderr = io.StringIO()
-            handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+            handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)}
             original_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+            guard_fired = []
+            def guard(_signum, _frame):
+                guard_fired.append(True)
+                raise GuardExpired(f'CLI still running after {RUN_CLI_SECONDS} s')
+            signal.signal(signal.SIGALRM, guard)
+            signal.setitimer(signal.ITIMER_REAL, RUN_CLI_SECONDS)
             try:
                 with mock.patch.dict(os.environ, env), mock.patch.object(subprocess, 'Popen', launch), \
                         mock.patch.object(socket, 'socket', LocalHostConnection), \
@@ -167,9 +192,12 @@ class ReadinessCLI(unittest.TestCase):
                         runpy.run_path(str(SCRIPT), run_name='__main__')
                     except SystemExit as error:
                         code = error.code
+                    except GuardExpired:
+                        pass
                     else:
                         self.fail('actual CLI did not return through sys.exit')
             finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
                 restored_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
                 signal.pthread_sigmask(signal.SIG_SETMASK, original_mask)
                 for sig, handler in handlers.items():
@@ -185,6 +213,7 @@ class ReadinessCLI(unittest.TestCase):
                     child.wait()
                     child.stdout.close()
                     child.stderr.close()
+            self.assertFalse(guard_fired, f'the CLI ran past the {RUN_CLI_SECONDS} s guard (a lost command bound?)')
             self.assertEqual(restored_mask, original_mask, 'parent must restore its signal mask')
             self.assertFalse(unreaped, 'all local children must be waited/reaped by the driver')
             for call in calls:
@@ -509,7 +538,7 @@ class ReadinessCLI(unittest.TestCase):
 
     def test_native_locked_inventory_failure_never_retries_into_running(self):
         waiting = inventory('native-boot', {'hfs-test0': 'Locked (f3.lan.buetow.org)'})
-        failures = [(1, 'import sys; sys.exit(255)'), (1, 'import time; time.sleep(10)'),
+        failures = [(1, 'import sys; sys.exit(255)'), (1, HANG),
                     (1, "print('X'*17000)"),
                     (1, 'import os, signal, time; os.kill(os.getppid(), signal.SIGTERM); time.sleep(10)'),
                     (20, 'import sys; sys.exit(1)')]
@@ -695,7 +724,7 @@ class ReadinessCLI(unittest.TestCase):
                 self.assertEqual(len(calls), 2 + probes)
 
     def test_uncertain_boot_inventory_never_retries_into_later_running_state(self):
-        failures = ['import sys; sys.exit(255)', 'import time; time.sleep(10)',
+        failures = ['import sys; sys.exit(255)', HANG,
                     "print('X'*17000)",
                     'import os, signal, time; os.kill(os.getppid(), signal.SIGTERM); time.sleep(10)']
         for mode, expected in (('native-boot', 'hfs-test0'), ('rocky-restore', 'rocky')):
@@ -723,7 +752,7 @@ class ReadinessCLI(unittest.TestCase):
             self.assertEqual(len(calls), 2)
 
     def test_transport_timeout_overflow_signal_never_retry_into_success(self):
-        failures = ['import sys; sys.exit(255)', 'import time; time.sleep(10)',
+        failures = ['import sys; sys.exit(255)', HANG,
                     "print('X'*17000)",
                     'import os, signal, time; os.kill(os.getppid(), signal.SIGTERM); time.sleep(10)']
         for mode in ('native-boot', 'rocky-restore'):
