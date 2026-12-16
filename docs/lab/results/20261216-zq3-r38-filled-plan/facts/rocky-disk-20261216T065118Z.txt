@@ -1,0 +1,59 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Filesystem                 Type    1B-blocks         Used   Available Use% Mounted on
+/dev/mapper/rlm_rocky-root xfs   65963819008  21760585728 44203233280  33% /
+/dev/nvme0n1p2             xfs    1006632960    679174144   327458816  68% /boot
+/dev/mapper/rlm_rocky-home xfs  139548688384 134344273920  5204414464  97% /home
+/dev/mapper/rlm_rocky-root xfs   65963819008  21760585728 44203233280  33% /
+/dev/mapper/rlm_rocky-root xfs   65963819008  21760585728 44203233280  33% /
+/dev/mapper/rlm_rocky-root xfs   65963819008  21760585728 44203233280  33% /
+/dev/mapper/rlm_rocky-root xfs   65963819008  21760585728 44203233280  33% /
+== findmnt
+/      /dev/mapper/rlm_rocky-root xfs
+/      /dev/mapper/rlm_rocky-root xfs
+/      /dev/mapper/rlm_rocky-root xfs
+/boot  /dev/nvme0n1p2 xfs
+/home  /dev/mapper/rlm_rocky-home xfs
+/      /dev/mapper/rlm_rocky-root xfs
+== leftovers
+24576	/root/hfs-zq3-zq3-r7-tools
+12288	/root/hfs-zq3-zq3-r8-incoming
+9437184	/root/hfs-zq3-zq3-r8-kernel-stage
+16384	/root/hfs-zq3-zq3-r8-kernel-state
+77824	/root/hfs-zq3-zq3-r8-pod
+24576	/root/hfs-zq3-zq3-r8-tools
+12288	/root/hfs-zq3-zq3-r9-incoming
+9437184	/root/hfs-zq3-zq3-r9-kernel-stage
+16384	/root/hfs-zq3-zq3-r9-kernel-state
+77824	/root/hfs-zq3-zq3-r9-pod
+24576	/root/hfs-zq3-zq3-r9-tools
+0	/var/tmp/hfs-zq3-zq3-r10
+12288	/var/tmp/hfs-zq3-zq3-r11
+9629696	/var/tmp/hfs-zq3-zq3-r12
+9629696	/var/tmp/hfs-zq3-zq3-r13
+9629696	/var/tmp/hfs-zq3-zq3-r14
+9629696	/var/tmp/hfs-zq3-zq3-r15
+9629696	/var/tmp/hfs-zq3-zq3-r16
+9629696	/var/tmp/hfs-zq3-zq3-r17
+9629696	/var/tmp/hfs-zq3-zq3-r18
+9629696	/var/tmp/hfs-zq3-zq3-r19
+9629696	/var/tmp/hfs-zq3-zq3-r20
+9629696	/var/tmp/hfs-zq3-zq3-r21
+9629696	/var/tmp/hfs-zq3-zq3-r22
+9629696	/var/tmp/hfs-zq3-zq3-r23
+9629696	/var/tmp/hfs-zq3-zq3-r24
+9629696	/var/tmp/hfs-zq3-zq3-r25
+9629696	/var/tmp/hfs-zq3-zq3-r26
+9633792	/var/tmp/hfs-zq3-zq3-r27
+9650176	/var/tmp/hfs-zq3-zq3-r28
+9633792	/var/tmp/hfs-zq3-zq3-r29
+9654272	/var/tmp/hfs-zq3-zq3-r30
+9637888	/var/tmp/hfs-zq3-zq3-r31
+9646080	/var/tmp/hfs-zq3-zq3-r33
+9646080	/var/tmp/hfs-zq3-zq3-r34
+19427328	/var/tmp/hfs-zq3-zq3-r35
+19456000	/var/tmp/hfs-zq3-zq3-r36
+19435520	/var/tmp/hfs-zq3-zq3-r37
+0	/var/tmp/hfs-zq3-zq3-r8
+0	/var/tmp/hfs-zq3-zq3-r9
