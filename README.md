@@ -136,9 +136,10 @@ follows once R20-R22 are reassessed.
   drops `HSt` (always PENDING) and `MaxClaimEvidenceBytes` is 4715.
   The first standalone 025 rehearsal on stock Rocky ([record](docs/lab/results/20261214-zq3-rehearsal/README.md), 2026-12-14) passed dispatch, the T8-form lock line and the `rocky` hold. The pod, snapshot and phase-probe legs needed a fill's staging; r35 ran the pod leg before `stop-rocky` on 2026-12-15, and it found R35-1. The snapshot and phase-probe legs have still not run on the lab. Rocky labels 9p `nfs_t`, and `container_t` may use it via `virt_use_nfs` (on), so PM-3 is probably not a T7 blocker (525).
   From the next fill a run of the same candidate can resume after the cases
-  an earlier run released instead of restarting at T1 (z15); the high-water
-  mark counts a test once it has passed and been released in any run of the
-  chain, and the record names that run.
+  an earlier run released instead of restarting at T1 (z15). Since
+  docs/Direction.md (2026-12-14) the high-water mark is per run: it
+  counts only the tests that passed and were released in one run, and the
+  record names that run.
   From the next fill `gbudget T7` also charges T9 with T10, so a late T7
   yields to T9-T11 instead of costing them the 3600 s guard (725, PM-4;
   committed `tools/lab/guard-budget.py`, measured budget table in the
@@ -543,24 +544,26 @@ item 3); R20–R22 wait for the zq3 gate.
 - **R12 async-delivery spec addendum (yy4, 2026-12-12, spec only)**: the stream creator owns and sends each delivery obligation, verified durable copies may forward, replicas keep `replica-v3/` copies, a `NormalFrontier` frame is the receiver checkpoint (kept out of the owed set so delivery settles, and capped at 512 frames / 8 MiB per own-stream instance so origin frames keep the rest; review rounds 1–2), and gaps, duplicates and lag vectors are defined ([addendum](docs/spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)); R13–R16 implement it.
 - **Joint node and replica-set admission spec (o05/EM18, nr3, spec only, 2026-12-13)**: [Takeover.md section](docs/spec/Takeover.md#joint-node-and-replica-set-admission-nr3) admits a fourth node into S with no serving rights and moves one replica per closure transition (no majority counting, no rebalancing, crash outcome per step); sims M01/F05 defined in Simulation.md; record and policy formats landed in EM20, the model in EM19 and the unwired controller with the sims in EM21.
 - **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3). Implemented so far: the two 3.1 kinds `LifetimeReport`/`LifetimeSeal` (9z4/R02b), and the read-only stream inspection, torn-tail classification, sealed torn-evidence release and `HFSNEXA` exclusion-attestation codec (4z4/R18). The restart runtime (`EXCLUDING`…`SERVING`) is not implemented.
-- **zq3 matrix completion**: the high-water mark is T1-T4, T6, T8-T10
-  (r36), unchanged by r39. T7 has never passed, T11 has only its weaker
-  host-exchange form (r39) and T5 is missing; T5 needs re-planning.
-  r36 (candidate `9d4d5af8…`) ran every other step: T9 as expected, T10
-  FENCED, T11 vacuous (the FENCED RESTART had already blocked m1, w25);
-  r39 then counted T11 on task 035's host-exchange basis. r37 stopped at T1 on R37-1 (a guest `EAGAIN`);
-  r38 on the new candidate `8a8770b9…` showed no `eagain-exit` line and
-  R37-1 did not recur. **The blockers now are r38's:** T7 ran for the
-  first time and failed on its pod harness (R38-1 IPC join, R38-2 `sit0`;
-  task v35), and T9 came out `inconsistent` with T10's RESTART refused,
-  behind an ALL-scope recall left OPEN (R38-3, probably a product defect,
-  not proven; task w35). In r39 (2026-12-16) v35's fixes held (T7's
-  containers started, w1 joined, `sit0` was accepted). R38-3 did not
-  recur under the new T9 precondition (pre-ARM `Leases` 0), but w35's
-  fence never fired (`Fenced` null), so w35 is not exercised.
-  R39-1 (T7's fixture bounded the raw audit delta at 256 KiB, which the
-  run's own SSH logins probably exceeded; [r39](docs/lab/results/20261216-zq3-r39/README.md#findings))
-  was fixed by z35 and did not recur in r40, where T7 passed.
+- **zq3 matrix completion**: the high-water mark is T1-T4, T6-T10, with
+  T11 in its weaker host-exchange form (K04), all in one run: zq3-r40
+  (2026-12-16, candidate `9cd7f951…`, [record](docs/lab/results/20261216-zq3-r40/README.md)).
+  T7 passed for the first time there, and T6 passed all ten lock checks
+  at 045's 400 s limit. What remains: T5 is deferred and needs a
+  re-plan (task 645), and T11 has only its weaker basis. zq3 is not
+  complete.
+  History: r36 (candidate `9d4d5af8…`) set the earlier mark T1-T4, T6,
+  T8-T10 (T9 as expected, T10 FENCED, T11 vacuous because the FENCED
+  RESTART had already blocked m1, w25). r37 stopped at T1 on R37-1 (a
+  guest `EAGAIN`). r38 showed no `eagain-exit` line, but T7 failed on its
+  pod harness (R38-1 IPC join, R38-2 `sit0`; fixed by v35), and T9 came
+  out `inconsistent` with T10's RESTART refused behind an ALL-scope recall
+  left OPEN (R38-3; w35 added a fence). In r39 v35's fixes held, R38-3 did
+  not recur under the new T9 precondition (pre-ARM `Leases` 0), T11 was
+  first counted on task 035's host-exchange basis, and T7 failed on R39-1
+  (the fixture's 256 KiB raw audit-delta bound, probably exceeded by the
+  run's own SSH logins; [r39](docs/lab/results/20261216-zq3-r39/README.md#findings)),
+  fixed by z35. In r40 none of R37-1, R38-3 and R39-1 recurred; w35's
+  fence did not fire (`Fenced` null), so it is still not exercised.
 - **x35 (2026-12-16), lease kinds in OBSERVE (R38-3)**: the view
   controller's ledger evidence keeps `Leases` and adds a token-free lease
   summary: counts by access kind (`LeaseKinds`) and at most 8 rows of

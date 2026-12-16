@@ -323,7 +323,9 @@ Facts:
 - r39 had no CALL_CONFLICT recall.
 
 Guesses (not proven): a cross-domain step of T4's own `namespace` case
-(m1 creating a directory while m0 held a view on the same parent) is the
+(m0 creating a directory while m1 held an observation lease on the same
+parent; the recall's requesting domain is m0, and vj4 skips the
+requester's own leases) is the
 likely source, and the guest side of such a conflict logs nothing. This
 needs reading the T4 case's operations against the recall's target, which
 this run did not do.
@@ -431,7 +433,7 @@ Swap on f3 stayed at 0 throughout.
 
 ## Deviations (operator)
 
-- **D-1: `L` was not persisted at first.** My per-line wrapper persists a
+- **OD-1: `L` was not persisted at first.** My per-line wrapper persists a
   plain `VAR=…` line into `vars.env`, but it skips lines that write
   `vars.env` themselves. The `L=` line's comment names `vars.env`, so it
   was skipped. `seqinit` then refused with an empty `L` (`p10-seq:
@@ -439,13 +441,14 @@ Swap on f3 stayed at 0 throughout.
   ran `seqinit` once more, as the sheet allows ("obs-seq.log starts at
   2"). The `p10-requests.py` line, which does not use `L`, had already run
   between the two `seqinit` lines.
-- **D-2: Phase 3 block 4 line numbers.** I fed the block's BEGIN comment
+- **OD-2: Phase 3 block 4 line numbers.** I fed the block's BEGIN comment
   to the wrapper (a no-op) and ran `hold-source` through the `nohup` form
   under the name `p3-hold` (rc 0). The hold line itself then ran as
-  `p3-hold2`.
-- **D-3:** one prose line of the sheet (Phase 12) was fed to the wrapper;
+  `p3-hold2`. Each line ran exactly once; only the background job's name
+  shifted (RUN-LOG 19:20Z).
+- **OD-3:** one prose line of the sheet (Phase 12) was fed to the wrapper;
   bash refused it with a syntax error, and nothing ran.
-- **D-4:** the wrapper also wrote T9's local helper variable `c` (the
+- **OD-4:** the wrapper also wrote T9's local helper variable `c` (the
   CALL file's mtime) into `vars.env`. It is harmless and no later line
   uses it.
 - **Long lines ran under `nohup`** through the same per-line wrapper, with
