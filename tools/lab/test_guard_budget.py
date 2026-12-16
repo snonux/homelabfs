@@ -337,6 +337,44 @@ class T7EarlyStops(unittest.TestCase):
         self.assertEqual(run(journal, "T7", 1700)[1]["then"], "T9")
 
 
+# The fill's sheet tool timeouts (045): the T7 pod line's cap and the T6
+# lock-probe line's cap ("460 s, never more").
+T7_LINE_CAP = 750
+T6_LINE_CAP = 460
+
+
+class GateMargins145(unittest.TestCase):
+    """045 review round 2: T6late's latest start is pinned, every margin stated."""
+
+    RESERVE_START = GB.GUARD_SECONDS - GB.RESERVE_SECONDS   # + 3300
+
+    def test_t6late_latest_start_is_pinned(self):
+        # Before 145: + 1779, and a T6 line cut at its cap reached T9's
+        # latest start with 0 s to spare (1779 + 460 + 71 = 2310).
+        journal = Journal(self)
+        rc, report = run(journal, "T6late", 2840)
+        self.assertEqual((rc, report["latest_start_offset_s"]), (0, 2840))
+        self.assertEqual(report["latest_start_utc"]["T6late"], utc(2840))
+        self.assertEqual(run(journal, "T6late", 2841)[0], 1)
+        # Now a T6 line cut at its cap ends at the reserve, still 0 s spare:
+        # no gate follows T6late, so the cap may equal the charge.
+        self.assertEqual(2840 + T6_LINE_CAP - self.RESERVE_START, 0)
+        self.assertEqual(GB.STEP_SECONDS["T6late"], T6_LINE_CAP)
+
+    def test_t7early_line_cap_leaves_t6late_15_seconds(self):
+        self.assertEqual(GB.latest_start(0, "T7early"), 2004)
+        end = 2004 + T7_LINE_CAP + GB.T7_T9_GAP_SECONDS
+        self.assertEqual(GB.latest_start(0, "T6late") - end, 15)
+
+    def test_every_charge_ends_exactly_at_the_reserve(self):
+        # Each gate's latest start plus its whole charge is + 3300: 0 s
+        # margin by construction, so one second later is a STOP (fail closed).
+        for step in GB.STEP_SECONDS:
+            with self.subTest(step=step):
+                self.assertEqual(GB.latest_start(0, step) + GB.charged_seconds(step),
+                                 self.RESERVE_START)
+
+
 class Priority145(unittest.TestCase):
     """145: on a slow run the gates drop T9-T11 before T7 and T6.
 

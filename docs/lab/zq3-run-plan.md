@@ -1295,6 +1295,32 @@ at 2840 + 460 = **3300**, the reserve's start; no gate follows T6 there,
 so the cap still equals the charge. T9 needs no margin from either line:
 its own gate (+ 2310) decides after them. Both caps stay as 045 set them.
 
+**Margin of every gate at 145's values** (045 review round 2). Every
+latest start is + 3300 (the reserve's start) minus the gate's whole
+charge, so a worst case started at the latest start ends exactly at the
+reserve: **0 s charge margin for every gate, by construction**, and one
+second later the gate says STOP (`test_every_charge_ends_exactly_at_the_reserve`).
+The margins that are not 0 by construction are a line's hard tool
+timeout against the next gate, and the real runs' spare:
+
+| Gate | Charge | Latest start | Line cap: margin | Spare at r39's / r36's T1-T4 |
+|---|---|---|---|---|
+| `phase9` | 215 | 3085 | - | - |
+| T1-T3 / T4 | 1066 / 1101 | 2234 / 2199 | - | (T1-T4 ran, released) |
+| `T7early` | 765 + 71 + T6late 460 = 1296 | **2004** | T7 line cut at 750 s + 71: + 2825, **15 s** before `T6late` | 744 / 542 s |
+| `T7run` | 765 | 2535 | T7 line cut at 750 s: + 3285, 15 s before the reserve | - |
+| `T6late` | 460 | **2840** (pinned: `test_t6late_latest_start_is_pinned`) | T6 line cut at 460 s: + 3300, **0 s** (no gate follows T6late; before 145 the same 0 s fell on T9's + 2310) | 1374 / 1172 s |
+| `T9` | 990 | 2310 | - (several dispatch lines, each bounded inside the charge) | 359 / 158 s |
+| `T10` | 390 | 2910 | - | ≥ 588 / ≥ 386 s (matrix end) |
+| `T8` | 540 | 2760 | - | ≥ 588 / ≥ 386 s (matrix end) |
+| `T7`, `T6` (table order, unchanged) | 1826 / 460 | 1474 / 2840 | T7: 1474 + 750 + 71 = 2295, 15 s before T9 | - |
+
+The T6 line's 0 s is accepted (the default, as in 045): the cap equals
+the charge and a cut line ends at the reserve, whose 300 s are for the
+capture and Phase 11. If the r41 review wants a margin there, `T6late`
+can charge the 71 s gap too (latest start + 2769, `T7early` + 1933); see
+the r41 notes.
+
 **Drop order with worst cases** (a `T7early` line at + g, then a
 worst-case T7 and T6 with the 71 s gap; `Priority145` in
 `tools/lab/test_guard_budget.py`): g ≤ 943 keeps T7, T6 and T9; 943 < g
@@ -1348,7 +1374,10 @@ fill):**
    STOP chain (a new step and sheet branch) is a separate change.
 2. The table order's `gbudget T7` still charges T9 (725: T7 yields to
    T9). It applies only to a fill that returns to the table order.
-3. `p10-dryrun.py`'s mixed-order finding text still says T7early and
+3. `T6late`'s line cap meets the reserve with 0 s (above). Charging the
+   71 s gap after T6late too would give 71 s, at 71 s of earlier latest
+   starts for `T6late` and `T7early`.
+4. `p10-dryrun.py`'s mixed-order finding text still says T7early and
    T6late are "both yielding to T9"; wording only, its check is right.
 
 ### Phase 2: stage the candidate on f3 (A2)
