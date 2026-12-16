@@ -16,6 +16,7 @@ rootfs's interpreter in an unprivileged user-namespace chroot.
 """
 import ast
 import copy
+import gzip
 import hashlib
 import json
 import os
@@ -84,6 +85,42 @@ def outside_view(role):
             "limits": {"memory.max": {"value": str(pod.MEMORY), "cgroup": scope},
                        "memory.swap.max": {"value": "0", "cgroup": scope},
                        "pids.max": {"value": str(pod.PIDS), "cgroup": scope}}}
+
+
+LO_INET6 = "00000000000000000000000000000001 01 80 10 80       lo\n"
+# /proc/PID/net/fib_trie of a namespace whose only address is lo's 127.0.0.1/8.
+LO_FIB_TRIE = textwrap.dedent("""\
+    Main:
+      +-- 127.0.0.0/8 2 0 2
+         +-- 127.0.0.0/31 1 0 0
+            |-- 127.0.0.0
+               /8 host LOCAL
+            |-- 127.0.0.1
+               /32 host LOCAL
+         |-- 127.255.255.255
+            /32 link BROADCAST
+    Local:
+      +-- 127.0.0.0/8 2 0 2
+         +-- 127.0.0.0/31 1 0 0
+            |-- 127.0.0.0
+               /8 host LOCAL
+            |-- 127.0.0.1
+               /32 host LOCAL
+         |-- 127.255.255.255
+            /32 link BROADCAST
+    """)
+LO_NET = {"inet6": [["lo", "00000000000000000000000000000001"]],
+          "inet_local": ["127.0.0.0", "127.0.0.1"]}
+
+
+def with_sit0(case, config="y", flags="0x80"):
+    """r38 (R38-2): the candidate kernel's netns shows lo plus a DOWN sit0."""
+    case["baseline"]["kernel_config"] = {"IPV6_SIT": config}
+    for role in ("w0", "w1"):
+        find(case, role, "identity").update(links=["lo", "sit0"],
+                                            link_flags={"lo": "0x9", "sit0": flags})
+        case["outside"][role]["net"] = copy.deepcopy(LO_NET)
+    return case
 
 
 def matrix_event():
@@ -438,6 +475,58 @@ class EvaluateTests(unittest.TestCase):
         self.assertFails("memory.max is max", lambda case: case["outside"]["w0"]["limits"].update(
             {"memory.max": {"value": "max", "cgroup": "/"}}))
 
+    def test_down_addressless_sit0_is_accepted_only_with_ipv6_sit(self):
+        """R38-2: CONFIG_IPV6_SIT puts sit0 into every netns, even --network=none."""
+        for config in ("y", "m"):
+            case = with_sit0(scenario(), config)
+            self.assertEqual(judge(case), [])
+            self.assertEqual(pod.accepted_links(case["baseline"], case["outside"],
+                                                fake_workloads(case)),
+                             {role: "sit0 accepted: CONFIG_IPV6_SIT=%s, DOWN (flags 0x80), "
+                                    "no address" % config for role in ("w0", "w1")})
+        # A netns with only lo has nothing to accept and nothing to record.
+        self.assertEqual(pod.accepted_links(scenario()["baseline"], scenario()["outside"],
+                                            fake_workloads(scenario())), {})
+
+    def test_sit0_refusals(self):
+        """Negative: anything but lo plus a DOWN, address-less sit0 under IPV6_SIT."""
+        for config in ("n", "unavailable", None):
+            self.assertFails("w0: sit0 not accepted: kernel config IPV6_SIT is",
+                             lambda case: with_sit0(case, config))
+        self.assertFails("sit0 not accepted: kernel config IPV6_SIT is unavailable",
+                         lambda case: with_sit0(case)["baseline"].pop("kernel_config"))
+        self.assertFails("w1: sit0 not accepted: sit0 is UP",
+                         lambda case: with_sit0(case, flags="0x81"))
+        self.assertFails("sit0 not accepted: sit0 flags missing", lambda case: find(
+            with_sit0(case), "w0", "identity").update(link_flags={"lo": "0x9"}))
+        self.assertFails("w0: sit0 not accepted: IPv6 address on sit0", lambda case: with_sit0(
+            case)["outside"]["w0"]["net"]["inet6"].append(["sit0", "0" * 24 + "7f000001"]))
+        self.assertFails("w0: sit0 not accepted: non-loopback IPv4 address 10.0.0.2", lambda case: (
+            with_sit0(case)["outside"]["w0"]["net"]["inet_local"].append("10.0.0.2")))
+        for key in ("inet6", "inet_local"):
+            self.assertFails("w1: sit0 not accepted: addresses not observed",
+                             lambda case: with_sit0(case)["outside"]["w1"]["net"].update({key: None}))
+        self.assertFails("w1: sit0 not accepted: addresses not observed",
+                         lambda case: with_sit0(case)["outside"]["w1"].pop("net"))
+        self.assertFails("loopback is not UP", lambda case: find(
+            with_sit0(case), "w0", "identity").update(link_flags={"lo": "0x8", "sit0": "0x80"}))
+        # No other link rides along with the exception, under any config.
+        for links in (["eth0", "lo", "sit0"], ["sit0"], ["lo", "tunl0"], ["ip6tnl0", "lo"]):
+            self.assertFails("expected only lo", lambda case: find(
+                with_sit0(case), "w0", "identity").update(links=links))
+        case = with_sit0(scenario(), flags="0x81")
+        self.assertEqual(pod.accepted_links(case["baseline"], case["outside"], fake_workloads(case)), {})
+
+    def test_outside_addresses_parse(self):
+        self.assertEqual(pod.inet6_addresses(LO_INET6), LO_NET["inet6"])
+        self.assertEqual(pod.local_ipv4(LO_FIB_TRIE), LO_NET["inet_local"])
+        extra = LO_FIB_TRIE + "        |-- 10.0.0.2\n           /32 host LOCAL\n"
+        self.assertEqual(pod.local_ipv4(extra), ["10.0.0.2", "127.0.0.0", "127.0.0.1"])
+        self.assertEqual(pod.inet6_addresses(LO_INET6 + "fe80" + "0" * 28 + " 02 40 20 80 sit0\n"),
+                         [["lo", "0" * 31 + "1"], ["sit0", "fe80" + "0" * 28]])
+        with self.assertRaises(ValueError):
+            pod.inet6_addresses("garbage\n")
+
     def test_guest_without_swap_needs_absent_swap_control(self):
         """PM-2: a kernel without CONFIG_SWAP has no memory.swap.* files at all."""
         def no_swap(case):
@@ -787,6 +876,7 @@ class AdmissionTests(Sandbox):
             self.host.links["/proc/self/ns/" + name] = GUEST_NS[name]
             self.host.links["/proc/1/ns/" + name] = GUEST_NS[name]
         self.host.stats[m0] = types.SimpleNamespace(st_dev=DEV)
+        self.host.missing.add(pod.KERNEL_CONFIG)  # Never this workstation's own config.
         for name, path in pod.RUNTIME.items():
             self.host.hashes[path] = hashlib.sha256(name.encode()).hexdigest()
 
@@ -806,6 +896,30 @@ class AdmissionTests(Sandbox):
         self.assertTrue(pod.guest_baseline(self.host, request_for("0" * 64))["swap"])
         self.host.missing.add("/proc/swaps")
         self.assertFalse(pod.guest_baseline(self.host, request_for("0" * 64))["swap"])
+
+    def kernel_config(self, text):
+        self.host.missing.discard(pod.KERNEL_CONFIG)
+        self.host.files[pod.KERNEL_CONFIG] = text if isinstance(text, bytes) else gzip.compress(text.encode())
+
+    def test_baseline_records_ipv6_sit_from_the_booted_kernels_config(self):
+        """R38-2: the booted kernel's own /proc/config.gz (CONFIG_IKCONFIG_PROC)."""
+        self.guest()
+
+        def recorded():
+            return pod.guest_baseline(self.host, request_for("0" * 64))["kernel_config"]
+        self.assertEqual(recorded(), {"IPV6_SIT": "unavailable"})  # No /proc/config.gz.
+        for text, value in (("CONFIG_IPV6=y\nCONFIG_IPV6_SIT=y\n", "y"),
+                            ("CONFIG_IPV6_SIT=m\nCONFIG_IPV6_SIT_6RD=y\n", "m"),
+                            ("CONFIG_IPV6=y\n# CONFIG_IPV6_SIT is not set\n", "n"),
+                            ("CONFIG_IPV6_SIT_6RD=y\n# CONFIG_IPV6 is not set\n", "n"),
+                            ("CONFIG_IPV6_SIT=y\nCONFIG_IPV6_SIT=m\n", "unavailable"),
+                            ("CONFIG_IPV6_SIT=yes\n", "unavailable"),
+                            ("# CONFIG_IPV6_SIT is not set\nCONFIG_IPV6_SIT=y\n", "unavailable")):
+            with self.subTest(text=text):
+                self.kernel_config(text)
+                self.assertEqual(recorded(), {"IPV6_SIT": value})
+        self.kernel_config(b"not gzip")
+        self.assertEqual(recorded(), {"IPV6_SIT": "unavailable"})
 
     def test_admission_refusals(self):
         m0 = str(self.run_dir / "m0")
@@ -965,10 +1079,11 @@ class PodmanArgvTests(unittest.TestCase):
                 self.assert_rootfs_positional(argv, pod_dir + "/rootfs", argv[argv.index(pod.PYTHON):])
                 self.assertEqual(argv[-7:-1], [pod.PYTHON, "-I", "-B", "-S", pod.WORKLOAD_PATH,
                                                "workload"])
-        for swap in (True, False):
-            argv = pod.preflight_args(pre, "r1", swap)
-            self.assert_rootfs_positional(argv, pre + "/rootfs", [
-                pod.PYTHON, "-I", "-B", "-S", "-c", "print(%r)" % pod.PREFLIGHT_MARKER])
+        for role, code in (("w0", pod.PREFLIGHT_HOLD), ("w1", pod.PREFLIGHT_NOOP)):
+            for swap in (True, False):
+                argv = pod.preflight_args(pre, "r1", role, swap)
+                self.assert_rootfs_positional(argv, pre + "/rootfs", [
+                    pod.PYTHON, "-I", "-B", "-S", "-c", code])
 
     def test_r35_argv_order_is_caught(self):
         """Negative: the parser sees r35's order as image + an option command."""
@@ -987,10 +1102,29 @@ class PodmanArgvTests(unittest.TestCase):
         podman 6.2 on the workstation did the same with the fixed order."""
         for argv in (pod.run_args("/p", "r1", "w0", workload.VERSION, True),
                      pod.run_args("/p", "r1", "w1", workload.VERSION, True),
-                     pod.preflight_args("/p", "r1", True)):
+                     pod.preflight_args("/p", "r1", "w0", True),
+                     pod.preflight_args("/p", "r1", "w1", True)):
             self.assertEqual([a for a in argv if a.startswith("--dns")], [])
-            self.assertTrue([a for a in argv if a in ("--network=none", "--network=container:"
-                                                       + pod.container_name("r1", "w0"))])
+            self.assertTrue([a for a in argv if a in (
+                "--network=none", "--network=container:" + pod.container_name("r1", "w0"),
+                "--network=container:" + pod.container_name("r1", "preflight-w0"))])
+
+    def test_w0_ipc_is_shareable_so_w1_may_join_it(self):
+        """R38-1: podman 5.8.5-6 refuses `--ipc=container:` on a donor started with
+        `--ipc=private` ("non-shareable IPC"); the donor needs `--ipc=shareable`."""
+        for builder in (lambda role: pod.run_args("/p", "r1", role, workload.VERSION, True),
+                        lambda role: pod.preflight_args("/p", "r1", role, True)):
+            w0, w1 = builder("w0"), builder("w1")
+            donor = w0[w0.index("--name") + 1]
+            self.assertEqual([a for a in w0 if a.startswith("--ipc")], ["--ipc=shareable"])
+            self.assertEqual([a for a in w1 if a.startswith("--ipc")], ["--ipc=container:" + donor])
+            # Still a namespace of its own: never the guest's, never another container's.
+            for kind in ("network", "uts", "pid"):
+                self.assertEqual([a for a in w1 if a.startswith("--%s=" % kind)],
+                                 ["--%s=container:%s" % (kind, donor)])
+            self.assertIn("--network=none", w0)
+            self.assertIn("--uts=private", w0)
+            self.assertIn("--pid=private", w0)
 
     def test_exact_isolation_flags_and_no_weakening(self):
         pod_dir = "/var/tmp/hfs-zq3-r1/pod"
@@ -1054,7 +1188,9 @@ class RunTests(AdmissionTests):
         self.host.files.update({base + "status": status.encode(), base + "uid_map": b"0 0 4294967295\n",
                                 base + "gid_map": b"0 0 4294967295\n",
                                 base + "attr/current": (CONTEXT + "\0").encode(),
-                                base + "cgroup": ("0::" + view["cgroup"] + "\n").encode()})
+                                base + "cgroup": ("0::" + view["cgroup"] + "\n").encode(),
+                                base + "net/if_inet6": LO_INET6.encode(),
+                                base + "net/fib_trie": LO_FIB_TRIE.encode()})
         scope = "/sys/fs/cgroup" + os.path.dirname(view["cgroup"])
         for control, value in (("memory.max", str(pod.MEMORY)), ("memory.swap.max", "0"),
                                ("pids.max", str(pod.PIDS))):
@@ -1108,6 +1244,55 @@ class RunTests(AdmissionTests):
         self.assertFalse((self.run_dir / "m0" / "zq3-r1-pod").exists())
         removed = [call[-1] for call in self.host.calls if call[0] == "/usr/bin/podman" and "rm" in call]
         self.assertEqual(removed, ["hfs-zq3-r1-w1", "hfs-zq3-r1-w0"])
+
+    def test_pass_with_a_down_sit0_records_the_exception(self):
+        """R38-2 end to end: config.gz says IPV6_SIT=y, sit0 is DOWN without addresses."""
+        self.kernel_config("CONFIG_IPV6=y\nCONFIG_IPV6_SIT=y\n")
+        for role in ("w0", "w1"):
+            find(self.case, role, "identity").update(links=["lo", "sit0"],
+                                                     link_flags={"lo": "0x9", "sit0": "0x80"})
+        code, verdict = self.main()
+        self.assertEqual((code, verdict["failures"], verdict["t7_pass"]), (0, [], True))
+        self.assertEqual(verdict["baseline"]["kernel_config"], {"IPV6_SIT": "y"})
+        self.assertEqual(verdict["outside"]["w0"]["net"], LO_NET)
+        self.assertEqual(sorted(verdict["accepted_links"]), ["w0", "w1"])
+        self.assertIn("CONFIG_IPV6_SIT=y, DOWN (flags 0x80), no address", verdict["accepted_links"]["w0"])
+        stored = json.loads((self.run_dir / "pod" / "evidence" / "verdict.json").read_text())
+        self.assertEqual(stored["accepted_links"], verdict["accepted_links"])
+
+    def test_sit0_without_the_config_or_with_an_address_fails(self):
+        """Negative end to end: r38's own result stays a failure without the config fact."""
+        for role in ("w0", "w1"):
+            find(self.case, role, "identity").update(links=["lo", "sit0"],
+                                                     link_flags={"lo": "0x9", "sit0": "0x80"})
+        self.host.files["/proc/4242/net/if_inet6"] = (
+            LO_INET6 + "fe80" + "0" * 28 + " 02 40 20 80     sit0\n").encode()
+        self.kernel_config("CONFIG_IPV6=y\nCONFIG_IPV6_SIT=y\n")
+        code, verdict = self.main()
+        self.assertEqual((code, verdict["t7_pass"]), (1, False))
+        self.assertEqual(verdict["failures"], ["w0: sit0 not accepted: IPv6 address on sit0"])
+        self.assertEqual(sorted(verdict["accepted_links"]), ["w1"])
+
+    def test_sit0_on_a_kernel_without_config_gz_fails(self):
+        for role in ("w0", "w1"):
+            find(self.case, role, "identity").update(links=["lo", "sit0"],
+                                                     link_flags={"lo": "0x9", "sit0": "0x80"})
+        code, verdict = self.main()
+        self.assertEqual(code, 1)
+        self.assertEqual(verdict["failures"],
+                         [role + ": sit0 not accepted: kernel config IPV6_SIT is unavailable"
+                          for role in ("w0", "w1")])
+        self.assertEqual(verdict["accepted_links"], {})
+
+    def test_unreadable_netns_addresses_are_recorded_not_fatal_without_sit0(self):
+        """lo-only pods (a kernel without IPV6_SIT) do not depend on /proc/PID/net."""
+        for pid in (4242, 4343):
+            for name in ("if_inet6", "fib_trie"):
+                self.host.files.pop("/proc/%d/net/%s" % (pid, name))
+                self.host.missing.add("/proc/%d/net/%s" % (pid, name))
+        code, verdict = self.main()
+        self.assertEqual((code, verdict["failures"]), (0, []))
+        self.assertEqual(verdict["outside"]["w1"]["net"], {"inet6": None, "inet_local": None})
 
     def swapless_guest(self):
         """The candidate kernel: allnoconfig + fragment leaves CONFIG_SWAP off."""

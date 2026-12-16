@@ -1370,10 +1370,12 @@ pgrant p4-rehearsal fields $E/p4-rehearsal.json verdict='"pass"' window_blocked=
   unclaimed for the window. Like T8 it never reruns on claimed files.
 - **The pod preflight never touches T7's tree:** it reads `$G/pod`
   (`check_rootfs`), copies the rootfs to its own `$G/pod-preflight` (made
-  exclusively, so a second preflight refuses), runs one `podman run
-  --rootfs` of `print('hfs-preflight-ok')` without the m0 bind, checks the
+  exclusively, so a second preflight refuses), runs T7's two containers
+  as no-ops without the m0 bind (v35: `preflight-w0` prints
+  `hfs-preflight-ok` and waits on stdin while `preflight-w1` joins its
+  namespaces and prints the marker), checks the
   audit log for AVC denials, verifies its copy is unchanged and removes
-  the container. `$G/pod-preflight` stays, like `$G/pod`. Phase 8 still
+  both containers. `$G/pod-preflight` stays, like `$G/pod`. Phase 8 still
   writes T7's own `pod-request.json` with the real m0 ID.
 - **The Phase 10 dry run is not part of this rehearsal:** task 625 owns
   it.

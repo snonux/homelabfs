@@ -660,12 +660,16 @@ changes a pinned input, the fill gets a new review.
     and `run` are unchanged) runs `check_runtime` (podman, crun, conmon,
     seccomp hashes and NEVRAs), `check_rootfs` (read-only, on T7's own
     `$G/pod`), then copies the rootfs to its own `$G/pod-preflight` and
-    runs one `podman run --rootfs` of `print('hfs-preflight-ok')` with T7's
+    runs **both** of T7's containers as no-ops (v35, R38-1) with T7's
     run-owned storage roots, MCS level and cgroup settings, but without the
-    m0 bind. Pass: exit 0, exactly the marker, no new AVC denial, its copy
+    m0 bind: `preflight-w0` prints `hfs-preflight-ok` and waits on stdin
+    while `preflight-w1` joins its network, IPC, UTS and PID namespaces,
+    prints the marker and exits; then w0 is released. Pass: both exit 0
+    with exactly the marker, no new AVC denial, its copy
     unchanged (no changed entry and no extra; `/etc/mtab` is staged, see
-    [h25](#t7-podman-run-argv-and-the-staged-etcmtab-h25-r35-1)) and the
-    container removed. The rootfs path is the argv's first positional,
+    [h25](#t7-podman-run-argv-and-the-staged-etcmtab-h25-r35-1)) and both
+    containers removed (see
+    [v35](#t7-shareable-ipc-the-two-container-preflight-and-sit0-v35-r38-1-r38-2)). The rootfs path is the argv's first positional,
     right before python. The request comes from the fill's
     pod template, the Phase 3 manifest and the rehearsal m0 ID
     (`rehearsal.py pod-request`); T7's own request is still written at
@@ -968,6 +972,67 @@ Pins: the next fill moves `pod_fixture.py` from r35's `cde57d9b…` to the h25
 digest in its `pins.json`. The rootfs manifest gains one entry, so its
 digest changes too: the fill's read-only `pod_fixture.py manifest` digest
 and Phase 3's `PHASE3_POD_MANIFEST_SHA256` both come from the new fixture.
+
+#### T7 shareable IPC, the two-container preflight and `sit0` (v35, R38-1, R38-2)
+
+[zq3-r38](results/20261216-zq3-r38/README.md) ran T7 for the first time and
+it failed in about 6 s on two harness points. Task v35 changes
+`pod_fixture.py` only; `pod_workload.py`, the request shape, the kernel
+and the run sheet's lines are unchanged.
+
+- **R38-1, IPC.** `w0` now starts with `--ipc=shareable` instead of
+  `--ipc=private`. It still gets an IPC namespace of its own (never the
+  guest's), but podman 5.8.5-6 lets `w1`'s `--ipc=container:w0` join only
+  a shareable donor ("non-shareable IPC (hint: use IpcMode:shareable for
+  the donor container)"). The judged result is the same as before: w0's
+  IPC namespace differs from the guest's and w1 shares it.
+- **The 025 preflight starts both containers.** One container could not
+  catch a donor that w1 may not join. `preflight` now runs T7's own `w0`
+  and `w1` argv (names `…-preflight-w0`/`-w1`, no m0 bind): w0 prints the
+  marker and waits on stdin, w1 joins its network, IPC, UTS and PID
+  namespaces and prints the marker, then w0 is released and both are
+  removed (`podman rm --ignore`, w1 first). One 120 s bound covers the
+  pair. Nothing is killed: a w0 that never reports or never exits fails
+  the preflight and stays. The sheet's `pgrant` fields are unchanged
+  (`preflight_pass`, `t7_pod_touched`, `container_removed`, which now
+  means both); `podman` in `preflight.json` is now `{w0, w1}`.
+  Podman's R38-1 refusal of w1 is a negative test.
+- **R38-2, `sit0`.** Checked against the config inputs in the repository:
+  `tools/integration/artifacts/kernel.config` sets `CONFIG_IPV6=y` and
+  has no `IPV6_SIT` line, and `kernel.py` resolves the fragment with
+  `allnoconfig`, then `olddefconfig`, which gives a newly visible symbol
+  its Kconfig default. `IPV6_SIT` is `default y`, so the r38 kernel very
+  likely has `CONFIG_IPV6_SIT=y`, and the kernel then creates the
+  fallback device `sit0` in every new network namespace. This is still
+  an inference: the resolved `.config` (`799539e5…`) is in the package,
+  not in the repository, and was not read here.
+  **Default taken (Paul's "always assume the default"): no kernel
+  rebuild; the fixture accepts exactly `lo` plus `sit0`, and only when
+  all of these hold:**
+  - the booted kernel's own `/proc/config.gz` (the fragment has
+    `CONFIG_IKCONFIG_PROC=y`) says `CONFIG_IPV6_SIT=y` or `=m`; the value
+    is recorded in the verdict's `baseline.kernel_config`. A missing or
+    unparsable file is `unavailable` and refuses;
+  - the workload reports `sit0` without `IFF_UP`;
+  - the outside view of the container's namespace (`/proc/PID/net/if_inet6`
+    and `/proc/PID/net/fib_trie`, recorded as `outside.ROLE.net`) shows no
+    IPv6 address on any device but `lo` and no IPv4 `LOCAL` address
+    outside `127.0.0.0/8`.
+  Each accepted role is recorded in the verdict's `accepted_links`. Any
+  other link set, an UP `sit0`, an address, or unobserved addresses is a
+  failure as before, and a pod with only `lo` passes as before without
+  reading those files' results.
+- **Not shown locally (the next run shows it):** that podman 5.8.5-6 on
+  Rocky accepts the join with a shareable donor under enforcing SELinux
+  (Phase 3 preflight, stock kernel), and that the r38 kernel's
+  `/proc/config.gz`, `if_inet6` and `fib_trie` read as the tests assume
+  (T7 itself). If one of the three files does not, T7 fails closed on
+  `sit0 not accepted: …` with the reason.
+
+Pins: the next fill moves `pod_fixture.py`'s digest in its `pins.json` (and
+every `fixture_sha256` in the pod request templates) to the v35 file.
+`pod_workload.py` (`c714370f…`) and the rootfs manifest are unchanged. No
+test under `tools/lab` pins the fixture's digest; they compute it.
 
 ### Phase 2: stage the candidate on f3 (A2)
 

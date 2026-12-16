@@ -30,11 +30,14 @@ any registry pull would add a network dependency and unpinned bytes, and
 
 - `preflight` (task 025, opt-in, before the window on the normal stock Rocky)
   checks the runtime pins and the built RUN/pod/rootfs read-only, copies that
-  rootfs into its own RUN/pod-preflight, and runs ONE no-op container with
-  T7's w0 flags but without the m0 bind, in its own storage roots. It never
-  touches RUN/pod (the real `run` needs it fresh), never mounts m0 and leaves
-  the exited container removed. It covers podman, crun, conmon, seccomp, the
-  MCS level and the cgroup path on Rocky's real userland.
+  rootfs into its own RUN/pod-preflight, and runs BOTH of T7's containers as
+  no-ops with T7's own w0 and w1 flags but without the m0 bind, in its own
+  storage roots: w0 is held on a stdin barrier while w1 joins its network,
+  IPC, UTS and PID namespaces (R38-1: one container could not catch a donor
+  that w1 may not join). It never touches RUN/pod (the real `run` needs it
+  fresh), never mounts m0 and leaves the exited containers removed. It
+  covers podman, crun, conmon, seccomp, the MCS level, the cgroup path and
+  the namespace joins on Rocky's real userland.
 - `selinux` (task 025, read-only) records which type the policy's `genfscon
   9p` rule gives the mounts and the `container_t` allow rules on it (r35
   pre-mortem PM-3). It changes no policy, boolean or label, installs
@@ -44,6 +47,7 @@ A pass is T7 evidence only, never zq3 acceptance (`acceptance: false`).
 """
 import argparse
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -53,6 +57,7 @@ import stat
 import subprocess
 import sys
 import time
+import zlib
 
 # /2 (e94): the request carries `runtime_nevra`, the podman/crun package pins.
 VERSION = "homelabfs-retained9p-pod/2"
@@ -93,6 +98,16 @@ NAMESPACES = ("mnt", "pid", "net", "uts", "ipc", "user", "cgroup")
 ISOLATED = ("mnt", "pid", "net", "uts", "ipc")
 SHARED_IN_POD = ("pid", "net", "uts", "ipc")
 INITIAL_MAP = ["0", "0", "4294967295"]  # init_user_ns identity map.
+# R38-2: the r38 guest kernel showed `sit0` next to `lo` under --network=none.
+# CONFIG_IPV6_SIT (default y once the fragment sets CONFIG_IPV6; the fragment
+# has no IPV6_SIT line) makes the kernel create the fallback tunnel device
+# sit0 in every new network namespace. Default taken (no kernel rebuild): the
+# pod's links may be exactly lo plus sit0, and only if the booted kernel's own
+# /proc/config.gz (CONFIG_IKCONFIG_PROC, in the fragment) says IPV6_SIT is y
+# or m, sit0 is not UP, and the outside view of that namespace's addresses
+# shows none but loopback ones on lo. Anything else is refused as before.
+SIT_LINK, SIT_OPTION, KERNEL_CONFIG = "sit0", "IPV6_SIT", "/proc/config.gz"
+IFF_UP = 0x1
 MOUNT_OPTIONS = {"rw", "cache=mmap", "version=9P2000.L.hfs1.4", "msize=65536"}
 # Mount points the runtime needs; pre-created so it never writes the pinned tree.
 ROOTFS_DIRS = ("/", "/dev", "/etc", "/hfs", "/hfs/m0", "/proc", "/run", "/sys",
@@ -565,6 +580,26 @@ def swap_support(host):
     return True
 
 
+def kernel_option(host, option):
+    """`y`, `m` or `n` for CONFIG_<option> in the booted kernel's /proc/config.gz.
+
+    `unavailable` when the file is missing, is not gzip or carries the option
+    more than once or with another value: an exception that depends on the
+    option is then refused, never guessed. No line at all is `n`, as Kconfig
+    writes nothing for an option whose dependencies are off.
+    """
+    try:
+        text = gzip.decompress(host.read(KERNEL_CONFIG, 1 << 20)).decode("ascii", "replace")
+    except (OSError, EOFError, zlib.error, Refused):
+        return "unavailable"
+    lines = text.splitlines()
+    values = [line.split("=", 1)[1] for line in lines if line.startswith("CONFIG_%s=" % option)]
+    unset = lines.count("# CONFIG_%s is not set" % option)
+    if not values and unset <= 1:
+        return "n"
+    return values[0] if len(values) == 1 and not unset and values[0] in ("y", "m") else "unavailable"
+
+
 def guest_baseline(host, request):
     """Guest init's namespaces (the driver must share them), map, UTS, SELinux, swap."""
     require(os.geteuid() == TRUSTED_UID and sys.platform == "linux", "trusted Linux guest root required")
@@ -582,7 +617,8 @@ def guest_baseline(host, request):
     run_directory(request["run_id"], mount["dev"])
     return {"namespaces": namespaces, "m0": mount, "m0_label": label_or_error(host, m0),
             "hostname": host.read("/proc/sys/kernel/hostname").decode().strip(),
-            "swap": swap_support(host)}
+            "swap": swap_support(host),
+            "kernel_config": {SIT_OPTION: kernel_option(host, SIT_OPTION)}}
 
 
 def label_or_error(host, path):
@@ -723,7 +759,7 @@ def workload_params(run_id, role, version):
                        "seconds": WORKLOAD_SECONDS}, sort_keys=True, separators=(",", ":"))
 
 
-def run_args(pod, run_id, role, version, swap):
+def run_args(pod, run_id, role, version, swap, prefix=""):
     """Exact `podman run` argv. Never privileged, never label=disable, no :z.
 
     `--rootfs` is a boolean flag ("the first argument is not an image but the
@@ -736,8 +772,14 @@ def run_args(pod, run_id, role, version, swap):
     No `--dns=none`: podman (5.8.5 and 6.2) refuses any `--dns*` with
     `--network=none` or `container:` (rc 125). Under `--network=none` podman
     mounts nothing over /etc/resolv.conf, so the rootfs's empty file stays.
+
+    w0 gets `--ipc=shareable`, not `private`: it is still an IPC namespace of
+    its own, but podman (5.8.5-6, zq3-r38 R38-1) lets another container join
+    only a shareable donor and refused w1's `--ipc=container:w0` with
+    "non-shareable IPC" when w0 was private.
+    `prefix` names the preflight's own pair (`preflight-w0`, `preflight-w1`).
     """
-    name, peer = container_name(run_id, role), container_name(run_id, "w0")
+    name, peer = container_name(run_id, prefix + role), container_name(run_id, prefix + "w0")
     args = global_args(pod) + [
         "run", "--interactive", "--name", name, "--rootfs",
         "--read-only", "--read-only-tmpfs=true", "--userns=host", "--user=0:0",
@@ -753,7 +795,7 @@ def run_args(pod, run_id, role, version, swap):
              # Same locale as the closure probe, so the same files get loaded.
              "--env=LC_ALL=C", "--workdir=/"]
     if role == "w0":
-        args += ["--network=none", "--ipc=private", "--uts=private", "--pid=private",
+        args += ["--network=none", "--ipc=shareable", "--uts=private", "--pid=private",
                  "--hostname=" + hostname(run_id), "--no-hosts"]
     else:
         args += ["--%s=container:%s" % (kind, peer) for kind in ("network", "ipc", "uts", "pid")]
@@ -850,6 +892,52 @@ def cgroup_limits(host, relative, swap):
     return limits
 
 
+def inet6_addresses(text):
+    """[device, address] rows of /proc/PID/net/if_inet6 (address, index, prefix
+    length, scope, flags, device), sorted."""
+    rows = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) != 6:
+            raise ValueError("if_inet6 line shape")
+        rows.append([fields[5], fields[0]])
+    return sorted(rows)
+
+
+def local_ipv4(text):
+    """Addresses with a LOCAL route in /proc/PID/net/fib_trie, sorted.
+
+    Every IPv4 address of the namespace has one, whether its device is up or
+    not. A leaf is `|-- ADDRESS`, followed by its `/LEN SCOPE TYPE` routes.
+    """
+    found, leaf = set(), None
+    for line in text.splitlines():
+        words = line.split()
+        if words[:1] == ["|--"] and len(words) == 2:
+            leaf = words[1]
+        elif len(words) >= 3 and words[0].startswith("/") and words[2] == "LOCAL":
+            if leaf is None:
+                raise ValueError("fib_trie route without a leaf")
+            found.add(leaf)
+    return sorted(found)
+
+
+def observe_net(host, proc):
+    """The container's addresses, seen from outside in its own /proc/PID/net.
+
+    Evidence for the sit0 exception only (R38-2): an unreadable or unparsed
+    file is recorded as null, which refuses that exception and nothing else.
+    """
+    net = {}
+    for key, name, parse in (("inet6", "if_inet6", inet6_addresses),
+                             ("inet_local", "fib_trie", local_ipv4)):
+        try:
+            net[key] = parse(host.read(proc + "net/" + name, STREAM_LIMIT).decode("ascii", "replace"))
+        except (OSError, ValueError, Refused):
+            net[key] = None
+    return net
+
+
 def observe(host, pod, name, env, swap):
     """Outside view of a running container's init process, from guest root."""
     code, out, err = host.run(global_args(pod) + ["inspect", "--format", "{{.State.Pid}}", name],
@@ -870,7 +958,8 @@ def observe(host, pod, name, env, swap):
                                                          "CapPrm", "CapBnd", "CapAmb",
                                                          "NoNewPrivs", "Seccomp")},
             "selinux": host.read(proc + "attr/current").decode().rstrip("\0\n"),
-            "cgroup": cgroup[3:], "limits": cgroup_limits(host, cgroup[3:], swap)}
+            "cgroup": cgroup[3:], "limits": cgroup_limits(host, cgroup[3:], swap),
+            "net": observe_net(host, proc)}
 
 
 def start_and_observe(host, pod, run_id, role, version, swap, env, workloads, deadline):
@@ -961,12 +1050,50 @@ def check_namespaces(role, baseline, outside, ident):
     return failures
 
 
+def sit0_refusal(baseline, outside, ident):
+    """Why this DOWN, address-less sit0 exception does not hold; None if it does."""
+    config = (baseline.get("kernel_config") or {}).get(SIT_OPTION) or "unavailable"
+    if config not in ("y", "m"):
+        return "kernel config " + SIT_OPTION + " is " + config
+    flags = ident["link_flags"].get(SIT_LINK)
+    if flags is None:
+        return SIT_LINK + " flags missing"
+    if int(flags, 16) & IFF_UP:
+        return SIT_LINK + " is UP (flags " + flags + ")"
+    net = outside.get("net") or {}
+    if net.get("inet6") is None or net.get("inet_local") is None:
+        return "addresses not observed from outside"
+    if any(device != "lo" for device, _ in net["inet6"]):
+        return "IPv6 address on " + ", ".join(sorted({d for d, _ in net["inet6"] if d != "lo"}))
+    foreign = [address for address in net["inet_local"] if not address.startswith("127.")]
+    if foreign:
+        return "non-loopback IPv4 address " + ", ".join(foreign)
+    return None
+
+
+def accepted_links(baseline, outside, workloads):
+    """Per role, the sit0 exception that was accepted (R38-2), for the verdict."""
+    notes = {}
+    for item in workloads:
+        ident, seen = single_event(item.events(), "identity"), outside.get(item.role)
+        if (ident and seen and ident.get("links") == ["lo", SIT_LINK] and
+                sit0_refusal(baseline, seen, ident) is None):
+            notes[item.role] = ("%s accepted: CONFIG_%s=%s, DOWN (flags %s), no address"
+                                % (SIT_LINK, SIT_OPTION, baseline["kernel_config"][SIT_OPTION],
+                                   ident["link_flags"][SIT_LINK]))
+    return notes
+
+
 def check_environment(role, run_id, baseline, outside, ident):
-    """Loopback-only netns, pod hostname, one bind of m0, cgroup limits."""
+    """Loopback-only netns (or lo plus the accepted sit0), pod hostname, one
+    bind of m0, cgroup limits."""
     failures = []
-    if ident["links"] != ["lo"]:
+    refusal = sit0_refusal(baseline, outside, ident) if ident["links"] == ["lo", SIT_LINK] else None
+    if ident["links"] not in (["lo"], ["lo", SIT_LINK]):
         failures.append(role + ": network links are " + str(ident["links"]) + ", expected only lo")
-    elif not int(ident["link_flags"].get("lo", "0x0"), 16) & 0x1:  # IFF_UP
+    elif refusal:
+        failures.append(role + ": " + SIT_LINK + " not accepted: " + refusal)
+    elif not int(ident["link_flags"].get("lo", "0x0"), 16) & IFF_UP:
         failures.append(role + ": loopback is not UP (flags " + str(ident["link_flags"]) + ")")
     if ident["hostname"] != hostname(run_id) or ident["hostname"] == baseline["hostname"]:
         failures.append(role + ": UTS hostname " + ident["hostname"] + " is not the pod's own")
@@ -1145,9 +1272,11 @@ def run(host, request_raw):
     audit = audit_delta(host, mark)
     after = {"enforcing": host.read("/sys/fs/selinux/enforce", 2).strip() == b"1",
              "rootfs": verify_tree(host, pod + "/rootfs", manifest)}
+    accepted = {}
     try:
         failures = evaluate(w, request["run_id"], baseline, outside, workloads, error, audit, after)
-    except (KeyError, TypeError, IndexError, AttributeError) as failure:
+        accepted = accepted_links(baseline, outside, workloads)
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError) as failure:
         # A malformed report is a failed observation; its evidence still persists.
         failures = (["malformed workload report: " + type(failure).__name__ + " " + str(failure)] +
                     ([error] if error else []))
@@ -1156,8 +1285,8 @@ def run(host, request_raw):
         persist(pod, item.role + ".stderr", item.stderr())
     verdict = {"version": VERSION, "action": "run", "run_id": request["run_id"],
                "t7_pass": not failures, "failures": failures, "baseline": baseline,
-               "runtime": runtime, "outside": outside, "audit_avc": audit, "after": after,
-               "acceptance": False, "publication": None}
+               "runtime": runtime, "outside": outside, "accepted_links": accepted,
+               "audit_avc": audit, "after": after, "acceptance": False, "publication": None}
     persist(pod, "verdict.json", verdict)
     if not failures:
         try:
@@ -1171,21 +1300,81 @@ def run(host, request_raw):
 # --- preflight and SELinux queries (task 025, opt-in) ----------------------------
 
 PREFLIGHT_MARKER = "hfs-preflight-ok"
-PREFLIGHT_SECONDS = 120
+PREFLIGHT_SECONDS = 120  # One bound for the pair: w0's start, w1's whole run, w0's exit.
+PREFLIGHT_PREFIX = "preflight-"
+# w0 prints the marker and then waits on stdin, as T7's w0 waits on its barrier,
+# so it is still running when w1 joins it; w1 prints the marker and exits.
+PREFLIGHT_NOOP = "print(%r)" % PREFLIGHT_MARKER
+PREFLIGHT_HOLD = "import sys; print(%r, flush=True); sys.stdin.readline()" % PREFLIGHT_MARKER
 SELINUX_LIMIT = 64  # Rule lines kept.
 GENFSCON = re.compile(r"\s*genfscon\s+9p\s+/\s+[^:\s]+:[^:\s]+:([A-Za-z0-9_]+):")
 
 
-def preflight_args(pre, run_id, swap):
-    """T7's w0 argv (run_args) without the m0 bind and stdin barrier, running a no-op.
+def preflight_args(pre, run_id, role, swap):
+    """T7's own argv for `role` (run_args) without the m0 bind, running a no-op.
 
+    The pair is named preflight-w0/-w1 and w1 joins preflight-w0 exactly as
+    T7's w1 joins w0. Only the held w0 keeps `--interactive` (its barrier).
     `swap` is the guest's own fact (swap_support), as T7 decides it (425).
     """
-    args = run_args(pre, run_id, "w0", "preflight", swap)
+    args = run_args(pre, run_id, role, "preflight", swap, PREFLIGHT_PREFIX)
     args = args[:args.index(PYTHON)]  # Keeps the rootfs positional, last (h25).
-    args = [a for a in args if a != "--interactive" and not a.startswith("--mount=type=bind")]
-    args[args.index("--name") + 1] = container_name(run_id, "preflight")
-    return args + [PYTHON, "-I", "-B", "-S", "-c", "print(%r)" % PREFLIGHT_MARKER]
+    args = [a for a in args if not a.startswith("--mount=type=bind") and
+            (role == "w0" or a != "--interactive")]
+    return args + [PYTHON, "-I", "-B", "-S", "-c", PREFLIGHT_HOLD if role == "w0" else PREFLIGHT_NOOP]
+
+
+def preflight_pair(host, pre, run_id, swap, env):
+    """w0 held on its barrier, w1 joined to it and run to its end, w0 released.
+
+    Returns (podman record per role, failures). Nothing is killed: a w0 that
+    never reports or never exits stays for inspection and fails the preflight.
+    """
+    marker, failures = PREFLIGHT_MARKER.encode() + b"\n", []
+    record = {"w0": None, "w1": None}
+    deadline = time.monotonic() + PREFLIGHT_SECONDS
+    w0 = Workload(host, "w0", preflight_args(pre, run_id, "w0", swap), env)
+    try:
+        wait_until([w0], lambda: marker in w0.stdout() or w0.finished(), deadline,
+                   "preflight w0 to report")
+        if w0.finished():
+            failures.append("w0: exited before w1 could join it")
+        else:
+            try:
+                code, out, err = host.run(preflight_args(pre, run_id, "w1", swap),
+                                          max(1.0, deadline - time.monotonic()), env)
+            except subprocess.TimeoutExpired as failure:  # Killed only that client.
+                failures.append("w1: TimeoutExpired: " + str(failure)[:256])
+            else:
+                record["w1"] = {"returncode": code, "stdout_tail": err_text(out),
+                                "stderr_tail": err_text(err)}
+                if code != 0:
+                    failures.append("w1: podman run exited %d" % code)
+                if out != marker:
+                    failures.append("w1: no-op output differs")
+    except Refused as failure:
+        failures.append(str(failure))
+    finally:
+        try:
+            w0.release()  # Always: a held w0 exits normally by itself.
+        except OSError:
+            pass  # Already gone (EPIPE); its exit status is judged below.
+    try:
+        wait_until([w0], w0.finished, max(deadline, time.monotonic() + 1), "preflight w0 to exit")
+    except Refused as failure:
+        failures.append(str(failure))
+    code = w0.process.poll()
+    record["w0"] = {"returncode": code, "stdout_tail": err_text(w0.stdout()),
+                    "stderr_tail": err_text(w0.stderr())}
+    if code is None:
+        failures.append("w0: still running; preserved")
+    elif code != 0:
+        failures.append("w0: podman run exited %d" % code)
+    if code is not None and w0.stdout() != marker and "w0: exited before w1 could join it" not in failures:
+        failures.append("w0: no-op output differs")
+    if w0.overflow:
+        failures.append("w0: output exceeded its bound")
+    return record, failures
 
 
 def preflight(host, request_raw):
@@ -1196,7 +1385,7 @@ def preflight(host, request_raw):
     runtime = check_runtime(host, request)
     built = run + "/pod/rootfs"
     manifest = check_rootfs(host, request, run + "/pod")  # Read-only: T7's own tree.
-    pre, failures = run + "/pod-preflight", []
+    pre = run + "/pod-preflight"
     os.mkdir(pre, 0o700)  # Exclusive: one preflight per run directory.
     os.mkdir(pre + "/rootfs", 0o755)
 
@@ -1208,29 +1397,29 @@ def preflight(host, request_raw):
     before = verify_tree(host, pre + "/rootfs", manifest)
     require(before == {"changed": [], "extras": []}, "preflight rootfs copy differs: " + json.dumps(before))
     prepare_podman(pre)
-    env, name = podman_env(pre), container_name(run_id, "preflight")
+    env = podman_env(pre)
     swap = swap_support(host)
     mark = audit_mark(host)
-    code, out, err = host.run(preflight_args(pre, run_id, swap), PREFLIGHT_SECONDS, env)
+    podman, failures = preflight_pair(host, pre, run_id, swap, env)
     audit = audit_delta(host, mark)
     after = verify_tree(host, pre + "/rootfs", manifest)
-    removed, rm_err = host.run(global_args(pre) + ["rm", "--ignore", name], 60, env)[0::2]
-    if code != 0:
-        failures.append("podman run exited %d" % code)
-    if out != PREFLIGHT_MARKER.encode() + b"\n":
-        failures.append("no-op output differs")
+    removed = True
+    for role in ("w1", "w0"):  # The joiner first; a running container is not removed.
+        name = container_name(run_id, PREFLIGHT_PREFIX + role)
+        code, _, rm_err = host.run(global_args(pre) + ["rm", "--ignore", name], 60, env)
+        if code != 0:
+            removed = False
+            failures.append(role + ": podman rm failed: " + err_text(rm_err))
     if audit is None:
         failures.append("audit log rotated or overflowed: AVCs unknown")
     elif audit:
-        failures.append("AVC denial during the no-op container")
+        failures.append("AVC denial during the no-op containers")
     if after != {"changed": [], "extras": []}:
         failures.append("rootfs changed by the runtime: " + json.dumps(after)[:512])
-    if removed != 0:
-        failures.append("podman rm failed: " + err_text(rm_err))
     result = {"version": VERSION, "action": "preflight", "run_id": run_id,
               "preflight_pass": not failures, "failures": failures, "runtime": runtime, "swap": swap,
-              "podman": {"returncode": code, "stdout_tail": err_text(out), "stderr_tail": err_text(err)},
-              "audit_avc": audit, "after": after, "container_removed": removed == 0,
+              "containers": ["w0", "w1"], "podman": podman,
+              "audit_avc": audit, "after": after, "container_removed": removed,
               "t7_pod_touched": False, "acceptance": False, "publication": None}
     persist(pre, "preflight.json", result)
     return result
@@ -1292,7 +1481,7 @@ def parse_args(argv):
     built.add_argument("--expect-manifest-sha256", required=True)
     ran = commands.add_parser("run", help="run the T7 pod fixture from a request file")
     ran.add_argument("--request", required=True)
-    checked = commands.add_parser("preflight", help="opt-in: runtime pins and one no-op container, no m0")
+    checked = commands.add_parser("preflight", help="opt-in: runtime pins and T7's two containers as no-ops, no m0")
     checked.add_argument("--request", required=True)
     commands.add_parser("selinux", help="read-only: 9p genfscon type and container_t rules")
     return parser.parse_args(argv)
