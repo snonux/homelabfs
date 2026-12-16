@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 10:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 11:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -75,18 +75,21 @@ in r36, were not reached this time.**
 
 - **R38-3 (probable product defect)** blocks T9, T10 and T11. The fix (w35)
   shuts out a client that has been silent for 60 s and revokes its leases. Its
-  first review found the code sound, but blocked it because the docs stated the
-  kind of the two leases as fact. The worker is correcting that and adding two
-  tests.
-- **Open question:** w35 only helps if those two leases were plain read leases.
-  If not, r39 could hang at T9 in the same way.
+  first review found the code sound but blocked it over a wrong statement in the
+  docs. That is corrected, two tests were added, and the second review is
+  running.
+- **Unanswerable from r38:** w35 only helps if those two leases were plain read
+  leases, and r38 recorded only their number. So r39 may start T9 only when T7's
+  containers are gone and the client holds no leases. Task x35 makes the daemon
+  report each lease's kind, so r39 records it.
 - **R38-1 and R38-2** blocked T7, and T6 after it. The fix (v35) is merged but
   not yet tried on the lab. r39 checks both containers on stock Rocky before
   the shutdown, so a failure there costs no downtime.
-- **Still to do before r39:** w35 merged, a new candidate build (w35 changes the
-  daemon), then the r39 fill and its review.
+- **Still to do before r39:** w35 and x35 merged, a new candidate build (both
+  change the daemon), then the r39 fill and its review.
 - **Risk for r39:** if T7 leaves leases behind again, T10 is still expected to
-  be refused, even with the w35 fix. The run plan needs a lease check before T9.
+  be refused, even with the w35 fix. The lease check before T9 is agreed but
+  not yet written into the run plan.
 
 **Known gaps:**
 - The fixed c35 test has not been run under load; planned on rocky.lan.
@@ -96,8 +99,8 @@ in r36, were not reached this time.**
 
 ## What would show real progress next
 
-1. w35 merges and the new candidate builds.
-2. The kind of r38's two leases is known, or r39's plan records it before T9.
+1. w35 and x35 merge and the new candidate builds.
+2. r39's plan has the lease check before T9 and passes review.
 3. r39 gets T7 to pass, or T9 and T10 back, with no `EAGAIN`.
 
 **Warning sign:** r39 starting without the lease check before T9, or T7 failing on yet
@@ -121,3 +124,4 @@ that could be done without them.
 | 12-16 09:35 | r38 record merged; v35 in review; w35 pushed 5 minutes earlier | none | told the agent about the w35 push; asked for a lease check before T9 in r39 |
 | 12-16 10:05 | v35 review passed at 09:58Z, not yet picked up; w35 review still testing | none | told the agent to go ahead with v35 without waiting for w35 |
 | 12-16 10:35 | v35 merged; w35 review blocked on wording, worker on round 2 | none | asked the agent to settle the lease kinds before building the candidate |
+| 12-16 11:05 | w35 in second review; x35 (lease kinds) with a cloud worker | none | none needed |
