@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 20:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 21:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -62,9 +62,13 @@ time since r36. The project's next question is the distributed part.**
 
 ## Current blockers
 
-- **T5** is the last planned zq3 test that has not run. Its original form needs
-  more than the 4 GiB memory budget and would block the tests after it. Task 645
-  is working out a new plan on paper.
+- **T5** is the last planned zq3 test that has not run. The draft plan (645, in
+  its second review) finds that a smaller version would prove less, so it
+  proposes a separate run with the full-size test. Since 11-14 memory is no
+  longer the obstacle; the open questions are its time and whether 1024 page
+  writes fit the other limits, which no test has shown.
+- **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
+  complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work waits on a decision by Paul.** The first two wiring steps
   (R10, R11) are merged as first slices, off by default. The next ones (R20-R22)
   still depend on zq3 being complete; `docs/Direction.md` says to reassess that
@@ -73,10 +77,8 @@ time since r36. The project's next question is the distributed part.**
 **Known gaps:**
 - T11 counts only in its weaker form.
 - The w35 fence has not been exercised on the lab.
-- R40-1: one unexpected recall in T4 with no effect on the test. Task 745 has a
-  likely but unproven explanation (normal behaviour of the second client), in
-  review.
-- The fixed c35 test has not been run under load; planned on rocky.lan.
+- R40-1: one unexpected recall in T4 with no effect on the test. Most likely
+  normal behaviour of the second client, not proven (745, closed).
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3. This is temporary (reminder: task u35).
 
@@ -87,7 +89,7 @@ time since r36. The project's next question is the distributed part.**
 
 ## What would show real progress next
 
-1. A new T5 plan that fits the memory budget, then T5 passing.
+1. An off-lab test at T5's scale, then T5 passing in its own run.
 2. The first distributed parts run together in a test through the real file
    service (R20), not only as separate pieces.
 3. Replication running between the three lab guests.
@@ -134,3 +136,4 @@ T11 proof, while the distributed work stays parked.
 | 12-16 20:05 | r40: every planned test held; Rocky restored | none | advised against an r41 that only repeats tests |
 | 12-16 20:32 | r40 record merged; T5 plan (645) in work | none | asked Paul about starting 6z4 and 7z4 |
 | 12-16 20:35 | 545 merged; 645 (T5 plan) and 745's review in the cloud | none | suggested starting 345 and the loaded c35 test |
+| 12-16 21:05 | c35 passed under load on rocky.lan (845 merged); 745 merged; T5 plan in second review; 345 in work | none | asked for an off-lab test at T5's scale before any T5 run |
