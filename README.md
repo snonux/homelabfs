@@ -42,8 +42,19 @@ follows once R20-R22 are reassessed.
   r36's lines have that shape, but its T11 is not re-correlated, so the
   mark stays; the zq3-r38 fill (2026-12-16) re-pins `correlate.py` and
   `p10-dryrun.py`.
-  T7 has never run (r36: guard budget; r37: the matrix stopped at T1),
-  T11's host side is unobserved and T5 is deferred, so zq3 is not complete.
+  T7 first ran in r38 and failed (R38-1, a harness defect), T11's host
+  side is unobserved and T5 is deferred, so zq3 is not complete.
+  [r38](docs/lab/results/20261216-zq3-r38/README.md) (2026-12-16) did not
+  move the mark either. The new candidate `8a8770b9…` (kernel `04b09fb2…`,
+  daemon `8c936d1e…`) reached READY and `usable`, and T1-T4 passed and
+  were released again (R37-1 did not recur; 0 `eagain-exit` lines). T7's
+  first real run failed: podman refused w1's IPC join (non-shareable IPC,
+  R38-1, harness) and w0 had a `sit0` link (R38-2). So T6 was unrun. T9
+  came out `inconsistent`: m1 timed out behind an ALL-scope recall that
+  stayed OPEN with acks=1, most likely missing the blocked m0's ACK
+  (R38-3, probably a product defect, not proven).
+  The open recall kept `Recall` true, so T10's RESTART was refused and
+  T10/T11 were unrun. T8 passed. Rocky was down 28 min 04 s.
   [r37](docs/lab/results/20261215-zq3-r37/README.md) (2026-12-15) did not
   move the mark: READY and `usable` passed in live mode, then T1
   `credentials` failed after 49 s with a guest `EAGAIN` on a
@@ -458,9 +469,10 @@ item 3); R20–R22 wait for the zq3 gate.
   **zq3-r35 fill refreshed 2026-12-15, reviewed GO-READY** ([refresh](docs/lab/results/20261214-zq3-r35-filled-plan/README.md#refresh-2026-12-15-dnf-80-kernel-split-rocky-reboot)): dnf #80 split the kernel (stock 741.35.1, kernel packages only) and Rocky was rebooted cleanly onto it under the standing approval, so the fill re-pins Rocky (PID 27, boot `fe834313…`, UEFI vars `d37b2504…`), the kernel plan, argv record, bootstrap plan, `session.sh`, four helpers (`FACTS_TOP` #80) and both stage tarballs from read-only facts of 05:32Z; the candidate `9d4d5af8…` is unchanged. All fill checks pass again and a fresh run-day comparison gives rc 0. For a run on 2026-12-15 (Phase 5 by 21:25 UTC) or later.
   **[zq3-r35](docs/lab/results/20261215-zq3-r35/README.md) ran on 2026-12-15 (05:59–06:11Z) and stopped in Phase 3, before `select` and `stop-rocky`: Phases 0–2, the 025 dispatch leg and the T8-form lock line passed, but the 025 pod preflight failed (podman exit 127; crun tried to exec `--read-only` because `pod_fixture.py` `run_args()` puts options after the `--rootfs` path; R35-1, harness defect, T7 would have failed the same way in the window).** No case ran; high-water mark unchanged (T1–T4); Rocky was never stopped (PID 27, boot `fe834313…`, stock 741.35.1, test kernel removed by U2); operator key copy removed; fusefs and fdescfs stay unloaded on f3 after Phase 1a. zq3 acceptance is not complete.
   **[zq3-r36](docs/lab/results/20261215-zq3-r36/README.md) ran on 2026-12-15 (08:14–09:08Z) on pin `2eb1b46d` with candidate `9d4d5af8…` and ran the whole planned matrix except T7.** T1–T4 passed and were released, and T2's release raised no `EAGAIN`, so R34-1 did not recur. T6 passed for the first time (`rc=0`, ten lock checks). T9 was classified `dropped-reply-effect-committed-and-visible` (expected). T10's RESTART returned FENCED (accepted; the first run to reach T10), with the view counts at 0. T11 observed the K04 refusal, and T8 passed with the exact `rc=10` refusal. T7 went unrun: `gbudget T7` said STOP then T9, 35 s late (R36-1). T5 stays deferred. R36-2 records that T9's m0 errnos (71, then EACCES) differ from the sheet's EHOSTDOWN wording. The new high-water mark is T1–T4, T6 and T8–T11 (corrected 2026-12-15 by w25 to T1–T4, T6 and T8–T10: T11 was vacuous, m1 was already blocked). Rocky was down 32 min 46 s and is back on stock 741.35.1 (PID 32615, boot `2b65781e…`, no relabel, test kernel removed). The window was restored, the operator key copy removed, and fusefs/fdescfs stay loaded on f3. zq3 acceptance is not complete.
+  **[zq3-r38](docs/lab/results/20261216-zq3-r38/README.md) ran on 2026-12-16 (07:56–08:44Z) on pin `dcbeb0c8` with the new candidate `8a8770b9…` and ran every block to its written end without the mark moving (T6, T10 and T11 unrun).** The new kernel `04b09fb2…` and daemon `8c936d1e…` passed their first install, qualification, boot (Enforcing, two mounts), READY and `usable`. T1–T4 passed and were released (R37-1 did not recur, and no `eagain-exit` line appeared in the whole guest boot). T7 ran for the first time and failed: w1's IPC join was refused (R38-1, harness) and `sit0` appeared in w0 (R38-2), so T6 was unrun. T9 was `inconsistent`: m1 got `ETIMEDOUT` behind an ALL-scope recall that stayed OPEN with acks=1, most likely missing the blocked m0's ACK (R38-3, probably a product defect, not proven). T10's RESTART was refused (Leases 2, Recall true), so T10 and T11 were unrun. T8 passed. The memory margins were Phase 5 +0.29 GB before the drain and +0.47 GB after it, and Phase 6 +0.42 GB. Rocky was down 28 min 04 s and is back on stock 741.35.1 (PID 71172, boot `d77841a9…`, no relabel, test kernel removed). The window was restored, the operator key copy removed, and fdescfs 32/fusefs 33 stay loaded on f3. The high-water mark stays T1–T4, T6, T8–T10. zq3 acceptance is not complete.
   **[zq3-r37](docs/lab/results/20261215-zq3-r37/README.md) ran on 2026-12-15 (11:17–11:45Z) on pin `fe4079d5` with candidate `9d4d5af8…` and stopped at T1.** Phases 0–9 passed (one drain, re-estimate +0.48 GB, Phase 6 bar +0.41 GB; READY about 32 s after the launch with `LiveFamilies` 92 and both signatures by the watcher; `usable` L = 2). T1 `credentials` then ended `dispatching-uncertain` after 49 s: the guest's `create-exclusive` of `group-tail` failed with `EAGAIN`. There was no fence, no guest block line and no host claim for the call, and it came about 0.1 s after an m0 RELEASE recall ended (R37-1, probably a guest-side product defect like R34-1). T2–T4, T7, T6 and T9–T11/T8 are unrun, and T5 stays deferred. The high-water mark was unchanged at the time (T1–T4, T6, T8–T11, w25 caveat on T11); w25's correction later dropped T11 (vacuous), so it is now T1–T4, T6, T8–T10. Rocky was down 7 min 53 s and is back on stock 741.35.1 (PID 52670, boot `d511a499…`, no relabel, test kernel removed). The window was restored, the operator key copy removed, and fdescfs 31/fusefs 32 stay loaded on f3. zq3 acceptance is not complete.
   **zq3-r37 fill (2026-12-15, reviewed GO-READY, run the same day; history)** ([filled plan](docs/lab/results/20261215-zq3-r37-filled-plan/README.md)): the zq3-r36 fill refreshed at pin commit `fe4079d5` (t25, xy4) with t25's T7-early order (T1–T4, **T7, T6**, T9, T10, T11, T8; gates `gbudget T7early` and `gbudget T6late`; T6 only after `t7_pass` exactly `True` or a T7 that never started); same candidate `9d4d5af8…`, no binary rebuilt; fresh volume; re-pinned for Rocky's restart by zq3-r36's Phase 12 (PID 32615, boot `2b65781e…`, new UEFI vars and argv record) and f3's modules fdescfs 30/fusefs 31; pod digest `4591e6a2…` now measured. To move the high-water mark it must run T7 to a result. For a run on 2026-12-15 (Phase 5 by 21:25 UTC) or later.
-  **zq3-r38 fill (2026-12-16, for review)** ([filled plan](docs/lab/results/20261216-zq3-r38-filled-plan/README.md)): the zq3-r37 fill refreshed on the new r38 candidate `8a8770b9…` (kernel `04b09fb2…` and daemon `8c936d1e…`, both never run on the lab, qualified in Phases 3, 4, 8 and 9 as in the r31 fill) at pin commit `dcbeb0c8` (unchanged in `tools/lab` up to `9d15811c`); the c35 gate is cleared. It adds u25's T9 errno expectation, w25's T11 guest-block capture and `--guest-blocks` flag, 035's "K04 (host-exchange, weaker)" T11 basis, z25's `eagain-exit` / `did not settle before` grep (every `eagain-exit` line a finding) and the R37-1 timing rule (no `stdout.log`; `wall_ns` is not the error time). It rebuilds `hfs-runtime-prep` and the signer at `43fbbcf5`, uses a fresh volume, re-pins Rocky (PID 52670, boot `d511a499…`, dnf #81 with podman 5.8.5-6) and f3's modules 31/32, and keeps the T7-early order T1–T4, T7, T6, T9, T10, T11, T8. Dry run 44 lines pass, all fill and repository checks pass, and a run-day comparison gives rc 0. The run waits for the fill's review.
+  **zq3-r38 fill (2026-12-16, reviewed GO-READY, run the same day; history)** ([filled plan](docs/lab/results/20261216-zq3-r38-filled-plan/README.md)): the zq3-r37 fill refreshed on the new r38 candidate `8a8770b9…` (kernel `04b09fb2…` and daemon `8c936d1e…`, both never run on the lab, qualified in Phases 3, 4, 8 and 9 as in the r31 fill) at pin commit `dcbeb0c8` (unchanged in `tools/lab` up to `9d15811c`); the c35 gate is cleared. It adds u25's T9 errno expectation, w25's T11 guest-block capture and `--guest-blocks` flag, 035's "K04 (host-exchange, weaker)" T11 basis, z25's `eagain-exit` / `did not settle before` grep (every `eagain-exit` line a finding) and the R37-1 timing rule (no `stdout.log`; `wall_ns` is not the error time). It rebuilds `hfs-runtime-prep` and the signer at `43fbbcf5`, uses a fresh volume, re-pins Rocky (PID 52670, boot `d511a499…`, dnf #81 with podman 5.8.5-6) and f3's modules 31/32, and keeps the T7-early order T1–T4, T7, T6, T9, T10, T11, T8. Dry run 44 lines pass, all fill and repository checks pass, and a run-day comparison gives rc 0. Reviewed GO-READY (Fable 5.2, medium) and run as zq3-r38 on 2026-12-16 (record above).
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
 - **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 
@@ -479,17 +491,18 @@ item 3); R20–R22 wait for the zq3 gate.
 - **R12 async-delivery spec addendum (yy4, 2026-12-12, spec only)**: the stream creator owns and sends each delivery obligation, verified durable copies may forward, replicas keep `replica-v3/` copies, a `NormalFrontier` frame is the receiver checkpoint (kept out of the owed set so delivery settles, and capped at 512 frames / 8 MiB per own-stream instance so origin frames keep the rest; review rounds 1–2), and gaps, duplicates and lag vectors are defined ([addendum](docs/spec/Replication-protocol.md#async-delivery-obligations-r12-addendum)); R13–R16 implement it.
 - **Joint node and replica-set admission spec (o05/EM18, nr3, spec only, 2026-12-13)**: [Takeover.md section](docs/spec/Takeover.md#joint-node-and-replica-set-admission-nr3) admits a fourth node into S with no serving rights and moves one replica per closure transition (no majority counting, no rebalancing, crash outcome per step); sims M01/F05 defined in Simulation.md; record and policy formats landed in EM20, the model in EM19 and the unwired controller with the sims in EM21.
 - **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3). Implemented so far: the two 3.1 kinds `LifetimeReport`/`LifetimeSeal` (9z4/R02b), and the read-only stream inspection, torn-tail classification, sealed torn-evidence release and `HFSNEXA` exclusion-attestation codec (4z4/R18). The restart runtime (`EXCLUDING`…`SERVING`) is not implemented.
-- **zq3 matrix completion**: since zq3-r36 (candidate `9d4d5af8…`) T7,
-  T11's host side and T5 are missing. T7 has never run: r36 yielded it to
-  T9 on the guard budget (R36-1). T5 needs re-planning. Every other step
-  ran in r36: T1-T4, T6 and T8 passed; T9 was classified as expected; T10
-  FENCED; T11 ran but was vacuous, because the FENCED RESTART had already
-  blocked m1, so its `EACCES` were local (w25). A FENCED T10 may block m1
-  this way every time, so T11 may need a redesign to observe the host
-  side. R33-1's cause is still unconfirmed, and R34-1 did not recur in
-  r36. r37 stopped at T1 on a guest `EAGAIN` with no host claim (R37-1),
-  the same class as R34-1: the guest's silent `-EAGAIN` exits are now the main blocker before T7 can run (task z25).
-- **z25 (2026-12-15), guest patches, in the r38 candidate (unbooted)**: every silent
+- **zq3 matrix completion**: the high-water mark is T1-T4, T6, T8-T10
+  (r36); T7, T11's host side and T5 are missing. T5 needs re-planning.
+  r36 (candidate `9d4d5af8…`) ran every other step: T9 as expected, T10
+  FENCED, T11 vacuous (the FENCED RESTART had already blocked m1, w25), so
+  T11 may need a redesign. r37 stopped at T1 on R37-1 (a guest `EAGAIN`);
+  r38 on the new candidate `8a8770b9…` showed no `eagain-exit` line and
+  R37-1 did not recur. **The blockers now are r38's:** T7 ran for the
+  first time and failed on its pod harness (R38-1 IPC join, R38-2 `sit0`;
+  task v35), and T9 came out `inconsistent` with T10's RESTART refused,
+  behind an ALL-scope recall left OPEN (R38-3, probably a product defect,
+  not proven; task w35). The next run (r39) waits for both.
+- **z25 (2026-12-15), guest patches, in the r38 candidate (first booted in zq3-r38)**: every silent
   guest `-EAGAIN` exit now logs a rate-limited `eagain-exit` line (PM-1),
   and two defects of that class are fixed (a recall landing mid-syscall
   failed the request's view stamp or a new inode's registration with
@@ -497,7 +510,8 @@ item 3); R20–R22 wait for the zq3 gate.
   still unproven ([note](docs/lab/R34-1-release-eagain.md#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)).
   The r38 candidate below carries them; the next zq3 run needs a
   re-pinned, reviewed fill whose block grep includes `eagain-exit`
-  (the zq3-r38 fill of 2026-12-16 does this; it waits for its review).
+  (the zq3-r38 fill of 2026-12-16 did this and ran as zq3-r38: no
+  `eagain-exit` line appeared).
 - **r35 (2026-12-16, docs only)**: R37-1 is very likely, not proven, z25's
   rank 2 (the view stamp during a recall, fixed): the errno reportedly came
   about 0.07 to 0.24 s after recall `7503bb72` started, not 0.1 s after it
@@ -505,8 +519,8 @@ item 3); R20–R22 wait for the zq3 gate.
   recycles claims, so rank 3 does not fit
   ([note](docs/lab/R34-1-release-eagain.md#observer-analysis-2026-12-16-task-r35),
   [r37 correction](docs/lab/results/20261215-zq3-r37/README.md)).
-- **r38 candidate `8a8770b9…` (task 735, 2026-12-15, build and offline
-  admission only, nothing booted)** ([evidence](tools/integration/artifacts/evidence/xz3-20261215-r38/README.md)).
+- **r38 candidate `8a8770b9…` (task 735, 2026-12-15, built and admitted
+  offline; first booted in zq3-r38 on 2026-12-16)** ([evidence](tools/integration/artifacts/evidence/xz3-20261215-r38/README.md)).
   It is built from `43fbbcf5`. The guest kernel was rebuilt with a25's
   pod config and z25's `eagain-exit` line (build ID `04b09fb2…`, two
   builds identical). The daemon `8c936d1e…` was rebuilt (e25, plus the
