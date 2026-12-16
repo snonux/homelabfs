@@ -1285,6 +1285,16 @@ T9's latest start (+ 2310) lies before `T6late`'s (+ 2840), neither STOP
 can now name T9 (the chain is kept, so the sheet's T9 branch stays
 handled). No worst case, gap or reserve changed.
 
+**D1 and the T6 line cap at 145's gates** (restates 045's "D1 at the
+new numbers", whose sums used + 1474 and + 1779). A hung T7 line cut at
+the sheet's 750 s cap, started at `T7early`'s latest start, still leaves
+`T6late` its GO after the 71 s gap: 2004 + 750 + 71 = **2825 ≤ 2840**,
+the same 15 s margin, now against T6 instead of T9. A hung T6 line cut
+at its 460 s cap (never more), started at `T6late`'s latest start, ends
+at 2840 + 460 = **3300**, the reserve's start; no gate follows T6 there,
+so the cap still equals the charge. T9 needs no margin from either line:
+its own gate (+ 2310) decides after them. Both caps stay as 045 set them.
+
 **Drop order with worst cases** (a `T7early` line at + g, then a
 worst-case T7 and T6 with the 71 s gap; `Priority145` in
 `tools/lab/test_guard_budget.py`): g ≤ 943 keeps T7, T6 and T9; 943 < g
