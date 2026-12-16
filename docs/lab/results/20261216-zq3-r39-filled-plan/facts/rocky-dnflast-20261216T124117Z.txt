@@ -1,0 +1,30 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Transaction ID : 81
+Begin time     : Wed 16 Dec 2026 12:55:05 AM EET
+Packages Altered:
+    Upgrade  dbus-1:1.12.20-10.el9_9.1.x86_64        @baseos
+    Upgraded dbus-1:1.12.20-10.el9.x86_64            @@System
+    Upgrade  dbus-common-1:1.12.20-10.el9_9.1.noarch @baseos
+    Upgraded dbus-common-1:1.12.20-10.el9.noarch     @@System
+    Upgrade  dbus-libs-1:1.12.20-10.el9_9.1.x86_64   @baseos
+    Upgraded dbus-libs-1:1.12.20-10.el9.x86_64       @@System
+    Upgrade  gnupg2-2.3.3-6.el9_9.x86_64             @baseos
+    Upgraded gnupg2-2.3.3-5.el9_7.x86_64             @@System
+    Upgrade  python3-urllib3-1.26.5-11.el9_9.noarch  @baseos
+    Upgraded python3-urllib3-1.26.5-8.el9_8.2.noarch @@System
+    Upgrade  unbound-libs-1.26.3-1.el9_9.x86_64      @baseos
+    Upgraded unbound-libs-1.26.1-1.el9_9.x86_64      @@System
+    Upgrade  podman-6:5.8.5-6.el9_9.x86_64           @appstream
+    Upgraded podman-6:5.8.5-5.el9_9.x86_64           @@System
+    Upgrade  podman-docker-6:5.8.5-6.el9_9.noarch    @appstream
+    Upgraded podman-docker-6:5.8.5-5.el9_9.noarch    @@System
+== needs-restarting
+No core libraries or services have been updated since boot-up.
+Reboot should not be necessary.
+rc=0
+== systemd
+running
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+  0 d77841a956f9498b86c118524ef3ffc6 Wed 2026-12-16 10:43:16 EET Wed 2026-12-16 14:41:25 EET

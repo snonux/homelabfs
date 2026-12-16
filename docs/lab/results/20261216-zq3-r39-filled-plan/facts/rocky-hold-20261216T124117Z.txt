@@ -1,0 +1,36 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+ab71de6c4a6a9c5b5ea7bc96a84e5d6488938d19c9fb25fc488362857e774d92  /usr/local/sbin/unattended-upgrade-rocky
+-rwxr-xr-x. 1 root root 18510 Dec 16 10:48 /usr/local/sbin/unattended-upgrade-rocky
+== hold lines
+35:# The Pi kernel version of the last reboot done for a kernel mismatch.
+36:KERNEL_REBOOT_STAMP=$STAMP_DIR/last-kernel-reboot
+37:# Day of the last "kernel still not running after its reboot" warning.
+38:KERNEL_WARN_STAMP=$STAMP_DIR/last-kernel-warning
+45:BOOT_ID_FILE=${UNATTENDED_UPGRADE_TEST_BOOT_ID:-/proc/sys/kernel/random/boot_id}
+47:# The pi2/pi3 SIG AltArch kernel. needs-restarting only knows the stock
+48:# kernel names (kernel, kernel-rt), so a Pi kernel update is detected by
+51:readonly PI_KERNEL_PKG=raspberrypi2-kernel4
+165:# Kernel boot time in epoch seconds (btime in /proc/stat). The kernel
+168:kernel_boot_epoch() {
+177:# 0 on the Raspberry Pis (the Pi kernel package is installed). They have no
+235:# Classify the Pi kernel into PK_STATE (with PK_NEWEST, PK_RUNNING):
+237:#   current  the kernel installed last is running
+238:#   pending  another kernel was installed last: a reboot is due
+243:#            warns (warn_kernel_mismatch).
+244:# Assumption: the Pi firmware boots the kernel image the latest package
+246:# firmware boots /boot/kernel8.img, which each kernel package's posttrans
+248:pi_kernel_classify() {
+269:warn_kernel_mismatch() {
+279:# against the kernel boot time. needs-restarting takes the boot time from
+294:	cc_boot=$(kernel_boot_epoch)
+323:# pi_kernel_classify). 0 = reboot (reason in REBOOT_REASON, a kernel target
+390:# Stamp the day (and the target kernel of a kernel reboot, so a mismatch
+407:# The stuck-kernel warning comes before the gates so that it shows even
+412:	pi_kernel_classify
+413:	[ "$PK_STATE" != stuck ] || warn_kernel_mismatch
+469:# runs on standalone rocky pin the stock kernel, podman and crun, so a
+470:# nightly update of one of them invalidates a prepared run (a kernel also
+476:	hold="--exclude=kernel*,podman*,crun*"
+477:	log "HomelabFS hold: not updating kernel*, podman*, crun* (temporary)"
