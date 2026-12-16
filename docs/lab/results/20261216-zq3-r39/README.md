@@ -20,7 +20,9 @@ host-exchange basis. No correlator record is acceptance.
 
 ## High-water mark and stop classification
 
-- **High-water mark.** The best single run stays r36: T1-T4, T6, T8-T10.
+- **High-water mark.** The mark did not move: it stays r36's T1-T4, T6,
+  T8-T10. The mark is per run (docs/Direction.md); the union of tests
+  across runs below is not a mark.
   **This run is the first to count T11**, as "K04 (host-exchange,
   weaker)". In one run r39 reached **T1-T4, T8, T9, T10 and T11
   (weaker)**, but not T6, which was unrun because T7 failed. Across runs
@@ -257,7 +259,7 @@ joined; the clock pair agreed within 0.05 s.
 
 ## Findings
 
-### R39-1: T7's audit evidence went over the fixture's 256 KiB bound because of the run's own constant SSH logins (harness defect)
+### R39-1: T7's audit evidence went over the fixture's 256 KiB bound, probably because of the run's own constant SSH logins (inferred, not proven; harness defect)
 
 Facts:
 
@@ -408,6 +410,8 @@ Swap on f3 stayed at 0 throughout.
 - **D-3:** after T10 I also ran `jf $E/t10-restart.json outcome`, which
   the sheet runs only for `EFFECT_UNREPORTABLE`. It was a local,
   read-only line and gave a KeyError; it had no effect.
+- **D-4:** not used in this run (r38's D-4, the T9 re-read through
+  `tee`, is a carried rule above, not an r39 deviation).
 - **D-5: post-run read-only lines outside the sheet.** After the restore,
   six read-only lines ran: five `rocky` lines collected R39-1's evidence: the audit
   directory listing and config, plus `awk` counts over

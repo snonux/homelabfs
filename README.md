@@ -19,8 +19,8 @@ Last updated 2026-12-16.
 released, T9 reached its expected classification (R38-3 did not recur),
 T10 FENCED, T11 counted for the first time as "K04 (host-exchange,
 weaker)", T8 passed; T7 failed only on oversized audit evidence (R39-1,
-harness: the run's own SSH logins push the audit delta over the fixture's
-256 KiB bound), so T6 was unrun; 0 `eagain-exit` lines; T5 deferred, zq3
+harness: the audit delta, probably the run's own SSH logins (inferred,
+not proven), went over the fixture's 256 KiB bound), so T6 was unrun; 0 `eagain-exit` lines; T5 deferred, zq3
 not complete; Rocky restored on stock 741.35.1 after 30 min 57 s.
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
@@ -31,13 +31,14 @@ off-by-default configuration instead of waiting for all of T1-T11; W1 `zz4`
 follows once R20-R22 are reassessed.
 
 **Milestones:**
-- zq3 high-water mark: **T1-T4, T6, T8, T9 and T10** since
-  [r36](docs/lab/results/20261215-zq3-r36/README.md) (2026-12-15), plus
-  **T11 as "K04 (host-exchange, weaker)"** since
-  [r39](docs/lab/results/20261216-zq3-r39/README.md) (2026-12-16), the
-  first counted T11. r39 reached T1-T4 and T8-T11 (weaker) in one run but
-  not T6 (unrun after T7 failed on R39-1, a harness defect), so the best
-  single run is still r36.
+- zq3 high-water mark: **T1-T4, T6, T8-T10**
+  ([r36](docs/lab/results/20261215-zq3-r36/README.md), 2026-12-15),
+  **unchanged by r39**: the mark is per run (docs/Direction.md), and a
+  union of tests across runs is not a mark. Separately,
+  [r39](docs/lab/results/20261216-zq3-r39/README.md) (2026-12-16) counted
+  T11 for the first time, as "K04 (host-exchange, weaker)"; it reached
+  T1-T4 and T8-T11 (weaker) in one run but not T6 (unrun after T7 failed
+  on R39-1, a harness defect).
   T1-T4 passed and were released. T6 passed (first time). T9 reached its
   expected classification, T10 FENCED as accepted, and T8 showed the
   guest-side K04 refusal. **T11 ran but was vacuous** (w25, 2026-12-15,
@@ -77,9 +78,10 @@ follows once R20-R22 are reassessed.
   is now fenced and its leases revoked. If r38's two leases were
   observation leases, the recall now completes without m0; a PAGE or
   OBJECT lease (for example a T7 w0 mmap) would still block it
-  ([note](docs/lab/R38-3-recall-blocked-domain.md)). The next fill needs a
-  daemon rebuild (the r39 candidate `9cd7f951…` below) and a 70 s wait
-  before T9's re-read.
+  ([note](docs/lab/R38-3-recall-blocked-domain.md)). The r39 candidate
+  `9cd7f951…` (below) carries it, and zq3-r39 used the 70 s wait before
+  T9's re-read; the fence did not fire there, so it is still unexercised
+  on the lab.
   [r37](docs/lab/results/20261215-zq3-r37/README.md) (2026-12-15) did not
   move the mark: READY and `usable` passed in live mode, then T1
   `credentials` failed after 49 s with a guest `EAGAIN` on a
@@ -530,20 +532,23 @@ item 3); R20–R22 wait for the zq3 gate.
 - **Joint node and replica-set admission spec (o05/EM18, nr3, spec only, 2026-12-13)**: [Takeover.md section](docs/spec/Takeover.md#joint-node-and-replica-set-admission-nr3) admits a fourth node into S with no serving rights and moves one replica per closure transition (no majority counting, no rebalancing, crash outcome per step); sims M01/F05 defined in Simulation.md; record and policy formats landed in EM20, the model in EM19 and the unwired controller with the sims in EM21.
 - **Restart and readiness spec (task 3z4, R17, spec only, 2026-12-12)**: [Takeover.md addendum](docs/spec/Takeover.md#all-origin-restart-and-readiness-addendum-r17) decides 7r3 scope, readiness mapping, authority discovery, origin torn tails and ledger seals (revised after reviews 1–3). Implemented so far: the two 3.1 kinds `LifetimeReport`/`LifetimeSeal` (9z4/R02b), and the read-only stream inspection, torn-tail classification, sealed torn-evidence release and `HFSNEXA` exclusion-attestation codec (4z4/R18). The restart runtime (`EXCLUDING`…`SERVING`) is not implemented.
 - **zq3 matrix completion**: the high-water mark is T1-T4, T6, T8-T10
-  (r36); T7, T11's host side and T5 are missing. T5 needs re-planning.
+  (r36), unchanged by r39. T7 has never passed, T11 has only its weaker
+  host-exchange form (r39) and T5 is missing; T5 needs re-planning.
   r36 (candidate `9d4d5af8…`) ran every other step: T9 as expected, T10
-  FENCED, T11 vacuous (the FENCED RESTART had already blocked m1, w25), so
-  T11's redesigned host-exchange basis (task 035) has not run yet. r37 stopped at T1 on R37-1 (a guest `EAGAIN`);
+  FENCED, T11 vacuous (the FENCED RESTART had already blocked m1, w25);
+  r39 then counted T11 on task 035's host-exchange basis. r37 stopped at T1 on R37-1 (a guest `EAGAIN`);
   r38 on the new candidate `8a8770b9…` showed no `eagain-exit` line and
   R37-1 did not recur. **The blockers now are r38's:** T7 ran for the
   first time and failed on its pod harness (R38-1 IPC join, R38-2 `sit0`;
   task v35), and T9 came out `inconsistent` with T10's RESTART refused,
   behind an ALL-scope recall left OPEN (R38-3, probably a product defect,
-  not proven; task w35). r39 (2026-12-16) confirmed both fixed in the lab:
-  T7's containers started and joined, and T9/T10 came out as expected.
+  not proven; task w35). In r39 (2026-12-16) v35's fixes held (T7's
+  containers started, w1 joined, `sit0` was accepted). R38-3 did not
+  recur under the new T9 precondition (pre-ARM `Leases` 0), but w35's
+  fence never fired (`Fenced` null), so w35 is not exercised.
   **The blocker now is R39-1:** T7's fixture bounds the raw audit delta
-  at 256 KiB, and the run's own SSH logins exceed it in any T7 over
-  about 110 s ([r39](docs/lab/results/20261216-zq3-r39/README.md#findings)).
+  at 256 KiB, and the audit traffic, probably the run's own SSH logins
+  (inferred, not proven), exceeds it in any T7 over about 110 s ([r39](docs/lab/results/20261216-zq3-r39/README.md#findings)).
 - **x35 (2026-12-16), lease kinds in OBSERVE (R38-3)**: the view
   controller's ledger evidence keeps `Leases` and adds a token-free lease
   summary: counts by access kind (`LeaseKinds`) and at most 8 rows of
@@ -580,8 +585,8 @@ item 3); R20–R22 wait for the zq3 gate.
   `check_candidate.py` controls passed, and the eight short guest suites
   passed, as did `controlled_received --scenario both` (33 of 33
   scenarios, rc 0, 2,876 s). The retained9p and window pins now admit
-  it, and `8a8770b9…` is superseded. The next zq3 fill (zq3-r39)
-  qualifies the daemon on f3.
+  it, and `8a8770b9…` is superseded. zq3-r39 (2026-12-16) qualified the
+  daemon on f3 (Phase 4 step 1a) and ran it.
 - **r38 candidate `8a8770b9…` (task 735, 2026-12-15, built and admitted
   offline; first booted in zq3-r38 on 2026-12-16)** ([evidence](tools/integration/artifacts/evidence/xz3-20261215-r38/README.md)).
   It is built from `43fbbcf5`. The guest kernel was rebuilt with a25's
