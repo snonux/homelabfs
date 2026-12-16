@@ -35,7 +35,9 @@ a finding against vj4, and the next fill adds no exemption (review round
   showed `Leases` 0, `Reservations` 0, `Tickets` 0 and `Recall` false.
   So whatever conflicted was created after the baseline, inside T4's
   request.
-- T4 was dispatched at 19:48:31Z (the wrapper's resolution is one second).
+- T4 was dispatched at 19:48:31Z: the RUN-LOG entry that starts the
+  `bg-t4-next.sh` `nohup` line is stamped `19:48:31Z .. 19:48:31Z` (one
+  second resolution).
   `next` took 56.53 s. The guest's admission took 7.48 s (`identity-checked`
   to `admitted`), and its last two stages were m1's root: `open-root[1]`
   at +5.26 s, `stat-root[1]` at +6.95 s and `root-admitted[1]` at +7.48 s.
@@ -99,9 +101,11 @@ recall requested by m0 with scope ALL (`recallBarrier` always starts the
 all-domain recall), no guest line, and the same timing. `self_admissions`
 staying at 29 through T4 fits both: with vj4 working, the MKDIR was not
 admitted by the exemption because a peer lease was there; with vj4
-broken, it was not admitted because the exemption failed. The other 31
-self-admissions of the run show vj4 working at other moments of the same
-daemon, which makes a regression less likely but does not rule out a
+broken, it was not admitted because the exemption failed. The run's 45
+self-admissions (whole run: OBSERVE sequence 23, `t10-post-quiesce.json`,
+as summarized in `recalls-p11.txt`; 29 of them before T4 and 31 by T4's
+post-release OBSERVE, sequence 19) show vj4 working at other moments of
+the same daemon, which makes a regression less likely but does not rule out a
 failure on this path (for example a Scope mismatch only after admission).
 
 The guest side shows why an m1 lease can still be active.
@@ -113,7 +117,8 @@ lease (`hfs_mmap_observe_lease`, patch
 VIEW_RELEASE on the mount's cleanup workqueue. The syscall returns before
 the host has seen the release. This is the same window vj4's comment
 describes for the requester's own leases. There it shows up as
-`self_admissions` (31 in this run, so own releases often lose that race).
+`self_admissions` (45 in the whole run, so own releases often lose that
+race).
 For a peer lease there is no exemption, so if m1's release was still
 queued 1.3 to 3.0 s after its `fstat` returned, m0's MKDIR met it and
 started the all-domain recall. The same queued-release window applies to
@@ -167,9 +172,10 @@ prove one. r39 had no CALL_CONFLICT recall.
   lease's session and kind (and whether it is Targeted), or
   "reservation". It would tell a peer conflict (m1's session) from a vj4
   self-exemption failure (m0's own session) from OBSERVE alone. Only once
-  it exists could a rule exempt the peer case. It changes daemon bytes, so it would need a
-  candidate rebuild. Following `docs/Direction.md` (making one zq3 run
-  finish comes first), it is recorded here, not started.
+  it exists could a rule exempt the peer case. It changes daemon bytes, so
+  it would need a candidate rebuild. Following `docs/Direction.md`
+  (making one zq3 run finish comes first), it is recorded here, not
+  started.
 - **Not a regression of r40's daemon:** `conflicts()` and `exemptSelf`
   are unchanged since vj4. A host-side wait for a queued peer release
   instead of a recall would be a design change. Nothing here calls for

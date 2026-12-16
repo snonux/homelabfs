@@ -302,14 +302,14 @@ T1, 0.9999 after T4 and 1.0000 joined; the clock pair agreed within
 
 ## Findings
 
-### R40-1: one CALL_CONFLICT recall in T4 with no qualifying peer re-check line (observation by the sheet's vj4 rule; no effect)
+### R40-1: one CALL_CONFLICT recall in T4 with no qualifying peer re-check line (observation by the sheet's vj4 rule; no effect on any case; a vj4 self-exemption failure is not excluded, see the [R40-1 note](../../R40-1-call-conflict-in-T4.md))
 
 Facts:
 
 - `recalls-p11.txt` lists one `CALL_CONFLICT/MKDIR` recall, ALL scope,
   requesting domain m0 (`8bb5c73c…`), started 19:48:41.54Z, COMPLETED
   after 6.27 s with acks 10 and `max_blocked_us` 0.
-- It fell inside T4's `next` (dispatched about 19:48:28Z, 56.53 s). T4
+- It fell inside T4's `next` (dispatched at 19:48:31Z by the RUN-LOG entry of the `bg-t4-next.sh` `nohup` line, one second resolution; 56.53 s). T4
   passed and was released.
 - Mapped to guest uptime with T3's release clock sample (guest boot at
   about 19:30:56.28Z), the window from the start to 1 s after the end is
@@ -333,7 +333,9 @@ field naming the conflicting lease, which is deferred. The sheet's rule
 stays unchanged and R40-1 stays a finding.
 
 Classification: an observation recorded by rule. It is not a product or
-harness defect as far as this run shows.
+harness defect as far as this run shows, but a vj4 self-exemption failure
+is not excluded; see docs/lab/R40-1-call-conflict-in-T4.md
+([note](../../R40-1-call-conflict-in-T4.md)). R40-1 stays an open finding.
 
 ### Every eagain-exit line
 
