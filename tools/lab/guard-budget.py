@@ -32,12 +32,15 @@ their slot, T7 yields (STOP with "then": "T9") and T9 gets its own gate.
 T7run charges T7 alone, for a line inside an already started T7.
 
 T7-early order (t25, R36-1; the fill picks it): T7 runs right after T4 and
-T6 after T7. T7early charges exactly what T7 does (T7, the gap, T9); its
-STOP names T6late if that gate is GO, else T9, else Phase 11. T6late
-charges T6 with the gap and T9, so a T6 moved behind T7 yields to T9 as T7
-does. No step's own worst case changes: zq3-r36's real times (T9 with T10
-in 92 s of 990) are one healthy run, and the guard's guarantee rests on
-the bounded worst cases, so they are kept.
+T6 after T7. Priority (145, the default of 2026-12-16): a complete T7 and
+T6 come before repeating T9-T11, so these two gates no longer charge T9.
+T7early charges T7, the gap and T6late: T7 starts only if a worst-case T7
+still leaves T6 its own GO. Its STOP names T6late if that gate is GO, else
+T9, else Phase 11. T6late charges T6 alone (nothing has to follow it), as
+the table order's T6 does; T9 then gets its own gate, which drops T9-T11
+on a slow run. No step's own worst case changes: zq3-r36's real times (T9
+with T10 in 92 s of 990) are one healthy run, and the guard's guarantee
+rests on the bounded worst cases, so they are kept.
 Read-only: the journal is only read; nothing is written or sent.
 """
 import datetime
@@ -59,15 +62,16 @@ STEP_SECONDS = {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066, "T4": 1101,
                 "T6": 460, "T7": 765, "T7run": 765, "T9": 990, "T10": 390, "T8": 540,
                 "T7early": 765, "T6late": 460}
 # The largest measured gap between two steps (zq3-r34, T1 end to T2 start;
-# zq3-r36's were 5-15 s), charged between a worst-case T7 (or T6late) and
-# T9's own gbudget line (review round 1).
+# zq3-r36's were 5-15 s), charged between a worst-case T7 and the next
+# gate's line: T9's (review round 1) or, for T7early, T6late's (145).
 T7_T9_GAP_SECONDS = 71
 # Extra seconds charged with a step beyond its CHARGED steps.
-EXTRA_SECONDS = {"T7": T7_T9_GAP_SECONDS, "T7early": T7_T9_GAP_SECONDS,
-                 "T6late": T7_T9_GAP_SECONDS}
+# T7early charges the same gap before T6late's line (145).
+EXTRA_SECONDS = {"T7": T7_T9_GAP_SECONDS, "T7early": T7_T9_GAP_SECONDS}
 # Steps charged together with the named step (in this order, the step first).
+# 145: T7early charges T6late, not T9; T6late charges itself alone.
 CHARGED = dict({step: (step,) for step in STEP_SECONDS}, T7=("T7", "T9"),
-               T7early=("T7early", "T9"), T6late=("T6late", "T9"))
+               T7early=("T7early", "T6late"))
 # Where the matrix continues after a STOP of the step: the first step along
 # this chain whose own gate says GO at the same moment; otherwise Phase 11
 # (guard-SIGTERM branch). The chain has no cycle.
