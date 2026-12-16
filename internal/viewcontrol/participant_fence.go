@@ -58,7 +58,10 @@ import (
 // The caller of a poll or an ACK is never fenced by its own request, and a
 // fence that would leave the recall without participants requires every one
 // of them to be silent for the bound (fenceGuard). A participant missing its
-// STOPPED, or with an undrained entry, is never fenced.
+// STOPPED, or with an undrained entry, is never fenced, with one exception:
+// a participant silent in RECALL whose only leases are observation leases
+// is fenced without its STOPPED, and those leases are revoked with it
+// (unstopped_fence.go, task w35, zq3-r38 R38-3).
 //
 // Durability. The fence is one protected ledger write (Fenced, the ledger
 // schema LedgerSchemaFenced, the dropped event/ACKs/manifest and, when no
@@ -103,6 +106,10 @@ type fencedSession struct {
 	Sequence      uint64
 	Fence         uint64
 	Retired       *retiredFence `json:",omitempty"`
+	// Revoked lists the observation leases an unstopped fence deactivated
+	// (unstopped_fence.go, task w35), sorted. A 0a4 fence revokes none,
+	// and omitempty keeps its row byte-identical.
+	Revoked []string `json:",omitempty"`
 }
 
 // phaseClock remembers when the current recall phase was first seen by
@@ -312,12 +319,23 @@ func (c *Controller) sessionDrained(ctx context.Context, r *recallState, session
 // returned: its request is a sign of life.
 func (c *Controller) stalledParticipants(ctx context.Context, except string) []string {
 	r := c.state.Recall
-	if r == nil || phaseACKs[r.Phase] == nil {
+	if r == nil || (phaseACKs[r.Phase] == nil && r.Phase != unstoppedFencePhase) {
 		return nil
 	}
 	var stalled []string
 	for session := range r.Events {
-		if session != except && c.silentFor(session) && c.fenceable(ctx, session) {
+		if session == except {
+			continue
+		}
+		// In RECALL only an observer that never stopped can be fenced
+		// (unstopped_fence.go, task w35); later phases need the STOPPED.
+		if r.Phase == unstoppedFencePhase {
+			if c.observerSilentFor(session) && c.unstoppedFenceable(r, session) {
+				stalled = append(stalled, session)
+			}
+			continue
+		}
+		if c.silentFor(session) && c.fenceable(ctx, session) {
 			stalled = append(stalled, session)
 		}
 	}
@@ -384,17 +402,21 @@ func (c *Controller) fenceStalled(ctx context.Context, except string) (bool, err
 // dropParticipant records session's fence and removes it from recall r:
 // its event, learned ACKs and manifest. The ledger moves to
 // LedgerSchemaFenced, which a binary before 0a4 refuses (it would serve the
-// session again). Its leases are already inactive (fenceable), and its
-// drained FROZEN reservations are closed with the recall's others by
-// finishRecall. Its AckArchive rows stay: they prove its STOPPED
-// (ArchivedStopped), and the session is refused anyway. An operator
+// session again). A 0a4 fence finds the session's leases already inactive
+// (fenceable). An unstopped fence (unstopped_fence.go) finds its
+// observation leases still active, and revokeLeases deactivates them here,
+// in the same write as the fence row. The session's drained FROZEN
+// reservations are closed with the recall's others by finishRecall. A 0a4
+// fence's AckArchive rows stay: they prove its STOPPED (ArchivedStopped). An
+// unstopped fence has no archived STOPPED; validUnstopped checks it instead.
+// The session is refused either way. An operator
 // retirement (fenced_retirement.go) releases them and its other rows later.
 func (c *Controller) dropParticipant(r *recallState, session string) {
 	sequence, _ := eventSequence(r, session)
 	if c.state.Fenced == nil {
 		c.state.Fenced = map[string]fencedSession{}
 	}
-	c.state.Fenced[session] = fencedSession{Recall: r.ID, Phase: r.Phase, Sequence: sequence, Fence: c.fence(session)}
+	c.state.Fenced[session] = fencedSession{Recall: r.ID, Phase: r.Phase, Sequence: sequence, Fence: c.fence(session), Revoked: c.revokeLeases(session)}
 	c.state.Schema = LedgerSchemaFenced
 	delete(r.Events, session)
 	delete(r.Manifests, session)
@@ -430,7 +452,7 @@ func (s ledger) validFenced() bool {
 		if !ok || DomainFence(s.Fences, session) != f.Fence {
 			return false
 		}
-		if f.Retired == nil && !ArchivedStopped(s.AckArchive, d.Domain.Scope, f.Recall) {
+		if f.Retired == nil && !ArchivedStopped(s.AckArchive, d.Domain.Scope, f.Recall) && !s.validUnstopped(session, f) {
 			return false
 		}
 		if f.Retired != nil && s.holdsSessionRows(d.Domain.Scope) {

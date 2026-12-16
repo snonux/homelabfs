@@ -42,6 +42,9 @@ type factsFence struct {
 	Sequence      uint64
 	Fence         uint64
 	Retired       *struct{ Signature []byte }
+	// Revoked lists the observation leases an unstopped fence deactivated
+	// (viewcontrol unstopped_fence.go, task w35).
+	Revoked []string
 }
 
 // factsLease is one ledger lease revision. Targeted (viewcontrol
@@ -607,13 +610,40 @@ func (l factsLedger) validFenced(raw json.RawMessage, a retirementAuthority) boo
 		if !ok || f.Recall == "" || viewcontrol.DomainFence(l.Fences, session) != f.Fence {
 			return false
 		}
-		if f.Retired == nil && !viewcontrol.ArchivedStopped(l.AckArchive, d.Domain.Scope, f.Recall) {
+		if f.Retired == nil && !viewcontrol.ArchivedStopped(l.AckArchive, d.Domain.Scope, f.Recall) && !l.validUnstopped(session, f) {
 			return false
 		}
 		if f.Retired != nil && !validRetired(raw, session, f, d.Domain.Scope, a) {
 			return false
 		}
 		if l.Recall != nil && len(l.Recall.Events[session]) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// validUnstopped accepts an unretired fence without an archived STOPPED
+// (viewcontrol unstopped_fence.go, task w35, zq3-r38 R38-3): the controller
+// fences a participant silent in RECALL only when all it held were
+// observation leases, which it revokes in the same write. The Facts check
+// that independently: the fence was made in RECALL, the session has no
+// open reservation, and every revoked lease still in the ledger is an
+// inactive observation lease (Targeted DOMAIN READ) of that session. A
+// fenced session's every later request is refused (refuseFenced), so
+// nothing is certified for it again.
+func (l factsLedger) validUnstopped(session string, f factsFence) bool {
+	if f.Phase != "RECALL" {
+		return false
+	}
+	for _, r := range l.Reservations {
+		if r.Status != "CLOSED" && r.Reservation.Scope.Session == session {
+			return false
+		}
+	}
+	for _, id := range f.Revoked {
+		lease, ok := l.Leases[id]
+		if ok && (lease.Active || lease.Lease.Scope.Session != session || !viewcontrol.ObservationLease(lease.Lease, lease.Targeted)) {
 			return false
 		}
 	}

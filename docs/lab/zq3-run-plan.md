@@ -1997,6 +1997,41 @@ failure OBSERVE, without a quiesce. Run rule when the counts are not 0:
    blocked session, instead of retaining them? That would be a guest
    kernel change and a candidate rebuild.
 
+**R38-3 (task w35, 2026-12-16): a silent observer is fenced out of a
+recall.** In zq3-r38 m0 held two leases (kinds not recorded) when T9
+blocked it.
+m1's re-read then started an ALL-scope `EXPECTED_TARGET` recall that waited
+for m0's STOPPED for good, m1 timed out (errno 110) and `Recall` stayed
+true. It is not a regression of the r38 daemon (`internal/viewcontrol` is
+unchanged since the r35 candidate); in r36 m0 held no lease when it
+blocked. The daemon now fences a participant that is silent in RECALL for
+60 s (`StalledParticipantBound`) when all it holds are observation leases,
+and revokes those leases in the same write, so a guest that was only
+paused is refused on every later request. If r38's two leases were
+observation leases, the recall now completes; a PAGE or OBJECT lease (for
+example a w0 mmap) would still block it, as any other lease kind does. Cause, fix and limits:
+[R38-3 note](R38-3-recall-blocked-domain.md). This changes one sentence
+above: a host path now removes a blocked guest's **observation** lease,
+but only as part of fencing it out of a peer's recall. For the next fill,
+which needs a daemon rebuild:
+
+- T9's re-read must start at least 70 s after the CALL step returns (r38:
+  5.3 s). If m0 holds only observation leases, its recall is `EXPECTED_TARGET/VIEW_ACQUIRE` with scope ALL and
+  ends COMPLETED with a `fenced` row for m0 in phase RECALL; m1 gets no
+  errno 110. An earlier re-read waits for the 60 s and can still time out.
+- T10's post-quiesce OBSERVE shows `Recall` false and `Fenced` 1. m0's
+  inactive lease rows stay, so `Leases` is expected non-zero and the
+  RESTART is refused for that one reason: the PM-7 outcome above, T10 and
+  T11 unrun.
+- r38 ran T7 before T9 and left w0 in place; a w0 still using m0 is the
+  likely source of m0's two leases, and the record cannot rule it out.
+  Before T9's ARM record whether a T7 container is running, and record
+  m0's lease kinds from the post-CALL OBSERVE. A PAGE or OBJECT lease (a
+  w0 mapping) is not fenced away: the recall then waits.
+- An OPEN ALL-scope recall that waits more than 60 s for a silent domain is
+  still a finding (the domain holds a non-observation lease or an open
+  reservation).
+
 A step deadline ends the step as failed and uncertain; it is never
 recorded as an errno or a refusal. See the
 [probe tools](../../tools/lab/retained9p/README.md#guest-lifecycle-steps-zq3-g10-g11).
