@@ -624,8 +624,10 @@ item 3); R20–R22 wait for the zq3 gate.
   wait. The test file is not in the package, so the candidate stays
   `8a8770b9…`. `et4` passes after the fix, and the clean rerun of
   `--scenario both` passed on 2026-12-16 (33 of 33 scenarios, rc 0,
-  2,963 s; see the evidence README); a loaded run of the fixed test was
-  not done. zq3-r38 ran it; r39 superseded it.
+  2,963 s; see the evidence README). Task 845 then ran the fixed test
+  once under load4 on rocky.lan (2026-12-16): it passed at 827 ms
+  against the 10 s bound (509 ms unloaded there). zq3-r38 ran it; r39
+  superseded it.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every
