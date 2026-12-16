@@ -57,8 +57,9 @@ follows once R20-R22 are reassessed.
   r36's lines have that shape, but its T11 is not re-correlated, so the
   mark stays; the zq3-r38 fill (2026-12-16) re-pins `correlate.py` and
   `p10-dryrun.py`.
-  T7 first ran in r38 and failed (R38-1, a harness defect), T11's host
-  side is unobserved and T5 is deferred, so zq3 is not complete.
+  T7 first ran in r38 and failed (R38-1, a harness defect; in r39, R39-1),
+  T11 has only its weaker host-exchange form (r39) and T5 is deferred, so
+  zq3 is not complete.
   [r38](docs/lab/results/20261216-zq3-r38/README.md) (2026-12-16) did not
   move the mark either. The new candidate `8a8770b9…` (kernel `04b09fb2…`,
   daemon `8c936d1e…`) reached READY and `usable`, and T1-T4 passed and
@@ -70,7 +71,7 @@ follows once R20-R22 are reassessed.
   (R38-3, probably a product defect, not proven).
   The open recall kept `Recall` true, so T10's RESTART was refused and
   T10/T11 were unrun. T8 passed. Rocky was down 28 min 04 s.
-  **R38-3 fix (task w35, 2026-12-16, daemon, not yet run on f3):** in
+  **R38-3 fix (task w35, 2026-12-16, daemon; run on f3 in zq3-r39, fence not exercised):** in
   zq3-r38 T9's blocked m0 still held two leases (kinds not recorded), so
   m1's re-read started an ALL-scope recall that waited for m0 for good and
   T10 was refused. It is timing, not a regression of the r38 daemon. A
