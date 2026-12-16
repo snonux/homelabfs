@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 15:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 15:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -71,8 +71,10 @@ on its test harness, not on HomelabFS.**
 
 - **R39-1 (harness)** blocks T7, and T6 after it. The fix must still fail if the
   audit log was rotated or cannot be read.
-  Task z35 is with a cloud worker. It also compares every other T7 and T6 limit
-  with the values r36 and r39 recorded.
+  The fix (z35) is pushed and in review.
+- **Two more tight limits were found before they could cost a run.** T6 may take
+  240 s and took 188 s in r36; T7's workload may take 240 s and took about 190 s
+  in r39. Task 045 raises both, after z35 merges.
 - The official high-water mark is per run, so it stays at r36 (the r39 record is
   reviewed and merged).
 
@@ -87,12 +89,12 @@ on its test harness, not on HomelabFS.**
 
 ## What would show real progress next
 
-1. T7's audit check is fixed and tested off the lab against a log like r39's.
+1. z35 and 045 merge, so T7 and T6 have no known tight limits left.
 2. r40 passes T7 and T6.
 3. One run reaches T1-T4 and T6-T11 together. Only T5 would then be missing.
 
-**Warning sign:** T7 failing in r40 on yet another harness limit. Its remaining
-limits should be checked against r39's recorded values before then.
+**Warning sign:** T7 failing in r40 on yet another harness limit, although all
+of them were compared with r39's recorded values beforehand.
 
 ## Check log
 
@@ -121,3 +123,4 @@ limits should be checked against r39's recorded values before then.
 | 12-16 14:35 | r39: T1-T4 passed, T7 running | none | none needed |
 | 12-16 14:48 | r39 finished, Rocky restored; record going to review | none | advised checking T7's other limits before r40 |
 | 12-16 15:05 | r39 record merged; z35 (T7 audit limit) with a cloud worker | none | none needed |
+| 12-16 15:35 | z35 in review, reviewer active; 045 waits for it | none | none needed |
