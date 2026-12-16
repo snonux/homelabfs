@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 15:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 16:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -71,7 +71,8 @@ on its test harness, not on HomelabFS.**
 
 - **R39-1 (harness)** blocks T7, and T6 after it. The fix must still fail if the
   audit log was rotated or cannot be read.
-  The fix (z35) is pushed and in review.
+  The fix (z35) is in its second review: the first found a test
+  that passed without testing its limit, and a wrong statement in the docs.
 - **Two more tight limits were found before they could cost a run.** T6 may take
   240 s and took 188 s in r36; T7's workload may take 240 s and took about 190 s
   in r39. Task 045 raises both, after z35 merges.
@@ -124,3 +125,4 @@ of them were compared with r39's recorded values beforehand.
 | 12-16 14:48 | r39 finished, Rocky restored; record going to review | none | advised checking T7's other limits before r40 |
 | 12-16 15:05 | r39 record merged; z35 (T7 audit limit) with a cloud worker | none | none needed |
 | 12-16 15:35 | z35 in review, reviewer active; 045 waits for it | none | none needed |
+| 12-16 16:05 | z35 in second review; 045 waiting behind it | none | suggested starting 045 on top of z35 now |
