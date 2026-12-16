@@ -247,6 +247,12 @@ QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b
 #   program (a25; kernel.py's POD_REQUIRED refuses that config), and
 #   without z25's eagain-exit kernel line, so a silent guest -EAGAIN exit
 #   leaves no kernel trace (zq3-r37 R37-1, zq3-r34 R34-1: cause unproven).
+# - 8a8770b9 (the r38 rebuild, 43fbbcf5, run in zq3-r38: T1-T4 and T8
+#   passed) has the daemon whose ALL-scope recall waits forever on a
+#   silent session that holds only observation leases (zq3-r38 R38-3: a
+#   blocked m0 could not ACK, so m1's re-read timed out and T10's RESTART
+#   was refused, answered by w35's fence) and whose OBSERVE ledger
+#   evidence carries no per-lease summary (x35).
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -280,12 +286,21 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6",
               "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
               "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9",
-              "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08"}
-# The only candidate this controller pins: the xz3 r38 rebuild for the next
-# zq3 run (built 2026-12-15 from 43fbbcf5, which is also the repository
-# baseline). The guest kernel and the CGO daemon were rebuilt; the exporter
-# is reused. The guest kernel (build ID 04b09fb2, bzImage 067fae10) adds
-# a25's kernel.config (BPF_SYSCALL, CGROUP_BPF, CGROUP_DEVICE for T7's pod;
+              "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
+# The only candidate this controller pins: the xz3 r39 rebuild for the next
+# zq3 run (built 2026-12-16 from 1a9c605b, which is also the repository
+# baseline). Only the CGO daemon was rebuilt; the guest kernel and the
+# exporter are reused. The CGO daemon 597d6ad7 (go1.27.4) adds w35 (R38-3:
+# a recall fences a session that holds only observation leases and stays
+# silent for 60 s instead of waiting for it forever), x35 (a token-free
+# per-lease summary in OBSERVE's ledger evidence) and 435's R11 serve path
+# (off by default) on top of the r38 daemon 8c936d1e (e25, the
+# off-by-default R10/R11 wiring, 225, 825, qx4, by4, cy4, tx4/1x4). The
+# window artifacts were rebuilt with it. The guest kernel is the r38
+# rebuild's (build ID 04b09fb2, bzImage 067fae10), reused byte for byte
+# because nothing it is built from changed since 43fbbcf5: a25's
+# kernel.config (BPF_SYSCALL, CGROUP_BPF, CGROUP_DEVICE for T7's pod;
 # POD_REQUIRED) and z25's patches 0003 and 0004 (an eagain-exit kernel line
 # on every silent -EAGAIN exit, one rate limit per site; the view stamp and
 # inode registration wait for a recall) on top of the r31 kernel: 1y4's
@@ -293,18 +308,15 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
 # LiveFamilies bound and counts live families) and zx4 in patches 0003,
 # 0004 and 0005 (c64 recipe with TICK_REQUIRED and POD_REQUIRED,
 # g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4+dt4+bu4+bt4+ct4+sv4+rx4+zx4+z25
-# series, binutils 2.47). The CGO daemon 8c936d1e (go1.27.4) adds e25's
-# 225 follow-ups and links the off-by-default R10/R11 wiring (normalnode,
-# replication, transport; wy4, f25, i25, xy4, v25, x25, y25, 135, d25) on
-# top of the r35 daemon dd18f811 (225, 825, qx4, by4, cy4, tx4/1x4). The
-# window artifacts were rebuilt with it. The zq3 spec signs LiveFamilies 92
-# (tx4), as since zq3-r32. The br4 exporter 4be8a0b9 is reused byte for
-# byte from 9d4d5af8, 349e7ec8, b30c2d27, 3b349df5 and f4669d5f (no owned
-# lib9p input changed), so it is in FD_ATTR too.
-# The new kernel has never booted and the new daemon bytes still need the
-# f3 observer check: the next zq3 fill qualifies both.
+# series, binutils 2.47). It booted in zq3-r38. The zq3 spec signs
+# LiveFamilies 92 (tx4), as since zq3-r32. The br4 exporter 4be8a0b9 is
+# reused byte for byte from 8a8770b9, 9d4d5af8, 349e7ec8, b30c2d27,
+# 3b349df5 and f4669d5f (no owned lib9p input changed), so it is in FD_ATTR
+# too.
+# The new daemon bytes still need the f3 observer check: the next zq3 fill
+# qualifies them.
 # Admission here is a dispatch precondition, never deployment eligibility.
-ADMITTED = {"8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
+ADMITTED = {"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
 # Admitted candidates that may mount with `hfs_fdattr` (s64, bl4): GETATTR and
 # SETATTR through the open file description, so fstat/fchmod/fchown/futimens
 # work after a rename or unlink. All three parts must carry s64: the guest
@@ -315,23 +327,24 @@ ADMITTED = {"8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
 # (docs/design/s64-fd-attr.md, "Version negotiation"). A pre-s64 guest kernel
 # would not even print the option. So the option is never derived from the
 # tooling's own version: a plan asks for it (`fd_attr`, below) and only a
-# digest listed here may grant it. The r38 rebuild carries s64 in all three
+# digest listed here may grant it. The r39 rebuild carries s64 in all three
 # parts (guest and lib9p 7f204dc, host 157a132; its exporter is the r29
-# rebuild's br4 bytes, its guest kernel adds a25 and z25 to the r31
-# rebuild's, its daemon adds e25 and the off-by-default R10/R11 wiring on
-# top of 225, 825, qx4, by4, cy4, tx4, ou4, rt4, mv4, sv4, uv4, jt4, kt4,
-# 1q4/7q4, zp4, hp4, gn4 and km4). The second r21 rebuild f21450ec, the r22 rebuild 2c85b230, the r23
+# rebuild's br4 bytes, its guest kernel the r38 rebuild's (a25 and z25 on
+# the r31 rebuild's), its daemon adds w35, x35 and 435 on top of e25, the
+# off-by-default R10/R11 wiring, 225, 825, qx4, by4, cy4, tx4, ou4, rt4,
+# mv4, sv4, uv4, jt4, kt4, 1q4/7q4, zp4, hp4, gn4 and km4). The second r21 rebuild f21450ec, the r22 rebuild 2c85b230, the r23
 # rebuild 21c49a55, the r24 rebuild c9500232, the r25 rebuild a3eac923, the
 # r26 rebuild 80cd01bb, the r27 rebuild 63b9060b, the r28 rebuild 86bc0cb7,
 # the r29 rebuild f4669d5f, the r30 rebuild 3b349df5, the r31 rebuild
-# b30c2d27, the r32 rebuild 349e7ec8 and the r35 rebuild 9d4d5af8 also
-# carried s64 but are superseded (R21-1, R22-1, R23-1, R24-1, R25-1,
-# R26-1, R27-2, R28-1, R29-4, R30-3, R31-1, R34-1, a25/R37-1), so
+# b30c2d27, the r32 rebuild 349e7ec8, the r35 rebuild 9d4d5af8 and the
+# r38 rebuild 8a8770b9 also carried s64 but are superseded (R21-1, R22-1,
+# R23-1, R24-1, R25-1, R26-1, R27-2, R28-1, R29-4, R30-3, R31-1, R34-1,
+# a25/R37-1, R38-3), so
 # require_candidate
 # refuses them before this set is consulted; each left FD_ATTR with
 # ADMITTED. Every older superseded candidate, the first r21 rebuild 1428d4db
 # included, predates s64 and must never be added.
-FD_ATTR = frozenset({"8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"})
+FD_ATTR = frozenset({"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"})
 CASES = ["credentials", "sync", "metadata", "namespace", "mapped-pressure"]
 # Cases a plan may defer (z64). Only T5 mapped-pressure: its full 4 MiB
 # canary needs more view lifetimes (tickets, UUIDs, revisions, ack archive)
@@ -597,10 +610,12 @@ def require_candidate(manifest_hash):
         # the r30 ou4 DRAIN_WRITE resume under QUERY, bu4 poll retry, bt4
         # dentry rule and ct4 family release, the r31 1y4 one-shot tick,
         # the r32 by4/cy4 probe diagnostics and retry, the r35 225
-        # Reserve hold evidence and 825 probe keepalive, or the r38 a25
-        # pod kernel config and z25 eagain-exit line); the comment at
+        # Reserve hold evidence and 825 probe keepalive, the r38 a25
+        # pod kernel config and z25 eagain-exit line, or the r39 w35
+        # fence of a silent observer in a recall and x35 lease summary);
+        # the comment at
         # SUPERSEDED says which.
-        raise Refused("superseded xz3 candidate: use the r38 rebuild (8a8770b9; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive, r35 rebuild 9d4d5af8 without the a25 pod kernel config (bpf, cgroup BPF) and the z25 eagain-exit line)")
+        raise Refused("superseded xz3 candidate: use the r39 rebuild (9cd7f951; d44 lost reply, r54 mount HELLO, w54 kill_sb, z54 VIEW_POLL, 964 fixed tag, c64 SELinux, d64 domain fence, y64 kernel/daemon/exporter, l84 recall/OBSERVE claims, r84 pressure hold/QUERY resume/lease holders, b94 fence wait/unmount stop/exited cleanup, 5a4 bounded view wait/early DRAINED, xc4 retried-cell base without transport fence, xd4 ERROR reasons/bounded reply wait/always-reply exporter, r15 read-only OPEN/pinless root, r16 observation re-acquire after recall, r17 BLOCKED back-off/incremental journal check, r18 not-yet-current grant wait/recall scope, r19 setattr kill bits/unleased recall scope, r20 busy retirement round/view advance, r21 mmapped-only cacheless test/ancestor walk/bootstrap EAGAIN retry, first r21 rebuild 1428d4db without s64/hh4 ABANDON/dh4/vj4/wj4, second r21 rebuild f21450ec without the 6m4 cross-session retire before ENOSPC, r22 rebuild 2c85b230 without the km4 BLOCKED answer to a held VIEW_RETIRE, r23 rebuild 21c49a55 without the 9n4 retry after a concurrent retire round, r24 rebuild c9500232 without the gn4 release ticket before the grant/view retirement under charge pressure/per-credential VIEW_RETIRE check, r25 rebuild a3eac923 without the hp4 per-ticket VIEW_RETIRE rule, r26 rebuild 80cd01bb without the zp4 READDIR directory attributes, r27 rebuild 63b9060b without the 3q4/5q4 advance retry and the 1q4/7q4 TERMINAL/IO READDIR refusal, r28 rebuild 86bc0cb7 without the 8r4 returned completion slots/kt4 cleanup reserves/at4 PATH tokens/jt4 lock-owner recycling/br4 UNAVAILABLE answer, r29 rebuild f4669d5f without the ou4 DRAIN_WRITE resume under QUERY/bu4 poll retry/bt4 dentry rule/ct4 family release, r30 rebuild 3b349df5 without the 1y4 one-shot tick, r31 rebuild b30c2d27 without the by4/cy4 probe diagnostics and retry, r32 rebuild 349e7ec8 without the 225 Reserve hold evidence and the 825 probe keepalive, r35 rebuild 9d4d5af8 without the a25 pod kernel config (bpf, cgroup BPF) and the z25 eagain-exit line, r38 rebuild 8a8770b9 without the w35 recall fence of a silent observer (R38-3) and the x35 lease summary)")
     if manifest_hash not in ADMITTED:
         # Fail closed: an unknown digest is not a qualified candidate.
         raise Refused("candidate manifest is not the pinned admitted xz3 candidate")

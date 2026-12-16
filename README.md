@@ -64,7 +64,8 @@ follows once R20-R22 are reassessed.
   observation leases, the recall now completes without m0; a PAGE or
   OBJECT lease (for example a T7 w0 mmap) would still block it
   ([note](docs/lab/R38-3-recall-blocked-domain.md)). The next fill needs a
-  daemon rebuild and a 70 s wait before T9's re-read.
+  daemon rebuild (the r39 candidate `9cd7f951…` below) and a 70 s wait
+  before T9's re-read.
   [r37](docs/lab/results/20261215-zq3-r37/README.md) (2026-12-15) did not
   move the mark: READY and `usable` passed in live mode, then T1
   `credentials` failed after 49 s with a guest `EAGAIN` on a
@@ -549,6 +550,18 @@ item 3); R20–R22 wait for the zq3 gate.
   recycles claims, so rank 3 does not fit
   ([note](docs/lab/R34-1-release-eagain.md#observer-analysis-2026-12-16-task-r35),
   [r37 correction](docs/lab/results/20261215-zq3-r37/README.md)).
+- **r39 candidate `9cd7f951…` (task y35, 2026-12-16, built and admitted
+  offline; nothing booted)** ([evidence](tools/integration/artifacts/evidence/xz3-20261216-r39/README.md)).
+  Built from `1a9c605b`; only the daemon is new (`597d6ad7…`: w35's
+  R38-3 fence, x35's lease summary, 435's off-by-default R11 serve path;
+  two forced builds identical). The r38 kernel `04b09fb2…` (booted in
+  zq3-r38) and the exporter `4be8a0b9…` are reused byte for byte after
+  the kernel checks were rerun. `assemble.py`, `admit.py` and all 26
+  `check_candidate.py` controls passed, and the eight short guest suites
+  passed, as did `controlled_received --scenario both` (33 of 33
+  scenarios, rc 0, 2,876 s). The retained9p and window pins now admit
+  it, and `8a8770b9…` is superseded. The next zq3 fill (zq3-r39)
+  qualifies the daemon on f3.
 - **r38 candidate `8a8770b9…` (task 735, 2026-12-15, built and admitted
   offline; first booted in zq3-r38 on 2026-12-16)** ([evidence](tools/integration/artifacts/evidence/xz3-20261215-r38/README.md)).
   It is built from `43fbbcf5`. The guest kernel was rebuilt with a25's
@@ -568,9 +581,7 @@ item 3); R20–R22 wait for the zq3 gate.
   `8a8770b9…`. `et4` passes after the fix, and the clean rerun of
   `--scenario both` passed on 2026-12-16 (33 of 33 scenarios, rc 0,
   2,963 s; see the evidence README); a loaded run of the fixed test was
-  not done. The retained9p and window pins now
-  admit it, and `9d4d5af8…` is superseded. The next zq3 fill qualifies
-  it.
+  not done. zq3-r38 ran it; r39 superseded it.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
   phase probe during a VIEW_ACK fences the guest admission for the rest
   of the runtime, the guest sees ERROR INVALID (-EPROTO) for every

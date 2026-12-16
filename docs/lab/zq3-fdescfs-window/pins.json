@@ -12,9 +12,9 @@
     "sha256": "b207adf6383bee8e022fa6115044508b7c64da07e73865e5ea71594d524cc4bd"
   },
   "pinned": {
-    "/var/tmp/hfs-validation-xz3/zq3-r1/bin/hfs-controlled-runtime": "8c936d1e549489dfeac92572daf7117625b101b7630386d80a969bab1a4f5be2",
-    "/var/tmp/hfs-validation-xz3/zq3-r1/bin/fdescfs-namespace": "ec321122cef30968c6682ce27e8392247779948880c0d90d82216d880de8ac24",
-    "/var/tmp/hfs-validation-xz3/zq3-r1/bin/controlledruntime.test": "9fdfc4879c2345badbc9e7c8f215af25478b9bbfc81ae9a968e4e844a8459fe2",
+    "/var/tmp/hfs-validation-xz3/zq3-r1/bin/hfs-controlled-runtime": "597d6ad7161cbbf820f43504c7fe846c614eb1f00b0db58bee6ee24eca835fcd",
+    "/var/tmp/hfs-validation-xz3/zq3-r1/bin/fdescfs-namespace": "3dd8f2cf782015bff3e78680fdfeaca8f37c960427db25bfc13b76e7c3313bb7",
+    "/var/tmp/hfs-validation-xz3/zq3-r1/bin/controlledruntime.test": "a6d2957658ddf7dd0830ca9c7a1f02665a334f9e336cc1fe6804fc82064b911d",
     "/boot/kernel/fdescfs.ko": "847cd1f2dc47db32d56dcf5352b65bad2b174b339e8aa89a8d114299311856d2",
     "/boot/kernel/fusefs.ko": "b207adf6383bee8e022fa6115044508b7c64da07e73865e5ea71594d524cc4bd",
     "/libexec/ld-elf.so.1": "305a0b7947a890c653e32a1ed9fc50c100416658dc422f2ca8de9ebcda9ddb6f",
