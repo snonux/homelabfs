@@ -2437,6 +2437,23 @@ which needs a daemon rebuild:
   still a finding (the domain holds a non-observation lease or an open
   reservation).
 
+**R40-1 (task 745, 2026-12-16): a CALL_CONFLICT right after admission
+is a peer conflict, not a vj4 finding.** zq3-r40's one CALL_CONFLICT
+recall (`MKDIR`, ALL, requested by m0, 6.27 s, COMPLETED) came 1.3-3.0 s
+after T4's admission ended, with no `re-check failed` line in either
+session. The namespace case has no cross-domain step. With the
+alternatives ruled out, the likely cause is m1's observation lease from the
+admission's own `stat-root[1]`. The guest had already finished that
+observation but had not yet sent its VIEW_RELEASE (queued on the cleanup
+worker), so it logged nothing. vj4 exempts only the requester's own
+leases. The ce4 rule over-reports. For the next fill, its CALL_CONFLICT
+paragraph gains this case: a recall requested by m0, scope ALL, starting no
+later than the request's dispatch + `admission_ms` + 5 s, is expected and
+recorded as a peer conflict with m1's admission observation. Every other
+CALL_CONFLICT without a qualifying line is still a finding against vj4.
+Analysis and limits (the conflicting lease is not recorded, so this is not
+proven): [R40-1 note](R40-1-call-conflict-in-T4.md).
+
 A step deadline ends the step as failed and uncertain; it is never
 recorded as an errno or a refusal. See the
 [probe tools](../../tools/lab/retained9p/README.md#guest-lifecycle-steps-zq3-g10-g11).
