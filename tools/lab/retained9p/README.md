@@ -980,8 +980,11 @@ plus `sit0` is accepted when the booted kernel's `/proc/config.gz` has
 The verdict records it in `baseline.kernel_config`, `outside.ROLE.net` and
 `accepted_links`; anything else still fails. `/hfs/m0` must be exactly one 9p row with the `m0` tag and device. The
 cgroup limits must equal the pins. Every matrix and lock outcome must match.
-There may be no AVC denial for the pod in the audit delta. A rotated or
-oversized delta is *incomplete*. SELinux must still be enforcing afterwards,
+There may be no AVC denial for the pod in the audit delta. The whole delta
+is read in 256 KiB chunks and only AVC denial lines are kept (z35, zq3-r39
+R39-1: the run's own SSH logins grew the log by 451,878 bytes in T7). A
+rotated, truncated or unreadable log, a read error, a delta over 32 MiB or
+more than 256 kept AVC lines is *incomplete*. SELinux must still be enforcing afterwards,
 and pinned rootfs entries must be unchanged; the runtime may add only empty
 mount points, which are reported.
 
