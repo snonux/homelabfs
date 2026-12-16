@@ -398,7 +398,12 @@ What is new or moves to the front:
   seen in T7 itself: the hfs m0 bind mount in a container on the r38
   kernel; that kernel's `/proc/config.gz`, `if_inet6` and `fib_trie` as
   the fixture reads them (the `sit0` rule); w1's IPC and network joins on
-  that kernel; the `/etc/mtab` label under enforcing SELinux on 9p. Any
+  that kernel; the `/etc/mtab` label under enforcing SELinux on 9p; the
+  cgroup v2 device/BPF setup crun does for each container on that kernel
+  (w0's ran once, in zq3-r38; w1's own scope and the pair under
+  `--ipc=shareable` never ran on the guest kernel; Phase 3 exercises it
+  on the stock kernel only). A `bpf_prog_load` or devices-cgroup error is
+  a T7 finding (sheet T7 text). Any
   failure is a T7 finding, never a harness stop: T6 is then unrun and the
   T9 precondition follows. The pod check of (a) is new and ran only
   locally (stand-ins), not on Rocky.
