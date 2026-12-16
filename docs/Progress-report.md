@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 21:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 22:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -62,11 +62,15 @@ time since r36. The project's next question is the distributed part.**
 
 ## Current blockers
 
-- **T5** is the last planned zq3 test that has not run. The draft plan (645, in
-  its second review) finds that a smaller version would prove less, so it
-  proposes a separate run with the full-size test. Since 11-14 memory is no
-  longer the obstacle; the open questions are its time and whether 1024 page
-  writes fit the other limits, which no test has shown.
+- **T5 is too slow to pass as it stands.** It is the last planned zq3 test that
+  has not run. Its 1024 page writes fit all count and size limits (945, in
+  review), but it needs about 0.9 s per round of four pages:
+  - the off-lab test took about 5.3 s per round with page writes;
+  - recalls in r40 on the lab took 6.4 s (median) with nothing to write.
+  Task b45 is looking for the causes. The host's SSH check of the guest explains
+  at most about a third of the lab time; the rest is not attributed yet. Then
+  comes the choice: a speed fix with a new candidate, or a reviewed longer time
+  limit for T5 only. No T5 run is prepared before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work waits on a decision by Paul.** The first two wiring steps
@@ -83,13 +87,14 @@ time since r36. The project's next question is the distributed part.**
   package updates on f3. This is temporary (reminder: task u35).
 
 **Process friction:**
-- Test time: the five lab tool tests that always failed in cloud containers are
-  dealt with (245), and fewer long race runs are needed per change (445). Next
-  is speeding up the slowest lab tool tests (345).
+- Test time: reviewers no longer need a second full run for old cloud failures
+  (245), and fewer long race runs are needed per change (445). Speeding up the
+  lab tool tests themselves gained little: about 18 s of 7 minutes (345,
+  merged). Running them in parallel is filed as a low-priority task (a45).
 
 ## What would show real progress next
 
-1. An off-lab test at T5's scale, then T5 passing in its own run.
+1. The cause of the slow page writes found, then T5 passing in its own run.
 2. The first distributed parts run together in a test through the real file
    service (R20), not only as separate pieces.
 3. Replication running between the three lab guests.
@@ -137,3 +142,6 @@ T11 proof, while the distributed work stays parked.
 | 12-16 20:32 | r40 record merged; T5 plan (645) in work | none | asked Paul about starting 6z4 and 7z4 |
 | 12-16 20:35 | 545 merged; 645 (T5 plan) and 745's review in the cloud | none | suggested starting 345 and the loaded c35 test |
 | 12-16 21:05 | c35 passed under load on rocky.lan (845 merged); 745 merged; T5 plan in second review; 345 in work | none | asked for an off-lab test at T5's scale before any T5 run |
+| 12-16 21:35 | T5 plan merged; 945 (T5 scale test) running; 345 in review | none | suggested running the lab tool tests in parallel |
+| 12-16 22:05 | 945's draft result: T5 fits the limits but not the time; 345 passed review, follow-up in work | none | asked for a profile before any longer time limit |
+| 12-16 22:35 | 345 and b45's lab timing merged; 945's review and b45's profile in the cloud; f3 update hold confirmed | none | suggested the SSH check as a cause; r40 shows it is at most a third |
