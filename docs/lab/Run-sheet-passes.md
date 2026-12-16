@@ -1314,7 +1314,7 @@ touches the received sink, iormesh or key material.
 
 ```bash
 # ==== BEGIN 025 rehearsal, dispatch leg (last block of Phase 1; Rocky running stock, the hfs-test guests stopped) ====
-python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 6 min (320 s hold); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 TEMPLATE_SHA256 --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 8.5 min (480 s hold; 045); tool timeout >= 900 s (worst case: guest leg 255 s + hold 480 + 15 s = 750 s); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
 pgrant p1-rehearsal fields $E/p1-rehearsal.json verdict='"pass"' window_blocked=false
 # ==== END 025 rehearsal, dispatch leg ====
 
@@ -1338,8 +1338,8 @@ rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-rNN-pod/pod_fi
 
 # ==== BEGIN 025 rehearsal, hold through rocky (Phase 3, after the pod preflight) ====
 python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-source --output $E/rh-hold.py > $E/rh-hold-source.json; echo rc=$?   # rc=0
-rocky "/usr/bin/python3.9 -I -B - 320" < $E/rh-hold.py > $E/rh-hold-rocky.json; echo rc=$?   # 320 s silent through session.sh's rocky (ServerAlive 15 s x 8); rc=0
-python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-check --file $E/rh-hold-rocky.json --seconds 320 > $E/rh-hold-check.json; echo rc=$?   # rc=0 and "verdict": "pass"
+rocky "/usr/bin/python3.9 -I -B - 480" < $E/rh-hold.py > $E/rh-hold-rocky.json; echo rc=$?   # 480 s silent through session.sh's rocky (ServerAlive 15 s x 8), longer than T7's RUN_SECONDS 465 and T6's probe 400 s (045); tool timeout >= 600 s; rc=0
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py hold-check --file $E/rh-hold-rocky.json --seconds 480 > $E/rh-hold-check.json; echo rc=$?   # rc=0 and "verdict": "pass"
 pgrant p3-rehearsal-hold fields $E/rh-hold-check.json verdict='"pass"' window_blocked=false
 # ==== END 025 rehearsal, hold through rocky ====
 

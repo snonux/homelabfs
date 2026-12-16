@@ -191,7 +191,10 @@ device cannot block or flood it.
 
 The next run sheet must use these lines, one for T6 and one for T8. Fill in
 `RUN_ID`; `session.sh` sets `E` (evidence), `S` (tools snapshot) and `rocky`.
-Give each line a tool timeout of at least 300 s. The sheet's wrapper puts the
+Give the T6 line a tool timeout of exactly 460 s, never more (045: the
+probe's 400 s maximum plus 60 s, equal to the guard's T6/T6late charge,
+so a hung T6 line cannot take T9's GO); the T8 line, whose request keeps
+the 240 s budget, at least 300 s. The sheet's wrapper puts the
 line inside `bash -c '...'`, so it must not contain a single quote.
 
 ```bash

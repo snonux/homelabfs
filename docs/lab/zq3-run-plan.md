@@ -270,8 +270,8 @@ now hold this order, each with margin:
 | Credential/namespace child alarm (parent waits + 1 s) | 8 s | 150 s, capped by the request's time left minus 5 s | `guest.py` `CHILD_SECONDS` |
 | SSH dispatch bound | request + 15 = 75 s (steps 45 s) | request + 15 = 195-255 s (steps 195 s) | `controller.py` `dispatch_seconds` |
 | Plan `seconds` (dispatch cap) | 60-600 | 255-600, so it never cuts below a guest deadline | `controller.py` `PLAN_SECONDS_MIN` |
-| T6 lock probe budgets (`overall_seconds` / `case_seconds`; entry timer) | 5-60 / 1-5 (58 s) | 5-240 / 1-150 (238 s) | `guest-lock-probe.py` |
-| T7 workload / its matrix children / `pod_fixture.py` run | 45 s / 8 s / 120 s | 240 s / 150 s capped by the workload's time left minus 5 s / 315 s | `pod_workload.py`, `pod_fixture.py` |
+| T6 lock probe budgets (`overall_seconds` / `case_seconds`; entry timer) | 5-60 / 1-5 (58 s) | 5-240 / 1-150 (238 s); 045: superseded: 5-400 / 1-150 (398 s) | `guest-lock-probe.py` |
+| T7 workload / its matrix children / `pod_fixture.py` run | 45 s / 8 s / 120 s | 240 s / 150 s capped by the workload's time left minus 5 s / 315 s; 045: superseded: 390 s / 150 s / 465 s | `pod_workload.py`, `pod_fixture.py` |
 
 **The order is about when an alarm fires, not when the guest finishes.** hfs
 syscalls wait uninterruptibly, so a syscall blocked past the guest's alarm
@@ -288,7 +288,7 @@ lock probe accepts a case budget up to 150 s and a whole run up to 240 s
 is read is 238 s. T7's workloads get 240 s (`WORKLOAD_SECONDS`), each matrix
 child 150 s capped by the workload's time left minus 5 s (parent waits 1 s
 longer), and `pod_fixture.py`'s `RUN_SECONDS` keeps its old 75 s on top
-(315 s), so child alarm < parent wait < workload deadline < run bound. The
+(315 s; 045 later raised them to 390 s and 465 s), so child alarm < parent wait < workload deadline < run bound. The
 `pod_workload.py` pin (`WORKLOAD_SHA256`) changed with it, so the next fill
 rebuilds the T7 rootfs manifest. Unchanged on purpose: `rockyt`'s 270 s
 already covers one worst-case getattr plus the unmount's 30 s view wait.
@@ -309,7 +309,7 @@ of `guest.py`, `controller.py` or the lock probe. The request templates must car
 guard budget** (its `sh/guard-budget.py` and the Phase 10 budget table) from
 these bounds instead of reusing zq3-r14's 300 s per case, and raise the run
 sheet's **tool-timeout rule**: T7's `pod_fixture.py run` line needs a tool
-timeout of at least 420 s (`RUN_SECONDS` 315 plus setup and teardown; the old
+timeout of at least 420 s (045 superseded: 570-750 s; `RUN_SECONDS` 315 plus setup and teardown; the old
 300 s would kill the ssh mid-run and leave containers and an uncertain T7),
 and the T6 lock-probe lines and every `$CTL` line (up to 255 s per dispatch)
 at least 300 s, with the rule stated in the sheet. Worst cases with
@@ -320,13 +320,13 @@ the recommended values (the old operator slack kept):
 | Phase 9 | 180 | 180 (no guest.py dispatch) | 3120 s (52:00) |
 | T1-T4 (each: probe 255 + release 255 + two OBSERVEs 60 + slack 90) | 300 | 660 | 2640 s (44:00) |
 | T6 (lock probe run 240 + SSH and operator 60) | 180 | 300 | 3000 s (50:00) |
-| T7 (old 420 with `RUN_SECONDS` 120 -> 315) | 420 | 615 | 2685 s (44:45) |
+| T7 (old 420 with `RUN_SECONDS` 120 -> 315; 045 superseded: 765, latest start 2535 s, T6 460 / 2840 s) | 420 | 615 | 2685 s (44:45) |
 | T9 with T10 (three steps of 195 + ARM, OBSERVEs, RESTART, slack 405) | 540 | 990 | 2310 s (38:30) |
 | T10 (one step 195 + OBSERVE, RESTART, slack 195) | 240 | 390 | 2910 s (48:30) |
 | T8 while the runtime serves (`rockyt` 270 + one dispatch 255 + 15) | 360 | 540 | 2760 s (46:00) |
 
 **Does T1-T4 + T6-T11 + the Phase 11 reserve still fit 3600 s?** At the
-budgets above it does not: Phase 9 180 + T1-T4 2640 + T6 300 + T7 615 + T9
+budgets above (045 superseded T6's and T7's: see [045](#t6-and-t7-time-limits-raised-to-2x-045)) it does not: Phase 9 180 + T1-T4 2640 + T6 300 + T7 615 + T9
 with T10 990 + reserve 300 = 5025 s, plus the launch-to-Phase 9 time
 (zq3-r14: T1 started at launch + 114 s; the plan allows up to about 520 s),
 against 3600 s (the old budgets summed to 2820 s and fitted). With request
@@ -641,8 +641,10 @@ changes a pinned input, the fill gets a new review.
     Pass: exit 1 from `guest.py` (not OpenSSH's 255), exactly that refusal,
     a terminal with `syscall_success` false, and `transport.json` saying
     `exited`;
-  - one silent **hold** (default 320 s, longer than a T1 probe at about
-    200 s and a T7 run at 315 s, and at least two keepalive loss windows):
+  - one silent **hold** (default 480 s since 045, was 320 s: longer than a
+    T1 probe at about 200 s, a T7 run at 465 s and a T6 probe at 400 s, and
+    at least two keepalive loss windows; the dispatch line needs a tool
+    timeout of at least 900 s, its worst case being 255 + 480 + 15 = 750 s):
     the same argv runs a small fixed program that waits and then prints one
     terminal line. Pass: the session survives the silence. T2's dispatch in
     zq3-r33 was a 105 s session.
@@ -680,9 +682,9 @@ changes a pinned input, the fill gets a new review.
     is never a pass; a missing tool is recorded as `unavailable`. Paul
     decides from it (PM-3) whether T7 runs as is, takes a `context=` mount
     option or is recorded unsupported.
-  - **Hold through `rocky`.** The same 320 s silence, through
-    session.sh's `rocky` (ServerAlive 15 s × 8), which T6 and T7 use: the
-    program arrives on stdin (`python3.9 -I -B - 320`, from
+  - **Hold through `rocky`.** The same 480 s silence (045, was 320 s),
+    through session.sh's `rocky` (ServerAlive 15 s × 8), which T6 and T7
+    use: the program arrives on stdin (`python3.9 -I -B - 480`, from
     `rehearsal.py hold-source`) and `rehearsal.py hold-check` checks its
     one terminal line.
   - **f3 host snapshot.** `host_snapshot.py --label rehearsal` against an
@@ -1109,7 +1111,7 @@ bound / recorded.
 | T6 probe overall budget (`p10-requests.py`, the probe's maximum `OVERALL_SECONDS_MAX`) | 240 s | r36: the T6 line took 188 s (`rc=0`, ten checks) | **1.28x** | **raised to 400 s (045)** |
 | T6 probe case budget (`CASE_SECONDS_MAX`) | 150 s | r36: per case not recorded | unknown | open item 2 |
 | T6 probe entry / report timers | 238 s / 10 s | not recorded | - | ok (hang detectors) |
-| T6 sheet tool timeout | ≥ 300 s | r36: 188 s | 1.6x | **≥ 460 s (045)** |
+| T6 sheet tool timeout | ≥ 300 s | r36: 188 s | 1.6x | **460 s, never more (045)** |
 | T6 guard charge (`T6`, `T6late`) | 300 s | r36: 192 s gate to end | 1.56x | **460 s (045)** |
 
 **T6 path against the current fixture and kernel.** The T6 line and its
@@ -1132,7 +1134,8 @@ charge, which moves `T6late`'s latest start (t25's arithmetic and
 `test_guard_budget.py`). Raising `WORKLOAD_SECONDS` needs
 `pod_workload.py`'s `WORKLOAD_SECONDS_MAX`, which changes its pin and the
 rootfs manifest digest `4591e6a2…`, and `RUN_SECONDS` must stay under the
-600 s cap D1 keeps for T9. Neither record gives the number that decides
+600 s cap D1 keeps for T9 (045 supersedes this cap: D1 is now 750 s with
+T7 charged 765 s; see its section). Neither record gives the number that decides
 it. A too-tight bound fails closed (T6 uncertain, T7 `uncertain`, both
 preserving everything); it costs a run, not safety.
 
@@ -1144,7 +1147,8 @@ Open items:
    `t7-pod.json` in the r39 run log. If either workload ran more than
    120 s, raise `WORKLOAD_SECONDS_MAX`/`WORKLOAD_SECONDS` and
    `RUN_SECONDS` together (with the workload re-pin and a new PM digest)
-   in its own task, keeping `RUN_SECONDS` plus setup under 600 s.
+   in its own task, keeping `RUN_SECONDS` plus setup under 600 s (045
+   supersedes the 600 s: D1's cap is now 750 s).
 2. **T6 time on the r38/r39 kernel** (045 raised the chain to 400 s; per-case times are still unrecorded). r36's 188 s used 78% of the
    probe's 240 s on the older kernel. Either raise the T6 budget chain
    (probe maximum, request, sheet timeout, guard charge, `T6late`) in its
@@ -1173,19 +1177,28 @@ is unchanged.
 | T6 probe case maximum (`CASE_SECONDS_MAX`) | 150 s | 150 s (unchanged: one worst-case syscall, no per-case record) | - | same |
 | T6 request `budgets` (fill's `p10-requests.py`, T6 m0 template) | 240 / 150 | **400 / 150** | - | the next fill |
 | T8 request and the Phase 3 lock rehearsal (`rehearsal.py` `LOCK_BUDGETS`) | 240 / 150 | 240 / 150 (unchanged: T8 refuses in about 1 s) | - | `rehearsal.py` |
-| T6 sheet tool timeout (the T6 lock-probe line) | ≥ 300 s | **≥ 460 s** (probe 400 + 60) | - | the next fill's sheet |
+| T6 sheet tool timeout (the T6 lock-probe line) | ≥ 300 s | **460 s, never more** (probe 400 + 60, equal to the T6late charge: 1779 + 460 + 71 = 2310, T9's latest start) | - | the next fill's sheet, `Guest-lock-probe.md` |
 | T6 guard charge (`T6`, `T6late`) | 300 s | **460 s** (probe 400 + SSH and operator 60) | 2.4x r36's 192 s gate to end | `guard-budget.py` (`test_guard_budget.py`) |
 | T7 workload deadline (`WORKLOAD_SECONDS_MAX`, `WORKLOAD_SECONDS`) | 240 s | **390 s** | 2.05x r39's about 190 s | `pod_workload.py`, `pod_fixture.py` (`test_pod_fixture.py`) |
 | T7 matrix child (`CHILD_SECONDS`) | 150 s | 150 s (unchanged; capped by the workload's time left minus 5 s) | - | `pod_workload.py` |
 | T7 container wait (`RUN_SECONDS`) | 315 s | **465 s** (workload + the old 75 s) | 2.4x | `pod_fixture.py` (`test_pod_fixture.py`) |
 | T7 sheet tool timeout (D1) | 420-600 s | **570-750 s** (`RUN_SECONDS` + 105 to the charge − 15, the old offsets) | 2.9x r39's 195 s at the floor | the next fill's sheet |
 | T7 guard charge (`T7`, `T7run`, `T7early`) | 615 s | **765 s** (`RUN_SECONDS` 465 + 300 setup and teardown, as before) | 3.9x r39's 195 s | `guard-budget.py` (`test_guard_budget.py`) |
-| Phase 3 `rocky` hold (`HOLD_SECONDS_DEFAULT`) | 320 s | **480 s** (longer than `RUN_SECONDS` 465 and the T6 probe's 400 s; cap 600 unchanged) | - | `rehearsal.py` (`test_rehearsal.py`) |
+| Phase 1 dispatch hold (`rehearsal.py dispatch`'s `HOLD_SECONDS_DEFAULT`) | 320 s | **480 s** (longer than `RUN_SECONDS` 465 and the T6 probe's 400 s; cap 600 unchanged); the dispatch line's tool timeout ≥ 900 s (guest leg 255 + 480 + 15 = 750 s) | - | `rehearsal.py`, `Run-sheet-passes.md` (`test_rehearsal.py`) |
+| Phase 3 hold through `rocky` (the literal in the canonical sheet lines: `python3.9 -I -B - N`, `hold-check --seconds N`) | 320 s | **480 s** (same reason; tool timeout ≥ 600 s) | - | `Run-sheet-passes.md`, this plan's Phase 3 text (`test_rehearsal.py` `SheetHoldLineTests`) |
 
 The order child alarm (150) < parent wait (151) < workload deadline (390)
 < `RUN_SECONDS` (465) < sheet tool timeout (570-750) < T7 charge (765)
 holds, as before. z35's audit read keeps its 285 s between `RUN_SECONDS`
 and the sheet's cap (465 to 750).
+
+**D1 at the new numbers (supersedes z35's "under 600 s").** A hung T7
+whose line is cut at the sheet's cap, started at `T7early`'s latest start,
+still leaves T9 its GO after the 71 s gap: 1474 + 750 + 71 = **2295 ≤
+2310**, the same 15 s margin as before (1624 + 600 + 71 = 2295). The T6
+line is bound the same way: its tool timeout is **460 s, never more**,
+equal to the T6late charge (1779 + 460 + 71 = 2310), so a hung T6 line
+(ssh can stay open while a worker is unreaped) cannot take T9's GO.
 
 **Pins that move in the next fill.** `pod_workload.py` moves
 `c714370f…` → `9415de7d72bee192462b623f9272496e54f6d4e7994a874bd6787a77a699f69f`
