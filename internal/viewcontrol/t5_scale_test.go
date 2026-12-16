@@ -39,7 +39,7 @@ import (
 //
 // Sizes: the default run dirties 64 pages (48 under -short or -race), which
 // already admits at least 3*Identities view tickets. HFS_T5_PAGES=1024 runs
-// the full T5 page count by hand (docs/lab/T5-scale-test.md records it).
+// the full T5 page count by hand (task 945's T5 scale-test note records it).
 // The file is always ftruncated to the full 4 MiB, so the source cut holds
 // the full canary payload at every size.
 //
