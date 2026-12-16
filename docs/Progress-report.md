@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 14:48Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 15:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -71,8 +71,10 @@ on its test harness, not on HomelabFS.**
 
 - **R39-1 (harness)** blocks T7, and T6 after it. The fix must still fail if the
   audit log was rotated or cannot be read.
-- The r39 record is in review on branch `zq3-r39-record`; results here come from
-  that unmerged record.
+  Task z35 is with a cloud worker. It also compares every other T7 and T6 limit
+  with the values r36 and r39 recorded.
+- The official high-water mark is per run, so it stays at r36 (the r39 record is
+  reviewed and merged).
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -118,3 +120,4 @@ limits should be checked against r39's recorded values before then.
 | 12-16 14:05 | r39 run active; both T7 containers started in the pre-run check | none | none needed; commits held during the run |
 | 12-16 14:35 | r39: T1-T4 passed, T7 running | none | none needed |
 | 12-16 14:48 | r39 finished, Rocky restored; record going to review | none | advised checking T7's other limits before r40 |
+| 12-16 15:05 | r39 record merged; z35 (T7 audit limit) with a cloud worker | none | none needed |
