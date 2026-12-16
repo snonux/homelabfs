@@ -151,19 +151,31 @@ run in every round. From now on:
   them, directly or indirectly, including through tests. It runs to
   completion with no `-run` filter, no `-short` and no early stop on the
   first failure. Race-sized packages keep their usual `-timeout 55m`. If you
-  pin `GOMAXPROCS` or `-p` (the measurements above used `GOMAXPROCS=4` and
-  `-p 1`), record them, so wall times stay comparable.
+  pin `GOMAXPROCS` or `-p` (lines 84 and 102 used `GOMAXPROCS=4 -p 1`; the
+  xz3 runs used `-p 2` under host load), record them, so wall times stay
+  comparable.
 - **Record** the full commit id, the exact command, the package list, the
   wall time and the result (pass, or the failing tests). Put this in the
   task annotation and in the review hand-off note. If a run did not finish,
   record that too; it does not count as the run.
-- **Run it again** after any later change to a non-comment Go line, in code
-  or in tests, to `go.mod`, to `go.sum` or to build tags. Only changes to
-  docs, to Go comments and to non-Go files are exempt. "Test text" means
-  test comments and test strings only, never test code. Of those, only
-  comments are exempt: a changed string literal is a non-comment Go line,
-  so it needs the run again. Exempt changes still run their own plain
-  tests, as for an intermediate round.
+- **Run it again** after any later change that is not exempt. Only two
+  kinds of change are exempt:
+  - Markdown and other docs outside `testdata/` that no `//go:embed`
+    embeds;
+  - Go comments that are not directives. Directives are `//go:` lines
+    (`//go:build`, `//go:embed`, `//go:linkname`, `//go:generate` and the
+    rest), `// +build` lines and the cgo preamble before `import "C"`.
+
+  Every other change re-runs the full race run, in particular a change to:
+  a non-comment Go line, in code or in tests (a line with code and a
+  trailing comment counts as non-comment, and so does a changed string
+  literal); a directive; any file under `testdata/`; a file embedded with
+  `//go:embed` (for example `internal/controlledruntime/probe/installed.py`);
+  a file compiled into a package (`.c`, `.h`, `.s`, `.syso`, for example
+  `internal/controlledruntime/process_freebsd.h`); `go.mod`; `go.sum`.
+  "Test text" means test comments and test strings only, never test code;
+  of those, only non-directive comments are exempt. Exempt changes still
+  run their own plain tests, as for an intermediate round.
 - **"Applies to its final commit"** means the run was made on that commit,
   or on an earlier commit followed only by exempt changes.
 - **The merge gate does not get weaker.** A change merges only with a
@@ -187,12 +199,14 @@ The `sed` turns test binaries (`<pkg>.test`) and external test packages
 (`<pkg>_test`) back into the package they test, so `go test` accepts every
 name. Checked 2026-12-16 with `P=.../internal/fsservice`: 21 packages, all
 accepted by `go test`. Run it for each changed package, take the union and
-pass the result to one `go test -race -timeout 55m` call.
+pass the result to one `go test -race -timeout 55m` call. If `go.mod` or
+`go.sum` changed, the recipe cannot tell which packages are affected: the
+race set is then `./...`.
 
 Defaults chosen without asking (task 445, per AGENTS.md): "importers" means
 transitive importers, test imports included, because that is the larger
-safe set; a changed `go.mod`, `go.sum` or shared test helper counts as a
-change to every package that uses it.
+safe set; a changed shared test helper counts as a change to every package
+that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
 ## Guest harness sweep
 
