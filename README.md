@@ -25,7 +25,7 @@ not complete; Rocky restored on stock 741.35.1 after 30 min 57 s.
 
 **T6 and T7 time limits raised to 2x (task 045, 2026-12-16, local, not yet run):** T6's lock probe maximum 240 → 400 s (guard charge 460 s), T7's workload deadline 240 → 390 s and `RUN_SECONDS` 315 → 465 s (guard charge 765 s, sheet tool timeout 570-750 s); at r39's real times plus r36's T6 the whole matrix fits the 60-minute guard, ending by about + 2172 s ([run plan](docs/lab/zq3-run-plan.md#t6-and-t7-time-limits-raised-to-2x-045)). The next fill re-pins `pod_workload.py` (`9415de7d…`), the rootfs manifest digest and the moved tools.
 
-**One full `-race` run per change (task 445, 2026-12-16, docs only):** intermediate rounds run plain tests plus `-race` on the tests they touch; the final commit gets one complete `-race` run of the changed packages and their importers, recorded with commit id and result, and repeated only after a later change to concurrency, locking or recall code. The merge gate is unchanged ([Test automation](docs/Test-automation.md#one-full--race-run-per-change-task-445)).
+**One full `-race` run per change (task 445, 2026-12-16, docs only):** intermediate rounds run plain tests plus `-race` on the tests they touch; the final commit gets one complete `-race` run of the changed packages and their importers, recorded with commit id and result, and repeated after any later change to a non-comment Go line (code or test), `go.mod`, `go.sum` or build tags; only docs, comments and non-Go files are exempt. The merge gate is unchanged ([Test automation](docs/Test-automation.md#one-full--race-run-per-change-task-445)).
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first

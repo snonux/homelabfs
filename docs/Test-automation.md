@@ -123,28 +123,49 @@ native reads, whose backoff applies in every build. Measured 2026-12-06,
 
 ## One full `-race` run per change (task 445)
 
-Under `-race`, `internal/viewcontrol` takes 11-16 min and
-`internal/controlledruntime` 16-22 min. Until 2026-12-16 the worker and the
-reviewer each repeated the full race run in every round. From now on:
+Measured `-race` times of the two slowest packages:
+
+- `internal/viewcontrol`: 673 s, about 11 min (line 85 above).
+- `internal/controlledruntime`: about 24-35 min. 1550 s and "near 26 min"
+  (lines 102 and 109 above); 1874 s in xz3 r24 and 2102 s in r25
+  (`tools/integration/artifacts/evidence/xz3-20261127-r24/README.md`,
+  `.../xz3-20261127-r25/README.md`); 1451 s in an r28 follow-up run that
+  skipped `TestZQ3T1CredentialsReplay`. In r26 and in r28's full suite run
+  (`go test -race -p 2 -timeout 60m ./...`, under host load) it hit the
+  60 min package timeout (`.../xz3-20261127-r26/README.md`,
+  `.../xz3-20261128-r28/README.md`).
+
+Until 2026-12-16 the worker and the reviewer each repeated the full race
+run in every round. From now on:
 
 - **Intermediate rounds** (the worker's commits before the last one, and
   every review round's fixes) run the plain tests of every changed package,
-  plus `-race` only on the tests that round adds or changes
-  (`go test -race -run '<those tests>' <their packages>`).
+  plus `-race` only on the tests that round adds or changes. Anchor the
+  names, because `-run TestFoo` also runs `TestFooBar`:
+  `go test -race -run '^TestFoo$' <package>`, and for a subtest
+  `-run '^TestParent$/^Sub$'`. A round that changes only non-test code
+  adds or changes no test, so it runs no `-race` at all. That is by design:
+  the final run covers it.
 - **The final commit**, the one to be merged, gets one complete `-race` run.
   It covers every changed package and every package that imports one of
   them, directly or indirectly, including through tests. It runs to
   completion with no `-run` filter, no `-short` and no early stop on the
-  first failure. Race-sized packages keep their usual `-timeout 55m`.
+  first failure. Race-sized packages keep their usual `-timeout 55m`. If you
+  pin `GOMAXPROCS` or `-p` (the measurements above used `GOMAXPROCS=4` and
+  `-p 1`), record them, so wall times stay comparable.
 - **Record** the full commit id, the exact command, the package list, the
   wall time and the result (pass, or the failing tests). Put this in the
   task annotation and in the review hand-off note. If a run did not finish,
   record that too; it does not count as the run.
-- **Run it again** if the code changes after that run in a way that touches
-  concurrency, locking or recall code (goroutines, channels, mutexes,
-  `sync`/`atomic` use, lease or view recall paths). Other later changes,
-  such as docs, test text or comments, do not require another run. Their
-  own plain tests still run as for an intermediate round.
+- **Run it again** after any later change to a non-comment Go line, in code
+  or in tests, to `go.mod`, to `go.sum` or to build tags. Only changes to
+  docs, to Go comments and to non-Go files are exempt. "Test text" means
+  test comments and test strings only, never test code. Of those, only
+  comments are exempt: a changed string literal is a non-comment Go line,
+  so it needs the run again. Exempt changes still run their own plain
+  tests, as for an intermediate round.
+- **"Applies to its final commit"** means the run was made on that commit,
+  or on an earlier commit followed only by exempt changes.
 - **The merge gate does not get weaker.** A change merges only with a
   recorded, passing full `-race` run that applies to its final commit, plus
   the full plain suite and lint. The reviewer checks the record and does
@@ -156,14 +177,17 @@ To list the changed packages' importers (test imports included; the list
 includes the package itself), with `P` set to a changed package:
 
 ```sh
-P=git.buetow.org/homelabfs/internal/viewcontrol
+P=git.buetow.org/homelabfs/internal/fsservice
 go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... |
   awk -v p="$P" '{for (i = 2; i <= NF; i++) if ($i == p) { print $1; break }}' |
-  sed 's/ \[.*//; s/\.test$//' | sort -u
+  sed 's/\.test$//; s/_test$//' | sort -u
 ```
 
-Run it for each changed package, take the union and pass the result to one
-`go test -race -timeout 55m` call.
+The `sed` turns test binaries (`<pkg>.test`) and external test packages
+(`<pkg>_test`) back into the package they test, so `go test` accepts every
+name. Checked 2026-12-16 with `P=.../internal/fsservice`: 21 packages, all
+accepted by `go test`. Run it for each changed package, take the union and
+pass the result to one `go test -race -timeout 55m` call.
 
 Defaults chosen without asking (task 445, per AGENTS.md): "importers" means
 transitive importers, test imports included, because that is the larger
