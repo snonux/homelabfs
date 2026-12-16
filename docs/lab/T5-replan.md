@@ -36,8 +36,12 @@ The property, stated once:
 > domain reads back exactly the bytes the first domain mapped and wrote.
 
 "Pressure" is the point. The page count (1024) is 16x `Identities`, 64x
-`Tickets` and 256x `Reservations`. Each page costs two view tickets and one
-DRAIN_WRITE claim (`zq3_workload_model_test.go` model notes). So the live
+`Tickets` and 256x `Reservations`. Each page costs two view tickets, a
+DIRTY_RESERVE and a DIRTY_FREEZE (`internal/runtimeprep/README.md`,
+coverage notes), and one DRAIN_WRITE claim (`zq3_workload_model_test.go`
+model notes: "a DIRTY_RESERVE earmark and a DRAIN_WRITE claim"). That
+each page has its own dirty reservation is an inference from these two
+sources, not a measured fact. So the live
 bounds are passed many times over, and the case only passes if retirement
 and recycling (q64/f84) keep up. A case that fits inside the live bounds
 never needs recycling and proves something else.
@@ -58,11 +62,18 @@ never needs recycling and proves something else.
   and returns their identity charge, and the ACK archive and recall UUIDs
   are pruned (`viewcontrol/recycling.go`). `Identities` now bounds the
   tickets that are alive at the same time.
-  `TestZQ3LeaseCyclesRecycleViewIdentities` drives about 1100 lease cycles,
-  dirty rounds and recalls at these exact Views values. T5 stayed deferred
-  "until it is re-planned and run": this note is the re-plan.
-- zq3-r40 (2026-12-16) reached T1-T4, T6-T10 and T11 (weaker) in one run,
-  so T5 is the only gap left (task annotation; T5 was declared deferred).
+  `TestZQ3LeaseCyclesRecycleViewIdentities` (`recycling_test.go`) drives
+  read lease cycles with scoped recalls, plus a dirty round every 50
+  cycles, at these exact Views values. By default it runs 300 cycles plus
+  50 after a reopen, and 110 plus 10 under `-short` or `-race`. Once, by
+  hand (`HFS_Q64_CYCLES=1000`, 2026-11-14), it ran 1100 cycles and recalls
+  that admitted 2320 view tickets. That is more tickets than T5's about
+  2048, with identities peaking at 8 of 64. T5 stayed deferred "until it
+  is re-planned and run": this note is the re-plan.
+- [zq3-r40](results/20261216-zq3-r40/README.md) (2026-12-16) set the
+  high-water mark at T1-T4, T6-T10 and T11 (host-exchange, weaker) in one
+  run. T5 was declared deferred, and the record names its re-plan as the
+  last unrun planned step.
 
 ## The budgets the options are measured against
 
@@ -74,14 +85,19 @@ question is whether T5's work fits the live bounds once tickets recycle:
 | Bound (zq3 spec) | Live limit | T5 total over the case | Fits only if |
 |---|---|---|---|
 | `Views.Identities` | 64 tickets alive | about 2048 view tickets (2 per page) + control tickets | retirement keeps up: at most 64 alive, so at least 32 full recycle turns |
-| `Views.Reservations` | 4 dirty reservations alive | 1024 (one per page, per the model notes) | at least 256 reserve-drain-retire rounds |
+| `Views.Reservations` | 4 dirty reservations alive | 1024 (one per page, inferred from the two sources above) | at least 256 reserve-drain-retire rounds |
 | `Providers.Claims` / unretired-claim bound | 128 / about 24-52 unretired (runtimeprep table) | 1024 DRAIN_WRITE claims + about 70 other calls | claims retire at the rate they are made |
 | `Views.SourceBytes` / volume source cut | 6,291,456 bytes for the volume's lifetime | one modelled run ends at about 4,298,298 bytes, the 4 MiB canary included (without the dirtying) | the 1024 DRAIN_WRITE receipts fit in the remaining 1,993,158 bytes, i.e. under about 1,946 bytes per write (unmeasured; one T5 per volume) |
 
 None of these bounds is a lifetime count any more, so the byte budget no
-longer limits T5. What is left is unmeasured: about 2048 ticket admissions
-is about 2x the 1100 cycles the recycling test drove. The per-write receipt
-size is not modelled either. Neither is proven until T5 runs.
+longer limits T5. The ticket count is covered: the hand-measured run
+admitted 2320 view tickets, more than T5's about 2048, with no identity
+leak. What is unmeasured is the dirty and drain scale. That run had about
+22 dirty rounds (one every 50 of its 1100 cycles). T5 needs 1024 dirty
+reservations, so at least 256 reserve-drain-retire rounds at
+`Reservations` 4, and 1024 DRAIN_WRITE claims that must retire as fast as
+they are made. No test drives either at that scale, and the per-write
+receipt size is not modelled. None of these is proven until T5 runs.
 
 **Time (guard 60 min).** The guard stops the runtime at + 3600 s, and the
 Phase 11 reserve is 300 s, so work must end by + 3300 s. From the 045/145
@@ -106,8 +122,10 @@ far bounds that figure. `guard-budget.py` has no T5 gate and no T5 charge.
 - Budget: trivially fits. 128 tickets and 64 claims fit within one or two
   recycle turns, with almost no time or source bytes.
 - Property: **weaker.** With fewer than about 32 pages (64 tickets) the case
-  never needs recycling. Between 32 and a few hundred pages it touches
-  recycling but not the scale. It no longer shows "a mapped file far larger
+  never needs identity recycling (`Identities` 64). Retirement against the
+  other live bounds starts lower: above 4 pages for `Reservations` 4 and
+  above about 8 pages for `Tickets` 16. Between 32 and a few hundred pages
+  it touches recycling but not the scale. It no longer shows "a mapped file far larger
   than every live bound", and it is not the "full 4 MiB" the T5 row and
   `guest.py` require. It also needs a guest.py change (`PAYLOAD`), so it is
   code, not paper, and a fill re-pin.
@@ -168,8 +186,12 @@ run", never as fail or pass.
 - What it does not give: zq3 completion. The high-water mark is per run, and
   a union of runs is not a mark (README, Direction). A D pass proves T5's
   property and measures its real time. A later full T1-T11 run (with T5 at
-  its canonical place after T4) is still needed to complete zq3, and that
-  run's fill can size the guard from D's measured T5 time.
+  its canonical place after T4) is still needed to complete zq3. In that
+  run T5 comes before T7, T6 and T9: the strongest form of the "blocks
+  T6-T11" risk. So before that run is filled, D's measured T5 time must
+  show that T5 fits ahead of the 145 gates. With T5 added after T4, the
+  `T7early` gate (latest start + 2004 s) must still say GO at the slowest
+  timing basis. If it does not, full-matrix runs keep T5 deferred.
 - This is not "an r41 just to repeat T1-T11" (observer, 2026-12-16): it
   targets the one remaining gap, and T1-T4 run only because the batch order
   requires them.
