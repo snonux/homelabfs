@@ -513,6 +513,15 @@ item 3); R20–R22 wait for the zq3 gate.
   task v35), and T9 came out `inconsistent` with T10's RESTART refused,
   behind an ALL-scope recall left OPEN (R38-3, probably a product defect,
   not proven; task w35). The next run (r39) waits for both.
+- **x35 (2026-12-16), lease kinds in OBSERVE (R38-3)**: the view
+  controller's ledger evidence keeps `Leases` and adds a token-free lease
+  summary: counts by access kind (`LeaseKinds`) and at most 8 rows of
+  session, kind, mode, targeted and active (`LeaseRows`, `LeasesOmitted`),
+  so a Targeted DOMAIN READ observation lease can be told from PAGE/OBJECT
+  leases. A daemon change: it needs the r39 candidate build. The r39 fill
+  prints it before T9's ARM and after T10's quiesce
+  ([run plan](docs/lab/zq3-run-plan.md)); `correlate.py`'s T10 refusal
+  prints it too.
 - **z25 (2026-12-15), guest patches, in the r38 candidate (first booted in zq3-r38)**: every silent
   guest `-EAGAIN` exit now logs a rate-limited `eagain-exit` line (PM-1),
   and two defects of that class are fixed (a recall landing mid-syscall

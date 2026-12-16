@@ -1933,6 +1933,32 @@ the host. `data-probe` also counts, as K04 observed. `k04_basis` null (`unproven
 (`k04_refusal_observed` false), is T11 not observed, never a pass. Do not run anything between the RESTART and T11.
 `guest.py`'s stale comments (w25 above) still wait for its next pin move.
 
+**Lease kinds before T9's ARM and after T10's quiesce (task x35, R38-3;
+fills from r39).** r38's post-quiesce OBSERVE showed view-controller
+`Leases` 2 with no way to tell a Targeted DOMAIN READ observation lease from
+PAGE/OBJECT leases. Since x35 the ledger evidence also carries
+`LeaseKinds` (rows by access kind: `DOMAIN`, `OBJECT`, `PAGE`, `OTHER`),
+`LeaseRows` (at most 8 rows, each `Domain` (session UUID), `Kind`, `Mode`,
+`Targeted`, `Active`) and `LeasesOmitted`; all three are omitted when there
+is no lease row. They carry no lease ID, capability token, handle,
+credential hash, key or path. The fill prints them, as evidence and never a
+gate, right after the `obs $RT t9-pre-arm` line (before the ARM command)
+and right after the `t10-post-quiesce` OBSERVE (before `correlate.py
+command --operation restart`), with this token-free jq line (it names
+only those fields, so no other evidence field is printed):
+
+```bash
+jq -c '{seq: .sequence, leases: (.evidence.controller.ledger | {Leases, LeaseKinds, LeasesOmitted, rows: [.LeaseRows[]? | {Domain, Kind, Mode, Targeted, Active}]})}' $E/t9-pre-arm.json | tee $E/t9-pre-arm-leases.json   # x35: lease kinds before T9's ARM; evidence, never a gate
+jq -c '{seq: .sequence, leases: (.evidence.controller.ledger | {Leases, LeaseKinds, LeasesOmitted, rows: [.LeaseRows[]? | {Domain, Kind, Mode, Targeted, Active}]})}' $E/t10-post-quiesce.json | tee $E/t10-post-quiesce-leases.json   # x35: lease kinds after T10's quiesce; evidence, never a gate
+```
+
+`LeasesOmitted` `null` means none omitted. A `null` `LeaseKinds` with
+`Leases` above 0 means a daemon that predates x35: record it as "lease kinds unavailable", not as a finding. A T10
+refusal from `correlate.py` now also prints the same summary, re-filtered
+to that vocabulary. Read with w35's fence: a blocked m0 left with only
+Targeted DOMAIN READ rows is the observation shape; a `PAGE` or `OBJECT`
+row is not, and is recorded per session with its mode and active flag.
+
 **T10 precondition after T9's block (task 925, r35 pre-mortem PM-7).**
 T10 issues RESTART only when the post-quiesce OBSERVE shows view-controller
 `Leases` 0, `Reservations` 0, no `Recall` and `Matches` true
