@@ -2437,22 +2437,21 @@ which needs a daemon rebuild:
   still a finding (the domain holds a non-observation lease or an open
   reservation).
 
-**R40-1 (task 745, 2026-12-16): a CALL_CONFLICT right after admission
-is a peer conflict, not a vj4 finding.** zq3-r40's one CALL_CONFLICT
-recall (`MKDIR`, ALL, requested by m0, 6.27 s, COMPLETED) came 1.3-3.0 s
-after T4's admission ended, with no `re-check failed` line in either
-session. The namespace case has no cross-domain step. With the
-alternatives ruled out, the likely cause is m1's observation lease from the
-admission's own `stat-root[1]`. The guest had already finished that
-observation but had not yet sent its VIEW_RELEASE (queued on the cleanup
-worker), so it logged nothing. vj4 exempts only the requester's own
-leases. The ce4 rule over-reports. For the next fill, its CALL_CONFLICT
-paragraph gains this case: a recall requested by m0, scope ALL, starting no
-later than the request's dispatch + `admission_ms` + 5 s, is expected and
-recorded as a peer conflict with m1's admission observation. Every other
-CALL_CONFLICT without a qualifying line is still a finding against vj4.
-Analysis and limits (the conflicting lease is not recorded, so this is not
-proven): [R40-1 note](R40-1-call-conflict-in-T4.md).
+**R40-1 (task 745, 2026-12-16): no new CALL_CONFLICT exemption.**
+zq3-r40's one CALL_CONFLICT recall (`MKDIR`, ALL, requested by m0, 6.27
+s, COMPLETED) came 1.3-3.0 s after T4's admission ended, with no
+`re-check failed` line in either session. The namespace case has no
+cross-domain step. It was most likely a peer conflict with m1's
+observation lease from the admission's own `stat-root[1]`, whose
+VIEW_RELEASE was still queued on the guest's cleanup worker (no log line).
+That is not proven: it cannot be told apart from a vj4 self-exemption
+failure (m0's own admission lease not exempted), which gives the same
+recall, timing and counters. So the ce4 rule stays as it is: a
+CALL_CONFLICT without a qualifying peer re-check line is still a finding
+against vj4. An exemption for a post-admission window would be blind to
+a vj4 regression on the first mutation after admission. The way to settle
+it is a deferred diagnostic, a recall-history field naming the conflicting
+lease. Analysis and limits: [R40-1 note](R40-1-call-conflict-in-T4.md).
 
 A step deadline ends the step as failed and uncertain; it is never
 recorded as an errno or a refusal. See the

@@ -322,13 +322,15 @@ Facts:
   and the rule can only over-report.
 - r39 had no CALL_CONFLICT recall.
 
-Guesses (not proven; superseded by task 745's analysis, docs/lab/R40-1-call-conflict-in-T4.md once it lands, which finds the namespace case runs entirely on m0 and the conflicting lease most likely came from the probe's admission on m1): a cross-domain step of T4's own `namespace` case
-(m0 creating a directory while m1 held an observation lease on the same
-parent; the recall's requesting domain is m0, and vj4 skips the
-requester's own leases) is the
-likely source, and the guest side of such a conflict logs nothing. This
-needs reading the T4 case's operations against the recall's target, which
-this run did not do.
+Analysis (task 745, [note](../../R40-1-call-conflict-in-T4.md)): the
+`namespace` case runs entirely on m0 and has no cross-domain step; the
+MKDIR is its leaf `mkdir-exclusive`, the first mutation after the
+admission. The conflicting lease was most likely m1's observation lease
+from the admission's own `stat-root[1]`, with its release still queued
+(no guest line). Not proven: it cannot be told apart from a vj4
+self-exemption failure (m0's own admission lease) without a recall-history
+field naming the conflicting lease, which is deferred. The sheet's rule
+stays unchanged and R40-1 stays a finding.
 
 Classification: an observation recorded by rule. It is not a product or
 harness defect as far as this run shows.
@@ -470,17 +472,17 @@ Swap on f3 stayed at 0 throughout.
   `vacuous`, as designed.
 - w35's fence path was not exercised: no recall waited on a silent
   participant.
-- R40-1's source is a guess; the T4 case's operations were not read
-  against the recall.
+- R40-1's source is most likely m1's admission lease but not proven
+  (task 745): the recall history does not name the conflicting lease.
 
 ## Next steps (not started; each needs its own review)
 
 1. **T5 re-plan** (mapped-pressure), the last unrun planned step.
 2. **A stronger T11 basis** (a refused guest write reaching the host), if
    K04 is to count without "weaker".
-3. **R40-1:** read the T4 `namespace` case's cross-domain steps against
-   the CALL_CONFLICT recall's target, and decide whether the sheet's vj4
-   rule should name this case's own conflict as expected.
+3. **R40-1:** done by task 745 ([note](../../R40-1-call-conflict-in-T4.md)):
+   no rule change. Settling it needs a deferred recall-history field naming
+   the conflicting lease.
 
 ## Commit checks
 

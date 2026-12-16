@@ -1,9 +1,8 @@
 # R40-1: the CALL_CONFLICT recall in zq3-r40's T4 (task 745, 2026-12-16)
 
 This follows up zq3-r40 finding R40-1. The run record is
-`docs/lab/results/20261216-zq3-r40/README.md` on branch `zq3-r40-record`
-(not merged when this note was written). This note moves into the
-record's R40-1 section once the record is merged.
+[`docs/lab/results/20261216-zq3-r40/README.md`](results/20261216-zq3-r40/README.md);
+its R40-1 section points here.
 
 No lab time was used. The inputs were the record, the r40 run sheet's
 ce4 rule, the T4 case code (`tools/lab/retained9p/guest.py`), the daemon
@@ -13,14 +12,18 @@ private evidence: the OBSERVE JSON files, `recalls-p11.txt`,
 `p11-guest-dmesg.txt` and the RUN-LOG's admission timing. No
 `ctrl-run/*/stdout.log` file was opened.
 
-**Conclusion: the sheet's rule over-reports. This is not a product
-finding.** The recall is a peer conflict with m1's observation lease from
-the probe's own admission (`stat-root[1]`). The probe had finished that
-observation and only its release was still queued, so the guest logged
-nothing. vj4 exempts only the requester's own leases, so this conflict is
-the designed behaviour. The fix is to the rule, for the next fill (below).
-The probable source is found by eliminating the alternatives. It is not
-proven, because the daemon does not record which lease started a recall.
+**Conclusion: most likely a peer conflict with m1's admission lease, not
+proven.** The most likely source is m1's observation lease from the
+probe's own admission (`stat-root[1]`): the guest had finished that
+observation and only its release was still queued, so it logged nothing.
+vj4 exempts only the requester's own leases, so such a conflict is the
+designed behaviour. But it **cannot be told apart from a vj4
+self-exemption failure** (m0's own admission lease not exempted) without
+the deferred `conflict` field below: both give the same recall, the same
+missing guest line and the same counters. So **the sheet's rule stays as
+it is**: a CALL_CONFLICT without a qualifying peer re-check line is still
+a finding against vj4, and the next fill adds no exemption (review round
+1, default decision recorded on task 745).
 
 ## Facts
 
@@ -38,8 +41,10 @@ proven, because the daemon does not record which lease started a recall.
   at +5.26 s, `stat-root[1]` at +6.95 s and `root-admitted[1]` at +7.48 s.
   The probe's `terminal` came 55.81 s after `identity-checked`. So
   `admitted` fell between 19:48:38.5Z and about 19:48:40.2Z. The recall
-  started 1.3 to 3.0 s after the admission ended, and 1.8 to 3.5 s after
-  m1's `stat-root[1]` returned.
+  started 1.3 to 3.0 s after the admission ended. That is also the gap
+  after m1's `fstat` returned: `guest.py` emits the `stat-root` step
+  before the `fstat` (line 414), so +6.95 s is its start and it had
+  returned by `root-admitted[1]` at +7.48 s.
 - m1's provider claims went from 87 to 95 in T4, the same 8 as in the
   sync case and in each release (admission open and GETATTR of the root,
   and the close, release and exit at the end). So in T4, m1 made only the
@@ -77,7 +82,8 @@ open. The check is not per object. `exemptSelf` (vj4,
 `self_conflict.go`) skips only a Targeted DOMAIN READ lease whose Scope is
 the requester's own full context. Every peer lease conflicts, by design.
 
-Each candidate, given the baseline's zero leases and reservations:
+Each candidate, given the baseline's zero leases and reservations. The
+table does not assume vj4 works, since vj4 is what the rule tests:
 
 | Candidate | Possible here? |
 |---|---|
@@ -85,24 +91,38 @@ Each candidate, given the baseline's zero leases and reservations:
 | An m0 PAGE, OBJECT or EXCLUSIVE_DIRTY lease | No. The namespace case does not mmap, and the baseline had no lease. |
 | An m0 observation lease with a different Scope | No. A Scope changes only through a REOPEN, and no recall ran between the baseline and this one. |
 | An m0 `target:null` bootstrap lease or a renewal | Unlikely. Bootstrap runs at mount time, and the guest never renews (`renewLease` comment). |
-| **An m1 Targeted observation lease** | **Yes.** This is the only candidate the request's own operations create. |
+| **An m1 Targeted observation lease** (admission's `stat-root[1]`, release queued) | **Yes.** vj4 must recall it by design. |
+| **m0's own Targeted observation lease that vj4 failed to exempt** (admission's `stat-root[0]` or the mkdir's own lookup, release queued) | **Yes, if vj4 regressed.** This is the r20 MKDIR (ALL) case vj4 was written for (`self_conflict.go`). |
 
-The guest side shows why the lease can still be active.
-`hfs_begin_cap` (patch 0003) runs every non-mutating hfs request (the
-root open and `fstat`) through `hfs_mmap_begin`, which acquires a
-Targeted DOMAIN READ observation lease (`hfs_mmap_observe_lease`, patch
+Nothing recorded separates the last two. Both give a `CALL_CONFLICT`
+recall requested by m0 with scope ALL (`recallBarrier` always starts the
+all-domain recall), no guest line, and the same timing. `self_admissions`
+staying at 29 through T4 fits both: with vj4 working, the MKDIR was not
+admitted by the exemption because a peer lease was there; with vj4
+broken, it was not admitted because the exemption failed. The other 31
+self-admissions of the run show vj4 working at other moments of the same
+daemon, which makes a regression less likely but does not rule out a
+failure on this path (for example a Scope mismatch only after admission).
+
+The guest side shows why an m1 lease can still be active.
+`hfs_begin_cap` (patch 0003) runs every hfs request through
+`hfs_mmap_begin` when the bridge is on; for a non-mutating one (here the
+root open and `fstat`) that acquires a Targeted DOMAIN READ observation
+lease (`hfs_mmap_observe_lease`, patch
 0004). `hfs_mmap_end` then only marks the lease revoked and queues its
 VIEW_RELEASE on the mount's cleanup workqueue. The syscall returns before
 the host has seen the release. This is the same window vj4's comment
 describes for the requester's own leases. There it shows up as
 `self_admissions` (31 in this run, so own releases often lose that race).
-For a peer lease there is no exemption, so m0's MKDIR, sent about 2 s
-after m1's `fstat`, met m1's lease while its release was still queued. The
-result was the all-domain recall.
+For a peer lease there is no exemption, so if m1's release was still
+queued 1.3 to 3.0 s after its `fstat` returned, m0's MKDIR met it and
+started the all-domain recall. The same queued-release window applies to
+m0's own admission lease, which is why the two candidates look alike.
 
-Why no guest line: the `re-check failed` lines
-(`hfs_mmap_recheck_note`, the attribute re-check) are logged only when an
-observation is **in flight** and the view moves under it. m1's
+Why no guest line: `attribute re-check failed` (`hfs_attr_restamp`,
+patch 0003:5931-5951) and `observation re-check failed`
+(`hfs_mmap_recheck_note`, patch 0004:7571) are logged only while a
+request is **in flight** and the view moves under it. m1's
 observation had ended: `stat-root[1]` had returned and its lease was only
 waiting for release. A STOP on a revoked lease that is waiting for release
 is acknowledged without any log line. So the sheet's condition (a
@@ -111,40 +131,29 @@ conflict.
 
 Why only T4: every case and every release runs the same admission
 followed by a mutation on m0 (the case's `mkdir-exclusive`, or the
-release's unlink or rmdir). That is eight chances in the run, and the race
-was lost once. T4's gap from `stat-root[1]` to `root-admitted[1]` was the
-shortest of the four cases (530 ms; the others were 636, 1640 and 605
-ms). This is consistent with a race, but it does not prove one. r39 had no
-CALL_CONFLICT recall.
+release's unlink or rmdir). That is eight chances in the run, and the
+recall came once. That fits a race with a queued release, but it does not
+prove one. r39 had no CALL_CONFLICT recall.
 
-## Verdict and the rule fix
+## Verdict: no rule change
 
-- **Not a product defect.** vj4 is meant to recall peer leases ("every
-  peer lease of any kind conflicts as before"). The recall completed in
-  6.27 s, with `max_blocked_us` 0 and no errno. T4 passed and was
-  released.
-- **Over-report by the sheet.** The ce4 rule asks for a peer
-  `re-check failed` line. That cannot detect a peer lease that is waiting
-  for release, which is the common case right after the probe's own
-  admission touches m1.
-
-Rule fix, for the next fill's ce4 paragraph. This is the default taken
-under the standing instruction; it stays fail-closed:
-
-> A CALL_CONFLICT recall is also expected when all of these hold: its
-> requesting domain is m0; its scope is ALL; and it starts no later than
-> the request's dispatch time + `admission_ms` + 5 s (both from the run
-> log). Record it as a peer conflict with m1's admission observation
-> (release still queued), not as a finding against vj4. Every other
-> CALL_CONFLICT recall without a qualifying `re-check failed` line is
-> still a finding against vj4.
-
-The 5 s is a default with margin over r40's measured 1.3-3.0 s. The
-exemption covers only the admission window, which every request has. A
-CALL_CONFLICT after a cross-domain step later in `credentials` or
-`metadata` (their `roots[1]` stat, rename or open) is probably the same
-kind of silent peer lease. It stays a finding until a run shows one, so
-the rule still errs towards reporting too much.
+- **Not shown to be a product defect.** If the lease was m1's, vj4 behaved
+  as designed ("every peer lease of any kind conflicts as before"). The
+  recall completed in 6.27 s, with `max_blocked_us` 0 and no errno. T4
+  passed and was released.
+- **The rule is kept as it is.** The ce4 rule (a CALL_CONFLICT without a
+  qualifying peer `re-check failed` line is a finding against vj4) can
+  over-report a peer lease that is waiting for release, as here. It stays
+  anyway, and R40-1 stays a finding.
+- **Why no exemption.** An earlier draft proposed treating an m0 ALL-scope
+  CALL_CONFLICT within dispatch + `admission_ms` + 5 s as expected. That
+  window is blind to a vj4 regression on the first mutation after
+  admission: an unexempted own admission lease gives the same requester,
+  scope and timing. With vj4 fully broken, all eight post-admission
+  mutations of a run would recall and every one would be recorded as
+  expected. An exemption that cannot see the defect it is meant to catch
+  is not fail-closed, so the default (review round 1, recorded on task
+  745) is to add none.
 
 ## Limits and an optional follow-up
 
@@ -153,10 +162,12 @@ the rule still errs towards reporting too much.
   conflicted. OBSERVE's x35 lease summary is taken only at the quiesce
   points, and at the retained OBSERVE `Leases` was 0. The m1 attribution
   rests on ruling out the other candidates.
-- **Optional, deferred (not filed):** a diagnostic `conflict` field on a
-  CALL_CONFLICT history record, naming the first conflicting lease's
-  session and kind, or "reservation". It would make the next such recall
-  provable from OBSERVE alone. It changes daemon bytes, so it would need a
+- **The way to settle it, deferred (not filed):** a diagnostic `conflict`
+  field on a CALL_CONFLICT history record, naming the first conflicting
+  lease's session and kind (and whether it is Targeted), or
+  "reservation". It would tell a peer conflict (m1's session) from a vj4
+  self-exemption failure (m0's own session) from OBSERVE alone. Only once
+  it exists could a rule exempt the peer case. It changes daemon bytes, so it would need a
   candidate rebuild. Following `docs/Direction.md` (making one zq3 run
   finish comes first), it is recorded here, not started.
 - **Not a regression of r40's daemon:** `conflicts()` and `exemptSelf`
