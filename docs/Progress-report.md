@@ -2,23 +2,21 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 13:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 14:48Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
 ## Verdict
 
-**Mixed. r38 gave the first good evidence for the `EAGAIN` fix and ran T7 for
-the first time, but the high-water mark did not move, and T9 and T10, reached
-in r36, were not reached this time.**
+**Progressing. r39 (12-16) counted T11 for the first time and got T9 and T10
+back, with no product defect found. T7 is now the main obstacle, and it failed
+on its test harness, not on HomelabFS.**
 
-- Good: T1-T4 passed and were released with no `EAGAIN`, on a kernel and daemon
-  that had never run on the lab. T8 passed. Rocky was restored cleanly after
-  28 minutes.
-- Bad: T7 failed within seconds on a test-harness mistake. T9 ended
-  `inconsistent`, probably because of a product defect (R38-3), and that
-  stopped T10 and T11 from running.
-- The single-node gate (zq3) has been at the same mark since r36 (12-15).
+- r39 passed T1-T4 and T8, completed T9 and T10 as expected, and counted T11 in
+  a weaker form ("K04, host-exchange"). T7's own checks all passed, but its
+  audit-log check hit a size limit (R39-1). T6 did not run because of that.
+- No `EAGAIN` in two runs in a row (r38 and r39).
+- The time from one run's failures to the next run was about 5 hours on 12-16.
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
 
@@ -26,8 +24,9 @@ in r36, were not reached this time.**
 
 | Milestone | State |
 |---|---|
-| zq3 high-water mark | T1-T4, T6, T8, T9, T10 (r36, 2026-12-15); unchanged by r38 |
-| zq3 still missing | T7 ran once and failed (r38); T11 ran once but proved nothing (redesigned since, not rerun); T5 deferred |
+| zq3 reached so far, across runs | T1-T4, T6, T8-T10, and T11 in a weaker form (first counted in r39) |
+| Best single run | r36: T1-T4, T6, T8-T10. r39: T1-T4, T8-T11, without T6 |
+| zq3 still missing | T7 has not passed (ran in r38 and r39); T5 deferred; no single run has everything |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; only tested in-process, never on the lab, and they replicate nothing yet |
 | Open tasks | 55 (not a progress measure, per Direction.md) |
@@ -46,76 +45,52 @@ in r36, were not reached this time.**
 | **r36** | 12-15 | **T1-T4, T6, T8-T10** | T7 skipped, time budget | **new best** |
 | r37 | 12-15 | none | T1, guest `EAGAIN` (R37-1) | product (probable) |
 | r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
-| r39 | | fill done, in review; not run yet | | |
+| **r39** | 12-16 | **T1-T4, T8-T11** (T11 weaker) | not stopped early; T7 failed (R39-1), so T6 not run | harness |
 
 ## Loops
 
-1. **Guest `EAGAIN` (R34-1, R37-1): fix looks good, not yet proven.** It
-   stopped two of the four runs before r38. r38 carried the fix (z25) and
-   passed both places where it had struck, with no `eagain-exit` line in the
-   guest's kernel log. The error was intermittent, so one clean run is not
-   proof. The cause is still an explanation that fits, not a confirmed one.
-2. **T7 keeps slipping.** Its blockers are found one at a time: pod arguments
-   (r35), time budget (r36), kernel options (r37 review), and now container
-   IPC settings (R38-1) plus an unexpected `sit0` network link (R38-2). The
-   pre-run check starts only one container, so it could not catch R38-1.
-   **To break the loop:** run the whole two-container T7 fixture off the lab
-   window, on stock Rocky, until its setup passes.
-3. **New: recall handling (R38-3): probably explained, fix merged.** A
-   recall that needs every client waited for a blocked one that can never
-   answer, so the healthy client timed out. The w35 worker reports this is not
-   a regression: that code is identical in the r36 and r38 candidates. The
-   difference was that the blocked client still held two leases, probably
-   because T7's leftover container was using it. The record cannot confirm
-   that part, nor what kind of leases they were. The fix only helps if they
-   were plain read leases.
-4. **Harness stops.** Better than r29 to r35: no harness defect has ended a run
-   early since r35, but one still cost r38 its T7 and T6 results.
+1. **T7 is the remaining loop.** Each attempt has found another setup or harness
+   problem: pod arguments (r35), time budget (r36), kernel options (r37 review),
+   container IPC and `sit0` (r38, both fixed and confirmed in r39), and now the
+   audit limit (r39). It is getting further each time: in r39 only the final
+   evidence check failed.
+   - R39-1: the check allows 256 KiB of new audit log, but SSH logins, probably
+     the run's own, wrote 452 KB in about 3 minutes. There were no SELinux
+     denials.
+   - This can be fixed and tested off the lab, with a log of that size.
+2. **Guest `EAGAIN` (R34-1, R37-1): quiet for two runs.** It had stopped two of
+   the four runs before r38. The fix (z25) is holding so far. It was
+   intermittent, so this is growing confidence, not proof.
+3. **Recall hang (R38-3): did not recur, but the fix was not exercised.** r39
+   had no leftover leases before T9, so the new fence (w35) never had to act.
+   Its behaviour on the lab is still unknown.
+4. **Harness stops.** No harness defect has ended a run early since r35, but
+   T7's have cost r38 and r39 their T7 and T6 results.
 
 ## Current blockers
 
-- **R38-3 (probable product defect)** blocked T9, T10 and T11. The fix (w35)
-  passed its second review and is merged, but has not run on the lab. It shuts
-  out a client that has been silent for 60 s and revokes its leases.
-- **Limits of that fix:** it only helps if the blocked client holds nothing but
-  plain read leases, and T10 is refused while any lease is left in either
-  client, even an inactive one. So r39 starts T9 only if T10's own rule already
-  passes; otherwise T9 to T11 are recorded as not run. Before T9, r36 had 0
-  leases and r38 had 1, so this check would have caught r38.
-- **x35** is merged: the daemon now reports each lease's kind, which r38 did not
-  record.
-- **R38-1 and R38-2** blocked T7, and T6 after it. The fix (v35) is merged but
-  not yet tried on the lab. r39 checks both containers on stock Rocky before
-  the shutdown, so a failure there costs no downtime.
-- **The r39 fill review** is the last gate before the run. It started at about
-  13:28Z. The candidate is merged: a new daemon with r38's kernel unchanged.
-
-**Risks for r39 (agent reports):**
-- The client may still hold leases after T7. T9 to T11 are then skipped, and
-  the high-water mark cannot move unless T7 passes.
-- The new daemon has never run on the lab.
-- Some T7 setup steps can only be tried in T7 itself, and the new container
-  check before T9 has not yet run against real podman.
+- **R39-1 (harness)** blocks T7, and T6 after it. The fix must still fail if the
+  audit log was rotated or cannot be read.
+- The r39 record is in review on branch `zq3-r39-record`; results here come from
+  that unmerged record.
 
 **Known gaps:**
+- T11 counts only in its weaker form.
+- T5 is deferred and needs a new plan.
+- The w35 fence has not been exercised on the lab.
 - The fixed c35 test has not been run under load; planned on rocky.lan.
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3, so nightly updates should no longer invalidate fills.
   This is temporary (reminder: task u35).
 
-**Process friction:** finished cloud work sat unnoticed twice today (7 and 9
-minutes) because the agent's push watcher was not tracking those branches. The
-agent reports it fixed.
-
 ## What would show real progress next
 
-1. The r39 fill passes review.
-2. r39 passes T1-T4 again with no `EAGAIN`.
-3. r39 gets T7 to pass, or T9 and T10 back, with no `EAGAIN`.
+1. T7's audit check is fixed and tested off the lab against a log like r39's.
+2. r40 passes T7 and T6.
+3. One run reaches T1-T4 and T6-T11 together. Only T5 would then be missing.
 
-**Warning sign:** T7 failing on yet
-another setup problem. That would mean lab runs are being used for debugging
-that could be done without them.
+**Warning sign:** T7 failing in r40 on yet another harness limit. Its remaining
+limits should be checked against r39's recorded values before then.
 
 ## Check log
 
@@ -140,3 +115,6 @@ that could be done without them.
 | 12-16 12:35 | x35 merged; r39 candidate built, final suite running since 12:16Z | none | suggested starting the r39 fill during the suite; keeping the laptop awake |
 | 12-16 13:05 | r39 candidate passed its review and final suite; r39 fill being written | none | none needed |
 | 12-16 13:35 | r39 candidate merged; fill written and in review, reviewer active | none | none needed |
+| 12-16 14:05 | r39 run active; both T7 containers started in the pre-run check | none | none needed; commits held during the run |
+| 12-16 14:35 | r39: T1-T4 passed, T7 running | none | none needed |
+| 12-16 14:48 | r39 finished, Rocky restored; record going to review | none | advised checking T7's other limits before r40 |
