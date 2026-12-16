@@ -167,6 +167,7 @@ func TestFaultSupervisorOwnedSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitProcessState(t, identity.PID, "Z")
+	waitThreadGroupExited(t, identity.PID)
 	if err := call("daemon-continue"); err == nil {
 		t.Fatal("exited child signalled")
 	}
@@ -203,4 +204,25 @@ func waitProcessState(t *testing.T, pid int, want string) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("owned child %d did not reach state %s", pid, want)
+}
+
+// waitThreadGroupExited waits, without reaping, until the whole thread group
+// of pid is waitable. /proc reports "Z" for a Go child's group leader as soon
+// as the leader thread exits, while sibling threads can still be dying; Linux
+// makes the group waitable (exited) only after its last thread is gone. Until
+// then the child has not exited and a signal to it is legitimately admitted.
+func waitThreadGroupExited(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var info unix.Siginfo
+		if err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil); err != nil {
+			t.Fatalf("observe owned child %d: %v", pid, err)
+		}
+		if info.Signo != 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("owned child %d thread group did not exit", pid)
 }

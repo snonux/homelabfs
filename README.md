@@ -27,6 +27,8 @@ not complete; Rocky restored on stock 741.35.1 after 30 min 57 s.
 
 **Guard priority matches the stated one (task 145, 2026-12-16, local, not yet run):** `gbudget T7early` now reserves T6 instead of T9 (latest start + 1474 → + 2004 s), its STOP first offers the new `gbudget T7alone` (T7 alone, + 2535 s; review round 1, after a reviewer's case where a short T6 let T9-T11 run while T7 was skipped) and `gbudget T6late` charges T6 alone (+ 1779 → + 2840 s), so a slow run drops T9-T11 first, then T6, and T7 last, and no path reaches T9 before T7 had its chance; every gate still fails closed. At r36's slower T1-T4 T7early has 542 s to spare (was 12 s) and the matrix ends by about + 2374 s; `T6late`'s latest start is pinned by a test and every gate's margin is stated (charges 0 s by construction; the T7 line cap leaves `T6late` 15 s, the T6 line cap meets the reserve with 0 s) ([run plan](docs/lab/zq3-run-plan.md#guard-priority-t7-and-t6-before-t9-t11-145)). The r40 fill re-pins `guard-budget.py` (`88336df7…`) and `p10-dryrun.py` (`3c59df08…`).
 
+**Labrunner signal test race fixed (task 545, 2026-12-16, test only):** `TestFaultSupervisorOwnedSignals` failed under `-race` in about 7% of runs ("exited child signalled") because it treated `/proc` `State: Z` of the Go child's group leader as child exit while sibling threads were still dying; it now also waits, without reaping, until `waitid(WNOWAIT)` reports the whole thread group exited. Supervisor unchanged; assertion unchanged.
+
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
 (harness hardening, resume from the last released test, delta fill reviews);
