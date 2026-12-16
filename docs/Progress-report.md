@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 07:13Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 07:36Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -41,7 +41,7 @@ a very likely cause, and r38 already carries a fix for it.**
 | r35 | 12-15 | none | pod arguments; caught before Rocky was stopped | harness |
 | **r36** | 12-15 | **T1-T4, T6, T8-T10** | T7 skipped, time budget | **new best** |
 | r37 | 12-15 | none | T1, guest `EAGAIN` (R37-1) | product (probable) |
-| r38 | | fill in preparation | waits for c35 | |
+| r38 | | fill done, in review; not run yet | | |
 
 ## Loops
 
@@ -67,15 +67,21 @@ a very likely cause, and r38 already carries a fix for it.**
 
 ## Current blockers
 
-- **c35 blocks r38, but is close.** The `controlled_received` test failed once
-  under heavy load. A fix is pushed, and the clean rerun its review was waiting
-  for passed at about 07:12Z (exit code 0). Still to do: one loaded test run,
-  wording fixes and review round 2.
-- **r38 fill** is being written; it then needs a review before the run.
+- **The r38 fill review** is the only step left before the run. It started at
+  about 07:30Z and the agent expects it to take about 1.5 hours.
+- **c35 no longer blocks r38.** It passed review and is merged. The failure was
+  a too-tight 1 s test limit under load, not a kernel defect.
+
+**Known gaps and risks for r38 (agent reports):**
+- The fixed c35 test has not been run under load. That is planned on rocky.lan
+  after the run.
+- The new kernel and daemon have never run on the lab, and T7 runs for the
+  first time.
+- A Rocky restart or another podman update before the run invalidates the fill.
 
 ## What would show real progress next
 
-1. c35 closes and the r38 fill passes review.
+1. The r38 fill passes review.
 2. r38 gets past T1-T2 with no `EAGAIN`, which would support the z25 fix.
 3. T7 runs for the first time.
 
@@ -92,3 +98,4 @@ the bug off the lab before another run.
 | 12-16, about 07:02 | took the analysis as docs-only task r35; r38 fill and c35 continue (agent reports) | not checked | observer had opened token-bearing logs against the rules; stopped, scratch copies deleted |
 | 12-16 07:04 | r38 fill worker and r35 docs agent both active; c35 rerun alive | none | blocked laptop sleep until the c35 rerun ends; corrected earlier log times |
 | 12-16 07:12 | r38 fill worker active; c35 clean rerun passed | none | told the agent, which expected the result at 07:36Z |
+| 12-16 07:35 | c35 closed; r38 fill finished; fill review active | none | none needed |
