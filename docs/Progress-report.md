@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 20:32Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 20:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -73,7 +73,9 @@ time since r36. The project's next question is the distributed part.**
 **Known gaps:**
 - T11 counts only in its weaker form.
 - The w35 fence has not been exercised on the lab.
-- R40-1: one unexplained recall in T4 with no effect on the test (task 745).
+- R40-1: one unexpected recall in T4 with no effect on the test. Task 745 has a
+  likely but unproven explanation (normal behaviour of the second client), in
+  review.
 - The fixed c35 test has not been run under load; planned on rocky.lan.
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3. This is temporary (reminder: task u35).
@@ -131,3 +133,4 @@ T11 proof, while the distributed work stays parked.
 | 12-16 19:35 | r40: T1 running | none | none needed |
 | 12-16 20:05 | r40: every planned test held; Rocky restored | none | advised against an r41 that only repeats tests |
 | 12-16 20:32 | r40 record merged; T5 plan (645) in work | none | asked Paul about starting 6z4 and 7z4 |
+| 12-16 20:35 | 545 merged; 645 (T5 plan) and 745's review in the cloud | none | suggested starting 345 and the loaded c35 test |
