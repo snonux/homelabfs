@@ -97,6 +97,15 @@ expected-target recalls" below) and all-domain otherwise. `Domain` is `omitempty
 all-domain recalls keep their exact schema-2 bytes; downgrading while a
 scoped recall is in flight is unsupported.
 
+Unstopped observer fence (`unstopped_fence.go`, task w35, zq3-r38 R38-3). A
+participant that owes its STOPPED and whose view worker has been silent
+for `StalledParticipantBound` is fenced in RECALL when every active lease
+it holds is an observation lease (Targeted DOMAIN READ) and it has no open
+reservation; those leases are revoked in the same write (`Fenced` row,
+phase RECALL, `Revoked`). Every later request of it is refused, so a guest
+that was only paused cannot read from its old cut. Any other lease kind
+keeps the recall waiting for the certified STOPPED.
+
 Scoped expected-target recalls (`mismatch_scope.go`, `observed_cuts.go`,
 task e84 after zq3-r14..r17). An observation acquire whose expected_target
 is not the current cut starts the recall that installs the current cut in

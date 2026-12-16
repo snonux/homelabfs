@@ -42,6 +42,14 @@ follows once R20-R22 are reassessed.
   r36's lines have that shape, but its T11 is not re-correlated, so the
   mark stays; the zq3-r38 fill (2026-12-16) re-pins `correlate.py` and
   `p10-dryrun.py`.
+  **R38-3 fix (task w35, 2026-12-16, daemon, not yet run on f3):** in
+  zq3-r38 T9's blocked m0 still held two observation leases, so m1's
+  re-read started an ALL-scope recall that waited for m0 for good and T10
+  was refused. It is timing, not a regression of the r38 daemon. A
+  participant silent in RECALL for 60 s that holds only observation leases
+  is now fenced and its leases revoked, so the recall completes without it
+  ([note](docs/lab/R38-3-recall-blocked-domain.md)); the next fill needs a
+  daemon rebuild and a 70 s wait before T9's re-read.
   T7 has never run (r36: guard budget; r37: the matrix stopped at T1),
   T11's host side is unobserved and T5 is deferred, so zq3 is not complete.
   [r37](docs/lab/results/20261215-zq3-r37/README.md) (2026-12-15) did not
