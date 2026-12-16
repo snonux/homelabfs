@@ -2019,7 +2019,7 @@ which needs a daemon rebuild:
   5.3 s). If m0 holds only observation leases, its recall is `EXPECTED_TARGET/VIEW_ACQUIRE` with scope ALL and
   ends COMPLETED with a `fenced` row for m0 in phase RECALL; m1 gets no
   errno 110. An earlier re-read waits for the 60 s and can still time out.
-- T10's post-quiesce OBSERVE shows `Recall` false and `Fenced` 1. m0's
+- In that case, T10's post-quiesce OBSERVE shows `Recall` false and `Fenced` 1. m0's
   inactive lease rows stay, so `Leases` is expected non-zero and the
   RESTART is refused for that one reason: the PM-7 outcome above, T10 and
   T11 unrun.
