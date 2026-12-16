@@ -934,15 +934,53 @@ def k04_record(output, plan_sha256, snapshot_args, guest_blocks=None):
             "guest": steps["after-loss"], "snapshots": snapshots, "limits": K04_LIMITS}
 
 
+LEASE_KINDS = ("DOMAIN", "OBJECT", "PAGE", "OTHER")
+LEASE_MODES = ("READ", "EXCLUSIVE_DIRTY", "OTHER")
+LEASE_ROWS = 8  # viewcontrol.MaxLeaseRows
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+
+
+def lease_summary(ledger):
+    """The controller ledger's token-free lease summary (x35), re-filtered.
+
+    Only the fixed vocabulary, booleans, counts and session UUIDs pass;
+    anything else becomes "OTHER"/"INVALID" or is dropped, so a future or
+    malformed field can never carry a token into a record or a refusal.
+    Evidence that predates x35 (no summary fields) gives an empty summary.
+    """
+    kinds = ledger.get("LeaseKinds") if isinstance(ledger.get("LeaseKinds"), dict) else {}
+    rows = ledger.get("LeaseRows") if isinstance(ledger.get("LeaseRows"), list) else []
+    omitted = ledger.get("LeasesOmitted", 0)
+
+    def count(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    def row(item):
+        item = item if isinstance(item, dict) else {}
+        domain = item.get("Domain")
+        return {"Domain": domain if isinstance(domain, str) and UUID_RE.match(domain) else "INVALID",
+                "Kind": item.get("Kind") if item.get("Kind") in LEASE_KINDS else "OTHER",
+                "Mode": item.get("Mode") if item.get("Mode") in LEASE_MODES else "OTHER",
+                "Targeted": item.get("Targeted") is True, "Active": item.get("Active") is True}
+    return {"LeaseKinds": {kind: count(kinds.get(kind)) for kind in LEASE_KINDS if kind in kinds},
+            "LeaseRows": [row(item) for item in rows[:LEASE_ROWS]],
+            "LeasesOmitted": count(omitted) if len(rows) <= LEASE_ROWS else None}
+
+
 def quiesced(evidence):
-    """C9 cut precondition visible in OBSERVE: no view lease, reservation or recall."""
+    """C9 cut precondition visible in OBSERVE: no view lease, reservation or recall.
+
+    A refusal also prints the token-free lease summary (x35), so the operator
+    can tell a Targeted DOMAIN READ observation lease from PAGE/OBJECT leases.
+    """
     ledger = (evidence.get("controller") or {}).get("ledger") or {}
     counts = {key: ledger.get(key) for key in ["Leases", "Reservations", "Tickets", "Sources",
                                                "Recall", "Matches"]}
     if (counts["Leases"] != 0 or counts["Reservations"] != 0 or counts["Recall"] is not False or
             counts["Matches"] is not True):
         raise Refused("post-quiesce OBSERVE still shows view leases/reservations/recall; "
-                      "RESTART not issued: " + json.dumps(counts, sort_keys=True))
+                      "RESTART not issued: " + json.dumps(counts, sort_keys=True) +
+                      "; leases: " + json.dumps(lease_summary(ledger), sort_keys=True))
     return counts
 
 

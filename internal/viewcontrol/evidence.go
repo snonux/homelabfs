@@ -2,7 +2,9 @@ package viewcontrol
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"slices"
 	"syscall"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -29,12 +31,36 @@ type LedgerEvidence struct {
 	// RetiredFenced counts the fenced sessions an operator retired
 	// (fenced_retirement.go, task fh4); they are included in Fenced.
 	RetiredFenced int `json:",omitempty"`
+	// LeaseKinds counts the lease rows (active or not) by access kind
+	// (DOMAIN, OBJECT, PAGE; OTHER for anything else), and LeaseRows lists at
+	// most MaxLeaseRows of them, sorted, with LeasesOmitted the rest (task
+	// x35). They tell a Targeted DOMAIN READ observation from PAGE/OBJECT
+	// leases. They carry no lease ID, capability, handle, credential hash,
+	// key, path or cut; Domain is the lease's session UUID, already in
+	// OBSERVE. All are omitted without leases, so evidence without a lease
+	// keeps its exact bytes.
+	LeaseKinds    map[string]int `json:",omitempty"`
+	LeaseRows     []LeaseRow     `json:",omitempty"`
+	LeasesOmitted int            `json:",omitempty"`
+}
+
+// MaxLeaseRows bounds LedgerEvidence.LeaseRows.
+const MaxLeaseRows = 8
+
+// LeaseRow is the token-free summary of one ledger lease row.
+type LeaseRow struct {
+	Domain   string // the lease's session UUID ("INVALID" if it is not one)
+	Kind     string // access kind: DOMAIN, OBJECT, PAGE or OTHER
+	Mode     string // READ, EXCLUSIVE_DIRTY or OTHER
+	Targeted bool
+	Active   bool
 }
 
 // LedgerEvidence captures the protected controller state under the controller
 // mutex, so no ticket/recall transition is half observed. It allocates at most
 // two copies bounded by the signed LedgerBytes (protected bytes plus one
-// marshalled comparison copy); runtime callers fund them explicitly. A closed or
+// marshalled comparison copy), plus the lease summary bounded by the lease
+// rows; runtime callers fund them explicitly. A closed or
 // poisoned controller truthfully reports Unavailable and is never reopened here.
 func (c *Controller) LedgerEvidence(ctx context.Context) (LedgerEvidence, error) {
 	if err := ctx.Err(); err != nil {
@@ -62,6 +88,7 @@ func (c *Controller) LedgerEvidence(ctx context.Context) (LedgerEvidence, error)
 	}
 	s := c.state
 	e := LedgerEvidence{Digest: hash(protected), Bytes: len(protected), Matches: bytes.Equal(live, protected), Sources: len(s.Sources), Leases: len(s.Leases), Reservations: len(s.Reservations), Domains: len(s.Domains), Tickets: len(s.Tickets), Terminal: len(s.Terminal), Recall: s.Recall != nil, Fenced: len(s.Fenced), RetiredFenced: s.retiredFenced()}
+	e.LeaseKinds, e.LeaseRows, e.LeasesOmitted = s.leaseSummary()
 	if c.file != nil {
 		if st, ok := c.file.Sys().(*syscall.Stat_t); ok {
 			e.Device, e.Inode = uint64(st.Dev), uint64(st.Ino)
@@ -79,4 +106,49 @@ func (s ledger) retiredFenced() int {
 		}
 	}
 	return n
+}
+
+// leaseSummary returns the token-free lease counts by kind and at most
+// MaxLeaseRows sorted rows plus the omitted count; all zero without leases.
+// Only fixed vocabulary and validated session UUIDs are copied out.
+func (s ledger) leaseSummary() (map[string]int, []LeaseRow, int) {
+	if len(s.Leases) == 0 {
+		return nil, nil, 0
+	}
+	kinds := map[string]int{}
+	rows := make([]LeaseRow, 0, len(s.Leases))
+	for _, l := range s.Leases {
+		row := LeaseRow{Domain: "INVALID", Kind: vocabulary(l.Lease.Access.Kind, "DOMAIN", "OBJECT", "PAGE"), Mode: vocabulary(l.Lease.Mode, "READ", "EXCLUSIVE_DIRTY"), Targeted: l.Targeted, Active: l.Active}
+		if id, err := fsapi.ParseUUID(l.Lease.Scope.Session); err == nil {
+			row.Domain = id.String()
+		}
+		kinds[row.Kind]++
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(a, b LeaseRow) int {
+		return cmp.Or(cmp.Compare(a.Domain, b.Domain), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Mode, b.Mode), compareBool(a.Targeted, b.Targeted), compareBool(a.Active, b.Active))
+	})
+	if len(rows) > MaxLeaseRows {
+		return kinds, rows[:MaxLeaseRows:MaxLeaseRows], len(rows) - MaxLeaseRows
+	}
+	return kinds, rows, 0
+}
+
+// vocabulary returns v when it is one of allowed, else OTHER, so no free
+// text from a lease row reaches the evidence.
+func vocabulary(v string, allowed ...string) string {
+	if slices.Contains(allowed, v) {
+		return v
+	}
+	return "OTHER"
+}
+
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case !a:
+		return -1
+	}
+	return 1
 }

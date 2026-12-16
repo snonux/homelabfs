@@ -950,6 +950,18 @@ class CommandTests(CorrelatorBase):
             busy["evidence"]["controller"]["ledger"][field] = value
             with self.subTest(field=field), self.assertRaisesRegex(correlate.Refused, "RESTART not issued"):
                 self.command("restart", busy)
+        # x35: the refusal prints the token-free lease summary (R38-3 shape:
+        # m0 blocked with a Targeted DOMAIN READ and a PAGE lease).
+        busy = observed(sequence + 1, 11)
+        m0 = "00000000-0000-4000-8000-000000000000"
+        busy["evidence"]["controller"]["ledger"].update({
+            "Leases": 2, "LeaseKinds": {"DOMAIN": 1, "PAGE": 1}, "LeasesOmitted": 0,
+            "LeaseRows": [{"Domain": m0, "Kind": "DOMAIN", "Mode": "READ", "Targeted": True, "Active": True},
+                          {"Domain": m0, "Kind": "PAGE", "Mode": "READ", "Active": True}]})
+        with self.assertRaises(correlate.Refused) as refused:
+            self.command("restart", busy)
+        self.assertIn('"Kind": "DOMAIN", "Mode": "READ", "Targeted": true', str(refused.exception))
+        self.assertIn('"LeaseKinds": {"DOMAIN": 1, "PAGE": 1}', str(refused.exception))
         # An OBSERVE no later than the last one bound by a case correlation
         # cannot have been taken after the quiesce.
         with self.assertRaisesRegex(correlate.Refused, "predates an OBSERVE already bound"):
@@ -1013,6 +1025,35 @@ class DeferredK04CorrelationTests(K04CorrelationTests):
     def test_record_repeats_the_deferral(self):
         record = self.k04(self.triple(dead=True), self.blocks())
         self.assertEqual((record["deferred"], record["acceptance"]), (DEFER_T5, False))
+
+
+class LeaseSummaryTests(unittest.TestCase):
+    """x35: the ledger's lease summary is re-filtered to fixed vocabulary."""
+
+    def test_pre_x35_evidence_gives_empty_summary(self):
+        self.assertEqual(correlate.lease_summary({"Leases": 2}),
+                         {"LeaseKinds": {}, "LeaseRows": [], "LeasesOmitted": 0})
+
+    def test_free_text_and_unknown_fields_never_pass(self):
+        ledger = {"LeaseKinds": {"PAGE": 3, "token-x": 9, "OBJECT": "secret"}, "LeasesOmitted": 0,
+                  "LeaseRows": [{"Domain": "/mnt/secret", "Kind": "token-x", "Mode": "secret",
+                                 "Targeted": "yes", "Active": 1, "Token": "secret-token", "Path": "/mnt"},
+                                "secret"]}
+        summary = correlate.lease_summary(ledger)
+        self.assertNotIn("secret", json.dumps(summary))
+        self.assertNotIn("token", json.dumps(summary))
+        self.assertEqual(summary["LeaseKinds"], {"OBJECT": None, "PAGE": 3})
+        self.assertEqual(summary["LeaseRows"][0], {"Domain": "INVALID", "Kind": "OTHER", "Mode": "OTHER",
+                                                   "Targeted": False, "Active": False})
+
+    def test_rows_bounded(self):
+        row = {"Domain": "00000000-0000-4000-8000-000000000000", "Kind": "PAGE", "Mode": "READ",
+               "Targeted": False, "Active": True}
+        summary = correlate.lease_summary({"LeaseRows": [row] * 20, "LeasesOmitted": 4})
+        self.assertEqual(len(summary["LeaseRows"]), correlate.LEASE_ROWS)
+        self.assertIsNone(summary["LeasesOmitted"])  # an over-long list is not trusted
+        summary = correlate.lease_summary({"LeaseRows": [row], "LeasesOmitted": 4})
+        self.assertEqual((summary["LeaseRows"], summary["LeasesOmitted"]), ([row], 4))
 
 
 class HostSnapshotTests(unittest.TestCase):
