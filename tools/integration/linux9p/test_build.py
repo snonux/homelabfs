@@ -620,5 +620,63 @@ class StageLimitTests(unittest.TestCase):
         self.assertEqual(self.clock.sleeps, [0.25, 0.25, 0.25])
 
 
+class TreeBytesRaceTests(unittest.TestCase):
+    """d35: tree_bytes() races make, which deletes temporaries mid-walk.
+
+    The listing (Path.rglob) is wrapped so one entry is removed after it is
+    listed and before tree_bytes() stats it, the window the r38 candidate
+    object check hit. A vanished entry counts 0 bytes; every other stat
+    error still fails the budget check closed.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / 'budget'
+        (self.root / 'sub').mkdir(parents=True)
+        self.keep = self.root / 'sub/keep.o'
+        self.keep.write_bytes(b'k' * 8192)
+        self.gone = self.root / 'sub/.tmp_gone.o'
+        self.gone.write_bytes(b'g' * 8192)
+
+    def racing_rglob(self, victim, remove):
+        real = Path.rglob
+
+        def rglob(path, pattern):
+            for entry in real(path, pattern):
+                if entry == victim:
+                    remove(entry)
+                yield entry
+        return mock.patch.object(Path, 'rglob', rglob)
+
+    def expected(self, *paths):
+        return sum(p.lstat().st_blocks * 512 for p in (self.root,) + paths)
+
+    def test_file_deleted_between_listing_and_stat_counts_zero(self):
+        expected = self.expected(self.root / 'sub', self.keep)
+        with self.racing_rglob(self.gone, Path.unlink):
+            self.assertEqual(build.tree_bytes(self.root), expected)
+        self.assertFalse(self.gone.exists())
+
+    def test_directory_deleted_mid_walk_counts_zero(self):
+        expected = self.expected()
+        with self.racing_rglob(self.root / 'sub', build.shutil.rmtree):
+            self.assertEqual(build.tree_bytes(self.root), expected)
+
+    def test_other_stat_errors_still_fail_closed(self):
+        real = Path.lstat
+
+        def lstat(path):
+            if path == self.keep:
+                raise PermissionError(13, 'denied', str(path))
+            return real(path)
+        with mock.patch.object(Path, 'lstat', lstat), self.assertRaises(PermissionError):
+            build.tree_bytes(self.root)
+
+    def test_missing_root_still_fails_closed(self):
+        with self.assertRaises(FileNotFoundError):
+            build.tree_bytes(self.root / 'absent')
+
+
 if __name__ == '__main__':
     unittest.main()

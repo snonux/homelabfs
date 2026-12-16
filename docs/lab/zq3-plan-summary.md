@@ -461,7 +461,9 @@ rebuilt for the next run (`8a8770b9…`, task 735): it now has the kernel
 features T7's container needs (a25) and prints a line for every silent
 "try again" exit (z25), and the daemon was rebuilt with it (`8c936d1e…`).
 bhyve is again the same file. Nothing of it has booted yet. It is the
-package now allowed to mount with `hfs_fdattr`.
+package now allowed to mount with `hfs_fdattr`, but it is not yet ready
+for a fill: one long harness check failed once on a timing assertion in
+a z25 test, which task c35 is explaining.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

@@ -37,12 +37,16 @@ import (
 // (AttachRoles: A's committed view, Machine, memory recipient and read
 // server, and every node's origin). Nil, the default, builds none. It
 // replaces Dependencies and Reads, which must then be nil.
+//
+// Carrier, nil by default, asks Start to build this lifetime's
+// SessionCarrier as the role state's Carrier (task 435); it needs Roles.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
 	Dependencies  Dependencies
 	Reads         ReadSource
 	Roles         *RoleConfig
+	Carrier       *CarrierOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

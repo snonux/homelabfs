@@ -227,8 +227,9 @@ including the delayed-receipt schedule; no finite RPO or loss-free proof follows
 Status: spec addendum, task `ny4`/R01, 2026-12-12. The codec and carriage
 representation exist since task `oy4`/R02 (2026-12-12). The off-by-default
 wiring now carries them ([Daemon wiring (R11)](#daemon-wiring-r11-first-slice):
-role state x25, carrier y25, live sockets task 135); no daemon path constructs
-it. Byte schemas are in
+role state x25, carrier y25, live sockets task 135), and the off-by-default
+`replication-serve` command constructs it ([Daemon serve path
+(R11)](#daemon-serve-path-r11), task 435). Byte schemas are in
 [Normal-format control bodies](Normal-format.md#control-bodies-r01-addendum);
 carriage and classes are in [Transport](Transport.md#normal-control-carriage-r01-addendum).
 v1, E2 and normal3 record goldens and the 13 closed `HFSNREC` 3.0 kinds stay
@@ -651,8 +652,8 @@ default": fail closed, smallest scope, feature deferred):
   in manifests (reconciliation is RC/W work), so nothing is claimed that is
   not held; mapping a request document to a command stays G-09, so
   `Replication.Request` takes the planning input from its caller. The
-  daemon links `origin` through `normalnode` but `daemoncli` never sets
-  `Roles`: it has no normal-node serve path or carrier yet.
+  daemon links `origin` through `normalnode`; `daemoncli` set no `Roles`
+  until the serve path of task 435 (below).
 
 - **Session carrier (G-01, task y25).** `normalnode.SessionCarrier` carries
   session manifests, READY and every role message (REQUEST, grant,
@@ -682,7 +683,7 @@ default": fail closed, smallest scope, feature deferred):
   session (not routed); the inbox holds 1024 messages, and a full inbox
   refuses the envelope (`BUSY`) and closes its session. A three-node test
   (4 seeds) carries every message of C's create to publication and C's read
-  through the carrier. `daemoncli` constructs no carrier.
+  through the carrier. `daemoncli` constructed no carrier until task 435.
 
 - **The carrier over the live socket (task 135).** A `transport.Endpoint`
   with `Config.Normal` set (off by default; Transport.md, "Runtime normal
@@ -706,17 +707,87 @@ default": fail closed, smallest scope, feature deferred):
   `Replication.Open` binds again) and refuses every other rebinding; no
   PING on a normal session, so an idle session expires at the transport's
   read timeout and the peer reconnects under a new session; `daemoncli`
-  still constructs no Endpoint, roles or carrier. The authority installer
+  constructed no Endpoint, roles or carrier until task 435. The authority installer
   now also requires `--cluster UUID` naming the authority's cluster
   (Configuration.md).
 
-Not in this slice: a daemon serve path that constructs the normal node
-start (static cluster registry, a `Normal` Endpoint, `Roles` and the
-carrier, the accept and dial loops that call `OpenSocket`), keepalive or
-reconnect of an idle normal session, reconciliation of the peer's unresolved
-grants and retained acceptances, CANCEL and BARRIER routing in the node, an
-O = A loopback, replacing an installed authority (R17/R19), G-13 option
-(b), and the adapter's fidelity gaps (handle reads, READDIR
+### Daemon serve path (R11)
+
+Task 435, off by default. `homelabfs replication-serve --config FILE`
+([Configuration](Configuration.md)) is the only daemon path that constructs
+the normal node start, and only with `all_origin`, `all_origin_cluster` and
+`all_origin_port` set; without them it refuses before starting a lifetime,
+and `serve`, `mount` and the controlled runtime still refuse `all_origin`.
+It builds, in order: the static cluster registry (format 1 file); a fresh
+node lifetime (`normalnode.Start`); the `Replication` with `Roles` and its
+`SessionCarrier` (`ReplicationConfig.Carrier`: Start builds the carrier and
+makes it the role state's carrier, closed before the Replication); and a
+`Normal` transport Endpoint whose Authorizer Start supplies from the
+lifetime (a `Normal` Endpoint is refused without the wiring or with a
+caller's Authorizer). An accept loop pairs each accepted control
+connection with the live connection of its session and calls `OpenSocket`;
+a dial loop, once per tick, installs the authority file if none is
+installed yet (`Node.InstallAuthority`), dials every dependency the node has
+no session with and calls `OpenSocket`, and logs READY changes. An
+in-process test brings three daemons to READY over loopback sockets, each
+building its origin (A's on its shared stream). It mounts nothing and
+publishes nothing: nothing is served to a workload. Defaults recorded
+2026-12-15 under Paul's standing rule (fail closed, smallest scope):
+
+- **Committed state: an empty baseline.** daemoncli has no normal volume
+  store, so A's closure starts from an empty root of the authority's one
+  volume, formatted in RAM on each install (`normalnode.EmptyBaseline`,
+  the optional `AuthorityCommitted` interface). The disposable local volume
+  is never opened, read or exported. Restoring real state is RC21/W1 work.
+- **Trust: baseline only.** The trust delegate accepts only the `Baseline`
+  phase (of that self-formatted empty baseline) and refuses every other
+  phase, so reads, handles, candidates, selection, publication, backing,
+  retirement and recovery all fail closed until a real delegate exists.
+  Pinned per phase, and in process: a read built on a serve-path A under
+  C's READY session (not carried from C over the socket) is refused by the
+  delegate at `ReadObservation` (review round 1).
+  No `Planner` is set either, so every REQUEST is refused (G-09).
+- **Resources: fixed.** Origin journals on disk under
+  `control_dir/normal-journal` (a fresh journal ID and permission-view ID
+  per lifetime, so each lifetime writes a new stream and earlier ones are
+  kept), a 128 MiB recovery admission pool (64 MiB per volume), the role
+  tests' view limits, transport timeout 30 s, dial tick 1 s, at most 16
+  connections and 16 pending accepted half-sessions. A failed dial of a
+  peer is retried after tick*2^(n-1) for n consecutive failures, capped at
+  30 s, and a successful dial resets it (review round 1). Each paired
+  accepted session is opened in a goroutine of its own, so a peer whose
+  Open stalls holds no other accept.
+- **Who dials.** Each node dials its dependency: A for a node other than A,
+  B for A; of the mutual pair A-B only the smaller node ID dials, since a
+  second session of a peer replaces the first (`Replication.DialPeers`).
+  Only the first registry replication address is used, at the configured
+  port.
+- **Authority pickup.** The authority names A's and B's launches, and
+  every start mints a fresh incarnation, so the authority must be installed
+  for the running lifetimes: a running daemon without one reads the file at
+  its next dial tick. An installed authority is never replaced (R17/R19);
+  after a restart A's or B's old launch no longer matches, the node is not
+  admitted and stays unready (fail closed) until a new authority is
+  installed into a fresh configuration.
+- **First-seen incarnation on A (C's admission).** No reconciliation exists
+  to install C's expected incarnation, so A, and only A, installs the first
+  incarnation of an admitted node other than A and B that negotiates under
+  the installed authority. A's own launch is bound into that authority, so
+  A has served every lifetime of that node that could hold a grant of this
+  closure. An expectation is never replaced: a later incarnation of C is
+  refused until reconciliation (RC work) installs it. B pins nothing.
+- **Idle sessions reconnect.** There is still no PING on 3.0: an idle
+  session expires at the transport timeout, and the next dial tick redials
+  it under a new session, which never imports READY; the node is unready
+  in between. A keepalive is not implemented.
+
+Not in this slice: a real committed store and trust delegate (the serve
+path runs on an empty baseline and refuses every phase but `Baseline`), a
+keepalive for idle normal sessions (reconnect only), reconciliation of
+incarnations and of the peer's unresolved grants and retained acceptances,
+CANCEL and BARRIER routing in the node, an O = A loopback, replacing an
+installed authority (R17/R19), G-13 option (b), the G-09 request mapping,
+and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which are carried: the wiring
 does not route a mounted frontend through the adapter yet.
 

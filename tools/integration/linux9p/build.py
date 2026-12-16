@@ -41,8 +41,21 @@ def group_rss(group):
 
 
 def tree_bytes(root):
-    return root.lstat().st_blocks * 512 + sum(path.lstat().st_blocks * 512
-                                                for path in root.rglob('*'))
+    """Allocated bytes under root, sampled while make is writing it.
+
+    make deletes temporaries between rglob's listing and the lstat, so an
+    entry that vanished counts 0 bytes (d35). Any other stat error, and a
+    missing root, still fail the budget check closed. A directory that
+    vanishes before rglob descends into it is skipped by rglob itself only on
+    Python 3.12+ (the README requires 3.12+ for build.py); 3.11 and older
+    raise FileNotFoundError from rglob (d35 review note).
+    """
+    def blocks(path):
+        try:
+            return path.lstat().st_blocks * 512
+        except FileNotFoundError:
+            return 0
+    return root.lstat().st_blocks * 512 + sum(blocks(path) for path in root.rglob('*'))
 
 
 # Objects that only exist under CONFIG_9P_FS_HOMELABFS_CONTROLLED (patch 0003's
