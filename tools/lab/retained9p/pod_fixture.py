@@ -133,7 +133,15 @@ SONAME = re.compile(r"(lib[A-Za-z0-9_.+-]*|ld-linux-x86-64)\.so\.[0-9][0-9.]*\Z"
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")
 AUDIT_LOG = "/var/log/audit/audit.log"
-STREAM_LIMIT, AUDIT_LIMIT, MANIFEST_LIMIT = 256 << 10, 256 << 10, 4 << 20
+STREAM_LIMIT, MANIFEST_LIMIT = 256 << 10, 4 << 20
+# R39-1 (z35): bound the AVC evidence, not the log's raw growth. r39's T7 saw
+# 451,878 bytes of non-AVC root SSH session records in 195 s (about 2.3 KB/s,
+# the run's own background), over the old 256 KiB raw bound. The appended
+# delta is now read whole in AUDIT_CHUNK pieces and only AVC denial lines are
+# kept. AUDIT_CAP is 74x r39's delta (about 4 h of that background) and still
+# bounded; past it, or past AUDIT_AVC_LINES kept lines, the evidence is
+# incomplete and T7 fails closed as before.
+AUDIT_CHUNK, AUDIT_CAP, AUDIT_AVC_LINES = 256 << 10, 32 << 20, 256
 # TZ/LC_ALL fixed: rpm prints signature dates in local time and locale, which
 # would otherwise make the same install yield different manifest digests.
 CLEAN_ENV = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C", "TZ": "UTC"}
@@ -187,6 +195,12 @@ class Host:
             raw = stream.read(limit + 1)
         require(len(raw) <= limit, "read bound: " + path)
         return raw
+
+    def read_at(self, path, length, offset):
+        """At most `length` bytes at `offset`; for a log that grows while read."""
+        with open(path, "rb") as stream:
+            stream.seek(offset)
+            return stream.read(length)
 
     def readlink(self, path):
         return os.readlink(path)
@@ -1003,14 +1017,52 @@ def audit_mark(host):
 
 
 def audit_delta(host, mark):
-    """AVC lines appended during the run; rotation or overflow is uncertain."""
-    info = host.stat(AUDIT_LOG)
-    if info.st_ino != mark["ino"] or info.st_size < mark["size"]:
+    """AVC denial lines appended since `mark`, or None when that is uncertain.
+
+    Reads exactly the bytes [mark, size at entry) in AUDIT_CHUNK pieces,
+    carrying a partial line across pieces, and keeps the lines the old
+    whole-delta filter kept. None (fail closed) on rotation (inode changed,
+    before or after the read), truncation, an unreadable log, a read error
+    or short read mid-way, a delta over AUDIT_CAP, or more than
+    AUDIT_AVC_LINES kept lines.
+    """
+    try:
+        info = host.stat(AUDIT_LOG)
+        if info.st_ino != mark["ino"] or info.st_size < mark["size"]:
+            return None
+        end = info.st_size
+        if end - mark["size"] > AUDIT_CAP:
+            return None
+        kept, carry, offset = [], b"", mark["size"]
+        while offset < end:
+            want = min(AUDIT_CHUNK, end - offset)
+            chunk = host.read_at(AUDIT_LOG, want, offset)
+            if len(chunk) != want:
+                return None  # Shrunk or replaced under the read.
+            offset += want
+            lines = (carry + chunk).split(b"\n")
+            carry = lines.pop()
+            if not audit_keep(lines, kept):
+                return None
+        if not audit_keep([carry], kept):
+            return None
+        after = host.stat(AUDIT_LOG)
+        if after.st_ino != mark["ino"] or after.st_size < end:
+            return None  # Rotated or truncated while read: the bytes may be another file's.
+    except (OSError, Refused):
         return None
-    if info.st_size - mark["size"] > AUDIT_LIMIT:
-        return None
-    raw = host.read(AUDIT_LOG, AUDIT_LIMIT, mark["size"]).decode("ascii", "replace")
-    return [line for line in raw.splitlines() if "avc:" in line and "denied" in line]
+    return kept
+
+
+def audit_keep(lines, kept):
+    """Append the old filter's lines; False past AUDIT_AVC_LINES."""
+    for line in lines:
+        if b"avc:" not in line:
+            continue
+        for text in line.decode("ascii", "replace").splitlines():
+            if "avc:" in text and "denied" in text:
+                kept.append(text)
+    return len(kept) <= AUDIT_AVC_LINES
 
 
 # --- judgement -------------------------------------------------------------------

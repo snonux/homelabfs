@@ -1036,6 +1036,124 @@ every `fixture_sha256` in the pod request templates) to the v35 file.
 `pod_workload.py` (`c714370f…`) and the rootfs manifest are unchanged. No
 test under `tools/lab` pins the fixture's digest; they compute it.
 
+#### T7 audit evidence bound and the bounds survey (z35, R39-1)
+
+[zq3-r39](results/20261216-zq3-r39/README.md#r39-1-t7s-audit-evidence-went-over-the-fixtures-256-kib-bound-because-of-the-runs-own-constant-ssh-logins-harness-defect)
+ran T7 to its end. Its only failure was "audit: AVC evidence incomplete
+(rotated, unreadable or oversized)": `audit_delta()` refused any delta
+over 256 KiB, and the audit log grew 451,878 bytes in T7's 195 s, with
+no AVC. The growth was root SSH session records (about 14-15 logins a
+minute through the whole hfs boot, probably the run's own f3-side
+sessions; that source is inferred, not proven). Task z35 changes
+`pod_fixture.py` only; `pod_workload.py`, the request, the kernel and
+the sheet's lines are unchanged.
+
+**Default taken (Paul's "always assume the default"): bound the AVC
+evidence, not the log's growth.**
+
+- `audit_delta()` reads exactly the bytes from the mark to the size it
+  stats at entry, in 256 KiB chunks (`AUDIT_CHUNK`) through a new
+  `Host.read_at`, carrying a partial line across chunks. `Host.read` is
+  unchanged. It never holds more than one chunk plus one partial line.
+- It keeps exactly the lines the old filter kept (`avc:` and `denied`;
+  `USER_AVC` denials match it too). `SELINUX_ERR` records stay outside
+  the judgement, as before: nothing new passes and nothing new fails.
+- It still fails closed (`None`, the same failure text) on an inode
+  change before or after the read (rotation), a size below the mark
+  (truncation), an unreadable log, a read error or short read mid-way,
+  a delta over `AUDIT_CAP` (32 MiB, 74x r39's delta and about 4 h of its
+  background), and more than `AUDIT_AVC_LINES` (256) kept lines. New:
+  an unreadable log or a read error after the mark now gives a complete
+  `t7-pod.json` with `t7_pass` false (exit 1) instead of a refusal
+  without a verdict (exit 2). The same holds for Phase 3's `preflight`:
+  it now writes `preflight.json` with `preflight_pass` false ("audit log
+  rotated or overflowed: AVCs unknown", exit 1) instead of refusing.
+  Admission's `audit_mark` is unchanged: no audit log still refuses
+  before any write.
+- One AVC denial buried in an r39-sized delta (r39's record mix:
+  `CRYPTO_KEY_USER`, `USER_START`, `CRED_ACQ`, `USER_END`, `USER_LOGIN`
+  and the rest) is found, and T7 fails on it as before.
+- Cost: reading and filtering a 32 MiB delta took about 0.1 s on the
+  workstation (three runs, 0.099-0.107 s); r39's 452 KB takes about 1 ms.
+  Even at 20x slower on Rocky it is far inside the 285 s between
+  `RUN_SECONDS` (315 s) and the 600 s sheet timeout (D1). The read runs after
+  `run_containers`, so `RUN_SECONDS`, the "never kill a container" rule
+  and the preserve-on-failure path are unchanged.
+
+Pins: `pod_fixture.py` moves `c79847c5…` → `c84d7d23…`. The tree's only
+copies of the old digest are in the zq3-r39 filled plan's files, which are
+history; the next fill re-pins it (its `pins.json` and
+every `fixture_sha256` in the pod request templates).
+
+**The bounds survey (orchestrator addition to z35).** Every bound and
+timeout of `pod_fixture.py` and of T6's path, against the value a run
+recorded (r39 for T7; r36 for T6, which has not run since). "Margin" is
+bound / recorded.
+
+| Bound | Value | Recorded | Margin | Status |
+|---|---|---|---|---|
+| Audit delta (`AUDIT_LIMIT` → `AUDIT_CAP`) | 256 KiB → 32 MiB | r39: 451,878 B in T7 | 0.58x → 74x | **fixed (z35)** |
+| Kept AVC lines (`AUDIT_AVC_LINES`) | 256 | r39: 0 | - | new |
+| Workload stdout/stderr (`STREAM_LIMIT`) | 256 KiB each | not recorded; the tests' canned w0 is 31,896 B | about 8x (estimate) | open item 3 |
+| `Host.run` stdout (`MANIFEST_LIMIT`) | 4 MiB | not recorded; largest is `rpm -q` of the 83-entry closure's packages | likely > 5x | open item 3 |
+| `memory.max` (`MEMORY`) | 256 MiB | r39 recorded the limit (268435456), not the peak | unknown | open item 3 |
+| `pids.max` (`PIDS`) | 64 | r39 recorded the limit (64), not the peak; one python plus one forked matrix child at a time | > 10x (by design) | ok |
+| Workload deadline (`WORKLOAD_SECONDS`) | 240 s | r39: whole T7 line 195 s; containers started at guest 1257.16 s and 1263.67 s (about 14:33:07, 5 s in), so each workload lived at most about 190 s | **≥ 1.26x, actual unknown** | **open item 1** |
+| Container wait (`RUN_SECONDS`) | 315 s | r39: at most about 190 s | **≥ 1.66x, actual unknown** | **open item 1** |
+| Matrix child (`CHILD_SECONDS`, `pod_workload.py`) | 150 s each | not recorded | unknown | open item 1 |
+| Preflight pair (`PREFLIGHT_SECONDS`) | 120 s | r39: "w0 and w1 rc 0", no time; Phase 3 on stock Rocky, no 9p | unknown, likely > 5x | open item 3 |
+| `rpm` / `podman inspect` / `podman rm` / closure / SELinux query timeouts | 30-120 s | not recorded; each kills only its client | unknown | open item 3 |
+| Request read / `hash_file` / `read_source` | 16 KiB / 256 MiB / 64 MiB | small JSON / podman binary / stdlib files | > 5x | ok |
+| T7 sheet tool timeout (D1) | 420-600 s (r39: 600) | r39: 195 s | 3.1x | ok |
+| T7 guard charge (`T7`, `T7run`) | 615 s | r39: 195 s | 3.2x | ok |
+| T6 probe overall budget (`p10-requests.py`, the probe's maximum `OVERALL_SECONDS_MAX`) | 240 s | r36: the T6 line took 188 s (`rc=0`, ten checks) | **1.28x** | **open item 2** |
+| T6 probe case budget (`CASE_SECONDS_MAX`) | 150 s | r36: per case not recorded | unknown | open item 2 |
+| T6 probe entry / report timers | 238 s / 10 s | not recorded | - | ok (hang detectors) |
+| T6 sheet tool timeout | ≥ 300 s | r36: 188 s | 1.6x | open item 2 |
+| T6 guard charge (`T6`, `T6late`) | 300 s | r36: 192 s gate to end | 1.56x | open item 2 |
+
+**T6 path against the current fixture and kernel.** The T6 line and its
+request are unchanged since r36: `guest-lock-probe.py` `5c594ab9…` and
+`check-lock-report.py` `0631472e…` are byte-equal in the r36 and r39
+fills and on main, and the request budgets are 240/150 s. T6 runs only
+after `t7_pass: true`, which removes both containers and the pod payload,
+and its run-owned paths do not overlap T7's. The kernel did change:
+r36 ran `feefd6ba…` (config `1a4d2db1…`); r38 and r39 ran `04b09fb2…`
+(config `799539e5…`), which adds a25's BPF/cgroup options, z25's
+`eagain-exit` line and z25's recall waits in patches 0003 and 0004. T6's
+lock work has never run on that kernel: r38 and r39 ran only T8's refusal
+probe (rc 10, no lock work) and Phase 3's rehearsal (rc 10, stock kernel).
+
+**Default taken for the two bounds under 2x: not changed in z35;
+recorded as open items.** Why: each one is pinned in more than the
+fixture. Raising T6's 240 s needs the probe's own maximum, the
+`p10-requests.py` budgets, the sheet's tool timeout and the 300 s guard
+charge, which moves `T6late`'s latest start (t25's arithmetic and
+`test_guard_budget.py`). Raising `WORKLOAD_SECONDS` needs
+`pod_workload.py`'s `WORKLOAD_SECONDS_MAX`, which changes its pin and the
+rootfs manifest digest `4591e6a2…`, and `RUN_SECONDS` must stay under the
+600 s cap D1 keeps for T9. Neither record gives the number that decides
+it. A too-tight bound fails closed (T6 uncertain, T7 `uncertain`, both
+preserving everything); it costs a run, not safety.
+
+Open items:
+
+1. **T7 workload time.** Read `monotonic_ns` of the first and last events
+   in r39's preserved `w0.stdout` and `w1.stdout`
+   (`/var/tmp/hfs-zq3-zq3-r39/pod/evidence/` on Rocky, read only) or
+   `t7-pod.json` in the r39 run log. If either workload ran more than
+   120 s, raise `WORKLOAD_SECONDS_MAX`/`WORKLOAD_SECONDS` and
+   `RUN_SECONDS` together (with the workload re-pin and a new PM digest)
+   in its own task, keeping `RUN_SECONDS` plus setup under 600 s.
+2. **T6 time on the r38/r39 kernel.** r36's 188 s used 78% of the
+   probe's 240 s on the older kernel. Either raise the T6 budget chain
+   (probe maximum, request, sheet timeout, guard charge, `T6late`) in its
+   own task, or record per-case times in the next T6 and decide then.
+3. **Unrecorded peaks:** workload output bytes, memory peak, preflight
+   duration and each `Host.run` call's time. The verdict already holds
+   the workload streams; a later fill can read their sizes from
+   `t7-pod.json` and the evidence directory without a code change.
+
 ### Phase 2: stage the candidate on f3 (A2)
 
 - Machine: f3. Actions: create `/var/tmp/hfs-validation-xz3/zq3-r1` root-owned

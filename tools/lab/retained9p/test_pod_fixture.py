@@ -1443,5 +1443,230 @@ class RealRpmTests(unittest.TestCase):
         self.assertEqual(lines[-1], {**lines[-1], "event": "terminal", "success": False})
 
 
+# r39's T7 window (R39-1): 1253 records, 451,878 bytes, zero AVC, by type.
+R39_MIX = (("CRYPTO_KEY_USER", 459), ("USER_START", 92), ("CRYPTO_SESSION", 92), ("CRED_ACQ", 92),
+           ("USER_END", 90), ("SYSCALL", 49), ("PROCTITLE", 49), ("USER_LOGIN", 46),
+           ("USER_AUTH", 46), ("USER_ACCT", 46), ("LOGIN", 46), ("USER_ROLE_CHANGE", 46),
+           ("USER_LOGOUT", 45), ("CRED_DISP", 45), ("BPF", 4), ("SERVICE_START", 3),
+           ("SERVICE_STOP", 3))
+R39_BYTES = 451878
+AVC = ("type=AVC msg=audit(1797431600.100:%d): avc:  denied  { write } for  pid=4242 "
+       "comm=\"python3.9\" name=\"m0\" dev=\"9p\" ino=2 scontext=" + CONTEXT +
+       " tcontext=system_u:object_r:nfs_t:s0 tclass=dir permissive=0")
+
+
+def r39_records(total=R39_BYTES):
+    """r39-like root SSH session records (no AVC), interleaved, padded to `total` bytes.
+
+    At the default size it is r39's exact mix: 1253 records, 451,878 bytes.
+    """
+    kinds = [kind for kind, count in R39_MIX for _ in range(count)]
+    kinds = [kinds[(index * 7) % len(kinds)] for index in range(len(kinds))]  # 7 is coprime to 1253.
+    lines = []
+    for serial in range(4 * len(kinds)):
+        line = ("type=%s msg=audit(1797431582.%03d:%d): pid=%d uid=0 auid=0 ses=%d "
+                "subj=system_u:system_r:sshd_t:s0-s0:c0.c1023 msg='op=PAM:session_open "
+                "grantors=pam_selinux,pam_loginuid,pam_keyinit,pam_namespace,pam_systemd "
+                "acct=\"root\" exe=\"/usr/sbin/sshd\" hostname=10.20.0.133 addr=10.20.0.133 "
+                "terminal=ssh res=success'" % (kinds[serial % len(kinds)], serial % 1000,
+                                                 90000 + serial, 70000 + serial, 328 + serial // 27))
+        if sum(len(item) + 1 for item in lines) + len(line) + 1 > total or (
+                total == R39_BYTES and len(lines) == len(kinds)):
+            break
+        lines.append(line)
+    pad = total - sum(len(item) + 1 for item in lines)
+    per, extra = divmod(pad, len(lines))
+    padded = [line + " " * (per + (1 if index < extra else 0)) for index, line in enumerate(lines)]
+    raw = ("\n".join(padded) + "\n").encode()
+    assert len(raw) == total and b"avc:" not in raw, len(raw)
+    return raw
+
+
+class ReadErrorHost(pod.Host):
+    """Real files; every read at or past `fail_at` raises, as a disk error mid-way would."""
+
+    def __init__(self, fail_at):
+        self.fail_at = fail_at
+
+    def read(self, path, limit=65536, offset=0):
+        if offset + limit > self.fail_at:
+            raise OSError(5, "Input/output error", path)
+        return super().read(path, limit, offset)
+
+    def read_at(self, path, length, offset):
+        if offset + length > self.fail_at:
+            raise OSError(5, "Input/output error", path)
+        return super().read_at(path, length, offset)
+
+
+class AuditDeltaTests(unittest.TestCase):
+    """R39-1: bound the AVC evidence, not the raw growth; every uncertainty fails closed."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.log = Path(temporary.name) / "audit.log"
+        self.log.write_bytes(b"type=DAEMON_START msg=audit(1.0:1): start\n")
+        patcher = mock.patch.object(pod, "AUDIT_LOG", str(self.log))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.host = pod.Host()
+        self.mark = pod.audit_mark(self.host)
+
+    def append(self, raw):
+        with open(self.log, "ab") as stream:
+            stream.write(raw)
+
+    def test_r39_sized_login_background_passes_with_no_avc(self):
+        self.append(r39_records())
+        self.assertEqual(self.log.stat().st_size - self.mark["size"], R39_BYTES)
+        self.assertEqual(pod.audit_delta(self.host, self.mark), [])
+
+    def test_one_avc_buried_in_r39_background_is_found_and_fails_t7(self):
+        background = r39_records()
+        middle = background.index(b"\n", len(background) // 2) + 1
+        self.append(background[:middle] + (AVC % 1).encode() + b"\n" + background[middle:])
+        audit = pod.audit_delta(self.host, self.mark)
+        self.assertEqual(audit, [AVC % 1])
+        case = scenario()
+        case["audit"] = audit
+        self.assertTrue(any("SELinux denial in the pod" in failure for failure in judge(case)))
+
+    def test_avc_lines_across_chunk_boundaries_are_found_exactly(self):
+        chunk = pod.AUDIT_CHUNK
+        background = r39_records(3 * chunk).splitlines(keepends=True)
+        wanted, raw = [], b""
+        for serial, boundary in enumerate((chunk, 2 * chunk, 3 * chunk)):
+            line = (AVC % serial).encode() + b"\n"
+            target = boundary - len(line) // 2  # Delta offset where this AVC line starts.
+            while background and len(raw) + len(background[0]) + 64 <= target:
+                raw += background.pop(0)
+            filler = b"type=EOE msg=audit(1797431590.000:1):"
+            raw += filler + b" " * (target - len(raw) - len(filler) - 1) + b"\n" + line
+            self.assertLess(len(raw) - len(line), boundary)
+            self.assertGreater(len(raw), boundary)
+            wanted.append(AVC % serial)
+        raw += b"".join(background)
+        self.append(raw)
+        self.assertEqual(pod.audit_delta(self.host, self.mark), wanted)
+
+    def test_last_line_without_newline_is_still_judged(self):
+        self.append(r39_records(4096) + (AVC % 7).encode())
+        self.assertEqual(pod.audit_delta(self.host, self.mark), [AVC % 7])
+
+    def test_rotation_fails_closed(self):
+        self.append(r39_records(4096))
+        os.rename(self.log, str(self.log) + ".1")
+        self.log.write_bytes(b"type=DAEMON_ROTATE msg=audit(2.0:2): rotated\n" * 200)
+        self.assertIsNone(pod.audit_delta(self.host, self.mark))
+
+    def test_rotation_during_the_read_fails_closed(self):
+        self.append(r39_records(4096))
+        first = self.host.stat(pod.AUDIT_LOG)
+        rotated = types.SimpleNamespace(st_ino=first.st_ino + 1, st_size=first.st_size)
+        with mock.patch.object(self.host, "stat", side_effect=[first, rotated]):
+            self.assertIsNone(pod.audit_delta(self.host, self.mark))
+
+    def test_truncation_fails_closed(self):
+        self.log.write_bytes(b"")
+        self.assertIsNone(pod.audit_delta(self.host, self.mark))
+
+    def test_unreadable_log_fails_closed(self):
+        self.append(r39_records(4096))
+        self.assertIsNone(pod.audit_delta(ReadErrorHost(0), self.mark))
+        os.unlink(self.log)
+        self.assertIsNone(pod.audit_delta(self.host, self.mark))
+
+    def test_read_error_mid_way_fails_closed(self):
+        self.append(r39_records(4096))
+        self.assertIsNone(pod.audit_delta(ReadErrorHost(self.mark["size"] + 2048), self.mark))
+
+    def no_read(self, path, length, offset):
+        raise AssertionError("read_at called: %d bytes at %d" % (length, offset))
+
+    def test_hard_cap_fails_closed_without_reading(self):
+        grown = types.SimpleNamespace(st_ino=self.mark["ino"], st_size=self.mark["size"] + pod.AUDIT_CAP + 1)
+        with mock.patch.object(self.host, "stat", return_value=grown), \
+                mock.patch.object(self.host, "read_at", side_effect=self.no_read) as spy:
+            self.assertIsNone(pod.audit_delta(self.host, self.mark))
+        self.assertEqual(spy.call_count, 0)
+        # Far above r39's 451,878 bytes (and 600 s of its 2.3 KB/s), still bounded.
+        self.assertGreaterEqual(pod.AUDIT_CAP, 32 * R39_BYTES)
+        self.assertLessEqual(pod.AUDIT_CAP, 32 << 20)
+
+    def test_delta_of_exactly_the_cap_is_read(self):
+        at_cap = types.SimpleNamespace(st_ino=self.mark["ino"], st_size=self.mark["size"] + pod.AUDIT_CAP)
+        sizes = []
+        def newlines(path, length, offset):
+            sizes.append(length)
+            return b"\n" * length
+        with mock.patch.object(self.host, "stat", return_value=at_cap), \
+                mock.patch.object(self.host, "read_at", side_effect=newlines):
+            self.assertEqual(pod.audit_delta(self.host, self.mark), [])
+        self.assertEqual(sum(sizes), pod.AUDIT_CAP)
+
+    def test_rotation_before_the_read_fails_closed_without_reading(self):
+        self.append(r39_records(4096))
+        first = self.host.stat(pod.AUDIT_LOG)
+        rotated = types.SimpleNamespace(st_ino=first.st_ino + 1, st_size=first.st_size)
+        with mock.patch.object(self.host, "stat", side_effect=[rotated, first]), \
+                mock.patch.object(self.host, "read_at", side_effect=self.no_read) as spy:
+            self.assertIsNone(pod.audit_delta(self.host, self.mark))
+        self.assertEqual(spy.call_count, 0)
+
+    def test_truncation_between_two_reads_fails_closed(self):
+        """Same inode, truncated under the second read, then grown back to its size.
+
+        Only the short-read check sees it: the size and inode after the read match.
+        """
+        self.append(r39_records(2 * pod.AUDIT_CHUNK))
+        real, calls = pod.Host.read_at, []
+        log = self.log
+        def truncating(path, length, offset):
+            calls.append(offset)
+            if len(calls) == 2:
+                saved = log.read_bytes()
+                os.truncate(log, offset + length // 2)
+                try:
+                    return real(self.host, path, length, offset)
+                finally:
+                    with open(log, "r+b") as stream:  # Same inode, original bytes and size.
+                        stream.seek(offset + length // 2)
+                        stream.write(saved[offset + length // 2:])
+            return real(self.host, path, length, offset)
+        with mock.patch.object(self.host, "read_at", side_effect=truncating):
+            self.assertIsNone(pod.audit_delta(self.host, self.mark))
+        self.assertEqual(len(calls), 2)
+
+    def test_avc_line_that_is_not_a_denial_is_dropped(self):
+        granted = ("type=AVC msg=audit(1797431600.200:5): avc:  granted  { setenforce } for  pid=1 "
+                   "comm=\"setenforce\" scontext=" + CONTEXT + " tcontext=system_u:object_r:security_t:s0 "
+                   "tclass=security")
+        self.append(r39_records(4096) + granted.encode() + b"\n")
+        self.assertEqual(pod.audit_delta(self.host, self.mark), [])
+
+    def test_avc_line_cap_fails_closed(self):
+        lines = b"".join((AVC % serial).encode() + b"\n" for serial in range(pod.AUDIT_AVC_LINES + 1))
+        self.append(lines)
+        self.assertIsNone(pod.audit_delta(self.host, self.mark))
+
+    def test_avc_lines_at_the_cap_are_all_kept(self):
+        lines = b"".join((AVC % serial).encode() + b"\n" for serial in range(pod.AUDIT_AVC_LINES))
+        self.append(lines)
+        self.assertEqual(len(pod.audit_delta(self.host, self.mark)), pod.AUDIT_AVC_LINES)
+
+    def test_reads_stay_within_one_chunk(self):
+        self.append(r39_records(3 * pod.AUDIT_CHUNK + 17))
+        sizes = []
+        real = self.host.read_at
+        def spy(path, length, offset):
+            sizes.append(length)
+            return real(path, length, offset)
+        with mock.patch.object(self.host, "read_at", side_effect=spy):
+            self.assertEqual(pod.audit_delta(self.host, self.mark), [])
+        self.assertTrue(sizes and max(sizes) <= pod.AUDIT_CHUNK, sizes)
+        self.assertEqual(sum(sizes), 3 * pod.AUDIT_CHUNK + 17)
+
+
 if __name__ == "__main__":
     unittest.main()
