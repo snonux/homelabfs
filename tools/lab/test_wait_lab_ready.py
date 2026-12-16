@@ -24,10 +24,20 @@ SCRIPT = HERE / 'wait-lab-ready.py'
 NATIVE_KEYS = HERE.parents[1] / 'docs/lab/f3-known_hosts'
 # The driver's real per-command bound, read from the script, never changed here.
 COMMAND_SECONDS = int(re.search(r'^COMMAND_SECONDS = (\d+)$', SCRIPT.read_text(), re.MULTILINE).group(1))
-# A fake SSH child that prints nothing and never finishes. Its only possible
-# outcome is the driver's command timeout, so run_cli moves the injected clock
-# past that bound when it launches one instead of waiting it out in real time.
-HANG = 'import time; time.sleep(10)'
+# A fake SSH child that prints nothing and keeps stdout open, as a stuck real
+# SSH does. Its only correct outcome is the driver's command timeout, so
+# run_cli moves the injected clock past that bound when it launches one
+# instead of waiting it out in real time. It sleeps far past RUN_CLI_SECONDS,
+# so a driver that stops enforcing the bound meets the guard below instead of
+# finishing when the child exits (review 345 M6).
+HANG = 'import time; time.sleep(600)'
+# Hard real-time guard on one in-process CLI run. A correct run takes well
+# under a second; the guard fails the test instead of hanging the suite.
+RUN_CLI_SECONDS = 60
+
+
+class GuardExpired(BaseException):
+    """run_cli's real-time guard fired; BaseException so the driver cannot absorb it."""
 
 
 def digest(path):
@@ -164,8 +174,14 @@ class ReadinessCLI(unittest.TestCase):
                 env_mutate(env)
             stdout = stdout_sink if stdout_sink is not None else io.StringIO()
             stderr = io.StringIO()
-            handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+            handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)}
             original_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+            guard_fired = []
+            def guard(_signum, _frame):
+                guard_fired.append(True)
+                raise GuardExpired(f'CLI still running after {RUN_CLI_SECONDS} s')
+            signal.signal(signal.SIGALRM, guard)
+            signal.setitimer(signal.ITIMER_REAL, RUN_CLI_SECONDS)
             try:
                 with mock.patch.dict(os.environ, env), mock.patch.object(subprocess, 'Popen', launch), \
                         mock.patch.object(socket, 'socket', LocalHostConnection), \
@@ -176,9 +192,12 @@ class ReadinessCLI(unittest.TestCase):
                         runpy.run_path(str(SCRIPT), run_name='__main__')
                     except SystemExit as error:
                         code = error.code
+                    except GuardExpired:
+                        pass
                     else:
                         self.fail('actual CLI did not return through sys.exit')
             finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
                 restored_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
                 signal.pthread_sigmask(signal.SIG_SETMASK, original_mask)
                 for sig, handler in handlers.items():
@@ -194,6 +213,7 @@ class ReadinessCLI(unittest.TestCase):
                     child.wait()
                     child.stdout.close()
                     child.stderr.close()
+            self.assertFalse(guard_fired, f'the CLI ran past the {RUN_CLI_SECONDS} s guard (a lost command bound?)')
             self.assertEqual(restored_mask, original_mask, 'parent must restore its signal mask')
             self.assertFalse(unreaped, 'all local children must be waited/reaped by the driver')
             for call in calls:
