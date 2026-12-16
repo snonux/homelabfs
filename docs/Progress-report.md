@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 08:49Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 09:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -69,9 +69,13 @@ in r36, were not reached this time.**
 
 ## Current blockers
 
-- **R38-3 (probable product defect)** blocks T9, T10 and T11. It needs a cause
-  and an off-lab reproduction before the next run.
-- **R38-1 and R38-2** block T7, and T6 after it.
+- **R38-3 (probable product defect)** blocks T9, T10 and T11. Task w35 has
+  a draft fix and a replay test, still in testing. The fix ignores a client
+  that has been silent for 3 s; its review must show that a slow client that
+  comes back cannot serve stale data.
+- **R38-1 and R38-2** block T7, and T6 after it. Task v35 has a draft fix, still in
+  testing; its pre-run check now starts both containers, like T7 itself.
+- r39 will not be prepared until both are done (agreed with the agent).
 - The r38 record is in review on branch `zq3-r38-record`; results here come
   from that unmerged record.
 
@@ -104,3 +108,4 @@ that could be done without them.
 | 12-16 08:05 | r38 operator active, kernel install phase | none | none needed; commits held during the run |
 | 12-16 08:35 | r38 at T4, past the r34 and r37 stop points | none | none needed |
 | 12-16 08:49 | r38 finished, Rocky restored; record in review, findings being filed as tasks | none | deployed the update hold to Rocky and f3 |
+| 12-16 09:05 | waiting on cloud workers v35 and w35; both have drafts and are running tests | none | asked for a safety review of w35's 3 s timeout |
