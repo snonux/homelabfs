@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 11:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 12:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -81,12 +81,12 @@ in r36, were not reached this time.**
   it was blocked. So r39 starts T9 only when T7's containers are gone and the
   client holds no leases; otherwise T9 to T11 are recorded as not run.
 - **x35** makes the daemon report each lease's kind, which r38 did not record.
-  It is pushed and needs review before the candidate build.
+  It passed review and is ready to merge.
 - **R38-1 and R38-2** blocked T7, and T6 after it. The fix (v35) is merged but
   not yet tried on the lab. r39 checks both containers on stock Rocky before
   the shutdown, so a failure there costs no downtime.
-- **Still to do before r39:** x35 reviewed and merged, a new candidate build
-  (w35 and x35 change the daemon), then the r39 fill and its review.
+- **Still to do before r39:** x35 merged, a new candidate build (w35 and x35
+  change the daemon), then the r39 fill and its review.
 - **Risk for r39:** a T7 failure that leaves its containers running would cost
   T9, T10 and T11 as well.
 
@@ -95,6 +95,10 @@ in r36, were not reached this time.**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3, so nightly updates should no longer invalidate fills.
   This is temporary (reminder: task u35).
+
+**Process friction:** finished cloud work sat unnoticed twice today (x35's push
+and its review, 7 and 9 minutes) because the agent's push watcher missed it. Reported to
+the agent both times.
 
 ## What would show real progress next
 
@@ -125,3 +129,4 @@ that could be done without them.
 | 12-16 10:35 | v35 merged; w35 review blocked on wording, worker on round 2 | none | asked the agent to settle the lease kinds before building the candidate |
 | 12-16 11:05 | w35 in second review; x35 (lease kinds) with a cloud worker | none | none needed |
 | 12-16 11:35 | w35 merged; x35 pushed at 11:28Z but not picked up | none | told the agent x35 is ready for review |
+| 12-16 12:05 | x35 review passed at 11:56Z, not picked up; r39 fill brief drafted | none | told the agent; asked it to match the T9 lease check to T10's exact rule |
