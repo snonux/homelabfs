@@ -272,12 +272,53 @@ a 6G user scope. Their outputs are under `c35/` in the run root.
   `et4`'s `TestControlledReceivedActualEt4InodeSites` in 28.5 s. Load at
   the end was 2.39. No laptop suspend fell inside it. Outputs:
   `c35/cr-both-2/`, `c35/cr-both-2.{before,after,stdout,stderr}`.
-- **Not done:** a loaded run of the fixed test. Only `load8-1` ran under
+- **Not done here** (done later by task 845, below): a loaded run of the fixed test. Only `load8-1` ran under
   load, before the fix. Loaded runs were stopped on this laptop on
   2026-12-15 (the user's request through another session) and are to run
   on rocky.lan only; setting up the harness there was not worth it for a
   check the review called non-blocking. Gap: the 10 s bound is unexercised
   under synthetic load.
+- **Loaded run, task 845 (2026-12-16, rocky.lan): passed at 827 ms.**
+  This closes the gap above. One run of
+  `TestControlledReceivedActualEt4InodeSites` (`--scenario et4 --run`) under
+  load4 (4 busy loops on rocky.lan's 4 CPUs) passed: **`et4 z25 unbound
+  LOOKUP: -EAGAIN after 827 ms`**, against the 10,000 ms bound (8.3 % of it),
+  test 72.1 s, rc 0, 1-minute load 3.90 at the start and 5.05 at the end.
+  The unloaded baseline on the same host was 509 ms (test 49.4 s). Setup:
+  - Host tree: a `git archive` of main `3e4a49f8` (it contains the c35 fix).
+    Source: `fs/9p`, `net/9p` and `include/net/9p` of the r39 candidate's
+    prepared tree (`hfs-xz3-20261216-r39/linux-source`, the tree of the
+    current candidate `9cd7f951…`). The test reads only `fs/9p` and
+    `net/9p`.
+  - The elapsed line reaches the Go log only on a failure. The timed runs
+    therefore froze a diagnostic copy of `host_test.go.txt` that also
+    logs that line after `INODE_SITES` (`845DIAG`, as c35 did with
+    `C35DIAG`). No other change; `et4_test.inc` and the guest are as on
+    main.
+  - **The C compiler is clang 22, not gcc.** Rocky's gcc 11 has no
+    `libasan`/`libubsan` runtime, and adding it needs `dnf`, which the task
+    may not run. A `cc` wrapper runs `clang "$@" -Wno-error`. clang's 19
+    extra warnings (gcc-only `-fwhole-program` and `externally_visible`,
+    and empty `while` bodies in `at4_test.inc`) do not change the code.
+    The sanitizers and every other flag are unchanged.
+  - The run used a 6G user scope with no swap, `timeout`, and Go caches in
+    the run directory. The harness pinned CPUs 1-2, which were 99-100 % busy.
+  - **One loaded attempt counts for nothing.** `load4-1`, with the harness
+    at `nice 10` like c35's, failed before the test step: the consumer's
+    clang build hit `build.py`'s 120 s compile timeout. `load4-2` ran
+    the harness at `nice 0` and the load at `nice 0`.
+  - Both load scopes ended before their `timeout` (10 and 15 min), a few
+    seconds after the et4 run ended; the cause was not found. For
+    `load4-2`, all four loops still ran 3 s after the test ended
+    (20:54:12Z). Load ran only on rocky.lan, and every load process was
+    confirmed gone afterwards. Rocky was not rebooted or changed (boot
+    `c8b44230…`, f3 bhyve PID 60974 before and after).
+  - Outputs stay on rocky.lan in `/var/tmp/hfs-c35-loaded-20261216T2037Z/`
+    (`budget/{idle-1,idle-2,idle-diag,load4-1,load4-2}`, `runs.tsv`,
+    `et4-run.sh`, `load.sh`, `ccbin/cc`, `diag-host/`). The harness
+    temporaries of all five runs are in rocky.lan's `/tmp/hfs04kernel-*`
+    (listed in `budget/owned-temporaries.json`). They include the failed
+    fixtures of `idle-1` (missing libasan) and `load4-1`.
 - **What the time check proves (review round 1 note).** The comment on
   `et4_test.inc:697` says "no recall wait was entered"; the check
   (`elapsed < HFS_VIEW_ENTER_WAIT_MS/3`) proves only that the call did not
