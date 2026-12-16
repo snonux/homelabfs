@@ -60,6 +60,11 @@ func TestT5SpeedProfile(t *testing.T) {
 	c.config.Failpoint = p.failpoint
 	s.r.observeExecute = p.observeExecute
 	s.setupSize(payload)
+	// The canary must really have the requested size: the source cut holds
+	// one length-prefixed payload, the ftruncated file (t5Source).
+	if got := s.sourceSplit().payload; got != payload+8 {
+		t.Fatalf("canary payload in the source cut is %d B, want %d (+8 length prefix)", got, payload)
+	}
 
 	p.reset()
 	started, cpu, io := time.Now(), processCPU(), processWchar()
@@ -87,6 +92,9 @@ func TestT5SpeedProfile(t *testing.T) {
 	}
 	if p.saves == 0 || p.bytes == 0 {
 		t.Fatal("the failpoint counted no saves")
+	}
+	if drains := p.ops["CALL DRAIN_WRITE"]; len(p.ops) == 0 || drains == nil || drains.n != pages {
+		t.Fatalf("the op table missed requests: %d ops, DRAIN_WRITE %+v, want %d", len(p.ops), drains, pages)
 	}
 }
 

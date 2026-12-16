@@ -4,7 +4,7 @@ Status: measured 2026-12-16 in a cloud container (`uname -n`: `vm`, 4 CPUs,
 15 GiB, root on ext4 mounted `nobarrier`). **Every time in this note is a
 cloud-container rig time, not a lab time.** No product code changed, no
 fill changed, no lab access. Part B (r40's lab timings) is a separate
-branch and note (`docs/lab/T5-lab-timing.md` on `b45-partb`).
+note, now on main (`docs/lab/T5-lab-timing.md`).
 
 ## Short answer
 
@@ -38,7 +38,10 @@ branch and note (`docs/lab/T5-lab-timing.md` on `b45-partb`).
   `HFS_RETIRE_KICK_MS`, limits unforced VIEW_RETIRE kicks, not phases.
 - **Cause found in the save path, so a fix is possible.** Keep the source
   cuts out of the ledger value that each save rewrites (see "Proposed fix").
-  This is a product change. It needs its own task and a new candidate.
+  This is a product change. It needs its own task (c45) and a new
+  candidate. It does not make T5 fit 240 s by itself: Part B's lab recalls
+  alone come to about 900 s for 256 rounds. So T5 needs the fix **and** a
+  deadline (or fewer recalls).
 
 ## What the rig does and does not run
 
@@ -251,11 +254,27 @@ measurement): about 85-115 ms per page in this rig instead of about
 
 **Durability:**
 
-- Nothing is weaker. bbolt commits one transaction atomically, with
-  fdatasync of the data pages and then of the meta page. The cut and the
-  ledger that names it commit together, and a prune deletes both together.
-  No crash point can leave a ledger that names a missing cut, or keep a cut
-  that no ledger names.
+- Nothing is weaker, **provided the restart binding below also covers the
+  cuts**. bbolt commits one transaction atomically, with fdatasync of the
+  data pages and then of the meta page. The cut and the ledger that names
+  it commit together, and a prune deletes both together. No crash point can
+  leave a ledger that names a missing cut, or keep a cut that no ledger
+  names.
+- **The restart handoff must bind the cuts too.** `Controller.Restart`
+  (`viewcontrol/restart.go:46-48`) compares `rawState()` byte for byte with
+  the stored `state` value. It sets `Restart.digest = hash(raw)` (`:54`),
+  and `CheckCut` (`:70-75`) checks "the full original protected controller
+  state" against that digest. Today that digest covers every retained cut,
+  because the cuts are inside `raw`. Once the cuts move to their own
+  bucket, `hash(raw)` no longer covers them, and a restart could pass
+  `CheckCut` with different cuts. The fix must make the restart digest
+  cover the cut bucket as well. For example, hash the ledger value and then
+  each cut in key order, and compare the stored cuts as well as the value
+  in `Restart`. On reopen, `RestoreCurrentSources`
+  (`viewcontrol/controller.go:459-464`) reads `state.Sources` and replaces
+  each with the recaptured current source. It must read and rewrite the cuts
+  from their bucket under the same rule. **Without this, the claim
+  "nothing is weaker" does not hold.**
 - The number of saves, their order and their failpoints
   (`state-protected`, `earmark-closing-protected` and so on) do not change.
   Every protected point stays durable before its reply. **Merging or
@@ -269,10 +288,20 @@ measurement): about 85-115 ms per page in this rig instead of about
 - The layout changes, so `LedgerSchema` needs a bump. Today an older layout
   is refused, not migrated (`loadLedger`). That is fine for disposable lab
   volumes, which enroll fresh.
-- Other readers of the raw `state` value must change in the same task:
-  `controlledruntime/facts.go` (`Facts.ledger`, `VerifyRetainedSources`),
-  `viewcontrol/evidence.go` (the protected copy), `view_processes.go`, and
-  the readers of the bbolt file in tests (`family_ledger_test.go`).
+- Other readers of the raw `state` value must change in the same task
+  (`grep -rn '[]byte("state")' internal/`):
+  - product: `viewcontrol/restart.go` (the `rawState()` byte compare,
+    `Restart.digest` and `CheckCut`, see above), `viewcontrol/controller.go`
+    (`loadLedger` and `RestoreCurrentSources`), `viewcontrol/recall.go`
+    (`ValidateDrain`, `CheckFrozenBinding`, `CheckEarmarkClosure`),
+    `viewcontrol/evidence.go` (the protected copy), `view_processes.go`,
+    and `controlledruntime/facts.go` (`Facts.ledger`,
+    `VerifyRetainedSources`);
+  - tests that read or write the bbolt `state` value directly:
+    `controlledruntime/family_ledger_test.go`,
+    `viewcontrol/reply_paths_test.go`, `viewcontrol/domain_fence_test.go`,
+    `viewcontrol/release_crash_test.go` and
+    `viewcontrol/family_retirement_helpers_test.go`.
 
 Alternatives considered:
 
@@ -283,10 +312,18 @@ Alternatives considered:
 
 ## Decisions taken (Paul's rule of 2026-12-15: safest default, recorded)
 
-- **No product change.** The task forbids one. The fix above is for a later
-  task with a new candidate. The choice between this fix and a reviewed
-  T5-only deadline belongs to that step, once Part B is in. **No T5 fill
-  until that choice is made.**
+- **No product change.** The task forbids one.
+- **The fix alone cannot make T5 fit 240 s, so T5 needs the fix and a
+  deadline (or fewer recalls), not one or the other.** Part B
+  (`docs/lab/T5-lab-timing.md`, on main) measured lab recalls of 3.51-9.41 s
+  (median 6.39 s over 22 samples) even with nothing to drain. T5's 1024
+  pages need 256 recall rounds, and 256 × 3.5 s is about 900 s before any
+  save cost. The save-path cost measured here comes on top of that.
+- **Next steps (orchestrator's decision, recorded):** the fix becomes task
+  **c45**, a product change with its own durability review (the restart
+  binding above included) and a new candidate. Then comes the diagnostic
+  lab step **d45**. **No T5 fill until the deadline or recall-count
+  decision is made as well.**
 - **The profile test is opt-in** (`HFS_T5_PROFILE=1`). It skips in the
   default suite and under `-race`, so the package's run time does not
   change.
@@ -310,5 +347,12 @@ Alternatives considered:
   `ulimit -v 16000000`): **passed**, 1064.9 s. The profile test skips there
   (opt-in), and 945's test ran at its 48-page `-race` size. The Go files'
   checksums were confirmed unchanged after the run.
+- Review round 1 fixes: the test now fails if the op table is empty or
+  misses DRAIN_WRITEs, which kills mutant M4. It also fails if the canary's
+  payload in the source cut is not the requested size, which kills mutant
+  M5. Each mutant was re-run by hand and fails. Both assertions pass at
+  16 pages with 64 KiB and with 4 MiB.
+- `-race` again on the round-1 Go files, same command: **passed**,
+  1141.6 s. The Go files' checksums were confirmed unchanged after the run.
 - Profile runs a64 through f256 all passed. Each checked that m1 read back
   the dirtied range's hash and that every claim was retired.
