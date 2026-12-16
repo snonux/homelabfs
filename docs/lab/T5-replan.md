@@ -63,8 +63,8 @@ never needs recycling and proves something else.
   are pruned (`viewcontrol/recycling.go`). `Identities` now bounds the
   tickets that are alive at the same time.
   `TestZQ3LeaseCyclesRecycleViewIdentities` (`recycling_test.go`) drives
-  read lease cycles with scoped recalls, plus a dirty round every 50
-  cycles, at these exact Views values. By default it runs 300 cycles plus
+  read lease cycles with scoped recalls, with every 50th cycle a dirty
+  round instead, at these exact Views values. By default it runs 300 cycles plus
   50 after a reopen, and 110 plus 10 under `-short` or `-race`. Once, by
   hand (`HFS_Q64_CYCLES=1000`, 2026-11-14), it ran 1100 cycles and recalls
   that admitted 2320 view tickets. That is more tickets than T5's about
@@ -92,8 +92,10 @@ question is whether T5's work fits the live bounds once tickets recycle:
 None of these bounds is a lifetime count any more, so the byte budget no
 longer limits T5. The ticket count is covered: the hand-measured run
 admitted 2320 view tickets, more than T5's about 2048, with no identity
-leak. What is unmeasured is the dirty and drain scale. That run had about
-22 dirty rounds (one every 50 of its 1100 cycles). T5 needs 1024 dirty
+leak. What is unmeasured is the dirty and drain scale. That run had 20
+dirty rounds (every 50th of its first 1000 cycles; the 100 after the
+reopen are read cycles), each reserving and draining one reservation per
+domain, so about 40 reservations. T5 needs 1024 dirty
 reservations, so at least 256 reserve-drain-retire rounds at
 `Reservations` 4, and 1024 DRAIN_WRITE claims that must retire as fast as
 they are made. No test drives either at that scale, and the per-write
