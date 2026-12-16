@@ -2,19 +2,23 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 07:36Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 08:49Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
 ## Verdict
 
-**Progressing, but unevenly. The main threat, the guest `EAGAIN` bug, now has
-a very likely cause, and r38 already carries a fix for it.**
+**Mixed. r38 gave the first good evidence for the `EAGAIN` fix and ran T7 for
+the first time, but the high-water mark did not move, and T9 and T10, reached
+in r36, were not reached this time.**
 
-- The single-node gate (zq3) was flat from r28 (11-30) through r35 (12-15),
-  then jumped in r36 from T1-T4 to T1-T4, T6, T8, T9, T10.
-- The next run, r37, fell back to a T1 failure. The same class of error had
-  stopped r34. See Loops for the likely cause.
+- Good: T1-T4 passed and were released with no `EAGAIN`, on a kernel and daemon
+  that had never run on the lab. T8 passed. Rocky was restored cleanly after
+  28 minutes.
+- Bad: T7 failed within seconds on a test-harness mistake. T9 ended
+  `inconsistent`, probably because of a product defect (R38-3), and that
+  stopped T10 and T11 from running.
+- The single-node gate (zq3) has been at the same mark since r36 (12-15).
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
 
@@ -22,8 +26,8 @@ a very likely cause, and r38 already carries a fix for it.**
 
 | Milestone | State |
 |---|---|
-| zq3 high-water mark | T1-T4, T6, T8, T9, T10 (r36, 2026-12-15) |
-| zq3 still missing | T7 never ran; T11 ran but proved nothing (redesigned since); T5 deferred |
+| zq3 high-water mark | T1-T4, T6, T8, T9, T10 (r36, 2026-12-15); unchanged by r38 |
+| zq3 still missing | T7 ran once and failed (r38); T11 ran once but proved nothing (redesigned since, not rerun); T5 deferred |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; only tested in-process, never on the lab, and they replicate nothing yet |
 | Open tasks | 55 (not a progress measure, per Direction.md) |
@@ -41,53 +45,51 @@ a very likely cause, and r38 already carries a fix for it.**
 | r35 | 12-15 | none | pod arguments; caught before Rocky was stopped | harness |
 | **r36** | 12-15 | **T1-T4, T6, T8-T10** | T7 skipped, time budget | **new best** |
 | r37 | 12-15 | none | T1, guest `EAGAIN` (R37-1) | product (probable) |
-| r38 | | fill done, in review; not run yet | | |
+| r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
 
 ## Loops
 
-1. **Guest `EAGAIN` (R34-1, R37-1): very likely explained, not yet proven.**
-   It stopped two of the last four runs.
-   - Cause: a syscall starts while the guest's view is live, a recall stops the
-     view before the request is stamped, and the old kernel returned `EAGAIN`
-     instead of waiting.
-   - Evidence (r37): the error came about 0.1-0.2 s after the recall
-     *started*. The records said it came as the recall ended, because they
-     used a timestamp taken 8.4 s later, after cleanup.
-     This timing is the observer's reading and is not independently verified:
-     it came from a log that also holds release tokens, which agents must not
-     open. The other agent is checking the rest from token-free sources.
-   - r34 fits the same pattern, but its log cannot pin the exact moment.
-   - Fix: task z25 makes the call wait; it is in the r38 candidate. Its test
-     reproduced the same error on the unfixed code. r38 is the real proof.
-2. **T7 keeps slipping.** Its blockers were found one at a time: pod arguments
-   (r35), time budget (r36), kernel options (r37 review). r38 carries all
-   three fixes, but T7 has still never run.
-3. **Harness stops.** Frequent from r29 to r35. Improving: r35's was caught
-   before the Rocky shutdown, and r36 and r37 were not stopped by the harness.
+1. **Guest `EAGAIN` (R34-1, R37-1): fix looks good, not yet proven.** It
+   stopped two of the four runs before r38. r38 carried the fix (z25) and
+   passed both places where it had struck, with no `eagain-exit` line in the
+   guest's kernel log. The error was intermittent, so one clean run is not
+   proof. The cause is still an explanation that fits, not a confirmed one.
+2. **T7 keeps slipping.** Its blockers are found one at a time: pod arguments
+   (r35), time budget (r36), kernel options (r37 review), and now container
+   IPC settings (R38-1) plus an unexpected `sit0` network link (R38-2). The
+   pre-run check starts only one container, so it could not catch R38-1.
+   **To break the loop:** run the whole two-container T7 fixture off the lab
+   window, on stock Rocky, until its setup passes.
+3. **New: recall handling (R38-3).** A recall that needs every client waits for
+   a blocked one that can never answer, so the healthy client times out. T9 and
+   T10 worked in r36 with the older candidate. Whether the new code caused this
+   or it is timing is unknown. Earlier `EAGAIN` stops also involved recalls.
+4. **Harness stops.** Better than r29 to r35: no harness defect has ended a run
+   early since r35, but one still cost r38 its T7 and T6 results.
 
 ## Current blockers
 
-- **The r38 fill review** is the only step left before the run. It started at
-  about 07:30Z and the agent expects it to take about 1.5 hours.
-- **c35 no longer blocks r38.** It passed review and is merged. The failure was
-  a too-tight 1 s test limit under load, not a kernel defect.
+- **R38-3 (probable product defect)** blocks T9, T10 and T11. It needs a cause
+  and an off-lab reproduction before the next run.
+- **R38-1 and R38-2** block T7, and T6 after it.
+- The r38 record is in review on branch `zq3-r38-record`; results here come
+  from that unmerged record.
 
-**Known gaps and risks for r38 (agent reports):**
-- The fixed c35 test has not been run under load. That is planned on rocky.lan
-  after the run.
-- The new kernel and daemon have never run on the lab, and T7 runs for the
-  first time.
-- A Rocky restart or another podman update before the run invalidates the fill.
+**Known gaps:**
+- The fixed c35 test has not been run under load; planned on rocky.lan.
+- Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
+  package updates on f3, so nightly updates should no longer invalidate fills.
+  This is temporary (reminder: task u35).
 
 ## What would show real progress next
 
-1. The r38 fill passes review.
-2. r38 gets past T1-T2 with no `EAGAIN`, which would support the z25 fix.
-3. T7 runs for the first time.
+1. R38-3 is reproduced off the lab and explained: new regression or timing.
+2. The full T7 fixture setup passes outside a run window.
+3. r39 gets T7 to pass, or T9 and T10 back, with no `EAGAIN`.
 
-**Warning sign:** another `EAGAIN` stop in r38. The explanation above would
-then be wrong or incomplete; use the new `eagain-exit` log line and reproduce
-the bug off the lab before another run.
+**Warning sign:** r39 starting before R38-3 is reproduced, or T7 failing on yet
+another setup problem. Either would mean lab runs are being used for debugging
+that could be done without them.
 
 ## Check log
 
@@ -99,3 +101,6 @@ the bug off the lab before another run.
 | 12-16 07:04 | r38 fill worker and r35 docs agent both active; c35 rerun alive | none | blocked laptop sleep until the c35 rerun ends; corrected earlier log times |
 | 12-16 07:12 | r38 fill worker active; c35 clean rerun passed | none | told the agent, which expected the result at 07:36Z |
 | 12-16 07:35 | c35 closed; r38 fill finished; fill review active | none | none needed |
+| 12-16 08:05 | r38 operator active, kernel install phase | none | none needed; commits held during the run |
+| 12-16 08:35 | r38 at T4, past the r34 and r37 stop points | none | none needed |
+| 12-16 08:49 | r38 finished, Rocky restored; record in review, findings being filed as tasks | none | deployed the update hold to Rocky and f3 |
