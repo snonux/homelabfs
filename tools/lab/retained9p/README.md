@@ -371,8 +371,9 @@ Any `fail` blocks the window. It authorizes nothing and is never a zq3 test.
   by the controller's `validate`, then sent through the controller's own
   `invocation` and `bounded_child`. The real `guest.py` must refuse at its
   boot check (`guest boot changed`, exit 1, `transport.json` `exited`), and
-  a silent hold of at least two keepalive loss windows (default 320 s,
-  longer than a T1 probe or a T7 run) must survive.
+  a silent hold of at least two keepalive loss windows (default 480 s
+  since 045, longer than a T1 probe, a T7 run at 465 s and a T6 probe at
+  400 s) must survive.
 - `phase-probe --ssh … --known-hosts … --identity … --probe … --output
   FRESH_ABS [--rounds N]` (f3, root, `python3 -I -B - … < rehearsal.py`):
   the runtime's exact `execProbe` argv and the pinned `installed.py`. Every
