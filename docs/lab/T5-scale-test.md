@@ -2,11 +2,9 @@
 
 Status: measured 2026-12-16 in a cloud container (`uname -n`: `vm`, 4 CPUs,
 15 GiB). No lab time, no product code change, no fill change. This note
-holds the results for the T5 re-plan note (`docs/lab/T5-replan.md`, task 645,
-on branch `claude/645-t5-replan-l1y3i4` until it merges). The orchestrator
-links it from there. Once 645 is on main, that note's "unmeasured" part
-(the `Views.SourceBytes` row and the dirty/drain-scale paragraph) should
-point here.
+holds the results for the T5 re-plan note,
+[T5-replan.md](T5-replan.md) (task 645), whose "unmeasured" part (the
+`Views.SourceBytes` row and the dirty/drain-scale paragraph) it measures.
 
 ## Short answer
 
@@ -22,9 +20,12 @@ point here.
 - **Time does not fit the guest's deadline at rig speed.** The rig took
   **1.33 s per page** (1363 s for 1024 pages). guest.py ends every case
   request after at most **240 s**. At this speed T5's dirtying alone needs
-  about 5.7 times that. This is a rig time, **NOT a lab time**. Whether T5
-  fits depends on the lab's real per-page cost, which must be at most about
-  0.23 s (see "guest.py timeouts" below).
+  about 5.7 times that (1363 s / 240 s). This is a rig time, **NOT a lab
+  time**, and its cause is not profiled. T5 fits only if the real per-page
+  cost is at most about 0.23 s (see "guest.py timeouts" below). The lab is
+  unlikely to be faster: task b45's
+  [T5-lab-timing.md](T5-lab-timing.md) found zq3-r40's recalls took
+  3.51-9.41 s each with nothing drained.
 
 ## The test
 
@@ -111,7 +112,10 @@ the dirtied range.
 
 The measured cost is 136.9 bytes per DRAIN_WRITE, which **fits** the T5
 note's limit of about 1,946 bytes (`SourceBytes`) with about 14 times
-margin.
+margin. Since review round 1 the test asserts it: it fails if the
+source cut grows more than 1,946 bytes per DRAIN_WRITE
+(`t5SourceBytesPerDrain`; a check with the limit set to 100 B failed at
+135.5 B, as it should).
 
 The ftruncate already puts the full 4,194,304-byte payload into the cut.
 The drains do not change the payload part, so all growth is catalog
@@ -165,7 +169,8 @@ The arithmetic:
   **0.227 s per page**, about 76 ms per T5-note operation. With a
   worst-case admission of 150 s it is (240 − 150) / 1024 = **0.088 s per
   page**. At the rig's 1.33 s per page, the dirtying alone needs 1363 s,
-  about **5.9 times** the best-case 232 s. **It does not fit.**
+  about **5.9 times** the best-case body time (1363 s / 232 s). **It does
+  not fit.**
 - **The msync itself.** At `Reservations` 4 the guest can hold at most 4
   dirty pages. So most of the 1024 drains happen during the mapping loop
   (in page faults), not inside the one `msync(MS_SYNC)`. That msync drains
@@ -176,42 +181,52 @@ The arithmetic:
   the fifth live reservation.
 - **The binding bound is the 240 s request deadline, not the msync.** Each
   page's own recall (about 5 s per batch at rig speed) fits the 30 s
-  windows. The 1024 pages together do not fit 240 s unless the lab's real
-  cost is at most about 0.23 s per page, which is about 6 times faster than
-  this rig.
+  windows. The 1024 pages together do not fit 240 s unless the real cost is
+  at most about 0.23 s per page, which is about 6 times faster than this
+  rig.
 
 ## Findings
 
-1. **T5-945-1 (fill or harness, not product).** T5 option D's time slot is
+1. **T5-945-1 (cause not profiled).** T5 option D's time slot is
    not reachable by the case as the harness stands. The T5 note gives
    T5 about 1850-2045 s before the guard reserve. But `guest.py` admits a
    case request only with `seconds` ≤ 240 (`admit_identity`), and
    `controller.py` mirrors that bound. So T5's whole body, 1024 dirty pages
    plus msync, fsync and 64 reads, must finish within 240 s of the guest
    process start. That needs at most about 0.23 s per page. This rig
-   measured 1.33 s. Before a D fill, either
-   the lab's per-page cost is shown to be at most about 0.2 s, or the D
-   fill needs a reviewed T5-only deadline in `guest.py` and `controller.py`.
-   Changing either is fill work and outside this task, which must not touch
-   zq3 fill helpers.
-2. **No product problem found.** Retirement, recycling and the
+   measured 1.33 s, and where that time goes is not profiled. The doc's
+   guess (one ~29 MB ledger rewrite per save, above) would put it in the
+   controller, which is product code. Before a D fill, one of these is
+   needed:
+   - the lab's per-page cost is shown to be at most about 0.2 s. This is
+     unlikely: task b45 Part B ([T5-lab-timing.md](T5-lab-timing.md)) found
+     zq3-r40's recalls took 3.51-9.41 s each (median 6.39 s) with nothing
+     drained, against T5's limit of about 0.90 s per 4-page round;
+   - the D fill gets a reviewed T5-only deadline in `guest.py` and
+     `controller.py` (fill work, outside this task, which must not touch
+     zq3 fill helpers);
+   - the controller's per-page cost is reduced (to be profiled, task b45).
+2. **No correctness problem found.** Retirement, recycling and the
    receipt-byte cost all hold at full T5 scale under the unchanged spec.
+   This says nothing about speed: see T5-945-1.
 
 ## Decisions taken (Paul's rule of 2026-12-15: safest default, recorded)
 
 - **Batch size.** The test uses batches of `Reservations` (4) pages: the
   largest batch the spec allows, which needs the fewest recalls. One recall
-  per page would cost more time, so the time figure is a lower bound for
-  this model.
+  per page would cost more time. The batches are the fewest recalls the
+  spec allows; the time is not a bound on lab time, and rig time varies by
+  host (the round 1 reviewer measured 0.88 s per page at 64 pages, against
+  1.02 s here).
 - **Size.** The default suite runs 64 pages, or 48 under `-short` or
   `-race`, and the full 1024 is opt-in (`HFS_T5_PAGES=1024`). The full run
   takes about 23 minutes here, too long for the package's default run,
-  which already sits near its 20-minute timeout.
+  which under load took about 14 min inside `go test -timeout 20m`
+  ([Test automation](../Test-automation.md), package durations under load).
 - **Branch.** This cloud session may push only `claude/` branches, so the
   work is on `claude/945-t5-scale-test-rxzyiv`, not `945-t5-scale-test`.
-- **T5-replan.md not edited.** The note is still on its own branch and in
-  review, so the results are here. Its "unmeasured" section is updated once
-  645 is on main.
+- **T5-replan.md.** 645 is on main now. The results stay here, and
+  T5-replan.md gets one line linking to this note.
 
 ## Checks
 
@@ -220,12 +235,12 @@ The arithmetic:
 - `gofmt` and `go vet ./internal/viewcontrol/` are clean. `golangci-lint`
   could not run in this container: its binary was built with go1.25 and the
   module targets go1.26.0. That is recorded as a gap, not a pass.
-- One full `-race` run on commit `b9eb502`, of the changed package and its
-  importers (`internal/viewcontrol`, `internal/controlledruntime`,
-  `internal/retained9plab`, `internal/runtimeprep`), with
-  `go test -race -p 2 -timeout 55m`, under `ulimit -v 16000000`: **all
-  passed**. `viewcontrol` 1526 s (including this test at its 48-page
-  `-race` size), `controlledruntime` 1402 s, `retained9plab` 1.2 s,
-  `runtimeprep` 2.2 s. The later commit changes only a Go comment (so the
-  test no longer names this file) plus Markdown files, so under the task-445
-  rule it does not re-run.
+- Round 1 (superseded): one full `-race` run on commit `b9eb502` of the same
+  packages passed (`viewcontrol` 1526 s, `controlledruntime` 1402 s).
+- Round 2 default run (64 pages, after the split and the new assertion):
+  passed in 72 s.
+- One full `-race` run on the final code commit, RACE_COMMIT, of the changed
+  package and its importers (`internal/viewcontrol`,
+  `internal/controlledruntime`, `internal/retained9plab`,
+  `internal/runtimeprep`; the `cmd/` importers have no test files), with
+  `go test -race -p 2 -timeout 55m`, under `ulimit -v 16000000`: RACE_RESULT.

@@ -84,6 +84,9 @@ func TestT5ScaleDirtyDrainRetirement(t *testing.T) {
 	if s.drains != pages || !s.allRetired() {
 		t.Fatalf("%d of %d pages drained, every DRAIN_WRITE retired: %v", s.drains, pages, s.allRetired())
 	}
+	if perDrain := float64(after.total-before.total) / float64(s.drains); perDrain > t5SourceBytesPerDrain {
+		t.Fatalf("source cut grew %.1f B per DRAIN_WRITE, over the T5 note's limit of %d B (docs/lab/T5-replan.md)", perDrain, t5SourceBytesPerDrain)
+	}
 	if admitted < uint64(3*b.Identities) {
 		t.Fatalf("run too small to prove recycling: %d view tickets admitted", admitted)
 	}
@@ -95,6 +98,11 @@ func TestT5ScaleDirtyDrainRetirement(t *testing.T) {
 
 // t5Payload is guest.py's PAYLOAD: the 4 MiB T5 canary.
 const t5Payload = 4 << 20
+
+// t5SourceBytesPerDrain is the T5 note's source-byte limit per DRAIN_WRITE
+// (docs/lab/T5-replan.md, the Views.SourceBytes row): 1,993,158 bytes left
+// after a modelled run, over 1024 writes.
+const t5SourceBytesPerDrain = 1946
 
 // t5Scale is the T5 scale workload's state.
 type t5Scale struct {
@@ -225,25 +233,7 @@ func (s *t5Scale) drainRecall(first int, reservations []guestbridge.DirtyReserva
 	if !exists || len(participants) == 0 || participants[0] != 0 {
 		r.t.Fatalf("page %d: no recall with m0 to drain: %v", first, participants)
 	}
-	recall := r.controller.state.Recall.ID
-	var calls []guestbridge.Call
-	var entries []json.RawMessage
-	for k, reservation := range reservations {
-		payload := freezeRequest(r.controlTicket(0), reservation, recall, hex.EncodeToString(t5Page(first+k)))
-		reply := r.view(0, "DIRTY_FREEZE", payload)
-		if reply.Status != "FROZEN" {
-			r.t.Fatalf("page %d: freeze: %+v", first+k, reply)
-		}
-		entries = append(entries, reply.Entry)
-		raw, _ := canonical(payload)
-		var req request
-		must(r.t, json.Unmarshal(raw, &req))
-		_, call, err := frozen(req)
-		must(r.t, err)
-		calls = append(calls, call)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entryID(entries[i]) < entryID(entries[j]) })
-	manifest, _ := canonical(map[string]any{"entries": entries, "hash": digest(entries)})
+	calls, manifest := s.freeze(first, reservations)
 	manifests := make([]json.RawMessage, len(participants))
 	for k, i := range participants {
 		manifests[k] = r.emptyManifest()
@@ -271,6 +261,35 @@ func (s *t5Scale) drainRecall(first int, reservations []guestbridge.DirtyReserva
 		r.t.Fatalf("page %d: recall did not close", first)
 	}
 	s.x.recalls++
+}
+
+// freeze freezes m0's reservations (pages first, first+1, ...) into the
+// current recall with their pages' bytes and returns their DRAIN_WRITE calls
+// plus m0's STOPPED/DRAINED manifest (entries sorted by id, as the
+// controller builds it).
+func (s *t5Scale) freeze(first int, reservations []guestbridge.DirtyReservation) ([]guestbridge.Call, json.RawMessage) {
+	r := s.r
+	r.t.Helper()
+	recall := r.controller.state.Recall.ID
+	var calls []guestbridge.Call
+	var entries []json.RawMessage
+	for k, reservation := range reservations {
+		payload := freezeRequest(r.controlTicket(0), reservation, recall, hex.EncodeToString(t5Page(first+k)))
+		reply := r.view(0, "DIRTY_FREEZE", payload)
+		if reply.Status != "FROZEN" {
+			r.t.Fatalf("page %d: freeze: %+v", first+k, reply)
+		}
+		entries = append(entries, reply.Entry)
+		raw, _ := canonical(payload)
+		var req request
+		must(r.t, json.Unmarshal(raw, &req))
+		_, call, err := frozen(req)
+		must(r.t, err)
+		calls = append(calls, call)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entryID(entries[i]) < entryID(entries[j]) })
+	manifest, _ := canonical(map[string]any{"entries": entries, "hash": digest(entries)})
+	return calls, manifest
 }
 
 // observeReservations records the peak of live (not CLOSED) reservations.
