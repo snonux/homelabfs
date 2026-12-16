@@ -78,8 +78,87 @@ Phase medians (min-max): RECALL 1.48 s (0.79-4.05), DRAIN 0.04 s
 (0.59-3.08), INSTALL_FINAL 1.12 s (0.82-2.05), REOPEN 1.09 s (0.58-1.72).
 The host's own share is small: issuing a phase took at most 29 ms, and
 checking an ack took 5 ms median (20 ms max). **Nearly all of each phase is
-time spent waiting for the guest's ack**, about 1 s per phase. These data do
-not show why. Part A (profiling) should look there first.
+the time until the controller accepts an ACK**, about 1 s per phase: from
+phase start to the first accepted ACK, median 1.35 s (STOPPED), 1.09 s
+(INSTALLED_DRAIN), 1.08 s (INSTALLED_FINAL) and 1.07 s (REOPENED),
+22 samples each. The next section says what that interval holds.
+
+### What the ACK wait holds: the probe hypothesis
+
+The hypothesis (orchestrator, read from main, not measured): a VIEW_ACK
+whose exact bytes the current observation does not hold yet makes
+`refreshFor` (`internal/controlledruntime/producer.go`) call
+`a.Refresh(ctx)`. That is one host SSH probe of the guest. Its comment says
+an ACK's first send usually misses, so each phase may pay one probe before
+the controller sees the ACK.
+
+**Where the timestamps are taken** (`internal/viewcontrol/recall_history.go`,
+`ack_reply.go`; `internal/guestbridge/service_execute.go`):
+
+- A phase's `at_us` is taken when the controller advances the recall
+  (`history.phase` from `recall.go`). `issue_us` covers only building that
+  phase's events.
+- An ACK's `at_us` is taken in `acknowledge` after `c.ack` accepted it and
+  after `c.save()` made it durable (`recordAck`). `check_us` covers only the
+  `c.ack` call. It covers neither the save nor anything before the
+  controller was entered.
+- `Producer.Prepare`, with `refreshFor` and its possible probe, runs in
+  `Service.checkExecution` before `dispatchOperation` reaches the controller.
+  The ACK is not BLOCKED meanwhile, so `blocked`/`blocked_us` stay 0.
+- So **the interval from phase start to ACK `at_us` includes the probe**,
+  together with event delivery to the guest (its VIEW_POLL), the guest
+  kernel's work, the ACK's trip over 9p, `Prepare`, the check and the ledger
+  save. The history cannot tell these parts apart.
+
+**What r40's token-free evidence shows:**
+
+- No per-ACK, per-probe or refresh-count timing is recorded. The OBSERVE
+  replies give only `probe_retries` 0 and `refresh_error` null for every
+  sample (`p11-probe-retries.txt`). `guest-admission.json` in
+  `f3-evidence.tar` is the first admission only, with no times. The guard's
+  `observations.jsonl` holds memory and disk samples only. The guest dmesg
+  has no probe lines.
+- One indirect upper bound exists. Each lifecycle OBSERVE runs one
+  `Admission.Refresh`, which is one fresh probe (`captureAdmission`,
+  `lifecycle_evidence.go`). `p10-timing-final.json` puts an OBSERVE at
+  **0.357 s median, 0.737 s max** net of the workstation-to-f3 SSH
+  (20 samples), including client start and evidence capture. So outside a
+  recall, a probe costs at most about 0.36 s (median).
+- In the CALL_CONFLICT recall, the second domain's ACK of each phase was
+  accepted 48-71 ms after the first (four phases; STOPPED 174 ms). The second
+  ACK therefore paid no probe of its own, or probes are that short. It also
+  bounds check, save and reply at about 50 ms, so the ledger save is not the
+  second-long part. In T2's ALL recall, the gaps were 54-208 ms for the last
+  three phases, and 2.97 s and 1.22 s for STOPPED and INSTALLED_DRAIN.
+
+**Verdict: the evidence cannot settle it, but it bounds it.** It does not
+refute that each phase pays a probe. A DOMAIN recall's only ACK of each
+phase is a first send, so it would probe every phase. But if a probe during
+a recall costs what an OBSERVE probe costs (at most about 0.36 s median), it
+explains at most about a third of the roughly 1.1 s per phase. At least
+about 0.7 s per phase then sits elsewhere: event delivery, the guest kernel,
+or the 9p hop. The probe could be slower inside a recall (for example while
+the guest is busy), and nothing in r40 rules that out.
+
+**Fields a next candidate would need** (diagnostics only, recorded like the
+recall history):
+
+- Per accepted ACK: the bridge receive time before `Prepare`, the `Prepare`
+  duration, whether `refreshFor` reused the observation or probed, and the
+  probe's start and duration. With these, ACK `at_us` splits into
+  wire-to-host, probe and check-plus-save.
+- Per phase: when the guest's VIEW_POLL picked up the phase's event, which
+  splits delivery from guest work.
+- In the OBSERVE evidence: a probe count and the total probe time next to
+  `probe_retries`.
+- Ideally a guest-side timestamp of event receipt and ACK send in the
+  kernel, in the same uptime clock the run already joins to UTC.
+
+Any fix has to keep what the probe proves: fresh evidence of each phase's
+ACK. Options to name, not chosen here: a persistent observer channel to the
+guest, so a fresh observation does not need a new SSH session; or a reviewed
+T5-only deadline (below). Widening the reuse window or skipping the probe is
+not one of them.
 
 ### T1-T4 operation times
 
@@ -109,9 +188,15 @@ of T5's 0.906 s per round.
 | r40, median recall (empty) | 6.39 s | 7.1x |
 | r40, ALL recalls (empty; 2 samples) | 6.27 s, 9.41 s | 6.9x, 10.4x |
 
-- **The lab is slower than the rig, not faster.** An r40 recall with
-  nothing to drain took 6.39 s median: about 1.2 times the rig's whole
-  5.33 s round, which also drains 4 pages. The rig was not pessimistic.
+- **The lab and the rig measure different things, so they are not compared
+  as a ratio.** The rig has no guest VM, no 9p and no SSH probe. Its 5.33 s
+  per round is in-process work: the 4 DRAIN_WRITEs and the controller's
+  ledger saves, which write about 29 MB each because the retained source
+  cuts hold the 4 MiB payload (945's likely cause, not measured). An r40
+  recall drained nothing. Its 6.39 s median is the guest round trip of five
+  ACK phases, probe included. On the lab a T5 round would pay both: the
+  recall's guest wait and the drain and save work. So the two costs may add.
+  Neither figure is a lab T5 round, and neither one alone fits 0.906 s.
 - **T5 does not fit a 240 s case request at r40's speed.** At 6.39 s per
   round, 256 rounds need about 1636 s for the recalls alone. Even at the
   fastest r40 sample (3.51 s) they need about 899 s, 3.9 times the 232 s.
@@ -122,11 +207,12 @@ of T5's 0.906 s per round.
   before any page is drained. The size of the gap is less certain. All
   samples come from one run, only 2 are ALL-scope, and **none drained a
   dirty page**. So r40 gives the cost of the recall mechanism only, not a
-  measured T5 round. A real T5 round on the lab could only be the same or
-  slower, unless the roughly 1 s guest ack wait per phase is a fixed delay
-  that can be removed (Part A).
+  measured T5 round. A real T5 round on the lab adds drain and save work to
+  the recall, so it could only be the same or slower. The exception is if the
+  roughly 1 s ACK wait per phase has a removable cause (Part A; the probe
+  section above bounds the probe's share).
 - **Consequence.** Running T5 as an ordinary case (option D) needs either a
-  recall that is about 7 times faster on the lab, or a reviewed T5-only
-  deadline in `guest.py` and `controller.py` (finding T5-945-1). At r40's
+  recall that is about 7 times faster on the lab, with the drain and save
+  cost also cut, or a reviewed T5-only deadline in `guest.py` and `controller.py` (finding T5-945-1). At r40's
   speed, that deadline must allow about 1650-2400 s for T5's recalls (median
   to the slower ALL sample), before drains, reads and admission.
