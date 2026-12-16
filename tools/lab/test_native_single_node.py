@@ -182,6 +182,12 @@ class NativeDriverTests(unittest.TestCase):
                     self.assertIn("UserKnownHostsFile=" + str(self.guest_keys), call)
                     proxy = shlex.split(next(arg.split("=", 1)[1] for arg in call if arg.startswith("ProxyCommand=")))
                     self.assertEqual(proxy, ["/usr/bin/ssh", *driver.host_opts, "-W", "%h:%p", "paul@f3"])
+
+    @unittest.skipUnless(os.access("/usr/bin/ssh", os.X_OK),
+                         "no OpenSSH client at /usr/bin/ssh to parse the generated options")
+    def test_generated_transport_options_parse_in_real_openssh(self):
+        driver = self.driver("setup", FakeExecutor(self.spec))
+        driver.run()
         # Have the real OpenSSH parser verify the generated options. -G exits
         # after printing configuration, before any connection/proxy execution.
         for opts, destination, expected_host, keys in (

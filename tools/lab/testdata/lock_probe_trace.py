@@ -75,7 +75,11 @@ def trace(frame, event, _):
         elif os.getpid() not in fired and wanted(frame):
             fired.append(os.getpid())
             log("fired", who(), frame.f_lineno)
-            exec(fire["action"], globals())
+            # A code object, not source: CPython 3.13 runs exec(str) through
+            # run_eval_code_obj, which marks a KeyboardInterrupt raised here as
+            # unhandled, so the interpreter re-kills itself with SIGINT at exit
+            # even after the probe caught it and returned its own status.
+            exec(compile(fire["action"], "<HFS_LOCK_FIRE>", "exec"), globals())
     return trace
 
 
