@@ -200,3 +200,54 @@ this candidate.
   The daemon `8c936d1e…` has never run on f3 and still needs the f3
   observer check. The exporter ran in zq3-r29 to zq3-r37. The next zq3
   fill qualifies this candidate.
+
+## Follow-up c35 (2026-12-15/16): the et4 failure was its 1000 ms bound
+
+Task c35 explained the `controlled_received --scenario both` failure
+above. All runs below are on this run's prepared tree
+(`linux-source`), from the c35 worktree, under the shared harness lock in
+a 6G user scope. Their outputs are under `c35/` in the run root.
+
+- **Cause: the time clause, not a kernel or harness defect.** In
+  `et4_test.inc` the assertion is now three named asserts, and the step
+  prints `et4 z25 unbound LOOKUP: -EAGAIN after N ms`. The time span holds
+  the real host LOOKUP through the `-race` Producer.
+  - Unloaded, `TestControlledReceivedActualEt4InodeSites` alone took 378
+    to 417 ms (four runs, 1-minute load 1.0 to 2.0). The 1000 ms bound was
+    only 2.5 times that.
+  - With 8 busy loops on the 8 CPUs (load 9.75, one run), it took
+    1,812 ms and failed only `assert(elapsed<1000)`. The inode and one-shot
+    asserts before it held. Further synthetic-load runs were dropped on the
+    user's instruction that day, and the two that had started were stopped
+    without a result (`load8-2`, `load8-3`).
+  - The other two clauses follow from the r38 output anyway. The LOOKUP
+    returned `-EAGAIN`, and `hfs_lookup_once` hands back a NULL inode on any
+    error. The `inode-register-unbound` line needs an UNBOUND view at
+    registration, and et4's `iget5_locked` leaves the view UNBOUND only
+    when it consumes the one shot.
+- **Fix (commit `202c245b`).** The bound is now
+  `HFS_VIEW_ENTER_WAIT_MS/3` (10 s of the 30 s recall wait). That keeps the
+  meaning, "fails at once, not after the recall wait": an UNBOUND view
+  returns `-EAGAIN` before `hfs_view_enter_until`. No guest patch changed.
+- **Pins.** `et4_test.inc` has no owned-input pin
+  (`lib9p/owned-inputs.json` pins only two `linux9p/tests/controlled`
+  files) and no other pin. The candidate package does not contain it: no
+  `manifest.json` path is under `linux9p/tests`. **The candidate stays
+  `8a8770b9…`** and does not need reassembly. The artifacts unittest
+  passed (66 tests).
+- **et4 after the fix, unloaded.** `TestControlledReceivedActualEt4InodeSites`
+  passed twice (332 and 368 ms; load 0.68 and 1.03). The full `et4`
+  scenario passed, 8 tests in 331 s (load 0.73, no other `go test`).
+- **The first `controlled_received --scenario both` rerun is invalid.**
+  It started at 2026-12-15T21:20:48Z, with load readings 2.36 and 1.42 and
+  no other `go test`. **The laptop was suspended from 22:08Z to
+  2026-12-16T05:18Z** during it. 31 of its 33 scenarios had passed,
+  including `et4` (the inode step passed in 51 s), which ended at
+  22:08:11Z, right at the suspend. The 3 h `timeout` fired after the
+  resume (rc 143 at 05:31Z) during `live-bound`; `process-families` did
+  not run. The `go test` that `live-bound` had just started outlived its
+  runner and was stopped with SIGTERM. Because it spans a suspend, the run
+  counts for nothing. Its outputs are kept as `c35/cr-both-suspended`.
+- **Clean rerun:** started 2026-12-16 at 05:31Z under the same rule (load
+  below 4 on two readings 60 s apart, no other `go test`). Its result
+  follows.

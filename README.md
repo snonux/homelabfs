@@ -503,10 +503,15 @@ item 3); R20–R22 wait for the zq3 gate.
   and all 26 controls refused as expected. The guest harness suites
   passed; `object-check` needed one retry after a `tree_bytes()` budget
   walk race in `linux9p/build.py`. **`controlled_received --scenario
-  both` failed once and was not rerun.** In `et4`, the new z25 assertion
-  `et4_test.inc:685` failed, most likely on its 1000 ms bound (unproven);
-  32 of the 33 scenarios passed. That has to be explained before a fill
-  of this candidate is called ready. The retained9p and window pins now
+  both` failed once**: in `et4`, the new z25 assertion `et4_test.inc:685`
+  failed; 32 of the 33 scenarios passed. Task c35 showed it was the
+  assertion's 1000 ms bound, which also timed the real host LOOKUP
+  (about 400 ms unloaded, 1.8 s on a busy host). The assertion is now
+  three named asserts, and the bound is 10 s, a third of the recall
+  wait. The test file is not in the package, so the candidate stays
+  `8a8770b9…`. `et4` passes after the fix; the clean rerun of
+  `--scenario both` is recorded in the evidence README, and the fill
+  waits for it. The retained9p and window pins now
   admit it, and `9d4d5af8…` is superseded. The next zq3 fill qualifies
   it.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest
