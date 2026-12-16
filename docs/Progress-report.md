@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 13:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 13:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -46,6 +46,7 @@ in r36, were not reached this time.**
 | **r36** | 12-15 | **T1-T4, T6, T8-T10** | T7 skipped, time budget | **new best** |
 | r37 | 12-15 | none | T1, guest `EAGAIN` (R37-1) | product (probable) |
 | r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
+| r39 | | fill done, in review; not run yet | | |
 
 ## Loops
 
@@ -86,12 +87,15 @@ in r36, were not reached this time.**
 - **R38-1 and R38-2** blocked T7, and T6 after it. The fix (v35) is merged but
   not yet tried on the lab. r39 checks both containers on stock Rocky before
   the shutdown, so a failure there costs no downtime.
-- **Still to do before r39:** merge the candidate (y35), then finish and review
-  the r39 fill, which is being written. The candidate has a new daemon and r38's
-  kernel unchanged. Its review passed, and its long final suite ended with exit
-  code 0 at 13:05Z.
-- **Risk for r39:** a T7 failure that leaves its containers running would cost
-  T9, T10 and T11 as well.
+- **The r39 fill review** is the last gate before the run. It started at about
+  13:28Z. The candidate is merged: a new daemon with r38's kernel unchanged.
+
+**Risks for r39 (agent reports):**
+- The client may still hold leases after T7. T9 to T11 are then skipped, and
+  the high-water mark cannot move unless T7 passes.
+- The new daemon has never run on the lab.
+- Some T7 setup steps can only be tried in T7 itself, and the new container
+  check before T9 has not yet run against real podman.
 
 **Known gaps:**
 - The fixed c35 test has not been run under load; planned on rocky.lan.
@@ -105,12 +109,12 @@ agent reports it fixed.
 
 ## What would show real progress next
 
-1. The r39 fill is finished on the tested candidate.
-2. r39's plan has the lease check before T9 and passes review.
+1. The r39 fill passes review.
+2. r39 passes T1-T4 again with no `EAGAIN`.
 3. r39 gets T7 to pass, or T9 and T10 back, with no `EAGAIN`.
 
-**Warning sign:** r39 starting without the lease check before T9, or T7 failing on yet
-another setup problem. Either would mean lab runs are being used for debugging
+**Warning sign:** T7 failing on yet
+another setup problem. That would mean lab runs are being used for debugging
 that could be done without them.
 
 ## Check log
@@ -135,3 +139,4 @@ that could be done without them.
 | 12-16 12:05 | x35 review passed at 11:56Z, not picked up; r39 fill brief drafted | none | told the agent; asked it to match the T9 lease check to T10's exact rule |
 | 12-16 12:35 | x35 merged; r39 candidate built, final suite running since 12:16Z | none | suggested starting the r39 fill during the suite; keeping the laptop awake |
 | 12-16 13:05 | r39 candidate passed its review and final suite; r39 fill being written | none | none needed |
+| 12-16 13:35 | r39 candidate merged; fill written and in review, reviewer active | none | none needed |
