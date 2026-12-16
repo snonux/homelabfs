@@ -373,7 +373,7 @@ probably has `CONFIG_IPV6_SIT=y`. Either the kernel config or the
 fixture's expectation must change. This is an open question and was not
 checked against the config in this run.
 
-### R38-3: T9's re-read on m1 timed out behind an ALL-scope recall that the blocked m0 can never acknowledge; T10's RESTART was then refused (`Recall` true)
+### R38-3: T9's re-read on m1 timed out behind an ALL-scope recall that stayed OPEN with acks=1 (most likely missing the blocked m0's ACK); T10's RESTART was then refused (`Recall` true)
 
 Facts:
 - The armed CALL blocked m0 at guest uptime 1295.57 s, with
@@ -408,6 +408,13 @@ Reading (inference):
 - Why r36 did not hit this is unknown. The r38 daemon or kernel may
   route m1's re-read through an EXPECTED_TARGET ALL recall where r35's
   did not. It may also be timing.
+- A second difference from r36 besides the candidate: in r38 T7 ran
+  before T9 (the T7-early order) and failed, and a failed T7 leaves its
+  containers in place. w0's deadline is 240 s, so a preserved T7 workload
+  may still have held m0 or its mount during T9 and T10. This record
+  cannot rule that out (review round 1 note).
+- T8's normal unmount of m1 took 31 s, close to the 30 s reply bound:
+  probably one more wait behind the same open recall (inference).
 
 **Classification: probably a product defect** in recall coordination: a
 recall that includes a blocked domain should not wait for that domain's
@@ -580,10 +587,12 @@ no guest `EAGAIN`.
 3. **R38-3 (product):** explain the ALL-scope `EXPECTED_TARGET/VIEW_ACQUIRE`
    recall that m1 requested after m0 was blocked, and stop a recall from
    waiting on a blocked domain's ACK (or have T9 avoid it). Compare with
-   r36's T9 recall history.
+   r36's T9 recall history, and weigh the T7-before-T9 confound (a
+   preserved T7 workload holding m0) as well as the candidate change.
 4. Rerun with the fixes. The z15 resume rule allows starting after the
-   released T1-T4 of this chain, if the candidate is unchanged. A guest
-   or daemon fix needs a new candidate and T1 again.
+   released T1-T4 of this chain, if the candidate, the installed
+   manifest and the probe hash are unchanged (run plan, z15). A guest or
+   daemon fix needs a new candidate and T1 again.
 5. Facts for the next fill: Rocky PID 71172, boot `d77841a9…`, started
    `Wed Dec 16 08:43:08 2026` UTC. fdescfs 32 and fusefs 33 are loaded
    on f3. The UEFI vars are new from this start.
