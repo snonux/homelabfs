@@ -511,9 +511,10 @@ item 3); R20–R22 wait for the zq3 gate.
   (about 400 ms unloaded, 1.8 s on a busy host). The assertion is now
   three named asserts, and the bound is 10 s, a third of the recall
   wait. The test file is not in the package, so the candidate stays
-  `8a8770b9…`. `et4` passes after the fix; the clean rerun of
-  `--scenario both` is recorded in the evidence README, and the fill
-  waits for it. The retained9p and window pins now
+  `8a8770b9…`. `et4` passes after the fix, and the clean rerun of
+  `--scenario both` passed on 2026-12-16 (33 of 33 scenarios, rc 0,
+  2,963 s; see the evidence README); a loaded run of the fixed test was
+  not done. The retained9p and window pins now
   admit it, and `9d4d5af8…` is superseded. The next zq3 fill qualifies
   it.
 - **R31-1, a host fail-closed path that ends runs**: one failed guest

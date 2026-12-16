@@ -248,6 +248,28 @@ a 6G user scope. Their outputs are under `c35/` in the run root.
   not run. The `go test` that `live-bound` had just started outlived its
   runner and was stopped with SIGTERM. Because it spans a suspend, the run
   counts for nothing. Its outputs are kept as `c35/cr-both-suspended`.
-- **Clean rerun:** started 2026-12-16 at 05:31Z under the same rule (load
-  below 4 on two readings 60 s apart, no other `go test`). Its result
-  follows.
+- **Clean rerun, killed:** started 2026-12-16 at 05:31Z under the same
+  rule (load below 4 on two readings 60 s apart, no other `go test`). It
+  died at about 06:00Z when the Claude Code session that ran it exited,
+  before it finished. It counts for nothing; its outputs are kept as
+  `c35/cr-both-sessionexit`.
+- **Clean rerun `cr-both-2`: passed.** The orchestrator restarted it
+  detached (`setsid nohup c35/cr-run.sh cr-both-2`) under the same rule:
+  readings 0.80 and 0.61 at 06:21:45Z and 06:22:45Z, MemAvailable 30.3 GB,
+  no other `go test`. It ended at 07:12:08Z with **rc 0 after 2,963 s;
+  all 33 scenarios passed** (`receipt.json` written, every stage exit 0),
+  `et4`'s `TestControlledReceivedActualEt4InodeSites` in 28.5 s. Load at
+  the end was 2.39. No laptop suspend fell inside it. Outputs:
+  `c35/cr-both-2/`, `c35/cr-both-2.{before,after,stdout,stderr}`.
+- **Not done:** a loaded run of the fixed test. Only `load8-1` ran under
+  load, before the fix. Loaded runs were stopped on this laptop on
+  2026-12-15 (the user's request through another session) and are to run
+  on rocky.lan only; setting up the harness there was not worth it for a
+  check the review called non-blocking. Gap: the 10 s bound is unexercised
+  under synthetic load.
+- **What the time check proves (review round 1 note).** The comment on
+  `et4_test.inc:697` says "no recall wait was entered"; the check
+  (`elapsed < HFS_VIEW_ENTER_WAIT_MS/3`) proves only that the call did not
+  wait out the 30 s recall bound (a wait woken early would also pass). The
+  file is left byte for byte as it ran in `cr-both-2`; the comment is
+  corrected the next time the file's pin moves.
