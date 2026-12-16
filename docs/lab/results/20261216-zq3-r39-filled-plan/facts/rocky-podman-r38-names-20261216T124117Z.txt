@@ -1,0 +1,5 @@
+== /var/tmp/hfs-zq3-zq3-r38/pod/storage/vfs-containers/containers.json
+hfs-zq3-zq3-r38-w0
+== /var/tmp/hfs-zq3-zq3-r38/pod-preflight/storage/vfs-containers/containers.json
+== running conmon/crun for r38
+6362 bash -c for f in /var/tmp/hfs-zq3-zq3-r38/pod/storage/vfs-containers/containers.json /var/tmp/hfs-zq3-zq3-r38/pod-preflight/storage/vfs-containers/containers.json; do echo "== $f"; python3 -I -c "import json,sys; [print(n) for c in json.load(open(sys.argv[1])) for n in c.get(\"names\",[])]" $f; done; echo "== running conmon/crun for r38"; pgrep -af "hfs-zq3-zq3-r38" || echo none
