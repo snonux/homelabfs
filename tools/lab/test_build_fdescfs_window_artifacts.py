@@ -194,6 +194,13 @@ class WiringTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=60, check=True)
         return result.stdout
 
+    def test_default_candidate_is_the_build_record_source_commit(self):
+        # y35 review note: no test tied the recipe's default CANDIDATE to the
+        # pinned build record, so a stale default (r38's 43fbbcf5) survived
+        # every test. The window artifacts are rebuilt from the recorded commit.
+        record = json.loads((HERE.parent.parent / 'docs/lab/zq3-fdescfs-window/build-record.json').read_text())
+        self.assertEqual(self.pinned('CANDIDATE'), record['source_commit'])
+
     def test_main_verifies_the_sysroot_before_the_first_build(self):
         result, calls = self.run_stubbed(STUBS + STUB_RECORD_OUTPUTS, 'main "$OUT"')
         self.assertEqual(result.returncode, 0, result.stderr)
