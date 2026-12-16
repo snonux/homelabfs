@@ -100,6 +100,8 @@ reservations, so at least 256 reserve-drain-retire rounds at
 `Reservations` 4, and 1024 DRAIN_WRITE claims that must retire as fast as
 they are made. No test drives either at that scale, and the per-write
 receipt size is not modelled. None of these is proven until T5 runs.
+Task 945 has since measured both off the lab, at the zq3 spec values: see
+[T5-scale-test.md](T5-scale-test.md).
 
 **Time (guard 60 min).** The guard stops the runtime at + 3600 s, and the
 Phase 11 reserve is 300 s, so work must end by + 3300 s. From the 045/145

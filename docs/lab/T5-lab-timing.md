@@ -17,8 +17,8 @@ read, and no host was contacted. Public record:
   That allows at most **0.90-0.91 s per round** (0.225-0.228 s per page).
   This note uses 0.90 s, the limit at r40's slowest admission. (945 used
   r29's 7.3 s admission and 0.906 s; no conclusion changes.)
-- The off-lab rig (task 945, [T5-scale-test.md](T5-scale-test.md) on branch
-  `claude/945-t5-scale-test-rxzyiv`) took 1363.4 s for 256 rounds:
+- The off-lab rig (task 945, [T5-scale-test.md](T5-scale-test.md))
+  took 1363.4 s for 256 rounds:
   **5.33 s per round** (1.33 s per page), including 4 DRAIN_WRITEs and many
   ledger saves per round (count unmeasured; Part A).
 
