@@ -350,11 +350,17 @@ class CommittedFills(unittest.TestCase):
         return r.returncode, r.stdout
 
     def require_pinned_commits(self, *fills):
-        """Skip unless git has every fill's repo_commit (a shallow clone lacks old ones).
+        """Skip only in a shallow clone that lacks a fill's repo_commit.
 
-        Without them the tool rightly fails closed ("git cannot compare the
-        plan docs"), so the plan comparison this test pins cannot be made.
+        Without it the tool rightly fails closed ("git cannot compare the plan
+        docs"), so the plan comparison this test pins cannot be made. In a full
+        clone, or on any other git error, the test runs and fails as before.
         """
+        shallow = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+        self.assertIn(shallow, ("true", "false"))
+        if shallow != "true":
+            return
         missing = []
         for fill in fills:
             commit = json.loads((fill / "pins.json").read_text())["repo_commit"]
@@ -363,7 +369,7 @@ class CommittedFills(unittest.TestCase):
             if found.returncode != 0:
                 missing.append(commit[:12])
         if missing:
-            self.skipTest(f"git history lacks pinned commit(s) {', '.join(missing)}; shallow clone? "
+            self.skipTest(f"shallow clone lacks pinned commit(s) {', '.join(missing)} "
                           "(git fetch --unshallow)")
 
     def test_r33_to_r34_only_the_y15_plan_sentence_forces_full_review(self):

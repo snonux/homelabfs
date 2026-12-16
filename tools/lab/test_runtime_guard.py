@@ -379,6 +379,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.run_guard(), 1)
         self.assert_only_runtime_signalled()
         self.assertFalse((self.root / "guard/receipt.json").exists())
+        self.assertFalse((self.root / "guard.moved/receipt.json").exists())
 
     def test_guard_bug_is_a_breach_and_stops_runtime(self):
         def broken(host):
