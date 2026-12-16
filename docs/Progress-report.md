@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 17:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 18:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -75,10 +75,9 @@ on its test harness, not on HomelabFS.**
   had 240 s and took 188 s in r36; T7's workload had 240 s and took about 190 s
   in r39. Task 045 raised them to 400 s and 390 s and is merged.
 - **Order when time is short:** the old plan dropped T7 first in a slow run.
-  Task 145 makes it drop T9 to T11 before T7 and T6. It is in review and is the
-  last change before r40; later ideas go to r41. If T6 hangs until its limit, no
-  time is left over before the clean shutdown phase, whose own reserve is kept;
-  the review is checking that this is safe.
+  Task 145 makes it drop T9 to T11 before T7 and T6. Its first review found a
+  case where T7 could still be skipped; round 2 adds a way to run T7 alone and
+  is going to review. It is the last change before r40; later ideas go to r41.
 - **Still to do before r40:** 145 merged, then the r40 fill and its review. No
   new candidate build is expected.
 - The official high-water mark is per run, so it stays at r36 (the r39 record is
@@ -92,6 +91,12 @@ on its test harness, not on HomelabFS.**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3, so nightly updates should no longer invalidate fills.
   This is temporary (reminder: task u35).
+
+**Process friction:**
+- Test time: five lab tool tests always fail in cloud containers, so reviewers
+  ran the suite twice to show the failures are old. Reviewers now get the list
+  of known failures. Tasks 245, 345 and 445 fix the cause and speed up the
+  tests; they merge after r40.
 
 ## What would show real progress next
 
@@ -134,3 +139,4 @@ of them were compared with r39's recorded values beforehand.
 | 12-16 16:35 | z35 merged; 045 in review; 145 filed | none | suggested stacking 145 on 045 and making it the last change before r40 |
 | 12-16 17:05 | 045 in second review; 145 with a cloud worker | none | none needed |
 | 12-16 17:35 | 045 merged; 145 in review | none | none needed |
+| 12-16 18:05 | 145 round 2 pushed, review starting; 245 with a cloud worker | none | filed the test-speed tasks for Paul; suggested starting the r40 fill provisionally |
