@@ -152,30 +152,40 @@ run in every round. From now on:
   completion with no `-run` filter, no `-short` and no early stop on the
   first failure. Race-sized packages keep their usual `-timeout 55m`. If you
   pin `GOMAXPROCS` or `-p` (lines 84 and 102 used `GOMAXPROCS=4 -p 1`; the
-  xz3 runs used `-p 2` under host load), record them, so wall times stay
-  comparable.
+  xz3 runs used `-p 2` under host load, and r25-r28 record `GOMAXPROCS`
+  2), record them, so wall times stay comparable.
 - **Record** the full commit id, the exact command, the package list, the
   wall time and the result (pass, or the failing tests). Put this in the
   task annotation and in the review hand-off note. If a run did not finish,
   record that too; it does not count as the run.
 - **Run it again** after any later change that is not exempt. Only two
   kinds of change are exempt:
-  - Markdown and other docs outside `testdata/` that no `//go:embed`
-    embeds;
-  - Go comments that are not directives. Directives are `//go:` lines
-    (`//go:build`, `//go:embed`, `//go:linkname`, `//go:generate` and the
-    rest), `// +build` lines and the cgo preamble before `import "C"`.
+  - a Markdown file (`.md`) outside `testdata/` whose path no `.go` file
+    refers to, through `//go:embed` or as a string. Check it with
+    `git grep -F <file name> -- '*.go'`: it must find nothing. For
+    example `docs/spec/Emergency-format.md` is not exempt, because
+    `internal/journal/emergency/golden_test.go` reads it. Data files under
+    `docs/` (for example `docs/spec/retained9p-fixtures/*.json`) are never
+    exempt;
+  - Go comments that are not directives and not example output.
+    Directives are `//go:` lines (`//go:build`, `//go:embed`,
+    `//go:linkname`, `//go:generate` and the rest), `//export` and `//line`
+    comments, `// +build` lines and the cgo preamble before `import "C"`.
+    `// Output:` and `// Unordered output:` comments, and the lines after
+    them that `go test` compares, count as non-comment lines.
 
   Every other change re-runs the full race run, in particular a change to:
   a non-comment Go line, in code or in tests (a line with code and a
   trailing comment counts as non-comment, and so does a changed string
-  literal); a directive; any file under `testdata/`; a file embedded with
+  literal); a directive; example output; any non-Markdown file under
+  `docs/`; any file under `testdata/`; a file embedded with
   `//go:embed` (for example `internal/controlledruntime/probe/installed.py`);
   a file compiled into a package (`.c`, `.h`, `.s`, `.syso`, for example
   `internal/controlledruntime/process_freebsd.h`); `go.mod`; `go.sum`.
   "Test text" means test comments and test strings only, never test code;
-  of those, only non-directive comments are exempt. Exempt changes still
-  run their own plain tests, as for an intermediate round.
+  of those, only comments that are neither directives nor example output
+  are exempt. Exempt changes still run their own plain tests, as for an
+  intermediate round.
 - **"Applies to its final commit"** means the run was made on that commit,
   or on an earlier commit followed only by exempt changes.
 - **The merge gate does not get weaker.** A change merges only with a
