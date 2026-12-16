@@ -390,10 +390,12 @@ Any `fail` blocks the window. It authorizes nothing and is never a zq3 test.
     mountpoint.
 
 `pod_fixture.py preflight --request ABS` (opt-in) runs `check_runtime`,
-`check_rootfs` (read-only on `RUN/pod`) and one no-op `podman run
---rootfs` from a copy in its own exclusive `RUN/pod-preflight`, without
-the m0 bind, then checks the audit log, the copy and the container's
-removal (`evidence/preflight.json`). Its rootfs check is exact: no
+`check_rootfs` (read-only on `RUN/pod`) and T7's two containers as
+no-ops from a copy in its own exclusive `RUN/pod-preflight`, without
+the m0 bind: `preflight-w0` is held on stdin while `preflight-w1` joins
+its network, IPC, UTS and PID namespaces (v35, R38-1). It then checks the
+audit log, the copy and both containers' removal
+(`evidence/preflight.json`). Its rootfs check is exact: no
 pinned entry changed and no extra at all. `pod_fixture.py selinux` is
 read-only (`seinfo --genfscon=9p`, `sesearch -A -s container_t`,
 `getsebool virt_use_nfs`) and changes no policy. `host_snapshot.py`
@@ -926,7 +928,9 @@ choice:
     reads its last byte; the AVC delta is read after the containers exit.
 
   Then it starts `w0` (new mount, PID, net (`--network=none`, loopback only),
-  UTS and IPC namespaces, private cgroupns, hostname `hfs-zq3-RUN-pod`). It
+  UTS and IPC namespaces, private cgroupns, hostname `hfs-zq3-RUN-pod`). w0's
+  IPC namespace is its own but `--ipc=shareable`: podman refuses a join to a
+  `private` donor (v35, zq3-r38 R38-1). It
   starts `w1` with its own mount namespace, joined to w0's PID, net, UTS and
   IPC namespaces, like a pod. Both bind-mount the same `RUN/m0` at `/hfs/m0`
   with `rprivate` propagation. Both use `--cap-drop=all` plus only
@@ -961,7 +965,12 @@ Container root must be `0/0` with no group other than 0, the exact capability
 mask in effective, permitted and bounding sets, empty ambient, NNP=1 and
 seccomp=2. The label must be `container_t:s0:c731,c914`. The only link may be
 `lo`, and its recorded flags must show it UP; a down loopback fails rather than
-being inferred from `--network=none`. `/hfs/m0` must be exactly one 9p row with the `m0` tag and device. The
+being inferred from `--network=none`. One exception (v35, zq3-r38 R38-2): `lo`
+plus `sit0` is accepted when the booted kernel's `/proc/config.gz` has
+`CONFIG_IPV6_SIT=y` or `=m`, `sit0` is not UP, and the outside view
+(`/proc/PID/net/if_inet6`, `fib_trie`) shows only loopback addresses on `lo`.
+The verdict records it in `baseline.kernel_config`, `outside.ROLE.net` and
+`accepted_links`; anything else still fails. `/hfs/m0` must be exactly one 9p row with the `m0` tag and device. The
 cgroup limits must equal the pins. Every matrix and lock outcome must match.
 There may be no AVC denial for the pod in the audit delta. A rotated or
 oversized delta is *incomplete*. SELinux must still be enforcing afterwards,

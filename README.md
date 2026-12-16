@@ -120,6 +120,19 @@ follows once R20-R22 are reassessed.
   changes; the next zq3 run still needs a new fill. olddefconfig was run
   locally on the pinned 6.1.190 tree and adds exactly the predicted
   options ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
+  T7's two zq3-r38 harness failures are fixed locally (v35, 2026-12-16; not
+  yet run on the lab): `pod_fixture.py` starts w0 with `--ipc=shareable`,
+  so podman lets w1 join its IPC namespace (R38-1), and the 025 preflight
+  now starts both containers, w1 joined to a held w0, so that class fails
+  in Phase 3 before `stop-rocky`. For R38-2 the default was taken, with no
+  kernel rebuild: the fixture accepts exactly `lo` plus a DOWN,
+  address-less `sit0`, and only when the booted kernel's `/proc/config.gz`
+  says `CONFIG_IPV6_SIT=y` or `=m` (very likely for r38: the fragment sets
+  `CONFIG_IPV6=y` and olddefconfig gives `IPV6_SIT` its default `y`; the
+  resolved config was not read). The verdict records it. The next fill
+  re-pins `pod_fixture.py`
+  ([run plan](docs/lab/zq3-run-plan.md#t7-shareable-ipc-the-two-container-preflight-and-sit0-v35-r38-1-r38-2),
+  [r38 follow-up](docs/lab/results/20261216-zq3-r38/v35-t7-harness-follow-up.md)).
   T9's expected errnos now match the guest (u25, R36-2): the dropped CALL
   fails `EPROTO`, the blocked m0 then fails `EACCES` or `EHOSTDOWN`, and
   `correlate.py` sets `armed_domain_blocked` for either and lists any other
