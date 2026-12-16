@@ -5665,8 +5665,9 @@ Record as findings, never retry:
   `TERMINAL/IO`, the guest's `listdir` fails with an error at once, and
   `Open` returns to 0. Look for a terminal READDIR with code IO, not a
   pending claim. Record its number, status, code and the guest's errno
-  from the failure OBSERVE, the owner snapshots and the case's
-  `stdout.log`;
+  from the failure OBSERVE, the owner snapshots and `p10-admission.py`'s
+  token-safe failure record (never open the case's ctrl-run `stdout.log`:
+  it holds release tokens; r35);
 - **advance retry (3q4/5q4):** these two guest lines (rate-limited, after
   `9p-hfs: session <uuid> `) are **expected**; record each with its time:
   `observation VIEW_ACQUIRE advance not adopted (view reinstalled since the capture); releasing that lease and acquiring again with advance`
@@ -5682,12 +5683,14 @@ Record as findings, never retry:
   2. otherwise with scope `ALL`, it is **expected** (xf4 condition 4: the
      host could not advance). Record the step it fell in, by matching the
      guest time of that session's 1h4 `BLOCKED for the target before a
-     reinstall` line with the case's `stdout.log` `monotonic_ns`;
+     reinstall` line with the failure offsets `p10-admission.py` reports
+     (token-safe; never the case's `stdout.log`; if no token-safe time
+     exists, record the gap as unknown);
   3. otherwise (scope `DOMAIN`), it is a finding against xf4 (tj4/wj4),
      reported for a look (a DOMAIN fallback can be legitimate, but the
      sheet cannot tell);
 - the failing syscall: yf4's `guest.py` names it in the failure record
-  (`p10-admission.py`'s `failure`, the case's `stdout.log`); write it into
+  (`p10-admission.py`'s `failure`; never open the case's `stdout.log`); write it into
   the run log with its errno (an `EOPNOTSUPP` is R18-1 again, a finding
   against vf4; an `EAGAIN` with a guest `retry limit reached` line is
   R19-1 again, a finding against 1h4; an `EACCES` for a non-owner below
@@ -6006,7 +6009,7 @@ budgetok T7early && rocky 'test ! -e /root/hfs-zq3-zq3-r38-pod/request.json && (
 rocky 'sha256sum /root/hfs-zq3-zq3-r38-pod/request.json' > $E/t7-request.sha256sum   # must equal the next line
 sha $E/pod-request.json
 pgrant t7-request lines $E/t7-request.sha256sum "$(sha $E/pod-request.json)  /root/hfs-zq3-zq3-r38-pod/request.json"
-budgetok T7run && pneed t7-request && rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r38-pod/pod_fixture.py run --request /root/hfs-zq3-zq3-r38-pod/request.json' | tee $E/t7-pod.json  # tool timeout >= 420 s
+budgetok T7run && pneed t7-request && rocky 'TZ=UTC LC_ALL=C /usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r38-pod/pod_fixture.py run --request /root/hfs-zq3-zq3-r38-pod/request.json' | tee $E/t7-pod.json  # tool timeout 420-600 s
 # ==== END Phase-10 block 8 ====
 ```
 
@@ -6136,7 +6139,9 @@ re-read fails `EACCES` (13) or `EHOSTDOWN` (112), **`armed_domain_blocked`
 true and `errno_findings` empty.** A non-empty `errno_findings` is a
 finding, recorded with its errnos and never waived; `armed_domain_blocked`
 false is a finding too. Read them after block 9 with `jq -c
-'{classification, armed_domain_blocked, errno_findings}' $E/t9.json`
+'{classification, armed_domain_blocked: .effect_seen.armed_domain_blocked, armed_domain_errno: .effect_seen.armed_domain_errno, errno_findings}' $E/t9.json`
+(`correlate.py` writes `armed_domain_blocked` under `effect_seen`, not at
+the top level; fill review B1)
 (read-only; record the output). Anything else about T9 is judged as
 written below.
 

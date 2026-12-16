@@ -683,3 +683,26 @@ The bundle's request template names this path. The empty `0700`
 directory exists and was never opened by the fill. The orchestrator
 copies the key there only after this fill's review passes. It removes the copy in Phase 12 block 3 and on every stop path
 after the copy.
+
+## Fill review fixes (2026-12-16, orchestrator)
+
+The Fable fill review (GO after B1) found one blocking line, fixed in both
+sheet copies; no pin, helper, tarball or executable step moved (the sheet's
+SHA-256 is pinned nowhere):
+
+- **B1:** T9's read line printed `armed_domain_blocked` from the top level,
+  where `correlate.py` writes it under `effect_seen`, so it gave `null` on
+  every run. It now reads `.effect_seen.armed_domain_blocked` and
+  `.effect_seen.armed_domain_errno`. On the Phase 10 dry run's `t9.json`
+  it prints `"armed_domain_blocked":true`.
+- **N1:** three older prose lines (Phase 10 admission findings) named the
+  case's ctrl-run `stdout.log` as a source for an errno or `monotonic_ns`;
+  they now say `p10-admission.py`'s token-safe record, never the file,
+  and an unknown time is recorded as unknown (r35).
+- **N4:** the T7 run line's comment now says `tool timeout 420-600 s`.
+
+Rechecked after the fix: `f3-csh-lint.py run-sheet.md session.sh` rc 0;
+`p10-dryrun.py run` pass, no findings; step-8 gate 16 OK, 6 of 6 restore
+lines gated; `text3`/`text4` OK with `R1_SHEET=run-sheet.md`; private and
+public sheets equal (`cmp`). The other non-blocking notes (N2, N3, N5-N9)
+are left as run-day reading; see the review report.
