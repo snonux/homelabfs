@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 18:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 18:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -46,6 +46,7 @@ on its test harness, not on HomelabFS.**
 | r37 | 12-15 | none | T1, guest `EAGAIN` (R37-1) | product (probable) |
 | r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
 | **r39** | 12-16 | **T1-T4, T8-T11** (T11 weaker) | not stopped early; T7 failed (R39-1), so T6 not run | harness |
+| r40 | | fill being written; not run yet | | |
 
 ## Loops
 
@@ -75,11 +76,12 @@ on its test harness, not on HomelabFS.**
   had 240 s and took 188 s in r36; T7's workload had 240 s and took about 190 s
   in r39. Task 045 raised them to 400 s and 390 s and is merged.
 - **Order when time is short:** the old plan dropped T7 first in a slow run.
-  Task 145 makes it drop T9 to T11 before T7 and T6. Its first review found a
-  case where T7 could still be skipped; round 2 adds a way to run T7 alone and
-  is going to review. It is the last change before r40; later ideas go to r41.
-- **Still to do before r40:** 145 merged, then the r40 fill and its review. No
-  new candidate build is expected.
+  Task 145 makes it drop T9 to T11 first, then T6, then T7. It passed its second
+  review and is merged; it was the last change before r40.
+- **Still to do before r40:** finish the fill, which is being written on the
+  merged tools, and pass its review. No new candidate is needed. r40 runs on the
+  evening of 12-16 only if that review passes by about 20:30Z; otherwise on
+  12-17 with fresh Rocky facts.
 - The official high-water mark is per run, so it stays at r36 (the r39 record is
   reviewed and merged).
 
@@ -100,7 +102,7 @@ on its test harness, not on HomelabFS.**
 
 ## What would show real progress next
 
-1. 145 merges, so T7 and T6 have no known tight limits left.
+1. The r40 fill passes review.
 2. r40 passes T7 and T6.
 3. One run reaches T1-T4 and T6-T11 together. Only T5 would then be missing.
 
@@ -140,3 +142,4 @@ of them were compared with r39's recorded values beforehand.
 | 12-16 17:05 | 045 in second review; 145 with a cloud worker | none | none needed |
 | 12-16 17:35 | 045 merged; 145 in review | none | none needed |
 | 12-16 18:05 | 145 round 2 pushed, review starting; 245 with a cloud worker | none | filed the test-speed tasks for Paul; suggested starting the r40 fill provisionally |
+| 12-16 18:35 | 145 merged; r40 fill being written; 445 in a third, docs-only round | none | keeping the laptop awake until the run |
