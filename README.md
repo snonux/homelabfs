@@ -12,7 +12,7 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 ## Current status
 
-Last updated 2026-12-15.
+Last updated 2026-12-16.
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
@@ -46,9 +46,9 @@ follows once R20-R22 are reassessed.
   [r37](docs/lab/results/20261215-zq3-r37/README.md) (2026-12-15) did not
   move the mark: READY and `usable` passed in live mode, then T1
   `credentials` failed after 49 s with a guest `EAGAIN` on a
-  `create-exclusive` that left no host claim, about 0.1 s after an m0
-  RELEASE recall ended (R37-1, probably a product defect of the same
-  class as R34-1); Rocky was down 7 min 53 s. Before r36 the mark was T1-T4 (r28 on 2026-11-30,
+  `create-exclusive` that left no host claim, reportedly about 0.07 to
+  0.24 s after an m0 RELEASE recall started (R37-1, probably a product
+  defect of the same class as R34-1; timing corrected by r35); Rocky was down 7 min 53 s. Before r36 the mark was T1-T4 (r28 on 2026-11-30,
   r30 on 2026-12-11). r31 and r33 stopped at T2 on harness transport and
   probe defects.
   [r34](docs/lab/results/20261214-zq3-r34/README.md) (2026-12-14) did not
@@ -495,6 +495,13 @@ item 3); R20–R22 wait for the zq3 gate.
   still unproven ([note](docs/lab/R34-1-release-eagain.md#task-z25-the-kernel-line-the-exits-and-two-fixes-2026-12-15)).
   The r38 candidate below carries them; the next zq3 run needs a
   re-pinned, reviewed fill whose block grep includes `eagain-exit`.
+- **r35 (2026-12-16, docs only)**: R37-1 is very likely, not proven, z25's
+  rank 2 (the view stamp during a recall, fixed): the errno reportedly came
+  about 0.07 to 0.24 s after recall `7503bb72` started, not 0.1 s after it
+  ended (`last_failure.wall_ns` follows the fd cleanup), and m0's ledger
+  recycles claims, so rank 3 does not fit
+  ([note](docs/lab/R34-1-release-eagain.md#observer-analysis-2026-12-16-task-r35),
+  [r37 correction](docs/lab/results/20261215-zq3-r37/README.md)).
 - **r38 candidate `8a8770b9…` (task 735, 2026-12-15, build and offline
   admission only, nothing booted)** ([evidence](tools/integration/artifacts/evidence/xz3-20261215-r38/README.md)).
   It is built from `43fbbcf5`. The guest kernel was rebuilt with a25's
