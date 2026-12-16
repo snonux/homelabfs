@@ -310,6 +310,25 @@ Reading (inference):
   `EAGAIN` after R34-1 (r34, at a release's `stat`). Here it hit a case
   syscall.
 
+Correction (2026-12-16, task r35; the text above is kept as written):
+
+- **Timing premise.** `last_failure.wall_ns` (11:41:23.844Z) is stamped by
+  the probe's `failure` event, after its fd cleanup, not at the errno.
+  An observer session reported, from `ctrl-run/credentials/stdout.log`
+  (not opened by r35, not verified here), that the `create-exclusive`
+  reply with errno 11 came 8.394 s earlier, at about 11:41:15.450Z guest
+  clock. With r36's +50 to +223 ms offset, that is about 0.07 to 0.24 s
+  after recall `7503bb72` **started** (11:41:15.160Z; its STOPPED ACK
+  came at +2.80 s), not 0.1 s after it ended. No token-free file holds
+  the reply time.
+- **"Pruning looks unlikely" is wrong.** The failure OBSERVE shows m0's
+  ledger at Allocated 53, Retired 51, Entries 2 (8 and 6 at the
+  baseline): retired claims are recycled. "No claim names `group-tail`"
+  therefore proves little by itself.
+- Updated reading: very likely, not proven, the view stamp during a
+  recall (z25's rank 2, fixed by z25). See
+  [R34-1-release-eagain.md](../../R34-1-release-eagain.md#observer-analysis-2026-12-16-task-r35).
+
 ### Not findings (recorded)
 
 - **The `(-112), exporter ERROR 5` block lines on both sessions**: they

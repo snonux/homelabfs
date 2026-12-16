@@ -468,6 +468,98 @@ reached the host. That needs lab access, which z25 did not have.
   completing recall (r35 obligation above) is not written. The z25 tests
   drive the two fixed steps with a view put into a recall by hand.
 
+## Observer analysis (2026-12-16, task r35)
+
+An observer session re-read the r37 evidence on 2026-12-16 (its analysis,
+not Paul's). Its conclusion: R37-1 was **very likely, not proven**, rank 2,
+the view stamp during a recall, which z25 fixes. The call began while the
+view was LIVE and failed as the recall's STOP landed. Task r35 checked what
+it could without opening a `ctrl-run/*/stdout.log` (those files hold
+release tokens).
+
+**Timing (reported by the observer, not verified here).** The observer read
+these from r37's `ctrl-run/credentials/stdout.log`:
+
+- `create-exclusive` sequence 8 was invoked at guest monotonic 224.392 s.
+  Its errno 11 reply came at 225.759 s.
+- The `failure` event that carries `wall_ns` came at 234.154 s, 8.394 s
+  later, after the probe's fd cleanup.
+
+So the `EAGAIN` itself was at about 11:41:15.450Z by the guest clock, not
+at 11:41:23.844Z. Recall `7503bb72` started at 11:41:15.160Z (host). With
+r36's guest−f3 offset of +50 to +223 ms (not measured in r37), the error
+came about 0.07 to 0.24 s after the recall started, not 0.1 s after it
+ended. The recall's STOPPED ACK came at +2.80 s, so a guest STOP soon after
+the start fits.
+
+**Verified here, from token-free files:**
+
+- `transport.json`: `last_failure.wall_ns` is 1797334883844466681
+  (11:41:23.844Z). `last_failed_reply` is `create-exclusive`, sequence 8,
+  errno 11, and has no timestamp. 11:41:23.844Z minus the observer's
+  8.394 s gives 11:41:15.450Z, 0.291 s after the recall started (before
+  the clock offset).
+- `p10-admission-credentials.json`: failure at +44,876.9 ms, terminal at
+  +48,533.6 ms. It has no reply time either. **No token-free file holds
+  the errno reply's time**, so the 8.394 s gap is not verified.
+- `recalls-t1.json`, recall `7503bb72` (m0, `a25163de…`): started
+  11:41:15.159533Z, RECALL phase 2,804,246 µs, STOPPED ACK at
+  +2,801,847 µs (11:41:17.961Z), REOPENED at +8,587,012 µs, ended at
+  +8,589,860 µs (11:41:23.749Z).
+- `obs-credentials-fail.json`, m0's provider ledger (`a25163de…`, the
+  observer's "provider-0"): one principal, Allocated 53, Retired 51
+  (the observer's High 53 / Floor 51), Entries 2, Open 0, Pending empty;
+  Recent 53 `PROCESS_EXIT` and 52 `DESCRIPTION_RELEASE`, both TERMINAL.
+  The baseline OBSERVE had Allocated 8, Retired 6. So 45 claims were
+  taken during T1, and all but the last two were retired. Read with
+  Entries 2, the ledger keeps only the unretired ones: claims are
+  recycled (a reading of the counters).
+- The code path (item 4 below), at pin `fe4079d5` and on main after z25.
+
+**Not verified here:** claims 48 to 51 (`DESCRIPTION_CLOSE`,
+`DESCRIPTION_RELEASE`, `FORGET`, `DESCRIPTION_CLOSE`). The OBSERVE
+`Recent` list holds only the last two. The observer's claim that an
+unadopted CREATE result would have pinned the floor is its reading of the
+daemon and was not checked.
+
+The observer's points:
+
+1. **The "0.1 s after the recall ended" premise is wrong.** It compared
+   the recall's end with `last_failure.wall_ns`, which is stamped after
+   the fd cleanup. See the timing above.
+2. **Rank 3 (registration of a new inode after a committed CREATE) does
+   not fit.** m0's ledger retired every claim up to 51 of 53, and an
+   unadopted CREATE would have held the floor. Claims are recycled, so
+   "no host claim names `group-tail`" proves little on its own, and the
+   r37 record's "pruning looks unlikely" is wrong.
+3. **Rank 1 loses its main argument**, the timing at the recall's end.
+   **Rank 4** needs a dirty mmap, and T1 has none.
+4. **The gap between `hfs_begin` and the stamp is not always short.**
+   Verified at `fe4079d5`: `hfs_call_once` runs `hfs_call_reserve` →
+   `hfs_charge` first. On `-ENOSPC` or `-EAGAIN`, `hfs_charge` can run a
+   whole `hfs_retire_shared` exchange before `hfs_call_prepare` stamps
+   the view. `hfs_view_snapshot_target` returns `-EAGAIN` for any view
+   that is not LIVE, and `hfs_call_prepare` returned that error as is. On
+   main (z25), `hfs_call_prepare` maps it to `-HFS_EVIEW`, and `hfs_call`
+   waits for the recall and starts over. z25's red test showed the same
+   -11 on the unfixed code (`z25 call during a recall gave -11 after
+   0 ms`).
+5. **r34 fits, but less well.** Reported by the observer, not verified:
+   from an r34 `ctrl-run` `stdout.log`, the payload `stat` has
+   no reply event. Its failure stamp (guest monotonic 826.241 s) also
+   follows the fd cleanup, 12.5 s after the open-leaf reply, with recall
+   `909555ea` in between. Verified for r34: `recalls-p11` lists
+   `909555ea` (m0, `555ac350…`) at 06:50:53.550Z, 5.63 s, RECALL phase
+   0.93 s. The release `transport.json` predates the `last_failure` and
+   `last_failed_reply` fields (both null), and RUN-LOG's `p10-admission`
+   summary gives only failure +28,271 ms and terminal +32,191 ms. r34
+   could be rank 2 or rank 3. z25 fixes both.
+
+The cause stays unproven until a run on a z25 kernel. On such a kernel
+rank 2 no longer fails: a recall makes the syscall wait. Time any guest
+errno from its reply event, not from `last_failure.wall_ns`
+([run plan](zq3-run-plan.md#guest-log-findings-z25)).
+
 ## Pins
 
 - `guest.py` and `controller.py` change, so their sha256 pins move in the

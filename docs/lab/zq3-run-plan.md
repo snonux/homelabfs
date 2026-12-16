@@ -1960,8 +1960,24 @@ with the z25 guest patches must have them.
   Record the whole line (session, `op`, `site`, `number`) in the run
   record, next to the step that was running, even if that step passed.
 - **A guest `EAGAIN` with such a line** is attributed from it: name the
-  site in the finding. Line it up with `last_failure.wall_ns` and the
-  host's recall history as before.
+  site in the finding. Line it up with the host's recall history as
+  before, and time the errno as in the next point.
+- **Run-day note for r38: time an errno from its reply, not from
+  `last_failure.wall_ns`** (task r35, 2026-12-16). The probe stamps
+  `last_failure.wall_ns` at its `failure` event, after the fd cleanup.
+  In r37 that was reportedly 8.4 s after the `create-exclusive` reply
+  that carried errno 11, which made R37-1 look aligned with a recall's
+  end instead of its start
+  ([R34-1 note](R34-1-release-eagain.md#observer-analysis-2026-12-16-task-r35)).
+  Time an errno from the reply event's `monotonic_ns` only when a
+  reviewed, token-safe tool outputs that time. Nobody opens a
+  `ctrl-run/*/stdout.log` for it: those files hold release tokens. Today
+  `transport.json`'s `last_failed_reply` has no timestamp, and
+  `p10-admission-*.json` gives only the failure and terminal offsets. In
+  that case record that the errno came at or before
+  `last_failure.wall_ns`, by an unknown margin, and do not claim an
+  alignment from it. A later task adds the `monotonic_ns` fields to
+  `transport.json`.
 - **A guest `EAGAIN` with no such line** is a finding of its own: the audit
   missed an exit. Say so in the record.
 - **`did not settle before its request could be stamped (-ETIMEDOUT)`** and
