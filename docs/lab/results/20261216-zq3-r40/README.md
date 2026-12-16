@@ -322,7 +322,7 @@ Facts:
   and the rule can only over-report.
 - r39 had no CALL_CONFLICT recall.
 
-Guesses (not proven): a cross-domain step of T4's own `namespace` case
+Guesses (not proven; superseded by task 745's analysis, docs/lab/R40-1-call-conflict-in-T4.md once it lands, which finds the namespace case runs entirely on m0 and the conflicting lease most likely came from the probe's admission on m1): a cross-domain step of T4's own `namespace` case
 (m0 creating a directory while m1 held an observation lease on the same
 parent; the recall's requesting domain is m0, and vj4 skips the
 requester's own leases) is the
