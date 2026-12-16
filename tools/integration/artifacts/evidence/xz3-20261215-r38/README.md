@@ -272,7 +272,7 @@ a 6G user scope. Their outputs are under `c35/` in the run root.
   `et4`'s `TestControlledReceivedActualEt4InodeSites` in 28.5 s. Load at
   the end was 2.39. No laptop suspend fell inside it. Outputs:
   `c35/cr-both-2/`, `c35/cr-both-2.{before,after,stdout,stderr}`.
-- **Not done:** a loaded run of the fixed test. Only `load8-1` ran under
+- **Not done here** (done later by task 845, below): a loaded run of the fixed test. Only `load8-1` ran under
   load, before the fix. Loaded runs were stopped on this laptop on
   2026-12-15 (the user's request through another session) and are to run
   on rocky.lan only; setting up the harness there was not worth it for a
