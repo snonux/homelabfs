@@ -696,6 +696,27 @@ timeout 160 sh -c 'while kill -0 "$1" 2>/dev/null; do sleep 5; done' sh "$(cat $
   rehearsal dispatch, the hold, probes, releases, T7, lifecycle steps,
   unmounts, the child wait and `rockywait` in an equivalent form without
   a finding.
+- **A capped line in the nohup form (zq3-r40 review B2).** The poll
+  never ends a line, and `rocky` has no bound of its own, so a line
+  whose tool timeout is a cap keeps that cap on the wrapper: T7's run
+  line (block 8 and the "Phase-10 T7alone path", CAP 750) and T6's
+  lock-probe line (block 7, CAP 460). For these the form's second line
+  is this one instead (CAP is the line's cap, never shorter; zq3-r39's
+  operator held T7's cap the same way):
+
+```text
+# ==== BEGIN Rules nohup-form capped (text: not a command, never run) ====
+{ nohup timeout -k 5 CAP bash -c 'source "$1/session.sh" && { test ! -e "$1/vars.env" || source "$1/vars.env"; } && source "$2"' sh "$D" "$E/bg-NAME.sh" < /dev/null; echo "wrapper rc=$?"; } > $E/bg-NAME.out 2>&1 & echo $! > $E/bg-NAME.pid
+# ==== END Rules nohup-form capped ====
+```
+
+  The first line (`cat > $E/bg-NAME.sh …`) and the poll line stay as
+  above. After `poll rc=0`, `wrapper rc=124` or `wrapper rc=137` in
+  `$E/bg-NAME.out` means **the line was cut** by its cap: for T7, run
+  the "Phase-10 T7-cut wait" block, and T6 is unrun ("T6 after T7");
+  for T6, record **T6 UNCERTAIN and never run it again**, then the T9
+  precondition. Any other `wrapper rc` is the line's own end, judged as
+  written.
 - **Bash only (zq3-r13's zsh slip).** The operator's login shell is zsh.
   `session.sh`'s functions need bash: zsh does not split the unquoted `$O`,
   so ssh receives every option as one word and fails at option parsing.
@@ -3037,7 +3058,7 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py b941600d… check… }   # before every stdin invocation of observer_key.py (new pin: by4 changed observer_key.py; its forced command pins installed.py a9854c20)
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (9df69f85…), the signer bin/hfs-retained9p-operator (91c8b49b…, rebuilt at 1a9c605b with go1.27.4, the daemon's source) and the twenty-five `sh/*` helpers (zq3-r31's twenty-four and zq3-r39's `p10-t9-quiesced.py`; `p4-observer.py` pins the daemon 597d6ad7, qualified on f3 in zq3-r39; `guard-budget.py` is 145's committed tool, `88336df7…`, with T7early, T7alone and T6late)… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (9df69f85…), the signer bin/hfs-retained9p-operator (91c8b49b…, the r39 fill's, built at 1a9c605b with go1.27.4, the daemon's source; reused) and the twenty-five `sh/*` helpers (zq3-r31's twenty-four and zq3-r39's `p10-t9-quiesced.py`; `p4-observer.py` pins the daemon 597d6ad7, qualified on f3 in zq3-r39; `guard-budget.py` is 145's committed tool, `88336df7…`, with T7early, T7alone and T6late)… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-r40-kernel-stage/rocky_kernel.py'
 KP='--plan /root/hfs-zq3-zq3-r40-kernel-stage/rocky-kernel-plan.json --plan-sha256 5c27b24ac0edb75ea36c64b3891697183c3a19c403c904763710208aa00e4912 --state /root/hfs-zq3-zq3-r40-kernel-state'

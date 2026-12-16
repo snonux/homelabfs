@@ -205,8 +205,10 @@ noted this). The fill checked that block's lines by hand against
   42:15). `ON_STOP` is `T7early → T7alone → T6late → T9`. The gate's
   `then` after a `T7early` STOP is `T7alone` up to + 2535, then
   `T6late` up to + 2840, then `phase11`. After a `T7alone` STOP it is
-  `T6late` or `phase11`. `T9` (+ 2310) is never GO after either STOP;
-  the block's comment says so, like block 8's.
+  `T6late` or `phase11`. `then` never names `T9` after either STOP
+  (T9's own gate, + 2310, may still say GO after a `T7early` STOP; the
+  sheet never goes there before T7 had its chance); the block's comment
+  says so, like block 8's.
 - **The line cap:** a T7 started at + 2535 with a 750 s run line ends at
   + 3285, before the reserve at + 3300 (zq3-run-plan.md's table).
 - **The gate file** is `$E/t7alone-budget.json`, apart from block 8's
@@ -223,6 +225,20 @@ noted this). The fill checked that block's lines by hand against
 One sheet text was changed by the check: the T7alone gate comment now
 marks `"then":"T9"` as kept in the tool but not reachable in practice,
 as block 8's comment does.
+
+### Fill review round 1 (GO AFTER B1 and B2), fixed
+
+- **B1:** the T7alone hand check said T9 is never GO after either STOP;
+  it now says `then` never names T9 (T9's own gate may still say GO
+  after a `T7early` STOP).
+- **B2:** the sheet's nohup form gave a capped line no end; the rules
+  now give the capped form (`nohup timeout -k 5 CAP bash -c …` with a
+  `wrapper rc=` line; CAP 750 for T7's run line in block 8 and the
+  T7alone path, 460 for T6's line) and say what a cut means.
+- **N1:** `pins.json`'s `high_water_mark.now` says T9 classified and T10
+  FENCED as expected for zq3-r39, not "passed". **N2:** the sheet's
+  `hpin` summary says the signer is the r39 fill's, reused. Neither
+  text is covered by a pinned hash.
 
 ### Correctness notes from the fill's own checks
 
@@ -358,13 +374,20 @@ What is new or moves to the front:
   has 744 s of spare (r36's: 542 s), T6late 1374 s, T9 359 s (r36: 158
   s); the matrix would end around + 2172 (r36: + 2374). The line caps
   leave 15 s between a worst-case T7 from T7early's latest start and
-  T6late's latest start, and 0 s at T6's end. The gates decide at run
+  T6late's latest start, and 0 s at T6's end. Both caps hold only if
+  the line is cut at its cap: in the nohup form the wrapper carries
+  `timeout -k 5 CAP` (the sheet's rules, review B2). The gates decide at run
   time; a slow run drops T9-T11 first, then T6, then T7.
 - **R5, the T7alone branch never ran.** Checked by hand only (above);
   the dry run does not reach it.
 - **R6, the pod rootfs digest is a prediction.** If Phase 3 measures
   another digest, it is explained against zq3-r39's entries before the
   build; a dnf transaction that replaced a rootfs file would explain it.
+- **R6b, a hung T6 or T7 line in the nohup form.** Since review B2 the
+  sheet's capped nohup form ends T7's run line at 750 s and T6's line at
+  460 s (`wrapper rc=124` or `137`: T7 cut, run the T7-cut wait, T6
+  unrun; T6 cut, T6 UNCERTAIN, never run again). Without that wrapper a
+  hung line would eat T6's slot or the Phase 11 reserve.
 - **R7, R37-1 may repeat.** Unchanged: an `eagain-exit` line names a
   guest `EAGAIN`; a release failure stops the matrix (225); no
   `stdout.log`, and `wall_ns` is not the error time.

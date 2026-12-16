@@ -265,7 +265,7 @@
   "bin/sign_watch.py": "9df69f85d6d37f5e9a37a69c4b63794f9fbde3bc6dc8ba01b44b4bf689e7ac99",
   "build-stage.sh": "21a8f4b1fdda1036e654c5c5d053b45619f71f0a53c81e78add0b1a20a8f92fd",
   "derive-templates.py": "bc2ea9822b382fa163c2213f286335841d270da098cd3fff54516c1d2ce6c480",
-  "make-pins.py": "15b083945342d716568cada8cf30059d26b764af4fbd89ff33e30ff176635e33",
+  "make-pins.py": "e3377213c23e65382ff2e7abb6a416522fb89b2430ca7fe37c16de3e4cae9c50",
   "make-spec.py": "dccd6123e2303cfd6ff01003ce5e9dbb115da6d12b09b38e2745be342db5e8d7",
   "session.sh": "51681cb0ee82987df7091bdd4e948f3384f8e1ae6118c6b7f50d08a16827e473",
   "sh/gate-pass.py": "68de8783b4ba5377604bda17953ecb18dd5f9a2fd27f1f06a8888230d70b05fc",
@@ -444,7 +444,7 @@
  },
  "high_water_mark": {
   "gate_145": "met: 145 passed its cloud review round 2 and is merged (main 8eca67b0); the run's gate is this fill's review",
-  "now": "T1-T4, T6, T8-T10 (zq3-r36, 2026-12-15: T1-T4, T6 and T8 passed, T9 classified as expected, T10 FENCED as expected; w25 found its T11 vacuous; T7 never ran, T5 deferred; zq3-r37 stopped at T1, R37-1; zq3-r38 passed T1-T4 and T8, T7 failed R38-1/R38-2, T9 inconsistent R38-3; zq3-r39 passed T1-T4, T8-T10 and T11 (K04, weaker), T7 failed R39-1, T6 unrun)",
+  "now": "T1-T4, T6, T8-T10 (zq3-r36, 2026-12-15: T1-T4, T6 and T8 passed, T9 classified as expected, T10 FENCED as expected; w25 found its T11 vacuous; T7 never ran, T5 deferred; zq3-r37 stopped at T1, R37-1; zq3-r38 passed T1-T4 and T8, T7 failed R38-1/R38-2, T9 inconsistent R38-3; zq3-r39 passed T1-T4 and T8, T9 classified as expected, T10 FENCED as expected, T11 counted (K04, weaker), T7 failed R39-1, T6 unrun)",
   "to_move_it": "zq3-r40 must reach, in one run, r36's set (T1-T4, T6, T8-T10) and one step more: T7 passed, or T11 counted as 'K04 (host-exchange, weaker)'; T6 runs only after a T7 that passed or never started; the mark is per run (docs/Direction.md)"
  },
  "iormesh_check": {
@@ -815,7 +815,7 @@
    },
    "make-pins.py": {
     "r39": "c726e0feaa353aea2c51b67df09ab6c32b41acbbbc478731d4cfb1809a0089be",
-    "r40": "15b083945342d716568cada8cf30059d26b764af4fbd89ff33e30ff176635e33"
+    "r40": "e3377213c23e65382ff2e7abb6a416522fb89b2430ca7fe37c16de3e4cae9c50"
    },
    "pod/pod-request.TEMPLATE.json": {
     "r39": "2d035f3727bbd0f80a87da0fd3b90472151fb3f91a8c32c99bfb12053dd5233e",
