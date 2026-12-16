@@ -125,3 +125,31 @@ func requireTokenFree(t *testing.T, s ledger, e LedgerEvidence) {
 		}
 	}
 }
+
+// TestFencedLeaseSummaryInactive pins the w35/x35 interaction: after w35's
+// unstopped fence, m0's revoked observation lease stays as a ledger row and
+// the summary shows it Active=false, Targeted DOMAIN READ. Such a row still
+// counts in Leases, so T10's quiesce check (Leases 0) refuses (PM-7).
+// From the x35 review's probe.
+func TestFencedLeaseSummaryInactive(t *testing.T) {
+	r := newZQ3Rig(t, 0)
+	advance, held, _ := r38Open(t, r, false)
+	advance(StalledParticipantBound)
+	r.poll(1)
+	r.requireFenced(0)
+	e, err := r.controller.LedgerEvidence(t.Context())
+	must(t, err)
+	found := false
+	for _, row := range e.LeaseRows {
+		if row.Domain == r.scopes[0].Session && row.Kind == "DOMAIN" && row.Mode == "READ" && row.Targeted {
+			found = true
+			if row.Active {
+				t.Fatalf("fenced m0's revoked lease shows Active: %+v", row)
+			}
+		}
+	}
+	if !found || r.leaseActive(held) {
+		t.Fatalf("no inactive targeted DOMAIN READ row for m0: %+v", e.LeaseRows)
+	}
+	requireTokenFree(t, r.controller.state, e)
+}

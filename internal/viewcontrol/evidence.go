@@ -59,8 +59,9 @@ type LeaseRow struct {
 // LedgerEvidence captures the protected controller state under the controller
 // mutex, so no ticket/recall transition is half observed. It allocates at most
 // two copies bounded by the signed LedgerBytes (protected bytes plus one
-// marshalled comparison copy), plus the lease summary bounded by the lease
-// rows; runtime callers fund them explicitly. A closed or
+// marshalled comparison copy), which runtime callers fund explicitly, plus the
+// lease summary, which is not funded separately: it is bounded by the ledger's
+// lease rows (x35 review note) and truncated to MaxLeaseRows. A closed or
 // poisoned controller truthfully reports Unavailable and is never reopened here.
 func (c *Controller) LedgerEvidence(ctx context.Context) (LedgerEvidence, error) {
 	if err := ctx.Err(); err != nil {
