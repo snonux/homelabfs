@@ -14,18 +14,20 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 Last updated 2026-12-16.
 
-**Latest zq3 run ([r39](docs/lab/results/20261216-zq3-r39/README.md),
-2026-12-16):** new daemon `597d6ad7` reached READY; T1-T4 passed and were
-released, T9 reached its expected classification (R38-3 did not recur),
-T10 FENCED, T11 counted for the first time as "K04 (host-exchange,
-weaker)", T8 passed; T7 failed only on oversized audit evidence (R39-1,
-harness: the audit delta, probably the run's own SSH logins (inferred,
-not proven), went over the fixture's 256 KiB bound), so T6 was unrun; 0 `eagain-exit` lines; T5 deferred, zq3
-not complete; Rocky restored on stock 741.35.1 after 30 min 57 s.
+**Latest zq3 run ([r40](docs/lab/results/20261216-zq3-r40/README.md),
+2026-12-16):** the whole planned matrix ran in one run on the reused r39
+candidate (daemon `597d6ad7`): T1-T4 passed and were released, **T7
+passed for the first time** (both containers `container_t`, w1 joined w0,
+`audit_avc` []; R39-1 did not recur), T6 passed, T9 reached its expected
+classification, T10 FENCED, T11 counted as "K04 (host-exchange, weaker)"
+and T8 held; 0 `eagain-exit` lines; one CALL_CONFLICT recall in T4 with
+no peer re-check line is recorded by rule (R40-1, no effect); T5
+deferred, zq3 not complete; Rocky restored on stock 741.35.1 after
+33 min 00 s.
 
-**T6 and T7 time limits raised to 2x (task 045, 2026-12-16, local, not yet run):** T6's lock probe maximum 240 → 400 s (guard charge 460 s), T7's workload deadline 240 → 390 s and `RUN_SECONDS` 315 → 465 s (guard charge 765 s, sheet tool timeout 570-750 s); at r39's real times plus r36's T6 the whole matrix fits the 60-minute guard, ending by about + 2172 s ([run plan](docs/lab/zq3-run-plan.md#t6-and-t7-time-limits-raised-to-2x-045)). The next fill re-pins `pod_workload.py` (`9415de7d…`), the rootfs manifest digest and the moved tools.
+**T6 and T7 time limits raised to 2x (task 045, 2026-12-16; first run in zq3-r40, where T7 took 268 s and T6 about 105 s):** T6's lock probe maximum 240 → 400 s (guard charge 460 s), T7's workload deadline 240 → 390 s and `RUN_SECONDS` 315 → 465 s (guard charge 765 s, sheet tool timeout 570-750 s); at r39's real times plus r36's T6 the whole matrix fits the 60-minute guard, ending by about + 2172 s ([run plan](docs/lab/zq3-run-plan.md#t6-and-t7-time-limits-raised-to-2x-045)). The next fill re-pins `pod_workload.py` (`9415de7d…`), the rootfs manifest digest and the moved tools.
 
-**Guard priority matches the stated one (task 145, 2026-12-16, local, not yet run):** `gbudget T7early` now reserves T6 instead of T9 (latest start + 1474 → + 2004 s), its STOP first offers the new `gbudget T7alone` (T7 alone, + 2535 s; review round 1, after a reviewer's case where a short T6 let T9-T11 run while T7 was skipped) and `gbudget T6late` charges T6 alone (+ 1779 → + 2840 s), so a slow run drops T9-T11 first, then T6, and T7 last, and no path reaches T9 before T7 had its chance; every gate still fails closed. At r36's slower T1-T4 T7early has 542 s to spare (was 12 s) and the matrix ends by about + 2374 s; `T6late`'s latest start is pinned by a test and every gate's margin is stated (charges 0 s by construction; the T7 line cap leaves `T6late` 15 s, the T6 line cap meets the reserve with 0 s) ([run plan](docs/lab/zq3-run-plan.md#guard-priority-t7-and-t6-before-t9-t11-145)). The r40 fill re-pins `guard-budget.py` (`88336df7…`) and `p10-dryrun.py` (`3c59df08…`).
+**Guard priority matches the stated one (task 145, 2026-12-16; first run in zq3-r40, every gate GO):** `gbudget T7early` now reserves T6 instead of T9 (latest start + 1474 → + 2004 s), its STOP first offers the new `gbudget T7alone` (T7 alone, + 2535 s; review round 1, after a reviewer's case where a short T6 let T9-T11 run while T7 was skipped) and `gbudget T6late` charges T6 alone (+ 1779 → + 2840 s), so a slow run drops T9-T11 first, then T6, and T7 last, and no path reaches T9 before T7 had its chance; every gate still fails closed. At r36's slower T1-T4 T7early has 542 s to spare (was 12 s) and the matrix ends by about + 2374 s; `T6late`'s latest start is pinned by a test and every gate's margin is stated (charges 0 s by construction; the T7 line cap leaves `T6late` 15 s, the T6 line cap meets the reserve with 0 s) ([run plan](docs/lab/zq3-run-plan.md#guard-priority-t7-and-t6-before-t9-t11-145)). The r40 fill re-pins `guard-budget.py` (`88336df7…`) and `p10-dryrun.py` (`3c59df08…`).
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
@@ -35,14 +37,16 @@ off-by-default configuration instead of waiting for all of T1-T11; W1 `zz4`
 follows once R20-R22 are reassessed.
 
 **Milestones:**
-- zq3 high-water mark: **T1-T4, T6, T8-T10**
-  ([r36](docs/lab/results/20261215-zq3-r36/README.md), 2026-12-15),
-  **unchanged by r39**: the mark is per run (docs/Direction.md), and a
-  union of tests across runs is not a mark. Separately,
+- zq3 high-water mark: **T1-T4, T6-T10 and T11 (host-exchange, weaker)**
+  ([r40](docs/lab/results/20261216-zq3-r40/README.md), 2026-12-16): every
+  planned step except the deferred T5 ran and held in one run, with T7's
+  first pass. The previous mark was r36's T1-T4, T6, T8-T10
+  ([r36](docs/lab/results/20261215-zq3-r36/README.md), 2026-12-15); the
+  mark is per run (docs/Direction.md).
   [r39](docs/lab/results/20261216-zq3-r39/README.md) (2026-12-16) counted
   T11 for the first time, as "K04 (host-exchange, weaker)"; it reached
   T1-T4 and T8-T11 (weaker) in one run but not T6 (unrun after T7 failed
-  on R39-1, a harness defect).
+  on R39-1, a harness defect). In r36:
   T1-T4 passed and were released. T6 passed (first time). T9 reached its
   expected classification, T10 FENCED as accepted, and T8 showed the
   guest-side K04 refusal. **T11 ran but was vacuous** (w25, 2026-12-15,
@@ -61,9 +65,9 @@ follows once R20-R22 are reassessed.
   r36's lines have that shape, but its T11 is not re-correlated, so the
   mark stays; the zq3-r38 fill (2026-12-16) re-pins `correlate.py` and
   `p10-dryrun.py`.
-  T7 first ran in r38 and failed (R38-1, a harness defect; in r39, R39-1),
-  T11 has only its weaker host-exchange form (r39) and T5 is deferred, so
-  zq3 is not complete.
+  T7 first ran in r38 and failed (R38-1, a harness defect; in r39, R39-1)
+  and first passed in r40; T11 has only its weaker host-exchange form
+  (r39, r40) and T5 is deferred, so zq3 is not complete.
   [r38](docs/lab/results/20261216-zq3-r38/README.md) (2026-12-16) did not
   move the mark either. The new candidate `8a8770b9…` (kernel `04b09fb2…`,
   daemon `8c936d1e…`) reached READY and `usable`, and T1-T4 passed and
@@ -519,7 +523,8 @@ item 3); R20–R22 wait for the zq3 gate.
   **[zq3-r39](docs/lab/results/20261216-zq3-r39/README.md) ran on 2026-12-16 (14:11–14:42Z) on the r39 candidate `9cd7f951…`: T1–T4 passed and were released, T9 expected, T10 FENCED, T11 first counted as K04 (host-exchange, weaker), T8 passed; T7 failed on its audit-evidence bound (R39-1, harness), so T6 was unrun; Rocky down 30 min 57 s.**
   **zq3-r39 fill (2026-12-16, reviewed GO-READY, run the same day; history)** ([filled plan](docs/lab/results/20261216-zq3-r39-filled-plan/README.md)): the zq3-r38 fill refreshed on the r39 candidate `9cd7f951…` (new daemon `597d6ad7…` with w35, x35 and 435, never run on the lab and qualified in Phase 4 step 1a; r38's kernel `04b09fb2…` and exporter reused) at pin commit `3a1d23e1`, run ID zq3-r39, a fresh volume and sessions, facts of 12:41Z (Rocky PID 71172 after zq3-r38's restore, dnf #81, modules 32/33). New: v35's two-container pod preflight in Phase 3 and `IPV6_SIT` in the T7 verdict; a T9 precondition (default decision for R38-3: no T7 container running, one bounded wait for a normal exit, and the pre-ARM OBSERVE must pass `quiesced()` via the new helper `p10-t9-quiesced.py`, else T9-T11 unrun); x35's lease summaries before T9's ARM and after T10's quiesce; T9's re-read at least 70 s after CALL (w35); zq3-r38's run-log deviations D-1..D-5 fixed. y35's gate is cleared (controlled_received 33/33, cloud review passed). Phase 10 dry run 49 lines, no finding; all fill and repository checks pass; the run follows the fill's review.
   **z35 (2026-12-16, R39-1 fixed in the repository; the next fill re-pins it):** zq3-r39's T7 failed only because `pod_fixture.py` refused an audit-log delta over 256 KiB (451,878 bytes of the run's own root SSH login records, no AVC). The fixture now reads the whole delta in 256 KiB chunks and keeps only the AVC denial lines the old filter kept, failing closed on rotation, truncation, an unreadable log, a read error, a delta over 32 MiB or more than 256 kept lines; one AVC buried in an r39-sized delta still fails T7. `pod_fixture.py` moves `c79847c5…` → `c84d7d23…` for the next fill. Its bounds survey ([run plan](docs/lab/zq3-run-plan.md#t7-audit-evidence-bound-and-the-bounds-survey-z35-r39-1)) finds two wall-clock bounds under 2x that are not changed here (T6's 240 s probe budget against r36's 188 s; T7's 240 s workload deadline against r39's at most about 190 s of containers) and lists them as open items.
-  **zq3-r40 fill (2026-12-16, for review)** ([filled plan](docs/lab/results/20261216-zq3-r40-filled-plan/README.md)): the zq3-r39 fill refreshed on the same r39 candidate `9cd7f951…` (daemon `597d6ad7…`, kernel `04b09fb2…`, exporter reused byte for byte; prep and signer reused) at pin commit `8eca67b0` (main after z35, 045 and 145; 145's gate is met), run ID zq3-r40, a fresh volume and sessions, facts of 18:09Z (Rocky PID 19070 after zq3-r39's restore, dnf #81, modules 33/34). It pins z35/045's `pod_fixture.py` `56a76ffa…` and `pod_workload.py` `9415de7d…` (pod rootfs digest predicted `f1f26bd3…`), T6's 400 s lock probe (line exactly 460 s), T7's run line 570-750 s, and 145's gates (`T7early` + 2004 s, new "Phase-10 T7alone path" block + 2535 s, `T6late` + 2840 s; a slow run drops T9-T11 first). Phase 10 dry run 49 lines, no finding; the T7alone path, which the dry run does not reach, was checked by hand against Run-sheet-passes.md and guard-budget.py; all fill and repository checks pass; the run follows the fill's review.
+  **zq3-r40 fill (2026-12-16, reviewed GO-READY, run the same day; history)** ([filled plan](docs/lab/results/20261216-zq3-r40-filled-plan/README.md)): the zq3-r39 fill refreshed on the same r39 candidate `9cd7f951…` (daemon `597d6ad7…`, kernel `04b09fb2…`, exporter reused byte for byte; prep and signer reused) at pin commit `8eca67b0` (main after z35, 045 and 145; 145's gate is met), run ID zq3-r40, a fresh volume and sessions, facts of 18:09Z (Rocky PID 19070 after zq3-r39's restore, dnf #81, modules 33/34). It pins z35/045's `pod_fixture.py` `56a76ffa…` and `pod_workload.py` `9415de7d…` (pod rootfs digest predicted `f1f26bd3…`), T6's 400 s lock probe (line exactly 460 s), T7's run line 570-750 s, and 145's gates (`T7early` + 2004 s, new "Phase-10 T7alone path" block + 2535 s, `T6late` + 2840 s; a slow run drops T9-T11 first). Phase 10 dry run 49 lines, no finding; the T7alone path, which the dry run does not reach, was checked by hand against Run-sheet-passes.md and guard-budget.py; all fill and repository checks pass; the run follows the fill's review.
+  **[zq3-r40](docs/lab/results/20261216-zq3-r40/README.md) ran on 2026-12-16 (19:30–20:03Z) on the reused r39 candidate `9cd7f951…` at pin `8eca67b0`: the whole planned matrix ran in one run. T1–T4 passed and were released, T7 passed for the first time, T6 passed, T9 expected, T10 FENCED, T11 K04 (host-exchange, weaker), T8 held; new high-water mark T1–T4, T6–T10 and T11 (weaker); T5 deferred; one rule-based observation (R40-1); Rocky down 33 min 00 s.**
 - **SEC coverage map and bounded security events** (EM22, pr3, pre-zq3): `docs/Security.md` maps SEC01–SEC10 to tests; `internal/secevent` sink plus nil-default hooks in transport and authz, Go tests only, no daemon sink yet.
 - **Transport and registry hardening tests** (EM23, pr3, pre-zq3): SEC01–04/07/10 local and simulated tests; unowned sources refused before taking a slot (3 pending handshakes per source), authz refuses fresh claims off the installed volume history; WireGuard parts stay f3s-only.
 
@@ -553,9 +558,9 @@ item 3); R20–R22 wait for the zq3 gate.
   containers started, w1 joined, `sit0` was accepted). R38-3 did not
   recur under the new T9 precondition (pre-ARM `Leases` 0), but w35's
   fence never fired (`Fenced` null), so w35 is not exercised.
-  **The blocker now is R39-1:** T7's fixture bounds the raw audit delta
-  at 256 KiB, and the audit traffic, probably the run's own SSH logins
-  (inferred, not proven), exceeds it in any T7 over about 110 s ([r39](docs/lab/results/20261216-zq3-r39/README.md#findings)).
+  R39-1 (T7's fixture bounded the raw audit delta at 256 KiB, which the
+  run's own SSH logins probably exceeded; [r39](docs/lab/results/20261216-zq3-r39/README.md#findings))
+  was fixed by z35 and did not recur in r40, where T7 passed.
 - **x35 (2026-12-16), lease kinds in OBSERVE (R38-3)**: the view
   controller's ledger evidence keeps `Leases` and adds a token-free lease
   summary: counts by access kind (`LeaseKinds`) and at most 8 rows of
