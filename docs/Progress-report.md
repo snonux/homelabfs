@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 07:04Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 07:13Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -67,10 +67,10 @@ a very likely cause, and r38 already carries a fix for it.**
 
 ## Current blockers
 
-- **c35 blocks r38.** The `controlled_received` test failed once under heavy
-  load. A fix is pushed; its review is blocked only on a clean rerun. Earlier
-  reruns were lost to a laptop suspend and to a Claude session exit. The
-  current one runs detached since about 06:21Z, expected to end near 07:36Z.
+- **c35 blocks r38, but is close.** The `controlled_received` test failed once
+  under heavy load. A fix is pushed, and the clean rerun its review was waiting
+  for passed at about 07:12Z (exit code 0). Still to do: one loaded test run,
+  wording fixes and review round 2.
 - **r38 fill** is being written; it then needs a review before the run.
 
 ## What would show real progress next
@@ -91,3 +91,4 @@ the bug off the lab before another run.
 | 12-16, about 07:00 | r38 fill worker active, writing the run sheet | none | sent the `EAGAIN` analysis to the agent |
 | 12-16, about 07:02 | took the analysis as docs-only task r35; r38 fill and c35 continue (agent reports) | not checked | observer had opened token-bearing logs against the rules; stopped, scratch copies deleted |
 | 12-16 07:04 | r38 fill worker and r35 docs agent both active; c35 rerun alive | none | blocked laptop sleep until the c35 rerun ends; corrected earlier log times |
+| 12-16 07:12 | r38 fill worker active; c35 clean rerun passed | none | told the agent, which expected the result at 07:36Z |
