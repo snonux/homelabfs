@@ -130,12 +130,13 @@ class Decisions(unittest.TestCase):
         self.assertEqual(GB.STEP_SECONDS, {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066,
                                            "T4": 1101, "T6": 460, "T7": 765, "T7run": 765,
                                            "T9": 990, "T10": 390, "T8": 540,
-                                           "T7early": 765, "T6late": 460})
+                                           "T7early": 765, "T6late": 460, "T7alone": 765})
         self.assertEqual((GB.GUARD_SECONDS, GB.RESERVE_SECONDS), (3600, 300))
         journal = Journal(self)
         for step, latest in (("phase9", 3085), ("T1", 2234), ("T4", 2199), ("T6", 2840),
                              ("T7run", 2535), ("T9", 2310), ("T10", 2910), ("T8", 2760),
-                             ("T7", 1474), ("T7early", 2004), ("T6late", 2840)):
+                             ("T7", 1474), ("T7early", 2004), ("T6late", 2840),
+                             ("T7alone", 2535)):
             with self.subTest(step=step):
                 self.assertEqual(run(journal, step, latest)[0], 0)
                 self.assertEqual(run(journal, step, latest + 1)[0], 1)
@@ -155,6 +156,7 @@ class Decisions(unittest.TestCase):
         report = run(journal, None, 600)[1]
         self.assertEqual(report["latest_start_utc"]["T7early"], utc(2004))
         self.assertEqual(report["latest_start_utc"]["T6late"], utc(2840))
+        self.assertEqual(report["latest_start_utc"]["T7alone"], utc(2535))
 
     def test_no_step_prints_remaining_seconds(self):
         journal = Journal(self)
@@ -302,12 +304,13 @@ class R39Matrix(unittest.TestCase):
 class T7EarlyStops(unittest.TestCase):
     """Negative cases: every T7-early gate still fails closed (145)."""
 
-    def test_late_t7early_yields_to_t6late_then_phase11(self):
-        # T9's latest start (2310) is before T6late's (2840), so a STOP of
-        # T7early after + 2004 never names T9.
+    def test_late_t7early_yields_to_t7alone_then_t6late_then_phase11(self):
+        # 145 round 1: a STOP of T7early first offers T7 alone (+ 2535), then
+        # T6late (+ 2840). T9's latest start (2310) is before both, so the
+        # chain never names T9.
         journal = Journal(self)
-        for offset, then in ((2005, "T6late"), (2310, "T6late"), (2840, "T6late"),
-                             (2841, "phase11")):
+        for offset, then in ((2005, "T7alone"), (2310, "T7alone"), (2535, "T7alone"),
+                             (2536, "T6late"), (2840, "T6late"), (2841, "phase11")):
             with self.subTest(offset=offset):
                 rc, report = run(journal, "T7early", offset)
                 self.assertEqual((rc, report["decision"], report["then"]), (1, "STOP", then))
@@ -433,7 +436,8 @@ class Priority145(unittest.TestCase):
 
         def kept(g):
             out = []
-            if run(journal, "T7early", g)[0] == 0:
+            rc, report = run(journal, "T7early", g)
+            if rc == 0 or report["then"] == "T7alone":
                 out.append("T7")
                 g += GB.STEP_SECONDS["T7early"] + GB.T7_T9_GAP_SECONDS
             if run(journal, "T6late", g)[0] == 0:
@@ -446,9 +450,88 @@ class Priority145(unittest.TestCase):
         self.assertEqual(kept(943), ["T7", "T6", "T9"])
         self.assertEqual(kept(944), ["T7", "T6"])
         self.assertEqual(kept(2004), ["T7", "T6"])
-        self.assertEqual(kept(2005), ["T6"])
+        # 145 round 1: T7 alone, then T6 only once T7 can no longer fit.
+        self.assertEqual(kept(2005), ["T7"])
+        self.assertEqual(kept(2535), ["T7"])
+        self.assertEqual(kept(2536), ["T6"])
         self.assertEqual(kept(2840), ["T6"])
         self.assertEqual(kept(2841), [])
+
+
+def walk_t7_early_order(journal, g, t7_seconds, t6_seconds, gap):
+    """The T7-early sheet from the T7early line at + g: which of T7, T6, T9 start.
+
+    Follows each STOP's `then` as the sheet does; T7early or T7alone GO runs
+    T7 for t7_seconds; T6late GO runs T6 for t6_seconds; gap between lines.
+    """
+    started, now = [], g
+    rc, report = run(journal, "T7early", now)
+    t7 = rc == 0
+    if not t7 and report["then"] == "T7alone":
+        t7 = run(journal, "T7alone", now)[0] == 0
+    if t7:
+        started.append("T7")
+        now += t7_seconds + gap
+    if run(journal, "T6late", now)[0] == 0:
+        started.append("T6")
+        now += t6_seconds + gap
+    if run(journal, "T9", now)[0] == 0:
+        started.append("T9")
+    return started
+
+
+class T7AloneFallback(unittest.TestCase):
+    """145 review round 1 (BLOCKED): a T7early STOP must not drop T7 for T9.
+
+    Reproducer: T7early at + 2005 STOPs and named T6late; with r36's real T6
+    (192 s) and 15 s gaps, gbudget T9 at + 2227 said GO, so T9-T11 ran and
+    T7 never did, although T7 alone fitted (T7run's + 2535).
+    """
+
+    def test_reviewers_case_runs_t7_alone(self):
+        journal = Journal(self)
+        rc, report = run(journal, "T7early", 2005)
+        self.assertEqual((rc, report["then"]), (1, "T7alone"))
+        rc, report = run(journal, "T7alone", 2005)
+        self.assertEqual((rc, report["charged"], report["step_s"]), (0, ["T7alone"], 765))
+        self.assertEqual(report["latest_start_offset_s"], 2535)
+        # r39's real T7 (195 s) then r36's real T6 (192 s), 15 s gaps:
+        # T9 comes after both and STOPs, so T9-T11 are the ones dropped.
+        self.assertEqual(walk_t7_early_order(journal, 2005, 195, 192, 15), ["T7", "T6"])
+
+    def test_short_t6_after_a_t7early_stop_never_reaches_t9_without_t7(self):
+        # Real (short) T6 times after a T7early STOP: every path that starts
+        # T9 has started T7, and T7 starts whenever T7 alone fits.
+        journal = Journal(self)
+        for g in range(1900, 2900, 5):
+            for t7_seconds in (195, 465, 765):
+                for t6_seconds in (60, 192, 460):
+                    for gap in (15, 71):
+                        with self.subTest(g=g, t7=t7_seconds, t6=t6_seconds, gap=gap):
+                            started = walk_t7_early_order(journal, g, t7_seconds, t6_seconds, gap)
+                            if "T9" in started:
+                                self.assertIn("T7", started)
+                            self.assertEqual("T7" in started, g <= 2535)
+
+    def test_t7alone_stop_goes_to_t6late_then_phase11(self):
+        journal = Journal(self)
+        self.assertEqual(run(journal, "T7alone", 2535)[0], 0)
+        rc, report = run(journal, "T7alone", 2536)
+        self.assertEqual((rc, report["then"]), (1, "T6late"))
+        rc, report = run(journal, "T7alone", 2841)
+        self.assertEqual((rc, report["then"]), (1, "phase11"))
+
+    def test_a_t6late_or_t7alone_stop_implies_a_t9_stop(self):
+        # Kept true by the latest starts: T9 (2310) is before T7alone (2535)
+        # and T6late (2840), so no STOP chain reaches T9 after a skipped T7.
+        journal = Journal(self)
+        self.assertLess(GB.latest_start(0, "T9"), GB.latest_start(0, "T7alone"))
+        self.assertLess(GB.latest_start(0, "T7alone"), GB.latest_start(0, "T6late"))
+        for offset in range(2000, 3600, 7):
+            for step in ("T6late", "T7alone"):
+                if run(journal, step, offset)[0] == 1:
+                    with self.subTest(step=step, offset=offset):
+                        self.assertEqual(run(journal, "T9", offset)[0], 1)
 
 
 class Refusals(unittest.TestCase):

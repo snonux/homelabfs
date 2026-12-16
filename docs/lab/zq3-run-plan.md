@@ -1265,13 +1265,15 @@ gate here weakens a stop condition. (Done in 145, below.)
 
 045 recorded the priority (a complete T7 and T6 before repeating T9-T11,
 the orchestrator's default of 2026-12-16) but left the guard dropping T7
-first, then T6, then T9-T11. Task 145 changes two gates in
-`guard-budget.py` so a slow run drops **T9-T11 first**:
+first, then T6, then T9-T11. Task 145 changes two gates and (review
+round 1) adds a third in `guard-budget.py`, so a slow run drops **T9-T11
+first, then T6, and T7 last**:
 
 | Gate | 045 charge | 145 charge | Latest start (045 → 145) |
 |---|---|---|---|
 | `T7early` | T7 765 + gap 71 + T9 990 = 1826 | **T7 765 + gap 71 + T6late 460 = 1296** | + 1474 → **+ 2004** (33:24) |
 | `T6late` | T6 460 + gap 71 + T9 990 = 1521 | **T6 460 alone** (as the table order's `T6`) | + 1779 → **+ 2840** (47:20) |
+| `T7alone` (new, review round 1) | - | **T7 765 alone** (as `T7run`), offered only by a `T7early` STOP | **+ 2535** (42:15) |
 | `T9`, `T10`, `T8`, `T7run`, `T7`, `T6`, T1-T4, `phase9` | unchanged | unchanged | 2310, 2910, 2760, 2535, 1474, 2840, 2234/2199, 3085 |
 
 Every gate still fails closed: a step starts only if its own worst case
@@ -1280,10 +1282,26 @@ plus what must follow it fits before the Phase 11 reserve (+ 3300).
 71 + 460 = 3300), so a started T7 never costs T6 its slot; `T6late` has
 nothing that must follow it (2840 + 460 = 3300); T9 keeps its own gate
 (990 s, + 2310), so T9-T11 run only if they still fit after T7 and T6.
-`ON_STOP` is unchanged (`T7early` → `T6late` → `T9` → Phase 11); since
-T9's latest start (+ 2310) lies before `T6late`'s (+ 2840), neither STOP
-can now name T9 (the chain is kept, so the sheet's T9 branch stays
-handled). No worst case, gap or reserve changed.
+`T7alone` reserves T7 alone (2535 + 765 = 3300): a T7 that no longer fits
+with T6 still runs, and T6 then gets its own `T6late` gate.
+`ON_STOP` is now `T7early` → **`T7alone`** → `T6late` → `T9` → Phase 11
+(review round 1). T9's latest start (+ 2310) lies before `T7alone`'s
+(+ 2535) and `T6late`'s (+ 2840), so a STOP of either implies a T9 STOP
+and the chain cannot name T9 (it is kept, so the sheet's T9 branch stays
+handled): **no path reaches T9 before T7 has had its chance**
+(`T7AloneFallback` in `test_guard_budget.py`). No worst case, gap or
+reserve changed.
+
+**Why `T7alone` (145 review round 1, BLOCKED; orchestrator default:
+the reviewer's fix (a)).** Without it, a `T7early` STOP at + 2005 named
+`T6late`; with r36's real T6 (192 s) and 15 s gaps, `gbudget T9` at
++ 2227 said GO, so T9-T11 and T8 ran and T7 did not, although T7 alone
+still fitted (+ 2535). The window was 2004 < g ≤ 2310 − gaps − real T6.
+The worst-case drop-order test could not see it; the new tests walk the
+sheet with real short T6 and T7 times (60, 192, 460 s; 195, 465, 765 s;
+gaps 15 and 71 s) for every `T7early` line from + 1900 to + 2900 and
+check that T9 never starts without T7 and that T7 starts whenever T7
+alone fits.
 
 **D1 and the T6 line cap at 145's gates** (restates 045's "D1 at the
 new numbers", whose sums used + 1474 and + 1779). A hung T7 line cut at
@@ -1308,7 +1326,7 @@ timeout against the next gate, and the real runs' spare:
 | `phase9` | 215 | 3085 | - | - |
 | T1-T3 / T4 | 1066 / 1101 | 2234 / 2199 | - | (T1-T4 ran, released) |
 | `T7early` | 765 + 71 + T6late 460 = 1296 | **2004** | T7 line cut at 750 s + 71: + 2825, **15 s** before `T6late` | 744 / 542 s |
-| `T7run` | 765 | 2535 | T7 line cut at 750 s: + 3285, 15 s before the reserve | - |
+| `T7run`, `T7alone` | 765 | 2535 | T7 line cut at 750 s: + 3285, 15 s before the reserve (then `T6late` STOPs; no gate follows) | - |
 | `T6late` | 460 | **2840** (pinned: `test_t6late_latest_start_is_pinned`) | T6 line cut at 460 s: + 3300, **0 s** (no gate follows T6late; before 145 the same 0 s fell on T9's + 2310) | 1374 / 1172 s |
 | `T9` | 990 | 2310 | - (several dispatch lines, each bounded inside the charge) | 359 / 158 s |
 | `T10` | 390 | 2910 | - | ≥ 588 / ≥ 386 s (matrix end) |
@@ -1324,8 +1342,11 @@ the r41 notes.
 **Drop order with worst cases** (a `T7early` line at + g, then a
 worst-case T7 and T6 with the 71 s gap; `Priority145` in
 `tools/lab/test_guard_budget.py`): g ≤ 943 keeps T7, T6 and T9; 943 < g
-≤ 2004 keeps T7 and T6 and drops **T9-T11**; 2004 < g ≤ 2840 keeps T6 only;
-later, all go to Phase 11.
+≤ 2004 keeps T7 and T6 and drops **T9-T11**; 2004 < g ≤ 2535 keeps **T7
+only** (`T7alone`; T6 and T9-T11 dropped); 2535 < g ≤ 2840 keeps T6 only
+(T7 cannot fit at all); later, all go to Phase 11. With real (shorter) T7
+and T6 times more may run after T7 (for example T6 after a 195 s T7),
+but T9 never starts unless T7 started or could not fit (`T7AloneFallback`).
 
 **The whole matrix at 145's gates.** Same method as 045's table above
 (r39's T7 195 s and its 11 s to the T6 line; r36's T6 192 s; r39's 7 s to
@@ -1350,35 +1371,44 @@ take their worst cases, drops T9-T11 at T9's own gate (`Priority145`).
 fills are unchanged, their `T7` still charges T9):
 
 - Copy `tools/lab/guard-budget.py` byte for byte to `sh/guard-budget.py`:
-  SHA256 `2e2d45d6…` (045) → `c120e2e4ece74b6a79e07f8b27eae0fd0d4503261b71bf688f15c41244628faa`,
-  so `session.sh`'s `hpin` list, its own hash and `pins.json` move.
-- Budget table rows: `T7early` 1296 / **2004 s (33:24)**, `T6late`
-  460 / **2840 s (47:20)**; `T9` 990 / 2310 s (38:30) unchanged. The row
-  text says `T7early` reserves T6 (not T9) and `T6late` charges T6 alone.
-- Block 8 (T7): `gbudget T7early` STOP → `then` `T6late` (T7 unrun, the
-  T6-after-T7 check treats it as a T7 that never started) or `phase11`;
-  the `T9` branch stays as written. Block 7 (T6): the fail-closed
+  SHA256 `2e2d45d6…` (045) → `88336df7c945a255afcc83e12bfe22111999424140b0bb35de76411b89595bef`
+  (review round 1; round 0's `c120e2e4…` is void), so `session.sh`'s
+  `hpin` list, its own hash and `pins.json` move. `p10-dryrun.py` moves
+  too (finding text only): `45950bd0…` → `3c59df08d2f0a359917a30e81a6da31bf04992b826f3e94bfd36e9da3e2240cb`;
+  the sheet's snapshot `sha256sum` line and `pins.json` move with it.
+- Budget table rows: `T7early` 1296 / **2004 s (33:24)**, **`T7alone`
+  765 / 2535 s (42:15)**, `T6late` 460 / **2840 s (47:20)**; `T9` 990 /
+  2310 s (38:30) unchanged. The row text says `T7early` reserves T6 (not
+  T9), `T7alone` is T7 alone after a `T7early` STOP, and `T6late` charges
+  T6 alone.
+- Block 8 (T7): `gbudget T7early` STOP → `then` **`T7alone`**: run
+  `gbudget T7alone` and, on GO, block 8 as written with `budgetok T7alone`
+  in place of `budgetok T7early` on the request upload (`budgetok T7run`
+  stays on the run line); T7 has started, so the T6-after-T7 rule applies
+  as after a GO. `then` `T6late` (T7 unrun, the T6-after-T7 check treats
+  it as a T7 that never started) or `phase11`; the `T9` branch stays as
+  written. Block 7 (T6): the fail-closed
   T6-after-T7 rule is unchanged; `gbudget T6late` STOP → `phase11` (the
   `T9` branch stays). Block 9: `gbudget T9` STOP → Phase 11 now means
   "T9-T11 dropped for T7 and T6 (145)".
-- Run log template: the T7 line records GO, STOP→T6late or STOP→Phase 11
-  (STOP→T9 kept); the T6 line GO or STOP→Phase 11 (STOP→T9 kept); a T9
+- Run log template: the T7 line records GO, STOP→T7alone (then GO),
+  STOP→T6late or STOP→Phase 11 (STOP→T9 kept); the T6 line GO or STOP→Phase 11 (STOP→T9 kept); a T9
   STOP after a T7 and T6 records "dropped by priority (145)".
 
 **Notes for r41 (not code here, 145 is the last change before the r40
 fill):**
 
-1. Between + 2004 and + 2535 a T7 alone would fit (`T7run`'s latest
-   start) but T7 plus T6 does not: the gates then skip T7 and run T6.
-   If T7 must rank above T6 too, a "T7 alone" fallback on `T7early`'s
-   STOP chain (a new step and sheet branch) is a separate change.
+1. **Settled in 145 review round 1** (`T7alone`, above): between + 2004
+   and + 2535 the gates now run T7 alone instead of skipping it for T6.
 2. The table order's `gbudget T7` still charges T9 (725: T7 yields to
    T9). It applies only to a fill that returns to the table order.
 3. `T6late`'s line cap meets the reserve with 0 s (above). Charging the
    71 s gap after T6late too would give 71 s, at 71 s of earlier latest
    starts for `T6late` and `T7early`.
-4. `p10-dryrun.py`'s mixed-order finding text still says T7early and
-   T6late are "both yielding to T9"; wording only, its check is right.
+4. **Done in 145 review round 1:** `p10-dryrun.py`'s mixed-order finding
+   text no longer says "both yielding to T9". Its order check still does
+   not list `T7alone` (a sheet mixing `T7alone` with table-order gates is
+   not flagged); wording-level, left for r41.
 
 ### Phase 2: stage the candidate on f3 (A2)
 
@@ -1858,8 +1888,9 @@ follows ([725](#guard-budget-for-a-full-matrix-725-r35-pre-mortem-pm-4)).
 In the T7-early order (t25, zq3-r37's default) the order is **T1-T4, T7,
 T6, T9, T10, T11, T8**, gated by `gbudget T7early` and `gbudget T6late`
 ([R36-1](#r36-1-t25-the-charges-checked-against-zq3-r36-and-the-t7-early-order));
-since 145 `T7early` reserves T6 and `T6late` charges T6 alone, so a slow
-run drops T9-T11 before T7 and T6
+since 145 `T7early` reserves T6, its STOP offers `T7alone` (T7 alone)
+before `T6late`, and `T6late` charges T6 alone, so a slow run drops
+T9-T11 first, then T6, and T7 last
 ([145](#guard-priority-t7-and-t6-before-t9-t11-145)).
 
 **Resuming from the last released test (z15, Direction item 2).** A later

@@ -25,7 +25,7 @@ not complete; Rocky restored on stock 741.35.1 after 30 min 57 s.
 
 **T6 and T7 time limits raised to 2x (task 045, 2026-12-16, local, not yet run):** T6's lock probe maximum 240 → 400 s (guard charge 460 s), T7's workload deadline 240 → 390 s and `RUN_SECONDS` 315 → 465 s (guard charge 765 s, sheet tool timeout 570-750 s); at r39's real times plus r36's T6 the whole matrix fits the 60-minute guard, ending by about + 2172 s ([run plan](docs/lab/zq3-run-plan.md#t6-and-t7-time-limits-raised-to-2x-045)). The next fill re-pins `pod_workload.py` (`9415de7d…`), the rootfs manifest digest and the moved tools.
 
-**Guard priority matches the stated one (task 145, 2026-12-16, local, not yet run):** `gbudget T7early` now reserves T6 instead of T9 (latest start + 1474 → + 2004 s) and `gbudget T6late` charges T6 alone (+ 1779 → + 2840 s), so a slow run drops T9-T11 before T7 and T6; every gate still fails closed. At r36's slower T1-T4 T7early has 542 s to spare (was 12 s) and the matrix ends by about + 2374 s; `T6late`'s latest start is pinned by a test and every gate's margin is stated (charges 0 s by construction; the T7 line cap leaves `T6late` 15 s, the T6 line cap meets the reserve with 0 s) ([run plan](docs/lab/zq3-run-plan.md#guard-priority-t7-and-t6-before-t9-t11-145)). The r40 fill re-pins `guard-budget.py` (`c120e2e4…`).
+**Guard priority matches the stated one (task 145, 2026-12-16, local, not yet run):** `gbudget T7early` now reserves T6 instead of T9 (latest start + 1474 → + 2004 s), its STOP first offers the new `gbudget T7alone` (T7 alone, + 2535 s; review round 1, after a reviewer's case where a short T6 let T9-T11 run while T7 was skipped) and `gbudget T6late` charges T6 alone (+ 1779 → + 2840 s), so a slow run drops T9-T11 first, then T6, and T7 last, and no path reaches T9 before T7 had its chance; every gate still fails closed. At r36's slower T1-T4 T7early has 542 s to spare (was 12 s) and the matrix ends by about + 2374 s; `T6late`'s latest start is pinned by a test and every gate's margin is stated (charges 0 s by construction; the T7 line cap leaves `T6late` 15 s, the T6 line cap meets the reserve with 0 s) ([run plan](docs/lab/zq3-run-plan.md#guard-priority-t7-and-t6-before-t9-t11-145)). The r40 fill re-pins `guard-budget.py` (`88336df7…`) and `p10-dryrun.py` (`3c59df08…`).
 
 **Direction (2026-12-14, [details](docs/Direction.md)):** no new pre-zq3
 spec, sim or codec work; zq3 work, and making one run finish, comes first
@@ -143,7 +143,7 @@ follows once R20-R22 are reassessed.
   (T9 with T10 took 92 s of 990, but 750 s of the 990 are enforced
   bounds), so the next fill (r37) instead runs T7 right after T4
   (`gbudget T7early`, then T6 under `gbudget T6late`, which yields to T9
-  like T7); with r36's times T7 gets GO 163 s early and T9-T11 and T8
+  like T7 (until 145)); with r36's times T7 gets GO 163 s early and T9-T11 and T8
   still fit the guard (default under Paul's standing rule; T6 runs only
   after `t7_pass: true` or an unstarted T7; `p10-dryrun.py` now dry-runs
   that order; the fill re-pins `guard-budget.py` and `p10-dryrun.py` and

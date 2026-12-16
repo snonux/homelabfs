@@ -352,6 +352,13 @@ prefix: budgetok T10 && pneed t9-armed &&
 A `prefix` is followed by one space. A `replace` that ends in `&&` keeps
 the space after it in the line.
 
+In the T7-early order (t25; the r40 fill) the T7 and T6 prefixes take
+the order's gate names: `budgetok T7early` on block 8's request upload
+(or **`budgetok T7alone`** when `gbudget T7early` said STOP with `then`
+`T7alone`, 145 review round 1), `budgetok T7run` on the run line, and
+`budgetok T6late` on the T6 lock-probe line. `budgetok` fails closed on
+any of them as on `T6`/`T7`.
+
 ### What each pass needs
 
 | Pass | Granted from | Gates |

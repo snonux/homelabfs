@@ -683,7 +683,7 @@ def order_findings(lines):
     if early and (table or early != {"T7early", "T6late"}):
         named = " ".join(sorted(steps & {"T6", "T6late", "T7", "T7early"}))
         return ["sheet: mixed T7-early and table-order gates (%s): in the T7-early order T7 and T6 "
-                "gate as T7early and T6late, both yielding to T9" % named]
+                "gate as T7early (STOP: T7alone, then T6late) and T6late (145)" % named]
     return []
 
 

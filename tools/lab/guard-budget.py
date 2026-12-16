@@ -35,10 +35,14 @@ T7-early order (t25, R36-1; the fill picks it): T7 runs right after T4 and
 T6 after T7. Priority (145, the default of 2026-12-16): a complete T7 and
 T6 come before repeating T9-T11, so these two gates no longer charge T9.
 T7early charges T7, the gap and T6late: T7 starts only if a worst-case T7
-still leaves T6 its own GO. Its STOP names T6late if that gate is GO, else
-T9, else Phase 11. T6late charges T6 alone (nothing has to follow it), as
+still leaves T6 its own GO. Its STOP names the first GO gate along
+T7alone, T6late, T9, else Phase 11. T7alone (145 review round 1) charges T7
+alone (latest start 2535): a T7 that no longer fits with T6 still runs
+before T6 and T9. T6late charges T6 alone (nothing has to follow it), as
 the table order's T6 does; T9 then gets its own gate, which drops T9-T11
-on a slow run. No step's own worst case changes: zq3-r36's real times (T9
+on a slow run. T9's latest start (2310) lies before T7alone's (2535) and
+T6late's (2840), so a STOP of either implies T9's STOP: no path reaches T9
+before T7 had its chance, and the chain never names T9 in practice. No step's own worst case changes: zq3-r36's real times (T9
 with T10 in 92 s of 990) are one healthy run, and the guard's guarantee
 rests on the bounded worst cases, so they are kept.
 Read-only: the journal is only read; nothing is written or sent.
@@ -54,13 +58,14 @@ JOURNAL_MAX_BYTES = 4 << 20
 GUARD_SECONDS = 3600          # runtime-guard.py max_seconds, controller.py RUN_WINDOW
 RESERVE_SECONDS = 300         # case-failure capture + Phase 11 pgrep and one SIGTERM
 # be4 worst cases (docs/lab/zq3-run-plan.md, "Guest deadlines and the guard budget").
-# T7early and T6late (t25) are T7 and T6 in the T7-early order: same worst cases.
+# T7early and T6late (t25) are T7 and T6 in the T7-early order: same worst cases;
+# T7alone (145) is T7 after a T7early STOP: T7's worst case, charged alone.
 # 045: T6 is the lock probe's 400 s plus 60 s for SSH and the operator (was
 # 240 + 60), T7 pod_fixture.py's RUN_SECONDS 465 plus 300 s of setup and
 # teardown (was 315 + 300), each at least 2x the recorded run (r36, r39).
 STEP_SECONDS = {"phase9": 215, "T1": 1066, "T2": 1066, "T3": 1066, "T4": 1101,
                 "T6": 460, "T7": 765, "T7run": 765, "T9": 990, "T10": 390, "T8": 540,
-                "T7early": 765, "T6late": 460}
+                "T7early": 765, "T6late": 460, "T7alone": 765}
 # The largest measured gap between two steps (zq3-r34, T1 end to T2 start;
 # zq3-r36's were 5-15 s), charged between a worst-case T7 and the next
 # gate's line: T9's (review round 1) or, for T7early, T6late's (145).
@@ -75,7 +80,8 @@ CHARGED = dict({step: (step,) for step in STEP_SECONDS}, T7=("T7", "T9"),
 # Where the matrix continues after a STOP of the step: the first step along
 # this chain whose own gate says GO at the same moment; otherwise Phase 11
 # (guard-SIGTERM branch). The chain has no cycle.
-ON_STOP = {"T7": "T9", "T7early": "T6late", "T6late": "T9"}
+# 145 review round 1: T7early's STOP first offers T7 alone, then T6late.
+ON_STOP = {"T7": "T9", "T7early": "T7alone", "T7alone": "T6late", "T6late": "T9"}
 
 
 class Refused(Exception):
