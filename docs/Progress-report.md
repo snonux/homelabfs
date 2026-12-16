@@ -2,21 +2,20 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-16 18:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-16 20:32Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
 ## Verdict
 
-**Progressing. r39 (12-16) counted T11 for the first time and got T9 and T10
-back, with no product defect found. T7 is now the main obstacle, and it failed
-on its test harness, not on HomelabFS.**
+**Clear progress. r40 (12-16) is the first run in which every planned zq3 test
+held, and T7 passed for the first time. The high-water mark moved for the first
+time since r36. The project's next question is the distributed part.**
 
-- r39 passed T1-T4 and T8, completed T9 and T10 as expected, and counted T11 in
-  a weaker form ("K04, host-exchange"). T7's own checks all passed, but its
-  audit-log check hit a size limit (R39-1). T6 did not run because of that.
-- No `EAGAIN` in two runs in a row (r38 and r39).
-- The time from one run's failures to the next run was about 5 hours on 12-16.
+- New mark: T1-T4 and T6-T10 in one run, plus T11 in a weaker form. No product
+  or harness defect was found. T5 is still deferred, so zq3 is not complete.
+- No `EAGAIN` in three runs in a row (r38, r39, r40).
+- Three runs on one day (r38 to r40), each with a better result than the last.
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
 
@@ -24,9 +23,9 @@ on its test harness, not on HomelabFS.**
 
 | Milestone | State |
 |---|---|
-| zq3 reached so far, across runs | T1-T4, T6, T8-T10, and T11 in a weaker form (first counted in r39) |
-| Best single run | r36: T1-T4, T6, T8-T10. r39: T1-T4, T8-T11, without T6 |
-| zq3 still missing | T7 has not passed (ran in r38 and r39); T5 deferred; no single run has everything |
+| zq3 high-water mark | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
+| Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
+| zq3 still missing | T5 (deferred, needs a new plan); stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; only tested in-process, never on the lab, and they replicate nothing yet |
 | Open tasks | 55 (not a progress measure, per Direction.md) |
@@ -46,68 +45,53 @@ on its test harness, not on HomelabFS.**
 | r37 | 12-15 | none | T1, guest `EAGAIN` (R37-1) | product (probable) |
 | r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
 | **r39** | 12-16 | **T1-T4, T8-T11** (T11 weaker) | not stopped early; T7 failed (R39-1), so T6 not run | harness |
-| r40 | | fill being written; not run yet | | |
+| **r40** | 12-16 | **T1-T4, T6-T11** (T11 weaker) | ran to its end; only T5 not run (deferred) | **new best** |
 
 ## Loops
 
-1. **T7 is the remaining loop.** Each attempt has found another setup or harness
-   problem: pod arguments (r35), time budget (r36), kernel options (r37 review),
-   container IPC and `sit0` (r38, both fixed and confirmed in r39), and now the
-   audit limit (r39). It is getting further each time: in r39 only the final
-   evidence check failed.
-   - R39-1: the check allows 256 KiB of new audit log, but SSH logins, probably
-     the run's own, wrote 452 KB in about 3 minutes. There were no SELinux
-     denials.
-   - This can be fixed and tested off the lab, with a log of that size.
-2. **Guest `EAGAIN` (R34-1, R37-1): quiet for two runs.** It had stopped two of
-   the four runs before r38. The fix (z25) is holding so far. It was
-   intermittent, so this is growing confidence, not proof.
-3. **Recall hang (R38-3): did not recur, but the fix was not exercised.** r39
-   had no leftover leases before T9, so the new fence (w35) never had to act.
-   Its behaviour on the lab is still unknown.
-4. **Harness stops.** No harness defect has ended a run early since r35, but
-   T7's have cost r38 and r39 their T7 and T6 results.
+1. **T7: loop closed.** It was held up by a new setup or harness problem in each
+   attempt from r35 to r39. Before r40, its remaining limits were compared with
+   recorded values, and it passed.
+2. **Guest `EAGAIN` (R34-1, R37-1): quiet for three runs.** It had stopped two
+   of the four runs before r38. The fix (z25) is holding. It was intermittent,
+   so this is strong evidence, not proof.
+3. **Recall hang (R38-3): has not come back in two runs, but its fix has not
+   been exercised.** No leases were left before T9, so the fence (w35) never had
+   to act on the lab.
+4. **Harness stops: none in r40.**
 
 ## Current blockers
 
-- **R39-1 (harness)** blocked T7, and T6 after it. The fix (z35) passed its
-  second review and is merged; it has not run on the lab yet.
-- **Tight T6 and T7 time limits** were found before they could cost a run. T6
-  had 240 s and took 188 s in r36; T7's workload had 240 s and took about 190 s
-  in r39. Task 045 raised them to 400 s and 390 s and is merged.
-- **Order when time is short:** the old plan dropped T7 first in a slow run.
-  Task 145 makes it drop T9 to T11 first, then T6, then T7. It passed its second
-  review and is merged; it was the last change before r40.
-- **Still to do before r40:** finish the fill, which is being written on the
-  merged tools, and pass its review. No new candidate is needed. r40 runs on the
-  evening of 12-16 only if that review passes by about 20:30Z; otherwise on
-  12-17 with fresh Rocky facts.
-- The official high-water mark is per run, so it stays at r36 (the r39 record is
-  reviewed and merged).
+- **T5** is the last planned zq3 test that has not run. Its original form needs
+  more than the 4 GiB memory budget and would block the tests after it. Task 645
+  is working out a new plan on paper.
+- **Distributed work waits on a decision by Paul.** The first two wiring steps
+  (R10, R11) are merged as first slices, off by default. The next ones (R20-R22)
+  still depend on zq3 being complete; `docs/Direction.md` says to reassess that
+  with Paul now. The observer recommends starting 6z4 and 7z4, off by default.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
-- T5 is deferred and needs a new plan.
 - The w35 fence has not been exercised on the lab.
+- R40-1: one unexplained recall in T4 with no effect on the test (task 745).
 - The fixed c35 test has not been run under load; planned on rocky.lan.
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
-  package updates on f3, so nightly updates should no longer invalidate fills.
-  This is temporary (reminder: task u35).
+  package updates on f3. This is temporary (reminder: task u35).
 
 **Process friction:**
-- Test time: five lab tool tests always fail in cloud containers, so reviewers
-  ran the suite twice to show the failures are old. Reviewers now get the list
-  of known failures. Tasks 245, 345 and 445 fix the cause and speed up the
-  tests; they merge after r40.
+- Test time: the five lab tool tests that always failed in cloud containers are
+  dealt with (245), and fewer long race runs are needed per change (445). Next
+  is speeding up the slowest lab tool tests (345).
 
 ## What would show real progress next
 
-1. The r40 fill passes review.
-2. r40 passes T7 and T6.
-3. One run reaches T1-T4 and T6-T11 together. Only T5 would then be missing.
+1. A new T5 plan that fits the memory budget, then T5 passing.
+2. The first distributed parts run together in a test through the real file
+   service (R20), not only as separate pieces.
+3. Replication running between the three lab guests.
 
-**Warning sign:** T7 failing in r40 on yet another harness limit, although all
-of them were compared with r39's recorded values beforehand.
+**Warning sign:** more zq3 runs that only repeat T1-T11 without T5 or stronger
+T11 proof, while the distributed work stays parked.
 
 ## Check log
 
@@ -143,3 +127,7 @@ of them were compared with r39's recorded values beforehand.
 | 12-16 17:35 | 045 merged; 145 in review | none | none needed |
 | 12-16 18:05 | 145 round 2 pushed, review starting; 245 with a cloud worker | none | filed the test-speed tasks for Paul; suggested starting the r40 fill provisionally |
 | 12-16 18:35 | 145 merged; r40 fill being written; 445 in a third, docs-only round | none | keeping the laptop awake until the run |
+| 12-16 19:05 | r40 fill passed review; run about to start | none | confirmed the second review; commits held |
+| 12-16 19:35 | r40: T1 running | none | none needed |
+| 12-16 20:05 | r40: every planned test held; Rocky restored | none | advised against an r41 that only repeats tests |
+| 12-16 20:32 | r40 record merged; T5 plan (645) in work | none | asked Paul about starting 6z4 and 7z4 |
