@@ -512,7 +512,7 @@ no guest `EAGAIN`.
     `/var/tmp/hfs-fdescfs-windows/zq3-r38`;
   - Rocky: `/root/hfs-zq3-zq3-r38-*` and `/var/tmp/hfs-zq3-zq3-r38`,
     with T7's preserved pod tree (`pod/evidence`, `pod/rootfs`) and
-    whatever podman still lists for the two exited T7 containers (not
+    whatever podman still lists for T7 (w0 exited; w1's `podman run` was refused, so it may not exist) (not
     inspected, not removed).
 
 ## Deviations (operator)

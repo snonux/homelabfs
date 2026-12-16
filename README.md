@@ -128,7 +128,7 @@ follows once R20-R22 are reassessed.
   `CONFIG_CGROUP_DEVICE` (still `CONFIG_SWAP` off), and `kernel.py`
   requires the first two, so `9d4d5af8…` no longer admits. The r38
   candidate below carries the new config, bundled with z25's patch
-  changes; the next zq3 run still needs a new fill. olddefconfig was run
+  changes; the zq3-r38 fill and run used it (T7's pod started its first container). olddefconfig was run
   locally on the pinned 6.1.190 tree and adds exactly the predicted
   options ([run plan](docs/lab/zq3-run-plan.md#t7-cgroup-v2-device-rules-need-cgroup-bpf-a25-zq3-r37-review-d2)).
   T9's expected errnos now match the guest (u25, R36-2): the dropped CALL
@@ -495,7 +495,7 @@ item 3); R20–R22 wait for the zq3 gate.
   (r36); T7, T11's host side and T5 are missing. T5 needs re-planning.
   r36 (candidate `9d4d5af8…`) ran every other step: T9 as expected, T10
   FENCED, T11 vacuous (the FENCED RESTART had already blocked m1, w25), so
-  T11 may need a redesign. r37 stopped at T1 on R37-1 (a guest `EAGAIN`);
+  T11's redesigned host-exchange basis (task 035) has not run yet. r37 stopped at T1 on R37-1 (a guest `EAGAIN`);
   r38 on the new candidate `8a8770b9…` showed no `eagain-exit` line and
   R37-1 did not recur. **The blockers now are r38's:** T7 ran for the
   first time and failed on its pod harness (R38-1 IPC join, R38-2 `sit0`;
