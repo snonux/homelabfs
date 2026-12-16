@@ -992,7 +992,9 @@ and the run sheet's lines are unchanged.
   marker and waits on stdin, w1 joins its network, IPC, UTS and PID
   namespaces and prints the marker, then w0 is released and both are
   removed (`podman rm --ignore`, w1 first). One 120 s bound covers the
-  pair. Nothing is killed: a w0 that never reports or never exits fails
+  pair. No container is killed; the w1 `podman run` client process is
+  still killed by `Host.run` on a timeout, as in the old single-container
+  preflight (v35 review note 6): a w0 that never reports or never exits fails
   the preflight and stays. The sheet's `pgrant` fields are unchanged
   (`preflight_pass`, `t7_pod_touched`, `container_removed`, which now
   means both); `podman` in `preflight.json` is now `{w0, w1}`.
@@ -1001,11 +1003,11 @@ and the run sheet's lines are unchanged.
   `tools/integration/artifacts/kernel.config` sets `CONFIG_IPV6=y` and
   has no `IPV6_SIT` line, and `kernel.py` resolves the fragment with
   `allnoconfig`, then `olddefconfig`, which gives a newly visible symbol
-  its Kconfig default. `IPV6_SIT` is `default y`, so the r38 kernel very
-  likely has `CONFIG_IPV6_SIT=y`, and the kernel then creates the
-  fallback device `sit0` in every new network namespace. This is still
-  an inference: the resolved `.config` (`799539e5…`) is in the package,
-  not in the repository, and was not read here.
+  its Kconfig default. `IPV6_SIT` is `default y`, so the r38 kernel has
+  `CONFIG_IPV6_SIT=y`, and the kernel then creates the fallback device
+  `sit0` in every new network namespace. This is now confirmed: the orchestrator read the r38 package's resolved `linux/config` on 2026-12-16, which has `CONFIG_IPV6_SIT=y`, `# CONFIG_IPV6_SIT_6RD is not set` and `CONFIG_IKCONFIG_PROC=y` (the
+  resolved `.config` `799539e5…` is in the package, not in the
+  repository).
   **Default taken (Paul's "always assume the default"): no kernel
   rebuild; the fixture accepts exactly `lo` plus `sit0`, and only when
   all of these hold:**

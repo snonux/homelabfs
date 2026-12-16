@@ -138,9 +138,7 @@ follows once R20-R22 are reassessed.
   in Phase 3 before `stop-rocky`. For R38-2 the default was taken, with no
   kernel rebuild: the fixture accepts exactly `lo` plus a DOWN,
   address-less `sit0`, and only when the booted kernel's `/proc/config.gz`
-  says `CONFIG_IPV6_SIT=y` or `=m` (very likely for r38: the fragment sets
-  `CONFIG_IPV6=y` and olddefconfig gives `IPV6_SIT` its default `y`; the
-  resolved config was not read). The verdict records it. The next fill
+  says `CONFIG_IPV6_SIT=y` or `=m` (r38 has it, the orchestrator read the r38 package's resolved `linux/config` on 2026-12-16, which has `CONFIG_IPV6_SIT=y`, `# CONFIG_IPV6_SIT_6RD is not set` and `CONFIG_IKCONFIG_PROC=y`). The verdict records it. The next fill
   re-pins `pod_fixture.py`
   ([run plan](docs/lab/zq3-run-plan.md#t7-shareable-ipc-the-two-container-preflight-and-sit0-v35-r38-1-r38-2),
   [r38 follow-up](docs/lab/results/20261216-zq3-r38/v35-t7-harness-follow-up.md)).

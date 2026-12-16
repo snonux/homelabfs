@@ -22,9 +22,10 @@ It is not a run result and no acceptance.
   `tools/integration/artifacts/kernel.config` has `CONFIG_IPV6=y` and no
   `IPV6_SIT` line. `kernel.py` runs `allnoconfig`, appends the fragment
   and runs `olddefconfig`, which gives `IPV6_SIT` its Kconfig default,
-  `y`. So `CONFIG_IPV6_SIT=y` is **very likely, still an inference**: the
-  resolved `.config` (`799539e5…`) is in the package, not in the
-  repository, and nobody read it for this task.
+  `y`. **Confirmed afterwards** by the orchestrator in the r38 package's
+  resolved `linux/config` (`799539e5…`, not in the repository):
+  `CONFIG_IPV6_SIT=y`, `# CONFIG_IPV6_SIT_6RD is not set`,
+  `CONFIG_IKCONFIG_PROC=y`.
 - **Decision (Paul's rule "always assume the default"; recorded here
   instead of asking):** the kernel is not rebuilt. The fixture accepts
   exactly `lo` plus `sit0`, and only if the booted kernel's own

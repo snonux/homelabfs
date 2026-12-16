@@ -578,6 +578,9 @@ no guest `EAGAIN`.
 
 ## Next steps (not started; each needs its own review)
 
+Steps 1 and 2 are done by task v35 (2026-12-16):
+[v35 follow-up](v35-t7-harness-follow-up.md). Step 3 is task w35.
+
 1. **R38-1 (harness):** give w0 `--ipc=shareable` in `pod_fixture.py`
    (or change how w1 shares IPC), and extend the 025 preflight to start
    both workloads, so this is caught before `stop-rocky`.

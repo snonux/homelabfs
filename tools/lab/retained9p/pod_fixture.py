@@ -907,8 +907,11 @@ def inet6_addresses(text):
 def local_ipv4(text):
     """Addresses with a LOCAL route in /proc/PID/net/fib_trie, sorted.
 
-    Every IPv4 address of the namespace has one, whether its device is up or
-    not. A leaf is `|-- ADDRESS`, followed by its `/LEN SCOPE TYPE` routes.
+    An address normally has one. An address whose device went down after it
+    was added may lose its LOCAL route and not show here (v35 review note 3);
+    the kernel creates sit0 with no address and the containers run with
+    --cap-drop=all, so that case does not arise in T7. A leaf is
+    `|-- ADDRESS`, followed by its `/LEN SCOPE TYPE` routes.
     """
     found, leaf = set(), None
     for line in text.splitlines():
