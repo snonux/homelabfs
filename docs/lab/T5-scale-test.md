@@ -239,8 +239,14 @@ The arithmetic:
   packages passed (`viewcontrol` 1526 s, `controlledruntime` 1402 s).
 - Round 2 default run (64 pages, after the split and the new assertion):
   passed in 72 s.
-- One full `-race` run on the final code commit, RACE_COMMIT, of the changed
+- One full `-race` run on the final code commit, `673035eeb4b716c60b38930c098d749c56240ca3`, of the changed
   package and its importers (`internal/viewcontrol`,
   `internal/controlledruntime`, `internal/retained9plab`,
   `internal/runtimeprep`; the `cmd/` importers have no test files), with
-  `go test -race -p 2 -timeout 55m`, under `ulimit -v 16000000`: RACE_RESULT.
+  `go test -race -p 2 -timeout 55m`, under `ulimit -v 16000000`: **all
+  passed**, total wall time 1582 s. `viewcontrol` 1510 s (this test at its
+  48-page `-race` size), `controlledruntime` 1501 s, `runtimeprep` 2.2 s.
+  `retained9plab` came back `(cached)`, so it was run again with
+  `-race -count=1` and passed in 1.2 s. The record commit after it changes
+  Markdown only; no `.go` file names `T5-scale-test.md`, so under the
+  task-445 rule it does not re-run.
