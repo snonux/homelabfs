@@ -99,8 +99,10 @@ candidate `349e7ec8…`) passed it in zq3-r33 and zq3-r34
 ([record](results/20261214-zq3-r34/README.md)). The daemon `dd18f811…`
 (225, 825; rebuilt for the r35 rebuild, candidate `9d4d5af8…`) passed it
 in zq3-r35 to zq3-r37. The daemon `8c936d1e…` (e25 and the off-by-default
-R10/R11 wiring; rebuilt for the r38 rebuild, candidate `8a8770b9…`) has
-not been checked on f3 yet; every run repeats the check. f3-host descriptor execution still awaits the
+R10/R11 wiring; rebuilt for the r38 rebuild, candidate `8a8770b9…`) passed
+it in zq3-r38. The daemon `597d6ad7…` (w35, x35 and the off-by-default R11
+serve path; rebuilt for the r39 rebuild, candidate `9cd7f951…`) has not
+been checked on f3 yet; every run repeats the check. f3-host descriptor execution still awaits the
 approved zq3 fdescfs window. The old candidate remains unchanged.
 The local preparation controller refuses the quarantined exact manifest before
 any SSH. All old build proofs remain preserved, and no different digest alone
@@ -210,16 +212,20 @@ SSH credential is distinct from operator/host/guest Ed25519 receipt signers.
 
 ## Exact installation plan inputs
 
-The current xz3 candidate (r38 rebuild for the next zq3 run, built
-2026-12-15, task 735) is retained at
-`/home/paul/tmp/claude/hfs-xz3-20261215-r38/package`, manifest SHA256
-`8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d`,
-assembled from source checkout and repository baseline `43fbbcf5` (no
+The current xz3 candidate (r39 rebuild for the next zq3 run, built
+2026-12-16, task y35) is retained at
+`/home/paul/tmp/claude/hfs-xz3-20261216-r39/package`, manifest SHA256
+`9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716`,
+assembled from source checkout and repository baseline `1a9c605b` (no
 `inputs/repository-changes.patch`); see its
-[evidence](../../tools/integration/artifacts/evidence/xz3-20261215-r38/README.md).
-Its guest kernel (build ID `04b09fb2…`, a25's pod config and z25's
-`eagain-exit` line) and its CGO daemon (`8c936d1e…`) have new bytes, and
-the br4 exporter is reused; nothing of it has booted. The previous r35
+[evidence](../../tools/integration/artifacts/evidence/xz3-20261216-r39/README.md).
+Only its CGO daemon has new bytes (`597d6ad7…`: w35's recall fence of a
+silent observer, x35's lease summary, 435's off-by-default R11 serve
+path); the guest kernel and the br4 exporter are the r38 rebuild's,
+reused byte for byte. The previous r38 rebuild (`8a8770b9…`, baseline
+`43fbbcf5`, superseded, ran in zq3-r38) rebuilt the guest kernel (build
+ID `04b09fb2…`, a25's pod config and z25's `eagain-exit` line) and the
+CGO daemon (`8c936d1e…`) and reused the br4 exporter. The r35
 rebuild (`9d4d5af8…`, baseline `5ecabfd8`, superseded, ran in zq3-r35 to
 zq3-r37) rebuilt only the CGO daemon (`dd18f811…`, go1.27.4: 225's Reserve
 hold evidence in OBSERVE and 825's 5 s × 2 probe keepalive); the guest
@@ -609,7 +615,7 @@ footprints in the independent global preparation budget. Swap is telemetry.
 
 ## Staged critical-window proposal
 
-The concrete phased proposal for one disposable run with candidate `8a8770b9…`,
+The concrete phased proposal for one disposable run with candidate `9cd7f951…`,
 including the remaining implementation gaps and Paul's decisions, is
 [zq3-run-plan.md](zq3-run-plan.md) ([plain-language summary](zq3-plan-summary.md)).
 The guest probe now retains each successful payload until an authenticated

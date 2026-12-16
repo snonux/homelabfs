@@ -460,10 +460,14 @@ same files. zq3-r35 to zq3-r37 ran it. On 2026-12-15 the test kernel was
 rebuilt for the next run (`8a8770b9…`, task 735): it now has the kernel
 features T7's container needs (a25) and prints a line for every silent
 "try again" exit (z25), and the daemon was rebuilt with it (`8c936d1e…`).
-bhyve is again the same file. Nothing of it has booted yet. It is the
-package now allowed to mount with `hfs_fdattr`, but it is not yet ready
-for a fill: one long harness check failed once on a timing assertion in
-a z25 test, which task c35 is explaining.
+bhyve is again the same file. zq3-r38 ran it (2026-12-16): T1-T4 and
+T8 passed, but a recall stayed open because the blocked m0 could not
+answer it, so T9 and T10 could not finish (R38-3). On 2026-12-16 only the
+daemon was rebuilt for the next run (`9cd7f951…`, daemon `597d6ad7…`,
+task y35): it now fences a silent session out of a recall after 60 s
+instead of waiting for it forever (w35), and shows a short summary of
+each lease in its evidence (x35). The kernel and bhyve are the r38 files
+again. It is the package now allowed to mount with `hfs_fdattr`.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

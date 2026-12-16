@@ -306,7 +306,15 @@ patches 0003 and 0004 (the eagain-exit line). Its build ID is
 daemon was rebuilt too (`8c936d1e…`, two forced builds identical), and
 the exporter `4be8a0b9…` is reused byte for byte. The resolved config
 adds exactly the nine options listed above, plus the hidden
-`TASKS_RCU_GENERIC`. The kernel has not booted yet.
+`TASKS_RCU_GENERIC`. The kernel booted in zq3-r38.
+The r39 rebuild for the next zq3 run (candidate `9cd7f951…`,
+[evidence](evidence/xz3-20261216-r39/README.md), task y35) uses the r35
+method at `1a9c605b`, the repository baseline: only the daemon was
+rebuilt (`597d6ad7…`, two forced builds identical; w35, x35, 435).
+Nothing the guest kernel or the exporter is built from changed since
+`43fbbcf5`, so the r38 kernel and the exporter are reused byte for byte
+from `8a8770b9…`; the kernel checks were rerun under the `1a9c605b`
+tooling.
 
 The ordinary namespace fixture selects a rootful OCI runtime in the initial
 user namespace, VFS image storage and a newly created private network namespace

@@ -1,5 +1,16 @@
 # xz3 r38 rebuild (2026-12-15): next zq3 candidate 8a8770b9
 
+**Superseded on 2026-12-16** by the [r39 rebuild](../xz3-20261216-r39/README.md)
+(`9cd7f951…`, source `1a9c605b`; task y35). zq3-r38 ran this candidate
+([record](../../../../../docs/lab/results/20261216-zq3-r38/README.md)):
+T1-T4 and T8 passed, T7 failed on its pod harness (R38-1), and T9 came out
+`inconsistent` because an ALL-scope recall waited for the blocked m0
+(R38-3). w35's fence of a silent observer and x35's lease summary needed a
+new daemon, so r39 rebuilt only the daemon and reused this candidate's
+kernel and exporter byte for byte. The tooling now refuses this manifest as
+superseded, and `FD_ATTR` holds `9cd7f951…` instead. The text below is the
+record as written before zq3-r38 ran, with the c35 follow-up.
+
 **Candidate manifest
 `8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d`**
 (194 files), at `/home/paul/tmp/claude/hfs-xz3-20261215-r38/package`

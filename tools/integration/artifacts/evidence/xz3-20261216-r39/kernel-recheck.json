@@ -1,0 +1,25 @@
+{
+  "abi_negative_record_sha256": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+  "booted": false,
+  "booted_before_in": "zq3-r38 (2026-12-16), as part of 8a8770b9",
+  "bzImage_sha256": "067fae10a7dda373fdcdcc26860390e2f0ca41bde090ca3327f64e490eb38a48",
+  "compare_kernel_record_sha256": "50d0cb9c621155d4802c24dcc24a857c14b69f21d736f90925a6f0b2cccdea45",
+  "config_sha256": "799539e5867beee8c9b088339f53f1d7802fcbd7d876fcc213f6dbd1c622e6f4",
+  "gnu_build_id": "04b09fb2d1029a0c84fc3111583c91dcdda3712d",
+  "installed": false,
+  "packaged_abi_negative_sha256": "f7c4aa9efbe87a6e18eae268097b01c7cb333b1b72ceefbfa93448d6e7417da0",
+  "packaged_clean_repro_sha256": "50d0cb9c621155d4802c24dcc24a857c14b69f21d736f90925a6f0b2cccdea45",
+  "reason": "git diff 43fbbcf5 1a9c605b is empty over tools/integration/linux9p/patches (with series), linux9p/source.json, linux9p/prepare.py, tools/integration/artifacts/kernel.config, artifacts/kernel.py, every tools/integration/artifacts/*.py and tools/integration/lib9p; only linux9p build.py, test_build.py, README.md and tests/controlled_received/et4_test.inc changed, none a kernel input. The kernel inputs are byte-identical (the r38 kernel of 8a8770b9)",
+  "reused_from_manifest": "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d",
+  "steps": {
+    "abi-negative": 0,
+    "abi-negative-record-equals-packaged": 0,
+    "admit-8a8770b9": 0,
+    "compare-record-equals-packaged": 0,
+    "compare-repro": 0,
+    "package-check-8a8770b9": 0
+  },
+  "tooling_commit": "1a9c605ba14f573ecbd6ab8abc2366f0feee49fd",
+  "version": "homelabfs-kernel-recheck/1",
+  "vmlinux_sha256": "8508207c5a77e8a5d1517feb439213dd72573b7ba424e926118703c1fb1648b4"
+}

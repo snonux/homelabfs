@@ -36,8 +36,9 @@ def module(name):
 rk = module("rocky_kernel")
 REPOSITORY = Path(__file__).resolve().parents[3]
 PROBE = REPOSITORY / "internal/controlledruntime/probe/installed.py"
-# The admitted xz3 r38 rebuild for the next zq3 run (manifest 8a8770b9...,
-# built 2026-12-15) rebuilt the guest kernel from a25's kernel.config
+# The admitted xz3 r39 rebuild for the next zq3 run (manifest 9cd7f951...,
+# built 2026-12-16) reuses the r38 rebuild's kernel and modules byte for
+# byte (8a8770b9..., built 2026-12-15). The r38 rebuild rebuilt the guest kernel from a25's kernel.config
 # (BPF_SYSCALL, CGROUP_BPF, CGROUP_DEVICE) and z25's patches 0003 and 0004
 # (Fedora 45 binutils); its five modules were rebuilt with the new config
 # and differ from the r31 ones (b30c2d27..., built 2026-12-11, reused byte
@@ -48,7 +49,7 @@ PROBE = REPOSITORY / "internal/controlledruntime/probe/installed.py"
 # a3eac923, c9500232,
 # 21c49a55, 2c85b230, f21450ec, 1428d4db, r20, r19, r18, r17, r16, xd4, xc4,
 # 5a4, b94, r84 and y64 ones and to the w54 bytes of 89c928d5.
-REAL_PACKAGE = Path("/home/paul/tmp/claude/hfs-xz3-20261215-r38/package")
+REAL_PACKAGE = Path("/home/paul/tmp/claude/hfs-xz3-20261216-r39/package")
 RELEASE = "6.1.190-hfs-xz3"
 STOCK = "5.14.0-687.66.1.el9_8.x86_64"
 MID = "b26c0ac534534d7fb81b3e0698558bc3"
@@ -473,12 +474,13 @@ class PlanTests(Rig):
     @unittest.skipUnless((REAL_PACKAGE / "manifest.json").exists(), "candidate package absent")
     def test_real_candidate_package_plan(self):
         """Read-only: the pinned xz3 package yields the build IDs readelf reports."""
-        sha = "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"
+        sha = "9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"
         with mock.patch.object(rk, "ADMITTED", {sha}):
             plan = json.loads(rk.build_plan(REAL_PACKAGE, sha, "zq3-r1",
                                             "/boot/vmlinuz-" + STOCK, 64 << 20))
         self.assertEqual(plan["kernel_release"], RELEASE)
-        # The r38 rebuild (a25's kernel.config, z25's patches 0003 and
+        # The r39 rebuild reuses the r38 kernel byte for byte. The r38
+        # rebuild (a25's kernel.config, z25's patches 0003 and
         # 0004) gave vmlinux a new build ID (04b09fb2) and virtio_net a new
         # one (4d306080; r31's was b8bea349). Before it, the r35 and r32
         # rebuilds reused the r31 kernel byte for byte. The r31

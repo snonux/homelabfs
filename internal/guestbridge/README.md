@@ -268,8 +268,9 @@ daemon `43238fe9…`, reused) and the r25 rebuild (`a3eac923…`, daemon
 `26d1f3a7…` from `31e7803`) and the r31 rebuild (`b30c2d27…`, the same
 daemon bytes from `bf7cfd2`) and the r32 rebuild (`349e7ec8…`, daemon
 `b7b884b6…` from `e3440e6`) and the r35 rebuild (`9d4d5af8…`, daemon
-`dd18f811…` from `5ecabfd8`) kept it, and the current r38 rebuild
-(`8a8770b9…`, daemon `8c936d1e…` from `43fbbcf5`) keeps it, so zq3 can use the
+`dd18f811…` from `5ecabfd8`) and the r38 rebuild (`8a8770b9…`, daemon
+`8c936d1e…` from `43fbbcf5`) kept it, and the current r39 rebuild
+(`9cd7f951…`, daemon `597d6ad7…` from `1a9c605b`) keeps it, so zq3 can use the
 filter. The guest still
 blocks m0 after the dropped MKDIR reply, so T10 is still expected to FENCE;
 the difference is that m1 then shows the committed directory.

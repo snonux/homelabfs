@@ -13,16 +13,24 @@ qualified corrected artifacts. Existing offline build proofs remain preserved;
 neither a successful old metadata admission nor a different digest establishes
 native eligibility. These preparation commands never grant deployment eligibility.
 
-**The controller pins exactly one candidate:** the xz3 r38 rebuild for
-the next zq3 run (built 2026-12-15, task 735), manifest
-`8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d`
-(source and repository baseline `43fbbcf5`; see its
-[evidence](../../integration/artifacts/evidence/xz3-20261215-r38/README.md)).
-Its guest kernel (build ID `04b09fb2…`: a25's `BPF_SYSCALL`,
-`CGROUP_BPF` and `CGROUP_DEVICE` for T7's pod, z25's `eagain-exit` line)
-and its CGO daemon (`8c936d1e…`: e25 and the off-by-default R10/R11
-wiring) have new bytes; the br4 exporter is reused. Nothing of it has
-booted yet. It replaces the r35 rebuild (`9d4d5af8…`, source `5ecabfd8`,
+**The controller pins exactly one candidate:** the xz3 r39 rebuild for
+the next zq3 run (built 2026-12-16, task y35), manifest
+`9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716`
+(source and repository baseline `1a9c605b`; see its
+[evidence](../../integration/artifacts/evidence/xz3-20261216-r39/README.md)).
+Only its CGO daemon has new bytes (`597d6ad7…`: w35's recall fence of a
+silent observer for R38-3, x35's lease summary in OBSERVE's ledger
+evidence and 435's off-by-default R11 serve path); the guest kernel and
+the br4 exporter are the r38 rebuild's, reused byte for byte. The daemon
+has not run on f3 yet. It replaces the r38 rebuild (`8a8770b9…`, source
+`43fbbcf5`, now superseded, ran in zq3-r38: T1-T4 and T8 passed, T9
+`inconsistent` behind an open recall the blocked m0 could not ACK,
+R38-3).
+In the r38 rebuild the guest kernel (build ID `04b09fb2…`: a25's
+`BPF_SYSCALL`, `CGROUP_BPF` and `CGROUP_DEVICE` for T7's pod, z25's
+`eagain-exit` line) and the CGO daemon (`8c936d1e…`: e25 and the
+off-by-default R10/R11 wiring) had new bytes; the br4 exporter was
+reused. The kernel booted in zq3-r38. It replaced the r35 rebuild (`9d4d5af8…`, source `5ecabfd8`,
 now superseded, ran in zq3-r35 to zq3-r37: R37-1, and its r31 kernel
 lacks the pod config).
 In the r35 rebuild only the CGO daemon had new bytes (`dd18f811…`: 225's Reserve hold

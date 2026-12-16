@@ -57,16 +57,18 @@ PHYSICAL_CONTRACT = "homelabfs-stop-adoption/1"
 ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # Same pins as controller.py (this file is staged alone on Rocky, so it
 # cannot import them; a local test asserts they stay equal).
-# r38 rebuild for the next zq3 run (built 2026-12-15 from 43fbbcf5, also the
-# baseline): the guest kernel rebuilt (build ID 04b09fb2: a25's
-# kernel.config with BPF_SYSCALL, CGROUP_BPF and CGROUP_DEVICE for T7's pod,
-# POD_REQUIRED; z25's eagain-exit kernel line in patches 0003 and 0004, on
-# top of 1y4's one-shot tick and rx4/zx4 in patches 0003, 0004 and 0005; c64
-# recipe with TICK_REQUIRED,
+# r39 rebuild for the next zq3 run (built 2026-12-16 from 1a9c605b, also the
+# baseline): only the daemon rebuilt (597d6ad7, go1.27.4: w35's recall fence
+# of a silent observer (R38-3), x35's per-lease summary in OBSERVE's ledger
+# evidence and 435's off-by-default R11 serve path on top of the r38 daemon
+# 8c936d1e); the guest kernel is the r38 rebuild's, reused byte for byte
+# (build ID 04b09fb2: a25's kernel.config with BPF_SYSCALL, CGROUP_BPF and
+# CGROUP_DEVICE for T7's pod, POD_REQUIRED; z25's eagain-exit kernel line in
+# patches 0003 and 0004, on top of 1y4's one-shot tick and rx4/zx4 in
+# patches 0003, 0004 and 0005; c64 recipe with TICK_REQUIRED,
 # g64+m64+p84+x84+z84+1a4+oc4+ie4+re4+2f4+vf4+1h4+4h4+tj4+dh4+kn1+5f4+s64+hh4+wj4+6m4+km4+9n4+gn4+hp4+3q4+5q4+8r4+kt4+at4+dt4+bu4+bt4+ct4+sv4+rx4+zx4+z25
-# series, Fedora 45 binutils), the daemon rebuilt (8c936d1e, go1.27.4: e25
-# and the off-by-default R10/R11 wiring on top of the r35 daemon dd18f811),
-# and the br4 exporter 4be8a0b9, reused byte for byte from 9d4d5af8.
+# series, Fedora 45 binutils; booted in zq3-r38), and the br4 exporter
+# 4be8a0b9, reused byte for byte from 8a8770b9.
 # Superseded candidates refuse distinctly: e0cca0c cannot arm the d44
 # MKDIR-only lost reply, f44 (defd974) has the pre-r54 guest kernel whose
 # hfs1.4 mounts return EPROTO, r54 (ca920a2) has the pre-w54 guest kernel that
@@ -154,7 +156,10 @@ ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # phase probe keeps the 2 s x 2 SSH keepalive (r35 pre-mortem PM-8,
 # answered by 825), and the r35 rebuild 9d4d5af8 (5ecabfd8) has the r31
 # guest kernel without bpf() and cgroup BPF for T7's pod (a25,
-# POD_REQUIRED) and without z25's eagain-exit kernel line (zq3-r37 R37-1).
+# POD_REQUIRED) and without z25's eagain-exit kernel line (zq3-r37 R37-1),
+# and the r38 rebuild 8a8770b9 (43fbbcf5) has the daemon whose recall waits
+# forever on a silent observer (zq3-r38 R38-3, answered by w35's fence)
+# and whose OBSERVE ledger evidence has no lease summary (x35).
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -188,8 +193,9 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6",
               "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
               "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9",
-              "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08"}
-ADMITTED = {"8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
+              "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
+ADMITTED = {"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
 QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"}
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 BUILD_ID = re.compile(r"[0-9a-f]{16,128}\Z")  # Same bound as probe/installed.py.
@@ -418,7 +424,7 @@ def check_plan_shape(plan):
             not RELEASE.fullmatch(plan["kernel_release"]):
         raise Refused("plan run ID/kernel release")
     if plan["manifest_sha256"] in SUPERSEDED:
-        raise Refused("plan names a superseded xz3 candidate; use the r38 rebuild (8a8770b9)")
+        raise Refused("plan names a superseded xz3 candidate; use the r39 rebuild (9cd7f951)")
     if plan["manifest_sha256"] in QUARANTINED or plan["manifest_sha256"] not in ADMITTED:
         raise Refused("plan names a candidate manifest that is not admitted")
     stock = plan["stock_default_kernel"]
@@ -485,7 +491,7 @@ def stock_release(plan):
 
 def read_manifest(package, expected):
     if expected in SUPERSEDED:
-        raise Refused("superseded xz3 candidate manifest; use the r38 rebuild (8a8770b9)")
+        raise Refused("superseded xz3 candidate manifest; use the r39 rebuild (9cd7f951)")
     if expected in QUARANTINED or expected not in ADMITTED:
         raise Refused("candidate manifest is not admitted")
     raw = read_bounded(package / "manifest.json", JSON_LIMIT)

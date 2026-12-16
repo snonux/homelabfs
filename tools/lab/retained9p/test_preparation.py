@@ -27,9 +27,9 @@ def module(name):
 controller = module("controller")
 guest = module("guest")
 observer = module("observer")
-# xz3 r38 rebuild for the next zq3 run (built 2026-12-15); see
+# xz3 r39 rebuild for the next zq3 run (built 2026-12-16); see
 # controller.ADMITTED.
-ADMITTED = "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"
+ADMITTED = "9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"
 # e0cca0c (no d44 MKDIR-only lost reply), f44 (pre-r54 guest kernel), r54
 # (pre-w54 guest kernel, failed-bind kill_sb oops), w54 (pre-z54 daemon,
 # pre-acquire VIEW_POLL left unanswered), z54 (pre-964 guest kernel, fixed
@@ -87,7 +87,9 @@ ADMITTED = "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"
 # and the r32 rebuild 349e7ec8 (no Reserve hold evidence in OBSERVE,
 # zq3-r34 R34-1, and the 2 s x 2 probe keepalive, PM-8) and the r35
 # rebuild 9d4d5af8 (r31 kernel without bpf()/cgroup BPF for T7's pod, a25,
-# and without z25's eagain-exit line, zq3-r37 R37-1).
+# and without z25's eagain-exit line, zq3-r37 R37-1) and the r38 rebuild
+# 8a8770b9 (a recall waited forever on a silent observer, zq3-r38 R38-3,
+# and no lease summary in OBSERVE, x35).
 SUPERSEDED = ("3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -121,7 +123,8 @@ SUPERSEDED = ("3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "3b349df5572852fab13f0962b97d1be8ab3c5dada31bd864c11f745487d1a3e6",
               "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
               "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9",
-              "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08")
+              "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
+              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d")
 QUARANTINED = "7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"
 LAB = Path(__file__).resolve().parents[3] / "docs/lab"
 HOST_PIN = (LAB / "f3-host-known_hosts").read_bytes()
@@ -430,7 +433,8 @@ class PreparationTests(unittest.TestCase):
         # one-shot-tick kernel; b30c2d27: the r32 by4/cy4 probe
         # diagnostics and retry; 349e7ec8: the r35 225 Reserve hold
         # evidence and 825 probe keepalive; 9d4d5af8: the r38 a25 pod
-        # kernel config and z25 eagain-exit line).
+        # kernel config and z25 eagain-exit line; 8a8770b9: the r39 w35
+        # recall fence of a silent observer and x35 lease summary).
         # They must refuse distinctly from an unknown digest.
         for value in SUPERSEDED:
             with self.subTest(candidate=value), \
