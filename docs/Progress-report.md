@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 02:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 03:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -68,7 +68,8 @@ time since r36. The project's next question is the distributed part.**
   stand in the way:
   - **Writing to large files (a product problem, found off the lab; b45):** a page
     write costs more the larger the file is. Every save rewrote the whole ledger,
-    including copies of the file. The fix (c45, in code and durability review)
+    including copies of the file. The fix (c45, durability review passed, code
+    review in round 2)
     cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
     4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
     copying and hashing the file's data on each request; the follow-up
@@ -162,3 +163,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 01:35 | c45 pushed, in its final race run; f45 in final checks; a45 in review | none | none needed |
 | 12-17 02:05 | c45 in two reviews: 2x faster, not the estimated 10x; a45 sent back by review; f45 in work | none | suggested a follow-up for the remaining cost, and settling the recall history limit before the next candidate |
 | 12-17 02:35 | c45's code review blocked: too few recalls fit in OBSERVE, two tests pass falsely; fix in work, durability review running; a45 dropped; f45 in final checks | none | none needed |
+| 12-17 03:05 | c45 passed its durability review, code review corrections pushed; f45 passed review | none | none needed |
