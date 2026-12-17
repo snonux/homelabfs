@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 17:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 17:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -42,14 +42,14 @@ This gives up finished 9p work to avoid more of it.**
 
 ## Overall estimate
 
-About **35%** of the whole project, give or take 10 points. This is the
+About **37%** of the whole project, give or take 10 points. This is the
 observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 50-55% | Correct in zq3's tests, but the storage core must be reworked to scale; the NFS way in has a first slice |
-| 2. Replication between machines | 45% | Most parts exist and work together in simulation; nothing on real machines |
-| 3. Recovery when a machine fails | 30% | Much designed and simulated, not wired into the service |
+| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; four NFS steps merged; the storage core is being reworked to scale (3 of 6 steps written, none merged); not yet run on the lab over NFS |
+| 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
+| 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
 | 5. Packaging, Kubernetes, canary | 5% | Barely started |
 
@@ -108,17 +108,15 @@ observer's judgement (2026-12-17), not a measurement.
     ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
     checkpoints in the background. Calculated, not measured: about 9 KiB written and
     one disk sync per 4 KiB save. Step S2 (`l55`) got its missing test and
-    waits for `f55`. S3 (`g55`) is written, durability review running: a save now
+    waits for `f55`. S3 (`g55`) is written, its review asks only for
+    two missing tests: a save now
     hashes 4 KiB of file content at any file size (12 MiB before, for a 4 MiB file).
     The time becomes flat only together with `f55` and step S4.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   The new storage format has to fix it; only test data is affected.
-- Three NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
-  (`655`). The volume limit (`e55`) is being corrected.
-- **Restarts (`755`) failed three reviews on one property** (no old data after a
-  handover), each time on another way a connection can close. It is now being
-  restructured so that only one place closes a connection; local tests pass, review 4 running.
+- Four NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
+  (`655`) and the handover between servers (`755`). The volume limit (`e55`) is being corrected.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
@@ -141,9 +139,8 @@ observer's judgement (2026-12-17), not a measurement.
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
   - zz4 (W1, wiring into the daemon): first slice merged, with an explicit
-    first-start rule. `z45` (confirmed first start) is merged too; `055` and
-    `155` were sent back by their reviews. `055` had a real gap: a member restored from an
-    old snapshot could have let a group form twice. Then `255` and `355`.
+    first-start rule. `z45` (confirmed first start) is merged too; `055`
+    (half-formed groups) and `155` (settings) are merged, off by default. Then `255` and `355`.
 
 **Known gaps:**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
@@ -160,8 +157,9 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. The NFS front end complete (`755` is left) and saving that no longer
-   slows down as data grows (`f55`, then storage steps S2 to S4); then the NFS gate on the lab (`b55`).
+1. Saving that no longer
+   slows down as data grows (`f55`, then storage steps S2 to S4), and the remaining
+   NFS tasks (`e55`, `855`, `955`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -248,3 +246,4 @@ working mount.
 | 12-17 16:05 | README cleanup merged; 655 passed review; storage step S2 written, S3 and 055/155 in tests; f55 sent back with two points | 755: three failed reviews on one property | had 755 restructured instead of patched again |
 | 12-17 16:35 | 655 merged (third NFS step); docs stage 2 round 1 merged; 755 restructured, in tests; 055 and 155 sent back | long test runs slow down every storage step | shortened the test rule for frozen 9p code; doc size check to count bytes too |
 | 12-17 17:05 | storage step S3 written, file-size test green; f55, g55, 055 and 755 in reviews; doc size check counts bytes | none | asked for one combined speed measurement after the three storage merges; S4 comes next |
+| 12-17 17:35 | 755, 055 and 155 merged; g55's code found correct, two tests missing | the new doc size limit held up finished tasks | doc size no longer blocks code reviews; estimate 35% to 37% |
