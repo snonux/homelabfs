@@ -22,6 +22,8 @@ high-water mark stays r40 (T1-T4, T6-T10, T11 weaker; T5 never passed). 9p work
 and the custom kernel are frozen; the 9p entries below are history. No NFS gate
 has run yet. See the [plan and tasks](docs/NFS-guest-path.md).
 
+**Commit cost grows with journal history: cause found, fix waits for a design decision (task f55, 2026-12-17, no production code change):** every write's commit rereads and decodes the whole journal twice (`segment.Recover`, then `apply.Advance`), about 2× the journal per commit. A new counting test, opt-in until the fix, measures 26 KB, 347 KB and 2.1 MB reread (5, 64 and 312 ms) at 10, 160 and 1000 commits. Making it bounded needs a cached, verified journal tail and a changed reverification schedule. Numbers and analysis are in [Performance](docs/Performance.md#write-cost-must-not-grow-with-stored-data-paul-2026-12-17).
+
 **Documents aligned with the NFS guest path (task c55, NFS9, 2026-12-17, docs
 only):** Kernel policy, Deployment tests, Live smoke tests, Packaging and
 rollout, Canary volumes, Security, Acceptance profiles and Lab operations now

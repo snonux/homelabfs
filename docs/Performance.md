@@ -21,6 +21,31 @@ write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 keeps a regression test, `f55` fixes history, `g55` fixes file size. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
+**History: root cause found, fix waits for a design decision (task `f55`,
+2026-12-17).** Every protected mutation (`fsservice.journalProtected`) opens a
+fresh `segment.Reader`. That runs `segment.Recover` over the whole owner
+stream, decoding and validating every frame. `apply.Advance` (`readHistory`)
+then decodes every frame a second time, compares it byte for byte with the
+history already in memory, and recomputes the full-history digest and the
+effect identities. A CPU profile at 1000 commits puts 96 % of the time in
+`journalProtected`: 35 % in `Recover` and 60 % in `Advance`, almost all of it in
+record decode and validation. Counted by `TestCommitRereadBoundedByHistory`
+(opt-in, `HFS_F55_RED=1`; simulator source, one Write plus a FileDurability
+Sync):
+
+| Earlier commits | Source bytes reread | Time (one sample) |
+| --- | --- | --- |
+| 10 | 26,054 | 5.0 ms |
+| 160 | 347,302 | 64 ms |
+| 1000 | 2,141,794 | 312 ms |
+
+The reread is about twice the journal size. It is not redundant: rereading the
+whole prefix is how each commit proves the persisted journal still matches the
+applied history. A fix that keeps write cost bounded must therefore keep a
+verified journal tail in memory and change *when* the prefix is reverified.
+Under the task's rules, that new structure waits for a decision. The options
+and the recommendation are recorded in the f55 task report.
+
 ## Work scheduling and connections
 
 Goroutines and network connections solve different problems. Goroutines overlap independent work and waits; adding them does not create network bandwidth, disk throughput, or independent TCP streams. Multiple logical volume streams can share one framed connection, but a congested stream can delay traffic behind it.
