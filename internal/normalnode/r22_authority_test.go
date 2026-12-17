@@ -110,3 +110,39 @@ func TestReinstallKeepsStatusOnlyForIdenticalAuthority(t *testing.T) {
 		}
 	}
 }
+
+// An install naming a different closure forgets the previously installed
+// closure's status too: it is unknown afterwards and neither Statuses nor
+// the admin observation still lists it as SERVING (8z4 review round 2).
+func TestNewClosureForgetsPreviousClosureStatus(t *testing.T) {
+	w := newSimWorld(t, 4)
+	gates := gateAll(t, w)
+	w.install()
+	old := w.authority.Closure
+	for i := range roles {
+		if err := gates[i].Report(recovery.Status{Closure: old, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.authority.Closure = sim.UUID(w.seed, "closure/2")
+	w.install()
+	for i, n := range w.nodes {
+		if s, known := gates[i].Status(old); known || s.Readiness().ServingReady {
+			t.Fatalf("role %d kept the previous closure's status %+v", i, s)
+		}
+		for _, s := range gates[i].Statuses() {
+			if s.Readiness().ServingReady {
+				t.Fatalf("role %d lists %+v as SERVING", i, s)
+			}
+		}
+		r, err := (&Node{repl: n.r, readiness: gates[i]}).AdminReadiness(t.Context())
+		if err != nil || r.State == "SERVING" {
+			t.Fatalf("role %d admin readiness: %+v %v", i, r, err)
+		}
+		for _, row := range r.Closures {
+			if row.ServingReady || row.State == "SERVING" || row.Closure == old.String() {
+				t.Fatalf("role %d admin row after the closure change: %+v", i, row)
+			}
+		}
+	}
+}
