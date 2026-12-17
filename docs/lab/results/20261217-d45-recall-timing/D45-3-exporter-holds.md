@@ -259,6 +259,8 @@ Measure first, then fix:
    snapshot for a VIEW_WAIT repost whose only change is the poll index,
    or protect it more cheaply; lengthen or adapt the 67 ms repost
    period; do not run idle worker passes under the endpoint mutex.
+   **t45 outcome (2026-12-17): nothing implemented.** No variant of this
+   item is both small and provably semantics-preserving (reasons below).
 4. **Queue instead of refusing (ranks 3 and 4):** a bounded wait for the
    mutex, or a FIFO ticket per session, in place of `trylock` plus a guest
    sleep. Guest cells would then arrive in order, which should remove most
@@ -272,6 +274,76 @@ Ranks 1-3 would cut the mutex's busy time and the queueing time of every
 guest exchange. This would affect T1-T4's non-recall syscall time more
 than recall time. Recall time is mostly the daemon's SSH probe, which no
 exporter change touches.
+
+### t45: why cheaper VIEW_WAIT re-sends were not implemented
+
+Task t45 (2026-12-17) read the wait worker (`_wait_worker_cb`), the
+repost path (`_wait_step`, `_forward`, `_forward_protect`,
+`_forward_write`, `_forward_issued`, `_response`), the snapshot
+(`_snapshot`, `_protect_snapshot`) and its restore (`_restore_bytes`).
+Condition: the same replies, ordering, crash and restart recovery and
+fail-closed behaviour, with every native I/O still authenticated. Each
+option fails that condition or is not small:
+
+- **Skip the repost's snapshot.** A repost is not "the same cell with a
+  new poll index". It takes a new native number (`h->high + 1`) and new
+  bytes: `poll_index` goes up and `reclaim` becomes the internal ACK of
+  the previous poll, which releases that poll in the runtime once it is
+  admitted. `_forward_protect` persists this exact candidate as
+  `pending`, with the poll trail, before the `pwrite`. That is what lets
+  recovery replay the identical bytes under the same number after a
+  crash between write and receipt (README "Durable transport ledger":
+  recovery "retries that protected candidate unchanged rather than
+  guessing"). Without it the last durable state is the previous poll,
+  still pending. After a restart the exporter would replay a poll the
+  runtime may already have released, and it would decide again whether
+  to repost. That decision depends on the clock (`deadline`,
+  `next_poll`), so it can now end the wait EMPTY while the runtime holds
+  an admitted repost under a number the exporter no longer knows. The
+  next cell then takes that number with different bytes and is refused,
+  so it is pinned or failed back. That changes both recovery and the
+  replies. The snapshot also makes durable in-memory state that waits
+  for the next snapshot. The previous poll's issue commit
+  (`_forward_issued`: `h->high`, `pending = -1`, `issued`,
+  `poll_count`, `polls->acknowledged`) is in memory only until then,
+  and for a waiting entry with no other forward in between, that next
+  snapshot is the repost's.
+- **Protect the repost more cheaply** (no fsync, a delta record, a
+  separate poll journal). Without fsync the protection is not durable,
+  which is the failure above. A delta or journal changes the ledger
+  format, its restore checks and the host-ledger reconciliation. That
+  is a reviewed format change, not a small one. The gain is also small:
+  encode plus protect is 8.7 % of hold time (rank 6), of which reposts
+  are 10,971 of 18,433 snapshots in p9 -> diag.
+- **Longer or adaptive repost period.** VIEW_WAIT has a fixed 1000 ms
+  deadline and at most 16 ordered VIEW_POLLs (lib9p README, polling
+  thread). The period sets when an event can be seen. A longer or
+  adaptive period sees an event later, and if the event comes in the
+  last part of the window, after the deadline. The reply is then EMPTY
+  where it is EVENT today. Replies change, so this needs a spec change.
+- **Fewer response retries between reposts.** Every retried header
+  `pread` must keep its `_native_begin` (the per-I/O authentication
+  rule; dropping its `_verify` also moves a check failure from latching
+  `h->revoked` to fencing the supervisor, so t45 does not touch it).
+  Rate-limiting the retries only delays when a reply is read. An EMPTY
+  read after the deadline ends the wait EMPTY, where an earlier read
+  would have reposted and could still have seen an EVENT, so replies
+  can change at the edge. The gain is also small: of about 2.7 native
+  reads per forward, 2 are the baseline header and body of each
+  successful `_response`. At most about 0.75 are retries or extra
+  chunks, and they are shared with guest FETCH retries of unready
+  replies, so the worker's own retries are only part of that.
+- **Idle worker passes off the mutex.** These are not re-sends, do no
+  native I/O and are not timed. They are outside t45's scope. Between
+  reposts, a pass on a waiting entry whose response was already read
+  (`responded`, before `next_poll` and the deadline) also does no native
+  I/O. It still re-parses `response_guest` under the mutex and counts as
+  a timed hold (`stepped`). Skipping it would return the same EAGAIN and
+  save only a JSON parse, so the conclusion stands.
+
+Taking any of these needs a spec change and review (item 3 stays
+recorded scope). Since the 9p path is transitional, t45 leaves the
+exporter unchanged.
 
 ## Gaps
 

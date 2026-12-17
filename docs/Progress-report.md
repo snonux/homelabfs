@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 11:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 11:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -97,9 +97,13 @@ observer's judgement (2026-12-17), not a measurement.
     and T5's file needs all of it. Files deleted by T1-T4 still count until an
     authorised reclaim, which this runtime does not allow. That follows the spec.
     So T5 must be the first writer on a fresh volume.
-  Planned route, if the reviews confirm the figures: a permanent, equally strict
-  check channel to the guest, plus a longer time limit for T5 only, then T5 in its
-  own run. The exporter is not redesigned now, because the 9p path is transitional.
+  Route to finish zq3, with two lab runs on one candidate:
+  1. Merge a permanent, equally strict check channel to the guest (r45), the
+     missing timings (q45) and a longer time limit for T5 only (s45, in work).
+  2. Build one candidate. First run: everything except T5. It also measures the
+     recall time with the new channel.
+  3. Second run: T5 only, first on a fresh volume, only if that time fits.
+  The exporter is not redesigned, because the 9p path is transitional.
 - **zq3 completion rule changes (observer's decision, 2026-12-17, under Paul's
   standing rule; task v45, once n45 passes review).** T5 cannot follow T1-T4 on
   the same volume, so "T1-T11 in one run" can never be met. zq3 is complete when
@@ -117,7 +121,9 @@ observer's judgement (2026-12-17), not a measurement.
     of each of three simulated nodes. The review found that a node could keep an
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
-  zz4 (W1, wiring into the daemon) is in work, starting with the first-start rule. Both may start before zq3 is complete, on the same terms.
+  zz4 (W1, wiring into the daemon): a first slice, including an explicit
+  first-start rule, is in its third code review. The check that nothing changes
+  while it is off has passed. Both may start before zq3 is complete, on the same terms.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -136,8 +142,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. The lab's recall time explained and the 4 MiB space limit settled, then T5
-   passing in its own run.
+1. r45, q45 and s45 merged, then the two zq3 runs on one candidate.
 2. The distributed parts wired into the daemon (W1), still off by default. R20,
    R21 and R22 are done.
 3. Replication running between the three lab guests.
@@ -210,3 +215,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 10:32 | d45 run closed: T1-T4 pass, measurement failed, Rocky restored after about 27 min; zz4 corrections in their race run | none | asked for three offline checks before any new lab run |
 | 12-17 10:42 | d45's evidence analysed: SSH check about 60% of recall time, exporter lock saturated; n45 and zz4 in work | none | chose the T5 route: faster guest check plus a T5-only time limit |
 | 12-17 11:05 | d45's record and the exporter analysis (p45) merged; no-space error reproduced (n45); zz4 in its second round of corrections | none | T5 goes first on a fresh volume; zq3 completion becomes two runs on one candidate |
+| 12-17 11:35 | s45 in work; n45 and zz4 in review; t45 closed without a change | o45's finished review went unnoticed for almost an hour | asked to start r45 and q45 now and to check open reviews at every wake-up |
