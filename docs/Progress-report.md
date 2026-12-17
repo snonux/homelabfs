@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 09:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 10:32Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -59,6 +59,7 @@ observer's judgement (2026-12-17), not a measurement.
 | r38 | 12-16 | T1-T4, T8 | not stopped early; T7 failed (R38-1), T9 inconsistent (R38-3), T6, T10 and T11 not run | harness (T7); product, probable (T9) |
 | **r39** | 12-16 | **T1-T4, T8-T11** (T11 weaker) | not stopped early; T7 failed (R39-1), so T6 not run | harness |
 | **r40** | 12-16 | **T1-T4, T6-T11** (T11 weaker) | ran to its end; only T5 not run (deferred) | **new best** |
+| d45 (diagnostic, not a zq3 run) | 12-17 | T1-T4 | ran to its end; the dirty-page step got ENOSPC | mark unchanged |
 
 ## Loops
 
@@ -88,12 +89,16 @@ observer's judgement (2026-12-17), not a measurement.
     saves another 14%. Cloud hosts differ by about 3x in speed, so only
     the lab can show whether T5 fits.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
-    explained yet. A code trace (e45, merged) ranks seven candidates, among them
-    a single lock in the host's 9p exporter that nobody had looked at before.
-    The missing timings are merged (c45 for the daemon, f45 for the exporter and
-    guest). d45 will measure them in a small lab run. Its plan
-    and harness change (h45) are merged; the new candidate (j45) is merged and
-    passes both guest test harnesses. The fill is complete and in review.
+    explained yet. The small lab run d45 (12-17, record in review) ran cleanly
+    but did not give the answer:
+    - T1-T4 passed again, and the new daemon, kernel and timing files worked.
+    - The step with dirty pages failed at once: no space for its 4 MiB file. The
+      likely but unproven cause is the volume's budget of exactly 4 MiB, shared
+      with T1-T4's files. The planned T5 run would then fail the same way.
+    - Only 3 of 100 timing rows could be matched, so the causes are not ranked.
+    - The counters point to the single lock in the host's 9p exporter.
+    These points are to be settled offline from d45's evidence before another
+    lab run.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
@@ -127,8 +132,8 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. The lab's recall time explained (d45) and the remaining write cost cut (g45),
-   then T5 passing in its own run.
+1. The lab's recall time explained and the 4 MiB space limit settled, then T5
+   passing in its own run.
 2. The distributed parts wired into the daemon (W1), still off by default. R20,
    R21 and R22 are done.
 3. Replication running between the three lab guests.
@@ -198,3 +203,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 08:05 | 8z4 sent back: stale ready status after an authority change; j45 running its repaired harnesses; d45's fill waits for it | none | checked that the long harness run is progressing |
 | 12-17 08:35 | j45's harnesses pass, candidate in review; d45's fill being completed; 8z4 passed its second review | none | none needed |
 | 12-17 09:05 | 8z4 and j45 merged; d45's fill in review; zz4 in work | none | none needed |
+| 12-17 10:32 | d45 run closed: T1-T4 pass, measurement failed, Rocky restored after about 27 min; zz4 corrections in their race run | none | asked for three offline checks before any new lab run |
