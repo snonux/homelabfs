@@ -193,16 +193,16 @@ type Service struct {
 	// a reclaim cites in PinsReleased (S4a A4): filled by discover from
 	// the journal it reads anyway and by journalProtected for every
 	// release it appends; an entry leaves with the object's reclaim.
-	releases map[fsapi.ObjectID][]record.FrameRef
-	lifetimes         map[fsapi.ObjectID]*lifetime
-	handles           map[fsapi.OpenHandle]handle
-	nextHandle        fsapi.OpenHandle
-	lookupCount       uint64
-	locks             []heldLock
-	pending           map[fsapi.UUID]command
-	waits             map[fsapi.UUID]fsapi.LockOwner
-	owners            map[fsapi.LockOwner]bool
-	sessions          map[fsapi.UUID]bool
+	releases    map[fsapi.ObjectID][]record.FrameRef
+	lifetimes   map[fsapi.ObjectID]*lifetime
+	handles     map[fsapi.OpenHandle]handle
+	nextHandle  fsapi.OpenHandle
+	lookupCount uint64
+	locks       []heldLock
+	pending     map[fsapi.UUID]command
+	waits       map[fsapi.UUID]fsapi.LockOwner
+	owners      map[fsapi.LockOwner]bool
+	sessions    map[fsapi.UUID]bool
 }
 
 var _ fsapi.Filesystem = (*Service)(nil)
