@@ -222,7 +222,7 @@ main(int argc, char **argv) {
    int directory = open(argv[2], O_RDONLY | O_DIRECTORY); assert(directory >= 0);
    assert(!hfs9p_ledger_new(&OWNER.ledger, directory, "forwarding")); close(directory);
    int fd[3] = {100,101,102};
-   Hfs9pVerifier verifier = {&OWNER,claim,_protect_cb,native_check,NULL,NULL,controller};
+   Hfs9pVerifier verifier = {&OWNER,claim,_protect_cb,native_check,NULL,NULL,controller,NULL};
    assert(!_construct(&OWNER.backend, fd, &endpoint, verifier));
    /* The backend's 4 ms wait worker runs from _construct on and takes the
     * backend mutex for each scan; add_session_tuple and connection_new only

@@ -526,13 +526,62 @@ static void pt_shutdown(void)
  assert(!pt_ctl->error && !warnings && pt_ctl->completed==1 && pt_ctl->count==1);
  pt_end();
 }
+/* f45: each event the executor finishes is one timing record (retries
+ * counted, not recorded apart); the ring keeps the newest 128, a clock
+ * already committed commits nothing, and the kernfs text frames them.
+ */
+static void pt_timing(void)
+{
+ static const struct pt_step steps[]={PT_EV(1,0x11),PT_EV(2,0x11),PT_NONE};
+ static struct seq_file text;
+ struct hfs_recall_timings *t=&hfs_recall_timings;
+ u64 before=t->records,retries=t->retries,failed=t->failed;
+ char line[160];
+ pt_begin(steps,ARRAY_SIZE(steps));
+ pt.process_err[0]=-EAGAIN;pt_run();
+ pt_expect(PT_LIST(0,1,2),PT_LIST(1,2));pt_expect_live(2);
+ assert(t->records==before+2 && t->retries==retries+1 && t->failed==failed);
+ for(unsigned int i=0;i<2;i++){
+  const struct hfs_recall_timing *r=&t->ring[(before+i)%HFS_RECALL_TIMING_RING];
+  assert(r->sequence==i+1 && r->attempts==(i?1U:2U) && !r->result);
+  assert(!strcmp(r->event,"RECALL") && !strcmp(r->ack,"-") && !r->status[0]);
+  assert(uuid_equal(&r->session,&pt_sid) && r->arrival_ns && r->arrival_real_ns);
+  assert(r->start_ns>=r->arrival_ns && r->done_ns>=r->start_ns && !r->ack_send_ns);
+ }
+ assert(!pt_ctl->event_clock.json); /* committed */
+ hfs_mmap_timing_done(&pt_ctl->event_clock,-EIO);
+ assert(t->records==before+2 && t->failed==failed);
+ pt_end();
+ memset(&text,0,sizeof(text));
+ assert(!hfs_mmap_timing_show(&text,NULL));
+ assert(!strncmp(text.text,"hfs_recall_timing_v1 records=",29));
+ snprintf(line,sizeof(line),"\nrecord n=%llu ",(unsigned long long)before);
+ assert(strstr(text.text,line) && strstr(text.text," sequence=1 event=RECALL ack=- status=- result=0 "));
+ assert(strstr(text.text," attempts=2\n") && strstr(text.text,"\nhist stop_wait count="));
+ snprintf(line,sizeof(line),"\nend records=%llu\n",(unsigned long long)t->records);
+ assert(strstr(text.text,line));
+ /* A full ring overwrites its oldest records. */
+ struct hfs_recall_clock clock={0};
+ for(unsigned int i=0;i<HFS_RECALL_TIMING_RING+72;i++){
+  clock.json=(const struct hfs_json *)&clock;clock.record.sequence=1000+i;
+  strscpy(clock.record.event,"REOPEN",sizeof(clock.record.event));
+  hfs_mmap_timing_done(&clock,0);
+ }
+ memset(&text,0,sizeof(text));
+ assert(!hfs_mmap_timing_show(&text,NULL));
+ unsigned int lines=0;
+ for(const char *at=text.text;(at=strstr(at,"\nrecord n="));at++)lines++;
+ assert(lines==HFS_RECALL_TIMING_RING);
+ snprintf(line,sizeof(line)," sequence=%u ",1000+HFS_RECALL_TIMING_RING+71);
+ assert(strstr(text.text,line) && !strstr(text.text," sequence=1000 "));
+}
 /* er4, bu4: every poll worker case, each on a fresh session and view. */
 static void poll_worker_checks(void)
 {
  assert(!hfs_json_parse(pt_domain_text,strlen(pt_domain_text),&pt_domain.json));
  pt_empty_repolls();pt_missed_empty();pt_bad_empty();pt_stale_event();pt_wrong_event();
  pt_wrong_recall();pt_transport_error();pt_busy_retry();pt_busy_bounded();pt_busy_blocked();pt_refused_fatal();
- pt_full_queue();pt_executor_retry();
+ pt_full_queue();pt_executor_retry();pt_timing();
  pt_race_executor();pt_race_fence();pt_shutdown();
  hfs_json_free(pt_domain.json);pt_domain.json=NULL;
 }

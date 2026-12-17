@@ -244,8 +244,43 @@ _recovery_admission(void) {
    close(RECOVERY); close(raw[0]); close(raw[1]);
 }
 
+/* f45: the timing file is created once (0600, exclusive, no follow) beside
+ * the forwarding ledger and rewritten in place at a fixed size; a refused
+ * create or write leaves no file descriptor and fails nothing else. */
+static void
+_timing_file(void) {
+   char path[] = "/tmp/hfs-f45-timing-XXXXXX";
+   assert(mkdtemp(path));
+   int directory = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+   assert(directory >= 0);
+   int fd = _timing_open(directory);
+   assert(fd >= 0 && _timing_open(directory) == -1);
+   struct stat st;
+   assert(!fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 0);
+   static char text[HFS9P_TIMING_TEXT];
+   memset(text, 'a', sizeof(text));
+   assert(!_timing_store(fd, text, sizeof(text)));
+   memset(text, 'b', sizeof(text));
+   assert(!_timing_store(fd, text, sizeof(text)));
+   assert(!fstat(fd, &st) && st.st_size == HFS9P_TIMING_TEXT);
+   char back[4];
+   int reader = openat(directory, "timing", O_RDONLY | O_CLOEXEC);
+   assert(reader >= 0 && pread(fd, back, 1, 0) < 0); /* write-only fd */
+   assert(pread(reader, back, sizeof(back), HFS9P_TIMING_TEXT - 4) == 4 &&
+       !memcmp(back, "bbbb", 4));
+   close(reader);
+   assert(_timing_store(-1, text, sizeof(text)) == EBADF);
+   Hfs9pSupervisor none = {.timing_fd = -1};
+   _timing_tick(&none); /* No backend, no file: nothing to do. */
+   close(fd);
+   assert(!unlinkat(directory, "timing", 0));
+   close(directory);
+   assert(!rmdir(path));
+}
+
 int
 main(void) {
+   _timing_file();
    _unnamed_policy();
    _unnamed_sockets();
    _recovery_admission();

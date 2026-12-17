@@ -62,6 +62,10 @@ typedef struct {
    /* Required only for32767: read the controller from the actual verified
     * supervised tuple. Detached UUID input cannot replace this observation. */
    int (*controller_cb)(void *, const Hfs9pEndpoint *, const int[3], uint8_t[16]);
+   /* Optional, f45 timing only: called after each successful protect_cb to
+    * read that protection's split in microseconds (ledger read-back, write,
+    * fsync of the new file, rename plus directory fsync). Never an error. */
+   void (*protect_timing_cb)(void *, uint64_t[4]);
 } Hfs9pVerifier;
 
 /* Takes ownership of a freshly enrolled fd tuple only on success. All fds must
@@ -129,5 +133,17 @@ int hfs9p_controller_claim(const char *, Hfs9pConnection **);
  * scoped by this connection, never by a guessed/reverse numeric lookup. */
 int hfs9p_connection_new(Hfs9p *, const uint8_t[16], Hfs9pConnection **);
 void hfs9p_connection_delete(Hfs9pConnection *);
+
+/* f45 timing records (docs/lab/Exporter-guest-timing.md): additive evidence
+ * only. Fixed counters, log2 microsecond histograms and overwriting rings;
+ * recording never blocks, allocates or fails an exchange, and changes no
+ * reply, lock or retry. Reading takes no endpoint lock.
+ * hfs9p_timing_text formats them as exactly HFS9P_TIMING_TEXT bytes of
+ * printable text (space padded, last byte '\n'), framed by one generation
+ * on its first and last lines, with no NUL; 0 when capacity is short. The generation
+ * grows whenever a record is added. Contains no claim, key or token bytes. */
+#define HFS9P_TIMING_TEXT 32768u
+size_t hfs9p_timing_text(Hfs9p *, char *, size_t);
+uint64_t hfs9p_timing_generation(Hfs9p *);
 
 #endif
