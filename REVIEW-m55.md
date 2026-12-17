@@ -182,3 +182,69 @@ Answers to the focus questions (summary):
 - 265 fit: sound, given the NFS front end releases its references.
 - Commit order: each commit can build and pass; S4a/S4b boundary is clean
   (revert S4b alone is possible).
+
+## Round 2
+
+```text
+Review round 2 for task m55 = s4plan-review-1 of the recovery split
+Host: vm (uname -n). Reviewed: claude/s4-homelabfs-phase1-plan-m62cp2 at 9256579
+(revision 2), only the diff 1ee6bfc..9256579 of docs/design/Storage-core-S4-plan.md,
+checked against the round-1 blockers and the observer's decisions.
+Checks run: git diff 1ee6bfc..origin/claude/s4-homelabfs-phase1-plan-m62cp2 (one file,
++164/-45, docs only); count-rule and pin call sites re-read on main
+(catalog.go:516-518, image.go:151/:291/:297-309/:372, source_size.go:130,
+execute.go:291); existing NoSpace tests in internal/storage listed. No code, so no test runs.
+
+B1 (count limits in Apply/replay/images; pins): FIXED.
+- :97-108 removes every count rule (Objects+retired, Entries, Pins, Operations) from
+  Apply, replay, Open(image), loadImage, Restore and EncodeImage; validateCatalog stays
+  without counts; structural decode bounds stay. P3 (:337) matches.
+- :136-142 Pins: admission counts active pins only, checked on the lookup/open before
+  the pin frame is journaled; released pins are recorded, counted and reported, not
+  limited (known growth until S6, recorded for Durability.md in A7). S4b table (:172-176)
+  agrees.
+- 4.3: a pins budget case (released pins far above Limits.Pins), a second reopen at the
+  freeing hard limit (step 7), and TestManyRestartsManyFiles (1,500 files, 20 restarts,
+  released pins many times over 4096, no reopen or SuspendRestart refuses). Commits
+  A1/A3/A5 carry them.
+B2 (undo list): FIXED.
+- :63-87 per-command overlay holding objects, names, pins, retired, totals, name order,
+  op IDs, orphan set and bytes, and S3 group digests; validatePrimitive reads its
+  pre-images from the unchanged catalog and its post-images from catalog+overlay;
+  validateTouched on the overlay's keys, no count rule; a refusal drops the overlay;
+  merged once on success, before the payload step; a physical failure after
+  ready=false is stated as never served. S4b uses the same overlay as the layer delta.
+- :357-365 differential test feeds one invalid effect per refusal branch (Setattr
+  Nlink/References/Parent and Reclaim with a stray object included; a table test fails
+  if a branch has no case) and compares the whole catalog and every derived structure
+  after each refusal. Crash row and hook names updated (:224, :271).
+Observer decisions checked:
+- (3) Background pass always on at S4, rate (period, pacing, pause) a setting (:315-320,
+  P10). Argument holds: every start rebuilds, so a false mismatch cannot outlive a
+  restart; to be decided again at S5. Recorded as a delegated decision.
+- (4) rmdir/rename/reclaim work-bounded rows added in A1, known failures until S4b, made
+  green in B4 by seeks (pinobj, ent range) (:155-161, :187, :203, :328).
+- (5) 265 drop rule (:286-305, P14): at once for an unlinked object with nothing in
+  flight (on the last reply, or right after the unlinking call), otherwise after 300 s
+  idle (setting, at least 1 s), LRU when the table is full, never with a call in flight.
+  This closes the round-1 note that "at release" never fires on NFS.
+
+BLOCKING: none
+
+NON-BLOCKING:
+- A3 removes the count rules from EncodeImage/validateCatalog, which the frozen 9p
+  restart and projection paths use; run the frozen 9p packages without -race in A3 too
+  (the plan names A2 and A6 only). The frozen controlled projection keeps its own count
+  check (source_size.go:130, all pins against Limits.Pins); state that it is left
+  unchanged on purpose (frozen path), so the two pin rules do not get "aligned" by
+  accident.
+- When A3 removes the count rules, any existing test that expects a count NoSpace from
+  Apply or EncodeImage must be rewritten as an admission test, not deleted
+  (docs/Test-automation.md "No silently lost tests at merge"). The NoSpace tests now in
+  internal/storage test byte sizes and the projection budgets, not catalog counts, so
+  probably none is affected; the A3 reviewer should check.
+- Doc size: plan now 573 lines / 39,897 bytes, under 600 lines and 48 KiB
+  (never blocking).
+
+Verdict: PASS
+```
