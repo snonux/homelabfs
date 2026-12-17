@@ -26,11 +26,20 @@ The window ran to its planned end: T1-T4, the one diagnostic step,
 Phase 11 and Phase 12 all ran. The **diagnostic step** did not produce
 its measurement: the guest's `ftruncate` of the step's 4 MiB file on m0
 answered **ENOSPC** (sequence 4, before any `mmap` or `MS_SYNC`). The
-stop is therefore **in the product's reply to the harness's step** (the
-product refused the size), not in the harness's transport or the
-operator's lines. Whether the refusal is a correct budget refusal for a
-step sized wrongly by the plan (harness side) or a product defect is not
-proven (see [D45-1](#d45-1-the-diagnostic-step-failed-at-ftruncate-with-enospc)).
+stop is **in the product's reply to the harness's step** (the product
+refused the size), not in the harness's transport or the operator's
+lines.
+
+**Stop class (provisional, as docs/Direction.md asks): a harness/plan
+sizing defect.** The step asked for the volume's whole fixed 4 MiB
+logical budget (`Service.LogicalBytes`), and the private evidence shows
+nine unlinked objects of 4,199 bytes in total still counted in the
+volume image just before the `ftruncate`. The product's admission rule
+refuses any plan whose object sizes sum above the budget, so the
+refusal is that rule working as written (see
+[D45-1](#d45-1-the-diagnostic-step-failed-at-ftruncate-with-enospc)).
+This class would turn into "product defect" if the unlinked objects
+should not count, which is an open question under D45-1, not a finding.
 
 ## Timeline
 
@@ -120,7 +129,9 @@ proven (see [D45-1](#d45-1-the-diagnostic-step-failed-at-ftruncate-with-enospc))
 - Admission (case dispatch): 7945 / 11099 / 7343 / 8312 ms; release
   admission 18502 / 9678 / 16424 / 11309 ms (credentials, sync, metadata,
   namespace); no `deadline_hit`, no `etimedout` anywhere.
-- OBSERVE timing over the 17 OBSERVEs: median 0.471 s, max 0.722 s.
+- OBSERVE timing over the 17 OBSERVEs of Phase 9 and T1-T4 (seqs 3-19;
+  the diagnostic's seqs 20 and 21 came later): median 0.471 s, max
+  0.722 s.
 - Whole run: 17 recalls (15 RELEASE/VIEW_RELEASE, 1 CALL_CONFLICT/SYNC,
   1 CALL_CONFLICT/CREATE), all COMPLETED, 230 advances, 34 self
   admissions, `max_blocked_us` 0 everywhere.
@@ -144,8 +155,13 @@ proven (see [D45-1](#d45-1-the-diagnostic-step-failed-at-ftruncate-with-enospc))
   and after).
 - The count-only check of the step's `stdout.log` printed 0 (the file
   was never opened).
-- Per the plan's "If the step hits its alarm" rule: **R is not computed**,
-  P has no lower bound (no held completed dirty round), **no route is
+- The step did **not** hit the plan's alarm (the guest's 240 s alarm or
+  the controller's 255 s dispatch bound): it ended after 31 s with rc 1
+  on ENOSPC. The join tool labels any missing or failed `MS_SYNC` reply
+  `alarm`, so its record says "step alarm"; the rule that applies is the
+  plan's first route row, insufficient data (`k_held` 0 < 2, and the
+  section 2 T1-T4 minimum missed). So **R is not computed**, P has no
+  lower bound (no held completed dirty round), and **no route is
   chosen**. The file, leaf and sessions were preserved until Phase 11.
 
 ## The offline join (an input for the T5 decision, not a decision)
@@ -155,8 +171,11 @@ true (token-free), offset window [-799, 209533] µs, no findings.
 `recall_timing_join.py` rc 0, record sha256 `e131aafb…`, all three
 files mode 600.
 
-- **Route: `none`**, why "step alarm"; next "repeat the diagnostic (never
-  a T5 run)". G and P are null.
+- **Route: `none`**; next "repeat the diagnostic (never a T5 run)"; G
+  and P are null. The join labels the failed step "step alarm"; the plan's
+  rule that gives `none` here is insufficient data (see the diagnostic
+  section above). The join's label conflates a failed step with a
+  timed-out one; a follow-up could split them.
 - **Step:** `alarm` true, why "no mmap reply", `inconsistent` true,
   `k_held` 0, `a` 7.32 s, `r` 0.
 - **Ranking: empty.** The section 2 minimum was **not met**
@@ -167,8 +186,12 @@ files mode 600.
   sign test has data.
 - Candidates as the join printed them: 5 (exporter mutex contention) and
   6 (guest-order hold) **confirmed**; 7, 10 and 11 **excluded**; 1, 2,
-  2a, 3, 4, 8, 9, 12 and 13 unknown. The exporter's gap lists hold 22,866
-  `long_hold` and 130 `order_hold` entries, 0 `wait_event`.
+  2a, 3, 4, 8, 9, 12 and 13 unknown. The counter values behind 5 and 6
+  are in [D45-3](#d45-3-observation-what-confirmed-candidates-5-and-6).
+  The record's `exporter.gaps` lists are ring-gap lists, which neither
+  verdict reads (p45's note
+  `D45-3-exporter-holds.md`, branch `p45-exporter-holds`: they are
+  overwritten ring records, not holds).
 - Since no route is chosen, the plan's next step applies: a reviewed
   change to the step and one more diagnostic window (the lower-bound
   fix-first branch cannot apply without a bound).
@@ -177,43 +200,119 @@ files mode 600.
 
 ### D45-1: the diagnostic step failed at `ftruncate` with ENOSPC
 
-**Facts:** in its own leaf on m0, `mapped-dirty-16` created its file
-and its `ftruncate` to `PAYLOAD` (4 MiB, `4 << 20`) failed with errno 28
-at 10:24:07.48, sequence 4, about 30 s after dispatch. No `mmap`,
-`MS_SYNC` or recall followed. The guest's dmesg has no hfs line at that
-time. The runtime's budget record lists `Service.LogicalBytes` 4,194,304
-(4 MiB); T1-T4's files were still on the volume.
+**Facts:**
 
-**Guesses (unproven):** (a) the 4 MiB `ftruncate` exceeds the service's
-4 MiB logical-byte budget once T1-T4's files count, so the product
-refused correctly and the step is sized wrongly; T5 `mapped-pressure`
-uses the same 4 MiB `ftruncate` and would then meet the same refusal.
-(b) A control-lane or ticket capacity refusal like R21-1 to R25-1. The
-next fill should check (a) offline before any repeat window.
+- In its own leaf on m0, `mapped-dirty-16` created its file `dirty`, and
+  its `ftruncate` to `PAYLOAD` (4 MiB, `4 << 20`) failed with errno 28
+  at 10:24:07.48, sequence 4, about 30 s after dispatch. No `mmap`,
+  `MS_SYNC` or recall followed. The guest's dmesg has no hfs line at
+  that time.
+- The code rule: `admitPlan` (`internal/fsservice/mutation.go`) sums
+  `Attr.Size` over every object of the volume image and refuses with
+  NoSpace above `Service.LogicalBytes`. That limit is fixed at exactly
+  4,194,304 (`internal/controlledruntime/runtime_config.go` rejects any
+  other value), and the run's budget record has that value. A 4 MiB
+  `ftruncate` therefore passes only when every other object has size 0.
+- All four T1-T4 cases were released, and a release unlinks the case's
+  files and removes its leaf. **No T1-T4 file was still linked.**
+- The private evidence (checked offline and token-free: the view
+  controller's newest retained cut in `viewcontrol-v1.db` from
+  `f3-evidence.tar`, volume catalog at sequence 262, newest object mtime
+  10:24:01.45, which is the step's `dirty` file at size 0) holds 21
+  objects. The only linked names are the step's leaf
+  `diagnostic-mapped-dirty-16` and its `dirty` file. **Nine unlinked
+  objects (nlink 0, no active pin, 0 retired allocations) have non-zero
+  sizes: 8, 8, 19, 12, 13, 15, 4096, 16 and 12 bytes, 4,199 bytes in
+  total.** These are earlier cases' payload objects that are still in the
+  image. 4,194,304 + 4,199 is above the limit, so the rule refuses the
+  `ftruncate`.
+- The catalog is from 6 s before the `ftruncate`, not from its exact
+  moment. Nothing in it shows a reclaim pending in that interval.
+
+**Inference:** the refusal is `admitPlan`'s logical-byte rule, firing
+because of 4,199 bytes in unlinked objects. Guess (b) (a control-lane or
+ticket capacity refusal like R21-1 to R25-1) is not needed to explain
+it. n45 is reproducing D45-1 in the cloud; this record does not repeat
+that work.
+
+**Open question (not a finding):** should unlinked objects with no
+active pin still count toward the logical budget? If not, this is a
+product defect, and the stop class above changes with it.
+
+**Consequence for T5 (firm, from the code):** T5 `mapped-pressure` uses
+the same `ftruncate(fd, PAYLOAD)` with `PAYLOAD = 4 << 20`. Under this
+rule it fits only when it is the only non-zero-size object on its volume.
+T5-replan's sizing table does not list `Service.LogicalBytes`, and no
+earlier zq3 run met it with a 4 MiB file: r1-r7 stopped before T5, and
+T5 has been deferred since r8. This run is the first time the bound
+met a 4 MiB file. This also bears on option D's "fresh volume": after
+any earlier case on the volume, the 4 MiB file no longer fits.
 
 ### D45-2: the join could not rank stages: 97 of 100 daemon rows lack transport times
 
 **Facts:** the join classed 97 daemon rows "no transport times" and
 3 joined; θ was not accepted (413.5 ms interval). K_eff grew to 17 with
 no evicted or missing timings, so the copies were complete; the join
-found no transport time to pair with most rows. **Guess:** the
-exporter's transport times are recorded only for some phases (or the
-join's key does not match most rows); a join-side or f45-side check is
-needed before a repeat window, or the repeat cannot rank either.
+found no transport time to pair with most rows. The fields it checks
+(`arrive_us`, `start_us`, `published_us`, `read_us`) are c45 daemon
+fields (`guestbridge.RequestTiming`), not f45 fields, and the join marks
+a row "no transport times" when the daemon timings entry for that ACK
+lacks any of them or holds 0. The counts agree with each other: 14
+DOMAIN recalls x 5 rows + 3 ALL recalls x 10 rows = 100 rows, the same
+as the 100 guest rows.
 
-### D45-3 (observation): candidates 5 and 6 were confirmed by counters alone
+**Cause (peer analysis, cited, not rechecked here):** o45's note
+`docs/lab/results/20261217-d45-recall-timing/D45-2-join.md` (branch
+`o45-d45-join`) finds that the join reads correctly. The daemon never
+records transport times for donor sends (reclaim cells built in the
+transport's reclaim workspace get no `RequestTiming`). A repeat window
+cannot rank stages until that producer side is fixed.
 
-The exporter gap counts (22,866 `long_hold`, 130 `order_hold`) confirm
-candidates 5 and 6 under the plan's table without any stage ranking.
-They are inputs for fix tasks, not a route.
+### D45-3 (observation): what confirmed candidates 5 and 6
+
+I recomputed the join's own `exporter_summary` and `exporter_verdicts`
+offline from the pinned inputs: six untorn exporter copies, from
+`observe-p9` to `obs-diag-after`.
+
+- **Candidate 5 (exporter mutex contention): confirmed by the refusal
+  branch.**
+  - Refusals over the run (last copy minus first):
+    `mutex_refused_send` 30,078 - 1,463 = 28,615, plus
+    `mutex_refused_fetch` 104,852 - 9,026 = 95,826; 124,441 in total.
+  - x 11 ms / 100 phases (the 100 daemon rows) = **13.69 s per phase**,
+    above 0.25 s.
+  - The hold branch did not apply: the `mutex_hold_worker` p90 bound is
+    131,072 µs (at least 50 ms), but the ledger fsyncs total 31.7 s
+    against 386.1 s of hold time, under half.
+  - **Caveat:** 13.69 s per phase is far above the measured phase times
+    (about 1-3 s), so the plan's 11 ms guest sleep per refusal cannot
+    hold for all of these refusals. Treat this verdict as unverified
+    until the per-refusal cost is measured.
+- **Candidate 6 (guest-order hold): confirmed by
+  `order_hold_end_expired` = 5** (0 in the first copy, 5 in the last).
+  The other branch (a hold of at least 0.25 s inside a ranked phase's
+  C+D window) could not apply: there were no ranked rows.
+  - For context: `order_hold_started` was 2, then 253; the
+    `order_hold` histogram max was 1,265,484 µs.
+- Neither verdict read the `long_hold` or `order_hold` gap lists (p45
+  concurs).
+
+Both are inputs for fix tasks, not a route.
 
 ### D45-4 (observation): both sessions' control workers stopped after the guard SIGTERM
 
 At guest 1406.2 s both sessions logged "blocked by uncertain control
 result on VIEW_WAIT (-112), exporter ERROR 5" and "view control worker
-stopped". This came after the 10:24:59 SIGTERM, when the host side was
-gone; it is the expected consequence, not a T1-T4 or diagnostic event.
-No new line appeared after the normal unmounts.
+stopped".
+
+- **Mapping:** the guest timing read `gread p11-last` has a header pair
+  of guest monotonic 1,496.505391 s and realtime 1797503190.403968.
+  Assuming the printk clock tracks `CLOCK_MONOTONIC` to well under a
+  second, 1406.18 s maps to about **10:25:00.08Z**. That is about 1 s
+  after the 10:24:59 SIGTERM, when the host side was going away.
+- So these lines are the expected consequence of the SIGTERM, not a
+  T1-T4 or diagnostic event.
+- No new line appeared after the normal unmounts.
 
 ### Every eagain-exit line
 
@@ -307,19 +406,25 @@ boot) and in every block check.
 
 - The diagnostic measured nothing on the dirty path (D45-1): R, P and G
   are unknown; no route.
+- The D45-1 catalog check reads the newest retained cut (6 s before the
+  `ftruncate`), not the image at the exact refusal.
 - The T1-T4 stage ranking did not meet its minimum (D45-2).
 - T5 stays deferred; T6-T11 not in scope; zq3 is not complete and the
   high-water mark is zq3-r40's.
 
 ## Next steps (not started; each needs its own review)
 
-1. D45-1: check offline whether the 4 MiB `ftruncate` exceeds the
-   service's logical-byte budget with T1-T4's files present; then a
-   reviewed change to the step (size or leaf) and one more diagnostic
-   window. This also bears on T5 `mapped-pressure`'s 4 MiB file.
-2. D45-2: find why 97 of 100 daemon rows lack transport times before a
-   repeat window.
-3. Candidates 5 and 6 (D45-3): fix tasks may be filed from the counters.
+1. D45-1: decide whether unlinked, unpinned objects should count toward
+   `Service.LogicalBytes` (product question). Then size the diagnostic
+   step (and T5 `mapped-pressure`) so that it fits beside any bytes left
+   by earlier cases, for example a smaller file or its own fresh volume
+   with nothing before it. Then run one more diagnostic window. T5-replan
+   and option D must account for the fixed 4 MiB bound.
+2. D45-2: the donor-send `RequestTiming` gap (o45) must be fixed before a
+   repeat window can rank stages.
+3. Candidates 5 and 6 (D45-3): 6 rests on `order_hold_end_expired` 5. 5
+   rests on a refusal cost that the counts contradict; measure the
+   per-refusal cost before filing a fix on it.
 
 ## Commit checks
 
