@@ -31,6 +31,12 @@
 #   HFS_NFS3_DIAG_UMOUNT=helper|internal  umount through umount.nfs (the
 #       default; it sends MOUNT UMNT first) or with "umount -i" (no helper,
 #       no UMNT): tells a client-side reference from the UMNT path
+#   HFS_NFS3_DIAG_STOP=clean|killed  how the restart stops the server.
+#       clean (default): SIGTERM, the server's clean shutdown (in-flight
+#       replies, FIN, then the listener). killed: SIGKILL to the script's
+#       own disposable server only, by its PID (checked against
+#       /proc/PID/cmdline naming this run's volume), never by name; no
+#       clean shutdown runs. Works with REPEAT and with the hard mode.
 #   HFS_NFS1_REMOUNT_BEFORE_RESTART=1  variant B of nfs1-gonogo.sh (control)
 #   HFS_NFS1_PORT, HFS_NFS1_BIN  as in nfs1-gonogo.sh
 #   HFS_NFS3_DIAG_MOUNT=soft|hard  soft (default) is for the laptop. "hard"
@@ -40,8 +46,9 @@
 # on the NFS mount (stat -f type nfs, findmnt -T), and the mount's WRITE and
 # READ counts in /proc/self/mountstats grow. After the umount it mounts
 # again and compares the data (no loss in a run that showed EBUSY).
-# Gate G8 allows a plain umount to be retried for up to 15 s after a server
-# restart; each wait is printed with that classification.
+# Gate G8: after a clean stop, the umount must work at the first try; only
+# after a killed server may a plain umount be retried for up to 15 s. Each
+# wait is printed with that classification.
 #
 # Mount options: soft,timeo=30,retrans=2 on loopback, so a dead server
 # cannot leave a stuck mount. Every command that touches the mount has a
@@ -65,6 +72,7 @@ WAIT=${HFS_NFS3_DIAG_WAIT:-0}
 UMOUNT_KIND=${HFS_NFS3_DIAG_UMOUNT:-helper}
 REPEAT=${HFS_NFS3_DIAG_REPEAT:-1}
 SOCKETS=${HFS_NFS3_DIAG_SOCKETS:-0}
+STOP=${HFS_NFS3_DIAG_STOP:-clean}
 G8_ALLOWANCE=15
 
 say() { printf '%s %s\n' "$(date +%T.%N | cut -c1-12)" "$*"; }
@@ -282,7 +290,7 @@ umount_retries() {
 		if unmount_once "$d" 2>"$RUN/$label-umount-$n.err"; then
 			now=$(date +%s.%N)
 			UMOUNT_WAIT=$(awk -v a="$start" -v b="$now" 'BEGIN{printf "%.1f", b-a}')
-			say "$label: umount attempt $n succeeded after $UMOUNT_WAIT s ($(g8_class "$UMOUNT_WAIT"))"
+			say "$label: umount attempt $n succeeded after $UMOUNT_WAIT s ($(g8_class "$UMOUNT_WAIT" "$n"))"
 			[ "$n" = 1 ] && return 0
 			return 2
 		fi
@@ -303,9 +311,18 @@ umount_retries() {
 	return 1
 }
 
-# g8_class SECONDS: within or over the G8 umount allowance.
+# g8_class SECONDS ATTEMPT: the G8 verdict for a successful umount. The
+# first attempt always passes. After a clean stop a retry fails G8 (a clean
+# stop must unmount at the first try); after a killed server it is within
+# or over the G8_ALLOWANCE.
 g8_class() {
-	awk -v w="$1" -v a="$G8_ALLOWANCE" 'BEGIN{ if (w <= a) printf "G8: within the %d s allowance", a; else printf "G8: FAIL, over %d s", a }'
+	if [ "$2" = 1 ]; then
+		printf 'G8: first try'
+	elif [ "$STOP" = clean ]; then
+		printf 'G8: FAIL, a clean stop must unmount at the first try'
+	else
+		awk -v w="$1" -v a="$G8_ALLOWANCE" 'BEGIN{ if (w <= a) printf "G8: within the %d s allowance (killed server)", a; else printf "G8: FAIL, over %d s", a }'
+	fi
 }
 
 cleanup() {
@@ -351,6 +368,7 @@ trap 'say "FAIL interrupted"; exit 1' INT TERM
 # --- repeat mode -----------------------------------------------------------------
 case "$REPEAT" in '' | *[!0-9]* | 0) die preflight "HFS_NFS3_DIAG_REPEAT must be a positive whole number" ;; esac
 case "$SOCKETS" in 0 | 1) ;; *) die preflight "HFS_NFS3_DIAG_SOCKETS must be 0 or 1" ;; esac
+case "$STOP" in clean | killed) ;; *) die preflight "HFS_NFS3_DIAG_STOP must be clean or killed" ;; esac
 if [ "$REPEAT" -gt 1 ]; then
 	trap - EXIT
 	[ "$KERNEL" = 1 ] && { say "FAIL preflight: HFS_NFS3_DIAG_REPEAT is refused with HFS_NFS3_DIAG_KERNEL=1 (the tracing hides F1)"; exit 1; }
@@ -369,7 +387,7 @@ if [ "$REPEAT" -gt 1 ]; then
 	done
 	rm -f "$LOG"
 	say "REPEAT SUMMARY: $REPEAT runs: F1 not reproduced $n0, F1 reproduced $n2, incomplete or data lost $n1, cleanup failed $n3"
-	say "REPEAT SUMMARY: umount waits (s):$waits; over the $G8_ALLOWANCE s G8 allowance: $over"
+	say "REPEAT SUMMARY: server stop: $STOP; umount waits (s):$waits; G8 failures: $over"
 	[ $((n1 + n3)) -gt 0 ] && exit 1
 	[ "$n2" -gt 0 ] && exit 2
 	exit 0
@@ -425,7 +443,7 @@ findmnt -rn -o TARGET | grep -q "^$RUN" && { MNT=; die preflight "something is a
 	echo "mode=$MODE umount=$UMOUNT_KIND wait=$WAIT kernel=$KERNEL knfsd=$KNFSD variant_b=${HFS_NFS1_REMOUNT_BEFORE_RESTART:-0} port=$PORT"
 	git -C "$REPO" rev-parse HEAD 2>/dev/null
 } >"$RUN/environment.txt" 2>&1
-say "PASS preflight (port $PORT, run directory $RUN)"
+say "PASS preflight (port $PORT, run directory $RUN, mount $MODE, server stop: $STOP)"
 
 BIN=${HFS_NFS1_BIN:-}
 if [ -z "$BIN" ]; then
@@ -495,8 +513,20 @@ verify_fresh_mount() {
 	unmount_once "$d" 2>"$RUN/$label-final-umount.err" || say "note: $label final umount failed: $(tr '\n' ' ' <"$RUN/$label-final-umount.err") (cleanup retries)"
 }
 
+# kill_server: SIGKILL to this run's own server, by PID, after checking
+# that the PID still is that server (its command line names this run's
+# volume). No clean shutdown runs. Never by name.
+kill_server() {
+	[ -n "$SERVER_PID" ] || return 1
+	tr '\0' ' ' <"/proc/$SERVER_PID/cmdline" 2>/dev/null | grep -qF -- "--dir $RUN/volume " || { say "FAIL kill: PID $SERVER_PID is not this run's server"; return 1; }
+	kill -KILL "$SERVER_PID" || return 1
+	wait "$SERVER_PID" 2>/dev/null
+	SERVER_PID=
+	say "server killed with SIGKILL (no clean shutdown)"
+}
+
 restart_hfs() {
-	stop_server
+	if [ "$STOP" = killed ]; then kill_server || return 1; else stop_server; fi
 	port_taken "$PORT" && return 1
 	start_server 2
 }
@@ -514,8 +544,8 @@ HFS_RC=$?
 kernel_debug_collect
 trace_summary
 case "$HFS_RC" in
-0) say "RESULT hfs: F1 NOT REPRODUCED (first umount succeeded; data intact after a fresh mount)"; RESULT_CODE=0 ;;
-2) say "RESULT hfs: F1 REPRODUCED, CLEARS after $UMOUNT_WAIT s ($(g8_class "$UMOUNT_WAIT"); data intact after a fresh mount)"; RESULT_CODE=2 ;;
+0) say "RESULT hfs: F1 NOT REPRODUCED (first umount succeeded; server stop: $STOP; data intact after a fresh mount)"; RESULT_CODE=0 ;;
+2) say "RESULT hfs: F1 REPRODUCED, CLEARS after $UMOUNT_WAIT s ($(g8_class "$UMOUNT_WAIT" 2); server stop: $STOP; data intact after a fresh mount)"; RESULT_CODE=2 ;;
 *) say "RESULT hfs: F1 REPRODUCED, PERSISTS (umount still failing after 30 s)"; RESULT_CODE=2 ;;
 esac
 

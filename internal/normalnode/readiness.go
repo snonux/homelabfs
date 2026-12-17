@@ -143,7 +143,9 @@ func RunRecovery(ctx context.Context, report Reporter, hash record.Hash, m Stepp
 }
 
 // AttachReadiness makes g part of this lifetime's serving gate. It is
-// attached once; attaching only narrows what is served.
+// attached once; attaching only narrows what is served. Readiness gating is
+// what configures first-start formation (W1), so it also lets the
+// Authorizer pass FormationVote frames (z45); without it they are denied.
 func (r *Replication) AttachReadiness(g *ReadinessGate) error {
 	if g == nil {
 		return fmt.Errorf("normalnode: no readiness gate")
@@ -154,6 +156,7 @@ func (r *Replication) AttachReadiness(g *ReadinessGate) error {
 		return fmt.Errorf("normalnode: readiness gate closed or already attached")
 	}
 	r.gate = g
+	r.auth.AdmitFormationVotes()
 	return nil
 }
 

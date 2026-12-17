@@ -1,13 +1,22 @@
 # NFS3 (task 655): durability and retries, result
 
+> **Summary (not normative; the text below decides).** What: the result of
+> NFS3: every WRITE and namespace or SETATTR reply waits for its commit,
+> durable EXCLUSIVE CREATE, the duplicate request cache, connection
+> deadlines, crash tests, the clean server shutdown, and finding NFS1-F1
+> with gate G8's umount rule. When: before changing commit-before-reply or
+> the cache in `internal/nfsfront`, before G8, or before running the NFS
+> kernel-client scripts. Sections: 1 what changed, 2 evidence, 3 limits,
+> 4 NFS1-F1 (script bug, local results, analysis, G8 rule, runs, cause).
+
 [NFS guest path](NFS-guest-path.md) · [NFS1 result](NFS1-result.md) · code:
 `internal/nfsfront`, `cmd/hfs-nfs1-dev`, `tools/lab/nfs3-f1-diag.sh`
 
 Status, 2026-12-17: implemented and tested in Go in the cloud container
-(no NFS kernel client there). Finding NFS1-F1 is client-side and clears by
-itself after about 3 s, so gate G8 allows a normal umount to be retried for
-up to 15 s after a restart. Two conditions remain before G8 relies on that
-(section 4). Off by default, as in NFS1: no existing command imports
+(no NFS kernel client there). NFS1-F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s (section 4.6):
+the main cause was the client's READDIR loop against NOTSUPP after the restart, which NFS2's READDIR removed. The clean shutdown removes the rest: 0 of 60 clean against 2 of 20 killed. No data was lost in any run. Gate G8 rule: after a clean stop the
+umount must work at the first try; the 15 s retry allowance is only for a
+killed server, if F1 appears there (section 4.4). Off by default, as in NFS1: no existing command imports
 `nfsfront`; `daemoncli` and `cmd/homelabfs` are unchanged.
 
 ## 1. What changed
@@ -17,7 +26,7 @@ up to 15 s after a restart. Two conditions remain before G8 relies on that
 | WRITE | Write, FileDurability Sync, reply FILE_SYNC | unchanged; now also covered by a crash test |
 | CREATE (UNCHECKED, GUARDED) | Create, Release, Forget, reply | Create, **DirectoryDurability Sync of the parent**, Release, Forget, reply. A failed Sync answers `NFS3ERR_IO` |
 | CREATE EXCLUSIVE | `NFS3ERR_NOTSUPP` | implemented; the verifier is stored durably (below) |
-| MKDIR, SYMLINK, MKNOD, REMOVE, RMDIR, LINK (added by NFS2 `555`) | operation, reply | operation, **DirectoryDurability Sync of the directory**, reply; RENAME syncs both directories; a failed Sync answers `NFS3ERR_IO` |
+| MKDIR, SYMLINK, REMOVE, RMDIR, LINK (added by NFS2 `555`; MKNOD stays NOTSUPP) | operation, reply | operation, **DirectoryDurability Sync of the directory**, reply; RENAME syncs both directories; a failed Sync answers `NFS3ERR_IO` |
 | SETATTR (NFS2) | Setattr, reply | Setattr, **Sync of the object** (directory durability for a directory, file durability otherwise), reply |
 | COMMIT verifier | random per server instance | unchanged; pinned by a test: equal to WRITE's within an instance, new after a restart, absent when the Sync fails |
 | Retransmissions | every call ran again | bounded duplicate request cache for non-idempotent calls |
@@ -31,9 +40,10 @@ durability is explicit"). The current service happens to flush its journal
 on every mutation, but the front end must not rely on that. The rule is in
 `internal/nfsfront/durability.go`: every namespace or metadata reply calls
 `commitDir` (or, for SETATTR, `commitObject`) before `NFS3_OK`. After NFS2
-(`555`) merged, its MKDIR, SYMLINK, MKNOD, REMOVE, RMDIR, RENAME, LINK and
+(`555`) merged, its MKDIR, SYMLINK, REMOVE, RMDIR, RENAME, LINK and
 SETATTR follow the rule too; the duplicate request cache already covered
-them.
+them. MKNOD is not implemented: it answers `NFS3ERR_NOTSUPP` without a
+Sync (it stays in the cache's list of non-idempotent procedures).
 
 **Merge with NFS2 (`555`).** Both tasks had written an EXCLUSIVE CREATE. The
 merge keeps one: this task's, with the durable verifier and the directory
@@ -44,9 +54,17 @@ replaced this task's `drop` helper. main's split versions of
 unchanged: this task never edited them, so no assertion moved.
 
 **EXCLUSIVE CREATE.** The 8-byte verifier goes into the new file's atime and
-mtime seconds (as knfsd does), by a Setattr in the same call, before the
-DirectoryDurability Sync and the reply. The service journals it, so it
-survives a restart and a `kill -9`. A retransmission finds a regular file
+mtime seconds (as knfsd does), by a Setattr in the same call. Then a
+**FileDurability Sync of the new file** commits the verifier (file metadata;
+fsapi's DirectoryDurability covers only namespace changes, so the verifier
+rests on the fsapi contract, not on the current service flushing
+everything), and a DirectoryDurability Sync of the parent commits the name,
+both before the reply (review 1, item 2). So it survives a restart and a
+`kill -9`. If the Setattr returns no attributes the reply is
+`NFS3ERR_IO`, as for a Create without attributes; the pre-Setattr
+attributes are never answered (review 1, item 6). A retransmission that
+finds its own file commits both again before `NFS3_OK`: its first execution
+may have answered `NFS3ERR_IO` after a failed commit. A retransmission finds a regular file
 whose times hold the same verifier and gets that file again; any other file
 of that name gets `NFS3ERR_EXIST`. The client's following SETATTR replaces
 both times (SETATTR is NFS2). Gap, fail closed: a crash between Create and
@@ -64,6 +82,12 @@ kept, so the retry runs again. Bound: 1,024 entries by default (configurable
 up to 65,536), oldest finished entry first, replies over 4 KiB not kept. The
 cache is in memory: after a restart a retransmission runs again. That is the
 usual NFSv3 limit; EXCLUSIVE CREATE survives it through its stored verifier.
+
+Cost (review 1, item 5): the key hashes each cached call's arguments with
+SHA-256, so every WRITE hashes its whole payload (up to the I/O size, 1 MiB
+in the dev server) once more. That is CPU per write, not growing with the
+stored data. Not measured; if it shows up in NFS7's numbers, the key can
+use offset, count, stable and a prefix of the data instead.
 
 The serving epoch is part of the key (755 review): a reply cached under one
 epoch is never resent to a retry under another, and a retry under a new
@@ -95,6 +119,22 @@ Red first (each failed before its change):
   that the mountstats WRITE count grows after the file write and fsync, and
   at the end that MKDIR, CREATE, LINK, SYMLINK, RENAME, REMOVE, RMDIR and
   SETATTR all grew (`test_namespace_refuses_a_non_nfs_mount`).
+- Review 1 of 655 (mutants that survived the first tests, now killed):
+  - `TestExclusiveCreateVerifierIsDurable` now requires Create, Setattr, a
+    FileDurability Sync of the new file, then the directory's Sync; red
+    first with the old code ("the verifier must be stored before the
+    commits", one Sync only).
+  - `TestExclusiveRetryCommitsBeforeOK` (M11): red first ("retried
+    EXCLUSIVE CREATE commits", only the directory Sync); a failed commit on
+    the retry path answers `NFS3ERR_IO`.
+  - `TestExclusiveCreateWithoutAttributesIsIO` (item 6): red first (it
+    answered `NFS3_OK`).
+  - `TestRenameSecondCommitFailure` (M3), `TestJukeboxRepliesAreNotCached`
+    (M4, the service returns `fsapi.Unavailable`, the client retransmits with
+    the same xid and the call runs again), `TestDuplicateKeySeparatesEachField`
+    (M5 and M12: address, uid, gid and groups each on their own) and the
+    `SETATTR-dir` subtest (M10, DirectoryDurability for a directory) passed
+    on the existing code; each fails with its mutant applied.
 - `TestExclusiveCreateVerifierIsDurable`: "EXCLUSIVE CREATE 10004"
   (NOTSUPP). Now: Create, Setattr, Sync in that order; the same verifier gets
   the same handle, also after a server restart; another verifier, a GUARDED
@@ -160,6 +200,14 @@ hanging. Other mutants: dropping the arguments from the cache key fails
   (5 min). A client that keeps a call half sent for 30 s is disconnected.
 - Duplicate cache and epochs: keyed by epoch, but the epoch is 0 until 755
   lands (section 1).
+- For 755 (review 1, item 4): `Close` finishes calls in flight and **sends
+  their replies** (`TestCloseFinishesInFlightReplyThenFIN`). A drain or
+  revocation built on `Close` would therefore send a successful reply to a
+  call admitted under the old epoch, against the cache domain rule ("no
+  successful reply under the old authority"). 755 must check its authority
+  when the reply is sent, not only at admission. The read-deadline wake-up
+  in `Close` can be reused for its drain; the 30 s per-record deadline does
+  not bound the time a call spends in the service.
 
 ## 4. NFS1-F1: result, clean shutdown and the G8 rule
 
@@ -261,26 +309,32 @@ Unread calls are not run; the client sends them again after it reconnects.
 Tests: `TestCloseFinishesInFlightReplyThenFIN` and
 `TestCloseEndsIdleConnectionWithFIN`.
 
-In F1's runs the connection was idle at the restart, so the old server
-already sent a plain FIN. This change is therefore **not expected to remove
-F1**. It removes lost replies and resets for clients that are busy during a
-restart. One round did not settle F1, so per the observer decision the hunt
-stops here.
+When this was written, we did not expect this change to remove F1. The
+one-variable runs of section 4.6 settle it: the clean shutdown **alone does
+not remove F1** (17 of 20 at 32a253fb). F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s:
+the main cause was the client's READDIR loop against NOTSUPP after the restart, which NFS2's READDIR removed. The clean shutdown removes the rest: 0 of 60 clean against 2 of 20 killed. An earlier note here (2026-12-17) credited the clean shutdown
+alone; it compared builds that differed in both changes (review 1, item 1).
 
-### 4.4 Gate G8 rule (observer decision, 2026-12-17)
+### 4.4 Gate G8 rule (observer decisions, 2026-12-17)
 
-After a server restart, gate G8 allows a **normal** umount to be retried
-for up to 15 s:
+With the local results of section 4.6 the rule is:
 
-- a forced or lazy unmount always fails the gate;
-- a wait over 15 s fails the gate;
-- every wait time is recorded.
+- **Clean stop** (SIGTERM, the server's clean shutdown): a normal umount
+  must work **at the first try**. A retry fails the gate.
+- **Killed server** (SIGKILL, no clean shutdown): if F1 appears there, a
+  normal umount may be retried for up to 15 s.
+- In both cases a forced or lazy unmount fails the gate, a wait over 15 s
+  fails it, and every wait time is recorded.
 
-`nfs3-f1-diag.sh` prints each wait with its G8 classification.
-`nfs1-gonogo.sh`'s remount step retries a plain umount for up to 15 s and
-prints the wait.
+`nfs3-f1-diag.sh` prints each umount with its G8 verdict for the stop mode
+(`HFS_NFS3_DIAG_STOP=clean|killed`; "G8: first try", "G8: FAIL, a clean stop
+must unmount at the first try", or within or over 15 s for a killed server).
+`nfs1-gonogo.sh` stops the server cleanly; its remount step still retries a
+plain umount for up to 15 s and prints the wait, so a wait above 0 there is
+a G8 failure under this rule.
 
-G8 relies on this rule only after two conditions hold:
+The 15 s allowance for the killed case is used only after two conditions
+hold:
 
 1. **Hard mount on Rocky.** The same behaviour is seen with a `hard` mount
    on Rocky's 5.14 kernel. This runs on rocky.lan, loopback, disposable,
@@ -290,6 +344,20 @@ G8 relies on this rule only after two conditions hold:
    The script checks this with a fresh mount after each successful umount.
 
 ### 4.5 Runs for the orchestrator
+
+Killed-server variant (observer, 2026-12-17): `HFS_NFS3_DIAG_STOP=killed`
+makes the restart send SIGKILL to the script's own disposable server only:
+by its PID, after checking that `/proc/PID/cmdline` names this run's volume,
+never by name. No clean shutdown runs. It works with the repeat mode and
+with the rocky.lan hard mode. Offline tests: the PID check refuses another
+process and the kill gives exit status 137 against a real `hfs-nfs1-dev`
+(`test_kill_server_kills_only_its_own_server`); the script contains no
+`pkill`, `killall` or process-group kill.
+
+```sh
+HFS_NFS3_DIAG_STOP=killed HFS_NFS3_DIAG_REPEAT=20 tools/lab/nfs3-f1-diag.sh
+HFS_NFS3_DIAG_STOP=killed HFS_NFS3_DIAG_MOUNT=hard HFS_NFS3_DIAG_REPEAT=10 tools/lab/nfs3-f1-diag.sh  # rocky.lan only
+```
 
 On Fedora: loopback, soft mount. Build first and pass `HFS_NFS1_BIN`. Sudo
 is used only for mount and umount.
@@ -332,3 +400,22 @@ Exit codes of a single pass:
 The earlier settings still work: `HFS_NFS3_DIAG_UMOUNT=internal`,
 `HFS_NFS3_DIAG_WAIT=N`, `HFS_NFS3_DIAG_KERNEL=1`, `HFS_NFS3_DIAG_KNFSD=1`,
 and `HFS_NFS1_REMOUNT_BEFORE_RESTART=1` for variant B.
+
+### 4.6 Local result: what removed F1 (orchestrator, 2026-12-17)
+
+Fedora 45, kernel 7.3.4, soft mount, loopback, no other VM running,
+`nfs3-f1-diag.sh` repeat mode. One variable at a time (review 1, item 1:
+the first comparison, 0feacfea against 55cb737f, mixed two changes):
+
+| Server | Clean shutdown | NFS2 READDIR | Stop | F1 | Umount waits |
+|---|---|---|---|---|---|
+| 0feacfea | no | no (NOTSUPP) | clean | 18 of 20 | 2.3-3.4 s |
+| 32a253fb | yes | no (NOTSUPP) | clean | 17 of 20 | 2.2-3.3 s |
+| 55cb737f and 5121fae4 | yes | yes | clean | **0 of 60** | 0.0-0.1 s (the first 40) |
+| 5121fae4 | yes | yes | killed (SIGKILL) | 2 of 20 | 3.2 and 3.3 s, 0 over 15 s |
+
+Conclusion: the main cause was the client's READDIR loop against NOTSUPP after the restart, which NFS2's READDIR removed. The clean shutdown removes the rest: 0 of 60 clean against 2 of 20 killed. So NFS1-F1 is not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s. No data was
+lost in any run (fresh mount and compare after each umount). Each run
+proved its I/O reached the server (mountstats counts). `nfs1-gonogo.sh`
+variant A now passes all steps. Not yet run: the rocky.lan `hard` mode
+(condition 1 of section 4.4).

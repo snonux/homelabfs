@@ -220,7 +220,7 @@ The class is fixed by control kind, and any other class fails:
 
 | Class | Control kinds |
 |---|---|
-| Control | `SessionManifest`, `SessionReady`, `Durable`, `Published` |
+| Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45) |
 | Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply` |
 
 Ordering:
@@ -238,8 +238,13 @@ The future Authorizer checks each control kind against the roles that
 - `Durable` goes from ORIGIN to MEMORY;
 - `Published` and the replies go from SEQUENCER;
 - `ReadRequest` goes from READER to SEQUENCER;
+- `FormationVote` (W1, z45) needs no READY and no declared role: PREPARED
+  goes only to the installed sequencer and COMMITTED only from it, on the
+  sending launch's negotiated session under the installed authority
+  ([Replication protocol](Replication-protocol.md#authenticated-formation-w1-z45));
 - until both READYs arrive on the current session, only `SessionManifest`,
-  `SessionReady` and historical-forwarding DATA are allowed. Every other
+  `SessionReady`, `FormationVote` and historical-forwarding DATA are
+  allowed. Every other
   stream message needs both READYs.
 
 A control body never authorizes historical forwarding: it is not a creator
