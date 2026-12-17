@@ -66,7 +66,31 @@ unavailable" (a node without the gate fails it), and an observation that
 would exceed the 16 KiB frame (roughly 40 closures) is refused rather than
 truncated. These are observations, not authority: no field opens a gate,
 and `normal_publication` in `status` stays `false`. No daemon command sets
-the hook yet (W1).
+the hook yet (W1 wires the node side only; see below).
+
+## Transition (W1)
+
+`admin.Config.Transition` is nil by default. Then `transition` is an
+unrecognized operation exactly as before: denied and audited, never
+answered (pinned by `TestDefaultAdminOperationSetUnchanged`, which also pins
+that, with no hook, `status` is the only Read-level operation and
+`test-fault` the only control, as on main). With the hook set
+(`normalnode.Node.AdminTransitions`, task `zz4`) it is a Read-level
+observation on the terms of `readiness`: authorized like `status`, not
+audited, no control fields, "transition unavailable" for a failing hook
+(a node without readiness gating fails it) and refused rather than
+truncated beyond one frame. The reply carries `transitions` with `enabled`
+and one `attempts` row per attempt the node attached
+(`Node.AttachTransition`): `closure` plus exactly the RC02 fields below
+(`state`, `wait_reason`, `transition`, `source_replica`, `bytes_remaining`,
+`operator_needed`), projected from RC09's `transition.Status`.
+
+Default taken (W1, Paul's standing rule: smallest scope, default path
+unchanged): the RC02 fields go into this separate opt-in operation, not
+into `VolumeStatus` as the RC02 text below planned. `status` is what the
+single-node daemon zq3 tests serves; adding fields there would change its
+reply. Observation only: an attached attempt's `SERVING` opens no gate and
+reports no readiness.
 
 ## Socket and authentication
 
@@ -217,10 +241,11 @@ is fabricated when that subsystem is absent.
 ## Transition status fields (RC02)
 
 Status: specification, task `ez4` (RC02), 2026-12-12. Decided under the
-owner's delegation; the owner may override. **Not emitted by admin 1.0.**
-RC09 builds these values in its `Status`; W1 adds them to `VolumeStatus` as
-additive fields when it wires the
-[transition controller](Takeover.md#crash-transition-controller-addendum-rc02).
+owner's delegation; the owner may override. **Not emitted by `status`.**
+RC09 builds these values in its `Status`; W1 (`zz4`, 2026-12-17) emits them
+through the opt-in `transition` operation ([above](#transition-w1)) instead
+of adding them to `VolumeStatus`, which keeps the default `status` reply
+unchanged.
 `state` keeps its `RECOVERING`/`SERVING`/`BLOCKED` vocabulary.
 
 | Field | JSON | Meaning |

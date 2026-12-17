@@ -1,9 +1,10 @@
 package transition
 
 // Status is the transition's admin projection (Administration.md,
-// "Transition status fields (RC02)"), shaped like admin.VolumeStatus but not
-// wired: W1 adds these fields to the admin output. They are observations,
-// not authority: nothing here opens a gate.
+// "Transition status fields (RC02)"). W1 serves it through the opt-in admin
+// "transition" operation (normalnode.AdminTransitions), not in
+// admin.VolumeStatus. They are observations, not authority: nothing here
+// opens a gate.
 type Status struct {
 	State          string            `json:"state"`
 	WaitReason     string            `json:"wait_reason"`

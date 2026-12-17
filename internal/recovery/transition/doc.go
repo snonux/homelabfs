@@ -30,8 +30,9 @@
 // MATERIALIZING and INSTALLING actions against participant interfaces
 // (MaterializeNodes, InstallNodes, Activator), and InstallLocal is the I3
 // participant side. This package wires no real participant, etcd or
-// broker, touches no serving path, and its Status is shaped like
-// admin.VolumeStatus but is not emitted (W1 wires it). The trigger fixes the
+// broker and touches no serving path. Its Status is emitted only through
+// the opt-in admin "transition" operation (W1: normalnode.AdminTransitions,
+// observation only). The trigger fixes the
 // step set (StepsFor): SEQUENCER and COLD run 26 steps, PARTNER runs the 23
 // steps of RC02b, including the PARTNER-only I6–I10 (codes 102–106); a
 // record of a step outside the attempt's set fails closed on load. I7 is the

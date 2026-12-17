@@ -1515,6 +1515,9 @@ standing rule (fail closed, smallest scope, feature deferred).
   every change. Re-installing the identical authority keeps the status.
   Limit: a report still in flight from a driver of the old authority can
   land after the forget, so the driver must stop before an install (W1).
+  **Closed by W1 (`zz4`):** statuses are now keyed to the authority hash and
+  `Replication.ReportReadiness` refuses any other hash under Install's lock
+  ([W1 wiring](#w1-wiring-first-slice)).
   Before the fix, the reviewer's scenario (A restarts, a new authority
   naming it is installed, C opens a READY session with the new A) left C
   SERVING and admitted with no new report; red first in
@@ -1540,7 +1543,9 @@ standing rule (fail closed, smallest scope, feature deferred).
   serves nothing. W1 (`zz4`) settles it first: the spec's initial formation
   if one exists, otherwise an explicit, recorded one-time initialisation
   with every configured member present and proven empty, never inferred
-  from missing or unreadable state.
+  from missing or unreadable state. **Settled by W1:** no spec defines
+  initial formation, so the second rule is implemented
+  ([First-start formation](#first-start-formation-w1)).
 
 7r3 acceptance in sim (`TestR22ReadinessAcceptance`, 6 seeds, roles rotated
 over the machines; `internal/normalnode`): three nodes on the R11 role
@@ -1623,6 +1628,149 @@ commit `7ef6a1f5affcf428a0b4d56c318da88e4155c93b`,
 `GOMEMLIMIT=3GiB go test -race -count=1 -timeout 30m ./internal/normalnode/
 ./internal/admin/`, 2026-12-17 08:32:36-08:32:56Z, cloud container `vm`
 (4 CPUs): **all pass** (`normalnode` 18.0 s, `admin` 3.2 s).
+
+### W1 wiring (first slice)
+
+Status: task `zz4`, 2026-12-17, off by default. Paul allowed W1 to start
+before zq3 completes ([Direction](../Direction.md) item 3) on the R20-R22
+terms: everything new is off by default, no lab use, T5/d45 keep priority,
+and the pinned zq3 and d45 candidates do not pick it up. Because W1 reaches
+the node and admin code, it carries an explicit default-path proof (below)
+for its own reviewer. Decisions are the defaults under Paul's standing rule
+(fail closed, smallest scope, feature deferred). Untouched by this slice:
+`internal/fsservice`, `internal/daemoncli`, `cmd/`, `internal/viewcontrol`,
+`internal/controlledruntime`, `internal/guestbridge`, `internal/recovery`
+and `internal/replication` (the plan needs none of the guarded three).
+
+#### First-start formation (W1)
+
+No spec defines the initial formation of a volume, so the narrowest rule
+is implemented (`internal/normalnode/formation.go`): a closure reaches
+SERVING on its first start only through an explicit, recorded one-time
+initialisation with every configured member present and proven empty.
+It needs readiness gating; without it every step refuses with
+readiness-off and writes nothing.
+
+- **Members** are the installed authority's `Admitted` set; A's and B's
+  members must be the authority's launches.
+- **Proven empty** (`FormationAttest`, writes nothing): the control root
+  has no `formation-v1` entry at all (a leftover temporary file refuses
+  too) and `incarnations/` lists exactly the current incarnation, so this
+  lifetime is the node's first. Missing or unreadable evidence refuses;
+  only this positive proof admits.
+- **Two phases, carried by the operator.** `NewFormationManifest` takes one
+  attestation per member under a fresh formation UUID. `FormationPrepare`
+  re-proves emptiness, records `formation-v1/<cluster>/prepared.json` once
+  (exclusive link of a synced 0600 file, directory synced) and returns a
+  receipt (formation, launch, manifest SHA-256). `FormationCommit` needs
+  this lifetime's prepared manifest and one receipt of it from every member
+  by its manifest launch, records `committed.json` once and only then
+  reports the closure SERVING through `Replication.ReportReadiness` under
+  the installed authority's hash. No protocol message is added.
+- **Why it holds.** A member that lost its disk attests locally, but the
+  others hold records and refuse to attest or prepare, so no complete
+  manifest or receipt set exists, and the old commit names its lost launch.
+  A partly prepared group has no complete receipt set, so nobody commits.
+  A second initialisation is refused by the records at every step. A
+  restart is never a first start: the manifest names the launches at
+  formation, so a later lifetime's readiness comes from the restart driver
+  (R17) as before.
+- **Not done.** No daemon command or admin control exposes the steps (the
+  operator transport is future work), and a group stuck half-formed (a
+  member restarted between attesting and committing) stays fail closed
+  until an operator recovery is specified.
+
+Tests (`internal/normalnode/formation_test.go`, three real nodes on their
+own control directories): `TestFormationFreshStartReachesServing`,
+`TestFormationLostMemberDoesNotReachServing` (fresh empty disk; old commit,
+forged manifest and old receipts refused; a restart on A's formed disk
+cannot attest), `TestFormationPartlyInitialisedGroupDoesNotReachServing`
+(two of three prepared; C restarted between attest and prepare),
+`TestFormationSecondInitialisationRefused`,
+`TestFormationOffWithoutReadiness` and `TestFormationManifestChecks`.
+Mutants killed: `complete()` always admitting, `empty()` always admitting.
+
+#### R22's stale-status window (closed)
+
+`ReadinessGate` entries now carry the authority hash they were reported
+under, and `ServingReady(closure, hash)` admits only under the installed
+hash. `Replication.ReportReadiness(hash, status)` records a status only for
+the installed closure and hash and runs under the lock `Install` holds, so
+a report from the old authority's driver either lands before the install
+(which forgets it) or is refused with `ErrStaleAuthority`. `RunRecovery`
+takes the reporter and the hash, so an old driver stops at its next step.
+Red first: `TestLateOldAuthorityReportCannotRestoreServing` failed on main
+with "a late report of the old authority restored SERVING: Ready() =
+<nil>"; `TestReportReadinessRefusesAndStopsOldDriver` covers no gate, no
+authority, another closure, and an install in the middle of a run.
+
+#### Promise floor and transition status
+
+- **Promise store** (`ReplicationConfig.Promises`, nil by default, needs
+  `Enabled`): Start opens the RC07 store in the control root and binds it
+  as the Authorizer's promise floor before any install. Every install
+  (Start and `InstallAuthority`) first completes each volume's startup
+  floor from the configured `GrantReader`; until every volume is
+  `StartupReady` nothing is installed (Start stays unready,
+  `InstallAuthority` returns `ErrPromiseStartup`), and the Authorizer
+  refuses any authority the floor closes. A nil `GrantReader` is
+  unreachable coordination. `Node.Promises` exposes the store for
+  transition participants. The node's own stream evidence is passed as
+  none (no verified close report carries a promise on the serve path yet).
+- **Transition status** (RC09): `Node.AttachTransition` (needs readiness
+  gating) adds a running attempt; `Node.AdminTransitions` is the
+  `admin.Config.Transition` hook, nil by default, which serves the opt-in
+  `transition` operation ([Administration](Administration.md#transition-w1)).
+  Observation only: an attempt's SERVING opens no gate.
+
+#### Default-path proof
+
+With every W1 option off there is no new state, file, goroutine or admin
+behaviour, and the single-node path zq3 tests is not changed:
+
+- `TestW1DefaultPathUnchanged` (`internal/normalnode`): for replication off
+  (the zq3 path) and for the R11 wiring with every W1 option nil, a started
+  node holds exactly one more goroutine than before Start and none after
+  Close, its control directory is exactly `cluster.json`, `incarnations`,
+  `incarnations/<incarnation>.json` and `node.json`, and no readiness,
+  formation, promise or transition state is built. The same test body
+  measured identically on main `9b43644` (2 → 3 → 2 goroutines, the same
+  listing).
+- `TestDefaultAdminOperationSetUnchanged` (`internal/admin`): with no hook,
+  `status` is the only Read-level operation and `test-fault` the only
+  control; `replication-lag`, `readiness`, `transition`, `formation` and
+  unknown names are denied and audited, and a `status` reply has no
+  `transition` key.
+- `TestFormationOffWithoutReadiness` and `TestNoPromiseFloorByDefault`: the
+  formation steps and the promise store write nothing without their
+  options.
+- The single-node daemon (`serve`, `mount`) never calls `normalnode.Start`,
+  and no file under `internal/fsservice`, `internal/daemoncli` or `cmd/`
+  changed.
+
+#### Not done (remaining W1 work)
+
+- **Daemon configuration.** No `daemoncli` key sets `Readiness`,
+  `Promises` or the admin hooks: `replication-serve` runs no admin socket
+  and has no coordination client, so there is nothing yet to read the
+  observations or supply grants. Next slice: opt-in keys plus an admin
+  socket on the serve path.
+- **Transition controller driving readiness.** The controller is observed
+  only. Its install (`transition.InstallLocal`) is not routed through
+  `Replication.Install`, and no real participants (closers, surveyors,
+  materializers, etcd reservation, fence broker) exist in the daemon, so a
+  finished attempt reports no readiness (fail closed).
+- **Restart driver in the daemon.** `RunRecovery` is still driven only by
+  tests; no daemon path runs a `recovery.Machine`.
+- **R07/RC15 deferrals** stay deferred, with the reasons recorded at
+  [Simulation R07](Simulation.md#returning-former-owner-scenario-r07-rc15)
+  and [Takeover RC15](Takeover.md#rc15-returning-owner-implementation-decisions):
+  catch-up from the successor authority needs successor writes after
+  activation (the serve path refuses every REQUEST, G-09) and a routed
+  transition install; the launch-exact "held by its own old launch" check
+  needs `internal/recovery/rejoin` wired into a running node, and on the
+  serve path an installed authority is never replaced.
+- **Formation transport** and recovery of a half-formed group (above).
 
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and

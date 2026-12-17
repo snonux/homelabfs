@@ -170,7 +170,8 @@ func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 }
 
 // read answers a Read-level operation: status, or replication lag (R21),
-// readiness (R22) or transition (W1) when its hook is configured. Reads are never audited.
+// readiness (R22) or transition (W1) when its hook is configured. Reads are
+// never audited.
 func (s *Server) read(ctx context.Context, r Request, authorized bool) Response {
 	response := Response{Version: protocolVersion}
 	if !authorized {

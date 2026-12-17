@@ -6,7 +6,10 @@
 // Replication.Enabled is set builds the authorizer, loads the installed
 // authority and gates serving behind session READY. The async delivery
 // daemon (R21) runs only when Replication.Delivery is also set, and
-// readiness gating (R22) only when Replication.Readiness is set.
+// readiness gating (R22) only when Replication.Readiness is set. W1's
+// first-start formation and transition observation need Readiness too, and
+// the promise floor needs Replication.Promises; nil, the default, builds
+// none of it.
 package normalnode
 
 import (
