@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"hash/crc32"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -62,17 +63,15 @@ func TestGoldenManifest(t *testing.T) {
 }
 
 // specTableRow matches one row of the pinned vector table in
-// Emergency-format.md (l.1226-1250): | `name` | bytes | `sha256` |.
+// Emergency-format.md (l.1226-1250 of the old single file, now in part 3):
+// | `name` | bytes | `sha256` |.
 var specTableRow = regexp.MustCompile("(?m)^\\| `([a-z0-9_]+)` \\| ([0-9]+) \\| `([0-9a-f]{64})` \\|$")
 
 // TestGoldenSpecTable checks every generator fixture against the spec's own
 // pinned table, independent of manifest.json, so editing a fixture and the
 // manifest together cannot pass.
 func TestGoldenSpecTable(t *testing.T) {
-	spec, err := os.ReadFile("../../../docs/spec/Emergency-format.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	spec := emergencyFormatSpec(t)
 	// Only the 2.0 text: the EM01 addendum below it pins the 2.1 table,
 	// checked by TestGolden21SpecTable.
 	text, _, _ := strings.Cut(string(spec), "\n## Normal3 composition")
@@ -88,6 +87,31 @@ func TestGoldenSpecTable(t *testing.T) {
 			t.Errorf("%s: fixture differs from the spec table", row[1])
 		}
 	}
+}
+
+// emergencyFormatSpec returns the text of docs/spec/Emergency-format.md: since
+// task v55 it is an index plus parts, so this reads the index and then every
+// part in order, which keeps the old single file's sections in their order.
+func emergencyFormatSpec(t *testing.T) []byte {
+	t.Helper()
+	const index = "../../../docs/spec/Emergency-format.md"
+	spec, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, err := filepath.Glob("../../../docs/spec/Emergency-format/*.md")
+	if err != nil || len(parts) == 0 {
+		t.Fatalf("Emergency-format parts not found (%v)", err)
+	}
+	for _, p := range parts { // Glob returns sorted names: 01-..., 02-...
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec = append(spec, '\n')
+		spec = append(spec, b...)
+	}
+	return spec
 }
 
 func TestCRC32CCheckValue(t *testing.T) {

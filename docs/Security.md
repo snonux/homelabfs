@@ -1,13 +1,23 @@
 # HomelabFS security and encryption
 
+> **What:** The security design: trust boundaries, WireGuard, authorization,
+> etcd, guest isolation, encryption and the SEC tests. **When:** Before
+> changing a trust boundary, credential or security test. **Sections:** Trust
+> boundaries; Replication over WireGuard; Membership and volume authorization;
+> Administration and etcd; Filesystem and guest isolation; Encryption at rest
+> and recovery keys; Security integration tests. This summary is not
+> normative; the text below decides.
+
 [Architecture overview](Architecture.md)
 
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
 > zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
-> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
-> NFS path is implemented or tested yet.
+> *Historical (9p)* describes the frozen path and stays as record. The NFS front end's
+> first slices (NFS1, NFS2) are in `internal/nfsfront`, off by default and
+> tested off the lab on a loopback kernel client; nothing on the NFS path has
+> run on the lab.
 
 Recommended f3s baseline: reuse the existing direct WireGuard mesh for host-to-host replication, keep persistent application connections over it, and enforce explicit HomelabFS membership and per-volume authorization. This is a proposed security design; network rules, credentials, and encryption settings have not been deployed or audited live.
 
@@ -89,7 +99,7 @@ Plan certificate/key rotation and expiry monitoring before deployment. Expired c
 
 ### NFS guest path (2026-12-17)
 
-From the [NFS plan](NFS-guest-path.md); nothing here is implemented or tested:
+From the [NFS plan](NFS-guest-path.md); mostly not implemented. AUTH_SYS parsing (up to 16 groups) is in `internal/nfsfront`, tested off the lab:
 
 - The guest mounts NFSv3 over TCP from the HomelabFS daemon on its own host,
   over a private host-only network with no physical uplink and no encryption.

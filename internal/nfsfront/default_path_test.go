@@ -2,6 +2,7 @@ package nfsfront
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
@@ -123,7 +124,9 @@ func TestServeAfterCloseReturnsNil(t *testing.T) {
 	if err := s.Serve(l); err != nil {
 		t.Fatal("Serve after Close:", err)
 	}
-	if _, err := l.Accept(); err == nil {
-		t.Fatal("listener left open")
+	// A deadline turns a listener left open into a failure, not a hang.
+	_ = l.(*net.TCPListener).SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := l.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("listener left open:", err)
 	}
 }

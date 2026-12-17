@@ -1,5 +1,13 @@
 # Observability: metrics, readiness and alerts
 
+> **What:** Metrics, readiness and alerts (SN12/SN13): exposition, naming,
+> frontiers, lag and alert rules. **When:** Before adding a metric, readiness
+> rule or alert. **Sections:** Principles; Exposition and listener (Gap 10,
+> decision); Naming, units and labels; Scrape health; Liveness and readiness;
+> The five frontiers and origin durable sources; Retention, replica lag and
+> capacity; Original request counts and D10 placement counters; and 4 more.
+> This summary is not normative; the text below decides.
+
 Status: specification, task `515` (SN12 of the layer-3 split, parent `qr3`),
 2026-12-13. Every decision below is decided 2026-12-13 under the owner's
 delegation; the owner may override. **SN13 (task k15) implemented** the pure

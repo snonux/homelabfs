@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""Split a long live doc into an index plus parts, and verify the split.
+
+Task v55 (2026-12-17), stage 2 of progressive disclosure. A doc listed in
+SPLITS keeps its title and the text before its first `## ` heading (the
+"kept text"); everything after moves unchanged into parts under a folder
+named after it. The only edit to moved text is rebasing link targets: a
+relative path is rewritten for the parts folder, and a bare #anchor whose
+heading moved to another part points at that part. The doc itself becomes
+the index: a summary block, the kept text, a parts table with the old line
+ranges, and a section map that keeps every old #anchor of the doc working
+(an <a id> per moved heading, linking to its new place).
+
+  python3 tools/docs/split_doc.py split DOC    # write the index and parts
+  python3 tools/docs/split_doc.py verify DOC.. # check the split (default: all)
+
+verify needs the source commit (SPLITS[doc]["rev"]) in the local history,
+so it is run by hand, not in CI. It checks: the title and kept text are
+byte-identical to the source; every moved line lands exactly once, in
+order, byte-identical after link targets are masked, and exactly the
+forward transform of the source; every part is under 600 lines and starts
+with a summary block; every old anchor of the doc (headings and explicit
+<a id>) still resolves in the index; every link in the index and parts and
+in every tracked Markdown file that links to the doc resolves; every
+citation DOC.md#anchor in any other tracked text file resolves.
+"""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import check_links as cl
+import doc_index
+
+ROOT = doc_index.ROOT
+MAX_PART_LINES = 600
+BASE = "ef4ac25b7e736f8feae802b6361bb5cfe4447ebf"  # origin/main after stage 1 (t55/y55)
+KEPT_BEGIN = "<!-- kept text below, unchanged (task v55) -->\n"
+KEPT_END = "<!-- end of kept text -->\n"
+MOVED = "<!-- moved text below, unchanged except rebased links (task v55) -->\n"
+NOT_NORMATIVE = "This summary is not normative; the text below decides."
+
+# doc: rev (source commit), dir (parts folder), what/when (index summary),
+# parts: (file, title, first line, last line, when-to-read), 1-based
+# inclusive line ranges of the source; together they cover every line from
+# the first `## ` heading to the end.
+SPLITS = {
+    "docs/spec/Emergency-format.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Emergency-format",
+        "what": "the emergency-capable on-disk format 2.0 and its normal3 composition 2.1 "
+                "(safety spec): objects, references, journal frames, golden vectors and the "
+                "EM decision addenda.",
+        "when": "before touching internal/journal/emergency, its fixtures or the emergency "
+                "codecs; load only the part that holds the object or decision you need.",
+        "parts": [
+            ("01-objects-references-journal.md", "Primitives, references, journal 2.0 and bindings",
+             12, 325, "for primitives, tagged references, authority, journal 2.0 derivation and "
+                      "the exact comparison of retained bindings."),
+            ("02-control-loss-checkpoint-objects.md", "Control, loss identity and checkpoint objects",
+             326, 808, "for the singleton control, plan, approval and admission objects, loss "
+                       "identities and routing, and the checkpoint to migration objects."),
+            ("03-gates-and-golden-vectors.md", "Reader gates, golden vectors and EM02",
+             809, 1337, "for reader, transport and boot gates, the pinned 2.0 golden vector table "
+                        "(read by golden_test.go) and the EM02 primitive decisions."),
+            ("04-format-2-1-decisions.md", "Format 2.1: normal3 composition, D1-D11",
+             1338, 1867, "for the EM01 addendum: version 2.1 and its decisions D1 to D11."),
+            ("05-format-2-1-vectors.md", "Format 2.1: transport, golden vectors, open questions",
+             1868, 2114, "for 2.1 transport and objects, the pinned 2.1 vector table (read by "
+                         "golden21_test.go) and the open questions."),
+            ("06-em-decisions.md", "EM03 to EM17 implementation decisions",
+             2115, 2541, "for the EM03, EM04, EM06, EM05, EM11 and EM17 decision records."),
+        ],
+    },
+    "docs/spec/Backup-policy.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Backup-policy",
+        "what": "the disposable canary backup and restore policy: recovery unit, manifests, "
+                "keys, retention, restore authority and the SN08 barrier, hold and release "
+                "protocol with its SN09/SN10 implementation decisions.",
+        "when": "before touching internal/snapshot, a backup or restore step or the snapshot "
+                "barrier; load only the part you need.",
+        "parts": [
+            ("01-policy.md", "Recovery unit, manifests, keys, retention and restore authority",
+             9, 322, "for the policy itself: what a recovery unit is, manifest trust, test "
+                     "keys, retention and holds, and who may restore where."),
+            ("02-restore-plan-and-barrier.md", "Restore plan and the SN08 barrier protocol",
+             323, 734, "for the isolated restore plan and oracle, and the SN08 barrier: "
+                       "allowlist, admin operations, records kinds 24-26, the inventory "
+                       "manifest and the bounded defaults."),
+            ("03-stale-clients-restore-sn09-sn10.md", "Stale clients, restore routes, SN09 and SN10",
+             735, 1088, "for stale clients after a coordination restore, restore routes, "
+                        "rollback through RESTORE_BASELINE and the SN09/SN10 decisions."),
+        ],
+    },
+    "docs/spec/Journal-format.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Journal-format",
+        "what": "the version 1.0 journal record and segment format (v1 fixed-owner history): "
+                "bytes, frames, schemas, record kinds, segments, recovery and byte vectors.",
+        "when": "before touching internal/journal/record or segment or their golden bytes; "
+                "the all-origin successor is Normal-format.md.",
+        "parts": [
+            ("01-bytes-frames-schemas.md", "Bytes, frames, shared schemas and redo",
+             35, 395, "for byte conventions, the frame header and checksum, shared schemas "
+                      "and exact redo and mutations."),
+            ("02-record-kinds-and-segments.md", "Record kinds, segments and recovery",
+             396, 623, "for the record kinds, two-phase decisions, acceptance evidence, "
+                       "checkpoints, segment rotation and torn-tail recovery."),
+            ("03-byte-vectors.md", "Reproducible byte vectors and verification",
+             624, 927, "for the literal byte vectors and how they are verified."),
+        ],
+    },
+    "docs/spec/Emergency.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Emergency",
+        "what": "the emergency activation, admission and exit protocol (unimplemented design "
+                "contract): scope, operator interface, durable control, activation, local-only "
+                "commit, peer admission, exit and retention.",
+        "when": "before touching internal/emergency or the emergency admin interface; the "
+                "byte format is Emergency-format.md.",
+        "parts": [
+            ("01-scope-interface-control.md", "Composition, scope, operator interface and control",
+             21, 306, "for the all-origin composition, scope and irreversible outcomes, the "
+                      "operator interface and the durable control record."),
+            ("02-activation-commit-admission.md", "Activation, local-only commit and peer admission",
+             307, 611, "for the activation sequence and fencing evidence, local-only commit "
+                       "and visibility, and recovery-only admission of one peer."),
+            ("03-exit-retention-gates.md", "Exit, retention, gates and validation",
+             612, 919, "for the final barrier and explicit exit, retention and stop-writes, "
+                       "format and implementation gates, and planned validation."),
+        ],
+    },
+    "docs/spec/Checkpoints.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Checkpoints",
+        "what": "checkpoints, bootstrap and all-origin reclamation: the ordered closure "
+                "checkpoint, publication, retention, the RC05 addendum (release, anchors, "
+                "resync, layout) and the scoped v1 local implementation.",
+        "when": "before touching internal/checkpoint, internal/retention, resync or source "
+                "release; load only the part you need.",
+        "parts": [
+            ("01-closure-checkpoint-and-release.md", "Closure checkpoint, publication, retention, RC05 E1-E2",
+             7, 354, "for the ordered closure checkpoint, publication and bootstrap, retention "
+                     "and source release, and RC05 E1-E2 (release union, source release "
+                     "record and stream anchor)."),
+            ("02-rc05-policy-grants-resync-layout.md", "RC05 E3-E6: replica policy, grants, resync, layout",
+             355, 745, "for the replica policy record, retention grant categories, resync "
+                       "staging and the closure checkpoint field layout."),
+            ("03-step-lists-and-v1-local.md", "D04/D05 step lists and the scoped v1 implementation",
+             746, 1001, "for the D04 and D05 simulation step lists and the v1 local "
+                        "checkpoint implementation (cut, authority, crash recovery, tests)."),
+        ],
+    },
+    "docs/spec/Transactions.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Transactions",
+        "what": "the cross-volume transaction contract (unimplemented): placement, the "
+                "application API, identity, ordering, transitions, recovery, durability, and "
+                "the SN20 byte schemas and SN23 phase machine.",
+        "when": "before touching internal/transactions, internal/origintxn or "
+                "txconformance; load only the part you need.",
+        "parts": [
+            ("01-placement-api-identity-ordering.md", "Placement, API, identity and ordering",
+             27, 370, "for placement, the application interface, object identity and hard "
+                      "links, and ordering, records and protection."),
+            ("02-transitions-recovery-durability.md", "Transitions, recovery, durability and failures",
+             371, 625, "for state transitions and visibility, decision recovery and fencing, "
+                       "durability and snapshots, and failure cases."),
+            ("03-sn20-schemas-sn23-phases.md", "SN20 byte schemas and the SN23 phase machine",
+             626, 961, "for the byte schemas and phase rules (SN20) and the phase machine "
+                       "(SN23)."),
+        ],
+    },
+    "docs/spec/Preferred-owner.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Preferred-owner",
+        "what": "periodic preferred ownership and cooperative handoff: measurement, decision "
+                "rule, the resumable transition, and the SN14 placement wire addendum.",
+        "when": "before touching internal/placement or the handoff path.",
+        "parts": [
+            ("01-measurement-decision-handoff.md", "Measurement, decision rule and handoff",
+             26, 220, "for request measurement, the decision rule and limits, the resumable "
+                      "cooperative transition and the verification boundary."),
+            ("02-sn14-placement-wire.md", "SN14: placement wire, numbers and D9/D10",
+             221, 680, "for the pinned numbers, wire encodings and D9/D10 (SN14 and later "
+                       "addenda)."),
+        ],
+    },
+    "spec/tla/README.md": {
+        "rev": BASE,
+        "dir": "spec/tla/models",
+        "what": "the TLA+ models: what each checks, its bounds, fairness and recorded "
+                "verification, from the fixed-owner model to the all-origin commitment "
+                "model (dz3).",
+        "when": "before running, citing or changing a model; load only that model's part.",
+        "parts": [
+            ("01-fixed-owner.md", "Fixed-owner replication model",
+             39, 245, "for the fixed-owner model: recorded verification, checked contracts, "
+                      "bounds and negative schedules."),
+            ("02-ownership-transfer-and-takeover.md", "Ownership transfer and takeover during transactions",
+             246, 634, "for the bounded ownership transfer model and takeover during "
+                       "transaction recovery."),
+            ("03-cross-volume-transactions.md", "Cross-volume transactions model",
+             635, 924, "for the bounded cross-volume transaction model."),
+            ("04-emergency.md", "Emergency activation and exit (nx3), EM10 and EM19",
+             925, 1305, "for the emergency model, its all-origin entry and exit (EM10) and "
+                        "the fourth-node placement transition (EM19)."),
+            ("05-coordination-checkpoints-handles.md", "Coordination, checkpoints (qx3) and handles (px3)",
+             1306, 1753, "for the coordination allocation, immutable checkpoint and handle "
+                         "lifetime models."),
+            ("06-transport-and-all-origin.md", "Transport incarnation and all-origin commitment (dz3)",
+             1754, 2182, "for the transport endpoint incarnation model and the all-origin "
+                         "commitment model with its RC06 extension."),
+        ],
+    },
+}
+
+
+def source_lines(doc, rev):
+    text = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{doc}"],
+                          check=True, capture_output=True, text=True).stdout
+    return text.splitlines(keepends=True)
+
+
+def first_h2(lines):
+    for n, _, _, _ in [h for h in cl.headings(lines) if h[1] == 2][:1]:
+        return n
+    raise ValueError("no ## heading")
+
+
+def title_of(lines):
+    return lines[0][2:].strip()
+
+
+def section_names(lines, limit=10):
+    """Plain names of the ## headings in lines (### when there is at most one
+    ##), at most limit of them."""
+    hs = cl.headings(lines)
+    level = 2 if sum(1 for h in hs if h[1] == 2) > 1 else 3
+    names = [cl.heading_text(h[2]).strip() for h in hs if h[1] == level]
+    if not names:
+        names = [cl.heading_text(h[2]).strip() for h in hs if h[1] == 2]
+    if len(names) > limit:
+        names = names[:limit] + [f"and {len(names) - limit} more"]
+    return "; ".join(names)
+
+
+def wrap(text, prefix="> ", width=78):
+    """Fill text into lines of at most width; link texts are never broken."""
+    text = re.sub(r"\[[^\]]*\]\([^)]*\)", lambda m: m.group(0).replace(" ", "\0"), text)
+    out, cur = [], prefix
+    for word in (w.replace("\0", " ") for w in text.split()):
+        if len(cur) + len(word) + (cur != prefix) > width and cur != prefix:
+            out.append(cur.rstrip() + "\n")
+            cur = prefix
+        cur += ("" if cur == prefix else " ") + word
+    out.append(cur.rstrip() + "\n")
+    return out
+
+
+def part_header(cfg, doc_title, i, n, first, last, moved):
+    name, title, _, _, when = cfg["parts"][i]
+    parent = os.path.relpath(cfg["doc"], cfg["dir"])
+    head = [f"# {doc_title}, part {i + 1} of {n}: {title}\n", "\n"]
+    head += wrap(f"**What:** part {i + 1} of {n} of [{doc_title}]({parent}), lines {first}-{last} "
+                 f"of the old single file, moved unchanged except rebased links (task v55). "
+                 f"**When:** {when} **Sections:** {section_names(moved, limit=6)}. {NOT_NORMATIVE}")
+    return head + ["\n", MOVED]
+
+
+def plan(doc):
+    """Compute everything the split writes: {path: text} plus the anchor map."""
+    cfg = dict(SPLITS[doc], doc=doc)
+    src = source_lines(doc, cfg["rev"])
+    keep = first_h2(src) - 1
+    parts = cfg["parts"]
+    if parts[0][2] != keep + 1 or parts[-1][3] != len(src):
+        raise ValueError(f"{doc}: parts must cover lines {keep + 1}-{len(src)}")
+    for a, b in zip(parts, parts[1:]):
+        if b[2] != a[3] + 1:
+            raise ValueError(f"{doc}: gap or overlap between {a[0]} and {b[0]}")
+    doc_title = title_of(src)
+    n = len(parts)
+    old = cl.headings(src)
+    taken = {a for ln, _, _, a in old if ln > keep} & {"parts", "section-map"}
+    if taken:
+        raise ValueError(f"{doc}: old anchors {taken} collide with the index headings")
+    # old anchor -> (part index, new anchor); headings by source line.
+    where, headers = {}, []
+    for i, (name, _, first, last, _) in enumerate(parts):
+        moved = src[first - 1:last]
+        head = part_header(cfg, doc_title, i, n, first, last, moved)
+        headers.append(head)
+        new = {ln - len(head) + first - 1: a for ln, _, _, a in cl.headings(head + moved)
+               if ln > len(head)}
+        for ln, _, _, a in old:
+            if first <= ln <= last:
+                where[a] = (i, new[ln])
+        for line in moved:
+            for a in cl.EXPLICIT.findall(line):
+                where[a] = (i, a)
+    files = {}
+    from_dir = os.path.dirname(doc)
+    for i, (name, _, first, last, _) in enumerate(parts):
+        body = [rebase_line(l, from_dir, cfg["dir"], where, i, parts)
+                for l in fence_aware(src[first - 1:last])]
+        files[f"{cfg['dir']}/{name}"] = "".join(headers[i] + body)
+    files[doc] = "".join(index_text(cfg, src, keep, old, where))
+    return cfg, src, keep, files, where
+
+
+def fence_aware(lines):
+    """Yield (line, in_fence) so rebasing skips fenced code."""
+    fence = None
+    for line in lines:
+        m = cl.FENCE.match(line)
+        if m:
+            if fence is None:
+                fence = m.group(1)
+            elif m.group(1) == fence:
+                fence = None
+            yield line, True
+            continue
+        yield line, fence is not None
+
+
+def rebase_target(target, from_dir, to_dir, where, i, parts):
+    if cl.SCHEME.match(target) or target.startswith("/"):
+        return target
+    path, sep, anchor = target.partition("#")
+    if not path:
+        if anchor not in where:
+            return target
+        j, new = where[anchor]
+        return "#" + new if j == i else f"{parts[j][0]}#{new}"
+    new = os.path.relpath(os.path.normpath(os.path.join(from_dir, path)), to_dir)
+    if path.endswith("/") and not new.endswith("/"):
+        new += "/"
+    return new + sep + anchor
+
+
+def rebase_line(item, from_dir, to_dir, where, i, parts):
+    line, in_fence = item
+    if in_fence:
+        return line
+    out, pos = [], 0
+    for m in cl.CODE_SPAN.finditer(line):
+        out.append(rebase_text(line[pos:m.start()], from_dir, to_dir, where, i, parts))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(rebase_text(line[pos:], from_dir, to_dir, where, i, parts))
+    return "".join(out)
+
+
+def rebase_text(text, from_dir, to_dir, where, i, parts):
+    def fix(m):
+        target = m.group(1)
+        new = rebase_target(target, from_dir, to_dir, where, i, parts)
+        return m.group(0).replace("](" + target, "](" + new, 1)
+    return cl.LINK.sub(fix, text)
+
+
+def index_text(cfg, src, keep, old, where):
+    doc, rel = cfg["doc"], os.path.basename(cfg["dir"])
+    parts = cfg["parts"]
+    out = [src[0], "\n"]
+    out += wrap(f"**What:** {cfg['what']} **When:** {cfg['when']} **Parts:** {len(parts)}, in the "
+                f"table below; every old section link lands in the section map at the end. "
+                f"{NOT_NORMATIVE}")
+    out += ["\n", KEPT_BEGIN] + src[1:keep] + [KEPT_END, "\n", "## Parts\n", "\n"]
+    out += wrap(f"Split on 2026-12-17 (task v55) from this file at commit `{cfg['rev'][:8]}`. The "
+                f"parts hold the rest of the old text unchanged except rebased links; "
+                f"`python3 tools/docs/split_doc.py verify {doc}` proves it. Line numbers cited "
+                f"elsewhere refer to the old single file: find them in the last column.", prefix="")
+    out += ["\n", "| Part | Sections | Old lines |\n", "|---|---|---|\n"]
+    for i, (name, title, first, last, _) in enumerate(parts):
+        names = section_names(src[first - 1:last], limit=99)
+        out.append(f"| [{i + 1}. {title}]({rel}/{name}) | {names} | {first}-{last} |\n")
+    out += ["\n", "## Section map\n", "\n"]
+    out += wrap("Every heading of the old single file under its old anchor, so links to "
+                "`#anchor` of this file keep working; follow the link to the part.", prefix="")
+    out.append("\n")
+    kept_anchors = {a for ln, _, _, a in old if ln <= keep}
+    explicit = [a for line in src[keep:] for a in cl.EXPLICIT.findall(line)]
+    for ln, level, raw, a in old:
+        if ln <= keep:
+            continue
+        i, new = where[a]
+        indent = "  " * max(0, level - 2)
+        name = cl.heading_text(raw).strip().replace("[", "(").replace("]", ")")
+        out.append(f"{indent}- <a id=\"{a}\"></a>[{name}]({rel}/{parts[i][0]}#{new})\n")
+    for a in explicit:
+        if a in kept_anchors:
+            continue
+        i, new = where[a]
+        out.append(f"- <a id=\"{a}\"></a>[explicit anchor `{a}`]({rel}/{parts[i][0]}#{new})\n")
+    return out
+
+
+def split(doc):
+    _, _, _, files, _ = plan(doc)
+    for path, text in files.items():
+        p = ROOT / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        print(f"wrote {path}: {text.count(chr(10))} lines")
+
+
+def mask(line):
+    return cl.LINK.sub("]()", line)
+
+
+def body_after(text, marker):
+    head, sep, body = text.partition(marker)
+    return body if sep else None
+
+
+def cite_token(doc):
+    """The text that names doc in a citation: its file name, or parent/name
+    for a generic name such as README.md."""
+    name = os.path.basename(doc)
+    if name.upper().startswith(("README", "INDEX")):
+        return f"{os.path.basename(os.path.dirname(doc))}/{name}"
+    return name
+
+
+def citing_files(doc):
+    """(Markdown files with a link that resolves to doc, every tracked file
+    whose text names doc by cite_token); vendor/ and evidence/ excluded."""
+    out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "-I", "-F", os.path.basename(doc),
+                          "--", ".", ":!vendor", ":!evidence"], capture_output=True, text=True).stdout
+    target = (ROOT / doc).resolve()
+    linking, naming = [], []
+    for f in (x for x in out.split() if x):
+        text = (ROOT / f).read_text(errors="replace")
+        if cite_token(doc) in text:
+            naming.append(f)
+        if f.endswith(".md"):
+            base = (ROOT / f).parent
+            if any((base / t.partition("#")[0]).resolve() == target
+                   for _, t in cl.links(text.splitlines())
+                   if t.partition("#")[0] and not cl.SCHEME.match(t) and not t.startswith("/")):
+                linking.append(f)
+    return linking, naming
+
+
+def verify(doc):
+    found = []
+    cfg, src, keep, files, where = plan(doc)
+    rel_dir = cfg["dir"]
+    index = (ROOT / doc).read_text()
+    lines = index.splitlines(keepends=True)
+    if lines[0] != src[0]:
+        found.append(f"{doc}: title differs from the source")
+    kept = body_after(index, KEPT_BEGIN)
+    if kept is None or KEPT_END not in kept:
+        found.append(f"{doc}: kept-text markers missing")
+    elif kept.partition(KEPT_END)[0] != "".join(src[1:keep]):
+        found.append(f"{doc}: kept text differs from source lines 2-{keep}")
+    moved_total = 0
+    for i, (name, _, first, last, _) in enumerate(cfg["parts"]):
+        path = ROOT / rel_dir / name
+        if not path.is_file():
+            found.append(f"{rel_dir}/{name}: missing")
+            continue
+        text = path.read_text()
+        body = body_after(text, MOVED)
+        want = src[first - 1:last]
+        if body is None:
+            found.append(f"{rel_dir}/{name}: moved-text marker missing")
+            continue
+        got = body.splitlines(keepends=True)
+        if len(got) != len(want) or [mask(l) for l in got] != [mask(l) for l in want]:
+            found.append(f"{rel_dir}/{name}: moved text differs from source lines {first}-{last} "
+                         f"beyond link targets")
+        if body != files[f"{rel_dir}/{name}"].partition(MOVED)[2]:
+            found.append(f"{rel_dir}/{name}: link targets differ from the rebase of the source")
+        moved_total += len(got)
+        n = text.count("\n")
+        if n >= MAX_PART_LINES:
+            found.append(f"{rel_dir}/{name}: {n} lines, not under {MAX_PART_LINES}")
+        if "> **What:**" not in "".join(text.splitlines(keepends=True)[:4]):
+            found.append(f"{rel_dir}/{name}: no summary block")
+    if moved_total + keep != len(src):
+        found.append(f"{doc}: {keep} kept + {moved_total} moved lines != {len(src)} source lines")
+    extra = sorted(p.name for p in (ROOT / rel_dir).glob("*.md")
+                   if p.name not in {x[0] for x in cfg["parts"]})
+    if extra:
+        found.append(f"{rel_dir}: files not in the split: {extra}")
+    have = cl.anchors(lines)
+    old = {a for _, _, _, a in cl.headings(src)}
+    old |= {a for line in src for a in cl.EXPLICIT.findall(line)}
+    for a in sorted(old - have):
+        found.append(f"{doc}: old anchor #{a} no longer resolves")
+    cl._cache.clear()
+    linking, naming = citing_files(doc)
+    checked = [ROOT / doc] + [ROOT / rel_dir / p[0] for p in cfg["parts"]]
+    checked += [ROOT / f for f in linking]
+    for f in sorted(set(checked)):
+        if f.is_file():
+            found += cl.check_file(f, ROOT)
+    cite = re.compile(re.escape(cite_token(doc)) + r"#([A-Za-z0-9_\-]+)")
+    for f in naming:
+        if f == doc or f.startswith(rel_dir + "/"):
+            continue
+        for n, line in enumerate((ROOT / f).read_text(errors="replace").splitlines(), 1):
+            for a in cite.findall(line):
+                if a not in have:
+                    found.append(f"{f}:{n}: cites #{a}, which no longer resolves in {doc}")
+    return found, len(src), keep, moved_total, len(checked)
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "split":
+        split(argv[2])
+        return 0
+    if len(argv) >= 2 and argv[1] == "verify":
+        docs = argv[2:] or list(SPLITS)
+        bad = 0
+        for doc in docs:
+            found, total, keep, moved, checked = verify(doc)
+            for p in found:
+                print("FAIL", p)
+            bad += len(found)
+            if not found:
+                print(f"OK {doc}: {keep} kept + {moved} moved lines = {total} source lines at "
+                      f"{SPLITS[doc]['rev'][:8]}, {len(SPLITS[doc]['parts'])} parts; every old "
+                      f"anchor resolves; links in {checked} files resolve")
+        return 1 if bad else 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

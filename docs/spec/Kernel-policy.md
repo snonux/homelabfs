@@ -1,5 +1,13 @@
 # Canary kernel and artifact policy
 
+> **What:** The canary kernel and artifact policy: manifest, trust, pinning,
+> placement and rollback. **When:** Before building or promoting a kernel or
+> daemon artifact. **Sections:** NFS guest path (2026-12-17); Scope and
+> admission status; Complete artifact manifest; Enforced trust; Target records
+> and serving refusal; Pinning, updates and validation ownership; Placement
+> and offline rollback; Review outcome required before promotion. This summary
+> is not normative; the text below decides.
+
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](../NFS-guest-path.md)). 9p, the custom kernel and

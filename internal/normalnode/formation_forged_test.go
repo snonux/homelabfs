@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -9,7 +10,10 @@ import (
 
 // zz4 review round 1, B1: attestations and receipts carry no proof of
 // origin, so a member that lost its disk can fabricate its peers' and
-// re-form alone. Formation must then never report SERVING.
+// re-form alone. zz4 therefore never reported SERVING and these probes
+// pinned the forged commit being accepted. Since z45 a commit needs the
+// peers' votes on authenticated sessions, which a forger cannot produce, so
+// the forged commit is refused and the lost member never serves.
 
 // forgedCommit re-forms member i alone from its own attestation and
 // fabricated peer attestations and receipts naming peers.
@@ -43,10 +47,12 @@ func TestFormationForgedReceiptsLostMember(t *testing.T) {
 	g.start(fC, "", true) // C's disk is lost
 	g.installAll()
 	err := forgedCommit(t, g, fC, 77, []record.Launch{g.authority.Sequencer, g.authority.OwnerPartner})
-	// The commit is accepted: this pins the receipts being unauthenticated.
-	// An authenticated formation must replace this probe, not weaken it.
-	if err != nil {
-		t.Fatalf("forged commit refused: %v", err)
+	// z45: the commit is refused. The forged receipts name A's and B's
+	// launches, but no prepared or committed vote arrived from them over an
+	// authenticated session (authenticated-v1), and that is the only
+	// evidence a commit accepts.
+	if !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("forged commit not refused: %v", err)
 	}
 	g.wantNotServing(fC, "after re-forming alone with forged receipts")
 }
@@ -68,10 +74,12 @@ func TestFormationForgedReceiptsLostSequencer(t *testing.T) {
 	}
 	g.authority, g.hash, _ = g.nodes[fA].repl.installed()
 	err := forgedCommit(t, g, fA, 78, []record.Launch{g.authority.OwnerPartner, g.nodes[fC].repl.local})
-	// The commit is accepted: this pins the receipts being unauthenticated.
-	// An authenticated formation must replace this probe, not weaken it.
-	if err != nil {
-		t.Fatalf("forged commit refused: %v", err)
+	// z45: the commit is refused. The forged receipts name A's and B's
+	// launches, but no prepared or committed vote arrived from them over an
+	// authenticated session (authenticated-v1), and that is the only
+	// evidence a commit accepts.
+	if !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("forged commit not refused: %v", err)
 	}
 	g.wantNotServing(fA, "after the sequencer re-formed alone with forged receipts")
 }

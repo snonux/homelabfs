@@ -2,8 +2,6 @@ package nfsfront
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -80,57 +78,8 @@ func (s *Server) settle(ctx context.Context, cred fsapi.Cred, h fsapi.OpenHandle
 	return nfs3OK
 }
 
-// createExclusive runs an EXCLUSIVE CREATE (RFC 1813 section 3.3.8). The
-// verifier is stored in the new file's atime and mtime seconds, as knfsd
-// does; a retry that finds the name with the same verifier succeeds. The
-// client then sets the real mode and times with SETATTR. If storing the
-// verifier fails, the file stays with mode 0600 and a retry sees EXIST.
-func (s *Server) createExclusive(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, verf [8]byte) (*fsapi.Attr, uint32) {
-	at := fsapi.Timestamp{Seconds: int64(binary.BigEndian.Uint32(verf[:4]))}
-	mt := fsapi.Timestamp{Seconds: int64(binary.BigEndian.Uint32(verf[4:]))}
-	flags := fsapi.OpenFlags{Access: fsapi.ReadOnly, Create: true, Exclusive: true}
-	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Create, Parent: dir, Name: name, Mode: 0o600, Flags: flags})
-	if errors.Is(err, fsapi.Exists) {
-		return s.exclusiveRetry(ctx, cred, dir, name, at, mt)
-	}
-	if err == nil && res.Attr == nil {
-		err = fsapi.IO
-	}
-	if err != nil {
-		return nil, statusOf(err)
-	}
-	set, serr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Setattr, Object: res.Attr.Object, Attributes: fsapi.Attributes{Atime: &at, Mtime: &mt}})
-	if serr == nil && set.Attr == nil {
-		serr = fsapi.IO
-	}
-	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object); st != nfs3OK {
-		return nil, st
-	}
-	if serr != nil {
-		return nil, statusOf(serr)
-	}
-	return set.Attr, nfs3OK
-}
-
-// exclusiveRetry answers an EXCLUSIVE CREATE whose name exists: success only
-// for a regular file that carries this call's verifier.
-func (s *Server) exclusiveRetry(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, at, mt fsapi.Timestamp) (*fsapi.Attr, uint32) {
-	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Lookup, Parent: dir, Name: name})
-	if err == nil && res.Attr == nil {
-		err = fsapi.IO
-	}
-	if err != nil {
-		return nil, statusOf(err)
-	}
-	if st := s.settle(ctx, cred, 0, fsapi.UUID{}, res.Attr.Object); st != nfs3OK {
-		return nil, st
-	}
-	a := res.Attr
-	if a.Kind != fsapi.Regular || a.Atime != at || a.Mtime != mt {
-		return nil, nfs3ErrExist
-	}
-	return a, nfs3OK
-}
+// EXCLUSIVE CREATE is createExclusive in durability.go: it stores the
+// verifier and commits the directory before the reply (task 655).
 
 // dirop reads diropargs3. bad reports a malformed or foreign handle.
 func (s *Server) dirop(d *decoder) (dir fsapi.ObjectID, name string, bad bool) {
@@ -139,14 +88,19 @@ func (s *Server) dirop(d *decoder) (dir fsapi.ObjectID, name string, bad bool) {
 }
 
 // created answers MKDIR or SYMLINK from a creation result: post_op_fh3,
-// post_op_attr and the parent's wcc_data. The lookup reference is dropped.
+// post_op_attr and the parent's wcc_data. The parent directory is committed
+// before NFS3_OK (durability.go); the lookup reference is dropped.
 func (s *Server) created(ctx context.Context, c *call, e *encoder, dir fsapi.ObjectID, res fsapi.Result, err error) {
 	if err == nil && res.Attr == nil {
 		err = fsapi.IO
 	}
 	status := statusOf(err)
 	if err == nil {
+		cerr := s.commitDir(ctx, c.cred, dir)
 		status = s.settle(ctx, c.cred, 0, fsapi.UUID{}, res.Attr.Object)
+		if status == nfs3OK && cerr != nil {
+			status = statusOf(cerr)
+		}
 	}
 	e.uint32(status)
 	if status == nfs3OK {
@@ -240,6 +194,9 @@ func (s *Server) remove(ctx context.Context, c *call, e *encoder, op fsapi.Opera
 		return true
 	}
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: op, Parent: dir, Name: name})
+	if err == nil {
+		err = s.commitDir(ctx, c.cred, dir)
+	}
 	e.uint32(statusOf(err))
 	s.wcc(ctx, e, c.cred, dir)
 	return true
@@ -258,6 +215,12 @@ func (s *Server) rename(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.RenameOp, Parent: from, Name: oldName, Destination: to, DestinationMount: s.c.Volume, NewName: newName})
+	if err == nil {
+		err = s.commitDir(ctx, c.cred, from)
+	}
+	if err == nil && to != from {
+		err = s.commitDir(ctx, c.cred, to)
+	}
 	e.uint32(statusOf(err))
 	s.wcc(ctx, e, c.cred, from)
 	s.wcc(ctx, e, c.cred, to)
@@ -276,6 +239,9 @@ func (s *Server) link(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	_, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.LinkOp, Object: id, Destination: dir, DestinationMount: s.c.Volume, NewName: name})
+	if err == nil {
+		err = s.commitDir(ctx, c.cred, dir)
+	}
 	e.uint32(statusOf(err))
 	s.postAttr(ctx, e, c.cred, id)
 	s.wcc(ctx, e, c.cred, dir)

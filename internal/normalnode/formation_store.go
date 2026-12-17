@@ -16,9 +16,10 @@ import (
 //
 //	formation-v1/<cluster>/prepared.json
 //
-// It carries the scheme "unauthenticated-v1" (formationScheme) and proves
-// nothing about formation; no commit record is written in this slice (zz4
-// review round 2, B1). It is written once, as a new private file linked into place without
+// It carries the scheme "authenticated-v1" (formationScheme, z45); on its
+// own it proves only this member's preparation, the peers' come as votes on
+// authenticated sessions. zz4's "unauthenticated-v1" records prove nothing.
+// No commit record is written (zz4 review round 2, B1). It is written once, as a new private file linked into place without
 // replacing anything (writePrivateTemp, as InstallAuthorityFile does), and
 // never rewritten or removed by the daemon. Nothing creates the directory
 // until FormationPrepare, so a node without readiness gating, or one that

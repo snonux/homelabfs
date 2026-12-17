@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // NewWriter recovers an exclusively owned stream, then opens or creates its
@@ -144,6 +145,7 @@ func (w *Writer) Append(ctx context.Context, r record.Record) (Receipt, error) {
 		return Receipt{}, w.fail(err)
 	}
 	_, _ = w.state.digest.Write(data)
+	workstats.Hashed(len(data))
 	w.state.count++
 	w.state.last = w.next
 	w.state.offset += int64(len(data))
@@ -256,6 +258,7 @@ func (w *Writer) create(ctx context.Context) error {
 	w.current = Summary{Name: name, Open: open, Last: w.next, Size: int64(len(data))}
 	w.bytes += int64(len(data))
 	_, _ = w.state.digest.Write(data)
+	workstats.Hashed(len(data))
 	w.state.count = 1
 	w.state.last = w.next
 	w.state.offset = int64(len(data))

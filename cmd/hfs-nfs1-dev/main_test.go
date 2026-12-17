@@ -3,11 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/nfsbudget"
@@ -42,13 +42,25 @@ func TestServeLogicalBytesBudget(t *testing.T) {
 			t.Errorf("--logical-bytes %s: %v", n, err)
 		}
 	}
-	for _, extra := range [][]string{nil, {"--logical-bytes", "67108864"}} {
+	// The ready line reports the opened service's own budget (Statfs), so
+	// the flag must reach the volume, not only the command line.
+	for _, c := range []struct {
+		extra []string
+		want  uint64
+	}{{nil, 4 << 20}, {[]string{"--logical-bytes", "67108864"}, 64 << 20}, {[]string{"--logical-bytes", "134217728"}, 128 << 20}} {
 		ctx, cancel := context.WithCancel(t.Context())
 		out := &cancelOnWrite{cancel: cancel}
-		err := run(ctx, append(append([]string{}, serve...), extra...), out, io.Discard)
+		err := run(ctx, append(append([]string{}, serve...), c.extra...), out, io.Discard)
 		cancel()
-		if err != nil || !strings.Contains(out.String(), `"listen"`) {
-			t.Fatalf("serve %v: %v %q", extra, err, out.String())
+		var ready struct {
+			Listen       string `json:"listen"`
+			LogicalBytes uint64 `json:"logical_bytes"`
+		}
+		if err != nil || json.Unmarshal(out.Bytes(), &ready) != nil || ready.Listen == "" {
+			t.Fatalf("serve %v: %v %q", c.extra, err, out.String())
+		}
+		if ready.LogicalBytes != c.want {
+			t.Fatalf("serve %v: the opened volume enforces %d logical bytes, want %d", c.extra, ready.LogicalBytes, c.want)
 		}
 	}
 }

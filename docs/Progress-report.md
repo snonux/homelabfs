@@ -1,8 +1,15 @@
 # HomelabFS progress report
 
+> **What:** The observer's progress report: verdict, milestones, estimate,
+> blockers and next steps. **When:** For the current state of the project; the
+> observer session keeps it. **Sections:** Verdict; Milestones; Overall
+> estimate; Recent zq3 runs; Loops; Current blockers; What would show real
+> progress next; Check log. This summary is not normative; the text below
+> decides.
+
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 14:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 16:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -80,7 +87,7 @@ observer's judgement (2026-12-17), not a measurement.
 ## Current blockers
 
 - **The storage core does not scale yet. This is now the main obstacle** (agent's
-  measurement `i55`, review pending). One 4 KiB save with sync takes:
+  measurement `i55`, merged). One 4 KiB save with sync takes:
 
   | What grows | Small | Large |
   |---|---|---|
@@ -92,20 +99,30 @@ observer's judgement (2026-12-17), not a measurement.
   With files created one at a time, the volume was full after 378 files. The common
   cause: each command handles the whole volume. Paul's rule (12-17) is that saving
   must not slow down as data grows ([Performance](Performance.md)).
-  - `f55` fixes the part about earlier saves: each save checks only the new journal
-    part, and the whole journal at start, after errors, at a takeover and in the
-    background.
-  - `n55` is one common storage design for the rest (`g55`, `l55`, `m55`, `k55`): a
-    small index (bbolt), checksums per block, and checkpoints in the background.
-    Calculated, not measured: about 9 KiB written and one disk sync per 4 KiB save.
-    Review 1 blocked it on six points, one of them a possible data loss; revision 2
-    answers them and needs a second review. Nothing of it is built yet.
-- The first two NFS steps are merged: the first slice (`455`) and all file and
-  directory operations (`555`). Safe saving (`655`), restarts (`755`) and the volume
-  limit (`e55`) are in work.
+  - Earlier saves (`f55`): fixed on its branch; the review's two points are
+    corrected and in final tests. A save after
+    1000 earlier ones takes 3.8 ms instead of 312 ms in the simulator (agent's
+    figures). Each save checks only the new journal part; the whole journal is
+    checked at start, after errors, at a takeover and in the background.
+  - The rest: the storage design (`n55`) is decided and merged after five reviews
+    ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
+    checkpoints in the background. Calculated, not measured: about 9 KiB written and
+    one disk sync per 4 KiB save. Step S2 (`l55`) is written, in review;
+    S3 (`g55`) is in its tests.
+- **A full volume could not be opened again** (found by `e55`, about 500 small saves
+  over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
+  The new storage format has to fix it; only test data is affected.
+- Three NFS steps are merged: first slice (`455`), file operations (`555`), safe saving
+  (`655`). The volume limit (`e55`) is being corrected.
+- **Restarts (`755`) failed three reviews on one property** (no old data after a
+  handover), each time on another way a connection can close. It is now being
+  restructured so that only one place closes a connection; code written, in tests.
+- The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
+  60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
+  probably the directory listing missing in the first slice. Still to test on Rocky.
+- README.md is down from 180 KB to 5 KB, with a size check and `docs/Index.md` as the
+  entry point; `v55` has split the first eight large documents.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
-- **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
-  to find the cause.
 - **To settle before the NFS lab gate:** the test setups still limit a volume to
   4 MiB (`e55`).
 - **Known price of NFS:** another guest can briefly read old data, so several
@@ -122,14 +139,17 @@ observer's judgement (2026-12-17), not a measurement.
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
   - zz4 (W1, wiring into the daemon): first slice merged, with an explicit
-    first-start rule. The rest is split into `z45` (in work), `055`, `155`, `255`
-    and `355`.
+    first-start rule. `z45` (confirmed first start) is merged too; `055` and
+    `155` were sent back by their reviews. `055` had a real gap: a member restored from an
+    old snapshot could have let a group form twice. Then `255` and `355`.
 
 **Known gaps:**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
   package updates on f3. This is temporary (reminder: task u35).
 
 **Process friction:**
+- Race tests of the frozen 9p code take up to 27 minutes per run and hold up every
+  storage change; since 12-17 18:35 local they run once per step, not in every round.
 - Test time: reviewers no longer need a second full run for old cloud failures
   (245), and fewer long race runs are needed per change (445). Speeding up the
   lab tool tests themselves gained little: about 18 s of 7 minutes (345,
@@ -138,8 +158,8 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. The NFS front end complete (`555`, `655`, `755`) and saving no longer slowed by
-   history (`f55`); then the NFS gate on the lab (`b55`).
+1. The NFS front end complete (`755` is left) and saving that no longer
+   slows down as data grows (`f55`, then storage steps S2 to S4); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -221,3 +241,7 @@ working mount.
 | 12-17 13:56 | i55: saving slows down with history, file size, file count and stored data; 555, 655, 755 and e55 in work; z45 in two reviews | none | asked for one storage design (n55) instead of separate patches |
 | 12-17 14:05 | n55 (storage design) in work on the laptop; 555 pushed; z45's default-path review passed, code review running; i55 sent back for one counter | none | none needed; keeping the laptop awake |
 | 12-17 14:35 | 555 merged; storage design written, blocked by review 1 on six points, revision 2 ready; z45 passed both reviews, last fixes; i55 corrected | none | approved the design's direction; asked that checkpoints never stall saves and that recovery keeps its logs until it is done |
+| 12-17 15:05 | storage design: recovery confirmed, details left; unmount error fixed; 655 in review; 755 corrected; README cleanup started | i55 waited about 35 min for its second review | woke the main agent for i55; decided the design's open points |
+| 12-17 15:35 | merged: storage design n55, measurements i55, first start z45; f55 done (312 ms to 3.8 ms), review next; 755 blocked by a real leak; README cleanup passed its review | none (755 has had two failed reviews, each with a different, narrower point) | corrected the cause of the unmount error; confirmed the design's defaults |
+| 12-17 16:05 | README cleanup merged; 655 passed review; storage step S2 written, S3 and 055/155 in tests; f55 sent back with two points | 755: three failed reviews on one property | had 755 restructured instead of patched again |
+| 12-17 16:35 | 655 merged (third NFS step); docs stage 2 round 1 merged; 755 restructured, in tests; 055 and 155 sent back | long test runs slow down every storage step | shortened the test rule for frozen 9p code; doc size check to count bytes too |

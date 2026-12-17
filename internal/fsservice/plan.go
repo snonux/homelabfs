@@ -9,6 +9,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 type nameKey struct {
@@ -28,6 +29,7 @@ type plan struct {
 
 func newPlan(image storage.Image, now fsapi.Timestamp) *plan {
 	p := &plan{image: image, objects: make(map[fsapi.ObjectID]storage.Object), before: make(map[fsapi.ObjectID]storage.Object), changed: make(map[fsapi.ObjectID]storage.Object), entries: make(map[nameKey]storage.Entry), now: now}
+	workstats.Visited(len(image.Objects) + len(image.Entries))
 	for _, o := range image.Objects {
 		p.objects[o.Attr.Object] = o
 	}
