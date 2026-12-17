@@ -172,7 +172,7 @@ func baseline() storage.Snapshot {
 		Objects: []storage.Object{
 			{Descriptor: storage.Descriptor{Object: root, Kind: fsapi.Directory, Creation: uid(6)}, Attr: fsapi.Attr{Object: root, Kind: fsapi.Directory, Mode: 0o777, Nlink: 2, Revision: 1}, LedgerRevision: 1, Parent: &storage.Parent{Object: root, Revision: 1}},
 			{Descriptor: storage.Descriptor{Object: file, Kind: fsapi.Regular, Creation: uid(7)}, Attr: fsapi.Attr{Object: file, Kind: fsapi.Regular, Mode: 0o644, UID: 1000, GID: 1000, Nlink: 1, Revision: 1}, LedgerRevision: 1, References: []storage.Reference{{Parent: root, Name: "f", Revision: 1}}},
-		}, Entries: []storage.Entry{{Parent: root, Name: "f", Revision: 1, Target: &file}}, Payloads: []storage.Payload{{Object: file, SHA256: sha256.Sum256(empty)}}}, Data: [][]byte{empty}}
+		}, Entries: []storage.Entry{{Parent: root, Name: "f", Revision: 1, Target: &file}}, Payloads: []storage.Payload{{Object: file, SHA256: storage.PayloadDigest(empty)}}}, Data: [][]byte{empty}}
 }
 
 func newFixture(t *testing.T) *fixture {

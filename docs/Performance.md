@@ -19,7 +19,8 @@ this rule.
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
-fixes file size, and files and total data need new tasks. Durability
+fixed the file-size part (storage step S3, below; the time still grows with
+the history of writing the file), and files and total data need new tasks. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
 ### Measured per dimension (task i55, 2026-12-17)
@@ -82,14 +83,58 @@ Regression tests (`internal/fsservice/write_scaling_test.go`, counters in
 `internal/workstats`): `TestWriteWorkBoundedByHistory` (10 vs 100 commits),
 `...ByFileSize` (64 KiB vs 4 MiB), `...ByFiles` (1 vs 50 files) and
 `...ByStoredData` (64 KiB vs 16 MiB) allow every counter at most twice the
-small point plus a small constant. All four are marked known failures today
-(they skip, naming f55, g55 or "new task needed"); a marked test that comes
+small point plus a small constant. Three are marked known failures (they
+skip, naming f55 or "new task needed"); `...ByFileSize` runs without skip
+since g55 (below). A marked test that comes
 within its bound fails until its mark is removed, so the bound turns on.
 `TestWriteWorkCountersAllCounted`, `TestPlanPassesCountVisited` and
 `segment.TestReadBackCountsRecoverAndReader` pin every hook, so a lost hook
 cannot make a dimension look bounded.
 `HFS_I55_MEASURE=1 go test ./internal/fsservice -run TestWriteScalingMeasure -v`
 prints this table.
+
+### File size after storage step S3 (task g55, 2026-12-17)
+
+Store 3.0 keeps one SHA-256 per 4 KiB block in `data/index.db` (bbolt, 64 per
+2 KiB record). A write hashes only the blocks it writes and one record per
+256 KiB group it touches; `Export` takes the payload digest from the cached
+group digests and reads no payload; every read verifies its blocks
+([design](design/Storage-core.md) step S3, [layout](spec/Backing-store.md)).
+Same cloud container, same unit, 20 units averaged, run alternately against
+`main` (before) and the S3 branch (after), the i55 setup (file written in
+1 MiB commands, so the history grows with the file):
+
+| File | | Hashed (payload) | Encoded | Reread bytes | Read | Index records | Time |
+|---|---|---|---|---|---|---|---|
+| 64 KiB | before | 967 KiB (192 KiB) | 411 KiB | 249 KiB | 441 KiB | - | 9.5-11.3 ms |
+| | after | 781 KiB (**4 KiB**) | 411 KiB | 249 KiB | 249 KiB | 2 | 10.0-11.1 ms |
+| 1 MiB | before | 9.4 MiB (3 MiB) | 3.2 MiB | 2.1 MiB | 5.1 MiB | - | 26.6-28.1 ms |
+| | after | 6.4 MiB (**4 KiB**) | 3.2 MiB | 2.1 MiB | 2.1 MiB | 2 | 22.8-24.8 ms |
+| 4 MiB | before | 36.4 MiB (12 MiB) | 12.2 MiB | 8.1 MiB | 20.1 MiB | - | 63.3-65.9 ms |
+| | after | 24.4 MiB (**4 KiB**) | 12.2 MiB | 8.1 MiB | 8.1 MiB | 2 | 51.4-58.2 ms |
+
+The file-size part is gone: payload hashed per unit is 4 KiB at every size
+(it was three full files), payload read is zero (it was three full files),
+and the index work is one record read and one written. **What still grows is
+history**: writing a 4 MiB file put 4 MiB into the journal, and each unit
+rereads, re-encodes and rehashes the whole journal (dimension (a), task
+`f55`). So the user-visible time of task 455 (9.7 ms at 64 KiB against 76 ms
+at 4 MiB) is now about 10 ms against 51-58 ms here, and needs `f55` to become
+flat.
+
+`TestWriteWorkBoundedByFileSize` therefore runs **without skip** from S3 on,
+with two changes to separate the dimensions: every point journals the same
+4 MiB of payload history (a smaller target is overwritten until it has), and
+the bound covers payload bytes hashed and index records as their own
+counters. Before the change it failed (red first): payload-hashed 192 KiB ->
+12 MiB, read 8.5 MiB -> 20.1 MiB per unit. After: payload-hashed 4 KiB at
+both points; hashed 24.5 MiB at 64 KiB against 24.2 MiB at 4 MiB (the history
+of both). The other three dimensions stay marked known failures (history:
+`f55`; files and stored data: the S4 work). Stored data (d) lost its payload
+part too (full table rerun after S3): at 32 MiB in other files, payload
+hashed per unit 96 MiB before, 4 KiB after; hashed 289 -> 193 MiB, read 160 ->
+64 MiB, the rest being the history that wrote the data. History (a) and
+files (c) are unchanged apart from the payload hashing (192 KiB -> 4 KiB).
 
 ## Work scheduling and connections
 

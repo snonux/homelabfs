@@ -148,6 +148,7 @@ Paths below are relative to the data and journal roots, not workload paths:
 ```text
 data/
   format.json
+  index.db                                   # store 3.0: block checksums (bbolt), derived cache
   objects/<aa>/<allocation-uuid>/identity.json
   objects/<aa>/<allocation-uuid>/payload       # regular files only
   checkpoints/<checkpoint-uuid>/catalog.json
@@ -171,9 +172,31 @@ root supplies the home UUID. Foreign payloads never appear under another home's
 Object directories are flat identities, independent of logical parentage.
 
 `format.json` is a newline-terminated UTF-8 JSON object with exactly these fields:
-`magic = "HOMELABFS-STORE"`, `major = 1`, `minor = 0`, `role = "data"` or
+`magic = "HOMELABFS-STORE"`, `major = 3`, `minor = 0`, `role = "data"` or
 `"journal"`, `volume_uuid`, and `root_object_id = {home_uuid, allocation_uuid}`.
-The two roles must agree on identity/version. `identity.json` records
+The two roles must agree on identity/version. Major 3 (task `g55`, step S3 of
+the [storage core design](../design/Storage-core.md)) adds `data/index.db`
+and the block-tree payload digest below; major 2 is reserved for E2; a 1.0
+store is refused, not upgraded (formats change without migration: only
+disposable data exists).
+
+**Block checksums (store 3.0).** A payload is a sequence of 4096-byte blocks;
+each has a SHA-256 in `index.db` (bbolt, bucket `sum`, key allocation UUID plus
+big-endian group number, 64 checksums per record, every value ending with a
+CRC32C over bucket, key and value; bucket `meta`, key `format`: magic `HFSIDX`,
+major 1, minor 0). The last block of a file is hashed padded with zeros; a
+block of zeros, a hole and a block at or beyond the size have the checksum
+zero, and an all-zero record is not stored. A write hashes only the blocks it
+writes; a partly covered block is read, verified and merged. Every read
+verifies every block it touches and returns `IO` and no bytes on a mismatch.
+The payload digest in an image (`Payload.SHA256`, store 3.0) is
+`SHA-256("HOMELABFS-PAYLOAD-3\0", size u64, one digest per 256 KiB group)`, a
+group digest being the SHA-256 of its 2 KiB record (zero for an all-zero
+group); `storage.PayloadDigest` computes it from file bytes. At S3 `index.db`
+is a **derived cache**: every start (`Format`, `Open`, `Restore`) removes any
+existing `index.db` unread and rebuilds the checksums from the payload, so a
+missing, empty, damaged or stale index leads to a rebuild, never to wrong
+data. It is never fsynced at S3. `identity.json` records
 `magic = "HOMELABFS-OBJECT"`, `major = 1`, the full ObjectID, immutable type and
 creation operation identity. Create it exclusively, sync it, and persist its
 name before relying on it. Matching IDs with conflicting descriptors are
@@ -191,7 +214,8 @@ spelling. Directory names exclude empty, slash, NUL, `.` and `..`; `.` and `..`
 are synthesized by traversal. Sort object arrays by full ID and entries by
 parent ID then decoded name bytes. Encode revisions/positions as exact unsigned
 integers, and include history/configuration identities alongside positions.
-Hashes are lowercase SHA-256 of exact file bytes; manifests record byte lengths
+Hashes are lowercase SHA-256 of exact file bytes (a payload hash in a store-3.0
+catalog is the block-tree payload digest above); manifests record byte lengths
 as well. Encoding schemas must specify field order for deterministic writers;
 readers verify stored bytes rather than re-encoding to check a hash. Journal
 framing/checksum/version details belong to the journal format, not Go structs.

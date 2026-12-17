@@ -4,8 +4,10 @@ import (
 	"context"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -198,6 +200,22 @@ type Store struct {
 	position      fsapi.Position
 	ready         bool
 	checkpoint    fsapi.UUID
+	// idx holds the block checksums (bucket sum); a derived cache at S3,
+	// rebuilt at every start. digests caches one digest per checksum group
+	// per regular file, so the payload digest needs no payload read. guard
+	// is the sequence lock and open-group table the background pass reads.
+	idx     index.Index
+	digests map[fsapi.ObjectID][][32]byte
+	guard   *guard
+	// lastApply is the time of the last applied operation (UnixNano), read
+	// by the background pass to pause under load.
+	lastApply atomic.Int64
+	pass      passState
+	hooks     struct {
+		// afterWrite runs between a write's pwrite and the index update of
+		// its checksums (tests of the sequence lock).
+		afterWrite func(fsapi.ObjectID)
+	}
 }
 type entryKey struct {
 	parent fsapi.ObjectID

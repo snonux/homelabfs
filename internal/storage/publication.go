@@ -463,7 +463,7 @@ func (s *Store) matchesImage(ctx context.Context, i Image) error {
 		}
 	}
 	for _, p := range i.Payloads {
-		actual, err := s.hashPayload(ctx, s.objects[p.Object])
+		actual, err := s.scanPayload(ctx, s.objects[p.Object], false)
 		if err != nil {
 			return err
 		}

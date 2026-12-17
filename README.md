@@ -14,8 +14,8 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 Last updated 2026-12-17.
 
-**Storage core design written (task n55, 2026-12-17; design only, nothing
-implemented):** one design covers file size (g55), Export hashing and fsync
+**Storage core design written (task n55, 2026-12-17; step S3 implemented by
+g55, the rest not yet):** one design covers file size (g55), Export hashing and fsync
 (l55), the catalog copy per commit (m55) and the single-node journal trim (k55).
 It recommends a bbolt index for catalog records and per-block checksums, payload
 in 4 KiB blocks, a checkpoint record in place of the per-commit catalog image,
@@ -49,8 +49,8 @@ commit reads the whole journal twice, in `segment.Recover` and in
 32 MiB stored in other files, 1.3 to 289 MiB hashed and 10 to 369 ms (every
 file's payload is hashed three times per write). Each commit also writes a whole
 catalog image that is never removed, so a volume stops with NO_SPACE after a few
-hundred files. Four regression tests with fixed bounds are kept as known
-failures (f55, g55, two new tasks proposed); counters are in
+hundred files. Four regression tests with fixed bounds; three are kept as
+known failures (f55, two new tasks proposed), file size runs since g55; counters are in
 `internal/workstats`. Table and causes:
 [Performance](docs/Performance.md#measured-per-dimension-task-i55-2026-12-17).
 
@@ -951,7 +951,7 @@ Start with the [architecture overview](docs/Architecture.md).
 | [Replication](docs/Replication.md) | Write path, journals, and failover continuity |
 | [Journal storage](docs/Journal-storage.md) | Dataset layout, checkpoints, and housekeeping |
 | [Performance](docs/Performance.md) | Bounded concurrency, connection pools, and measurement |
-| [Storage core](docs/design/Storage-core.md) | Design (not implemented): index, block checksums, checkpoints and journal trim |
+| [Storage core](docs/design/Storage-core.md) | Design: index, block checksums, checkpoints and journal trim (S3 implemented: index, block checksums, verify on read, background pass) |
 | [Recovery](docs/Recovery.md) | Failure handling and automatic/manual recovery boundaries |
 | [Emergency mode](docs/Emergency-mode.md) | Single-node recovery and controlled rejoin |
 | [Kubernetes canaries](docs/Kubernetes-and-migration.md) | Canary volume publication, placement and scope boundaries |

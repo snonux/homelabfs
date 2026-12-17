@@ -32,6 +32,10 @@ const (
 	// E2 reads emergency 2.0/2.1 markers at the levels the decided rules of
 	// Versioning "EM09 implementation decisions" name.
 	E2
+	// Store3 reads store marker 3.0 (task g55, Storage-core design 4.1):
+	// the v1 local core with block checksums in data/index.db. Catalog
+	// images stay 1.0 until S6.
+	Store3
 )
 
 // Has reports whether every capability in want is present.

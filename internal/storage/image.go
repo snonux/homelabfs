@@ -2,11 +2,9 @@ package storage
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"sort"
@@ -111,12 +109,9 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 			return Image{}, err
 		}
 		if o.Attr.Kind == fsapi.Regular {
-			p, err := s.hashPayload(ctx, o)
-			if err != nil {
-				s.ready = false
-				return Image{}, err
-			}
-			image.Payloads = append(image.Payloads, p)
+			// The payload digest comes from the block checksums: no
+			// payload byte is read or hashed (g55).
+			image.Payloads = append(image.Payloads, s.objectDigest(o))
 		}
 	}
 	for _, e := range s.entries {
@@ -394,8 +389,10 @@ func (s *Store) loadImage(ctx context.Context, image Image) error {
 		s.receipts[r.Sequence] = r
 	}
 	s.position = image.Position
+	// Rebuild every block checksum from the payload (the index is a derived
+	// cache at S3) and compare the digest with the image.
 	for _, p := range image.Payloads {
-		actual, err := s.hashPayload(ctx, s.objects[p.Object])
+		actual, err := s.scanPayload(ctx, s.objects[p.Object], true)
 		if err != nil {
 			return err
 		}
@@ -455,42 +452,6 @@ func (s *Store) syncObject(ctx context.Context, o Object) error {
 		}
 	}
 	return nil
-}
-func (s *Store) hashPayload(ctx context.Context, o Object) (Payload, error) {
-	p := objectPath(o.Attr.Object) + "/payload"
-	if err := s.checkPrivate(ctx, p, false); err != nil {
-		return Payload{}, err
-	}
-	info, err := s.data.Stat(ctx, p)
-	if err != nil {
-		return Payload{}, err
-	}
-	if info.Size != o.Attr.Size {
-		return Payload{}, fmt.Errorf("%w: baseline payload size", fsapi.Unavailable)
-	}
-	f, err := s.data.Open(ctx, p, os.O_RDONLY, 0)
-	if err != nil {
-		return Payload{}, err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	buf := make([]byte, 64<<10)
-	for off := int64(0); off < info.Size; {
-		n := min(int64(len(buf)), info.Size-off)
-		count, e := f.ReadAt(ctx, buf[:n], off)
-		if e != nil {
-			return Payload{}, e
-		}
-		if int64(count) != n {
-			return Payload{}, io.ErrUnexpectedEOF
-		}
-		_, _ = h.Write(buf[:n])
-		workstats.HashedPayload(int(n))
-		off += n
-	}
-	var sum [32]byte
-	copy(sum[:], h.Sum(nil))
-	return Payload{o.Attr.Object, info.Size, sum}, nil
 }
 func sortImage(i *Image) {
 	slices.SortFunc(i.Objects, func(a, b Object) int { return lessID(a.Attr.Object, b.Attr.Object) })

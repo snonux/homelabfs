@@ -48,7 +48,7 @@ func viewConfig(t *testing.T) (logicalview.Config, fsapi.ObjectID, fsapi.ObjectI
 		Objects: []storage.Object{
 			{Descriptor: storage.Descriptor{Object: root, Kind: fsapi.Directory, Creation: uid(6)}, Attr: fsapi.Attr{Object: root, Kind: fsapi.Directory, Mode: 0o700, Nlink: 2, Revision: 1}, LedgerRevision: 1, Parent: &storage.Parent{Object: root, Revision: 1}},
 			{Descriptor: storage.Descriptor{Object: file, Kind: fsapi.Regular, Creation: uid(7)}, Attr: fsapi.Attr{Object: file, Kind: fsapi.Regular, Mode: 0o600, Size: int64(len(data)), Nlink: 1, Revision: 1}, LedgerRevision: 1, References: []storage.Reference{{Parent: root, Name: "base", Revision: 1}}},
-		}, Entries: []storage.Entry{{Parent: root, Name: "base", Revision: 1, Target: &file}}, Payloads: []storage.Payload{{Object: file, Size: int64(len(data)), SHA256: sha256.Sum256(data)}}}, Data: [][]byte{data}}
+		}, Entries: []storage.Entry{{Parent: root, Name: "base", Revision: 1, Target: &file}}, Payloads: []storage.Payload{{Object: file, Size: int64(len(data)), SHA256: storage.PayloadDigest(data)}}}, Data: [][]byte{data}}
 	budget, err := admission.New(admission.DefaultConfig())
 	if err != nil {
 		t.Fatal(err)

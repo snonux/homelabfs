@@ -1,12 +1,28 @@
 # Storage core: one design for file size, files, catalog copies and journal trim
 
 Task `n55`, 2026-12-17, **revision 4b** (after review rounds 1 to 4 and the
-observer's decisions; sections 12 to 14 map every point). Design only: nothing here is
-implemented. It covers
+observer's decisions; sections 12 to 14 map every point). It covers
 `g55` (file size), `l55` (Export hashing and fsync), `m55` (catalog copy per
 commit) and `k55` (single-node journal trim), and builds on `f55` (verified
 journal tail). Evidence: task `i55`, `docs/Performance.md` "Write cost must not
 grow with stored data".
+
+**Status (2026-12-17):** S0 merged. **S3 (`g55`) implemented**, cloud only:
+package `internal/index` (interface, bbolt, in-memory model), `sum` records,
+block-wise apply, verify on every read, the background pass
+(`Store.VerifyPass`/`RunPass`, slices of 256 records under the pass mutex,
+recheck after read, pauses under load, alert over 24 h; not yet started by
+the daemon), store marker 3.0. **Rule at S3 (orchestrator):** `index.db` is a
+derived cache; a damaged, truncated, stale or missing `index.db` leads to a
+rebuild or a clear refusal, **never to wrong data being served**: every
+start removes it unread and rebuilds the checksums from the payload, and a
+record that fails its CRC or a block that fails its checksum is refused with
+`IO`. Tests: missing, zero-length, corrupted page and older-state index, each
+compared with a model. Deviation from the plan table: S3 already turns on the
+**file-size** dimension, because `Export` takes the payload digest from the
+block checksums (a block-tree digest under marker 3.0, catalog bytes still
+1.0) instead of hashing whole files; `TestWriteWorkBoundedByFileSize` runs
+without skip. S1, S2 and S4-S8 are not implemented.
 
 **`fsapi.Filesystem` is kept unchanged** (`internal/fsapi/filesystem.go:146`,
 one method, `Dispatch`). `fsapi.Command`, `fsapi.Result` and the NFS front end
@@ -1230,7 +1246,7 @@ after it; S5 and S6 only after the observer has seen this revision.
 | S0 | `i55` | Merge the counters and the four tests (still skipping). | independent | - |
 | S1 | `f55` | Verified tail, background recheck. Recommended: the chain digest from the start. | - | history |
 | S2 | `l55`, part 1 | Plan reads objects and names on demand from the store; budgets from totals kept in memory; secondary in-memory order for readdir. No format change. Export leaves the two planning paths. | independent of `f55` (touches `plan.go`, `execute.go`) | - |
-| S3 | `g55` | `index` package (interface, bbolt, model). `sum` records, block-wise apply, verify on read, background pass. Marker 3.0. The store is still rebuilt at every start, so the index is a derived cache and no crash argument changes. | independent (touches `storage`) | - |
+| S3 | `g55` | `index` package (interface, bbolt, model). `sum` records, block-wise apply, verify on read, background pass. Marker 3.0. The store is still rebuilt at every start, so the index is a derived cache and no crash argument changes. | independent (touches `storage`) | file size (implemented; see Status) |
 | S4 | `l55` part 2 + `m55` | Catalog records into the index; interval layer; local validation; totals and digests; checkpoint record; limits table of 4.1; `Advance` stops calling `Export` and `publish`. Still rebuilt at start. Acceptance 12 (reopen after every budget refusal) passes from here on, with the journal reserves of 5.3 in bytes, frames and segments against the whole-history limits; `e55`'s red test turns green. **The frozen 9p restart keeps working:** `SuspendRestart` (`apply/restart.go:35`) itself builds the image from the store at suspend time and writes that one image and `APPLIED` through the unchanged `publish`; `Reopen` and `storage.Open(image)` keep their contract. The progress root stays for that. | **after `f55`** (both change `Advance`) | file size, files, stored data |
 | S5 | `k55`, part 1 | Reuse the store: flusher, committer, cuts, pre-image logs, deferred delete, recovery R1-R9 (one redo interval, one commit), chain digest, back-pressure, write-wait tests, crash suites. **Behind a switch, off by default.** No trim: on any refusal the service may still rebuild from genesis. Own durability review. | after S4 | - |
 | S6 | `k55`, part 2 | Trim T1-T2, anchored open that skips leftovers, receipt window with the tests of 6.1, history indexed from the anchor (5.5), window limits, catalog 3.0. Segment size 8 MiB and the journal window defaults of 4.1. Acceptance 12 again. **Behind a second switch, off by default.** The frozen controlled restart reads the whole history (`apply/restart.go:39`): `SuspendRestart` refuses when the trim switch is on, so the 9p path needs trim off. Own durability review. | after S5 | bounded journal, memory, restart |

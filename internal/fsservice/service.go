@@ -183,7 +183,12 @@ func (s *Service) Close() error {
 	<-s.done
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
-	return s.writer.Close()
+	err := s.writer.Close()
+	// Release the store's index file (g55); the store serves nothing after.
+	if s.applied.Store != nil {
+		err = errors.Join(err, s.applied.Store.Close())
+	}
+	return err
 }
 
 func (s *Service) run() {
