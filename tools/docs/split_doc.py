@@ -18,8 +18,9 @@ verify needs the source commit (SPLITS[doc]["rev"]) in the local history,
 so it is run by hand, not in CI. It checks: the title and kept text are
 byte-identical to the source; every moved line lands exactly once, in
 order, byte-identical after link targets are masked, and exactly the
-forward transform of the source; every part is under 600 lines and starts
-with a summary block; every old anchor of the doc (headings and explicit
+forward transform of the source; every part is under 600 lines and at most
+48 KiB (MAX_PART_BYTES, the check_doc_size.py limit) and starts with a
+summary block, and the index is within both limits too; every old anchor of the doc (headings and explicit
 <a id>) still resolves in the index; every link in the index and parts and
 in every tracked Markdown file that links to the doc resolves; every
 citation DOC.md#anchor in any other tracked text file resolves.
@@ -31,12 +32,15 @@ import re
 import subprocess
 import sys
 
+import check_doc_size
 import check_links as cl
 import doc_index
 
 ROOT = doc_index.ROOT
 MAX_PART_LINES = 600
+MAX_PART_BYTES = check_doc_size.MAX_BYTES
 BASE = "ef4ac25b7e736f8feae802b6361bb5cfe4447ebf"  # origin/main after stage 1 (t55/y55)
+BASE2 = "3f20c935a7d80c147566c72a696726f235740eb9"  # origin/main at round 2
 KEPT_BEGIN = "<!-- kept text below, unchanged (task v55) -->\n"
 KEPT_END = "<!-- end of kept text -->\n"
 MOVED = "<!-- moved text below, unchanged except rebased links (task v55) -->\n"
@@ -214,6 +218,132 @@ SPLITS = {
             ("06-transport-and-all-origin.md", "Transport incarnation and all-origin commitment (dz3)",
              1754, 2182, "for the transport endpoint incarnation model and the all-origin "
                          "commitment model with its RC06 extension."),
+        ],
+    },
+    # Round 2 (task v55): parts are also held to 48 KiB, so the 54 KB fr3
+    # and 65 KB RC02 sections are cut at ### headings.
+    "docs/spec/Takeover.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Takeover",
+        "what": "the all-origin ownership, fencing, takeover and closure recovery contract "
+                "(safety spec, unimplemented): recovery unit and transition state machine, "
+                "restart and readiness (R17), promotion and returning owner (fr3), full-cluster "
+                "restart and accept-loss (RC04), the crash-transition controller (RC02), promise "
+                "persistence and domain close (RC01), and the scoped fixed-owner v1 appendix.",
+        "when": "before touching internal/takeover, internal/fence, the transition controller, "
+                "promotion or accept-loss; load only the part that holds your section.",
+        "parts": [
+            ("01-recovery-unit-and-restart.md", "Recovery unit, state machine, R17 restart and exclusion",
+             12, 484, "for the all-origin recovery unit and evidence, the transition state "
+                      "machine, loss and composition boundaries, and R17 restart phases, owner "
+                      "discovery and positive exclusion."),
+            ("02-r17-streams-reconciliation.md", "R17: stream continuation, reconciliation and RC17",
+             485, 913, "for old journal stream continuation and torn tails, ledger persistence, "
+                       "origin-only and replica-only reconciliation and the RC17 decisions."),
+            ("03-fr3-promotion-and-admission.md", "fr3: promotion, partner replacement and admission",
+             914, 1453, "for the prospective pair, losing B, replacement membership, joint "
+                        "node and replica-set admission (nr3, EM21) and returning owners."),
+            ("04-rc14-rc15-rc04-accept-loss.md", "RC14/RC15 decisions; RC04 restart, report and accept-loss",
+             1454, 1907, "for the RC14 and RC15 decisions, full-cluster restart, exclusion after "
+                         "a cold reboot, the recovery evidence report and accept-loss."),
+            ("05-rc04-generations-rc02-entry.md", "RC04 generations and loss record; RC02 entry and record",
+             1908, 2417, "for recovery generations, request identity, the normal3 loss record, "
+                         "R08/R09 steps, RC16, and RC02 entry and controller record layout."),
+            ("06-rc02-steps-and-partner-trigger.md", "RC02: R10 step list, partner trigger and codecs",
+             2418, 2764, "for the R10 transition step list, partner-trigger scoping (RC02b, SN04), "
+                         "the coordination key codec, forwarded report and admin status."),
+            ("07-rc09-rc12-rc01-promise-store.md", "RC09/RC12 decisions; RC01 promise persistence (P1)",
+             2765, 3198, "for the RC09 controller skeleton, RC12 materialize and install, and "
+                         "where a participant persists its promise (RC01 P1)."),
+            ("08-rc01-close-and-notes.md", "RC01 P4-P7, decision summary, RC07 and RC08 notes",
+             3199, 3571, "for promise monotonicity, session rights, the per-domain close "
+                         "handshake, detected versus fence-completed records and RC07/RC08."),
+            ("09-v1-authority-and-fence.md", "v1 appendix: authority, serving and native fence policy",
+             3572, 4001, "for the fixed-owner v1 appendix: authority scope, explicit serving "
+                         "authority and the native-vm-stop-v1 fence policy (SN18, SN19)."),
+            ("10-v1-controller-and-validation.md", "v1 appendix: controller state, promises, rejoin, validation",
+             4002, 4379, "for durable controller state, promise and history selection (SN24), "
+                         "activation and rejoin, all-node reboot and validation obligations."),
+        ],
+    },
+    "docs/spec/Replication-protocol.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Replication-protocol",
+        "what": "the all-origin normal replication, commitment and visibility contract: roles "
+                "and authority, sessions, serial grants, the commit and publication handshake "
+                "with its R01 schemas, committed reads and the daemon wiring (R10, R11, R20), "
+                "async delivery (R12, R21), readiness gating (R22) and the W1 wiring.",
+        "when": "before touching internal/normalnode, the replication-serve path, async "
+                "delivery or readiness; load only the part that holds your section.",
+        "parts": [
+            ("01-roles-grants-commit.md", "Roles, sessions, grants, commit and the R01 schemas",
+             25, 447, "for roles and installed authority, sessions and reconnect, identities "
+                      "and coverage, serial grants, the commit and publication handshake and "
+                      "the R01 message schema addendum."),
+            ("02-reads-and-daemon-wiring.md", "Committed reads; R10, R11 and R20 daemon wiring",
+             448, 901, "for committed reads, caches and barriers, the all-origin adapter (R10), "
+                       "the daemon wiring and serve path (R11) and 4r3 acceptance (R20)."),
+            ("03-claims-recovery-async-obligations.md", "Claims, outside origins, retention and R12",
+             902, 1338, "for claims and unknown results, outside origins and authority "
+                        "transitions, retention and model obligations, and the R12 async "
+                        "delivery obligations."),
+            ("04-async-wiring-and-readiness.md", "Async delivery wiring (R21) and readiness gating (R22)",
+             1339, 1638, "for the R21 async delivery wiring and the R22 readiness gating."),
+            ("05-w1-wiring.md", "W1 wiring (first slice)",
+             1639, 2125, "for the W1 wiring: replication-serve, its slices and the remaining W1 "
+                         "work."),
+        ],
+    },
+    "docs/spec/Simulation.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Simulation",
+        "what": "the deterministic core simulation and its scenario lists: controlled "
+                "execution, network, crash and pause, the concurrent observation oracle (iz3), "
+                "and the takeover, promotion, restart, accept-loss, SN01, emergency, placement "
+                "and snapshot scenarios.",
+        "when": "before touching internal/sim, internal/compat/simtest or a scenario's step "
+                "list; load only the part that holds the scenario.",
+        "parts": [
+            ("01-engine-oracle-takeover-faults.md", "Engine, observation oracle and faults F01, F02, F04",
+             14, 476, "for controlled execution and replay, the network, crash and pause, "
+                      "resource limits, the iz3 observation oracle and the RC01 takeover "
+                      "fault scenarios."),
+            ("02-r10-promotion-restart-accept-loss.md", "R10, R01/R04/R06, R07, R09 and R08 scenarios",
+             477, 889, "for the transition crash (R10), promotion (R01, R04, R06), returning "
+                       "owner (R07), full-cluster restart (R09) and accept-loss (R08) "
+                       "scenarios."),
+            ("03-sn01-r02-r03-r05.md", "SN01 scenario definitions: matrix, R02, R03, R05",
+             890, 1285, "for the SN01 role rotation and three-primary matrix and the R02, R03 "
+                        "and R05 scenarios."),
+            ("04-f03-runner-sn24-emergency.md", "F03, F05, the random runner, SN24, M03, E01, E02",
+             1286, 1744, "for F03, the random fault runner and its row mapping, transaction "
+                         "closure takeover (SN24), mixed-version M03 and emergency E01/E02."),
+            ("05-placement-and-snapshots.md", "Placement M01/F05 (EM18, EM21) and snapshots S01/S02",
+             1745, 2062, "for the placement scenarios M01 and F05 and the snapshot scenarios "
+                         "S01 and S02 (SN08)."),
+        ],
+    },
+    "docs/spec/Normal-format.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Normal-format",
+        "what": "the all-origin normal format 3.0 and its kind registry: canonical field "
+                "encoding, envelope and creator identity, order and protection, sources and "
+                "recovery, control bodies, async delivery, and the RC05, RC02, EM20, SN14 and "
+                "SN20 kind addenda.",
+        "when": "before touching internal/journal/record's normal3 codecs, a kind number or "
+                "its golden bytes; load only the part that holds the kind.",
+        "parts": [
+            ("01-encoding-envelope-sources.md", "Encoding, envelope, kind registry, sources and seams",
+             18, 408, "for canonical field encoding, the envelope and creator identity, the "
+                      "kind registry (X01), order and protection, sources and the loss "
+                      "recovery record, and the transport and observation seams."),
+            ("02-control-async-release-transition.md", "Control bodies, vector, R12, RC05 and kinds 17-18",
+             409, 777, "for the R01 control bodies, the independent literal vector, async "
+                       "delivery (R12), release, anchor, policy and staging (RC05) and "
+                       "transition kinds 17 and 18 (RC02)."),
+            ("03-placement-and-transaction-kinds.md", "Placement kinds 28-29 and 20-23; transaction kinds 40-54",
+             778, 1217, "for placement transition kinds 28 and 29 (EM20), placement kinds 20 "
+                        "to 23 (SN14) and transaction kinds 40 to 54 (SN20, SN21)."),
         ],
     },
 }
@@ -447,6 +577,18 @@ def citing_files(doc):
     return linking, naming
 
 
+def size_problems(path, text):
+    """A part or index must stay under MAX_PART_LINES lines and within
+    MAX_PART_BYTES bytes (UTF-8), so it never lands in oversized-docs.txt."""
+    found = []
+    n, b = text.count("\n"), len(text.encode())
+    if n >= MAX_PART_LINES:
+        found.append(f"{path}: {n} lines, not under {MAX_PART_LINES}")
+    if b > MAX_PART_BYTES:
+        found.append(f"{path}: {b} bytes, over {MAX_PART_BYTES}")
+    return found
+
+
 def verify(doc):
     found = []
     cfg, src, keep, files, where = plan(doc)
@@ -479,11 +621,10 @@ def verify(doc):
         if body != files[f"{rel_dir}/{name}"].partition(MOVED)[2]:
             found.append(f"{rel_dir}/{name}: link targets differ from the rebase of the source")
         moved_total += len(got)
-        n = text.count("\n")
-        if n >= MAX_PART_LINES:
-            found.append(f"{rel_dir}/{name}: {n} lines, not under {MAX_PART_LINES}")
+        found += size_problems(f"{rel_dir}/{name}", text)
         if "> **What:**" not in "".join(text.splitlines(keepends=True)[:4]):
             found.append(f"{rel_dir}/{name}: no summary block")
+    found += size_problems(doc, index)
     if moved_total + keep != len(src):
         found.append(f"{doc}: {keep} kept + {moved_total} moved lines != {len(src)} source lines")
     extra = sorted(p.name for p in (ROOT / rel_dir).glob("*.md")
