@@ -1,4 +1,4 @@
-# Recall timing diagnostic: the plan (task d45, plan only, round 4)
+# Recall timing diagnostic: the plan (task d45, plan only, round 5)
 
 Status: plan, 2026-12-17, cloud container (`uname -n`: `vm`). No lab
 access, no fill, no candidate pin, no fill helper or harness code changed.
@@ -12,7 +12,13 @@ review's nine notes. Round 4 fixes review round 2
 (`origin/claude/d45-review-round-2-tjzalo`, `REVIEW-d45-r2.md`,
 `bd2dc00`), checked against c45 at `75ffbb6`: Rest is defined from the
 code and has no upper bound, and k counts only the recalls that start
-while the pages are being dirtied. The harness change this plan needs is
+while the pages are being dirtied. Round 5 fixes the second review round
+2 (`origin/claude/d45-review-round-2-e4n0jl`, `REVIEW-d45-r2.md`, on
+`6e07071`): a step seq evicted from the records section is its own class
+in the completeness count, k from the held records is a lower bound with
+P computed on the safe side, `RELEASE_RESERVATION` counts as a dirty
+round, k below 2 is insufficient, and the review's other notes; it merges
+`origin/main` with c45 merged. The harness change this plan needs is
 specified in [The harness change](#the-harness-change-follow-up-task) and
 left to a follow-up task. The plan and that code are reviewed before the
 candidate is pinned.
@@ -23,18 +29,20 @@ times), [T5-speed-profile.md](T5-speed-profile.md) (b45 Part A),
 [T5-replan.md](T5-replan.md) (option D), the
 [r40 record](results/20261216-zq3-r40/README.md), and:
 
-- c45, in review, not merged: `origin/claude/c45-retained-cut-store-v34uls`
-  at `75ffbb6` (`docs/lab/C45-retained-cut-store.md`, "Timing fields" and
-  "Two sections and their bounds"): the daemon's
+- c45, **merged on main** (`d4bb73b`, second parent `75ffbb6`; the
+  reviewer found `internal/viewcontrol` and `internal/guestbridge`
+  unchanged from `75ffbb6`),
+  [C45-retained-cut-store.md](C45-retained-cut-store.md) ("Timing fields"
+  and "Two sections and their bounds"): the daemon's
   `controller.recall_timings` OBSERVE section and the per-record `seq`.
 - f45, **merged on main** (`2f027b7`,
   [Exporter-guest-timing.md](Exporter-guest-timing.md)): the exporter's
   `forwarder/timing` file and the guest's
   `/sys/kernel/homelabfs/recall_timing_v1`.
 
-c45's field names are the ones on its branch at `75ffbb6`. If its review
-changes a name, the follow-up task updates this plan in the same change as
-the join tool.
+c45's field names are the ones at `75ffbb6`, which is what main carries.
+If a later change renames a field, the follow-up task updates this plan in
+the same change as the join tool.
 
 ## Short answer
 
@@ -72,7 +80,8 @@ the join tool.
   guest join exactly on `(session UUID, event sequence)`, and the guest's
   clock offset is bounded from the joined pairs themselves (two one-way
   bounds), with chrony as a cross-check. Every row ends as `joined`,
-  `unjoined`, `perturbed` or `inconsistent`, and only `joined` rows rank.
+  `unjoined`, `perturbed`, `fence` or `inconsistent`, and only `joined`
+  rows rank.
 - **Every e45 candidate has a confirm rule, an exclude rule and the next
   step for each, written below before the run.** The T5 route (fix,
   reviewed T5-only deadline, or option D) follows from the projected
@@ -183,15 +192,26 @@ inside a case or a release**: there is no quiet point there, and an
 OBSERVE inside a recall perturbs it.
 
 **The diagnostic step can exceed K.** At the modelled one recall per 4
-pages it starts 4 dirty recalls; at one per page it would start 16, more
-than K and more than the records section's 13 two-domain records. That is
-accepted, not split into several dispatches:
+pages it starts about 4 dirty recalls; at one per page it would start 16,
+more than K and, with the step's other recalls, more than the records
+section's 13 two-domain records. That is accepted, not split into several
+dispatches. What it costs, as section 5 defines it:
 
-- the dirty-page cost R (section 5) comes from the step's wall time per
-  page and the recall count from the `total` delta, not from held rows;
-- the newest entries are always kept, so the post-step read holds at least
-  K ≥ 2 complete dirty recalls (the minimum of section 2) unless K
-  collapses (below).
+- R is W's length (guest monotonic time) per completed dirty round, and
+  k comes from the **held** records, so evicted step seqs make k_held a
+  lower bound on the true k. Evicted seqs are their own class in the
+  completeness count (`record evicted`, unclassified). P is computed on
+  the safe side: for k_held ≥ 4 it does not depend on k at all
+  (P = 64 × W + 64 × r + a); for k_held < 4 it uses k_held, which gives
+  the larger P. The `total` delta is only the completeness check, never
+  the source of k.
+- The newest timings entries are kept, but after the step the newest
+  recalls are the ones after W (the `fsync`, m1's open and read-back, the
+  closes and the exit's releases). At K = 6 these can push the dirty
+  rounds' timings out. The post-step read is therefore **not** promised
+  2 dirty recalls with complete timings. If it holds fewer, the run is
+  **insufficient** (section 2's minimum, fail closed), not wrong; the
+  next step is the one in [If K_eff is small](#if-k_eff-is-small).
 
 **Per read, the join tool logs** the whole reply's size, the records
 section's seq range and `total`, the timings section's bytes, entry count,
@@ -208,7 +228,8 @@ interval with a finding):
    missing.
 2. A seq in that range with no record in read i: **record evicted**
    (the records ring wrapped). For T1-T4, `correlate.py`'s `new_recalls`
-   gate already refuses that case; for the step it is only `unjoined`.
+   gate already refuses that case; for the step it is only `unjoined`,
+   and unclassified in section 5's completeness count.
 3. A seq with a record but no timings entry, and `seq < oldest_seq(i)`:
    **timings evicted** (the interval exceeded K_eff). Listed by seq as
    `unjoined`; the record's own phase and ACK `at_us` still count for the
@@ -242,7 +263,9 @@ interval with a finding):
 Each recall's timings are taken from the **earliest read after its end**
 that holds both its record and its entry.
 
-**If K_eff is small.** If any read has K_eff below 4, or an interval
+#### If K_eff is small
+
+If any read has K_eff below 4, or an interval
 loses timings for more than one recall, the record says so. The
 sufficiency rule of section 2 counts only recalls with complete timings,
 so this can only make the run insufficient, never wrong. The next step
@@ -308,7 +331,10 @@ Minimum for a decision:
   rows). r40's bootstrap and T1-T4 windows gave 15 DOMAIN recalls; 10
   leaves room for perturbed and incomplete ones. The 2 ALL recalls are
   reported but not needed.
-- **At least 2 dirty recalls** from the step with complete rows.
+- **At least 2 dirty recalls** from the step: k_held ≥ 2 (section 5),
+  and at least 2 of the counted dirty rounds with complete rows (record
+  and timings entry both held). With k_held below 2, R = W / k_held is
+  never computed.
 - **At most 10 % of daemon rows `inconsistent`** (field checks below).
 
 If any minimum is missed, the run is **insufficient**: no route is chosen,
@@ -419,7 +445,7 @@ ratio line (fv4) stays as in r40.
 
 | Source | How a gap shows | Rule |
 |---|---|---|
-| Daemon records | a seq in `(total(i−1), total(i)]` with no record in read i | `record evicted`, `unjoined` (T1-T4: `correlate.py` already refuses the case) |
+| Daemon records | a seq in `(total(i−1), total(i)]` with no record in read i | `record evicted`, `unjoined` (T1-T4: `correlate.py` already refuses the case; the step: unclassified, counted in section 5's completeness) |
 | Daemon timings | a seq with a record but no entry: below `oldest_seq` is `timings evicted`, at or above it is `timings missing`; an entry with no record in the same reply is `record evicted`; failed self-checks (wrong `oldest_seq` or `omitted`, a changed field) | either evicted case: `unjoined` for that seq only; missing, a failed self-check or a changed field: `inconsistent` and a finding against c45. Rules in [OBSERVE cadence](#observe-cadence-and-the-bounded-timings-section) |
 | Daemon rows | an ACK row without the transport times (`arrive_us`, `start_us`, `published_us`, `read_us`): a direct `Execute` or a restored cell | `unjoined` for stages that need them |
 | Polls | `polls_dropped` > 0 | stage B unknown for that recall |
@@ -427,8 +453,9 @@ ratio line (fv4) stays as in r40.
 | Guest | `records=N` across reads (ring of 128, `n` gaps), `failed` > 0, fewer than 5 records per participant per completed recall (4 events + DRAINED) | missing records `unjoined`; `failed` is a finding |
 
 Every row ends in exactly one class: `joined`, `unjoined` (a source lacks
-it), `perturbed` (an OBSERVE overlapped its recall) or `inconsistent`
-(a field check failed, or a timings contradiction). The record prints the count of each class per
+it), `perturbed` (an OBSERVE overlapped its recall), `fence` (section 2,
+kept out of the ranking) or `inconsistent` (a field check failed, a timings contradiction, or for the step a failed
+completeness or clock-identity check, section 5). The record prints the count of each class per
 source before any ranking.
 
 ## 4. Each candidate: confirm, exclude, next step
@@ -442,7 +469,7 @@ only ranked.
 | # (e45) | Candidate | Confirms | Excludes | If confirmed | If excluded |
 |---|---|---|---|---|---|
 | 1 | Probe slower in a recall, or two probes per Prepare | `probe_us + refresh_wait_us` median ≥ 0.25 s; or `probes` = 2 in ≥ 25 % of rows; compare `probe_us` with the OBSERVE-only mean (`probe_us` / `probes` delta at quiet points) | p90 of `prepare_us` ≤ 50 ms and `probe` = `REUSE` or `probe_us` ≤ 50 ms | A fix task: a persistent observer channel to the guest, so a fresh observation needs no new SSH session. Never a wider reuse window or a skipped probe (b45). If `probe_us` in a recall is much above the quiet-point mean, first find what loads the guest | Drop it; b45's hypothesis is refuted |
-| 2 | Durability and verification per native cell | `(start_us − arrive_us) + (recv_us − start_us) + save_us + check_us + Rest` median ≥ 0.25 s (Rest carries `admitMapping`'s transport commit; `fence` rows excluded) | that sum's p90 ≤ 50 ms | A daemon task: count and time transport commits per cell (not in c45), then cut the per-cell commits | Drop it |
+| 2 | Durability and verification per native cell | `(start_us − arrive_us) + (recv_us − start_us) + save_us + check_us + Rest` median ≥ 0.25 s (Rest carries `admitMapping`'s transport commit; `fence` rows excluded) | that sum's p90 ≤ 50 ms | A daemon task: count and time transport commits per cell (not in c45), and time `admitMapping`'s `t.mu` wait separately from its `protectLocked` commit (Rest holds both, so a large Rest may be contention, not commit cost); then cut the per-cell commits or the contention, whichever the split shows | Drop it |
 | 2a | ACK and advance saves at T5 size (dirty recalls) | `save_us` median in the dirty recalls ≥ 0.1 s, or any save other than the one that first stores a cut with `save_bytes` > 1 MB (c45 then did not take the cuts out of the rewritten value on the lab) | every save except the cut-storing one has `save_bytes` < 1 MB and `save_us` ≤ 50 ms | Back to c45: the lab disk (`save_write_us`) or the encode (`save_encode_us`) says which | c45 works on the lab; record it |
 | 3 | Previous ACK's reply tail | stage A median ≥ 0.25 s, and A > B in the sign test (A gates) | A p90 ≤ 50 ms | A daemon task on `finishMapped`/`ProduceMapped` and the exporter's read-out; `published_us` vs `read_us` says which side | Drop it |
 | 4 | Event delivery (VIEW_WAIT reposts) | stage B median ≥ 0.25 s, and B > A in the sign test | B p90 ≤ 50 ms (the 67 ms repost cadence alone makes this unlikely; then it is minor) | An exporter task on the repost loop (cadence, worker tick), with `wait_event` `polls` and `wait_repost_late` | Drop it |
@@ -475,44 +502,80 @@ not a guess.
 Written before the run. Inputs:
 
 - **The dirtying window W** = [end of the step's recorded `mmap` call,
-  end of its recorded `MS_SYNC-diagnostic` call]. `guest.py`'s `emit`
-  stamps every invoke and reply with `monotonic_ns`. The join tool maps
-  guest monotonic time to guest realtime with the guest timing file's
-  header pair (`realtime_us`, `monotonic_us`, read in the same boot),
-  then to f3 time with θ (section 3), and compares each recall's start
-  (`started_utc`) with W in f3 time.
-- **k**, the completed dirty rounds: only the recalls whose start lies in
-  W and whose record is COMPLETED. Cross-check by kind: a dirty round is
-  expected as a `RELEASE` recall (the batch's first lease release starts
-  it, T5-scale-test); a recall in W of another kind (for example
-  `CALL_CONFLICT`) is listed and **excluded** from k.
+  end of its recorded `MS_SYNC-diagnostic` call] (the exact call labels
+  are fixed in [the harness change](#toolslabretained9pguestpy)).
+  `guest.py`'s `emit` stamps every invoke and reply with
+  `time.monotonic_ns()`, which on Linux is `CLOCK_MONOTONIC`, the clock
+  of the kernel's `ktime_get_ns()` behind f45's header `monotonic_us`
+  (patch 0004, `hfs_recall_timing_v1` header). The join tool maps guest
+  monotonic time to guest realtime with the header pair (`realtime_us`,
+  `monotonic_us`) of the **post-step guest read**, the nearest one after
+  W (same boot), then to f3 time with θ (section 3), and compares each
+  recall's start (`started_utc`) with W in f3 time. The `chronyc
+  tracking` output saved with that read records the guest clock's skew
+  (frequency and residual frequency, ppm); a realtime slew between W and
+  the read is bounded by that skew times the time from W's end to the
+  read, and is added to the boundary margin below. **Clock identity is
+  checked, not assumed:** the post-step header's `monotonic_us` must lie
+  after the step's last guest `monotonic_ns` stamp and within the f3 time
+  from the step's end to the read's end plus 1 s. Otherwise the W mapping
+  is unknown and the step's data is `inconsistent`: no route.
+- **Dirty rounds:** a recall in W is a dirty round if its record is
+  COMPLETED, its kind is `RELEASE` or `RELEASE_RESERVATION` (both are the
+  all-domain drain a lease release starts: `RELEASE` with an active lease
+  of the lineage, `RELEASE_RESERVATION` with an open reservation and no
+  active lease; `tickets.go` `releaseNeedsRecall`, `recall_history.go`),
+  and its scope is ALL. A recall in W of another kind or scope (for
+  example `CALL_CONFLICT`, or a DOMAIN recall), or one not COMPLETED, is
+  listed and **excluded** from k_held.
+- **k_held**, the dirty rounds counted from the records held in the
+  post-step reply. Records the section evicted cannot be classified, so
+  k_held is a **lower bound** on the true k.
 - **Recalls outside W are listed and excluded:** before W, the leaf
   and file create, the `ftruncate` and the `mmap` itself; after W, the
   `fsync`, m1's cross-domain open and 64 KiB read-back of m0's file, the
   closes and the process exit's releases. Each is listed with seq, kind,
   scope, start and duration; the read-back's recall time goes into r
   (below), never into R.
-- **Boundary uncertainty:** a recall whose start is within the mapping's
-  uncertainty of either end of W (θ's interval width plus 10 ms) is
-  `ambiguous`. It is excluded from k, and R and P are reported both
-  without it (used) and with it. Excluding it gives the smaller k and so
-  the larger P, the safe side for the route.
+- **Boundary uncertainty:** a recall whose start is within the margin of
+  either end of W is `ambiguous`. The margin is θ's interval width plus
+  10 ms plus the slew bound above. An ambiguous recall is excluded from
+  k_held, and R and P are also reported with it counted. Excluding it
+  gives the smaller k_held and so the larger (or equal) P, the safe side.
+- **Evicted step seqs:** a seq in the step's `total` delta with no record
+  in the post-step reply is `record evicted` and **unclassified**: it may
+  have been before W, a dirty round, or after W. They are counted, listed
+  by seq, and never guessed into a class.
 - **Completeness:** the `total` delta between the OBSERVEs before and
-  after the step must equal k plus every listed excluded and ambiguous
-  recall. A mismatch makes the step's data `inconsistent`: no route.
-- **R**, the cost per completed dirty round: the time from the end of the
-  step's recorded `mmap` call to the end of its recorded `MS_SYNC-diagnostic`
-  call, that is W's length in guest monotonic time (the page stores
-  between them are not recorded calls; these two are the first and
-  last), divided by k. Per completed round, not per
-  page: with `Reservations` 4 the first batch may need no round, so a
-  per-page figure would run up to 25 % low.
-- **Rounds for T5** = max(256, 64 × k): the modelled one round per 4 pages,
-  or more if the step shows more rounds per page.
+  after the step must equal k_held + excluded + ambiguous + evicted, each
+  seq in exactly one class. Eviction therefore never breaks it. A
+  mismatch (a held seq in no class or in two, or a record outside the
+  delta's range) is a join-tool or field fault: the step's data is
+  `inconsistent`, no route.
+- **k_held < 2:** section 2's minimum is missed and the run is
+  **insufficient**. R is not computed (no division by zero or by one
+  round).
+- **R**, the cost per completed dirty round: W's length in guest monotonic
+  time (the page stores between `mmap` and `MS_SYNC-diagnostic` are not
+  recorded calls; these two are the first and last) divided by k_held.
+  Per completed round, not per page: with `Reservations` 4 the first
+  batch may need no round, so a per-page figure would run up to 25 % low.
+  R is also reported for k_held + evicted (all evicted seqs counted as
+  dirty rounds, the most rounds the data allows) and with the ambiguous
+  recalls counted.
+- **Rounds for T5** = max(256, 64 × k), with k = k_held: the modelled
+  one round per 4 pages, or more if the step shows more rounds per page.
 - **P = rounds × R + 64 × r + a**, the projected T5 time, where r is one
   64 KiB cross-domain `pread` (from the step's read-back, including any
-  recall it started) and a the
-  admission (r40: up to 9.7 s).
+  recall it started) and a the admission (r40: up to 9.7 s). Since
+  rounds × R = max(256, 64 × k) × W / k, P depends on k only below 4:
+  - **k_held ≥ 4:** P = 64 × W + 64 × r + a, whatever was evicted (the
+    true k is at least k_held, so also ≥ 4).
+  - **2 ≤ k_held < 4:** P = 256 × W / k_held + 64 × r + a. The true k may
+    be larger, which can only lower P, so k_held is the safe side.
+  - The record prints P for k_held (used for the route) and for
+    k_held + evicted (and with the ambiguous recalls), so the reader sees
+    how much eviction could change it.
 - **g45**: whether the candidate carries g45 (c45's follow-up on
   per-request copying and hashing of the 4 MiB payload,
   [Progress-report.md](../Progress-report.md)). It is recorded on the
@@ -527,7 +590,7 @@ Written before the run. Inputs:
 
 | Outcome | Route |
 |---|---|
-| Insufficient or inconsistent data, or the step hit its alarm | None. Repeat the diagnostic (see [If the step hits its alarm](#if-the-step-hits-its-alarm)). |
+| Insufficient data (a section 2 minimum missed, k_held < 2 included) or inconsistent data, or the step hit its alarm | None. Repeat the diagnostic (see [If the step hits its alarm](#if-the-step-hits-its-alarm)). |
 | G ≥ 25 % | **Investigate the guest first** (candidate 7 or 9, or C+D unresolved). No deadline is chosen while the guest side is the main cost (Paul's annotation, 2026-12-16). |
 | P with the confirmed fixes removed (their medians subtracted per phase) ≤ 230 s | **Fix.** File the fix tasks for the confirmed candidates, build a new candidate, and measure again with the same diagnostic before any T5 fill. T5 can then run as an ordinary case. |
 | P × 1.25 ≤ 926 s (the lower end of T5-replan's 926-1128 s spare after a full matrix; so P ≤ 740 s) and no fixable candidate is confirmed (g45 included) | **Reviewed T5-only deadline** (finding T5-945-1) in `guest.py` and `controller.py`, and the T7early gate check from T5-replan before T5 is put in a full matrix. |
@@ -548,8 +611,13 @@ and about 2.3x r40's per-recall time with drains. Written before the run:
   the guest terminal, if any, shows the `Deadline`. Nothing is retried.
 - The file, the leaf and both sessions are **preserved** as they are;
   Phase 11 runs as the sheet says.
-- **R is only a lower bound** (elapsed time over the rounds completed so
-  far), and so is P. Both are recorded as lower bounds.
+- **R is not computed:** W has no end, and the pages stored before the
+  alarm are not recorded calls. The record gives the elapsed time from
+  the `mmap`'s end to the alarm, k_held and the evicted seqs. P gets only
+  a **lower bound**: 256 × the shortest held COMPLETED dirty round's own
+  duration (from its record) + 64 × r + a, since every T5 round takes at
+  least one such recall (r and a as measured, or 0 if the read-back never
+  ran). With no held completed dirty round there is no bound.
 - **No route is chosen.** The T1-T4 stage ranking still stands if its
   minimum was met. The next step is a fix task if the lower bound alone
   gives P × 1.25 > 1,850 s, otherwise a reviewed change to the step
@@ -626,11 +694,26 @@ review can check it against this list. Each guard has a negative test.
 - `run_case` is not used: a new `run_diagnostic` calls the function and
   never `Retention.retain()`. No retention record, no token, no unlink.
 - The leaf is `diagnostic-mapped-dirty-16`, never a case leaf.
+- `mapped_dirty_small`'s recorded calls carry exactly these labels, in
+  this order (the join tool finds W by the first two `p.call` labels
+  below, so they are part of the interface):
+  `create-exclusive` (`dirty`), `ftruncate`, **`mmap`**,
+  **`MS_SYNC-diagnostic`** (`view.flush`), `fsync-diagnostic`, then on
+  m1 `open-cross-domain` and one `pread` of 65536 bytes. No other call
+  is labelled `mmap` or `MS_SYNC-diagnostic`, and the page stores between
+  them are not recorded calls (as in `mapped_pressure`, whose label is
+  `MS_SYNC-full-canary`).
+- `emit` keeps stamping with `time.monotonic_ns()` (`CLOCK_MONOTONIC`,
+  the clock of f45's `monotonic_us`).
 - The terminal is `action: "diagnostic"`, `diagnostic: "mapped-dirty-16"`,
   `payload_retained: false`, `payload_released: false`,
   `acceptance: false`, `zq3: false`.
 - Tests: the terminal fields; no token on stdout; a mixed request refused;
-  an unknown diagnostic refused; `mapped-dirty-16 not in CASES`.
+  an unknown diagnostic refused; `mapped-dirty-16 not in CASES`; a run of
+  `mapped_dirty_small` against a temporary directory emits exactly one
+  invoke/reply pair labelled `mmap` and one labelled `MS_SYNC-diagnostic`,
+  in that order, with the labels listed above in that order; `emit`'s
+  stamp is `time.monotonic_ns`.
 
 ### `tools/lab/retained9p/controller.py`
 
@@ -707,9 +790,19 @@ review can check it against this list. Each guard has a negative test.
   above `oldest_seq`, a wrong `omitted`, a `total` that goes down, a
   recall whose fields change between reads, a timings entry above the
   records' `total` (`perturbed`), a step fixture with a read-back recall
-  after W, a create recall before W, a non-`RELEASE` recall in W, a
-  recall at W's edge (`ambiguous`, excluded, both R values reported) and
-  a `total` delta that does not add up, a generation mismatch, a
+  after W, a create recall before W, a `CALL_CONFLICT` recall and a
+  DOMAIN recall in W (both excluded), a `RELEASE_RESERVATION` ALL recall
+  in W (counted), a recall at W's edge (`ambiguous`, excluded, both R
+  values reported), a slew bound that widens the margin, a step with
+  evicted seqs (`record evicted`, unclassified; completeness holds; with
+  k_held ≥ 4, P equals 64 × W + 64 × r + a with and without the
+  evictions; with k_held = 3, P uses k_held and the k_held + evicted P
+  is printed beside it), k_held = 1 and k_held = 0 (insufficient, no R),
+  a held seq classified twice (`inconsistent`), a clock-identity check
+  (the post-step header's `monotonic_us` must lie after the step's last
+  guest `monotonic_ns` stamp and within the f3 time from the step's end
+  to the read's end plus 1 s; a fixture outside it makes the step's W
+  mapping unknown and the step `inconsistent`), a generation mismatch, a
   guest `n` gap, an empty θ interval, a timings entry whose record is
   not in the reply (`unjoined` for that seq only, the rest of the read
   still joined) and each field check (an order violation, a negative
@@ -746,8 +839,9 @@ review can check it against this list. Each guard has a negative test.
   unresolved guest-or-exporter stage.
 - **Planning capacity K = 6 timings entries per read, no mid-case
   OBSERVE.** r40's busiest interval between existing reads held 4
-  recalls. The step may overflow K; that loses only its oldest dirty
-  recalls' stage split, not R or the recall count.
+  recalls. The step may overflow K and the records section; that can
+  cost the dirty rounds' stage split (then insufficient) and makes k_held
+  a lower bound, but P stays on the safe side (section 5).
 - **Timings come from the earliest quiet read after the recall**, and
   later reads must agree.
 - **Review round 1 (round 3 of this plan):** an entry without its record
@@ -762,11 +856,24 @@ review can check it against this list. Each guard has a negative test.
   `Execution.Check`, `CheckRequest`, `acknowledge` up to `c.ack`,
   `fenceBeforeACK`; not `recordAck`), checked ≥ 0 only, and counted in
   candidate 2; `admitMapping` moved out of Entry; fenced rows are
-  `fence`; k counts only `RELEASE` recalls that start in the dirtying
+  `fence`; k counts only `RELEASE` recalls (round 5: also
+  `RELEASE_RESERVATION`, and k is k_held) that start in the dirtying
   window, with the others listed and excluded, edge cases excluded on
   the safe side, and the `total` delta as the completeness check; a
   non-quiet read is `perturbed`; Phase 11 reads run after the runtime's
   SIGTERM.
+- **Review round 2, second pass (round 5 of this plan):** evicted step
+  seqs are their own unclassified class and completeness is
+  k_held + excluded + ambiguous + evicted; k_held is a lower bound, P is
+  64 × W + 64 × r + a for k_held ≥ 4 and uses k_held below 4, and is
+  printed for k_held + evicted too; `RELEASE_RESERVATION` with scope ALL
+  counts as a dirty round; k_held < 2 is insufficient; the call labels
+  `mmap` and `MS_SYNC-diagnostic` are in the harness spec with a test; W
+  is mapped with the post-step read's header pair, a chrony slew bound in
+  the margin and a clock-identity check; the post-step read is no longer
+  promised 2 dirty recalls; candidate 2's fix task splits the `t.mu` wait
+  from the commit; with the alarm, only a lower bound on P from the
+  shortest held round; c45 is recorded as merged.
 - **No resume credit from a diagnostic run.** Fail closed.
 - **The record is not a zq3 run record** and states the high-water mark did
   not move.
@@ -776,8 +883,9 @@ review can check it against this list. Each guard has a negative test.
 ## Not done here
 
 - No fill, no candidate pin, no harness or helper code (follow-up task).
-- c45 is not merged; its field names are taken from its branch at
-  `75ffbb6` and must be rechecked when it merges.
+- c45 is merged (`d4bb73b`); its field names were taken at `75ffbb6`, and
+  the reviewer found the code paths unchanged on main. The join tool's
+  fixtures are built from main's c45 tests.
 - The r40 per-interval counts behind K are from recall start times
   against the case windows (b45's table and the r40 timeline), at
   one-second resolution; the first real d45 read replaces them.
