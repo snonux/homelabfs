@@ -1,3 +1,302 @@
+# Review round 2 for task n55 (storage core design, revision 2)
+
+Reviewed: `origin/n55-storage-design` at 444f756 (revision 2) against
+`origin/main` (merge base d51bbda). Diff: `docs/design/Storage-core.md`
+(955 lines) and `README.md`. Reviewer host: `vm` (cloud container),
+2026-12-17. Round 1 is kept below.
+
+## Checks run
+
+- `git fetch origin n55-storage-design main n55-review-1`;
+  `git diff origin/main...origin/n55-storage-design`: the diff changes only
+  docs (the design and README). No code, tests, goldens or formats changed,
+  and no test that existed at the merge base is gone. The README claim
+  ("design only, nothing implemented, awaits the next review") is true.
+- I did not build, lint, test, run `-race`, kill mutants or run CRAP, because
+  no code changed. There is no `ask` CLI or `crap-check.sh` in the cloud, and
+  neither counts as a blocker.
+- I read AGENTS.md, `docs/Direction.md` and `docs/NFS-guest-path.md`. The diff
+  does not touch `Takeover.md` or takeover code.
+- I checked the citations in 6.1 against the code: `catalog.go:30`, `:70`,
+  `:76`, `:84`, `:271`, `:275`, `:302`, `:322-326`, `:335-341`, `:458-463`;
+  `apply/operation.go:84`; `fsservice/reservation.go:99`;
+  `apply/restart.go:35` (`SuspendRestart`); `fsservice/mutation.go:526-548`
+  (`admitPlan`).
+- bbolt v1.4.3 source (`go mod download go.etcd.io/bbolt`): `tx.go:219`
+  (`commitFreelist` on every commit unless `NoFreelistSync`), and
+  `internal/freelist/shared.go:278-300` (`EstimatedWritePageSize`, `Write`).
+  Both freelist types write every free and pending page ID on every commit.
+
+## Round-1 findings: status
+
+| | Status | Note |
+|---|---|---|
+| B1 | **fixed** | I3a and the cut precondition (5.3) mean no interval starts before its log's name is synced. C8 creates `PRE(K+2)` one interval ahead. Rows "in W6" and "in C8" hold. In normal operation I found no interleaving that writes into an unnamed log. During redo, see R2-B1. |
+| B2 | **fixed** | I5 now trails by one commit (C7: epoch <= K-1 after commit K). I checked the lost commit K case: every unlinked file is reclaimed in `IDX(K-1)`. A second-order case under redo is in R2-B1. |
+| B3 | **fixed** | `SuspendRestart` builds its own image from the store (S4 row). The tests that must stay green are named (4.2, 8.9). `SuspendRestart` reads the full history (`restart.go:39`), so the controlled path needs the trim switch off. That holds, because S6 is off by default. Name it in S6. |
+| B4 | **fixed in principle**; the copy mechanism is broken, see R2-B3 | |
+| B5 | **partly fixed** | The worker no longer holds a write transaction, and the pass uses short read transactions. The new running-XOR mechanism is racy (R2-B2), and D10 brings back a long read transaction (R2-B3). |
+| B6 | **fixed** | The per-kind table matches the code. Create rejects a retired allocation (`:271`) or a non-zero revision (`:275`). Name edits compare the full old state (`:302`). HandlePin requires a new pin (`:322`). HandleRelease requires `old.Active` (`:326`). Reclaim fails with NotFound (`:336`). A no-op Rename returns nil (`:458-463`). What is given up, the fallback and the tests are stated. |
+| N1-N13 | fixed or answered | Except that my own N2 advice was wrong (R2-B4). |
+
+## BLOCKING
+
+**R2-B1. Redo deletes pre-image logs it still needs, and it appends to
+original logs (observer's check: confirmed).**
+- R6 redoes "with the original cuts replaced by cuts at the same triggers".
+  A redo cut `K` requires layer `K-1` to be committed (5.3), so any redo with
+  two or more cuts commits checkpoints during redo. After each commit, C8
+  deletes `PRE(K-1)` and C9 trims.
+- The T2 row of 5.6 says that during redo "the index is still at the old
+  checkpoint and no pre-image log was deleted". Both cannot hold.
+
+Concrete scenario (lost index commit `K`, the case 5.6 calls recoverable):
+- Original interval `K` is 32 MiB, and so is `K+1`. Both are allowed, because
+  an interval grows to twice the trigger while the previous one is
+  uncommitted. Block B is first changed in part at 40 MiB into the suffix, in
+  original interval `K+1`. Its content at `T(K)` is in `PRE(K+1)`. The crash
+  tears B on disk.
+- Recovery opens `IDX(K-1)` and redoes from `T(K-1)` with cuts every 16 MiB:
+  - redo cut `K` at 16 MiB, commit `K`, C8 deletes `PRE(K-1)`;
+  - redo cut `K+1` at 32 MiB, commit `K+1`, C8 deletes `PRE(K)`;
+  - redo cut `K+2` at 48 MiB. The cut needs `PRE(K+3)`, which C8 of `K+1`
+    created. Commit `K+2` runs in the background while redo goes on, and C8
+    of `K+2` deletes `PRE(K+1)`.
+- Redo reaches the partial change of B at 40 MiB only after the third cut, by
+  which time `PRE(K+1)` may already be gone. Two outcomes are then possible:
+  - Redo finds B torn and no matching pre-image, and R6 refuses.
+  - A second crash happens after commit `K+2`. The index then holds `T(K+2)`,
+    the original log is gone, and C9 has trimmed the frames that wrote B's
+    old bytes. Those bytes then exist nowhere. This is the same class of loss
+    as round-1 B1.
+- The 60 s trigger has no meaning during redo, so "the same triggers" is not
+  even well defined.
+
+A second defect is in the same row:
+- Redo runs the normal W6 path. When it changes B in part after a redo cut,
+  I3 appends a pre-image to the current log, and that log has an **original**
+  name (`PRE(K)` or `PRE(K+1)`).
+- If the original crash tore the tail of that log in W3, redo appends after a
+  torn record. A partial record of a few hundred bytes moves every later
+  fixed-size record (4,156 bytes) off its grid.
+- Unless the reader can resynchronise, redo's own pre-images are unreadable.
+  A second crash during redo then hits R6's "no pre-image matches".
+
+The observer's suggested fix. I agree with all five points, with two
+additions:
+1. *Delete nothing during redo* (no pre-image log, no `del` file, no
+   segment). Correct and needed.
+2. *Redo may still commit to bound memory.* This is sound if redo's own
+   partial changes follow I3 and I3a in redo's own logs. A second crash after
+   a mid-redo commit `K'` then needs:
+   - for blocks redo already changed after `K'`: redo's logs;
+   - for blocks torn by the first crash and not yet reached: the original
+     logs.
+
+   Both are kept.
+
+   A simpler alternative: redo uses no intermediate cuts. One layer covers
+   the whole suffix, which is at most three intervals of at most 32 MiB each,
+   the same order as today's two-layer hard limit. The index then stays at the
+   old checkpoint until one commit at the end, and a second crash is the same
+   as the first. I recommend this, because it makes the T2 row true as
+   written.
+3. *Originals go only after redo reaches the end and a checkpoint after that
+   is committed.* **Add one more commit** (D4's margin). Call the first commit
+   whose `through` is at or after the journal end at open `E`. If commit `E`
+   is lost (the case 5.6 treats as recoverable), bbolt reopens at the
+   previous checkpoint: the old one, or a mid-redo `K'`. That redo again needs
+   the original logs. So delete originals only after the commit that follows
+   `E`. This matches the normal C8 rule.
+4. *Redo's logs get names that cannot collide with or append to originals.*
+   Correct and needed, for the torn-tail reason above. Use, for example,
+   `PRE(g, e)`, with a recovery generation `g` that is stored in the
+   checkpoint record and raised at every open.
+5. *A second crash at any point during redo must work.* The rule must be
+   persistent. After a second crash, R5 must know that every log of an older
+   generation is still needed. Store the journal end at the first open (or the
+   generation from which deletion is allowed again) in the checkpoint record.
+   No client command runs during redo, so that end does not move between
+   crashes.
+
+   Required tests: a crash at every redo step, and a lost commit of `E`, each
+   with a block torn by the first crash whose partial change lies after a redo
+   cut.
+
+**R2-B2. The background pass's running XOR gives false mismatches and blocks
+healthy volumes (6, "The background pass").**
+- The committer adjusts the running value only for keys "at or below the pass
+  position".
+- Scenario: the pass opens a short read transaction on snapshot `K` and scans
+  keys `(p, p+256]`. Meanwhile the committer commits `K+1`, which changes key
+  `k` in that slice. Since `k > p`, the committer does not adjust. The slice
+  still reads `k`'s **old** value from snapshot `K`, and the pass moves past
+  it. At the end, the running value holds `old(k)` and the set digest holds
+  `new(k)`. The mismatch blocks the volume.
+- Commits come at least every 60 s while dirty, and a pass lasts up to 24 h,
+  so this race is near certain on a busy volume.
+- A second race, on payload blocks: the pass "skips blocks in a dirty set".
+  The pass checks membership, the worker writes the block (which makes it
+  dirty), and then the pass reads the new bytes against the old checksum. That
+  is a time-of-check to time-of-use race and another false block. F3 already
+  has the right pattern: check the write sequence again after the read.
+- Fix:
+  - Run each slice under the shared mutex: begin the transaction, scan, move
+    the position, release.
+  - Take the mutex in the committer across C4's commit and the delta.
+  - Compare against the digest of the snapshot of the last slice.
+  - For blocks, compare the dirty entry or write sequence before and after the
+    read, and skip if it changed.
+- Also: `del`, `opid` and `pinobj` are in no set digest, so the pass does not
+  check them. Either add them or say why not. `pinobj` and `opid` are derived
+  indexes whose drift would go unnoticed.
+
+**R2-B3. D10's index copy is consistent but not bounded, and it brings back
+round-1 B5 (4.3, 5.7).**
+- "One sequential read transaction (about 1 s per 256 MiB)" is one read
+  transaction whose length grows with the index. `tomb` and `ret` grow for
+  ever (section 11), so it grows with history.
+- In bbolt 1.4, while that transaction holds `mmaplock` shared, a committer
+  that must grow the file waits on `mmaplock.Lock()`. Go's `RWMutex` then
+  blocks every new `RLock`, so the worker's short read transactions stall for
+  the rest of the copy.
+- The long transaction also pins every page freed meanwhile, which makes
+  growth and a remap more likely.
+- Where the copy goes is not stated. A copy in RAM is impossible for a large
+  index on a 2 GiB guest.
+- 5.7 says "the design therefore has no long read transaction". With D10, that
+  is false.
+- Fix: say where the copy goes (a file on the data dataset, bounded by the
+  index size) and do one of these:
+  - stop the committer for the copy. The worker then runs into the layer hard
+    limit, and the wait is bounded by copy time. State that bound.
+  - take a ZFS snapshot of the data dataset right after a commit and hash from
+    the snapshot, with no transaction held. On the lab, mind the f3-to-f2
+    replication snapshots (`docs/Lab-replication.md`): they are not to be
+    reused or owned by this.
+
+  D10 is for `105`/`8r3`, but the claim in 5.7 is part of this design.
+
+**R2-B4. The checkpoint bound is false: bbolt writes the whole freelist on
+every commit (2, 8.3, 8.4, 8.5).** This corrects my round-1 N2.
+- `FreelistMapType` makes allocation cheap. But `tx.Commit` calls
+  `commitFreelist` (`tx.go:219`) whenever `NoFreelistSync` is false.
+  `shared.Write` (`freelist/shared.go:287`) then writes every free and pending
+  page ID; the hashmap type also copies and sorts them.
+- The cost per commit is O(free pages), which grows with the index's
+  high-water size and churn, not with the dirty set.
+- So these claims are false, although small (8 bytes per free page):
+  - "Checkpoint: O(dirty blocks x log n)";
+  - "does not depend on the volume" (8.3);
+  - test 8.4, "bounded by the dirty set, not by the volume", unless the large
+    point happens to have a compact index.
+- Fix: put `+ O(free pages)` in the bound and in 2. Either accept it (it is
+  bounded by the index size) or set `NoFreelistSync` and accept an O(index)
+  scan at open; that is a choice to record under D1. Build test 8.4's large
+  point on a fragmented index.
+
+## NON-BLOCKING
+
+- **R2-N1. NO_SPACE first refuses the commands that free space.**
+  - At the data-space threshold every mutating command gets NO_SPACE,
+    including unlink, rmdir and truncate down, so a full volume cannot be
+    freed through NFS.
+  - Today `admitPlan` judges the planned state, so a command that shrinks the
+    store passes (`mutation.go:537-546`).
+  - Keep a small reserve for commands whose plan does not grow logical bytes
+    or index records.
+  - Freeing space also needs two commits (I5), each with copy-on-write pages.
+    State the size of the "index head-room".
+  - On the lab, ZFS snapshots (replication every 10 minutes) keep freed blocks
+    for a while, so the threshold must count the pool's real free space.
+- **R2-N2. Layer memory is not bounded by the listed hard limits.**
+  - The limits count frames, journal bytes, files and payload bytes.
+  - Truncate and reclaim delete O(d/64) `sum` records per command, and the
+    journal frame of such a command is tiny. So one interval of 4,096
+    truncates of large files can hold O(n) deleted keys in a layer, and the
+    commit cost grows with it.
+  - Add a cut trigger and a hard limit on layer keys (or layer bytes).
+  - Say whether a reclaim deletes the `sum` records in the layer or at C7.
+- **R2-N3. The wait table omits the remap and the pass slice.**
+  - A worker read can wait for a committer remap. The remap itself waits for
+    every open read transaction, including a pass slice that reads up to
+    4 MiB of payload while it holds its transaction.
+  - Both waits are bounded, but neither is in 8.2.
+  - Better: read payload blocks after the slice's transaction ends, so that a
+    pass transaction covers only index records.
+- **R2-N4. "A loss of more than one commit ends in a refusal at R2 or R6"
+  (5.6) is not shown.**
+  - Suppose commit `K` is lost and commit `K+1` reaches the disk. Commit
+    `K+1`'s pages build on `K`'s, so its tree may point at lost pages.
+  - Those pages may still hold older bbolt pages whose records have valid
+    CRCs. bbolt opens at `K+1` and serves stale records.
+  - R1 checks only the `meta/state` record. Detection falls to the background
+    pass's set digests, not to R2 or R6.
+  - Say "detected by the pass, or not at all", or run a full pass before
+    serving after an unclean stop while reuse is new.
+- **R2-N5. Holes in redo and W6.**
+  - The `sum` value for a hole is all zeros, which is not the SHA-256 of a
+    zero block.
+  - After a crash, a hole block on disk may hold bytes from the lost interval.
+  - State that W6 and R6 take zeros for a hole without reading the disk.
+    Otherwise R6's "block differs and no pre-image matches" refuses a
+    recoverable store. That is fail-closed, but it is a false refusal.
+- **R2-N6. Live-only `Objects`/`Entries` limits are sound for the single
+  node**, given 4.1 and section 11. Uniqueness of a duplicate Create still
+  rests on `ret`, which stays.
+  - The old limits also capped memory. Now nothing caps the index except disk
+    space (R2-N1) and pass time (reported).
+  - Make the pass-time report an alert, not only a metric.
+- **R2-N7. The back-pressure numbers are consistent, and they bound memory and
+  the wait for one write:**
+  - two layers, each at most twice the trigger;
+  - two dirty sets, each at most about 8,192 blocks;
+  - at most 1,024 unsynced files and 32 MiB unsynced;
+  - a delay of 0-20 ms between the soft and the hard limit.
+
+  The wait at a hard limit is "the rest of one checkpoint" only with R2-B4
+  (freelist) and R2-N2 (layer keys) added. The critical path to the next cut
+  also includes C7's unlinks (one per reclaim in the interval, each with a
+  directory sync) and C8, because the cut needs `PRE(K+1)`. Name both in 8.3.
+- **R2-N8. S6 and controlled restart.** `SuspendRestart` reads the full
+  history (`restart.go:39`). State in S6 that the controlled path requires the
+  trim switch off, or that it refuses when the switch is on.
+
+## Answers to the focus questions
+
+- **Crashes between flusher, committer and worker.** In normal operation they
+  are correct. The layer hand-off (C6) runs on the worker, so it does not race.
+  The flusher's "synced through `s`" gives I2. Lost commit `K` and the C7 and
+  C8 crash rows hold. Recovery is broken (R2-B1).
+- **Blocks written again during a flush or commit.** I2 and I3 restated on
+  cuts are correct. A block changed again in `K+1` has its content at `T(K)`
+  in `PRE(K+1)`, checked against the layer-`K` checksum. F3's skip is correct.
+  The pass has the same race and no skip (R2-B2).
+- **I3a.** Correct in service. R5 creates the logs. Redo appends to original
+  logs (R2-B1).
+- **B2 (deferred delete).** Correct in service. Redo must defer it too
+  (R2-B1, point 1).
+- **A checkpoint does not stall writes.** True for the work done on the
+  worker. Below the hard limits, the wait for one write is the journal fsync,
+  maybe a pre-image fsync, a rotation and a remap (R2-N3). Back-pressure
+  bounds memory and the wait, given R2-N2 and R2-B4.
+- **D10.** The copy is consistent but not bounded, and it stalls the worker
+  (R2-B3).
+- **Live-only limits.** Sound (R2-N6). **NO_SPACE first** is not sound for
+  commands that free space (R2-N1).
+- **Formats and goldens, and `fsapi.Filesystem`.** Unchanged. The list in 4.2
+  is now complete.
+- **Main usable at each step.** Yes. S5 and S6 are behind switches that are
+  off by default.
+
+## Verdict
+
+BLOCKED. R2-B1 (confirmed from the observer's check) and R2-B2 break the
+recovery and integrity argument. R2-B3 and R2-B4 are false claims. All four
+can be fixed in the design text.
+
+---
+
 # Review round 1 for task n55 (storage core design)
 
 Reviewed: `origin/n55-storage-design` (0ee575a) against `origin/main`
