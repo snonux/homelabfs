@@ -1,15 +1,24 @@
 package normalnode
 
-// First-start readiness (W1, task zz4; Replication-protocol.md, "First-start
+// First-start formation (W1, task zz4; Replication-protocol.md, "First-start
 // formation (W1)"). No spec defines the initial formation of a volume, so the
 // narrowest rule is taken (observer default of 2026-12-17 under Paul's
-// standing rule): a closure reaches SERVING on its first start only through
+// standing rule): a closure may reach SERVING on its first start only through
 // an explicit, recorded one-time initialisation with every configured member
 // present and proven empty. "Fresh" is never inferred from missing or
 // unreadable state.
 //
-// The initialisation is two-phase, carried between the members by the
-// operator (no protocol message is added):
+// This slice records the initialisation but never reports SERVING (zz4
+// review round 1, B1, and the orchestrator's default (b)). Attestations and
+// receipts carry no proof of origin: a receipt is computable from the
+// manifest, and the codebase has no node signing key and no protocol message
+// to collect a peer's prepared record over an authenticated session. A
+// member that lost its disk could therefore fabricate its peers' attestations
+// and receipts and re-form alone; if a commit reported SERVING, a lost disk
+// would look like a new volume. So a gated first start stays fail closed
+// (RECOVERING, unknown status) until an authenticated formation exists.
+//
+// The steps, carried between the members by the operator:
 //
 //  1. FormationAttest on every member of the installed authority's Admitted
 //     set: the member proves it is empty (no formation record and this
@@ -19,17 +28,13 @@ package normalnode
 //     authority's, under a fresh formation UUID.
 //  3. FormationPrepare on every member records the manifest (prepared.json),
 //     re-proving emptiness, and returns a receipt.
-//  4. FormationCommit on every member, with the manifest and every member's
-//     receipt, records the commit (committed.json) and only then reports the
-//     closure SERVING under the installed authority's hash.
+//  4. FormationCommit on every member, with the manifest and one receipt per
+//     member, records the commit (committed.json). It reports no readiness.
 //
-// A member that lost its state cannot form again: the other members hold
-// records and refuse to attest or prepare, so no complete manifest or
-// receipt set exists. A partly prepared group has no commit anywhere. A
-// second initialisation is refused by the records themselves. A restart is
-// never a first start: the manifest names the members' launches at
-// formation, so a new lifetime's commit check fails and its readiness comes
-// from the restart driver (R17), as before.
+// What the local records do hold: a member's own records refuse a second
+// attestation, preparation and commit on that member, and a restart is never
+// a first start (the manifest names the launches at formation). They prove
+// nothing about the other members.
 
 import (
 	"bytes"
@@ -41,7 +46,6 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/recovery"
 )
 
 // ErrNotFormable refuses a formation step: the node is not empty, already
@@ -68,7 +72,8 @@ type FormationManifest struct {
 	Members   []record.Launch `json:"members"`
 }
 
-// FormationReceipt says Member durably recorded the manifest with this hash.
+// FormationReceipt claims that Member recorded the manifest with this hash.
+// It is not authenticated: anyone who has the manifest can compute it.
 type FormationReceipt struct {
 	Formation record.UUID   `json:"formation"`
 	Member    record.Launch `json:"member"`
@@ -168,14 +173,15 @@ func (n *Node) FormationPrepare(ctx context.Context, m FormationManifest) (Forma
 	return FormationReceipt{Formation: m.Formation, Member: n.repl.local, Manifest: sha256.Sum256(raw)}, nil
 }
 
-// FormationCommit records c and then reports the installed closure SERVING
-// under the installed authority's hash. This node must have prepared exactly
-// c.Manifest in this lifetime, and c must carry one receipt of that manifest
-// from every member, by the launch the manifest names.
+// FormationCommit records c. This node must have prepared exactly c.Manifest
+// in this lifetime, and c must carry one receipt of that manifest per member,
+// by the launch the manifest names. It reports no readiness: the receipts
+// are unauthenticated (see the file comment), so the closure stays
+// RECOVERING until an authenticated formation exists.
 func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
-	authority, hash, err := n.installedForFormation()
+	authority, _, err := n.installedForFormation()
 	if err == nil {
 		err = n.member(c.Manifest, authority)
 	}
@@ -192,10 +198,7 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	if err != nil {
 		return err
 	}
-	if err := n.formation.write(ctx, committedName, raw); err != nil {
-		return err
-	}
-	return n.repl.ReportReadiness(hash, recovery.Status{Closure: authority.Closure, Phase: recovery.Serving, RecoveryReady: true})
+	return n.formation.write(ctx, committedName, raw)
 }
 
 // complete reports whether c carries exactly one receipt of its manifest

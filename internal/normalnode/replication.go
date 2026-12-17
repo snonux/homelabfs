@@ -48,7 +48,8 @@ import (
 // serves the installed closure only while its reported status is
 // ServingReady, and A's Ready no longer waits for B. It needs Enabled. It
 // also makes the first-start formation steps available (W1,
-// Node.FormationAttest); without it they refuse and write nothing.
+// Node.FormationAttest; they record but never report SERVING); without it
+// they refuse and write nothing.
 //
 // Promises, nil by default, binds the durable promise floor (RC07, W1) to
 // the Authorizer and completes each volume's startup floor before an

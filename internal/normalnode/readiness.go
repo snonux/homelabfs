@@ -188,7 +188,7 @@ func (r *Replication) ReportReadiness(hash record.Hash, s recovery.Status) error
 }
 
 // InstalledAuthority returns the installed authority's closure and hash, or false
-// with none: what a restart or formation driver reports under.
+// with none: what a restart driver reports under.
 func (r *Replication) InstalledAuthority() (record.UUID, record.Hash, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

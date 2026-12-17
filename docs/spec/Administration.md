@@ -74,7 +74,8 @@ the hook yet (W1 wires the node side only; see below).
 unrecognized operation exactly as before: denied and audited, never
 answered (pinned by `TestDefaultAdminOperationSetUnchanged`, which also pins
 that, with no hook, `status` is the only Read-level operation and
-`test-fault` the only control, as on main). With the hook set
+`test-fault` the only control, as on main, and that the real `status` reply
+carries no `transitions`, `readiness` or `replication_lag`). With the hook set
 (`normalnode.Node.AdminTransitions`, task `zz4`) it is a Read-level
 observation on the terms of `readiness`: authorized like `status`, not
 audited, no control fields, "transition unavailable" for a failing hook

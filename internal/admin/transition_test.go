@@ -11,14 +11,18 @@ import (
 // Default-path proof (W1): with no optional hook, the admin operation set
 // is main's: "status" is the only Read-level operation, "test-fault" the
 // only control, and every other name, the opt-in observations included, is
-// denied and audited as unrecognized. Status replies carry no transition key.
+// denied and audited as unrecognized. The real status reply carries no
+// transitions, readiness or lag.
 func TestDefaultAdminOperationSetUnchanged(t *testing.T) {
 	c := testConfig(t)
 	var mu sync.Mutex
 	var events []Event
 	c.Audit = func(_ context.Context, e Event) error { mu.Lock(); events = append(events, e); mu.Unlock(); return nil }
 	testServer(t, c)
-	if response, err := call(t, c, Request{Operation: "status"}); err != nil || response.Status == nil {
+	// The real status reply from the socket carries none of the opt-in
+	// observations (review round 1, mutant A4).
+	if response, err := call(t, c, Request{Operation: "status"}); err != nil || response.Status == nil ||
+		response.Transitions != nil || response.Readiness != nil || response.ReplicationLag != nil {
 		t.Fatalf("status: %+v %v", response, err)
 	}
 	unrecognized := []string{lagOperation, readinessOperation, transitionOperation, "formation", "unknown"}
@@ -37,10 +41,6 @@ func TestDefaultAdminOperationSetUnchanged(t *testing.T) {
 		if e.Operation != unrecognized[i] || e.Outcome != "denied" {
 			t.Fatalf("audit %d: %+v", i, e)
 		}
-	}
-	raw, err := encodeResponse(t, Response{Version: 1, Status: &Status{NodeID: "node"}})
-	if err != nil || strings.Contains(raw, "transition") {
-		t.Fatalf("status reply changed: %s %v", raw, err)
 	}
 }
 

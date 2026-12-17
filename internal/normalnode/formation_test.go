@@ -167,18 +167,17 @@ func (g *formationGroup) wantNotServing(i int, why string) {
 	}
 }
 
-// A fresh start of every configured member reaches ServingReady only
-// through the explicit initialisation, each member at its own commit.
-func TestFormationFreshStartReachesServing(t *testing.T) {
+// A fresh start of every configured member records the explicit
+// initialisation on each member, but stays fail closed: without an
+// authenticated formation (review round 1, B1) no commit reports SERVING.
+func TestFormationFreshStartRecordsButStaysClosed(t *testing.T) {
 	g := newFormationGroup(t, true)
 	for i := range g.nodes {
 		g.wantNotServing(i, "on a fresh start without formation")
 	}
 	g.form()
 	for i := range g.nodes {
-		if !g.servingReady(i) {
-			t.Fatalf("member %d not ServingReady after formation", i)
-		}
+		g.wantNotServing(i, "after an unauthenticated formation")
 		for _, name := range []string{preparedName, committedName} {
 			if _, err := os.Stat(filepath.Join(g.dirs[i], formationRoot, id(1).String(), name)); err != nil {
 				t.Fatalf("member %d has no %s: %v", i, name, err)
@@ -258,8 +257,7 @@ func TestFormationPartlyInitialisedGroupDoesNotReachServing(t *testing.T) {
 	}
 }
 
-// A second initialisation is refused at every step, and the formed status
-// stays bound to the formed authority.
+// A second initialisation is refused at every step and serves nothing.
 func TestFormationSecondInitialisationRefused(t *testing.T) {
 	g := newFormationGroup(t, true)
 	c := g.form()
@@ -275,9 +273,7 @@ func TestFormationSecondInitialisationRefused(t *testing.T) {
 		if err := n.FormationCommit(context.Background(), c); !errors.Is(err, ErrNotFormable) {
 			t.Fatalf("member %d committed twice: %v", i, err)
 		}
-		if !g.servingReady(i) {
-			t.Fatalf("member %d lost ServingReady to a refused re-initialisation", i)
-		}
+		g.wantNotServing(i, "after a refused re-initialisation")
 	}
 }
 
@@ -320,5 +316,47 @@ func TestFormationManifestChecks(t *testing.T) {
 	}
 	if _, err := NewFormationManifest(record.UUID{}, g.authority, atts); !errors.Is(err, ErrNotFormable) {
 		t.Fatal(fmt.Errorf("no formation UUID: %w", err))
+	}
+}
+
+// Mutant M3 (review round 1): a node with an earlier lifetime and no
+// formation root is not empty. Only the one-lifetime check refuses it.
+func TestFormationEarlierLifetimeIsNotEmpty(t *testing.T) {
+	g := newFormationGroup(t, true)
+	dir := g.dirs[fC]
+	_ = g.nodes[fC].Close()
+	g.start(fC, dir, true) // ran unformed, restarted: two lifetimes
+	g.installAll()
+	if _, err := os.Lstat(filepath.Join(dir, formationRoot)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("formation root present: %v", err)
+	}
+	if _, err := g.nodes[fC].FormationAttest(context.Background()); !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("a node with an earlier lifetime attested: %v", err)
+	}
+}
+
+// Mutant M4 (review round 1): on an empty node, a manifest valid for the
+// authority but naming another launch of this node is refused.
+func TestFormationPrepareNeedsThisLifetime(t *testing.T) {
+	g := newFormationGroup(t, true)
+	atts := g.attestAll()
+	atts[fC].Member.Incarnation = id(98)
+	m := g.manifest(96, atts)
+	if _, err := g.nodes[fC].FormationPrepare(context.Background(), m); !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("prepared a manifest naming another lifetime: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(g.dirs[fC], formationRoot)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused prepare wrote state: %v", err)
+	}
+}
+
+// Mutant M8 (review round 1): a commit with an extra receipt is refused.
+func TestFormationCommitNeedsExactReceipts(t *testing.T) {
+	g := newFormationGroup(t, true)
+	m := g.manifest(97, g.attestAll())
+	receipts := g.prepare([]int{fA, fB, fC}, m)
+	extra := FormationCommit{Manifest: m, Receipts: append(receipts, receipts[0])}
+	if err := g.nodes[fC].FormationCommit(context.Background(), extra); !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("commit with a duplicate receipt: %v", err)
 	}
 }

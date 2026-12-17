@@ -1543,8 +1543,10 @@ standing rule (fail closed, smallest scope, feature deferred).
   serves nothing. W1 (`zz4`) settles it first: the spec's initial formation
   if one exists, otherwise an explicit, recorded one-time initialisation
   with every configured member present and proven empty, never inferred
-  from missing or unreadable state. **Settled by W1:** no spec defines
-  initial formation, so the second rule is implemented
+  from missing or unreadable state. **W1 (review round 1):** no spec defines
+  initial formation; the recorded initialisation is implemented, but
+  without authenticated attestations and receipts it never reports
+  SERVING, so a gated first start stays fail closed
   ([First-start formation](#first-start-formation-w1)).
 
 7r3 acceptance in sim (`TestR22ReadinessAcceptance`, 6 seeds, roles rotated
@@ -1639,17 +1641,33 @@ the node and admin code, it carries an explicit default-path proof (below)
 for its own reviewer. Decisions are the defaults under Paul's standing rule
 (fail closed, smallest scope, feature deferred). Untouched by this slice:
 `internal/fsservice`, `internal/daemoncli`, `cmd/`, `internal/viewcontrol`,
-`internal/controlledruntime`, `internal/guestbridge`, `internal/recovery`
-and `internal/replication` (the plan needs none of the guarded three).
+`internal/controlledruntime`, `internal/guestbridge` and
+`internal/replication` (the plan needs none of the guarded three).
+`internal/recovery` changes in comments only (`transition/doc.go`,
+`transition/status.go`).
 
 #### First-start formation (W1)
 
 No spec defines the initial formation of a volume, so the narrowest rule
-is implemented (`internal/normalnode/formation.go`): a closure reaches
+was taken (`internal/normalnode/formation.go`): a closure may reach
 SERVING on its first start only through an explicit, recorded one-time
 initialisation with every configured member present and proven empty.
 It needs readiness gating; without it every step refuses with
 readiness-off and writes nothing.
+
+**This slice records the initialisation but never reports SERVING; a gated
+first start stays fail closed** (RECOVERING, `unknown-status`). Review
+round 1 (B1) showed why: attestations and receipts carry no proof of
+origin. A receipt is computable from the manifest, and an attestation names
+only public values, so a member that lost its disk could fabricate its
+peers' attestations and receipts and re-form alone. When a commit still
+reported SERVING, that member reached ServingReady, and a re-formed
+sequencer was fully `Ready`: a lost disk looked like a new volume. The
+orchestrator's default (b) applies. The codebase has no node signing key,
+and collecting each peer's prepared record over an authenticated session
+would need a new control message (codec work, excluded by Direction item 1).
+So no unauthenticated path to SERVING is shipped. Treating the operator as
+the trust boundary is not accepted.
 
 - **Members** are the installed authority's `Admitted` set; A's and B's
   members must be the authority's launches.
@@ -1657,38 +1675,48 @@ readiness-off and writes nothing.
   has no `formation-v1` entry at all (a leftover temporary file refuses
   too) and `incarnations/` lists exactly the current incarnation, so this
   lifetime is the node's first. Missing or unreadable evidence refuses;
-  only this positive proof admits.
-- **Two phases, carried by the operator.** `NewFormationManifest` takes one
+  only this positive proof admits. This is local evidence only: a wiped
+  disk passes it, which is why it can never be enough on its own.
+- **Steps, carried by the operator.** `NewFormationManifest` takes one
   attestation per member under a fresh formation UUID. `FormationPrepare`
   re-proves emptiness, records `formation-v1/<cluster>/prepared.json` once
   (exclusive link of a synced 0600 file, directory synced) and returns a
   receipt (formation, launch, manifest SHA-256). `FormationCommit` needs
-  this lifetime's prepared manifest and one receipt of it from every member
-  by its manifest launch, records `committed.json` once and only then
-  reports the closure SERVING through `Replication.ReportReadiness` under
-  the installed authority's hash. No protocol message is added.
-- **Why it holds.** A member that lost its disk attests locally, but the
-  others hold records and refuse to attest or prepare, so no complete
-  manifest or receipt set exists, and the old commit names its lost launch.
-  A partly prepared group has no complete receipt set, so nobody commits.
-  A second initialisation is refused by the records at every step. A
-  restart is never a first start: the manifest names the launches at
-  formation, so a later lifetime's readiness comes from the restart driver
-  (R17) as before.
-- **Not done.** No daemon command or admin control exposes the steps (the
-  operator transport is future work), and a group stuck half-formed (a
-  member restarted between attesting and committing) stays fail closed
-  until an operator recovery is specified.
+  this lifetime's prepared manifest and exactly one receipt of it per member
+  by its manifest launch, and records `committed.json` once. It reports no
+  readiness. No protocol message is added.
+- **What the local records hold.** A member's own records refuse a second
+  attestation, preparation and commit on that member, and a restart is
+  never a first start (the manifest names the launches at formation). They
+  prove nothing about the other members: receipts are unauthenticated.
+- **Not done.** An authenticated formation that may report SERVING: each
+  attestation and receipt bound to its member (a node key, or the
+  committing node collecting each peer's prepared record over an
+  authenticated session). No daemon command or admin control exposes the
+  steps. Fail closed until an operator recovery is specified: a group stuck
+  half-formed (a member restarted between attesting and committing), and a
+  member that restarts after its peers committed but before its own commit
+  (no restart driver runs in the daemon).
 
-Tests (`internal/normalnode/formation_test.go`, three real nodes on their
-own control directories): `TestFormationFreshStartReachesServing`,
-`TestFormationLostMemberDoesNotReachServing` (fresh empty disk; old commit,
-forged manifest and old receipts refused; a restart on A's formed disk
-cannot attest), `TestFormationPartlyInitialisedGroupDoesNotReachServing`
-(two of three prepared; C restarted between attest and prepare),
-`TestFormationSecondInitialisationRefused`,
-`TestFormationOffWithoutReadiness` and `TestFormationManifestChecks`.
-Mutants killed: `complete()` always admitting, `empty()` always admitting.
+Tests (`internal/normalnode/formation_test.go` and
+`formation_forged_test.go`, three real nodes on their own control
+directories):
+- the review's two probes, `TestFormationForgedReceiptsLostMember` and
+  `TestFormationForgedReceiptsLostSequencer`. Red first: both failed with
+  the lost member ServingReady after a forged commit returned nil;
+- `TestFormationFreshStartRecordsButStaysClosed`;
+- `TestFormationLostMemberDoesNotReachServing`;
+- `TestFormationPartlyInitialisedGroupDoesNotReachServing`;
+- `TestFormationSecondInitialisationRefused`;
+- `TestFormationOffWithoutReadiness` and `TestFormationManifestChecks`;
+- one test per review mutant: `TestFormationEarlierLifetimeIsNotEmpty`
+  (M3), `TestFormationPrepareNeedsThisLifetime` (M4) and
+  `TestFormationCommitNeedsExactReceipts` (M8).
+
+Mutants killed: `complete()` always admitting; `empty()` always admitting;
+M3, M4 and M8; and a commit that reports SERVING again (the two probes, the
+fresh-start test and the second-initialisation test). M5 (`prepared()`
+without its committed check) is equivalent: the exclusive link refuses.
 
 #### R22's stale-status window (closed)
 
@@ -1728,19 +1756,30 @@ authority, another closure, and an install in the middle of a run.
 With every W1 option off there is no new state, file, goroutine or admin
 behaviour, and the single-node path zq3 tests is not changed:
 
-- `TestW1DefaultPathUnchanged` (`internal/normalnode`): for replication off
-  (the zq3 path) and for the R11 wiring with every W1 option nil, a started
-  node holds exactly one more goroutine than before Start and none after
-  Close, its control directory is exactly `cluster.json`, `incarnations`,
-  `incarnations/<incarnation>.json` and `node.json`, and no readiness,
-  formation, promise or transition state is built. The same test body
-  measured identically on main `9b43644` (2 → 3 → 2 goroutines, the same
-  listing).
+- `TestW1DefaultPathUnchanged` (`internal/normalnode`), three cases:
+  - replication off (the zq3 path);
+  - the R11 wiring with every W1 option nil;
+  - the R11 serve wiring as `replication-serve` starts it: roles, a
+    `Carrier` and a `Normal` endpoint, every W1 option nil (review round 1).
+
+  In every case:
+  - the goroutine count returns to its starting value after Close: one
+    more while started for the first two cases, two more for the serve
+    wiring;
+  - the control directory is exactly `cluster.json`, `incarnations`,
+    `incarnations/<incarnation>.json` and `node.json`;
+  - no readiness, formation, promise or transition state is built.
+
+  The same test body measures identically on main's current head
+  `2571da5` (2 → 3 → 2, 2 → 3 → 2 and 2 → 4 → 2 goroutines, the same
+  listing) and before that on the merge base `9b43644`.
 - `TestDefaultAdminOperationSetUnchanged` (`internal/admin`): with no hook,
   `status` is the only Read-level operation and `test-fault` the only
   control; `replication-lag`, `readiness`, `transition`, `formation` and
-  unknown names are denied and audited, and a `status` reply has no
-  `transition` key.
+  unknown names are denied and audited. The real `status` reply read from
+  the socket has no `transitions`, `readiness` or `replication_lag`. Review
+  round 1 found that the earlier check encoded a hand-built reply and missed
+  mutant A4 (`transitions` added to every status reply); A4 is now killed.
 - `TestFormationOffWithoutReadiness` and `TestNoPromiseFloorByDefault`: the
   formation steps and the promise store write nothing without their
   options.
@@ -1770,9 +1809,16 @@ behaviour, and the single-node path zq3 tests is not changed:
   transition install; the launch-exact "held by its own old launch" check
   needs `internal/recovery/rejoin` wired into a running node, and on the
   serve path an installed authority is never replaced.
-- **Formation transport** and recovery of a half-formed group (above).
+- **Authenticated formation** (the first-start path to SERVING), its
+  transport, and recovery of a half-formed group (above).
+- **The gate's exported `Report`** (review round 1, N2): any in-process
+  caller holding the installed hash can set a status without forming, and a
+  direct `Report` under an old hash can overwrite the current entry (fail
+  closed, liveness only). No daemon path reaches it; narrow it in the next
+  slice.
 
-Race record (task 445 rule): commit
+Race record of the first submission (superseded by review round 1's
+record below; task 445 rule): commit
 `528d67517dc7af986ddca025bfabdd9753762dab` (the last code commit; later
 commits change only Markdown and Go comments),
 `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1 -p 2 -timeout 55m` over
