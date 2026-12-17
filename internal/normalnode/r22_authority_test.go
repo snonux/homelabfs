@@ -62,7 +62,7 @@ func TestNewAuthorityForgetsServingStatus(t *testing.T) {
 		}
 	}
 	for i := range roles {
-		if err := gates[i].Report(recovery.Status{Closure: w.authority.Closure, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
+		if err := gates[i].Report(w.hash(), recovery.Status{Closure: w.authority.Closure, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,18 +91,18 @@ func TestReinstallKeepsStatusOnlyForIdenticalAuthority(t *testing.T) {
 	w.install()
 	serving := recovery.Status{Closure: w.authority.Closure, Phase: recovery.Serving, RecoveryReady: true}
 	for i := range roles {
-		if err := gates[i].Report(serving); err != nil {
+		if err := gates[i].Report(w.hash(), serving); err != nil {
 			t.Fatal(err)
 		}
 	}
 	w.install() // identical
 	for i := range roles {
-		if !gates[i].ServingReady(w.authority.Closure) {
+		if !gates[i].ServingReady(w.authority.Closure, w.hash()) {
 			t.Fatalf("role %d forgot its status on an identical re-install", i)
 		}
 	}
 	w.authority.OwnerPartner = newIncarnation(t, w, roleB, &gates)
-	_ = gates[roleB].Report(serving)
+	_ = gates[roleB].Report(w.hash(), serving)
 	w.install()
 	for i := range roles {
 		if _, known := gates[i].Status(w.authority.Closure); known {
@@ -120,7 +120,7 @@ func TestNewClosureForgetsPreviousClosureStatus(t *testing.T) {
 	w.install()
 	old := w.authority.Closure
 	for i := range roles {
-		if err := gates[i].Report(recovery.Status{Closure: old, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
+		if err := gates[i].Report(w.hash(), recovery.Status{Closure: old, Phase: recovery.Serving, RecoveryReady: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
