@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 02:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 02:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -71,8 +71,8 @@ time since r36. The project's next question is the distributed part.**
     including copies of the file. The fix (c45, in code and durability review)
     cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
     4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
-    copying and hashing the file's data on each request; a follow-up is
-    suggested.
+    copying and hashing the file's data on each request; the follow-up
+    is g45.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
     a single lock in the host's 9p exporter that nobody had looked at before.
@@ -98,8 +98,8 @@ time since r36. The project's next question is the distributed part.**
 - Test time: reviewers no longer need a second full run for old cloud failures
   (245), and fewer long race runs are needed per change (445). Speeding up the
   lab tool tests themselves gained little: about 18 s of 7 minutes (345,
-  merged). Running them in parallel (a45, in review) saves about 8-15%: a few long or
-  timing-sensitive modules set the limit.
+  merged). Running them in parallel (a45) was tried and dropped: no measurable gain once
+  the timing-sensitive modules run alone.
 
 ## What would show real progress next
 
@@ -161,3 +161,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 01:05 | recall trace (e45) merged; c45, f45 and a45 in work in the cloud | none | none needed |
 | 12-17 01:35 | c45 pushed, in its final race run; f45 in final checks; a45 in review | none | none needed |
 | 12-17 02:05 | c45 in two reviews: 2x faster, not the estimated 10x; a45 sent back by review; f45 in work | none | suggested a follow-up for the remaining cost, and settling the recall history limit before the next candidate |
+| 12-17 02:35 | c45's code review blocked: too few recalls fit in OBSERVE, two tests pass falsely; fix in work, durability review running; a45 dropped; f45 in final checks | none | none needed |
