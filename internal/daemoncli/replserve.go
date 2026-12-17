@@ -16,6 +16,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -37,11 +38,12 @@ import (
 // timeout, which is also how long an idle normal session lives (no PING on
 // 3.0), a 1 s dial tick, which redials a closed session, and a failed
 // dial's backoff doubling from the tick up to 30 s (review round 1).
+// etcdTimeout (task 155) is the grant client's dial and request timeout.
 type serveOptions struct {
-	timeout, tick, maxBackoff time.Duration
+	timeout, tick, maxBackoff, etcdTimeout time.Duration
 }
 
-var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second}
+var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
 
 // serveStoreLimits are the storage defaults a zero storage.Config selects.
 var serveStoreLimits = storage.Limits{Objects: 4096, Entries: 16384, Operations: 16384, Pins: 4096, FileBytes: 16 << 20}
@@ -57,6 +59,8 @@ type replicationServe struct {
 	log      *slog.Logger
 	opts     serveOptions
 	roles    *normalnode.RoleConfig // the role state handed to Start
+	grants   *coord.Client          // all_origin_etcd grant client, or nil
+	admin    *adminService          // all_origin_admin socket, or nil
 	ready    bool                   // dial loop only
 	backoff  dialBackoff            // dial loop only
 
@@ -97,6 +101,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if err == nil {
+		s.grants, err = openGrants(ctx, c, s.registry.Cluster(), opts.etcdTimeout)
+	}
+	if err == nil {
 		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
 	if err == nil {
@@ -109,9 +116,12 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: 16, Timeout: opts.timeout, Normal: true},
-		Replication: normalnode.ReplicationConfig{Enabled: true, AuthorityFile: c.AllOriginAuthority, Roles: s.roles, Carrier: &normalnode.CarrierOptions{}}})
+		Replication: serveReplication(c, s.roles, grantReader(s.grants))})
 	if err != nil {
 		return nil, s.closeJournal(err)
+	}
+	if s.admin, err = startServeAdmin(ctx, c, s.node); err != nil {
+		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
 	return s, nil
 }
@@ -146,7 +156,12 @@ func openJournalRoot(ctx context.Context, dir string) (*vfs.OS, error) {
 	return vfs.NewOS(ctx, dir)
 }
 
+// closeJournal closes the journal root and the grant client, the
+// resources a start opens around the node.
 func (s *replicationServe) closeJournal(err error) error {
+	if s.grants != nil {
+		err = errors.Join(err, s.grants.Close())
+	}
 	if s.journal != nil {
 		err = errors.Join(err, s.journal.Close())
 	}
@@ -191,14 +206,19 @@ func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
 }
 
 // run runs the accept and dial loops until ctx is canceled, then closes the
-// node (sockets, carrier, replication, lifetime) and the journal root.
+// admin socket (if any), the node (sockets, carrier, replication,
+// lifetime), the grant client (if any) and the journal root.
 func (s *replicationServe) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
 	s.dialLoop(ctx)
 	cancel()
-	err := s.node.Close()
+	var err error
+	if s.admin != nil {
+		err = s.admin.close()
+	}
+	err = errors.Join(err, s.node.Close())
 	wg.Wait()
 	return s.closeJournal(err)
 }

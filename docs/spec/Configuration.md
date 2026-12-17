@@ -80,6 +80,29 @@ Endpoint, role state, the session carrier and the accept/dial loops) until
 interrupted, writes origin journals under `control_dir/normal-journal`
 (created 0700; a fresh stream per lifetime, earlier ones kept), never opens
 the disposable volume and serves no filesystem.
+The W1 options (task 155, off by default; [W1 daemon configuration](Replication-protocol.md#w1-daemon-configuration-155))
+are further keys allowed only with `all_origin:true` and read only by
+`replication-serve`. Absent, they change nothing:
+- `all_origin_readiness` (bool): readiness gating (R22) and with it the
+  first-start formation steps; formation has no key of its own and no daemon
+  command exposes its steps.
+- `all_origin_promises` (bool) with `all_origin_promise_generation` (the
+  node's recovery generation, a UUID; required with promises and allowed only
+  with them): the durable promise floor (RC07).
+- `all_origin_etcd_endpoints` (1-16 `https` URLs), `all_origin_etcd_ca`,
+  `all_origin_etcd_cert` and `all_origin_etcd_key` (all four together, only
+  with promises; each path absolute, clean, outside and not an ancestor of
+  `volume_dir` and `mountpoint`): the etcd grant client (daemon capability,
+  verified mutual TLS) that supplies the promise floor's grant reads. Without
+  them coordination is unreachable and no authority is installed.
+- `all_origin_admin` (bool): the replication-serve admin socket
+  `control_dir/replication-admin.sock` and its audit log
+  `control_dir/replication-admin.audit.jsonl`
+  ([Administration](Administration.md#replication-serve-socket-155)).
+- `all_origin_transition` (bool, needs `all_origin_admin` and
+  `all_origin_readiness`): the Read-level `transition` operation on that
+  socket.
+
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no

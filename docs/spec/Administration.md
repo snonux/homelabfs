@@ -93,6 +93,26 @@ single-node daemon zq3 tests serves; adding fields there would change its
 reply. Observation only: an attached attempt's `SERVING` opens no gate and
 reports no readiness.
 
+## Replication-serve socket (155)
+
+`homelabfs replication-serve` runs an admin socket only with
+`all_origin_admin` ([Configuration](Configuration.md)); without it there is
+no socket, as before. The socket is `<control_dir>/replication-admin.sock`
+(one per node lifetime: the lifetime lock admits one replication-serve per
+control directory), with the audit log
+`<control_dir>/replication-admin.audit.jsonl`. Socket, authentication,
+framing and audit are those below. Its target identities are `node_id`,
+`volume_id` and, since the serve path opens no local volume, this lifetime's
+incarnation as the generation. `status` names the node and no volume (the
+serve path serves no filesystem; `enabled_faults` empty, test hooks off).
+`readiness` is admitted only with `all_origin_readiness` and `transition`
+only with `all_origin_transition`; `replication-lag` is not admitted (the
+serve path runs no delivery loop). An existing path at the socket name is
+preserved and refuses the start (the node is closed again). No control is
+admitted: `test-fault`,
+`formation` and every other name are denied and audited
+(`TestServeAdminSocket`).
+
 ## Socket and authentication
 
 Each successfully reconstructed local volume has a separate socket at
