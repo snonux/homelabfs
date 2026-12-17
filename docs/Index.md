@@ -71,7 +71,10 @@
 - [docs/spec/Checkpoints.md](spec/Checkpoints.md) (L): Checkpoints, bootstrap and all-origin reclamation.
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
-- [docs/spec/Backup-policy.md](spec/Backup-policy.md) (L): Disposable canary backup and restore policy.
+- [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
+  - [01-policy.md](spec/Backup-policy/01-policy.md) (M): Recovery unit, manifests, keys, retention and restore authority.
+  - [02-restore-plan-and-barrier.md](spec/Backup-policy/02-restore-plan-and-barrier.md) (M): Restore plan and the SN08 barrier protocol.
+  - [03-stale-clients-restore-sn09-sn10.md](spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md) (M): Stale clients, restore routes, SN09 and SN10.
 
 ## Specs: local core and operations
 

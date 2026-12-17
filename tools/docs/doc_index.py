@@ -161,6 +161,7 @@ LIVE = [
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
+    "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
 }
 
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are

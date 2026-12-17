@@ -74,6 +74,27 @@ SPLITS = {
              2115, 2541, "for the EM03, EM04, EM06, EM05, EM11 and EM17 decision records."),
         ],
     },
+    "docs/spec/Backup-policy.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Backup-policy",
+        "what": "the disposable canary backup and restore policy: recovery unit, manifests, "
+                "keys, retention, restore authority and the SN08 barrier, hold and release "
+                "protocol with its SN09/SN10 implementation decisions.",
+        "when": "before touching internal/snapshot, a backup or restore step or the snapshot "
+                "barrier; load only the part you need.",
+        "parts": [
+            ("01-policy.md", "Recovery unit, manifests, keys, retention and restore authority",
+             9, 322, "for the policy itself: what a recovery unit is, manifest trust, test "
+                     "keys, retention and holds, and who may restore where."),
+            ("02-restore-plan-and-barrier.md", "Restore plan and the SN08 barrier protocol",
+             323, 734, "for the isolated restore plan and oracle, and the SN08 barrier: "
+                       "allowlist, admin operations, records kinds 24-26, the inventory "
+                       "manifest and the bounded defaults."),
+            ("03-stale-clients-restore-sn09-sn10.md", "Stale clients, restore routes, SN09 and SN10",
+             735, 1088, "for stale clients after a coordination restore, restore routes, "
+                        "rollback through RESTORE_BASELINE and the SN09/SN10 decisions."),
+        ],
+    },
 }
 
 
