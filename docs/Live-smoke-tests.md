@@ -2,6 +2,13 @@
 
 [Stage 1 native integration](Integration-tests.md) · [Approval and automation](Test-automation.md) · [Deployment compatibility](Deployment-tests.md)
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet. Open no zq3 window from this document.
+
 The [Stage 2 runner](Live-smoke-runner.md) implements local planning, a pinned
 deployment-adapter protocol, bounded Rocky probes, evidence validation and
 failure preservation. Deployed management/inspection APIs and their adapter
@@ -14,8 +21,11 @@ Stage 1 must pass for the candidate release. Deploy validated HomelabFS artifact
 Test from each participating Rocky VM using its actual deployed kernel, transport, permissions, and mount configuration:
 
 ```text
-Rocky test process → deployed 9p mount → bhyve → host HomelabFS FUSE → ZFS + configured replicas
+Rocky test process → stock-kernel NFSv3 mount → host-only network → HomelabFS daemon on the same host (NFS front end) → ZFS + configured replicas
 ```
+
+*Historical (9p):* the path was `Rocky test process → deployed 9p mount → bhyve →
+host HomelabFS FUSE → ZFS + configured replicas`.
 
 This complements the native integration suite: it catches wrong packages, unsupported guest kernels, misconfigured exports, credential issues, and publication/readiness mistakes on the real infrastructure. It does not replace the lab's fault-injection tests.
 
@@ -31,11 +41,11 @@ The runner stores its oracle and report outside the smoke volumes. No default re
 
 | ID | Check | Expected result |
 |---|---|---|
-| L01 | Inventory each real FreeBSD host and Rocky guest; verify the expected FUSE and 9p path | Approved versions and identities match; unavailable mounts block testing |
+| L01 | Inventory each real FreeBSD host and Rocky guest; verify the expected NFS path (historically FUSE and 9p) | Approved versions and identities match; unavailable mounts block testing |
 | L02 | Create, write, fsync, reopen, read and checksum in each dedicated local-primary volume | Correct bytes; bounded completion time; no premature readiness |
 | L03 | mkdir/rmdir, rename replacement, truncate, hard link, unlink-open | Required filesystem semantics preserved through the deployed path |
 | L04 | UID/GID, mode changes, permitted and denied access using the selected test identities | Credentials and permissions preserved; unauthorized access denied |
-| L05 | Two test processes contend on flock/fcntl; writable mmap plus flush/sync | Supported lock domain and mmap behavior hold on the actual guest mount |
+| L05 | Two test processes contend on flock/fcntl; writable mmap plus flush/sync | Supported lock domain (one guest, `nolock` on the NFS path) and mmap behavior hold on the actual guest mount |
 | L06 | Small SQLite DELETE/WAL transactions with FULL sync, close/reopen and integrity check | Committed state and integrity checks pass; no production database touched |
 | L07 | Observe received/durable/applied positions for smoke-volume writes and wait for async catch-up | Sync acceptance follows the contract; every configured replica reaches the expected checkpoint within the test budget |
 | L08 | Verify replica state through a supported inspection/checkpoint mechanism | Expected content and metadata at a common committed point; do not mount passive replicas for ordinary stale reads |
@@ -49,6 +59,11 @@ The Stage 2 baseline profile targets real Rocky guests through adapter-managed p
 ## Completion and escalation
 
 Scripts capture a per-guest/per-volume result, versions, checksums, operation history, replication positions, health before/after, and cleanup status. Success requires all selected checks and cleanup to pass. A failure stops acceptance of that canary profile and preserves evidence; do not automatically repair live storage or restart workloads.
+
+The NFS path gives up the recall of guest caches: another node can briefly read
+old data, and the read-after-write window is set by NFS6 (open, see
+[NFS-guest-path.md](NFS-guest-path.md)). Smoke checks across guests must not
+assume immediate visibility.
 
 Automatic failover under node crashes, stale-mount recovery, emergency mode, and destructive Kubernetes lifecycle scenarios belong to Stage 1 where applicable or to separately approved isolated deployment exercises. Routine live smoke tests demonstrate that the deployed end-to-end path works without proving every failure mode. A planned owner transfer on a smoke volume can be added later as an explicit profile, not silently included in the baseline.
 

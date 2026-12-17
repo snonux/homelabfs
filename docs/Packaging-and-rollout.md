@@ -2,7 +2,23 @@
 
 [Architecture](Architecture.md) · [PoC runbook](PoC-runbook.md)
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet.
+
+On the NFS path no custom kernel or kernel module is built or distributed: the
+guest keeps its stock Rocky kernel and stock `nfs-utils`. The artifact this
+project distributes is the FreeBSD HomelabFS daemon, which is to contain the NFS
+front end (NFS1-NFS5). Kernel and 9p module packaging below is *historical (9p)*. Whether
+pkgrepo carries anything for Rocky on the NFS path, and how the stock kernel and
+`nfs-utils` versions are pinned, is open, see [NFS-guest-path.md](NFS-guest-path.md).
+
 ## Agreed direction
+
+*Historical (9p)* for kernels and modules.
 
 Serve the required validated kernel or kernel-module RPMs through **pkgrepo.f3s.buetow.org**. Build once per supported target, test once as a release candidate, then install the same immutable artifacts on multiple nodes. Do not compile kernels or DKMS modules independently on every f3s workload node.
 
@@ -22,6 +38,10 @@ These details come from the f3s skill's package-repository architecture and clie
 
 ## Canary kernel decision gate
 
+*Historical (9p)* where it names 9p modules or the ELRepo PoC. On the NFS
+path the gate admits a stock kernel and `nfs-utils` set; see the NFS section of
+the [kernel policy](spec/Kernel-policy.md#nfs-guest-path-2026-12-17).
+
 The [canary kernel policy](spec/Kernel-policy.md) defines the artifact matrix,
 target admission records, trust enforcement, pinning and offline rollback gates.
 It admits no future target until complete artifacts and matching evidence exist.
@@ -32,16 +52,16 @@ On 2026-10-28 all three production r-nodes ran `5.14.0-687.60.1.el9_8.x86_64` an
 
 - Identify each release by OS major version, architecture, complete kernel release/ABI, configuration, patches, and package version. "Compile once" means once for each supported combination, not one module binary for every future kernel.
 - For a full kernel, retain all matching runtime packages and dependencies: the tested ELRepo set includes `kernel-lt`, `kernel-lt-core`, `kernel-lt-modules`, and `kernel-lt-modules-extra`. Build/development packages belong on builders when needed, not every consumer.
-- For a module release, package the required 9p modules and enforce the tested kernel relationship. Do not assume the distribution's stable kABI covers all internal filesystem interfaces. Fail closed on unsupported kernels; do not force-load modules with mismatched symbols or versions.
+- *Historical (9p):* for a module release, package the required 9p modules and enforce the tested kernel relationship. Do not assume the distribution's stable kABI covers all internal filesystem interfaces. Fail closed on unsupported kernels; do not force-load modules with mismatched symbols or versions.
 - Record source URLs/checksums, source RPMs, patches, build environment, Go dependency locks where relevant, config, build logs, package checksums/signatures, and test results. Preserve upstream signatures when mirroring; sign custom RPMs with the established package-signing workflow. Private keys do not belong in Git, nginx, or the package PV.
 - Also distribute the eventual FreeBSD HomelabFS daemon as a native package. The current passthrough binary is a PoC, not a production daemon release.
 
 ## Release and rollout procedure to implement
 
 1. Build or import one candidate artifact set on a designated builder, verify provenance, and retain it in staging.
-2. Prepare and obtain explicit approval for native HomelabFS integration in the disposable FreeBSD lab. Validate guest-kernel/9p compatibility separately when those artifacts change. Re-run relevant approved tests for kernel/library updates; an unchanged package name is not compatibility evidence.
+2. Prepare and obtain explicit approval for native HomelabFS integration in the disposable FreeBSD lab. Validate guest compatibility separately when those artifacts change: on the NFS path with the guest gate G1-G10 (task `b55`); historically guest-kernel/9p compatibility. Re-run relevant approved tests for kernel/library updates; an unchanged package name is not compatibility evidence.
 3. Publish immutable artifacts with generated DNF metadata and checksums through the existing package service. Promote only validated versions; retain a known-good rollback set. Verify client download and signature behavior before rollout.
-4. Under a separately approved canary installation plan, install the pinned validated version on one eligible guest, retain its old kernel, and select a controlled test boot. Confirm health and rollback before any additional approved canary targets. A fleet-wide production kernel rollout is not implied. Do not reboot enough nodes together to violate storage or Kubernetes quorum.
+4. Under a separately approved canary installation plan, install the pinned validated version on one eligible guest, retain its old kernel, and select a controlled test boot. (On the NFS path, which guest kernel this step installs or retains, and the rollback, are open, see [NFS-guest-path.md](NFS-guest-path.md) (NFS7).) Confirm health and rollback before any additional approved canary targets. A fleet-wide production kernel rollout is not implied. Do not reboot enough nodes together to violate storage or Kubernetes quorum.
 5. After deployment, prepare a separate approved [live smoke run](Live-smoke-tests.md) from the real Rocky VMs using dedicated synthetic canary volumes. Deployment completion does not trigger tests automatically.
 6. Run separately approved [isolated deployment exercises](Deployment-tests.md#deployment-and-physical-host-acceptance) for guest fencing, power lifecycle and restore. Report missing physical-host evidence separately. Revalidate bounded canary capacity for every run; no production workload migration is included.
 7. Automate this through the f3s configuration repository after the package and signing flow is ready. Avoid silently advancing the storage kernel through an untested general upgrade. Track upstream security fixes and rebuild/revalidate centrally when required.
@@ -54,6 +74,6 @@ The package service stays on its existing Kubernetes/NFS storage in this project
 
 ## Status
 
-Planning only: no kernel/module RPMs were published to pkgrepo, no repository metadata or signing configuration was changed, and no r0/r1/r2 kernel rollout was performed. f3/rocky remains the validation environment.
+Planning only: on the NFS path nothing is implemented yet. No kernel/module RPMs were published to pkgrepo, no repository metadata or signing configuration was changed, and no r0/r1/r2 kernel rollout was performed. f3/rocky remains the validation environment.
 
 Both test stages follow the [approval and automation contract](Test-automation.md). Builds and plans may run in CI; integration and live smoke execution require separate per-run human approval.

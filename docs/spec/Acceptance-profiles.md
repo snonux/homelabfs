@@ -4,6 +4,13 @@
 [Durability](Durability.md) · [Capacity](../Capacity-plan.md) ·
 [Run approval](../Test-automation.md)
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](../NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet.
+
 ## Status and decisions
 
 **Paul approved these numeric calibration criteria on 2026-10-28. They are not
@@ -32,13 +39,13 @@ this proposal assigns no roots, groups or transaction semantics.
 | N-H | Native FreeBSD FUSE inside each of three 2 GiB lab guests; three healthy replicas | Healthy latency, throughput, lag and P1–P5 semantics, subject to specified supported mappings; not run |
 | N-D | Same native path, third replica deliberately unavailable; owner and ready synchronous partner remain | Degraded latency/throughput and bounded reconnect/replay; separate approved native fault plan; not run |
 | N-R | Native daemon/replication-link/individual test-VM failure and recovery with surviving authoritative history | Recovery stages, replay and rebuild inside the single-host lab; not independent host/power evidence; not run |
-| S-H | Non-disruptive Stage 2: Rocky process → deployed 9p → bhyve → host FUSE → replicated ZFS | Healthy end-to-end smoke only; S placement is **not admitted** by the conservative capacity plan; not run |
+| S-H | Non-disruptive Stage 2: Rocky process → stock-kernel NFSv3 mount → host-only network → HomelabFS daemon (NFS front end) → replicated ZFS (*historical (9p):* deployed 9p → bhyve → host FUSE) | Healthy end-to-end smoke only; S placement is **not admitted** by the conservative capacity plan; not run |
 | I-H / I-D / I-R | Isolated deployment path: healthy baseline, deliberately degraded replicas, K01–K05, cached descriptors/mmap fencing and recovery | Requires separately admitted isolated targets and their own plan; not run |
 | I-P | Isolated independent physical hosts: host loss, coordinated shutdown/cold start and independent restore | Physical fixtures not established here: **not run**, physical reliability claims withheld |
-| R-T | Separate f3 Rocky/9p loopback transport probe, without distributed journal/replicas | Comparison evidence only, never acceptance of HomelabFS replication; R placement is **not admitted** by the conservative capacity plan |
+| R-T | *Historical (9p), frozen.* Separate f3 Rocky/9p loopback transport probe, without distributed journal/replicas | Comparison evidence only, never acceptance of HomelabFS replication; R placement is **not admitted** by the conservative capacity plan |
 
 Keep reports separate by profile, path, host/guest, volume, role and artifact
-set. N includes no 9p. N and R never run together; inspect actual VM state in
+set. N includes no 9p and no NFS. N and R never run together; inspect actual VM state in
 the later approved lifecycle window. Three guests sharing f3 cannot establish
 independent physical-host failure. Unavailable physical fixtures do not justify
 production disruption or prevent reporting the narrower smoke result. S-H
@@ -80,9 +87,11 @@ second resource allowance.
 
 Every plan pins source revision and dirty-tree state, daemon/runner/library
 artifacts and digests, wire/journal/checkpoint formats, build Go version/options,
-FreeBSD kernel/userland and ZFS versions, FUSE adapter flags, bhyve/lib9p version,
-and (where applicable) Rocky kernel/modules, 9p dialect/mount flags, SELinux and
-CSI/container artifacts. Unknown required versions block execution. Different
+FreeBSD kernel/userland and ZFS versions, FUSE adapter flags, the NFS front end's
+version and configuration, and (where applicable) the Rocky stock kernel,
+`nfs-utils` version, NFS mount options, SELinux and CSI/container artifacts.
+*Historical (9p):* bhyve/lib9p version, Rocky kernel/modules and 9p dialect/mount
+flags. Unknown required versions block execution. Different
 artifact sets and cache settings are separate result series.
 
 The proposed native cache profile follows [Durability](Durability.md): FUSE
@@ -92,7 +101,10 @@ and warm series separately. Cold means a newly published mount and names not yet
 read by the client, **not** a claim that ZFS ARC or device caches are cold. Warm
 means one bounded read/lookup pass over the same fixture before measurement;
 its bytes and time remain charged. Do not flush global caches on shared hosts.
-Guest tests propose 9p `cache=mmap` only after the actual sync/invalidation gate
+On the NFS path the guest mount options and cache settings are fixed by NFS6 and
+are open, see [NFS-guest-path.md](../NFS-guest-path.md); there is no recall of
+guest caches, so cross-guest reads can briefly be stale. *Historical (9p):*
+guest tests propose 9p `cache=mmap` only after the actual sync/invalidation gate
 passes. A restricted direct-I/O/no-mmap result cannot pass the required mmap
 profile. Record actual negotiated flags, not just requested settings.
 
