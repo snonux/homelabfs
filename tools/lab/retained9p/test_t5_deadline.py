@@ -150,7 +150,7 @@ class ControllerPlanTests(ResumeCase):
 
     def test_plan_cap_above_the_t5_dispatch_refuses(self):
         path, _, _ = self.t5_plan(seconds=1200, cap=1216)
-        with self.assertRaisesRegex(controller.Refused, "needs a planned T5 deadline"):
+        with self.assertRaisesRegex(controller.Refused, "only for a planned"):
             controller.plan_snapshot(str(path))
         path, _, _ = self.t5_plan(cap=controller.T5_PLAN_SECONDS_MAX + 1)
         with self.assertRaisesRegex(controller.Refused, "per-dispatch deadline cap"):
@@ -170,7 +170,7 @@ class ControllerPlanTests(ResumeCase):
         for change, text in [(longer("sync", controller.REQUEST_SECONDS_MAX + 1), "case differs"),
                              (longer("credentials", controller.T5_REQUEST_SECONDS_MAX), "case differs"),
                              (lambda plan: plan.update(seconds=controller.PLAN_SECONDS_MAX + 1),
-                              "needs a planned T5 deadline")]:
+                              "only for a planned")]:
             with self.subTest(text=text):
                 plan = json.loads(self.prior_path.read_text())
                 change(plan)

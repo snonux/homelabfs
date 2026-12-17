@@ -443,7 +443,7 @@ STEP_SECONDS = REQUEST_SECONDS_MIN
 # deadline plus margin, or the controller would give up before the guest's own
 # alarm even fired and record the request uncertain (validate_request checks
 # each request against it). A cap above PLAN_SECONDS_MAX is allowed only up to
-# a planned T5 deadline plus the margin (validate_plan_cap), never beyond
+# a planned T5 deadline plus the margin (plan_seconds_max), never beyond
 # T5_PLAN_SECONDS_MAX.
 PLAN_SECONDS_MIN, PLAN_SECONDS_MAX = REQUEST_SECONDS_MAX + DISPATCH_MARGIN, 600
 T5_PLAN_SECONDS_MAX = T5_REQUEST_SECONDS_MAX + DISPATCH_MARGIN
@@ -776,8 +776,10 @@ def validate_shape(plan):
         raise Refused("batch version/run ID")
     # plan["seconds"] caps every single SSH dispatch (see dispatch_seconds).
     if (type(plan["seconds"]) is not int or
-            not PLAN_SECONDS_MIN <= plan["seconds"] <= T5_PLAN_SECONDS_MAX):
-        raise Refused("per-dispatch deadline cap %d..%d seconds" % (PLAN_SECONDS_MIN, T5_PLAN_SECONDS_MAX))
+            not PLAN_SECONDS_MIN <= plan["seconds"] <= plan_seconds_max(plan)):
+        raise Refused("per-dispatch deadline cap %d..%d seconds (above %d s only for a planned "
+                      "T5 deadline + %d)" % (PLAN_SECONDS_MIN, plan_seconds_max(plan),
+                                             PLAN_SECONDS_MAX, DISPATCH_MARGIN))
     closed(plan["ssh"], ["path", "sha256"])
     if not HASH.fullmatch(plan["installed_manifest_sha256"]):
         raise Refused("probe/installed-manifest pin")
@@ -1002,7 +1004,6 @@ def validate_requests(plan):
     # above): a case is never dropped silently.
     if [request["case"] for request in requests] != expected:
         raise Refused("exact ordered syscall cases required (CASES minus declared deferrals and resumed cases)")
-    validate_plan_cap(plan)
 
 
 def request_seconds_max(case):
@@ -1011,14 +1012,16 @@ def request_seconds_max(case):
     return T5_REQUEST_SECONDS_MAX if case == T5_CASE else REQUEST_SECONDS_MAX
 
 
-def validate_plan_cap(plan):
-    """s45, fail closed: a plan cap above the pre-s45 PLAN_SECONDS_MAX (600)
-    only when a planned T5 request needs it, and then at most that request's
-    deadline plus DISPATCH_MARGIN. Every other plan keeps 255..600."""
-    longest = max([request["seconds"] for request in plan["requests"]], default=0)
-    if plan["seconds"] > max(PLAN_SECONDS_MAX, longest + DISPATCH_MARGIN):
-        raise Refused(f"per-dispatch deadline cap above {PLAN_SECONDS_MAX} s needs a planned "
-                      f"T5 deadline (at most its seconds + {DISPATCH_MARGIN})")
+def plan_seconds_max(plan):
+    """s45, fail closed: the plan cap may exceed the pre-s45 PLAN_SECONDS_MAX
+    (600) only up to the longest planned T5 deadline plus DISPATCH_MARGIN,
+    never beyond T5_PLAN_SECONDS_MAX. Runs before validate_requests, so it
+    reads the requests defensively; their own bounds are checked there."""
+    requests = plan.get("requests")
+    longest = max([request["seconds"] for request in requests if isinstance(request, dict)
+                   and request.get("case") == T5_CASE and type(request.get("seconds")) is int]
+                  if isinstance(requests, list) else [], default=0)
+    return min(T5_PLAN_SECONDS_MAX, max(PLAN_SECONDS_MAX, longest + DISPATCH_MARGIN))
 
 
 def validate_request(plan, request, original):

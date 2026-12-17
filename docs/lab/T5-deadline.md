@@ -107,7 +107,8 @@ leaves **4.47 s per recall at zero margin**. The central recall after r45 is
 
 The T5 run credits T1-T4 through `resumed`, so T5 is the first case and the
 first writer on a fresh volume (D45-1, [Progress-report](../Progress-report.md)).
-T6-T11 are not in its plan.
+T6-T11 are not in its plan. The order of the credit/companion run and the T5
+run is in [D45-1-enospc.md](D45-1-enospc.md#sequencing-the-credit-run-and-the-t5-run).
 
 | Item | Launch + |
 |---|---|
