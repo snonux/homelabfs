@@ -23,11 +23,15 @@ import (
 //   - The only replies that can still be written are those whose epoch check
 //     passed before Revoke began. Revoke lets them and the service calls
 //     finish for up to the drain limit. Then it resets every connection
-//     attached to the authority (linger 0: bytes still in a socket's send
-//     buffer are discarded, not sent) and reports the domain closed once
-//     every reply write has returned. A client that stops reading therefore
-//     cannot keep the domain open, and no byte of an old reply goes on the
-//     wire after "closed". Clients reconnect and get JUKEBOX.
+//     still attached (linger 0: bytes still in a socket's send buffer are
+//     discarded, not sent) and reports the domain closed. Every other
+//     server-side close of an NFS connection is a reset too, and a
+//     connection detaches only after its reset, so no socket can still send
+//     old reply bytes once Revoke returns. A client that stops reading
+//     cannot keep the domain open. Clients reconnect and get JUKEBOX.
+//   - "Closed" means only that no byte of an old reply will leave. Commands
+//     of the old epoch may still be running in the service; Quiesced reports
+//     when none is left, and Grant waits for that.
 //   - Grant starts a new, strictly larger epoch, and only once no call of an
 //     earlier epoch remains in the service.
 //
@@ -38,12 +42,10 @@ type Authority struct {
 	epoch   uint64 // last granted epoch; 0 means never granted
 	serving bool
 	active  int // admitted calls not yet finished (in the service or replying)
-	sending int // replies whose epoch check passed and whose write has not returned
 	// conns holds a reset function per attached connection.
 	conns   map[uint64]func()
 	nextID  uint64
 	drained chan struct{} // closed when active reaches zero after a Revoke
-	quiet   chan struct{} // closed when sending reaches zero after a reset
 	// drain bounds how long Revoke waits before it cuts replies in flight.
 	drain time.Duration
 }
@@ -51,10 +53,6 @@ type Authority struct {
 // DefaultDrainLimit is how long Revoke lets admitted calls finish before it
 // resets the connections.
 const DefaultDrainLimit = 5 * time.Second
-
-// cutWait bounds the wait for reply writes to return after the reset. A
-// write on a closed socket returns at once; this guards a broken platform.
-const cutWait = 5 * time.Second
 
 // replyWriteTimeout is the write deadline of one reply, so a stalled client
 // cannot hold a connection goroutine forever even while serving.
@@ -66,9 +64,8 @@ func NewAuthority() *Authority {
 	return &Authority{conns: make(map[uint64]func()), drain: DefaultDrainLimit}
 }
 
-// ErrNotClosed reports that the domain is not closed: Grant was asked while
-// calls of an earlier epoch are still in the service, or a cut reply write
-// did not return.
+// ErrNotClosed reports that Grant was asked while calls of an earlier epoch
+// are still in the service.
 var ErrNotClosed = errors.New("nfsfront: NFS cache domain not closed")
 
 // Grant starts serving under epoch, which must exceed every earlier epoch.
@@ -89,16 +86,19 @@ func (a *Authority) Grant(epoch uint64) error {
 }
 
 // Revoke stops admission, waits until every admitted call has finished or
-// the drain limit (or ctx) ends, then resets every attached connection. It
-// returns nil when the domain is closed: from then on no byte of a reply of
-// the revoked epoch is written or sent. Calls still running in the service
-// after the drain never reply; Grant waits for them.
+// the drain limit (or ctx) ends, then resets every attached connection. When
+// it returns the front end is closed: no byte of a reply of the revoked
+// epoch is written or sent after that. It does not mean the writer domain is
+// closed: calls still running in the service never reply, but their commands
+// may still take effect (see Quiesced). The error is always nil today; it is
+// kept for the daemon wiring (NFS5).
 func (a *Authority) Revoke(ctx context.Context) error {
 	a.mu.Lock()
 	a.serving = false
 	if a.active == 0 {
 		a.mu.Unlock()
-		return a.reset()
+		a.reset()
+		return nil
 	}
 	if a.drained == nil {
 		a.drained = make(chan struct{})
@@ -111,37 +111,31 @@ func (a *Authority) Revoke(ctx context.Context) error {
 	case <-ctx.Done():
 	case <-limit.C:
 	}
-	return a.reset()
+	a.reset()
+	return nil
 }
 
-// reset resets every attached connection and waits until every reply write
-// has returned.
-func (a *Authority) reset() error {
+// reset resets every attached connection. resetConn returns only after the
+// socket's close(2) has run, so nothing more of these sockets can leave.
+func (a *Authority) reset() {
 	a.mu.Lock()
 	resets := make([]func(), 0, len(a.conns))
 	for _, r := range a.conns {
 		resets = append(resets, r)
 	}
-	var quiet chan struct{}
-	if a.sending != 0 {
-		if a.quiet == nil {
-			a.quiet = make(chan struct{})
-		}
-		quiet = a.quiet
-	}
 	a.mu.Unlock()
 	for _, r := range resets {
 		r()
 	}
-	if quiet == nil {
-		return nil
-	}
-	select {
-	case <-quiet:
-		return nil
-	case <-time.After(cutWait):
-		return fmt.Errorf("%w: a reply write did not return after the reset", ErrNotClosed)
-	}
+}
+
+// Quiesced reports that the authority is not serving and no admitted call
+// remains in the service or in a reply. Only then may the writer domain be
+// treated as closed (Takeover.md CLOSING); a nil Revoke is not enough.
+func (a *Authority) Quiesced() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.serving && a.active == 0
 }
 
 // Serving reports the current epoch and whether calls are admitted.
@@ -177,26 +171,11 @@ func (a *Authority) attach(reset func()) (detach func()) {
 	}
 }
 
-// beginReply lets a reply start only while epoch still holds; endReply must
-// follow once its write returned.
-func (a *Authority) beginReply(epoch uint64) bool {
+// current reports whether epoch still holds; a reply may start only then.
+func (a *Authority) current(epoch uint64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.serving || a.epoch != epoch {
-		return false
-	}
-	a.sending++
-	return true
-}
-
-func (a *Authority) endReply() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.sending--
-	if a.sending == 0 && a.quiet != nil {
-		close(a.quiet)
-		a.quiet = nil
-	}
+	return a.serving && a.epoch == epoch
 }
 
 // done ends one admitted call after its reply was written or dropped.

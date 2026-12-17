@@ -43,12 +43,14 @@ type Config struct {
 // Server answers NFSv3 and MOUNT v3 over TCP for one volume. It keeps no
 // filesystem state of its own: file handles carry stable object identities.
 type Server struct {
-	c        Config
-	auth     *Authority
-	verifier [8]byte
-	slots    chan struct{}
-	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
-	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
+	c    Config
+	auth *Authority
+	// writeTimeout is the write deadline of one reply (replyWriteTimeout).
+	writeTimeout time.Duration
+	verifier     [8]byte
+	slots        chan struct{}
+	cookies      cookieTable   // READDIR cookies (NFS2, readdir.go)
+	leaked       atomic.Uint64 // references settle could not drop (namespace.go)
 
 	mu       sync.Mutex
 	closed   bool
@@ -79,7 +81,7 @@ func New(c Config) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool)}
+	s := &Server{c: c, auth: auth, writeTimeout: replyWriteTimeout, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool)}
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -111,6 +113,8 @@ func (s *Server) Serve(l net.Listener) error {
 			}
 			return err
 		}
+		// Refused connections never carried a reply, so a normal close
+		// leaks nothing; every served connection ends with resetConn.
 		if !s.admit(conn.RemoteAddr()) {
 			_ = conn.Close()
 			continue
@@ -163,7 +167,7 @@ func (s *Server) Close() error {
 		err = errors.Join(err, l.Close())
 	}
 	for c := range s.conns {
-		_ = c.Close()
+		resetConn(c)
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
@@ -175,11 +179,15 @@ func (s *Server) Close() error {
 func (s *Server) serveConn(conn net.Conn) {
 	detach := s.auth.attach(func() { resetConn(conn) })
 	defer func() {
+		// Every close is a reset (NFS4 review round 2): a graceful close
+		// would let the kernel keep sending buffered reply bytes after a
+		// later Revoke reported closed. The reset runs before detach, so
+		// the connection stays attached until its socket is gone.
+		resetConn(conn)
 		detach()
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
-		_ = conn.Close()
 		<-s.slots
 		s.wg.Done()
 	}()
@@ -202,21 +210,23 @@ func (s *Server) answer(conn net.Conn, msg []byte) bool {
 	reply, epoch, held := s.handle(msg)
 	if held {
 		defer s.auth.done()
-		if !s.auth.beginReply(epoch) {
+		if !s.auth.current(epoch) {
 			return false
 		}
-		defer s.auth.endReply()
 	}
 	if reply == nil {
 		return true
 	}
 	// A stalled reader cannot hold this goroutine past the deadline.
-	_ = conn.SetWriteDeadline(time.Now().Add(replyWriteTimeout))
+	_ = conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
 	return writeRecord(conn, reply) == nil
 }
 
 // resetConn closes conn with linger 0: unsent bytes are discarded and the
-// peer gets a reset, so nothing more of it goes on the wire.
+// peer gets a reset, so nothing more of it goes on the wire. Every
+// server-side close of an NFS connection uses it. Go's Close returns only
+// after close(2) ran (a blocked Write drops its reference first), so once
+// it returns no byte of this socket can leave.
 func resetConn(conn net.Conn) {
 	if l, ok := conn.(interface{ SetLinger(int) error }); ok {
 		_ = l.SetLinger(0)

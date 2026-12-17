@@ -5,8 +5,9 @@
 (`--authority-signals`), `tools/lab/nfs4-authority.sh`
 
 Status, 2026-12-17: implemented and tested in Go against a real
-`fsservice.Service` (cloud container). Review round 1 (bounded drain, wire
-test, second handle) is applied; see section 5. Off by default, like all of
+`fsservice.Service` (cloud container). Review rounds 1 (bounded drain, wire
+test, second handle) and 2 (every connection close is a reset, all ways a
+connection ends tested) are applied; see sections 5 to 7. Off by default, like all of
 `internal/nfsfront`. The kernel-client script has not run on a real NFS client
 yet: the container cannot mount NFS.
 
@@ -26,15 +27,27 @@ is the domain that closes before another authority serves:
   because its epoch check fails, and its connection closes.
 - **Bounded drain.** Revoke lets admitted calls and reply writes finish for up
   to the drain limit (`DefaultDrainLimit`, 5 s) or until ctx ends. Then it
-  resets every connection attached to the authority with linger 0, so bytes
-  still in a socket's send buffer are discarded instead of sent, and reports
-  closed once every reply write has returned (a write on a reset socket
-  returns at once; `ErrNotClosed` only if one does not within 5 s). A client
-  that stops reading cannot keep the domain open. Every reply also has a 30 s
-  write deadline. Clients reconnect and get JUKEBOX.
+  resets every connection still attached to the authority with linger 0, so
+  bytes still in a socket's send buffer are discarded instead of sent, and
+  reports closed. A client that stops reading cannot keep the domain open.
+  Every reply also has a 30 s write deadline. Clients reconnect and get
+  JUKEBOX.
+- **Every close is a reset.** A served connection that ends by itself (read
+  error, half close, write deadline, dropped reply, shutdown) is also closed
+  with linger 0, and detaches from the authority only after that reset. Round
+  1 closed such connections gracefully, and the kernel kept sending their
+  buffered reply bytes after a later "closed" (review round 2). Go's `Close`
+  returns only after close(2) has run, so once a reset returns nothing more
+  of that socket can leave. Connections refused at accept (admission, slot
+  limit, server closed) never carry a reply and are closed normally.
 - After "closed", no byte of a reply of the old epoch is written or put on the
-  wire. A call still running in the service never replies; only `Grant`
-  waits for it (`ErrNotClosed` until it has left the service).
+  wire; section 6 lists every way a connection ends, each with its test.
+- **"Closed" is not "quiesced".** A call still running in the service never
+  replies, but its command may still take effect. `Quiesced()` reports that
+  none is left; `Grant` waits for that (`ErrNotClosed`). **Rule for NFS5
+  (`855`):** a nil `Revoke` closes only the reply domain. It must not be taken
+  as the close of the writer domain (Takeover.md CLOSING, "daemon gating
+  alone is insufficient"); that needs `Quiesced()` as well.
 - `Grant(epoch)` needs a strictly larger epoch, no serving epoch and no call
   of an earlier epoch in the service. It fails closed otherwise.
 - The only reply that may still be written while Revoke runs is one whose
@@ -132,7 +145,9 @@ revoked-access steps reported FAIL as they must on tmpfs. A taken port gave
 - Procedures other than GETATTR, READ and WRITE make one more Getattr call per
   handle they check (deleted or foreign). The hot paths are unchanged.
 - Every Revoke resets all connections, also idle ones and those whose last
-  reply was complete. That is deliberate (no buffered old byte may go out after
+  reply was complete, and every server-side close of a served connection is
+  a reset. A client that half-closes after its last call can lose that
+  reply's unsent rest (the Linux NFS client does not half-close). That is deliberate (no buffered old byte may go out after
   closed) and costs one reconnect per client.
 - **Rule for `655` (duplicate-request cache):** a dropped reply of a command
   already committed (WRITE, REMOVE, exclusive CREATE) leads to a client retry
@@ -162,3 +177,49 @@ revoked-access steps reported FAIL as they must on tmpfs. A taken port gave
   (section 1), second handle of RENAME and LINK, four test functions split
   (all functions in the changed files are now at most 50 lines), origin/main
   merged, the `655` rule (section 4).
+
+## 6. Every way a served connection ends (review round 2, observer)
+
+A served connection ends only in `serveConn`, whose deferred close is a
+reset, or by a reset from Revoke or `Server.Close`. Each path below is tested
+for "no byte of an old reply reaches the client after Revoke reports
+closed": a client with a 4 KiB receive buffer sends READs and stops reading,
+the path ends the connection, Revoke runs, and the client may then receive no
+more than its receive queue held before the path ran (Linux `SIOCINQ`; the
+tests skip elsewhere).
+
+| Path | Test |
+|---|---|
+| No own end: Revoke resets an idle connection with an old reply in its send buffer | `TestConnEndRevokeResetsIdleConnection` |
+| Revoke cuts a reply write blocked on a stalled reader | `TestConnEndRevokeCutsBlockedWrite`, `TestRevokeCutsStalledReader` |
+| Read error: the client half-closes (EOF) and stops reading (round 2 variant A) | `TestConnEndHalfClose` |
+| Read error: a malformed record (fragment over the record limit) | `TestConnEndReadError` |
+| Write error: the 30 s reply write deadline passes (300 ms in the test) | `TestConnEndWriteDeadline` |
+| Reply dropped: a pipelined call is in the service when Revoke starts (round 2 variant B) | `TestConnEndPipelinedDrop` |
+| Server shutdown (`Server.Close`), then Revoke | `TestConnEndServerClose` |
+| Peer reset or full close (read or write error on a dead socket): nothing can reach the peer; the test checks the server ends and detaches the connection and Revoke quiesces | `TestConnEndPeerReset` |
+| Read deadline | none: `serveConn` sets no read deadline (NFS1 gap, for NFS3 or NFS5) |
+| Refused at accept (admission, slot limit, server closed) | no reply is ever written; `TestAdmission` (NFS1) |
+
+The write-deadline and blocked-write cases pipeline 96 READs of 64 KiB
+(6 MiB), because Linux grows a loopback send buffer up to `tcp_wmem` max
+(4 MiB) and a smaller reply never blocks.
+
+## 7. Review round 2
+
+- BLOCKING (graceful close of connections that end by themselves): fixed,
+  section 1 "Every close is a reset"; tests in section 6. The reviewer's probe
+  failed 10 of 10 on 3c39743.
+- `cutWait` and the `ErrNotClosed` return of Revoke are removed: after a
+  returned Go `Close` no byte of that socket can leave, so waiting for reply
+  writes added nothing and could not be reached (mutant R5 was equivalent).
+  Revoke's error is always nil today; it is kept for the daemon wiring.
+- R7: `TestConnEndWriteDeadline` tests the reply write deadline.
+- `Quiesced()` and the NFS5 rule: section 1.
+- Mutants for this round, each killed:
+
+| Mutant | Killed by |
+|---|---|
+| G1: `serveConn` closes gracefully (round 2 code) | `TestConnEndHalfClose`, `TestConnEndReadError`, `TestConnEndWriteDeadline` (2,809,856 bytes after closed), `TestConnEndPipelinedDrop` (12,420 received, 4,096 queued), `TestConnEndRevokeCutsBlockedWrite` |
+| G2: `Server.Close` closes gracefully | `TestConnEndServerClose` |
+| R7: no reply write deadline | `TestConnEndWriteDeadline` ("the server did not end the connection") |

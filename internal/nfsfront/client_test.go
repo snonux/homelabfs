@@ -23,9 +23,11 @@ type rig struct {
 	fs     fsapi.Filesystem // what the server calls; defaults to vol.Service
 	wrap   func(fsapi.Filesystem) fsapi.Filesystem
 	auth   *Authority // nil: the server's own fixed authority
-	srv    *Server
-	addr   string
-	done   chan error
+	// writeTimeout, if set, replaces the server's reply write deadline.
+	writeTimeout time.Duration
+	srv          *Server
+	addr         string
+	done         chan error
 }
 
 func newRig(t testing.TB, wrap func(fsapi.Filesystem) fsapi.Filesystem) *rig {
@@ -53,6 +55,9 @@ func (r *rig) start() {
 	s, err := New(Config{Enabled: true, Service: r.fs, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth})
 	if err != nil {
 		r.t.Fatal(err)
+	}
+	if r.writeTimeout != 0 {
+		s.writeTimeout = r.writeTimeout
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

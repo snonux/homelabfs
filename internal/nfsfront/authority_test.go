@@ -281,6 +281,9 @@ func TestRevokeBoundedWhileServiceCallRuns(t *testing.T) {
 	if err := auth.Grant(2); !errors.Is(err, ErrNotClosed) {
 		t.Fatal("Grant while an old call is in the service", err)
 	}
+	if auth.Quiesced() {
+		t.Fatal("quiesced while an old call is in the service")
+	}
 	release()
 	assertNoReply(t, conn)
 	grantSoon(t, auth, 2)
