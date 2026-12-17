@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
-	"git.buetow.org/homelabfs/internal/workstats"
 	"hash/crc32"
 	"reflect"
+
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Encode returns owned complete frame bytes for a typed record.

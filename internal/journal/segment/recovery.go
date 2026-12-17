@@ -190,6 +190,7 @@ func scanFile(ctx context.Context, backend Backend, stream Stream, name segmentN
 		if err := consume(stream, &summary, &state, r, data, previous); err != nil {
 			return summary, state, nil, err
 		}
+		workstats.RecordRead(len(data))
 		if summary.Open.First != name.first {
 			return summary, state, nil, corrupt("OPEN differs from filename")
 		}

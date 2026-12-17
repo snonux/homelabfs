@@ -22,7 +22,8 @@ func HashedPayload(n int) { hashed.Add(int64(n)); payloadHashed.Add(int64(n)) }
 // Encoded records n bytes of an encoded record, catalog or image.
 func Encoded(n int) { encoded.Add(int64(n)) }
 
-// RecordRead records one journal record of n bytes read back from a segment.
+// RecordRead records one journal record of n bytes read back from a segment,
+// by segment.Recover's scan or by segment.Reader.
 func RecordRead(n int) { recordsRead.Add(1); recordBytesRead.Add(int64(n)) }
 
 // Visited records n catalog items (objects, entries) visited or copied by a

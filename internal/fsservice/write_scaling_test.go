@@ -211,11 +211,15 @@ func dataPoint(t *testing.T, total int64) work {
 // knownFailures marks dimensions that grow today, with the task that fixes
 // them. A marked dimension that comes within its bound fails the test, so
 // the fixing task removes its mark and the bound turns on.
+//
+// The file-size, files and data setups also build history (file data and
+// creates go through the journal), so those tests need f55 as well as their
+// own fix before they come within bound.
 var knownFailures = map[string]string{
 	"history":   "f55",
-	"file-size": "g55",
-	"files":     "new task needed: files",
-	"data":      "new task needed: total data",
+	"file-size": "g55 (needs f55 as well)",
+	"files":     "new task needed: files (needs f55 as well)",
+	"data":      "new task needed: total data (needs f55 as well)",
 }
 
 // bounded checks that every counter at the large point is within factor of
@@ -290,5 +294,20 @@ func TestWriteScalingMeasure(t *testing.T) {
 	}
 	for _, n := range []int64{64 << 10, 4 << 20, 32 << 20} {
 		t.Logf("stored data %8s: %v", kib(n), dataPoint(t, n))
+	}
+}
+
+// TestWriteWorkCountersAllCounted pins every core hook: one write plus commit
+// must move every counter, so a lost hook cannot make a dimension look
+// bounded.
+func TestWriteWorkCountersAllCounted(t *testing.T) {
+	s := newScaling(t)
+	s.setTarget(64 << 10)
+	w := s.measure(1)
+	for name, v := range map[string]int64{"hashed": w.Hashed, "payload": w.Payload, "encoded": w.Encoded, "reread-records": w.Records,
+		"reread-bytes": w.RecordBytes, "visited": w.Visited, "read": w.Read, "written": w.Written, "syncs": w.Syncs, "opens": w.Opens} {
+		if v <= 0 {
+			t.Errorf("counter %s did not move for one write+commit: %v", name, w)
+		}
 	}
 }
