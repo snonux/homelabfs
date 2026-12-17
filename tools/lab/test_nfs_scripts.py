@@ -29,6 +29,9 @@ import unittest
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SCRIPTS = [HERE / 'nfs1-gonogo.sh', HERE / 'nfs3-f1-diag.sh', HERE / 'nfs2-namespace.sh']
+# nfs5-daemon.sh (task 855) mounts over a private veth link in a network
+# namespace; besides the guard checks below it gets the static checks only.
+STATIC_ONLY = [HERE / 'nfs5-daemon.sh']
 # Every NFS lab script, present and future (task 665); nfs-guard.sh is the
 # library they share.
 ALL_SCRIPTS = sorted(p for p in HERE.glob('nfs*.sh') if p.name != 'nfs-guard.sh')
@@ -77,11 +80,11 @@ def unscoped_loop_variables(text):
 
 class StaticChecks(unittest.TestCase):
     def test_bash_parses(self):
-        for script in SCRIPTS:
+        for script in SCRIPTS + STATIC_ONLY:
             subprocess.run(['bash', '-n', str(script)], check=True)
 
     def test_loop_variables_are_local(self):
-        for script in SCRIPTS:
+        for script in SCRIPTS + STATIC_ONLY:
             self.assertEqual(unscoped_loop_variables(script.read_text()), [], script.name)
 
     def test_checker_finds_the_original_bug(self):
@@ -215,7 +218,10 @@ class GuardWiring(unittest.TestCase):
                     if not lines[i].startswith(('\t', ' ')):
                         self.assertGreater(i, enter[0], lines[i])
                 self.assertNotRegex(text, r'RUN=\$\(mktemp', 'run directory outside the guard')
-                self.assertRegex(text, r'nfs_guard_watchdog_start "\$RUN" "--dir \$RUN/" \d+')
+                # The watchdog's match names the run directory on the server's
+                # command line: --dir, or --config for homelabfs nfs-serve
+                # (nfs5-daemon.sh, task 855).
+                self.assertRegex(text, r'nfs_guard_watchdog_start "\$RUN" "--(dir|config) \$RUN/" \d+')
                 self.assertIn('nfs_guard_server "$SERVER_PID"', text)
                 self.assertIn('nfs_guard_server ""', text)
                 self.assertIn('nfs_guard_watchdog_stop', dict(functions(text))['cleanup'] and

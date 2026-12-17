@@ -69,6 +69,7 @@ type Server struct {
 	slots    chan struct{}
 	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
 	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
+	counters counters      // read-only observation (stats.go)
 
 	mu       sync.Mutex
 	closed   bool
@@ -161,6 +162,7 @@ func (s *Server) Serve(l net.Listener) error {
 			return err
 		}
 		if !s.admit(conn.RemoteAddr()) {
+			s.counters.refused.Add(1)
 			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "not admitted"})
 			(&served{conn: conn}).close(closeRefused)
 			continue
@@ -168,6 +170,7 @@ func (s *Server) Serve(l net.Listener) error {
 		select {
 		case s.slots <- struct{}{}:
 		default:
+			s.counters.limited.Add(1)
 			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "connection limit"})
 			(&served{conn: conn}).close(closeRefused)
 			continue
@@ -182,6 +185,8 @@ func (s *Server) Serve(l net.Listener) error {
 		c := &served{conn: conn}
 		s.conns[c] = true
 		s.connWG.Add(1)
+		s.counters.accepted.Add(1)
+		s.counters.open.Add(1)
 		s.mu.Unlock()
 		go s.serveConn(c)
 	}
@@ -284,6 +289,7 @@ func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct con
 	if err != nil {
 		return err
 	}
+	s.counters.calls.Add(1)
 	start := time.Now()
 	call := traceHeader(msg)
 	call.Event = "call"
@@ -301,6 +307,7 @@ func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct con
 // and the connection ends with a reset. The write deadline is RecordTimeout.
 func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 	if held && !s.auth.current(epoch) {
+		s.counters.dropped.Add(1)
 		return errDropped
 	}
 	if reply == nil {
@@ -309,6 +316,7 @@ func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 	s.at(beforeWriteDeadline, c)
 	_ = c.conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
 	if _, reset := c.ending(); reset {
+		s.counters.dropped.Add(1)
 		return errDropped
 	}
 	return writeRecord(c.conn, reply)
@@ -336,6 +344,7 @@ func (s *Server) endConn(c *served, ct connTrace, why error) {
 		ev.Err = why.Error()
 	}
 	ct.event(ev)
+	s.counters.open.Add(^uint64(0))
 	<-s.slots
 	s.connWG.Done()
 }
@@ -355,6 +364,7 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 	}
 	if c.prog == progNFS && c.vers == versNFS && gated(c) {
 		if epoch, held = s.auth.admit(conn); !held {
+			s.counters.jukebox.Add(1)
 			return jukebox(c), 0, false, ""
 		}
 	}

@@ -4,9 +4,9 @@
 // WRITE, CREATE, COMMIT, FSINFO, plus FSSTAT and PATHCONF, which Linux asks
 // for while mounting. Other procedures answer NFS3ERR_NOTSUPP.
 //
-// It is off by default: the zero Config is refused, nothing in the daemon
-// imports this package, and only the cmd/hfs-nfs1-dev entry point starts it.
-// The daemon configuration key belongs to NFS5.
+// It is off by default: the zero Config is refused. The cmd/hfs-nfs1-dev
+// entry point starts it, and the daemon only through its nfs-serve command
+// with the NFS keys set (task 855, NFS5, internal/daemoncli/nfskeys.go).
 //
 // Every WRITE is answered FILE_SYNC, and only after the service completed
 // the write and a FileDurability sync. File handles hold the stable ObjectID,
