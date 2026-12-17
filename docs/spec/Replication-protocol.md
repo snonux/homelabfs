@@ -791,6 +791,109 @@ and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which are carried: the wiring
 does not route a mounted frontend through the adapter yet.
 
+### 4r3 acceptance through the node wiring (R20)
+
+Task 6z4, 2026-12-17, sim only, off by default (Direction item 3 lets it
+start before zq3). `TestR20AcceptanceThroughRealWiring`
+(`internal/normalnode/r20_acceptance_sim_test.go`, 6 seeds, rotated roles)
+runs three nodes on the R11 wiring with SessionCarriers: every message is an
+exact normal 3.0 envelope checked by the Authorizer on both sides; A's real
+Machine plans on `fsservice.LogicalPlanner` over its committed logical view
+(baseline captured from a real local store) and journals on a simulated
+disk; B and C run real origins on their own simulated disks. B and C are
+concurrent origins of the same volume and the same directory. Their writes
+enter through `allorigin.Adapter.Submit` and every read through
+`allorigin.Adapter.Dispatch` to A's read server under the READY gate. Each
+client call and each read is recorded and checked by
+`sim.CheckConcurrentHistory`; each read is a probe naming the exact cut A's
+reply named, which must equal the certificate A published at that serial.
+Families: concurrent creates of distinct names; an exclusive create race on
+one name (one commits, the other is DENIED `exists` without a slot); a
+chmod and a truncate from different origins on each other's files; a
+delayed owner disk; reads throughout. A negative check rewrites one read
+that saw a created file to name the cut before it (a read of the candidate)
+and requires the oracle to fail.
+
+Decisions recorded under Paul's standing rule (safest default, smallest
+scope):
+
+- **No application writes are needed (G-07, G-08, G-09 unchanged).** The
+  acceptance submits admitted internal (class 2) request documents through
+  the adapter, with the planning input supplied by the test (the G-09 glue
+  the carrier tests use: O's claim is bound to the granted intent when A's
+  grant reaches O, and O's own REQUEST for it is dropped). `Dispatch` still
+  refuses every application write; the non-owner role stays thin; no
+  mounted domain is configured. No extension was made.
+- **Delayed owner disk.** A's backing store is held under its writer
+  exclusion for the whole run and never changes (its capture hash is equal
+  before and after), while committed reads succeed from A's RAM view: A
+  serves before its own disk persistence. A's journal is then blocked:
+  because the wiring keeps G-13 option (a), A syncs each grant before
+  sending it, so a blocked A journal holds remote writes. The test pins
+  that no grant leaves A, that reads keep answering the previous published
+  cut without the staged candidate, and that both writes publish once the
+  journal is only delayed. Remote writes independent of A's disk need
+  option (b), still deferred.
+- **Reads before A's first publication are unavailable.** A's read server
+  refuses a read while its view is at the baseline
+  (`sequencer.ErrNoPublishedCut`: a READ_REPLY must name a selected
+  certificate), so the history records such reads as unavailable and the
+  test publishes one create before the delayed-disk phase. Kept fail
+  closed (finding R20-3); naming the baseline in a reply needs a wire
+  change.
+- **Location.** The plan named `internal/replication/simtest`; the test is
+  in `internal/normalnode`, because the node wiring and its sim helpers
+  (unexported) live there and simtest composes the role machines without
+  the node.
+
+Findings fixed in the node wiring (off by default, `normalnode.publishingView`,
+which the Machine uses as its view):
+
+- **R20-1:** the committed view refuses publication (`BUSY`) while a read
+  observation is open. With reads concurrent to a publication the Machine
+  failed the slot, the carrier refused the inbound message and closed the
+  origin's session. Publish now waits for open reads to drain (they never
+  take A's stream lock), polling every 50 µs for at most 5 s; anything
+  else, or the deadline, fails as before.
+- **R20-2:** the read server answers from the view's visible cut, which
+  became visible before the Machine recorded it in A's published history
+  (`PublishedLog`, written when PUBLISHED is sent). An adapter that learnt
+  the new cut from a READ_REPLY named it as `AtLeast` on its next read and
+  was refused `INVALID` ("never published"). The cut is now recorded before
+  the view makes it visible; a publication that fails removes a record it
+  added. A manifest may then name a cut the view is still waiting to make
+  visible; a reader naming it is only held behind (`ErrReadBehind`).
+
+Limits of these fixes (6z4 review, 2026-12-17):
+
+- The acceptance test does not reliably catch a regression of R20-2 (one
+  faithful revert was detected in 1 of 180 runs).
+  `TestPublishWaitsForReadsAndRecordsFirst` is the deterministic guard.
+- If a publication fails after R20-2's early record, the record is removed,
+  and a peer that already named the cut from a manifest is refused
+  `INVALID` (not `ErrReadBehind`) until the slot is retried and recorded
+  again. This fails closed.
+- On the real carrier `SessionCarrier.read` serves READ_REQUEST inline on
+  the single worker that also runs Publish, so carried reads cannot trigger
+  R20-1; only in-process readers (as in the test) can.
+- `logicalview.Store` has no writer preference: a steady read load can hold
+  publication until the 5 s deadline, and it then fails closed.
+
+Not covered: owner-origin writes (no O = A loopback), DECLINE and holes,
+lost receipts and replies, barriers, crashes and restarts, B's late receipt,
+and writes or reads of file data through handles (the adapter's fidelity
+gaps). Native `br3` stays downstream; no lab run.
+
+Race record (Test-automation.md, task 445): commit `ed214e4e2092f1fb99cdbfa24e609b4d16caab59`,
+`go test -race -timeout 55m` over `./cmd/hfs-controlled-runtime
+./cmd/hfs-retained9p-operator ./cmd/hfs-runtime-prep ./cmd/homelabfs
+./internal/controlledruntime ./internal/daemoncli ./internal/normalnode
+./internal/retained9plab ./internal/runtimeprep` (normalnode and its
+importers; the sequencer change is a comment only), 4 CPUs, GOMAXPROCS
+unset, `-p` default, under a 6 GiB memory cgroup (peak 2.85 GB, no limit
+hit): pass, wall 1201 s (controlledruntime 1151.8 s, normalnode 13.8 s),
+2026-12-17 04:25-04:45 UTC, cloud container.
+
 ## Claims, unknown results and transaction composition
 
 Protocol retries retain exact operation, grant, source bytes and anchored claim.

@@ -76,11 +76,12 @@ type ReadConfig struct {
 // PublishedHistory is A's own record of the certificates it published under
 // its installed authority and sequencer launch: PublishedAt returns the
 // selected cut A published at serial, or false if A never published one or
-// no longer retains it. The R11 caller records each PUBLISHED the Machine
-// sends before (or atomically with) sending it (normalnode.PublishedLog);
-// otherwise a fast reader that names the new cut gets a spurious
-// invalid-request refusal. A serial it does not answer for makes a read
-// naming it invalid.
+// no longer retains it. The R11 caller records each cut before the view
+// makes it visible (normalnode.publishingView, task 6z4 finding R20-2):
+// recording it only before PUBLISHED is sent is not enough, because a
+// READ_REPLY names the visible cut first, and a fast reader that names it
+// as AtLeast would get a spurious invalid-request refusal. A serial it does
+// not answer for makes a read naming it invalid.
 type PublishedHistory interface {
 	PublishedAt(serial uint64) (record.SelectedRef, bool)
 }
