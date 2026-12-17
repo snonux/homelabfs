@@ -112,14 +112,19 @@ type commitTail struct {
 	complete atomic.Uint64
 	// busy counts commands the worker is executing; the background check
 	// yields while it is nonzero or commands are queued.
-	busy    atomic.Int32
-	passes  atomic.Uint64
-	pieces  atomic.Int64 // pieces (of at most PieceBytes) the check read
-	shares  atomic.Int64 // of those, pieces read while commands ran or waited
-	failure atomic.Pointer[string]
-	stop    chan struct{}
-	done    chan struct{}
-	once    sync.Once
+	busy   atomic.Int32
+	passes atomic.Uint64
+	pieces atomic.Int64 // pieces (of at most PieceBytes) the check read
+	shares atomic.Int64 // of those, pieces read while commands ran or waited
+	// lastPieces and lastTook describe the latest complete pass: its size
+	// in pieces, taken when it started, and its duration. Set before
+	// passes is incremented.
+	lastPieces atomic.Int64
+	lastTook   atomic.Int64
+	failure    atomic.Pointer[string]
+	stop       chan struct{}
+	done       chan struct{}
+	once       sync.Once
 	// stage is a test seam for crash injection between append, sync,
 	// read-back and advance; nil in production.
 	stage func(string) error
@@ -260,7 +265,7 @@ func (s *Service) runPrefixCheck() {
 	}()
 	for {
 		start := time.Now()
-		done, err := s.prefixPass(ctx, start)
+		pieces, done, err := s.prefixPass(ctx, start)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, errPrefixCheckStopped) {
 				s.prefixFailed(err)
@@ -268,6 +273,8 @@ func (s *Service) runPrefixCheck() {
 			return
 		}
 		if done {
+			t.lastPieces.Store(pieces)
+			t.lastTook.Store(int64(time.Since(start)))
 			t.passes.Add(1)
 		}
 		// One pass per Pass period, also on an idle volume.
@@ -277,30 +284,49 @@ func (s *Service) runPrefixCheck() {
 	}
 }
 
-// prefixPass rereads every verified segment once. done is false when there
-// was no verified tail to check (it is being rebuilt).
-func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error) {
-	t := &s.tail
-	c := s.config.PrefixCheck
-	t.mu.Lock()
-	n := 0
-	var total int64
-	if t.cursor != nil {
-		n = t.cursor.VerifiedSegments()
-		for i := range n {
-			v, _ := t.cursor.Verified(i)
-			total += v.Size
+// prefixPass rereads every verified segment once and returns the pieces it
+// read. done is false when there was no verified tail to check (it is being
+// rebuilt).
+func (s *Service) prefixPass(ctx context.Context, start time.Time) (int64, bool, error) {
+	n, pieces := s.passSize()
+	if n == 0 {
+		return 0, false, nil
+	}
+	before := s.pacer(start, s.config.PrefixCheck.Pass/time.Duration(pieces))
+	for i := range n {
+		if err := s.checkSegment(ctx, i, before); err != nil {
+			return 0, false, err
 		}
 	}
-	t.mu.Unlock()
-	if n == 0 {
-		return false, nil
+	return pieces, true, nil
+}
+
+// passSize returns the verified segments and the pieces one pass reads,
+// counted per segment (CheckVerified reads each segment in its own pieces).
+func (s *Service) passSize() (int, int64) {
+	t := &s.tail
+	piece := int64(s.config.PrefixCheck.PieceBytes)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cursor == nil {
+		return 0, 0
 	}
-	pieces := max(1, (total+int64(c.PieceBytes)-1)/int64(c.PieceBytes))
-	interval := c.Pass / time.Duration(pieces)
+	n := t.cursor.VerifiedSegments()
+	pieces := int64(0)
+	for i := range n {
+		v, _ := t.cursor.Verified(i)
+		pieces += max(1, (v.Size+piece-1)/piece)
+	}
+	return n, max(1, pieces)
+}
+
+// pacer returns the wait before each piece of a pass that started at start
+// with one piece due per interval.
+func (s *Service) pacer(start time.Time, interval time.Duration) func(context.Context) error {
+	t := &s.tail
 	k := 0
 	var lastRead time.Time
-	before := func(ctx context.Context) error {
+	return func(ctx context.Context) error {
 		if s.stopReason.Load() != nil {
 			return errPrefixCheckStopped
 		}
@@ -311,24 +337,9 @@ func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error)
 		if err := sleepUntil(ctx, start.Add(time.Duration(k)*interval)); err != nil {
 			return err
 		}
-		// Yield to commits while the worker runs a command or commands
-		// wait, but read at least one piece per BusyInterval even then (the
-		// guaranteed share): a steady load cannot starve the check, and its
-		// cost under load is a fixed rate, independent of journal size.
-		shared := false
-		for t.busy.Load() > 0 || len(s.queue) > 0 {
-			share := lastRead.Add(c.BusyInterval)
-			if !time.Now().Before(share) {
-				shared = true
-				break
-			}
-			next := time.Now().Add(time.Millisecond)
-			if share.Before(next) {
-				next = share
-			}
-			if err := sleepUntil(ctx, next); err != nil {
-				return err
-			}
+		shared, err := s.yield(ctx, lastRead)
+		if err != nil {
+			return err
 		}
 		if shared {
 			t.shares.Add(1)
@@ -337,12 +348,28 @@ func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error)
 		t.pieces.Add(1)
 		return nil
 	}
-	for i := range n {
-		if err := s.checkSegment(ctx, i, before); err != nil {
+}
+
+// yield waits while the worker runs a command or commands wait, but at
+// most until BusyInterval after the last read (the guaranteed share): a
+// steady load cannot starve the check, and its cost under load is a fixed
+// rate, independent of journal size. shared reports a read under load.
+func (s *Service) yield(ctx context.Context, lastRead time.Time) (bool, error) {
+	t := &s.tail
+	for t.busy.Load() > 0 || len(s.queue) > 0 {
+		share := lastRead.Add(s.config.PrefixCheck.BusyInterval)
+		if !time.Now().Before(share) {
+			return true, nil
+		}
+		next := time.Now().Add(time.Millisecond)
+		if share.Before(next) {
+			next = share
+		}
+		if err := sleepUntil(ctx, next); err != nil {
 			return false, err
 		}
 	}
-	return true, nil
+	return false, nil
 }
 
 // checkSegment rechecks verified segment i. A SEAL publication may rename

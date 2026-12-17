@@ -537,11 +537,11 @@ func (x *tailFixture) journalBytes() int64 {
 }
 
 // load runs writers that write and sync without pause, so commands are
-// always running or queued, until the returned stop is called; stop returns
-// the number of synced commits.
-func (x *tailFixture) load(writers int) (stop func() int64) {
+// always running or queued, until the returned stop is called. commits
+// counts synced commits; stop returns it.
+func (x *tailFixture) load(writers int) (commits *atomic.Int64, stop func() int64) {
 	ctx, cancel := context.WithCancel(x.t.Context())
-	var commits atomic.Int64
+	commits = new(atomic.Int64)
 	var wg sync.WaitGroup
 	for w := range writers {
 		wg.Add(1)
@@ -568,78 +568,111 @@ func (x *tailFixture) load(writers int) (stop func() int64) {
 			}
 		}()
 	}
-	return func() int64 { cancel(); wg.Wait(); return commits.Load() }
+	return commits, func() int64 { cancel(); wg.Wait(); return commits.Load() }
 }
 
-// TestPrefixCheckUnderSteadyLoad (f55 review 1): with sixteen writers that
-// keep the queue from ever emptying, the guaranteed share still completes full
-// passes within max(Pass, pieces*BusyInterval)+BusyInterval, finds a damaged
-// old segment, and reads at most one piece per BusyInterval while commands
-// run or wait, however large the journal: the cost commits see is a fixed
-// rate, not a share of history.
+// newLoadFixture is a tail fixture whose history limits (default 4096
+// frames) do not stop a load of a few thousand commits per second.
+func newLoadFixture(t *testing.T, check PrefixCheck) *tailFixture {
+	f := setup(t, "sim")
+	x := &tailFixture{fixture: f, sim: f.c.Source.(*vfs.Simulator)}
+	x.src = &faultSource{Filesystem: f.c.Source}
+	f.c.Source = x.src
+	f.c.PrefixCheck = check
+	f.c.Apply.MaxFrames, f.c.Apply.MaxBytes = 1<<20, 1<<30
+	f.start()
+	r := f.create(f.c.Storage.Root, "f")
+	x.handle, x.object = r.Handle, r.Attr.Object
+	return x
+}
+
+// passBound is the stated full-pass time under load for a pass of pieces
+// pieces, plus slack for a loaded test host.
+func passBound(c PrefixCheck, pieces int64) time.Duration {
+	return max(c.Pass, time.Duration(pieces)*c.BusyInterval) + c.BusyInterval + time.Second
+}
+
+// rising waits up to a second for commits to grow past from: the load is
+// still running.
+func rising(commits *atomic.Int64, from int64) bool {
+	return waitFor(func() bool { return commits.Load() > from }, time.Second)
+}
+
+// TestPrefixCheckUnderSteadyLoad (f55 reviews 1 and 2): sixteen writers keep
+// commands running or queued for the whole test (the history limits are
+// raised so they never block the service). The guaranteed share still
+// completes full passes within max(Pass, pieces*BusyInterval)+BusyInterval,
+// pieces counted at the start of the pass, and finds a damaged old segment
+// while the load still runs; while commands run or wait it reads at most one
+// piece per BusyInterval, however large the journal.
 func TestPrefixCheckUnderSteadyLoad(t *testing.T) {
 	const pass = 200 * time.Millisecond
 	const share = 20 * time.Millisecond
-	const piece = 1024
+	const piece = 16 << 10
 	check := PrefixCheck{Pass: pass, PieceBytes: piece, BusyInterval: share}
 	t.Run("passes", func(t *testing.T) {
-		x := newTailFixture(t, check)
+		x := newLoadFixture(t, check)
 		x.commits(1, 40)
 		tail := &x.service.tail
-		stop := x.load(16)
+		commits, stop := x.load(16)
 		defer stop()
-		// The first pass may have started before the load: time the next.
+		// The pass running when the load started may have begun idle: wait
+		// for it, then time the next one, which runs entirely under load.
 		passes := tail.passes.Load()
 		if !waitFor(func() bool { return tail.passes.Load() > passes }, 30*time.Second) {
 			t.Fatal("no pass completed under steady load")
 		}
 		passes, start := tail.passes.Load(), time.Now()
-		pieces, shares := tail.pieces.Load(), tail.shares.Load()
+		shares, before := tail.shares.Load(), commits.Load()
 		if !waitFor(func() bool { return tail.passes.Load() > passes }, 30*time.Second) {
 			t.Fatal("no second pass completed under steady load")
 		}
-		took := time.Since(start)
-		read, shared := tail.pieces.Load()-pieces, tail.shares.Load()-shares
-		commits := stop()
-		journal := x.journalBytes()
-		n := (journal + piece - 1) / piece
-		bound := max(pass, time.Duration(n)*share) + share + time.Second
-		if took > bound {
-			t.Fatalf("a full pass under load took %v, bound %v (%d pieces)", took, bound, n)
+		took, pieces := time.Duration(tail.lastTook.Load()), tail.lastPieces.Load()
+		window, shared, done := time.Since(start), tail.shares.Load()-shares, commits.Load()
+		if !rising(commits, done) || x.service.State() != Serving {
+			t.Fatalf("the load had stopped when the pass ended (state %v, %+v)", x.service.State(), x.service.Status())
 		}
-		if limit := int64(took/share) + 2; shared > limit {
-			t.Fatalf("read %d pieces under load in %v, share bound %d", shared, took, limit)
+		if bound := passBound(check, pieces); took > bound {
+			t.Fatalf("a full pass under load took %v, bound %v (%d pieces at its start)", took, bound, pieces)
 		}
-		if shared == 0 {
-			t.Fatal("the check never used its share: the load did not keep the queue busy")
+		if limit := int64(window/share) + 2; shared > limit || shared == 0 {
+			t.Fatalf("read %d pieces under load in %v, want 1..%d", shared, window, limit)
 		}
-		t.Logf("pass under load: %v for %d pieces (%d bytes journal, %d read under load); %d commits, %.0f bytes read per commit",
-			took, read, journal, shared, commits, float64(shared*piece)/float64(max(commits, 1)))
-		if x.service.State() != Serving {
-			t.Fatal("a healthy journal failed the background check")
-		}
+		n := done - before
+		t.Logf("pass under load: %v for %d pieces of %d bytes; in %v, %d commits, %d pieces read under load, %.0f bytes per commit",
+			took, pieces, piece, window, n, shared, float64(shared*piece)/float64(max(n, 1)))
 	})
 	t.Run("damage", func(t *testing.T) {
-		x := newTailFixture(t, check)
+		x := newLoadFixture(t, check)
 		x.commits(1, 40)
-		stop := x.load(16)
+		tail := &x.service.tail
+		if !waitFor(func() bool { return tail.passes.Load() > 0 }, 3*time.Second) {
+			t.Fatal("no idle pass completed")
+		}
+		commits, stop := x.load(16)
 		defer stop()
 		time.Sleep(pass / 2)
+		_, pieces := x.service.passSize()
 		damage["corrupted"](x)
-		start := time.Now()
-		if !waitFor(func() bool { return x.service.State() == Blocked }, 30*time.Second) {
-			t.Fatal("background check did not find a corrupted old segment under load")
+		bound := 2 * passBound(check, pieces)
+		start, last, lastRise := time.Now(), commits.Load(), time.Now()
+		for x.service.State() != Blocked {
+			if time.Since(start) > bound {
+				t.Fatalf("corrupted segment not found under load within %v (%d pieces)", bound, pieces)
+			}
+			if c := commits.Load(); c != last {
+				last, lastRise = c, time.Now()
+			}
+			time.Sleep(2 * time.Millisecond)
 		}
 		took := time.Since(start)
-		stop()
-		n := (x.journalBytes() + piece - 1) / piece
-		if bound := 2*(max(pass, time.Duration(n)*share)+share) + time.Second; took > bound {
-			t.Fatalf("corrupted segment found under load after %v, bound two passes %v", took, bound)
-		}
-		t.Logf("corrupted segment found under load after %v", took)
 		if s := x.service.Status(); s.WaitReason != "journal-prefix-check-failed" {
-			t.Fatalf("status %+v", s)
+			t.Fatalf("blocked by %q, want journal-prefix-check-failed", s.WaitReason)
 		}
+		if quiet := time.Since(lastRise); quiet > 100*time.Millisecond {
+			t.Fatalf("no commit in the %v before the damage was found: the load had stopped", quiet)
+		}
+		t.Logf("corrupted segment found under load after %v (bound %v, %d pieces)", took, bound, pieces)
 	})
 }
 

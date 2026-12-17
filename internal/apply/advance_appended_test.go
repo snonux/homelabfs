@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 type entrySlice struct{ entries []segment.Entry }
@@ -134,5 +135,29 @@ func TestAppendHistoryRefusesWhatReadHistoryRefuses(t *testing.T) {
 	early.Effects = append(slices.Clone(r.selection.Effects), entries[2].Reference)
 	if err := r.AdvanceAppended(ctx, entries[5:], early); !errors.Is(err, ErrNeedsComplete) || r.blocked {
 		t.Fatalf("early effect: %v, blocked %v; want ErrNeedsComplete without poisoning", err, r.blocked)
+	}
+}
+
+// TestAppendHistoryCountsHashed (f55 review 2, M3): the carried digest
+// counts every appended frame's bytes in workstats.Hashed, as readHistory
+// counts them, so the i55 history bound sees the per-commit hashing.
+func TestAppendHistoryCountsHashed(t *testing.T) {
+	ctx := context.Background()
+	rng := rand.New(rand.NewPCG(3, 55))
+	entries, selected, c := syntheticHistory(rng, 40)
+	h, err := readHistory(ctx, &entrySlice{slices.Clone(entries[:30])}, selectionThrough(entries, selected, 30), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := int64(0)
+	for _, e := range entries[30:] {
+		want += int64(len(e.Bytes))
+	}
+	before := workstats.Read()
+	if _, err = appendHistory(h, len(h.selected), entries[30:], selectionThrough(entries, selected, 40), c); err != nil {
+		t.Fatal(err)
+	}
+	if got := workstats.Read().Sub(before).HashedBytes; got != want {
+		t.Fatalf("appendHistory counted %d hashed bytes, want %d", got, want)
 	}
 }

@@ -235,9 +235,10 @@ While the worker runs a command or commands are queued, the check yields, but
 it still reads one piece per `PrefixCheck.BusyInterval` (default 100 ms): the
 guaranteed share. A load that never pauses therefore cannot starve it. A full
 pass takes at most `max(Pass, pieces × BusyInterval) + BusyInterval`, where
-`pieces` is the verified journal divided by the piece size. By default this is
-5 minutes up to about 190 MiB of journal, and about 27 minutes plus one piece
-at the 1 GiB ceiling. Damage to old bytes is found within two such passes, on
+`pieces` is counted per verified segment when the pass starts (each
+segment's size divided by the piece size, rounded up). By default this is
+5 minutes up to about 190 MiB of journal, and about 27 minutes at the 1 GiB
+ceiling. Damage to old bytes is found within two such passes, on
 an idle or a busy volume. It cannot be turned off.
 
 The share's cost under steady load is a fixed rate, not a fraction of
@@ -246,11 +247,15 @@ background goroutine, holding no commit lock. Hashing one 64 KiB piece takes
 about 55 µs on the test VM (1.2 GB/s), so the check uses below 0.1 % of one
 core. Per commit it adds 640 KiB divided by the commit rate (about 2 KiB per
 commit at 300 commits per second), however long the journal is. Test
-`TestPrefixCheckUnderSteadyLoad` keeps sixteen writers running so the queue
-never empties. With a 20 ms share and 1 KiB pieces it read 171 pieces in a
-3.5 s pass, 154 bytes per commit over 1136 commits, and found a corrupted old
-segment in 69 ms. Without the share no second pass completed in 30 s and the
-corruption was found only after 7 s, in a gap of the load.
+`TestPrefixCheckUnderSteadyLoad` keeps sixteen writers committing
+(about 500 commits per second, with the history limits raised so they never
+block the service) and requires the load to still be running when a pass
+ends or the damage is found. With a 20 ms share and 16 KiB pieces a pass of
+33 to 39 pieces (counted at its start) took 0.66 to 0.78 s, within its bound
+`max(Pass, pieces × BusyInterval) + BusyInterval`, and read about 1.6 to
+1.7 KiB per commit. A corrupted old segment was found in about 0.1 s,
+within the bound of two passes. With the share removed, no second pass
+completed in 30 s and the corruption was not found within the 3.2 s bound.
 
 **What is weaker.** Damage to old journal bytes while the process runs (bit rot,
 a truncation, a replaced or reordered segment) is no longer found by the next
