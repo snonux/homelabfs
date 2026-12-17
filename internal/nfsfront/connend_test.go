@@ -44,13 +44,20 @@ type endEnv struct {
 // has written what fits.
 func stalledEnv(t *testing.T, size int, writeTimeout time.Duration) *endEnv {
 	t.Helper()
+	return stalledEnvWith(t, size, func(r *rig) { r.recordTimeout = writeTimeout })
+}
+
+// stalledEnvWith is stalledEnv with the rig adjusted by set before start.
+func stalledEnvWith(t *testing.T, size int, set func(*rig)) *endEnv {
+	t.Helper()
 	e := &endEnv{g: &opHold{}, auth: NewAuthority(), cred: fsapi.Cred{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}}
 	e.auth.drain = 300 * time.Millisecond
 	if err := e.auth.Grant(1); err != nil {
 		t.Fatal(err)
 	}
-	e.r = &rig{t: t, dir: filepath.Join(t.TempDir(), "vol"), limits: nfsdev.DefaultLimits(), auth: e.auth, writeTimeout: writeTimeout,
+	e.r = &rig{t: t, dir: filepath.Join(t.TempDir(), "vol"), limits: nfsdev.DefaultLimits(), auth: e.auth,
 		wrap: func(fs fsapi.Filesystem) fsapi.Filesystem { e.g.inner = fs; return e.g }}
+	set(e.r)
 	if err := nfsdev.Init(context.Background(), e.r.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +119,7 @@ func (e *endEnv) revokeAndCheck(t *testing.T, queued int) {
 func (a *Authority) attached() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.conns)
+	return len(a.bound)
 }
 
 // waitDetached waits until the server has ended the stalled connection.
@@ -225,4 +232,24 @@ func TestConnEndPeerReset(t *testing.T) {
 	if !e.auth.Quiesced() {
 		t.Fatal("not quiesced after the peer reset and Revoke")
 	}
+}
+
+// Path: Server.Close while the authority holds starts a clean close (FIN,
+// drain), and the stalled client then sends its own FIN with reply bytes
+// still unacknowledged. A normal close at that point would leave the kernel
+// sending them after Close returned, so after a later Revoke reported
+// closed. The owner closes normally only once its send queue is empty, and
+// otherwise resets.
+func TestConnEndServerCloseThenClientFIN(t *testing.T) {
+	e := stalledEnv(t, 64<<10, 0)
+	queued := receiveQueue(t, e.conn)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); e.r.stop() }()
+	time.Sleep(50 * time.Millisecond)
+	if err := e.conn.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	e.revokeAndCheck(t, queued)
+	<-stopped
 }

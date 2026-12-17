@@ -12,9 +12,10 @@ import (
 	"git.buetow.org/homelabfs/internal/nfsfront"
 )
 
-// revokeWait bounds one revocation from outside. Revoke itself resets the
-// connections after its drain limit (nfsfront.DefaultDrainLimit), so it
-// normally reports closed well before this.
+// revokeWait bounds one revocation from outside. Revoke itself returns
+// within its drain limit (nfsfront.DefaultDrainLimit): nil once the domain
+// is closed, or ErrNotClosed ("closed":false) when a call is still in the
+// service; the script then fails rather than treating it as closed.
 const revokeWait = 30 * time.Second
 
 // signalAuthority returns an authority serving epoch 1 and the channel of
@@ -28,6 +29,15 @@ func signalAuthority() (*nfsfront.Authority, chan os.Signal, func(), error) {
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGUSR1, syscall.SIGUSR2)
 	return a, sigs, func() { signal.Stop(sigs) }, nil
+}
+
+// optionalSignals is signalAuthority when on is set; otherwise the server
+// keeps its own fixed authority (nil) and there is nothing to stop.
+func optionalSignals(on bool) (*nfsfront.Authority, chan os.Signal, func(), error) {
+	if !on {
+		return nil, nil, func() {}, nil
+	}
+	return signalAuthority()
 }
 
 // authorityLoop applies each request and prints one JSON line about it:

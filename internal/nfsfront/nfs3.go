@@ -449,8 +449,10 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	switch how {
 	case createUnchecked, createGuarded:
 		attrs = readSattr(c.args)
+	case createExclusive:
+		copy(verf[:], c.args.fixed(8))
 	default:
-		copy(verf[:], c.args.fixed(8)) // EXCLUSIVE verifier
+		return false
 	}
 	if c.args.err != nil {
 		return false
@@ -477,9 +479,11 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	return true
 }
 
-// createFile runs one UNCHECKED or GUARDED CREATE and drops the open and
-// lookup references it acquired. A failed drop does not turn the reply into
-// an error, because the file exists (see settle).
+// createFile runs one UNCHECKED or GUARDED CREATE, commits the parent
+// directory (durability.go) and drops the open and lookup references it
+// acquired. A failed drop does not turn the reply into an error, because
+// the file exists (see settle); a failed commit does. EXCLUSIVE is
+// createExclusive.
 func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, how uint32, attrs sattr3) (*fsapi.Attr, uint32) {
 	if how != createUnchecked && how != createGuarded {
 		return nil, nfs3ErrNotSupp
@@ -502,8 +506,12 @@ func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.Obje
 	if err != nil {
 		return nil, statusOf(err)
 	}
+	cerr := s.commitDir(ctx, cred, dir)
 	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object); st != nfs3OK {
 		return nil, st
+	}
+	if cerr != nil {
+		return nil, statusOf(cerr)
 	}
 	return res.Attr, nfs3OK
 }

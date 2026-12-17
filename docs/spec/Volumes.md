@@ -1,5 +1,13 @@
 # Volumes and replication-group boundaries
 
+> **What:** Volumes and replication-group boundaries: identity, mount
+> topology, cross-group operations and naming. **When:** Before changing
+> volume identity or group boundaries. **Sections:** Identity and ownership
+> boundary; Decision 1: node mount topology (Paul); Decision 2: cross-group
+> operations (Paul); Administrative namespace, naming and lifecycle; Proposed
+> initial sharing policy and the five patterns; Review and later validation.
+> This summary is not normative; the text below decides.
+
 Status: boundary policy for task `9q3`. Paul selected one FUSE mount per volume
 and cross-volume transaction design before implementation on 2026-10-28.
 After Paul delegated routine choices on the same date, the initial transaction

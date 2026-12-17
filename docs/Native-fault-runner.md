@@ -1,5 +1,11 @@
 # Native fault primitives and evidence
 
+> **What:** The Stage 1 native fault primitives in internal/labrunner and the
+> evidence they record. **When:** Before writing a scenario driver that
+> injects faults. **Sections:** Plan and driver boundary; Runtime enrollment;
+> Owned daemon supervision; Guest network faults; Whole-guest test faults;
+> Evidence. This summary is not normative; the text below decides.
+
 Task `ar3` adds the Stage 1 fault library in `internal/labrunner`, the local
 `hfs-lab fault-request` / `native-fault` boundaries, and a narrow `vms.sh` fault
 stop. These are building blocks for reviewed scenario drivers. They do not

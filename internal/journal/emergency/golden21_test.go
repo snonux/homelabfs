@@ -36,10 +36,7 @@ func TestGolden21Manifest(t *testing.T) {
 // TestGolden21SpecTable checks the 2.1 fixtures against the pinned table of
 // the EM01 addendum, independent of the manifest.
 func TestGolden21SpecTable(t *testing.T) {
-	spec, err := os.ReadFile("../../../docs/spec/Emergency-format.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	spec := emergencyFormatSpec(t)
 	_, text, ok := strings.Cut(string(spec), "\n## Normal3 composition")
 	if !ok {
 		t.Fatal("EM01 addendum not found")

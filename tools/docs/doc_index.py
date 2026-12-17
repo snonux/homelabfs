@@ -5,11 +5,18 @@
   python3 tools/docs/doc_index.py check   # fail if it is stale or incomplete
 
 Every live Markdown file has exactly one line in LIVE below (path, one-sentence
-purpose; the size class is computed). History is listed per folder or file
-pattern in HISTORY, not per file. Skipped: any `evidence/`, `vendor/`,
-`node_modules/` or `.git/` directory, and docs/Index.md itself.
+purpose; the size class is computed). A doc split into an index plus parts
+(task v55, tools/docs/split_doc.py) has its parts folder in SPLITS; each part
+gets its own line, indented under the doc, with the purpose taken from the
+part's title (the text after the first ": " of its first line). History is listed per folder or file
+pattern in HISTORY, not per file. Only files git tracks are considered
+(`git ls-files`); outside a git work tree the script walks the tree instead.
+Skipped either way: any `evidence/`, `vendor/` or `node_modules/` directory,
+any hidden directory (such as `.git/` or the untracked local agent worktrees
+under `.claude/worktrees/`), and docs/Index.md itself.
 
 check fails when: a live file is missing from LIVE, listed twice, or gone; a
+SPLITS doc is not in LIVE or its parts folder holds no Markdown; a
 Markdown file is neither live nor under a HISTORY pattern; a file is both; a
 HISTORY pattern matches nothing; docs/Index.md differs from what `write`
 produces (for example a size class changed); docs/Index.md exceeds
@@ -19,6 +26,7 @@ INDEX_MAX_LINES or INDEX_MAX_BYTES. Exit 0 when all pass, 1 otherwise.
 from fnmatch import fnmatchcase
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +48,7 @@ LIVE = [
         ("docs/NFS-guest-path.md", "Plan for the local NFS guest mount, its gate G1-G10 and its tasks."),
         ("docs/NFS1-result.md", "Result of NFS1, the first NFSv3 slice in the daemon (task 455)."),
         ("docs/NFS2-result.md", "Result of NFS2, namespace and attribute operations (task 555)."),
+        ("docs/NFS3-result.md", "Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655)."),
         ("docs/NFS4-result.md", "Result of NFS4, handles, not-serving answers and revocation fencing (task 755)."),
         ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
         ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
@@ -151,6 +160,18 @@ LIVE = [
     ]),
 ]
 
+# Docs split into an index plus parts (task v55): doc -> parts folder.
+SPLITS = {
+    "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
+    "docs/spec/Backup-policy.md": "docs/spec/Backup-policy/",
+    "docs/spec/Journal-format.md": "docs/spec/Journal-format/",
+    "docs/spec/Emergency.md": "docs/spec/Emergency/",
+    "docs/spec/Checkpoints.md": "docs/spec/Checkpoints/",
+    "docs/spec/Transactions.md": "docs/spec/Transactions/",
+    "docs/spec/Preferred-owner.md": "docs/spec/Preferred-owner/",
+    "spec/tla/README.md": "spec/tla/models/",
+}
+
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
 # history: a new lab doc or a later lab run is live and needs a LIVE line.
 FROZEN_ON = "20261217"
@@ -195,10 +216,39 @@ HISTORY = [
 ]
 
 
+def skipped(rel):
+    """True for a path under a skipped or hidden directory (for example the
+    untracked local agent worktrees under .claude/worktrees/)."""
+    parts = rel.split("/")[:-1]
+    return any(p in SKIP_DIRS or p.startswith(".") for p in parts)
+
+
+def git_markdown_files(root=ROOT):
+    """Markdown files git tracks under root, or None when root is not the top
+    of a usable git work tree (no git, not a repository, unsafe owner)."""
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        if Path(top).resolve() != Path(root).resolve():
+            return None
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--", "*.md"],
+                             capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    rels = (p.decode() for p in out.split(b"\0") if p)
+    return sorted(r for r in rels
+                  if r.endswith(".md") and r != INDEX and not skipped(r) and (Path(root) / r).is_file())
+
+
 def markdown_files(root=ROOT):
+    """Markdown files to index: those git tracks, or, outside a git work tree,
+    a walk that skips SKIP_DIRS and hidden directories."""
+    tracked = git_markdown_files(root)
+    if tracked is not None:
+        return tracked
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
         for name in filenames:
             if name.endswith(".md"):
                 rel = Path(dirpath, name).relative_to(root).as_posix()
@@ -232,6 +282,17 @@ def link(path):
     return os.path.relpath(path, "docs") + ("/" if path.endswith("/") else "")
 
 
+def parts_of(doc, files):
+    folder = SPLITS.get(doc)
+    return [f for f in files if folder and f.startswith(folder)]
+
+
+def part_title(path, root=ROOT):
+    first = (root / path).read_text().split("\n", 1)[0]
+    title = first.split(": ", 1)[1] if ": " in first else first.lstrip("# ")
+    return title.rstrip(".") + "."
+
+
 def render(root=ROOT):
     out = [
         "# Documentation index\n",
@@ -243,14 +304,18 @@ def render(root=ROOT):
         "> or more (read an L document by section, never whole). Generated by\n",
         "> `python3 tools/docs/doc_index.py write`; do not edit by hand.\n",
     ]
+    files = markdown_files(root)
     for group, docs in LIVE:
         out += ["\n", f"## {group}\n", "\n"]
         for path, purpose in docs:
             out.append(f"- [{path}]({link(path)}) ({size_class(path, root)}): {purpose}\n")
+            for part in parts_of(path, files):
+                name = part[len(SPLITS[path]):]
+                out.append(f"  - [{name}]({link(part)}) ({size_class(part, root)}): "
+                           f"{part_title(part, root)}\n")
     out += ["\n", "## History: do not load unless needed\n", "\n",
             "Frozen or superseded material, one line per folder. Open a file only when\n",
             "a task names it.\n", "\n"]
-    files = markdown_files(root)
     for target, patterns, desc in HISTORY:
         n = sum(1 for f in files if any(matches(f, p) for p in patterns))
         out.append(f"- [{target}]({link(target)}) ({n} files): {desc}\n")
@@ -268,6 +333,16 @@ def problems(root=ROOT):
         if not (root / p).is_file():
             found.append(f"listed but missing: {p}")
     files = markdown_files(root)
+    for doc in SPLITS:
+        if doc not in seen:
+            found.append(f"split doc not in LIVE: {doc}")
+        parts = parts_of(doc, files)
+        if not parts:
+            found.append(f"split doc has no parts: {doc} ({SPLITS[doc]})")
+        for part in parts:
+            if part in seen:
+                found.append(f"listed twice: {part}")
+            seen.add(part)
     patterns = [p for _, ps, _ in HISTORY for p in ps]
     for f in files:
         hist = any(matches(f, p) for p in patterns)
@@ -303,7 +378,9 @@ def main(argv):
             return 1
         text = (ROOT / INDEX).read_text()
         live = sum(len(d) for _, d in LIVE)
-        print(f"OK {INDEX}: {live} live docs listed once, every other Markdown file under one of "
+        parts = sum(len(parts_of(d, markdown_files())) for d in SPLITS)
+        print(f"OK {INDEX}: {live} live docs and {parts} parts of {len(SPLITS)} split docs listed "
+              f"once, every other Markdown file under one of "
               f"{len(HISTORY)} history entries; {text.count(chr(10))} lines, {len(text.encode())} bytes "
               f"(limits {INDEX_MAX_LINES}, {INDEX_MAX_BYTES})")
         return 0

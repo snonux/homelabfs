@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fail when a live doc exceeds 600 lines (AGENTS.md documentation rule).
+"""Fail when a live doc exceeds 600 lines or lacks its summary block
+(AGENTS.md documentation rule).
 
 Live docs are the Markdown files that tools/docs/doc_index.py does not class
 as history. A live doc over 600 lines must become an index plus parts. The
@@ -11,6 +12,13 @@ line counts in tools/docs/oversized-docs.txt; that list may only shrink:
 - a listed doc that is gone or now at most 600 lines fails until its line is
   removed (or its count lowered to the new size), so the list only shrinks.
 
+Every live doc over 150 lines starts with a summary block (task v55): within
+its first SUMMARY_WITHIN lines a blockquote whose first line starts with
+"> **What:**" (or "> **Summary", the older form) and which names "When:"
+and "Sections:" (or "Parts:" for the index of a split doc). Docs listed in
+oversized-docs.txt are exempt until they are split, since adding lines to
+them would raise their recorded count.
+
 Usage: python3 tools/docs/check_doc_size.py   (exit 0 pass, 1 fail)
 """
 
@@ -20,6 +28,8 @@ import sys
 import doc_index
 
 MAX_LINES = 600
+SUMMARY_OVER = 150
+SUMMARY_WITHIN = 12
 EXEMPT = Path(__file__).resolve().parent / "oversized-docs.txt"
 
 
@@ -65,17 +75,44 @@ def problems(sizes, exempt, max_lines=MAX_LINES):
     return found
 
 
+def has_summary(text):
+    """True when text starts with a summary block (see the module doc)."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines[:SUMMARY_WITHIN]):
+        if line.startswith(("> **What:**", "> **Summary")):
+            block = []
+            for l in lines[i:]:
+                if not l.startswith(">"):
+                    break
+                block.append(l)
+            block = " ".join(block)
+            return "When:" in block and ("Sections:" in block or "Parts:" in block)
+    return False
+
+
+def summary_problems(texts, exempt, over=SUMMARY_OVER):
+    """texts: {path: text} of live docs; exempt: {path: recorded lines}."""
+    return [f"{path}: {text.count(chr(10))} lines and no summary block "
+            f"(> **What:** ... **When:** ... **Sections:** ...) in its first {SUMMARY_WITHIN} lines"
+            for path, text in sorted(texts.items())
+            if path not in exempt and text.count("\n") > over and not has_summary(text)]
+
+
 def main():
     root = doc_index.ROOT
-    sizes = {p: count_lines(root / p) for p in live_docs(root)}
+    docs = live_docs(root)
+    sizes = {p: count_lines(root / p) for p in docs}
     exempt = read_exemptions(EXEMPT.read_text())
     found = problems(sizes, exempt)
+    found += summary_problems({p: (root / p).read_text() for p in docs if sizes[p] > SUMMARY_OVER},
+                              exempt)
     for p in found:
         print("FAIL", p)
     if found:
         return 1
     print(f"OK: {len(sizes)} live docs; none over {MAX_LINES} lines beyond the "
-          f"{len(exempt)} listed in {EXEMPT.name}, and none of those grew")
+          f"{len(exempt)} listed in {EXEMPT.name}, and none of those grew; every other "
+          f"doc over {SUMMARY_OVER} lines starts with a summary block")
     return 0
 
 

@@ -19,11 +19,13 @@ project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 As of 2026-12-17: the guest path moved from 9p to a
 [local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
 2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
-(G1-G10): none run on the lab yet.** The daemon's NFS front end works off the
-lab with a real Linux client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23
-of 23 steps; NFS4 handles, STALE, JUKEBOX and revocation fencing are tested
-in Go only ([result](docs/NFS4-result.md)). **zq3, closed:** high-water mark
-T1-T4, T6-T10 and T11 (weaker) in [r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
+(G1-G10): none run on the lab yet.** The NFS front end (`internal/nfsfront`, not
+yet in the daemon's configuration) works off the lab, on a loopback Linux
+kernel client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23 of 23 steps;
+NFS4 handles, STALE, JUKEBOX and revocation fencing pass their kernel-client
+script ([result](docs/NFS4-result.md)). **zq3, closed:** high-water mark
+T1-T4, T6-T10 and T11 (weaker) in
+[r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
 passed. **Storage core:** the design is decided
 ([Storage core](docs/design/Storage-core.md)); steps S2 and S3 are in
 progress, nothing of it is implemented yet. **Distributed core:** no part

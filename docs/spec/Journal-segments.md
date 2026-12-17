@@ -1,5 +1,11 @@
 # Local journal segment implementation
 
+> **What:** The local journal segment implementation: ownership, durability,
+> recovery and reads. **When:** Before changing internal/journal/segment.
+> **Sections:** Admission and exclusive ownership; New records and historical
+> bytes; Durability and grouping; Recovery and repair gates; Sequential reads
+> and validation scope. This summary is not normative; the text below decides.
+
 All-origin boundary (`cz3`): this implemented v1 local segment API is retained
 unchanged. The successor protocol needs origin-keyed streams and exact global
 slot/source mappings under `ez3`; local contiguous durability still grants no

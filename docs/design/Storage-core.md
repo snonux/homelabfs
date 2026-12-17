@@ -1,8 +1,8 @@
 # Storage core: one design for file size, files, catalog copies and journal trim
 
 Task `n55`, 2026-12-17, **revision 4b** (after review rounds 1 to 4 and the
-observer's decisions; sections 12 to 14 map every point). Design only: nothing here is
-implemented. It covers
+observer's decisions; sections 12 to 14 map every point). Decided and merged; not yet
+implemented on `main`, steps S2 (`l55`) and S3 (`g55`) in progress. It covers
 `g55` (file size), `l55` (Export hashing and fsync), `m55` (catalog copy per
 commit) and `k55` (single-node journal trim), and builds on `f55` (verified
 journal tail). Evidence: task `i55`, `docs/Performance.md` "Write cost must not

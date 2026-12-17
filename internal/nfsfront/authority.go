@@ -17,23 +17,24 @@ import (
 //   - While not serving, every NFS procedure that reads or changes the volume
 //     answers NFS3ERR_JUKEBOX before anything reaches the service, so the
 //     client waits and retries and no stale answer is given.
-//   - Revoke stops admission at once. A call admitted earlier may still be in
-//     the service (which owns an admitted command); its reply is dropped and
-//     its connection closed, because its epoch check fails.
-//   - The only replies that can still be written are those whose epoch check
-//     passed before Revoke began. Revoke lets them and the service calls
-//     finish for up to the drain limit. Then it resets every connection
-//     still attached (linger 0: bytes still in a socket's send buffer are
-//     discarded, not sent) and reports the domain closed. Every other
-//     server-side close of an NFS connection is a reset too, and a
-//     connection detaches only after its reset, so no socket can still send
-//     old reply bytes once Revoke returns. A client that stops reading
-//     cannot keep the domain open. Clients reconnect and get JUKEBOX.
-//   - "Closed" means only that no byte of an old reply will leave. Commands
-//     of the old epoch may still be running in the service; Quiesced reports
-//     when none is left, and Grant waits for that.
-//   - Grant starts a new, strictly larger epoch, and only once no call of an
-//     earlier epoch remains in the service.
+//   - The domain is the registry of bound connections: a connection is bound
+//     by the first volume call admitted on it, while serving, and stays bound
+//     until its owner goroutine has closed its socket (conn.go). Only a bound
+//     connection can carry a reply under this authority. A connection that
+//     never had a volume call admitted answers only NULL, MOUNT and JUKEBOX.
+//   - Revoke stops admission, asks every bound connection to end with a
+//     reset (linger 0: unsent bytes are discarded), and waits until the
+//     registry is empty and no admitted call is left. A call admitted before
+//     Revoke has its reply dropped, because its epoch check fails.
+//   - "Closed" has one meaning: no call is admitted and the registry is
+//     empty. Every bound socket has then been closed by its owner, so no byte
+//     of an old reply can leave, and every admitted call has returned from
+//     the service, so no command of the old epoch can still take effect.
+//     Revoke returns nil exactly then, Quiesced reports exactly that, and
+//     Grant needs it. If it is not reached within the drain limit (or ctx),
+//     Revoke returns ErrNotClosed and the domain stays not closed (fail
+//     closed); Revoke may be called again.
+//   - Grant starts a new, strictly larger epoch.
 //
 // NULL, MOUNT and protocol-level refusals carry no volume state and are
 // answered in every state.
@@ -42,34 +43,29 @@ type Authority struct {
 	epoch   uint64 // last granted epoch; 0 means never granted
 	serving bool
 	active  int // admitted calls not yet finished (in the service or replying)
-	// conns holds a reset function per attached connection.
-	conns   map[uint64]func()
-	nextID  uint64
-	drained chan struct{} // closed when active reaches zero after a Revoke
-	// drain bounds how long Revoke waits before it cuts replies in flight.
+	// bound is the registry: connections that had a volume call admitted.
+	bound map[*served]struct{}
+	// closed is closed once the domain is closed after a Revoke.
+	closed chan struct{}
+	// drain bounds how long Revoke waits for the domain to close.
 	drain time.Duration
 }
 
-// DefaultDrainLimit is how long Revoke lets admitted calls finish before it
-// resets the connections.
+// DefaultDrainLimit is how long Revoke waits for the domain to close.
 const DefaultDrainLimit = 5 * time.Second
-
-// replyWriteTimeout is the write deadline of one reply, so a stalled client
-// cannot hold a connection goroutine forever even while serving.
-const replyWriteTimeout = 30 * time.Second
 
 // NewAuthority returns an authority that is not serving, with the default
 // drain limit.
 func NewAuthority() *Authority {
-	return &Authority{conns: make(map[uint64]func()), drain: DefaultDrainLimit}
+	return &Authority{bound: make(map[*served]struct{}), drain: DefaultDrainLimit}
 }
 
-// ErrNotClosed reports that Grant was asked while calls of an earlier epoch
-// are still in the service.
+// ErrNotClosed reports that the domain is not closed: a bound connection or
+// an admitted call of an earlier epoch is still there.
 var ErrNotClosed = errors.New("nfsfront: NFS cache domain not closed")
 
 // Grant starts serving under epoch, which must exceed every earlier epoch.
-// It fails closed while serving or while calls of a revoked epoch remain.
+// It fails closed while serving or while the domain is not closed.
 func (a *Authority) Grant(epoch uint64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -78,64 +74,66 @@ func (a *Authority) Grant(epoch uint64) error {
 		return fmt.Errorf("nfsfront: %w: epoch %d not above %d", fsapi.Invalid, epoch, a.epoch)
 	case a.serving:
 		return fmt.Errorf("nfsfront: %w: already serving epoch %d", fsapi.Busy, a.epoch)
-	case a.active != 0:
+	case !a.isClosed():
 		return ErrNotClosed
 	}
 	a.epoch, a.serving = epoch, true
 	return nil
 }
 
-// Revoke stops admission, waits until every admitted call has finished or
-// the drain limit (or ctx) ends, then resets every attached connection. When
-// it returns the front end is closed: no byte of a reply of the revoked
-// epoch is written or sent after that. It does not mean the writer domain is
-// closed: calls still running in the service never reply, but their commands
-// may still take effect (see Quiesced). The error is always nil today; it is
-// kept for the daemon wiring (NFS5).
+// Revoke stops admission, signals every bound connection to end with a
+// reset, and waits until the domain is closed (see Authority). It returns
+// nil once closed, or ErrNotClosed when the drain limit or ctx ends first.
 func (a *Authority) Revoke(ctx context.Context) error {
 	a.mu.Lock()
 	a.serving = false
-	if a.active == 0 {
-		a.mu.Unlock()
-		a.reset()
-		return nil
+	conns := make([]*served, 0, len(a.bound))
+	for c := range a.bound {
+		conns = append(conns, c)
 	}
-	if a.drained == nil {
-		a.drained = make(chan struct{})
+	if a.closed == nil {
+		a.closed = make(chan struct{})
 	}
-	drained, limit := a.drained, time.NewTimer(a.drain)
+	closed := a.closed
+	a.settle()
 	a.mu.Unlock()
+	for _, c := range conns {
+		c.signal(endReset)
+	}
+	limit := time.NewTimer(a.drain)
 	defer limit.Stop()
 	select {
-	case <-drained:
+	case <-closed:
+		return nil
 	case <-ctx.Done():
 	case <-limit.C:
 	}
-	a.reset()
-	return nil
+	if a.Quiesced() {
+		return nil
+	}
+	return ErrNotClosed
 }
 
-// reset resets every attached connection. resetConn returns only after the
-// socket's close(2) has run, so nothing more of these sockets can leave.
-func (a *Authority) reset() {
-	a.mu.Lock()
-	resets := make([]func(), 0, len(a.conns))
-	for _, r := range a.conns {
-		resets = append(resets, r)
-	}
-	a.mu.Unlock()
-	for _, r := range resets {
-		r()
-	}
-}
-
-// Quiesced reports that the authority is not serving and no admitted call
-// remains in the service or in a reply. Only then may the writer domain be
-// treated as closed (Takeover.md CLOSING); a nil Revoke is not enough.
+// Quiesced reports that the domain is closed: not serving, no bound
+// connection and no admitted call. It is the same condition Revoke waits
+// for; NFS5 needs no other.
 func (a *Authority) Quiesced() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return !a.serving && a.active == 0
+	return a.isClosed()
+}
+
+func (a *Authority) isClosed() bool {
+	return !a.serving && len(a.bound) == 0 && a.active == 0
+}
+
+// settle closes the waiters' channel once the domain is closed. Callers
+// hold mu.
+func (a *Authority) settle() {
+	if a.closed != nil && a.isClosed() {
+		close(a.closed)
+		a.closed = nil
+	}
 }
 
 // Serving reports the current epoch and whether calls are admitted.
@@ -145,30 +143,29 @@ func (a *Authority) Serving() (uint64, bool) {
 	return a.epoch, a.serving
 }
 
-// admit counts one call under the current epoch; ok is false when not serving.
-func (a *Authority) admit() (epoch uint64, ok bool) {
+// admit counts one call under the current epoch and binds its connection
+// (nil for calls without one, as in the fuzz tests); ok is false when not
+// serving.
+func (a *Authority) admit(c *served) (epoch uint64, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.serving {
 		return 0, false
 	}
 	a.active++
+	if c != nil {
+		a.bound[c] = struct{}{}
+	}
 	return a.epoch, true
 }
 
-// attach registers the reset function of one connection; the returned
-// function detaches it.
-func (a *Authority) attach(reset func()) (detach func()) {
+// unbind removes a connection from the registry. Its owner calls it only
+// after the socket's Close has returned.
+func (a *Authority) unbind(c *served) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.nextID++
-	id := a.nextID
-	a.conns[id] = reset
-	return func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		delete(a.conns, id)
-	}
+	delete(a.bound, c)
+	a.settle()
 }
 
 // current reports whether epoch still holds; a reply may start only then.
@@ -183,10 +180,7 @@ func (a *Authority) done() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.active--
-	if a.active == 0 && a.drained != nil {
-		close(a.drained)
-		a.drained = nil
-	}
+	a.settle()
 }
 
 // gated reports whether an NFS call reads or changes volume state, so it
@@ -196,23 +190,20 @@ func gated(c *call) bool {
 	return c.proc != procNull && c.proc <= procCommit && c.flavor == authSys
 }
 
-// admitted answers one NFSv3 call under the authority. held reports a call
-// counted by the authority; the caller checks the epoch before replying and
-// then calls done.
-func (s *Server) admitted(ctx context.Context, c *call) (reply []byte, epoch uint64, held bool) {
-	if !gated(c) {
-		return s.nfs(ctx, c), 0, false
-	}
-	epoch, ok := s.auth.admit()
-	if !ok {
-		e := accepted(c.xid, acceptSuccess)
-		fail(e, c.proc, nfs3ErrJukebox)
-		return e.b, 0, false
-	}
-	if s.staleHandles(ctx, c) {
+// jukebox is the reply to a gated call while not serving.
+func jukebox(c *call) []byte {
+	e := accepted(c.xid, acceptSuccess)
+	fail(e, c.proc, nfs3ErrJukebox)
+	return e.b
+}
+
+// checked answers one NFSv3 call that passed admission: handles of deleted
+// or foreign objects answer STALE before the call reaches the service.
+func (s *Server) checked(ctx context.Context, c *call) []byte {
+	if gated(c) && s.staleHandles(ctx, c) {
 		e := accepted(c.xid, acceptSuccess)
 		fail(e, c.proc, nfs3ErrStale)
-		return e.b, epoch, true
+		return e.b
 	}
-	return s.nfs(ctx, c), epoch, true
+	return s.nfs(ctx, c)
 }

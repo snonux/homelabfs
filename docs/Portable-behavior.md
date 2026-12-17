@@ -1,5 +1,10 @@
 # Portable single-node behavior runner
 
+> **What:** The portable single-node behavior runner `hfs-behavior`, its
+> cases, limits and profiles. **When:** Before running or adding behavior
+> cases. **Sections:** Cases and limits; Controlled HomelabFS profiles. This
+> summary is not normative; the text below decides.
+
 `hfs-behavior` is a static Go binary for Linux and FreeBSD. It runs bounded
 synthetic syscall checks inside a fresh run-owned directory beneath an existing
 disposable directory or mount. It writes JSON and JUnit XML outside that target.

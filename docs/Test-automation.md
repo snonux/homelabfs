@@ -13,9 +13,9 @@
 
 **Since 2026-12-13, Stage 1 integration tests and Stage 2 live smoke tests need no per-run approval.** Paul's standing approval covers them ("you never ever need my GOs and approvals to start on the tasks"; see [AGENTS.md](../AGENTS.md)). The hard limits in AGENTS.md still apply: disposable lab and canary volumes only, reviewed fills only, never force-kill Rocky, never run the three guests alongside Rocky. Until 2026-12-13 each run needed Paul's explicit approval, and the earlier records reflect that rule.
 
-Each stage has its own approval. Finishing integration tests does not authorize deployment or live smoke tests automatically. Deployment itself follows a separately authorized canary installation plan. Current scope is synthetic data in disposable lab/canary volumes; no production workload migration or NFS retirement is included. Disruptive deployment profiles use isolated test infrastructure, while live shared-host smoke remains non-disruptive.
+Each stage has its own reviewed plan. Finishing integration tests does not start deployment or live smoke tests automatically. Deployment itself follows a separately authorized canary installation plan. Current scope is synthetic data in disposable lab/canary volumes; no production workload migration or NFS retirement is included. Disruptive deployment profiles use isolated test infrastructure, while live shared-host smoke remains non-disruptive.
 
-Read-only planning may inspect versions, available resources, and existing state. It must not provision or start test VMs, stop Rocky, change configuration, install packages, inject faults, create test volumes, or issue workload I/O. Those actions belong to approved execution.
+Read-only planning may inspect versions, available resources, and existing state. It must not provision or start test VMs, stop Rocky, change configuration, install packages, inject faults, create test volumes, or issue workload I/O. Those actions belong to execution, which the standing approval of 2026-12-13 covers; the hard rules in AGENTS.md still bind.
 
 Separately requested offline infrastructure preparation may create stopped VMs without authorizing a test run. The [f3 preparation](FreeBSD-lab-preparation.md) was explicitly requested and leaves the guests stopped. Its script does not authorize booting guests, stopping Rocky, or executing either test stage.
 
@@ -225,6 +225,24 @@ transitive importers, test imports included, because that is the larger
 safe set; a changed shared test helper counts as a change to every package
 that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
+### Frozen 9p packages in storage and NFS work (observer, 2026-12-17)
+
+`internal/controlledruntime` and `internal/viewcontrol` belong to the frozen
+9p path and dominate race time: in `l55`'s race run they took 1,600 s and
+1,121 s, against 258 s for `internal/fsservice`. For storage and NFS work
+(the storage-core steps S2 to S8 and the NFS gates) the rule above changes
+as follows:
+
+- **Fix rounds and reviews** run `-race` on the changed packages and their
+  importers outside the 9p path, and the 9p packages (`controlledruntime`,
+  `viewcontrol`, `guestbridge`, `runtimeprep`, `controlledvalidation`) once
+  **without** `-race`.
+- **Once per storage step** the 9p packages run under `-race`: on the final
+  commit before that step merges, or on main right after it. A failure there
+  blocks the next step, not the merge already done.
+- No test is dropped. Default-path reviews (Direction item 4) keep their
+  rules. Runs already in progress when this rule was written may finish.
+
 ## No silently lost tests at merge (observer, 2026-12-17)
 
 **Rule.** Before each merge, the orchestrator compares the test function
@@ -285,6 +303,9 @@ a host directory, so neither saw it
 ./internal/fsservice/ -run TestD45`).
 
 ## Guest harness sweep
+
+*Historical (9p), frozen 2026-12-17:* the 9p guest harness stays as the way
+back until NFS10 removes it; do not extend it.
 
 The harnesses under `tools/integration/linux9p/tests/` copy kernel source by
 text range, so a guest-patch change can stop one compiling without any
@@ -352,7 +373,10 @@ repository root before committing a doc change:
 - `check_readme_size.py`: `README.md` at most 150 lines and 12 KiB (12,288
   bytes); both limits apply on their own.
 - `check_doc_size.py`: no live doc over 600 lines, except those listed in
-  `tools/docs/oversized-docs.txt`, which may only shrink.
+  `tools/docs/oversized-docs.txt`, which may only shrink; and every other
+  live doc over 150 lines starts with a summary block (`> **What:** ...
+  **When:** ... **Sections:** ...`, or `**Parts:**` for a split doc) in its
+  first 12 lines (task v55).
 - `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
   and every other file sits under a listed history folder; the index itself
   stays within 200 lines and 24 KiB and matches `doc_index.py write`
@@ -360,7 +384,28 @@ repository root before committing a doc change:
   9p and zq3 material that existed on 2026-12-17 is history; a later lab run
   under `docs/lab/results` or a new `docs/lab` or `docs/design` file is live
   and needs its own line.
+- `check_links.py FILE...` (or `--live`): every relative link and `#anchor`
+  resolves (GitHub heading slugs, duplicates numbered, explicit `<a id>`);
+  run it over every doc a change touches.
 - `cd tools/docs && python3 -m unittest`: the scripts' own tests.
+
+A live doc over 600 lines becomes an index plus parts with
+`split_doc.py split DOC` (task v55): the doc keeps its title, a summary block
+and the text before its first `##` heading; the rest moves unchanged, except
+rebased link targets, into parts under a folder named after it, each under
+600 lines with its own summary block. The index ends with a section map: an
+`<a id>` per old heading, so every old `DOC.md#anchor` link still lands, one
+click from the part. The parts table gives the old line ranges for line
+citations. Each part gets its own indented line under the doc in
+`docs/Index.md` (`SPLITS` in `doc_index.py`). The split's config is in
+`split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
+
+`check_doc_size.py` and `doc_index.py` consider only Markdown files git
+tracks (`git ls-files`), so untracked local agent worktrees under
+`.claude/worktrees/` do not fail them on a developer machine (task y55).
+Outside a git work tree they walk the tree and skip hidden directories.
+A new doc is seen on the git path only once it is `git add`ed, so a missing
+index line shows up after staging; CI is unaffected.
 
 They run in CI in their own workflow, `.github/workflows/docs.yml`, on every
 push to main and every pull request (added by the orchestrator at the r55
@@ -371,6 +416,10 @@ the documentation checks add no Go, FUSE or lab job to pushes on main. Moving
 the Go checks onto main is a separate decision.
 
 `tools/docs/status_log.py verify docs/Status-log.md` re-proves the one-off
-move of the old README status entries into `docs/status-log/`.
+move of the old README status entries into `docs/status-log/`;
+`split_doc.py verify` re-proves every split (byte-identical text, old anchors,
+links of every doc that cites it) and `summary_blocks.py verify` that the v55
+summary blocks were pure insertions. These three need old commits, so they
+are run by hand, not in CI.
 
-CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.
+CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage is started by hand for one reviewed plan. There are no scheduled unattended runs of these suites.

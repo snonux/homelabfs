@@ -196,10 +196,7 @@ func FuzzHandle(f *testing.F) {
 	f.Add(nullCall())
 	s := fuzzServer(f, fuzzFS{ok: true})
 	f.Fuzz(func(t *testing.T, msg []byte) {
-		reply, _, held := s.handle(bytes.Clone(msg))
-		if held {
-			s.auth.done() // NFS4: release the admission (the reply is not written)
-		}
+		reply := s.handle(bytes.Clone(msg))
 		if len(msg) < 4 {
 			if reply != nil {
 				t.Fatal("reply to a message without xid")
