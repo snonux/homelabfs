@@ -227,3 +227,86 @@ NON-BLOCKING:
      (R3) is killed.
 Verdict: BLOCKED
 ```
+
+# Review round 3 for task 855
+
+Fixes on `claude/worker-card-task-i7ctnm` (`aa4db1c`, `dd88f97`; main
+`e8786fc` merged as `8122f32`), checked merged with current `origin/main`.
+Host `vm`, as root. Only items (1)-(3) of the orchestrator were checked.
+
+```text
+Review round 3 for task 855
+Checks run:
+  go vet ./internal/daemoncli: OK
+  go test -race -count=30 -run '^TestNFS' ./internal/daemoncli: ok (all NFS tests, 30 rounds)
+  go test -count=60 -run '^TestNFSKeysAbsentChangeNothing$': ok (60/60; round 2 saw 2/40 fail)
+  Mutants (serve path = openLocalMode's closure; switches = nfskeys.go):
+    S1 leaks an fd at open:                    KILLED "files 7 -> 19 (main 18) -> 8"
+    S2 leaks an fd 1 s after open (async):     KILLED "files 7 -> 19 (main 18) -> 8"
+    S3 opens/closes an fd every 50 ms forever: KILLED after 18 s total,
+       "open files kept changing for 10 s" (bounded)
+    W1 testNFSUnreservedPorts = true, -run NFS: KILLED "test admissions as declared"
+    W2 testNFSLoopback = true, -run NFS:        KILLED "test admissions as declared"
+  bash -n tools/lab/nfs5-daemon.sh: OK
+  python3 tools/lab/test_nfs_guard.py: 28 tests OK (1 skipped)
+  python3 tools/lab/test_nfs_scripts.py: 26 tests, 2 FAIL, both nfs-cost.sh
+    ("ss missing" here). They fail identically on origin/main, so they are not
+    this task's. nfs5-daemon.sh passes test_scripts_use_the_guard and
+    test_server_starts_are_all_recorded
+  Live netns-in-private-mount-ns probe: not run (no iproute2 in this
+    container); reasoned below
+BLOCKING: none
+  (1) Snapshot wait: stableFDs returns once the open-file list has been
+      unchanged for 300 ms and fails the test after 10 s of change. A real
+      leak stays open, so it is still counted, including one that appears
+      1 s after start (S2). An fd that never settles fails the test, bounded
+      (S3). Each snapshot has a 10 s bound, and there are 5 snapshots.
+  (2) Switch check: nfsSwitchesAtInit is a package-level var initialised
+      from both switches. Go's initialisation order evaluates it after any
+      initializer of those switches and before any test runs, so it sees
+      the declared defaults whatever the test order. W1 and W2 are killed under
+      -run NFS (round 2's R2 survived there). A second check catches a test
+      that leaves a switch set.
+  (3) nfs5-daemon.sh with nfs-guard.sh:
+      - Private namespace: nfs_guard_enter "$0" "$@" execs into unshare
+        --mount --propagation private (sudo -n then setpriv back to the
+        caller's uid for a normal user). exec, so the outer EXIT trap does
+        not also print a result. Every mount call site and RUN come after it
+        (static test).
+      - Run base: RUN=$(nfs_guard_mktemp hfs-nfs5) under HFS_NFS_RUN_BASE,
+        default /var/tmp, realpath-checked to /var/tmp or /run. TMPDIR is
+        no longer used. Mount point $RUN/mnt.
+      - Watchdog: started after the build with match "--config $RUN/". That
+        matches only this run's `nfs-serve --config $RUN/config.json`, checked
+        against /proc/PID/cmdline before any signal. Default 120 s. The server
+        PID is recorded at start and cleared at both stop_server exits. say
+        reports progress. cleanup stops it.
+      - No environment on argv: the allowlisted variables (HFS_* covers
+        HFS_NFS5_*) cross in a mode-0600 file; only its path is on the
+        command line.
+      - No forced unmount: umount_first_try is a plain umount under
+        timeout 20. No -f/-l anywhere. kill -KILL only hits the script's own
+        daemon after 15 s (unchanged since round 1). rm -rf is now
+        --one-file-system.
+      - Network cleanup inside the re-exec: the whole script re-runs in the
+        namespace, so trap cleanup, NS and HOSTIF all belong to the inner
+        process. The guard unshares only the mount namespace, so ip link
+        del acts on the host's veth as before. /run/netns/$NS (the
+        bind mount ip netns add makes) and in_ns's nsenter
+        --net=/run/netns/$NS both live in the same private mount namespace,
+        so ip netns del there unmounts and unlinks it. The
+        address-conflict check now runs inside, on the same (host) network
+        namespace.
+NON-BLOCKING:
+  a. If the inner script is SIGKILLed (no cleanup), the netns bind mount
+     dies with the private mount namespace. The netns is then freed, which
+     also destroys the veth pair, so this is cleaner than before. But the empty
+     /run/netns/hfs5-<pid> file that ip netns add creates on the host's /run
+     tmpfs (and /run/netns itself, if it was absent) stays behind, and
+     `ip netns list` on the host shows it. This is from reasoning about
+     iproute2; I did not run it here. Document it, or remove that stale name
+     at the next start.
+  b. nfs5-daemon.sh still has no hung-server test (it needs ip netns,
+     node-init and volume-init). The worker states this gap.
+Verdict: PASS
+```
