@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 05:49Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 06:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -25,10 +25,23 @@ time since r36. The project's next question is the distributed part.**
 |---|---|
 | zq3 high-water mark | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
-| zq3 still missing | T5 (deferred, needs a new plan); stronger proof for T11 |
+| zq3 still missing | T5 (planned as a separate run, too slow so far); stronger proof for T11 |
 | Distributed parts in the default daemon | None |
-| Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; only tested in-process, never on the lab, and they replicate nothing yet |
-| Open tasks | 55 (not a progress measure, per Direction.md) |
+| Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20); never on the lab |
+| Open tasks | 57 (not a progress measure, per Direction.md) |
+
+## Overall estimate
+
+About **40%** of the whole project, give or take 10 points. This is the
+observer's judgement (2026-12-17), not a measurement.
+
+| Part | Done, roughly | Why |
+|---|---|---|
+| 1. One machine, used from a VM (zq3) | 85-90% | 10 of 11 lab tests held in one run, T11 in a weaker form; T5 missing |
+| 2. Replication between machines | 45% | Most parts exist and work together in simulation; nothing on real machines |
+| 3. Recovery when a machine fails | 30% | Much designed and simulated, not wired into the service |
+| 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
+| 5. Packaging, Kubernetes, canary | 5% | Barely started |
 
 ## Recent zq3 runs
 
@@ -71,8 +84,8 @@ time since r36. The project's next question is the distributed part.**
     including copies of the file. The fix (c45, merged)
     cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
     4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
-    copying and hashing the file's data on each request; g45 (in
-    review) saves another 14%. Cloud hosts differ by about 3x in speed, so only
+    copying and hashing the file's data on each request; g45 (merged)
+    saves another 14%. Cloud hosts differ by about 3x in speed, so only
     the lab can show whether T5 fits.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
@@ -89,7 +102,7 @@ time since r36. The project's next question is the distributed part.**
   - 6z4 (merged): three simulated nodes write to the same volume through the
     real file service, and the results stay consistent. It found and fixed two
     defects in the wiring.
-  - 7z4 (review corrections in their final race run): the asynchronous delivery
+  - 7z4 (second review found a flaky test, fix in work): the asynchronous delivery
     loop and a lag report exist, but the daemon does not enable them yet.
   8z4 (R22, readiness and restart) and then zz4 (W1, wiring into the daemon) may
   also start before zq3 is complete, on the same terms (Paul, 2026-12-17).
@@ -175,3 +188,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 04:35 | c45 and f45 merged; g45, 6z4 and 7z4 in work; d45's plan blocked twice in review, corrections in work | none | none needed |
 | 12-17 05:05 | d45's plan merged; 6z4 in review; 7z4 corrections, g45 and h45 in work | none | none needed |
 | 12-17 05:35 | 6z4 merged; g45 and h45 in review; 7z4 in its final race run; update hold confirmed on both hosts | none | asked Paul about 8z4 and zz4: approved |
+| 12-17 06:05 | g45 merged; h45 in second review; 7z4 sent back for a flaky test | none | suggested building d45's candidate now; added an overall estimate |
