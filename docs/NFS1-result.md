@@ -1,5 +1,12 @@
 # NFS1 (task 455): first NFSv3 slice in the daemon, result
 
+> **What:** The result of NFS1 (task 455), the first NFSv3 slice in the
+> daemon: design, evidence, measurement and go/no-go. **When:** When extending
+> internal/nfsfront or judging the NFS gate. **Sections:** 1. Library or own
+> code: own code; 2. What the slice does; 3. Evidence; 4. Measurement: 4 KiB
+> write plus commit; 5. Go or no-go. This summary is not normative; the text
+> below decides.
+
 [NFS guest path](NFS-guest-path.md) · code: `internal/nfsfront`, `cmd/hfs-nfs1-dev`,
 `tools/lab/nfs1-gonogo.sh`
 

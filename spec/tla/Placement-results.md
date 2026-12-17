@@ -1,5 +1,11 @@
 # Placement transition with a fourth node (EM19, `nr3`)
 
+> **What:** The placement-transition model with a fourth node (EM19) and its
+> recorded runs. **When:** When citing or rerunning the placement checks.
+> **Sections:** Model; Negative configurations; Witnesses; Recorded
+> verification (2026-12-13, unpinned TLC: development evidence); Limits and
+> modelling decisions. This summary is not normative; the text below decides.
+
 Task `p05` (EM19 of the emergency/membership split), 2026-12-13, pre-zq3,
 model only. `Placement.tla` checks the
 [joint node and replica-set admission section](../../docs/spec/Takeover.md#joint-node-and-replica-set-admission-nr3)

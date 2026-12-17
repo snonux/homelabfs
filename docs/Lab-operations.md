@@ -1,5 +1,13 @@
 # Initial lab: operations and agent handoff
 
+> **What:** How the f3 lab was booted and used, its scripts, results and
+> latest recorded state. **When:** Before any lab work (AGENTS.md); inspect
+> the real VM state, this record is history. **Sections:** Two distinct test
+> paths; Inventory and access; Approved native run; Approved 9p regression
+> phase; Initial results and setup fixes; Final state and next work;
+> Replication copy; Native Stage 1 admission attempt, 2026-10-30; and 2 more.
+> This summary is not normative; the text below decides.
+
 The infrastructure was booted and tested on **2026-10-25**, following explicit approval to start the guests, stop Rocky for RAM, and run the existing PoCs. See [preparation](FreeBSD-lab-preparation.md), [approval rules](Test-automation.md), and the future [integration matrix](Integration-tests.md).
 
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS

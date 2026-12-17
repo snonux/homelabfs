@@ -1,5 +1,12 @@
 # HomelabFS failure handling and recovery
 
+> **What:** The all-origin failure handling and recovery design: operating
+> states, takeover sequence and policy. **When:** For the recovery overview;
+> Takeover.md holds the rules. **Sections:** Recovery inventory and operating
+> states; Takeover sequence; Failure policy; Bootstrap, checkpoints and safe
+> publication; Evidence and remaining acceptance. This summary is not
+> normative; the text below decides.
+
 Status: all-origin recovery contract, `gz3`, 2026-10-31. **Unimplemented.**
 Use [normal replication](spec/Replication-protocol.md), [Durability](spec/Durability.md)
 and the [all-origin takeover state machine](spec/Takeover.md#all-origin-transition-state-machine)

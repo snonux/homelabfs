@@ -1,5 +1,10 @@
 # Ordinary public bindings and durable claim ledger
 
+> **What:** Ordinary public bindings and the durable claim ledger
+> internal/normalpublic, with cross-volume claims. **When:** Before changing
+> public bindings or claims. **Sections:** SN22 implementation decisions. This
+> summary is not normative; the text below decides.
+
 Status: `g04` representation/local persistence foundation. Distributed source
 retention, all-origin coordination, transaction integration and public serving
 remain unimplemented. `internal/normalpublic` supplies no guestbridge provider,

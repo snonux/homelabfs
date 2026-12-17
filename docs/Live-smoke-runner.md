@@ -1,5 +1,11 @@
 # Stage 2 live smoke runner
 
+> **What:** The Stage 2 live smoke runner `hfs-smoke-driver`, its plan,
+> deployment adapter and Rocky probe. **When:** Before running or changing the
+> live smoke stage. **Sections:** Prepare a concrete plan; Deployment adapter
+> protocol; Rocky probe and failure preservation. This summary is not
+> normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](NFS-guest-path.md). The 9p checks
 > below (`9p-capabilities`, guest `filesystem: "9p"`) describe the current runner code;
 > task `cw3` replaces them after the NFS gate.

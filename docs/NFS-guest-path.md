@@ -1,5 +1,12 @@
 # Guest path over local NFS: plan
 
+> **What:** The plan for the local NFS guest mount: decision, design, gate
+> G1-G10, safety limits and tasks. **When:** Before any guest-path work; it
+> replaces the 9p path. **Sections:** Decision (Paul, 2026-12-17); Design; Why
+> not FreeBSD's own NFS server over the FUSE mount; What changes compared with
+> 9p; Guest gate (replaces zq3); Safety limits; Tasks; What happens to the 9p
+> work. This summary is not normative; the text below decides.
+
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
 Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux kernel client, off the lab on loopback (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux kernel client, off the lab on loopback (23 of 23 steps, [NFS2 result](NFS2-result.md)).

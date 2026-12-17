@@ -1,5 +1,12 @@
 # Restricted local FUSE adapter
 
+> **What:** The restricted local FUSE adapter: admission, credentials,
+> ownership, metadata and its evidence. **When:** Before changing the FUSE
+> adapter. **Sections:** Admission and unsupported profiles; Credentials and
+> advisory owners; Request and reference ownership; Metadata, durability and
+> identity; Local evidence, 2026-10-29; Controlled buffered validation (xw3).
+> This summary is not normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.

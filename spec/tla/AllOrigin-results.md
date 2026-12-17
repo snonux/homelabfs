@@ -1,5 +1,11 @@
 # All-origin bounded model verification (`dz3`)
 
+> **What:** The recorded runs of the all-origin TLA+ model (dz3) and its RC06
+> rerun. **When:** When citing or rerunning the all-origin model checks.
+> **Sections:** RC06 rerun (kz4, 2026-12-12): unpinned TLC, development
+> evidence; dz3 record (31 October 2026). This summary is not normative; the
+> text below decides.
+
 This file records the finite scopes in
 [the model README](README.md#successor-all-origin-commitment-model-dz3), including
 its atomic complete-fragment/cache/dependency assumptions and explicitly seeded

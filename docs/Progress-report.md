@@ -1,5 +1,12 @@
 # HomelabFS progress report
 
+> **What:** The observer's progress report: verdict, milestones, estimate,
+> blockers and next steps. **When:** For the current state of the project; the
+> observer session keeps it. **Sections:** Verdict; Milestones; Overall
+> estimate; Recent zq3 runs; Loops; Current blockers; What would show real
+> progress next; Check log. This summary is not normative; the text below
+> decides.
+
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
 Last update: 2026-12-17 15:35Z. Sources: README, `docs/Direction.md`, the zq3
