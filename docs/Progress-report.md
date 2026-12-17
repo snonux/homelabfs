@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 03:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 04:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -82,10 +82,10 @@ time since r36. The project's next question is the distributed part.**
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
-- **Distributed work waits on a decision by Paul.** The first two wiring steps
-  (R10, R11) are merged as first slices, off by default. The next ones (R20-R22)
-  still depend on zq3 being complete; `docs/Direction.md` says to reassess that
-  with Paul now. The observer recommends starting 6z4 and 7z4, off by default.
+- **Distributed work may continue.** Paul decided on 2026-12-17 that 6z4 (R20)
+  and 7z4 (R21) may start before zq3 is complete, off by default. The first two
+  wiring steps (R10, R11) are merged as first slices. 8z4 (R22) and later steps
+  still wait for zq3.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -164,3 +164,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 02:05 | c45 in two reviews: 2x faster, not the estimated 10x; a45 sent back by review; f45 in work | none | suggested a follow-up for the remaining cost, and settling the recall history limit before the next candidate |
 | 12-17 02:35 | c45's code review blocked: too few recalls fit in OBSERVE, two tests pass falsely; fix in work, durability review running; a45 dropped; f45 in final checks | none | none needed |
 | 12-17 03:05 | c45 passed its durability review, code review corrections pushed; f45 passed review | none | none needed |
+| 12-17 04:05 | c45 and f45 in final tests; d45 plan in work | none | passed on Paul's yes to starting 6z4 and 7z4 |
