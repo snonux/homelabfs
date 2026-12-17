@@ -57,6 +57,13 @@ PHYSICAL_CONTRACT = "homelabfs-stop-adoption/1"
 ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # Same pins as controller.py (this file is staged alone on Rocky, so it
 # cannot import them; a local test asserts they stay equal).
+# d45 rebuild for the d45 recall timing diagnostic (task j45, built
+# 2026-12-17 from 80288f37, also the baseline): all three parts rebuilt.
+# The guest kernel (build ID eb36cc33) adds f45's recall timing records and
+# /sys/kernel/homelabfs/recall_timing_v1 (patches 0004 and 0005) to the r38
+# kernel described below; the exporter 05d73364 adds f45's forwarder/timing
+# file; the daemon 6a367461 adds c45, g45 and 6z4's off-by-default R20
+# wiring. It replaces the
 # r39 rebuild for the next zq3 run (built 2026-12-16 from 1a9c605b, also the
 # baseline): only the daemon rebuilt (597d6ad7, go1.27.4: w35's recall fence
 # of a silent observer (R38-3), x35's per-lease summary in OBSERVE's ledger
@@ -159,7 +166,9 @@ ADMISSION_PATH = "/etc/homelabfs/installed-admission-v1.json"
 # POD_REQUIRED) and without z25's eagain-exit kernel line (zq3-r37 R37-1),
 # and the r38 rebuild 8a8770b9 (43fbbcf5) has the daemon whose recall waits
 # forever on a silent observer (zq3-r38 R38-3, answered by w35's fence)
-# and whose OBSERVE ledger evidence has no lease summary (x35).
+# and whose OBSERVE ledger evidence has no lease summary (x35), and the
+# r39 rebuild 9cd7f951 (1a9c605b) has no c45/f45 recall timing records and
+# no g45 State hashing cut (the d45 diagnostic needs them).
 SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1",
               "b203799e3f631888b2c2edc24e1d38b913249bea978e0d4d954886f589d04fa2",
               "5eb42c5066792b55e439373db48e8e8e88532efc61ff7b82f64db22a87798f99",
@@ -194,8 +203,9 @@ SUPERSEDED = {"3f770a884978d3a776663a74083e733baf38665b8cba119022dd5432fb3296f1"
               "b30c2d27948951655c1c0540ca2f4eced7e50ab1a6a1c75e6a1f6b3974bda291",
               "349e7ec8dea9d819f05281211c2ec392346173a285d9b17f88c75fb4d98f8ef9",
               "9d4d5af8bd1924e223b16b9e269f1f3ea5cd6501abc565dfb5e9081b59476b08",
-              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d"}
-ADMITTED = {"9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
+              "8a8770b9d92cc9a6566a516c1b9b32d89e238f37dfa2a999f97bb50979491f8d",
+              "9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716"}
+ADMITTED = {"88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d"}
 QUARANTINED = {"7e962627b1ec9aed913a28ee652bd9ed2f110f3369232c684994c709be2dce5b"}
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 BUILD_ID = re.compile(r"[0-9a-f]{16,128}\Z")  # Same bound as probe/installed.py.
@@ -424,7 +434,7 @@ def check_plan_shape(plan):
             not RELEASE.fullmatch(plan["kernel_release"]):
         raise Refused("plan run ID/kernel release")
     if plan["manifest_sha256"] in SUPERSEDED:
-        raise Refused("plan names a superseded xz3 candidate; use the r39 rebuild (9cd7f951)")
+        raise Refused("plan names a superseded xz3 candidate; use the d45 rebuild (88f79061)")
     if plan["manifest_sha256"] in QUARANTINED or plan["manifest_sha256"] not in ADMITTED:
         raise Refused("plan names a candidate manifest that is not admitted")
     stock = plan["stock_default_kernel"]
@@ -491,7 +501,7 @@ def stock_release(plan):
 
 def read_manifest(package, expected):
     if expected in SUPERSEDED:
-        raise Refused("superseded xz3 candidate manifest; use the r39 rebuild (9cd7f951)")
+        raise Refused("superseded xz3 candidate manifest; use the d45 rebuild (88f79061)")
     if expected in QUARANTINED or expected not in ADMITTED:
         raise Refused("candidate manifest is not admitted")
     raw = read_bounded(package / "manifest.json", JSON_LIMIT)

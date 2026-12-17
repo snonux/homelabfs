@@ -21,14 +21,17 @@ SPEC.loader.exec_module(FILLER)
 WINDOW = FILLER.WINDOW
 PINS = HERE.parent.parent / "docs/lab/zq3-fdescfs-window/pins.json"
 RECORD = HERE.parent.parent / "docs/lab/zq3-fdescfs-window/build-record.json"
-# Daemon of the admitted xz3 r39 rebuild for the next zq3 run, built from
-# 1a9c605b with the Fedora 45 go1.27.4 (w35's recall fence of a silent
+# Daemon of the admitted xz3 d45 rebuild (the d45 recall timing diagnostic),
+# built from 80288f37 with the Fedora 45 go1.27.4 (c45's retained cut store,
+# LedgerSchema 4 and OBSERVE recall_timings, g45's per-op State hashing cut
+# and 6z4's off-by-default R20 wiring on top of the r39 daemon 597d6ad7:
+# w35's recall fence of a silent
 # observer, x35's lease summary in OBSERVE and 435's off-by-default R11
 # serve path on top of the r38 daemon 8c936d1e: e25's 225 follow-ups, the
 # off-by-default R10/R11 wiring, 225's Reserve hold evidence in OBSERVE,
 # 825's 5 s x 2 probe keepalive, qx4, by4's probe diagnostics, cy4's one
 # probe retry and tx4/1x4 live families). The window build reproduced it.
-ADMITTED_DAEMON_SHA256 = "597d6ad7161cbbf820f43504c7fe846c614eb1f00b0db58bee6ee24eca835fcd"
+ADMITTED_DAEMON_SHA256 = "6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c"
 CONTROLLER_SHA = "c" * 64
 # f3 stock fusefs.ko, docs/lab/results/20261108-zq3-phase1 (task j44).
 FUSEFS_SHA256 = "b207adf6383bee8e022fa6115044508b7c64da07e73865e5ea71594d524cc4bd"
@@ -98,8 +101,8 @@ class FillerTests(unittest.TestCase):
         for path, value in record["captured_base_closure_sha256"].items():
             self.assertEqual(pinned[path], value)
         # The window artifacts follow the admitted daemon source: rebuilt from
-        # 1a9c605b for the r39 rebuild on 2026-12-16 (earlier from 43fbbcf5
-        # for the r38 rebuild, from 5ecabfd8 for the r35 rebuild, from e3440e6 for the r32 rebuild, from bf7cfd2 for the r31 rebuild, from 31e7803 for the r30 rebuild, from 3564a52 for the r29 rebuild, from 64a9e58 for
+        # 80288f37 for the d45 rebuild on 2026-12-17 (earlier from 1a9c605b
+        # for the r39 rebuild, from 43fbbcf5 for the r38 rebuild, from 5ecabfd8 for the r35 rebuild, from e3440e6 for the r32 rebuild, from bf7cfd2 for the r31 rebuild, from 31e7803 for the r30 rebuild, from 3564a52 for the r29 rebuild, from 64a9e58 for
         # the r28 rebuild, from 0795549 for
         # the r27 rebuild, from 9994339 for the r26 rebuild, from e9ae706 for
         # the r25 rebuild, from 21d8478 for the r23 rebuild, reused by r24,
@@ -110,7 +113,7 @@ class FillerTests(unittest.TestCase):
         # from 060dea0 for c64+d64, from a20aca1 for z54, reused by 964, and
         # from defd974 for f44, reused by r54 and w54), so the qualification
         # test bytes match the daemon source.
-        self.assertEqual(record["source_commit"], "1a9c605ba14f573ecbd6ab8abc2366f0feee49fd")
+        self.assertEqual(record["source_commit"], "80288f3739257c6f82ab72f7f080e63971a4a3d9")
 
     def test_filled_plan_is_accepted_by_actual_controller_validate(self):
         plan = self.fill()

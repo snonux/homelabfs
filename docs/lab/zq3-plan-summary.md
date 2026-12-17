@@ -467,7 +467,12 @@ daemon was rebuilt for the next run (`9cd7f951…`, daemon `597d6ad7…`,
 task y35): it now fences a silent session out of a recall after 60 s
 instead of waiting for it forever (w35), and shows a short summary of
 each lease in its evidence (x35). The kernel and bhyve are the r38 files
-again. It is the package now allowed to mount with `hfs_fdattr`.
+again. zq3-r39 and zq3-r40 ran it. On 2026-12-17 all three parts were
+rebuilt for the d45 recall timing diagnostic (`88f79061…`, task j45): the
+guest kernel and bhyve now keep timing records of each recall phase (f45),
+and the daemon reports recall timings in OBSERVE (c45) and hashes less per
+operation (g45). It is the package now allowed to mount with `hfs_fdattr`;
+nothing of it has booted yet.
 
 Still true: nothing has been tested on the real f3 or Rocky; the page-table
 pinning checks cannot run at all yet; and the run is driven step by step with a

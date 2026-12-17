@@ -1,0 +1,51 @@
+{
+  "candidate_manifest_sha256": "88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d",
+  "daemon_linked_packages_same_as_r39": true,
+  "daemon_links_normalnode": true,
+  "rocky_check5": {
+    "at": "2026-12-17T06:16:33Z",
+    "needs_restarting_r_lists": [
+      "glibc"
+    ],
+    "needs_restarting_r_rc": 1,
+    "note": "read-only; the only Rocky contact of this task. The window reboot loads the new glibc (D45 plan section 6, check 5).",
+    "rpm_q_glibc_golang": [
+      "glibc-2.34-290.el9_9.3.x86_64",
+      "golang-1.27.5-1.el9_9.x86_64"
+    ],
+    "rpm_rc": 0
+  },
+  "rocky_dependency_grep": {
+    "glibc": "only test fixtures (test_sheet_pass*, test_pod_fixture, test_artifacts, test_rehearsal, fill-helper-pins-r30 pod template) and the retained9p README; T7 pod lines are not in the d45 run",
+    "golang": "no candidate input or pin depends on Rocky Go: only daemon.py GOPROXY (workstation build), linux9p README notes and controlled_received run.py golangci-lint"
+  },
+  "sixz4_default_path_tests": {
+    "command": "go test -v -count=1 ./internal/normalnode/ ./internal/replication/sequencer/ ./internal/daemoncli/ (6G user scope)",
+    "commit": "80288f3739257c6f82ab72f7f080e63971a4a3d9",
+    "named": [
+      "TestPublishWaitsForReadsAndRecordsFirst",
+      "TestFailedPublishLeavesNoRecord",
+      "TestPublishKeepsEarlierRecordAndRefusesConflict",
+      "TestR20AcceptanceThroughRealWiring",
+      "TestDefaultStartBuildsNoReplicationService",
+      "TestDefaultStartBuildsNoRoleState",
+      "TestEnabledStartWithoutAuthorityStaysUnready",
+      "TestDefaultDaemonBuildsNoReplicationService",
+      "TestReplicationServeOffByDefault",
+      "TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig"
+    ],
+    "rc": 0,
+    "skipped": [
+      "TestAdminStatusHelper",
+      "TestLinuxBehaviorCLIIntegration",
+      "TestBehaviorFixtureHelper",
+      "TestCrashWriterHelper",
+      "TestLinuxCLIIntegration"
+    ],
+    "top_level_passed": 177,
+    "top_level_skipped": 5
+  },
+  "source_commit": "80288f3739257c6f82ab72f7f080e63971a4a3d9",
+  "task": "j45",
+  "version": "homelabfs-d45-candidate-checks/1"
+}
