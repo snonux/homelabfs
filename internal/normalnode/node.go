@@ -5,7 +5,8 @@
 // wiring (R11, first slice)") is off by default: only a Config whose
 // Replication.Enabled is set builds the authorizer, loads the installed
 // authority and gates serving behind session READY. The async delivery
-// daemon (R21) runs only when Replication.Delivery is also set.
+// daemon (R21) runs only when Replication.Delivery is also set, and
+// readiness gating (R22) only when Replication.Readiness is set.
 package normalnode
 
 import (
@@ -37,13 +38,14 @@ type Config struct {
 // have drained. Every fresh lifetime starts RECOVERING; this API exposes no gate
 // that can turn transport reachability into workload serving authority.
 type Node struct {
-	mu       sync.Mutex
-	lifetime *cluster.Lifetime
-	endpoint *transport.Endpoint
-	repl     *Replication
-	carrier  *SessionCarrier // ReplicationConfig.Carrier, or nil
-	delivery *asyncDelivery  // ReplicationConfig.Delivery, or nil
-	services []io.Closer
+	mu        sync.Mutex
+	lifetime  *cluster.Lifetime
+	endpoint  *transport.Endpoint
+	repl      *Replication
+	carrier   *SessionCarrier // ReplicationConfig.Carrier, or nil
+	delivery  *asyncDelivery  // ReplicationConfig.Delivery, or nil
+	readiness *ReadinessGate  // ReplicationConfig.Readiness, or nil
+	services  []io.Closer
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
@@ -108,13 +110,14 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 	return nil
 }
 
-// startReplication builds the replication wiring only when enabled, starts
-// the async delivery loop when configured (R21), and installs the authority
-// from the local installer file when one exists.
+// startReplication builds the replication wiring only when enabled, attaches
+// the readiness gate (R22) and starts the async delivery loop (R21) when
+// configured, and installs the authority from the local installer file when
+// one exists.
 func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil {
-			return fmt.Errorf("replication role state, carrier or delivery without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Readiness != nil {
+			return fmt.Errorf("replication role state, carrier, delivery or readiness without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -125,6 +128,9 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 	}
 	n.repl = r
 	n.services = append(n.services, r)
+	if err := n.startReadiness(c.Readiness); err != nil {
+		return err
+	}
 	if c.AuthorityFile == "" {
 		return fmt.Errorf("replication enabled without an authority file")
 	}

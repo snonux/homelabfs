@@ -1450,6 +1450,100 @@ packages, 2026-12-17 06:06:25-06:33:37Z, wall 27 min 12 s, cloud container
 `GOMEMLIMIT=3GiB go test -race -count=30 -run 'TestDelivery|TestAdminLag'
 ./internal/normalnode/` passed 30/30 (also 30/30 with `GOMAXPROCS=1`).
 
+### Readiness gating (R22)
+
+Status: task `8z4`, 2026-12-17, off by default. Paul allowed R22 to start
+before zq3 completes ([Direction](../Direction.md) item 3) on the terms of
+R20 and R21: everything new is off, the single-node path zq3 tests does not
+change, and no lab use. Decisions below are the defaults under Paul's
+standing rule (fail closed, smallest scope, feature deferred).
+
+- **Gate.** `normalnode.ReplicationConfig.Readiness` (`ReadinessOptions`,
+  nil by default, needs `Enabled`) attaches a `ReadinessGate` to the
+  lifetime's `Replication`. It holds one `recovery.Status` per closure
+  ([Takeover R17](Takeover.md#restart-phases-and-readiness-mapping-g-05)),
+  reported by the restart driver (`ReadinessGate.Report`, or `RunRecovery`,
+  which steps a `recovery.Machine` and reports every status before the next
+  step). With a gate, `Replication.Ready` also requires the installed
+  closure to be ServingReady (`ErrNotServingReady`, which wraps
+  `ErrNotReady`), so every inbound admission (REQUEST, DATA, DURABLE,
+  PUBLISHED), A's gated reads and the new `LocalGate` refuse anything else.
+- **Fail closed.** A closure with no reported status is not ServingReady:
+  a node that starts with the gate serves nothing until its driver reports
+  SERVING (W1 wires the driver). A status outside the defined phases and
+  holds is refused and forgets the closure's earlier status, so it reads
+  unknown, never stale. `recovery.Status.Readiness` now maps such a status
+  (phase 0 or beyond SERVING, hold beyond QUARANTINED) to neither
+  RecoveryReady nor ServingReady, `RECOVERING` / `unknown-status`; before
+  R22 an undefined hold with phase SERVING read ServingReady (red first in
+  `TestReadinessUnknownStatusFailsClosed`). A node with no closure at all
+  summarizes `RECOVERING`, never `SERVING`.
+- **Local frontend.** `LocalGate` admits this node's own work: the local
+  origin's `Submit` and `HandleGrant` and the outgoing reads to A, each only
+  while `Ready` holds at the call. It implements `allorigin.Origin` and
+  `allorigin.Reads`, so the all-origin adapter takes it in place of the raw
+  origin and read path. Admission is checked once per call, as `GatedReads`
+  does; work admitted before the gate closes is not recalled (no drain).
+- **A does not wait for B.** With a gate, A's READY dependency set is empty:
+  remote O+A completions need no B ([Session establishment](#session-establishment-and-reconnect):
+  "B can remain unavailable under its old binding"; Cluster-and-ownership.md).
+  `Replication.OwnerOriginReady` is the separate owner-origin gate (serving
+  admitted and a READY session with B). Owner-origin writes are not wired
+  (R20: no O = A loopback), so it is observed only. Without a gate, A still
+  needs B exactly as before (`TestWithoutReadinessGateANeedsB`). The origin
+  is still built on the first READY session with its memory recipient M (A,
+  or B for O = A); R22 split that from the dependency set.
+- **fsservice unchanged.** The plan named `internal/fsservice/status.go`.
+  fsservice is the single-node service zq3 tests, and the all-origin path
+  does not run a `Service` (G-07: the non-owner role is thin), so the gate
+  sits in `normalnode` (`Replication.Ready`, `LocalGate`) instead. Default:
+  no fsservice change.
+- **Admin observation.** `admin.Config.Readiness` (nil by default; then
+  `readiness` is an unrecognized operation, denied and audited as before)
+  serves `Node.AdminReadiness` as a Read-level `readiness` operation, in the
+  style of R21's lag reply ([Administration](Administration.md#readiness-r22)).
+- **Replica restart.** CATCHING_UP never gates serving. `Node.SetDeliveryReplicas`
+  installs a restarted replica's new lifetime on the R21 loop (it fails when
+  delivery is off); W1 calls it from the installed authority.
+- **Not done (W1 and later).** No daemon command sets `Readiness`, runs a
+  restart driver or gives the admin hook. A first start has no defined path
+  to SERVING yet (the gate keeps it RECOVERING). When A's incarnation
+  changes, a remote node's own status stays SERVING until its driver
+  re-reports; it serves nothing meanwhile only because its session with A is
+  gone (`serving_admitted` false). `LocalGate` is not on a mounted frontend.
+
+7r3 acceptance in sim (`TestR22ReadinessAcceptance`, 6 seeds, roles rotated
+over the machines; `internal/normalnode`): three nodes on the R11 role
+wiring (A's real Machine, committed view, memory recipient and read server;
+real origins on B and C) with a gate on each and each frontend behind its
+`LocalGate`. At every reported phase the test probes `Ready`, the local
+`Submit`, `HandleGrant` and reads, and on A a peer's read:
+
+- fresh start: with sessions READY, nothing is admitted on any node before
+  its closure is SERVING; then B and C write and read;
+- O restart (C, origin-only, a new incarnation continuing its journal):
+  A refuses the successor's session before INSTALLING, where it is
+  installed (as R19 does); nothing is admitted on C before SERVING while a
+  concurrent reader keeps trying (0 early admissions); B writes and reads
+  at every phase; afterwards C's old lifetime is not permitted at A and C
+  writes and reads again;
+- B restart: B ends in `WAITING(partner-transition)` (ScopeOf), A refuses
+  its successor (fr3 is not implemented), A stays Ready, `OwnerOriginReady`
+  refuses, and C's remote O+A write and read complete; A's admin row is
+  `SERVING`, `serving_admitted` true, `owner_origin_ready` false;
+- A restart: the new A ends in `WAITING(sequencer-transition)`, C cannot
+  negotiate with it, and no node admits a read or a write.
+
+`TestR22ReplicaRestartCatchesUpWithoutGatingServing` restarts a replica on
+its crashed disk as a new incarnation: it is ServingReady (admin reason
+`catch-up`) while the R21 loop still owes it frames; after
+`SetDeliveryReplicas` the loop catches it up and admin lag returns to zero
+for the new lifetime. The R19 restart machine itself is covered by
+`internal/recovery` (`TestRestartBetweenEveryPhase`); the acceptance drives
+the R17 phase order through `RunRecovery` with nothing in flight at the
+restart. Mutants killed: no ServingReady check, `LocalGate` reads unchecked,
+A keeping B as a dependency, `OwnerOriginReady` without B.
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and

@@ -215,7 +215,7 @@ func (r *Replication) markLocked(id fsapi.UUID, s *session) error {
 // buildOriginLocked builds this node's origin when s is its first READY
 // session with its memory recipient M (A for O != A, B for O = A).
 func (r *Replication) buildOriginLocked(id fsapi.UUID, s *session) error {
-	if r.roles == nil || s.peer != r.dependenciesLocked()[0] {
+	if r.roles == nil || s.peer != r.memoryRecipientLocked() {
 		return nil
 	}
 	return r.roles.buildOrigin(*r.authority, r.hash, id)

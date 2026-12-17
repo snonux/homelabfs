@@ -195,6 +195,19 @@ func (n *Node) DeliveryObservation() (DeliveryObservation, bool) {
 	return n.delivery.observe(), true
 }
 
+// SetDeliveryReplicas installs the current lifetimes of R(v) other than
+// this node on the delivery loop, for example a restarted replica's new
+// incarnation once it is installed (R22). Sessions to replaced lifetimes
+// end; obligations are recomputed on the next pass. It waits for a pass in
+// flight and fails when delivery is off (the default).
+func (n *Node) SetDeliveryReplicas(replicas []record.Launch) error {
+	if n.delivery == nil {
+		return errDeliveryOff
+	}
+	n.delivery.sender.SetReplicas(replicas)
+	return nil
+}
+
 // errDeliveryOff answers a lag read on a node without the delivery daemon.
 var errDeliveryOff = errors.New("normalnode: async delivery is off")
 
