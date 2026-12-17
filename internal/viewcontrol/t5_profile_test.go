@@ -24,7 +24,8 @@ import (
 //     "state-protected" failpoint, which save reaches only after its bbolt
 //     update committed;
 //   - bytes per save: the committed ledger value's length, read back from
-//     bbolt inside that failpoint (no extra marshal);
+//     bbolt inside that failpoint (no extra marshal), and the same plus
+//     every stored cut value (task c45), the bytes LedgerBytes bounds;
 //   - bbolt's own TxStats deltas: pages allocated, write calls and WriteTime
 //     (pwrite of the dirty pages plus both fdatasyncs of each commit);
 //   - a timed re-encode of the ledger on every 16th save, as a sample of
@@ -72,30 +73,50 @@ func TestT5SpeedProfile(t *testing.T) {
 		s.round(first, min(s.batch, pages-first))
 	}
 	s.retireClaims(0)
-	wall := time.Since(started) - p.sample
-	cpuUsed := processCPU() - cpu
-	wchar := processWchar() - io
-	stats := c.db.Stats().TxStats
+	run := t5Run{pages: pages, payload: payload, nosync: c.db.NoSync, wall: time.Since(started) - p.sample, cpu: processCPU() - cpu, wchar: processWchar() - io, stats: c.db.Stats().TxStats, recalls: s.x.recalls}
 	s.readBack(pages)
-
-	n := max(p.saves, 1)
-	marshal := p.sample / time.Duration(max(p.sampled, 1))
-	t.Logf("T5 profile (rig, NOT a lab time): pages %d, payload %d B, nosync %v, wall %.2f s (%.1f ms per page), process CPU %.2f s (%.2f x wall)",
-		pages, payload, c.db.NoSync, wall.Seconds(), ms(wall)/float64(pages), cpuUsed.Seconds(), cpuUsed.Seconds()/wall.Seconds())
-	t.Logf("T5 saves: %d (%.2f per page), ledger value per save: mean %d B, min %d, max %d; bbolt per save: %d B pages allocated, %.1f write calls; bytes saved total %.1f MB, process wchar %.1f MB",
-		p.saves, float64(p.saves)/float64(pages), p.bytes/n, p.minBytes, p.maxBytes, (stats.GetPageAlloc()-p.base.GetPageAlloc())/int64(n), float64(stats.GetWrite()-p.base.GetWrite())/float64(n), float64(p.bytes)/1e6, float64(wchar)/1e6)
-	write := stats.GetWriteTime() - p.base.GetWriteTime()
-	t.Logf("T5 save cost: bbolt write+fdatasync %.2f s (%.1f ms per save, %.0f%% of wall); ledger encode sampled on %d saves: %.1f ms per save (mean %d B), times %d saves = %.2f s (%.0f%% of wall)",
-		write.Seconds(), ms(write)/float64(n), 100*write.Seconds()/wall.Seconds(), p.sampled, ms(marshal), p.sampleBytes/max(p.sampled, 1), p.saves, marshal.Seconds()*float64(p.saves), 100*marshal.Seconds()*float64(p.saves)/wall.Seconds())
-	for _, line := range p.opLines(s.x.recalls) {
+	for _, line := range p.report(run) {
 		t.Log(line)
 	}
+	if err := p.check(pages); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// t5Run is what one profile run measured outside the probe.
+type t5Run struct {
+	pages, payload, recalls int
+	nosync                  bool
+	wall, cpu               time.Duration
+	wchar                   int64
+	stats                   bolt.TxStats
+}
+
+// report renders the profile lines of run (rig times, NOT lab times).
+func (p *t5Probe) report(run t5Run) []string {
+	n := max(p.saves, 1)
+	marshal := p.sample / time.Duration(max(p.sampled, 1))
+	write := run.stats.GetWriteTime() - p.base.GetWriteTime()
+	lines := []string{
+		fmt.Sprintf("T5 profile (rig, NOT a lab time): pages %d, payload %d B, nosync %v, wall %.2f s (%.1f ms per page), process CPU %.2f s (%.2f x wall)",
+			run.pages, run.payload, run.nosync, run.wall.Seconds(), ms(run.wall)/float64(run.pages), run.cpu.Seconds(), run.cpu.Seconds()/run.wall.Seconds()),
+		fmt.Sprintf("T5 saves: %d (%.2f per page), ledger value per save: mean %d B, min %d, max %d; counted with stored cuts: mean %d B, max %d; bbolt per save: %d B pages allocated, %.1f write calls; bytes saved total %.1f MB, process wchar %.1f MB",
+			p.saves, float64(p.saves)/float64(run.pages), p.bytes/n, p.minBytes, p.maxBytes, p.counted/n, p.maxCounted, (run.stats.GetPageAlloc()-p.base.GetPageAlloc())/int64(n), float64(run.stats.GetWrite()-p.base.GetWrite())/float64(n), float64(p.bytes)/1e6, float64(run.wchar)/1e6),
+		fmt.Sprintf("T5 save cost: bbolt write+fdatasync %.2f s (%.1f ms per save, %.0f%% of wall); ledger encode sampled on %d saves: %.1f ms per save (mean %d B), times %d saves = %.2f s (%.0f%% of wall)",
+			write.Seconds(), ms(write)/float64(n), 100*write.Seconds()/run.wall.Seconds(), p.sampled, ms(marshal), p.sampleBytes/max(p.sampled, 1), p.saves, marshal.Seconds()*float64(p.saves), 100*marshal.Seconds()*float64(p.saves)/run.wall.Seconds()),
+	}
+	return append(lines, p.opLines(run.recalls)...)
+}
+
+// check fails a run whose probe counted no saves or missed requests.
+func (p *t5Probe) check(pages int) error {
 	if p.saves == 0 || p.bytes == 0 {
-		t.Fatal("the failpoint counted no saves")
+		return fmt.Errorf("the failpoint counted no saves")
 	}
 	if drains := p.ops["CALL DRAIN_WRITE"]; len(p.ops) == 0 || drains == nil || drains.n != pages {
-		t.Fatalf("the op table missed requests: %d ops, DRAIN_WRITE %+v, want %d", len(p.ops), drains, pages)
+		return fmt.Errorf("the op table missed requests: %d ops, DRAIN_WRITE %+v, want %d", len(p.ops), drains, pages)
 	}
+	return nil
 }
 
 // t5Probe counts Controller.save through its "state-protected" failpoint.
@@ -103,8 +124,11 @@ type t5Probe struct {
 	db                 *bolt.DB
 	saves, bytes       int
 	minBytes, maxBytes int
-	base               bolt.TxStats
-	counting           bool
+	// counted and maxCounted add the stored cut values (task c45) to the
+	// ledger value: what LedgerBytes bounds.
+	counted, maxCounted int
+	base                bolt.TxStats
+	counting            bool
 	// ops holds each guest request's count, host time and the saves it
 	// caused, keyed by op (VIEW_ACK by phase, CALL by intent opcode).
 	ops        map[string]*t5OpStat
@@ -124,6 +148,7 @@ type t5OpStat struct {
 
 func (p *t5Probe) reset() {
 	p.saves, p.bytes, p.minBytes, p.maxBytes, p.base, p.counting = 0, 0, 0, 0, p.db.Stats().TxStats, true
+	p.counted, p.maxCounted = 0, 0
 	p.ops, p.attributed, p.sample, p.sampled, p.sampleBytes = map[string]*t5OpStat{}, 0, 0, 0, 0
 }
 
@@ -191,11 +216,14 @@ func (p *t5Probe) failpoint(point string) error {
 	if point != "state-protected" || !p.counting {
 		return nil
 	}
-	size := 0
+	size, cuts := 0, 0
 	_ = p.db.View(func(tx *bolt.Tx) error {
-		size = len(tx.Bucket([]byte(version)).Get([]byte("state")))
-		return nil
+		b := tx.Bucket([]byte(version))
+		size = len(b.Get([]byte("state")))
+		return b.Bucket(cutBucket).ForEach(func(_, v []byte) error { cuts += len(v); return nil })
 	})
+	p.counted += size + cuts
+	p.maxCounted = max(p.maxCounted, size+cuts)
 	p.saves++
 	if p.saves%16 == 1 && p.encode != nil {
 		begin := time.Now()

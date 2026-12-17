@@ -187,6 +187,10 @@ type Controller struct {
 	// production.
 	exits    map[string]exitCache
 	exitRead func(context.Context, guestbridge.Context, uint64) (map[string]bool, uint64, error)
+	// stored describes every cut value committed in cutBucket (cut_store.go,
+	// task c45), keyed by sourceKey; guarded by mu. save writes only the
+	// cuts missing here and deletes the ones Sources lost.
+	stored map[string]storedCut
 }
 
 type ledger struct {
@@ -196,13 +200,20 @@ type ledger struct {
 	AckArchive              map[string]string
 	Retirements             map[string]json.RawMessage
 	Version, EnrollmentHash string
-	Sources                 map[string]fsservice.ControlledViewSource
-	Tickets                 map[string]ticketState
-	Families                map[string]family
-	Leases                  map[string]leaseState
-	Reservations            map[string]reservationState
-	Domains                 map[string]domainState
-	Recall                  *recallState
+	// Sources are the retained cuts, keyed by sourceKey. Since task c45 they
+	// are not part of the ledger value: each is stored once in cutBucket
+	// (cut_store.go) and the value names it in Cuts.
+	Sources map[string]fsservice.ControlledViewSource `json:"-"`
+	// Cuts references every retained cut in the ledger value (cutRef). It is
+	// derived from Sources by encodeLedger and read back by loadCuts; it is
+	// nil in memory otherwise.
+	Cuts         map[string]cutRef
+	Tickets      map[string]ticketState
+	Families     map[string]family
+	Leases       map[string]leaseState
+	Reservations map[string]reservationState
+	Domains      map[string]domainState
+	Recall       *recallState
 	// Schema is LedgerSchema, or LedgerSchemaFenced once a session was
 	// fenced (ValidLedgerSchema); Fences holds each domain's fence once it has
 	// completed a recall (see DomainFence). Neither is optional: a ledger
@@ -661,8 +672,15 @@ func (c *Controller) sourceFits(source fsservice.ControlledViewSource) bool {
 	return ok || len(c.state.Sources) < c.config.Authorization.Enrollment.Bounds.Sources
 }
 
-func (c *Controller) rawState() (json.RawMessage, error) { return json.Marshal(c.state) }
+// rawState is the protected ledger value of the live state: the retained
+// cuts appear only as references (encodeLedger, cut_store.go).
+func (c *Controller) rawState() (json.RawMessage, error) { return encodeLedger(c.state) }
 
+// save protects the live state in one bbolt transaction: it writes every
+// retained cut not stored yet, deletes every stored cut the state no longer
+// retains and writes the ledger value that names exactly the retained cuts
+// (cut_store.go, task c45). LedgerBytes bounds the value plus every retained
+// cut's stored value. Any failure poisons the controller.
 func (c *Controller) save() (result error) {
 	defer func() {
 		if result != nil {
@@ -673,12 +691,22 @@ func (c *Controller) save() (result error) {
 	if err != nil {
 		return err
 	}
-	if len(raw) > c.config.Authorization.Enrollment.Bounds.LedgerBytes {
-		return fsapi.NoSpace
-	}
-	if err = c.db.Update(func(tx *bolt.Tx) error { return tx.Bucket([]byte(version)).Put([]byte("state"), raw) }); err != nil {
+	changes, err := c.pendingCuts(len(raw))
+	if err != nil {
 		return err
 	}
+	if changes.counted > c.config.Authorization.Enrollment.Bounds.LedgerBytes {
+		return fsapi.NoSpace
+	}
+	if err = c.db.Update(func(tx *bolt.Tx) error {
+		if err := c.apply(tx, changes); err != nil {
+			return err
+		}
+		return tx.Bucket([]byte(version)).Put([]byte("state"), raw)
+	}); err != nil {
+		return err
+	}
+	c.committed(changes)
 	return c.fail("state-protected")
 }
 
@@ -828,9 +856,10 @@ func nilValue(v any) bool {
 }
 
 // loadLedger creates the initial ledger (Initialize) or decodes the protected
-// one inside New's bbolt update. An older layout (no per-domain fences) is
-// refused here, before any recovery work, rather than migrated: see
-// LedgerSchema. A schema-2 ledger written before task q64 opens unchanged.
+// one, with its retained cuts (loadCuts), inside New's bbolt update. An older
+// layout, including every ledger written before the cut store (task c45), is
+// refused here with fsapi.Permission, before any recovery work, rather than
+// migrated: see LedgerSchema.
 func (c *Controller) loadLedger(tx *bolt.Tx) error {
 	b, err := tx.CreateBucketIfNotExists([]byte(version))
 	if err != nil {
@@ -841,6 +870,10 @@ func (c *Controller) loadLedger(tx *bolt.Tx) error {
 		if !c.config.Initialize {
 			return fsapi.Unavailable
 		}
+		if _, err = b.CreateBucket(cutBucket); err != nil {
+			return err
+		}
+		c.stored = map[string]storedCut{}
 		c.state = ledger{UUIDs: map[string]bool{}, Revisions: map[string]uint64{}, AckArchive: map[string]string{}, Retirements: map[string]json.RawMessage{}, Version: version, EnrollmentHash: c.enrollmentHash, Sources: map[string]fsservice.ControlledViewSource{}, Tickets: map[string]ticketState{}, Families: map[string]family{}, Leases: map[string]leaseState{}, Reservations: map[string]reservationState{}, Domains: map[string]domainState{}, Schema: LedgerSchema, Fences: map[string]uint64{}, LineageFences: map[string]lineageFence{}}
 		return nil
 	}
@@ -855,6 +888,13 @@ func (c *Controller) loadLedger(tx *bolt.Tx) error {
 	}
 	if c.state.Version != version || !ValidLedgerSchema(c.state.Schema, len(c.state.Fenced)) || c.state.EnrollmentHash != c.enrollmentHash {
 		return fsapi.Permission
+	}
+	cuts, err := c.loadCuts(b.Bucket(cutBucket))
+	if err != nil {
+		return err
+	}
+	if len(old)+cuts > c.config.Authorization.Enrollment.Bounds.LedgerBytes {
+		return fsapi.NoSpace
 	}
 	// A ledger written before task q64 has no lineage fences. An empty map
 	// is omitted on save again, so this adds nothing to the ledger bytes.

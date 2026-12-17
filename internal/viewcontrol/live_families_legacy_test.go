@@ -29,8 +29,13 @@ const (
 	legacyEnrollmentHash = "c95417b36099cf6d71fb399c8eba4da0f6384d5e55add91fd47ef9c87532cd69"
 	// legacyProfileHash is the profile digest New derives (profileDigest).
 	legacyProfileHash = "72e10d17ceaaf6fefcbb9cb62f94203e00ec8e828e04b9bc8dc0eb8cd343d5b2"
-	// legacyLedgerHash is hash(json.Marshal) of legacyLedger.
-	legacyLedgerHash = "5895b3c6d43067cdf8d2053fd8145feb5edea563187a774b4a2af95afac56df8"
+	// legacyLedgerHash is hash(encodeLedger) of legacyLedger, the protected
+	// value save writes. Task c45 changed it on purpose (it was
+	// 5895b3c6d43067cdf8d2053fd8145feb5edea563187a774b4a2af95afac56df8 with
+	// json.Marshal): the value names the cuts in Cuts instead of holding
+	// Sources (cut_store.go) and Schema is 4; every other field keeps its
+	// bytes.
+	legacyLedgerHash = "c58c88b8f753802e4cd7b6f50fee25885017628a4ba7deafd9e0ab04c456f9e5"
 )
 
 // legacyFixtureEnrollment decodes the pre-tx4 bootstrap fixture's signed
@@ -78,7 +83,7 @@ func TestLegacyEnrollmentByteIdentical(t *testing.T) {
 	if enrollmentHash != legacyEnrollmentHash || profileHash != legacyProfileHash {
 		t.Fatalf("legacy digests changed: enrollment %s profile %s", enrollmentHash, profileHash)
 	}
-	ledgerRaw, err := json.Marshal(legacyLedger())
+	ledgerRaw, err := encodeLedger(legacyLedger())
 	must(t, err)
 	if got := hash(ledgerRaw); got != legacyLedgerHash {
 		t.Fatalf("legacy ledger encoding changed: %s\n%s", got, ledgerRaw)

@@ -44,10 +44,25 @@ after another mount's recall is still issued fence 1 (zq3-r6 R6-1: one
 controller-wide fence stamped 2 there and the guest refused the mount with
 EKEYREJECTED). Leases, the unadopted-exclusion statement's old fence and the
 physical observation checks all use the acknowledging domain's own fence. The
-ledger records this as schema `LedgerSchema` (2); an older ledger with one
-controller-wide `Fence` is refused on reopen (Permission), never migrated,
-because its fence cannot be split per domain. A ledger holding a fenced
-session (task 0a4, below) is schema `LedgerSchemaFenced` (3). Per-lineage
+ledger records this as schema `LedgerSchema` (4 since task c45, 2 before);
+an older ledger with one controller-wide `Fence` is refused on reopen
+(Permission), never migrated, because its fence cannot be split per domain.
+A ledger holding a fenced session (task 0a4, below) is schema
+`LedgerSchemaFenced` (5 since c45, 3 before).
+
+Retained cut store (task c45, `cut_store.go`,
+[docs/lab/C45-retained-cut-store.md](../../docs/lab/C45-retained-cut-store.md)).
+Each retained source cut is stored once, under its `sourceKey`, in the nested
+`cuts` bucket. The ledger value names each cut in `Cuts` (key plus `cutRef`:
+journal, through, visibility, applied and state length; the key fixes the
+state hash), so a save rewrites kilobytes, not every retained payload. A
+save writes new cuts, deletes dropped ones and writes the value in one bbolt
+transaction (failpoint `cuts-staged` sits between the cut writes and the
+value); reopen refuses a missing, extra or mismatching cut (Stale) and every
+pre-c45 ledger (schemas 2 and 3, Permission); `LedgerBytes` bounds the value
+plus every stored cut; the restart digest covers the cuts through the
+references, and `SuspendRestart` also compares the stored cuts byte for
+byte. Per-lineage
 revision high-water survives compaction, preventing content-id reuse even when a
 released unchanged cut is reacquired in the same physical fence.
 
@@ -670,7 +685,7 @@ for the bound and none is the caller.
 
 *What the fence does.* One protected write records `Fenced[session]` (recall,
 phase, last sequence, its unchanged domain fence), moves the ledger to
-`LedgerSchemaFenced` (3), removes the session's event, learned ACKs and
+`LedgerSchemaFenced` (5; 3 before task c45), removes the session's event, learned ACKs and
 manifest from the recall and, when no participant is left, ends the recall
 (no fence advances), so no ledger holds a recall without participants and a
 crash leaves either nothing or the whole fence. The other participants then
@@ -695,8 +710,8 @@ trusting the row (`validFenced`): a registered domain, its archived STOPPED of
 the recall the row names, its fence still the recorded one and no event of
 the current recall. Only then does `recallParticipantsComplete` leave it out,
 so a bad row cannot make the Facts certify a recall that silently excludes a
-live domain. The Facts accept schema 3 only with a fence and schema 2 only
-without one (`ValidLedgerSchema`). A retired fence (task fh4) is accepted
+live domain. The Facts accept `LedgerSchemaFenced` only with a fence and
+`LedgerSchema` only without one (`ValidLedgerSchema`). A retired fence (task fh4) is accepted
 without its archived STOPPED only if the Facts themselves verify the
 operator's signature over its exact row and this enrollment, with the
 operator public key the enrollment was signed with (`NewFacts` takes it;

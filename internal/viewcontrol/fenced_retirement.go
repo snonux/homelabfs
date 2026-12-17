@@ -84,9 +84,10 @@ import (
 // points.
 //
 // Schema. The tombstone is a Fenced row, so the ledger keeps
-// LedgerSchemaFenced (3) for good and ValidLedgerSchema is unchanged: it
-// never returns to schema 2, which a binary before 0a4 would open and
-// serve the session from. A 0a4 binary (schema 3, no retirement) refuses
+// LedgerSchemaFenced (5; 3 before the cut store of task c45) for good and
+// ValidLedgerSchema is unchanged: it never returns to the unfenced schema,
+// which a binary before 0a4 would open and serve the session from. A 0a4
+// binary (schema 3, no retirement) refuses
 // the retired ledger too, since its validFenced requires the archived
 // STOPPED this retirement dropped; and any binary that did accept it
 // would still find the session in Fenced and refuse it. No new schema
