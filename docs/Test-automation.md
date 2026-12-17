@@ -326,16 +326,22 @@ nfs11-budget; any new one too) sources `tools/lab/nfs-guard.sh` and:
 
 1. **Mounts in a private mount namespace.** After its preflight the script
    re-runs itself under `unshare --mount --propagation private` (as a normal
-   user through `sudo -n`, then back to the caller's uid and groups with
-   `setpriv`). The test mount exists only there: no file manager, indexer or
-   shell sees it, and it goes away with the run.
+   user through `sudo -n`, then back to the caller's uid and the user's
+   configured groups with `setpriv --init-groups`). The test mount exists
+   only there: no file manager, indexer or shell sees it, and it goes away
+   with the run. Only an allowlist of variables crosses (`HFS_*`, `PATH`,
+   `HOME`, locale, `TMPDIR`, Go build paths), through a mode-0600 file in
+   a private directory; no value is ever on a command line, where `ps` and
+   sudo's log would show it.
 2. **Puts the mount point under `/var/tmp` or `/run`.** The run directory
    comes from `HFS_NFS_RUN_BASE` (default `/var/tmp`); a base that resolves
-   anywhere else, such as `/home` or a `TMPDIR` under it, is refused.
-   `TMPDIR` is no longer used for the run directory.
+   anywhere else, such as `/home` or a `TMPDIR` under it, is refused. A
+   symlink is followed: it is accepted only if its target is under
+   `/var/tmp` or `/run`. `TMPDIR` is no longer used for the run directory.
 3. **Runs a no-progress watchdog.** Progress is a line the script prints or
-   a server reply (bytes received on the run's mounts in
-   `/proc/self/mountstats`). After `HFS_NFS_WATCHDOG` seconds without
+   a server reply: `bytes_recv` (not `bytes_sent`, which also grows for a
+   soft-mount RPC that timed out unanswered) of the per-op lines for the
+   run's mounts in `/proc/self/mountstats`. After `HFS_NFS_WATCHDOG` seconds without
    progress (default 120; nfs11-budget 300) it stops the run's own server,
    checked by PID and command line: SIGTERM with SIGCONT, after
    `HFS_NFS_WATCHDOG_GRACE` seconds (default 10) SIGQUIT, whose goroutine
