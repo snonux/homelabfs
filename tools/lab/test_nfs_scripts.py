@@ -23,6 +23,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +32,9 @@ SCRIPTS = [HERE / 'nfs1-gonogo.sh', HERE / 'nfs3-f1-diag.sh', HERE / 'nfs2-names
 # nfs5-daemon.sh (task 855) mounts over a private veth link in a network
 # namespace; it gets the static checks only.
 STATIC_ONLY = [HERE / 'nfs5-daemon.sh']
+# Every NFS lab script, present and future (task 665); nfs-guard.sh is the
+# library they share.
+ALL_SCRIPTS = sorted(p for p in HERE.glob('nfs*.sh') if p.name != 'nfs-guard.sh')
 
 
 def functions(text):
@@ -119,7 +123,9 @@ class WrongPlaceFails(unittest.TestCase):
             with open(path, 'w') as f:
                 f.write(body)
             os.chmod(path, 0o755)
-        cls.env = dict(os.environ, PATH=fake + ':' + os.environ['PATH'], HFS_NFS1_BIN=cls.bin, TMPDIR=cls.tmp)
+        cls.base = tempfile.mkdtemp(prefix='hfs-nfs-scripts-', dir='/var/tmp')
+        cls.env = dict(os.environ, PATH=fake + ':' + os.environ['PATH'], HFS_NFS1_BIN=cls.bin, TMPDIR=cls.tmp,
+                       HFS_NFS_RUN_BASE=cls.base)
 
     @classmethod
     def tearDownClass(cls):
@@ -128,6 +134,7 @@ class WrongPlaceFails(unittest.TestCase):
             if target.startswith(cls.tmp):
                 subprocess.run(['umount', target])
         shutil.rmtree(cls.tmp)
+        shutil.rmtree(cls.base, True)
 
     def run_script(self, script):
         cwd = tempfile.mkdtemp(dir=self.tmp)
@@ -177,6 +184,171 @@ class WrongPlaceFails(unittest.TestCase):
         self.assertIn('=== run 2 of 2', p.stdout)
         self.assertIn('REPEAT SUMMARY: 2 runs: F1 not reproduced 0, F1 reproduced 0, incomplete or data lost 2, cleanup failed 0', p.stdout)
         self.assertEqual(os.listdir(cwd), [])
+
+
+class GuardWiring(unittest.TestCase):
+    """Task 665: every NFS lab script mounts in a private mount namespace,
+    under /var/tmp or /run, with the no-progress watchdog."""
+
+    def test_all_scripts_are_listed(self):
+        names = {p.name for p in ALL_SCRIPTS}
+        self.assertTrue({'nfs1-gonogo.sh', 'nfs2-namespace.sh', 'nfs3-f1-diag.sh',
+                         'nfs4-authority.sh', 'nfs11-budget.sh'} <= names, names)
+
+    def test_bash_parses(self):
+        for script in ALL_SCRIPTS:
+            subprocess.run(['bash', '-n', str(script)], check=True)
+
+    def test_scripts_use_the_guard(self):
+        for script in ALL_SCRIPTS:
+            text = script.read_text()
+            with self.subTest(script=script.name):
+                self.assertIn('. "$REPO/tools/lab/nfs-guard.sh"', text)
+                lines = text.splitlines()
+                enter = [i for i, l in enumerate(lines) if l.startswith('nfs_guard_enter "$0" "$@"')]
+                self.assertEqual(len(enter), 1, 'one nfs_guard_enter at top level')
+                mounts = [i for i, l in enumerate(lines) if re.search(r'\bmount -t ', l)]
+                self.assertTrue(mounts)
+                # Functions may be defined earlier; every mount call site and
+                # the run directory come after the namespace is entered.
+                run = [i for i, l in enumerate(lines) if re.match(r'^RUN=\$\(nfs_guard_mktemp ', l)]
+                self.assertEqual(len(run), 1, 'RUN comes from nfs_guard_mktemp')
+                self.assertGreater(run[0], enter[0])
+                for i in mounts:
+                    if not lines[i].startswith(('\t', ' ')):
+                        self.assertGreater(i, enter[0], lines[i])
+                self.assertNotRegex(text, r'RUN=\$\(mktemp', 'run directory outside the guard')
+                self.assertRegex(text, r'nfs_guard_watchdog_start "\$RUN" "--dir \$RUN/" \d+')
+                self.assertIn('nfs_guard_server "$SERVER_PID"', text)
+                self.assertIn('nfs_guard_server ""', text)
+                self.assertIn('nfs_guard_watchdog_stop', dict(functions(text))['cleanup'] and
+                              '\n'.join(dict(functions(text))['cleanup']))
+                self.assertIn('nfs_guard_progress', '\n'.join(dict(functions(text))['say']))
+                self.assertNotRegex(text, r'/home/', 'no path under /home')
+
+    def test_server_starts_are_all_recorded(self):
+        for script in ALL_SCRIPTS:
+            lines = script.read_text().splitlines()
+            for i, l in enumerate(lines):
+                if l.strip().startswith('SERVER_PID=$!'):
+                    self.assertIn('nfs_guard_server "$SERVER_PID"', lines[i + 1], f'{script.name}:{i + 1}')
+
+
+# A server that stops answering: ignores SIGTERM, dumps and exits on SIGQUIT.
+STUB_SERVER = """#!/usr/bin/env python3
+import os, signal, sys, time
+if sys.argv[1:2] == ['init']:
+    os.makedirs(sys.argv[sys.argv.index('--dir') + 1], exist_ok=True)
+    sys.exit(0)
+if '--help' in sys.argv:
+    print('  -trace string')
+    sys.exit(0)
+def dump(*_):
+    sys.stderr.write('goroutine 1 [stub dump]\\n'); sys.stderr.flush(); sys.exit(2)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.signal(signal.SIGQUIT, dump)
+print('{"msg":"listen"}', flush=True)
+while True:
+    time.sleep(0.1)
+"""
+
+# mount double: records where and in which namespace it runs, then hangs
+# like a mount against a server that does not answer, until that server is
+# gone; then it fails as mount.nfs would.
+MOUNT_DOUBLE = """#!/bin/bash
+for a; do last=$a; done
+echo "$last $(readlink /proc/self/ns/mnt)" >>"$HFS_TEST_MOUNT_LOG"
+pid=$(cat "$(dirname "$last")/server.pid")
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+echo "mount.nfs: Connection refused" >&2
+exit 32
+"""
+
+
+@unittest.skipUnless(os.geteuid() == 0 and shutil.which('unshare') and shutil.which('findmnt'),
+                     'needs root (private namespace without sudo), unshare and findmnt')
+class HungServer(unittest.TestCase):
+    """Each script against a server that stops answering: the watchdog
+    stops the server (SIGTERM, then SIGQUIT), the blocked mount fails, and
+    the script ends with a normal failure instead of hanging."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix='hfs-nfs-hung-')
+        cls.base = tempfile.mkdtemp(prefix='hfs-nfs-hung-', dir='/var/tmp')
+        fake = os.path.join(cls.tmp, 'fakebin')
+        os.mkdir(fake)
+        for name, body in (('mount.nfs', '#!/bin/sh\nexit 0\n'), ('mount', MOUNT_DOUBLE)):
+            Path(fake, name).write_text(body)
+            os.chmod(os.path.join(fake, name), 0o755)
+        cls.bin = os.path.join(cls.tmp, 'stub-server')
+        Path(cls.bin).write_text(STUB_SERVER)
+        os.chmod(cls.bin, 0o755)
+        cls.env = dict(os.environ, PATH=fake + ':' + os.environ['PATH'], HFS_NFS_RUN_BASE=cls.base,
+                       HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='1', TMPDIR=cls.tmp)
+        for k in ('HFS_NFS1_BIN', 'HFS_NFS2_BIN', 'HFS_NFS4_BIN', 'HFS_NFS11_BIN', 'HFS_COST_BIN'):
+            cls.env[k] = cls.bin
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+        shutil.rmtree(cls.base, True)
+
+    def run_hung(self, script):
+        log = os.path.join(self.tmp, script.name + '.mounts')
+        env = dict(self.env, HFS_TEST_MOUNT_LOG=log)
+        cwd = tempfile.mkdtemp(dir=self.tmp)
+        start = time.monotonic()
+        p = subprocess.run(['bash', str(script)], cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+        took = time.monotonic() - start
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertLess(took, 25, out)  # under the 30 s mount timeout
+        self.assertIn('WATCHDOG no progress', p.stdout, out)
+        self.assertLess(p.stdout.index('SIGTERM to server PID'), p.stdout.index('SIGQUIT'), out)
+        self.assertNotIn('SIGKILL', p.stdout, out)
+        target, ns = Path(log).read_text().split()[:2]
+        self.assertTrue(target.startswith(self.base + '/'), target)
+        self.assertNotEqual(ns, os.readlink('/proc/self/ns/mnt'), 'mounted in the host namespace')
+        run = os.path.dirname(target)
+        dumps = ''.join(Path(f).read_text() for f in Path(run).glob('server*.err'))
+        self.assertIn('stub dump', dumps, 'the SIGQUIT dump is kept in the run directory')
+        self.assertIn('SIGQUIT', Path(run, 'watchdog.log').read_text())
+        self.assertEqual(os.listdir(cwd), [])
+        stray = subprocess.run(['pgrep', '-f', self.bin + ' serve'], capture_output=True, text=True).stdout
+        self.assertEqual(stray, '', 'the stub server is still running')
+        return p
+
+    def test_nfs1_gonogo(self):
+        p = self.run_hung(HERE / 'nfs1-gonogo.sh')
+        self.assertIn('FAIL mount', p.stdout)
+
+    def test_nfs2_namespace(self):
+        self.run_hung(HERE / 'nfs2-namespace.sh')
+
+    def test_nfs3_f1_diag(self):
+        self.run_hung(HERE / 'nfs3-f1-diag.sh')
+
+    def test_nfs4_authority(self):
+        self.run_hung(HERE / 'nfs4-authority.sh')
+
+    def test_nfs_cost(self):  # task 065
+        p = self.run_hung(HERE / 'nfs-cost.sh')
+        self.assertIn('FAIL mount', p.stdout)
+
+    def test_nfs11_budget(self):
+        self.run_hung(HERE / 'nfs11-budget.sh')
+
+    def test_run_base_under_home_is_refused(self):
+        home = tempfile.mkdtemp(prefix='hfs-nfs-home-', dir=os.path.expanduser('~'))
+        self.addCleanup(shutil.rmtree, home, True)
+        for script in ALL_SCRIPTS:
+            with self.subTest(script=script.name):
+                env = dict(self.env, HFS_NFS_RUN_BASE=home, HFS_TEST_MOUNT_LOG=os.devnull)
+                p = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn('not under /var/tmp or /run', p.stdout)
+                self.assertEqual(os.listdir(home), [])
 
 
 class RepeatRefusals(unittest.TestCase):
