@@ -1323,6 +1323,12 @@ hfs-retained9p-operator,hfs-runtime-prep,hfs-smoke-driver,homelabfs}`,
 cloud container (4 CPUs): **all pass** (slowest: `replication/simtest` 1501 s,
 `controlledruntime` 875 s).
 
+Race record of review round 1 (task 445 rule): commit
+`9a4f6155137d3d9397615fda781ea9e95b98f51a`, the same command and the same 29
+packages, 2026-12-17 05:06:10-05:33:15Z, wall 27 min 5 s, cloud container
+(4 CPUs): **all pass** (`replication/simtest` 1522 s, `controlledruntime`
+891 s, `normalnode` 4.3 s, `admin` 3.2 s).
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
