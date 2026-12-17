@@ -1339,6 +1339,14 @@ packages, 2026-12-17 05:06:10-05:33:15Z, wall 27 min 5 s, cloud container
 (4 CPUs): **all pass** (`replication/simtest` 1522 s, `controlledruntime`
 891 s, `normalnode` 4.3 s, `admin` 3.2 s).
 
+Race record of review round 2 (task 445 rule): commit
+`81b1d37766518540a69db730100e53752af4fd01`, the same command and the same 29
+packages, 2026-12-17 06:06:25-06:33:37Z, wall 27 min 12 s, cloud container
+(4 CPUs): **all pass** (`replication/simtest` 1559 s, `controlledruntime`
+942 s, `normalnode` 5.8 s, `admin` 3.2 s). Before it,
+`GOMEMLIMIT=3GiB go test -race -count=30 -run 'TestDelivery|TestAdminLag'
+./internal/normalnode/` passed 30/30 (also 30/30 with `GOMAXPROCS=1`).
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
