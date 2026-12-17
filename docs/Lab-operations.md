@@ -107,7 +107,7 @@ doas chmod 644 /var/tmp/hfs-lab-packages.tar
 
 The current archive contains `Hashed/*.pkg`; the runner discovers packages recursively. `pkg` must be upgraded in a separate invocation before the remaining packages, allowing the new process to migrate its local database. `pkg add` uses `ASSUME_ALWAYS_YES`, not `-y`. The cached bundle is a snapshot of the initial setup, not a permanent dependency update policy. A newly fetched bundle needs its versions/checksum recorded and validation again. Future distribution belongs in [pkgrepo](Packaging-and-rollout.md).
 
-## Approved 9p regression phase (*historical (9p)*)
+## Approved 9p regression phase
 
 *Historical (9p), frozen 2026-12-17.* Kept as record of how the 9p regression
 ran; do not start it. The NFS lab steps come from task `a55`.
@@ -398,7 +398,7 @@ implementation (*historical (9p)*: superseded on 2026-12-17 by the NFS guest
 gate G1-G10). These results do not validate distributed behavior or authorize
 production migration or NFS retirement.
 
-## Retained-9p zq3 runs: latest state (*historical (9p)*)
+## Retained-9p zq3 runs: latest state
 
 *Historical (9p), frozen 2026-12-17.* zq3 ended incomplete and superseded, not
 passed. Its best result is r40: T1-T4 and T6-T10, plus T11 in a weaker form; T5

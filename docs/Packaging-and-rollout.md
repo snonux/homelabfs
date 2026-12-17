@@ -11,12 +11,14 @@
 
 On the NFS path no custom kernel or kernel module is built or distributed: the
 guest keeps its stock Rocky kernel and stock `nfs-utils`. The artifact this
-project distributes is the FreeBSD HomelabFS daemon, which now contains the NFS
-front end. Kernel and 9p module packaging below is *historical (9p)*. Whether
+project distributes is the FreeBSD HomelabFS daemon, which is to contain the NFS
+front end (NFS1-NFS5). Kernel and 9p module packaging below is *historical (9p)*. Whether
 pkgrepo carries anything for Rocky on the NFS path, and how the stock kernel and
 `nfs-utils` versions are pinned, is open, see [NFS-guest-path.md](NFS-guest-path.md).
 
-## Agreed direction (*historical (9p)* for kernels and modules)
+## Agreed direction
+
+*Historical (9p)* for kernels and modules.
 
 Serve the required validated kernel or kernel-module RPMs through **pkgrepo.f3s.buetow.org**. Build once per supported target, test once as a release candidate, then install the same immutable artifacts on multiple nodes. Do not compile kernels or DKMS modules independently on every f3s workload node.
 
@@ -59,7 +61,7 @@ On 2026-10-28 all three production r-nodes ran `5.14.0-687.60.1.el9_8.x86_64` an
 1. Build or import one candidate artifact set on a designated builder, verify provenance, and retain it in staging.
 2. Prepare and obtain explicit approval for native HomelabFS integration in the disposable FreeBSD lab. Validate guest compatibility separately when those artifacts change: on the NFS path with the guest gate G1-G10 (task `b55`); historically guest-kernel/9p compatibility. Re-run relevant approved tests for kernel/library updates; an unchanged package name is not compatibility evidence.
 3. Publish immutable artifacts with generated DNF metadata and checksums through the existing package service. Promote only validated versions; retain a known-good rollback set. Verify client download and signature behavior before rollout.
-4. Under a separately approved canary installation plan, install the pinned validated version on one eligible guest, retain its old kernel, and select a controlled test boot. (On the NFS path there is no new guest kernel; this step installs the daemon on the host and configures the guest mount.) Confirm health and rollback before any additional approved canary targets. A fleet-wide production kernel rollout is not implied. Do not reboot enough nodes together to violate storage or Kubernetes quorum.
+4. Under a separately approved canary installation plan, install the pinned validated version on one eligible guest, retain its old kernel, and select a controlled test boot. (On the NFS path, which guest kernel this step installs or retains, and the rollback, are open, see [NFS-guest-path.md](NFS-guest-path.md) (NFS7).) Confirm health and rollback before any additional approved canary targets. A fleet-wide production kernel rollout is not implied. Do not reboot enough nodes together to violate storage or Kubernetes quorum.
 5. After deployment, prepare a separate approved [live smoke run](Live-smoke-tests.md) from the real Rocky VMs using dedicated synthetic canary volumes. Deployment completion does not trigger tests automatically.
 6. Run separately approved [isolated deployment exercises](Deployment-tests.md#deployment-and-physical-host-acceptance) for guest fencing, power lifecycle and restore. Report missing physical-host evidence separately. Revalidate bounded canary capacity for every run; no production workload migration is included.
 7. Automate this through the f3s configuration repository after the package and signing flow is ready. Avoid silently advancing the storage kernel through an untested general upgrade. Track upstream security fixes and rebuild/revalidate centrally when required.

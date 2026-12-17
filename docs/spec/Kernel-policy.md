@@ -230,8 +230,9 @@ Validation has separate evidence scopes:
    real single-node daemon through its NFS front end, the host-only network and
    the stock Rocky kernel. Locks are `nolock`: flock and POSIX locks stay inside
    one guest (G6); there are no locks between hosts.
-   *Historical (9p), frozen and superseded:* task `zq3` validated the exact real-daemon FreeBSD FUSE → bhyve/lib9p → Rocky
-   kernel → pod path before replication implementation. Include SELinux
+   *Historical (9p), frozen and superseded:* task `zq3` was to validate the exact real-daemon FreeBSD FUSE → bhyve/lib9p → Rocky
+   kernel → pod path before replication implementation (incomplete, superseded;
+   best run r40). Include SELinux
    enforcing, UID/GID, supplementary groups, non-root denial, pod security
    contexts and supported namespace mappings; do not disable SELinux or replace
    these checks with a root-only world-writable probe. Apply the
@@ -299,7 +300,8 @@ The approved plan must describe both rollback paths:
   independent console and recorded fallback entry. On failure, cleanly return
   to the retained boot/configuration without requiring a working canary mount.
   *Historical (9p):* a stock no-9p fallback keeps HomelabFS serving disabled.
-  On the NFS path the recovery boot is the retained previous stock kernel.
+  The recovery boot on the NFS path is open, see
+  [NFS-guest-path.md](../NFS-guest-path.md) (NFS7).
 - **Serving recovery:** restore an entire previously admitted kernel, modules,
   FreeBSD exporter (9p) or NFS front end, daemon and configuration combination. Check daemon protocol
   and journal/control format compatibility before downgrade. If compatibility

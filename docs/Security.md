@@ -93,7 +93,8 @@ From the [NFS plan](NFS-guest-path.md); nothing here is implemented or tested:
 
 - The guest mounts NFSv3 over TCP from the HomelabFS daemon on its own host,
   over a private host-only network with no physical uplink and no encryption.
-  The traffic never leaves the host. It is not the WireGuard replication path.
+  The traffic never leaves the host. (Inference, not plan text: it is
+  therefore not the WireGuard replication path.)
 - Credentials are AUTH_SYS: uid, gid and up to 16 groups from the guest. The
   guest kernel is trusted. More than 16 groups are not supported.
 - AUTH_SYS lets any admitted client claim any uid, so pods must not reach the
@@ -112,13 +113,19 @@ Open, see [NFS-guest-path.md](NFS-guest-path.md): the concrete addresses, port
 and filter rules (NFS7), and how the export is scoped per volume so the daemon's
 journals and backing paths are never reachable through it.
 
-The requirements of the next paragraph (permissions, per-volume scope, no
-private paths exposed) apply to the NFS export as they did to the 9p share.
+Delegated default (agent, task c55, 2026-12-17, under Paul's standing rule to
+take the safest default; not plan text): the requirements that applied to the
+9p share apply to the NFS export too. Unix permissions are enforced with the
+workload credentials through the whole path, with consistent numeric IDs. Each
+export is scoped to its assigned volume, and path traversal, symlink races or
+handle reuse must not escape the volume root. Backing datasets, journals and
+control files stay restricted to the storage service and are never exposed
+through the export.
 
 ### Historical (9p)
 
-*Historical (9p), frozen 2026-12-17*, except where the paragraph above says it
-still applies.
+*Historical (9p), frozen 2026-12-17*, except for the requirements the delegated
+default above carries over to the NFS export.
 
 Enforce Unix permissions using workload credentials through the full 9p/FUSE path, with consistent numeric IDs. Scope each publication to its assigned volume and prevent path traversal, symlink races, or handle reuse from escaping the volume root. Restrict backing datasets, journals, and control files to the storage service. The 9p share must not expose those private paths alongside published data.
 
@@ -161,8 +168,9 @@ ZFS keys must be available independently of HomelabFS and its workload volumes s
 
 Each SEC row splits into a part that local or simulated tests can prove and a
 part that only the real f3s topology can prove. "Existing" names tests on
-`main` that cover a part today; "Planned" names the pre-zq3 task that adds the
-missing local or sim part; "f3s only" is left for the post-zq3 security wiring
+`main` that cover a part today; "Planned" names the task that adds the
+missing local or sim part (written as pre-zq3 work; *historical*, zq3 is
+superseded); "f3s only" is left for the post-gate (b55) security wiring
 (EW4) and must not be claimed from local tests. EM23 (2026-12-13) added its
 rows' tests to the existing column; its "Planned" entries are now done.
 

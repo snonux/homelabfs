@@ -49,7 +49,7 @@ Open, see [NFS-guest-path.md](NFS-guest-path.md): the exact mount options and
 cache settings (NFS6), and the remount, workload-restart or VM-restart action
 after a daemon restart beyond what G8 shows.
 
-## Early compatibility gates (*historical (9p)*)
+## Early compatibility gates
 
 *Historical (9p), frozen 2026-12-17.* Kept as record; the NFS guest gate above
 replaces these gates.
