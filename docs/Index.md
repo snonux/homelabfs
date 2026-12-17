@@ -66,7 +66,10 @@
 - [docs/spec/Coordination.md](spec/Coordination.md) (M): etcd and memory backends for ownership allocation and admission.
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (L): Periodic preferred ownership and cooperative handoff.
-- [docs/spec/Transactions.md](spec/Transactions.md) (L): Cross-volume transactions.
+- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
+  - [01-placement-api-identity-ordering.md](spec/Transactions/01-placement-api-identity-ordering.md) (M): Placement, API, identity and ordering.
+  - [02-transitions-recovery-durability.md](spec/Transactions/02-transitions-recovery-durability.md) (M): Transitions, recovery, durability and failures.
+  - [03-sn20-schemas-sn23-phases.md](spec/Transactions/03-sn20-schemas-sn23-phases.md) (M): SN20 byte schemas and the SN23 phase machine.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.

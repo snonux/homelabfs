@@ -154,6 +154,26 @@ SPLITS = {
                         "checkpoint implementation (cut, authority, crash recovery, tests)."),
         ],
     },
+    "docs/spec/Transactions.md": {
+        "rev": BASE,
+        "dir": "docs/spec/Transactions",
+        "what": "the cross-volume transaction contract (unimplemented): placement, the "
+                "application API, identity, ordering, transitions, recovery, durability, and "
+                "the SN20 byte schemas and SN23 phase machine.",
+        "when": "before touching internal/transactions, internal/origintxn or "
+                "txconformance; load only the part you need.",
+        "parts": [
+            ("01-placement-api-identity-ordering.md", "Placement, API, identity and ordering",
+             27, 370, "for placement, the application interface, object identity and hard "
+                      "links, and ordering, records and protection."),
+            ("02-transitions-recovery-durability.md", "Transitions, recovery, durability and failures",
+             371, 625, "for state transitions and visibility, decision recovery and fencing, "
+                       "durability and snapshots, and failure cases."),
+            ("03-sn20-schemas-sn23-phases.md", "SN20 byte schemas and the SN23 phase machine",
+             626, 961, "for the byte schemas and phase rules (SN20) and the phase machine "
+                       "(SN23)."),
+        ],
+    },
 }
 
 

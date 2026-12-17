@@ -9,5 +9,4 @@
 2126 docs/spec/Replication-protocol.md
 2062 docs/spec/Simulation.md
 4379 docs/spec/Takeover.md
-961 docs/spec/Transactions.md
 2182 spec/tla/README.md
