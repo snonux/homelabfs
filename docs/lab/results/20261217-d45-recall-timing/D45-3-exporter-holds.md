@@ -32,17 +32,19 @@ From the code (`_timing_hold_begin`, `_timing_hold_end`,
 - **What 22,866 is:** the join's `exporter.gaps.long_hold` list. It
   counts the `n` values that are **missing between the copies the join
   read** (p9, t1-t4, diag), that is, records overwritten in the ring. It
-  is not the number of long holds. The copies span `n` 1,495 to 24,552:
-  **23,058 long holds between 10:03:26.7Z and 10:24:32.8Z (1,266 s)**, of
-  which 6 x 32 = 192 were still in a ring when read; 23,058 - 192 =
-  22,866.
+  is not the number of long holds. The copies span **`n` 1,495-24,552,
+  that is 23,058 long holds**, of which 6 x 32 = 192 were still in a ring
+  when read; 23,058 - 192 = 22,866. Up to 32 of them (`n` 1,495-1,526,
+  p9's ring) came before p9's read at 10:03:26.7Z; the count inside the
+  p9-diag window (to 10:24:32.8Z, 1,266 s) is about 23,026.
 - **Totals:** 24,948 long holds over the exporter's life (to 10:25:00Z).
-  The reading's lower bound holds: 23,058 x 20 ms = **at least 461 s** of
-  long holds in the p9-diag window. The f45 histograms give the full
+  The reading's lower bound holds: about 23,026 x 20 ms = **at least
+  460 s** of long holds in the p9-diag window. The f45 histograms give the full
   figure, and it is much larger: all timed holds in that window add up to
   **1,230 s in 1,266 s of wall time (97.2 %)**. Over the exporter's life
   it was 1,350.5 s in about 1,409 s (95.8 %). Holds of one mutex cannot
-  overlap, so **the mutex was held at least 95 % of the time.**
+  overlap, so **the mutex was held 94.6 % or more of the time in every
+  window between two reads** (table in section 2).
 - **Not recall delay:** these holds are the mutex's total busy time
   across all guest traffic and polling. They cannot be added to a
   recall's duration (section 3).
@@ -52,7 +54,9 @@ From the code (`_timing_hold_begin`, `_timing_hold_end`,
   above 0.25 s. That rule charges every refusal of the run, idle polling
   included, to the 100 rows, so it overstates the cost per phase. Its
   fsync branch was false: ledger fsyncs were 31.7 s, far from half of the
-  worker's 386 s of holds. Candidate 6 was confirmed by
+  worker's 386 s of holds (both cumulative since exporter start, from the
+  diag copy the join read; section 2's 339.4 s worker figure is the
+  p9 -> diag difference). Candidate 6 was confirmed by
   `order_hold_end_expired` = 5 > 0.
 
 ## 2. What runs under the mutex
@@ -80,7 +84,14 @@ Inside a timed hold:
   - `_native_write`: one FUSE `pwrite` per chunk into the daemon;
   - `_response`: two FUSE `pread` calls (header, then body);
   - every VIEW_WAIT repost (`_wait_step`) is a new `_forward`, so it pays
-    for one more protected snapshot, write and read pair.
+    for one more protected snapshot, write and read pair;
+  - between reposts, every worker pass (about every 4 ms when the mutex
+    is free) steps each waiting entry again: `_forward` returns at once
+    (already issued) and `_response` retries the native header `pread`
+    until the reply is ready, each attempt with a full `_native_begin`.
+    In p9 -> diag there were 50,635 native reads against 18,433 protected
+    snapshots (one per forwarded cell), about 2.7 reads per forward, so
+    these retried reads are a measurable part of ranks 1 and 2.
 - `_native_begin` before **every** native `pwrite` and `pread` chunk. It
   calls `_verify` again (everything above), then `begin_io_cb`, which runs
   `_verify_locked` once more and keeps the supervisor's mutex until
@@ -135,13 +146,13 @@ nothing times these calls.
 probe/next plus release. Recall time is the sum of the case's recalls'
 `end_us`.
 
-| Case | Case wall | Recalls | Recall time | Daemon SSH probe (c45 `prepare_us`) | Guest ACK round trip (`ack_rtt`) | ACK transport = round trip - probe | Order holds expired (1 s each) |
-|---|---|---|---|---|---|---|---|
-| T1 credentials | 338.1 s (208.7 + 129.4) | 6 (30 ACKs) | 46.3 s | 27.8 s | 44.7 s | **16.9 s** (0.56 s per ACK) | 1 |
-| T2 sync | 220.9 s (130.8 + 90.1) | 4 (25 ACKs, one ALL) | 31.9 s | 19.8 s | 32.3 s | **12.5 s** (0.50 s) | 0 |
-| T3 metadata | 238.8 s (157.8 + 81.0) | 4 (30 ACKs, two ALL) | 33.6 s | 20.6 s | 48.6 s | **28.0 s** (0.93 s) | 4 |
-| T4 namespace | 102.4 s (49.4 + 53.0) | 1 (5 ACKs) | 5.5 s | 4.2 s | 5.4 s | **1.3 s** (0.26 s) | 0 |
-| bootstrap (before T1) | n/a | 2 (10 ACKs) | 9.0 s | 6.6 s | 8.9 s | 2.3 s (0.23 s) | 0 |
+| Case | Case wall | Recalls | Recall time (sum of `end_us`) | Daemon SSH probe (c45 `prepare_us`, summed per ACK) | Guest ACK round trip (`ack_rtt`, summed per ACK) | ACK transport, summed per ACK = round trip - probe | Wall-time bound: min(transport, recall time - probe) | Order holds expired (1 s each) |
+|---|---|---|---|---|---|---|---|---|
+| T1 credentials | 338.1 s (208.7 + 129.4) | 6 (30 ACKs) | 46.3 s | 27.8 s | 44.7 s | 16.9 s (0.56 s per ACK) | **16.9 s** (5.0 % of case wall) | 1 |
+| T2 sync | 220.9 s (130.8 + 90.1) | 4 (25 ACKs, one ALL) | 31.9 s | 19.8 s | 32.3 s | 12.5 s (0.50 s) | **12.1 s** (about 5.5 %, see note) | 0 |
+| T3 metadata | 238.8 s (157.8 + 81.0) | 4 (30 ACKs, two ALL) | 33.7 s | 20.6 s | 48.6 s | 28.0 s (0.93 s) | **13.0 s** (about 5.5 %, see note) | 4 |
+| T4 namespace | 102.4 s (49.4 + 53.0) | 1 (5 ACKs) | 5.5 s | 4.2 s | 5.4 s | 1.3 s (0.26 s) | **1.3 s** (1.3 %) | 0 |
+| bootstrap (before T1) | n/a | 2 (10 ACKs) | 9.0 s | 6.6 s | 8.9 s | 2.3 s (0.23 s) | 2.3 s | 0 |
 
 How the columns are derived:
 
@@ -153,7 +164,15 @@ How the columns are derived:
   (30, 25, 30, 5).
 - Minus the daemon's `prepare_us` (almost all of it the SSH probe,
   which runs outside the exporter), the rest is the time the exporter
-  and the transport can account for.
+  and the transport can account for, **summed over ACKs**. ACKs of one
+  ALL recall run in parallel (T2 has one ALL recall, T3 two), so for T2
+  and T3 the summed column is not wall time: T3's summed ACK round trips
+  (48.6 s) exceed its recall time (33.7 s). The wall-time bound is
+  therefore min(summed transport, recall time - summed probe). For the
+  DOMAIN-only cases (T1, T4) it is exact as a bound; for T2 and T3 the
+  probe sum also overlaps, so their bound is approximate.
+- T4's figures from unrounded inputs: round trip 5.44 s, probe 4.15 s,
+  transport 1.29 s, probe share of recall time 75.2 %.
 - Daemon saves were 0.03-0.26 s per case, and the guest queue and stop
   waits were negligible: `stop_wait` max 7 us, all queue waits 1.35 s
   for the whole boot. Candidate 7 stays excluded.
@@ -166,12 +185,13 @@ How the columns are derived:
 What this means:
 
 - Recall time is 14 %, 14 %, 14 % and 5 % of the T1-T4 case wall time.
-  The exporter-attributable part of it, the ACK transport column, is an
-  upper bound: 16.9, 12.5, 28.0 and 1.3 s, that is 5.0 %, 5.7 %, 11.7 %
-  and 1.3 % of case wall time. Against the 0.23-0.26 s per ACK seen at
-  bootstrap and in T4, the excess under case load is about 10 s (T1),
-  7 s (T2) and 21 s (T3). T3's 21 s includes at least 4 s of expired
-  order holds.
+  The exporter-attributable wall time of it is at most 16.9, about 12.1,
+  about 13.0 and 1.3 s (the bound column), that is at most about 5 % of
+  T1-T3's and 1.3 % of T4's case wall time.
+- Per ACK, the transport time grows under case load: 0.23-0.26 s at
+  bootstrap and in T4, 0.50-0.56 s in T1 and T2, 0.93 s in T3. These are
+  per-ACK figures; T3's includes at least 4 s of expired order holds
+  over its 30 ACKs.
 - **The bigger share is outside recalls.** The rest of each case (about
   290 s of T1's 338 s) is the guest's own syscalls. Each one is a SEND
   and FETCH exchange through the same mutex. During T1 a granted SEND
@@ -185,7 +205,7 @@ What this means:
   sequence pays roughly N x 70 ms. The case admission times
   (7.3-18.5 s, with single gaps of 1.6-12.1 s) fit that, but do not prove
   it.
-- Mutex saturation alone does not set latency. The mutex was 95 % busy
+- Mutex saturation alone does not set latency. The mutex was about 95 % busy
   at bootstrap and in idle windows too, where the ACK transport was only
   0.23 s. What grows under case load is the number of guest threads
   competing for the lock. The saturation itself is the steady polling
@@ -196,14 +216,22 @@ What this means:
 | Rank | Cause | Evidence | Strength |
 |---|---|---|---|
 | 1 | **Untimed endpoint verification inside every hold**: `_verify` per exchange; `_verify` plus `begin_io_cb` again before every native chunk, each with `fstat`/`fstatfs` on 3 FUSE fds and a VERIFY round trip to the runtime | 71.7 % of all hold time is outside f45's timed parts; that rest is 12.0-13.7 ms per native op in every window, busy or idle; the code path runs under the mutex every time | **Medium**: the residual is measured and stable, the attribution comes from reading the code. One timer around `_verify` and `_native_begin` would settle it |
-| 2 | **Polling keeps the mutex saturated**: the wait worker reposts each VIEW_WAIT as a native VIEW_POLL every 67 ms, and FETCH polls for unready replies; each repost is a full `_forward` (protected snapshot with 2 fsyncs, FUSE write, 2 FUSE reads, verification) | Busy 94.6-97.5 % in every window, also with no case running; worker holds are 27.6 % of hold time and the worker held the mutex at 58 % of refusals; protected snapshots equal native writes 1:1 (19,772 through diag); repost lateness about 67 ms | **Strong** (counters and histograms) |
+| 2 | **Polling keeps the mutex saturated**: the wait worker reposts each VIEW_WAIT as a native VIEW_POLL every 67 ms, and FETCH polls for unready replies; each repost is a full `_forward` (protected snapshot with 2 fsyncs, FUSE write, 2 FUSE reads, verification), and between reposts each worker pass retries the response `pread` with a full `_native_begin` | Busy 94.6-97.5 % in every window, also with no case running; worker holds are 27.6 % of hold time and the worker held the mutex at 58 % of refusals; protected snapshots equal native writes 1:1 (19,772 through diag); repost lateness about 67 ms | **Strong** (counters and histograms) |
 | 3 | **Trylock refusal and guest sleep** instead of a queue: about 100 refusals/s, 3.8 per granted exchange in T1, 10-12 ms sleep each | Refusal counters; `mutex_refused_hold_age` mean 26-39 ms | **Strong** that it happens; its share of case time is **inferred**, since there is no per-syscall guest timing |
 | 4 | **Guest-order hold expiries** (candidate 6): 5 holds ran the full 1000 ms (1 in T1, 4 in T3); 251 holds, 50.2 s in total, mostly ended by the missing cell arriving | `order_hold_end_expired` 5; T3's ACK transport is the highest (0.93 s per ACK). Refusals let a later cell overtake an earlier one that is sleeping, so rank 3 probably feeds this; that link is not measured | **Strong** for occurrence; **at least 5 s** direct cost, the rest **weak** |
 | 5 | Native FUSE write and read themselves (the daemon's synchronous transport) | 6.7 % + 13.0 % of hold time; means 4.5 ms per write and 3.2 ms per read | **Strong** (measured), moderate size |
 | 6 | Snapshot protect and its fsyncs | Protect 6.4 % (fsyncs 2.4 %), encode 2.3 % of hold time | **Strong** that it is **minor**; not the lead the e45 trace expected |
-| outside the exporter | Daemon SSH phase probe per ACK | 60 % (T1), 62 % (T2), 61 % (T3), 75 % (T4) of recall time, 0.6-1.0 s per probe | **Strong** (c45) |
+| outside the exporter | Daemon SSH phase probe per ACK | 60 % (T1), 62 % (T2), 61 % (T3), 75.2 % (T4) of recall time, 0.6-1.0 s per probe | **Strong** (c45) |
 
 ## 5. What an exporter fix would look like (scope only, not implemented)
+
+**Decision (observer, 2026-12-17, under Paul's standing "assume the
+default" rule):** no exporter redesign now, because the 9p guest path is
+transitional. The ranked findings above stand as a known limit, and the
+"authenticate on every I/O" rule stays. Only cheaper VIEW_WAIT re-sends
+(item 3 below) are filed, as low-priority task **t45**; the daemon's SSH
+probe cost, the larger share of recall time, is task **r45**. Items 1, 2,
+4 and 5 are recorded scope, not filed.
 
 Measure first, then fix:
 
@@ -212,15 +240,21 @@ Measure first, then fix:
    trip and the `fstat`/`fstatfs` calls timed separately. Then rank 1 is
    measured instead of inferred. It needs a new exporter build and
    candidate.
-2. **Stop repeating the verification inside one hold (rank 1):** verify
-   once per exchange or per worker pass, and make `_native_begin` only
-   take the supervisor's I/O mutex instead of running `_verify` again.
-   Optionally give the private endpoint nodes an attribute validity time,
-   or compare fd identity without a FUSE round trip. This touches the
-   README's rule "authenticate the actual supervised exporter/FUSE tuple
-   on every I/O", so it needs its own spec decision and review. The
-   default if nobody decides: keep one full check per exchange and drop
-   only the duplicate checks inside it.
+2. **Drop the duplicate check per native I/O (rank 1), keeping the
+   rule:** the rule "authenticate the actual supervised exporter/FUSE
+   tuple on every I/O" is in `tools/integration/lib9p/README.md:96`
+   (also line 53, "on every native read/write", and
+   `docs/lab/Controlled-runtime-integration.md:161`). The default fix
+   keeps it: drop only the `_verify(h)` call in `_native_begin`. That
+   call repeats the 3 `fstat` calls and a full `verify_cb` /
+   `_verify_locked` right before `begin_io_cb` runs `_verify_locked`
+   itself on the same `_matches` fds. Dropping it keeps one authenticated
+   check per native I/O and removes 9 of the 15 hidden calls and 1 of the
+   2 round trips per op (the exchange-level `_verify` stays). Verifying
+   only once per exchange or per worker pass would break the rule and
+   needs a spec change and review first. Giving the private endpoint
+   nodes an attribute validity time (fewer FUSE round trips per check)
+   is a separate option with its own review.
 3. **Cut the polling cost (rank 2):** do not take a fresh protected
    snapshot for a VIEW_WAIT repost whose only change is the poll index,
    or protect it more cheaply; lengthen or adapt the 67 ms repost
