@@ -40,26 +40,26 @@ This sheet is **zq3-r40's reviewed sheet** (Fable round 1 GO AFTER B1/B2,
 round 2 GO-READY; zq3-r40 ran every block with it) with the smallest
 change for d45; the [README](README.md#what-changed-since-zq3-r40) lists
 every change ("What changed since zq3-r40"). The tools snapshot `$S` is
-the pin commit in `scratch/pin-commit` (`d1f6edde` at this writing:
-`main` after h45's harness change; provisional, see below).
+the pin commit in `scratch/pin-commit` (`ec0635bc`: `main` with j45
+merged, whose pins commit is `493f2414`, plus 7z4 and 8z4).
 
-**Pins pending j45 (the sheet is NOT runnable yet).** The candidate is
-task j45's build from `80288f37` (c45's LedgerSchema 4 and
-`controller.recall_timings`, f45's exporter and guest timing files, g45's
-per-op hashing cut, and 6z4's normalnode wiring, off by default). Until
-the orchestrator says j45 is pinned, every value that comes from it is a
-placeholder `PENDING-J45-<NAME>`: the manifest, the daemon, the exporter,
-the guest kernel, the window artifacts, the tools that j45's admission
-commit changes (`controller.py`, `rocky_kernel.py`, `argv.py`, so the pin
-commit too), the bundle (sessions, volume, runtime config, request
-template), the argv record, the kernel plan, the stage tarballs, the
-window pins and the filled bootstrap plan. No placeholder is a 64-hex
-digest, so every checker that compares one refuses it, and **Phase 0's
-first line (`pending-check`) refuses while any is left** in the sheet,
-`session.sh`, `pins.json`, the helpers and the plans. The
-[README](README.md#pins-pending-j45) names each placeholder and its
-generator; this fill is reviewed only after the values are filled and
-every check has run again.
+**Pins from j45 (j45 passed review and is merged).** The candidate is
+task j45's manifest `88f79061…`, built from `80288f37`
+(c45's LedgerSchema 4 and `controller.recall_timings`, f45's exporter and
+guest timing files, g45's per-op hashing cut, and 6z4's normalnode
+wiring, off by default), pinned at `493f2414` and merged on `main` as
+`ec0635bc` with no pin changed. Every value that comes from it is filled
+from its generator at the pin commit `ec0635bc`: the manifest, the daemon `6a367461…`, the exporter
+`05d73364…`, the guest kernel (build ID `eb36cc33…`), the window
+artifacts, the tools j45's admission changed (`controller.py`,
+`rocky_kernel.py`, `argv.py`), the bundle, the argv record, the kernel
+plan, the stage tarballs, the window pins and the filled bootstrap plan.
+The fill was first filled on j45's unmerged branch and re-pinned to
+`ec0635bc` after the merge, with every check run again. **Phase 0's first line (`pending-check`) still refuses while any
+`PENDING-J45-` placeholder is left** in the sheet, `session.sh`,
+`pins.json`, the helpers and the plans. The
+[README](README.md#pins-from-j45) lists each pin and its
+generator.
 
 **No per-run GO (Paul's standing approval of 2026-12-13, AGENTS.md: "you
 never ever need my GOs and approvals").** The run needs only this fill's
@@ -1859,10 +1859,10 @@ stay loaded on f3 until it reboots.
   scope of this run".
 - **What changed against zq3-r40:** the header's list "What d45 changes
   against zq3-r40" and the README's "What changed since zq3-r40" (the
-  same items, each with its sheet lines); every candidate value is a
-  `PENDING-J45-<NAME>` placeholder until j45 is pinned (the README's
-  "Pins pending j45"), and `bin/pending-check.py` refuses the sheet while
-  one is left.
+  same items, each with its sheet lines); every candidate value is
+  j45's (pinned at `493f2414`, merged on `main` as `ec0635bc`; the
+  README's "Pins from j45"), and `bin/pending-check.py` refuses the sheet
+  if a `PENDING-J45-` placeholder is left.
 - **r40's operator deviations the sheet caused:** OD-1 (the Phase 8 `L`
   line did not persist `L`): the line now appends it to `vars.env`
   itself. The capped nohup form (zq3-r40 review B2) is kept for any long
@@ -2799,13 +2799,13 @@ source /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/session.sh
 # ==== END Session-setup-workstation-bash block 1 ====
 ```
 
-`session.sh` (`4ee1fcba…`, [pins](pins.json) `fill_helpers`) defines, adapted
+`session.sh` (`fd2ddf73…`, [pins](pins.json) `fill_helpers`) defines, adapted
 from the zq3-r34 fill's (a summary, not runnable as written; bash only):
 
 ```text
 # ==== BEGIN Session-setup-workstation-bash block 2 (text: not a command, never run) ====
 D=/home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill   # private 0700 fill dir
-S=$D/snapshot                                # git archive of the pin commit in scratch/pin-commit (d1f6edde until j45's admission commit is merged; docs internal tools)
+S=$D/snapshot                                # git archive of the pin commit in scratch/pin-commit (ec0635bc, main with j45 merged; docs internal tools)
 R=/var/tmp/hfs-validation-xz3/zq3-d45-1        # f3 staging prefix (parent exists, holds zq3-r1 to zq3-r31 and zq3-r33 to zq3-r40)
 G=/var/tmp/hfs-zq3-zq3-d45-1                   # Rocky run directory (m0, m1)
 E=$D/evidence; umask 077; mkdir -p "$E"   # a fresh run ID, so a fresh directory (zq3-r34's evidence directory stays in its own fill, untouched)
@@ -2816,10 +2816,10 @@ f3()    { /usr/bin/ssh $O $F3KH -- paul@10.20.0.133 "$@"; }
 rocky() { /usr/bin/ssh $O $RKKH -oProxyCommand="/usr/bin/ssh $O $F3KH -W 10.20.0.123:22 -- paul@10.20.0.133" -- root@10.20.0.123 "$@"; }
 okpin() { …observer_key.py b941600d… check… }   # before every stdin invocation of observer_key.py (new pin: by4 changed observer_key.py; its forced command pins installed.py a9854c20)
 rockyt(){ …rocky with a local `timeout 270` around the real ssh, </dev/null; exit 124 = bound expired (read it with `; echo rc=${PIPESTATUS[0]}`)… }
-hpin()  { …sha256sum -c of bin/sign_watch.py (ad561d9c…), the signer bin/hfs-retained9p-operator (9d1efd42…, rebuilt by this fill at 80288f37, j45's source, with go1.27.4) and the twenty-six `sh/*` helpers (zq3-r40's twenty-five and d45's `d45-timing.py`; `p4-observer.py` pins the daemon PENDING-J45-DAEMON, j45's, never on the lab before; `guard-budget.py` is h45's committed tool, `d08f4a7c…`, with the `diag` step)… }
+hpin()  { …sha256sum -c of bin/sign_watch.py (ad561d9c…), the signer bin/hfs-retained9p-operator (9d1efd42…, rebuilt by this fill at 80288f37, j45's source, with go1.27.4) and the twenty-six `sh/*` helpers (zq3-r40's twenty-five and d45's `d45-timing.py`; `p4-observer.py` pins the daemon 6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c, j45's, never on the lab before; `guard-budget.py` is h45's committed tool, `d08f4a7c…`, with the `diag` step)… }
 rockywait() { …Phase 12/U3: `rocky true` every 10 s until it answers, at most TRIES (default 36) tries; run it in bash that sourced session.sh (the bash-only wrapper is fine), never in a bare bash -c that did not source it… }
 K='/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-d45-1-kernel-stage/rocky_kernel.py'
-KP='--plan /root/hfs-zq3-zq3-d45-1-kernel-stage/rocky-kernel-plan.json --plan-sha256 PENDING-J45-KERNEL-PLAN --state /root/hfs-zq3-zq3-d45-1-kernel-state'
+KP='--plan /root/hfs-zq3-zq3-d45-1-kernel-stage/rocky-kernel-plan.json --plan-sha256 b1e2b0e0d6d6eae5ae1e469a9836526f0d37cdf45bf3209062d945af5d59b81f --state /root/hfs-zq3-zq3-d45-1-kernel-state'
 NG="doas -n /usr/local/bin/python3.12 -B /var/tmp/hfs-20261217-zq3d45-fdq/native-test-guard.py --root /var/tmp/hfs-20261217-zq3d45-fdq --local-reserved-bytes 4294967296 --profile host --rocky-pid 60974 --rocky-birth 'Wed Dec 16 20:03:06 2026' --rocky-config-sha256 c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581 --max-seconds 60"
 gbudget() { …Phases 9-10: sh/guard-budget.py over $D/bootstrap-run/journal.jsonl; `gbudget` prints the remaining guard seconds, `gbudget STEP` one JSON line with "decision" GO|STOP (exit 1 on STOP)… }
 sha()   { …SHA256 of one local file… }
@@ -2895,13 +2895,12 @@ fuse or fdesc mount and `/dev/fd` on devfs. The window plan filler
 `modules_forbidden: [fdescfs.ko, fusefs.ko]`). So Phase 1a unloads both,
 as every run but zq3-r8 and zq3-r30 did.
 
-**The window-pin check waits for j45** (README, "Pins pending j45":
-`scratch/window-pins.sh`). Once j45's window artifacts are pinned, the
-fill checks this locally as the zq3-r40 fill did (its list, in its
-sheet): zq3-r8's real Phase 4 facts (modules absent, paths renamed to
+**The window-pin check** (README, "Pins from j45":
+`scratch/window-pins.sh`, run at the j45 refill). The fill checks this
+locally as the zq3-r40 fill did (its list, in its sheet): zq3-r8's real Phase 4 facts (modules absent, paths renamed to
 zq3-d45-1, the three artifact hashes j45's: the daemon
-`PENDING-J45-DAEMON…`, the helper `PENDING-J45-FDESCFS-NAMESPACE…` and
-the test binary `PENDING-J45-CONTROLLEDRUNTIME-TEST…`) must **fill**;
+`6a367461…`, the helper `504de12e…` and
+the test binary `2fed210b…`) must **fill**;
 the same facts with zq3-r39's and zq3-r40's artifact hashes (the r39
 rebuild: `597d6ad7…`, `3dd8f2cf…`, `a6d29576…`) and with each older
 run's (zq3-r40's list) must **refuse** (`pinned artifact differs or
@@ -2934,8 +2933,8 @@ wait, a cut T7 line, the "(a) not met" branch, z35's T7 exit codes,
 145's `T7alone`, D1, D3 to D6 and the T6 tool limit, R1's `PM`
 prediction, R6). These do:
 
-- **The daemon `PENDING-J45-DAEMON…` (r39 review item 7, for j45's
-  daemon):** Phase 4 step 1a must show sha256 `PENDING-J45-DAEMON…`; a
+- **The daemon `6a367461…` (r39 review item 7, for j45's
+  daemon):** Phase 4 step 1a must show sha256 `6a367461…`; a
   failure is a finding against it, never a swap to another daemon. **It
   has never run on the lab** (j45's first run), so a failure is a
   product finding against j45 (LedgerSchema 4, c45, f45, g45 or 6z4's
@@ -2988,26 +2987,26 @@ prediction, R6). These do:
 
 ## Phase 0: local preparation (B, done; rerun about 5 min)
 
-Done on 2026-12-17 by the fill (the zq3-r35 to zq3-r40 fills' method;
-the README lists what waits for j45):
+Done on 2026-12-17 by the fill (the zq3-r35 to zq3-r40 fills' method),
+refilled from j45's pins and re-pinned to `ec0635bc` (the README's
+"Pins from j45"):
 - `hfs-runtime-prep` (`57331e37…`) and the signer (`9d1efd42…`):
   **rebuilt by this fill at `80288f37`** (j45's source) with go1.27.4,
   two builds equal, `vcs.revision` `80288f37`, `modified` false;
-  `git diff 80288f37 d1f6edde` is empty over `*.go`, `go.mod` and
-  `go.sum`;
+  the pin commit `ec0635bc` adds 7z4's and 8z4's Go (`internal/admin`, `internal/normalnode`, `internal/recovery`; off by default, not in the candidate), which both tools
+  link, so they stay this fill's builds at `80288f37`, the candidate daemon's own source (decision at the re-pin);
 - the bundle (the committed spec, renamed to zq3-d45-1, whose exporter
-  pin is j45's exporter `PENDING-J45-EXPORTER…`; `ControlTickets` 24;
+  pin is j45's exporter `05d73364…`; `ControlTickets` 24;
   **`LiveFamilies` 92: live family mode, tx4**; **new sessions and a new
-  volume ID**, lv4): waits for j45;
+  volume ID**, lv4);
 - the argv record (from the 2026-12-17 06:40Z launch facts, new UEFI vars
-  `e37f886c…` after zq3-r40's Phase 12, exporter `PENDING-J45-EXPORTER…`):
-  waits for j45;
-- the kernel plan (j45's manifest `PENDING-J45-MANIFEST…`: kernel
-  `PENDING-J45-KERNEL-BUILD-ID…`, bzImage `PENDING-J45-BZIMAGE…`, f45's
+  `e37f886c…` after zq3-r40's Phase 12, exporter `05d73364…`);
+- the kernel plan (j45's manifest `88f79061…`: kernel
+  `eb36cc33…`, bzImage `cccb06d5…`, f45's
   guest timing file on top of the r38 kernel's patches and config; stock
   default `741.35.1.el9_9`; filled by `rocky_kernel.py` at the pin
   commit from the reflink copy of j45's package; the r39 and older
-  manifests must refuse): waits for j45;
+  manifests must refuse);
 - the templates, derived from zq3-r40's (T5 still deferred, r9 reason;
   be4 request `seconds` 240, plan `seconds` 255; **the batch template's
   new `diagnostic` key**, name `mapped-dirty-16` with its reason, h45;
@@ -3016,19 +3015,18 @@ the README lists what waits for j45):
   h45's `guest.py` `2255a2e4…`; the T6/T8 lock-probe and pod templates
   carried renamed for Phase 0's `requests` line only, their runtime pins
   equal zq3-r40's: dnf #82 replaced no pod runtime file) and the filled
-  bootstrap plan (F1): the batch and bootstrap templates hold the
-  manifest, daemon, kernel and bundle placeholders until j45 is pinned;
+  bootstrap plan (F1): the batch and bootstrap templates hold j45's
+  manifest, daemon, kernel plan and bundle values;
 - the staging trees and tarballs (j45's daemon, exporter, window
   artifacts and guest kernel; by4's `installed.py` `a9854c20…`,
   `rocky_kernel.py`, the kernel plan, argv record, volume-init and
   runtime config, the pod and lock-probe sources as zq3-r40 staged them,
-  025's `host_snapshot.py`): wait for j45;
+  025's `host_snapshot.py`);
 - the signing watcher `bin/sign_watch.py`, which refuses `sign-enroll`
   unless the proposal's `Bounds` end with `"LiveFamilies": 92` (tx4: the
   run stops rather than run legacy);
 - the window pins (the committed pins at the pin commit with j45's
-  window artifacts, renamed; the r39 and older artifacts refuse): wait
-  for j45;
+  window artifacts, renamed; the r39 and older artifacts refuse);
 - `sh/guard-budget.py`, a byte copy of h45's `tools/lab/guard-budget.py`
   `d08f4a7c…` (the `diag` step, 425 s);
 - `bin/pending-check.py` (the placeholder check, Phase 0's first line),
@@ -3053,26 +3051,26 @@ The header lists what a difference means:
 # ==== BEGIN Phase-0 block 1 (run each line on its own) ====
 python3 -I -B $D/bin/pending-check.py $D; echo rc=$?   # d45: rc=0 and "pending-check: none" required; rc=3 lists each PENDING-J45-<NAME> left: j45 is not filled in, the fill is not runnable, stop (no later line can pass anyway)
 cd $S/tools/lab/directlaunch && python3 -I -B argv.py verify --record $D/argv/bhyve-argv.json \
-  --record-sha256 PENDING-J45-ARGV-RECORD --runtime-config $D/bundle/runtime-config.json; echo rc=$?   # D-1: rc=0 required
+  --record-sha256 31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f --runtime-config $D/bundle/runtime-config.json; echo rc=$?   # D-1: rc=0 required
 $D/bin/hfs-runtime-prep check-argv --bundle $D/bundle --record $D/argv/bhyve-argv.json \
-  --record-sha256 PENDING-J45-ARGV-RECORD
+  --record-sha256 31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f
 python3 -I -B $S/tools/lab/retained9p/bootstrap.py check --plan $D/bootstrap/bootstrap-plan.json \
-  --plan-sha256 PENDING-J45-BOOTSTRAP-PLAN
+  --plan-sha256 10b063d3fafc078bd06b93ca81d7b9cdb23745d132212c7bf7dc4b4f26f18522
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.SYNTHETIC-shapecheck.json   # cases_planned: the four, deferred: mapped-pressure
 sha256sum /usr/bin/ssh                                   # d4c70b09… (Fedora 45; the batch template and the bootstrap plan pin it)
 hpin && okpin && sha256sum -c <<'EOF'
-PENDING-J45-F3-STAGE-TAR  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/stage/f3-stage.tar
-PENDING-J45-ROCKY-STAGE-TAR  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/stage/rocky-stage.tar
-PENDING-J45-KERNEL-PLAN  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/kernel/rocky-kernel-plan.json
-a91a2dea718bf3a4252a95e9df2180364a3cef11ca2074e3dda5a2e1c834242c  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/controller/batch-plan.TEMPLATE.json
-PENDING-J45-WINDOW-PINS  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/fdescfs-pins/pins.json
-4ee1fcbac9b4e2d2bdc33446060282f065d3fb9fced82c4567acc490a813963e  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/session.sh
+12bf22fbb1cba11c540b872273e544f824755f7ab39c1a79c90374d74c835003  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/stage/f3-stage.tar
+2be02f30f3909ceef2528769b14831a24e35d704096c6206eb111f67adbabacf  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/stage/rocky-stage.tar
+b1e2b0e0d6d6eae5ae1e469a9836526f0d37cdf45bf3209062d945af5d59b81f  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/kernel/rocky-kernel-plan.json
+23d4d05aed3cee8f3504b7e96cb06aeaa204ebd8d82858df79e990cead4c5a80  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/controller/batch-plan.TEMPLATE.json
+2c7082140fc8c91540edd829bc010773ade80d602e8495bddc6fcfae04c58046  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/fdescfs-pins/pins.json
+fd2ddf7357d37bf1b986ce5805ca35d1797e27c2cac0c02242f4e7a7d19c0968  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/session.sh
 4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/facts/f3-p4-python-libs-20261217T064042Z.sha256
 eba8b9d8cf15643fa68a39f279013edd963778eb79b8689bccf03dbd58150f88  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/guest-tick-rate.sh
 3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/fill-helper-pins.py
 bdf7f0c132a420423829eec16ad0d28b985a5e19ee041b34827292ee4e8d24ac  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/rocky-iormesh-check.sh
 a19bd9ec35edeb5ad8787ce3b2394c1d3770bb030b99bcddc8a1e0be4738325b  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/fdescfs-window.py
-PENDING-J45-CONTROLLER-PY  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/retained9p/controller.py
+2537b3d65a2f907cdb01a88ec76e28571d03c14c3225170a709697f20c849923  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/retained9p/controller.py
 3c59df08d2f0a359917a30e81a6da31bf04992b826f3e94bfd36e9da3e2240cb  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/p10-dryrun.py
 896c6f94e770fef24313b7380179773562b17164b9e020cbcf33464924dab12d  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/retained9p/correlate.py
 c9144edea14c51e2bf3b6276f948f6b2f35428cb86cc23706d197d757aff34b9  /home/paul/tmp/claude/hfs-xz3-20261217-d45/d45-fill/snapshot/tools/lab/retained9p/rehearsal.py
@@ -3175,11 +3173,10 @@ hpin && rocky 'bash -s' < $S/tools/lab/rocky-iormesh-check.sh | tee $D/p0-iormes
   namespaces. The check line is all this sheet does there.
 
 The tools snapshot `$S` is the pin commit in `scratch/pin-commit`:
-`d1f6edde` at this writing (`main` after h45's harness change and 7z4),
-**provisional:** j45's admission commit (its `controller.py` `FD_ATTR`
-entry and superseded list, `rocky_kernel.py`'s and `argv.py`'s pins)
-moves it, and the fill is then re-pinned to that merge (README, "Pins
-pending j45"). Since zq3-r40's pin `8eca67b0` these tools moved:
+`ec0635bc` (`main` with j45 merged: j45's pins commit `493f2414` moved
+`controller.py`'s `FD_ATTR` entry and superseded list and
+`rocky_kernel.py`'s and `argv.py`'s pins; also 7z4 and 8z4, Go only;
+README, "Pins from j45"). Since zq3-r40's pin `8eca67b0` these tools moved:
 `retained9p/controller.py` (h45: the `diagnostic` plan key and
 `diagnose`; j45 again), `retained9p/guest.py` (h45: the diagnostic
 request kind; `2255a2e4…`, the batch template's `probe_sha256`),
@@ -3238,9 +3235,9 @@ answers that stand (not reopened by this fill):**
   the bound, and Phase 8 checks the proposal and the signed enrollment,
   so the run stops rather than run legacy;
 - **(d)** zq3-r34's "the r32 candidate reused as built" **does not
-  apply**: zq3-d45-1 runs j45's new candidate `PENDING-J45-MANIFEST…`
-  (daemon `PENDING-J45-DAEMON…`, kernel `PENDING-J45-KERNEL-BUILD-ID…`,
-  exporter `PENDING-J45-EXPORTER…`), its first lab run, which this fill
+  apply**: zq3-d45-1 runs j45's new candidate `88f79061…`
+  (daemon `6a367461…`, kernel `eb36cc33…`,
+  exporter `05d73364…`), its first lab run, which this fill
   pins once j45 is done;
 - **(e)** a fresh reviewer reviews this fill (no resume is taken: the run
   starts at T1, and a diagnostic run is never resume credit, h45);
@@ -3400,7 +3397,7 @@ f3 sh -s < $D/sh/p1-f3.sh > $E/p1-f3.txt
 f3 'doas -n vm list; swapinfo -k' > $E/p1-vms-swap.txt; echo rc=$?   # review round 1: p1ok needs the next pass
 pgrant p1-vms vms $E/p1-vms-swap.txt $RPID   # rocky Running (60974), every other VM Stopped, at least one swap device, each Used 0; no pass: STOP before Phase 1a
 # 025 rehearsal, dispatch leg (Run-sheet passes, verbatim with this fill's pins; here before memgate so that p1ok's 900 s memory-pass age still holds at Phase 1a; Rocky running stock, the hfs-test guests stopped; tool timeout >= 900 s, 045; a shorter tool: the nohup form in the rules)
-python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 a91a2dea718bf3a4252a95e9df2180364a3cef11ca2074e3dda5a2e1c834242c --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 8.5 min (480 s hold; 045); tool timeout >= 900 s (worst case: guest leg 255 s + hold 480 + 15 s = 750 s); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py dispatch --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 23d4d05aed3cee8f3504b7e96cb06aeaa204ebd8d82858df79e990cead4c5a80 --output $E/p1-rehearsal > $E/p1-rehearsal.json; echo rc=$?   # about 8.5 min (480 s hold; 045); tool timeout >= 900 s (worst case: guest leg 255 s + hold 480 + 15 s = 750 s); rc=0 and "verdict": "pass" required; rc 1 (fail) or 2 (refuse): stop, no window; read failed_checks and transport.json, never stdout.log
 pgrant p1-rehearsal fields $E/p1-rehearsal.json verdict='"pass"' window_blocked=false   # r35 review R8: a second Phase 1 attempt runs this leg and grant with p1-rehearsal-2 in place of p1-rehearsal in all three names (--output, its .json, the grant's file), never the first names again
 memgate p1 8   # the native guard's memory floors, at most 8 readings 30 s apart (520 s at most, tool timeout >= 600 s; never under a shorter outer timeout: a tool with a shorter limit uses the nohup form in the rules, zq3-r39 D-1); mem-ok required; mem-short or anything else: STOP, before Phase 1a
 rocky 'date -u; timedatectl; cat /proc/sys/kernel/random/boot_id; uname -r; grubby --default-kernel; grub2-editenv - list; getenforce; sha256sum /root/.ssh/authorized_keys /usr/bin/python3.9; df -B1 /boot /; ls /boot | grep -c hfs-xz3; ls -d /etc/homelabfs /root/hfs-zq3-zq3-d45-1-* /var/tmp/hfs-zq3-zq3-d45-1 2>&1; ls -l /.autorelabel 2>&1; grep -E "^SELINUX(TYPE)?=" /etc/selinux/config' > $E/p1-rocky.txt
@@ -3637,21 +3634,21 @@ f3 doas -n stat -f "'%Sp %Su %Sg %N'" /var/tmp/hfs-validation-xz3 $R $R/bin $R/r
 ```
 
 Expect empty diffs and every directory `drwx------ root wheel`. Stages the
-daemon `PENDING-J45-DAEMON…` (j45's build from `80288f37`: c45's
+daemon `6a367461…` (j45's build from `80288f37`: c45's
 LedgerSchema 4 and `controller.recall_timings`, f45's exporter timing
 side, g45's hashing cut and 6z4's normalnode wiring, off by default;
 **never run on the lab; Phase 4 step 1a qualifies it first**), the
-native exporter bhyve `PENDING-J45-EXPORTER…` (j45's: f45's
+native exporter bhyve `05d73364…` (j45's: f45's
 `forwarder/timing` on top of zq3-r40's r29 exporter, built on f3 and
 native-verified for j45; its first lab run),
-`controlledruntime.test` (`PENDING-J45-CONTROLLEDRUNTIME-TEST…`) and
-`fdescfs-namespace` (`PENDING-J45-FDESCFS-NAMESPACE…`, j45's window
+`controlledruntime.test` (`2fed210b…`) and
+`fdescfs-namespace` (`504de12e…`, j45's window
 artifacts), the G3 `homelabfs` helper (`0500`), the controllers (the window
 controller `fdescfs-window.py` is 3y4/4y4's `a19bd9ec…`) and
-`host.py`/`argv.py` (`PENDING-J45-ARGV-PY…`, exporter pin `PENDING-J45-EXPORTER…`)/`host_snapshot.py`/
+`host.py`/`argv.py` (`7c6b5638…`, exporter pin `05d73364…`)/`host_snapshot.py`/
 `runtime-volume-init.py` and `runtime-guard.py` (`fece96b3…`, unchanged)
 (`0400`), the argv record, the volume-init plan, the private runtime config
-(holds host receipt keys; its `Exporter.SHA256` is `PENDING-J45-EXPORTER…`, and Phase
+(holds host receipt keys; its `Exporter.SHA256` is `05d73364…`, and Phase
 8's `host-preflight` re-hashes this staged copy against the bootstrap
 plan's `prep.config_sha256`, ol4) and the Rocky pin file; the native guard
 (`ab646cf9…`, au4: its 3.5 GiB sanity floor counts reclaimable ZFS ARC) and `runner_process.py` go to
@@ -3696,7 +3693,7 @@ between them):
 
 ```bash
 # ==== BEGIN Phase-3 block 2 (025 rehearsal, T8-form lock probe; run each line on its own) ====
-python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-request --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 a91a2dea718bf3a4252a95e9df2180364a3cef11ca2074e3dda5a2e1c834242c --output $E/rh-lock-m1.json > $E/rh-lock-request.json; echo rc=$?   # rc=0
+python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-request --template $D/controller/batch-plan.TEMPLATE.json --template-sha256 23d4d05aed3cee8f3504b7e96cb06aeaa204ebd8d82858df79e990cead4c5a80 --output $E/rh-lock-m1.json > $E/rh-lock-request.json; echo rc=$?   # rc=0
 if n="$E/rh-t8-lock" && mkdir "$n.claim" && (set -C; for x in json status verdict check; do if [ -e "$n.$x" ] || ! : > "$n.$x"; then exit 1; fi; done); then st=0; rocky "/usr/bin/python3.9 -I -B /root/hfs-zq3-zq3-d45-1-tools/guest-lock-probe.py" < "$E/rh-lock-m1.json" >| "$n.json" || st=$?; if echo "$st" >| "$n.status" && { rc=0; python3 -I -B "$S/tools/lab/check-lock-report.py" "$n.json" "$n.status" >| "$n.verdict" || rc=$?; echo "rc=$rc" >| "$n.check"; } && [ -f "$n.verdict" ] && [ ! -L "$n.verdict" ] && v=$(head -c 16384 "$n.verdict") && case $rc in 0) [[ $v == "{"*"\"verdict\": \"pass\"}" ]];; 10) [[ $v == "{"*"\"verdict\": \"fail\"}" ]];; *) true;; esac; then printf "%s\nrc=%s\n" "$v" "$rc"; else echo "rehearsal lock probe UNCERTAIN: its results were not saved or do not agree; never run it again"; fi; else echo "rehearsal lock probe NOT STARTED, no verdict: could not claim its files; never run it again"; fi   # T8's own line, own prefix; about 1 s; expected rc=10 (the probe refuses: no 9p mount on stock Rocky); tool timeout >= 300 s
 python3 -I -B $S/tools/lab/retained9p/rehearsal.py lock-check --prefix $E/rh-t8-lock > $E/rh-lock-check.json; echo rc=$?   # rc=0 and "verdict": "pass": rc 10, exactly T8's refusal, all ten checks not run, no crash
 pgrant p3-rehearsal-lock fields $E/rh-lock-check.json verdict='"pass"' window_blocked=false
@@ -3732,11 +3729,11 @@ tarball is built as zq3-r40's); nothing in this sheet runs them.
 
 (Rocky's shell is bash, so `VAR=value` prefixes are fine there.) Expect:
 install reports one new BLS entry (`<BLS_ENTRY_ID>`) for **j45's guest
-kernel, its first install** (bzImage `PENDING-J45-BZIMAGE…`, build ID
-`PENDING-J45-KERNEL-BUILD-ID…`, release `PENDING-J45-KERNEL-RELEASE`:
+kernel, its first install** (bzImage `cccb06d5…`, build ID
+`eb36cc33…`, release `6.1.190-hfs-xz3`:
 f45's `recall_timing_v1` patch on top of the r38 kernel's patches and
 config, SELinux still in `CONFIG_LSM`; `rocky_kernel.py`
-`PENDING-J45-ROCKY-KERNEL…` checks every file against the plan; the BLS
+`66885026…` checks every file against the plan; the BLS
 entry is `b26c0ac534534d7fb81b3e0698558bc3-<release>`), default still the
 plan's stock kernel `5.14.0-741.35.1.el9_9.x86_64` (N1), `saved_entry`
 unchanged, `next_entry` empty (`install` never uses `--make-default`: the
@@ -3808,8 +3805,8 @@ failure path, U2 and Phase 12 block 3 included), and `Wed Dec 16 20:03:06 2026` 
 `/dev/vmm` = `rocky` and neither module in `kldstat`.
 
 Split the facts and fill the window plan on the workstation (B) with j45's
-window pins (`PENDING-J45-WINDOW-PINS…`: the committed pins at the pin commit, with `zq3-r1` →
-`zq3-d45-1`; daemon `PENDING-J45-DAEMON…`, helper `PENDING-J45-FDESCFS-NAMESPACE…`, test `PENDING-J45-CONTROLLEDRUNTIME-TEST…`), then
+window pins (`2c708214…`: the committed pins at the pin commit, with `zq3-r1` →
+`zq3-d45-1`; daemon `6a367461…`, helper `504de12e…`, test `2fed210b…`), then
 review the printed SHA256. A refusal here (for example `fdescfs module
 present`) means a module was loaded after Phase 1a: stop, nothing on f3 has
 changed since except the Phase 1a unload.
@@ -3831,7 +3828,7 @@ pgrant p4-plan lines $E/p4-plan.sha256r "$WP $R/records/fdescfs-plan.json"
 ```
 
 F1 (bootstrap `observer.ssh_sha256`) was filled from the 06:40Z
-fact (`6a9e5573…`, as at the zq3-r35 fill; `fill_plan.py bootstrap`, plan `PENDING-J45-BOOTSTRAP-PLAN…`, `bootstrap.py check`
+fact (`6a9e5573…`, as at the zq3-r35 fill; `fill_plan.py bootstrap`, plan `10b063d3…`, `bootstrap.py check`
 passed); the `F1-unchanged` line above is its recheck. Nothing to fill here.
 
 Step 1, negative before setup (B; a skip counts as unrun). No `--` before the
@@ -3929,7 +3926,7 @@ key, guard check directory or `next_entry` exists yet, and both modules
 are absent since Phase 1a.
 
 Step 1a (B, **required**): process observer qualification of the exact
-daemon bytes. j45's package carries the daemon `PENDING-J45-DAEMON…`
+daemon bytes. j45's package carries the daemon `6a367461…`
 (go1.27.4, two builds equal, from `80288f37`), **which has never run on
 the lab: this step qualifies it first** (zq3-r39 and zq3-r40 qualified the
 r39 rebuild `597d6ad7…`, zq3-r38 the r38 daemon `8c936d1e…`, zq3-r36 and
@@ -3964,7 +3961,7 @@ Pass criteria (`p4-observer.py`, `"pass": true`, exit 0):
   --check-process-observer`, with `error` null and child exit 0;
 - stderr is empty;
 - stdout is one `homelabfs-process-observer/1` record with `platform`
-  `freebsd/amd64`, `executable` the staged path, **`sha256` `PENDING-J45-DAEMON…`** and
+  `freebsd/amd64`, `executable` the staged path, **`sha256` `6a367461…`** and
   `publication` null;
 - `uid` 0 and `gid` 0 (the gid among `groups`), a positive `pid`, an
   `incarnation` `freebsd:<pid>:…` and a positive `text_vnode`.
@@ -3972,7 +3969,7 @@ Pass criteria (`p4-observer.py`, `"pass": true`, exit 0):
 zq3-r5 to zq3-r31 passed exactly these criteria as root (uid/gid 0,
 groups `[0, 0, 5]`; zq3-r30 and zq3-r31 for `26d1f3a7…`, zq3-r33 and
 zq3-r34 for `b7b884b6…`; zq3-r36 and zq3-r37 for `dd18f811…`; zq3-r38 for `8c936d1e…`; zq3-r39 and zq3-r40 for `597d6ad7…`). zq3-r34's real records, renamed to zq3-d45-1 and
-to this daemon, **pass** this check (once j45 is pinned; README); renamed but with their own daemon
+to this daemon, **pass** this check; renamed but with their own daemon
 `b7b884b6…`, with the r35 daemon `dd18f811…`, the r38 daemon `8c936d1e…` or the r39 rebuild `597d6ad7…`, they fail on the `sha256` only, and unrenamed also on the
 staged path and the guard argv (README, helper tests).
 
@@ -4605,9 +4602,9 @@ f3 "doas -n cat /var/tmp/hfs-fdescfs-windows/zq3-d45-1/restoration-summary.json"
 
 ```bash
 # ==== BEGIN Phase-7 block 1 (run each line on its own) ====
-pneed p5-stopped p6-idle p6-bar p6-descriptor && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py setup --record $R/records/bhyve-argv.json --record-sha256 PENDING-J45-ARGV-RECORD" | tee $E/p7-host-setup.json
+pneed p5-stopped p6-idle p6-bar p6-descriptor && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py setup --record $R/records/bhyve-argv.json --record-sha256 31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f" | tee $E/p7-host-setup.json
 pgrant p7-setup fields $E/p7-host-setup.json vmm_absent_before=true nmdm_absent_before=true
-pneed p7-setup && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/runtime-volume-init.py --plan $R/records/volume-init.json --plan-sha256 PENDING-J45-VOLUME-INIT --record $R/records/volume-init-result.json" | tee $E/p7-volume-init.json
+pneed p7-setup && f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/runtime-volume-init.py --plan $R/records/volume-init.json --plan-sha256 bc60c3152abaeadfc0e71fed5177350f956b31c34a853a35c59a02ddd56c36a1 --record $R/records/volume-init-result.json" | tee $E/p7-volume-init.json
 pgrant p7-volume fields $E/p7-volume-init.json status='"initialised"'
 f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host_snapshot.py --run-id zq3-d45-1 --path $R/runtime/mnt --label baseline" > $E/k04-baseline.json; echo rc=$?   # D-2: rc=0 required
 # ==== END Phase-7 block 1 ====
@@ -4703,7 +4700,7 @@ then go straight to block 2a:
 ```bash
 # ==== BEGIN Phase-8 block 2 (run each line on its own) ====
 pneed p7-setup p7-volume && hpin && python3 -I -B $S/tools/lab/retained9p/bootstrap.py run --plan $P \
-  --plan-sha256 PENDING-J45-BOOTSTRAP-PLAN --output $D/bootstrap-run \
+  --plan-sha256 10b063d3fafc078bd06b93ca81d7b9cdb23745d132212c7bf7dc4b4f26f18522 --output $D/bootstrap-run \
   | python3 -I -B $D/bin/sign_watch.py | tee $E/p8-bootstrap.jsonl
 # ==== END Phase-8 block 2 ====
 ```
@@ -4729,11 +4726,11 @@ cat $D/bootstrap-run/summary.json   # outcome ready: the after-READY lines at on
 The plan is re-derived from zq3-r34's (the template that ran through
 READY, `usable`, T1 and T2's case in live mode). It pins:
 - `runtime-guard.py` `fece96b3…` (unchanged);
-- the daemon `PENDING-J45-DAEMON…` (j45's build; `runtime.sha256`, also the guard's
+- the daemon `6a367461…` (j45's build; `runtime.sha256`, also the guard's
   `--runtime-sha256` below; Phase 4 step 1a of this run qualifies it first; the `usable` gate's
   `host-observe` runs it in client mode);
-- the zq3-d45-1 kernel plan `PENDING-J45-KERNEL-PLAN…` (kernel `PENDING-J45-KERNEL-BUILD-ID…`, stock default
-  `741.35.1`) and `rocky_kernel.py` `PENDING-J45-ROCKY-KERNEL…`;
+- the zq3-d45-1 kernel plan `b1e2b0e0…` (kernel `eb36cc33…`, stock default
+  `741.35.1`) and `rocky_kernel.py` `66885026…`;
 - `bootstrap_remote.py` `5155ff08…` (`remote_sha256`; the b84 `guest-stat`
   and `host-observe` actions, and since bl4 the `--fd-attr` mount option
   with its mountinfo rule);
@@ -4743,11 +4740,11 @@ READY, `usable`, T1 and T2's case in live mode). It pins:
   The family bound is not in that budget: the runtime config carries
   `Views.LiveFamilies` 92, the daemon writes it last into the proposal's
   `Bounds`, and the signed enrollment copies the proposal (tx4);
-- **`hfs_fdattr` (bl4/nl4, as in zq3-r21 to zq3-r31):** `fd_attr_candidate_sha256` `PENDING-J45-MANIFEST…`
+- **`hfs_fdattr` (bl4/nl4, as in zq3-r21 to zq3-r31):** `fd_attr_candidate_sha256` `88f79061…`
   (the `controller.FD_ATTR` entry), `fd_attr_candidate_manifest` (the
   package's `manifest.json`, read under that digest: its daemon must be
   `runtime.sha256` and its `freebsd/bhyve` the workstation runtime config's
-  `Exporter.SHA256` `PENDING-J45-EXPORTER…`) and `fd_attr_kernel_plan` (this fill's
+  `Exporter.SHA256` `05d73364…`) and `fd_attr_kernel_plan` (this fill's
   workstation copy of the kernel plan, read under `kernel.plan_sha256`, its
   `manifest_sha256` that same candidate). `load_plan` checks all three
   before any contact; `host-preflight` re-hashes the staged f3
@@ -4761,7 +4758,7 @@ fd_attr checks and the ol4 config re-hash).
 The driver launches, under the outer guard, exactly:
 
 ```
-/usr/local/bin/doas -n /usr/local/bin/python3.12 -I -B /var/tmp/hfs-validation-xz3/zq3-d45-1/bin/runtime-guard.py --run-dir /var/tmp/hfs-validation-xz3/zq3-d45-1/guard --runtime-sha256 PENDING-J45-DAEMON --vm-name hfs-zq3-d45-1 --disk-root /var/tmp/hfs-validation-xz3/zq3-d45-1 --disk-root /var/tmp/hfs-fdescfs-windows/zq3-d45-1 --skip-path /var/tmp/hfs-validation-xz3/zq3-d45-1/runtime/mnt -- /var/tmp/hfs-validation-xz3/zq3-d45-1/bin/hfs-controlled-runtime --config /var/tmp/hfs-validation-xz3/zq3-d45-1/runtime/runtime-config.json --disposable-validation
+/usr/local/bin/doas -n /usr/local/bin/python3.12 -I -B /var/tmp/hfs-validation-xz3/zq3-d45-1/bin/runtime-guard.py --run-dir /var/tmp/hfs-validation-xz3/zq3-d45-1/guard --runtime-sha256 6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c --vm-name hfs-zq3-d45-1 --disk-root /var/tmp/hfs-validation-xz3/zq3-d45-1 --disk-root /var/tmp/hfs-fdescfs-windows/zq3-d45-1 --skip-path /var/tmp/hfs-validation-xz3/zq3-d45-1/runtime/mnt -- /var/tmp/hfs-validation-xz3/zq3-d45-1/bin/hfs-controlled-runtime --config /var/tmp/hfs-validation-xz3/zq3-d45-1/runtime/runtime-config.json --disposable-validation
 ```
 
 The guard runs with its defaults, which are the plan ceilings:
@@ -4821,12 +4818,12 @@ brings:
   in live family mode: READY 38 s after the launch, `usable`, T1-T4,
   T6-T10 and T11 (host-exchange, weaker) in one run, the zq3 high-water
   mark. READY and `usable` are expected as there.
-- **j45's candidate (`PENDING-J45-MANIFEST…`) is new on the lab:** the
-  daemon `PENDING-J45-DAEMON…` carries c45's LedgerSchema 4 (its first
+- **j45's candidate (`88f79061…`) is new on the lab:** the
+  daemon `6a367461…` carries c45's LedgerSchema 4 (its first
   lab use), f45's `forwarder/timing` exporter file, g45's
   `controller.recall_timings` in OBSERVE and 6z4's code, which stays off;
-  the exporter `PENDING-J45-EXPORTER…` writes the timing file; the kernel
-  `PENDING-J45-KERNEL-BUILD-ID…` writes the guest timing file (f45). The
+  the exporter `05d73364…` writes the timing file; the kernel
+  `eb36cc33…` writes the guest timing file (f45). The
   answers, the mount tuple, the HELLO and the enrollment format are
   unchanged, so READY and `usable` are expected as in zq3-r40. **A READY
   or `usable` failure here is a finding against the new candidate**,
@@ -4854,8 +4851,8 @@ brings:
   guest ticks read 1.0001, 0.9999 and 1.0000.
 - zq3-r31 reached READY with both mounts (the g64 tuple with
   `hfs_fdattr` once, right after `cache=mmap`), both signatures by the
-  watcher and the `usable` gate; the exporter `PENDING-J45-EXPORTER…` launched
-  cleanly, as in zq3-r29 and zq3-r30. Its guest ticks read 1.0000.
+  watcher and the `usable` gate; its exporter (br4's build, which
+  zq3-r29 to zq3-r40 ran) launched cleanly, as in zq3-r29 and zq3-r30. Its guest ticks read 1.0000.
 - **r32 changed the daemon and the family mode;** the kernel and the
   exporter were zq3-r31's bytes. The r32 daemon `b7b884b6…` added qx4 (vv4 S3
   on the host, with N3's `mergeExited`), by4 (a failed guest phase probe
@@ -4876,14 +4873,15 @@ brings:
   earlier) neither side counted or dropped. The mount tuple and the HELLO
   are unchanged; the enrollments differ from zq3-r31's by the bound. The
   after-READY lines check both files and stop before T1 without it.
-- The kernel `PENDING-J45-KERNEL-BUILD-ID…` keeps its one-shot tick (1y4): every `N * HZ`
+- The kernel `eb36cc33…` keeps its one-shot tick (1y4): every `N * HZ`
   guest deadline lasts N seconds, as in zq3-r31. zx4 only splits one
   guest function. dt4's, bu4's, bt4's, ct4's and sv4's rules, 8r4's, kt4/et4's
   and at4's rules and 3q4/5q4's advance retry
   and its two lines stay. Every other guest
   rule and line stays (gn4, 9n4, km4, 6m4, s64, hh4, dh4, 5f4, kn1, wj4,
   tj4, 1h4, 4h4, vf4, 2f4, re4, ie4, and the `malformed READDIR page`
-  block label). The exporter `PENDING-J45-EXPORTER…` is zq3-r29's to zq3-r31's (br4). Both mounts carry
+  block label). The exporter `05d73364…` is j45's: br4's exporter (which
+  zq3-r29 to zq3-r40 ran) plus f45's `forwarder/timing` file. Both mounts carry
   `hfs_fdattr`. The `usable` gate's observations may be
   served by advances (the OBSERVE's
   `controller.recalls.advances` counts them); a guest `WARNING`/`BUG` line
@@ -4895,10 +4893,11 @@ brings:
   every hfs 9p reply wait ends after 30 s (`ETIMEDOUT`), and the exporter
   answers ERROR 5 UNAVAILABLE when its host transport or endpoint check
   fails instead of sending no reply.
-- **The exporter `PENDING-J45-EXPORTER…` runs for the fourth time** (br4; it
-  launched cleanly in zq3-r29's attempt 4, zq3-r30 and zq3-r31, its
-  predecessor `8cadae40…` ran cleanly in zq3-r21 to zq3-r28, and
-  `2fd7e32f…` in zq3-r14 to zq3-r20). A launch or admission refusal, an exporter exit,
+- **The exporter `05d73364…` runs for the first time** (j45's
+  rebuild: br4's exporter plus f45's `forwarder/timing` file; br4's
+  build ran in zq3-r29's attempt 4 to zq3-r40, its predecessor
+  `8cadae40…` in zq3-r21 to zq3-r28, and `2fd7e32f…` in zq3-r14 to
+  zq3-r20). A launch or admission refusal, an exporter exit,
   or any line in `guard/exporter.stderr` is a finding against br4, s64, hh4 or
   9h4 (collect it with the failure evidence below); 9h4's controlled C
   bootstrap now waits out backend-mutex contention (`EAGAIN`, up to 10 s
@@ -5074,8 +5073,8 @@ deferral passes through unchanged. One line each:
 jq -e '.Bounds.LiveFamilies == 92' $D/bootstrap-run/work/proposal.json; echo rc=$?   # tx4: the daemon's proposal in live mode; "true" and rc=0 required; anything else: stop before T1, Phase 11 (runtime serving, guard-SIGTERM branch)
 jq -e '.Authorization.Enrollment.Bounds.LiveFamilies == 92' $D/bootstrap-run/work/signer-enrollment/enrollment.json; echo rc=$?   # tx4: the signed enrollment carries the same bound; "true" and rc=0 required; anything else: stop as above
 python3 -I -B $S/tools/lab/retained9p/fill_plan.py batch --template $D/controller/batch-plan.TEMPLATE.json \
-  --template-sha256 a91a2dea718bf3a4252a95e9df2180364a3cef11ca2074e3dda5a2e1c834242c \
-  --bootstrap-run $D/bootstrap-run --bootstrap-plan-sha256 PENDING-J45-BOOTSTRAP-PLAN \
+  --template-sha256 23d4d05aed3cee8f3504b7e96cb06aeaa204ebd8d82858df79e990cead4c5a80 \
+  --bootstrap-run $D/bootstrap-run --bootstrap-plan-sha256 10b063d3fafc078bd06b93ca81d7b9cdb23745d132212c7bf7dc4b4f26f18522 \
   --output $D/controller/batch-plan.json | tee $E/p8-batch-fill.json
 B=$(jf $E/p8-batch-fill.json sha256); echo "$B"
 $S/tools/lab/check-retained9p.sh check --plan $D/controller/batch-plan.json | tee $E/p8-batch-check.json   # plan_sha256 must equal $B
@@ -5903,7 +5902,7 @@ $CTL release --output $OUT --sha256 $B --correlation $E/corr-credentials.json --
 rocky 'date +%s.%N; cat /proc/uptime; dmesg' > $E/t1-release-dmesg-after.txt; echo rc=$?   # 225 (d): the whole guest dmesg with its clock, cut after the run around last_failure.wall_ns (Release evidence, rule 4); evidence only
 N=$(nextseq); echo "$N"; printf '%s=%q\n' N "$N" >> $D/vars.env   # 225 (b): the post-release OBSERVE's sequence (as block 2's N line; never edit N)
 obsfile obs-credentials-post-release "$N" "doas -n $C --operation observe --runtime $U --sequence $N"   # 225 (b): the OBSERVE right after the release, in the direct form, so it also runs after a failed release; after a release failure it is the failure OBSERVE of rule 3; a failed or killed OBSERVE is recorded, never retried
-jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="PENDING-J45-SESSION0") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-credentials-post-release.json | tee $E/t1-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
+jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="4d8eddfe-5d20-4243-b4aa-6f07b83e3345") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-credentials-post-release.json | tee $E/t1-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
 RT=obs-credentials-post-release; printf '%s=%q\n' RT "$RT" >> $D/vars.env   # 225: the next OBSERVE (the next baseline, or the diagnostic's before OBSERVE) follows the newest accepted sequence; only after a released case (a failed release stops the matrix)
 xread t1; echo rc=$?   # d45: the exporter's forwarder/timing after T1's post-release OBSERVE (no recall open); rc=0 usable; rc=3 no usable copy (a finding against f45, go on); rc=2 label used (never rerun); evidence only, never a gate; tool timeout >= 60 s
 gread t1; echo rc=$?   # d45: the guest's recall_timing_v1 at the same point; rc=0 usable; rc=3 or rc=2: a finding against f45, go on; evidence only, never a gate; tool timeout >= 90 s
@@ -5957,7 +5956,7 @@ $CTL release --output $OUT --sha256 $B --correlation $E/corr-sync.json --correla
 rocky 'date +%s.%N; cat /proc/uptime; dmesg' > $E/t2-release-dmesg-after.txt; echo rc=$?   # 225 (d): the whole guest dmesg with its clock, cut after the run around last_failure.wall_ns (Release evidence, rule 4); evidence only
 N=$(nextseq); echo "$N"; printf '%s=%q\n' N "$N" >> $D/vars.env   # 225 (b): the post-release OBSERVE's sequence (as block 2's N line; never edit N)
 obsfile obs-sync-post-release "$N" "doas -n $C --operation observe --runtime $U --sequence $N"   # 225 (b): the OBSERVE right after the release, in the direct form, so it also runs after a failed release; after a release failure it is the failure OBSERVE of rule 3; a failed or killed OBSERVE is recorded, never retried
-jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="PENDING-J45-SESSION0") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-sync-post-release.json | tee $E/t2-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
+jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="4d8eddfe-5d20-4243-b4aa-6f07b83e3345") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-sync-post-release.json | tee $E/t2-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
 RT=obs-sync-post-release; printf '%s=%q\n' RT "$RT" >> $D/vars.env   # 225: the next OBSERVE (the next baseline, or the diagnostic's before OBSERVE) follows the newest accepted sequence; only after a released case (a failed release stops the matrix)
 xread t2; echo rc=$?   # d45: the exporter's forwarder/timing after T2's post-release OBSERVE (no recall open); rc=0 usable; rc=3 no usable copy (a finding against f45, go on); rc=2 label used (never rerun); evidence only, never a gate; tool timeout >= 60 s
 gread t2; echo rc=$?   # d45: the guest's recall_timing_v1 at the same point; rc=0 usable; rc=3 or rc=2: a finding against f45, go on; evidence only, never a gate; tool timeout >= 90 s
@@ -5982,7 +5981,7 @@ $CTL release --output $OUT --sha256 $B --correlation $E/corr-metadata.json --cor
 rocky 'date +%s.%N; cat /proc/uptime; dmesg' > $E/t3-release-dmesg-after.txt; echo rc=$?   # 225 (d): the whole guest dmesg with its clock, cut after the run around last_failure.wall_ns (Release evidence, rule 4); evidence only
 N=$(nextseq); echo "$N"; printf '%s=%q\n' N "$N" >> $D/vars.env   # 225 (b): the post-release OBSERVE's sequence (as block 2's N line; never edit N)
 obsfile obs-metadata-post-release "$N" "doas -n $C --operation observe --runtime $U --sequence $N"   # 225 (b): the OBSERVE right after the release, in the direct form, so it also runs after a failed release; after a release failure it is the failure OBSERVE of rule 3; a failed or killed OBSERVE is recorded, never retried
-jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="PENDING-J45-SESSION0") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-metadata-post-release.json | tee $E/t3-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
+jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="4d8eddfe-5d20-4243-b4aa-6f07b83e3345") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-metadata-post-release.json | tee $E/t3-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
 RT=obs-metadata-post-release; printf '%s=%q\n' RT "$RT" >> $D/vars.env   # 225: the next OBSERVE (the next baseline, or the diagnostic's before OBSERVE) follows the newest accepted sequence; only after a released case (a failed release stops the matrix)
 xread t3; echo rc=$?   # d45: the exporter's forwarder/timing after T3's post-release OBSERVE (no recall open); rc=0 usable; rc=3 no usable copy (a finding against f45, go on); rc=2 label used (never rerun); evidence only, never a gate; tool timeout >= 60 s
 gread t3; echo rc=$?   # d45: the guest's recall_timing_v1 at the same point; rc=0 usable; rc=3 or rc=2: a finding against f45, go on; evidence only, never a gate; tool timeout >= 90 s
@@ -6020,7 +6019,7 @@ $CTL release --output $OUT --sha256 $B --correlation $E/corr-namespace.json --co
 rocky 'date +%s.%N; cat /proc/uptime; dmesg' > $E/t4-release-dmesg-after.txt; echo rc=$?   # 225 (d): the whole guest dmesg with its clock, cut after the run around last_failure.wall_ns (Release evidence, rule 4); evidence only
 N=$(nextseq); echo "$N"; printf '%s=%q\n' N "$N" >> $D/vars.env   # 225 (b): the post-release OBSERVE's sequence (as block 2's N line; never edit N)
 obsfile obs-namespace-post-release "$N" "doas -n $C --operation observe --runtime $U --sequence $N"   # 225 (b): the OBSERVE right after the release, in the direct form, so it also runs after a failed release; after a release failure it is the failure OBSERVE of rule 3; a failed or killed OBSERVE is recorded, never retried
-jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="PENDING-J45-SESSION0") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-namespace-post-release.json | tee $E/t4-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
+jq -c '{seq: .sequence, m0: [.evidence.providers[]? | select(.session=="4d8eddfe-5d20-4243-b4aa-6f07b83e3345") | .ledger.Claims | {Open, Pending, Holds, Recent}]}' $E/obs-namespace-post-release.json | tee $E/t4-release-claims.json   # 225 (b, c): m0's Holds and Recent claims after the release; evidence, never a gate
 RT=obs-namespace-post-release; printf '%s=%q\n' RT "$RT" >> $D/vars.env   # 225: the next OBSERVE (the next baseline, or the diagnostic's before OBSERVE) follows the newest accepted sequence; only after a released case (a failed release stops the matrix)
 xread t4; echo rc=$?   # d45: the exporter's forwarder/timing after T4's post-release OBSERVE (no recall open); rc=0 usable; rc=3 no usable copy (a finding against f45, go on); rc=2 label used (never rerun); evidence only, never a gate; tool timeout >= 60 s
 gread t4; echo rc=$?   # d45: the guest's recall_timing_v1 at the same point; rc=0 usable; rc=3 or rc=2: a finding against f45, go on; evidence only, never a gate; tool timeout >= 90 s
@@ -6145,7 +6144,7 @@ Record the printed `seconds` either way.
 `t8-block-before.txt`. In zq3-r10 T8's unmount added `session … blocked by
 failed provider stop on STOP (-16)` for m1. With z84 the unmount should add
 **no** line (it may take up to about 2 s longer for the settle). A new
-`failed provider stop` line for m1's session (`PENDING-J45-SESSION1`, this run's hfs1) is a finding
+`failed provider stop` line for m1's session (`f5355e6e-…`, this run's hfs1) is a finding
 against z84, and a new `view control worker stopped` or `timed out behind a
 recall` line one against 1a4/y94; neither changes T8's own result. If T10
 was FENCED, m1's session may already carry a block line from T10/T11 (on
@@ -6271,8 +6270,8 @@ gone=no; for i in $(seq 90); do if f3 'ps -ax -ww | grep "[h]fs-zq3-d45-1" || ec
 # 6a. d45: the exporter file's final read after the exporter stopped (it keeps its last write; f45: never the tar copy of step 1); only after step 6 printed gone=yes; evidence only, never rerun; tool timeout >= 60 s
 xread p11-final; echo rc=$?
 # 7. host cleanup (tap, VM context, vars copy): run exactly ONE of the next two lines; the --child-pid line is the normal case
-f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 PENDING-J45-ARGV-RECORD --child-pid $XP" | tee $E/p11-host-cleanup.json   # NORMAL: when step 0 set XP to a PID
-f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 PENDING-J45-ARGV-RECORD --no-child" | tee $E/p11-host-cleanup.json   # ONLY if the exporter is None (step 0 printed None and XP is unset); never as a first try (zq3-r18 slip)
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f --child-pid $XP" | tee $E/p11-host-cleanup.json   # NORMAL: when step 0 set XP to a PID
+f3 "doas -n /usr/local/bin/python3.12 -I -B $R/bin/host.py cleanup --record $R/records/bhyve-argv.json --record-sha256 31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f --no-child" | tee $E/p11-host-cleanup.json   # ONLY if the exporter is None (step 0 printed None and XP is unset); never as a first try (zq3-r18 slip)
 # 8. native FUSE mount, a REQUIRED step (2y4, R30-2): check, unmount, then always recheck; the recheck grants p11-unmounted (pu4, R29-5)
 f3 "mount -p | grep -E '[[:space:]]$R/runtime/mnt[[:space:]]' || echo no-native-mount" | tee $E/p11-native-check.txt   # EXPECTED: the mount is listed (the runtime never unmounts, also not on its exit 0 after SIGTERM); no-native-mount is expected only if the runtime never mounted
 f3 "doas -n umount $R/runtime/mnt"; echo rc=$?   # REQUIRED whenever the check listed the mount, which is the normal case after a launch; skip it only after a check that printed no-native-mount; normal unmount only, never -f; busy or error (rc not 0): stop and preserve
@@ -6500,7 +6499,7 @@ answer, stop and inspect (vm-bhyve log, `vm list`), never force. Run the
 for the next fill. The stock boot is `741.35.1.el9_9`, Rocky's grub
 default and `saved_entry` (an ordinary stock boot, as zq3-r27's Phase 12
 start was): **the restored kernel must be the stock `5.14.0-741.35.1.el9_9`, and
-the custom test kernel (j45's, release `PENDING-J45-KERNEL-RELEASE`) never becomes Rocky's default** (it is only
+the custom test kernel (j45's, release `6.1.190-hfs-xz3`) never becomes Rocky's default** (it is only
 ever the one-shot `next_entry`, consumed by the Phase 8 boot and verified
 empty in Phase 11; U2 then removes it). Expect Rocky's upgrade timer to tick about 10 minutes
 after the start (N1); with today's stamp it only logs the deferred
@@ -6541,7 +6540,7 @@ tools write new files only (`O_EXCL`, `0600`).
 
 ```bash
 # ==== BEGIN Join block 1 (workstation only, offline, after Phase 12; run each line on its own) ====
-hpin && python3 -I -B $D/bin/d45-join-inputs.py $D --g45 PENDING-J45-G45 --output $E/d45-join-inputs.json | tee $E/d45-join-inputs-report.json; echo rc=${PIPESTATUS[0]}   # rc=0; the report names f45, the step and every finding (a 6.1/6.2 miss, a step null); rc=2: nothing written, record why
+hpin && python3 -I -B $D/bin/d45-join-inputs.py $D --g45 true --output $E/d45-join-inputs.json | tee $E/d45-join-inputs-report.json; echo rc=${PIPESTATUS[0]}   # rc=0; the report names f45, the step and every finding (a 6.1/6.2 miss, a step null); rc=2: nothing written, record why
 python3 -I -B $S/tools/lab/retained9p/recall_timing_join.py --inputs $E/d45-join-inputs.json --inputs-sha256 $(sha $E/d45-join-inputs.json) --record $E/d45-join.json --table $E/d45-join.txt; echo rc=$?   # h45: rc=0 prints the record's sha256 and the route; rc=1 (refuse: …) writes nothing: record it, the join is then by hand from the saved files
 stat -c '%a %n' $E/d45-join-inputs.json $E/d45-join.json $E/d45-join.txt   # 600 for each
 # ==== END Join block 1 ====
@@ -6607,7 +6606,7 @@ run":
 - <UTC> Session: every line in bash through the wrapper (session.sh + vars.env); zsh never used: yes|no.
 - <UTC> N1: Rocky clock Europe/Sofia (timedatectl, R1): yes|no; stamp .. and dnf newest #.. (p1-upgrade.json, dnf_unchanged True|False); Phase 5 nightly-gate GO|STOP at ..Z; Phase 1 pod runtime (p1-pod-runtime.txt) unchanged: True|False; kernel facts unchanged: yes|no.
 - <UTC> Phase 1 passed: ... fusefs.ko (id ..) and fdescfs.ko (id ..) loaded, no fuse/fdesc mount, inet 10.20.0.133 on vm-public, vars .., swap 0 used yes|no, Rocky PID 60974 running .. = default .. (741.35.1)
-- <UTC> Run decision: no per-run GO (Paul's standing approval of 2026-12-13, AGENTS.md); this fill's review passed at ..Z (round .., verdict ..), recorded on d45 at ..Z; answers that stand: (a) helper-refusal rule, (b) GO condition 3, (c) live family mode; (d) j45's candidate PENDING-J45-MANIFEST, its first lab run; j45 pinned and the fill refilled before the review: yes|no; run-day update needed|not needed (dnf newest #..), its review ..Z: pass|..; run started at step 6 after the second Phase 0 at ..Z.
+- <UTC> Run decision: no per-run GO (Paul's standing approval of 2026-12-13, AGENTS.md); this fill's review passed at ..Z (round .., verdict ..), recorded on d45 at ..Z; answers that stand: (a) helper-refusal rule, (b) GO condition 3, (c) live family mode; (d) j45's candidate 88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d, its first lab run; j45 pinned and the fill refilled before the review: yes|no; run-day update needed|not needed (dnf newest #..), its review ..Z: pass|..; run started at step 6 after the second Phase 0 at ..Z.
 - <UTC> Phase 0: pending-check rc .. (none required); helper pins (0y4): fill-helper-pins.py check rc ..; requests rc .., pass true yes|no, three request names yes|no; p10-dryrun-d45.py (625, d45 form) rc .., pass .., lines .., findings none|.. (each time block 1 ran).
 - <UTC> Rehearsal (025, five legs; no pod preflight): p1-rehearsal verdict ..|stop (failed_checks ..); p3-rehearsal-lock rc=10 and pass yes|no; p3-rehearsal-hold ..; p3-rehearsal-snapshot ..; p4-rehearsal ..; p5ok select needed all five yes|no.
 - <UTC> Phase 1a (D1-a): before: fusefs.ko id .. Refs .., fdescfs.ko id .. Refs .., no-fuse-fdesc-mounts yes|no; p1ok GO at both kldunload lines yes|no; kldunload fusefs rc ..; kldunload fdescfs rc ..; after: kldstat lists neither yes|no; p1ok GO at the p1a-unloaded grant yes|no; pass p1a-unloaded yes|no.
@@ -6620,13 +6619,13 @@ run":
 - <UTC> T2 (R29-4, ou4): msync rc ..; correlated yes|no; released yes|no; `blocked by QUERY timeout on DRAIN_WRITE` lines none|..; recalls left OPEN in DRAIN none|..
 - <UTC> Observations (no gates): dt4 `; Received <used> of <limit> credits` on every charge-pressure line yes|no|no such line, highest used ..; bt4 ordinary-lane slots in those lines ..; bu4 `VIEW_WAIT busy retries exhausted` none|..; ct4 per case controller tickets/leases/reservations .. and processes ..; sv4 `host refused a FORGET with NoSpace` none|.. (finding); mv4/uv4/tv4 NoSpace or ENOSPC refusals none|..
 - <UTC> lv4: fresh volume (p2-absent pass, Phase 7 status initialised) yes|no; T5 not run yes|no.
-- <UTC> Phase 3: kernel install BLS .. for build ID PENDING-J45-KERNEL-BUILD-ID (bzImage PENDING-J45-BZIMAGE; j45's kernel, first install); PM=skip (no pod line); early-stop module block run yes (estop-f3-modules.txt: both listed)|not needed; observer stage probe a9854c20 (by4) yes|no
-- <UTC> Phase 4 step 1a process observer (daemon PENDING-J45-DAEMON, j45's, its first run on f3): PASS|FAIL for PENDING-J45-DAEMON (uid/gid .., groups .., pid ..).
+- <UTC> Phase 3: kernel install BLS .. for build ID eb36cc33ceeb1a039a542f72dba52b846b64a442 (bzImage cccb06d5482ee35f6f62a44488afd3bcd732d3f72f1a3b02989e74cb586d58db; j45's kernel, first install); PM=skip (no pod line); early-stop module block run yes (estop-f3-modules.txt: both listed)|not needed; observer stage probe a9854c20 (by4) yes|no
+- <UTC> Phase 4 step 1a process observer (daemon 6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c, j45's, its first run on f3): PASS|FAIL for 6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c (uid/gid .., groups .., pid ..).
 - <UTC> Transport (y15, R33-1): every dispatch exited|uncertain or errored: case/step ..; its transport.json (t-fail-transport.json, or the release/ or diagnostic-mapped-dirty-16/ folder's): outcome .., returncode .., signal .., ssh_error_exit .., killed_by_controller .., seconds_dispatch_to_end .., seconds_silent_before_end .., stderr_last_line .., last_progress ..; keepalive 10 x 6 as recorded yes|no; stdout.log not read for it: yes.
 - <UTC> Release evidence (225) per case (t1..t4): pre-release OBSERVE seq .., post-release seq ..; clock before: guest−f3 offset .. ms (±.. ms), after: .. ms; m0 Holds pre .. → post .. (Count, Op/No, LastMs); release released|FAILED. At a failure: last_failure syscall .., role .., record_consumed .., payload_index .., errno .., wall_ns ..; LOOKUP/GETATTR of the failed call in Recent: none (kernel-local exit, candidate 1 or 2)|claim no .. (candidate 3); Holds.LastMs at wall_ns yes|no; dmesg cut lines ..|no guest line; not retried: yes; no kretprobe (no KPROBE_EVENTS): yes; PM-1 kernel line: not in this run (known gap).
 - <UTC> Live family mode (tx4): Phase 0 runtime-config LiveFamilies 92 true|..; watcher refusals none|.. (a refused sign-enroll: legacy or another bound, run stopped); Phase 8 proposal Bounds.LiveFamilies 92 true|.., signed enrollment 92 true|..; after the run, from read-only copies of the view ledger (`runtime/owner/controller/viewcontrol-v1.db`) in each case's owner snapshots and in f3-evidence.tar (never in the window; internal/runtimeprep/README.md, "Live mode in the lab"): Families rows per session at each checkpoint, highest m0 .. m1 .. (at most 93 each), distinct families seen across checkpoints m0 .. m1 .., created above rows present (a sweep dropped rows) yes|no|not determinable (family keys are digests and a passing run has one ledger checkpoint, f3-evidence.tar; with one checkpoint write "not determinable from one checkpoint", never "no sweep"); provider Exited markers per session m0 .. m1 ..; failure paths: a transport cell of class NO_SPACE (ErrFamilyBound) none|.., an exit read answered Unavailable/Permission/Stale none|.., a PROCESS_EXIT left PENDING none|.., LedgerBytes NoSpace none|.. (each a finding).
 - <UTC> Probe retries (by4, cy4): p9-probe-retries.txt probe_retries .., last_probe_retry ..; p11-probe-retries.txt highest probe_retries .. (in ..), fenced true in any OBSERVE none|..; p11-guest-probe.classes none|.. (class and count; a :RETRY class is the retry's own failure); guest.py terminal line after a failed close (by4) seen|not needed.
-- <UTC> Phase 8: launch ..Z (journal launch intent); exporter PENDING-J45-EXPORTER (j45's, its first lab run): exporter.stderr empty|..; mount-0 ok|.., mount-1 ok|.., hfs_fdattr once right after cache=mmap on both rows yes|no; transport fence (p8-fence.json / runtime.stderr): none|Site .. Cells .. Class .. Error ..; READY .. s after launch; usable ok|failed: first .., baseline .., final .., claims .., observe_sequence_last L=..; usable_note: none|..; guest block / worker-stopped / ETIMEDOUT lines (with errno and exporter ERROR n): none|..
+- <UTC> Phase 8: launch ..Z (journal launch intent); exporter 05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e (j45's, its first lab run): exporter.stderr empty|..; mount-0 ok|.., mount-1 ok|.., hfs_fdattr once right after cache=mmap on both rows yes|no; transport fence (p8-fence.json / runtime.stderr): none|Site .. Cells .. Class .. Error ..; READY .. s after launch; usable ok|failed: first .., baseline .., final .., claims .., observe_sequence_last L=..; usable_note: none|..; guest block / worker-stopped / ETIMEDOUT lines (with errno and exporter ERROR n): none|..
 - <UTC> 6.2 (xread p8-ready): rc ..; bytes .., generation ..=..; copy exporter-p8-ready-..-<sha>.txt; a miss: finding against f45, Without f45 (exporter).
 - <UTC> Phase 8 block 2a: driver started in the background at ..Z; ready-wait rc .. at ..Z (p8-ready-seen.txt); summary-wait rc ..; outcome ..; no task notification waited for: yes|no (R22-2 check).
 - <UTC> Waits: every wait (N1 earliest GO, READY/summary, guard-gone, child-gone, rockywait) a bounded foreground loop; no Monitor, timer or notification wakeup armed: yes|no (R23-2 check).
@@ -6666,7 +6665,7 @@ run":
 - <UTC> Diagnostic step (h45): gbudget diag GO|STOP; obs-diag-before seq ..; diagnose rc .. at ..Z (.. s), state completed|dispatching-uncertain (error ..)|refused (..); diag-end-local ..; obs-diag-after seq ..; status: diagnostic state .., zq3_counts False, deferred mapped-pressure, syscall_batch_success True; token count 0 (grep rc 1) yes|no; alarm hit yes|no (then: no route, the plan's rule).
 - <UTC> Diagnostic sequences: before L+18, after L+19 as expected|differences ..
 - <UTC> Guest log findings (z25), per block grep (Phase 9, t-fail, Phase 11 before/after): eagain-exit lines none|.. (each: session .., op .., site .., number .., step ..; a finding); did-not-settle / registration-timed-out lines none|..; a guest EAGAIN without an eagain-exit line yes (finding: audit missed an exit)|no|n/a.
-- <UTC> j45's candidate (daemon PENDING-J45-DAEMON, exporter PENDING-J45-EXPORTER, kernel PENDING-J45-KERNEL-BUILD-ID; first lab run; LedgerSchema 4's first lab use; 6z4 in the daemon, off): Phase 3 install ok|..; Phase 4 step 1a PASS|..; Phase 8 boot and READY ..; Phase 9 uname ..; OBSERVE carries controller.recall_timings yes|no (entries ..).
+- <UTC> j45's candidate (daemon 6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c, exporter 05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e, kernel eb36cc33ceeb1a039a542f72dba52b846b64a442; first lab run; LedgerSchema 4's first lab use; 6z4 in the daemon, off): Phase 3 install ok|..; Phase 4 step 1a PASS|..; Phase 8 boot and READY ..; Phase 9 uname ..; OBSERVE carries controller.recall_timings yes|no (entries ..).
 - <UTC> Phase 11 reads: 4c xread p11-after-sigterm rc .., gread p11-last rc .. (records ..)|skipped (cutoff); 6a xread p11-final rc ..; the tar copy never used: yes.
 - <UTC> Phase 12 (6.5): rpm -q glibc .. golang ..; needs-restarting-rc ..
 - <UTC> Join (after Phase 12): d45-join-inputs rc .. (f45 .., g45 .., step yes|null: ..; findings ..); recall_timing_join rc .., record sha256 .., route .. (why ..); files 600 yes|no.

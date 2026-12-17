@@ -2,16 +2,23 @@
  "authority": "none by itself: hashes and paths. Paul's standing approval of 2026-12-13 (AGENTS.md); the fill review gates the run.",
  "facts_stamp": "20261217T064042Z",
  "fill_files": {
+  "argv/bhyve-argv.json": "31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f",
   "bin/d45-join-inputs.py": "f6ddbf373da3fc4a71580d57e5369fbf308c67c60ef80c64084365d30d2453a2",
   "bin/hfs-retained9p-operator": "9d1efd42c1a3099e33bb3b36994a0275999913d9f3daeb749c3a92ee98c1e5c7",
   "bin/hfs-runtime-prep": "57331e378434914e630490b8fd751f0cfc85d5029689866a7e01e5425da9657c",
   "bin/p10-dryrun-d45.py": "e6325b3423aac9a859aabebb159957e5b287f90e7eea8de1fbd21d115d2a43d2",
   "bin/pending-check.py": "7809fc68e88650e0c4617c944f3b6047386980c11082dbce024855d7b327716f",
   "bin/sign_watch.py": "ad561d9ca5c3d85f1ccb3d69f248cb90872cdcf37aebbeffd12e354bad7ecf5f",
-  "bootstrap/bootstrap-plan.TEMPLATE.json": "f14425e474d404e2c15008403a8ae44ffb7f4aea1273fd437ea82c3647d9d58d",
-  "build-stage.sh": "732f4be25619c27f27952322612176bfc401e535df640b627ae070121b46178f",
-  "controller/batch-plan.TEMPLATE.json": "a91a2dea718bf3a4252a95e9df2180364a3cef11ca2074e3dda5a2e1c834242c",
-  "derive-templates.py": "5f27a41676a206df5af5db35d8837d71a650d032a27a9817643f072a653a08fa",
+  "bootstrap/bootstrap-plan.TEMPLATE.json": "13daacc3e0cd125db750ffd3cc23b8df9f77a16b8ce9bc3621a9c1a5940b7d8b",
+  "bootstrap/bootstrap-plan.json": "10b063d3fafc078bd06b93ca81d7b9cdb23745d132212c7bf7dc4b4f26f18522",
+  "build-stage.sh": "a2c6cd07540dbdb1110057457f84a687a263be10edd02a412b68b8687ff086d7",
+  "bundle/generation.json": "e08053986df71061b817b0f60513a0c70388ac6f8c92be75dc0aa9442f702002",
+  "bundle/request-template.json": "2d051dd120acace1b80ab39a45c98c8570062e3342441d9efa309e7ee26fb784",
+  "bundle/runtime-config.json": "528c40a4873280ba07a8f1ea6bef954e2f0693735c6b2443b7e5294957879a06",
+  "bundle/volume-init.json": "bc60c3152abaeadfc0e71fed5177350f956b31c34a853a35c59a02ddd56c36a1",
+  "controller/batch-plan.SYNTHETIC-shapecheck.json": "83f893f7d5d084855e9f45537b1dd820a5968d5746c9fed7f32e3bfab2b9ef7b",
+  "controller/batch-plan.TEMPLATE.json": "23d4d05aed3cee8f3504b7e96cb06aeaa204ebd8d82858df79e990cead4c5a80",
+  "derive-templates.py": "37e49c5c4595dbf8ba155e9d04fb4980c0a99afaf6832d42ed906e5ace3d99d1",
   "facts/STAMP": "dc4f7df0ec99c1095b33baba110446997879acb1993eb604da2db37a1d4d05d9",
   "facts/f3-hold-20261217T064042Z.txt": "62c57415f62392edcb9a87fba63aa2e913e1d6164dc6db62decc1f03c97e28b7",
   "facts/f3-launch-facts-20261217T064042Z.json": "d72f6f180b6ae3df0107af992aa7ffd99ff973d572a90ccb3ccb7804c12a6179",
@@ -42,13 +49,15 @@
   "facts/rocky-podman-r38-r40-names-20261217T064042Z.txt": "4b557a4b862317a2ef3389bfbcb230f237c5ff22da2e87182d0eb63040a6912c",
   "facts/rocky-upgrade-20261217T064042Z.txt": "8f7b256460143aa6893b37e9b835d5ad5bcb8b5891313563de8dd45115c57939",
   "facts/rocky-uptime-20261217T064042Z.txt": "4debb1f58a4957893570be2945a929554cc3a9763b583f62df7316c03f91566c",
-  "guard/guard-argv.json": "397636e94275498f3b3076f4e0f5860f1df1ae05d22acbfdb4079261d5c80a87",
+  "fdescfs-pins/pins.json": "2c7082140fc8c91540edd829bc010773ade80d602e8495bddc6fcfae04c58046",
+  "guard/guard-argv.json": "cc9b32ed338284db4f4fbec900398c5b429a23328d29c5f45293856b9501d7df",
   "init-helper/build.json": "413bf91e104d1ddccf7abd5bfa79f7311576d2bb6ae9643eff2e248a496d2013",
   "init-helper/homelabfs": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80",
+  "kernel/rocky-kernel-plan.json": "b1e2b0e0d6d6eae5ae1e469a9836526f0d37cdf45bf3209062d945af5d59b81f",
   "pod/pod-request.TEMPLATE.json": "a29b625e1375f172b7e6b9a03f7d37ebe7c084d916096fa90d6035538c8e1a81",
   "run-inputs/lock-probe-m0.TEMPLATE.json": "2b6477e3d520822405bab8493e6e34880000cce97696a41e02dd9354ee362ce8",
   "run-inputs/lock-probe-m1-T8-refusal.TEMPLATE.json": "3b16390c156bf6e8b4b29440af5fd34c3a5d83102873047e27e54f08b214b92d",
-  "session.sh": "4ee1fcbac9b4e2d2bdc33446060282f065d3fb9fced82c4567acc490a813963e",
+  "session.sh": "fd2ddf7357d37bf1b986ce5805ca35d1797e27c2cac0c02242f4e7a7d19c0968",
   "sh/d45-timing.py": "0be2ff27c186fad0f2724372032ca5270f105741da368ea9336a63748be0550d",
   "sh/gate-pass.py": "cbcd5b3bdd0fcbf5b16940a9dc742792e47453e317e176518db5c7dd83acd00d",
   "sh/guard-budget.py": "d08f4a7cff30cf07bfd288f562f55baa5073860032d77d077b1c49719ea42d85",
@@ -66,7 +75,7 @@
   "sh/p10-t9-quiesced.py": "0fe8ea1438a5d00306e00b62e31770631f0b7bafe0d18445eae990854a33ac1f",
   "sh/p11-fence.py": "b27f8a782d5b4f13f52d63afbfca2555177156c3fbf2e7e0699eac1024ba3cee",
   "sh/p4-libs.sh": "0969f8f7d3c4f254797c5f64252ca747075994f57b4f8fb7614aff726a673f20",
-  "sh/p4-observer.py": "4113df70de91521c8bc510b201b8ad6878fa19d49cf21ad54f5c7c9defc7bf55",
+  "sh/p4-observer.py": "381a0a16fc7dd197026662563b0a704ea217df52b8ad8fb1f30312ae57de439b",
   "sh/p5-estimate.py": "eb7e87db4edde98b752518ccf58329e53a70065ed43445c2f039263d3bf2f49c",
   "sh/p5-recheck.py": "b51b4812edd94371de6569e0f56b03017510b853638aab34152d4807697ad8ca",
   "sh/p5-uma-stat.sh": "e0d5f15e7a6c5a96e7b5661c6b47df931f235bf9f41bd0a4c76f6ee090d2439a",
@@ -74,106 +83,185 @@
   "sh/p9-observe.py": "ca39b44e5a9e6bb7469b036cb1756994cc98f278cc294b4484158dd365dfbcb0",
   "sh/p9-ready.py": "7f246101403e900fccce2ddcb501b71fe3be4d0b4db8de46c21a2576dec1037b",
   "sh/p9-timing.py": "deac35f0ec3045f0348e0acf95df4ba1d6c9c74dd09bccb4277c92263fa4192a",
-  "sh/recalls.py": "0c92d67fce0cbb2d9ee8896f5cd2d4cb563f05af47365b4b8c5d736efcbb7a32"
+  "sh/recalls.py": "0c92d67fce0cbb2d9ee8896f5cd2d4cb563f05af47365b4b8c5d736efcbb7a32",
+  "spec/zq3-d45-1-spec.json": "d023e9eed94a03044b3741f87ccd327f5b698654d04516d11292de4078fc9eeb",
+  "stage/f3-expected.sha256r": "3f379cef73e1d2679d45e090218b14f071ea32e1238b96fb7334820296d87a35",
+  "stage/f3-expected.stat": "fab2e94800bbd143dc72c417813685298fb1c188d6ba3e4df4962d89de9b196d",
+  "stage/f3-paths.txt": "6ca4ca3d28a1261548e7c571b1f77bd2d2301d2cc5708aac9d5efff9ce32a33a",
+  "stage/f3-stage.tar": "12bf22fbb1cba11c540b872273e544f824755f7ab39c1a79c90374d74c835003",
+  "stage/f3-stage.tar.cmd": "e7751fa78f21dfce575c8901d6f74b25ca1c40d7fd0968b10b4cd746a7c7dfe5",
+  "stage/f3/hfs-20261217-zq3d45-fdq/native-test-guard.py": "ab646cf91272ecadcb551324352e833391f6e48dd1a78b93d91a7f8e4b8e0952",
+  "stage/f3/hfs-20261217-zq3d45-fdq/runner_process.py": "91310cb7aac7c58e7a16271e69cd88c0443fa3be84d7843b2dd2b9a577ca4c10",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/argv.py": "7c6b563881f8f75924c4d6885e12844ed6fb809bdd2f294392518955003e5dae",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/bhyve": "05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/controlledruntime.test": "2fed210b4b8c402ffd52fda11cfbaedf4bed45f9ae6134827a8dc00d12e86b0d",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/fdescfs-namespace": "504de12e86eb6716ee758b91ee0077eb76872e812e6ab809993221739eb16d71",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/fdescfs-window.py": "a19bd9ec35edeb5ad8787ce3b2394c1d3770bb030b99bcddc8a1e0be4738325b",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/hfs-controlled-runtime": "6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/homelabfs": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/host.py": "738e1ca55a460bf6dfb596a3e60c90a5ceef3ec4d4f5c908f94ceb3ca8a929ec",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/host_snapshot.py": "1fe47ca7015de5b1a352c5b012a664c7254de7ea65cfb4eb9b622e21d11a13fd",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/runtime-guard.py": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/bin/runtime-volume-init.py": "7fad74a11499de5ecb69b2a43dffcb6ff3b4cbad4dba3b7990410671483eb554",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/observer/rocky-known_hosts": "d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/records/bhyve-argv.json": "31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/records/volume-init.json": "bc60c3152abaeadfc0e71fed5177350f956b31c34a853a35c59a02ddd56c36a1",
+  "stage/f3/hfs-validation-xz3/zq3-d45-1/runtime/runtime-config.json": "528c40a4873280ba07a8f1ea6bef954e2f0693735c6b2443b7e5294957879a06",
+  "stage/rocky-expected.sha256sum": "8bea6cf2859cf6d547bd2bf1eb99f46e4e926d44bb36d1a620aec020d65551b6",
+  "stage/rocky-paths.txt": "6cc4de2686c32016436b4b0479b6727ee43e4522e4104a03d4fb654790b20cd0",
+  "stage/rocky-stage.tar": "2be02f30f3909ceef2528769b14831a24e35d704096c6206eb111f67adbabacf",
+  "stage/rocky-stage.tar.cmd": "7926f1170e95c5dae8893ff550015c86438d4627dea529dfe9c97b16674747b1",
+  "stage/rocky/hfs-zq3-zq3-d45-1-incoming/installed.py": "a9854c20c36c68fa80d661afb91d7c3b94496718b396ce04776072bd5a8d84f8",
+  "stage/rocky/hfs-zq3-zq3-d45-1-incoming/observer.py": "2e1449dd153b83d5a110ce439e0d0754125412a20f8d15d07f7ad4122a3098aa",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/System.map": "623f44943513d6958779f1e1acfd42a6a8ec1f73f002b36e3ac83ed35ab62129",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/bzImage": "cccb06d5482ee35f6f62a44488afd3bcd732d3f72f1a3b02989e74cb586d58db",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/config": "799539e5867beee8c9b088339f53f1d7802fcbd7d876fcc213f6dbd1c622e6f4",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules.builtin": "1f33442939e7faf978dc707cb69f99015328b39b3125cea6d6de25715f8bebf1",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules.builtin.modinfo": "3f3011328587df52a3ffd3a5a0b14565ef0d31cb118a167df864823c13bafff4",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules.order": "f820618416411197b17fe7795d067e9687d905c487bffb207589bec3c173019a",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules/drivers/net/net_failover.ko": "836bc24d23688b369745d52d35bd7fa866f58a8249f32b447ec799011eaba976",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules/drivers/net/virtio_net.ko": "3d5e9ea3533ea958722e711d5ced588329f85f201c1c57dc031c550e0c341f05",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules/drivers/thermal/intel/x86_pkg_temp_thermal.ko": "e39912d1d2a8dd0c34b64488002e280f9fc5bd62284f3ea35829856f628d66c1",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules/fs/efivarfs/efivarfs.ko": "07dfd4e4678de38212fad96fe4302d966ef67710d9e3cc86a363ecb1cff63dc6",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/linux/modules/net/core/failover.ko": "4fbc1e26fb688283c219b1c30c63df82928584c6dbfd10fa039ae218605e9827",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/rocky-kernel-plan.json": "b1e2b0e0d6d6eae5ae1e469a9836526f0d37cdf45bf3209062d945af5d59b81f",
+  "stage/rocky/hfs-zq3-zq3-d45-1-kernel-stage/rocky_kernel.py": "668850261d786d1985c20a607cd69160f8cd61f92e7ce62dab800089b18fd4a1",
+  "stage/rocky/hfs-zq3-zq3-d45-1-pod/pod_fixture.py": "56a76ffaca1ce0b922af13b9796cc9343012d9cc2c539d1331d36338a7173bc3",
+  "stage/rocky/hfs-zq3-zq3-d45-1-pod/pod_workload.py": "9415de7d72bee192462b623f9272496e54f6d4e7994a874bd6787a77a699f69f",
+  "stage/rocky/hfs-zq3-zq3-d45-1-tools/guest-lock-probe.py": "07dcf75979b83a5c6e4c42c65d35b58459dc0f56deea3035f80ade3a23f5bdfb"
  },
  "high_water_mark": "unchanged: zq3-r40's (T1-T4, T6-T10 and T11 host-exchange, weaker, in one run)",
- "kind": "diagnostic (docs/lab/D45-recall-timing-plan.md), never a zq3 pass, never T5",
- "pending_j45": {
-  "PENDING-J45-ARGV-PY": {
-   "generator": "the pin commit after j45 merges",
-   "what": "snapshot directlaunch/argv.py at the new pin commit (exporter pin j45)"
+ "j45": {
+  "branch": "j45-d45-candidate",
+  "branch_head": "d25f53c095085ea3143347740eb4c7f01b82ea4a",
+  "evidence": "tools/integration/artifacts/evidence/xz3-20261217-d45/README.md",
+  "filled": {
+   "ARGV-PY": {
+    "generator": "the pin commit after j45 merges",
+    "value": "7c6b563881f8f75924c4d6885e12844ed6fb809bdd2f294392518955003e5dae",
+    "what": "snapshot directlaunch/argv.py at the new pin commit (exporter pin j45)"
+   },
+   "ARGV-RECORD": {
+    "generator": "scratch/make-argv.sh",
+    "value": "31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f",
+    "what": "argv/bhyve-argv.json"
+   },
+   "BOOTSTRAP-PLAN": {
+    "generator": "fill_plan.py bootstrap, as in scratch/check-plans.sh",
+    "value": "10b063d3fafc078bd06b93ca81d7b9cdb23745d132212c7bf7dc4b4f26f18522",
+    "what": "bootstrap/bootstrap-plan.json (filled)"
+   },
+   "BZIMAGE": {
+    "generator": "j45's package; scratch/make-kernel-plan.sh",
+    "value": "cccb06d5482ee35f6f62a44488afd3bcd732d3f72f1a3b02989e74cb586d58db",
+    "what": "j45's guest kernel linux/bzImage (f45 patches 0004/0005)"
+   },
+   "CONTROLLEDRUNTIME-TEST": {
+    "generator": "j45's window build; scratch/window-pins.sh",
+    "value": "2fed210b4b8c402ffd52fda11cfbaedf4bed45f9ae6134827a8dc00d12e86b0d",
+    "what": "j45's window build controlledruntime.test"
+   },
+   "CONTROLLER-PY": {
+    "generator": "the pin commit after j45 merges",
+    "value": "2537b3d65a2f907cdb01a88ec76e28571d03c14c3225170a709697f20c849923",
+    "what": "snapshot controller.py at the new pin commit (FD_ATTR j45)"
+   },
+   "DAEMON": {
+    "generator": "j45's package; sh/p4-observer.py, guard/guard-argv.json, derive-templates.py",
+    "value": "6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c",
+    "what": "j45's daemon freebsd/hfs-controlled-runtime"
+   },
+   "EXPORTER": {
+    "generator": "j45's package; scratch/make-spec.py (spec Exporter.SHA256), argv record",
+    "value": "05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e",
+    "what": "j45's exporter freebsd/bhyve (f45's hfs9p.c)"
+   },
+   "F3-STAGE-TAR": {
+    "generator": "build-stage.sh after scratch/set-stage-pins.py; scratch/verify-stage.sh",
+    "value": "12bf22fbb1cba11c540b872273e544f824755f7ab39c1a79c90374d74c835003",
+    "what": "stage/f3-stage.tar"
+   },
+   "FDESCFS-NAMESPACE": {
+    "generator": "j45's window build; scratch/window-pins.sh",
+    "value": "504de12e86eb6716ee758b91ee0077eb76872e812e6ab809993221739eb16d71",
+    "what": "j45's window build fdescfs-namespace"
+   },
+   "G45": {
+    "generator": "j45's report",
+    "value": "true",
+    "what": "whether the candidate carries g45 (OBSERVE controller.recall_timings): true for j45"
+   },
+   "KERNEL-BUILD-ID": {
+    "generator": "j45's package (readelf -n linux/vmlinux)",
+    "value": "eb36cc33ceeb1a039a542f72dba52b846b64a442",
+    "what": "j45's guest kernel GNU build ID"
+   },
+   "KERNEL-PLAN": {
+    "generator": "scratch/make-kernel-plan.sh",
+    "value": "b1e2b0e0d6d6eae5ae1e469a9836526f0d37cdf45bf3209062d945af5d59b81f",
+    "what": "kernel/rocky-kernel-plan.json"
+   },
+   "KERNEL-RELEASE": {
+    "generator": "j45's package; the bootstrap template",
+    "value": "6.1.190-hfs-xz3",
+    "what": "j45's guest kernel release string"
+   },
+   "MANIFEST": {
+    "generator": "j45's report; checked by scratch/make-kernel-plan.sh and scratch/check-plans.sh",
+    "value": "88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d",
+    "what": "j45's package manifest.json SHA256 (candidate_manifest_sha256, FD_ATTR, fd_attr_candidate_sha256)"
+   },
+   "REQUEST-TEMPLATE": {
+    "generator": "scratch/make-bundle.sh",
+    "value": "2d051dd120acace1b80ab39a45c98c8570062e3342441d9efa309e7ee26fb784",
+    "what": "the bundle's request template"
+   },
+   "ROCKY-KERNEL": {
+    "generator": "the pin commit after j45 merges",
+    "value": "668850261d786d1985c20a607cd69160f8cd61f92e7ce62dab800089b18fd4a1",
+    "what": "snapshot rocky_kernel.py at the new pin commit (ADMITTED j45)"
+   },
+   "ROCKY-STAGE-TAR": {
+    "generator": "build-stage.sh after scratch/set-stage-pins.py; scratch/verify-stage.sh",
+    "value": "2be02f30f3909ceef2528769b14831a24e35d704096c6206eb111f67adbabacf",
+    "what": "stage/rocky-stage.tar"
+   },
+   "RUNTIME-CONFIG": {
+    "generator": "scratch/make-bundle.sh",
+    "value": "528c40a4873280ba07a8f1ea6bef954e2f0693735c6b2443b7e5294957879a06",
+    "what": "bundle/runtime-config.json (Exporter.SHA256 is j45's)"
+   },
+   "SESSION0": {
+    "generator": "scratch/make-bundle.sh (bundle/generation.json)",
+    "value": "4d8eddfe-5d20-4243-b4aa-6f07b83e3345",
+    "what": "the new enrollment's session 0"
+   },
+   "SESSION1": {
+    "generator": "scratch/make-bundle.sh (bundle/generation.json)",
+    "value": "f5355e6e-8f15-4913-b0a7-fe2ff9f27bf4",
+    "what": "the new enrollment's session 1"
+   },
+   "VOLUME-INIT": {
+    "generator": "scratch/make-bundle.sh",
+    "value": "bc60c3152abaeadfc0e71fed5177350f956b31c34a853a35c59a02ddd56c36a1",
+    "what": "bundle/volume-init.json (the fresh volume, lv4)"
+   },
+   "WINDOW-PINS": {
+    "generator": "scratch/window-pins.sh",
+    "value": "2c7082140fc8c91540edd829bc010773ade80d602e8495bddc6fcfae04c58046",
+    "what": "fdescfs-pins/pins.json"
+   }
   },
-  "PENDING-J45-ARGV-RECORD": {
-   "generator": "scratch/make-argv.sh",
-   "what": "argv/bhyve-argv.json"
-  },
-  "PENDING-J45-BOOTSTRAP-PLAN": {
-   "generator": "fill_plan.py bootstrap, as in scratch/check-plans.sh",
-   "what": "bootstrap/bootstrap-plan.json (filled)"
-  },
-  "PENDING-J45-BZIMAGE": {
-   "generator": "j45's package; scratch/make-kernel-plan.sh",
-   "what": "j45's guest kernel linux/bzImage (f45 patches 0004/0005)"
-  },
-  "PENDING-J45-CONTROLLEDRUNTIME-TEST": {
-   "generator": "j45's window build; scratch/window-pins.sh",
-   "what": "j45's window build controlledruntime.test"
-  },
-  "PENDING-J45-CONTROLLER-PY": {
-   "generator": "the pin commit after j45 merges",
-   "what": "snapshot controller.py at the new pin commit (FD_ATTR j45)"
-  },
-  "PENDING-J45-DAEMON": {
-   "generator": "j45's package; sh/p4-observer.py, guard/guard-argv.json, derive-templates.py",
-   "what": "j45's daemon freebsd/hfs-controlled-runtime"
-  },
-  "PENDING-J45-EXPORTER": {
-   "generator": "j45's package; scratch/make-spec.py (spec Exporter.SHA256), argv record",
-   "what": "j45's exporter freebsd/bhyve (f45's hfs9p.c)"
-  },
-  "PENDING-J45-F3-STAGE-TAR": {
-   "generator": "build-stage.sh after scratch/set-stage-pins.py; scratch/verify-stage.sh",
-   "what": "stage/f3-stage.tar"
-  },
-  "PENDING-J45-FDESCFS-NAMESPACE": {
-   "generator": "j45's window build; scratch/window-pins.sh",
-   "what": "j45's window build fdescfs-namespace"
-  },
-  "PENDING-J45-G45": {
-   "generator": "j45's report",
-   "what": "whether the candidate carries g45 (OBSERVE controller.recall_timings): true for j45"
-  },
-  "PENDING-J45-KERNEL-BUILD-ID": {
-   "generator": "j45's package (readelf -n linux/vmlinux)",
-   "what": "j45's guest kernel GNU build ID"
-  },
-  "PENDING-J45-KERNEL-PLAN": {
-   "generator": "scratch/make-kernel-plan.sh",
-   "what": "kernel/rocky-kernel-plan.json"
-  },
-  "PENDING-J45-KERNEL-RELEASE": {
-   "generator": "j45's package; the bootstrap template",
-   "what": "j45's guest kernel release string"
-  },
-  "PENDING-J45-MANIFEST": {
-   "generator": "j45's report; checked by scratch/make-kernel-plan.sh and scratch/check-plans.sh",
-   "what": "j45's package manifest.json SHA256 (candidate_manifest_sha256, FD_ATTR, fd_attr_candidate_sha256)"
-  },
-  "PENDING-J45-REQUEST-TEMPLATE": {
-   "generator": "scratch/make-bundle.sh",
-   "what": "the bundle's request template"
-  },
-  "PENDING-J45-ROCKY-KERNEL": {
-   "generator": "the pin commit after j45 merges",
-   "what": "snapshot rocky_kernel.py at the new pin commit (ADMITTED j45)"
-  },
-  "PENDING-J45-ROCKY-STAGE-TAR": {
-   "generator": "build-stage.sh after scratch/set-stage-pins.py; scratch/verify-stage.sh",
-   "what": "stage/rocky-stage.tar"
-  },
-  "PENDING-J45-RUNTIME-CONFIG": {
-   "generator": "scratch/make-bundle.sh",
-   "what": "bundle/runtime-config.json (Exporter.SHA256 is j45's)"
-  },
-  "PENDING-J45-SESSION0": {
-   "generator": "scratch/make-bundle.sh (bundle/generation.json)",
-   "what": "the new enrollment's session 0"
-  },
-  "PENDING-J45-SESSION1": {
-   "generator": "scratch/make-bundle.sh (bundle/generation.json)",
-   "what": "the new enrollment's session 1"
-  },
-  "PENDING-J45-VOLUME-INIT": {
-   "generator": "scratch/make-bundle.sh",
-   "what": "bundle/volume-init.json (the fresh volume, lv4)"
-  },
-  "PENDING-J45-WINDOW-PINS": {
-   "generator": "scratch/window-pins.sh",
-   "what": "fdescfs-pins/pins.json"
-  }
+  "package": "/home/paul/tmp/claude/hfs-xz3-20261217-d45/package",
+  "pins_commit": "493f2414f11037cbf0b94930eb2725f086dc47b3",
+  "status": "merged: j45 passed cloud review, merged on main as ec0635bc, no pin changed",
+  "task": "j45",
+  "window_build": "/home/paul/tmp/claude/hfs-xz3-20261217-d45/window-build/run-1"
  },
- "pin_commit": "d1f6edde1ae3b625a7db768cbe3a30cfa04966ca",
- "pin_commit_note": "main d1f6edde (h45 merged); provisional: the refill moves it to the commit with j45's admission (controller.py FD_ATTR, rocky_kernel.py ADMITTED, argv.py exporter)",
+ "kind": "diagnostic (docs/lab/D45-recall-timing-plan.md), never a zq3 pass, never T5",
+ "pending_j45": {},
+ "pin_commit": "ec0635bc68c8d5874234c8ebd2163bbecc6f31fd",
+ "pin_commit_note": "main ec0635bc: j45 merged (pins commit 493f2414: controller.py FD_ATTR, rocky_kernel.py ADMITTED, argv.py exporter), plus 7z4 and 8z4 (Go only, off by default, not in the candidate; hfs-runtime-prep and the signer stay the builds at 80288f37). Re-pinned from the provisional a5d0b96f; every check ran again.",
  "rocky": {
   "dnf_newest": 82,
   "glibc": "glibc-2.34-290.el9_9.3.x86_64",
@@ -183,18 +271,18 @@
  },
  "run_id": "zq3-d45-1",
  "tools": {
-  "tools/lab/directlaunch/argv.py": "361999e41906e72421aa1f311e2295769bab9d2897bda794cb9d017a424d992e",
+  "tools/lab/directlaunch/argv.py": "7c6b563881f8f75924c4d6885e12844ed6fb809bdd2f294392518955003e5dae",
   "tools/lab/f3-csh-lint.py": "f3ef59e377dcfa389b0d70e0064aa8bdefaebaf5b9e392ce333cf0ff25e09878",
   "tools/lab/fill-helper-pins.py": "3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663",
   "tools/lab/guard-budget.py": "d08f4a7cff30cf07bfd288f562f55baa5073860032d77d077b1c49719ea42d85",
   "tools/lab/p10-dryrun.py": "3c59df08d2f0a359917a30e81a6da31bf04992b826f3e94bfd36e9da3e2240cb",
   "tools/lab/retained9p/bootstrap.py": "b871412040a080ab231ea031cfe522818e574dd7c4f1058041059c086252b9cf",
-  "tools/lab/retained9p/controller.py": "e088c915a1bf36de11c7488f5fc32d9d8c15b681a012c16d66a609d5497be8db",
+  "tools/lab/retained9p/controller.py": "2537b3d65a2f907cdb01a88ec76e28571d03c14c3225170a709697f20c849923",
   "tools/lab/retained9p/correlate.py": "896c6f94e770fef24313b7380179773562b17164b9e020cbcf33464924dab12d",
   "tools/lab/retained9p/fill_plan.py": "162b2ff81b351fc57f7d75b839b7d8a3f53e27d2b69f3fa1f4646612a8aff59e",
   "tools/lab/retained9p/guest.py": "2255a2e411df6ded888e79467484e5af7c8c78ba56952151ef3ff537d181a328",
   "tools/lab/retained9p/recall_timing_join.py": "ad4a33e79d533057dfb205e748d64bad6275b411167269308a4c23f7b77fabad",
-  "tools/lab/retained9p/rocky_kernel.py": "52a64439105537e603a77785b8d9f2113b16324e4e755f760899b27e97fec529",
+  "tools/lab/retained9p/rocky_kernel.py": "668850261d786d1985c20a607cd69160f8cd61f92e7ce62dab800089b18fd4a1",
   "tools/lab/runtime-guard.py": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e"
  },
  "version": "homelabfs-d45-fill-pins/1"

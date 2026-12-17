@@ -18,25 +18,33 @@ after T4 and no `lifecycle` line. **The high-water mark stays zq3-r40's**
 
 The fill is zq3-r40's reviewed fill (Fable round 1 GO AFTER B1/B2, round 2
 GO-READY; zq3-r40 ran every block with it) with the smallest change for
-d45, made on the workstation from the **provisional pin commit
-`d1f6edde1ae3b625a7db768cbe3a30cfa04966ca`** (`main` with h45 merged).
+d45, made on the workstation from the **pin commit
+`ec0635bc68c8d5874234c8ebd2163bbecc6f31fd`** (`main` with j45 merged;
+j45's pins commit `493f2414`; main also gained 7z4 and 8z4, Go only).
 
-**The candidate is j45's, and j45 is not pinned yet.** Every candidate
-value is a `PENDING-J45-<NAME>` placeholder ([Pins pending
-j45](#pins-pending-j45)). `bin/pending-check.py` (Phase 0's first line)
-refuses the fill while one is left, and the checkers refuse placeholders
-([Checks](#checks)). **This fill is not runnable until the refill.**
+**The candidate is j45's manifest `88f79061…`.** j45 pinned it at
+`493f2414`; it passed cloud review and is merged on `main` as `ec0635bc`
+with no pin or candidate value changed. Every former `PENDING-J45-<NAME>`
+placeholder is filled from its generator ([Pins from j45](#pins-from-j45)).
+The fill was first refilled on j45's unmerged branch (pin commit
+`a5d0b96f`, this branch merged with `j45-d45-candidate`) and then
+re-pinned to `ec0635bc`; every check ran again at both
+([Checks](#checks)). `bin/pending-check.py` (Phase 0's first line) still
+refuses the fill if any placeholder is left.
 
 **This is a fill for review. Nothing here ran on f3 or Rocky.** The only
 host contact was read-only, through f3 with the pinned host keys: the
 facts at 2026-12-17 06:40:42Z (`facts/STAMP` `20261217T064042Z`), with one
 read-only iormesh check (clean, exit 0), the Rocky disk check, the hold
 scripts' SHA256, podman's lists and the new glibc/Go batch; and one
-run-day comparison at 07:23Z (rc 0). No VM was started or stopped; no
+run-day comparison at 07:23Z, one at the refill (08:41Z) and one after
+the re-pin (08:49Z), all rc 0. No VM was started or stopped; no
 module, swap, mount, stage, signature, memgate or guard changed. The
 staged files and preserved containers of zq3-r35 to zq3-r40, the f2 sink,
-iormesh and j45's run root were not touched (j45's run root: only its
-top-level names were listed once). No key file was opened, no
+iormesh and j45's run root were not touched: before j45 was pinned only
+its top-level names were listed once; after it was pinned the refill
+read its package, its window build `run-1` and its evidence, read only,
+and wrote nothing there. No key file was opened, no
 `operator/` content was read, and no `stdout.log` was read.
 
 | | |
@@ -44,8 +52,8 @@ top-level names were listed once). No key file was opened, no
 | Steps that run, in order | T1, T2, T3, T4 (each with its post-release timing reads), then the diagnostic `mapped-dirty-16` (one OBSERVE before, one after, then the reads), then Phase 11 and 12, then the offline join |
 | Not in scope | T5 (deferred), T6, T7, T8, T9, T10, T11 |
 | Family mode | **live, `LiveFamilies` 92** (tx4), unchanged |
-| Candidate | **j45's** (daemon, exporter and guest kernel rebuilt from `80288f37`): `PENDING-J45-MANIFEST` |
-| Volume | **new**: `PENDING-J45-SESSION0`/`-SESSION1` and the volume come from the refill's bundle (lv4) |
+| Candidate | **j45's** manifest `88f79061…` (daemon `6a367461…`, exporter `05d73364…`, guest kernel `eb36cc33…`, all rebuilt from `80288f37`; j45 merged as `ec0635bc`) |
+| Volume | **new**: volume `8a7541cb-…`, sessions `4d8eddfe-…`/`f5355e6e-…` (the refill's bundle, lv4) |
 | Run timing | **2026-12-17 (Phase 5 by 21:25 UTC) or later** (facts of 2026-12-17 06:40:42Z; dnf #82); a later day needs the [run-day refresh](#run-day-refresh) |
 | High-water mark | **unchanged: zq3-r40's** |
 
@@ -62,16 +70,17 @@ zq3-r40" and in the lines named here (line numbers of this
    build ID and release in Phases 3 and 9 and the kernel plan; the batch
    plan's `candidate_manifest_sha256` and `controller.py`'s `FD_ATTR`;
    the window build's `controlledruntime.test` and `fdescfs-namespace`.
-   All are placeholders now. c45's **LedgerSchema 4** (OBSERVE's
+   All carry j45's values now ([Pins from
+   j45](#pins-from-j45)). c45's **LedgerSchema 4** (OBSERVE's
    `controller.recall_timings`) is read only by the offline join; **6z4's
    normalnode wiring is in the daemon and off** (the runtime config
    enables none of it).
 2. **Pre-window checks (plan section 6).**
    - **6.2**, the exporter file right after READY: Phase 8 block 4b,
-     `xread p8-ready` (line 5104): 32768 bytes, header and end
+     `xread p8-ready` (line 5111): 32768 bytes, header and end
      generation equal.
-   - **6.1**, the guest file in Phase 9: `gread p9 --first` (line 5181)
-     after `xread p9` (line 5180): `0400 root root`, `records=N` equal in
+   - **6.1**, the guest file in Phase 9: `gread p9 --first` (line 5188)
+     after `xread p9` (line 5187): `0400 root root`, `records=N` equal in
      header and end line, `failed=0`, N ≥ 10. **The pass rule is
      `sh/d45-timing.py`'s `pass_6_1`.** **A miss is never a stop:** the
      run goes on, the miss is a finding against f45, and the join takes
@@ -81,15 +90,15 @@ zq3-r40" and in the lines named here (line numbers of this
      (glibc 2.34-290.el9_9.2 → .3, golang 1.27.4 → 1.27.5; no kernel,
      python3, podman or crun; `needs-restarting -r` rc 1 for glibc), and
      Phase 12 adds `rpm -q glibc golang` and `needs-restarting -r`
-     (line 6428, `p12-glibc-golang.txt`; expected the two NEVRAs and
+     (line 6435, `p12-glibc-golang.txt`; expected the two NEVRAs and
      rc 0 after the window's reboots).
 3. **The extra reads.** `session.sh`'s new `xread LABEL` and `gread LABEL
    [--first]`, only at quiet points (no recall open): Phase 8 after READY,
    Phase 9, after each case's post-release OBSERVE (`xread tN`, `gread tN`
-   from line 5908), after the diagnostic's after OBSERVE, and in Phase 11
+   from line 5915), after the diagnostic's after OBSERVE, and in Phase 11
    after the runtime's SIGTERM (step 4c, `xread p11-after-sigterm`,
-   `gread p11-last`, line 6265) and after the bhyve child is gone (step
-   6a, `xread p11-final`, line 6272).
+   `gread p11-last`, line 6272) and after the bhyve child is gone (step
+   6a, `xread p11-final`, line 6279).
    - `xread`: one f3 session under `timeout -k 5 15`, f3 `date` and the
      f3 CLOCK_REALTIME µs before and after one `dd bs=32k count=1` read,
      the workstation clock before and after the session (`.local`, the
@@ -102,10 +111,10 @@ zq3-r40" and in the lines named here (line numbers of this
      `guest-LABEL-<sha>.txt`). **Phase 11's tar copy is never used**
      (f45: equal generations in a tar copy do not prove an intact copy).
    - Tool timeouts: `xread` at least 60 s, `gread` at least 90 s (rules).
-4. **The diagnostic step** (Phase-10 block 7, line 6093): `gbudget diag`
+4. **The diagnostic step** (Phase-10 block 7, line 6100): `gbudget diag`
    (h45: 425 s, charged alone, latest start launch + 2875 s, a STOP names
    phase11), `obs $RT obs-diag-before`, `$CTL diagnose --output $OUT
-   --sha256 $B --name mapped-dirty-16` (line 6095), the workstation clock
+   --sha256 $B --name mapped-dirty-16` (line 6102), the workstation clock
    at its end (`diag-end-local.txt`), the after OBSERVE (`obsfile
    obs-diag-after`), `xread diag`, `gread diag`, the status lines
    (`diagnostic` state `completed`, `zq3_counts` False, `deferred`
@@ -117,21 +126,21 @@ zq3-r40" and in the lines named here (line numbers of this
    `sh/n1-gate.py`'s `FACTS_TOP` (82, "2026-12-17 00:55"); the nightly
    gate says GO on it (`scratch/gate-tests.py`, 31 checks ALL-OK).
    **The T7 pod lines are dropped**: Phase 3's pod manifest, build and
-   preflight (`PM=skip`, line 3682), the rehearsal's pod leg (`p5ok
+   preflight (`PM=skip`, line 3689), the rehearsal's pod leg (`p5ok
    select` needs five passes), T7 and its waits. `pod_fixture.py` pins
    Python's closure including `libc.so.6`, which #82 replaced; T7 is not
    in scope, so nothing is re-pinned for it. **No pin depends on Rocky's
    Go** (the grep in [Checks](#checks)).
 6. **zq3-r40's lines unchanged otherwise.** **OD-1 fixed:** the Phase 8
-   `L` line now persists `L` into `vars.env` itself (line 5084:
+   `L` line now persists `L` into `vars.env` itself (line 5091:
    `L=$(…) && printf '%s=%q\n' L "$L" >> $D/vars.env; echo "$L"`). Long
    lines keep the rules' `nohup`-and-poll form (zq3-r40 review B2),
    `diagnose` included.
 7. **The join after the window** (section "After the window: the d45
-   join", line 6525): `bin/d45-join-inputs.py` builds the
-   `homelabfs-d45-recall-timing-inputs/1` manifest from `$E` (line 6544),
+   join", line 6532): `bin/d45-join-inputs.py` builds the
+   `homelabfs-d45-recall-timing-inputs/1` manifest from `$E` (line 6551),
    then h45's `recall_timing_join.py --inputs … --inputs-sha256 …
-   --record $E/d45-join.json --table $E/d45-join.txt` (line 6545). Both
+   --record $E/d45-join.json --table $E/d45-join.txt` (line 6552). Both
    write new files only (`O_EXCL`, 0600). Offline, workstation only.
 
 Smaller carried changes: the Phase 0 list pins `bin/pending-check.py`,
@@ -142,54 +151,84 @@ log template has d45's lines (T6-T11 one line, "not in scope of this
 run"); the run-day items list only what applies to d45; the Phase 1 pod
 runtime check stays as the package hold's check.
 
-## Pins pending j45
+## Pins from j45
 
-Each name below is used as `PENDING-J45-<NAME>` in the fill. The refill
-replaces every one with the value its generator computes, then reruns
-every check. `bin/pending-check.py $D` lists the lines left (125 now).
+Each name below was a `PENDING-J45-<NAME>` placeholder until j45 was
+pinned. The refill (2026-12-17) set each from its generator, read from
+j45's files or the generator's output, never typed; `pins.json`'s `j45`
+section holds the full values. `bin/pending-check.py $D` lists no line
+left. j45 (pins commit `493f2414`, branch head `d25f53c0`) passed cloud
+review and is merged as `ec0635bc` with no pin changed, so every value
+below stands as first filled.
 
-| Name | What | Generator at the refill |
+| Name | Value | Generator |
 |---|---|---|
-| MANIFEST | j45's package `manifest.json` SHA256 (batch `candidate_manifest_sha256`, `FD_ATTR`, bootstrap `fd_attr_candidate_sha256`) | j45's report; `scratch/make-kernel-plan.sh`, `scratch/check-plans.sh` |
-| DAEMON | j45's daemon `freebsd/hfs-controlled-runtime` | j45's package; `derive-templates.py` (guard argv), `sh/p4-observer.py` |
-| EXPORTER | j45's exporter `freebsd/bhyve` | j45's package; `scratch/make-spec.py` (fifth argument) |
-| BZIMAGE | j45's `linux/bzImage` | j45's package; `scratch/make-kernel-plan.sh` |
-| KERNEL-BUILD-ID | j45's guest kernel GNU build ID | j45's package |
-| KERNEL-RELEASE | j45's guest kernel release | j45's package; the bootstrap template |
-| KERNEL-PLAN | `kernel/rocky-kernel-plan.json` | `scratch/make-kernel-plan.sh` |
-| ROCKY-KERNEL | `rocky_kernel.py` at the new pin commit (ADMITTED j45) | the pin commit with j45's admission |
-| CONTROLLER-PY | `controller.py` at the new pin commit (`FD_ATTR` j45) | the pin commit with j45's admission |
-| ARGV-PY | `directlaunch/argv.py` at the new pin commit (exporter pin) | the pin commit with j45's admission |
-| CONTROLLEDRUNTIME-TEST | j45's window build `controlledruntime.test` | `scratch/window-pins.sh` |
-| FDESCFS-NAMESPACE | j45's window build `fdescfs-namespace` | `scratch/window-pins.sh` |
-| WINDOW-PINS | `fdescfs-pins/pins.json` | `scratch/window-pins.sh` |
-| SESSION0, SESSION1 | the new enrollment's sessions | `scratch/make-bundle.sh` |
-| RUNTIME-CONFIG | `bundle/runtime-config.json` | `scratch/make-bundle.sh` |
-| VOLUME-INIT | `bundle/volume-init.json` (fresh volume) | `scratch/make-bundle.sh` |
-| REQUEST-TEMPLATE | the bundle's request template | `scratch/make-bundle.sh` |
-| ARGV-RECORD | `argv/bhyve-argv.json` | `scratch/make-argv.sh` |
-| BOOTSTRAP-PLAN | the filled bootstrap plan | `fill_plan.py bootstrap` in `scratch/check-plans.sh` |
-| F3-STAGE-TAR, ROCKY-STAGE-TAR | the two staging tarballs | `build-stage.sh` after `scratch/set-stage-pins.py`; `scratch/verify-stage.sh` |
-| G45 | whether the candidate carries g45 (`true` for j45) | j45's report |
+| MANIFEST | `88f79061489ab26150d1bc2c96dbd6457d11b974a66407046a49884efa900a0d` | j45's package `manifest.json` (194 files); checked by `scratch/make-kernel-plan.sh`, `scratch/check-plans.sh` |
+| DAEMON | `6a367461147c79ac832e5bf5f5ab76c651605329ed63b824117998aaa5421e8c` | j45's `freebsd/hfs-controlled-runtime` (= window build `run-1`'s); `derive-templates.py`, `sh/p4-observer.py` |
+| EXPORTER | `05d7336440de3c6d7141c7f325243127d03ffdeccc32b61c7a975bd877c0255e` | j45's `freebsd/bhyve`; `scratch/make-spec.py`, `argv.py` at the pin commit |
+| BZIMAGE | `cccb06d5482ee35f6f62a44488afd3bcd732d3f72f1a3b02989e74cb586d58db` | j45's `linux/bzImage`; `scratch/make-kernel-plan.sh` |
+| KERNEL-BUILD-ID | `eb36cc33ceeb1a039a542f72dba52b846b64a442` | `readelf -n` of j45's `linux/vmlinux` |
+| KERNEL-RELEASE | `6.1.190-hfs-xz3` | j45's `linux/kernel.release` (unchanged) |
+| KERNEL-PLAN | `b1e2b0e0d6d6eae5ae1e469a9836526f0d37cdf45bf3209062d945af5d59b81f` | `scratch/make-kernel-plan.sh` |
+| ROCKY-KERNEL | `668850261d786d1985c20a607cd69160f8cd61f92e7ce62dab800089b18fd4a1` | `rocky_kernel.py` at `ec0635bc` (ADMITTED `88f79061`) |
+| CONTROLLER-PY | `2537b3d65a2f907cdb01a88ec76e28571d03c14c3225170a709697f20c849923` | `controller.py` at `ec0635bc` (`FD_ATTR` `88f79061`) |
+| ARGV-PY | `7c6b563881f8f75924c4d6885e12844ed6fb809bdd2f294392518955003e5dae` | `directlaunch/argv.py` at `ec0635bc` (exporter pin `05d73364`) |
+| CONTROLLEDRUNTIME-TEST | `2fed210b4b8c402ffd52fda11cfbaedf4bed45f9ae6134827a8dc00d12e86b0d` | j45's window build `run-1`; `scratch/window-pins.sh` |
+| FDESCFS-NAMESPACE | `504de12e86eb6716ee758b91ee0077eb76872e812e6ab809993221739eb16d71` | j45's window build `run-1`; `scratch/window-pins.sh` |
+| WINDOW-PINS | `2c7082140fc8c91540edd829bc010773ade80d602e8495bddc6fcfae04c58046` | `scratch/window-pins.sh` |
+| SESSION0, SESSION1 | `4d8eddfe-5d20-4243-b4aa-6f07b83e3345`, `f5355e6e-8f15-4913-b0a7-fe2ff9f27bf4` (volume `8a7541cb-0ac6-4b37-bc0e-2a16d6b9ba21`) | `scratch/make-bundle.sh` |
+| RUNTIME-CONFIG | `528c40a4873280ba07a8f1ea6bef954e2f0693735c6b2443b7e5294957879a06` | `scratch/make-bundle.sh` (`LiveFamilies` 92) |
+| VOLUME-INIT | `bc60c3152abaeadfc0e71fed5177350f956b31c34a853a35c59a02ddd56c36a1` | `scratch/make-bundle.sh` |
+| REQUEST-TEMPLATE | `2d051dd120acace1b80ab39a45c98c8570062e3342441d9efa309e7ee26fb784` | `scratch/make-bundle.sh` |
+| ARGV-RECORD | `31c05b72efe09306a7c7071288b9ee3c72f2d6e877b257f7b70825befb76c88f` (args `e9f3f167…`) | `scratch/make-argv.sh` |
+| BOOTSTRAP-PLAN | `10b063d3fafc078bd06b93ca81d7b9cdb23745d132212c7bf7dc4b4f26f18522` | `fill_plan.py bootstrap` in `scratch/check-plans.sh` |
+| F3-STAGE-TAR, ROCKY-STAGE-TAR | `12bf22fbb1cba11c540b872273e544f824755f7ab39c1a79c90374d74c835003`, `2be02f30f3909ceef2528769b14831a24e35d704096c6206eb111f67adbabacf` | `build-stage.sh` after `scratch/set-stage-pins.py`; `scratch/verify-stage.sh` |
+| G45 | `true` | j45's report (g45 is in the daemon) |
 
-`build-stage.sh` still carries zq3-r40's 35 `put` pins until
-`scratch/set-stage-pins.py` sets each from its j45 source; a `put` of
-another file stops with "pin mismatch", so it fails closed. Then
-`scratch/make-pins-d45.py` writes `pins.json` again, the sheet is
-generated again (`scratch/sheet/make-sheet-d45.py`: the placeholders
-become values in one table) and `session.sh` again
-(`scratch/make-session-d45.py`).
+Also refilled from these: the batch template `23d4d05a…`, the bootstrap
+template `13daacc3…`, the guard argv `cc9b32ed…` (`derive-templates.py
+--replace`), `sh/p4-observer.py` `381a0a16…`, `session.sh` `fd2ddf73…`,
+the sheet and `pins.json`.
 
-**Checks that wait for j45** (they need the filled bundle, plans or
-stage): `fill-helper-pins.py requests` (needs
-`controller/batch-plan.SYNTHETIC-shapecheck.json`); `p10-dryrun-d45.py`
-on the real fill (it ran on a trial copy with a synthetic plan, below);
-the controller and bootstrap positives and their negatives; the argv
-record's `verify` and `check-argv`; the kernel plan and its negatives;
-the window pins and synthetic fills; the stage build, its verification
-and the Phase 0 `sha256sum -c` list; `pending-check` rc 0; `cmp` of the
-refilled private and public copies. Every check below is rerun at the
-refill.
+**build-stage.sh's 35 `put` pins:** `scratch/set-stage-pins.py` changed
+12 and kept 23. Changed: `argv.py` (`361999e4` → `7c6b5638`), the
+exporter (`4be8a0b9` → `05d73364`), `controlledruntime.test` (`a6d29576`
+→ `2fed210b`), `fdescfs-namespace` (`3dd8f2cf` → `504de12e`), the daemon
+(`597d6ad7` → `6a367461`), the argv record (`254f9ba3` → `31c05b72`),
+`volume-init.json` (`6c031763` → `bc60c315`), the runtime config
+(`3cdd049c` → `528c40a4`), `rocky_kernel.py` (`52a64439` → `66885026`),
+the kernel plan (`5c27b24a` → `b1e2b0e0`), `bzImage` (`067fae10` →
+`cccb06d5`) and `System.map` (`43454b69` → `623f4494`). The five modules,
+`Module.symvers` and the config are byte-identical to r38's and r39's
+(j45's evidence), so their pins did not move.
+
+**The pin commit `ec0635bc` against `d1f6edde`:** j45's merge changes
+`controller.py` and `rocky_kernel.py` (`ADMITTED`/`FD_ATTR` `88f79061`,
+`9cd7f951` into `SUPERSEDED`), `argv.py`'s `EXPORTER_SHA256`, the window
+`pins.json` and `build-record.json`, the window recipe's default, the
+testdata spec's exporter pin, `lib9p/owned-inputs.json`, the linux9p
+harness compatibility files, their tests and READMEs, and adds j45's
+evidence. `observer_key.py` and the probe `installed.py` did not change
+(okpin and `PROBE_SHA256` stay).
+
+**Every `tools/` file that differs between the provisional pin commit
+`a5d0b96f` and `ec0635bc`** (two; neither is staged, pinned or run by
+this fill, grep of the sheet, `session.sh`, `build-stage.sh`, `sh/` and
+`bin/`): `tools/integration/linux9p/test_harness_compat.py` (the
+orchestrator's test-only edits from j45's review notes 2 and 4) and
+`tools/integration/artifacts/evidence/xz3-20261217-d45/README.md` (one
+sentence: no `-race` run was required). `docs/lab/zq3-fdescfs-window/`
+and the runtime-prep testdata spec are byte-identical. **Go:** `ec0635bc`
+also carries 7z4 and 8z4 (`internal/admin`, `internal/normalnode`,
+`internal/recovery`; off by default, not in the candidate). `go list
+-deps` at `ec0635bc` shows that both `hfs-runtime-prep` and the signer
+link those packages, so a rebuild at `ec0635bc` would not be the
+candidate's source: **both stay this fill's builds at `80288f37`**, the
+candidate daemon's own source (decision below). Re-run at `ec0635bc`
+with byte-identical results: `set-stage-pins.py` (0 changed, 35 kept),
+`verify-stage.sh` (same tarballs, 35/35), the kernel plan (`cmp` equal;
+r39 refuses), the window pins (`cmp` equal), `check-plans.sh` (same
+filled plan and output), the observer check.
 
 ## Decisions (the safe default each time; recorded on d45)
 
@@ -224,8 +263,8 @@ refill.
   never narrowed**; the step's end uses the **lower** offset bound (an
   earlier end only makes the join's clock check stricter).
 - **`f45` is true only if both 6.1 and 6.2 passed**; otherwise false
-  ("Without f45"). **`g45` is a candidate fact** (`--g45`, true for j45:
-  `PENDING-J45-G45` until pinned).
+  ("Without f45"). **`g45` is a candidate fact** (`--g45 true`: j45's
+  daemon carries g45).
 - **The step is null** unless the controller's state has the diagnostic
   entry and its `stdout.log` holds no `release_token` and no
   `payload-retained` (the builder counts bytes and never prints them),
@@ -233,31 +272,75 @@ refill.
 - **The join is evidence, never a gate**: its record says diagnostic,
   not acceptance; `controller.py` and `correlate.py` never read it.
 
+Decisions at the j45 refill (the safe default each time):
+
+- **Refill first on j45's branch, then re-pin** (the orchestrator's
+  instruction): the provisional pin commit was the merge `a5d0b96f`;
+  after j45 merged, the fill was re-pinned to `main` `ec0635bc` (the
+  head of `main` at the time) and every check ran again.
+- **`hfs-runtime-prep` and the signer stay the builds at `80288f37`**
+  (re-pin decision): `ec0635bc` adds 7z4's and 8z4's Go, which both
+  tools link (`go list -deps`); keeping the candidate daemon's own
+  source for them avoids pairing the run's signer with code the
+  candidate does not carry. 7z4 and 8z4 are off by default and not in
+  the daemon `6a367461`.
+- **New negatives for the superseded r39 candidate** (run in zq3-r39 and
+  zq3-r40; `SUPERSEDED` since j45): `9cd7f951` in the batch synthetic
+  (`scratch/synth.py` mode `r39`), the kernel plan, and the bootstrap
+  plan (manifest, zq3-r40's kernel plan, the daemon `597d6ad7`), and r39's
+  window artifacts (`host-r39.sha256`); each refuses.
+- **`scratch/window-pins.sh` was rewritten for d45**: the ported copy
+  still targeted zq3-r40 from the zq3-r39 fill; the rewrite renames
+  zq3-r40's synthetic inputs to zq3-d45-1 and sets this run's three
+  artifact lines to j45's window build.
+- **Three carried sheet notes were rewritten** (`hand_tail.py`): they
+  named zq3-r40's exporter `4be8a0b9` as the one zq3-r29 to zq3-r31 ran;
+  the hash table moves that hash to j45's exporter, which would have made
+  them false. They now say j45's exporter runs for the first time and
+  keep the history true.
+- **Comments that name `d1f6edde` as history stay** (`bin/sign_watch.py`,
+  `scratch/take-facts.sh`, `scratch/build-tools.sh`): they are true, and
+  changing `sign_watch.py` would move a pinned helper for no gain.
+- **`sh/p4-observer.py` was checked against zq3-r34's real records**
+  (`scratch/p4-observer-check.sh`): renamed to zq3-d45-1 with j45's daemon
+  it passes; with the r34, r38 or r39 daemon, or unrenamed, it refuses.
+  **j45's daemon `6a367461` has never run on f3**: Phase 4 step 1a's
+  observer check in the window is its first real qualification.
+
 ## Checks
 
 All on the workstation, Python with `-B`, heavy steps in `systemd-run
 --user --scope -p MemoryMax=2G -p MemorySwapMax=0` after a MemAvailable
-check (about 25 GiB available each time).
+check (about 26 GiB available each time). **Every check was rerun at the
+j45 refill** on the provisional pin commit `a5d0b96f`, **and again after
+the re-pin** on `ec0635bc` (the snapshot is its `git archive`); the
+results below are `ec0635bc`'s where they differ; the outputs are under
+`scratch/` (`*-ec06.out` for the re-pin).
 
 | Check | Result |
 |---|---|
-| `bin/pending-check.py $D` | **rc 3, STOP, 125 lines** (the placeholders, as intended); on a clean copy rc 0 "none"; a placeholder in `sh/` or a missing `README.md` rc 3 |
-| Placeholder refusals (`scratch/placeholder-negatives.out`) | `controller.py check` on the batch template rc 1 "exact candidate manifest digest required"; `bootstrap.py check` on the bootstrap template rc 2 "fd_attr_candidate_sha256: SHA256 hex"; `sha256sum -c` on a placeholder line rc 1 "no properly formatted checksum lines"; `make-spec.py` with a placeholder exporter rc 1, no spec written |
+| `bin/pending-check.py $D` | **rc 0, "pending-check: none"**; negative: a copy with the daemon placeholder put back in `sh/p4-observer.py` gives rc 3 and names the line (before the refill: rc 3, 125 lines, as intended) |
+| `scratch/make-bundle.sh` | rc 0; the spec differs from zq3-r40's only in `Exporter.SHA256` (`05d73364…`; the committed testdata spec carries the same pin at `ec0635bc`); `LiveFamilies` 92 in the spec and the runtime config; volume `8a7541cb-…`, sessions `4d8eddfe-…`/`f5355e6e-…`; no key opened (`OperatorPrivateKeyRead` false) |
+| `scratch/make-argv.sh` | rc 0; `argv.py verify` true, `check-argv` true; against zq3-r40's record only the run ID, sessions, launch facts, UEFI vars and the exporter `05d73364…` differ |
+| `scratch/make-kernel-plan.sh` | rc 0; plan `b1e2b0e0…` (kernel `eb36cc33…`, bzImage `cccb06d5…`, release `6.1.190-hfs-xz3`, stock `741.35.1`); file names equal zq3-r40's, only `System.map` and `bzImage` hashes moved; every plan file matches the package; **negatives: the r39 (`9cd7f951`), r38, r35 and r32 manifests all refuse** (rc 2, no plan written) |
+| `scratch/window-pins.sh` | rc 0; committed pins differ from zq3-r40's only in j45's three artifacts, which equal window build `run-1` and the package daemon; pins `2c708214…`; the synthetic fill passes with j45's artifacts; **r39's (`597d6ad7`/`3dd8f2cf`/`a6d29576`) and every older run's artifacts refuse** ("pinned artifact differs or missing"); modules loaded refuses |
+| `derive-templates.py --replace` | no placeholder left; batch `23d4d05a…`, bootstrap template `13daacc3…`, guard argv `cc9b32ed…`; lock-probe and pod templates unchanged |
+| `scratch/check-plans.sh` | bootstrap: the template refuses before filling (no ssh fact), F1 fills plan `10b063d3…`, `bootstrap.py check` rc 0; batch: the template refuses (probe pin), the synthetic plan passes (four cases, mapped-pressure deferred), **the r39 manifest `9cd7f951` and all 16 older manifests refuse ("superseded xz3 candidate: use the d45 rebuild (88f79061…)")**, the shape negatives refuse (the pre-bl4 `no-fd-attr` shape passes, as at zq3-r40: valid, but not this run's plan); guard argv equals `bootstrap.py`'s and passes `runtime-guard.py`'s `check_command`; pod negatives as zq3-r40's (the d45 template accepted, every stale fixture pin refused, zq3-r37's runtime refused); bootstrap negatives: **r39's manifest, zq3-r40's kernel plan and r39's daemon `597d6ad7` refuse**, with every older one |
+| `scratch/p4-observer-check.sh` | zq3-r34's real Phase 4 records renamed with j45's daemon: `pass` true; with the r34, r38 or r39 daemon or unrenamed: refused |
+| `scratch/set-stage-pins.py`, `build-stage.sh`, `scratch/verify-stage.sh` | 12 pins changed, 23 kept (listed above); f3 `12bf22fb…`, Rocky `2be02f30…`; a second tar gives the same hashes; 35/35 extracted files match; f3 entries 0/0 only, no parent entry; the changed files against zq3-r40's stage are exactly j45's candidate files, `argv.py`, `rocky_kernel.py`, the argv record, `volume-init.json`, the runtime config and the kernel plan |
+| Phase 0 block 1 (all lines but `pending-check`, run with `session.sh`'s `hpin` and `okpin`) | rc 0 throughout: `argv.py verify` and `check-argv` true; `bootstrap.py check` rc 0; `check-retained9p.sh check` four cases; `/usr/bin/ssh` `d4c70b09…`; **`sha256sum -c` of the 19 pins all OK**; csh lint rc 0; `fill-helper-pins.py check` 26 helpers, 4 pins, 0 findings; **`requests` rc 0, `pass` true** with the three request names; `LiveFamilies` true; **`p10-dryrun-d45.py run` on the real fill: `pass` true, 14 lines, `findings` []** |
 | `f3-csh-lint.py run-sheet.md session.sh` | rc 0, no finding |
-| text3 (`unshare -rn python3 -B scratch/text3-tests.py`) | 15 tests OK (d45 port: T9's ARM/CALL tests replaced by the no-T9 and diagnostic-status tests; `xread`/`gread` stubbed as host calls) |
-| text4 (`scratch/text4-tests.py`) | 12 tests OK |
-| step 8 (`scratch/step8-sheet-d45.py`) | rc 0; restore places 6, ungated 0 |
+| text3 (`unshare -rn python3 -B scratch/text3-tests.py`) | 15 tests OK |
+| text4 (`unshare -rn python3 -B scratch/text4-tests.py`) | 12 tests OK |
+| step 8 (`scratch/step8-sheet-d45.py snapshot/tools/lab run-sheet.md`) | rc 0; restore places 6, ungated 0 |
 | `scratch/gate-tests.py` (n1-gate on #82) | ALL-OK, 31 checks |
-| `scratch/budget-tests.py` (guard-budget with `diag`) | ALL-OK, 62 checks; `diag` latest start + 2875, STOP then phase11, charges 425 alone; GO at zq3-r40's T4 end (+ 1234) |
-| `fill-helper-pins.py check $D` | rc 0, 26 helpers, 3 pins, 0 findings |
-| `fill-helper-pins.py requests` | **waits for j45** (synthetic plan) |
-| `bin/p10-dryrun-d45.py` on a trial copy (synthetic plan, zero IDs) | rc 0, `pass` true, `findings` [], 14 post-T4 lines; all 9 `xread` and 7 `gread` labels ran usable; negative: an added `$CTL next` after T4 gives rc 1 with two findings |
-| `scratch/join-inputs-tests.py` (builder against h45's join) | 5 tests OK: a full run joins with a step (rc 0, 0600 record); a token in the step log gives step null; a missed 6.1 gives `f45` false; no `xread` bracket refuses; an existing output refuses |
+| `scratch/budget-tests.py` (guard-budget with `diag`) | ALL-OK, 62 checks; `diag` latest start + 2875, STOP then phase11, charges 425 alone |
+| `scratch/join-inputs-tests.py` | 5 tests OK |
 | `scratch/d45-timing-tests.py` | 15 cases, 0 failures |
-| `scratch/runday-compare.sh` + `runday-diff.py` (07:23Z) | rc 0: 0 CHECK lines, all 10 verdicts OK (#82, stamp 2026-12-17, boot `c8b44230-…`, PID 60974, ids 34/35, holds, no zq3-d45-1 container, glibc .3 and golang 1.27.5, swap 0) |
-| Rocky Go grep (`scratch/rocky-go-grep.out`) | **no pin depends on Rocky's Go**: every `go1.27.4` names the workstation toolchain (signer, prep, the daemon's history); the only Rocky `golang` line is Phase 12's `rpm -q` |
-| retained9p unittests (snapshot `d1f6edde`) | 722 tests OK (1 skipped) |
-| tools/lab unittests (snapshot `d1f6edde`) | 693 tests, 692 OK (4 skipped); the one error is `test_fill_delta`'s git check (the snapshot is a `git archive`, not a checkout); `test_fill_delta` in the worktree at the same commit: 27 tests OK |
+| `scratch/runday-compare.sh` + `runday-diff.py` (08:49Z after the re-pin; also 07:23Z and 08:41Z) | rc 0: 0 CHECK lines, all 10 verdicts OK (#82, stamp 2026-12-17, boot `c8b44230-…`, PID 60974, ids 34/35, holds, no zq3-d45-1 container, glibc .3 and golang 1.27.5, swap 0) |
+| Rocky Go grep (`scratch/rocky-go-grep.out`) | **no pin depends on Rocky's Go** (unchanged by the refill: no Go file moved) |
+| retained9p unittests (snapshot `ec0635bc`; also at `a5d0b96f`) | 722 tests OK (1 skipped) each time |
+| tools/lab unittests (snapshot `ec0635bc`) | 693 tests, 692 OK (4 skipped); the one error is `test_fill_delta`'s git check (the snapshot is a `git archive`, not a checkout); `test_fill_delta` in the worktree, whose `tools/lab` equals `ec0635bc`'s: 27 tests OK |
 | `cmp` private and public | all identical (`scratch/cmp-public.py`) |
 
 ## Open risks
@@ -272,18 +355,47 @@ check (about 25 GiB available each time).
    `controller.recall_timings`; only the offline join reads it.
 4. **6z4's normalnode wiring is in the daemon but off**; nothing in the
    runtime config enables it.
-5. **The T1-T4 reads use the cases' slack.** Up to about 100 s per case
-   against about 90 s of measured slack (zq3-r40's timeline: T4 released
-   at about + 1234 s against the diagnostic's latest start + 2875 s); the
-   guard's reserve absorbs at most about 60 s, and `gbudget diag` stops
-   the step if the reads ran long.
+5. **The T1-T4 reads are not charged by the guard budget** (rechecked
+   at the refill against the SLOWEST recorded T1-T4 over zq3-r36 to
+   zq3-r40, not zq3-r40's, as the observer asked). Each case adds one
+   `xread` (two f3 sessions of at most 15 s) and one `gread` (Rocky at
+   most 45 s, the f3 clock at most 20 s): up to about 100 s per case,
+   400 s for T1-T4.
+   - **Recorded T1-T4 (T1 gate to the end of T4's block):** zq3-r36
+     1,263 s (08:38:44-08:59:47Z, T4 done at launch + 1447 s; the
+     slowest), zq3-r38 1,071 s (+ 1226 s), zq3-r39 about 16 min (about
+     + 1200 s, minute resolution), zq3-r40 1,061 s (+ 1234 s); zq3-r37
+     stopped in T1. The slowest single case was zq3-r38's T1, 376 s of
+     its 1,066 s charge.
+   - **On zq3-r36's timeline with the full 400 s of reads:** T4's gate
+     at about + 1477 s (latest start + 2199 s: about 720 s to spare), T4
+     and its reads done at about + 1850 s, `gbudget diag` at about
+     + 1850 s (latest start + 2875 s: about 1,025 s to spare). No
+     recorded timeline comes near the reserve.
+   - **The reserve is reached only on the worst-case path**: T4 starting
+     at its latest start and running its full 1,101 s charge ends at
+     + 3300 s, the reserve's start; its two reads then run inside the
+     reserve, **up to about 100 s by the tool bounds, not the about 60 s
+     stated before the refill** (corrected here). That leaves the 300 s
+     reserve at least about 200 s for the case-failure capture and Phase
+     11's SIGTERM. For T4's reads to reach the reserve at all, T1-T4 and
+     their reads must end after about + 3200 s: the cases alone would have
+     to take about 2,600 s from the T1 gate, about twice zq3-r36's 1,263 s. T1-T3's reads are seen by the next case's gate (a late
+     gate says STOP), and the diagnostic's reads are charged in `diag`'s
+     425 s.
 6. **The join builder has run only on h45's synthetic scenario**, never on
    real evidence; its decisions are conservative (widened windows, lower
    end bound, step null on any doubt).
 7. **Rocky's `/home` is 97 % full** (5.2 GB free); the run writes under
    `/var/tmp` and `/root` on `/` (45.7 GB free), as zq3-r40 did.
-8. **The pin commit is provisional**: the refill moves it to the commit
-   with j45's admission and reruns every check.
+8. **The signer and `hfs-runtime-prep` are older than the pin commit**:
+   they are the builds at `80288f37` (the candidate's source), while
+   `ec0635bc` adds 7z4/8z4 Go they would link if rebuilt. Both are pinned
+   by hash (`hpin`, `sign_watch.py`), so a different build is refused.
+9. **j45's daemon `6a367461` has never run on f3**: the f3 observer check
+   (Phase 4 step 1a, `sh/p4-observer.py`) in the window is its first
+   real qualification; on the workstation it passed only on zq3-r34's
+   renamed records.
 
 ## Reviewer checklist
 
@@ -297,8 +409,24 @@ check (about 25 GiB available each time).
 - A 6.1 or 6.2 miss is never a stop anywhere in the sheet.
 - The L line persists `L` (OD-1).
 - No pin depends on Rocky's Go; dnf #82 is expected everywhere.
-- Every `PENDING-J45-<NAME>` is listed above with its generator, and
-  `pending-check` refuses the fill.
+- **The re-pin to `ec0635bc`**: every `tools/` file that differs from
+  the provisional `a5d0b96f` is accounted for (two, neither used), and
+  the Go tools stay the `80288f37` builds ([Pins from j45](#pins-from-j45)).
+- Every former `PENDING-J45-<NAME>` is filled from its generator (the
+  table in [Pins from j45](#pins-from-j45)),
+  and `pending-check` gives rc 0, "none".
+- **j45's harness results** (j45's evidence README): `controlled`
+  passed (rc 0, 32 s); `controlled_received --scenario both` passed
+  (rc 0, 3,879 s, all 33/33); no f45 defect was found.
+- **The daemon `6a367461` still needs the f3 observer check in the
+  window** (Phase 4 step 1a): it has never run on f3.
+- **The timing reads' reserve risk is checked against the slowest
+  recorded T1-T4 over zq3-r36 to zq3-r40 (zq3-r36's 1,263 s), not
+  zq3-r40's** (the observer's point; open risk 5, which also corrects the
+  earlier 60 s figure to about 100 s on the worst-case path).
+- The superseded r39 candidate (`9cd7f951`, its daemon `597d6ad7`, its
+  window artifacts, zq3-r40's kernel plan) refuses in every checker
+  ([Checks](#checks)).
 - The join builder's decisions are the safe side; it reads no
   `stdout.log` content beyond a byte count.
 - The private fill's hits for zq3-r40/r39 are history ([Grep
@@ -306,29 +434,37 @@ check (about 25 GiB available each time).
 
 ## Grep accounting
 
-Grep over the private fill (excluding `snapshot/` and `scratch/`, never
-`operator/`) for `zq3-r40`, `r40`, zq3-r40's volume `864d5558` and
-sessions `8bb5c73c`/`4c26d8e4`, the r39 candidate (`9cd7f951`,
-`597d6ad7`, `04b09fb2`, `4be8a0b9`) and `zq3-r39`:
-- **zq3-r40's volume and sessions: no hit.**
-- `run-sheet.md`: 99 `r40` and 38 `zq3-r39` hits, and 21 r39-candidate
-  hits. In the carried history (Execution notes to N1, lines 619-2668)
-  and the kept review notes they are history; outside it each names what
-  zq3-r40 did (its restore, modules, leftovers, the qualified daemon, the
-  comparison facts) or what d45 keeps from it. None is an executable
-  value of this run (`make-sheet-d45.py --review`, 274 lines read).
-- `session.sh` (7), `derive-templates.py` (7), `sh/n1-gate.py` (5),
-  `sh/p0b-swap.py`, `sh/p1-f3.sh`, `sh/p4-observer.py`,
-  `sh/p5-recheck.py`, `sh/recalls.py`, `sh/p10-t9-quiesced.py`: comments
-  naming zq3-r40/zq3-r39 as the source or history; `derive-templates.py`
-  reads zq3-r40's templates as its source.
-- `build-stage.sh`: zq3-r40's header text and its 35 `put` pins (five
-  are the r39 candidate's): set from j45's sources by
-  `scratch/set-stage-pins.py` at the refill; until then a `put` fails
-  closed.
+Grep over the private fill after the refill (excluding `snapshot/` and
+`scratch/`, never `operator/` or `bundle/keys`) for `zq3-r40`, `r40`,
+zq3-r40's volume `864d5558` and sessions `8bb5c73c`/`4c26d8e4`, the r39
+candidate (`9cd7f951`, `597d6ad7`, `04b09fb2`, `4be8a0b9`) and
+`zq3-r39`:
+- **zq3-r40's volume and sessions: no hit** outside this README's own
+  list of them.
+- `run-sheet.md`: 110 `r40` and 38 `zq3-r39` hits, and 21 r39-candidate
+  hits. In the carried history (Execution notes to N1) and the kept
+  review notes they are history; outside it each names what zq3-r40 did
+  (its restore, modules, leftovers, the qualified daemon, the comparison
+  facts), what d45 keeps from it, or a superseded value that must refuse
+  (the refill's notes: br4's exporter ran in zq3-r29 to zq3-r40; r39's
+  daemon fails the observer check). None is an executable value of this
+  run (`make-sheet-d45.py --review`, 274 lines read).
+- `session.sh` (8), `derive-templates.py` (7), `sh/n1-gate.py` (5),
+  `sh/p4-observer.py` (3), `sh/p10-t9-quiesced.py` (2), `sh/p0b-swap.py`,
+  `sh/p1-f3.sh`, `sh/p5-recheck.py`, `sh/recalls.py`: comments naming
+  zq3-r40/zq3-r39 as the source or history; `derive-templates.py` reads
+  zq3-r40's templates as its source.
+- `build-stage.sh` (3): its header names the zq3-r40 script it was ported
+  from and zq3-r40's staged files; **its 35 `put` pins are j45's and this
+  fill's** (`scratch/set-stage-pins.py`).
+- `stage/`: the committed tools as staged (`argv.py`, `rocky_kernel.py`:
+  their superseded lists and history comments; `pod_fixture.py`,
+  `pod_workload.py`: comments).
+- `fdescfs-synthetic/host-r39.sha256`: the r39 artifacts, a negative
+  input that must refuse.
 - `facts/`: zq3-r40's restore and leftovers as Rocky reports them
   (`rocky-phase1`, `rocky-disk`, `rocky-podman-r38-r40-names`).
-- `pins.json`: the high-water mark (zq3-r40's) and a facts file name.
+- `pins.json` (2): the high-water mark (zq3-r40's) and a facts file name.
 
 ## Run-day refresh
 
@@ -377,8 +513,8 @@ the stamp is today's local date; boot `c8b44230-…`; bhyve PID 60974 with
 lstart `Wed Dec 16 20:03:06 2026`; module ids 34/35; the hold scripts
 `ab71de6c…` and `51584506…`; no zq3-d45-1 container in Rocky's default
 podman storage; glibc 2.34-290.el9_9.3 and golang 1.27.5-1; swap 0 used.
-**rc 0 means no difference: go to step 5.** The fill's own run at 07:23Z
-gave rc 0.
+**rc 0 means no difference: go to step 5.** The fill's own runs at 07:23Z
+and, at the j45 refill and its re-pin, 08:41Z and 08:49Z gave rc 0.
 
 | Read again (step 3) | If it differs from the fill | Pins that change |
 |---|---|---|
@@ -431,20 +567,22 @@ time (EET, UTC+2).**
 
 ## Inputs
 
-[pins.json](pins.json) holds the full hashes (73 fill files, 13 tools,
-the 23 pending names with their generators). The main ones now:
+[pins.json](pins.json) holds the full hashes (127 fill files, 13 tools,
+and the `j45` section: each of the 23 former placeholders with its
+value and generator). The main ones now:
 
 | Input | SHA256 |
 |---|---|
-| Pin commit / tools snapshot (provisional) | `d1f6edde1ae3b625a7db768cbe3a30cfa04966ca` |
+| Pin commit / tools snapshot | `ec0635bc68c8d5874234c8ebd2163bbecc6f31fd` (`main` with j45 merged; j45's pins commit `493f2414`; provisional refill at `a5d0b96f`) |
 | `recall_timing_join.py` / `guard-budget.py` | `ad4a33e79d533057dfb205e748d64bad6275b411167269308a4c23f7b77fabad` / `d08f4a7cff30cf07bfd288f562f55baa5073860032d77d077b1c49719ea42d85` |
-| `controller.py` | `PENDING-J45-CONTROLLER-PY` (h45's `e088c915…` at `d1f6edde` until j45's admission) |
+| `controller.py` | `2537b3d65a2f907cdb01a88ec76e28571d03c14c3225170a709697f20c849923` (j45's `FD_ATTR` `88f79061`; h45's was `e088c915…` at `d1f6edde`) |
 | `bin/pending-check.py` / `bin/p10-dryrun-d45.py` / `bin/d45-join-inputs.py` | `7809fc68…` / `e6325b34…` / `f6ddbf37…` |
 | `sh/d45-timing.py` | `0be2ff27…` |
 | `hfs-runtime-prep` / signer | `57331e37…` / `9d1efd42…` (this fill's builds at `80288f37`, go1.27.4) |
 | watcher `bin/sign_watch.py` | `ad561d9c…` |
-| `session.sh` | `4ee1fcbac9b4e2d2bdc33446060282f065d3fb9fced82c4567acc490a813963e` |
-| Candidate, bundle, argv, kernel plan, window pins, stage | pending j45 (above) |
+| `session.sh` | `fd2ddf7357d37bf1b986ce5805ca35d1797e27c2cac0c02242f4e7a7d19c0968` |
+| `sh/p4-observer.py` | `381a0a16fc7dd197026662563b0a704ea217df52b8ad8fb1f30312ae57de439b` (daemon `6a367461`) |
+| Candidate, bundle, argv, kernel plan, window pins, stage | [Pins from j45](#pins-from-j45) |
 | Rocky `authorized_keys` | `48ca9084…` (unchanged) |
 
 The private keys, the runtime config and the tarballs are never
