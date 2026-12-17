@@ -14,6 +14,15 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 
 Last updated 2026-12-17.
 
+**Storage core design written (task n55, 2026-12-17; design only, nothing
+implemented):** one design covers file size (g55), Export hashing and fsync
+(l55), the catalog copy per commit (m55) and the single-node journal trim (k55).
+It recommends a bbolt index for catalog records and per-block checksums, payload
+in 4 KiB blocks, a checkpoint record in place of the per-commit catalog image,
+and a trim behind a verified checkpoint. `fsapi.Filesystem` and the journal
+format stay as they are. It awaits review:
+[Storage core](docs/design/Storage-core.md).
+
 **Guest path changes from 9p to local NFS (Paul, 2026-12-17; plan only, nothing
 implemented):** Rocky will mount HomelabFS over NFS from its own FreeBSD host,
 with its stock kernel. The HomelabFS daemon serves NFS itself, because FreeBSD's
@@ -919,6 +928,7 @@ Start with the [architecture overview](docs/Architecture.md).
 | [Replication](docs/Replication.md) | Write path, journals, and failover continuity |
 | [Journal storage](docs/Journal-storage.md) | Dataset layout, checkpoints, and housekeeping |
 | [Performance](docs/Performance.md) | Bounded concurrency, connection pools, and measurement |
+| [Storage core](docs/design/Storage-core.md) | Design (not implemented): index, block checksums, checkpoints and journal trim |
 | [Recovery](docs/Recovery.md) | Failure handling and automatic/manual recovery boundaries |
 | [Emergency mode](docs/Emergency-mode.md) | Single-node recovery and controlled rejoin |
 | [Kubernetes canaries](docs/Kubernetes-and-migration.md) | Canary volume publication, placement and scope boundaries |
