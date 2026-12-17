@@ -2,7 +2,7 @@
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go; its kernel-client run is pending ([NFS2 result](NFS2-result.md)).
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux client (23 of 23 steps, [NFS2 result](NFS2-result.md)).
 
 ## Decision (Paul, 2026-12-17)
 

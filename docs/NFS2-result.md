@@ -5,9 +5,9 @@
 `tools/lab/nfs2-namespace.sh`
 
 Status, 2026-12-17: implemented and tested in Go against a real
-`fsservice.Service` (cloud container). **Not yet run with a real kernel
-client**: the container cannot mount NFS. The orchestrator runs
-`tools/lab/nfs2-namespace.sh` on a Linux machine (section 4). Still off by
+`fsservice.Service` (cloud container), and **run with a real Linux kernel
+client** by the orchestrator: `tools/lab/nfs2-namespace.sh`, all 23 steps PASS
+(section 4). Still off by
 default; `daemoncli` and `cmd/homelabfs` are unchanged.
 
 ## 1. What NFS2 adds
@@ -108,6 +108,19 @@ existing mount, cleanup on every path). In the container its step commands
 were checked against a tmpfs stand-in for the mount (test doubles for
 `mount` and `mount.nfs`): all steps PASS, nothing left mounted. **The real
 kernel run is for the orchestrator** (not done here).
+
+### Real kernel client (orchestrator, 2026-12-17)
+
+Fedora 45, kernel 7.3.4-300.fc45, nfs-utils 2.9.2, loopback, soft bounded
+mount, as a normal user with passwordless sudo for mount and umount only.
+`tools/lab/nfs2-namespace.sh` printed `RESULT ALL STEPS PASS`: mkdir,
+create-write, exclusive-create, hard-link, symlink-readlink, rename-across,
+rename-replace, rmdir-nonempty-refused, remove, rmdir, large-dir-create (100
+entries), large-dir-list, large-dir-rm-rf, chmod, utimes, truncate, statfs,
+name-max, permission-error and unmount. A sampler of the mount's
+`/proc/self/mountstats` confirmed that the calls reached the server (CREATE 104,
+REMOVE 103, MKDIR 4, RMDIR 3, RENAME 2, LINK 1, SYMLINK 1, SETATTR 6, WRITE 3,
+READDIRPLUS 2), so the steps did not pass on a local directory by mistake.
 
 ## 5. Findings and gaps
 
