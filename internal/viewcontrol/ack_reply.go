@@ -99,15 +99,17 @@ func (c *Controller) acknowledge(ctx context.Context, scope guestbridge.Context,
 	if err := c.ack(ctx, scope, ack, raw); err != nil {
 		return c.ackRefusal(ctx, scope, raw, err)
 	}
-	check := c.clock().Sub(checked)
+	saving := c.clock()
+	check := saving.Sub(checked)
 	// An ACK that passed every check is protected before it is answered. A
 	// failed write poisons the controller, so ACCEPTED would be uncertain.
 	if err := c.save(); err != nil {
 		return nil, err
 	}
-	// Diagnostics only (task ce4): recorded once the ACK is protected and
-	// before ackReply clears this session's BLOCKED history.
-	c.recordAck(ack, raw, check, c.clock())
+	saved := c.clock()
+	// Diagnostics only (tasks ce4, c45): recorded once the ACK is protected
+	// and before ackReply clears this session's BLOCKED history.
+	c.recordAck(ctx, ack, raw, check, saved.Sub(saving), saved)
 	// The ACK is durable now; progress is a separate advancement that the next
 	// poll or ACK retries, and a replay of these exact bytes is ACCEPTED.
 	_ = c.progress(ctx)

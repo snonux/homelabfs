@@ -59,15 +59,19 @@ type factsLease struct {
 }
 
 // factsLedger decodes the protected viewcontrol ledger (schema
-// viewcontrol.LedgerSchema, or viewcontrol.LedgerSchemaFenced (3) when it
+// viewcontrol.LedgerSchema, or viewcontrol.LedgerSchemaFenced when it
 // holds a fenced session; viewcontrol.ValidLedgerSchema). Fences holds per-domain fences; read them only
 // through viewcontrol.DomainFence, since a domain without an entry is at 1.
 type factsLedger struct {
 	Recovery bool
 	Schema   int
 	Fences   map[string]uint64
-	Sources  map[string]fsservice.ControlledViewSource
-	Domains  map[string]struct {
+	// Cuts names the retained source cuts (task c45): since the cut store
+	// the ledger value holds only their references, and
+	// viewcontrol.VerifyRetainedSources checks them against the
+	// controller's own cuts. Only their number is read here.
+	Cuts    map[string]json.RawMessage
+	Domains map[string]struct {
 		Domain   guestbridge.Capability
 		Sequence uint64
 	}
@@ -451,10 +455,17 @@ func (f *Facts) CheckRecovery(ctx context.Context, enrollment viewcontrol.Enroll
 		}
 		return f.restart.controller.CheckCut(raw)
 	}
-	if len(l.Fences) != 0 || len(l.Sources)+len(l.Domains)+len(l.Leases)+len(l.Reservations)+len(l.Tickets) != 0 || l.Recall != nil {
+	if !l.initialEmpty() {
 		return fsapi.Unavailable
 	}
 	return nil
+}
+
+// initialEmpty reports whether l is an empty initial controller ledger, the
+// only one a crash reopen without a barriered restart may recover: no
+// fences, retained cuts, domains, leases, reservations, tickets or recall.
+func (l factsLedger) initialEmpty() bool {
+	return len(l.Fences) == 0 && len(l.Cuts)+len(l.Domains)+len(l.Leases)+len(l.Reservations)+len(l.Tickets) == 0 && l.Recall == nil
 }
 
 // CheckUnadopted checks the complete universal exclusion set against actual

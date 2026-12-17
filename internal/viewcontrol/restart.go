@@ -17,6 +17,10 @@ import (
 
 // Restart carries original construction policy and the exact complete protected
 // controller cut. Its use still requires real Facts.CheckRecovery authority.
+// digest is the hash of the protected ledger value. Since task c45 the
+// retained cuts are stored beside that value (cut_store.go), and the value
+// names each cut by its sourceKey (which fixes Through and the State hash)
+// plus a cutRef (every other field), so the digest covers every cut too.
 type Restart struct {
 	mu     sync.Mutex
 	config Config
@@ -43,8 +47,10 @@ func (c *Controller) SuspendRestart(ctx context.Context) (*Restart, error) {
 	if info == nil {
 		return nil, fsapi.Unavailable
 	}
+	// The protected value and the stored cuts must both equal the live
+	// state, so the digest names exactly what Reopen will load.
 	if err = c.db.View(func(tx *bolt.Tx) error {
-		if !bytes.Equal(raw, tx.Bucket([]byte(version)).Get([]byte("state"))) {
+		if !bytes.Equal(raw, tx.Bucket([]byte(version)).Get([]byte("state"))) || !c.storedCutsMatch(tx) {
 			return fsapi.Stale
 		}
 		return nil
@@ -68,6 +74,9 @@ func (c *Controller) SuspendRestart(ctx context.Context) (*Restart, error) {
 
 // CheckCut compares the full original protected controller state before reopen
 // clears learned acknowledgements or remembers a reconstructed current source.
+// raw is the reopened controller's ledger value; its cut references cover the
+// cuts loadCuts read and checked against their keys and refs, so a changed
+// cut changes raw and is refused here.
 func (r *Restart) CheckCut(raw []byte) error {
 	if r == nil || hash(raw) != r.digest {
 		return fsapi.Stale

@@ -25,14 +25,13 @@ func VerifyRetainedSources(ctx context.Context, service *fsservice.Service, raw 
 		return fsapi.Permission
 	}
 	var saved struct {
-		Sources map[string]fsservice.ControlledViewSource
+		Cuts map[string]cutRef
 	}
-	if json.Unmarshal(raw, &saved) != nil || len(saved.Sources) != len(owned.sources) {
+	if json.Unmarshal(raw, &saved) != nil || len(saved.Cuts) != len(owned.sources) {
 		return fsapi.Stale
 	}
 	for key, source := range owned.sources {
-		other, ok := saved.Sources[key]
-		if !ok || !sameSource(source, other) {
+		if ref, ok := saved.Cuts[key]; !ok || ref != refOf(source) {
 			return fsapi.Stale
 		}
 		if err := service.VerifyControlledSource(ctx, owned.profile, source); err != nil {

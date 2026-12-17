@@ -391,6 +391,21 @@ func checkRecallHistory(t *testing.T, e *lifecycleEvidence) {
 	if last.Kind != viewcontrol.TriggerRelease || last.Opcode != "VIEW_RELEASE" || last.Outcome != viewcontrol.RecallCompleted || len(last.Phases) != 6 || len(last.Acks) != 5*len(last.Participants) || last.StartedUTC == "" {
 		t.Fatalf("release recall history: %+v", last)
 	}
+	// Task c45: the timings section names the same record by id and seq and
+	// carries every accepted ACK's own save, through the real OBSERVE reply.
+	timings := e.Controller.Timings
+	if timings == nil || len(timings.Records) == 0 || last.Seq != h.Total {
+		t.Fatalf("recall timings evidence: %+v (last seq %d of %d)", timings, last.Seq, h.Total)
+	}
+	entry := timings.Records[len(timings.Records)-1]
+	if entry.ID != last.ID || entry.Seq != last.Seq || len(entry.Acks) != len(last.Acks) || len(entry.Phases) != 5 {
+		t.Fatalf("recall timings entry %+v for %+v", entry, last)
+	}
+	for _, a := range entry.Acks {
+		if a.SaveMicros <= 0 || a.SaveBytes <= 0 {
+			t.Fatalf("ACK timing without its save: %+v", a)
+		}
+	}
 }
 
 // prepareRestartCut performs the guest steps any C9 cut after a mutation

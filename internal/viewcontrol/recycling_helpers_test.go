@@ -234,7 +234,7 @@ func (x *recycleRun) observe() {
 	c := x.r.controller
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	raw, err := c.rawState()
+	counted, err := c.countedBytes()
 	must(x.r.t, err)
 	s, p := c.state, &x.peaks
 	p.identities = max(p.identities, s.Identities)
@@ -246,7 +246,7 @@ func (x *recycleRun) observe() {
 	p.retirements = max(p.retirements, len(s.Retirements))
 	p.leases = max(p.leases, len(s.Leases))
 	p.sources = max(p.sources, len(s.Sources))
-	p.ledgerBytes = max(p.ledgerBytes, len(raw))
+	p.ledgerBytes = max(p.ledgerBytes, counted)
 }
 
 // admitted is the number of view tickets the controller ever admitted: the
