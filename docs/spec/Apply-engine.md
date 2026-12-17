@@ -168,6 +168,16 @@ the same deduplication, payload, image and APPLIED barriers. Progress budget is
 cumulative across the result lifetime. Source reads must finish before appends
 resume. Do not copy or concurrently use the mutable Result/Store.
 
+`Result.AdvanceAppended` (task f55) is the same extension for a caller that
+has read back and verified exactly the appended frames itself. It applies
+readHistory's per-frame checks to those frames only and continues the history
+digest from its carried hash state. The caller owns the integrity of the old
+prefix on disk (complete verification and background check, see
+[Durability](Durability.md#journal-prefix-verification-task-f55-2026-12-17)).
+It returns `ErrNeedsComplete`, without poisoning, when a newly selected effect
+lies before the appended frames or the result carries no digest state (a
+checkpoint baseline). The caller then uses `Advance`.
+
 Any extension failure poisons the result for further Advance calls. The service
 closes its serving gate and recovers using Replay into fresh roots. This seam
 adds no dirty-baseline reuse, checkpoint acceptance, retention permission,

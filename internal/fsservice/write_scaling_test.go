@@ -212,14 +212,11 @@ func dataPoint(t *testing.T, total int64) work {
 // them. A marked dimension that comes within its bound fails the test, so
 // the fixing task removes its mark and the bound turns on.
 //
-// The file-size, files and data setups also build history (file data and
-// creates go through the journal), so those tests need f55 as well as their
-// own fix before they come within bound.
+// The history bound is on since f55 (verified journal tail).
 var knownFailures = map[string]string{
-	"history":   "f55",
-	"file-size": "g55 (needs f55 as well)",
-	"files":     "new task needed: files (needs f55 as well)",
-	"data":      "new task needed: total data (needs f55 as well)",
+	"file-size": "g55",
+	"files":     "new task needed: files",
+	"data":      "new task needed: total data",
 }
 
 // bounded checks that every counter at the large point is within factor of

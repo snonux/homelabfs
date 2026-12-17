@@ -3,10 +3,11 @@
 > **What:** The concurrency and performance design: write cost, scheduling,
 > fairness, measurement and the admission component. **When:** Before
 > performance work or a change to the write path's cost. **Sections:** Write
-> cost must not grow with stored data (Paul, 2026-12-17); Work scheduling and
-> connections; Shared Go core; Disk and fairness; Measurement and tests;
-> Implemented admission component; Initial transport measurements; Canary
-> acceptance profiles. This summary is not normative; the text below decides.
+> cost must not grow with stored data (Paul, 2026-12-17; per-dimension
+> numbers, f55 journal history); Work scheduling and connections; Shared Go
+> core; Disk and fairness; Measurement and tests; Implemented admission
+> component; Initial transport measurements; Canary acceptance profiles. This
+> summary is not normative; the text below decides.
 
 [Architecture overview](Architecture.md)
 
@@ -23,7 +24,7 @@ acceptable, as is bounded background work such as checkpoints, if it does not
 hold up writes. ZFS itself may slow down on a nearly full pool; that is outside
 this rule.
 
-**Not met today.** Task `455` measured, directly on the service, 9.7 ms per 4 KiB
+**Not met today** (journal history fixed by `f55`, see below). Task `455` measured, directly on the service, 9.7 ms per 4 KiB
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
@@ -60,7 +61,7 @@ are empty, created one command each, so their history grows too; stored data
 
 Every dimension grows. Causes, from the counters and the code:
 
-- **History (f55).** After each commit the service opens a fresh reader
+- **History (f55, fixed: see below).** Before f55, after each commit the service opened a fresh reader
   from sequence 1 (`Service.reader`). Opening it runs `segment.Recover` over
   the whole stream, then `apply.Advance` reads the whole stream again through
   `segment.Reader`: two full passes. Each pass hashes every frame (segment
@@ -90,14 +91,52 @@ Regression tests (`internal/fsservice/write_scaling_test.go`, counters in
 `internal/workstats`): `TestWriteWorkBoundedByHistory` (10 vs 100 commits),
 `...ByFileSize` (64 KiB vs 4 MiB), `...ByFiles` (1 vs 50 files) and
 `...ByStoredData` (64 KiB vs 16 MiB) allow every counter at most twice the
-small point plus a small constant. All four are marked known failures today
-(they skip, naming f55, g55 or "new task needed"); a marked test that comes
+small point plus a small constant. The other three are marked known failures
+today (they skip, naming g55 or "new task needed"); the history bound is on
+since f55; a marked test that comes
 within its bound fails until its mark is removed, so the bound turns on.
 `TestWriteWorkCountersAllCounted`, `TestPlanPassesCountVisited` and
 `segment.TestReadBackCountsRecoverAndReader` pin every hook, so a lost hook
 cannot make a dimension look bounded.
 `HFS_I55_MEASURE=1 go test ./internal/fsservice -run TestWriteScalingMeasure -v`
 prints this table.
+
+**History: journal reread fixed (task `f55`, 2026-12-17).** Before, every
+protected mutation (`fsservice.journalProtected`) opened a fresh
+`segment.Reader`, which ran `segment.Recover` over the whole owner stream.
+`apply.Advance` then decoded every frame again and compared it with the history
+already in memory. A CPU profile at 1000 commits put 96 % of the time there
+(35 % `Recover`, 60 % `Advance`). Now each commit reads back only the frames it
+appended (verified journal tail). The complete verification moved to open,
+errors, an unexpected tail, takeover and checkpoints, and a paced background
+check rereads old bytes (default one pass per 5 minutes). Under a load that
+never pauses it still reads one 64 KiB piece per 100 ms, a fixed cost of at
+most 640 KiB/s read and hashed off the commit path, about 2 KiB per commit at
+300 commits per second, whatever the journal size; a full pass then takes up
+to about 27 minutes at the 1 GiB journal ceiling (`TestPrefixCheckUnderSteadyLoad`).
+What this weakens is
+in [Durability](spec/Durability.md#journal-prefix-verification-task-f55-2026-12-17).
+
+Counted by `TestCommitRereadBoundedByHistory` (simulator source, one Write plus
+a FileDurability Sync, largest of the ten commits ending at each point). Times
+before are one sample; times after are the mean of those ten commits:
+
+| Earlier commits | Bytes reread before | Bytes reread after | Time before | Time after |
+| --- | --- | --- | --- | --- |
+| 10 | 26,054 | 1,466-1,752 | 5.0 ms | 1.2-1.4 ms |
+| 160 | 347,302 | 1,466 | 64 ms | 1.4 ms |
+| 1000 | 2,141,794 | 1,466 | 312 ms | 3.8 ms |
+
+**Still growing with history, not part of f55:** the remaining time at 1000
+commits is `apply.applyNew`. It exports and encodes the whole catalog image
+twice per applied effect, and writes it to the progress root. The image keeps
+one receipt per applied slot forever (`storage` catalog `Receipts`), so its size,
+the per-commit encode time and the cumulative progress budget
+(`MaxProgressBytes`, 256 MiB) all grow with history. Fixing that changes the
+image or progress format and needs its own design. Also growing without a trim:
+the verified history kept in memory (every frame's bytes) and the restart time.
+A restart reads the journal twice: replay reads it, then the tail is rebuilt by
+a second complete read, so restart costs about twice the journal read.
 
 ## Work scheduling and connections
 
