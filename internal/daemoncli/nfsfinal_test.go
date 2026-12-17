@@ -20,10 +20,10 @@ const (
 
 // Review 855 round 1 (d), after task 565: the front end nfs-serve builds
 // finds the service's FinalRefusal, so a volume blocked for good answers a
-// final NFS3ERR_IO and not NFS3ERR_JUKEBOX forever. The front end must be
-// given the *fsservice.Service itself: a wrapper hides FinalRefusal from
-// the front end's type assertion. Checked through the configuration
-// nfs-serve uses (nfsFrontConfig) and over RPC like a retrying client.
+// final NFS3ERR_IO and not NFS3ERR_JUKEBOX forever. Since task 765 the
+// reporter is the explicit Config.FinalRefusal, the volume's
+// *fsservice.Service. Checked through the configuration nfs-serve uses
+// (nfsFrontConfig) and over RPC like a retrying client.
 func TestNFSServeFrontEndSeesFinalRefusal(t *testing.T) {
 	withTestLoopback(t)
 	_, file := nfsFixture(t, loopbackNFS(t, "127.0.0.1"))
@@ -44,8 +44,8 @@ func TestNFSServeFrontEndSeesFinalRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := nfsFrontConfig(local, n, auth)
-	if _, ok := cfg.Service.(nfsfront.FinalRefuser); !ok {
-		t.Fatalf("nfs-serve's front end gets %T, which hides FinalRefusal", cfg.Service)
+	if fr, ok := cfg.FinalRefusal.(*fsservice.Service); !ok || fr != local.service {
+		t.Fatalf("nfs-serve's front end reports final refusals with %T, want the volume's *fsservice.Service", cfg.FinalRefusal)
 	}
 	server, err := nfsfront.New(cfg)
 	if err != nil {

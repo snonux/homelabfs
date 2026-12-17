@@ -40,7 +40,7 @@ pod → Rocky kernel NFSv3 client → host-only network → HomelabFS daemon on 
 | Network | Private host-only network, no physical uplink, no encryption | The traffic never leaves the host |
 | Admission | One listen address, one client address, reserved source ports, filter rules | AUTH_SYS lets any admitted client claim any uid, so pods must not reach the port |
 | Not serving | Answer `NFS3ERR_JUKEBOX`; the client waits and retries | Fits gated I/O during recovery; no stale answer |
-| Blocked for good | Answer `NFS3ERR_IO`, or `NFS3ERR_NOSPC` for a write when space ran out | A state that cannot end by itself must not be retried without end (task 565: JUKEBOX hung the client in state D) |
+| Blocked for good | Answer `NFS3ERR_IO`, or `NFS3ERR_NOSPC` when space ran out for the data of a WRITE or a SETATTR size (COMMIT and directory commits answer IO, task 765); the reporter is the explicit `nfsfront.Config.FinalRefusal`, without which the front end does not start | A state that cannot end by itself must not be retried without end (task 565: JUKEBOX hung the client in state D) |
 | Guest mount | `hard`, fixed ports, stock `nfs-utils` | No custom kernel; no silent I/O errors on a short outage |
 
 ## Why not FreeBSD's own NFS server over the FUSE mount
