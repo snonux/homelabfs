@@ -2,6 +2,8 @@
 """Unit tests for doc_index.py and check_doc_size.py; run from this directory."""
 
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -100,6 +102,42 @@ class IndexTests(unittest.TestCase):
         root = self.tree({"docs/old/x.md": 1})
         with self.patched([("G", [("docs/old/x.md", "x.")])], [("docs/old/", ["docs/old/"], "o.")]):
             self.assertIn("both live and history: docs/old/x.md", idx.problems(root))
+
+    def worktree_tree(self):
+        # A local agent worktree: an untracked copy of the repo under
+        # .claude/worktrees/ whose Markdown is in no index.
+        return self.tree({"README.md": 1, ".claude/worktrees/agent-1/docs/Extra.md": 700,
+                          ".claude/worktrees/agent-1/README.md": 1, ".hidden/notes.md": 1})
+
+    def check_ignores_worktrees(self, root):
+        live = [("G", [("README.md", "r.")])]
+        with self.patched(live, []):
+            self.assertEqual(idx.markdown_files(root), ["README.md"])
+            (root / idx.INDEX).parent.mkdir(parents=True, exist_ok=True)
+            (root / idx.INDEX).write_text(idx.render(root))
+            self.assertEqual(idx.problems(root), [])
+            self.assertEqual(size.live_docs(root), ["README.md"])
+
+    def test_walk_fallback_skips_hidden_directories(self):
+        root = self.worktree_tree()
+        with mock.patch.object(idx, "git_markdown_files", return_value=None):
+            self.check_ignores_worktrees(root)
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_git_lists_only_tracked_files(self):
+        root = self.worktree_tree()
+        (root / "docs").mkdir()
+        (root / "docs/Untracked.md").write_text("x\n")
+        git = ["git", "-c", "init.defaultBranch=main", "-C", str(root)]
+        subprocess.run(git + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "README.md"], check=True)
+        self.assertEqual(idx.git_markdown_files(root), ["README.md"])
+        self.check_ignores_worktrees(root)
+
+    def test_git_listing_falls_back_outside_a_repository(self):
+        root = self.tree({"README.md": 1})
+        self.assertIsNone(idx.git_markdown_files(root / "README.md"))
+        self.assertEqual(idx.markdown_files(root), ["README.md"])
 
     def test_committed_index_is_current(self):
         self.assertEqual(idx.problems(), [])

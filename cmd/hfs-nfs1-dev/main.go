@@ -3,14 +3,15 @@
 // address. It is not the daemon and has no daemon configuration key (NFS5).
 //
 //	hfs-nfs1-dev init --dir DIR [--root-mode 0755]
-//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation [--logical-bytes N]
+//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation [--logical-bytes N] [--trace FILE]
 //
 // Without --logical-bytes serve keeps the 4 MiB dev budget. With it, the
 // volume is served with that explicit, reviewed NFS volume budget (task e55,
 // internal/nfsbudget: 4-128 MiB in whole MiB, 64 MiB is the default budget).
 //
 // serve prints one JSON ready line on stdout once it listens and stops
-// cleanly on SIGINT or SIGTERM.
+// cleanly on SIGINT or SIGTERM. --trace appends one JSON line per
+// connection, call and reply to FILE (debugging NFS1-F1; off by default).
 package main
 
 import (
@@ -64,6 +65,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		listen := f.String("listen", "", "loopback address and port, for example 127.0.0.1:20490")
 		disposable := f.Bool("disposable-validation", false, "explicit disposable local validation")
 		logical := f.Int64("logical-bytes", 0, "explicit NFS volume budget in bytes (0: the 4 MiB dev budget)")
+		trace := f.String("trace", "", "append a JSON line per connection, call and reply to this file")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -78,13 +80,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			}
 			budget = &b
 		}
-		return serve(ctx, *dir, *listen, budget, stdout)
+		return serve(ctx, *dir, *listen, *trace, budget, stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
-func serve(ctx context.Context, dir, listen string, budget *nfsbudget.Budget, stdout io.Writer) (retErr error) {
+func serve(ctx context.Context, dir, listen, trace string, budget *nfsbudget.Budget, stdout io.Writer) (retErr error) {
 	ap, err := netip.ParseAddrPort(listen)
 	if err != nil {
 		return err
@@ -92,6 +94,15 @@ func serve(ctx context.Context, dir, listen string, budget *nfsbudget.Budget, st
 	// The dev entry point serves loopback only: the only client is this host.
 	if !ap.Addr().IsLoopback() || ap.Port() < 1024 {
 		return errors.New("serve listens only on a loopback address and a port of 1024 or above")
+	}
+	var traceOut io.Writer
+	if trace != "" {
+		f, err := os.OpenFile(trace, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		defer func() { retErr = errors.Join(retErr, f.Close()) }()
+		traceOut = f
 	}
 	open := nfsdev.Open
 	if budget != nil {
@@ -104,7 +115,7 @@ func serve(ctx context.Context, dir, listen string, budget *nfsbudget.Budget, st
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, v.Close()) }()
-	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}})
+	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}, Trace: traceOut})
 	if err != nil {
 		return err
 	}

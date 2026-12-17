@@ -5,6 +5,22 @@ Moved unchanged from the README's *Architecture* section (README.md lines
 rebased. The design is in [Architecture](Architecture.md); test stages and
 approvals are in [Test automation](Test-automation.md).
 
+> **Corrections (task `t55`, 2026-12-17).** The moved text stays byte-identical
+> (`tools/docs/status_log.py verify` checks it); where it disagrees with this
+> note, the note decides.
+> - The distributed core is partly wired, not "not implemented": behind the
+>   off-by-default `all_origin` switch the daemon has sessions, READY, the
+>   session carrier, authenticated formation (z45), asynchronous delivery (R21,
+>   `internal/normalnode/delivery.go` uses `internal/replication/delivery`, so
+>   R14 is wired there) and readiness gating (R22). None of it has run on the lab.
+> - The retained-9p bridge packages and `tools/integration/linux9p` are frozen
+>   since 2026-12-17; the guest path is now [local NFS](NFS-guest-path.md). The
+>   NFS front end is `internal/nfsfront` (NFS1, NFS2), not yet in the daemon's
+>   configuration.
+> - Approval: Paul's standing approval of 2026-12-13 ([AGENTS.md](../AGENTS.md))
+>   replaces "critical or dangerous operations still need explicit approval";
+>   the hard rules in AGENTS.md still apply.
+
 ## Packages, build and CI
 
 <!-- moved text below, unchanged except rebased links -->
