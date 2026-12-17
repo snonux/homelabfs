@@ -18,8 +18,9 @@ verify needs the source commit (SPLITS[doc]["rev"]) in the local history,
 so it is run by hand, not in CI. It checks: the title and kept text are
 byte-identical to the source; every moved line lands exactly once, in
 order, byte-identical after link targets are masked, and exactly the
-forward transform of the source; every part is under 600 lines and starts
-with a summary block; every old anchor of the doc (headings and explicit
+forward transform of the source; every part is under 600 lines and at most
+48 KiB (MAX_PART_BYTES, the check_doc_size.py limit) and starts with a
+summary block, and the index is within both limits too; every old anchor of the doc (headings and explicit
 <a id>) still resolves in the index; every link in the index and parts and
 in every tracked Markdown file that links to the doc resolves; every
 citation DOC.md#anchor in any other tracked text file resolves.
@@ -31,11 +32,13 @@ import re
 import subprocess
 import sys
 
+import check_doc_size
 import check_links as cl
 import doc_index
 
 ROOT = doc_index.ROOT
 MAX_PART_LINES = 600
+MAX_PART_BYTES = check_doc_size.MAX_BYTES
 BASE = "ef4ac25b7e736f8feae802b6361bb5cfe4447ebf"  # origin/main after stage 1 (t55/y55)
 KEPT_BEGIN = "<!-- kept text below, unchanged (task v55) -->\n"
 KEPT_END = "<!-- end of kept text -->\n"
@@ -447,6 +450,18 @@ def citing_files(doc):
     return linking, naming
 
 
+def size_problems(path, text):
+    """A part or index must stay under MAX_PART_LINES lines and within
+    MAX_PART_BYTES bytes (UTF-8), so it never lands in oversized-docs.txt."""
+    found = []
+    n, b = text.count("\n"), len(text.encode())
+    if n >= MAX_PART_LINES:
+        found.append(f"{path}: {n} lines, not under {MAX_PART_LINES}")
+    if b > MAX_PART_BYTES:
+        found.append(f"{path}: {b} bytes, over {MAX_PART_BYTES}")
+    return found
+
+
 def verify(doc):
     found = []
     cfg, src, keep, files, where = plan(doc)
@@ -479,11 +494,10 @@ def verify(doc):
         if body != files[f"{rel_dir}/{name}"].partition(MOVED)[2]:
             found.append(f"{rel_dir}/{name}: link targets differ from the rebase of the source")
         moved_total += len(got)
-        n = text.count("\n")
-        if n >= MAX_PART_LINES:
-            found.append(f"{rel_dir}/{name}: {n} lines, not under {MAX_PART_LINES}")
+        found += size_problems(f"{rel_dir}/{name}", text)
         if "> **What:**" not in "".join(text.splitlines(keepends=True)[:4]):
             found.append(f"{rel_dir}/{name}: no summary block")
+    found += size_problems(doc, index)
     if moved_total + keep != len(src):
         found.append(f"{doc}: {keep} kept + {moved_total} moved lines != {len(src)} source lines")
     extra = sorted(p.name for p in (ROOT / rel_dir).glob("*.md")

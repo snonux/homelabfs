@@ -37,11 +37,20 @@ and "Sections:" (or "Parts:" for the index of a split doc). Docs listed in
 oversized-docs.txt are exempt until they are split, since adding lines to
 them would raise their recorded count.
 
-Usage: python3 tools/docs/check_doc_size.py   (exit 0 pass, 1 fail)
+The file itself is checked against a base commit too (z55 follow-up): with
+--base REV, oversized-docs.txt may not list a doc that REV does not list, may
+not raise a count above REV's, and may not raise a margin that REV already
+had (a new margin within the caps is allowed). CI passes the merge base of a
+pull request, or the commit before a push to main, so a raised count cannot
+slip in together with the growth it hides.
+
+Usage: python3 tools/docs/check_doc_size.py [--base REV]   (exit 0 pass, 1 fail)
 """
 
+from datetime import date as Date
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import NamedTuple
 
@@ -88,6 +97,10 @@ def read_exemptions(text):
                 raise ValueError(f"bad margin line (want 'margin PATH: +N lines / +M bytes, "
                                  f"reason, YYYY-MM-DD'): {raw!r}")
             path, n, b, reason, date = m.groups()
+            try:
+                Date.fromisoformat(date)
+            except ValueError:
+                raise ValueError(f"bad margin date {date!r} (want a real YYYY-MM-DD): {raw!r}") from None
             n, b = int(n), int(b)
             if n > MARGIN_MAX_LINES or b > MARGIN_MAX_BYTES:
                 raise ValueError(f"margin for {path} over +{MARGIN_MAX_LINES} lines / "
@@ -104,6 +117,38 @@ def read_exemptions(text):
             raise ValueError(f"{path} listed twice")
         exempt[path] = (int(n), int(b))
     return exempt, margins
+
+
+def base_problems(text, base_text):
+    """Compare oversized-docs.txt (text) with its version at the base commit
+    (base_text): no new doc, no raised count, no raised margin. ValueError
+    when either does not parse."""
+    exempt, margins = read_exemptions(text)
+    bexempt, bmargins = read_exemptions(base_text)
+    found = []
+    for path, counts in sorted(exempt.items()):
+        if path not in bexempt:
+            found.append(f"{path}: not listed at the base; the list may only shrink, split the doc")
+            continue
+        for what, cur, rec in zip(("lines", "bytes"), counts, bexempt[path]):
+            if cur > rec:
+                found.append(f"{path}: {what} raised from {rec} to {cur} against the base; "
+                             f"counts may only go down (a correction uses a margin line)")
+    for path, mg in sorted(margins.items()):
+        old = bmargins.get(path)
+        if old is None:
+            continue
+        for what, cur, rec in (("lines", mg.lines, old.lines), ("bytes", mg.bytes, old.bytes)):
+            if cur > rec:
+                found.append(f"{path}: margin {what} raised from {rec} to {cur} against the base")
+    return found
+
+
+def file_at(rev, path):
+    """Text of path at rev, or None when rev has no such file."""
+    out = subprocess.run(["git", "-C", str(doc_index.ROOT), "show", f"{rev}:{path}"],
+                         capture_output=True, text=True)
+    return out.stdout if out.returncode == 0 else None
 
 
 def live_docs(root):
@@ -172,7 +217,11 @@ def summary_problems(texts, exempt, over=SUMMARY_OVER):
             if path not in exempt and text.count("\n") > over and not has_summary(text)]
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and (len(argv) != 2 or argv[0] != "--base"):
+        print(__doc__, file=sys.stderr)
+        return 2
     root = doc_index.ROOT
     docs = live_docs(root)
     sizes = {p: measure(root / p) for p in docs}
@@ -182,6 +231,18 @@ def main():
         print(f"FAIL {EXEMPT.name}: {err}")
         return 1
     found = problems(sizes, exempt, margins)
+    based = ""
+    if argv:
+        rel = EXEMPT.relative_to(root).as_posix()
+        base_text = file_at(argv[1], rel)
+        if base_text is None:
+            print(f"FAIL --base {argv[1]}: cannot read {rel} at that commit")
+            return 1
+        try:
+            found += base_problems(EXEMPT.read_text(), base_text)
+        except ValueError as err:
+            found.append(f"{rel} at {argv[1]}: {err}")
+        based = f"; no entry new or raised against {argv[1][:12]}"
     found += summary_problems({p: (root / p).read_text() for p in docs if sizes[p][0] > SUMMARY_OVER},
                               exempt)
     for p in found:
@@ -192,7 +253,7 @@ def main():
     print(f"OK: {len(sizes)} live docs; none over {MAX_LINES} lines or {MAX_BYTES} bytes beyond "
           f"the {len(exempt)} listed in {EXEMPT.name} ({len(margins)} with a margin), and none of "
           f"those grew; largest other doc {big} bytes; every other doc over {SUMMARY_OVER} lines "
-          f"starts with a summary block")
+          f"starts with a summary block{based}")
     return 0
 
 
