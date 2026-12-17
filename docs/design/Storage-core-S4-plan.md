@@ -68,7 +68,7 @@ frozen 9p package runs, the A3-A5 `Operations` gap.
 | m55: image per commit, never deleted (NO_SPACE at file 378; 15 KiB -> 1.8 MiB per write) | `publish` (`progress.go:72`) writes `image-<ws>-<n>.json`; nothing unlinks it | A2 |
 | l55-2: three `Export` per write; 6 fsyncs per object (56 -> 18,038 fsyncs) | `Export` per effect in `applyNew` (`advance.go:117`); planning `Export` (`execute.go:68`, removed by S2); start `Export` (`service.go:71`) | A2 (apply), S2 (plan), A5 (start) |
 | whole-catalog copy and check per apply | `Store.Apply`: `copyCatalog`, `validateCatalog`, receipt scan (`storage/catalog.go:76`-`:96`) | A3 |
-| READ cost (e55 review: 64 reads of 4 MiB, 10.2 s at 4 MiB stored, 28.8 s at 63 MiB) | `Export` + full-image plan per READ (`execute.go:68`-`:72`) | S2; pinned by the new read test in A1 |
+| READ cost (e55 review: 64 reads of 64 KiB from a 4 MiB file, 10.2 s at 4 MiB stored, 28.8 s at 63 MiB) | `Export` + full-image plan per READ (`execute.go:68`-`:72`) | S2; pinned by the new read test in A1 |
 | `Export` on other per-command paths | `reap` (`fsservice/lifetimes.go:57`), `HandleRelease` lookup (`apply/operation.go:73`), journal scan per reap (`lifetimes.go:145`) | A4 |
 | catalog in RAM, limits "for the life of the volume" | Go maps in `storage.Store` (S3 `types.go`); `admitPlan` counts retired objects and removed names | S4b |
 

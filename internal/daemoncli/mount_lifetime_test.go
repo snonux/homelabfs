@@ -46,7 +46,7 @@ func lifetimeFixture(t *testing.T) (Config, *mountLifetime) {
 			t.Error(err)
 		}
 	})
-	server, err := startAdmin(t.Context(), c, local)
+	server, err := startAdmin(t.Context(), c, local, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -44,7 +44,11 @@ func (f *testFaults) enabled() []string {
 	return []string{}
 }
 func socketPath(c Config) string { return filepath.Join(c.ControlDir, "admin-"+c.VolumeID+".sock") }
-func startAdmin(ctx context.Context, c Config, l *localService) (_ *adminService, retErr error) {
+
+// startAdmin opens the per-volume admin socket. nfs, nil except under
+// nfs-serve (task 855), admits the read-only "nfs" observation; with nil it
+// stays an unknown operation, denied and audited, as on main.
+func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context.Context) (admin.NFS, error)) (_ *adminService, retErr error) {
 	a, err := admin.OpenAudit(ctx, filepath.Join(c.ControlDir, "admin-"+c.VolumeID+".audit.jsonl"))
 	if err != nil {
 		return nil, err
@@ -62,7 +66,7 @@ func startAdmin(ctx context.Context, c Config, l *localService) (_ *adminService
 		observation := l.service.Status()
 		states := map[fsservice.State]string{fsservice.Recovering: "RECOVERING", fsservice.Serving: "SERVING", fsservice.Blocked: "BLOCKED"}
 		return admin.Status{NodeID: c.NodeID, TestHooksEnabled: c.EnableTestHooks, EnabledFaults: l.faults.enabled(), Volumes: []admin.VolumeStatus{{VolumeID: c.VolumeID, Generation: generation, State: states[observation.State], WaitReason: observation.WaitReason, Profile: validationName, NormalPublication: false, SourcePosition: adminPosition(observation.SourcePosition), AppliedPosition: adminPosition(observation.AppliedPosition), BackingSlots: observation.BackingSlots}}}, nil
-	}})
+	}, NFS: nfs})
 	if err != nil {
 		return nil, err
 	}

@@ -30,6 +30,14 @@
 # timeout on every command that touches it. The plan's "hard" mount option is
 # for the Rocky guest (NFS8), not for this test.
 #
+# Task 665 (tools/lab/nfs-guard.sh): after the preflight the script re-runs
+# itself in a private mount namespace (sudo -n unshare, back to the caller's
+# uid); the run directory and mount point are under HFS_NFS_RUN_BASE
+# (default /var/tmp; only /var/tmp or /run), never under /home or TMPDIR. A
+# watchdog stops this run's server (SIGTERM, then SIGQUIT for a goroutine
+# dump) after HFS_NFS_WATCHDOG seconds without progress, so a hung mount
+# fails instead of blocking the host. docs/Test-automation.md, Local NFS runs.
+#
 # Run as a normal user with passwordless sudo (sudo -n; used only for mount
 # and umount), or as root. Linux only. Environment:
 #   HFS_NFS1_PORT  TCP port (default: a free port in 20000-29999)
@@ -42,13 +50,18 @@
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=nfs-guard.sh
+. "$REPO/tools/lab/nfs-guard.sh" # private mount namespace, /var/tmp, watchdog (task 665)
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
 RUN= MNT= SERVER_PID= FAILED=0 EXTRA_FAILED=0 GO_DONE=0
 # STAGE is "setup" before the go-criterion steps and "go" during them.
 STAGE=setup
 
-say() { printf '%s\n' "$*"; }
+say() {
+	printf '%s\n' "$*"
+	nfs_guard_progress
+}
 pass() { say "PASS $1"; }
 fail() { say "FAIL $1${2:+: $2}"; FAILED=1; }
 die() { fail "$1" "${2:-}"; exit 1; }
@@ -85,6 +98,7 @@ stop_server() {
 	wait "$SERVER_PID" 2>/dev/null
 	local rc=$?
 	SERVER_PID=
+	nfs_guard_server ""
 	return $rc
 }
 
@@ -134,6 +148,7 @@ cleanup() {
 			say "run directory kept for inspection: $RUN"
 		fi
 	fi
+	nfs_guard_watchdog_stop
 	exit "$code"
 }
 trap cleanup EXIT
@@ -173,6 +188,7 @@ umount_g8() {
 start_server() {
 	"$BIN" serve --dir "$RUN/volume" --listen "127.0.0.1:$PORT" --disposable-validation >"$RUN/server-$1.out" 2>"$RUN/server-$1.err" &
 	SERVER_PID=$!
+	nfs_guard_server "$SERVER_PID"
 	for _ in $(seq 1 100); do
 		grep -q '"listen"' "$RUN/server-$1.out" 2>/dev/null && return 0
 		kill -0 "$SERVER_PID" 2>/dev/null || return 1
@@ -199,7 +215,8 @@ fi
 case "$PORT" in '' | *[!0-9]*) die preflight "no usable port" ;; esac
 { [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; } || die preflight "port $PORT is not a high port"
 port_taken "$PORT" && die preflight "port $PORT is already in use; refusing"
-RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs1.XXXXXX") || die preflight "mktemp"
+nfs_guard_enter "$0" "$@" # from here on in a private mount namespace
+RUN=$(nfs_guard_mktemp hfs-nfs1 2>&1) || { r=$RUN; RUN=; die preflight "run directory: $r"; }
 cd "$RUN" || die preflight "cd $RUN" # a stray relative path stays in the run directory
 MNT=$RUN/mnt
 mkdir "$MNT" || die preflight "mkdir $MNT"
@@ -217,6 +234,7 @@ if [ -z "$BIN" ]; then
 fi
 [ -x "$BIN" ] || die build "$BIN is not executable"
 pass build
+nfs_guard_watchdog_start "$RUN" "--dir $RUN/" 120 2>"$RUN/watchdog.err" || die preflight "$(cat "$RUN/watchdog.err")"
 "$BIN" init --dir "$RUN/volume" --root-mode 0755 >"$RUN/init.log" 2>&1 || die volume-init "see $RUN/init.log"
 pass volume-init
 start_server 1 || die server-start "see $RUN/server-1.err"

@@ -55,7 +55,7 @@ func adminFixture(t *testing.T, hooks bool) (Config, string, *localService, *adm
 			t.Error(err)
 		}
 	})
-	server, err := startAdmin(t.Context(), c, local)
+	server, err := startAdmin(t.Context(), c, local, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

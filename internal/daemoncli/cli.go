@@ -20,7 +20,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE | volume-init|inspect|status|mount|serve --config FILE | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE | volume-init|inspect|status|mount|serve|nfs-serve|nfs-status --config FILE | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -69,6 +69,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	if v.command == "status" {
 		return runStatus(ctx, v.config, output)
 	}
+	if v.command == "nfs-status" {
+		return runNFSStatus(ctx, v.config, output)
+	}
 	c, err := loadConfig(ctx, v.config)
 	if err != nil {
 		return err
@@ -81,10 +84,16 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		identity, err := inspectVolume(c)
 		return encodeVolume(output, identity, err)
 	}
+	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if v.command == "nfs-serve" {
+		return runNFSServe(ctx, c, output, logger)
+	}
 	if replicationConfig(c).Enabled {
 		return errAllOriginServe
 	}
-	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if hasNFSKey(c) {
+		return errNFSKeysServe
+	}
 	return serve(ctx, c, v.selfTest, output, logger)
 }
 
@@ -101,7 +110,7 @@ func encodeVolume(output io.Writer, v volumeIdentity, err error) error {
 func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	v := volumeFlags{command: args[0]}
 	switch v.command {
-	case "volume-init", "inspect", "status", "mount", "serve":
+	case "volume-init", "inspect", "status", "mount", "serve", "nfs-serve", "nfs-status":
 	default:
 		return v, fmt.Errorf("unknown command %q", v.command)
 	}
@@ -123,10 +132,12 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 // check refuses the flag combinations each command does not support.
 func (v volumeFlags) check() error {
 	switch {
-	case (v.command == "inspect" || v.command == "status") && (v.validation || v.selfClient || v.selfTest):
+	case (v.command == "inspect" || v.command == "status" || v.command == "nfs-status") && (v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("%s accepts only --config", v.command)
 	case v.command == "volume-init" && (!v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("volume-init requires --disposable-validation; normal volume initialization is not implemented")
+	case v.command == "nfs-serve" && (!v.validation || v.selfClient || v.selfTest):
+		return fmt.Errorf("nfs-serve requires --disposable-validation and takes no --self-client or --self-test (task 855)")
 	case (v.command == "mount" || v.command == "serve") && (!v.validation || !v.selfClient):
 		return fmt.Errorf("normal publication is unsupported: real Protocol and native credential/traversal/cache/mmap admission remain unimplemented; validation requires --disposable-validation --self-client")
 	}

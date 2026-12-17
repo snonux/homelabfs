@@ -40,6 +40,20 @@ func openLocal(ctx context.Context, c Config) (_ *localService, retErr error) {
 }
 
 func openLocalMode(ctx context.Context, c Config, controlled bool, limits fsservice.Limits) (_ *localService, retErr error) {
+	return openLocalWith(ctx, c, func(v volumeIdentity) (fsservice.Config, error) {
+		fc, err := serviceConfig(v)
+		if err == nil && controlled {
+			fc.RequireControlledViews = true
+			fc.Limits = limits
+		}
+		return fc, err
+	})
+}
+
+// openLocalWith opens the volume with the service configuration config
+// builds from its identity: serviceConfig for serve, mount and the
+// controlled runtime (openLocalMode), nfsServiceConfig for nfs-serve.
+func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (fsservice.Config, error)) (_ *localService, retErr error) {
 	v, err := inspectVolume(c)
 	if err != nil {
 		return nil, err
@@ -58,13 +72,9 @@ func openLocalMode(ctx context.Context, c Config, controlled bool, limits fsserv
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("exclusive volume lifecycle: %w", err)
 	}
-	fc, err := serviceConfig(v)
+	fc, err := config(v)
 	if err != nil {
 		return nil, err
-	}
-	if controlled {
-		fc.RequireControlledViews = true
-		fc.Limits = limits
 	}
 	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
 	workspace, err := freshID()
@@ -141,7 +151,7 @@ func serve(ctx context.Context, c Config, selfTest bool, output io.Writer, logge
 	}
 	lifetime := &mountLifetime{local: local}
 	defer func() { retErr = errors.Join(retErr, lifetime.close()) }()
-	administration, err := startAdmin(ctx, c, local)
+	administration, err := startAdmin(ctx, c, local, nil)
 	if err != nil {
 		return err
 	}

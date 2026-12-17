@@ -118,6 +118,21 @@ are further keys allowed only with `all_origin:true` and read only by
   `all_origin_readiness`): the Read-level `transition` operation on that
   socket.
 
+The NFS front-end keys (task `855`, NFS5) are off by default, read only by
+`nfs-serve` and refused together with `all_origin`; `serve` and `mount`
+refuse a configuration that sets any of them. The defaults and their reasons
+are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
+
+- `nfs_listen` (`ADDR:PORT`, required): one private address (RFC 1918 or
+  IPv6 unique local, no zone); never the wildcard, loopback, link-local,
+  multicast, `255.255.255.255` or a public address. A host-only link is not
+  checked (operator's duty). Port 1024-65535, not 2049.
+- `nfs_client` (one address, required): the only admitted client, same
+  family, not the listen address. Its source ports must be below 1024.
+- `nfs_logical_bytes` (required): the volume budget, checked by
+  `nfsbudget.New` (4-128 MiB in whole MiB).
+- `nfs_max_connections` (optional, 1-16, default 4).
+
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no
@@ -212,6 +227,20 @@ one JSON readiness record with `profile`, `mountpoint`, canonical `volume_id`,
 `generation`, `session` and `normal_publication:false`. Logs go to standard error
 using `slog` JSON. Readiness describes this restricted connection only; it does
 not certify normal workloads or authorize consumer/9p/Kubernetes publication.
+
+`nfs-serve --config FILE --disposable-validation` (task `855`) serves the
+volume over NFSv3 to the one `nfs_client` instead of mounting it: no FUSE
+mount, the volume opened with the explicit `nfs_logical_bytes` budget, an
+NFS serving authority granted epoch 1, the per-volume admin socket, and one
+JSON ready line (`profile`, `listen`, `client`, `volume_id`, `generation`,
+`logical_bytes`). It refuses `--self-client` and `--self-test` and a
+configuration without the NFS keys. SIGINT or SIGTERM closes the server
+(calls in progress answered, connections closed with a FIN, listener
+closed), then revokes the authority; only once Revoke reports the front
+end's domain closed are the admin socket and the volume closed. Otherwise
+admission is blocked and both stay until process exit. `nfs-status --config
+FILE` prints the read-only `nfs` admin observation
+([Administration](Administration.md#nfs-855)).
 
 `inspect` validates the configured node/volume manifests and private root layout
 and prints the volume manifest. It is a metadata inspection, not journal replay,

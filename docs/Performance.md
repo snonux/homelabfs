@@ -4,7 +4,8 @@
 > fairness, measurement and the admission component. **When:** Before
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
-> numbers, f55 journal history, S2 lazy plan, S4a); Work scheduling and connections; Shared Go
+> numbers, f55 journal history, S2 lazy plan, S4a, user-visible cost before
+> and after over NFS, task 065); Work scheduling and connections; Shared Go
 > core; Disk and fairness; Measurement and tests; Implemented admission
 > component; Initial transport measurements; Canary acceptance profiles. This
 > summary is not normative; the text below decides.
@@ -321,8 +322,9 @@ takes 26 s at 500 x 5 and 202 s at 1500 x 6 on the sim backend.
 Reads (new, `TestReadWorkBoundedByStoredData`): one 4 MiB read (four 1 MiB
 READs) of a 4 MiB file costs 4.85 ms with 4 MiB stored and 5.05 ms with
 64 MiB stored, 4 visited, 16 index records, 4 MiB read, nothing hashed or
-written. The e55 review measured 160 ms and 450 ms per such read before S2
-(10.2 s and 28.8 s for 64).
+written. Before S2 the e55 review measured 64 READs of 64 KiB (not 4 MiB)
+of a 4 MiB file over nfsfront: 10.2 s with 4 MiB stored and 28.8 s with
+63 MiB stored, about 160 and 450 ms per READ (after: task 065, below).
 
 NFS11-F1 over NFS (`TestNFS11F1Evidence`, nfsbudget default 64 MiB): before
 A2, NOSPC at write 500 and the reopen failed with NO_SPACE; after A2 all
@@ -330,6 +332,37 @@ A2, NOSPC at write 500 and the reopen failed with NO_SPACE; after A2 all
 roots hold 0 images, and the reopen succeeds in 7.0 s (replay of 8,010
 frames; the per-apply catalog copy is most of it). After A3 the same reopen
 takes 2.6 s (whole run 12.8 s).
+
+### User-visible cost on main (task 065, 2026-12-17)
+
+`main` at `8238c97` (f55, S2, S3, S4a A1+A2), Fedora 45 laptop, idle (load
+0.4-1.2 on all runs). Direct: `HFS_I55_MEASURE=1` (one run). NFS: Linux
+NFSv3 client, soft `timeo=600`, through the guard (task 665), cmd/hfs-nfs1-dev
+with `--logical-bytes 134217728`; `tools/lab/nfs-cost.sh`, three runs (range);
+nfs11: the orchestrator's guarded `nfs11-budget.sh` run. "Before": task 455,
+the i55 table and the e55 review (nfsfront, and its nfs11 run), all above.
+
+| Measurement | Before | After (065) |
+|---|---|---|
+| 4 KiB write+commit, direct, file 64 KiB / 1 MiB / 4 MiB (455 unit) | 9.7 / - / 76 ms | 1.6 / 1.6 / 1.5 ms |
+| same, history 10 / 1000; files 1 / 1000; stored 64 KiB / 32 MiB | 9 / 260; 6 / 932; 10 / 369 ms | 1.5 / 1.6; 1.6 / 2.3; 1.6 / 4.0 ms |
+| same over NFS, file 64 KiB / 1 MiB / 4 MiB (mean of 20) | - | 5.4-9.0 / 5.4-15.5 / 8.4-12.1 ms |
+| same over NFS, 4 MiB / 60 MiB stored | - | 9.9-10.1 / 8.3-16.9 ms |
+| 64 READs of 64 KiB of a 4 MiB file, 4 MiB / 60 MiB stored (O_DIRECT, remounted) | 10.2 / 28.8 s | 0.30-0.34 / 0.35-0.69 s |
+| 4 MiB rewrite with fsync, 4 MiB / 60 MiB stored | 21.5 / 45.7 s (UNSTABLE + COMMIT) | 0.72-0.74 / 0.61-1.40 s |
+| one 4 MiB read, direct, 4 / 64 MiB stored | 4.85 / 5.05 ms | 2.6 / 2.4 ms |
+| nfs11: write-4mib / read-back / mmap MS_SYNC | 7.3 / 28.3 / 44.5 s | 0.4 / 0.2 / 0.5 s |
+
+The direct counters are equal at every point (42.7 KiB hashed, 1 fsync); the
+NFS spread is between runs, not a trend with size or stored data, and the
+largest values came with the highest load. What still grows: the direct
+time at 1000 files (2.3 against 1.6 ms) and at 32 MiB stored (4.0 ms, data in
+many files) is the whole-catalog copy and check per `Store.Apply`, and the
+reopen replays it per effect (7.0 s after 2,000 writes, above): both go with
+S4a part 2 (A3 local apply; A4 bounded reap; A5 start without `Export`).
+Rmdir, rename and reclaim still scan every name or pin, and the catalog stays
+in memory for the life of the volume: S4b
+([plan](design/Storage-core-S4-plan.md)).
 
 ## Work scheduling and connections
 
