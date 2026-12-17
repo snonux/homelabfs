@@ -49,7 +49,7 @@ func TestFormationForgedReceiptsLostMember(t *testing.T) {
 	err := forgedCommit(t, g, fC, 77, []record.Launch{g.authority.Sequencer, g.authority.OwnerPartner})
 	// z45: the commit is refused. The forged receipts name A's and B's
 	// launches, but no prepared or committed vote arrived from them over an
-	// authenticated session (authenticated-v1), and that is the only
+	// authenticated session (authenticated-v2 since 055), and that is the only
 	// evidence a commit accepts.
 	if !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("forged commit not refused: %v", err)
@@ -76,7 +76,7 @@ func TestFormationForgedReceiptsLostSequencer(t *testing.T) {
 	err := forgedCommit(t, g, fA, 78, []record.Launch{g.authority.OwnerPartner, g.nodes[fC].repl.local})
 	// z45: the commit is refused. The forged receipts name A's and B's
 	// launches, but no prepared or committed vote arrived from them over an
-	// authenticated session (authenticated-v1), and that is the only
+	// authenticated session (authenticated-v2 since 055), and that is the only
 	// evidence a commit accepts.
 	if !errors.Is(err, ErrNotFormable) {
 		t.Fatalf("forged commit not refused: %v", err)

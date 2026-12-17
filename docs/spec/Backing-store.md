@@ -425,6 +425,14 @@ fencing promises or restore stale ownership. Live snapshots are crash images and
 need normal suffix/decision resolution; a data-only rollback or standalone
 foreign-reference destination snapshot is not a self-contained restore.
 
+Formation records are control state too (task 055). A control root
+restored to a snapshot from before a member's formation commit lacks its
+`committed.json`, so it must be reconciled before serving and before any
+formation recovery. The half-formed group recovery catches one rolled-back
+member (its peers' records refuse) but not every member rolled back at once;
+that precondition is a delegated decision, confirmed by the operator
+([half-formed recovery](Replication-protocol-formation-recovery.md#precondition-a-delegated-decision)).
+
 Restore only into a new private writable destination, gated and unpublished.
 Verify markers/bindings, snapshot GUIDs, paired checkpoint acceptance, complete
 suffix/closure and authority. Restore or fetch missing dependencies and replay

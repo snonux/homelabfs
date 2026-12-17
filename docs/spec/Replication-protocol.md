@@ -1696,7 +1696,7 @@ the trust boundary is not accepted.
   unmarked `committed.json` that a later slice could take as proof) and
   reports no readiness. No protocol message is added.
 - **Scheme.** zz4 wrote `prepared.json` as `{"scheme":"unauthenticated-v1",
-  "manifest":...}`; z45 writes `"authenticated-v1"`. Every reader must check
+  "manifest":...}`; z45 wrote `"authenticated-v1"`, 055 `"authenticated-v2"`. Every reader must check
   the scheme:
   `FormationCommit` refuses a record of any other scheme or with unknown
   fields.
@@ -1710,11 +1710,10 @@ the trust boundary is not accepted.
   a first start (the manifest names the launches at formation). It proves
   nothing about the other members: receipts are unauthenticated. A
   repeated commit only re-checks.
-- **Not done.** (The authenticated formation is done by z45.) No daemon command or admin control exposes the
-  steps. Fail closed until an operator recovery is specified: a group stuck
-  half-formed (a member restarted between attesting and committing), and a
-  member that restarts after its peers committed but before its own commit
-  (no restart driver runs in the daemon).
+- **Not done.** (Formation: z45; half-formed recovery: 055,
+  [part](Replication-protocol-formation-recovery.md).) No daemon command or
+  admin control exposes the steps. Still fail closed: a member that restarts
+  after A committed but before its own commit.
 
 Tests (`internal/normalnode/formation_test.go` and
 `formation_forged_test.go`, three real nodes on their own control
@@ -1726,7 +1725,7 @@ directories):
   unauthenticated); z45 turned them into refusals (red first: both failed
   with "forged commit not refused: <nil>");
 - `TestFormationFreshStartRecordsButStaysClosed` (the only record is
-  `prepared.json`, of scheme `authenticated-v1` since z45, and no member
+  `prepared.json`, of scheme `authenticated-v2` since 055, and no member
   serves before its commit);
 - `TestFormationRestartAfterFormationStaysClosed` (the review round 2
   restart probe: a formed member restarted on its own disk stays closed)
@@ -1792,7 +1791,7 @@ session's authenticated peer launch. A received vote is kept on its session
 **Steps.** As zz4 (attest, manifest, prepare), plus:
 
 1. `FormationPrepare` records `prepared.json` with scheme
-   `authenticated-v1`.
+   `authenticated-v2` (055; v1 is refused).
 2. `FormationAnnounce` on every member other than A sends A a PREPARED vote
    of the manifest this lifetime prepared (formation UUID and manifest
    SHA-256) over its session with A's installed launch.
@@ -1829,7 +1828,8 @@ was:
   counts only as "not empty".
 
 **What still is not durable.** SERVING lives in the lifetime's readiness gate
-only; no commit record is written. A restart is never a first start and stays
+only (since 055 `committed.json` precedes SERVING, to refuse a recovery).
+A restart is never a first start and stays
 RECOVERING until a restart driver exists (unchanged from zz4). A COMMITTED
 vote lost with a closed session is re-sent by a repeated commit on A.
 
@@ -1915,7 +1915,7 @@ commits A first; `TestFormationFreshStartRecordsButStaysClosed` stops before
 the commit (it formed completely and expected no SERVING);
 `TestFormationSecondInitialisationRefused` expects the first formation still
 serving after the refused second one; `TestFormationPreparedSchemeChecked`
-forms the group first and expects `authenticated-v1`.
+forms the group first and expects `authenticated-v2` (since 055).
 
 Mutants, each killed: the vote check always admitting; A skipping one
 member; the vote compare ignoring the formation UUID, the hash or the phase;
