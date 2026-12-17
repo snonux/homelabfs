@@ -88,8 +88,9 @@ Run by NFS8 on f3 and Rocky with the real single-node daemon and stock kernel.
 | G9 | SQLite WAL workload with integrity check, across a restart |
 | G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
 
-The volume budget is sized for the whole gate, because deleted files keep
-counting until a reclaim ([D45-1](lab/D45-1-enospc.md)). Every step is rehearsed
+The volume budget must fit the whole gate, because deleted files keep counting
+until a reclaim ([D45-1](lab/D45-1-enospc.md)). The daemon's test setups still
+pin it to 4 MiB; `e55` adds a reviewed larger budget (default 64 MiB). Every step is rehearsed
 off the lab first with the same settings.
 
 ## Safety limits
@@ -115,10 +116,11 @@ consumers or NFS". This plan stays clear of them:
 | `555` NFS2 | All namespace and attribute operations, credentials | `455` |
 | `655` NFS3 | Durability, retries, crash tests | `455` |
 | `755` NFS4 | Stable file handles, not-serving and fencing answers | `455` |
-| `855` NFS5 | Daemon configuration, off by default | `455` |
+| `e55` NFS11 | Volume budget above 4 MiB for NFS-served volumes | `455` |
+| `855` NFS5 | Daemon configuration, off by default | `455`, `e55` |
 | `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755` |
 | `a55` NFS7 | Lab network, tools, rollback | |
-| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55` |
+| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
 
