@@ -1,5 +1,13 @@
 # NFS2 (task 555): namespace and attribute operations, result
 
+> **What:** The result of NFS2 (task 555): the namespace and attribute
+> procedures of the NFSv3 front end, run with a real Linux kernel client off
+> the lab (23 of 23 steps). **When:** When extending namespace, SETATTR or
+> READDIR in internal/nfsfront, or rerunning `nfs2-namespace.sh`.
+> **Sections:** 1. What NFS2 adds; 2. READDIR cookies; 3. Review items from
+> NFS1; 4. Evidence; 5. Findings and gaps. This summary is not normative; the
+> text below decides.
+
 [NFS guest path](NFS-guest-path.md) · [NFS1 result](NFS1-result.md) · code:
 `internal/nfsfront` (`namespace.go`, `setattr.go`, `readdir.go`),
 `tools/lab/nfs2-namespace.sh`
@@ -101,6 +109,10 @@ million), `FuzzAuthSys` 20 s (1.4 million), `FuzzReadRecord` 20 s (1.2
 million). The NFS targets use a storage-free stub filesystem in three modes
 (success, error, not admitted), so every decoding and reply path runs; a
 reply must exist, answer the call's xid and fit in one payload plus headers.
+
+(NFS3 `655`, after the merge: every namespace and SETATTR reply now waits
+for its Sync, and the script proves that its calls reached the server; see
+[NFS3 result](NFS3-result.md).)
 
 Kernel client: `tools/lab/nfs2-namespace.sh` (loopback, `soft,timeo=30,
 retrans=2`, sudo only for mount and umount, refuses a taken port or an

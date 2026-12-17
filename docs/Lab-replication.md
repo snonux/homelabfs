@@ -38,6 +38,8 @@ Watch destination `available` and `usedbysnapshots`. Snapshot counts do not boun
 6. Admit memory before booting: the three guests need 6 GiB plus host/hypervisor headroom. f2 already hosts r2; do not stop r2 or overcommit its host implicitly. A received copy on f2 does not imply f2 has capacity to run it.
 7. In the approved recovery window, boot and inspect guest pool import, filesystem recovery, pinned SSH identity and peer networking. Run PoC/integration checks only if explicitly included in that approval. Establish a new replication direction deliberately before allowing the old source back.
 
+**Not a way to recover a HomelabFS group (task 055).** Restoring all members' guests (and so all their control roots) from snapshots is not a supported way to recover a formed or half-formed HomelabFS group. A snapshot taken before a member's formation commit lacks its `committed.json`; with every member rolled back, nothing tells a group that served from one that never committed, and the half-formed recovery would re-form it. Its operator confirmation (`AbandonPrecondition`) states that this did not happen; a restored control root must be reconciled before serving ([Backing-store](spec/Backing-store.md), [half-formed recovery](spec/Replication-protocol-formation-recovery.md#precondition-a-delegated-decision)). This note changes no snapshot ownership, job or script.
+
 No restore boot or disaster-recovery drill was performed while enabling this replication. See [lab operations](Lab-operations.md) for the independent PoC results.
 
 ## Validation on 2026-10-25

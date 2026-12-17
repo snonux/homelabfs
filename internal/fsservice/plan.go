@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 type nameKey struct {
@@ -53,7 +54,7 @@ func emptyPlan(source catalogSource, totals storage.Totals, now fsapi.Timestamp)
 // paths, which still capture images. It indexes every object and name once.
 func newPlan(image storage.Image, now fsapi.Timestamp) *plan {
 	src := imageSource{objects: make(map[fsapi.ObjectID]storage.Object, len(image.Objects)), entries: make(map[nameKey]storage.Entry, len(image.Entries)), live: make(map[fsapi.ObjectID][]string)}
-	planVisits.Add(int64(len(image.Objects) + len(image.Entries)))
+	workstats.Visited(len(image.Objects) + len(image.Entries))
 	for _, o := range image.Objects {
 		src.objects[o.Attr.Object] = o
 	}
@@ -74,7 +75,7 @@ func newPlan(image storage.Image, now fsapi.Timestamp) *plan {
 
 // countImage counts one image as the store counts its catalog.
 func countImage(image storage.Image) storage.Totals {
-	planVisits.Add(int64(len(image.Objects)))
+	workstats.Visited(len(image.Objects))
 	t := storage.Totals{Position: image.Position, Objects: len(image.Objects), Retired: len(image.Retired), Entries: len(image.Entries), Receipts: len(image.Receipts)}
 	for _, o := range image.Objects {
 		t.Bytes = t.Bytes.Add(o.Attr.Size)
@@ -129,7 +130,7 @@ type sourceError struct{ error }
 func (e sourceError) Unwrap() error { return e.error }
 
 func (s storeSource) object(id fsapi.ObjectID) (storage.Object, bool, error) {
-	planVisits.Add(1)
+	workstats.Visited(1)
 	o, ok, err := s.store.ObjectAt(s.ctx, s.at, id)
 	if err != nil {
 		return o, false, sourceError{err}
@@ -137,7 +138,7 @@ func (s storeSource) object(id fsapi.ObjectID) (storage.Object, bool, error) {
 	return o, ok, nil
 }
 func (s storeSource) entry(parent fsapi.ObjectID, name string) (storage.Entry, bool, error) {
-	planVisits.Add(1)
+	workstats.Visited(1)
 	e, ok, err := s.store.EntryAt(s.ctx, s.at, parent, name)
 	if err != nil {
 		return e, false, sourceError{err}
@@ -146,7 +147,7 @@ func (s storeSource) entry(parent fsapi.ObjectID, name string) (storage.Entry, b
 }
 func (s storeSource) names(id fsapi.ObjectID, limit int) ([]string, error) {
 	names, err := s.store.NamesAt(s.ctx, s.at, id, limit)
-	planVisits.Add(int64(1 + len(names)))
+	workstats.Visited(1 + len(names))
 	if err != nil {
 		return nil, sourceError{err}
 	}

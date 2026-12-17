@@ -39,6 +39,9 @@ type session struct {
 	sentReady     bool
 	peerReady     bool
 	ready         bool
+	// vote is the peer's latest FORMATION_VOTE on this session (W1, z45),
+	// or nil; it ends with the session.
+	vote *record.FormationVote
 }
 
 // Open binds a new session with an authenticated peer under the installed

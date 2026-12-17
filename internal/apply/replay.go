@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"io"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Selection is an externally chosen complete committed history. Effects starts
@@ -91,6 +93,9 @@ type Result struct {
 	used      int64
 	blocked   bool
 	archive   []segment.Entry
+	// seen is the effect identity of every selected operation, kept by
+	// applyNew so AdvanceAppended need not recompute it (nil: rebuild).
+	seen map[fsapi.UUID][32]byte
 }
 
 type history struct {
@@ -98,6 +103,11 @@ type history struct {
 	selected []int
 	prefixes [][32]byte
 	sum      [32]byte
+	// digest is the running state of the history digest after the last
+	// entry and bytes the summed frame bytes, so an append-only extension
+	// continues them instead of rehashing (task f55, appendHistory).
+	digest hash.Hash
+	bytes  int64
 }
 
 // Replay verifies a complete owner stream from genesis, obtains explicit trusted
@@ -252,6 +262,7 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 		}
 		_, _ = digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(e.Bytes))))
 		_, _ = digest.Write(e.Bytes)
+		workstats.Hashed(len(e.Bytes))
 		flag := byte(0)
 		if selected < len(selection.Effects) && selection.Effects[selected] == e.Reference {
 			h.selected = append(h.selected, len(h.entries))
@@ -275,6 +286,7 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 		return h, fsapi.Invalid
 	}
 	copy(h.sum[:], digest.Sum(nil))
+	h.digest, h.bytes = digest, bytes
 	return h, nil
 }
 func sameHistory(a, b record.Position) bool { a.Sequence = 0; b.Sequence = 0; return a == b }
@@ -327,5 +339,6 @@ func effectIdentity(r record.Record) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
+	workstats.Hashed(len(raw))
 	return sha256.Sum256(raw), nil
 }

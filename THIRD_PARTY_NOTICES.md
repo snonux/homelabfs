@@ -1,5 +1,12 @@
 # Third-party notices
 
+> **What:** The license notices of the pinned third-party Go modules and how
+> they are scoped. **When:** Before adding or upgrading a dependency or
+> shipping a binary. **Sections:** github.com/hanwen/go-fuse/v2 v2.9.0;
+> golang.org/x/sys v0.49.0 and v0.28.0; github.com/magefile/mage v1.15.0
+> (build tooling); github.com/winfsp/cgofuse v1.6.0 (comparison experiment).
+> This summary is not normative; the text below decides.
+
 HomelabFS uses the BSD 3-Clause license in [LICENSE](LICENSE). Dependencies retain their own copyright notices and licenses. Include the applicable notices with binary distributions.
 
 The pinned module dependencies are scoped as follows. Nested modules are built

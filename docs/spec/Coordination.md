@@ -1,5 +1,13 @@
 # Coordination allocation and admission storage
 
+> **What:** The coordination service on etcd or memory: capabilities, policy,
+> allocation, closure reservation and reads. **When:** Before changing
+> internal/coordination or its etcd use. **Sections:** Principal capabilities
+> and namespace; Policy and manual emergency admission; Allocation and
+> uncertain outcomes; Closure reservation (RC02 addendum); Reads,
+> notifications and simulation; Validation scope and dependencies. This
+> summary is not normative; the text below decides.
+
 All-origin boundary (`cz3`): the API below remains the implemented v1
 infrequent allocation service. It does not allocate per-operation grants. The
 [normal protocol](Replication-protocol.md) installs an immutable all-admitted

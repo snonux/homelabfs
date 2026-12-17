@@ -8,6 +8,7 @@ import (
 	"github.com/google/btree"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // The catalog index is in memory only and changes no format (task 7z4,
@@ -79,6 +80,7 @@ func (s *Store) rebuildIndex() {
 
 func fullIndex(s *Store) catalogIndex {
 	idx := catalogIndex{names: btree.NewG(32, nameKeyLess)}
+	workstats.Visited(len(s.objects) + len(s.entries))
 	for _, o := range s.objects {
 		idx.totals.Objects++
 		idx.totals.Bytes = idx.totals.Bytes.Add(o.Attr.Size)

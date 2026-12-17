@@ -12,6 +12,8 @@ import (
 	"os"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Cursor is a reusable verified view of one stream for a long-lived reader
@@ -46,6 +48,9 @@ type Cursor struct {
 	next     uint64
 	ids      map[record.UUID]struct{}
 	valid    bool
+	// identity is the file identity of the last scanned segment, which
+	// Extend requires unchanged (task f55).
+	identity vfs.Identity
 }
 
 // verifiedSegment pins the exact raw bytes [0,size) decoded so far, plus the
@@ -54,6 +59,8 @@ type verifiedSegment struct {
 	name segmentName
 	size int64
 	raw  [32]byte
+	// sealed: the segment ends in its SEAL and may never change again.
+	sealed bool
 }
 
 // NewCursor binds a cursor to a stream; nothing is read until Refresh.
@@ -156,13 +163,23 @@ func (c *Cursor) rawMatches(ctx context.Context, base string, v verifiedSegment)
 // scan decodes every byte after the verified prefix: first the tail of the
 // last verified segment (unless sealed), then each new segment.
 func (c *Cursor) scan(ctx context.Context, names []segmentName, visit func(Entry) error) error {
+	return c.scanFrom(ctx, names, 0, visit)
+}
+
+// scanFrom is scan over a window of the directory: names[j] is the stream's
+// segment number base+j, and the window must reach back to the segment scan
+// resumes in (task f55 passes only the tail, without listing the directory).
+func (c *Cursor) scanFrom(ctx context.Context, names []segmentName, base int, visit func(Entry) error) error {
 	c.valid = false
 	start := len(c.verified)
 	if start > 0 && c.summary.Seal == nil {
 		start--
 	}
-	for i := start; i < len(names); i++ {
-		if err := c.scanSegment(ctx, names, i, visit); err != nil {
+	if start < base {
+		return corrupt("tail window does not reach the verified tail")
+	}
+	for i := start; i < base+len(names); i++ {
+		if err := c.scanSegment(ctx, names[i-base], i, i == base+len(names)-1, visit); err != nil {
 			return err
 		}
 	}
@@ -173,9 +190,8 @@ func (c *Cursor) scan(ctx context.Context, names []segmentName, visit func(Entry
 // scanSegment decodes names[i] from the cursor's position in it: resuming
 // the last verified (unsealed) segment, or starting a new one with the gap,
 // interior-OPEN and identity checks Recover applies.
-func (c *Cursor) scanSegment(ctx context.Context, names []segmentName, i int, visit func(Entry) error) error {
-	n := names[i]
-	if n.open && i != len(names)-1 {
+func (c *Cursor) scanSegment(ctx context.Context, n segmentName, i int, last bool, visit func(Entry) error) error {
+	if n.open && !last {
 		return corrupt("interior open segment")
 	}
 	if i == len(c.verified) {
@@ -191,6 +207,11 @@ func (c *Cursor) scanSegment(ctx context.Context, names []segmentName, i int, vi
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := c.fs.Stat(ctx, c.summary.Name)
+	if err != nil {
+		return err
+	}
+	c.identity = info.Identity
 	window := newScanWindow(f, n.size)
 	for c.state.offset < n.size {
 		if err := ctx.Err(); err != nil {
@@ -215,6 +236,7 @@ func (c *Cursor) scanFrame(ctx context.Context, window *scanWindow, n segmentNam
 	if err = consume(c.stream, &c.summary, &c.state, frame, data, c.previous); err != nil {
 		return err
 	}
+	workstats.RecordRead(len(data))
 	if first {
 		if c.summary.Open.First != n.first {
 			return corrupt("OPEN differs from filename")
@@ -255,7 +277,7 @@ func (c *Cursor) finishSegment(n segmentName, i int) error {
 	if c.summary.Last == math.MaxUint64 {
 		return fmt.Errorf("sequence exhausted: %w", ErrLimit)
 	}
-	c.verified[i] = verifiedSegment{name: n, size: n.size, raw: [32]byte(c.raw.Sum(nil))}
+	c.verified[i] = verifiedSegment{name: n, size: n.size, raw: [32]byte(c.raw.Sum(nil)), sealed: c.summary.Seal != nil}
 	c.next = c.summary.Last + 1
 	if c.summary.Seal != nil {
 		c.previous = cloneReference(c.summary.Seal)

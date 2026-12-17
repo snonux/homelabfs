@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 type attrWire struct {
@@ -102,6 +103,7 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 		return Image{}, err
 	}
 	image := Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position}
+	workstats.Visited(len(s.objects) + len(s.entries))
 	for _, o := range s.objects {
 		image.Objects = append(image.Objects, cloneObject(o))
 		if err := s.syncObject(ctx, o); err != nil {
@@ -188,6 +190,7 @@ func EncodeImage(image Image, limits Limits) ([]byte, error) {
 	if int64(len(raw)) > maxBytes {
 		return nil, fsapi.NoSpace
 	}
+	workstats.Encoded(len(raw))
 	return raw, nil
 }
 
@@ -483,6 +486,7 @@ func (s *Store) hashPayload(ctx context.Context, o Object) (Payload, error) {
 			return Payload{}, io.ErrUnexpectedEOF
 		}
 		_, _ = h.Write(buf[:n])
+		workstats.HashedPayload(int(n))
 		off += n
 	}
 	var sum [32]byte

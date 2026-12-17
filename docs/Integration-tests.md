@@ -2,9 +2,9 @@
 
 [Architecture overview](Architecture.md)
 
-Planned fault-injection and application tests. No distributed HomelabFS implementation or protocol fault tests have been run; the expected outcomes are acceptance requirements. Initial [9p/FUSE passthrough tests](PoC-fuse-and-benchmarks.md) now provide limited transport evidence and do not satisfy the whole matrix.
+Planned fault-injection and application tests. No distributed HomelabFS implementation or protocol fault tests have been run; the expected outcomes are acceptance requirements. The initial [9p/FUSE passthrough tests](PoC-fuse-and-benchmarks.md) (9p era, frozen since 2026-12-17) provide limited transport evidence and do not satisfy the whole matrix.
 
-**Execution requires explicit approval for each run.** Both stages are script-driven; see [Test automation](Test-automation.md). This plan does not authorize starting VMs or tests.
+**Execution needs no per-run approval since Paul's standing approval of 2026-12-13**, but only reviewed fills run, under the hard rules in [AGENTS.md](../AGENTS.md). Both stages are script-driven; see [Test automation](Test-automation.md).
 
 ## Scope and two-stage validation
 

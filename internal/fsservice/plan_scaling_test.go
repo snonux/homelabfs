@@ -1,16 +1,18 @@
 package fsservice
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // TestPlanWorkBoundedByCatalogSize (task 7z4, storage design step S2): the
 // planning work of one command (objects and names read, copied or summed by
-// the plan and its budget check, counted by planVisits) must not grow with
+// the plan and its budget check, counted by workstats.Visited) must not grow with
 // the number of objects in the volume. Each command is measured on a volume
 // with 2 and with 64 other files; the counts must be equal.
 func TestPlanWorkBoundedByCatalogSize(t *testing.T) {
@@ -31,11 +33,36 @@ func TestPlanWorkBoundedByCatalogSize(t *testing.T) {
 		target := f.create(root, "target")
 		dir := f.ok(fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: "dir", Mode: 0o755})
 		out := map[string]int64{}
+		// Read-only commands are counted end to end: nothing else in them
+		// visits the catalog. A mutating command also runs the export after
+		// its commit (S3/S4 scope), so its planning step is counted on its
+		// own: the lazy plan, prepareMutation and the budget check, as the
+		// service runs them; then the command is executed.
 		count := func(name string, c fsapi.Command) fsapi.Result {
 			t.Helper()
-			before := planVisits.Load()
+			before := workstats.Read()
+			if mutating(c.Operation) {
+				resolved := c
+				resolved.Mount = root.Home
+				if c.Handle != 0 {
+					resolved.Object = f.service.handles[c.Handle].object
+				}
+				p, err := storePlan(t.Context(), f.service.applied.Store, fixedClock{}.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				config := planningConfig{root: root, storageLimits: f.service.config.Storage.Limits, logicalBytes: f.service.config.Limits.LogicalBytes,
+					identities: func(context.Context, bool) (fsapi.UUID, fsapi.ObjectID, error) {
+						return uid(777), fsapi.ObjectID{Home: root.Home, Allocation: uid(9000)}, nil
+					}}
+				if _, err = prepareMutation(t.Context(), fsapi.Cred{UID: 1000, GID: 1001}, resolved, p, config); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				out[name] = workstats.Read().Sub(before).Visited
+				return f.ok(c)
+			}
 			r := f.ok(c)
-			out[name] = planVisits.Load() - before
+			out[name] = workstats.Read().Sub(before).Visited
 			return r
 		}
 		count("getattr", fsapi.Command{Operation: fsapi.Getattr, Object: target.Attr.Object})
@@ -75,3 +102,11 @@ func TestPlanWorkBoundedByCatalogSize(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func mutating(op fsapi.Operation) bool {
+	switch op {
+	case fsapi.Create, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.Write, fsapi.Truncate, fsapi.Setattr, fsapi.LinkOp, fsapi.Unlink, fsapi.Rmdir, fsapi.RenameOp:
+		return true
+	}
+	return false
+}

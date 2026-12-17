@@ -20,7 +20,10 @@ import (
 
 // formationGroup is three real nodes (A = id(3), B = id(4), C = id(2)) with
 // readiness gating, each on its own control directory, and the authority
-// naming A's and B's actual launches installed on every node.
+// naming A's and B's actual launches installed on every node. Since z45 each
+// node runs a normal Endpoint and a SessionCarrier, and A-B and C-A hold
+// authenticated normal socket sessions (the serve path's topology), over
+// which the formation votes travel.
 type formationGroup struct {
 	t         *testing.T
 	dirs      [3]string
@@ -56,9 +59,9 @@ func (g *formationGroup) start(i int, dir string, readiness bool) {
 		g.t.Fatal(err)
 	}
 	cfg := Config{ControlDir: dir, Node: node, Loader: formationLoader(),
-		Transport: transport.Config{Local: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, node[15]}), 0), Network: transport.TCP{},
-			Limits: transport.Limits{Message: 4096, Queue: 4, Bytes: 16384, Operations: 4}, MaxConnections: 4, Timeout: time.Second},
-		Replication: ReplicationConfig{Enabled: true, AuthorityFile: g.file}}
+		Transport: transport.Config{Local: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, node[15]}), 0), Network: transport.TCP{}, Normal: true,
+			Limits: transport.Limits{Message: 1 << 16, Queue: 4, Bytes: 1 << 20, Operations: 4}, MaxConnections: 8, Timeout: 10 * time.Second},
+		Replication: ReplicationConfig{Enabled: true, AuthorityFile: g.file, Dependencies: emptyCoverage{}}}
 	if readiness {
 		cfg.Replication.Readiness = &ReadinessOptions{}
 	}
@@ -67,7 +70,111 @@ func (g *formationGroup) start(i int, dir string, readiness bool) {
 		g.t.Fatal(err)
 	}
 	g.t.Cleanup(func() { _ = n.Close() })
+	// Start builds a carrier only over role state, whose store needs an
+	// authority of its own; formation needs none of it, so the test builds
+	// the node's carrier over its Replication directly.
+	carrier, err := NewSessionCarrier(CarrierConfig{Replication: n.repl})
+	if err == nil {
+		err = n.Attach(carrier)
+	}
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	n.carrier = carrier
 	g.dirs[i], g.nodes[i] = dir, n
+}
+
+// emptyCoverage is a session manifest with nothing held: a fresh group.
+type emptyCoverage struct{}
+
+func (emptyCoverage) Coverage(record.Launch) (Coverage, error) { return Coverage{}, nil }
+
+// connect opens an authenticated normal session from member x to member y
+// (x dials control and live, y accepts) on both carriers, and waits until
+// both sides hold it READY.
+func (g *formationGroup) connect(x, y int) {
+	g.t.Helper()
+	ctx, cancel := context.WithTimeout(g.t.Context(), 10*time.Second)
+	defer cancel()
+	addr, err := g.nodes[y].Transport().Address()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	dialed := map[transport.Class]*transport.Conn{}
+	for _, class := range []transport.Class{transport.Control, transport.Live} {
+		if dialed[class], err = g.nodes[x].Transport().Dial(ctx, formationIDs[y], addr, class); err != nil {
+			g.t.Fatalf("dial %d -> %d: %v", x, y, err)
+		}
+	}
+	accepted := map[transport.Class]*transport.Conn{}
+	for range 2 {
+		c, err := g.nodes[y].Transport().Accept(ctx)
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		accepted[c.Info().Class] = c
+	}
+	mine, err := NewSocketLink(dialed[transport.Control], dialed[transport.Live])
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	theirs, err := NewSocketLink(accepted[transport.Control], accepted[transport.Live])
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if err := g.nodes[x].carrier.OpenSocket(ctx, id(1), mine); err != nil {
+		g.t.Fatal(err)
+	}
+	if err := g.nodes[y].carrier.OpenSocket(ctx, id(1), theirs); err != nil {
+		g.t.Fatal(err)
+	}
+	session := sessionOfLink(mine)
+	g.await(fmt.Sprintf("session %d-%d READY", x, y), func() bool {
+		return g.nodes[x].repl.SessionReady(session) && g.nodes[y].repl.SessionReady(session)
+	})
+}
+
+// await polls cond for up to 10 s.
+func (g *formationGroup) await(what string, cond func() bool) {
+	g.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			for i, n := range g.nodes {
+				g.t.Logf("member %d carrier: %v", i, n.carrier.LastError())
+			}
+			g.t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// awaitVote waits until member i holds a vote of m and phase from launch.
+func (g *formationGroup) awaitVote(i int, from record.Launch, m FormationManifest, phase uint8) {
+	g.t.Helper()
+	h, err := m.Hash()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	want := record.FormationVote{Formation: m.Formation, Manifest: h, Phase: phase}
+	g.await(fmt.Sprintf("member %d vote %d from %v", i, phase, from.Node), func() bool {
+		return g.nodes[i].repl.formationVotes(g.hash)[from] == want
+	})
+}
+
+// launch is member i's current launch.
+func (g *formationGroup) launch(i int) record.Launch { return g.nodes[i].repl.local }
+
+// announce has every member in members send A its PREPARED vote of m and
+// waits until A holds each.
+func (g *formationGroup) announce(m FormationManifest, members ...int) {
+	g.t.Helper()
+	for _, i := range members {
+		if err := g.nodes[i].FormationAnnounce(context.Background()); err != nil {
+			g.t.Fatalf("member %d announce: %v", i, err)
+		}
+		g.awaitVote(fA, g.launch(i), m, record.FormationPrepared)
+	}
 }
 
 func newFormationGroup(t *testing.T, readiness bool) *formationGroup {
@@ -92,6 +199,8 @@ func newFormationGroup(t *testing.T, readiness bool) *formationGroup {
 	if g.hash, err = record.NormalAuthorityHash(g.authority); err != nil {
 		t.Fatal(err)
 	}
+	g.connect(fA, fB)
+	g.connect(fC, fA)
 	return g
 }
 
@@ -139,20 +248,35 @@ func (g *formationGroup) prepare(members []int, m FormationManifest) []Formation
 	return rs
 }
 
-// form runs the whole initialisation on every member.
+// form runs the whole initialisation on every member: attest, prepare, B's
+// and C's PREPARED votes to A, A's commit (sending its COMMITTED votes), then
+// B's and C's commits once they hold A's vote. Every member then serves.
 func (g *formationGroup) form() FormationCommit {
 	g.t.Helper()
 	m := g.manifest(90, g.attestAll())
 	c := FormationCommit{Manifest: m, Receipts: g.prepare([]int{fA, fB, fC}, m)}
+	g.announce(m, fB, fC)
 	for i, n := range g.nodes {
 		if g.servingReady(i) {
 			g.t.Fatalf("member %d ServingReady before its commit", i)
 		}
+		if i != fA {
+			g.awaitVote(i, g.authority.Sequencer, m, record.FormationCommitted)
+		}
 		if err := n.FormationCommit(context.Background(), c); err != nil {
 			g.t.Fatalf("member %d commit: %v", i, err)
 		}
+		g.wantServing(i, "after its authenticated commit")
 	}
 	return c
+}
+
+func (g *formationGroup) wantServing(i int, why string) {
+	g.t.Helper()
+	if !g.servingReady(i) {
+		s, _ := g.nodes[i].readiness.Status(g.authority.Closure)
+		g.t.Fatalf("member %d not ServingReady %s: %+v", i, why, s)
+	}
 }
 
 func (g *formationGroup) servingReady(i int) bool {
@@ -170,18 +294,24 @@ func (g *formationGroup) wantNotServing(i int, why string) {
 }
 
 // A fresh start of every configured member records the explicit
-// initialisation on each member, but stays fail closed: without an
-// authenticated formation (review round 1, B1) no commit reports SERVING.
-// The only record is prepared.json, marked with its unauthenticated scheme;
-// no commit record exists (review round 2, B1).
+// initialisation on each member, but stays fail closed until the commit:
+// after attesting, preparing and announcing (z45), no member serves. The
+// only record is prepared.json, marked with the authenticated scheme
+// ("authenticated-v2" since 055); no commit record exists before a commit
+// (review round 2, B1). Until z45 this test formed the
+// group completely and asserted that it stayed closed with the scheme
+// "unauthenticated-v1"; an authenticated commit now serves
+// (TestFormationAuthenticatedFreshGroupServes).
 func TestFormationFreshStartRecordsButStaysClosed(t *testing.T) {
 	g := newFormationGroup(t, true)
 	for i := range g.nodes {
 		g.wantNotServing(i, "on a fresh start without formation")
 	}
-	g.form()
+	m := g.manifest(90, g.attestAll())
+	g.prepare([]int{fA, fB, fC}, m)
+	g.announce(m, fB, fC)
 	for i := range g.nodes {
-		g.wantNotServing(i, "after an unauthenticated formation")
+		g.wantNotServing(i, "before its commit")
 		dir := filepath.Join(g.dirs[i], formationRoot, id(1).String())
 		entries, err := os.ReadDir(dir)
 		if err != nil || len(entries) != 1 || entries[0].Name() != preparedName {
@@ -192,7 +322,7 @@ func TestFormationFreshStartRecordsButStaysClosed(t *testing.T) {
 		if err == nil {
 			err = json.Unmarshal(raw, &rec)
 		}
-		if err != nil || string(rec["scheme"]) != `"unauthenticated-v1"` {
+		if err != nil || string(rec["scheme"]) != `"authenticated-v2"` {
 			t.Fatalf("member %d prepared.json scheme %s: %v", i, rec["scheme"], err)
 		}
 	}
@@ -212,18 +342,24 @@ func TestFormationRestartAfterFormationStaysClosed(t *testing.T) {
 
 // A prepared record of another scheme, without the scheme key or with an
 // unknown field is never read as this scheme's (review round 3, N1 and N3).
+// Since z45 the record carries an authenticated scheme ("authenticated-v2"
+// since 055), and zz4's "unauthenticated-v1" and z45's "authenticated-v1"
+// are among the refused schemes: such a record is never
+// upgraded or trusted, for a commit or an announcement. The group is formed
+// first, so only the record decides.
 func TestFormationPreparedSchemeChecked(t *testing.T) {
 	g := newFormationGroup(t, true)
-	m := g.manifest(89, g.attestAll())
-	c := FormationCommit{Manifest: m, Receipts: g.prepare([]int{fA, fB, fC}, m)}
+	c := g.form()
 	path := filepath.Join(g.dirs[fC], formationRoot, id(1).String(), preparedName)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scheme := []byte(`"scheme":"unauthenticated-v1"`)
+	scheme := []byte(`"scheme":"authenticated-v2"`)
 	for name, bad := range map[string][]byte{
-		"another scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v2"`), 1),
+		"another scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v3"`), 1),
+		"the old scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"unauthenticated-v1"`), 1),
+		"the z45 scheme": bytes.Replace(raw, scheme, []byte(`"scheme":"authenticated-v1"`), 1),
 		"empty scheme":   bytes.Replace(raw, scheme, []byte(`"scheme":""`), 1),
 		"no scheme key":  bytes.Replace(raw, append(scheme, ','), nil, 1),
 		"unknown field":  bytes.Replace(raw, []byte("{"), []byte(`{"authenticated":true,`), 1),
@@ -236,6 +372,9 @@ func TestFormationPreparedSchemeChecked(t *testing.T) {
 		}
 		if err := g.nodes[fC].FormationCommit(context.Background(), c); !errors.Is(err, ErrNotFormable) {
 			t.Fatalf("commit over a prepared record with %s: %v", name, err)
+		}
+		if err := g.nodes[fC].FormationAnnounce(context.Background()); !errors.Is(err, ErrNotFormable) {
+			t.Fatalf("announce over a prepared record with %s: %v", name, err)
 		}
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
@@ -339,7 +478,11 @@ func TestFormationPartlyInitialisedGroupDoesNotReachServing(t *testing.T) {
 }
 
 // A second initialisation is refused at attestation and preparation and
-// serves nothing; a repeated commit only re-checks and records nothing.
+// serves nothing; a repeated commit only re-checks and records nothing new.
+// Since z45 the first, authenticated formation serves, so the members still
+// serve by it afterwards (until z45 this asserted that nothing served); a
+// second initialisation on a group that never served is
+// TestFormationAuthenticatedSecondInitialisationNeverServes.
 func TestFormationSecondInitialisationRefused(t *testing.T) {
 	g := newFormationGroup(t, true)
 	c := g.form()
@@ -355,11 +498,13 @@ func TestFormationSecondInitialisationRefused(t *testing.T) {
 		if err := n.FormationCommit(context.Background(), c); err != nil {
 			t.Fatalf("member %d repeated commit check: %v", i, err)
 		}
+		// Since 055 a commit also records committed.json (before SERVING;
+		// never evidence of formation); the repeat adds nothing.
 		entries, err := os.ReadDir(filepath.Join(g.dirs[i], formationRoot, id(1).String()))
-		if err != nil || len(entries) != 1 {
+		if err != nil || len(entries) != 2 || entries[0].Name() != committedName || entries[1].Name() != preparedName {
 			t.Fatalf("member %d formation records after a repeat %v: %v", i, entries, err)
 		}
-		g.wantNotServing(i, "after a refused re-initialisation")
+		g.wantServing(i, "by the first formation only, after a refused re-initialisation")
 	}
 }
 

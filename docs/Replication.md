@@ -4,8 +4,10 @@
 
 The [normal protocol](spec/Replication-protocol.md) specifies coordinated writes
 from every admitted node for every volume, independent of preferred ownership
-and replica placement. This is the `cz3` design, **unimplemented and unproven**
-pending `dz3`, successor formats and runtime/platform validation. Earlier v1
+and replica placement. This is the `cz3` design, **partly wired and unproven**: parts of it
+run behind the off-by-default `all_origin` switch (see the
+[code tour](Code-tour.md)), none of it has run on the lab, and `dz3` covers
+only bounded models. Earlier v1
 fixed-owner results remain scoped history. Emergency mode is separate.
 
 ## Normal write path

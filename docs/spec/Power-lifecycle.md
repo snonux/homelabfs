@@ -1,5 +1,14 @@
 # Isolated cluster shutdown, maintenance and cold start
 
+> **What:** Isolated cluster shutdown, maintenance and cold start, with UPS
+> deadlines and failure cases. **When:** Before changing shutdown, maintenance
+> or cold-start behavior. **Sections:** All-origin drain and recovery
+> invariants; Supported boundary and prerequisites; Dependency order and
+> independent roots; Observable gates and durable lifecycle state;
+> Quorum-preserving full-cluster shutdown; Cold start and interrupted
+> shutdown; Rolling isolated maintenance; Simulated UPS deadlines; and 2 more.
+> This summary is not normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.

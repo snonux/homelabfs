@@ -15,6 +15,7 @@ import (
 	"sort"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Apply installs one trusted committed primitive. Duplicate slots must contain
@@ -27,6 +28,8 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 		return err
 	}
 	digest := sha256.Sum256(raw)
+	workstats.Encoded(len(raw))
+	workstats.Hashed(len(raw))
 	s.mu.Lock()
 	if r, ok := s.receipts[op.Position.Sequence]; ok {
 		s.mu.Unlock()
@@ -187,7 +190,7 @@ func (s *Store) ReadDir(ctx context.Context, parent fsapi.ObjectID, after string
 	out := make([]Entry, 0)
 	var err error
 	s.index.names.AscendGreaterOrEqual(entryKey{parent, after}, func(k entryKey) bool {
-		readDirVisits.Add(1)
+		workstats.Visited(1)
 		if k.parent != parent {
 			return false
 		}

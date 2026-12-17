@@ -102,6 +102,9 @@ func (s *Server) applySetattr(ctx context.Context, cred fsapi.Cred, id fsapi.Obj
 		}
 	}
 	res, err := s.do(ctx, cred, cmd)
+	if err == nil {
+		err = s.commitObject(ctx, cred, id, res.Attr)
+	}
 	if err != nil {
 		return nil, objectStatus(err)
 	}

@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // TestReadDirPageWorkBoundedByDirectorySize (task 7z4, step S2): a READDIR
 // page must not scan and sort every name in the volume. The work counted by
-// readDirVisits for one page of two names is the same with 8 and with 400
+// workstats.Visited for one page of two names is the same with 8 and with 400
 // names in the store.
 func TestReadDirPageWorkBoundedByDirectorySize(t *testing.T) {
 	page := func(n int) (int64, []Entry) {
@@ -20,12 +21,12 @@ func TestReadDirPageWorkBoundedByDirectorySize(t *testing.T) {
 		for i := range n {
 			f.apply(f.create(fmt.Sprintf("n%04d", i), fsapi.Regular, objectID(uint64(1000+i))))
 		}
-		before := readDirVisits.Load()
+		before := workstats.Read()
 		got, err := f.store.ReadDir(t.Context(), f.config.Root, "n0003", 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return readDirVisits.Load() - before, got
+		return workstats.Read().Sub(before).Visited, got
 	}
 	small, a := page(8)
 	large, b := page(400)

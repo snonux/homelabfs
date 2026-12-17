@@ -105,8 +105,19 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		_ = s.writer.Close()
 		return nil, err
 	}
+	// The verified tail starts from a complete verification before the first
+	// serve (task f55).
+	s.tail.mu.Lock()
+	s.tail.complete.Add(1)
+	err = s.rebuildTail(ctx)
+	s.tail.mu.Unlock()
+	if err != nil {
+		_ = s.writer.Close()
+		return nil, err
+	}
 	s.setState(Serving, "")
 	go s.run()
+	s.startPrefixCheck()
 	return s, nil
 }
 
@@ -193,6 +204,7 @@ func (s *Service) Close() error {
 	}
 	s.mu.Unlock()
 	<-s.done
+	s.stopPrefixCheck()
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	return s.writer.Close()
@@ -203,7 +215,9 @@ func (s *Service) run() {
 	ctx := context.Background()
 	for cmd := range s.queue {
 		if cmd.controlled != nil {
+			s.tail.busy.Add(1)
 			cmd.controlled(ctx)
+			s.tail.busy.Add(-1)
 			s.retryLocks(ctx)
 			continue
 		}
@@ -225,7 +239,9 @@ func (s *Service) run() {
 			}
 			s.waits[id] = cmd.value.Lock.Owner
 		}
+		s.tail.busy.Add(1)
 		result := s.evaluate(ctx, cmd)
+		s.tail.busy.Add(-1)
 		if cmd.value.Operation == fsapi.WaitLock && result.Code == fsapi.WouldBlock {
 			s.pending[cmd.value.Lock.WaitID] = cmd
 		} else {
@@ -428,6 +444,9 @@ func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads 
 	} else {
 		ch <- answer{proof: []byte("disposable-local-validation-v1")}
 	}
+	if err := s.tail.hit("appended"); err != nil {
+		return s.block(err)
+	}
 	s.publishStatus("local-journal-flush")
 	localErr := s.writer.Flush(ctx)
 	if s.config.Validation == nil {
@@ -447,18 +466,17 @@ func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads 
 	if err := s.check(ctx); err != nil {
 		return s.block(err)
 	}
-	reader, err := s.reader(ctx)
-	if err != nil {
+	if err := s.tail.hit("synced"); err != nil {
 		return s.block(err)
 	}
+	// Read back and verify only the frames just appended (task f55,
+	// commit_tail.go); the complete verification runs on its triggers.
 	s.publishStatus("local-apply")
-	err = s.applied.Advance(ctx, reader, proposal.Selection)
-	closeErr := reader.Close()
-	if err != nil {
+	if err := s.advanceSource(ctx, proposal.Selection); err != nil {
 		return s.block(err)
 	}
-	if closeErr != nil {
-		return s.block(closeErr)
+	if err := s.tail.hit("advanced"); err != nil {
+		return s.block(err)
 	}
 	s.selection = cloneSelection(proposal.Selection)
 	s.publishStatus("")
@@ -489,6 +507,13 @@ func (s *Service) header(id fsapi.UUID) record.Header {
 }
 func (s *Service) block(err error) error {
 	s.setState(Blocked, "operation-failed-preserve-state")
+	// After any append, sync, read-back or apply failure nothing may continue
+	// from the verified tail: the next serve verifies completely (task f55).
+	s.tail.mu.Lock()
+	if s.tail.cursor != nil {
+		s.tail.cursor.Invalidate()
+	}
+	s.tail.mu.Unlock()
 	return err
 }
 func cloneSelection(v apply.Selection) apply.Selection {
@@ -518,6 +543,9 @@ func configure(c *Config) error {
 		c.Validation = &v
 	} else if c.Protocol == nil || c.Permissions == nil {
 		return fmt.Errorf("%w: explicit authority/commit and permission policies required", fsapi.Unavailable)
+	}
+	if !c.PrefixCheck.normalize() {
+		return fsapi.Invalid
 	}
 	c.Authority.Members = slices.Clone(c.Authority.Members)
 	a := c.Authority

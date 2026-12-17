@@ -1,5 +1,13 @@
 # Initial lab: operations and agent handoff
 
+> **What:** How the f3 lab was booted and used, its scripts, results and
+> latest recorded state. **When:** Before any lab work (AGENTS.md); inspect
+> the real VM state, this record is history. **Sections:** Two distinct test
+> paths; Inventory and access; Approved native run; Approved 9p regression
+> phase; Initial results and setup fixes; Final state and next work;
+> Replication copy; Native Stage 1 admission attempt, 2026-10-30; and 2 more.
+> This summary is not normative; the text below decides.
+
 The infrastructure was booted and tested on **2026-10-25**, following explicit approval to start the guests, stop Rocky for RAM, and run the existing PoCs. See [preparation](FreeBSD-lab-preparation.md), [approval rules](Test-automation.md), and the future [integration matrix](Integration-tests.md).
 
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
@@ -35,7 +43,8 @@ Each native VM executes its **own** FUSE process and kernel module, using its **
 The guest path is moving to `Rocky (stock kernel) → NFSv3 over a private
 host-only network → HomelabFS daemon on f3 → ZFS`. Task `a55` (NFS7) prepares
 the lab network, tools and rollback, and task `b55` (NFS8) runs the guest gate
-G1-G10. Nothing on f3 or Rocky changes before NFS1 has ended in "go". The Rocky
+G1-G10. NFS1 ended in "go" off the lab on 2026-12-17; nothing on f3 or Rocky has
+changed for the NFS path yet. The Rocky
 phase still needs the three lab guests stopped first. Giving Rocky a private
 network card probably needs one clean restart on its stock kernel; NFS7 checks
 and plans it. The listener, addresses, port and export path, and how they are
@@ -63,7 +72,7 @@ Use `.12` or `.13` for the others. No private SSH keys are copied to f3 or the g
 
 ## Approved native run
 
-Obtain approval for the run and any Rocky downtime first. From the repository root:
+Paul's standing approval of 2026-12-13 covers the run and a clean Rocky stop; run only a reviewed plan and keep the hard rules in AGENTS.md. From the repository root:
 
 ```sh
 ssh f3 'doas -n vm list; swapinfo -h'
