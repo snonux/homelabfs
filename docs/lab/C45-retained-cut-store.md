@@ -422,5 +422,13 @@ All in the cloud container (`uname -n`: `vm`), 2026-12-17.
   `retained9plab`, `runtimeprep` and the four `cmd` packages), under
   `ulimit -v 24000000`, on the cut-store commit alone: all ok, 501 s.
 - `go vet` of the changed packages clean; `gofmt` clean.
+- Timing fields (second commit): `request_timing_test.go`,
+  `recall_timing_test.go` and the probe/ACK timing asserts in
+  `controlledruntime` pass; plain `go test -count=1 -timeout 55m ./...`
+  (76 packages) ok on the tree of that commit.
+- **Final `-race` run**, once, on commit `3bfc53b` (both commits):
+  `go test -race -count=1 -timeout 55m` of the same 12 packages (8 with
+  tests), under `ulimit -v 32000000`: all ok, no data race reported,
+  wall 1599 s.
 - `golangci-lint` not run: the installed binary is built with go1.25 and
   the module needs go1.26 (as in b45).
