@@ -359,9 +359,9 @@ class TransportEvidenceTests(unittest.TestCase):
         folder = self.root / "case"
         folder.mkdir()
         # A token-shaped string, a negative, a bool and a float: never copied.
-        for bad in [TOKEN, -1, True, 1.5e9]:
+        for index, bad in enumerate([TOKEN, -1, True, 1.5e9]):
             with self.subTest(bad=bad):
-                case = folder / str(abs(hash(str(bad))))
+                case = folder / str(index)
                 case.mkdir()
                 events = [{"event": "reply", "operation": "x", "errno": 5, "monotonic_ns": bad},
                           {"event": "failure", "error": "OSError"}]
@@ -373,6 +373,20 @@ class TransportEvidenceTests(unittest.TestCase):
                 self.assertEqual(record["monotonic_ns_absent"],
                                  {"last_failed_reply": "event carried no non-negative integer monotonic_ns",
                                   "last_failure": "event carried no non-negative integer monotonic_ns"})
+
+    def test_zero_monotonic_ns_is_a_valid_stamp(self):
+        # Non-negative, not positive: 0 is copied, never turned into null.
+        with self.subTest(monotonic_ns=0):
+            folder = self.root / "zero"
+            folder.mkdir()
+            events = [{"event": "reply", "operation": "x", "errno": 5, "monotonic_ns": 0},
+                      {"event": "failure", "error": "OSError", "monotonic_ns": 0}]
+            body = "".join(write_out(json.dumps(e) + "\n") for e in events) + "sys.exit(1)\n"
+            controller.bounded_child(child(self.root, body), {}, folder, 3)
+            record = self.evidence(folder)
+            self.assertEqual(record["last_failed_reply_monotonic_ns"], 0)
+            self.assertEqual(record["last_failure_monotonic_ns"], 0)
+            self.assertEqual(record["monotonic_ns_absent"], {})
 
     def test_a_later_unstamped_failure_does_not_keep_an_older_time(self):
         folder = self.root / "case"
