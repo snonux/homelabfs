@@ -32,6 +32,12 @@ spec was ambiguous or did not match the code, h45 took the safest default
 and fixed the text below; see [h45: implementation
 decisions](#h45-implementation-decisions).
 
+n45 (D45-1): in zq3-d45-1 the step's 4 MiB ftruncate got ENOSPC: released
+T1-T4 still charge 4,199 logical bytes. See [D45-1-enospc.md](D45-1-enospc.md).
+Rule: every new lab step is rehearsed off-lab at the exact runtime spec, with
+the preceding cases' files present, before it may enter a fill
+([Test-automation.md](../Test-automation.md#off-lab-rehearsal-of-every-new-lab-step-n45)).
+
 Inputs: [T5-lab-timing.md](T5-lab-timing.md) (b45 Part B, r40's recall
 times), [T5-speed-profile.md](T5-speed-profile.md) (b45 Part A),
 [Recall-phase-trace.md](Recall-phase-trace.md) (e45's ranked candidates),
