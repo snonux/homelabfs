@@ -2,6 +2,13 @@
 
 The infrastructure was booted and tested on **2026-10-25**, following explicit approval to start the guests, stop Rocky for RAM, and run the existing PoCs. See [preparation](FreeBSD-lab-preparation.md), [approval rules](Test-automation.md), and the future [integration matrix](Integration-tests.md).
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path; run records and evidence stay
+> as they are. No NFS lab step has run yet. Open no zq3 window.
+
 ## Two distinct test paths
 
 ```mermaid
@@ -25,7 +32,16 @@ flowchart TB
 
 Each native VM executes its **own** FUSE process and kernel module, using its **own** ZFS storage. f3 provides virtual hardware and outer disk storage. There is no host FUSE mount in this native data path. The guests can reach one another, but no replication or etcd service exists yet.
 
-A separate phase runs `Rocky → virtio-9p → f3 host FUSE → host ZFS`, using the earlier transport PoC. It requires stopping the three lab guests before starting Rocky. This is a regression check for eventual workload access, not part of the native three-VM integration test suite.
+The guest path is moving to `Rocky (stock kernel) → NFSv3 over a private
+host-only network → HomelabFS daemon on f3 → ZFS`. Task `a55` (NFS7) prepares
+the lab network, tools and rollback, and task `b55` (NFS8) runs the guest gate
+G1-G10. Nothing on f3 or Rocky changes before NFS1 has ended in "go". The Rocky
+phase still needs the three lab guests stopped first. Giving Rocky a private
+network card probably needs one clean restart on its stock kernel; NFS7 checks
+and plans it. The listener, addresses, port and export path, and how they are
+kept clear of f0's production NFS, are open, see [NFS-guest-path.md](NFS-guest-path.md).
+
+*Historical (9p):* a separate phase runs `Rocky → virtio-9p → f3 host FUSE → host ZFS`, using the earlier transport PoC. It requires stopping the three lab guests before starting Rocky. This is a regression check for eventual workload access, not part of the native three-VM integration test suite.
 
 ## Inventory and access
 
@@ -91,7 +107,10 @@ doas chmod 644 /var/tmp/hfs-lab-packages.tar
 
 The current archive contains `Hashed/*.pkg`; the runner discovers packages recursively. `pkg` must be upgraded in a separate invocation before the remaining packages, allowing the new process to migrate its local database. `pkg add` uses `ASSUME_ALWAYS_YES`, not `-y`. The cached bundle is a snapshot of the initial setup, not a permanent dependency update policy. A newly fetched bundle needs its versions/checksum recorded and validation again. Future distribution belongs in [pkgrepo](Packaging-and-rollout.md).
 
-## Approved 9p regression phase
+## Approved 9p regression phase (*historical (9p)*)
+
+*Historical (9p), frozen 2026-12-17.* Kept as record of how the 9p regression
+ran; do not start it. The NFS lab steps come from task `a55`.
 
 After native probes finish and remove their mounts:
 
@@ -375,10 +394,16 @@ native run passes the prior failure and the rest of the matrix. Unprivileged
 append remains within the unchanged eight-second bound on all three guests.
 This completes native execution for the first half of single-node acceptance;
 `zq3` still must validate the real daemon through Rocky/9p before replication
-implementation. These results do not validate distributed behavior or authorize
+implementation (*historical (9p)*: superseded on 2026-12-17 by the NFS guest
+gate G1-G10). These results do not validate distributed behavior or authorize
 production migration or NFS retirement.
 
-## Retained-9p zq3 runs: latest state
+## Retained-9p zq3 runs: latest state (*historical (9p)*)
+
+*Historical (9p), frozen 2026-12-17.* zq3 ended incomplete and superseded, not
+passed. Its best result is r40: T1-T4 and T6-T10, plus T11 in a weaker form; T5
+never passed ([plan](NFS-guest-path.md#what-happens-to-the-9p-work)). The text
+below is the state as recorded before that and is not updated further.
 
 The zq3 runs (Rocky, virtio-9p, the real daemon on f3) follow
 [the run plan](lab/zq3-run-plan.md); each has a record under
