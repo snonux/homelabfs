@@ -1865,6 +1865,13 @@ packages, 2026-12-17 09:48:33-10:19:48Z, wall 31 min 15 s, cloud container
 `controlledruntime` 986 s, `normalnode` 18.4 s, `daemoncli` 8.4 s, `admin`
 3.2 s). Staticcheck 2026.1 on `normalnode` and `admin` clean.
 
+Race record of review round 2 (task 445 rule): commit
+`cf3123a9` (the last code commit), the same command and the same 29
+packages, 2026-12-17 10:53:24-11:25:50Z, wall 32 min 26 s, cloud container
+`vm` (4 CPUs): **all pass** (`replication/simtest` 1842 s,
+`controlledruntime` 1071 s, `normalnode` 20.7 s, `daemoncli` 11.6 s,
+`admin` 3.2 s). Staticcheck 2026.1 on `normalnode` and `admin` clean.
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
