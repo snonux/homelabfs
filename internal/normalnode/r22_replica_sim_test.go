@@ -37,7 +37,7 @@ func TestR22ReplicaRestartCatchesUpWithoutGatingServing(t *testing.T) {
 	closure := steps[0].Closure
 	// The loop still names the old lifetime, which is gone and owed frames.
 	waitObservation(t, n, func(o DeliveryObservation) bool { return !o.Converged && disconnected(o, old.launch) })
-	if !gate.ServingReady(closure) {
+	if !gate.ServingReady(closure, testHash) {
 		t.Fatal("catch-up gated serving")
 	}
 	if err := n.SetDeliveryReplicas([]record.Launch{f.replicas[id(3)].launch, restarted.launch}); err != nil {
@@ -45,7 +45,7 @@ func TestR22ReplicaRestartCatchesUpWithoutGatingServing(t *testing.T) {
 	}
 	wantCaughtUp(t, n, restarted.launch)
 	steps[len(steps)-1].Reason = ""
-	if err := gate.Report(steps[len(steps)-1]); err != nil || !gate.ServingReady(closure) {
+	if err := gate.Report(testHash, steps[len(steps)-1]); err != nil || !gate.ServingReady(closure, testHash) {
 		t.Fatalf("caught-up report: %v", err)
 	}
 	if err := (&Node{}).SetDeliveryReplicas(nil); err == nil {
@@ -66,7 +66,7 @@ func restartReplicaGate(t *testing.T) (*ReadinessGate, []recovery.Status) {
 	}
 	steps := restartSteps(a.Closure)
 	steps[len(steps)-1].Reason = "catch-up"
-	if s, err := RunRecovery(t.Context(), gate, &scripted{steps: steps, errAt: -1}); err != nil || s.Phase != recovery.Serving {
+	if s, err := RunRecovery(t.Context(), gate.Report, testHash, &scripted{steps: steps, errAt: -1}); err != nil || s.Phase != recovery.Serving {
 		t.Fatalf("replica restart: %+v %v", s, err)
 	}
 	s, _ := gate.Status(a.Closure)

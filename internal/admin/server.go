@@ -118,21 +118,7 @@ func (s *Server) handle(c *net.UnixConn) {
 }
 func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 	response := Response{Version: protocolVersion}
-	level := Recovery
-	switch r.Operation {
-	case "status":
-		level = Read
-	case "test-fault":
-		level = Control
-	case lagOperation:
-		if s.config.ReplicationLag != nil {
-			level = Read
-		}
-	case readinessOperation:
-		if s.config.Readiness != nil {
-			level = Read
-		}
-	}
+	level := s.level(r.Operation)
 	authorized := peer.UID == uint32(os.Geteuid()) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
 	if level == Read {
 		return s.read(ctx, r, authorized)
@@ -165,8 +151,26 @@ func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 	return response
 }
 
-// read answers a Read-level operation: status, or replication lag (R21) or
-// readiness (R22) when its hook is configured. Reads are never audited.
+// level is an operation's privilege level: status and every configured
+// opt-in observation are Read, test-fault is Control, and every other name,
+// an opt-in observation without its hook included, is Recovery (always
+// denied and audited).
+func (s *Server) level(op string) Level {
+	switch {
+	case op == "status",
+		op == lagOperation && s.config.ReplicationLag != nil,
+		op == readinessOperation && s.config.Readiness != nil,
+		op == transitionOperation && s.config.Transition != nil:
+		return Read
+	case op == "test-fault":
+		return Control
+	}
+	return Recovery
+}
+
+// read answers a Read-level operation: status, or replication lag (R21),
+// readiness (R22) or transition (W1) when its hook is configured. Reads are
+// never audited.
 func (s *Server) read(ctx context.Context, r Request, authorized bool) Response {
 	response := Response{Version: protocolVersion}
 	if !authorized {
@@ -178,6 +182,8 @@ func (s *Server) read(ctx context.Context, r Request, authorized bool) Response 
 		return s.lagResponse(ctx, r)
 	case readinessOperation:
 		return s.readinessResponse(ctx, r)
+	case transitionOperation:
+		return s.transitionResponse(ctx, r)
 	}
 	status, err := s.config.Status(ctx)
 	if err != nil {

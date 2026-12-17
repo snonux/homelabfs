@@ -46,7 +46,14 @@ import (
 //
 // Readiness, nil by default, turns on readiness gating (R22): the node then
 // serves the installed closure only while its reported status is
-// ServingReady, and A's Ready no longer waits for B. It needs Enabled.
+// ServingReady, and A's Ready no longer waits for B. It needs Enabled. It
+// also makes the first-start formation steps available (W1,
+// Node.FormationAttest; they record but never report SERVING); without it
+// they refuse and write nothing.
+//
+// Promises, nil by default, binds the durable promise floor (RC07, W1) to
+// the Authorizer and completes each volume's startup floor before an
+// authority is installed. It needs Enabled.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -56,6 +63,7 @@ type ReplicationConfig struct {
 	Carrier       *CarrierOptions
 	Delivery      *DeliveryOptions
 	Readiness     *ReadinessOptions
+	Promises      *PromiseOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

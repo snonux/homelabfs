@@ -138,7 +138,7 @@ func (x *r22) steps(i int, restart bool) []recovery.Status {
 // step with the status the gate shows then. It returns the end status.
 func (x *r22) walk(i int, restart bool, at func(shown recovery.Status)) recovery.Status {
 	m := &probingStepper{scripted: &scripted{steps: x.steps(i, restart), errAt: -1}, gate: x.gates[i], closure: x.closure, at: at}
-	s, err := RunRecovery(x.w.t.Context(), x.gates[i], m)
+	s, err := RunRecovery(x.w.t.Context(), x.gates[i].Report, x.w.hash(), m)
 	if err != nil {
 		x.w.t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func (x *r22) freshStart() {
 		})
 	}
 	for i := range roles {
-		if !x.gates[i].ServingReady(x.closure) {
+		if !x.gates[i].ServingReady(x.closure, x.w.hash()) {
 			x.w.t.Fatalf("seed %d: role %d not SERVING after its walk", x.w.seed, i)
 		}
 	}
@@ -387,11 +387,11 @@ func (x *r22) concurrentReader(i int) (stop func(), early, admitted *atomic.Int6
 				return
 			default:
 			}
-			serving, before := gate.ServingReady(x.closure), reached.Load()
+			serving, before := gate.ServingReady(x.closure, x.w.hash()), reached.Load()
 			_, _ = local.Serve(context.Background(), record.NormalControl{})
 			if reached.Load() != before {
 				admitted.Add(1)
-				if !serving && !gate.ServingReady(x.closure) {
+				if !serving && !gate.ServingReady(x.closure, x.w.hash()) {
 					early.Add(1)
 				}
 			}

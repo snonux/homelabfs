@@ -1550,7 +1550,10 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   the frame's grant decides. "Held by its own old launch" is implemented as
   a source whose holder is the stream's origin node (any launch of it): the
   classified streams are the returning node's own origin streams, so the two
-  agree; a launch-exact check waits for wiring (W1). `COVERED` takes the
+  agree; a launch-exact check waits for wiring (W1; still deferred after
+  W1's first slice, `zz4`: `internal/recovery/rejoin` has no caller in a
+  running node, and on the serve path an installed authority is never
+  replaced, so no returning node reaches classification). `COVERED` takes the
   caller's verified held copies as given: the caller must list only copies of
   selected fragments (a held frame of an unselected grant would otherwise be
   kept as `COVERED` instead of `DIVERGENT_SUFFIX`).
@@ -1600,7 +1603,10 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   the sim the successor writes nothing after activation). The follow-up is
   W1 (post-zq3 wiring), which owns the successor's post-activation streams;
   until then the returning node reaches `REPLICA` only for the predecessor
-  history.
+  history. W1's first slice (`zz4`, 2026-12-17) keeps this deferred: no
+  successor writes after activation on the serve path (every REQUEST is
+  refused, G-09) and the transition install is not routed through
+  `Replication.Install` yet ([Replication-protocol.md "W1 wiring"](Replication-protocol.md#w1-wiring-first-slice)).
 - **Derived state past the selected cut** (applied tree, published view),
   which the `DIVERGENT_SUFFIX` row also names, is not handled by
   `internal/recovery/rejoin`: the package classifies journal streams only.
