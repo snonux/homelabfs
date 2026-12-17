@@ -1,0 +1,56 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+)
+
+// Review probe (g55 round 1): the pass reads a group while the worker is
+// held between its pwrite and its note. The group must be skipped by the
+// sequence lock, not by luck of timing.
+func TestProbeReadBetweenPwriteAndNote(t *testing.T) {
+	f, ids := passFixture(t, "simulator")
+	var ok bool
+	var mismatch, err error
+	done := make(chan struct{})
+	f.store.hooks.afterWrite = func(id fsapi.ObjectID) {
+		f.store.hooks.afterWrite = nil
+		go func() {
+			defer close(done)
+			mismatch, ok, err = f.store.readGroupOnce(context.Background(), id, sumKey(id, 0), 0, quick)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("pass blocked on the worker: group not skipped while open")
+		}
+	}
+	f.apply(f.write(ids[0], 4096, bytes.Repeat([]byte{0x55}, 10)))
+	<-done
+	if err != nil || ok || mismatch != nil {
+		t.Fatalf("read between pwrite and note: ok=%v mismatch=%v err=%v", ok, mismatch, err)
+	}
+}
+
+// Review probe: a mismatch seen once but gone at the second read must not
+// block the store.
+func TestProbeTransientMismatchDoesNotBlock(t *testing.T) {
+	f, ids := passFixture(t, "os")
+	f.corruptPayload(ids[0], 100, []byte{0xee})
+	o := quick
+	o.SliceRecords = 1
+	n := 0
+	o.betweenLooks = func(id fsapi.ObjectID, g uint64) {
+		n++
+		if n == 1 {
+			f.corruptPayload(ids[0], 100, []byte{1}) // repair: passFixture wrote byte 1
+		}
+	}
+	if _, err := f.store.VerifyPass(t.Context(), o); err != nil {
+		t.Fatalf("transient mismatch blocked the store: %v", err)
+	}
+}
