@@ -1,3 +1,300 @@
+# Review round 3 for task n55 (storage core design, revision 3)
+
+Reviewed: `origin/n55-storage-design` at bf97b50 (revision 3). I checked only
+the changes in revision 3, using the map in section 13, against my round-2
+findings and the observer's decisions. Merge base with `origin/main`: d51bbda.
+Reviewer host: `vm` (cloud container), 2026-12-17. Rounds 1 and 2 are kept
+below.
+
+## Checks run
+
+- `git fetch origin n55-storage-design main n55-review-1`;
+  `git diff 444f756 bf97b50` (revision 3 only) and
+  `git diff origin/main...origin/n55-storage-design`. The diff changes only
+  docs: `docs/design/Storage-core.md` and `README.md`. No code, tests, goldens
+  or formats changed, and no test that existed at the merge base is gone. The
+  README text is true: it says "revision 3 ... awaits review round 3".
+- I did not build, lint, test, run `-race`, kill mutants or run CRAP, because
+  no code changed. There is no `ask` CLI or `crap-check.sh` in the cloud, and
+  neither counts as a blocker.
+- I read AGENTS.md, `docs/Direction.md` ("Current direction"),
+  `docs/NFS-guest-path.md` and `docs/Performance.md` ("Write cost must not grow
+  with stored data"). The diff does not touch `Takeover.md` or takeover code.
+- bbolt v1.4.3 source (`go mod download`):
+  - `db.go:308`;
+  - `db.go:420-422` (`loadFreelist`);
+  - `tx.go:219-226`.
+- Service defaults: `internal/fsservice/service.go:558-569`. These are
+  `apply.MaxFrames` 4096, `apply.MaxBytes` 64 MiB and
+  `Segment.MaximumBytes` 16 MiB.
+
+## Round-2 findings: status
+
+| | Status | Note |
+|---|---|---|
+| R2-B1 | **fixed for correctness**; one bound is false (R3-B1) | See "Recovery: unique names, no generation" below. |
+| R2-B2 | **index part fixed**; payload part and F3 still race (R3-B2) | Slices under the mutex, with the committer holding the mutex across commit and adjustment, are correct. Four digests cover every bucket except `meta`. |
+| R2-B3 | **fixed** | The capture is gone. 4.3 keeps three requirements. The 5.7 claim "no long read transaction anywhere" is true again. |
+| R2-B4 | **fixed** | The freelist cost is in sections 2, 5.3, 8.3, 8.4, 8.5, D1 and 11. The `NoFreelistSync` claim holds; see the citation note in N1 below. |
+| R2-N1 | fixed, with a caveat about snapshots (R3-N3) | |
+| R2-N2 | fixed for layer memory; truncate cost moved into the commit (see "New defaults") | |
+| R2-N3, N5, N6, N8 | fixed | |
+| R2-N4 | fixed: the claim is withdrawn and D11 is added | |
+| R2-N7 | fixed: the next cut needs C1-C7 only | |
+| Journal bound "104 MiB" | **false** (R3-B3) | |
+
+## Recovery: unique names, no generation (focus R2-B1): CONFIRMED
+
+I tried to break D12 and I7 with a crash during recovery and a second crash.
+**Unique file names per attempt, matching by content hash and deleting by
+interval number are enough. No stored generation is needed.** I checked these
+cases:
+
+- **A frame is durable but its pre-image is not (W4 before W3), then two
+  crashes during redo.**
+  - Attempt 1, R7 (c): the block on disk is still `c0`. Redo appends `c0` to
+    `<P+1>-1` and syncs it, then writes the block. Then the first crash.
+  - Attempt 2 finds the block torn. R6 has read `<P+1>-1`, whose name R6 of
+    attempt 1 synced, so (d) finds `c0`.
+  - A torn tail in `<P+1>-1` can only come after records that were already
+    synced, so the reader's "stop at the first bad record" loses nothing.
+- **Interval numbers of an attempt collide with original numbers.** Example:
+  the original `<P+2>-a0` exists while attempt `a` serves interval `P+2` from
+  `<P+2>-a`.
+  - The collision is harmless. A record is used only if its content hash
+    matches, and both files are deleted together by the C8 of commit `P+3`.
+  - Neither file is needed after commit `P+2` is durable.
+- **Reuse of an attempt number.** The running attempt always owns the logs of
+  intervals `K`, `K+1` and `K+2`. C8 never deletes these. So "highest plus
+  one" increases from attempt to attempt.
+  - A number can repeat only if R6's directory sync did not happen, and then
+    redo has written nothing into that file.
+  - Exclusive create refuses any collision.
+- **The redo commit `P+1` is lost, before or after served commands.**
+  - The index opens at `P`. Commit `P+1` skipped C8 and C9, so every file is
+    present.
+  - The served intervals have their pre-images in `<P+2>-a` and `<P+3>-a`,
+    under the normal I3 and I3a.
+  - The first deletion is C8 of commit `P+2`. If that commit is durable, the
+    redo base is at least `P+1`. If `P+1` is lost and `P+2` is durable, that
+    is the multi-commit case the design does not cover.
+- **Commit `P+1` is lost and the trim of the original run.** This works as in
+  round 2: R2 accepts `next_floor(P)`.
+
+One sentence in the argument is false, but its conclusion holds (R3-N1). The
+suffix bound is false (R3-B1).
+
+## BLOCKING
+
+**R3-B1. The redo bound "at most three intervals, 96 MiB of journal, 48 MiB of
+layer" is false after a lost redo commit, which the design treats as
+recoverable (5.4 "Bound", R7 "the layer limits do not apply", 5.3 "Memory is
+bounded").**
+- Scenario:
+  - R8 commits `P+1` in line, covering a suffix of up to 96 MiB. Its
+    `fdatasync` returns, but the device lied.
+  - R9 serves. Layer `P+1` counts as committed, and C7 of R8 created the log
+    of `P+3`. So cut `P+2` is allowed (5.3).
+  - Interval `P+3` then runs while commit `P+2` is in C1-C4. Both intervals
+    can reach their hard limit of 32 MiB.
+  - Crash before commit `P+2` is durable.
+- bbolt reopens at `P`. 5.6 and the 8.6 test ("a lost commit `P+1` ... after
+  some served commands") say this is recoverable. The suffix is now
+  96 + 32 + 32 = **160 MiB of journal and 80 MiB of layer**.
+- R7 lifts the layer limits, so nothing stops this. Every further lost redo
+  commit adds up to 64 MiB, until the journal limit.
+- The correctness argument still holds. The claim that "the suffix is bounded,
+  so memory needs no intermediate commit" is the stated reason for D12, and
+  its number is wrong.
+- Fix (bounded, fail closed):
+  - State the bound as the previous redo suffix plus two hard-limit
+    intervals: 160 MiB of journal and 80 MiB of layer for one lost commit.
+  - Have R7 refuse a suffix above that bound. Such a suffix needs two lost
+    commits, which the design already does not cover.
+  - Correct the numbers in 5.3 and 5.4, and the RAM row of section 2.
+
+**R3-B2. The payload part of the pass, and F3, can still block a healthy volume
+on a block that is being written (6 "Payload part", 5.3 F3, W6).**
+- W6 does the `pwrite` **first** and only then notes the block, checksum and
+  write sequence in the dirty set (5.2 W6).
+- Scenario for F3: block `B` is hot, for example a database page rewritten
+  every few ms.
+  - F3 reads `B` after the worker's `pwrite` of a new version, but before W6
+    notes it.
+  - F3 gets the new bytes, and the entry still holds the old checksum and
+    sequence. "A mismatch on an unchanged entry blocks the volume."
+  - The window is a few microseconds per write. F3 reads every written block
+    about once per second. A hot block hits the window within hours.
+- The payload part copies "F3's rule". Its second read lowers the odds but
+  removes nothing, because the worker never takes the mutex.
+- So the claim "only a block whose checksum and write sequence were the same
+  before and after the read can be a mismatch" is false. I wrongly called F3's
+  skip correct in round 2.
+- Fix: use a seqlock per file, or per block.
+  - Before the `pwrite`, the worker sets the sequence to an odd "writing"
+    value. After the note, it sets the next even value.
+  - F3 and the pass skip when the sequence is odd or has changed.
+  - Also state how the pass reads "the worker's view (layers, then index)"
+    while the worker never waits on it. Today no mechanism is named. For
+    example, use atomics that the worker publishes per object.
+  - Add the case "read between `pwrite` and note" to the 8.6 pass tests and to
+    the F3 tests.
+
+**R3-B3. The corrected journal bound, "104 MiB at the hard limits" (56 MiB
+while keeping up), is still false (5.5, 7, 8.5, 13).**
+- Commit `K` trims to `floor(K) = next_floor(K-1)`, the last SEAL at or below
+  `T(K-2)`.
+- While commit `K+1` runs, before its T2, the journal holds intervals `K-1`,
+  `K`, `K+1` and the running interval `K+2`. That is **four** intervals plus
+  less than one segment. The text counts the state only after T2 of `K+1`.
+- The segments are also 16 MiB, not 8 MiB. The service default is
+  `c.Segment.MaximumBytes = 16 << 20` (`fsservice/service.go:568`). 5.1
+  ("Segments are at most 8 MiB") and 8.2 ("once per 8 MiB") cite 8 MiB.
+- The peak is 4 x 32 + 16 = **144 MiB** at the hard limits, and 4 x 16 + 16 =
+  80 MiB while background work keeps up. With 8 MiB segments it would be
+  136 MiB and 72 MiB. Revision 2's 72 MiB was the four-interval count at the
+  trigger, not a mistake.
+- Fix:
+  - Correct 5.5, 7, 8.5 and 13.
+  - Either set the segment size to 8 MiB as a design decision (D7), or use
+    16 MiB in 5.1 and 8.2.
+  - Check `Gj` and the "4 intervals" soft limit of the retained journal
+    against the corrected peak.
+
+## NON-BLOCKING
+
+- **R3-N1. One sentence in "A crash during recovery" is false; the conclusion
+  holds.**
+  - The sentence is "every such record lies in a log of interval `P+1` or
+    later". R7 (c) skips the append when the table "already has a record with
+    that hash". That record can be in `<P>-a0`, for example when another block
+    had the same content at `T(P-1)`.
+  - Attempt 2 then relies on an interval-`P` log. The conclusion holds,
+    because I7 keeps every log present at open until commit `P+2`, and after
+    that `c0` is never needed.
+  - Fix: write "in a log that existed at open or that an attempt wrote; I7
+    keeps all of them until commit `P+2`". Add a test in which the deduplicated
+    record belongs to another block in an interval-`P` log. This shows that
+    lookup ignores allocation and block number.
+- **R3-N2. The `NoFreelistSync` citation is slightly off; the claim is true.**
+  - `db.go:420-422` rebuilds a missing freelist (`freelist.Init(db.freepages())`).
+  - `tx.go:219-226` writes none when the option is set
+    (`SetFreelist(PgidNoFreelist)`).
+  - `db.go:308` is the reverse direction: it writes a freelist again when the
+    option is switched **off**. That supports "reversible without a format
+    change". Say so, rather than citing it for the rebuild.
+- **R3-N3. The free-space reserves are sized for two commits, not for a stream
+  of freeing commands under snapshots (5.3, test 4a).**
+  - On ZFS with snapshots, every index page that is rewritten, every journal
+    frame and every pre-image costs new pool space until the snapshot ages
+    out. A long `rm -rf` of small files can use up `G` (320 MiB).
+  - The text already says the service then blocks. Also say that 4a runs
+    without snapshots, and that on the lab "a full volume can be freed" holds
+    only for a bounded amount of freeing work.
+  - `tomb` and `ret` records grow with every freeing command. They are not
+    live records, so the growing/freeing split does not count them. Say this
+    is intended.
+- **R3-N4. The apply window defaults are below the design's own retained
+  journal.**
+  - `apply.MaxFrames` defaults to 4096 and `MaxBytes` to 64 MiB
+    (`service.go:558-562`). One hard-limit interval already has 8192 frames,
+    and the retained journal is 144 MiB.
+  - The limits table in 4.1 says these limits now bound the retained journal.
+    Give the new defaults, or growing commands hit NO_SPACE long before the
+    hard limits of 5.3.
+- **R3-N5. The R6 table and "unclean stop" are not specified.**
+  - Say that the hash table holds positions (file and offset), not 4 KiB of
+    content. Otherwise it is not covered by any memory bound.
+  - Say how R8 knows a stop was unclean, for example a clean-close flag in the
+    last record. If this is not defined, the safe default is to always run
+    D11.
+- **R3-N6. The derived-bucket count check needs a total that is not in the
+  record.** `pinobj` holds **active** pins. The totals list "pins". Add an
+  active-pin total, or define "pins" as active pins. Otherwise the "both sides
+  have the same count" check does not close for `pinobj`.
+- **R3-N7. Sections 2 and 7 still say restart is "open + redo of at most three
+  intervals"**. Since D11 that is only true after a clean stop. Correct them
+  and point to D11.
+
+## New defaults (focus): conflict with "writes must not get slower as data grows"?
+
+The rule (`Performance.md`): the work for a write "must not grow with ... the
+size of the file, the number of files or the total data", and background work
+is acceptable "if it does not hold up writes".
+
+**Truncate committed in one piece: conflicts.**
+- C4 deletes `d / 64` `sum` records for each truncate in the interval. A
+  truncate of a 1 TiB file deletes about 4.2 million records holding 8 GiB of
+  checksums, in one commit.
+- At a hard limit, the next cut waits for that commit (8.3 says so). So one
+  write's wait grows with the size of a file that someone else truncated. This
+  is background work that holds up writes, and it grows with file size.
+  `TestWriteWaitBoundedByFileSize` would show it only if the run reaches a hard
+  limit.
+- Bounded alternative: spread truncate as reclaim already is:
+  - C4 puts a durable range record (allocation, first group `g`, epoch `E`)
+    and deletes at most 4096 groups per commit, sharing reclaim's budget.
+  - Each `sum` value carries the epoch of the commit that wrote it (8 bytes,
+    format still new). The deleter removes only groups with an epoch below
+    `E`, so a write into the range after the truncate is never deleted.
+  - Reads and R7 treat a group in a pending range with an epoch below `E` as a
+    hole.
+  - The commit then stays within the limits of D7, and 8.3's wait no longer
+    has a term that depends on file size. The pass and the set digests see the
+    leftover groups as ordinary records until they are deleted, as for
+    reclaim.
+
+**D11 (index check before serving after an unclean stop): no conflict with
+the letter of the rule, but it breaks the design's own bounded-restart goal,
+and it grows with stored data.**
+- No single write does more work.
+- The index part covers `sum`, which is 1/128 of the stored data (8 GiB per
+  TiB). After an unclean stop, every write waits for a time that grows with
+  stored data and history: about 32 s per TiB at the stated rate. On a cold
+  ZFS cache, reading pages in key order is not sequential, so expect more.
+- It applies only after an unclean stop, and it fails closed. I accept it as
+  the safe default under AGENTS.md.
+- Bounded alternative, if `o55` shows the time matters:
+  - Before serving, check only the catalog, ledger and derived buckets. These
+    grow with files and history, not with data.
+  - Leave `sum` to the background pass. That is safe only if a lost `sum`
+    page cannot read as a hole. So `obj` must carry a count, or a digest, of
+    the object's `sum` groups, and reads and R7 must compare against it.
+    Otherwise a missing group would silently read as zeros.
+  - This makes restart grow with the catalog, not with data. Record either
+    choice under D11, with the time per GiB of index measured in `o55`.
+
+## Answers to the focus questions
+
+- **R2-B1.** Correct. Unique per-attempt names, content-hash matching, deletion
+  by interval number, I7 and the skipped C8 and C9 of commit `P+1` survive
+  every crash and second crash I could build, including a lost `P+1`. No
+  generation is needed. The memory and journal bound of the redo is false
+  (R3-B1). One argument sentence is false (R3-N1).
+- **R2-B2.** The index part is correct. The payload part and F3 are not
+  (R3-B2).
+- **R2-B3.** Fixed.
+- **R2-B4.** Fixed. The bbolt claim is verified (R3-N2).
+- **N1-N8.**
+  - Reserves: the sizes are consistent. 2 x 32,768 x 4 KiB = 256 MiB, and
+    2 x 8192 x 4156 B is about 65 MiB, so "about 320 MiB" is right. A
+    hard-limit interval has 4096 commands, with at most two partly changed
+    blocks each, so 8192 pre-images is right. The limit under snapshots is
+    R3-N3.
+  - The journal bound is still false (R3-B3).
+  - The other items are fixed.
+- **D11 and truncate in one piece.** See "New defaults" above. Truncate
+  conflicts with the rule, and I give a bounded alternative. D11 is acceptable
+  as a fail-closed default, and I give a bounded alternative.
+
+## Verdict
+
+BLOCKED (R3-B1, R3-B2, R3-B3). Each is a false claim with a fix in the design
+text. The recovery argument itself, the observer's no-generation question, is
+confirmed.
+
+---
+
 # Review round 2 for task n55 (storage core design, revision 2)
 
 Reviewed: `origin/n55-storage-design` at 444f756 (revision 2) against
