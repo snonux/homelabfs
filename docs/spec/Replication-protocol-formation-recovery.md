@@ -201,4 +201,16 @@ tests depend on it (9 packages), 2026-12-17 15:46:49-16:06:07Z: 5 passed, 4
 have no tests; x55 did not fire. Non-root (uid 30033): `internal/normalnode`
 and `internal/daemoncli` passed.
 
-ROUND1_RUNS
+Round 1 runs, on `c6308f7` (round-1 fixes, main merged at 88d2193), under
+the storage/NFS race rule (Test-automation.md, "Frozen 9p packages"):
+`-race` over `internal/normalnode` and its importers outside the 9p path
+(`daemoncli`, `retained9plab` and 4 `cmd` packages without tests),
+16:41:47-16:42:21Z: all passed; x55 did not fire. The 9p packages
+(`controlledruntime`, `viewcontrol`, `guestbridge`, `runtimeprep`,
+`controlledvalidation`) once without `-race`, until 16:48:42Z: all passed.
+Full suite `go test ./...` until 16:59:28Z, `go build` and `go vet ./...`:
+passed. Non-root (uid 30033): `internal/normalnode` and
+`internal/daemoncli` passed. `golangci-lint` (built with go1.26): 0 issues
+in `internal/normalnode`. Doc checks (`check_readme_size.py`,
+`check_doc_size.py`, `doc_index.py check`, `python3 -m unittest` in
+`tools/docs`): OK.
