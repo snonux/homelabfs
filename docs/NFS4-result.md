@@ -5,7 +5,8 @@
 (`--authority-signals`), `tools/lab/nfs4-authority.sh`
 
 Status, 2026-12-17: implemented and tested in Go against a real
-`fsservice.Service` (cloud container). Off by default, like all of
+`fsservice.Service` (cloud container). Review round 1 (bounded drain, wire
+test, second handle) is applied; see section 5. Off by default, like all of
 `internal/nfsfront`. The kernel-client script has not run on a real NFS client
 yet: the container cannot mount NFS.
 
@@ -22,21 +23,35 @@ is the domain that closes before another authority serves:
   volume instead of leaving the directory below its mount point exposed.
 - `Revoke(ctx)` stops admission at once. A call admitted earlier finishes inside
   the service (the service owns an admitted command), but its reply is dropped
-  and its connection closed, so the client retransmits. Revoke returns only
-  when no call of the old epoch remains. If its context ends first it returns
-  `ErrNotClosed` and admission stays stopped.
-- `Grant(epoch)` needs a strictly larger epoch, a closed domain and no serving
-  epoch. It fails closed otherwise.
+  because its epoch check fails, and its connection closes.
+- **Bounded drain.** Revoke lets admitted calls and reply writes finish for up
+  to the drain limit (`DefaultDrainLimit`, 5 s) or until ctx ends. Then it
+  resets every connection attached to the authority with linger 0, so bytes
+  still in a socket's send buffer are discarded instead of sent, and reports
+  closed once every reply write has returned (a write on a reset socket
+  returns at once; `ErrNotClosed` only if one does not within 5 s). A client
+  that stops reading cannot keep the domain open. Every reply also has a 30 s
+  write deadline. Clients reconnect and get JUKEBOX.
+- After "closed", no byte of a reply of the old epoch is written or put on the
+  wire. A call still running in the service never replies; only `Grant`
+  waits for it (`ErrNotClosed` until it has left the service).
+- `Grant(epoch)` needs a strictly larger epoch, no serving epoch and no call
+  of an earlier epoch in the service. It fails closed otherwise.
 - The only reply that may still be written while Revoke runs is one whose
-  authority check passed before Revoke began; Revoke waits for that write.
+  authority check passed before Revoke began. **Reading of the rule:** such a
+  reply, if it finishes before Revoke reports closed, was decided under valid
+  authority while no other authority served, so "no successful reply under
+  the old authority" means "none after the domain is reported closed".
 - `Config.Authority` nil keeps the NFS1 behaviour: the server serves under its
   own fixed authority (single-node dev). Daemon wiring to real takeover
   authority is NFS5 (`855`); nothing in the daemon creates an `Authority` yet.
 
 **Handles.** The NFS1 layout is kept unchanged, so handles issued before this
 task stay valid: `"HFS" 0x01`, object home volume (16 bytes), allocation
-(16 bytes). fsapi allocations are never reused, so the allocation also names
-the object incarnation. Decision (standing default, smallest change): no
+(16 bytes). The service draws each allocation as a random 122-bit (v4) UUID
+and checks it only against live allocations, so an ID is not reused in
+practice; reuse is improbable, not excluded. The allocation therefore also
+names the object incarnation. Decision (standing default, smallest change): no
 separate incarnation field, because fsapi has no other incarnation to carry. No
 node, server instance, session, connection or credential is in a handle.
 
@@ -45,7 +60,8 @@ node, server instance, session, connection or credential is in a handle.
 - A well-formed handle of another volume answers `NFS3ERR_STALE` (NFS1
   answered BADHANDLE), and no command addressing a foreign object reaches the
   service (`Server.local` in `do`). A malformed handle stays BADHANDLE.
-- A deleted object (link count 0) answers STALE for every procedure. The
+- A deleted object (link count 0) answers STALE for every procedure, also
+  when it is the second directory of RENAME or LINK. The
   service keeps unlinked objects as orphans until a reap, and NFS1 still served
   their data and attributes through the old handle. Red first: GETATTR and
   READ answered `NFS3_OK` with the deleted file's data.
@@ -64,9 +80,11 @@ needs RENAME (NFS2, `555`, now on main), not server state.
 | `TestNotServingAnswersJukebox` | Before a grant, each of procedures 1-21 answers JUKEBOX in its error shape with no attributes; no command reaches the service; NULL and MNT answer; grant serves, revoke refuses again |
 | `TestAuthorityGrantRules` | Epoch 0, an equal or older epoch, and a grant while serving are refused |
 | `TestRevokeDropsReplyOfCallInFlight` | WRITE held in its commit, READ held in its read, GETATTR held in the service: Revoke does not return while the call runs; a new call meanwhile answers JUKEBOX without reaching the service; after release no reply leaves, the connection closes; epoch 2 then serves |
-| `TestRevokeTimeoutKeepsDomainOpen` | Revoke with a call still running returns `ErrNotClosed`; Grant is refused with `ErrNotClosed` until that call ended |
+| `TestRevokeBoundedWhileServiceCallRuns` (replaces round 0's `TestRevokeTimeoutKeepsDomainOpen`, see section 5) | A call held in the service past the drain limit: Revoke reports closed within the limit; the call's connection ends with no reply; Grant is refused with `ErrNotClosed` until the call has left the service |
+| `TestRevokeCutsStalledReader` | A client with a 4 KiB receive buffer stops reading a 64 KiB READ reply. Revoke reports closed within the limit; no chunk is handed to the socket after closed; the client then receives no more than its receive queue already held before Revoke (no byte on the wire after closed), and never the whole reply |
 | `TestNoSuccessfulReplyAfterRevoke` | Four clients write and read without pause during a revocation; a wrapped server connection finds no successful reply written after Revoke returned, and no call sent after it got `NFS3_OK` |
 | `TestHandleNamesVolumeAndObjectOnly` | Exact layout; same bytes over two connections and two credentials, after a rename and after a server restart |
+| `TestSecondHandleOfRenameAndLinkStale` | RENAME and LINK into a deleted directory answer STALE and change nothing (round 0: NOENT) |
 | `TestDeletedObjectAnswersStale` | GETATTR, READ, WRITE, COMMIT, ACCESS, FSINFO, PATHCONF, FSSTAT on a deleted file, and LOOKUP and CREATE in a deleted directory answer STALE; a recreated name gets a new handle; the old one stays STALE |
 | `TestForeignHandleAnswersStaleWithoutDispatch` | STALE for GETATTR, WRITE, LOOKUP and CREATE with a foreign handle; no foreign object reaches the service; malformed stays BADHANDLE |
 | `TestNoServerReferenceOutlivesACall` | Balanced lookup/forget and open/release over a call sequence |
@@ -83,7 +101,10 @@ Mutants, each run against the suite, each killed:
 | M1: no epoch check before the reply | `TestRevokeDropsReplyOfCallInFlight`: "a reply left under revoked authority, status 0" |
 | M2: admission ignores the serving state | `TestNotServingAnswersJukebox` |
 | M3: Revoke does not wait for calls in flight | `TestRevokeDropsReplyOfCallInFlight`: "Revoke returned while a call was in flight" |
-| M4: no gate at all (NFS1 dispatch) | `TestNotServingAnswersJukebox` ("procedure answered 1 0"), `TestRevokeDropsReplyOfCallInFlight`, `TestRevokeTimeoutKeepsDomainOpen` |
+| M4: no gate at all (NFS1 dispatch) | `TestNotServingAnswersJukebox` ("procedure answered 1 0"), `TestRevokeDropsReplyOfCallInFlight` |
+| R1: no reset after the drain (round 0: wait for the write) | `TestRevokeCutsStalledReader`: "Revoke with a stalled reader … a reply write did not return after the reset" |
+| R2: graceful close instead of linger 0 | `TestRevokeCutsStalledReader`: "old reply bytes reached the client after closed: 44032 received, 10240 queued before" |
+| R3: only the first handle checked (round 0) | `TestSecondHandleOfRenameAndLinkStale`: "RENAME into a deleted directory 2" |
 
 ## 3. Kernel client: script for a local run
 
@@ -108,13 +129,36 @@ revoked-access steps reported FAIL as they must on tmpfs. A taken port gave
 - No daemon wiring: nothing connects `Authority` to takeover or fencing yet
   (NFS5 `855` and the distributed core). `docs/spec/Takeover.md` and takeover
   code were not touched.
-- A reply already being written when Revoke starts must finish; a stalled
-  client can hold Revoke until its context ends (`ErrNotClosed`). There is no
-  per-connection write deadline yet (NFS1 gap, NFS3 or NFS5).
-- Procedures other than GETATTR, READ and WRITE make one more Getattr call to
-  check their first handle (deleted or foreign). The hot paths are unchanged.
+- Procedures other than GETATTR, READ and WRITE make one more Getattr call per
+  handle they check (deleted or foreign). The hot paths are unchanged.
+- Every Revoke resets all connections, also idle ones and those whose last
+  reply was complete. That is deliberate (no buffered old byte may go out after
+  closed) and costs one reconnect per client.
+- **Rule for `655` (duplicate-request cache):** a dropped reply of a command
+  already committed (WRITE, REMOVE, exclusive CREATE) leads to a client retry
+  under the new epoch, which for non-idempotent procedures can answer EEXIST or
+  ENOENT. A cache must look up and resend only under the current epoch, never
+  a reply cached under an earlier one.
+- The wire check reads the client's receive queue with `SIOCINQ` and runs on
+  Linux only; elsewhere that test is skipped.
 - A file deleted while a guest has it open is only kept by the client's silly
   rename (RENAME from `555`); no kernel-client run has shown it with NFS4 yet.
 - The handle cache of `h55` (NFS12) must keep these rules: a cached open or
   reference must not keep a deleted object answering, and must be dropped on
   Revoke.
+
+## 5. Review round 1
+
+- BLOCKING 1 (no bounded drain): fixed as described in section 1. Takeover's
+  front-end barrier (Takeover.md "Positive exclusion", fact 3) can now be
+  reached while a guest stalls: Revoke reports closed after at most the drain
+  limit plus the reset.
+- BLOCKING 2 (missing wire test): `TestRevokeCutsStalledReader`.
+  `TestRevokeTimeoutKeepsDomainOpen` asserted the opposite outcome
+  (`ErrNotClosed` while a call runs); it is renamed and changed to
+  `TestRevokeBoundedWhileServiceCallRuns`, because a call in the service no
+  longer keeps the domain open, only Grant.
+- Non-blocking: the reading of the rule (section 1), allocation wording
+  (section 1), second handle of RENAME and LINK, four test functions split
+  (all functions in the changed files are now at most 50 lines), origin/main
+  merged, the `655` rule (section 4).

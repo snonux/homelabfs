@@ -45,7 +45,7 @@ func nfs4ObjectOf(t *testing.T, fh []byte) fsapi.ObjectID {
 }
 
 // TestHandleNamesVolumeAndObjectOnly pins the handle layout: magic, the
-// volume (the object's home), and the never-reused allocation, which names
+// volume (the object's home), and the random allocation, which names
 // the object incarnation. No node, server instance, session, connection or
 // credential is in it: two server instances, two connections and two users
 // see the same bytes, and a rename keeps them.
@@ -94,12 +94,44 @@ func TestDeletedObjectAnswersStale(t *testing.T) {
 	if st, _, _, _ := c.write(fh, 0, []byte("old data"), stableFileSync); st != nfs3OK {
 		t.Fatal(st)
 	}
-	dir := nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Mkdir, Parent: r.vol.Info.Root, Name: "d", Mode: 0o755}).Attr.Object
-	nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Forget, Object: dir, Count: 1})
-	_, dfh := c.lookup(root, "d")
+	dfh := deletedDir(t, r, c, root, "d")
 	nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Unlink, Parent: r.vol.Info.Root, Name: "gone"})
-	nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Rmdir, Parent: r.vol.Info.Root, Name: "d"})
+	assertFileStale(t, c, fh)
+	if st, _ := c.lookup(dfh, "x"); st != nfs3ErrStale {
+		t.Fatal("LOOKUP in a deleted directory", st)
+	}
+	if st, _ := c.create(dfh, "x", createGuarded, 0o644); st != nfs3ErrStale {
+		t.Fatal("CREATE in a deleted directory", st)
+	}
+	st, again := c.create(root, "gone", createGuarded, 0o644)
+	if st != nfs3OK || bytes.Equal(again, fh) {
+		t.Fatal("recreated name reuses the old handle", st)
+	}
+	if st, _ := c.nfs(procGetattr, fhArgs(fh).b); st != nfs3ErrStale {
+		t.Fatal("old handle after the name was reused", st)
+	}
+	if st, data, _ := c.read(again, 0, 64); st != nfs3OK || len(data) != 0 {
+		t.Fatal("new file shows old data", st, data)
+	}
+}
 
+// deletedDir creates directory name under root, looks it up over NFS and
+// removes it directly in the service; it returns the stale handle.
+func deletedDir(t *testing.T, r *rig, c *client, root []byte, name string) []byte {
+	t.Helper()
+	dir := nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Mkdir, Parent: r.vol.Info.Root, Name: name, Mode: 0o755}).Attr.Object
+	nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Forget, Object: dir, Count: 1})
+	st, dfh := c.lookup(root, name)
+	if st != nfs3OK {
+		t.Fatal("LOOKUP", name, st)
+	}
+	nfs4Direct(t, r, fsapi.Command{Operation: fsapi.Rmdir, Parent: r.vol.Info.Root, Name: name})
+	return dfh
+}
+
+// assertFileStale checks that every file procedure on fh answers STALE.
+func assertFileStale(t *testing.T, c *client, fh []byte) {
+	t.Helper()
 	if st, _ := c.nfs(procGetattr, fhArgs(fh).b); st != nfs3ErrStale {
 		t.Fatal("GETATTR of a deleted file", st)
 	}
@@ -122,21 +154,28 @@ func TestDeletedObjectAnswersStale(t *testing.T) {
 			t.Fatal("procedure on a deleted file", p.proc, st)
 		}
 	}
-	if st, _ := c.lookup(dfh, "x"); st != nfs3ErrStale {
-		t.Fatal("LOOKUP in a deleted directory", st)
+}
+
+// TestSecondHandleOfRenameAndLinkStale: RENAME into a deleted directory and
+// LINK into a deleted directory answer STALE, like a deleted first handle,
+// and change nothing. Round 0 checked only the first handle.
+func TestSecondHandleOfRenameAndLinkStale(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.dial()
+	root := c.mnt("/")
+	_, fh := c.create(root, "f", createGuarded, 0o644)
+	dfh := deletedDir(t, r, c, root, "d")
+	if st := c.rename(root, "f", dfh, "g"); st != nfs3ErrStale {
+		t.Fatal("RENAME into a deleted directory", st)
 	}
-	if st, _ := c.create(dfh, "x", createGuarded, 0o644); st != nfs3ErrStale {
-		t.Fatal("CREATE in a deleted directory", st)
+	if st, _ := c.link(fh, dfh, "g"); st != nfs3ErrStale {
+		t.Fatal("LINK into a deleted directory", st)
 	}
-	st, again := c.create(root, "gone", createGuarded, 0o644)
-	if st != nfs3OK || bytes.Equal(again, fh) {
-		t.Fatal("recreated name reuses the old handle", st)
+	if st, got := c.lookup(root, "f"); st != nfs3OK || !bytes.Equal(got, fh) {
+		t.Fatal("the source changed", st)
 	}
-	if st, _ := c.nfs(procGetattr, fhArgs(fh).b); st != nfs3ErrStale {
-		t.Fatal("old handle after the name was reused", st)
-	}
-	if st, data, _ := c.read(again, 0, 64); st != nfs3OK || len(data) != 0 {
-		t.Fatal("new file shows old data", st, data)
+	if st, a := c.getattr(fh); st != nfs3OK || a.nlink != 1 {
+		t.Fatal("link count changed", st, a.nlink)
 	}
 }
 

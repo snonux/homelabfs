@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -172,7 +173,9 @@ func (s *Server) Close() error {
 // serveConn answers calls in order. One connection never runs two calls at
 // once, so a client's requests reach the service in the order sent.
 func (s *Server) serveConn(conn net.Conn) {
+	detach := s.auth.attach(func() { resetConn(conn) })
 	defer func() {
+		detach()
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
@@ -199,11 +202,26 @@ func (s *Server) answer(conn net.Conn, msg []byte) bool {
 	reply, epoch, held := s.handle(msg)
 	if held {
 		defer s.auth.done()
-		if !s.auth.current(epoch) {
+		if !s.auth.beginReply(epoch) {
 			return false
 		}
+		defer s.auth.endReply()
 	}
-	return reply == nil || writeRecord(conn, reply) == nil
+	if reply == nil {
+		return true
+	}
+	// A stalled reader cannot hold this goroutine past the deadline.
+	_ = conn.SetWriteDeadline(time.Now().Add(replyWriteTimeout))
+	return writeRecord(conn, reply) == nil
+}
+
+// resetConn closes conn with linger 0: unsent bytes are discarded and the
+// peer gets a reset, so nothing more of it goes on the wire.
+func resetConn(conn net.Conn) {
+	if l, ok := conn.(interface{ SetLinger(int) error }); ok {
+		_ = l.SetLinger(0)
+	}
+	_ = conn.Close()
 }
 
 // handle answers one RPC message; nil means no reply. held reports a call

@@ -4,9 +4,11 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 
 // File handles carry the object identity only, so they stay valid across a
 // daemon restart and across renames. Layout: "HFS" 0x01, Home, Allocation.
-// Home is the object's volume. The allocation is never reused (fsapi), so it
-// also names the object incarnation: a deleted object's handle stays stale
-// forever. No node, server instance, session or credential is in a handle.
+// Home is the object's volume. The allocation is a random 122-bit UUID that
+// the service checks only against live allocations, so it is not reused in
+// practice (a collision is probabilistic, not excluded): it also names the
+// object incarnation, and a deleted object's handle stays stale. No node,
+// server instance, session or credential is in a handle.
 const handleSize = 4 + 16 + 16
 
 var handleMagic = [4]byte{'H', 'F', 'S', 1}

@@ -39,23 +39,43 @@ func (s *Server) local(cmd fsapi.Command) error {
 
 // checksOwnHandle lists procedures whose own first service call already
 // refuses a deleted or foreign object (through attr or withOpen). Every
-// other gated procedure gets the check in staleFirstHandle before it runs.
+// other gated procedure gets the check in staleHandles before it runs.
 func checksOwnHandle(proc uint32) bool {
 	return proc == procGetattr || proc == procRead || proc == procWrite
 }
 
-// staleFirstHandle checks the handle every NFSv3 argument list starts with.
-// It reports true for a well-formed handle of a deleted or foreign object.
-// Other outcomes are left to the procedure, which reports its own error.
-func (s *Server) staleFirstHandle(ctx context.Context, c *call) bool {
+// staleHandles checks the handles of a call's arguments: the one every
+// NFSv3 argument list starts with, and the second directory of RENAME and
+// LINK. It reports true when one is a well-formed handle of a deleted or
+// foreign object. Other outcomes are left to the procedure.
+func (s *Server) staleHandles(ctx context.Context, c *call) bool {
 	if checksOwnHandle(c.proc) {
 		return false
 	}
 	d := *c.args
-	id, bad := s.fileHandle(&d)
-	if d.err != nil || bad {
-		return false
+	for _, id := range s.argHandles(&d, c.proc) {
+		if _, err := s.attr(ctx, c.cred, id); err != nil && objectStatus(err) == nfs3ErrStale {
+			return true
+		}
 	}
-	_, err := s.attr(ctx, c.cred, id)
-	return err != nil && objectStatus(err) == nfs3ErrStale
+	return false
+}
+
+// argHandles decodes the well-formed handles of an argument list.
+func (s *Server) argHandles(d *decoder, proc uint32) []fsapi.ObjectID {
+	var ids []fsapi.ObjectID
+	add := func() {
+		if id, bad := s.fileHandle(d); d.err == nil && !bad {
+			ids = append(ids, id)
+		}
+	}
+	add()
+	switch proc {
+	case procRename: // from: dir, name; to: dir, name
+		d.opaque(nameDecodeLimit)
+		add()
+	case procLink: // file; link: dir, name
+		add()
+	}
+	return ids
 }

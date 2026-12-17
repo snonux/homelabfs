@@ -12,8 +12,9 @@ import (
 	"git.buetow.org/homelabfs/internal/nfsfront"
 )
 
-// revokeWait bounds one revocation; a call still running after it leaves
-// the domain open (reported, never treated as closed).
+// revokeWait bounds one revocation from outside. Revoke itself resets the
+// connections after its drain limit (nfsfront.DefaultDrainLimit), so it
+// normally reports closed well before this.
 const revokeWait = 30 * time.Second
 
 // signalAuthority returns an authority serving epoch 1 and the channel of
