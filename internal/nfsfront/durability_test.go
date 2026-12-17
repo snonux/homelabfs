@@ -136,33 +136,6 @@ func TestCreateAnsweredOnlyAfterDirectoryCommit(t *testing.T) {
 	}
 }
 
-// createExclusive sends an EXCLUSIVE CREATE with verifier v.
-func (c *client) createExclusive(dir []byte, name string, v [8]byte) (uint32, []byte, *fattr) {
-	c.t.Helper()
-	e := fhArgs(dir)
-	e.opaque([]byte(name))
-	e.uint32(createExclusive)
-	e.fixed(v[:])
-	st, d := c.nfs(procCreate, e.b)
-	if st != nfs3OK {
-		skipWcc(d)
-		if d.err != nil || len(d.b) != 0 {
-			c.t.Fatal("CREATE error body")
-		}
-		return st, nil, nil
-	}
-	if !d.bool() {
-		c.t.Fatal("CREATE without handle")
-	}
-	fh := append([]byte(nil), d.opaque(fhLimit)...)
-	a, _ := postOp(d)
-	skipWcc(d)
-	if d.err != nil || len(d.b) != 0 {
-		c.t.Fatal("CREATE body")
-	}
-	return st, fh, &a
-}
-
 // TestExclusiveCreateVerifierIsDurable: an EXCLUSIVE CREATE keeps its
 // verifier in the new file's metadata. A retransmission with the same
 // verifier, also after a server restart, is answered with the same file;

@@ -14,10 +14,9 @@ import (
 //   - WRITE: the file's data and metadata, by a FileDurability Sync of the
 //     written handle, then FILE_SYNC (write in nfs3.go).
 //   - COMMIT: a FileDurability or DirectoryDurability Sync of the object.
-//   - Every namespace or metadata change (CREATE now; MKDIR, REMOVE, RENAME,
-//     LINK, SYMLINK and SETATTR when they arrive): commitDir on the changed
-//     directory, or a FileDurability Sync of the changed object (SETATTR),
-//     before NFS3_OK.
+//   - Every namespace change (CREATE, MKDIR, SYMLINK, REMOVE, RMDIR, RENAME
+//     on both directories, LINK): commitDir on the changed directory before
+//     NFS3_OK. SETATTR: commitObject on the changed object.
 //
 // fsapi makes directory durability explicit, so a completed Create alone is
 // not enough. A failed commit is answered with an error, never NFS3_OK; the
@@ -26,6 +25,24 @@ import (
 // commitDir covers the namespace changes in dir and everything before them.
 func (s *Server) commitDir(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID) error {
 	_, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Sync, Object: dir, Durability: fsapi.DirectoryDurability})
+	return err
+}
+
+// commitObject covers a changed object's metadata (SETATTR): a
+// DirectoryDurability Sync for a directory, a FileDurability Sync otherwise.
+// a is the object's attributes after the change, or nil.
+func (s *Server) commitObject(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID, a *fsapi.Attr) error {
+	if a == nil {
+		var err error
+		if a, err = s.attr(ctx, cred, id); err != nil {
+			return err
+		}
+	}
+	durability := fsapi.FileDurability
+	if a.Kind == fsapi.Directory {
+		durability = fsapi.DirectoryDurability
+	}
+	_, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Sync, Object: id, Durability: durability})
 	return err
 }
 
@@ -71,8 +88,10 @@ func (s *Server) createExclusive(ctx context.Context, cred fsapi.Cred, dir fsapi
 	if err == nil {
 		err = s.commitDir(ctx, cred, dir)
 	}
-	if rerr := s.drop(ctx, cred, res.Handle, res.Generation, attr.Object); err == nil {
-		err = rerr
+	// A failed drop does not fail the reply (settle); a failed Setattr or
+	// commit does.
+	if st := s.settle(ctx, cred, res.Handle, res.Generation, attr.Object); st != nfs3OK {
+		return nil, st
 	}
 	if err != nil {
 		return nil, statusOf(err)
@@ -88,9 +107,8 @@ func (s *Server) exclusiveRetry(ctx context.Context, cred fsapi.Cred, dir fsapi.
 	if res.Attr == nil {
 		return nil, nfs3ErrIO
 	}
-	_, err = s.do(ctx, cred, fsapi.Command{Operation: fsapi.Forget, Object: res.Attr.Object, Count: 1})
-	if err != nil {
-		return nil, statusOf(err)
+	if st := s.settle(ctx, cred, 0, fsapi.UUID{}, res.Attr.Object); st != nfs3OK {
+		return nil, st
 	}
 	if !holdsVerifier(res.Attr, v) {
 		return nil, nfs3ErrExist
@@ -99,13 +117,4 @@ func (s *Server) exclusiveRetry(ctx context.Context, cred fsapi.Cred, dir fsapi.
 		return nil, statusOf(err)
 	}
 	return res.Attr, nfs3OK
-}
-
-// drop releases the open handle and the lookup reference a Create acquired.
-func (s *Server) drop(ctx context.Context, cred fsapi.Cred, h fsapi.OpenHandle, g fsapi.UUID, id fsapi.ObjectID) error {
-	_, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: h, Generation: g})
-	if _, ferr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Forget, Object: id, Count: 1}); err == nil {
-		err = ferr
-	}
-	return err
 }

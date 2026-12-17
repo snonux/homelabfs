@@ -100,6 +100,10 @@ func (s *Server) nfs(ctx context.Context, c *call) []byte {
 	case procPathconf:
 		ok = s.pathconf(ctx, c, e)
 	default:
+		var handled bool
+		if handled, ok = s.namespace(ctx, c, e); handled {
+			break
+		}
 		fail(e, c.proc, nfs3ErrNotSupp)
 		return e.b
 	}
@@ -382,35 +386,44 @@ func (s *Server) write(ctx context.Context, c *call, e *encoder) bool {
 	return true
 }
 
-// sattr3 is the subset of settable attributes CREATE honours in this slice.
+// sattr3 is a decoded NFSv3 sattr3. CREATE, MKDIR and SYMLINK honour only
+// mode (the owner comes from the caller's credentials, the group from the
+// service's creation rules); SETATTR maps every field.
 type sattr3 struct {
-	mode    *uint32
-	size    *uint64
-	invalid bool
+	mode, uid, gid *uint32
+	size           *uint64
+	atime, mtime   timeSet
+	invalid        bool
+}
+
+// timeSet is a set_atime or set_mtime: how is DONT_CHANGE (0),
+// SET_TO_SERVER_TIME (1) or SET_TO_CLIENT_TIME (2) with t.
+type timeSet struct {
+	how uint32
+	t   fsapi.Timestamp
 }
 
 func readSattr(d *decoder) sattr3 {
 	var a sattr3
-	if d.bool() {
-		v := d.uint32()
-		a.mode = &v
-	}
-	if d.bool() { // uid: the owner comes from the caller's credentials
-		d.uint32()
-	}
-	if d.bool() { // gid: chosen by the service's creation rules
-		d.uint32()
+	for _, p := range []**uint32{&a.mode, &a.uid, &a.gid} {
+		if d.bool() {
+			v := d.uint32()
+			*p = &v
+		}
 	}
 	if d.bool() {
 		v := d.uint64()
 		a.size = &v
 	}
-	for range 2 { // atime, mtime: DONT_CHANGE, SET_TO_SERVER_TIME or client time
-		switch d.uint32() {
+	for _, ts := range []*timeSet{&a.atime, &a.mtime} {
+		ts.how = d.uint32()
+		switch ts.how {
 		case 0, 1:
 		case 2:
-			d.uint32()
-			d.uint32()
+			ts.t = fsapi.Timestamp{Seconds: int64(d.uint32()), Nanoseconds: d.uint32()}
+			if !ts.t.Valid() {
+				a.invalid = true
+			}
 		default:
 			a.invalid = true
 		}
@@ -459,11 +472,9 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 
 // createFile runs one UNCHECKED or GUARDED CREATE, commits the parent
 // directory (durability.go) and drops the open and lookup references it
-// acquired. EXCLUSIVE is createExclusive.
-//
-// Known gap (for NFS2): when Release or Forget fails after a successful
-// Create, the reply is an error although the file exists. An UNCHECKED
-// retry then succeeds; a GUARDED retry sees EXIST.
+// acquired. A failed drop does not turn the reply into an error, because
+// the file exists (see settle); a failed commit does. EXCLUSIVE is
+// createExclusive.
 func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, how uint32, attrs sattr3) (*fsapi.Attr, uint32) {
 	if how != createUnchecked && how != createGuarded {
 		return nil, nfs3ErrNotSupp
@@ -486,12 +497,12 @@ func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.Obje
 	if err != nil {
 		return nil, statusOf(err)
 	}
-	err = s.commitDir(ctx, cred, dir)
-	if derr := s.drop(ctx, cred, res.Handle, res.Generation, res.Attr.Object); err == nil {
-		err = derr
+	cerr := s.commitDir(ctx, cred, dir)
+	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object); st != nfs3OK {
+		return nil, st
 	}
-	if err != nil {
-		return nil, statusOf(err)
+	if cerr != nil {
+		return nil, statusOf(cerr)
 	}
 	return res.Attr, nfs3OK
 }

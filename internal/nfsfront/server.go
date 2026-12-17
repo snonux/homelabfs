@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -61,6 +62,8 @@ type Server struct {
 	c        Config
 	verifier [8]byte
 	slots    chan struct{}
+	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
+	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
 
 	mu       sync.Mutex
 	closed   bool
@@ -308,6 +311,13 @@ func (s *Server) answer(peer netip.Addr, msg []byte) ([]byte, string) {
 	reply := s.dispatch(c)
 	s.drc.finish(e, reply)
 	return reply, ""
+}
+
+// handle answers one RPC message from an unknown peer, through the
+// duplicate request cache; nil means no reply. The fuzz tests use it.
+func (s *Server) handle(msg []byte) []byte {
+	reply, _ := s.answer(netip.Addr{}, msg)
+	return reply
 }
 
 func (s *Server) dispatch(c *call) []byte {
