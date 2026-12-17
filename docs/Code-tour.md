@@ -1,7 +1,7 @@
 # Code tour, build and CI
 
 Moved unchanged from the README's *Architecture* section (README.md lines
-797-858 at commit `0bbb681c`, 2026-12-17, task s55); only relative links were
+827-888 at commit `0be4d13a`, 2026-12-17, task s55); only relative links were
 rebased. The design is in [Architecture](Architecture.md); test stages and
 approvals are in [Test automation](Test-automation.md).
 

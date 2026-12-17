@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Move README.md's old Current status and code tour out, and verify it.
 
-Task s55 (2026-12-17). Two pure moves from README.md at commit 0bbb681c:
-the Current status section (lines 15-789) into five history parts under
+Task s55 (2026-12-17). Two pure moves from README.md at commit 0be4d13a (origin/main after i55, z45 and n55):
+the Current status section (lines 15-819) into five history parts under
 docs/status-log/, and the package tour, build and CI paragraphs of the
-Architecture section (lines 797-858) into docs/Code-tour.md. The only edit to
+Architecture section (lines 827-888) into docs/Code-tour.md. The only edit to
 the moved text is rebasing relative link targets to the new directory.
 
   python3 tools/docs/status_log.py move            # write the files (one-off)
@@ -24,18 +24,18 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_REV = "0bbb681c5e53b5513a552790d7c80d9ed7d6dee5"
+SOURCE_REV = "0be4d13aa1861439724ad36169ac73b0551431d8"
 LOG_DIR = "docs/status-log"
-FIRST, LAST = 15, 789  # 1-based, inclusive, in README.md at SOURCE_REV
+FIRST, LAST = 15, 819  # 1-based, inclusive, in README.md at SOURCE_REV
 # (file, title, first line, last line); the blank lines between are separators.
 PARTS = [
-    ("01-recent-entries.md", "Entries added 2026-12-14 to 2026-12-17 (newest first)", 15, 104),
-    ("02-direction-and-milestones.md", "Direction and milestones", 106, 351),
-    ("03-recovery-and-replication-splits.md", "Recovery, Layer-3, replication, SN and EM splits", 353, 422),
-    ("04-implemented-and-under-test.md", "Implemented and under test", 424, 609),
-    ("05-not-implemented-and-open.md", "Not implemented / open", 611, 789),
+    ("01-recent-entries.md", "Entries added 2026-12-14 to 2026-12-17 (newest first)", 15, 134),
+    ("02-direction-and-milestones.md", "Direction and milestones", 136, 381),
+    ("03-recovery-and-replication-splits.md", "Recovery, Layer-3, replication, SN and EM splits", 383, 452),
+    ("04-implemented-and-under-test.md", "Implemented and under test", 454, 639),
+    ("05-not-implemented-and-open.md", "Not implemented / open", 641, 819),
 ]
-CODE_TOUR = ("docs/Code-tour.md", 797, 858)
+CODE_TOUR = ("docs/Code-tour.md", 827, 888)
 MAX_PART_LINES = 600
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 HEADER_END = "<!-- moved text below, unchanged except rebased links -->\n"
@@ -92,7 +92,7 @@ def move():
 CODE_TOUR_HEADER = """# Code tour, build and CI
 
 Moved unchanged from the README's *Architecture* section (README.md lines
-797-858 at commit `0bbb681c`, 2026-12-17, task s55); only relative links were
+827-888 at commit `0be4d13a`, 2026-12-17, task s55); only relative links were
 rebased. The design is in [Architecture](Architecture.md); test stages and
 approvals are in [Test automation](Test-automation.md).
 

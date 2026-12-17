@@ -409,4 +409,24 @@ const (
 	ControlPublishedKind
 	ControlReadRequestKind
 	ControlReadReplyKind
+	ControlFormationVoteKind // W1 authenticated first-start formation (z45)
 )
+
+// FormationVote phases.
+const (
+	FormationPrepared  uint8 = 1
+	FormationCommitted uint8 = 2
+)
+
+// FormationVote is one first-start formation vote (Replication-protocol.md,
+// "Authenticated formation (W1, z45)"). PREPARED (phase 1) goes from a
+// member other than the sequencer to A: its sender recorded the manifest
+// with this SHA-256 under this formation. COMMITTED (phase 2) goes from A to
+// a member: A holds every member's PREPARED vote. The vote names no member:
+// its origin is the header's Sender, which the transport binds to the
+// authenticated session, so no member can produce another member's vote.
+type FormationVote struct {
+	Formation UUID
+	Manifest  Hash
+	Phase     uint8 `wire:"min=1,max=2"`
+}

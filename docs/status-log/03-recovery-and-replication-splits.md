@@ -1,6 +1,6 @@
 # Status log: Recovery, Layer-3, replication, SN and EM splits
 
-> **History.** Moved unchanged from the README's Current status (README.md lines 353-422 at commit `0bbb681c`, 2026-12-17, task s55); only relative links were rebased. Not kept current: see the [README](../../README.md), [Progress report](../Progress-report.md) and the [status log index](../Status-log.md).
+> **History.** Moved unchanged from the README's Current status (README.md lines 383-452 at commit `0be4d13a`, 2026-12-17, task s55); only relative links were rebased. Not kept current: see the [README](../../README.md), [Progress report](../Progress-report.md) and the [status log index](../Status-log.md).
 
 <!-- moved text below, unchanged except rebased links -->
 **Recovery split (2026-12-12/13):** tasks dr3, er3, fr3, gr3 and 8r3 were

@@ -8,6 +8,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 type preparedMutation struct {
@@ -538,6 +539,7 @@ func admitPlan(p *plan, l storage.Limits, logicalBytes int64) error {
 		return fsapi.NoSpace
 	}
 	var size int64
+	workstats.Visited(len(p.objects))
 	for _, o := range p.objects {
 		if o.Attr.Size > math.MaxInt64-size || o.Attr.Size > logicalBytes-size {
 			return fsapi.NoSpace

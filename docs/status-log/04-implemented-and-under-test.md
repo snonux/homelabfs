@@ -1,6 +1,6 @@
 # Status log: Implemented and under test
 
-> **History.** Moved unchanged from the README's Current status (README.md lines 424-609 at commit `0bbb681c`, 2026-12-17, task s55); only relative links were rebased. Not kept current: see the [README](../../README.md), [Progress report](../Progress-report.md) and the [status log index](../Status-log.md).
+> **History.** Moved unchanged from the README's Current status (README.md lines 454-639 at commit `0be4d13a`, 2026-12-17, task s55); only relative links were rebased. Not kept current: see the [README](../../README.md), [Progress report](../Progress-report.md) and the [status log index](../Status-log.md).
 
 <!-- moved text below, unchanged except rebased links -->
 **Implemented and under test**
