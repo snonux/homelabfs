@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 23:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 23:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -115,7 +115,9 @@ observer's judgement (2026-12-17), not a measurement.
     into the index. The plan passed its second review and is
     merged; the first part of S4a (no full copy per save) is merged too: 2,000 small
     saves leave no copies, and a full volume opens again in the tests. The second part
-    (each save checks only what it touches) is written and in its final tests.
+    (each save checks only what it touches) is written; its safety review sent it back
+    with three points. One is an older bug on main: in rare cases (6 of 120 test runs) a
+    healthy volume is reported as damaged and blocked.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   Fixed on main by the first part of S4a; only test data was affected. The journal was
@@ -274,3 +276,4 @@ working mount.
 | 12-17 22:05 | 665 and 065 merged: reads nearly flat, saves much faster; second S4a part written, in final tests | 855 sent back once more for one test that fails by chance | nothing to steer; both workers checked directly, both active |
 | 12-17 22:35 | 855 merged (NFS in the real daemon, off by default); 765, 465, 255 and v55 round 2 started | one outdated test failed on main for about 1.5 hours: a package that uses the changed code was not tested before the merge | fixed by the main agent; new rule: test all users of changed code before a merge, full suite after each storage merge; lab window plan to be drafted now |
 | 12-17 23:05 | no merge in this half hour; second S4a part in its safety review; 765 in review; 465 and 255 pushed; lab window plan written, its review found five safety gaps, now corrected | none | nothing to steer; nothing touches the lab before the plan passes |
+| 12-17 23:35 | merged: lab window plan (on paper), document splits round 2, 765; second S4a part sent back with three points; 255, 465 in review; 865 written | none | nothing to steer; the old bug found by the review probably explains the test that failed by chance |
