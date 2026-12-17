@@ -1,6 +1,6 @@
 # Storage core step S4: implementation plan (m55 + l55 part 2)
 
-> **What:** the plan for storage step S4 of `docs/design/Storage-core.md`
+> **What:** the plan (revision 2) for storage step S4 of `docs/design/Storage-core.md`
 > (task m55 + l55 part 2), phase 1: read and plan, no production code. It
 > splits S4 into two merges: S4a takes the per-commit image, `Export` and the
 > whole-catalog copy off the write path (fixes NFS11-F1, m55, l55 part 2 and
@@ -23,7 +23,20 @@ S3 branch `claude/s3-storage-step-bwbvhv` (g55). Line numbers below are on
 `main` at `8fc9308` unless a branch is named.
 
 Decisions taken here under Paul's standing rule (safest default, record it)
-are marked **P1..P12** and listed in section 8.
+are marked **P1..P14** and listed in section 8.
+
+**Revision 2** (review m55-1, BLOCKED on two points; the observer decided
+both): no count limit on any apply, replay, load or encode path, and only
+active pins count against `Limits.Pins` (B1, P3); a refused apply uses a
+per-command overlay, not an undo list, and the differential test feeds one
+invalid effect per refusal branch (B2, P13); the background pass stays on
+without an off switch at S4 (P10); rmdir, rename and reclaim get
+work-bounded rows, known failures until S4b; 265's reference drop rule
+with a 300 s default (P14). Cheap non-blocking notes are folded in: the
+frozen `Reopen` exception, the leftover `APPLIED.tmp`, the `releases`
+mechanism, refused sweep reclaims, crash rows for rotation, create fsync
+and index removal, the index budget, a second reopen at the hard limit,
+frozen 9p package runs, the A3-A5 `Operations` gap.
 
 ## 0. Base and scope
 
@@ -74,30 +87,58 @@ are marked **P1..P12** and listed in section 8.
   `publish` of one image with index `len(selected)-1`, checked against
   `MaxProgressBytes - r.used`; `r.used` grows. If that image name already
   exists with the same hash (a second suspend without a commit), reuse it;
-  with another hash refuse `Stale` (P2). Then read `APPLIED` and continue
-  as today. `Reopen` and `storage.Open(image)` keep their contract.
+  with another hash refuse `Stale` (P2). A leftover `APPLIED.tmp-<ws>-<n>`
+  of a suspend that failed before its rename makes the next suspend at the
+  same index fail `EEXIST` (`progress.go:89`, `:197`, exclusive create):
+  fail closed, it refuses a suspend, never an open, and the leftover is
+  preserved. Then read `APPLIED` and continue as today. `Reopen` and
+  `storage.Open(image)` keep their contract.
 - `operation.go` `HandleRelease` (`:73`): replace the `Export` scan with
   `Store.Pin(id)` (new, O(1)).
 
 **`internal/storage`** (S3 files)
 
 - `catalog.go` `Apply`: replace `copyCatalog` + `installCatalog` +
-  `validateCatalog` with **local apply**: `touched(op)` (objects of
-  `op.Objects`, `op.Object`, parents of `op.Entries`, the names of
-  `op.Entries`, pins of `op.Pins`); save their old values in an undo list;
-  install in place; `validateTouched` (the per-object and per-name rules of
-  `validateCatalog`, restricted to the touched keys, plus the unchanged
-  `validatePrimitive`); on any error restore the undo list and return the
-  error. Order kept: catalog checks before the first payload change (6.1).
+  `validateCatalog` with **local apply through an overlay** (observer's
+  decision, review m55-1 B2; no undo list):
+  1. `installCatalog` writes into a small per-command **overlay**, never into
+     the catalog: objects, names, pins, retired, totals, name order, op IDs,
+     orphan set and orphan bytes, and the S3 per-object group digests if the
+     operation touches them. Reads during install go overlay first, then the
+     unchanged catalog.
+  2. `validatePrimitive(before, op)` reads its pre-images from the
+     **unchanged catalog** (old size, old Nlink/References/Parent, kinds,
+     emptiness) and its post-images from catalog plus overlay. Nothing is
+     compared "new with new".
+  3. `validateTouched`: the per-object and per-name rules of
+     `validateCatalog`, restricted to the keys in the overlay, evaluated on
+     catalog plus overlay. **No count rule** (see below).
+  4. On any refusal the overlay is dropped: the catalog and every derived
+     structure are byte for byte as before. Nothing to undo.
+  5. On success the overlay is **merged once** into the catalog and derived
+     structures, then the payload is changed, as today (catalog checks
+     before the first payload change, 6.1). A failure in the physical step
+     (`ensureObject`, `applyPayload`, `removePayload`) happens after
+     `ready = false` (`catalog.go:109`): the store stays closed until a
+     rebuild (`readable()` refuses; only `Format`/`Open`/`Restore` set
+     `ready`), so the merged catalog is never served and needs no undo.
+  S4b's interval layer has the same shape: the overlay of a command becomes
+  its delta in the current layer (2.2).
 - `catalog.go`: replace the receipt scan (`:76`-`:80`) with a map
   `opids map[fsapi.UUID]uint64`, rebuilt by every wholesale load beside S2's
   totals and checked by `VerifyIndex`.
-- `catalog.go:97`: **delete** the `Operations` refusal from `Apply`; the same
-  rule moves to admission (P3). Reason: a refusal inside `Apply` also hits
-  replay, so a service-written frame (pin release, reclaim) admitted at the
-  limit makes the volume unopenable: an acceptance-12 failure.
-- `validateCatalog` stays for `Open`, `loadImage`, `Restore`, projections,
-  `VerifyIndex` and as the test oracle.
+- **No count limit in apply or replay** (observer's decision, review m55-1
+  B1): `Apply` checks no count limit at all. The `Operations` refusal
+  (`:97`) goes, and the count rules of `validateCatalog`
+  (`catalog.go:516`-`:518`: Objects + retired, Entries, Pins) are removed
+  from **every** path that rebuilds or loads a catalog: `Apply`, replay,
+  `Open(image)`, `loadImage`, `Restore` and `EncodeImage` (`image.go:151`,
+  `:291`, `:297`-`:309`, `:372`). So neither a replay nor `SuspendRestart`
+  can refuse on a count. Structural decode bounds (record and file sizes,
+  `FileBytes`, decode budgets) stay. All count limits are checked at
+  admission only (P3).
+- `validateCatalog` (without count rules) stays for `Open`, `loadImage`,
+  `Restore`, projections, `VerifyIndex` and as the test oracle.
 - S2's `catalogIndex` (`storage/index.go` on the S2 branch) gains an
   ordered **orphan set** (allocated, `Nlink == 0`, not retired) and
   `OrphanBytes`; new `Store.Orphans(after fsapi.ObjectID, limit int)` and
@@ -111,9 +152,16 @@ are marked **P1..P12** and listed in section 8.
   command passes the objects it unlinked or whose pin it released; start
   passes `Store.Orphans` page by page (64 per page). No `Export`.
   `releasedPins` (`:145`, a full journal scan per reap) is replaced by a map
-  `releases map[fsapi.ObjectID][]record.FrameRef` filled when a
-  `HandleRelease` effect is applied (at start by the replay); entries leave
-  with the reclaim.
+  `releases map[fsapi.ObjectID][]record.FrameRef`. Mechanism: at start,
+  `discover` (`service.go:306`), which already reads every frame, adds each
+  selected `HandleRelease` reference; online, `journalProtected` adds the
+  reference of every `HandleRelease` frame it appends (all of them are
+  service-written). Entries leave with the reclaim. A test checks that a
+  reclaim's `PinsReleased` equals the full scan's result after restarts.
+- A start-sweep reclaim that admission refuses leaves the orphan and the
+  open continues: the sweep never fails `New`. A pin or release refused at
+  a hard limit refuses the client call that needs it (lookup, open),
+  before anything is journaled; it never blocks the volume.
 - `service.go` `New` (`:71`-`:77`): the start `Export` + `admitPlan` become
   S2's `VerifyIndex` plus `admitPlan` on totals (if S2 left one, remove it).
 - **Journal reserves of design 5.3 "At S4 and S5"**, new file
@@ -128,6 +176,13 @@ are marked **P1..P12** and listed in section 8.
   service writes itself (pins, releases, reclaims, start), are refused only
   when they would pass a limit itself. `Limits.Operations` moves here with
   the same split (P3).
+- **Pins** (observer's decision): admission counts only **active** pins
+  against `Limits.Pins`. A pin is a service-written frame of a growing
+  lookup or open, so the check runs on that lookup or open, before its
+  frame is journaled: the client call gets `NoSpace`, the frame is never
+  refused after it is journaled. Released pins stay recorded (6.1 needs
+  them) and are counted and reported (status, STATFS), not limited: a known
+  growth until S6, listed in `Durability.md`'s known limits by A7.
 - `admitPlan` (`mutation.go:527`): unchanged rule on S2 totals; documents
   that orphans count until reclaimed (fail closed: their bytes are on disk).
 - Start the background pass (section 6) and close it in `Close`.
@@ -181,8 +236,16 @@ migration, no refusal of old stores beyond S3's.
   go; `cat *layered` replaces them. `Stat`, `Lookup`, `ReadDir`,
   `ObjectAt`, `EntryAt`, `NamesAt`, `Pin`, `Orphans` read through it.
   `ReadDir` seeks in `ent`; removed names live in `tomb`.
-- `catalog.go` `Apply`: local apply writes into the current layer (W6, W7);
-  undo = drop the command's layer delta.
+- `catalog.go` `Apply`: the S4a overlay is built the same way and, on
+  success, merged into the current layer as the command's delta (W6, W7);
+  a refusal drops the overlay and the layer is untouched.
+- Work bounds that S4a leaves open: `installCatalog`'s Reclaim scans all
+  pins and entries (`catalog.go:348`-`:357`), `validatePrimitive`'s Rmdir
+  and Rename scan all entries, and the directory Nlink rule scans all
+  entries per directory. S4b replaces them with seeks: `pinobj` for the
+  pins of an object, an `ent` range scan of one parent for emptiness and
+  link counts, the object's own `References` for its names. The A1 rows
+  for rmdir, rename and reclaim (section 7) turn on here.
 - `image.go` `Export`/`loadImage`, `snapshot.go` `Capture`/`Restore`,
   `projection.go`, `publication.go`: read and write the catalog through the
   index. `Export` and `Capture` first force a cut and wait for its commit,
@@ -193,9 +256,11 @@ migration, no refusal of old stores beyond S3's.
 - `Close`: final cut and commit with `clean` set (not trusted before S5).
 
 **`internal/fsservice`**: `admitPlan` uses the limits table of design 4.1:
-`Objects` counts live objects only, `Entries` live names only; retired
-objects and removed names are counted and reported (STATFS, status), not
-limited. `Operations` counts all receipts until S6.
+`Objects` counts live objects only, `Entries` live names only, `Pins`
+active pins only (as at S4a); retired objects, removed names and released
+pins are counted and reported (STATFS, status), not limited. `Operations`
+counts all receipts until S6. The image and restore paths check no count
+(S4a), so a suspend or restore never refuses on one.
 
 **On disk at S4b:** `index.db` HFSIDX 2.0 with the buckets above; nothing
 else. The index is still removed and rebuilt at every start, so no old
@@ -211,12 +276,12 @@ fixes a behaviour. `-race` once per merge, in the final check.
 | # | Commit | Tests that turn red first |
 |---|---|---|
 | A0 | Only if S2 is not on `main`: merge S2 and resolve against S3. | S2's and S3's own suites |
-| A1 | Tests only: `TestReopenAfterEveryBudget` (section 4.3, journal and logical cases, skipped with `known failure (S4a)` where red), `TestReadWorkBoundedByStoredData` (64 reads of 4 MiB at 4 vs 64 MiB stored), `TestApplyLocalMatchesFull` (differential, red until A3), `TestSuspendWritesOneImage`. | as listed |
-| A2 | `apply`: no image per effect; `SuspendRestart` publishes once; ported crash tests (4.1). | `TestExhaustedVolumeReopens` passes locally; progress root holds 0 images after 2,000 writes |
-| A3 | `storage`: local apply, `opids` map, `Operations` out of `Apply`. | `TestApplyLocalMatchesFull`; "visited" counter flat in the files test |
+| A1 | Tests only: `TestReopenAfterEveryBudget` (section 4.3, all budgets including pins, skipped with `known failure (S4a)` where red), `TestManyRestartsManyFiles` (4.3), `TestReadWorkBoundedByStoredData` (64 reads of 4 MiB at 4 vs 64 MiB stored), `TestApplyLocalMatchesFull` (differential, valid **and invalid** effects, red until A3), `TestSuspendWritesOneImage`, and work-bounded rows for **rmdir, rename and reclaim** (`TestDeleteWorkBoundedBy{Files,Names}`, marked known failures until S4b) with matching rows in `docs/Performance.md`'s table, marked "known failure until S4b" (a mass delete is normal use). | as listed |
+| A2 | `apply`: no image per effect; `SuspendRestart` publishes once; ported crash tests (4.1). Frozen 9p packages (`controlledruntime`, `viewcontrol`, `guestbridge`, `runtimeprep`, `controlledvalidation`) run once without `-race` (`docs/Test-automation.md`). | `TestExhaustedVolumeReopens` passes locally; progress root holds 0 images after 2,000 writes |
+| A3 | `storage`: local apply through the overlay, `opids` map, no count rule in apply, replay, `Open(image)`, `loadImage`, `Restore`, `EncodeImage`. Between A3 and A5 service-written frames are not limited by `Operations` (more permissive, not unsafe). | `TestApplyLocalMatchesFull`; `TestManyRestartsManyFiles`; "visited" counter flat in the files test |
 | A4 | `apply`/`fsservice`: `Store.Pin`, `Store.Orphans`, bounded `reap`, `releases` map. | new `TestReapWorkBoundedByCatalog` |
-| A5 | `fsservice`: journal reserves (growing/freeing), start without `Export`. | journal cases of `TestReopenAfterEveryBudget` |
-| A6 | `fsservice`/`daemoncli`: background pass started and stopped by the service; test through the daemon (section 6). Remove the `files` and `data` marks; remove `t.Skip(knownF1)`. | `TestDaemonRunsBackgroundPass`; i55 tests without skip |
+| A5 | `fsservice`: journal reserves (growing/freeing), active-pin admission, start without `Export`. | journal and pins cases of `TestReopenAfterEveryBudget` |
+| A6 | `fsservice`/`daemoncli`: background pass started and stopped by the service; test through the daemon (section 6). Remove the `files` and `data` marks; remove `t.Skip(knownF1)`. Frozen 9p packages once without `-race`. | `TestDaemonRunsBackgroundPass`; i55 tests without skip |
 | A7 | Docs: `Performance.md` table, `Durability.md`, `Backing-store.md` (Apply and replay, progress root), `NFS11-result.md` (F1 fixed), design S4 row status, `README.md` status only if a milestone line changes. | doc checks |
 
 ### S4b (second merge, own review)
@@ -226,7 +291,7 @@ fixes a behaviour. `-race` once per merge, in the final check.
 | B1 | `index`: buckets, value codecs, HFSIDX 2.0, set digests; `Model` parity; conformance tests on both. No caller yet. |
 | B2 | `index`: checkpoint record v1 codec, CRC, refusal tests. |
 | B3 | `storage`: layer and reads through it, behind an internal constructor; storage model test runs maps and layer side by side and compares every read (differential). |
-| B4 | `storage`: `Apply` into the layer; cut; committer (C4-C6, `NoSync`); hard-limit wait. Maps removed. |
+| B4 | `storage`: `Apply` overlay merged into the layer; cut; committer (C4-C6, `NoSync`); hard-limit wait. Maps removed. Reclaim, rmdir and rename by seeks (`pinobj`, `ent` range); the A1 delete rows lose their marks. |
 | B5 | `storage`: `Export`, `Capture`, `Restore`, `Open(image)`, projection and publication through the index; `VerifyIndex` = pass index part. |
 | B6 | `fsservice`: limits table (live-only), totals and orphan bytes from the record. |
 | B7 | Background pass index part checks set digests and totals against the record (6). |
@@ -236,7 +301,10 @@ fixes a behaviour. `-race` once per merge, in the final check.
 
 - **S4a changes no format and no trust.** Every start still formats fresh
   roots and replays from genesis (`replay.go:157`); the old workspace is
-  never read. The per-effect `Export` fsyncs protected nothing a restart
+  never read. The one exception is the frozen controlled `Reopen`
+  (`fsservice/controlled_restart.go:88`), which opens the same data root
+  from the image `SuspendRestart` wrote and verifies every byte against the
+  RAM snapshot; S4a keeps its barrier and its image. The per-effect `Export` fsyncs protected nothing a restart
   used: design section 1 shows its hashes are compared only on the frozen
   9p restart, and that path keeps its own barrier in `SuspendRestart`.
   Durability of an acknowledged write is the journal fsync and `Protect`,
@@ -266,7 +334,10 @@ differs per point is what is acknowledged and what must not be refused.
 | after `Flush`, before `Protect` returns | frame durable; reopen selects it under local validation (as today) |
 | after `Flush`, in f55 read-back | as above; the service had blocked; reopen verifies completely |
 | in `applyNew`: `BeforeApply`, `AfterApply` | effect durable in the journal, store partly applied; reopen replays it |
-| in local apply: between undo save and install, mid-install, after a failed `validateTouched` | in-process: the undo restores the catalog, the service blocks, no payload was touched; reopen as above |
+| in local apply: mid-install into the overlay, after a refused `validatePrimitive`/`validateTouched`, mid-merge | in-process: a refusal drops the overlay, the catalog is unchanged, the service blocks, no payload was touched; a crash mid-merge leaves only RAM state; reopen as above |
+| in a segment rotation (`writer.go:116`-`:129`): before or after the SEAL frame, before or after the rename, before or after the directory sync, before the new OPEN | as today's segment recovery: a torn SEAL or an unnamed new segment is tail handling; every acknowledged frame was fsynced before its reply |
+| in a create's identity file and directory fsync (kept by P11, `ensureObject`) | the object's files in the crashed workspace may be lost or torn; never read again; the create frame is replayed |
+| at start, in the removal of `index.db` (S3 `openIndex` unlinks it on every `Format`/`Open`/`Restore`) | a half-removed or stale index is removed again at the next start; never read |
 | in the payload `pwrite` (no fsync) | crashed workspace may hold lost, kept or torn blocks; never read again |
 | in the S3 `sum` update (`NoSync`) | stale `index.db` in the crashed workspace; removed unread at the next start |
 | in `SuspendRestart`: `EffectsDurable`, `ImageDurable`, `BeforePublish`, `AfterRename`, `AppliedDurable` | the old `TestEveryApplyBoundaryCrash` cases, moved here: a new `APPLIED` is durable only after `AppliedDurable`; before it, the previous `APPLIED` (or none) is valid; `checkProgress` at the next replay accepts either |
@@ -291,8 +362,13 @@ when the index is reused.
 `TestReopenAfterEveryBudget` (`fsservice`, `os` backend; one subtest per
 budget x stop kind). For each budget: **journal bytes**, **journal frames**
 (small metadata commands), **journal segments**, **logical bytes**,
-**objects**, **names**, **operations** (receipts), and at S4b **live
-objects/names** under the new table:
+**objects**, **names**, **operations** (receipts), **pins** (many lookups
+and opens across serving generations until active pins reach
+`Limits.Pins`, with released pins far above it), and at S4b **live
+objects/names** under the new table. Design 8.12 also lists an **index**
+budget: at S4 the index is a `NoSync` derived cache removed at every
+start and has no budget of its own; its case arrives with the data-dataset
+reserve `G` in S5.
 
 1. fill with growing commands until one gets `NoSpace`;
 2. stop: once by `Close`, once by `SIGKILL` of a child process (the
@@ -307,7 +383,17 @@ objects/names** under the new table:
    the three journal budgets and operations at S4 the journal never shrinks
    (no trim until S6): freeing commands pass until their reserve is used,
    growing commands stay refused with the reason "journal history limit",
-   and the volume still reopens (design 5.3 "At S4 and S5").
+   and the volume still reopens (design 5.3 "At S4 and S5");
+7. use the freeing reserve up to its hard limit, then stop (clean and kill)
+   and **reopen a second time**: the riskiest state, it must open and read
+   back as in step 4.
+
+`TestManyRestartsManyFiles` (observer's condition for pins): 1,500 files,
+20 restarts, each serving generation looks up and opens every file (so
+released pins pass 4096, the old default `Limits.Pins`, many times over),
+some files written and some removed in between; after every restart every
+acknowledged byte and name reads back equal to the model, and no reopen
+or `SuspendRestart` refuses.
 
 The NFS form is `TestExhaustedVolumeReopens` (un-skipped in A6, with its
 `OpenWithBudget` reopen). Both run again unchanged after S4b, and again at
@@ -319,7 +405,7 @@ One harness, `internal/storage/storagecrash` (test-only package, new),
 used by `apply`, `storage` and `fsservice` tests:
 
 - **Named hooks**, one per row of 4.1 and 4.2 (`apply.Boundary` values plus
-  new storage hook names `apply-undo-saved`, `apply-installed`,
+  new storage hook names `apply-overlay-built`, `apply-merged`,
   `payload-written`, `sum-updated`, `cut`, `commit-pages`, `commit-meta`,
   `commit-reread`, `layer-dropped`, `hard-limit-wait`), registered through
   `internal/failpoint` so production builds keep the disabled fast path.
@@ -352,12 +438,31 @@ S4 provides the mechanism; 265 provides the NFS policy. Split:
 | bounded `reap(candidates)`: after a command that unlinked or released, only those objects; at start, the orphan set in pages | S4a |
 | release references without a journal scan | S4a (`releases` map); S4b (`pin` value, P5) |
 | budget: orphans count until reclaimed; a reclaim frees its bytes and its object at once in the totals | S4a (totals), S4b (record) |
-| front-end references: `nfsfront` counts calls in flight per object (taken when a handle is resolved, dropped when the reply is sent) | 265 |
+| front-end references: `nfsfront` counts calls in flight per object (taken when a handle is resolved, dropped when the reply is sent), and holds the service's lookups/handles (`s.lifetimes`, which `reap` skips, `lifetimes.go:62`) by the drop rule below | 265 |
 | a local `ReclamationPolicy` for the disposable local-validation profile: grants retirement when the object has no active pin and no front-end reference; refuses `Busy` otherwise | 265 |
 | triggers: after REMOVE, RMDIR, RENAME over an existing name; when a call drops the last front-end reference of an orphan; once at start | 265 (using S4a's `reap`) |
 | un-skip `TestRemoveReleasesBudget` (F3) | 265 |
 
-Order: 265 can start once S4a is merged; it does not need S4b. Reclaim at
+**When the NFS front end drops its references** (observer's decision; NFS
+has no close). The front end releases its service lookups and handles of
+an object:
+
+- **at once** when the object is unlinked (`Nlink == 0`) and no request on
+  it is in flight: the drop runs when the last in-flight call on it sends
+  its reply, or right after the REMOVE/RMDIR/RENAME that unlinked it if
+  none is in flight. Then the object is reaped;
+- otherwise after **no handle use for a set time: default 300 s**
+  (`IdleRelease`, a setting, at least 1 s). Five minutes is above the
+  Linux client's default maximum attribute-cache time (60 s), so a client
+  that is still using a file keeps touching it within the window. A drop
+  costs nothing but a new pin on the next use;
+- when the front end's reference table is full (`Limits.Lookups`,
+  `Limits.Handles`), the least recently used unpinned reference first,
+  never one with a call in flight.
+
+Without this rule "at release" never fires on NFS and orphans wait for
+the next restart. Order: 265 can start once S4a is merged; it does not
+need S4b. Reclaim at
 S4 unlinks the payload in `Apply` as today (the store is rebuilt at start,
 so I5's deferred delete is not needed until S5). Leftovers after a crash
 are orphans in the replayed catalog; the start sweep reaps them before the
@@ -374,8 +479,12 @@ S3 built `Store.RunPass`/`VerifyPass`/`PassStatus`; nothing starts it. A6:
 - `Status` gains the pass fields (passes completed, last end, longest
   unverified group age, overdue alert). No metric golden changes in S4a
   (P9: metrics wait for the metrics exporter task).
-- Always on, no switch (P10): it only reads, skips open groups, and blocks
-  only after a second read confirms. A switch would mean it never runs.
+- **Always on, no off switch at S4** (observer's decision, P10); its rate
+  (pass period, pacing, pause under load) stays a setting. It only reads,
+  skips open groups, and blocks only after a second read confirms. Every
+  start still rebuilds the store from the journal, so even a false
+  mismatch cannot lock a volume for good: the restart rebuilds and serves.
+  Decided again at S5, when the store is reused across restarts.
 - **Test through the real daemon:** `TestDaemonRunsBackgroundPass` in
   `internal/daemoncli` opens the service through `openLocal`
   (`lifecycle.go:37`, the daemon's own path) with a short pass period,
@@ -396,6 +505,7 @@ i55 tests (`internal/fsservice/write_scaling_test.go`, marks at `:216`):
 | files | mark (Export fsyncs and visits per object) | **on** (no Export, no catalog copy; S2 removed the plan visit) | on, and RAM no longer grows with files |
 | stored data | mark (Export hashes; S3 removed the hashing) | **on** | on |
 | reads (new, A1) | - | **on** | on |
+| rmdir, rename, reclaim (new, A1) | - | known failure (scans of all names and pins remain) | **on** (seeks, B4) |
 
 Expected per unit after S4a: 1 journal fsync (plus 2 per create for the
 identity file and directory, kept until S5, P11), no payload or image
@@ -419,14 +529,16 @@ Known failures un-skipped:
 |---|---|---|
 | P1 | S2 and S3 are on separate branches and overlap in `storage`. | S4 starts only after both are on `main`; A0 merges S2 if needed, never rebases either. |
 | P2 | Two suspends without a commit write the same image name. | Same bytes: reuse; different bytes: refuse `Stale`. Each suspend still costs an image; the progress root can still fill after many suspends: that refuses a **suspend**, never an open (frozen 9p path, removed by `d55`). |
-| P3 | `Apply` refusing at `Limits.Operations` also refuses at replay. | No budget is checked in `Apply` or replay; all count limits are admission-only, with the growing/freeing split. Structural decode bounds stay. |
+| P3 | A count rule in `Apply` or `validateCatalog` also refuses at replay, `Open(image)`, `Restore` and `EncodeImage` (review m55-1 B1: Pins, Objects, Entries, Operations). | Observer's decision: no count limit on any apply, replay, load or encode path; all count limits are admission-only, with the growing/freeing split; `Pins` counts active pins only, released pins are reported, a known growth until S6. Structural decode bounds stay. |
 | P4 | Leftover orphans at start need a scan of all objects. | Derived bucket `orph`, in the derived set digest, cross-checked by the pass against `obj` (`Nlink == 0`, not in `ret`). |
 | P5 | Release references come from a journal scan. | Release frame reference in the `pin` value (S4b); in RAM at S4a. |
 | P6 | Index layout changes after S3 shipped HFSIDX 1.0. | HFSIDX 2.0; 1.x removed unread at start (still a derived cache). Store marker unchanged. |
 | P7 | Committer falls behind at S4b. | Hard-limit wait only (twice the trigger); no gradual delay before S5. |
 | P8 | Reaping at start races a front end that has not connected yet. | Start sweep runs before `Serving`, when no front-end reference can exist; later orphans are reaped by triggers only. |
 | P9 | Pass metrics would change metric goldens. | Status fields only in S4; metrics later. |
-| P10 | Pass on by default contradicts "new wiring off by default". | It is a check, not wiring of a new path; always on. Revisit if it blocks a lab volume without a real fault. |
+| P10 | Pass on by default contradicts "new wiring off by default". | Observer's decision: always on, no off switch at S4, rate a setting; a false mismatch cannot outlive a restart because every start rebuilds. Decided again at S5. |
+| P13 | A refused apply must leave no trace (review m55-1 B2). | Observer's decision: per-command overlay validated against the unchanged catalog, merged once on success; no undo list. S4b's layer delta has the same shape. |
+| P14 | NFS has no close, so front-end references must end by rule (265). | At once for an unlinked object with no request in flight; otherwise after 300 s without handle use (setting); LRU when the table is full. |
 | P11 | Create still fsyncs identity file and directory. | Kept in S4 (constant per create, not per write); moved to the flusher (F2) in S5. |
 | P12 | Removing the per-commit `Export` drops its per-commit look at identity files under the data root. | Accepted: nothing reads them before a restart, and a restart rebuilds. Outside changes to payload are found by verify-on-read (S3) and the pass. Recorded as a weaker point in `Durability.md` (A7). |
 
@@ -435,8 +547,15 @@ Further risks, no decision needed now:
 - **Local validation misses a rule** that `validateCatalog` enforced
   globally. Mitigation: `TestApplyLocalMatchesFull` runs random sequences
   (including the 6.1 duplicates) through both, demanding the same accept or
-  refuse and the same catalog; `VerifyIndex` at open and the pass keep the
-  full check.
+  refuse and the same catalog. It also feeds **invalid effects, one per
+  refusal branch** of `installCatalog`, `validatePrimitive` and the
+  per-object and per-name rules (stale revision, wrong kind, non-empty
+  rmdir, Setattr changing Nlink/References/Parent, a Reclaim with a stray
+  object change, a conflicting duplicate, and so on; a table test fails if
+  a branch has no case), and after each refusal compares the **whole**
+  catalog and every derived structure (totals, name order, op IDs, orphan
+  set and bytes, group digests) with the state before. `VerifyIndex` at
+  open and the pass keep the full check.
 - **Old workspaces accumulate**: every restart replays into a new
   workspace directory and the old one is kept (`nfsdev/volume.go:231`).
   Unchanged by S4 (one per restart, not per write); S5 reuse ends it.
