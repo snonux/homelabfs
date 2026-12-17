@@ -112,6 +112,13 @@ Red first: the new tests failed to build (`undefined: Stats`,
   which fails on main `2a5d6b6` itself, as root and as uid 65534; simtest
   and the 9p packages without `-race` pass; the NFS tests pass as uid 65534;
   `go vet` is clean; lint shows only the 7 errcheck hits above.
+- Review round 2 (main `e8786fc` merged): `TestNFSKeysAbsentChangeNothing`
+  took one open-file snapshot, which raced with main's background prefix
+  check (15 of 100 `-race` runs failed); every snapshot now waits until the
+  list is stable for 300 ms. `-race -count=100`: the test alone 100 of 100,
+  all 13 NFS tests together 100 of 100. Mutants killed: the serve path
+  leaks an open file; `startAdmin` leaks one; the unreserved-port switch
+  defaults to on (now read at package init, so test order does not matter).
 - Final runs (2026-12-17, `vm`): `-race` over every package outside the
   9p path (86 packages); the 9p packages (`controlledruntime`,
   `controlledvalidation`, `guestbridge`, `runtimeprep`, `viewcontrol`) once
