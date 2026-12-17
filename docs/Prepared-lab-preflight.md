@@ -1,5 +1,11 @@
 # Prepared lab admission driver
 
+> **What:** The read-only prepared-lab admission step of the lab runner.
+> **When:** Before changing lab admission or debugging a refused preflight.
+> **Sections:** Invocation and pins; Reviewed policy; Positive evidence for
+> stopped guests; Admission and failure behavior; Offline verification. This
+> summary is not normative; the text below decides.
+
 `tools/lab/prepared-lab-preflight.py` implements the first, read-only
 `prepared-lab-preflight-v1` step of the existing [lab runner](Lab-runner.md).
 It consumes the runner's canonical `Plan` snapshot and environment. The runner

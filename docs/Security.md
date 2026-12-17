@@ -1,5 +1,13 @@
 # HomelabFS security and encryption
 
+> **What:** The security design: trust boundaries, WireGuard, authorization,
+> etcd, guest isolation, encryption and the SEC tests. **When:** Before
+> changing a trust boundary, credential or security test. **Sections:** Trust
+> boundaries; Replication over WireGuard; Membership and volume authorization;
+> Administration and etcd; Filesystem and guest isolation; Encryption at rest
+> and recovery keys; Security integration tests. This summary is not
+> normative; the text below decides.
+
 [Architecture overview](Architecture.md)
 
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS

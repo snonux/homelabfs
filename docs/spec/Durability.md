@@ -1,5 +1,13 @@
 # Durability and read freshness
 
+> **What:** The durability and read-freshness contract (safety spec):
+> acknowledgement boundary, completion, mmap and reads. **When:** Before any
+> change that affects when a write is acknowledged or what a read may return.
+> **Sections:** Confirmed decisions; Positions and acknowledgement boundary;
+> Successful operation completion; mmap and guest buffering; Read freshness
+> and authority; Performance consequence and validation. This summary is not
+> normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.

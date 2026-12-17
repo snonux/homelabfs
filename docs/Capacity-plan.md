@@ -1,5 +1,13 @@
 # Bounded canary capacity plan
 
+> **What:** The bounded storage, RAM, CPU and network budget for canaries on
+> f3s hosts. **When:** Before admitting a canary or lab workload that uses
+> host resources. **Sections:** Status and scope; Evidence and separate
+> placements; Selected synthetic workload; Per-replica storage envelope; Host
+> and pool arithmetic; RAM, ARC and existing guests; CPU, storage I/O and
+> network ceilings; Admission record and cleanup. This summary is not
+> normative; the text below decides.
+
 [Deployment readiness](Deployment-readiness.md#capacity-and-resource-admission) ·
 [Synthetic patterns](Canary-patterns.md) · [Journal lifecycle](Journal-storage.md) ·
 [Performance](Performance.md) · [Lab replication](Lab-replication.md)

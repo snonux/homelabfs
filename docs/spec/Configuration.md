@@ -1,5 +1,11 @@
 # Local daemon configuration and lifecycle
 
+> **What:** The daemon's configuration version 1, its lifecycle commands and
+> persistent layout. **When:** Before changing the daemon config or its CLI.
+> **Sections:** Configuration version 1; Commands; Persistent layout and
+> restart; Evidence and open gates; Retained bridge component boundary (sz3).
+> This summary is not normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.

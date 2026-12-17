@@ -27,4 +27,5 @@ jobs:
           python3 tools/docs/check_readme_size.py
           python3 tools/docs/check_doc_size.py
           python3 tools/docs/doc_index.py check
+          python3 tools/docs/check_links.py --live
           (cd tools/docs && python3 -m unittest)

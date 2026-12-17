@@ -1,0 +1,367 @@
+# Disposable canary backup and restore policy, part 3 of 3: Stale clients, restore routes, SN09 and SN10
+
+> **What:** part 3 of 3 of
+> [Disposable canary backup and restore policy](../Backup-policy.md), lines
+> 735-1088 of the old single file, moved unchanged except rebased links (task
+> v55). **When:** for stale clients after a coordination restore, restore
+> routes, rollback through RESTORE_BASELINE and the SN09/SN10 decisions.
+> **Sections:** Stale clients after an older coordination restore; Restore
+> routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions;
+> SN10 implementation decisions. This summary is not normative; the text below
+> decides.
+
+<!-- moved text below, unchanged except rebased links (task v55) -->
+### Stale clients after an older coordination restore
+
+This defines "invalidate stale clients" for
+[S02](../../Integration-tests.md#integration-test-matrix). A test-etcd snapshot
+restore that predates the storage epochs never reopens old authority. The
+first two mechanisms exist; the third is new in this spec.
+
+1. **Promise and counter floor, and retirement at kind 19.** At startup
+   each node takes the maximum of its control-root floor, the promises in
+   its own streams and the etcd grant
+   ([P3](../Takeover.md#where-a-participant-persists-its-promise-p1)). A
+   restored etcd that reissues an older epoch's grant is below that floor,
+   so every grant, acceptance, choice and receipt under it is refused.
+
+   The floor alone closes only authorities **below** it: an epoch equal to
+   the floor is the normal case of the authority the floor's transition
+   installs. The restored registry keeps allocating, its first reissue
+   already equals the post-rollback floor, and later ones are above it. So
+   every node that installs a kind 19 also **retires the volumes of every
+   predecessor authority that record names**
+   ([P1d](../Takeover.md#where-a-participant-persists-its-promise-p1)): before
+   the new authority counts as installed, it writes and syncs a retirement
+   entry for each of those volumes in its control root. From then on it
+   refuses every grant, acceptance, choice, receipt and promise under any
+   authority of the predecessor generation that contains such a volume,
+   whatever its epoch, across restarts (`promise.Store.Retire`; `Closed`
+   and `Promise` answer `ErrRetired`). Reissues below, at and above the
+   floor are therefore all refused. SN11 checks this in
+   `TestS02ReissueAtOrAboveFloorRefused`, with
+   `TestS02MutantWithoutRetirementRefuted` as the negative.
+
+   Scope. A kind 19 is per closure, and one node generation is shared by
+   every closure on the node. The retirement is per volume, so a closure
+   that no loss record superseded keeps its authorities and promises on the
+   same node and generation: it re-arms after a restart and takes a
+   takeover promise as before (`TestRetireLeavesOtherClosures`).
+
+   *Decided 2026-12-13 under the owner's delegation (task v15, scope
+   revised in review round 1); the owner may override.* Rejected:
+   - binding acceptance at an epoch equal to the floor to the exact
+     authority hash. It closes only the point at the floor, while the
+     restored registry's next reissue is above the floor and would again
+     install and take promises; and a node that holds only a counter floor
+     (C, D and E in S02) has no authority hash to bind to;
+   - retiring the node's whole generation. It also refuses every other
+     closure of that generation on the node, which no kind 19 superseded;
+   - retiring by closure identity. A restored registry could reissue the
+     same volumes under another closure; the volume is what the store
+     already keys floors by.
+
+   Limits. Retirement binds a node from the moment it installs the kind 19;
+   a node that never learns of the kind 19 is covered by the floor only as
+   far as the floor reaches, and by the exclusion that `L4` requires of
+   every former launch. A control root restored to a state before the
+   retirement loses the entry together with the floor; the node retires
+   again when it installs or finds that kind 19 again, and until then only
+   P3's startup floor protects it. The node wiring that calls `Retire` at
+   install and at startup, and where a node that is neither A nor B retains
+   the kind 19 for that, is W2.
+2. **Registry rollback blocks a new generation.** A new recovery generation
+   needs the RC17 machine, through accept-loss or the
+   [rollback route](#restore-routes). Its `L2` refuses with `registry-rollback`
+   unless the newly allocated serial is above `observed_max_serial`
+   ([uniqueness](../Takeover.md#normal3-loss-record)). A restored registry that
+   reissues an old serial is detected; it is never trusted.
+3. **Client invalidation by authority (new).** A client's session, view and
+   request namespace are bound to the installed authority hash and recovery
+   generation. A request under a superseded authority or generation is
+   refused by `authz` before path resolution. The client must remount and
+   open a new session under the new authority. Old handles are not carried
+   across. No merged spec binds client sessions this way yet; the nearest
+   merged refusal is `authz` refusing a superseded incarnation
+   (step `C2` in
+   [partner-trigger step scoping](../Takeover.md#partner-trigger-step-scoping-rc02b)). The serving-path wiring (W2) implements it; SN11 checks it with
+   harness glue.
+
+### Restore routes
+
+- **Stale single replica.** Restored bytes are only a baseline candidate.
+  The replica stays recovery-only and catches up under the current authority
+  through the rejoin route (RC15, `internal/recovery/rejoin`). The current
+  authority, generation and pins do not change.
+- **Intentional whole-closure rollback** runs through a `RESTORE_BASELINE`
+  offer into the RC17 steps `L1`–`L7`, as described in
+  [rollback through RESTORE_BASELINE](#rollback-through-restore_baseline).
+  It writes kind 19 and a new generation. This is the "future explicit
+  recovery protocol" for generation changes that
+  [Checkpoints](../Checkpoints.md#authority-and-publication) leaves open.
+- **Restore before serve** (SN10). Restore only into new private resources
+  with publication disabled. The validator checks the seal and the set
+  digest; every storage entry against the received dataset and snapshot
+  GUIDs; the closure checkpoint (`checkpoint/closure.Verify`) and its
+  frames; the origin streams through the cut; and the coordination export
+  digest. Only then does it classify the result as one of the two routes
+  above. It refuses a missing component, a GUID mismatch, a foreign run or
+  cluster, and any target that is a live dataset of an admitted replica.
+  Rolling back one live sibling beneath a running daemon is never a restore.
+
+### Rollback through RESTORE_BASELINE
+
+The RC17 machine cannot run a rollback unchanged. `loss.Preview`
+(`internal/recovery/loss/plan.go`) refuses unless the evidence report is
+`BLOCKED` and offers `ACCEPT_LOSS`, and the plan's cut serials must equal that
+offer's. A healthy closure that is rolled back on purpose is not `BLOCKED`,
+and its selected cut is the full history, not an older set's checkpoint.
+
+Options considered:
+
+1. **A `RESTORE_BASELINE` offer feeding the RC17 steps (chosen).** The
+   evidence report already names `RESTORE_BASELINE` for `or3`. A rollback
+   preview builds a plan from that offer, and `L1`–`L7` run as they do for
+   accept-loss. This reuses the reservation, generation, namespace,
+   exclusion, preservation and kind 19 logic, which are the safety-critical
+   parts, and adds one entry point.
+2. **A separate rollback machine and record.** This duplicates `L2`–`L7`
+   and adds a second way to start a new generation that would need its own
+   model and sim coverage. Rejected.
+3. **Leave rollback as an owner decision, unavailable.** Safe, but it leaves
+   S01's second half and the
+   [Integration-tests](../../Integration-tests.md#integration-test-matrix) S01
+   row with no defined route. This is the fallback if the owner rejects
+   option 1.
+
+*Decided 2026-12-13 under the owner's delegation; the owner may override.*
+Option 1 works like this:
+
+1. **Stop and exclude first.** The operator stops the closure and every
+   former launch gets a positive exclusion route that the evidence report
+   accepts (`guard-recorded-stop`, `native-vm-stop-v1` or
+   `lifetime-exclusion`). No serving launch remains, so `L4` has its
+   exclusions; a missing route keeps the rollback unavailable.
+2. **Offer.** The report offers `RESTORE_BASELINE` only when (a) the closure has no serving launch and every former
+   launch has a positive route, and (b) the restore validator (SN10) accepted
+   that set into gated resources. Before SN10, `evidence.go` listed a
+   `RESTORE_BASELINE` for every baseline input, without either condition;
+   SN10 added both. The report does not have to be `BLOCKED`. The choice
+   carries `artifact` (the recovery-set digest), `checkpoint` (the set's
+   closure checkpoint digest) and `excluded_slots`: the exact count of grant
+   slots above the set's floors in the surveyed streams. The count is exact
+   because the closure is stopped and every stream is surveyed.
+3. **Plan.** `hfsctl recovery preview rollback --closure UUID --evidence FILE
+   --set DIGEST --out PLAN` (admin operation `rollback-preview`, Read level)
+   writes a `homelabfs.loss-plan/1` plan whose cuts are the set's cuts, whose
+   baselines are the set's checkpoint digest, whose excluded suffixes are
+   every stream above the set's floors, and whose preserved copies are the
+   current live trees. The plan's other fields are the same as for
+   accept-loss.
+4. **Approve.** `hfsctl recovery approve --action restore-baseline --plan
+   PLAN --confirm TEXT --out APPROVAL` sends `loss-approve` with a new
+   request field `action` (`accept-loss` when absent). For
+   `restore-baseline`, `loss-approve` requires the current report (the one
+   the plan binds) to carry a `RESTORE_BASELINE` choice whose `checkpoint`
+   equals the plan's only baseline, and copies that choice's
+   `excluded_slots` into `acknowledged.excluded_slots`. `--confirm` must be
+   `restore-baseline <closure-uuid> <first 16 hex of plan_sha256>`. The token
+   has `action` `"restore-baseline"`.
+5. **Run.** `accept-loss`, `loss-status` and `loss-resume` then run
+   `L1`–`L7` unchanged, accepting either `action`.
+
+**Source of `excluded_slots`** (decided 2026-12-13 under the owner's
+delegation; the owner may override). Options: (i) the exact count in the
+`RESTORE_BASELINE` choice, computed by the evidence builder (chosen: the
+approver acknowledges what is really lost, as with `ACCEPT_LOSS`, whose
+count is also copied from the offer per
+[Takeover](../Takeover.md#rc17-implementation-decisions)); (ii) 0 with
+`unknown_outcomes: true` (rejected: it acknowledges no loss while known
+writes are dropped); (iii) counted by `loss-approve` from the plan's
+suffixes (rejected: `loss-approve` holds only the report and the plan, not
+the frames).
+
+**RC17 changes, all for SN10** (implemented by SN10; the "Where" column
+gives the pre-SN10 locations):
+
+| Where (today) | Change |
+| --- | --- |
+| `loss.Preview`, `internal/recovery/loss/plan.go:104-107` (refuses unless `BLOCKED` with an `ACCEPT_LOSS` offer) | A second entry point for `rollback-preview` that takes the `RESTORE_BASELINE` choice instead. |
+| `previewOffer`, `plan.go:144-167` (cuts must equal the `ACCEPT_LOSS` cuts) | For a rollback plan the cuts must equal the set's cuts and the baselines must be exactly the choice's `checkpoint`. |
+| `Command.approve`, `internal/recovery/loss/command.go:139-166` (refuses without an `ACCEPT_LOSS` offer; takes `excluded_slots` from it) | Branch on the request's `action`: for `restore-baseline`, use the matching `RESTORE_BASELINE` choice and its `excluded_slots`. |
+| `Approve`, `internal/recovery/loss/approval.go:26-47` (writes `Action: OpAcceptLoss` at `:36`; checks the confirm text with `CheckLossConfirm`) | Take the action as a parameter and write it into the token. |
+| `LossConfirmText` and `CheckLossConfirm`, `internal/admin/loss_codec.go:69-84` (prefix `accept-loss`) | Take the action, so the prefix is `accept-loss` or `restore-baseline`. |
+| `validateApproval`, `loss_codec.go:395-397` (refuses any action but `accept-loss`) | Accept `restore-baseline` as well. |
+| `EvidenceChoice`, `internal/admin/evidence_codec.go:210-218` and its one-field shape check at `:580` (a `RESTORE_BASELINE` has only `artifact`) | Add `checkpoint` and `excluded_slots` to the `RESTORE_BASELINE` shape. |
+| `evidence.go:288-290` (one `RESTORE_BASELINE` per baseline input) | Offer it only under the two conditions of step 2, with the count. |
+
+`L1`–`L7`, `verifyApproval` and kind 19 do not change.
+If `L2` holds with `registry-rollback`, the closure reports `BLOCKED` with
+that reason, as for accept-loss; it was already stopped in step 1, so
+nothing serves while it waits. Kind 19's `UnknownOutcomes` stays 1:
+outcomes of the excluded suffix are not guaranteed to clients. The admin
+operation name `rollback-preview` is reserved, not admitted, with the other
+recovery names.
+
+### SN09 implementation decisions
+
+Status: implemented as Go and simulator code only, task SN09 (task 215),
+2026-12-13, pre-zq3. Nothing is wired into the admin server, the serving path
+or the lab. Each item is *decided 2026-12-13 under the owner's delegation;
+the owner may override*.
+
+- **Code.** `internal/snapshot` holds the kind 24–26 payload codecs (golden
+  vectors in `testdata/`), the [pin rule](02-restore-plan-and-barrier.md#pins-of-a-set) (`snapshot.Pins`)
+  and the canonical JSON codecs of the recovery-set manifest, its seal and the
+  external inventory. `internal/snapshot/barrier` is the B0–B5 machine.
+  `internal/admin/snapshot_codec.go` holds the operation names and levels and
+  the request, allowlist, hold-ack and status documents.
+- **Union registration deferred.** The payload bodies use the HFSNREC field
+  encoding and embed `NormalCut` bytes exactly as `internal/journal/record`
+  does, but kinds 24–26 are not yet in the union: `record.DecodeNormal` and
+  `NormalRef` (`enum=1:33`) still refuse them, and no minor is taken. Until
+  the wiring task registers them, `barrier.Log`, an append-only synced file
+  with CRC-32C framing, stands in for A's stream; a record's `NormalRef` names
+  its log position, its creator and the SHA-256 of its frame.
+- **Field presence of kind 24.** `Checkpoint`, `Cuts` and `Floors` are
+  present exactly on `CUT`, `Acks` exactly on `RELEASED`, and a non-zero
+  `Reason` exactly on `ABORTED`. Each deadline is 1 to its cap. The request
+  also checks the 180 s whole-pause cap (`deadline-cap`), but with today's
+  caps (30 000 + 30 000 + 120 000 = 180 000 ms) that check cannot fire; it
+  only guards a later change of the per-phase caps.
+- **Deadline encoding.** The request carries `gate_ms`, `cut_ms` and
+  `hold_ms` as JSON numbers, not decimal strings: they are u32, and the
+  "u64 as decimal strings" rule covers only u64 fields.
+- **SNAPSHOT floor.** The floor of a stream is its `SourceCut.Anchor` in the
+  captured checkpoint (the first sequence the checkpoint chain archives), so
+  every frame the checkpoint references stays pinned.
+- **Deadlines.** `gate_ms` runs from the durable `REQUESTED`; `cut_ms` covers
+  the capture, the `CUT` write and the pin install; `hold_ms` runs from
+  entering `B4`. A phase expires only when strictly more than its bound has
+  passed. A gate, capture or pinner error leaves the step to be retried, and
+  the deadline then aborts. A capture under another authority is never
+  recorded.
+- **Reopen after the end.** `RELEASED` and every `ABORTED` reopen admission
+  after the terminal record is durable. If `Gate.Open` fails, the reopen
+  stays pending (`ReopenPending`) and the next `Request`, `Advance`,
+  `HoldAck` or `Abort` retries it first; a new request is refused with
+  `barrier-busy` while it stays pending. The operation that wrote the
+  terminal record does not report the `Open` failure, because the barrier
+  itself has ended.
+- **Status after CUT.** Once `CUT` is durable, status reports `PINNED`/`B3`
+  and `pinned: true` even before the `Pinner` accepted the pins: under the
+  [pin rule](02-restore-plan-and-barrier.md#pins-of-a-set) the `CUT` record is the pins' source, and every
+  abort and every restart reinstalls them. `pinned` reports the rule, not the
+  pin table.
+- **Release order.** Replay refuses a kind 26 after a `DISCARD` or `RETIRE`
+  of the same set and a second `REPLACE`; the future `backup-release`
+  operation must refuse both before writing.
+- **Refusals added.** `allowlist-refused` (closure, cluster, plan, allowlist
+  digest, schema, or coverage of the installed authority's recovery unit:
+  one `data` and one `journal` entry, or one `volume-parent`, per replica of
+  each volume and one `control` entry per admitted node); `unknown-set`;
+  `no-barrier` (advance with no running barrier); `malformed-document` (a
+  request or hold-ack that does not decode canonically). A malformed
+  hold-ack is refused without changing the barrier, because it cannot be
+  attributed to an entry; every decoded ack that fails a field check
+  aborts with `ack-refused`. `holder` must equal the tool identity the plan
+  names, supplied to the machine by its wiring.
+- **Allowlist names.** Besides the typed-tree rule, a dataset with any path
+  component named `sink` is refused. This is stricter than "below the f2
+  received sink" (`zdata/sink/...`) and also refuses a run dataset that
+  happens to be called `sink`.
+- **Manifest encoding.** `barrier` is the lowercase hex of the `RELEASED`
+  record's encoded `NormalRef`, and `cuts` the sorted lowercase hex of each
+  encoded `NormalCut`, so equality with the records is a byte comparison.
+  The completeness sections travel as a `sections` object with exactly the
+  keys `cluster`, `control`, `history`, `keys`, `oracle`, `provenance` and
+  `transactions`, each a JSON object whose inner schema belongs to the
+  manifest adapter. The seal `signer` is the lowercase hex SHA-256 of the raw
+  Ed25519 public key. Inventory `time` is canonical RFC 3339 UTC.
+- **Not implemented here.** The `I6`-equivalent closure gate (the machine
+  takes a `Gate` interface); the scan of earlier sequencer streams by a
+  successor A (one log per closure); the `backup-release` operation and its
+  REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
+  server dispatch; the S01 and S02 sims (SN10, SN11).
+
+### SN10 implementation decisions
+
+Status: implemented as Go and simulator code only, task SN10 (task 315),
+2026-12-13, pre-zq3. Nothing is wired into the admin server, the serving path
+or the lab, and no restore runs on a real pool. Each item is *decided
+2026-12-13 under the owner's delegation; the owner may override*.
+
+- **Code.** `internal/snapshot/restore` is the restore-before-serve
+  validator (`restore.Validate`). The RC17 change list above is implemented in
+  `internal/admin` (`ActionRestoreBaseline`, the `action` request field,
+  `LossActionConfirmText` and `CheckLossActionConfirm`, approvals with either
+  action, and the `checkpoint` and `excluded_slots` fields of a
+  `RESTORE_BASELINE` choice), `internal/recovery/evidence` (`Baseline`, offered
+  only under both conditions of step 2) and `internal/recovery/loss`
+  (`PreviewRollback`, `ApproveAction`, and `loss-approve` branching on the
+  action). The accept-loss entry points keep their names and behaviour.
+  `internal/snapshot.ManifestBarrier` and `ManifestCuts` export the manifest's
+  byte bindings to the kind 24 records.
+- **Order of checks.** Seal and set digest; manifest decode; allowlist digest,
+  plan, run, cluster and closure; the manifest against the `CUT` and
+  `RELEASED` records; one storage entry per allowlist entry and one hold-ack
+  per entry (`entry_sha256`, GUIDs, snapshot name, the `CUT` ref); the
+  inventory (every storage component and the coordination export
+  `RECEIVED_VERIFIED`); the restored components; the route; the closure
+  checkpoint (`closure.VerifyObject` against the `CUT` digest and authority),
+  the source streams and `closure.VerifyFrames`; the coordination export. The
+  first failure refuses with a named reason (`restore.Reason`), and the
+  validator writes nothing.
+- **Restored components.** Each names its allowlist node and dataset, the new
+  target, the received dataset and snapshot GUIDs and whether publication is
+  enabled. A target that is, lies inside or contains a live directory of any
+  admitted node is refused (`live-target`); two components may not share a
+  target. Publication must be disabled.
+- **Streams.** The validator reads the restored journals with
+  `segment.ReadOriginLocal`, the read-only verifier behind
+  `segment.InspectOriginSource`, because it also needs the frames for
+  `VerifyFrames`. A journal that holds a stream must verify it; at least one
+  restored journal must hold each source stream from its anchor through its
+  cut (`stream`). A source cut at 0 needs nothing.
+- **Routes.** A restored node must have every component the allowlist lists
+  for it (`missing`). Every node, while no node's daemon runs, is the rollback
+  route; one node whose daemon is stopped is the rejoin route; a restored node
+  whose daemon runs is `live-sibling`; a whole-closure restore while any node
+  runs is `serving`; anything else is `partial`. The rejoin route covers any
+  single node, not only a replica of R. The caller gives exactly one daemon
+  state per allowlist node: a node without one, a repeated one or one for a
+  node outside the allowlist is refused (`node-state`), because reading an
+  unknown state as stopped would let a live sibling be rolled back beneath
+  its daemon.
+- **`excluded_slots` and suffixes.** `SNAPSHOT` floors are anchors (SN09), so
+  "above the set's floors" is read as "after the set's source cut": the count
+  is the grant slots after each stream's `Through` in the checkpoint, and the
+  plan's suffixes are every surveyed stream with frames after its `Through`.
+- **Report bytes.** The two new `RESTORE_BASELINE` keys `checkpoint` and
+  `excluded_slots` are present (as `null`) in every choice of every
+  `homelabfs.recovery-evidence/1` report, without a schema bump: SN08 asked
+  for the fields inside schema 1, and no report is stored yet. The canonical
+  bytes and digest of a pre-SN10 report therefore no longer round-trip.
+- **Rollback plan inputs.** `loss.PreviewRollback` binds the baseline to the
+  offer's checkpoint and the artifact to the offer, but the offer carries no
+  cuts or suffixes: it checks only that the plan names at least one cut and
+  trusts its caller that the cuts equal the set's `CUT` cuts and the
+  suffixes match `excluded_slots`, as the validator result supplies them.
+  `loss-approve` acknowledges the `excluded_slots` of the offer whose
+  checkpoint is the plan's only baseline.
+- **Storage and acks.** The manifest codec already refuses a repeated storage
+  entry, so the validator's per-key map cannot collapse one. The validator
+  matches each hold-ack's content to its storage entry and counts the
+  `RELEASED` record's ack refs; it does not recompute those refs, which
+  would need the ack frames, not just their decoded records.
+- **Report state.** A rollback report need not be `BLOCKED`. A stopped
+  closure with no other cause reports `RECOVERING`; the evidence builder still
+  needs one wait reason, and the S01 sim uses `uncertain-result`.
+- **Gaps.** The evidence builder takes `Validated` from its caller: nothing
+  yet carries a validator result into the RC16 survey (W2). The validator
+  trusts that the node states and live directories it is given are true. Catch-up after the
+  rejoin route is not a new mechanism: `rejoin.Begin` refuses a node the
+  current authority still names, so a restored replica catches up through the
+  ordinary R15 receiver and R16 sender (in S01, a direct append of the
+  current frames, see below). The `backup-release` operation and its REPLACE
+  checks are still not implemented.

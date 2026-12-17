@@ -1,5 +1,11 @@
 # Private offline etcd and native R/F definitions
 
+> **What:** The private offline etcd preparation and the native R01-R10 and
+> F01-F05 scenario definitions. **When:** Before preparing etcd for the lab or
+> a native R/F scenario. **Sections:** Plan and offline preparation; Concrete
+> helpers and ownership; Resource and evidence limits; R/F definitions and
+> acceptance boundary. This summary is not normative; the text below decides.
+
 Task `ir3` adds controller plan/PKI/request preparation, guest-local offline
 staging and owned-process helpers, mTLS/RBAC bootstrap, and declarative R01–R10
 and F01–F05 definitions. No SSH, guest installation, etcd service, VM action,

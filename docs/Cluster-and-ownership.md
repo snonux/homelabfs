@@ -1,5 +1,13 @@
 # HomelabFS cluster and ownership
 
+> **What:** The design of cluster size, replica placement, preferred ownership
+> and coordination. **When:** For the big picture of who owns a volume and
+> where replicas live; the specs hold the rules. **Sections:** Cluster size
+> and replica placement; Proposed node layout; Independent workload placement;
+> Periodic ownership reconsolidation; Coordination without per-operation etcd
+> access; Transport and authorization; FreeBSD and etcd; Canary placement
+> prerequisite. This summary is not normative; the text below decides.
+
 [Architecture overview](Architecture.md)
 
 Cluster membership, per-volume placement, and coordination authority.
