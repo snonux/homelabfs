@@ -1772,6 +1772,25 @@ behaviour, and the single-node path zq3 tests is not changed:
   serve path an installed authority is never replaced.
 - **Formation transport** and recovery of a half-formed group (above).
 
+Race record (task 445 rule): commit
+`528d67517dc7af986ddca025bfabdd9753762dab` (the last code commit; later
+commits change only Markdown and Go comments),
+`GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1 -p 2 -timeout 55m` over
+29 packages (`internal/admin`, `internal/normalnode` and every package that
+imports either, including through tests:
+`cmd/{hfs-controlled-runtime,hfs-lab,hfs-retained9p-operator,hfs-runtime-prep,hfs-smoke-driver,homelabfs}`,
+`internal/admin/emergencyadmin`, `checkpoint/closure`, `controlledruntime`,
+`daemoncli`, `emergency/{activation,admit,exit,gate,local,registry}`,
+`journal/emergency`, `labrunner`, `metrics`,
+`recovery/{evidence,fullrestart,loss}`, `replication/simtest`,
+`retained9plab`, `runtimeprep`, `snapshot/{barrier,restore}`),
+2026-12-17 08:50:56-09:23:34Z, wall 32 min 38 s, cloud container `vm`
+(4 CPUs): **all pass** (`replication/simtest` 1778 s, `controlledruntime`
+1027 s, `normalnode` 24.4 s, `daemoncli` 11.6 s, `admin` 3.2 s). Lint:
+staticcheck 2026.1 on `normalnode`, `admin` and `recovery/transition`
+clean; golangci-lint not run (the installed binary is built with go1.25 and
+refuses this go1.26 module).
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
