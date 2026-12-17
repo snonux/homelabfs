@@ -93,6 +93,9 @@ type rig struct {
 	// operator is the enrollment's operator key, which also signs fenced
 	// session retirements (fenced_retirement.go).
 	operator ed25519.PrivateKey
+	// observeExecute, when set, sees every execute's op, canonical payload
+	// and host time (task b45's T5 speed profile, t5_profile_test.go).
+	observeExecute func(i int, op string, payload []byte, took time.Duration)
 }
 type result struct {
 	// ID is the result's self id, which a RETIRE names as its result hash.
@@ -491,6 +494,9 @@ func (r *rig) execute(i int, op string, payload any) (json.RawMessage, error) {
 	raw, err := canonical(payload)
 	if err != nil {
 		return nil, err
+	}
+	if r.observeExecute != nil {
+		defer func(begin time.Time) { r.observeExecute(i, op, raw, time.Since(begin)) }(time.Now())
 	}
 	protocol := guestbridge.ViewProtocol()
 	command := guestbridge.Command{Cell: r.cells[i], Context: r.scopes[i], Protocol: &protocol, Op: op, Payload: raw}
