@@ -8,8 +8,9 @@
 > **Sections:** Confirmed decisions; Positions and acknowledgement boundary;
 > Successful operation completion; mmap and guest buffering; Read freshness
 > and authority; Journal prefix verification; Known limits of storage step
-> S4a; Performance consequence and validation. This summary is not
-> normative; the text below decides.
+> S4a (a full volume always reopens; reads end with `NO_SPACE` once the
+> journal's service share is used); Performance consequence and
+> validation. This summary is not normative; the text below decides.
 
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
@@ -313,9 +314,13 @@ what it makes weaker:
 - **Journal reserves.** Growing client commands stop at 7/8 of the journal
   frame, byte and operation limits (segments: less max(2, n/8)); freeing
   client commands at 15/16 (segments: less 1); frames the service writes
-  itself (pins, releases, reclaims) at the limit less one segment start.
-  A full volume therefore still serves reads, deletes and a restart
-  (plan decision P16).
+  itself (pins, releases, reclaims) at the limit less one segment start
+  (plan decision P16). A full volume therefore still reopens with the same
+  settings. Deletes continue until the freeing share is used. Reads
+  continue until the service share is used: every serving generation
+  journals a pin and a release for each file it reads, and nothing trims
+  the journal before S6, so after enough reopens a lookup or open gets
+  `NO_SPACE`.
 - **Weaker point: no per-commit look at identity files.** Before S4a each
   commit's `Store.Export` synced and so touched every object's identity and
   payload file under the data root. Nothing reads those files before a
