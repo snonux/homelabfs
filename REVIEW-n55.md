@@ -1,177 +1,141 @@
-# Review round 4 for task n55 (storage core design, aabe9fa)
+# Review round 5 for task n55 (storage core design, revision 4b, 882c34b)
 
-Reviewer host: `vm` (`uname -n`), cloud session. Confirmation round: only the
-five focus points were judged for the verdict; everything else is
-NON-BLOCKING.
+Reviewer host: `vm` (`uname -n`), cloud session. Final confirmation round:
+only the round-4 points (B1, B2, N1-N7; REVIEW-n55.md at 30af47f) were
+judged. A remaining detail with a clear fix is NON-BLOCKING, as the round
+instructions say.
 
 ```text
-Review round 4 for task n55
+Review round 5 for task n55
 Checks run:
-  git fetch origin n55-storage-design main
-  git diff origin/main...origin/n55-storage-design  -> README.md (+14),
-    docs/design/Storage-core.md (new, 1330 lines); docs only, no code,
+  git fetch origin n55-storage-design main n55-review-1
+  git diff origin/main...origin/n55-storage-design -> README.md (+14),
+    docs/design/Storage-core.md (new, 1397 lines); docs only, no code,
     no test removed, no golden or format file touched
+  git diff aabe9fa 882c34b -> Storage-core.md only (+109/-42), the 4b fixes
   build/lint/test/-race, mutants: skipped (no code changed; reviewer card)
   ask info: not available in the cloud (no ask CLI); not a blocker
   crap-check.sh: not available in the cloud; not run (docs only anyway)
-  Code read to check claims: internal/fsservice/service.go:297-310
-    (discover returns NO_SPACE when retained frames > Apply.MaxFrames),
-    :558-569 (defaults 4096 frames, 64 MiB, 16 MiB segments)
+  Code read to check claims:
+    internal/fsservice/service.go:307-309 (discover counts every frame from
+      sequence 1; NO_SPACE when frames > MaxFrames or bytes > MaxBytes;
+      equality still opens)
+    internal/fsservice/service.go:558-562 (defaults 4096 frames, 64 MiB)
+    internal/journal/segment/recovery.go:142-143 (open refuses the
+      (Segments+1)th directory entry), :284-289 (defaults 1024, 1 GiB)
+    internal/journal/segment/writer.go:121,213 (writer refuses a rotation
+      at the segment limit)
 
-BLOCKING:
-  B1 (focus point 4, acceptance 12 / 5.4 "No budget refuses an open"):
-    docs/design/Storage-core.md:607-612 says the retained journal "stays
-    within Limits.Bytes, MaxBytes and MaxFrames, because growth stops Gj
-    below them". No mechanism does that for frames (or for
-    Limits.Segments): Gj is two hard-limit intervals in BYTES (:546-547,
-    "counted ... against Limits.Bytes"), and the only retained-journal
-    hard limit is "Limits.Bytes less Gj" (:515). Open refuses on frames:
-    discover returns NO_SPACE once frames > Apply.MaxFrames
-    (internal/fsservice/service.go:309), and the design keeps MaxFrames as
-    a retained-journal limit (:258, 131,072 frames at S6; scaled to 16,384
-    frames for a 64 MiB budget by :550-555).
-    How to see it: a pin (unresolved PREPARED) blocks trim; a workload of
-    small metadata commands (2 frames each, a few hundred bytes) reaches
-    131,072 frames at roughly 40-60 MiB of journal, far below the 448 MiB
-    byte hard limit. Growing commands are still admitted, the next open
-    exceeds MaxFrames and is refused: exactly what acceptance 12 forbids.
-    Without a pin the retained journal is at most ~5 x 8192 frames, so the
-    gap needs a pin (or S4/S5, where the journal is the whole history and
-    MaxFrames is still the old 4096 default: acceptance 12 is required
-    from S4 on, :1158, and the design does not say how S4 admission stops
-    growth before 4096 frames).
-    Fix: give the retained journal a frame (and segment-count) hard limit
-    as well: growing commands get NO_SPACE at MaxFrames less Gj_frames
-    (two hard-limit intervals, 16,384 frames by default) and at
-    Limits.Segments less a segment reserve; state which limit applies at
-    S4/S5 (whole history); add "frames" and "segments" to the journal
-    budget cases of the acceptance-12 test (:1137).
-
-  B2 (focus point 3, journal numbers): the peak of 136 MiB (5.5,
-    :661-667; repeated at :515, :998, :1074) is derived as "four intervals
-    plus less than one segment", taken "just before T2 while commit K+1
-    runs". But the next cut needs only C1-C7 (:497, :1036 "C8 and C9 are
-    not on the path to the next cut"), and the cut rule (:474-475) allows
-    cut K+2 as soon as layer K+1 is committed and log K+3 exists (C7). So
-    between C7 and C9/T2 of commit K+1 the worker may cut K+2 and run
-    K+3, which may grow to its hard limit (K+2 is not committed, :514)
-    while C8 unlinks del files and C9 trims. The journal then holds
-    K-1, K, K+1, K+2, K+3: five intervals plus a segment, 5 x 32 + 8 =
-    168 MiB at the hard limits (88 MiB keeping up), not 136/72.
-    Separately, :998 and :1074 say "at most 136 MiB" without the
-    lost-redo-commit case that 5.5 itself names (160 MiB plus a segment).
-    Safety is not affected (168 MiB is below the 192 MiB soft limit, and
-    the R5 recovery bound is unaffected because index K+1 is durable in
-    that window), but the stated bound is false and acceptance 5's
-    "Journal on disk: at most 136 MiB" can fail.
-    Fix (either): (a) state the peak as five intervals plus a segment
-    (168 MiB at the hard limits, 88 MiB keeping up; still under 192 MiB)
-    and correct :515, :998, :1074 and the S6 row text, adding the
-    lost-redo case where "at most" is claimed; or (b) make cut K+2 also
-    wait for T2 of commit K+1 (C9 bounded by the segments it unlinks) and
-    keep 136 MiB.
+BLOCKING: none
 
 NON-BLOCKING:
-  N1 (point 1, R5 measures bytes only): R5 (:598) bounds the suffix by
-    journal bytes (160 MiB), but an interval is cut by bytes OR frames
-    OR layer keys OR layer bytes (:476-477). A suffix of more than five
-    intervals of small metadata frames passes R5 (well under 160 MiB)
-    while its merged layer exceeds 80 MiB, and R7 lifts the layer limits
-    because "R5 has bounded the suffix" (:600). Only reachable after two
-    lost commits (out of scope), so not a durability bug, but the "R5
-    refuses it, fail closed, before any redo" claim (:627-628) is false
-    for that shape. Fix: R5 also refuses more than 5 x 8192 frames, and R7
-    refuses (same message) if the merged layer passes 5 x 32,768 keys or
-    80 MiB.
-  N2 (point 4, G vs the redo commit): 5.4 says recovery's writes are
-    "what the data reserve G is sized for" (:610-612). G is two commits
-    of one hard-limit layer each, plus pre-images of two intervals
-    (:540-545); the redo commit is one commit of up to three intervals
-    (stated bound, :622) or five after a lost redo commit, with pre-images
-    of as many. On a data dataset at the growing-command floor, the redo
-    commit can therefore need more than G (worst case one page per key:
-    3 x 128 MiB > 256 MiB). An ordinary kill leaves at most two intervals
-    after the durable index (the cut rule forbids a third), so the
-    acceptance-12 kill case fits; the paper argument should say so, and
-    say that after a lost commit on a full dataset the redo may get
-    NO_SPACE and refuse (fail closed, files preserved). Fix: either size
-    G from the R5 bound or narrow the sentence as above.
-  N3 (point 2, truncate and the sequence lock): W6 (:440) raises the
-    sequence around pwrite only; nothing says a truncate (ftruncate, or
-    the range entry that drops blocks) raises it or removes the dropped
-    blocks from the dirty set. F3 (:468) reads back "each block written
-    up to s": if a later truncate cut such a block, F3 reads zeros or a
-    short block with an even, unchanged sequence and blocks the volume on
-    a false mismatch. Fix: the payload change of a truncate also runs
-    under the odd/even sequence, and F3 skips blocks beyond the current
-    size (or the truncate drops them from the dirty set). Add the case to
-    test 8.6a.
-  N4 (point 2, pass coverage of hot files): the pass skips any object in
-    the open table (:895), and an object stays there until the last layer
-    holding a change of it is committed (:451-453). A file written in
-    every interval (a log) is never verified by the pass at all, also not
-    its old, untouched blocks; F3 checks only new writes. Suggest skipping
-    only the `sum` groups that have dirty-set entries, or recording in
-    the metrics how long an object has been skipped. The 24 h full-pass
-    target of D7 is not met for such a file.
-  N5 (point 2, S3 placement): race test 8.6a puts the pass part in S3,
-    but the open-object table is defined by interval layers and C6
-    (:451-453), which arrive in S4/S5. Say what "open" means in S3 (for
-    example: written since the last index update) so the S3 test is
-    meaningful.
-  N6 (point 5, small volumes): the rule is sound as a mechanism (never
-    refused, reported at start). Numbers check out: I = min(16, 64/32) =
-    2 MiB; G = 2 x 4096 keys x 4 KiB (32 MiB) + 2 x 1024 pre-images
-    (~8 MiB) = ~40 MiB; Gj = 2 x 4 MiB = 8 MiB; unsynced payload hard
-    limit 4 MiB. A growing command needs 44 MiB free on the data dataset
-    beyond what is stored. The reserve is dataset (pool) space, not part
-    of the 64 MiB logical budget, so:
-      - on the lab (each guest's own ZFS pool, hundreds of MiB free) the
-        whole 64 MiB budget stays usable;
-      - on a data dataset quota'd to the budget (64 MiB), only ~20 MiB
-        (64 - 40 - 4, less index pages) is usable: about 31%, which is
-        unreasonable as a default sizing;
-      - at the 1 MiB floor (budgets up to 32 MiB) G stays ~20 MiB and Gj
-        4 MiB, more than the whole budget of a 16 MiB volume.
-    The worst case behind G (one new index page per key) is very
-    pessimistic. Suggest: state that the reserves come on top of the byte
-    budget, give the sizing rule (data dataset >= budget + G + unsynced
-    limit + index; journal dataset >= Limits.Bytes), and let o55 measure
-    the real per-key page cost so G can shrink. The journal side scales
-    MaxFrames down to 16,384 at 64 MiB, which makes B1 more likely there.
-  N7: the 4.1 limits row (:258) still calls 136 MiB "the normal peak"
-    while 5.5 calls 72 MiB the keeping-up peak and 136 MiB the hard-limit
-    peak (and see B2). Use one name.
+  N1 (B2, the 296 MiB number: it is too low by one interval; the correct
+    figure is 328 MiB). docs/design/Storage-core.md:715-719, repeated at
+    :1051, :1128 and :1389. The 296 MiB count (P-1 and P below `through`
+    64 + suffix 160 + two served intervals 64 + segment 8) leaves out the
+    very effect that B2 fixed for the normal peak. Take the recovery after
+    a lost redo commit, record at epoch P, suffix 160 MiB. The redo commit
+    P+1 skips C8/C9 (R8), so nothing is trimmed. P+2 is cut as soon as
+    layer P+1 is committed, and P+3 runs. After C7 of commit P+2 the
+    worker may cut P+3 and fill P+4 (the next cut needs only C1-C7, 5.3
+    C7) while C8, C9 and T2 of commit P+2 still run. Only that T2 trims
+    P-1 and P: the floor is next_floor of record P+1, the last SEAL at or
+    below T(P) = the old `through`. Just before it the journal holds
+    P-1, P (64), the suffix (160), P+2, P+3 and P+4 (96) and a segment
+    (8): 328 MiB. After that T2: 8 + 160 + 96 = 264 MiB. Before T2 of
+    commit P+3, which trims the redo suffix: 8 + 160 + 4 x 32 = 296 MiB.
+    So the maximum is 328 MiB, and "until the next two commits" is right.
+    Below-through is at most P-1 and P plus a segment, because commit P's
+    T2 ran before commit P+1 began. That assumes one committer that runs
+    C1-C9 and T1-T2 of a checkpoint before the next one starts. The design
+    implies this but does not state it: state it in 5.3. If the committer
+    did not work that way, below-through could also hold P-2 (+32 MiB).
+    Safety is not affected: 328 MiB is still below the growing-command
+    hard limit (512 - 64 = 448 MiB), and above the 192 MiB soft limit as
+    the text says. Clear fix at merge:
+      - 5.5: "can reach 328 MiB until the next two commits: intervals P-1
+        and P below `through` (64 MiB), the redo suffix (160 MiB), three
+        served intervals (96 MiB: after C7 of commit P+2 the worker cuts
+        P+3 and fills P+4 while that commit's C8, C9 and T2 still run)
+        and a segment";
+      - :1051, :1128, :1389: 296 -> 328.
+  N2 (B1, discover's bound is strict): service.go:309 refuses on
+    `frames > MaxFrames`, and segment discover refuses only the
+    (Segments+1)th entry, so "at the limit" opens. Freeing commands may
+    fill up to the limit. B1 holds only if nothing outside admission
+    appends a frame before the next open (an OPEN or SEAL written at
+    start, or a torn-tail repair). The text "the rotation they may cause"
+    covers rotations caused by commands. Suggest one sentence in 5.3:
+    frames that the service writes on its own (start, repair, the redo
+    commit, if it journals anything) are counted in the reserve, never
+    in the space left to freeing commands. The acceptance-12 frame case
+    then checks it at the exact limit.
+  N3 (B1, leftovers count): segment discover counts every directory entry
+    against Limits.Segments and Limits.Bytes, including leftover segments
+    that R2 skips after a crash in the middle of T2. That is safe only if
+    admission counts segments on disk, not segments after the floor.
+    Say "retained journal = segments on disk" in 5.3.
+  N4: README.md (task branch) still says "Revision 4 ... awaits the
+    confirmation of its last fixes". At merge, update it to revision 4b
+    and round 5 (AGENTS.md: README current in the same change).
+  N5: :1051 (section 7) says "journal at most 168 MiB with the defaults"
+    without "unless a pin holds it", which acceptance 5 and 5.5 have.
 
-Confirmed as correct:
-  R3-B1: the bound of five hard-limit intervals (160 MiB journal, 80 MiB
-    layer) is consistent in 2 (RAM and recovery rows), 5.3, 5.4, 8.5,
-    8.6, 11 and 13; R5 refuses before any redo, names size and bound,
-    preserves every file. The ordinary-crash count of three is
-    conservative (the cut rule allows two after the durable index); five
-    after a lost redo commit holds (three plus P+2 committing and P+3
-    running; P+3 cannot be cut until P+2 is durable). Bytes-only caveat
-    in N1.
-  R3-B2: sequence lock (odd from first pwrite to the dirty-set note),
-    open-object table, F3 skipping on odd or changed sequence, the pass
-    skipping open objects and rechecking sum records, the mutex never held
-    across I/O, race test "between pwrite and note" placed in S3 (pass)
-    and S5 (F3): present and correct for writes. Truncate gap in N3.
-  R3-B3: 8 MiB segments (D7, 4.1 table, 5.1, 8.2, S6 row), 192 MiB soft
-    limit = 6 x 32 MiB, Gj = 2 x 32 MiB = 64 MiB, journal hard limit
-    512 - 64 = 448 MiB: consistent. The 136 MiB peak is not (B2).
-  Acceptance 12 / 5.4: correct for bytes, objects, names, payload bytes
-    (limits checked against new plans only; progress images gone from
-    S4). The remaining R5 refusal (more than one lost index commit) is
-    correctly outside the rule: acceptance 12 covers clean stops and
-    kills, where at most one commit is in flight and none is lost. Frames
-    and segments are not covered (B1).
-  Small-volume rule: arithmetic correct; usability caveat in N6.
+Confirmed as fixed:
+  R4-B1 frames and segments reserved. Gj is now in every unit
+    the open checks (5.3:554-556): 64 MiB, 16,384 frames (2 x 8192), 10
+    segments (64/8 = 8, plus 2 for rotations). The table of hard limits
+    for growing commands (:580-584) names Limits.Bytes and apply.MaxBytes
+    (less 64 MiB), apply.MaxFrames counted as discover counts
+    (service.go:307 is `frames++`; less 16,384), and Limits.Segments (less
+    10). A freeing command is refused only when its own frames, or a
+    rotation they cause, would pass a limit (:586-588). At S4/S5 the
+    reserve is one eighth of the whole-history limits: 512 of 4096
+    frames, 8 of 64 MiB, Segments/8 with a floor of 2 (:590-596). 5.4
+    "No budget refuses an open" (:640-645) and the S4 row (:1216) state
+    the same. Acceptance 12 (:1193-1196) names journal frames and segments
+    as their own budget cases, the frame case with small metadata commands
+    under a pin that blocks trim, and S4/S5 against the whole-history
+    limits. My round-4 failure case (2-frame commands under a pin reach
+    131,072 frames far below 448 MiB) is now refused at 114,688 frames,
+    and the next open passes.
+  R4-B2 peak. 5.5 (:704-713): five intervals plus less than one segment,
+    from the cut after C7 to the T2 of the same commit: 5 x 16 + 8 = 88 MiB
+    keeping up, 5 x 32 + 8 = 168 MiB at the hard limits, below 192 MiB.
+    The intervals and floors check out (T2 of commit K left a segment of
+    K-2, then K-1 .. K+3). The 4.1 row (:258), the 5.3 soft-limit row (:523),
+    section 7 (:1051) and acceptance 5 (:1127) all use 168/88. No 136, 72
+    or "four intervals" is left. The lost-redo figure is now stated where
+    "at most" is claimed, but its value is wrong (N1 above, a clear fix).
+  R4-N1: R5 measures bytes and frames (160 MiB or 40,960 = 5 x 8192);
+    R7 bounds the merged layer (163,840 = 5 x 32,768 keys, 80 MiB =
+    5 x 16) with R5's refusal. Fixed.
+  R4-N2: 5.4 (:646-653) narrows G to a clean stop and a kill (at most two
+    intervals after the durable index). A lost commit on a full data
+    dataset may refuse, fail closed, files kept, outside acceptance 12.
+    Fixed as proposed.
+  R4-N3: 5.2 (:451-454): ftruncate and zeroing of a cut block under the
+    odd/even steps, dropped blocks leave the dirty set, F3 skips blocks
+    at or beyond the size; 8.6a has the truncate case. Fixed.
+  R4-N4: table of open groups, not objects (5.2, 6:946-950); untouched
+    groups of a hot file are still verified; metric for the longest
+    unverified time; the "cannot slip through" argument (:955-958) holds
+    per group (a group enters before the first payload change, leaves
+    only after a commit that changes its `sum` record). Fixed.
+  R4-N5: S3 meaning of "open" (from W6's odd step until the index holds
+    the new checksums), 5.2 and 8.6a. Fixed.
+  R4-N6: "Small volumes": reserves are dataset space on top of the budget;
+    sizing rule for both datasets; quota-equal-to-budget caveat; o55
+    measures the page cost. Fixed.
+  R4-N7: one pair of names, "keeping-up peak" and "hard-limit peak",
+    used in 4.1, 5.3 and 5.5. Fixed.
+  Section 14 maps every R4 item (B1, B2, N1-N7) to where it is addressed.
 
-Scope: docs only; no wiring, so Direction item 4 holds trivially. No
-v1/E2 golden or format changed. Takeover.md not touched. README updated
-in the same change (Current status entry and doc table); its claims match
-the design.
-
-Verdict: BLOCKED
+Verdict: PASS
 ```
+
+The 296 MiB figure the round asked me to check is wrong. It should be
+328 MiB (N1). It is a stated bound, not a safety mechanism: the value stays
+below the 448 MiB hard limit, and the fix is a one-line change in four
+places. By the rules of this round that makes it NON-BLOCKING, to be fixed
+at merge.
