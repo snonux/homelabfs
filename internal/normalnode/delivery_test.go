@@ -217,10 +217,21 @@ func (d *faultDisk) Open(ctx context.Context, name string, flag int, mode fs.Fil
 	return d.Simulator.Open(ctx, name, flag, mode)
 }
 
+// deliveryFixture's replicas map is read by the delivery goroutine (dial)
+// while a test may replace an entry (a restarted replica), so dial and
+// setReplica hold mu (x55). Reads in the test goroutine itself need no lock.
 type deliveryFixture struct {
 	disk     *faultDisk
 	held     *heldLog
+	mu       sync.Mutex
 	replicas map[record.UUID]*testReplica
+}
+
+// setReplica replaces node's replica while the delivery loop may be dialling.
+func (f *deliveryFixture) setReplica(node record.UUID, r *testReplica) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replicas[node] = r
 }
 
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
@@ -233,7 +244,9 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 }
 
 func (f *deliveryFixture) dial(_ context.Context, l record.Launch) (delivery.Peer, error) {
+	f.mu.Lock()
 	r := f.replicas[l.Node]
+	f.mu.Unlock()
 	if r == nil || r.launch != l {
 		return nil, errors.New("no such replica lifetime")
 	}
