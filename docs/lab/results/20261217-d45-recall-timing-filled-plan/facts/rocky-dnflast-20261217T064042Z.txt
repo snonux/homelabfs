@@ -1,0 +1,49 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Transaction ID : 82
+Begin time     : Thu 17 Dec 2026 12:55:08 AM EET
+Packages Altered:
+    Upgrade  expat-2.5.0-9.el9_9.11.x86_64               @baseos
+    Upgraded expat-2.5.0-9.el9_9.8.x86_64                @@System
+    Upgrade  glibc-2.34-290.el9_9.3.x86_64               @baseos
+    Upgraded glibc-2.34-290.el9_9.2.x86_64               @@System
+    Upgrade  glibc-all-langpacks-2.34-290.el9_9.3.x86_64 @baseos
+    Upgraded glibc-all-langpacks-2.34-290.el9_9.2.x86_64 @@System
+    Upgrade  glibc-common-2.34-290.el9_9.3.x86_64        @baseos
+    Upgraded glibc-common-2.34-290.el9_9.2.x86_64        @@System
+    Upgrade  glibc-gconv-extra-2.34-290.el9_9.3.x86_64   @baseos
+    Upgraded glibc-gconv-extra-2.34-290.el9_9.2.x86_64   @@System
+    Upgrade  emacs-filesystem-1:27.2-18.el9_9.3.noarch   @appstream
+    Upgraded emacs-filesystem-1:27.2-18.el9_9.2.noarch   @@System
+    Upgrade  expat-devel-2.5.0-9.el9_9.11.x86_64         @appstream
+    Upgraded expat-devel-2.5.0-9.el9_9.8.x86_64          @@System
+    Upgrade  glibc-devel-2.34-290.el9_9.3.x86_64         @appstream
+    Upgraded glibc-devel-2.34-290.el9_9.2.x86_64         @@System
+    Upgrade  glibc-headers-2.34-290.el9_9.3.x86_64       @appstream
+    Upgraded glibc-headers-2.34-290.el9_9.2.x86_64       @@System
+    Upgrade  golang-1.27.5-1.el9_9.x86_64                @appstream
+    Upgraded golang-1.27.4-1.el9_9.x86_64                @@System
+    Upgrade  golang-bin-1.27.5-1.el9_9.x86_64            @appstream
+    Upgraded golang-bin-1.27.4-1.el9_9.x86_64            @@System
+    Upgrade  golang-race-1.27.5-1.el9_9.x86_64           @appstream
+    Upgraded golang-race-1.27.4-1.el9_9.x86_64           @@System
+    Upgrade  golang-src-1.27.5-1.el9_9.noarch            @appstream
+    Upgraded golang-src-1.27.4-1.el9_9.noarch            @@System
+    Upgrade  patch-2.7.6-16.el9_9.1.x86_64               @appstream
+    Upgraded patch-2.7.6-16.el9.x86_64                   @@System
+    Upgrade  webkit2gtk3-jsc-2.54.4-1.el9_9.x86_64       @appstream
+    Upgraded webkit2gtk3-jsc-2.54.3-1.el9_9.x86_64       @@System
+    Upgrade  glibc-static-2.34-290.el9_9.3.x86_64        @crb
+    Upgraded glibc-static-2.34-290.el9_9.2.x86_64        @@System
+== needs-restarting
+Core libraries or services have been updated since boot-up:
+  * glibc
+
+Reboot is required to fully utilize these updates.
+More information: https://access.redhat.com/solutions/27943
+rc=1
+== systemd
+running
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+  0 c8b44230c53d4f6e909ce188d6f8afa2 Wed 2026-12-16 22:03:14 EET Thu 2026-12-17 08:40:49 EET

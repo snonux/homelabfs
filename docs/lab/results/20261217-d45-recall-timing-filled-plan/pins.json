@@ -1,0 +1,201 @@
+{
+ "authority": "none by itself: hashes and paths. Paul's standing approval of 2026-12-13 (AGENTS.md); the fill review gates the run.",
+ "facts_stamp": "20261217T064042Z",
+ "fill_files": {
+  "bin/d45-join-inputs.py": "f6ddbf373da3fc4a71580d57e5369fbf308c67c60ef80c64084365d30d2453a2",
+  "bin/hfs-retained9p-operator": "9d1efd42c1a3099e33bb3b36994a0275999913d9f3daeb749c3a92ee98c1e5c7",
+  "bin/hfs-runtime-prep": "57331e378434914e630490b8fd751f0cfc85d5029689866a7e01e5425da9657c",
+  "bin/p10-dryrun-d45.py": "e6325b3423aac9a859aabebb159957e5b287f90e7eea8de1fbd21d115d2a43d2",
+  "bin/pending-check.py": "7809fc68e88650e0c4617c944f3b6047386980c11082dbce024855d7b327716f",
+  "bin/sign_watch.py": "ad561d9ca5c3d85f1ccb3d69f248cb90872cdcf37aebbeffd12e354bad7ecf5f",
+  "bootstrap/bootstrap-plan.TEMPLATE.json": "f14425e474d404e2c15008403a8ae44ffb7f4aea1273fd437ea82c3647d9d58d",
+  "build-stage.sh": "732f4be25619c27f27952322612176bfc401e535df640b627ae070121b46178f",
+  "controller/batch-plan.TEMPLATE.json": "a91a2dea718bf3a4252a95e9df2180364a3cef11ca2074e3dda5a2e1c834242c",
+  "derive-templates.py": "5f27a41676a206df5af5db35d8837d71a650d032a27a9817643f072a653a08fa",
+  "facts/STAMP": "dc4f7df0ec99c1095b33baba110446997879acb1993eb604da2db37a1d4d05d9",
+  "facts/f3-hold-20261217T064042Z.txt": "62c57415f62392edcb9a87fba63aa2e913e1d6164dc6db62decc1f03c97e28b7",
+  "facts/f3-launch-facts-20261217T064042Z.json": "d72f6f180b6ae3df0107af992aa7ffd99ff973d572a90ccb3ccb7804c12a6179",
+  "facts/f3-launch-facts-20261217T064042Z.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "facts/f3-net-mods-20261217T064042Z.txt": "27818e4b1ca5259269d1e546efcbcd270c9f5765a6c910910e0e4908f63afe81",
+  "facts/f3-p4-python-libs-20261217T064042Z.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "facts/f3-p4-python-libs-20261217T064042Z.sha256": "4a3141d664c9dc8f11733562825e5e637ebd0712930eef86238f55a14f80d38e",
+  "facts/f3-p4-system-20261217T064042Z.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "facts/f3-p4-system-20261217T064042Z.sha256": "2c4dfbc4b1007ef0c0d4db14698f8a75006b715cd8123260e64aca51378f1123",
+  "facts/f3-phase1-20261217T064042Z.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "facts/f3-phase1-20261217T064042Z.txt": "cb5fe407272dc03025fa9088c609476991d5c16a2cf09d3ab349aa1bf1dab367",
+  "facts/f3-usr-bin-ssh-20261217T064042Z.sha256": "49f48f61c619888080a6ed3ec75e34dd4b1eafe427e674a1556971ab94e3011b",
+  "facts/rocky-akeys-20261217T064042Z.txt": "642e219c94f9752942500719b66fa416c4d40d93cac1547a71afd446f2a08298",
+  "facts/rocky-chrony-20261217T064042Z-late.txt": "8144b4a81ccae8921aaefc0f7550a9efbce1044af948874917db0a305823f0b1",
+  "facts/rocky-disk-20261217T064042Z.txt": "db86fbb1cb236e4d427d8ddd972248a0bd6c42de6a6d54ed0d9e27a11bbc7a63",
+  "facts/rocky-dnflast-20261217T064042Z.txt": "2a80bee33d65b0dbf36b2dba83b407e5f1e456f96a265f831c04a45677c2cee4",
+  "facts/rocky-glibc-go-20261217T064042Z.txt": "4276bf6b9a9c1d5111b599813d0b15e04913df3c768541f83a61936eda8a2606",
+  "facts/rocky-grub-20261217T064042Z.txt": "129118afcec4894d7ab41c93a395457d0c28f1b6314f9683d30b048174d66808",
+  "facts/rocky-hold-20261217T064042Z.txt": "442183a8a8fae0fcbb7b7dd8e2d30e6d71448746c0f0164188b310a33aea5b33",
+  "facts/rocky-iormesh-check-20261217T064042Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
+  "facts/rocky-iormesh-check-20261217T064042Z.rc": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494",
+  "facts/rocky-iormesh-check-20261217T064042Z.txt": "e6ad55ee8776edef68d4a1df3c06ce5bd41578bc2a0a71a6ca606cd834fbdc89",
+  "facts/rocky-iormesh-raw-20261217T064042Z.txt": "d7a0697eda3648f3eefe8a5ac077fd7ead9621c2c02b2c07bb0fd990fcad8059",
+  "facts/rocky-phase1-20261217T064042Z.err": "048e2ba89ae430962e02f5341cf60c694fb7e131cb417790075a56b32ca09992",
+  "facts/rocky-phase1-20261217T064042Z.txt": "3c62a66d5ec8ebf71f9181f67c598e6d01d1c37a3323275e47dc7411c4dcf542",
+  "facts/rocky-pod-runtime-20261217T064042Z.txt": "c2bdbddb7fbf0cd83ce6354f1bd990ded0640258178e88271154a3affe4bfbc7",
+  "facts/rocky-podman-20261217T064042Z.txt": "d34c67dea10cdeb94344cb223f5662e89623a10cb36971fbd2fa97e8a7c2464f",
+  "facts/rocky-podman-r38-r40-names-20261217T064042Z.txt": "4b557a4b862317a2ef3389bfbcb230f237c5ff22da2e87182d0eb63040a6912c",
+  "facts/rocky-upgrade-20261217T064042Z.txt": "8f7b256460143aa6893b37e9b835d5ad5bcb8b5891313563de8dd45115c57939",
+  "facts/rocky-uptime-20261217T064042Z.txt": "4debb1f58a4957893570be2945a929554cc3a9763b583f62df7316c03f91566c",
+  "guard/guard-argv.json": "397636e94275498f3b3076f4e0f5860f1df1ae05d22acbfdb4079261d5c80a87",
+  "init-helper/build.json": "413bf91e104d1ddccf7abd5bfa79f7311576d2bb6ae9643eff2e248a496d2013",
+  "init-helper/homelabfs": "8c02b98fca3781cba6d64e9e5ba6caa0bb70b461298f85805bef2e77dd2c6e80",
+  "pod/pod-request.TEMPLATE.json": "a29b625e1375f172b7e6b9a03f7d37ebe7c084d916096fa90d6035538c8e1a81",
+  "run-inputs/lock-probe-m0.TEMPLATE.json": "2b6477e3d520822405bab8493e6e34880000cce97696a41e02dd9354ee362ce8",
+  "run-inputs/lock-probe-m1-T8-refusal.TEMPLATE.json": "3b16390c156bf6e8b4b29440af5fd34c3a5d83102873047e27e54f08b214b92d",
+  "session.sh": "4ee1fcbac9b4e2d2bdc33446060282f065d3fb9fced82c4567acc490a813963e",
+  "sh/d45-timing.py": "0be2ff27c186fad0f2724372032ca5270f105741da368ea9336a63748be0550d",
+  "sh/gate-pass.py": "cbcd5b3bdd0fcbf5b16940a9dc742792e47453e317e176518db5c7dd83acd00d",
+  "sh/guard-budget.py": "d08f4a7cff30cf07bfd288f562f55baa5073860032d77d077b1c49719ea42d85",
+  "sh/mem-floor.py": "d2803a3adb0f6395e9968eff079bcaf7abf9b6c82ed2ab8d52c5758b6a2260ef",
+  "sh/n1-gate.py": "830e7371d4634bcb6642bea1c1e440d7b7bc550f581fc3edb4d55a08ff291fcd",
+  "sh/p0b-cycle.sh": "9e300d58de082533d0a54e2dd01970f5882d77b92c723eafbc3044a0e2da4e61",
+  "sh/p0b-swap.py": "2bc20ed9544f888499d7ad831f1987e6742d91c7c4dabac8b7035285b58dd8a4",
+  "sh/p1-f3.sh": "baeb8e2e2d98b3c9c6648125b51978baeae4923a57a901bd9df9a82c3b3206b9",
+  "sh/p10-admission.py": "836d81177c59dfcc8d8c220effe3d1f3ab9db8723eaa61230a6cd75bc210c0e9",
+  "sh/p10-argv.py": "601066a5d3d6ad1c541714cd7cf6d8bd31c05cb8250ac438facf28fbe69389ee",
+  "sh/p10-baseline.py": "7ded27331f8af44554eb3745a378d921ca3a9488084b916b46a7257c78ab02c5",
+  "sh/p10-requests.py": "f4dc5980c0e8234537e23aa9139342178ccb0ff16ae1d5dc166b34d18bae753c",
+  "sh/p10-retained.py": "5a2dd1f18ced0c8087c88bdd787e9a8d94aafa582b3991acce6b26464b5a11f6",
+  "sh/p10-seq.py": "78ff3056cceca43b1387a832cfaa8b6a09450f63f34f7cebab3a565dad65d14d",
+  "sh/p10-t9-quiesced.py": "0fe8ea1438a5d00306e00b62e31770631f0b7bafe0d18445eae990854a33ac1f",
+  "sh/p11-fence.py": "b27f8a782d5b4f13f52d63afbfca2555177156c3fbf2e7e0699eac1024ba3cee",
+  "sh/p4-libs.sh": "0969f8f7d3c4f254797c5f64252ca747075994f57b4f8fb7614aff726a673f20",
+  "sh/p4-observer.py": "4113df70de91521c8bc510b201b8ad6878fa19d49cf21ad54f5c7c9defc7bf55",
+  "sh/p5-estimate.py": "eb7e87db4edde98b752518ccf58329e53a70065ed43445c2f039263d3bf2f49c",
+  "sh/p5-recheck.py": "b51b4812edd94371de6569e0f56b03017510b853638aab34152d4807697ad8ca",
+  "sh/p5-uma-stat.sh": "e0d5f15e7a6c5a96e7b5661c6b47df931f235bf9f41bd0a4c76f6ee090d2439a",
+  "sh/p6-admission.py": "c09c45999d104f01e0fcf8ec711f4abb958f6e15df2099bf68c2f70ca9dd32b9",
+  "sh/p9-observe.py": "ca39b44e5a9e6bb7469b036cb1756994cc98f278cc294b4484158dd365dfbcb0",
+  "sh/p9-ready.py": "7f246101403e900fccce2ddcb501b71fe3be4d0b4db8de46c21a2576dec1037b",
+  "sh/p9-timing.py": "deac35f0ec3045f0348e0acf95df4ba1d6c9c74dd09bccb4277c92263fa4192a",
+  "sh/recalls.py": "0c92d67fce0cbb2d9ee8896f5cd2d4cb563f05af47365b4b8c5d736efcbb7a32"
+ },
+ "high_water_mark": "unchanged: zq3-r40's (T1-T4, T6-T10 and T11 host-exchange, weaker, in one run)",
+ "kind": "diagnostic (docs/lab/D45-recall-timing-plan.md), never a zq3 pass, never T5",
+ "pending_j45": {
+  "PENDING-J45-ARGV-PY": {
+   "generator": "the pin commit after j45 merges",
+   "what": "snapshot directlaunch/argv.py at the new pin commit (exporter pin j45)"
+  },
+  "PENDING-J45-ARGV-RECORD": {
+   "generator": "scratch/make-argv.sh",
+   "what": "argv/bhyve-argv.json"
+  },
+  "PENDING-J45-BOOTSTRAP-PLAN": {
+   "generator": "fill_plan.py bootstrap, as in scratch/check-plans.sh",
+   "what": "bootstrap/bootstrap-plan.json (filled)"
+  },
+  "PENDING-J45-BZIMAGE": {
+   "generator": "j45's package; scratch/make-kernel-plan.sh",
+   "what": "j45's guest kernel linux/bzImage (f45 patches 0004/0005)"
+  },
+  "PENDING-J45-CONTROLLEDRUNTIME-TEST": {
+   "generator": "j45's window build; scratch/window-pins.sh",
+   "what": "j45's window build controlledruntime.test"
+  },
+  "PENDING-J45-CONTROLLER-PY": {
+   "generator": "the pin commit after j45 merges",
+   "what": "snapshot controller.py at the new pin commit (FD_ATTR j45)"
+  },
+  "PENDING-J45-DAEMON": {
+   "generator": "j45's package; sh/p4-observer.py, guard/guard-argv.json, derive-templates.py",
+   "what": "j45's daemon freebsd/hfs-controlled-runtime"
+  },
+  "PENDING-J45-EXPORTER": {
+   "generator": "j45's package; scratch/make-spec.py (spec Exporter.SHA256), argv record",
+   "what": "j45's exporter freebsd/bhyve (f45's hfs9p.c)"
+  },
+  "PENDING-J45-F3-STAGE-TAR": {
+   "generator": "build-stage.sh after scratch/set-stage-pins.py; scratch/verify-stage.sh",
+   "what": "stage/f3-stage.tar"
+  },
+  "PENDING-J45-FDESCFS-NAMESPACE": {
+   "generator": "j45's window build; scratch/window-pins.sh",
+   "what": "j45's window build fdescfs-namespace"
+  },
+  "PENDING-J45-G45": {
+   "generator": "j45's report",
+   "what": "whether the candidate carries g45 (OBSERVE controller.recall_timings): true for j45"
+  },
+  "PENDING-J45-KERNEL-BUILD-ID": {
+   "generator": "j45's package (readelf -n linux/vmlinux)",
+   "what": "j45's guest kernel GNU build ID"
+  },
+  "PENDING-J45-KERNEL-PLAN": {
+   "generator": "scratch/make-kernel-plan.sh",
+   "what": "kernel/rocky-kernel-plan.json"
+  },
+  "PENDING-J45-KERNEL-RELEASE": {
+   "generator": "j45's package; the bootstrap template",
+   "what": "j45's guest kernel release string"
+  },
+  "PENDING-J45-MANIFEST": {
+   "generator": "j45's report; checked by scratch/make-kernel-plan.sh and scratch/check-plans.sh",
+   "what": "j45's package manifest.json SHA256 (candidate_manifest_sha256, FD_ATTR, fd_attr_candidate_sha256)"
+  },
+  "PENDING-J45-REQUEST-TEMPLATE": {
+   "generator": "scratch/make-bundle.sh",
+   "what": "the bundle's request template"
+  },
+  "PENDING-J45-ROCKY-KERNEL": {
+   "generator": "the pin commit after j45 merges",
+   "what": "snapshot rocky_kernel.py at the new pin commit (ADMITTED j45)"
+  },
+  "PENDING-J45-ROCKY-STAGE-TAR": {
+   "generator": "build-stage.sh after scratch/set-stage-pins.py; scratch/verify-stage.sh",
+   "what": "stage/rocky-stage.tar"
+  },
+  "PENDING-J45-RUNTIME-CONFIG": {
+   "generator": "scratch/make-bundle.sh",
+   "what": "bundle/runtime-config.json (Exporter.SHA256 is j45's)"
+  },
+  "PENDING-J45-SESSION0": {
+   "generator": "scratch/make-bundle.sh (bundle/generation.json)",
+   "what": "the new enrollment's session 0"
+  },
+  "PENDING-J45-SESSION1": {
+   "generator": "scratch/make-bundle.sh (bundle/generation.json)",
+   "what": "the new enrollment's session 1"
+  },
+  "PENDING-J45-VOLUME-INIT": {
+   "generator": "scratch/make-bundle.sh",
+   "what": "bundle/volume-init.json (the fresh volume, lv4)"
+  },
+  "PENDING-J45-WINDOW-PINS": {
+   "generator": "scratch/window-pins.sh",
+   "what": "fdescfs-pins/pins.json"
+  }
+ },
+ "pin_commit": "d1f6edde1ae3b625a7db768cbe3a30cfa04966ca",
+ "pin_commit_note": "main d1f6edde (h45 merged); provisional: the refill moves it to the commit with j45's admission (controller.py FD_ATTR, rocky_kernel.py ADMITTED, argv.py exporter)",
+ "rocky": {
+  "dnf_newest": 82,
+  "glibc": "glibc-2.34-290.el9_9.3.x86_64",
+  "go_dependency": "none: no pin uses Rocky's Go (README grep)",
+  "golang": "golang-1.27.5-1.el9_9.x86_64",
+  "needs_restarting_rc_at_facts": 1
+ },
+ "run_id": "zq3-d45-1",
+ "tools": {
+  "tools/lab/directlaunch/argv.py": "361999e41906e72421aa1f311e2295769bab9d2897bda794cb9d017a424d992e",
+  "tools/lab/f3-csh-lint.py": "f3ef59e377dcfa389b0d70e0064aa8bdefaebaf5b9e392ce333cf0ff25e09878",
+  "tools/lab/fill-helper-pins.py": "3f847f3ee8381e0ad628ade9b1ebdd3bfdfc9cec3cd77318505f1b4aec4b8663",
+  "tools/lab/guard-budget.py": "d08f4a7cff30cf07bfd288f562f55baa5073860032d77d077b1c49719ea42d85",
+  "tools/lab/p10-dryrun.py": "3c59df08d2f0a359917a30e81a6da31bf04992b826f3e94bfd36e9da3e2240cb",
+  "tools/lab/retained9p/bootstrap.py": "b871412040a080ab231ea031cfe522818e574dd7c4f1058041059c086252b9cf",
+  "tools/lab/retained9p/controller.py": "e088c915a1bf36de11c7488f5fc32d9d8c15b681a012c16d66a609d5497be8db",
+  "tools/lab/retained9p/correlate.py": "896c6f94e770fef24313b7380179773562b17164b9e020cbcf33464924dab12d",
+  "tools/lab/retained9p/fill_plan.py": "162b2ff81b351fc57f7d75b839b7d8a3f53e27d2b69f3fa1f4646612a8aff59e",
+  "tools/lab/retained9p/guest.py": "2255a2e411df6ded888e79467484e5af7c8c78ba56952151ef3ff537d181a328",
+  "tools/lab/retained9p/recall_timing_join.py": "ad4a33e79d533057dfb205e748d64bad6275b411167269308a4c23f7b77fabad",
+  "tools/lab/retained9p/rocky_kernel.py": "52a64439105537e603a77785b8d9f2113b16324e4e755f760899b27e97fec529",
+  "tools/lab/runtime-guard.py": "fece96b3a42043a7434ee37fc0c38464addabe0eb2ba618d2fc54aafaa1f457e"
+ },
+ "version": "homelabfs-d45-fill-pins/1"
+}
