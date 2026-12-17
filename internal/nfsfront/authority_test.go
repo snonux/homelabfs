@@ -354,7 +354,13 @@ func TestNoSuccessfulReplyAfterRevoke(t *testing.T) {
 			nfs4Hammer(t, ln.Addr().String(), c.cred, fhs[i], &closed, &afterOK)
 		}()
 	}
-	time.Sleep(100 * time.Millisecond)
+	// Revoke only once every client is running: calls are then in flight.
+	for deadline := time.Now().Add(30 * time.Second); successes.Load() < 4*clients; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("clients did not start") // still revoke, so they end
+			break
+		}
+	}
 	if err := auth.Revoke(context.Background()); err != nil {
 		t.Fatal(err)
 	}
