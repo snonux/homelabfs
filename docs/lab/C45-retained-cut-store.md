@@ -488,9 +488,18 @@ All in the cloud container (`uname -n`: `vm`), 2026-12-17.
   `recall_timing_test.go` and the probe/ACK timing asserts in
   `controlledruntime` pass; plain `go test -count=1 -timeout 55m ./...`
   (76 packages) ok on the tree of that commit.
-- **Final `-race` run**, once, on commit `3bfc53b` (both commits):
+- First `-race` run, on commit `3bfc53b` (before review round 1):
   `go test -race -count=1 -timeout 55m` of the same 12 packages (8 with
   tests), under `ulimit -v 32000000`: all ok, no data race reported,
   wall 1599 s.
+- Review round 1 and the durability notes: plain run of the same 12
+  packages on `b53d426` all ok (470 s); `test_correlate` and
+  `test_bootstrap` 174 tests OK; every mutant the two reviews left
+  surviving (B2, B3, the e45 extras, X6, X7, X11, X16) now KILLED.
+- **Final `-race` run**, once, on the final code commit `bd4e036`: same
+  command, packages and cap: all ok, no data race reported, wall 1476 s
+  (controlledruntime 1468 s, viewcontrol 1085 s, guestbridge 287 s). (A
+  `-race` run started on `b53d426` was stopped unfinished when the
+  durability notes arrived, since `b53d426` was no longer final.)
 - `golangci-lint` not run: the installed binary is built with go1.25 and
   the module needs go1.26 (as in b45).
