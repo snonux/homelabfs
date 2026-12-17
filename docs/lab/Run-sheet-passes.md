@@ -1,5 +1,9 @@
 # zq3 run-sheet passes (lq4)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 [Run plan](zq3-run-plan.md) · [zq3-r28 sheet](results/20261129-zq3-r28-filled-plan/run-sheet.md) ·
 [T6 and T8 lines](Guest-lock-probe.md#run-sheet-lines-9r4) ·
 [`sheet-pass.py`](../../tools/lab/sheet-pass.py) ·

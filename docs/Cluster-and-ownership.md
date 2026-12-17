@@ -95,9 +95,10 @@ flowchart LR
 
 Decision recorded on 2026-10-30: periodically prefer the FreeBSD HomelabFS host
 receiving the most requests for a volume. Rocky Kubernetes pods may move between
-workers; requests reach the colocated FreeBSD daemon through 9p and FUSE.
+workers; requests reach the colocated FreeBSD daemon through the planned
+[local NFS path](NFS-guest-path.md).
 Ownership need not move immediately because non-owners may still accept reads
-and writes. This policy does not change the selected 9p deployment path.
+and writes. This policy does not change the selected guest path.
 
 The [preferred-owner policy](spec/Preferred-owner.md) now selects exact original
 frontend counting/deduplication, closure aggregation, eligibility and capacity

@@ -137,7 +137,7 @@ an unimplemented integration gate, not inferred from the local checkpoint codec.
 
 Verify actual mount/session and volume identity before any workload path, share
 or CSI publication. A directory, daemon heartbeat or old mountpoint is insufficient;
-a missing FUSE/9p session must never expose writable raw/empty backing paths.
+a missing FUSE or NFS mount must never expose writable raw/empty backing paths.
 Nonowners route reads to A's committed logical cut, never their stale local tree.
 The [checkpoint contract](spec/Checkpoints.md) and [journal storage](Journal-storage.md)
 keep all-origin durable sources and immutable claims/results/IDs, homes, transaction

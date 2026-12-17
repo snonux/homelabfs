@@ -1,5 +1,9 @@
 # Real single-node retained-9p base gate
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Before any controlled native startup, admit the actual
 [`fdescfs`/`nodup` descriptor execution prerequisite](Descriptor-execution-window.md)
 and native process observer. Missing support refuses before service creation,

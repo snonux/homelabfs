@@ -154,7 +154,7 @@ Retain a separately hashed/signed, independently readable recovery bundle with:
   tools and source/dependency locks/build provenance; OS/kernel/ZFS/FUSE versions
   and supported journal/checkpoint/wire/manifest formats.
 - For a guest/deployment profile, the matching pinned Rocky kernel/module RPMs,
-  dependencies, boot/rollback entries, bhyve/lib9p configuration, negotiated 9p
+  dependencies, boot/rollback entries, bhyve configuration, NFS mount and (until NFS10) 9p
   flags and SELinux/credential policy. Apply [Kernel policy](Kernel-policy.md).
 - Immutable container images exported by digest, including required platform
   variants, chart/manifests and configuration for the selected test clients,

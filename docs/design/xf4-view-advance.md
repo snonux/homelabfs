@@ -1,5 +1,9 @@
 # xf4: guest-requested view advance (design)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This design comes from the zq3-r18 and zq3-r19 findings:
 - docs/lab/results/20261121-zq3-r18/README.md, R18-1 section 3;
 - docs/lab/results/20261121-zq3-r19/README.md, R19-1 section 3.

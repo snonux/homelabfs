@@ -1,6 +1,6 @@
 # HomelabFS architecture
 
-**Live PoC:** stock Rocky 9 lacks 9p support and the matching-source module build failed. A one-time boot of ELRepo kernel-lt enabled 9p; basic I/O and SQLite WAL passed with cache=mmap. The combined 9p/FUSE path also passes initial functional checks; see [FUSE and benchmark results](PoC-fuse-and-benchmarks.md). See [f3 / Rocky PoC findings](PoC-f3-rocky.md).
+**History, 9p PoC:** stock Rocky 9 lacks 9p support and the matching-source module build failed. A one-time boot of ELRepo kernel-lt enabled 9p; basic I/O and SQLite WAL passed with cache=mmap. The combined 9p/FUSE path also passes initial functional checks; see [FUSE and benchmark results](PoC-fuse-and-benchmarks.md). See [f3 / Rocky PoC findings](PoC-f3-rocky.md).
 
 HomelabFS is a distributed filesystem for the f3s homelab, primarily on FreeBSD. Its current purpose is to implement and validate local file access, replication and automatic failover using disposable lab and canary volumes. Production workload migration and NFS retirement belong to a separate future project. The default cluster has three nodes, each providing local ZFS storage and running workloads. Additional nodes can be admitted, including a fourth node. This is an initial design, not an implemented or proven protocol.
 
@@ -82,7 +82,7 @@ Diagrams live with the topics they illustrate: placement in Cluster and ownershi
 ## Decisions to make next
 
 1. Use the [five representative synthetic canary patterns](Canary-patterns.md) and [volume and namespace policy](spec/Volumes.md). Paul selected per-volume mounts and cross-volume transaction design before implementation; an explicit transaction API preserves that topology. Ordinary cross-mount rename/link still returns EXDEV. The transaction protocol must be specified before freezing affected API/journal/service implementation. Budget the canary footprint and operational isolation in [Deployment readiness](Deployment-readiness.md); a full production migration inventory is outside this project.
-2. Implement the [durability and read-freshness contract](spec/Durability.md): Paul confirmed local durable journal plus partner memory receipt for ordinary daemon writes and fsync on 2026-10-28; two-durable-copy fsync is outside initial scope. Commit/recovery protocol details and actual adapter/9p validation remain open.
+2. Implement the [durability and read-freshness contract](spec/Durability.md): Paul confirmed local durable journal plus partner memory receipt for ordinary daemon writes and fsync on 2026-10-28; two-durable-copy fsync is outside initial scope. Commit/recovery protocol details and actual adapter/NFS validation remain open.
 3. Implement, model and validate the approved isolated fence policy in [takeover, fencing and recovery](spec/Takeover.md), including recovery of acknowledged operations. Policy approval alone authorizes no installation or disruptive VM operation.
 4. Specify emergency activation/fencing, manual admission and exit, retention limits, and safe group reconfiguration when adding nodes. Implement the failure policies above without automatic acknowledgement downgrades.
 5. Use [go-fuse v2.9.0 for the initial adapters](adr/0001-fuse-library.md), selected from source review and Linux/native PoC evidence. Complete the remaining native capability gates and validate the real daemon through the [local NFS guest path](NFS-guest-path.md) and f3s application semantics.
@@ -100,7 +100,7 @@ Every run requires explicit user approval; scripts handle execution, evidence, a
 1. [Native integration](Integration-tests.md): provision three disposable FreeBSD bhyve VMs, install HomelabFS, and test direct FUSE access with fault injection. Initial placement is three 2 GiB VMs on f3, subject to memory admission and an approved temporary clean shutdown/restoration of its existing Rocky VM. Pausing Rocky does not free its RAM. [Lab lifecycle](FreeBSD-test-lab.md).
 2. After separately authorized deployment to real f3s hosts, [live smoke tests](Live-smoke-tests.md): exercise the actual guest-to-host path from the Rocky VMs using dedicated test volumes and bounded I/O. No routine destructive production fault injection.
 
-9p and Kubernetes lifecycle tests are tracked separately in [Deployment compatibility](Deployment-tests.md); they are not dependencies of the native FreeBSD integration harness.
+Guest-path (NFS) and Kubernetes lifecycle tests are tracked separately in [Deployment compatibility](Deployment-tests.md); they are not dependencies of the native FreeBSD integration harness.
 
 ## Enforced planning and implementation gates
 
@@ -110,7 +110,7 @@ capacity feeds fixture mapping and acceptance profiles. Guest/host fencing is ch
 the takeover spec, not postponed to CSI. All-origin replication implementation
 waits for `dz3` multi-origin models, successor schemas, committed logical-view
 and budget prerequisites, and the real-daemon guest compatibility gate. Old
-fixed-owner model success does not satisfy that gate. This is development ordering, not permission to add 9p to native Stage 1.
+fixed-owner model success does not satisfy that gate. This is development ordering, not permission to add the guest path to native Stage 1.
 Rollout planning may happen before test execution finishes; publication,
 canary deployment and test exercises retain their own prerequisites and explicit
 approvals. Disruptive exercises use isolated test infrastructure; production

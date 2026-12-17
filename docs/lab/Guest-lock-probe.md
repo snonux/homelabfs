@@ -1,5 +1,9 @@
 # Same-mount guest advisory lock probe
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 [`guest-lock-probe.py`](../../tools/lab/guest-lock-probe.py) implements the bounded
 component for task `4z3`. It tests cooperating processes in one guest using one
 retained 9p mount and the same kernel inode domain, as accepted in

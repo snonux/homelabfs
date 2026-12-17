@@ -1,5 +1,8 @@
 # Retained-9p host component (`sz3`)
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 This package implements host framing, admission, immutable response cells,
 delegated dispatch and the capability/lifetime boundary from
 [`Retained-9p-protocol.md`](../../docs/spec/Retained-9p-protocol.md).

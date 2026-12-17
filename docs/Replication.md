@@ -57,7 +57,7 @@ It can serve selected remote-origin state before its own disk persistence/apply.
 Staged data and unselected candidates remain invisible.
 
 Every frontend/cache domain must obey positive view barriers, including separate
-FUSE mounts, guest 9p mounts, aliases, descriptors and mmap. A post-success read
+FUSE mounts, the NFS front end ([cache domain rule](NFS-guest-path.md#cache-domain-rule)), aliases, descriptors and mmap. A post-success read
 cannot use stale cache pages. Concrete native/guest mechanisms remain unvalidated
 publication gates; same-guest advisory locks do not provide storage coherence.
 Normal support requires independent writable clients, with protocol gating where

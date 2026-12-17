@@ -1,5 +1,8 @@
 # Real retained-9p base gate preparation
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 These tools prepare `zq3` against the actual controlled daemon and admitted full
 custom kernel/exporter. They do not reuse the loopback PoC. Current local drafts
 have **no deployed acceptance result**. No installation, kernel boot, exporter,

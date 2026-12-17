@@ -1,5 +1,9 @@
 # Guest publication boundary: historical decision proposal
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 2026-10-30 · task `0z3` · **historical proposal, superseded recommendation**
 
 ## Current disposition, 2026-10-30

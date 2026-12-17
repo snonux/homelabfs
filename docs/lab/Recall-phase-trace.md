@@ -1,5 +1,9 @@
 # One recall phase, traced in the code (task e45)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: code reading only, 2026-12-17, cloud container (`uname -n`: `vm`).
 No code, fill or lab state changed. No lab access, no evidence beyond what
 is already in the repo. Base: `origin/main` at `788906f8`. Preparation for

@@ -1,5 +1,9 @@
 # Controlled guest admission artifacts
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Task `s04` fixes this local provisioning contract. It changes no network wire,
 normal publication or distributed authority. Implementation and deployment
 status must be reported separately; this contract is not runtime readiness.

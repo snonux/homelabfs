@@ -1,5 +1,9 @@
 # T5 timing against real lab data (task b45)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 ## Part B: recall times in zq3-r40 (evidence reading, 2026-12-16)
 
 Sources: r40's token-free evidence only: `recalls-p11.json`/`.txt` (the

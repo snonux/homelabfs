@@ -1,5 +1,8 @@
 # Controlled-runtime run preparation (zq3 G2/G3)
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 `cmd/hfs-runtime-prep` prepares the inert inputs of one disposable
 [controlled runtime](../controlledruntime/runtime.md) run. It is a workstation
 tool: it never reads the operator private key (only records its path for the

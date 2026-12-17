@@ -1,5 +1,9 @@
 # Controlled terminal guest-session retirement
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Task `514` specifies the owned implementation for `614`, following `t04`. Task
 `714` corrects its multiple-cell handoff against `5ef6840` and the immutable C6
 maintained source. Task `614` implements this contract in the owned Go, exporter

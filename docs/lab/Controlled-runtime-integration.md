@@ -1,5 +1,9 @@
 # Controlled retained-9p runtime integration
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Native descriptor-backed exporter/helper/SSH launch additionally requires the
 actual [`fdescfs`/`nodup` profile](Descriptor-execution-window.md). Its read-only
 prerequisite report and native owned-child qualification are separate from

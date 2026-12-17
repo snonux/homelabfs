@@ -1,5 +1,9 @@
 # T5 scale test off the lab (task 945)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: measured 2026-12-16 in a cloud container (`uname -n`: `vm`, 4 CPUs,
 15 GiB). No lab time, no product code change, no fill change. This note
 holds the results for the T5 re-plan note,

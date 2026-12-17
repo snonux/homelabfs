@@ -1,5 +1,10 @@
 # Single-volume filesystem service
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 All-origin integration frontier (`cz3`/`fz3`):
 [bounded committed owner RAM views](Logical-views.md) now provide complete
 closure projections and a `LogicalPlanner` using the shared planning, Unix

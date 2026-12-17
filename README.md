@@ -27,7 +27,9 @@ only):** Kernel policy, Deployment tests, Live smoke tests, Packaging and
 rollout, Canary volumes, Security, Acceptance profiles and Lab operations now
 describe the local NFS mount with the stock Rocky kernel; their 9p text is
 marked *historical (9p)*, and run records are unchanged. Decisions the plan
-leaves open are marked "open, see NFS-guest-path.md". `docs/spec/CSI.md` is left
+leaves open are marked "open, see NFS-guest-path.md". The observer's sweep the same day updated
+the other living documents, both architecture diagrams and the takeover rule for
+NFS clients, and marked 9p designs and component READMEs as history. `docs/spec/CSI.md` is left
 to task ur3.
 
 **Cheaper VIEW_WAIT re-sends in the 9p exporter not implemented (task t45, 2026-12-17, code reading only, no code change):** no small, provably semantics-preserving change exists. Each repost takes a new native number and new bytes, and its protected snapshot is what lets a restart replay them exactly. A longer or adaptive period, or fewer response retries, can turn an EVENT into an EMPTY at the 1000 ms deadline. A cheaper protect changes the ledger's durability or format. The reasons are in [D45-3 section 5](docs/lab/results/20261217-d45-recall-timing/D45-3-exporter-holds.md#t45-why-cheaper-view_wait-re-sends-were-not-implemented). zq3's high-water mark is unchanged.

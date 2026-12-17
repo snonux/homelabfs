@@ -65,6 +65,27 @@ Given up:
 - All-origin writes stay the HomelabFS core's contract; only the guest's cache
   promise becomes weaker.
 
+### Cache domain rule
+
+The specs ([Takeover](spec/Takeover.md), [Replication](spec/Replication-protocol.md),
+[View barriers](spec/View-barriers.md)) require every client view to be closed or
+fenced before another authority serves. For NFS this means:
+
+- The domain that closes is the **NFS front end** in the daemon. It stops
+  admitting calls, finishes or refuses the ones in flight, and sends no
+  successful reply under the old authority. HomelabFS can prove that itself.
+- The page cache **inside the guest** lies outside the guarantee. It cannot be
+  recalled or proven empty from the host. Reads from it may be old for a time
+  that NFS6 measures.
+- Dirty guest pages reach the daemon later as new WRITE calls. They are accepted
+  only under current authority, and ordered then like any other write. They can
+  overwrite newer data from another guest. That is why only one writing guest at
+  a time is supported.
+- Before another guest takes over as the writer, the old one must have unmounted
+  cleanly or be fenced.
+
+This is weaker than the 9p design. FUSE mounts keep the full contract.
+
 Still required:
 
 - Data acknowledged by `fsync` survives a daemon or host crash.

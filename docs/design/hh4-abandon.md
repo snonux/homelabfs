@@ -1,5 +1,9 @@
 # hh4: a blocked session abandons its stranded claims (design)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This is part 2 of a84. Part 1 added the refusal trace. Both are described in
 [internal/guestbridge/README.md](../../internal/guestbridge/README.md),
 section "Swallowed refusals and stranded RESERVED claims (a84)".

@@ -1,5 +1,8 @@
 # Owned retained-9p guest integration (`tz3`)
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 This directory maintains the Linux guest component of the selected
 [retained-9p bridge](../../../docs/spec/Retained-9p-protocol.md). It contains
 five patches against **upstream Linux 6.1.190**, reproducible source/build

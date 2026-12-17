@@ -1,5 +1,9 @@
 # Retained-9p controlled allocation 1.2
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This is the closed controlled-local successor selected by `n04`, not normal
 publication or an installed runtime. Both legs must explicitly select version
 `9P2000.L.hfs1.2`, frame major1/minor2 and the indivisible

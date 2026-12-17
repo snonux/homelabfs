@@ -1,5 +1,10 @@
 # Cross-volume transactions
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Status: all-origin transaction and object-home contract, `hz3`, 2026-10-31.
 **Unimplemented.** This specification composes the
 [normal protocol](Replication-protocol.md), [committed views](View-barriers.md),

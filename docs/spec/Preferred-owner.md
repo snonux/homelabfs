@@ -1,5 +1,10 @@
 # Periodic preferred ownership and cooperative handoff
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Status: `kz3` specification, 2026-10-31. **Not wired:** counters, policy,
 export/import and the handoff controller exist as Go and sim code only (SN15,
 SN16 and SN17 addenda). The separate

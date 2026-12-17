@@ -270,7 +270,7 @@ fourth-node profile and is unsupported by these three prepared guests.
 `PrepareNativeScenario` requires actual capability observations from the pinned
 candidate binary on each of the three guests. A missing probe, missing feature
 or foreign binary digest returns unsupported. Even a complete capability report
-remains blocked by **fq3 checked commit-model evidence**, **zq3 real-daemon
+remains blocked by **fq3 checked commit-model evidence**, **zq3 (superseded by the NFS gate) real-daemon
 native compatibility evidence**, and the unimplemented normal replication,
 fencing/takeover/recovery engines. Task `4r3` retains these prerequisites.
 There is no scenario pass-producing executor in this change. Command exit 0,

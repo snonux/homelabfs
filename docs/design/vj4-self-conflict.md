@@ -1,5 +1,9 @@
 # vj4: a CALL does not conflict with its own observation leases (design)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This design is xf4's follow-up F ([xf4-view-advance.md](xf4-view-advance.md)).
 It comes from these findings:
 - zq3-r19 ([README](../lab/results/20261121-zq3-r19/README.md)): CREATE, CALL_CONFLICT, ALL, 14.7 s;

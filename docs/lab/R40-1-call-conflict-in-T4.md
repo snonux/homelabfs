@@ -1,5 +1,9 @@
 # R40-1: the CALL_CONFLICT recall in zq3-r40's T4 (task 745, 2026-12-16)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This follows up zq3-r40 finding R40-1. The run record is
 [`docs/lab/results/20261216-zq3-r40/README.md`](results/20261216-zq3-r40/README.md);
 its R40-1 section points here.
