@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 14:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 15:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -98,11 +98,17 @@ observer's judgement (2026-12-17), not a measurement.
   - `n55` is one common storage design for the rest (`g55`, `l55`, `m55`, `k55`): a
     small index (bbolt), checksums per block, and checkpoints in the background.
     Calculated, not measured: about 9 KiB written and one disk sync per 4 KiB save.
-    Review 1 blocked it on six points, one of them a possible data loss; revision 2
-    answers them and needs a second review. Nothing of it is built yet.
+    Three reviews, with 6, 4 and 3 blocking points; the first two found possible data
+    losses on paper. The third confirmed the recovery argument; its points are two
+    wrong limits and one timing gap, to be fixed in the document. Step S2 (`l55`) has
+    started; nothing of the new format is built yet.
 - The first two NFS steps are merged: the first slice (`455`) and all file and
-  directory operations (`555`). Safe saving (`655`), restarts (`755`) and the volume
-  limit (`e55`) are in work.
+  directory operations (`555`). Safe saving (`655`) is in review, restarts (`755`)
+  were sent back once and are corrected, the volume limit (`e55`) is in work.
+- The "busy" error when unmounting after a restart is gone on the laptop (18 of 20 runs
+  before, 0 of 40 after). Still to test: after a crash, and on Rocky.
+- README.md had grown to 180 KB; `r55` and `s55` slim it down, and `v55` then makes the
+  large documents loadable in parts.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
 - **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
   to find the cause.
@@ -221,3 +227,4 @@ working mount.
 | 12-17 13:56 | i55: saving slows down with history, file size, file count and stored data; 555, 655, 755 and e55 in work; z45 in two reviews | none | asked for one storage design (n55) instead of separate patches |
 | 12-17 14:05 | n55 (storage design) in work on the laptop; 555 pushed; z45's default-path review passed, code review running; i55 sent back for one counter | none | none needed; keeping the laptop awake |
 | 12-17 14:35 | 555 merged; storage design written, blocked by review 1 on six points, revision 2 ready; z45 passed both reviews, last fixes; i55 corrected | none | approved the design's direction; asked that checkpoints never stall saves and that recovery keeps its logs until it is done |
+| 12-17 15:05 | storage design: recovery confirmed, details left; unmount error fixed; 655 in review; 755 corrected; README cleanup started | i55 waited about 35 min for its second review | woke the main agent for i55; decided the design's open points |
