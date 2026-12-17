@@ -102,6 +102,10 @@ million). The NFS targets use a storage-free stub filesystem in three modes
 (success, error, not admitted), so every decoding and reply path runs; a
 reply must exist, answer the call's xid and fit in one payload plus headers.
 
+(NFS3 `655`, after the merge: every namespace and SETATTR reply now waits
+for its Sync, and the script proves that its calls reached the server; see
+[NFS3 result](NFS3-result.md).)
+
 Kernel client: `tools/lab/nfs2-namespace.sh` (loopback, `soft,timeo=30,
 retrans=2`, sudo only for mount and umount, refuses a taken port or an
 existing mount, cleanup on every path). In the container its step commands
