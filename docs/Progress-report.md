@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 01:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 02:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -66,12 +66,13 @@ time since r36. The project's next question is the distributed part.**
   has not run. Its 1024 page writes fit all count and size limits (945,
   merged), but it needs about 0.9 s per round of four pages. Two separate costs
   stand in the way:
-  - **Saving (a product problem, found off the lab; b45, merged):** every save
-    rewrites the whole ledger, including copies of the file, so a page write
-    costs more the larger the file is (about 0.1 s at 64 KiB, 1 s at 4 MiB).
-    The fix (c45) is written and pushed, not merged: its final race run, code
-    review and separate durability review are still open. It must keep the
-    restart check that covers those copies.
+  - **Writing to large files (a product problem, found off the lab; b45):** a page
+    write costs more the larger the file is. Every save rewrote the whole ledger,
+    including copies of the file. The fix (c45, in code and durability review)
+    cuts the saved data from 2302 to 40 MB in the 16-page test, but a page in a
+    4 MiB file still takes about 0.97 s instead of about 1.9 s. The rest is
+    copying and hashing the file's data on each request; a follow-up is
+    suggested.
   - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
     explained yet. A code trace (e45, merged) ranks seven candidates, among them
     a single lock in the host's 9p exporter that nobody had looked at before.
@@ -159,3 +160,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 00:35 | b45 merged; c45 (save fix) in work in the cloud | none | suggested tracing the lab's recall path in the code, so c45 records the right timings |
 | 12-17 01:05 | recall trace (e45) merged; c45, f45 and a45 in work in the cloud | none | none needed |
 | 12-17 01:35 | c45 pushed, in its final race run; f45 in final checks; a45 in review | none | none needed |
+| 12-17 02:05 | c45 in two reviews: 2x faster, not the estimated 10x; a45 sent back by review; f45 in work | none | suggested a follow-up for the remaining cost, and settling the recall history limit before the next candidate |
