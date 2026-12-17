@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/workstats"
@@ -124,6 +125,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 			return err
 		}
 	}
+	s.advanceIndex(next, op, 1)
 	s.objects = next.objects
 	s.entries = next.entries
 	s.pins = next.pins
@@ -131,6 +133,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 	s.receipts[op.Position.Sequence] = Receipt{op.Position.Sequence, op.ID, digest}
 	s.position = op.Position
 	s.ready = true
+	s.lastApply.Store(time.Now().UnixNano())
 	return nil
 }
 
@@ -184,15 +187,29 @@ func (s *Store) ReadDir(ctx context.Context, parent fsapi.ObjectID, after string
 	if err := s.directory(parent); err != nil {
 		return nil, err
 	}
+	// The secondary name order holds live names only, sorted by raw bytes
+	// within a parent: one seek, then at most limit+1 names (task 7z4).
 	out := make([]Entry, 0)
-	for k, e := range s.entries {
-		if k.parent == parent && k.name > after && e.Target != nil {
-			out = append(out, cloneEntry(e))
+	var err error
+	s.index.names.AscendGreaterOrEqual(entryKey{parent, after}, func(k entryKey) bool {
+		workstats.Visited(1)
+		if k.parent != parent {
+			return false
 		}
-	}
-	slices.SortFunc(out, func(a, b Entry) int { return bytes.Compare([]byte(a.Name), []byte(b.Name)) })
-	if len(out) > limit {
-		out = out[:limit]
+		if k.name == after {
+			return true // the cursor is exclusive
+		}
+		e, ok := s.entries[k]
+		if !ok || e.Target == nil {
+			err = fmt.Errorf("%w: name order lists a name the catalog does not hold", fsapi.IO)
+			return false
+		}
+		out = append(out, cloneEntry(e))
+		return len(out) < limit
+	})
+	if err != nil {
+		s.ready = false
+		return nil, err
 	}
 	return out, nil
 }
@@ -234,11 +251,15 @@ func (s *Store) Read(ctx context.Context, id fsapi.ObjectID, p []byte, offset in
 		return 0, err
 	}
 	defer func() { _ = f.Close() }()
-	n, err := f.ReadAt(ctx, p[:amount], offset)
-	if err == nil && short {
-		err = io.EOF
+	// Verify on read (S3): every block the range touches is checked against
+	// its checksum; a mismatch returns no bytes.
+	if err = s.readVerified(ctx, f, id, p[:amount], offset, o.Attr.Size); err != nil {
+		return 0, err
 	}
-	return n, err
+	if short {
+		return int(amount), io.EOF
+	}
+	return int(amount), nil
 }
 
 func (s *Store) copyCatalog() *Store {
@@ -715,34 +736,15 @@ func (s *Store) operationHomes(op Operation) ([]fsapi.UUID, error) {
 	}
 	return result, nil
 }
-func (s *Store) applyPayload(ctx context.Context, op Operation) error {
-	p := objectPath(op.Object) + "/payload"
-	if err := s.checkPrivate(ctx, p, false); err != nil {
-		return err
-	}
-	f, err := s.data.Open(ctx, p, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	if op.Kind == Truncate {
-		return f.Truncate(ctx, op.Size)
-	}
-	n, err := f.WriteAt(ctx, op.Data, op.Offset)
-	if err != nil {
-		return err
-	}
-	if n != len(op.Data) {
-		return io.ErrShortWrite
-	}
-	return nil
-}
 func (s *Store) removePayload(ctx context.Context, id fsapi.ObjectID) error {
 	o := s.objects[id]
 	if o.Attr.Kind != fsapi.Regular {
 		return nil
 	}
 	if err := s.checkPrivate(ctx, objectPath(id)+"/payload", false); err != nil {
+		return err
+	}
+	if err := s.dropSums(id, o.Attr.Size); err != nil {
 		return err
 	}
 	if err := s.data.Unlink(ctx, objectPath(id)+"/payload"); err != nil {

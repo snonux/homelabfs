@@ -12,7 +12,9 @@ import (
 )
 
 func TestAdvanceVerifiesPrefixAndPoisonsFailure(t *testing.T) {
-	for _, kind := range []string{"source-rewrite", "selection-rewrite", "authority-denied", "budget"} {
+	// The progress budget no longer limits Advance (storage step S4a);
+	// TestSuspendRespectsProgressBudget covers it at the suspend.
+	for _, kind := range []string{"source-rewrite", "selection-rewrite", "authority-denied"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newFixture(t, "sim")
 			f.create("a", oid(20))
@@ -59,10 +61,6 @@ func TestAdvanceVerifiesPrefixAndPoisonsFailure(t *testing.T) {
 				selection.Effects = append(selection.Effects[:1], selection.Effects[2:]...)
 			case "authority-denied":
 				selection.Proof = []byte("not authorized")
-			case "budget":
-				f.write(oid(20), 0, []byte("new"))
-				selection = cloneSelection(f.selection)
-				result.config.MaxProgressBytes = result.used
 			}
 			err = result.Advance(t.Context(), f.reader(), selection)
 			if err == nil {

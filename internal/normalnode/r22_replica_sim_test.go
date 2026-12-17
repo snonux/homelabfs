@@ -31,7 +31,7 @@ func TestR22ReplicaRestartCatchesUpWithoutGatingServing(t *testing.T) {
 	old.disk.Crash()
 	f.held.append(4) // the origin keeps appending while the replica is down
 	restarted := openTestReplica(t, old.disk, record.Launch{Node: id(4), Incarnation: id(77)})
-	f.replicas[id(4)] = restarted // the fixture's Dial now reaches only the new lifetime
+	f.setReplica(id(4), restarted) // the fixture's Dial now reaches only the new lifetime
 
 	gate, steps := restartReplicaGate(t)
 	closure := steps[0].Closure

@@ -242,6 +242,21 @@ as follows:
   blocks the next step, not the merge already done.
 - No test is dropped. Default-path reviews (Direction item 4) keep their
   rules. Runs already in progress when this rule was written may finish.
+- **Order of the runs** (observer, 2026-12-17): first the packages near the
+  change, as their own `go test` command; then `replication/simtest` and the
+  frozen 9p packages as separate commands, in parallel. `go test` holds back
+  the results of every package listed after a slow one, so one slow package
+  must never hide the others.
+- **simtest and the 9p packages after the merge** (observer, 2026-12-17,
+  until `replication/simtest` is faster under `-race`): before a merge run
+  `simtest` without `-race`, and `-race` on the packages near the change and
+  on their importers outside the 9p path. `simtest` and the 9p packages under
+  `-race` run on merged main, in the cloud or on rocky.lan in `/var/tmp`
+  (not on the laptop); one run may cover several merges, but must pass
+  before the next storage step that changes the disk format merges. A
+  failure there is fixed or reverted before anything else merges. A change
+  to replication or simulation code itself still runs `simtest` under
+  `-race` before its merge.
 
 ## No silently lost tests at merge (observer, 2026-12-17)
 

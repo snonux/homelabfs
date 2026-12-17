@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -24,10 +24,10 @@ import (
 
 // Rule (observer, from finding NFS11-F1): a volume that acknowledged writes
 // must always open again with the same settings. Running out of any budget
-// may refuse new growth, never a restart.
-const knownF1 = "known failure NFS11-F1 (m55/S4): every applied operation writes a full progress image, " +
-	"Apply.MaxProgressBytes runs out after about 500 small writes, and the replay at reopen runs out " +
-	"the same way; storage step S4 removes the progress images, then drop this skip"
+// may refuse new growth, never a restart. NFS11-F1 (every applied operation
+// wrote a full progress image until Apply.MaxProgressBytes ran out after
+// about 500 small writes, at the write and again at the replay) is fixed by
+// storage step S4a A2: applying an effect publishes no image.
 
 const knownF3 = "known failure NFS11-F3: REMOVE leaves an unpinned orphan that keeps its size " +
 	"(D45-1); the NFS path has no reclaim, so freed files never return budget, not even after a restart"
@@ -75,13 +75,31 @@ func checkSmall(t *testing.T, c *client, root []byte, acked int) {
 	}
 }
 
-// After S4 the small writes may no longer run out; the logical budget is then
+// progressImages counts the catalog images in the progress roots of all
+// workspaces of the volume at dir.
+func progressImages(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	for _, ws := range entries(t, filepath.Join(dir, "workspaces")) {
+		for _, name := range entries(t, filepath.Join(dir, "workspaces", ws, "progress")) {
+			if strings.HasPrefix(name, "image-") {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// After S4a the small writes no longer run out; the logical budget is then
 // exhausted on purpose, so the test always restarts an exhausted volume.
 func TestExhaustedVolumeReopens(t *testing.T) {
-	t.Skip(knownF1)
 	b := nfsbudget.Default()
 	r := newRigBudget(t, b)
 	acked := exhaustSmallWrites(t, r, 2000)
+	// Storage step S4a acceptance: applying writes publishes no image.
+	if n := progressImages(t, r.dir); n != 0 {
+		t.Fatalf("progress roots hold %d images after %d acknowledged writes, want 0", n, acked)
+	}
 	c := r.dial()
 	root := c.mnt("/")
 	if acked == 2000 {
@@ -124,18 +142,29 @@ func TestRemoveReleasesBudget(t *testing.T) {
 	}
 }
 
-// TestNFS11F1Evidence records what NFS11-F1 leaves behind: the volume is
-// preserved and its journal intact, so it is "not openable", not "lost". It
-// takes about 3 minutes and asserts today's failure, so it runs only on
-// request: HFS_NFS11_F1_EVIDENCE=1 go test ./internal/nfsfront -run F1Evidence -v
+// TestNFS11F1Evidence records that NFS11-F1 is fixed (storage step S4a A2):
+// 2,000 one-byte writes are all acknowledged, the progress roots hold no
+// image, the journal verifies to its end, and the volume reopens with the
+// same settings into one new workspace, reading the source journal without
+// changing it. It takes about a minute, so it runs only on request:
+// HFS_NFS11_F1_EVIDENCE=1 go test ./internal/nfsfront -run F1Evidence -v
 func TestNFS11F1Evidence(t *testing.T) {
 	if os.Getenv("HFS_NFS11_F1_EVIDENCE") == "" {
-		t.Skip("evidence run for finding NFS11-F1 (about 3 minutes); set HFS_NFS11_F1_EVIDENCE=1")
+		t.Skip("evidence run for finding NFS11-F1 (about a minute); set HFS_NFS11_F1_EVIDENCE=1")
 	}
 	b := nfsbudget.Default()
 	r := newRigBudget(t, b)
+	start := time.Now()
 	acked := exhaustSmallWrites(t, r, 2000)
-	t.Logf("acknowledged writes before NOSPC: %d", acked)
+	t.Logf("acknowledged one-byte writes: %d of 2000 in %v", acked, time.Since(start).Round(time.Millisecond))
+	if acked != 2000 {
+		t.Fatalf("NOSPC after %d small writes: NFS11-F1 is back", acked)
+	}
+	images := progressImages(t, r.dir)
+	t.Logf("progress images after %d writes: %d", acked, images)
+	if images != 0 {
+		t.Fatalf("progress roots hold %d images", images)
+	}
 	r.stop()
 	source := filepath.Join(r.dir, "source")
 	before := treeDigest(t, source)
@@ -145,26 +174,33 @@ func TestNFS11F1Evidence(t *testing.T) {
 		t.Fatalf("journal holds %d commits for %d acknowledged writes", commits, acked)
 	}
 	workspaces := entries(t, filepath.Join(r.dir, "workspaces"))
+	start = time.Now()
 	v, err := nfsdev.OpenWithBudget(context.Background(), r.dir, b)
-	if err == nil {
-		_ = v.Close()
-		t.Fatal("the volume reopened: NFS11-F1 is fixed, remove the skip in TestExhaustedVolumeReopens")
+	if err != nil {
+		t.Fatalf("reopen with the same settings: %v", err)
 	}
-	t.Logf("reopen with the same settings: %v", err)
-	if !errors.Is(err, fsapi.NoSpace) && !strings.Contains(err.Error(), "NO_SPACE") {
-		t.Fatalf("reopen failed for another reason: %v", err)
+	t.Logf("reopen with the same settings: ok in %v", time.Since(start).Round(time.Millisecond))
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if after := treeDigest(t, source); after != before {
-		t.Fatal("the failed reopen changed the source journal")
-	}
-	if c2, f2 := verifyJournal(t, r.dir, b); c2 != commits || f2 != frames {
-		t.Fatal("journal changed after the failed reopen")
+	if after := treeDigest(t, source); after == before {
+		t.Log("source journal unchanged by the reopen")
+	} else {
+		// The reopen's own frames (pins, releases) may append; the old
+		// prefix must still verify.
+		c2, f2 := verifyJournal(t, r.dir, b)
+		t.Logf("reopen appended to the journal: %d -> %d frames, %d -> %d commits", frames, f2, commits, c2)
+		if f2 < frames || c2 < commits {
+			t.Fatal("the reopen lost journal frames")
+		}
 	}
 	if got := entries(t, filepath.Join(r.dir, "workspaces")); len(got) != len(workspaces)+1 {
-		t.Fatalf("failed workspace not preserved: %v -> %v", workspaces, got)
+		t.Fatalf("reopen did not use one new workspace: %v -> %v", workspaces, got)
 	}
-	t.Log("source journal unchanged and fully verified; the failed workspace is kept for inspection")
-	// r.vol is nil after stop; the rig's cleanup has nothing more to close.
+	if n := progressImages(t, r.dir); n != 0 {
+		t.Fatalf("progress roots hold %d images after the reopen", n)
+	}
+	t.Log("NFS11-F1 fixed: all 2000 writes acknowledged, no progress image, journal verified, reopen ok")
 }
 
 func treeDigest(t *testing.T, root string) [32]byte {

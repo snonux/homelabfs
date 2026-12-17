@@ -3,6 +3,7 @@ package nfsfront
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -129,16 +130,60 @@ func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fs
 	}
 	r := fsapi.NewRequest(cred)
 	if err := s.c.Service.Dispatch(ctx, r, cmd); err != nil {
-		return fsapi.Result{}, err
+		return fsapi.Result{}, s.final(cmd, err)
 	}
 	res, err := r.Completion().Wait(context.WithoutCancel(ctx))
 	if err != nil {
 		return fsapi.Result{}, err
 	}
 	if res.Code != fsapi.OK {
-		return res, res.Code
+		return res, s.final(cmd, res.Code)
 	}
 	return res, nil
+}
+
+// FinalRefuser is implemented by a service that can tell a refusal which
+// cannot end by itself (a blocked volume: refused apply, exhausted progress
+// or catalog-image allowance) from one that ends by itself (recovery, a cut
+// not yet applied). fsservice.Service implements it.
+type FinalRefuser interface {
+	FinalRefusal() (cause fsapi.Errno, final bool)
+}
+
+// final turns Unavailable from a service that refuses for good into a final
+// error (task 565): JUKEBOX would make the client retry without end and hang
+// every process on the mount. A write whose refusal space caused answers
+// NoSpace; everything else IO. Other errors, and Unavailable from a service
+// that does not report a final refusal, pass unchanged (JUKEBOX).
+func (s *Server) final(cmd fsapi.Command, err error) error {
+	var code fsapi.Errno
+	if !errors.As(err, &code) || code != fsapi.Unavailable {
+		return err
+	}
+	fr, ok := s.c.Service.(FinalRefuser)
+	if !ok {
+		return err
+	}
+	cause, final := fr.FinalRefusal()
+	if !final {
+		return err
+	}
+	if (cause == fsapi.NoSpace || cause == fsapi.Quota) && writes(cmd) {
+		return fsapi.NoSpace
+	}
+	return fsapi.IO
+}
+
+// writes reports a command that stores data: WRITE opens for writing, writes
+// and syncs; SETATTR of the size truncates.
+func writes(cmd fsapi.Command) bool {
+	switch cmd.Operation {
+	case fsapi.Write, fsapi.Truncate, fsapi.Sync:
+		return true
+	case fsapi.Open:
+		return cmd.Flags.Access != fsapi.ReadOnly
+	}
+	return false
 }
 
 func (s *Server) attr(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID) (*fsapi.Attr, error) {

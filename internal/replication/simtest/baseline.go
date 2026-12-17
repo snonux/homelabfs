@@ -2,7 +2,6 @@ package simtest
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -52,7 +51,7 @@ func (w *World) baselineSnapshot() storage.Snapshot {
 		Objects: []storage.Object{
 			{Descriptor: storage.Descriptor{Object: root, Kind: fsapi.Directory, Creation: w.uuid("creation/root")}, Attr: fsapi.Attr{Object: root, Kind: fsapi.Directory, Mode: 0o777, UID: 1000, GID: 1000, Nlink: 2, Revision: 1}, LedgerRevision: 1, Parent: &storage.Parent{Object: root, Revision: 1}},
 			{Descriptor: storage.Descriptor{Object: file, Kind: fsapi.Regular, Creation: w.uuid("creation/f")}, Attr: fsapi.Attr{Object: file, Kind: fsapi.Regular, Mode: 0o644, UID: 1000, GID: 1000, Nlink: 1, Size: int64(len(data)), Revision: 1}, LedgerRevision: 1, References: []storage.Reference{{Parent: root, Name: "f", Revision: 1}}},
-		}, Entries: []storage.Entry{{Parent: root, Name: "f", Revision: 1, Target: &file}}, Payloads: []storage.Payload{{Object: file, Size: int64(len(data)), SHA256: sha256.Sum256(data)}}}, Data: [][]byte{data}}
+		}, Entries: []storage.Entry{{Parent: root, Name: "f", Revision: 1, Target: &file}}, Payloads: []storage.Payload{{Object: file, Size: int64(len(data)), SHA256: storage.PayloadDigest(data)}}}, Data: [][]byte{data}}
 	slices.SortFunc(snap.Image.Objects, func(a, b storage.Object) int {
 		return bytes.Compare(a.Attr.Object.Allocation[:], b.Attr.Object.Allocation[:])
 	})

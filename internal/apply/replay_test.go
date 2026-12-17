@@ -412,7 +412,12 @@ func TestPublishedPrefixCannotBeDiscarded(t *testing.T) {
 	f := newFixture(t, "sim")
 	f.create("a", oid(20))
 	p := fresh(t, "sim", vfs.Config{})
-	if _, err := f.replay(fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), p, f.config); err != nil {
+	result, err := f.replay(fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), p, f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only a suspend publishes a cut (storage step S4a).
+	if _, err = result.SuspendRestart(t.Context(), f.reader(), 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	f.config.Workspace = uid(1001)
@@ -473,29 +478,38 @@ func TestOldCommitRetryCannotRetargetReusedName(t *testing.T) {
 	}
 }
 
+// TestAppliedPublicationFollowsDurableEffects: a suspend publishes APPLIED
+// only after its Export barrier and image, so after a crash right after the
+// durable APPLIED the suspended workspace reopens at exactly that cut, for a
+// cut after every command of the history.
 func TestAppliedPublicationFollowsDurableEffects(t *testing.T) {
-	f := newFixture(t, "sim")
-	f.create("a", oid(20))
-	f.write(oid(20), 0, []byte("0123456789"))
-	f.truncate(oid(20), 2)
-	f.truncate(oid(20), 14)
-	for nth := 1; nth <= len(f.selection.Effects); nth++ {
+	commands := []func(f *fixture){
+		func(f *fixture) { f.create("a", oid(20)) },
+		func(f *fixture) { f.write(oid(20), 0, []byte("0123456789")) },
+		func(f *fixture) { f.truncate(oid(20), 2) },
+		func(f *fixture) { f.truncate(oid(20), 14) },
+	}
+	for nth := 1; nth <= len(commands); nth++ {
 		t.Run(fmt.Sprintf("effect%d", nth), func(t *testing.T) {
+			f := newFixture(t, "sim")
+			for _, command := range commands[:nth] {
+				command(f)
+			}
 			c := vfs.Config{Seed: 912, DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose}
 			d, j, p := fresh(t, "sim", c), fresh(t, "sim", c), fresh(t, "sim", c)
 			config := f.config
-			count := 0
 			stop := errors.New("published cut crash")
 			config.Hook = func(_ context.Context, b Boundary) error {
 				if b == AppliedDurable {
-					count++
-					if count == nth {
-						return stop
-					}
+					return stop
 				}
 				return nil
 			}
-			if _, err := f.replay(d, j, p, config); !errors.Is(err, stop) {
+			result, err := f.replay(d, j, p, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = result.SuspendRestart(t.Context(), f.reader(), 1<<20); !errors.Is(err, stop) {
 				t.Fatal(err)
 			}
 			for _, root := range []storage.Filesystem{d, j, p} {
@@ -509,7 +523,7 @@ func TestAppliedPublicationFollowsDurableEffects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if position.index != uint64(nth-1) {
+			if position.index != uint64(len(f.selection.Effects)-1) {
 				t.Fatal("wrong durable applied effect")
 			}
 			imageBytes, err := readFile(t.Context(), p, imageName(position.workspace, position.index), 0, maxImageBytes(config))
@@ -535,6 +549,7 @@ func TestAppliedPublicationFollowsDurableEffects(t *testing.T) {
 			if !bytes.Equal(encoded, imageBytes) {
 				t.Fatal("durable applied image changed after restart")
 			}
+			f.oracle(reopened)
 		})
 	}
 }

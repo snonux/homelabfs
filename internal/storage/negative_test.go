@@ -101,7 +101,9 @@ func TestFormatMarkerStrictness(t *testing.T) {
 		}},
 		{"unknown", func(b []byte) []byte { return bytes.Replace(b, []byte(`"magic":`), []byte(`"extra":1,"magic":`), 1) }},
 		{"missing-minor", func(b []byte) []byte { return bytes.Replace(b, []byte(`"minor":0,`), nil, 1) }},
-		{"unknown-version", func(b []byte) []byte { return bytes.Replace(b, []byte(`"major":1`), []byte(`"major":2`), 1) }},
+		{"unknown-version", func(b []byte) []byte { return bytes.Replace(b, []byte(`"major":3`), []byte(`"major":2`), 1) }},
+		// g55: a store-1.0 marker (no block checksums) is refused, not read.
+		{"v1-marker", func(b []byte) []byte { return bytes.Replace(b, []byte(`"major":3`), []byte(`"major":1`), 1) }},
 		{"role", func(b []byte) []byte { return bytes.Replace(b, []byte(`"role":"data"`), []byte(`"role":"journal"`), 1) }},
 		{"invalid-utf8", func(b []byte) []byte { return append([]byte{0xff}, b...) }},
 		{"no-newline", func(b []byte) []byte { return b[:len(b)-1] }},

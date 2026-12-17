@@ -131,6 +131,9 @@ type Config struct {
 	Limits                 Limits
 	Segment                segment.Options
 	Apply                  apply.Config
+	// PrefixCheck paces the background recheck of the verified journal
+	// (task f55, commit_tail.go). Zero values use the defaults.
+	PrefixCheck PrefixCheck
 }
 
 type command struct {
@@ -162,7 +165,10 @@ type Service struct {
 	sourceCut sync.RWMutex
 	// journalIndex caches the verified original journal for controlled
 	// source capture/verification (journal_index.go, task te4).
-	journalIndex      journalIndex
+	journalIndex journalIndex
+	// tail is the commit path's verified journal tail and the background
+	// prefix check (commit_tail.go, task f55).
+	tail              commitTail
 	activePermit      ControlledPermit
 	viewAdmission     ControlledAdmission
 	controlledEffects map[fsapi.UUID][32]byte
@@ -170,6 +176,7 @@ type Service struct {
 	state             atomic.Uint32
 	status            atomic.Pointer[Status]
 	stopReason        atomic.Pointer[string]
+	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
 	closed            bool

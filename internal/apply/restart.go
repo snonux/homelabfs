@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -32,6 +35,13 @@ type BarrieredRestart struct {
 // SuspendRestart captures the actual clean store, full journal and protected
 // APPLIED/catalog while the owner excludes ALL writers and retains its roots.
 // Dirty/partial results and checkpoint-history archives are unsupported.
+//
+// Since storage step S4a applying an effect publishes nothing, so the suspend
+// makes its cut durable itself: Store.Export (payload, identity and directory
+// barriers), then one catalog image of the cut and APPLIED pointing at it,
+// within MaxProgressBytes. A second suspend of the same cut reuses that image;
+// an image of the same name with other bytes, or without its APPLIED (an
+// earlier suspend stopped between the two), refuses the suspend (Stale).
 func (r *Result) SuspendRestart(ctx context.Context, source *segment.Reader, maxBytes int64) (*BarrieredRestart, error) {
 	if r == nil || r.Store == nil || r.blocked || len(r.archive) != 0 || source == nil || maxBytes < 1 || maxBytes > 16<<20 {
 		return nil, fsapi.Unavailable
@@ -44,6 +54,13 @@ func (r *Result) SuspendRestart(ctx context.Context, source *segment.Reader, max
 		return nil, fsapi.Stale
 	}
 	if err = r.config.Authorizer.Authorize(ctx, Authorization{cloneSelection(r.selection), h.sum}); err != nil {
+		return nil, err
+	}
+	image, err := r.Store.Export(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("sync applied effects: %w", err)
+	}
+	if err = hit(ctx, r.config, EffectsDurable); err != nil {
 		return nil, err
 	}
 	snapshot, err := r.Store.Capture(ctx, maxBytes)
@@ -60,6 +77,9 @@ func (r *Result) SuspendRestart(ctx context.Context, source *segment.Reader, max
 	}
 	if total > maxBytes {
 		return nil, fsapi.NoSpace
+	}
+	if err = r.publishCut(ctx, h, image); err != nil {
+		return nil, err
 	}
 	raw, err := readFile(ctx, r.progress, "APPLIED", r.config.Storage.OwnerUID, progressSize)
 	if err != nil {
@@ -127,6 +147,50 @@ func (r *BarrieredRestart) Reopen(ctx context.Context, data, journal, progress s
 	r.catalog = nil
 	r.progress = nil
 	return Result{Store: store, Applied: r.applied, Slots: r.slots, selection: cloneSelection(r.selection), history: h, config: config, progress: progress, used: r.progressBytes}, nil
+}
+
+// publishCut publishes the image of the applied cut (index of the last
+// selected effect) and APPLIED pointing at it, unless both are already
+// there: a suspend of a cut that an earlier suspend published. The image
+// counts against MaxProgressBytes once.
+func (r *Result) publishCut(ctx context.Context, h history, image storage.Image) error {
+	index := uint64(len(h.selected) - 1)
+	raw, err := storage.EncodeImage(image, r.config.Storage.Limits)
+	if err != nil {
+		return err
+	}
+	name := imageName(r.config.Workspace, index)
+	existing, err := readFile(ctx, r.progress, name, r.config.Storage.OwnerUID, maxImageBytes(r.config))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case !bytes.Equal(existing, raw):
+		return fmt.Errorf("%w: a different image of this cut is already published", fsapi.Stale)
+	default:
+		p := progressRecord{workspace: r.config.Workspace, index: index, slots: r.Slots, source: r.Applied, prefix: h.prefixes[index], imageBytes: uint64(len(raw)), imageHash: sha256.Sum256(raw)}
+		applied, aerr := readFile(ctx, r.progress, "APPLIED", r.config.Storage.OwnerUID, progressSize)
+		if aerr == nil && bytes.Equal(applied, encodeProgress(p)) {
+			return nil
+		}
+		// The image is there but APPLIED is not this cut: a suspend that
+		// stopped between the two. The image is immutable and unchanged;
+		// refuse rather than rewrite pointer state behind it.
+		return fmt.Errorf("%w: image of this cut published without its APPLIED", fsapi.Stale)
+	}
+	budget := r.config.MaxProgressBytes
+	if budget == 0 {
+		budget = 256 << 20
+	}
+	if int64(len(raw))+progressSize > budget-r.used {
+		return fsapi.NoSpace
+	}
+	written, err := publish(ctx, r.progress, r.config, r.Applied, index, r.Slots, h.prefixes[index], image)
+	if err != nil {
+		return err
+	}
+	r.used += written
+	return nil
 }
 
 func (r *BarrieredRestart) readCatalog(ctx context.Context, progress storage.Filesystem, h history) (storage.Image, error) {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"io"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -47,9 +48,11 @@ type Boundary string
 const (
 	// BeforeApply precedes each selected effect (genesis is already formatted).
 	BeforeApply Boundary = "before_apply"
-	// AfterApply follows catalog/payload installation, before durability barriers.
+	// AfterApply follows catalog/payload installation. Applying an effect has
+	// no durability barrier (storage step S4a); the boundaries below are
+	// reached only in SuspendRestart and Resume, which publish one image.
 	AfterApply Boundary = "after_apply"
-	// EffectsDurable follows Export and all payload/name barriers.
+	// EffectsDurable follows SuspendRestart's Export: all payload/name barriers.
 	EffectsDurable Boundary = "effects_durable"
 	// ImageDurable follows immutable image file and parent barriers.
 	ImageDurable Boundary = "image_durable"
@@ -70,7 +73,9 @@ type Config struct {
 	Authorizer Authorizer
 	MaxFrames  int
 	MaxBytes   int64
-	// MaxProgressBytes bounds immutable progress images written by one attempt.
+	// MaxProgressBytes bounds immutable progress images written by one attempt:
+	// since storage step S4a only the images of controlled suspends (one per
+	// suspended cut) and of a Resume baseline; applying effects writes none.
 	// The caller also admits aggregate space across retained failed attempts.
 	MaxProgressBytes int64
 	Hook             func(context.Context, Boundary) error
@@ -92,6 +97,9 @@ type Result struct {
 	used      int64
 	blocked   bool
 	archive   []segment.Entry
+	// seen is the effect identity of every selected operation, kept by
+	// applyNew so AdvanceAppended need not recompute it (nil: rebuild).
+	seen map[fsapi.UUID][32]byte
 }
 
 type history struct {
@@ -99,11 +107,18 @@ type history struct {
 	selected []int
 	prefixes [][32]byte
 	sum      [32]byte
+	// digest is the running state of the history digest after the last
+	// entry and bytes the summed frame bytes, so an append-only extension
+	// continues them instead of rehashing (task f55, appendHistory).
+	digest hash.Hash
+	bytes  int64
 }
 
 // Replay verifies a complete owner stream from genesis, obtains explicit trusted
 // authorization and rebuilds into empty data/journal roots. It never reuses dirty
-// payloads or skips redo based on progress. Preserve all old workspaces and source
+// payloads or skips redo based on progress. It only reads the progress root (an
+// APPLIED published by an earlier suspended workspace must belong to this
+// history) and writes nothing there. Preserve all old workspaces and source
 // history until a separate checkpoint/retention protocol permits reclamation.
 // source must be an OpenReader with its fixed files retained for this call.
 func Replay(ctx context.Context, data, journal, progress storage.Filesystem, source *segment.Reader, selection Selection, config Config) (Result, error) {
@@ -130,8 +145,7 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 	if err = config.Authorizer.Authorize(ctx, Authorization{cloneSelection(selection), h.sum}); err != nil {
 		return Result{}, fmt.Errorf("authorize selected history: %w", err)
 	}
-	previous, err := checkProgress(ctx, progress, config, h)
-	if err != nil {
+	if _, err = checkProgress(ctx, progress, config, h); err != nil {
 		return Result{}, err
 	}
 	initEntry := h.entries[h.selected[0]]
@@ -150,14 +164,6 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 		return Result{}, fmt.Errorf("fresh replay destination: %w", err)
 	}
 	result := Result{Store: s}
-	budget := config.MaxProgressBytes
-	if budget == 0 {
-		budget = 256 << 20
-	}
-	if budget < 1 {
-		return Result{}, fsapi.Invalid
-	}
-	var used int64
 	seen := make(map[fsapi.UUID][32]byte)
 	for n, index := range h.selected {
 		entry := h.entries[index]
@@ -189,31 +195,9 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 		if err = hit(ctx, config, AfterApply); err != nil {
 			return Result{}, err
 		}
-		image, e := s.Export(ctx)
-		if e != nil {
-			return Result{}, fmt.Errorf("sync applied effects: %w", e)
-		}
-		if err = hit(ctx, config, EffectsDurable); err != nil {
-			return Result{}, err
-		}
-		if uint64(n) >= previous {
-			raw, e := storage.EncodeImage(image, config.Storage.Limits)
-			if e != nil {
-				return Result{}, e
-			}
-			if int64(len(raw))+progressSize > budget-used {
-				return Result{}, fsapi.NoSpace
-			}
-			var written int64
-			written, err = publish(ctx, progress, config, entry.Reference, uint64(n), result.Slots, h.prefixes[n], image)
-			if err != nil {
-				return Result{}, err
-			}
-			used += written
-		}
 		result.Applied = entry.Reference
 	}
-	result.selection, result.history, result.config, result.progress, result.used = selection, h, config, progress, used
+	result.selection, result.history, result.config, result.progress = selection, h, config, progress
 	return result, nil
 }
 
@@ -277,6 +261,7 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 		return h, fsapi.Invalid
 	}
 	copy(h.sum[:], digest.Sum(nil))
+	h.digest, h.bytes = digest, bytes
 	return h, nil
 }
 func sameHistory(a, b record.Position) bool { a.Sequence = 0; b.Sequence = 0; return a == b }

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +33,11 @@ type fixture struct {
 	counter   uint64
 	roots     []storage.Filesystem
 	simConfig vfs.Config
+	// base, when set (os backend), holds the roots as named directories
+	// instead of test temporary directories, so a child process can open the
+	// same volume (TestReopenAfterEveryBudget).
+	base  string
+	paths []string
 }
 
 func uid(n uint64) fsapi.UUID {
@@ -52,6 +59,13 @@ func (f *fixture) fresh() storage.Filesystem {
 		root = v
 	} else {
 		dir := f.t.TempDir()
+		if f.base != "" {
+			dir = filepath.Join(f.base, fmt.Sprintf("root-%d-%d", os.Getpid(), len(f.paths)))
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+			f.paths = append(f.paths, dir)
+		}
 		if err := os.Chmod(dir, 0o700); err != nil {
 			f.t.Fatal(err)
 		}
@@ -68,14 +82,27 @@ func (f *fixture) fresh() storage.Filesystem {
 func setup(t *testing.T, backend string) *fixture { return setupMode(t, backend, vfs.Config{}) }
 func setupMode(t *testing.T, backend string, simConfig vfs.Config) *fixture {
 	t.Helper()
-	f := &fixture{t: t, backend: backend, counter: 20000, simConfig: simConfig}
+	return setupIn(t, &fixture{t: t, backend: backend, counter: 20000, simConfig: simConfig})
+}
+
+// fixtureConfig is the volume configuration every fixture uses.
+func fixtureConfig(backend string) Config {
 	volume := uid(1)
 	root := fsapi.ObjectID{Home: volume, Allocation: uid(4)}
-	f.c = Config{Stream: segment.Stream{Volume: volume, Generation: uid(2), Configuration: uid(3), Epoch: 1, Kind: 1}, Storage: storage.Config{Volume: volume, Root: root}, Clock: fixedClock{}, Validation: &ValidationProfile{Disposable: true, Name: "local fsapi contract test"}, Segment: segment.Options{MaximumBytes: 5000}}
-	f.c.Authority = record.Authority{Volume: volume, Generation: uid(2), Configuration: uid(3), Epoch: 1, Owner: uid(6), Partner: uid(8), Members: []fsapi.UUID{uid(6), uid(8), uid(9)}, CoordinatorTerm: 1, OwnerIncarnation: uid(7), PartnerIncarnation: uid(10)}
+	c := Config{Stream: segment.Stream{Volume: volume, Generation: uid(2), Configuration: uid(3), Epoch: 1, Kind: 1}, Storage: storage.Config{Volume: volume, Root: root}, Clock: fixedClock{}, Validation: &ValidationProfile{Disposable: true, Name: "local fsapi contract test"}, Segment: segment.Options{MaximumBytes: 5000}}
+	c.Authority = record.Authority{Volume: volume, Generation: uid(2), Configuration: uid(3), Epoch: 1, Owner: uid(6), Partner: uid(8), Members: []fsapi.UUID{uid(6), uid(8), uid(9)}, CoordinatorTerm: 1, OwnerIncarnation: uid(7), PartnerIncarnation: uid(10)}
 	if backend == "os" {
-		f.c.Storage.OwnerUID = uint32(os.Getuid())
+		c.Storage.OwnerUID = uint32(os.Getuid())
 	}
+	return c
+}
+
+// setupIn formats a new volume for f: fresh source, reservation and
+// workspace roots and the VOLUME_INIT frame.
+func setupIn(t *testing.T, f *fixture) *fixture {
+	t.Helper()
+	f.c = fixtureConfig(f.backend)
+	volume, root := f.c.Storage.Volume, f.c.Storage.Root
 	f.c.Source = f.fresh()
 	f.c.Reservations = f.fresh()
 	f.workspace()

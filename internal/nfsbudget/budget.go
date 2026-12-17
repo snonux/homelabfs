@@ -63,11 +63,11 @@ const (
 	// MemoryCeiling bounds the budget's replay memory estimate.
 	MemoryCeiling int64 = 768 << 20
 	// ProgressBytes bounds the progress images one serving lifetime writes
-	// to its workspace (the apply default, set explicitly). Each applied
-	// operation writes a full image that grows with history, so this, not
-	// the logical budget, ends a serving lifetime after about 500 small
-	// mutations today. Making that cost independent of history is task f55;
-	// this profile does not raise the bound.
+	// to its workspace (the apply default, set explicitly). Since S4a (m55,
+	// commit A2) an applied operation writes no image: only a controlled
+	// suspend for the frozen 9p restart path publishes one, so this bound
+	// no longer limits how many writes a serving lifetime takes (2,000
+	// writes leave 0 images, TestNFS11F1Evidence).
 	ProgressBytes int64 = 256 << 20
 )
 

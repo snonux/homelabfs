@@ -102,20 +102,31 @@ an external coordinated closure implementation.
 ## Effects and applied progress
 
 Replay holds its partially constructed store privately. For each selected effect
-it applies the exact-ID primitive, then calls `Store.Export`, synchronizing payload
-bytes/size, identity files and directory dependencies. Only after those barriers
-does it encode a complete local image and publish applied progress. On any error
+it applies the exact-ID primitive. Since storage step S4a (task m55) applying an
+effect has no durability barrier and publishes nothing: the acknowledged state is
+the journal, and every start rebuilds from it into fresh roots. On any error
 Replay returns no Store; all resources and uncertain effects remain private.
 Returning a Store establishes local installation only, while the caller's
 external serving/visibility gates remain closed.
+
+Applied progress is published only by `Result.SuspendRestart` (the frozen
+controlled restart) and by `Resume` (its baseline). The suspend first calls
+`Store.Export`, synchronizing payload bytes/size, identity files and directory
+dependencies; only after those barriers does it encode one complete local image
+of the applied cut and publish it. A second suspend of the same cut reuses that
+image; an image of the same name with other bytes, or the image without its
+APPLIED (a suspend that stopped between the two), refuses the suspend (`Stale`),
+never an open. `MaxProgressBytes` bounds these images only.
 
 Progress uses a separate root, never backing-store `CURRENT` or
 `CHECKPOINT_ACCEPT`. Each image is written exclusively as
 `image-<workspace-uuid>-<20-digit-effect-index>.json`, fsynced and followed by a
 parent sync. A fresh `APPLIED.tmp-<workspace>-<effect-index>` is written and
 fsynced, renamed over `APPLIED`, then followed by a parent sync. Older images and
-all temporary/orphan files remain. During rebuild, publication waits until the
-old applied effect is reached, so APPLIED cannot regress to an earlier prefix.
+all temporary/orphan files remain. Replay only reads the progress root: an
+existing APPLIED of an earlier workspace must belong to this history, so APPLIED
+cannot regress to an earlier prefix. Progress roots written before S4a (one
+image per applied effect) are read the same way and never deleted.
 
 APPLIED is a 242-byte versioned binary record: magic `HFSAPPL` then NUL (8 bytes),
 major u16 (=1), workspace UUID, zero-based selected-effect index u64, backing slot
@@ -148,8 +159,10 @@ shrink/extend, duplicate old COMMIT, strict selection/progress failures and
 complete ordered restart replay. Three fixed command seeds generate additional
 namespace/content histories.
 
-Every occurrence of the seven apply/publication hooks is crashed under data
-Lose/Keep/Tear and namespace Lose/Keep. Additional seeded VFS schedules stop after
+Every occurrence of the two apply hooks (per effect) and of the five publication
+hooks (in a suspend, with and without an earlier suspended cut in the progress
+root) is crashed under data Lose/Keep/Tear and namespace Lose/Keep. Additional
+seeded VFS schedules over a replay and a suspend stop after
 mkdir, payload and progress writes, truncate, file sync, directory sync and rename;
 recovery uses new roots and compares the complete result with the model. Journal
 append crash composition exercises before/after append and sync: surviving
@@ -164,9 +177,19 @@ not storage hardware power-loss, FUSE, distributed recovery or lab VM tests.
 caller-owned read/apply/authority gates. It rereads the complete bounded genesis
 history, rejects any changed old source bytes or selected effect prefix, obtains
 fresh exact-history authorization and applies only newly selected effects with
-the same deduplication, payload, image and APPLIED barriers. Progress budget is
-cumulative across the result lifetime. Source reads must finish before appends
+the same deduplication and payload rules; like Replay it publishes no image. The
+progress budget of suspends is cumulative across the result lifetime. Source reads must finish before appends
 resume. Do not copy or concurrently use the mutable Result/Store.
+
+`Result.AdvanceAppended` (task f55) is the same extension for a caller that
+has read back and verified exactly the appended frames itself. It applies
+readHistory's per-frame checks to those frames only and continues the history
+digest from its carried hash state. The caller owns the integrity of the old
+prefix on disk (complete verification and background check, see
+[Durability](Durability.md#journal-prefix-verification-task-f55-2026-12-17)).
+It returns `ErrNeedsComplete`, without poisoning, when a newly selected effect
+lies before the appended frames or the result carries no digest state (a
+checkpoint baseline). The caller then uses `Advance`.
 
 Any extension failure poisons the result for further Advance calls. The service
 closes its serving gate and recovers using Replay into fresh roots. This seam

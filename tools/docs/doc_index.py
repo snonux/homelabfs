@@ -73,6 +73,7 @@ LIVE = [
         ("docs/Security.md", "Transport security, admission, authorization and the SEC test map."),
         ("docs/Snapshots-and-restore.md", "External ZFS snapshots and coordinated restore."),
         ("docs/design/Storage-core.md", "Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim."),
+        ("docs/design/Storage-core-S4-plan.md", "Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
         ("docs/adr/0001-fuse-library.md", "ADR: choice of go-fuse v2.9.0 as the FUSE binding."),
     ]),

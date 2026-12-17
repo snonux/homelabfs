@@ -23,6 +23,15 @@ type idWire struct {
 	Home       string `json:"home_uuid"`
 	Allocation string `json:"allocation_uuid"`
 }
+
+// Store marker version (S14). Major 3 (task g55, design 4.1): block
+// checksums in data/index.db and the block-tree payload digest in images.
+// Major 2 is reserved for E2; a 1.0 store is refused.
+const (
+	StoreMajor = 3
+	StoreMinor = 0
+)
+
 type marker struct {
 	Magic  string `json:"magic"`
 	Major  uint16 `json:"major"`
@@ -55,13 +64,18 @@ func Format(ctx context.Context, data, journal Filesystem, config Config, root O
 	}
 	s.objects[config.Root] = cloneObject(root)
 	s.position = position
+	s.rebuildIndex()
 	if err = s.validateCatalog(); err != nil {
 		return nil, err
 	}
 	if err = s.initialize(ctx); err != nil {
 		return nil, err
 	}
+	if err = s.openIndex(ctx); err != nil {
+		return nil, err
+	}
 	if err = s.ensureObject(ctx, root.Descriptor, false); err != nil {
+		_ = s.idx.Close()
 		return nil, err
 	}
 	s.ready = true
@@ -91,12 +105,16 @@ func Open(ctx context.Context, data, journal Filesystem, config Config, image Im
 		if e = strictJSON(raw, &m); e != nil {
 			return nil, e
 		}
-		expected := marker{"HOMELABFS-STORE", 1, 0, r.role, config.Volume.String(), toID(config.Root)}
+		expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, r.role, config.Volume.String(), toID(config.Root)}
 		if m != expected {
 			return nil, fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
 		}
 	}
+	if err = s.openIndex(ctx); err != nil {
+		return nil, err
+	}
 	if err = s.loadImage(ctx, image); err != nil {
+		_ = s.idx.Close()
 		return nil, err
 	}
 	s.ready = true
@@ -128,7 +146,9 @@ func newStore(data, journal Filesystem, c Config) (*Store, error) {
 	if c.Random == nil {
 		c.Random = rand.Reader
 	}
-	return &Store{data: data, journal: journal, config: c, objects: make(map[fsapi.ObjectID]Object), entries: make(map[entryKey]Entry), pins: make(map[fsapi.UUID]Pin), retired: make(map[fsapi.ObjectID]Descriptor), receipts: make(map[uint64]Receipt)}, nil
+	s := &Store{data: data, journal: journal, config: c, objects: make(map[fsapi.ObjectID]Object), entries: make(map[entryKey]Entry), pins: make(map[fsapi.UUID]Pin), retired: make(map[fsapi.ObjectID]Descriptor), receipts: make(map[uint64]Receipt)}
+	s.rebuildIndex()
+	return s, nil
 }
 
 func (s *Store) validateRoots(ctx context.Context, empty bool) error {
@@ -407,7 +427,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		fs   Filesystem
 		name string
 	}{{s.data, "data"}, {s.journal, "journal"}} {
-		m := marker{"HOMELABFS-STORE", 1, 0, role.name, s.config.Volume.String(), toID(s.config.Root)}
+		m := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, role.name, s.config.Volume.String(), toID(s.config.Root)}
 		raw, e := jsonBytes(m)
 		if e != nil {
 			return e

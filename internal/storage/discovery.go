@@ -140,7 +140,7 @@ func allowedDir(p, role string) bool {
 func allowedFile(p, role string) bool {
 	parts := strings.Split(p, "/")
 	if len(parts) == 1 {
-		return p == "format.json" || role == "data" && (p == "CURRENT" || strings.HasPrefix(p, "CURRENT.tmp-") && uuidName(strings.TrimPrefix(p, "CURRENT.tmp-")))
+		return p == "format.json" || role == "data" && (p == indexFile || p == "CURRENT" || strings.HasPrefix(p, "CURRENT.tmp-") && uuidName(strings.TrimPrefix(p, "CURRENT.tmp-")))
 	}
 	if parts[0] == "staging" && len(parts) == 3 {
 		return uuidName(parts[1]) && (parts[2] == "allocation.json" || parts[2] == "catalog.json" || parts[2] == "manifest.json")

@@ -7,7 +7,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/segment"
-	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Advance verifies an append-only extension of this Replay result and installs
@@ -72,10 +71,20 @@ func (r *Result) advance(ctx context.Context, source entryReader, selection Sele
 		}
 		seen[e.Record.Header.Operation] = sum
 	}
-	budget := r.config.MaxProgressBytes
-	if budget == 0 {
-		budget = 256 << 20
-	}
+	return r.applyNew(ctx, h, selection, seen)
+}
+
+// applyNew installs the effects h selects beyond r.selection, in order, and
+// then adopts h and selection. seen holds the effect identity of every
+// operation already selected; it is updated in place and kept for the next
+// AdvanceAppended. Any error poisons r (advance's and AdvanceAppended's
+// deferred block).
+//
+// Storage step S4a: applying an effect writes no catalog image, no APPLIED
+// and no durability barrier. The acknowledged state is the journal; the
+// store is rebuilt from it at every start. Only SuspendRestart, the frozen
+// controlled restart, makes the applied cut durable and publishes it.
+func (r *Result) applyNew(ctx context.Context, h history, selection Selection, seen map[fsapi.UUID][32]byte) (err error) {
 	for n := len(r.selection.Effects); n < len(h.selected); n++ {
 		e := h.entries[h.selected[n]]
 		if err = hit(ctx, r.config, BeforeApply); err != nil {
@@ -105,28 +114,8 @@ func (r *Result) advance(ctx context.Context, source entryReader, selection Sele
 		if err = hit(ctx, r.config, AfterApply); err != nil {
 			return err
 		}
-		image, eerr := r.Store.Export(ctx)
-		if eerr != nil {
-			return eerr
-		}
-		if err = hit(ctx, r.config, EffectsDurable); err != nil {
-			return err
-		}
-		encoded, eerr := storage.EncodeImage(image, r.config.Storage.Limits)
-		raw := int64(len(encoded)) + progressSize
-		if eerr != nil {
-			return eerr
-		}
-		if raw > budget-r.used {
-			return fsapi.NoSpace
-		}
-		written, eerr := publish(ctx, r.progress, r.config, e.Reference, uint64(n), r.Slots, h.prefixes[n], image)
-		if eerr != nil {
-			return eerr
-		}
-		r.used += written
 		r.Applied = e.Reference
 	}
-	r.selection, r.history = selection, h
+	r.selection, r.history, r.seen = selection, h, seen
 	return nil
 }

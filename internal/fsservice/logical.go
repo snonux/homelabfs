@@ -112,7 +112,11 @@ func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Obse
 			return Planned{}, fsapi.Unsupported
 		}
 	}
-	for _, e := range []storage.Entry{plan.entry(c.Parent, c.Name), plan.entry(c.Destination, c.NewName)} {
+	for _, name := range []nameKey{{c.Parent, c.Name}, {c.Destination, c.NewName}} {
+		e, err := plan.entry(name.parent, name.name)
+		if err != nil {
+			return Planned{}, err
+		}
 		if e.Target != nil && e.Target.Home != c.Mount {
 			return Planned{}, fsapi.Unsupported
 		}
@@ -223,7 +227,10 @@ func (p *LogicalPlanner) Observe(ctx context.Context, o *logicalview.Observation
 			if err = validName(c.Name); err != nil {
 				return result, err
 			}
-			entry := plan.entry(c.Parent, c.Name)
+			entry, err := plan.entry(c.Parent, c.Name)
+			if err != nil {
+				return result, err
+			}
 			if entry.Target == nil {
 				return result, fsapi.NotFound
 			}
@@ -256,7 +263,7 @@ func (p *LogicalPlanner) Observe(ctx context.Context, o *logicalview.Observation
 		}
 	default:
 		var handled bool
-		result, handled, err = observeView(ctx, c, plan, image, o, p.config.Limits, p.config.StorageLimits, true)
+		result, handled, err = observeView(ctx, c, plan, countImage(image), o, p.config.Limits, p.config.StorageLimits, true)
 		if !handled {
 			return result, fsapi.Unsupported
 		}

@@ -22,7 +22,8 @@ relax `Open`'s clean-payload requirement or publish checkpoint acceptance.
 protected root object/metadata and an initial history. It does not upgrade or
 repair existing trees. `Open` requires an externally selected `Image`, validates
 both role markers and identities, the bounded catalog and private physical tree,
-and verifies every checkpoint-base payload's exact length and SHA-256. Neither a
+and verifies every checkpoint-base payload's exact length and payload digest
+while it rebuilds the block checksums of store 3.0 ([layout](Backing-store.md)). Neither a
 native inode nor a current host pathname can reconstruct logical metadata.
 
 The caller owns both VFS roots and their administrative admission. Linux and
@@ -115,7 +116,8 @@ protected history and provide a clean recovery destination when required.
 
 An `Image` contains all live objects, namespace tombstones, full home ledgers,
 directory parents, pins (including releases), retired allocations, applied
-receipts and exact clean payload hashes. `Export` syncs payloads, immutable
+receipts and exact clean payload digests, taken from the block checksums
+without reading payload (task `g55`). `Export` syncs payloads, immutable
 identity files and directory dependencies, and captures the current installed
 cut. The caller must preserve matching payload bytes before allowing later
 application. An older catalog alone cannot bless a dirty baseline: `Open`

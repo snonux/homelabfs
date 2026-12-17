@@ -122,6 +122,7 @@ func projectionCatalog(image Image, limits Limits, owned bool) (*Store, error) {
 	for _, r := range image.Receipts {
 		s.receipts[r.Sequence] = r
 	}
+	s.rebuildIndex()
 	return s, nil
 }
 
@@ -178,6 +179,7 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	if payloads != nil {
 		projectPayloads(next, payloads, op)
 	}
+	s.advanceIndex(next, op, 1)
 	s.objects, s.entries, s.pins, s.retired = next.objects, next.entries, next.pins, next.retired
 	s.receipts[op.Position.Sequence] = Receipt{Sequence: op.Position.Sequence, ID: op.ID, SHA256: digest}
 	s.position = op.Position
@@ -214,7 +216,7 @@ func projectionSnapshot(s *Store, data map[fsapi.ObjectID][]byte) Snapshot {
 		image.Entries[i] = cloneEntry(image.Entries[i])
 	}
 	for i := range image.Payloads {
-		image.Payloads[i].SHA256 = sha256.Sum256(data[image.Payloads[i].Object])
+		image.Payloads[i].SHA256 = PayloadDigest(data[image.Payloads[i].Object])
 	}
 	sortImage(&image)
 	out := Snapshot{Image: image}

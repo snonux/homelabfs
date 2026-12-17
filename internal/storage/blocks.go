@@ -1,0 +1,600 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
+	"git.buetow.org/homelabfs/internal/workstats"
+)
+
+// Block checksums (task g55, docs/design/Storage-core.md step S3, D2).
+//
+// A payload is a sequence of 4096-byte blocks. Each block has a SHA-256 in
+// the index bucket sum, 64 per record (one record per 256 KiB "group"). The
+// last block of a file is hashed padded with zeros to 4096 bytes. A block of
+// zeros, a hole and a block at or beyond the size all have the checksum zero,
+// so a checksum is a function of the content alone, whatever wrote it. An
+// all-zero group has no record.
+//
+// The payload digest of a file (Payload.SHA256 in a store-3.0 image) is
+// SHA-256 over a domain tag, the size and one digest per group (SHA-256 of
+// the group record; zero for a group without a record). A write therefore
+// hashes the blocks it writes and one 2 KiB record per group it touches, and
+// never the rest of the file.
+//
+// At S3 the index is a derived cache: every start rebuilds it from the
+// payload (openIndex, loadImage). Nothing trusts an index.db from before the
+// start.
+const (
+	BlockSize   = 4096
+	GroupBlocks = 64
+	groupBytes  = BlockSize * GroupBlocks
+	recordBytes = GroupBlocks * sha256.Size
+	indexFile   = "index.db"
+)
+
+// payloadTag separates the payload digest from every other SHA-256.
+const payloadTag = "HOMELABFS-PAYLOAD-3\x00"
+
+// ErrIntegrity reports payload bytes that do not match their checksum. It
+// wraps fsapi.IO.
+var ErrIntegrity = fmt.Errorf("%w: payload block checksum mismatch", fsapi.IO)
+
+type blockSum = [sha256.Size]byte
+type groupRecord [GroupBlocks]blockSum
+
+func groups(size int64) uint64 { return uint64((size + groupBytes - 1) / groupBytes) }
+
+// blockHash is the checksum of one block's bytes as stored up to the file
+// size (at most 4096). Zero content has the checksum zero.
+func blockHash(b []byte) blockSum {
+	if isZero(b) {
+		return blockSum{}
+	}
+	var padded [BlockSize]byte
+	copy(padded[:], b)
+	workstats.HashedPayload(BlockSize)
+	return sha256.Sum256(padded[:])
+}
+
+func isZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *groupRecord) zero() bool { return *r == groupRecord{} }
+
+func (r *groupRecord) encode() []byte {
+	out := make([]byte, 0, recordBytes)
+	for _, s := range r {
+		out = append(out, s[:]...)
+	}
+	return out
+}
+
+func decodeGroup(v []byte) (groupRecord, error) {
+	var r groupRecord
+	if len(v) != recordBytes {
+		return r, fmt.Errorf("%w: sum record of %d bytes", index.ErrCorrupt, len(v))
+	}
+	for i := range r {
+		copy(r[i][:], v[i*sha256.Size:])
+	}
+	if r.zero() {
+		return r, fmt.Errorf("%w: stored all-zero sum record", index.ErrCorrupt)
+	}
+	return r, nil
+}
+
+// digest is the group's contribution to the payload digest.
+func (r *groupRecord) digest() [32]byte {
+	if r.zero() {
+		return [32]byte{}
+	}
+	workstats.Hashed(recordBytes)
+	return sha256.Sum256(r.encode())
+}
+
+func sumKey(id fsapi.ObjectID, group uint64) []byte {
+	return binary.BigEndian.AppendUint64(append([]byte(nil), id.Allocation[:]...), group)
+}
+
+// payloadDigest combines the group digests of a file of size bytes.
+func payloadDigest(size int64, digests [][32]byte) [32]byte {
+	h := sha256.New()
+	_, _ = h.Write([]byte(payloadTag))
+	var n [8]byte
+	binary.BigEndian.PutUint64(n[:], uint64(size))
+	_, _ = h.Write(n[:])
+	for _, d := range digests {
+		_, _ = h.Write(d[:])
+	}
+	workstats.Hashed(len(payloadTag) + 8 + 32*len(digests))
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// PayloadDigest is the store-3.0 payload digest of complete file content:
+// the value of Payload.SHA256 in an image. It equals the digest a store
+// derives from its block checksums.
+func PayloadDigest(data []byte) [32]byte {
+	digests := make([][32]byte, groups(int64(len(data))))
+	for g := range digests {
+		var r groupRecord
+		for b := range GroupBlocks {
+			start := int64(g)*groupBytes + int64(b)*BlockSize
+			if start >= int64(len(data)) {
+				break
+			}
+			r[b] = blockHash(data[start:min(start+BlockSize, int64(len(data)))])
+		}
+		digests[g] = r.digest()
+	}
+	return payloadDigest(int64(len(data)), digests)
+}
+
+// guard is the sequence lock and the table of open groups (design 5.2). Only
+// the worker changes them; its mutex is held for map operations only, never
+// across I/O. A sequence is odd while the worker changes an object's payload
+// and its checksums; a group is open from that odd step until the index holds
+// its new checksums (at S3 the index is updated by each command).
+type guard struct {
+	mu       sync.Mutex
+	seq      map[fsapi.ObjectID]uint64
+	open     map[fsapi.ObjectID]map[uint64]bool
+	openFrom map[fsapi.ObjectID]uint64 // a truncate or reclaim opens every group from here on
+}
+
+func newGuard() *guard {
+	return &guard{seq: map[fsapi.ObjectID]uint64{}, open: map[fsapi.ObjectID]map[uint64]bool{}, openFrom: map[fsapi.ObjectID]uint64{}}
+}
+
+// begin opens the groups [first, last] (and every group from `from` on, when
+// from >= 0) and makes the sequence odd.
+func (g *guard) begin(id fsapi.ObjectID, first, last uint64, from int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.open[id] == nil {
+		g.open[id] = map[uint64]bool{}
+	}
+	for n := first; n <= last && last != ^uint64(0); n++ {
+		g.open[id][n] = true
+	}
+	if from >= 0 {
+		g.openFrom[id] = uint64(from)
+	}
+	g.seq[id]++
+}
+
+// end makes the sequence even and closes the object's groups.
+func (g *guard) end(id fsapi.ObjectID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.open, id)
+	delete(g.openFrom, id)
+	g.seq[id]++
+}
+
+// look returns the object's sequence and whether the group is open.
+func (g *guard) look(id fsapi.ObjectID, group uint64) (uint64, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	from, cut := g.openFrom[id]
+	s := g.seq[id]
+	return s, s%2 == 1 || g.open[id][group] || cut && group >= from
+}
+
+// openIndex gives a starting store a fresh, empty index. At S3 the index is a
+// derived cache, so an index.db left from before (missing, empty, damaged or
+// stale) is never read: it is removed and the caller rebuilds the checksums
+// from the payload. A data root on the host gets a bbolt index in
+// data/index.db; any other root (vfs.Simulator) gets the in-memory model.
+func (s *Store) openIndex(ctx context.Context) error {
+	if _, err := s.data.Stat(ctx, indexFile); err == nil {
+		if err = s.data.Unlink(ctx, indexFile); err != nil {
+			return fmt.Errorf("remove derived index: %w", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	s.digests = map[fsapi.ObjectID][][32]byte{}
+	s.guard = newGuard()
+	host, ok := s.data.(interface{ HostPath() string })
+	if !ok || host.HostPath() == "" {
+		s.idx = index.NewModel(false)
+		return nil
+	}
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{NoSync: true})
+	if err != nil {
+		return err
+	}
+	s.idx = ix
+	if err = s.checkPrivate(ctx, indexFile, false); err != nil {
+		_ = ix.Close()
+		s.idx = nil
+		return err
+	}
+	return nil
+}
+
+// Close releases the index. The store refuses every later call.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ready = false
+	if s.idx == nil {
+		return nil
+	}
+	err := s.idx.Close()
+	s.idx = nil
+	return err
+}
+
+// readGroups returns the sum records of groups [first, last] in one short
+// read transaction. Absent groups are zero.
+func (s *Store) readGroups(id fsapi.ObjectID, first, last uint64) (map[uint64]*groupRecord, error) {
+	out := map[uint64]*groupRecord{}
+	if s.idx == nil {
+		return nil, fsapi.Unavailable
+	}
+	err := s.idx.View(func(r index.Reader) error {
+		for g := first; g <= last; g++ {
+			v, ok, err := r.Get(index.Sum, sumKey(id, g))
+			if err != nil {
+				return err
+			}
+			rec := &groupRecord{}
+			if ok {
+				if *rec, err = decodeGroup(v); err != nil {
+					return err
+				}
+			}
+			out[g] = rec
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, indexErr(err)
+	}
+	return out, nil
+}
+
+// indexErr maps an index refusal to the service's error space: a damaged
+// record is an I/O error, never data.
+func indexErr(err error) error {
+	if errors.Is(err, index.ErrCorrupt) || errors.Is(err, index.ErrVersion) {
+		return fmt.Errorf("%w: %v", fsapi.IO, err)
+	}
+	return err
+}
+
+// writeGroups stores changed records (deleting all-zero ones) and updates the
+// digest cache of the object for a file of size bytes.
+func (s *Store) writeGroups(id fsapi.ObjectID, size int64, changed map[uint64]*groupRecord, drop []uint64) error {
+	err := s.idx.Update(func(w index.Writer) error {
+		for g, rec := range changed {
+			var e error
+			if rec.zero() {
+				e = w.Delete(index.Sum, sumKey(id, g))
+			} else {
+				e = w.Put(index.Sum, sumKey(id, g), rec.encode())
+			}
+			if e != nil {
+				return e
+			}
+		}
+		for _, g := range drop {
+			if e := w.Delete(index.Sum, sumKey(id, g)); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return indexErr(err)
+	}
+	d := s.digests[id]
+	n := groups(size)
+	if uint64(len(d)) > n {
+		d = d[:n]
+	}
+	for uint64(len(d)) < n {
+		d = append(d, [32]byte{})
+	}
+	for g, rec := range changed {
+		if g < n {
+			d[g] = rec.digest()
+		}
+	}
+	s.digests[id] = d
+	return nil
+}
+
+// readRange reads [off, off+n) of a payload of size bytes. Bytes beyond size
+// read as zero. A file shorter than size is an I/O error.
+func readRange(ctx context.Context, f interface {
+	ReadAt(context.Context, []byte, int64) (int, error)
+}, off, n, size int64) ([]byte, error) {
+	buf := make([]byte, n)
+	want := min(n, max(0, size-off))
+	if want == 0 {
+		return buf, nil
+	}
+	got, err := f.ReadAt(ctx, buf[:want], off)
+	if int64(got) != want {
+		if err == nil || errors.Is(err, io.EOF) {
+			err = fmt.Errorf("%w: payload shorter than its size", ErrIntegrity)
+		}
+		return nil, err
+	}
+	return buf, nil
+}
+
+// verifyBlocks checks the blocks of buf, which starts at block first, against
+// the records. size bounds the content of each block.
+func verifyBlocks(buf []byte, first uint64, size int64, recs map[uint64]*groupRecord) error {
+	for i := 0; i*BlockSize < len(buf); i++ {
+		b := first + uint64(i)
+		start := int64(b) * BlockSize
+		end := min(start+BlockSize, size)
+		var content []byte
+		if end > start {
+			content = buf[i*BlockSize : int64(i*BlockSize)+end-start]
+		}
+		rec := recs[b/GroupBlocks]
+		if rec == nil || blockHash(content) != rec[b%GroupBlocks] {
+			return fmt.Errorf("%w: block %d", ErrIntegrity, b)
+		}
+	}
+	return nil
+}
+
+// applyPayload is the block-wise apply of design 5.2 W6 for S3: read and
+// verify a partly covered block, merge, hash only the blocks written, pwrite,
+// and store their records. A hole is taken as zeros without reading.
+func (s *Store) applyPayload(ctx context.Context, op Operation) error {
+	p := objectPath(op.Object) + "/payload"
+	if err := s.checkPrivate(ctx, p, false); err != nil {
+		return err
+	}
+	f, err := s.data.Open(ctx, p, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	oldSize := s.objects[op.Object].Attr.Size
+	if op.Kind == Truncate {
+		return s.truncatePayload(ctx, f, op.Object, oldSize, op.Size)
+	}
+	end := op.Offset + int64(len(op.Data))
+	size := max(oldSize, end)
+	first, last := uint64(op.Offset/BlockSize), uint64((end-1)/BlockSize)
+	g0, g1 := first/GroupBlocks, last/GroupBlocks
+	s.guard.begin(op.Object, g0, g1, -1)
+	defer s.guard.end(op.Object)
+	recs, err := s.readGroups(op.Object, g0, g1)
+	if err != nil {
+		return err
+	}
+	// Merge: the written range plus the old bytes of partly covered blocks.
+	base := int64(first) * BlockSize
+	buf := make([]byte, int64(last-first+1)*BlockSize)
+	ends := []uint64{first, last}
+	if first == last {
+		ends = ends[:1]
+	}
+	for _, b := range ends {
+		start := int64(b) * BlockSize
+		covered := op.Offset <= start && end >= min(start+BlockSize, size)
+		if covered || recs[b/GroupBlocks][b%GroupBlocks] == (blockSum{}) {
+			continue // fully written, or a hole: zeros, nothing to read
+		}
+		old, e := readRange(ctx, f, start, BlockSize, oldSize)
+		if e != nil {
+			return e
+		}
+		if e = verifyBlocks(old, b, oldSize, recs); e != nil {
+			return e
+		}
+		copy(buf[start-base:], old)
+	}
+	copy(buf[op.Offset-base:], op.Data)
+	changed := map[uint64]*groupRecord{}
+	for b := first; b <= last; b++ {
+		start := int64(b) * BlockSize
+		rec := recs[b/GroupBlocks]
+		rec[b%GroupBlocks] = blockHash(buf[start-base : start-base+min(BlockSize, size-start)])
+		changed[b/GroupBlocks] = rec
+	}
+	n, err := f.WriteAt(ctx, op.Data, op.Offset)
+	if err != nil {
+		return err
+	}
+	if n != len(op.Data) {
+		return io.ErrShortWrite
+	}
+	if s.hooks.afterWrite != nil {
+		s.hooks.afterWrite(op.Object)
+	}
+	return s.writeGroups(op.Object, size, changed, nil)
+}
+
+// truncatePayload cuts or extends a payload. Extending changes no checksum
+// (the new bytes are zeros). Cutting rehashes the cut block after verifying
+// it and drops every record beyond: d / 64 deletes.
+func (s *Store) truncatePayload(ctx context.Context, f interface {
+	ReadAt(context.Context, []byte, int64) (int, error)
+	Truncate(context.Context, int64) error
+}, id fsapi.ObjectID, oldSize, size int64) error {
+	if size >= oldSize {
+		if err := f.Truncate(ctx, size); err != nil {
+			return err
+		}
+		return s.writeGroups(id, size, nil, nil)
+	}
+	cut := uint64(size / groupBytes)
+	s.guard.begin(id, 0, ^uint64(0), int64(cut))
+	defer s.guard.end(id)
+	recs, err := s.readGroups(id, cut, cut)
+	if err != nil {
+		return err
+	}
+	rec := recs[cut]
+	block := uint64(size / BlockSize)
+	if size%BlockSize != 0 && rec[block%GroupBlocks] != (blockSum{}) {
+		old, e := readRange(ctx, f, int64(block)*BlockSize, BlockSize, oldSize)
+		if e != nil {
+			return e
+		}
+		if e = verifyBlocks(old, block, oldSize, recs); e != nil {
+			return e
+		}
+		rec[block%GroupBlocks] = blockHash(old[:size%BlockSize])
+		block++
+	} else if size%BlockSize != 0 {
+		block++
+	}
+	for b := block; b < (cut+1)*GroupBlocks; b++ {
+		rec[b%GroupBlocks] = blockSum{}
+	}
+	var drop []uint64
+	for g := cut + 1; g < groups(oldSize); g++ {
+		drop = append(drop, g)
+	}
+	if err = f.Truncate(ctx, size); err != nil {
+		return err
+	}
+	return s.writeGroups(id, size, map[uint64]*groupRecord{cut: rec}, drop)
+}
+
+// dropSums removes every record of a reclaimed payload.
+func (s *Store) dropSums(id fsapi.ObjectID, size int64) error {
+	s.guard.begin(id, 0, ^uint64(0), 0)
+	defer s.guard.end(id)
+	var drop []uint64
+	for g := range groups(size) {
+		drop = append(drop, g)
+	}
+	if err := s.writeGroups(id, 0, nil, drop); err != nil {
+		return err
+	}
+	delete(s.digests, id)
+	return nil
+}
+
+// readVerified reads p at offset (already bounded by the size) and verifies
+// every block it touches. A mismatch returns ErrIntegrity and no bytes.
+func (s *Store) readVerified(ctx context.Context, f interface {
+	ReadAt(context.Context, []byte, int64) (int, error)
+}, id fsapi.ObjectID, p []byte, offset, size int64) error {
+	first, last := uint64(offset/BlockSize), uint64((offset+int64(len(p))-1)/BlockSize)
+	recs, err := s.readGroups(id, first/GroupBlocks, last/GroupBlocks)
+	if err != nil {
+		return err
+	}
+	base := int64(first) * BlockSize
+	buf, err := readRange(ctx, f, base, int64(last-first+1)*BlockSize, size)
+	if err != nil {
+		return err
+	}
+	if err = verifyBlocks(buf, first, size, recs); err != nil {
+		return err
+	}
+	copy(p, buf[offset-base:])
+	return nil
+}
+
+// objectDigest is the payload digest from the cache: no payload is read.
+func (s *Store) objectDigest(o Object) Payload {
+	d := s.digests[o.Attr.Object]
+	n := groups(o.Attr.Size)
+	for uint64(len(d)) < n {
+		d = append(d, [32]byte{})
+	}
+	return Payload{o.Attr.Object, o.Attr.Size, payloadDigest(o.Attr.Size, d[:n])}
+}
+
+// scanPayload reads a whole payload, hashes every block and returns its
+// payload digest. With store, it also writes the records into the index and
+// the cache: the rebuild at start. Without, it only compares.
+func (s *Store) scanPayload(ctx context.Context, o Object, store bool) (Payload, error) {
+	p := objectPath(o.Attr.Object) + "/payload"
+	if err := s.checkPrivate(ctx, p, false); err != nil {
+		return Payload{}, err
+	}
+	info, err := s.data.Stat(ctx, p)
+	if err != nil {
+		return Payload{}, err
+	}
+	if info.Size != o.Attr.Size {
+		return Payload{}, fmt.Errorf("%w: baseline payload size", fsapi.Unavailable)
+	}
+	f, err := s.data.Open(ctx, p, os.O_RDONLY, 0)
+	if err != nil {
+		return Payload{}, err
+	}
+	defer func() { _ = f.Close() }()
+	n := groups(info.Size)
+	digests := make([][32]byte, n)
+	batch := map[uint64]*groupRecord{}
+	flush := func() error {
+		if !store || len(batch) == 0 {
+			return nil
+		}
+		e := s.idx.Update(func(w index.Writer) error {
+			for g, rec := range batch {
+				if e := w.Put(index.Sum, sumKey(o.Attr.Object, g), rec.encode()); e != nil {
+					return e
+				}
+			}
+			return nil
+		})
+		batch = map[uint64]*groupRecord{}
+		return indexErr(e)
+	}
+	for g := range n {
+		buf, e := readRange(ctx, f, int64(g)*groupBytes, groupBytes, info.Size)
+		if e != nil {
+			return Payload{}, e
+		}
+		rec := &groupRecord{}
+		for b := range GroupBlocks {
+			start := int64(g)*groupBytes + int64(b)*BlockSize
+			if start >= info.Size {
+				break
+			}
+			rec[b] = blockHash(buf[b*BlockSize : int64(b*BlockSize)+min(BlockSize, info.Size-start)])
+		}
+		digests[g] = rec.digest()
+		if !rec.zero() {
+			batch[g] = rec
+		}
+		if len(batch) >= 64 {
+			if e = flush(); e != nil {
+				return Payload{}, e
+			}
+		}
+	}
+	if err = flush(); err != nil {
+		return Payload{}, err
+	}
+	if store {
+		s.digests[o.Attr.Object] = digests
+	}
+	return Payload{o.Attr.Object, info.Size, payloadDigest(info.Size, digests)}, nil
+}

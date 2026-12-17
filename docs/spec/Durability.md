@@ -1,12 +1,14 @@
 # Durability and read freshness
 
 > **What:** The durability and read-freshness contract (safety spec):
-> acknowledgement boundary, completion, mmap and reads. **When:** Before any
-> change that affects when a write is acknowledged or what a read may return.
+> acknowledgement boundary, completion, mmap and reads, and how the journal
+> prefix is verified (per-commit read-back, complete verification, background
+> check). **When:** Before any change that affects when a write is
+> acknowledged, what a read may return, or journal verification.
 > **Sections:** Confirmed decisions; Positions and acknowledgement boundary;
 > Successful operation completion; mmap and guest buffering; Read freshness
-> and authority; Performance consequence and validation. This summary is not
-> normative; the text below decides.
+> and authority; Journal prefix verification; Performance consequence and
+> validation. This summary is not normative; the text below decides.
 
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
@@ -38,6 +40,20 @@ grants, origin-local durable choice, distinct-node memory acceptance, selected
 results, committed RAM reads and all-origin recovery coverage. The option A
 acknowledgement decision below applies to every admitted origin, including one
 outside replica placement. Option B and two-durable-copy sync remain out of scope.
+
+## Local payload integrity (store 3.0, task g55)
+
+Step S3 of the [storage core design](../design/Storage-core.md) adds end-to-end
+block checksums to the local store (store marker 3.0,
+[layout](Backing-store.md)). What it changes for durability: **nothing.** A
+command is still acknowledged after the same journal fsync; the store is still
+rebuilt from the journal at every start; `data/index.db` is a derived cache
+that is never fsynced and never read across a start. What it adds is
+detection: every read verifies the blocks it returns and refuses a mismatch
+with `IO` and no bytes, and a background pass (`Store.VerifyPass`, not yet
+started by the daemon) rereads committed blocks and blocks the store after a
+confirmed mismatch. A damaged, truncated, stale or missing `index.db` leads to
+a rebuild or a clear refusal, never to wrong data being served.
 
 ## Positions and acknowledgement boundary
 
@@ -181,6 +197,99 @@ two placement replicas, a new UUID or an etcd allocation cannot establish it.
 Cooperative handoff may retain committed RAM ahead of new-owner backing apply;
 crash recovery first establishes durable complete recovery coverage. Missing
 history/continuity gates the closure rather than selects a stale local disk.
+
+## Journal prefix verification (task f55, 2026-12-17)
+
+Paul's rule "writes should not be slower the more data is stored" made the
+per-commit reread of the whole local journal untenable (2.1 MB reread and about
+312 ms per commit after 1000 commits). The observer decided, on 2026-12-17,
+under Paul's standing rule, to keep a verified journal tail instead.
+
+**Per commit.** The service appends, fsyncs, then reads back from the segment
+file only the frames appended since the verified tail. Those frames pass the same
+decode, sequence, segment digest, OPEN/SEAL, filename and stream checks as a
+complete read. They must continue the tail and the applied history, with the
+history digest carried forward from its saved hash state. The commit's own
+durability proof is unchanged: its bytes are synced and read back from the
+file before it is applied or acknowledged. As before f55, the read-back goes
+through the operating system's cache (page cache or ARC); it proves the frames
+are in the file, not that the media returns them. No on-disk format changed. The digest is
+`SHA-256` over `len ‖ bytes ‖ selected-flag` per frame in source order, which is
+append-only, so carrying its state forward equals recomputing it (property test
+`TestAppendHistoryEqualsReadHistory`).
+
+**Complete verification** (a fresh reader through `Recover` plus `apply.Advance`,
+which compares every frame with the applied history) still runs, and any
+mismatch fails closed:
+
+- at every open or restart, before the first serve;
+- after any append, sync, read-back or apply error: the service blocks and the
+  tail is invalidated, so only a complete verification serves again; a
+  read-back error or an unexpected tail on an otherwise healthy commit falls
+  back to the complete verification at once;
+- whenever the tail segment's file identity or size is not what the tail
+  expects, also right after a rotation (the open segment's SEAL rename keeps
+  its identity; a replaced file does not), where the shape of the closed
+  prefix is checked as well;
+- when the writer or the authority differs from the one the tail was verified
+  for (takeover);
+- before a checkpoint relies on the prefix (the restart capture,
+  `SuspendControlled`); the service has no trim.
+
+**Background check.** A background goroutine rereads every verified segment in
+pieces (64 KiB by default), compares it with the SHA-256 pinned when it was
+verified, and fails closed (`journal-prefix-check-failed`) on any difference,
+short file or missing file. It spreads one pass evenly over `PrefixCheck.Pass`
+(default 5 minutes), also on an idle volume, and starts the next pass when the
+period ends. It holds no lock that a commit needs. The
+default is about 3.6 MB/s at the 1 GiB journal ceiling. Any read or open error,
+including a transient one, fails closed (the service stops; a restart verifies
+completely).
+
+While the worker runs a command or commands are queued, the check yields, but
+it still reads one piece per `PrefixCheck.BusyInterval` (default 100 ms): the
+guaranteed share. A load that never pauses therefore cannot starve it. A full
+pass takes at most `max(Pass, pieces × BusyInterval) + BusyInterval`, where
+`pieces` is counted per verified segment when the pass starts (each
+segment's size divided by the piece size, rounded up). By default this is
+5 minutes up to about 190 MiB of journal, and about 27 minutes at the 1 GiB
+ceiling. Damage to old bytes is found within two such passes, on
+an idle or a busy volume. It cannot be turned off.
+
+The share's cost under steady load is a fixed rate, not a fraction of
+history: at most one 64 KiB read and SHA-256 per 100 ms (640 KiB/s), on the
+background goroutine, holding no commit lock. Hashing one 64 KiB piece takes
+about 55 µs on the test VM (1.2 GB/s), so the check uses below 0.1 % of one
+core. Per commit it adds 640 KiB divided by the commit rate (about 2 KiB per
+commit at 300 commits per second), however long the journal is. Test
+`TestPrefixCheckUnderSteadyLoad` keeps sixteen writers committing
+(about 500 commits per second, with the history limits raised so they never
+block the service) and requires the load to still be running when a pass
+ends or the damage is found. With a 20 ms share and 16 KiB pieces a pass of
+33 to 39 pieces (counted at its start) took 0.66 to 0.78 s, within its bound
+`max(Pass, pieces × BusyInterval) + BusyInterval`, and read about 1.6 to
+1.7 KiB per commit. A corrupted old segment was found in about 0.1 s,
+within the bound of two passes. With the share removed, no second pass
+completed in 30 s and the corruption was not found within the 3.2 s bound.
+
+**What is weaker.** Damage to old journal bytes while the process runs (bit rot,
+a truncation, a replaced or reordered segment) is no longer found by the next
+commit. It is found by the background check, or by the next complete
+verification, whichever comes first. Until then, commits continue to append and
+acknowledge on top of the damaged prefix. Restart, takeover and checkpoints
+still verify everything first, so damaged history is never served after a
+restart or captured into a checkpoint. Damage to the tail segment's verified
+bytes is found the same way, because the read-back starts at the verified
+offset. When a complete verification rebuilds the tail, it pins only bytes
+it has compared with the applied history: a segment read back must hold
+exactly the frames already applied, or the service blocks.
+
+What still grows with history and has no trim: the verified history kept in
+memory (every frame's bytes, `apply.Result`), the restart time (complete
+verification and replay read the journal twice: once in replay and once to
+rebuild the tail). Since S4a (`m55`) no commit writes a catalog image to
+progress any more; only a controlled suspend publishes one (see
+[Performance](../Performance.md)).
 
 ## Performance consequence and validation
 

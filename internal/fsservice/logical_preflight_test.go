@@ -2,7 +2,6 @@ package fsservice
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"runtime"
@@ -184,7 +183,7 @@ func TestLogicalCandidateMetadataPreflightBeforePayloadCopy(t *testing.T) {
 		}
 	}
 	baseline.Image.Payloads[0].Size = int64(len(data))
-	baseline.Image.Payloads[0].SHA256 = sha256.Sum256(data)
+	baseline.Image.Payloads[0].SHA256 = storage.PayloadDigest(data)
 	baseline.Data = [][]byte{data}
 	after, err := storage.Project(t.Context(), baseline, stage.Operations, storage.Limits{}, 4<<20)
 	if err != nil {

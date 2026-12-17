@@ -40,6 +40,16 @@ func (f countingFS) Open(ctx context.Context, name string, flag int, perm fs.Fil
 	f.c.opens.Add(1)
 	return countingFile{file, f.c}, nil
 }
+
+// HostPath passes the host root through, so the store under test opens its
+// real bbolt index (task g55); its records are counted by workstats.
+func (f countingFS) HostPath() string {
+	if h, ok := f.Filesystem.(interface{ HostPath() string }); ok {
+		return h.HostPath()
+	}
+	return ""
+}
+
 func (f countingFS) SyncDir(ctx context.Context, name string) error {
 	f.c.syncs.Add(1)
 	return f.Filesystem.SyncDir(ctx, name)
@@ -80,14 +90,14 @@ func (f countingFile) Stat(ctx context.Context) (vfs.Info, error) {
 
 // work is the counted work of one 4 KiB write plus commit, averaged.
 type work struct {
-	Hashed, Payload, Encoded, Records, RecordBytes, Visited int64
-	Read, Written, Syncs, Opens                             int64
-	Time                                                    time.Duration
+	Hashed, Payload, Encoded, Records, RecordBytes, Visited, Index int64
+	Read, Written, Syncs, Opens                                    int64
+	Time                                                           time.Duration
 }
 
 func (w work) String() string {
-	return fmt.Sprintf("hashed=%s (payload %s) encoded=%s reread=%d records/%s visited=%d read=%s written=%s syncs=%d opens=%d time=%v",
-		kib(w.Hashed), kib(w.Payload), kib(w.Encoded), w.Records, kib(w.RecordBytes), w.Visited, kib(w.Read), kib(w.Written), w.Syncs, w.Opens, w.Time.Round(10*time.Microsecond))
+	return fmt.Sprintf("hashed=%s (payload %s) encoded=%s reread=%d records/%s visited=%d index=%d read=%s written=%s syncs=%d opens=%d time=%v",
+		kib(w.Hashed), kib(w.Payload), kib(w.Encoded), w.Records, kib(w.RecordBytes), w.Visited, w.Index, kib(w.Read), kib(w.Written), w.Syncs, w.Opens, w.Time.Round(10*time.Microsecond))
 }
 func kib(n int64) string { return fmt.Sprintf("%.1fKiB", float64(n)/1024) }
 
@@ -101,7 +111,11 @@ type scaling struct {
 
 // newScaling starts a disposable OS-backed volume whose budgets are raised
 // far above the measured points, so only cost, never a limit, is observed.
-func newScaling(t *testing.T) *scaling {
+func newScaling(t *testing.T) *scaling { return newScalingWith(t, nil) }
+
+// newScalingWith is newScaling with a last change to the config before the
+// service starts.
+func newScalingWith(t *testing.T, configure func(*Config)) *scaling {
 	t.Helper()
 	f := setup(t, "os")
 	s := &scaling{fixture: f, io: &ioCounter{}}
@@ -112,10 +126,6 @@ func newScaling(t *testing.T) *scaling {
 	f.c.Limits.Lookups = 1 << 16
 	f.c.Apply.MaxFrames = 1 << 20
 	f.c.Apply.MaxBytes = 1 << 30
-	// Each commit publishes a whole catalog image against this cumulative
-	// budget (256 MiB by default), which a few hundred files exhaust
-	// (docs/Performance.md, i55). Raised here so cost, not the limit, shows.
-	f.c.Apply.MaxProgressBytes = 1 << 40
 	f.c.Storage.Limits = storage.Limits{Objects: 1 << 16, Entries: 1 << 16, Operations: 1 << 20, Pins: 1 << 16, FileBytes: 1 << 30}
 	wrap := func(r storage.Filesystem) storage.Filesystem { return countingFS{r, s.io} }
 	f.c.Source = wrap(f.c.Source)
@@ -123,6 +133,9 @@ func newScaling(t *testing.T) *scaling {
 	f.c.Workspace.Data = wrap(f.c.Workspace.Data)
 	f.c.Workspace.Journal = wrap(f.c.Workspace.Journal)
 	f.c.Workspace.Progress = wrap(f.c.Workspace.Progress)
+	if configure != nil {
+		configure(&f.c)
+	}
 	f.start()
 	return s
 }
@@ -165,7 +178,7 @@ func (s *scaling) measure(n int) work {
 	elapsed := time.Since(start)
 	d, now := workstats.Read().Sub(before), s.io.snapshot()
 	k := int64(n)
-	return work{d.HashedBytes / k, d.PayloadHashedBytes / k, d.EncodedBytes / k, d.RecordsRead / k, d.RecordBytesRead / k, d.Visited / k,
+	return work{d.HashedBytes / k, d.PayloadHashedBytes / k, d.EncodedBytes / k, d.RecordsRead / k, d.RecordBytesRead / k, d.Visited / k, d.IndexRecords / k,
 		(now.read - io.read) / k, (now.written - io.written) / k, (now.syncs - io.syncs) / k, (now.opens - io.opens) / k, elapsed / time.Duration(n)}
 }
 
@@ -184,11 +197,28 @@ func historyPoint(t *testing.T, commits int) work {
 	}
 	return s.measure(5)
 }
+
+// fileSizePoint measures a target of size bytes. Every point journals the
+// same payload history (fileSizeHistory bytes): a smaller target is
+// overwritten until as many bytes went through the journal as the largest
+// target needs. So the dimension measures the size of the file, not the
+// size of the history that wrote it; history is dimension (a), task f55.
 func fileSizePoint(t *testing.T, size int64) work {
 	s := newScaling(t)
 	s.setTarget(size)
+	chunk := make([]byte, min(size, 1<<20))
+	for written := size; written < fileSizeHistory; written += int64(len(chunk)) {
+		for off := int64(0); off < size; off += int64(len(chunk)) {
+			chunk[0] = byte(written >> 16)
+			s.ok(fsapi.Command{Operation: fsapi.Write, Handle: s.target, Offset: off, Data: chunk[:min(int64(len(chunk)), size-off)]})
+		}
+	}
 	return s.measure(5)
 }
+
+// fileSizeHistory is the journaled payload of every file-size point.
+const fileSizeHistory = 4 << 20
+
 func filesPoint(t *testing.T, files int) work {
 	s := newScaling(t)
 	s.setTarget(64 << 10)
@@ -212,15 +242,11 @@ func dataPoint(t *testing.T, total int64) work {
 // them. A marked dimension that comes within its bound fails the test, so
 // the fixing task removes its mark and the bound turns on.
 //
-// The file-size, files and data setups also build history (file data and
-// creates go through the journal), so those tests need f55 as well as their
-// own fix before they come within bound.
-var knownFailures = map[string]string{
-	"history":   "f55",
-	"file-size": "g55 (needs f55 as well)",
-	"files":     "new task needed: files (needs f55 as well)",
-	"data":      "new task needed: total data (needs f55 as well)",
-}
+// The history bound is on since f55 (verified journal tail), file size
+// since g55 (block checksums), stored data since S2 and S3 together
+// (lazy plan, no payload hash in the export) and files since S4a A2 (no
+// catalog export and image per applied effect).
+var knownFailures = map[string]string{}
 
 // bounded checks that every counter at the large point is within factor of
 // the small point plus slack (constant per-unit work, e.g. the 4 KiB itself).
@@ -235,9 +261,9 @@ func bounded(t *testing.T, dimension string, small, large work) {
 	}
 	var over []string
 	for _, p := range []pair{
-		{"hashed", small.Hashed, large.Hashed, 64 << 10}, {"encoded", small.Encoded, large.Encoded, 64 << 10},
+		{"hashed", small.Hashed, large.Hashed, 64 << 10}, {"payload-hashed", small.Payload, large.Payload, 64 << 10}, {"encoded", small.Encoded, large.Encoded, 64 << 10},
 		{"reread-records", small.Records, large.Records, 4}, {"reread-bytes", small.RecordBytes, large.RecordBytes, 64 << 10},
-		{"visited", small.Visited, large.Visited, 16}, {"read", small.Read, large.Read, 64 << 10},
+		{"visited", small.Visited, large.Visited, 16}, {"index-records", small.Index, large.Index, 16}, {"read", small.Read, large.Read, 64 << 10},
 		{"written", small.Written, large.Written, 64 << 10}, {"syncs", small.Syncs, large.Syncs, 4}, {"opens", small.Opens, large.Opens, 4},
 	} {
 		if p.b > factor*p.a+p.slack {
@@ -277,6 +303,46 @@ func TestWriteWorkBoundedByStoredData(t *testing.T) {
 	bounded(t, "data", dataPoint(t, 64<<10), dataPoint(t, 16<<20))
 }
 
+// readPoint measures one 4 MiB read of a 4 MiB file (four 1 MiB READ
+// commands, the most one command carries) when total bytes are stored in
+// all (the file plus others written in 4 MiB files). The e55
+// review measured 10.2 s for 64 such reads at 4 MiB stored and 28.8 s at
+// 63 MiB: a whole-catalog export and plan per READ (removed by S2).
+func readPoint(t *testing.T, total int64) work {
+	const size = 4 << 20
+	s := newScaling(t)
+	s.setTarget(size)
+	for i := int64(0); size+i*size < total; i++ {
+		h := s.file(fmt.Sprintf("data%03d", i), min(size, total-size-i*size))
+		s.ok(fsapi.Command{Operation: fsapi.Release, Handle: h})
+	}
+	read := func() {
+		for off := int64(0); off < size; off += 1 << 20 {
+			r := s.ok(fsapi.Command{Operation: fsapi.Read, Handle: s.target, Offset: off, Size: 1 << 20})
+			if len(r.Data) != 1<<20 {
+				t.Fatalf("read %d bytes at %d, want 1 MiB", len(r.Data), off)
+			}
+		}
+	}
+	read() // warm
+	before, io := workstats.Read(), *s.io.snapshot()
+	start := time.Now()
+	const n = 64
+	for range n {
+		read()
+	}
+	elapsed := time.Since(start)
+	d, now := workstats.Read().Sub(before), s.io.snapshot()
+	return work{d.HashedBytes / n, d.PayloadHashedBytes / n, d.EncodedBytes / n, d.RecordsRead / n, d.RecordBytesRead / n, d.Visited / n, d.IndexRecords / n,
+		(now.read - io.read) / n, (now.written - io.written) / n, (now.syncs - io.syncs) / n, (now.opens - io.opens) / n, elapsed / n}
+}
+
+// TestReadWorkBoundedByStoredData: 64 reads of 4 MiB at 4 vs 64 MiB
+// stored (storage step S4a, plan 1 and 7).
+func TestReadWorkBoundedByStoredData(t *testing.T) {
+	bounded(t, "reads", readPoint(t, 4<<20), readPoint(t, 64<<20))
+}
+
 // TestWriteScalingMeasure prints the full table for docs/Performance.md. It
 // is long and runs only with HFS_I55_MEASURE=1.
 func TestWriteScalingMeasure(t *testing.T) {
@@ -288,6 +354,13 @@ func TestWriteScalingMeasure(t *testing.T) {
 	}
 	for _, n := range []int64{64 << 10, 1 << 20, 4 << 20} {
 		t.Logf("file %8s: %v", kib(n), fileSizePoint(t, n))
+	}
+	// The same sizes as written, without equal history (the i55 setup):
+	// these rows include the history of writing the file (dimension (a)).
+	for _, n := range []int64{64 << 10, 1 << 20, 4 << 20} {
+		s := newScaling(t)
+		s.setTarget(n)
+		t.Logf("file %8s as written: %v", kib(n), s.measure(20))
 	}
 	for _, n := range []int{1, 100, 1000} {
 		t.Logf("files %5d: %v", n, filesPoint(t, n))
@@ -304,8 +377,12 @@ func TestWriteWorkCountersAllCounted(t *testing.T) {
 	s := newScaling(t)
 	s.setTarget(64 << 10)
 	w := s.measure(1)
+	// The OS-backed store keeps its block checksums in a real bbolt index.
+	if _, err := s.c.Workspace.Data.Stat(t.Context(), "index.db"); err != nil {
+		t.Fatalf("no bbolt index in the data root: %v", err)
+	}
 	for name, v := range map[string]int64{"hashed": w.Hashed, "payload": w.Payload, "encoded": w.Encoded, "reread-records": w.Records,
-		"reread-bytes": w.RecordBytes, "visited": w.Visited, "read": w.Read, "written": w.Written, "syncs": w.Syncs, "opens": w.Opens} {
+		"reread-bytes": w.RecordBytes, "visited": w.Visited, "index-records": w.Index, "read": w.Read, "written": w.Written, "syncs": w.Syncs, "opens": w.Opens} {
 		if v <= 0 {
 			t.Errorf("counter %s did not move for one write+commit: %v", name, w)
 		}

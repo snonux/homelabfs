@@ -17,10 +17,12 @@ type committedReader interface {
 	ReadDir(context.Context, fsapi.ObjectID, string, int) ([]storage.Entry, error)
 }
 
-func observeCommitted(ctx context.Context, c fsapi.Command, p *plan, image storage.Image, source committedReader, limits Limits, storageLimits storage.Limits) (fsapi.Result, bool, error) {
-	return observeView(ctx, c, p, image, source, limits, storageLimits, false)
+// totals are the catalog totals STATFS reports: the applied store's running
+// totals, or a count of the mount's image on the image paths.
+func observeCommitted(ctx context.Context, c fsapi.Command, p *plan, totals storage.Totals, source committedReader, limits Limits, storageLimits storage.Limits) (fsapi.Result, bool, error) {
+	return observeView(ctx, c, p, totals, source, limits, storageLimits, false)
 }
-func observeView(ctx context.Context, c fsapi.Command, p *plan, image storage.Image, source committedReader, limits Limits, storageLimits storage.Limits, foreign bool) (fsapi.Result, bool, error) {
+func observeView(ctx context.Context, c fsapi.Command, p *plan, totals storage.Totals, source committedReader, limits Limits, storageLimits storage.Limits, foreign bool) (fsapi.Result, bool, error) {
 	result := fsapi.Result{}
 	switch c.Operation {
 	case fsapi.Getattr:
@@ -92,15 +94,14 @@ func observeView(ctx context.Context, c fsapi.Command, p *plan, image storage.Im
 			result.Entries = append(result.Entries, fsapi.DirEntry{Name: e.Name, Object: *e.Target, Revision: e.Revision, Kind: target.Attr.Kind})
 		}
 	case fsapi.Statfs:
-		var used uint64
-		for _, o := range image.Objects {
-			used += uint64(o.Attr.Size)
-		}
+		// The low 64 bits of the exact sum: the wrapping uint64 sum the
+		// former loop over every object computed.
+		used := totals.Bytes.Lo
 		maxObjects := storageLimits.Objects
 		if maxObjects == 0 {
 			maxObjects = 4096
 		}
-		totalObjects := len(image.Objects) + len(image.Retired)
+		totalObjects := totals.Objects + totals.Retired
 		result.Capacity = &fsapi.Capacity{Objects: uint64(maxObjects), ObjectsFree: uint64(max(0, maxObjects-totalObjects)), Bytes: uint64(limits.LogicalBytes), BytesFree: uint64(limits.LogicalBytes) - used}
 	default:
 		return result, false, nil

@@ -266,7 +266,9 @@ func runCarrier(t *testing.T, seed uint64) {
 		t.Fatal("a carried session is not READY")
 	}
 	q, p := n.b.claim(roleC, "file")
+	n.mu.Lock() // plan reads plans under n.mu on the carrier's worker (x55)
 	n.plans[q.Operation] = p
+	n.mu.Unlock()
 	q.Document.Internal.Intent = createIntent(p) // the wire needs one (G-09)
 	if err := n.send(roleC, roleA, q); err != nil {
 		t.Fatal(err)

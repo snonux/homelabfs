@@ -16,6 +16,7 @@ import (
 // not be copied after first use.
 type OS struct {
 	root *os.Root
+	dir  string // absolute host path of the root, for HostPath
 	// Keep type checks and subsequent syscalls atomic with respect to all
 	// namespace operations through this backend, including parent resolution.
 	namespaceMu sync.Mutex
@@ -59,8 +60,18 @@ func NewOS(ctx context.Context, dir string) (*OS, error) {
 		}
 		return nil, pathError("root changed", dir, fs.ErrInvalid)
 	}
-	return &OS{root: r}, nil
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	return &OS{root: r, dir: abs}, nil
 }
+
+// HostPath returns the absolute host path of the root. Only callers that need
+// a real path for a library of their own use it (the bbolt index, which needs
+// mmap); everything else goes through the confined methods.
+func (s *OS) HostPath() string { return s.dir }
 
 // Open opens or creates a regular file. Supported flags are O_RDONLY,
 // O_WRONLY, O_RDWR, O_CREATE, O_EXCL and O_TRUNC; append and implicit sync flags
