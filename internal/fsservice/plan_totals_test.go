@@ -225,10 +225,8 @@ func formerAdmitPlan(image storage.Image, p *plan, l storage.Limits, logicalByte
 	for _, e := range image.Entries {
 		entries[nameKey{e.Parent, e.Name}] = true
 	}
-	for k := range p.entries {
-		if _, read := p.inSource[k]; read || p.newNames[k] {
-			entries[k] = true
-		}
+	for _, e := range p.edits { // every name the plan wrote, independent of newNames
+		entries[nameKey{e.Parent, e.Name}] = true
 	}
 	maxObjects, maxEntries, maxOperations := l.Objects, l.Entries, l.Operations
 	if maxObjects == 0 {
@@ -300,5 +298,42 @@ func TestPlanEmptyCountsOwnRemovals(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(empty, false)
+	}
+}
+
+// TestStatfsCountsRetiredObjects (task 7z4, review round 1): a reclaimed
+// object stays counted against the object budget as a retired allocation;
+// STATFS reports it as used, before and after a restart.
+func TestStatfsCountsRetiredObjects(t *testing.T) {
+	f := setup(t, "sim")
+	proof := &syntheticRetirement{allow: true, retention: f.c.Selection.Through}
+	f.c.Reclamation = proof
+	f.c.Storage.Limits.Objects = 10
+	f.start()
+	root := f.c.Storage.Root
+	free := func() uint64 {
+		t.Helper()
+		return f.ok(fsapi.Command{Operation: fsapi.Statfs, Object: root}).Capacity.ObjectsFree
+	}
+	if got := free(); got != 9 {
+		t.Fatalf("fresh volume: %d objects free, want 9", got)
+	}
+	a := f.create(root, "a")
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "a"})
+	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: a.Handle})
+	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: a.Attr.Object, Count: 1})
+	totals, err := f.service.applied.Store.Totals(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if totals.Retired != 1 || totals.Objects != 1 || proof.calls == 0 {
+		t.Fatalf("object not retired: %+v, %d reclaim calls", totals, proof.calls)
+	}
+	if got := free(); got != 8 {
+		t.Fatalf("one live and one retired object: %d objects free, want 8", got)
+	}
+	crashRestart(f)
+	if got := free(); got != 8 {
+		t.Fatalf("after restart: %d objects free, want 8", got)
 	}
 }

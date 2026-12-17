@@ -40,7 +40,7 @@ func TestReadDirPageWorkBoundedByDirectorySize(t *testing.T) {
 		t.Fatalf("pages %v and %v, want [n0004 n0005]", names(a), names(b))
 	}
 	t.Logf("one READDIR page of 2 names visited %d index entries with 8 names, %d with 400", small, large)
-	if large > small {
+	if small <= 0 || large > small {
 		t.Fatalf("one READDIR page visited %d names with 8 in the store and %d with 400", small, large)
 	}
 }

@@ -41,8 +41,10 @@ every object. Now:
   instead of scanning and sorting every name in the volume.
 - `Export` has left the planning paths of every command executed by the
   service (writes, syncs and reads). The export after each commit
-  (`apply/advance.go`) stays until S3/S4. The controlled and logical paths,
-  frozen and off by default, still plan over images.
+  (`apply/advance.go`) stays until S3/S4, and so does the full export in
+  `reap` (`fsservice/lifetimes.go`) after every UNLINK, RMDIR and RENAME when
+  a reclamation policy is configured (none is by default). The controlled and
+  logical paths, frozen and off by default, still plan over images.
 
 Every check that ran per command, and where it runs now:
 
@@ -50,7 +52,7 @@ Every check that ran per command, and where it runs now:
 |---|---|---|
 | Object, name and operation budgets | per command, counts of a full image | per command, running totals plus the plan's changes; same result (test against the former formula at budgets set to the exact current counts) |
 | Logical bytes budget | per command, sum over every object | per command, running byte total plus the plan's size changes; same result (same test; the D45 budget tests pass unchanged) |
-| Totals are right | implied by the full sum | at open: full recount against the running totals and name order (`VerifyIndex`) and against the open-time export's count; any mismatch refuses to open (`IO`) |
+| Totals are right | implied by the full sum | at open: full recount against the running totals and name order (`VerifyIndex`) and against the open-time export's count; any mismatch refuses to open (`IO`). After a journal replay this checks the per-apply updates of the whole replay. A store opened from an image (the frozen 9p restart) has just rebuilt its index from that image, so there the check covers only the comparison with the export. The random-sequence property test checks the totals after every command. |
 | Budgets of the whole catalog at open | full image | unchanged (the open-time export and full-count check stay) |
 | Store readable | per command (export) | per command (`Totals`, and every lazy read) |
 | Plan reads one cut | implied by the copy | per lazy read: position must not move (new) |

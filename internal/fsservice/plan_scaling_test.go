@@ -58,6 +58,11 @@ func TestPlanWorkBoundedByCatalogSize(t *testing.T) {
 	small, large := measure(2), measure(64)
 	var over []string
 	for name, n := range small {
+		// A dead counter must not pass: every command but STATFS (which reads
+		// the totals only) reads at least one object or name.
+		if n <= 0 && name != "statfs" {
+			over = append(over, fmt.Sprintf("%s counted nothing", name))
+		}
 		if large[name] > n {
 			over = append(over, fmt.Sprintf("%s %d -> %d", name, n, large[name]))
 		}
@@ -65,7 +70,7 @@ func TestPlanWorkBoundedByCatalogSize(t *testing.T) {
 	t.Logf("plan visits with 2 other files: %v", small)
 	t.Logf("plan visits with 64 other files: %v", large)
 	if len(over) > 0 {
-		t.Fatalf("plan work per command grows with the number of objects: %s", strings.Join(over, "; "))
+		t.Fatalf("plan work per command grows with the number of objects, or is not counted: %s", strings.Join(over, "; "))
 	}
 }
 
