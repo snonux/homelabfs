@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 13:56Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 14:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -214,3 +214,4 @@ working mount.
 | 12-17 13:05 | 455's go confirmed by its review, sent back for one weak access test; z45 in work | none | asked to start the speed work (f55, i55) now |
 | 12-17 13:35 | 455 merged; f55 found why saving slows down; i55 in work; z45 done with its tests | none | chose the fix for f55; asked to start the next NFS tasks and z45's review |
 | 12-17 13:56 | i55: saving slows down with history, file size, file count and stored data; 555, 655, 755 and e55 in work; z45 in two reviews | none | asked for one storage design (n55) instead of separate patches |
+| 12-17 14:05 | n55 (storage design) in work on the laptop; 555 pushed; z45's default-path review passed, code review running; i55 sent back for one counter | none | none needed; keeping the laptop awake |
