@@ -1880,6 +1880,12 @@ packages, 2026-12-17 10:53:24-11:25:50Z, wall 32 min 26 s, cloud container
 `controlledruntime` 1071 s, `normalnode` 20.7 s, `daemoncli` 11.6 s,
 `admin` 3.2 s). Staticcheck 2026.1 on `normalnode` and `admin` clean.
 
+Race record of review round 3 (tests only, `internal/normalnode` the only
+changed package, as the orchestrator asked): commit `664c6fe3` (after
+merging `origin/main`), `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1
+-timeout 55m ./internal/normalnode`, 2026-12-17 11:42:37-11:42:59Z, cloud
+container `vm`: **pass** (18.7 s).
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
