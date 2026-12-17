@@ -1,5 +1,11 @@
 # Local backing-store implementation boundary
 
+> **What:** The boundary of the local backing-store implementation
+> internal/storage. **When:** Before changing storage operations, allocation
+> or publication primitives. **Sections:** Semantic operations; Allocation and
+> crash behavior; Immutable publication primitives. This summary is not
+> normative; the text below decides.
+
 `internal/storage` implements the version 1.0 private data format over
 `internal/vfs.FS` plus `vfs.Discovery`. It is a local primitive backend for
 trusted apply/service callers. It neither chooses commitment nor supplies the

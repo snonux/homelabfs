@@ -1,5 +1,11 @@
 # Linux FUSE binding experiment
 
+> **What:** The disposable Linux FUSE binding experiment behind ADR 0001 and
+> its run records. **When:** Only when revisiting the FUSE binding choice.
+> **Sections:** Prepared workstation dependencies; Bounded future run plan;
+> Initial run record; Completed comparison; Evidence limits. This summary is
+> not normative; the text below decides.
+
 This is a disposable, separate Go module. It imports neither the root module nor
 `tools/poc/`. The corrected Linux comparison completed all four profiles in
 `r5`; earlier attempts and their probe defects are retained below.

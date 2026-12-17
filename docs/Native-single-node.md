@@ -1,5 +1,10 @@
 # Native single-node behavior driver
 
+> **What:** The workstation driver for the native single-node behavior gate.
+> **When:** Before preparing or running the native single-node gate.
+> **Sections:** Offline preparation; Native operations and evidence. This
+> summary is not normative; the text below decides.
+
 Task `xq3` supplies `tools/lab/check-native-single-node.sh`, a workstation driver
 for the existing [Stage 1 runner](Lab-runner.md). Writing and locally checking
 this driver is not native runtime evidence. Task `yq3` remains the separately

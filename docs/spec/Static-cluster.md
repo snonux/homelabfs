@@ -1,5 +1,12 @@
 # Static cluster membership and node lifetimes
 
+> **What:** Static cluster membership (configuration versions 1 and 2) and
+> durable node lifetimes in internal/cluster. **When:** Before changing
+> cluster configuration or node identity. **Sections:** Configuration version
+> 1; Configuration version 2 (EM20 addendum); Exclusive durable local
+> lifetime; Local verification and remaining gates. This summary is not
+> normative; the text below decides.
+
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
 a separate static JSON configuration loader, and a durable exclusive local node
 lifetime API. This is configuration and identity admission, not replication,

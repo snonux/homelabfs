@@ -1,5 +1,13 @@
 # NFS2 (task 555): namespace and attribute operations, result
 
+> **What:** The result of NFS2 (task 555): the namespace and attribute
+> procedures of the NFSv3 front end, run with a real Linux kernel client off
+> the lab (23 of 23 steps). **When:** When extending namespace, SETATTR or
+> READDIR in internal/nfsfront, or rerunning `nfs2-namespace.sh`.
+> **Sections:** 1. What NFS2 adds; 2. READDIR cookies; 3. Review items from
+> NFS1; 4. Evidence; 5. Findings and gaps. This summary is not normative; the
+> text below decides.
+
 [NFS guest path](NFS-guest-path.md) · [NFS1 result](NFS1-result.md) · code:
 `internal/nfsfront` (`namespace.go`, `setattr.go`, `readdir.go`),
 `tools/lab/nfs2-namespace.sh`

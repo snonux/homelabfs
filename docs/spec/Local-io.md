@@ -1,5 +1,11 @@
 # Local I/O and simulated crashes
 
+> **What:** The local persistence seam internal/vfs and its simulated crash
+> model. **When:** Before changing internal/vfs or crash simulation.
+> **Sections:** Physical discovery and admission; Assumed storage contract;
+> Simulator recovery model; Prepared validation. This summary is not
+> normative; the text below decides.
+
 Tasks `kq3` and `dw3` supply `internal/vfs`, the local persistence seam for
 future journal and backing-store code. It is separate from the workload-facing FUSE API and
 from the distributed acknowledgement contract in [Durability](Durability.md).

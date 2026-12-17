@@ -1,5 +1,11 @@
 # Stopped domains, reserved drains and view installation
 
+> **What:** Stopped domains, reserved drains and committed view installation.
+> **When:** Before changing view installation or barriers. **Sections:**
+> Interface and sequencing; Client stores and reads; Finite model and
+> verification contract; Remaining platform obligations. This summary is not
+> normative; the text below decides.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.

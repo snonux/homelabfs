@@ -1,5 +1,11 @@
 # Bounded admission and owned resources
 
+> **What:** The process-local bounded admission component internal/admission.
+> **When:** Before changing request admission or resource ownership in the
+> daemon. **Sections:** Allocation and dispatch; Acceptance and release;
+> Component verification. This summary is not normative; the text below
+> decides.
+
 Task `6r3` implements the process-local `internal/admission` component. The
 [normal protocol](Replication-protocol.md), [view barriers](View-barriers.md)
 and [journal retention](../Journal-storage.md) remain authoritative. This

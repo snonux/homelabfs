@@ -1,18 +1,14 @@
-# Live docs over 600 lines on 2026-12-17 (tasks r55/s55), with their line
-# counts: a one-time baseline taken from origin/main 0be4d13a (after i55,
-# z45 and n55). This list may only shrink: never add a line, never raise a
-# count. Lower a count when a doc shrinks; remove the line when it is split
-# (task v55 splits them one per merge). Checked by check_doc_size.py.
-1415 docs/design/Storage-core.md
-1088 docs/spec/Backup-policy.md
-1001 docs/spec/Checkpoints.md
-2541 docs/spec/Emergency-format.md
-919 docs/spec/Emergency.md
-927 docs/spec/Journal-format.md
-1217 docs/spec/Normal-format.md
-680 docs/spec/Preferred-owner.md
-2126 docs/spec/Replication-protocol.md
-2062 docs/spec/Simulation.md
-4379 docs/spec/Takeover.md
-961 docs/spec/Transactions.md
-2182 spec/tla/README.md
+# Live docs over 600 lines or 48 KiB (49152 bytes), as "LINES BYTES PATH".
+# Baseline 2026-12-17 (tasks r55/s55, lines; z55 added bytes, measured on
+# 88d2193). This list may only shrink: never add a doc, never raise a count.
+# Lower a count when a doc shrinks; remove the line when it is split (task
+# v55 splits them one per merge). A necessary correction to a listed doc may
+# add one margin line for it (at most +10 lines / +2048 bytes; '#' ends the
+# line, so keep it out of the reason); the split removes it with the doc:
+#   margin PATH: +N lines / +M bytes, reason, YYYY-MM-DD
+# Checked by check_doc_size.py.
+1415 104617 docs/design/Storage-core.md
+1217 88933 docs/spec/Normal-format.md
+2126 141843 docs/spec/Replication-protocol.md
+2062 143059 docs/spec/Simulation.md
+4379 331682 docs/spec/Takeover.md
