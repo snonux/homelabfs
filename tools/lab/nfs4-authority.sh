@@ -21,6 +21,14 @@
 # (RESULT FAIL) or setup failed (RESULT INCOMPLETE). The run directory is
 # removed only on exit 0.
 #
+# Task 665 (tools/lab/nfs-guard.sh): after the preflight the script re-runs
+# itself in a private mount namespace (sudo -n unshare, back to the caller's
+# uid); the run directory and mount point are under HFS_NFS_RUN_BASE
+# (default /var/tmp; only /var/tmp or /run), never under /home or TMPDIR. A
+# watchdog stops this run's server (SIGTERM, then SIGQUIT for a goroutine
+# dump) after HFS_NFS_WATCHDOG seconds without progress, so a hung mount
+# fails instead of blocking the host. docs/Test-automation.md, Local NFS runs.
+#
 # The test mount is bounded: soft,timeo=30,retrans=2 and a timeout on every
 # command that touches it. Run as a normal user with passwordless sudo
 # (sudo -n; used only for mount and umount), or as root. Linux only.
@@ -31,12 +39,17 @@
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=nfs-guard.sh
+. "$REPO/tools/lab/nfs-guard.sh" # private mount namespace, /var/tmp, watchdog (task 665)
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
 RUN= MNT= SERVER_PID= FAILED=0 STAGE=setup
 WAIT=${HFS_NFS4_WAIT:-15}
 
-say() { printf '%s\n' "$*"; }
+say() {
+	printf '%s\n' "$*"
+	nfs_guard_progress
+}
 pass() { say "PASS $1"; }
 fail() { say "FAIL $1${2:+: $2}"; FAILED=1; }
 die() { fail "$1" "${2:-}"; exit 1; }
@@ -79,6 +92,7 @@ stop_server() {
 	fi
 	wait "$SERVER_PID" 2>/dev/null
 	SERVER_PID=
+	nfs_guard_server ""
 }
 
 cleanup() {
@@ -112,6 +126,7 @@ cleanup() {
 			say "run directory kept for inspection: $RUN"
 		fi
 	fi
+	nfs_guard_watchdog_stop
 	exit "$code"
 }
 trap cleanup EXIT
@@ -156,7 +171,8 @@ fi
 case "$PORT" in '' | *[!0-9]*) die preflight "no usable port" ;; esac
 { [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; } || die preflight "port $PORT is not a high port"
 port_taken "$PORT" && die preflight "port $PORT is already in use; refusing"
-RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs4.XXXXXX") || die preflight "mktemp"
+nfs_guard_enter "$0" "$@" # from here on in a private mount namespace
+RUN=$(nfs_guard_mktemp hfs-nfs4 2>&1) || { r=$RUN; RUN=; die preflight "run directory: $r"; }
 MNT=$RUN/mnt
 mkdir "$MNT" || die preflight "mkdir $MNT"
 if findmnt -n -M "$MNT" >/dev/null 2>&1 || findmnt -rn -o TARGET | grep -q "^$RUN"; then
@@ -173,10 +189,12 @@ if [ -z "$BIN" ]; then
 fi
 [ -x "$BIN" ] || die build "$BIN is not executable"
 pass build
+nfs_guard_watchdog_start "$RUN" "--dir $RUN/" 120 2>"$RUN/watchdog.err" || die preflight "$(cat "$RUN/watchdog.err")"
 "$BIN" init --dir "$RUN/volume" --root-mode 0755 >"$RUN/init.log" 2>&1 || die volume-init "see $RUN/init.log"
 pass volume-init
 "$BIN" serve --dir "$RUN/volume" --listen "127.0.0.1:$PORT" --disposable-validation --authority-signals >"$RUN/server.out" 2>"$RUN/server.err" &
 SERVER_PID=$!
+nfs_guard_server "$SERVER_PID"
 wait_line '"listen"' 10 || die server-start "see $RUN/server.err (an hfs-nfs1-dev without --authority-signals refuses to start)"
 pass server-start
 dd if=/dev/urandom of="$RUN/payload-a" bs=64k count=4 status=none || die payload

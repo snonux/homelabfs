@@ -42,6 +42,14 @@
 #   HFS_NFS3_DIAG_MOUNT=soft|hard  soft (default) is for the laptop. "hard"
 #       is FOR rocky.lan ONLY: the script refuses it on any other host.
 #
+# Task 665 (tools/lab/nfs-guard.sh): after the preflight the script re-runs
+# itself in a private mount namespace (sudo -n unshare, back to the caller's
+# uid); the run directory and mount point are under HFS_NFS_RUN_BASE
+# (default /var/tmp; only /var/tmp or /run), never under /home or TMPDIR. A
+# watchdog stops this run's server (SIGTERM, then SIGQUIT for a goroutine
+# dump) after HFS_NFS_WATCHDOG seconds without progress, so a hung mount
+# fails instead of blocking the host. docs/Test-automation.md, Local NFS runs.
+#
 # Every run proves its I/O reached the server: the file path is absolute and
 # on the NFS mount (stat -f type nfs, findmnt -T), and the mount's WRITE and
 # READ counts in /proc/self/mountstats grow. After the umount it mounts
@@ -60,6 +68,8 @@
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=nfs-guard.sh
+. "$REPO/tools/lab/nfs-guard.sh" # private mount namespace, /var/tmp, watchdog (task 665)
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
@@ -75,7 +85,10 @@ SOCKETS=${HFS_NFS3_DIAG_SOCKETS:-0}
 STOP=${HFS_NFS3_DIAG_STOP:-clean}
 G8_ALLOWANCE=15
 
-say() { printf '%s %s\n' "$(date +%T.%N | cut -c1-12)" "$*"; }
+say() {
+	printf '%s %s\n' "$(date +%T.%N | cut -c1-12)" "$*"
+	nfs_guard_progress
+}
 die() { say "FAIL $1${2:+: $2}"; exit 1; }
 
 port_taken() {
@@ -246,6 +259,7 @@ PY
 start_server() {
 	"$BIN" serve --dir "$RUN/volume" --listen "127.0.0.1:$PORT" --disposable-validation --trace "$RUN/trace.jsonl" >"$RUN/server-$1.out" 2>"$RUN/server-$1.err" &
 	SERVER_PID=$!
+	nfs_guard_server "$SERVER_PID"
 	for _ in $(seq 1 100); do
 		grep -q '"listen"' "$RUN/server-$1.out" 2>/dev/null && return 0
 		kill -0 "$SERVER_PID" 2>/dev/null || return 1
@@ -266,6 +280,7 @@ stop_server() {
 	fi
 	wait "$SERVER_PID" 2>/dev/null
 	SERVER_PID=
+	nfs_guard_server ""
 }
 
 # unmount_once DIR: one plain umount, never forced.
@@ -351,6 +366,7 @@ cleanup() {
 	[ -n "$RUN" ] && say "evidence kept in $RUN"
 	if [ "$CLEANUP_FAILED" = 1 ]; then
 		say "RESULT CLEANUP FAILED (exit 3)"
+		nfs_guard_watchdog_stop
 		exit 3
 	fi
 	if [ "$rc" != 0 ]; then
@@ -360,6 +376,7 @@ cleanup() {
 			say "note: the knfsd comparison did not complete (see FAIL above)"
 		fi
 	fi
+	nfs_guard_watchdog_stop
 	exit "$RESULT_CODE"
 }
 trap cleanup EXIT
@@ -431,7 +448,8 @@ if [ "$KNFSD" = 1 ]; then
 	compgen -G '/etc/exports.d/*.exports' >/dev/null && die preflight "/etc/exports.d has exports; refusing"
 	port_taken 2049 && die preflight "port 2049 is in use; refusing"
 fi
-RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs3-diag.XXXXXX") || die preflight "mktemp"
+nfs_guard_enter "$0" "$@" # from here on in a private mount namespace
+RUN=$(nfs_guard_mktemp hfs-nfs3-diag 2>&1) || { r=$RUN; RUN=; die preflight "run directory: $r"; }
 cd "$RUN" || die preflight "cd $RUN" # a stray relative path stays in the run directory
 MNT=$RUN/mnt
 mkdir "$MNT" || die preflight "mkdir $MNT"
@@ -452,6 +470,7 @@ if [ -z "$BIN" ]; then
 fi
 [ -x "$BIN" ] || die build "$BIN is not executable"
 case "$("$BIN" serve --help 2>&1)" in *-trace*) ;; *) die build "$BIN has no --trace flag; rebuild from this branch" ;; esac
+nfs_guard_watchdog_start "$RUN" "--dir $RUN/" 120 2>"$RUN/watchdog.err" || die preflight "$(cat "$RUN/watchdog.err")"
 "$BIN" init --dir "$RUN/volume" --root-mode 0755 >"$RUN/init.log" 2>&1 || die volume-init "see $RUN/init.log"
 dd if=/dev/urandom of="$RUN/payload" bs=64k count=4 status=none || die payload
 kernel_debug_on
@@ -522,6 +541,7 @@ kill_server() {
 	kill -KILL "$SERVER_PID" || return 1
 	wait "$SERVER_PID" 2>/dev/null
 	SERVER_PID=
+	nfs_guard_server ""
 	say "server killed with SIGKILL (no clean shutdown)"
 }
 
