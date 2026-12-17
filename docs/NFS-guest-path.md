@@ -116,8 +116,8 @@ off the lab first with the same settings.
 
 ## Safety limits
 
-`AGENTS.md`'s hard rules are unchanged, including "no production data, PVs,
-consumers or NFS". This plan stays clear of them:
+`AGENTS.md`'s hard rules apply. On 2026-12-17 Paul agreed to word the NFS rule as
+"production NFS". This plan stays clear of it:
 
 - the new export is a lab-only listener in the HomelabFS daemon, on its own
   private network, with a disposable volume and synthetic data;
