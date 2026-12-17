@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 10:32Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 10:42Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -88,18 +88,17 @@ observer's judgement (2026-12-17), not a measurement.
     copying and hashing the file's data on each request; g45 (merged)
     saves another 14%. Cloud hosts differ by about 3x in speed, so only
     the lab can show whether T5 fits.
-  - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. Not
-    explained yet. The small lab run d45 (12-17, record in review) ran cleanly
-    but did not give the answer:
-    - T1-T4 passed again, and the new daemon, kernel and timing files worked.
-    - The step with dirty pages failed at once: no space for its 4 MiB file. The
-      likely but unproven cause is the volume's budget of exactly 4 MiB, shared
-      with T1-T4's files. The planned T5 run would then fail the same way.
-    - Only 3 of 100 timing rows could be matched, so the causes are not ranked.
-    - The counters point to the single lock in the host's 9p exporter.
-    These points are to be settled offline from d45's evidence before another
-    lab run.
-  Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
+  - **Recalls on the lab:** 6.4 s (median) in r40 with nothing to write. First
+    explanation, from the lab run d45 (12-17; analysis in review): about 60% of a
+    recall is the host's SSH check of the guest, repeated in every phase.
+    Separately, the single lock in the host's 9p exporter is busy at least 95% of
+    the time, which slows all of the guest's file calls.
+  - **Space:** d45's step with dirty pages failed because there was no space for
+    its 4 MiB file. The likely cause is the volume's budget of exactly 4 MiB,
+    shared with T1-T4's files. T5 would fail the same way; n45 is checking it.
+  Planned route, if the reviews confirm the figures: a permanent, equally strict
+  check channel to the guest, plus a longer time limit for T5 only, then T5 in its
+  own run. The exporter is not redesigned now, because the 9p path is transitional.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
@@ -204,3 +203,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 08:35 | j45's harnesses pass, candidate in review; d45's fill being completed; 8z4 passed its second review | none | none needed |
 | 12-17 09:05 | 8z4 and j45 merged; d45's fill in review; zz4 in work | none | none needed |
 | 12-17 10:32 | d45 run closed: T1-T4 pass, measurement failed, Rocky restored after about 27 min; zz4 corrections in their race run | none | asked for three offline checks before any new lab run |
+| 12-17 10:42 | d45's evidence analysed: SSH check about 60% of recall time, exporter lock saturated; n45 and zz4 in work | none | chose the T5 route: faster guest check plus a T5-only time limit |
