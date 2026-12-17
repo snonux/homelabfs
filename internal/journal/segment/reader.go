@@ -10,6 +10,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Entry owns one complete immutable frame and its decoded representation.
@@ -145,5 +146,6 @@ func (r *Reader) next(ctx context.Context) (Entry, error) {
 	// In particular SealReference uses the internally verified OPEN pointers.
 	// Returned references must never expose those to an owned mutable entry.
 	ref = *cloneReference(&ref)
+	workstats.RecordRead(len(data))
 	return Entry{Bytes: data, Record: frame, Reference: ref}, nil
 }

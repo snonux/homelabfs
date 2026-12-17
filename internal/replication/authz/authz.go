@@ -74,6 +74,8 @@ type Authorizer struct {
 	floor PromiseFloor
 	// events receives one bounded event per denial; nil discards them.
 	events secevent.Hook
+	// formation admits FormationVote frames (W1, z45); false by default.
+	formation bool
 }
 
 var _ interface {
@@ -88,6 +90,15 @@ func New(local record.Launch) (*Authorizer, error) {
 		return nil, fmt.Errorf("invalid local launch")
 	}
 	return &Authorizer{local: local, sessions: map[fsapi.UUID]*binding{}, expected: map[fsapi.UUID]fsapi.UUID{}}, nil
+}
+
+// AdmitFormationVotes lets FormationVote frames pass Check (W1, z45). Only a
+// lifetime with first-start formation configured (readiness gating) calls it;
+// without it every vote is denied, in both directions. It cannot be undone.
+func (a *Authorizer) AdmitFormationVotes() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.formation = true
 }
 
 // Install replaces the installed authority after canonical validation. Every
