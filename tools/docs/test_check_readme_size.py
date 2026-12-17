@@ -27,6 +27,12 @@ class LimitTests(unittest.TestCase):
         data = (b"y" * 2000 + b"\n") * 7
         self.assertEqual(c.problems(data), [f"{len(data)} bytes > 12288"])
 
+    def test_exact_byte_boundary(self):
+        at = b"x" * 12287 + b"\n"
+        self.assertEqual(len(at), 12288)
+        self.assertEqual(c.problems(at), [])
+        self.assertEqual(c.problems(at + b"y"), ["12289 bytes > 12288"])
+
     def test_both_limits_reported(self):
         data = (b"z" * 100 + b"\n") * 200
         self.assertEqual(len(c.problems(data)), 2)

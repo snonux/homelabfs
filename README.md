@@ -19,16 +19,20 @@ project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 As of 2026-12-17: the guest path moved from 9p to a
 [local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
 2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
-(G1-G10): none run on the lab yet**; the first slices of the daemon's NFS
-front end (NFS1, NFS2) pass with a real Linux client off the lab. **zq3,
-closed:** high-water mark T1-T4, T6-T10 and T11 (weaker) in
-[r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
-passed. **Distributed core:** no part runs in the default daemon; behind the
-off-by-default `all_origin` switch, sessions, READY, the session carrier,
-asynchronous delivery (R21) and readiness gating (R22) are wired, and three
-writing nodes work in simulation (R20); none of it has run on the lab. The
-[progress report](docs/Progress-report.md) has the detail and the estimate;
-older status entries are in the [status log](docs/Status-log.md) (history).
+(G1-G10): none run on the lab yet.** The daemon's NFS front end works off the
+lab with a real Linux client: NFS1 ended in GO (7 of 7 runs), NFS2 passed 23
+of 23 steps. **zq3, closed:** high-water mark T1-T4, T6-T10 and T11 (weaker)
+in [r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
+passed. **Storage core:** the design is decided
+([Storage core](docs/design/Storage-core.md)); steps S2 and S3 are in
+progress, nothing of it is implemented yet. **Distributed core:** no part
+runs in the default daemon; behind the off-by-default `all_origin` switch,
+sessions, READY, the session carrier, authenticated first-start formation
+(z45), asynchronous delivery (R21) and readiness gating (R22) are wired, and
+three writing nodes work in simulation (R20); none of it has run on the lab.
+The [progress report](docs/Progress-report.md) has the detail and the
+estimate; older status entries are in the
+[status log](docs/Status-log.md) (history).
 
 ## Architecture
 
@@ -88,7 +92,8 @@ needs.
   [filesystem semantics](docs/Filesystem-semantics.md).
 - **Understand:** [architecture](docs/Architecture.md),
   [replication](docs/Replication.md), [recovery](docs/Recovery.md),
-  [emergency mode](docs/Emergency-mode.md), [security](docs/Security.md).
+  [emergency mode](docs/Emergency-mode.md), [security](docs/Security.md),
+  [storage core](docs/design/Storage-core.md).
 - **Build and test:** [code tour](docs/Code-tour.md),
   [test automation](docs/Test-automation.md),
   [lab operations](docs/Lab-operations.md),

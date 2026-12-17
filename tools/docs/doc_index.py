@@ -60,6 +60,7 @@ LIVE = [
         ("docs/Emergency-mode.md", "Single-node emergency mode, fencing, rejoin and exit."),
         ("docs/Security.md", "Transport security, admission, authorization and the SEC test map."),
         ("docs/Snapshots-and-restore.md", "External ZFS snapshots and coordinated restore."),
+        ("docs/design/Storage-core.md", "Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
         ("docs/adr/0001-fuse-library.md", "ADR: choice of go-fuse v2.9.0 as the FUSE binding."),
     ]),
@@ -149,14 +150,38 @@ LIVE = [
     ]),
 ]
 
-# (link target relative to the repo, patterns, description). A pattern ending
-# in "/" is a folder (recursive); otherwise a glob matched per path segment.
+# 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
+# history: a new lab doc or a later lab run is live and needs a LIVE line.
+FROZEN_ON = "20261217"
+FROZEN_LAB_DOCS = [
+    "C45-retained-cut-store.md", "Controlled-runtime-integration.md", "D45-1-enospc.md",
+    "D45-recall-timing-plan.md", "Deployed-9p-boundary.md", "Descriptor-execution-window.md",
+    "Exporter-guest-timing.md", "G45-per-op-cost.md", "Guest-lock-probe.md",
+    "Publication-boundary-options.md", "R34-1-release-eagain.md", "R38-3-recall-blocked-domain.md",
+    "R40-1-call-conflict-in-T4.md", "Real-daemon-9p-base-gate.md", "Real-daemon-9p-preparation.md",
+    "Recall-phase-trace.md", "Retained-9p-authorization.md", "Retained-9p-compatibility.md",
+    "Retained-9p-fixtures.md", "Retained-9p-sync.md", "Run-sheet-passes.md", "T5-lab-timing.md",
+    "T5-replan.md", "T5-scale-test.md", "T5-speed-profile.md", "r35-premortem.md",
+    "zq3-plan-summary.md", "zq3-run-plan.md",
+]
+FROZEN_DESIGNS = [
+    "et4-cleanup-reserves.md", "hh4-abandon.md", "s64-fd-attr.md", "vj4-self-conflict.md",
+    "vv4-family-retirement.md", "xf4-view-advance.md",
+]
+
+# (link target relative to the repo, patterns, description). Pattern forms:
+# "dir/" is a folder (recursive); "dated:dir/" is every entry of dir whose
+# name starts with a date YYYYMMDD on or before FROZEN_ON (recursive); any
+# other pattern is a glob matched per path segment.
 HISTORY = [
     ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
      "README status entries up to 2026-12-17, moved unchanged."),
-    ("docs/lab/results/", ["docs/lab/results/"], "Lab run records and fill reviews (zq3 and earlier)."),
-    ("docs/lab/", ["docs/lab/*.md"], "Frozen 9p and zq3 lab analyses, plans and run sheets."),
-    ("docs/design/", ["docs/design/"], "Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4)."),
+    ("docs/lab/results/", ["dated:docs/lab/results/"],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era); later runs are live."),
+    ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS],
+     "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17)."),
+    ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],
+     "Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"], "Frozen retained-9p bridge specs (`Retained-9p-*.md`)."),
     ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
     ("tools/integration/", ["tools/integration/"], "Frozen 9p guest kernel series, lib9p backend and artifact tooling."),
@@ -182,6 +207,12 @@ def markdown_files(root=ROOT):
 
 
 def matches(path, pattern):
+    if pattern.startswith("dated:"):
+        folder = pattern[len("dated:"):]
+        if not path.startswith(folder):
+            return False
+        name = path[len(folder):].split("/", 1)[0]
+        return len(name) >= 8 and name[:8].isdigit() and name[:8] <= FROZEN_ON
     if pattern.endswith("/"):
         return path.startswith(pattern)
     a, b = path.split("/"), pattern.split("/")

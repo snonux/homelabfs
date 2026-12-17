@@ -57,6 +57,21 @@ class IndexTests(unittest.TestCase):
         self.assertFalse(idx.matches("docs/lab/results/x.md", "docs/lab/*.md"))
         self.assertFalse(idx.matches("docs/labx/a.md", "docs/lab/"))
 
+    def test_dated_history_stops_at_freeze_day(self):
+        pat = "dated:docs/lab/results/"
+        self.assertTrue(idx.matches("docs/lab/results/20261217-zq3-r40/README.md", pat))
+        self.assertTrue(idx.matches("docs/lab/results/20261025-9p/x/y.md", pat))
+        self.assertFalse(idx.matches("docs/lab/results/20261218-nfs-g1/README.md", pat))
+        self.assertFalse(idx.matches("docs/lab/results/notes.md", pat))
+        self.assertFalse(idx.matches("docs/lab/T5-new.md", pat))
+
+    def test_new_lab_doc_is_not_history(self):
+        hist = [p for _, ps, _ in idx.HISTORY for p in ps]
+        for path in ("docs/lab/NFS-G1-plan.md", "docs/lab/results/20261218-nfs-g1/README.md",
+                     "docs/design/Next-design.md"):
+            self.assertFalse(any(idx.matches(path, p) for p in hist), path)
+        self.assertTrue(any(idx.matches("docs/lab/zq3-run-plan.md", p) for p in hist))
+
     def test_complete_index_passes_and_classes_sizes(self):
         root = self.tree({"README.md": 10, "docs/A.md": 200, "docs/B.md": 700,
                           "docs/old/x.md": 5, "evidence/skip.md": 1, "a/evidence/skip.md": 1})

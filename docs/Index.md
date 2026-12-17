@@ -36,11 +36,12 @@
 - [docs/Cluster-and-ownership.md](Cluster-and-ownership.md) (M): Membership, placement, preferred ownership and coordination.
 - [docs/Replication.md](Replication.md) (S): Write path, journals, catch-up and failover continuity.
 - [docs/Journal-storage.md](Journal-storage.md) (S): Journal dataset layout, checkpoints and housekeeping.
-- [docs/Performance.md](Performance.md) (S): Bounded concurrency, connection pools and measurement.
+- [docs/Performance.md](Performance.md) (M): Bounded concurrency, connection pools and measurement.
 - [docs/Recovery.md](Recovery.md) (M): Failure handling and automatic versus manual recovery.
 - [docs/Emergency-mode.md](Emergency-mode.md) (S): Single-node emergency mode, fencing, rejoin and exit.
 - [docs/Security.md](Security.md) (M): Transport security, admission, authorization and the SEC test map.
 - [docs/Snapshots-and-restore.md](Snapshots-and-restore.md) (S): External ZFS snapshots and coordinated restore.
+- [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.
 
@@ -139,8 +140,8 @@ Frozen or superseded material, one line per folder. Open a file only when
 a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/lab/results/](lab/results/) (184 files): Lab run records and fill reviews (zq3 and earlier).
-- [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets.
+- [docs/lab/results/](lab/results/) (184 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era); later runs are live.
+- [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17).
 - [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.

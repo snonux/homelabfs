@@ -356,12 +356,26 @@ repository root before committing a doc change:
 - `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
   and every other file sits under a listed history folder; the index itself
   stays within 200 lines and 24 KiB and matches `doc_index.py write`
-  (rerun `write` after adding a doc or when a size class changes).
+  (rerun `write` after adding a doc or when a size class changes). Only the
+  9p and zq3 material that existed on 2026-12-17 is history; a later lab run
+  under `docs/lab/results` or a new `docs/lab` or `docs/design` file is live
+  and needs its own line.
 - `cd tools/docs && python3 -m unittest`: the scripts' own tests.
 
-They are not yet in CI: the agent token that added them may not change
-workflow files. To enable them, add this step to the `check` job in
-`.github/workflows/ci.yml`, before `Vet`:
+They are not yet in CI. The agent token that added them may not change
+workflow files, and `.github/workflows/ci.yml` today runs only on
+`workflow_dispatch` and on pushes to the old branch
+`codex/linux-fuse-ci-20261029`, so a step there alone would not guard main.
+To enable them, change the trigger and add the step to the `check` job,
+before `Vet`:
+
+```yaml
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+```
 
 ```yaml
       - name: Documentation checks
@@ -371,6 +385,10 @@ workflow files. To enable them, add this step to the `check` job in
           python3 tools/docs/doc_index.py check
           (cd tools/docs && python3 -m unittest)
 ```
+
+The new trigger also runs the existing jobs (vet, unit tests, both cross
+builds and the Linux FUSE matrix on disposable runners) on every push to
+main and every pull request; none of them starts the lab.
 
 `tools/docs/status_log.py verify docs/Status-log.md` re-proves the one-off
 move of the old README status entries into `docs/status-log/`.
