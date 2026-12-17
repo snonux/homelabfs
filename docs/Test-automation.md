@@ -218,6 +218,35 @@ transitive importers, test imports included, because that is the larger
 safe set; a changed shared test helper counts as a change to every package
 that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
+## Off-lab rehearsal of every new lab step (n45)
+
+**Rule.** No new lab step (a case, diagnostic, lifecycle step, or a change to
+an existing step's syscalls or sizes) may enter a fill until it has been
+rehearsed off-lab with all three of these:
+
+1. **The exact runtime spec.** The rehearsal reads every limit the step can
+   hit from the committed spec (`internal/runtimeprep/testdata/zq3-spec.json`),
+   including `Service` (`LogicalBytes`, `Handles`, `Lookups`, ...) as well as
+   `Views` and `Providers`. A package default does not count, and neither
+   does a temporary directory on the host filesystem.
+2. **The preceding cases' files present.** The volume holds what every
+   earlier step of the same plan leaves, in that plan's order. Released
+   cases are included: in the controlled runtime, unlinked objects keep their
+   logical bytes until reclamation, and there is none.
+3. **A recorded result.** The step's first effect, and each later effect
+   that allocates bytes or objects, succeeds there. Where the step is
+   expected to be refused, a negative test pins the refusal.
+
+The fill review checks for the rehearsal and its test name.
+
+Why: D45-1 (zq3-d45-1). The diagnostic's 4 MiB ftruncate got ENOSPC
+because T1-T4's 4,199 logical bytes stayed charged after their release.
+945's rig used a 64 MiB default budget on a fresh volume, and h45's tests used
+a host directory, so neither saw it
+([D45-1-enospc.md](lab/D45-1-enospc.md)). The reference rehearsal is
+`internal/fsservice/d45_logical_budget_test.go` (`go test
+./internal/fsservice/ -run TestD45`).
+
 ## Guest harness sweep
 
 The harnesses under `tools/integration/linux9p/tests/` copy kernel source by
