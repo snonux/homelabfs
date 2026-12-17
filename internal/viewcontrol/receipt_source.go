@@ -100,8 +100,8 @@ func (c *Controller) retainedTarget(scope guestbridge.Context, target guestbridg
 	if target.Kind != "CONTROLLED_LOCAL" {
 		return false
 	}
-	for _, source := range c.state.Sources {
-		if equal(target, c.target(scope, source)) {
+	for key, source := range c.state.Sources {
+		if equal(target, c.heldTarget(scope, key, source)) {
 			return true
 		}
 	}

@@ -2,6 +2,7 @@ package viewcontrol
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 
@@ -46,7 +47,52 @@ import (
 // sourceKey is the Sources map key of a cut: its journal reference plus the
 // state hash, so captures of an unchanged cut deduplicate.
 func sourceKey(source fsservice.ControlledViewSource) string {
-	return digest(source.Through) + hash(source.State)
+	return keyWith(source, hash(source.State))
+}
+
+// keyWith is sourceKey with source's state hash supplied; the same rule as
+// targetHashed applies to stateHash.
+func keyWith(source fsservice.ControlledViewSource, stateHash string) string {
+	return digest(source.Through) + stateHash
+}
+
+// heldStateHash returns hash(source.State) of the cut retained under key in
+// Sources, read from key instead of hashing State again (task g45). It is
+// bound to the exact bytes it was computed from:
+//   - every key in Sources is computed from its cut's own bytes: from the
+//     captured bytes when the cut is retained (keyOf, rememberKeyed), from
+//     the stored bytes when they are loaded (loadCuts and validateLedger
+//     hash them with sourceKey), and RestoreCurrentSources replaces a cut
+//     only by a byte-equal one (sameSource);
+//   - a retained State is never written: ViewSource allocates it, and no
+//     code changes a ControlledViewSource's State in place (c45's cut store
+//     relies on the same, a stored cut is never rewritten), while
+//     SuspendRestart still compares every stored cut with the in-memory one
+//     byte for byte.
+//
+// It reports false when key does not have the shape digest(source.Through)
+// plus one SHA-256 hex, so a caller then hashes the real bytes.
+func heldStateHash(key string, source fsservice.ControlledViewSource) (string, bool) {
+	through := digest(source.Through)
+	if through == "" || len(key) != len(through)+2*sha256.Size || key[:len(through)] != through {
+		return "", false
+	}
+	return key[len(through):], true
+}
+
+// heldTarget is target for the cut retained under key: its state hash comes
+// from key (heldStateHash), or from the real bytes when key does not fit.
+func (c *Controller) heldTarget(scope guestbridge.Context, key string, source fsservice.ControlledViewSource) guestbridge.ViewTarget {
+	if stateHash, ok := heldStateHash(key, source); ok {
+		return c.targetHashed(scope, source, stateHash)
+	}
+	return c.target(scope, source)
+}
+
+// keyOf is sourceKey on a request path: it hashes source's real State bytes
+// once (stateHash).
+func (c *Controller) keyOf(source fsservice.ControlledViewSource) string {
+	return keyWith(source, c.stateHash(source))
 }
 
 // pinnedTargets is compact()'s pin rule: the target of every lease in the
@@ -78,7 +124,7 @@ func (c *Controller) dropUnpinnedSources(keep string) int {
 		}
 		pinned := false
 		for _, enrollment := range c.config.Authorization.Enrollment.Domains {
-			if targets[digest(c.target(enrollment.Scope, source))] {
+			if targets[digest(c.heldTarget(enrollment.Scope, key, source))] {
 				pinned = true
 				break
 			}
@@ -115,12 +161,12 @@ func (c *Controller) admitCut(ctx context.Context, read, drain bool) (fsservice.
 	if err != nil {
 		return source, err
 	}
-	key := sourceKey(source)
+	key := c.keyOf(source)
 	pruned := c.pruneSources(key)
 	if !read && !c.sourceCapacity(ctx, c.cutCharge(key, drain)) {
 		return source, c.refuseAfterPrune(pruned, c.capacityRefusal(drain))
 	}
-	if err = c.remember(source); err != nil {
+	if err = c.rememberKeyed(key, source); err != nil {
 		return source, c.refuseAfterPrune(pruned, err)
 	}
 	return source, c.save()

@@ -393,7 +393,7 @@ func (c *Controller) acquire(ctx context.Context, scope guestbridge.Context, r r
 	if stale && !c.advanceGrantable(scope, r, t, source, target) {
 		return c.expectedMismatch(ctx, scope, r, t, source)
 	}
-	if err = c.remember(source); err != nil {
+	if err = c.rememberKeyed(keyWith(source, target.Cut.StateHash), source); err != nil {
 		return c.blocked(scope, t, BlockedCapacity, BoundSources)
 	}
 	reply, err := c.grantLease(scope, r, t, target)

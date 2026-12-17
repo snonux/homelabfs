@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/guestbridge"
 )
 
@@ -168,7 +169,10 @@ func fitTimings(all []RecallTiming, budget int) RecallTimings {
 // Timings returns the timings section (task c45) in at most
 // min(budget, RecallTimingBytes) encoded bytes. Like History it copies
 // under the controller mutex, measures outside it and is answered by a
-// closed or poisoned controller too.
+// closed or poisoned controller too. A budget too small for even the empty
+// section (about 42 bytes) is refused with fsapi.NoSpace, so the caller
+// leaves the section out instead of exceeding its bound (task g45: before,
+// such a budget got the empty section, larger than the budget).
 func (c *Controller) Timings(ctx context.Context, budget int) (RecallTimings, error) {
 	if err := ctx.Err(); err != nil {
 		return RecallTimings{}, err
@@ -176,7 +180,12 @@ func (c *Controller) Timings(ctx context.Context, budget int) (RecallTimings, er
 	c.mu.Lock()
 	all := c.history.copyTimings()
 	c.mu.Unlock()
-	return fitTimings(all, min(budget, RecallTimingBytes)), nil
+	budget = min(budget, RecallTimingBytes)
+	out := fitTimings(all, budget)
+	if raw, err := json.Marshal(out); err != nil || len(raw) > budget {
+		return RecallTimings{}, fsapi.NoSpace
+	}
+	return out, nil
 }
 
 // recordAck records the ACK raw of scope accepted at now after a validation

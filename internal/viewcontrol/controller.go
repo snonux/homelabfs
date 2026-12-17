@@ -194,6 +194,9 @@ type Controller struct {
 	// lastSave is the timing of the last committed save (diagnostics only,
 	// task c45, recall_history.go); guarded by mu.
 	lastSave saveTiming
+	// stateHashes counts the full State hashes the request paths computed
+	// (stateHash, task g45): diagnostics read by tests, never by a decision.
+	stateHashes atomic.Uint64
 }
 
 type ledger struct {
@@ -562,8 +565,8 @@ func (c *Controller) CheckTarget(ctx context.Context, scope guestbridge.Context,
 		return fsapi.Permission
 	}
 	var source *fsservice.ControlledViewSource
-	for _, stored := range c.state.Sources {
-		if equal(target, c.target(scope, stored)) {
+	for key, stored := range c.state.Sources {
+		if equal(target, c.heldTarget(scope, key, stored)) {
 			copySource := stored
 			source = &copySource
 			break
@@ -646,8 +649,24 @@ func (c *Controller) capture(ctx context.Context) (fsservice.ControlledViewSourc
 	return source, err
 }
 
+// target is source's view target for scope; it hashes source's real State
+// bytes (stateHash).
 func (c *Controller) target(scope guestbridge.Context, source fsservice.ControlledViewSource) guestbridge.ViewTarget {
-	return guestbridge.ViewTarget{Kind: "CONTROLLED_LOCAL", Cut: &guestbridge.LocalViewCut{EnrollmentHash: c.enrollmentHash, ProfileHash: c.profileHash, ContextHash: digest(scope), JournalIncarnation: source.Journal.Incarnation.String(), JournalEpoch: source.Through.Position.Epoch, JournalPosition: source.Through.Position.Sequence, JournalHash: hex.EncodeToString(source.Through.SHA256[:]), StateHash: hash(source.State), VisibilityGeneration: source.Visibility.String()}}
+	return c.targetHashed(scope, source, c.stateHash(source))
+}
+
+// targetHashed is target with source's state hash supplied. stateHash must
+// be hash(source.State) of these very bytes: computed from them in the same
+// call (stateHash), or the key under which they are retained (heldTarget).
+func (c *Controller) targetHashed(scope guestbridge.Context, source fsservice.ControlledViewSource, stateHash string) guestbridge.ViewTarget {
+	return guestbridge.ViewTarget{Kind: "CONTROLLED_LOCAL", Cut: &guestbridge.LocalViewCut{EnrollmentHash: c.enrollmentHash, ProfileHash: c.profileHash, ContextHash: digest(scope), JournalIncarnation: source.Journal.Incarnation.String(), JournalEpoch: source.Through.Position.Epoch, JournalPosition: source.Through.Position.Sequence, JournalHash: hex.EncodeToString(source.Through.SHA256[:]), StateHash: stateHash, VisibilityGeneration: source.Visibility.String()}}
+}
+
+// stateHash hashes source's real State bytes, counting the hash
+// (stateHashes).
+func (c *Controller) stateHash(source fsservice.ControlledViewSource) string {
+	c.stateHashes.Add(1)
+	return hash(source.State)
 }
 
 // remember retains a captured cut (deduplicated by sourceKey) within the
@@ -656,22 +675,34 @@ func (c *Controller) target(scope guestbridge.Context, source fsservice.Controll
 // (observe, task e84), so the expected-target mismatch scope compares peer
 // lease cuts with the current cut without recomputing their digests.
 func (c *Controller) remember(source fsservice.ControlledViewSource) error {
-	key := sourceKey(source)
+	return c.rememberKeyed(c.keyOf(source), source)
+}
+
+// rememberKeyed is remember with source's key supplied. key must be
+// computed from source's own bytes in the same call (keyOf, or keyWith of a
+// stateHash of source), never taken from elsewhere: it becomes the
+// retained cut's key, which heldTarget trusts as hash(State).
+func (c *Controller) rememberKeyed(key string, source fsservice.ControlledViewSource) error {
 	if _, ok := c.state.Sources[key]; ok {
 		return nil
 	}
-	if !c.sourceFits(source) {
+	if !c.keyFits(key) {
 		return fsapi.NoSpace
 	}
 	c.state.Sources[key] = source
-	c.observe(source)
+	c.observeHeld(key, source)
 	return nil
 }
 
 // sourceFits reports, without side effects, whether remember can retain
 // source: it is retained already or the Sources bound has room.
 func (c *Controller) sourceFits(source fsservice.ControlledViewSource) bool {
-	_, ok := c.state.Sources[sourceKey(source)]
+	return c.keyFits(c.keyOf(source))
+}
+
+// keyFits is sourceFits for the cut whose key is key.
+func (c *Controller) keyFits(key string) bool {
+	_, ok := c.state.Sources[key]
 	return ok || len(c.state.Sources) < c.config.Authorization.Enrollment.Bounds.Sources
 }
 
