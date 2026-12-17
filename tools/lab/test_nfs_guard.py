@@ -233,6 +233,24 @@ kill -0 "$(cat "$D/wd")" 2>/dev/null && echo WD-ALIVE || echo WD-GONE
 ''', GUARD=str(GUARD))
         self.assertIn('WD-GONE', p.stdout, p.stdout + p.stderr)
 
+    def test_unreaped_server_counts_as_gone(self):
+        # Review 665 note: an exited server whose parent cannot reap it
+        # (a zombie) must not get SIGQUIT and SIGKILL after SIGTERM ended it.
+        py = ('import subprocess, sys, time\n'
+              f'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--dir", "{self.dir}/volume"])\n'
+              f'open("{self.dir}/server.pid", "w").write(str(p.pid))\n'
+              'time.sleep(6)\n'
+              'p.kill(); p.wait()\n')
+        Path(self.dir, 'parent.py').write_text(py)
+        p = self.drive('''
+nfs_guard_watchdog_start "$D" "--dir $D/" 120
+python3 "$D/parent.py"
+nfs_guard_watchdog_stop
+''')
+        self.assertIn('SIGTERM to server PID', p.stdout, p.stdout + p.stderr)
+        self.assertNotIn('SIGQUIT', p.stdout)
+        self.assertNotIn('SIGKILL', p.stdout)
+
     @unittest.skipUnless(shutil.which('go'), 'needs go')
     def test_real_server_that_stops_answering(self):
         """hfs-nfs1-dev is stopped (SIGSTOP) while a client waits on its
@@ -285,6 +303,212 @@ wait $pid; echo "server-status=$?"
 ''')
         self.assertIn('server-status=2', p.stdout, p.stdout + p.stderr)
         self.assertIn('goroutine', Path(self.dir, 'err').read_text())
+
+
+class EnvironmentHandOver(unittest.TestCase):
+    """Review 665 B1: no environment value may reach sudo's argv (ps,
+    /proc/PID/cmdline, sudo's log). A fake sudo records its argv; a fake id
+    makes the guard take the non-root branch for any test user."""
+
+    SECRET = 'x-secret-value-7731'
+
+    FAKE_SUDO = '''#!/bin/bash
+[ "$*" = "-n true" ] && exit 0
+printf '%s\\n' "$@" >"$HFS_TEST_DIR/argv"
+tr '\\0' '\\n' </proc/$$/cmdline >"$HFS_TEST_DIR/cmdline"
+for a; do
+	if [ -f "$a" ] && [ "${a##*/}" = env ]; then stat -c %a "$a" >"$HFS_TEST_DIR/file-mode"; tr '\\0' '\\n' <"$a" >"$HFS_TEST_DIR/file"; fi
+done
+exit 0
+'''
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix='hfs-guard-env-', dir='/var/tmp')
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        fake = os.path.join(self.dir, 'fakebin')
+        os.mkdir(fake)
+        Path(fake, 'id').write_text('#!/bin/sh\ncase "$1" in -u|-g) echo 4242 ;; *) exec /usr/bin/id "$@" ;; esac\n')
+        Path(fake, 'sudo').write_text(self.FAKE_SUDO)
+        for n in ('id', 'sudo'):
+            os.chmod(os.path.join(fake, n), 0o755)
+        self.probe = Path(self.dir, 'probe.sh')
+        self.probe.write_text(f'source "{GUARD}"\nnfs_guard_enter "$0" "$@"\necho NOT-REACHED\n')
+        # HFS_TEST_DIR is read by the fake sudo before the guard hands over.
+        self.env = dict(os.environ, PATH=fake + ':' + os.environ['PATH'], SECRET=self.SECRET,
+                        HFS_KEEP='keep-value-55', GOPROXY='https://user:token-99@proxy.example',
+                        HFS_NFS_GUARD_PID='1', HFS_TEST_DIR=self.dir)
+
+    def run_probe(self):
+        p = subprocess.run(['bash', str(self.probe)], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertNotIn('NOT-REACHED', p.stdout, p.stdout + p.stderr)
+        self.assertTrue(Path(self.dir, 'argv').exists(), p.stdout + p.stderr)
+        # The fake sudo never runs the loader, which would delete the file.
+        for line in Path(self.dir, 'argv').read_text().splitlines():
+            if line.endswith('/env') and os.path.isfile(line):
+                shutil.rmtree(os.path.dirname(line))
+        return p
+
+    def test_no_environment_value_in_sudo_argv(self):
+        self.run_probe()
+        argv = Path(self.dir, 'argv').read_text() + Path(self.dir, 'cmdline').read_text()
+        for value in (self.SECRET, 'keep-value-55', 'token-99', self.env['PATH']):
+            self.assertNotIn(value, argv, f'{value!r} is on sudo argv')
+        for line in argv.splitlines():
+            self.assertNotRegex(line, r'^[A-Za-z_][A-Za-z0-9_]*=', f'an assignment on sudo argv: {line!r}')
+        self.assertIn('--init-groups', argv)
+        self.assertIn('setpriv', argv)
+
+    def test_handover_file_is_private_and_allowlisted(self):
+        self.run_probe()
+        self.assertTrue(Path(self.dir, 'file').exists(), 'no hand-over file on sudo argv')
+        self.assertEqual(Path(self.dir, 'file-mode').read_text().strip(), '600')
+        handed = Path(self.dir, 'file').read_text()
+        self.assertIn('HFS_KEEP=keep-value-55', handed)
+        self.assertRegex(handed, r'(?m)^PATH=')
+        self.assertNotIn(self.SECRET, handed)
+        self.assertNotIn('token-99', handed)
+        self.assertNotIn('HFS_NFS_GUARD_PID', handed)
+
+
+@unittest.skipUnless(os.geteuid() == 0 and shutil.which('unshare'), 'needs root and unshare')
+class EnvironmentInside(unittest.TestCase):
+    def setUp(self):
+        self.var = tempfile.mkdtemp(prefix='hfs-guard-', dir='/var/tmp')
+        self.addCleanup(shutil.rmtree, self.var, True)
+        self.probe = Path(self.var, 'probe.sh')
+        self.probe.write_text(f'source "{GUARD}"\nnfs_guard_enter "$0" "$@"\n'
+                              'echo "ns=$(readlink /proc/self/ns/mnt)"\nenv\n')
+
+    def run_probe(self, **extra):
+        env = dict(os.environ, HFS_NFS_RUN_BASE=self.var, SECRET='x-secret-value-7731', HFS_KEEP='k1', **extra)
+        p = subprocess.run(['bash', str(self.probe)], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stdout
+
+    def test_only_allowlisted_variables_cross(self):
+        out = self.run_probe()
+        self.assertNotIn('x-secret-value-7731', out)
+        self.assertIn('HFS_KEEP=k1\n', out)
+        self.assertRegex(out, r'(?m)^PATH=')
+        self.assertEqual(os.listdir(self.var), ['probe.sh'])
+
+    def test_stale_guard_variables_do_not_skip_the_namespace(self):
+        # Review 665 note: a preset HFS_NFS_GUARD_HOST_NS must fail closed.
+        out = self.run_probe(HFS_NFS_GUARD_HOST_NS='bogus', HFS_NFS_GUARD_PID='1')
+        ns = re.search(r'ns=(\S+)', out).group(1)
+        self.assertNotEqual(ns, os.readlink('/proc/self/ns/mnt'))
+
+
+@unittest.skipUnless(os.geteuid() == 0 and os.environ.get('HFS_TEST_SUDO_USER') and shutil.which('sudo'),
+                     'needs root and HFS_TEST_SUDO_USER: a user with passwordless sudo')
+class RealSudoPath(unittest.TestCase):
+    """The non-root path for real: uid dropped back, no capabilities, new
+    mount namespace, no secret inside and none in ps while it runs."""
+
+    def test_probe_as_sudo_user(self):
+        user = os.environ['HFS_TEST_SUDO_USER']
+        var = tempfile.mkdtemp(prefix='hfs-guard-', dir='/var/tmp')
+        self.addCleanup(shutil.rmtree, var, True)
+        os.chmod(var, 0o755)
+        guard = Path(var, 'nfs-guard.sh')
+        shutil.copy(GUARD, guard)
+        probe = Path(var, 'probe.sh')
+        probe.write_text(f'source "{guard}"\nnfs_guard_enter "$0" "$@"\n'
+                         'echo "uid=$(id -u) gid=$(id -g)"\ngrep -E "^Cap(Eff|Prm):" /proc/self/status\n'
+                         'echo "ns=$(readlink /proc/self/ns/mnt)"\n'
+                         'ps -eo args\nenv\n')
+        ids = subprocess.run(['id', '-u', user], capture_output=True, text=True).stdout.strip()
+        gid = subprocess.run(['id', '-g', user], capture_output=True, text=True).stdout.strip()
+        # The secret comes from a file, so no command line of the test shows it.
+        Path(var, 'secret').write_text('x-secret-value-7731')
+        os.chmod(Path(var, 'secret'), 0o644)
+        cmd = f'cd /; export SECRET=$(cat {var}/secret) HFS_KEEP=k1; bash {probe}'
+        p = subprocess.run(['su', user, '-c', cmd], capture_output=True, text=True, timeout=60)
+        out = p.stdout
+        self.assertEqual(p.returncode, 0, out + p.stderr)
+        self.assertIn(f'uid={ids} gid={gid}', out)
+        self.assertIn('CapEff:\t0000000000000000', out)
+        self.assertIn('CapPrm:\t0000000000000000', out)
+        self.assertNotEqual(re.search(r'ns=(\S+)', out).group(1), os.readlink('/proc/self/ns/mnt'))
+        self.assertNotIn('x-secret-value-7731', out)  # neither in env nor in ps
+        sudo_lines = [l for l in out.splitlines() if l.startswith('sudo ')]
+        self.assertTrue(sudo_lines, 'ps did not show the sudo parent')
+        self.assertIn('HFS_KEEP=k1', out)
+
+
+SAMPLE = """device rootfs mounted on / with fstype rootfs
+device 127.0.0.1:/ mounted on {mnt} with fstype nfs statvers=1.1
+\topts:\trw,vers=3
+per-op statistics
+\t        NULL: 0 0 0 0 0 0 0 0 0
+\t       WRITE: {ops} {ops} {timeouts} {sent} {recv} 0 0 0 0
+\t        READ: 2 2 0 200 {recv2} 0 0 0 0
+device 127.0.0.1:/ mounted on /elsewhere/mnt with fstype nfs statvers=1.1
+per-op statistics
+\t       WRITE: 9 9 0 {sent} {other} 0 0 0 0
+"""
+
+
+class ReplyBytes(unittest.TestCase):
+    """Review 665 B2: progress is bytes RECEIVED ($6 of the per-op line
+    `OP: ops ntrans timeouts bytes_sent bytes_recv ...`). A soft-mount RPC
+    that timed out without a reply grows bytes_sent only: no progress."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix='hfs-guard-rx-', dir='/var/tmp')
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.stats = os.path.join(self.dir, 'mountstats')
+
+    def write(self, **kw):
+        v = dict(mnt=self.dir + '/mnt', ops=1, timeouts=0, sent=100, recv=50, recv2=300, other=0)
+        v.update(kw)
+        Path(self.stats).write_text(SAMPLE.format(**v))
+
+    def rx(self):
+        p = bash(f'_nfs_guard_rx "{self.dir}" "{self.stats}"')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
+
+    def test_counts_received_bytes_of_this_runs_mounts_only(self):
+        self.write(recv=50, recv2=300, other=7777)
+        self.assertEqual(self.rx(), '350')
+
+    def test_sent_bytes_of_timed_out_rpcs_are_no_progress(self):
+        self.write(ops=1, timeouts=0, sent=100)
+        before = self.rx()
+        self.write(ops=5, timeouts=4, sent=900000)
+        self.assertEqual(self.rx(), before)
+
+    def test_received_bytes_are_progress(self):
+        self.write(recv=50)
+        before = self.rx()
+        self.write(recv=51)
+        self.assertNotEqual(self.rx(), before)
+
+    def watch(self, grow):
+        """Run the watchdog (limit 3 s) for 5 s while GROW edits the sample."""
+        e = dict(os.environ, HFS_NFS_WATCHDOG='3', HFS_NFS_WATCHDOG_GRACE='1')
+        return bash(f'''
+D={self.dir}
+F={self.stats}
+NFS_GUARD_MOUNTSTATS=$F
+nfs_guard_watchdog_start "$D" "--dir $D/" 120
+for i in $(seq 1 25); do
+	{grow}
+	sleep 0.2
+done
+nfs_guard_watchdog_stop
+''', env=e)
+
+    def test_watchdog_fires_while_only_bytes_sent_grow(self):
+        self.write()
+        p = self.watch('sed -i "s/WRITE: [0-9]* [0-9]* [0-9]* [0-9]* 50 /WRITE: $i $i $i $((100 * i)) 50 /" "$F"')
+        self.assertIn('WATCHDOG no progress', p.stdout, p.stdout + p.stderr)
+
+    def test_watchdog_quiet_while_replies_arrive(self):
+        self.write()
+        p = self.watch('sed -i "s/READ: 2 2 0 200 [0-9]*/READ: 2 2 0 200 $((300 + i))/" "$F"')
+        self.assertNotIn('WATCHDOG', p.stdout, p.stdout + p.stderr)
 
 
 class Syntax(unittest.TestCase):
