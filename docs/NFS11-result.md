@@ -1,5 +1,13 @@
 # NFS11 result: volume budget for NFS-served volumes (task e55)
 
+> **What:** the result of NFS11 (task e55): the reviewed volume budget for
+> NFS-served volumes (`internal/nfsbudget`, default 64 MiB, at most 128 MiB),
+> its tests, and findings NFS11-F1 (no reopen after about 500 writes),
+> NFS11-F2 (soft-mount timeout) and NFS11-F3 (REMOVE returns no budget).
+> **When:** before changing a volume budget or the journal, replay or progress
+> limits, before G5 or G9, or before running `tools/lab/nfs11-budget.sh`.
+> **Sections:** what was built, evidence, findings, for the orchestrator.
+
 Status: 2026-12-17, cloud container (`uname -n`: `vm`). Code and Go tests
 only. No lab, no host, no kernel NFS client (the container cannot mount NFS).
 The kernel-client check is a script for a local Linux machine
