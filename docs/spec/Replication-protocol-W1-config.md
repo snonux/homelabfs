@@ -171,6 +171,16 @@ without gating it refuses; building one on a gated node adds no goroutine
 or file and changes neither the authority nor the gate); the W1 default
 tests pass unchanged and `internal/daemoncli` and `cmd/` are not touched.
 
+Race run (commit `7c9fd7c`, cloud container `vm`): `GOMEMLIMIT=3GiB
+GOMAXPROCS=4 go test -race -count=1 -p 2` over `internal/normalnode`,
+`internal/recovery/transition` and their importers (`cmd/{homelabfs,
+hfs-controlled-runtime,hfs-runtime-prep}` (no tests), `checkpoint/closure`,
+`controlledruntime`, `daemoncli`, `emergency/{admit,exit}`,
+`recovery/{placement,promotion}`, `replication/sequencer`, `runtimeprep`),
+2026-12-17 22:41:56-22:55:12Z: **all pass**. Without `-race`, separately:
+`replication/simtest` (219 s) and `retained9plab` pass; the full suite
+23:05:09-23:13:40Z passes; the two changed packages pass as uid 65534.
+
 Not done: a daemon path that runs a controller and builds the participant;
 durable answers; V1 for members outside A and B; the replaced A's
 sequencer and verifier from the node's role state.
