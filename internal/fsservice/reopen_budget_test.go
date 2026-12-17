@@ -96,12 +96,37 @@ func budgetCases() []budgetCase {
 		}
 		return write(f, m, i, int64(len(m.Files["f0000"])), bytes.Repeat([]byte{byte(i + 1)}, 4096))
 	}
+	// pinned creates file i and keeps its handle open, so this serving
+	// generation's active pins grow; first it opens and releases a churn
+	// file four times, so released pins pass the limit many times over.
+	pinned := func(f *fixture, m *reopenModel, i int) fsapi.Errno {
+		if i == 0 {
+			if c := small(f, m, 9999); c != fsapi.OK {
+				return c
+			}
+		}
+		for range 4 {
+			h, code := openFile(f, "f9999")
+			if code != fsapi.OK {
+				return code
+			}
+			if c := f.try(fsapi.Command{Operation: fsapi.Release, Handle: h}).Code; c != fsapi.OK {
+				return c
+			}
+		}
+		name := fmt.Sprintf("f%04d", i)
+		r := f.try(fsapi.Command{Operation: fsapi.Create, Parent: f.c.Storage.Root, Name: name, Mode: 0o666, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
+		if r.Code == fsapi.OK {
+			m.Files[name] = []byte{}
+		}
+		return r.Code
+	}
 	return []budgetCase{
 		{name: "logical-bytes", configure: func(c *Config) { c.Limits.LogicalBytes = 64 << 10 }, grow: extend},
 		{name: "journal-frames", configure: func(c *Config) { c.Apply.MaxFrames = 200 }, grow: small, journal: true, known: "S4a A5: journal reserves"},
 		{name: "journal-bytes", configure: func(c *Config) { c.Apply.MaxBytes = 96 << 10 }, grow: overwrite, journal: true, known: "S4a A5: journal reserves"},
 		{name: "journal-segments", configure: func(c *Config) { c.Segment.MaximumBytes = 8 << 10; c.Segment.Recovery.Limits.Segments = 8 }, grow: overwrite, journal: true, known: "S4a A5: journal reserves"},
-		{name: "pins", configure: func(c *Config) { c.Storage.Limits.Pins = 24 }, grow: small, known: "S4a: pins counted at admission only, not in Apply or replay"},
+		{name: "pins", configure: func(c *Config) { c.Storage.Limits.Pins = 12 }, grow: pinned},
 	}
 }
 
@@ -163,8 +188,9 @@ func fill(t *testing.T, f *fixture, c budgetCase) (reopenModel, fsapi.Errno) {
 // check reads every name and byte of the model back.
 func (m reopenModel) check(f *fixture) error {
 	var got []string
+	var revision uint64
 	for after := ""; ; {
-		page := f.try(fsapi.Command{Operation: fsapi.Readdir, Object: f.c.Storage.Root, Limit: 64, After: after})
+		page := f.try(fsapi.Command{Operation: fsapi.Readdir, Object: f.c.Storage.Root, Limit: 64, After: after, DirectoryRevision: revision, Generation: f.c.Workspace.ID})
 		if page.Code != fsapi.OK {
 			return fmt.Errorf("readdir: %v", page.Code)
 		}
@@ -175,6 +201,7 @@ func (m reopenModel) check(f *fixture) error {
 			break
 		}
 		after = page.Entries[len(page.Entries)-1].Name
+		revision = page.DirectoryRevision
 	}
 	var want []string
 	for name := range m.Files {

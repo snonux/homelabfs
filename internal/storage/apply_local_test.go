@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"runtime"
@@ -36,18 +37,28 @@ func catalogOf(s *Store) catalogState {
 	return catalogState{c.objects, c.entries, c.pins, c.retired}
 }
 
-// referenceApply is the full algorithm Apply ran before S4: copy the whole
-// catalog, install, check the primitive against the pre-image and check the
-// whole catalog. It is the oracle; it never changes s.
+// referenceApply is the full algorithm: install the operation and check the
+// primitive as Apply does, then merge the overlay into a copy of the whole
+// catalog and run the full check of every key (validateCatalog). It is the
+// oracle for the local check of the touched keys; it never changes s.
 func referenceApply(s *Store, op Operation) (catalogState, error) {
 	op = cloneOperation(op)
+	v := &view{base: s, ov: &overlay{objects: map[fsapi.ObjectID]Object{}, gone: map[fsapi.ObjectID]bool{},
+		entries: map[entryKey]Entry{}, pins: map[fsapi.UUID]Pin{}, retired: map[fsapi.ObjectID]Descriptor{}}}
+	if err := v.install(op); err != nil {
+		return catalogState{}, err
+	}
+	if err := v.validatePrimitive(op); err != nil {
+		return catalogState{}, err
+	}
 	next := s.copyCatalog()
-	if err := next.installCatalog(op); err != nil {
-		return catalogState{}, err
+	for id := range v.ov.gone {
+		delete(next.objects, id)
 	}
-	if err := next.validatePrimitive(s, op); err != nil {
-		return catalogState{}, err
-	}
+	maps.Copy(next.objects, v.ov.objects)
+	maps.Copy(next.entries, v.ov.entries)
+	maps.Copy(next.pins, v.ov.pins)
+	maps.Copy(next.retired, v.ov.retired)
 	if err := next.validateCatalog(); err != nil {
 		return catalogState{}, err
 	}
@@ -169,6 +180,38 @@ func invalidVariants(f *fixture, op Operation) map[string]Operation {
 				o.Objects[i].After.LedgerRevision = old.LedgerRevision
 				o.Objects[i].After.References = slices.Clone(old.References)
 				o.Objects[i].After.Attr.Nlink = old.Attr.Nlink + 1
+				return true
+			}
+		}
+		return false
+	})
+	// A payload edit that also drops one of the file's references: only the
+	// name it leaves behind (still pointing at the file) can refuse it.
+	add("ledger/reference-dropped", func(o *Operation) bool {
+		if o.Kind != Write && o.Kind != Truncate {
+			return false
+		}
+		c := &o.Objects[0]
+		if len(c.After.References) == 0 {
+			return false
+		}
+		c.After.LedgerRevision++
+		c.After.References = slices.Clone(c.After.References[1:])
+		c.After.Attr.Nlink--
+		return true
+	})
+	// A payload edit that also claims a name that does not point at it.
+	add("ledger/reference-claimed", func(o *Operation) bool {
+		if o.Kind != Write && o.Kind != Truncate {
+			return false
+		}
+		c := &o.Objects[0]
+		for k, e := range f.store.entries {
+			if e.Target != nil && *e.Target != c.After.Attr.Object && k.parent == f.config.Root {
+				c.After.LedgerRevision++
+				c.After.References = append(slices.Clone(c.After.References), Reference{k.parent, k.name, e.Revision})
+				slices.SortFunc(c.After.References, compareRef)
+				c.After.Attr.Nlink++
 				return true
 			}
 		}
@@ -464,7 +507,8 @@ func TestApplyLocalMatchesFull(t *testing.T) {
 	}
 	for _, name := range []string{"objects/duplicate-edit", "objects/stale-before", "objects/references-without-ledger", "objects/nlink-without-ledger",
 		"objects/create-retired", "objects/stray-on-pin-or-reclaim", "entries/parent-not-edited", "pins/reused-identity", "pins/missing-object",
-		"primitive/setattr-nlink", "primitive/setattr-parent", "primitive/wrong-kind", "reclaim/root", "busy/linked", "busy/pinned"} {
+		"primitive/setattr-nlink", "primitive/setattr-parent", "primitive/wrong-kind", "reclaim/root", "busy/linked", "busy/pinned",
+		"ledger/reference-dropped", "ledger/reference-claimed"} {
 		if !branches[name] {
 			t.Errorf("refusal branch %s was never exercised", name)
 		}
@@ -695,12 +739,11 @@ func applyWorkAt(t *testing.T, kind Kind, others int) (uint64, time.Duration) {
 }
 
 // applyKnownFailures marks operation kinds whose Apply work grows with the
-// catalog today, with the step that fixes them. The write row turns on with
-// local apply (A3); rmdir, rename and reclaim still scan every name or pin
-// after A3 and turn on with the index catalog (S4b: ent and pinobj range
+// catalog today, with the step that fixes them. The write row turned on with
+// local apply (S4a A3); rmdir, rename and reclaim may still scan every name
+// or pin and turn on with the index catalog (S4b: ent and pinobj range
 // reads).
 var applyKnownFailures = map[string]string{
-	"write":   "S4a A3: local apply",
 	"rmdir":   "S4b: emptiness from an ent range read",
 	"rename":  "S4b: emptiness from an ent range read",
 	"reclaim": "S4b: pins and names by pinobj and ent range reads",

@@ -10,7 +10,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"reflect"
 	"slices"
 	"sort"
 	"time"
@@ -77,26 +76,18 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 		}
 		return fmt.Errorf("%w: conflicting duplicate", fsapi.Stale)
 	}
-	for _, r := range s.receipts {
-		if r.ID == op.ID {
-			return fmt.Errorf("%w: operation identity reused", fsapi.Stale)
-		}
+	if _, used := s.index.opids[op.ID]; used {
+		return fmt.Errorf("%w: operation identity reused", fsapi.Stale)
 	}
 	if s.position.Sequence == math.MaxUint64 || op.Position.Sequence != s.position.Sequence+1 {
 		return fmt.Errorf("%w: noncontiguous operation", fsapi.Stale)
 	}
-	next := s.copyCatalog()
-	if err = next.installCatalog(op); err != nil {
+	// Local apply (S4a A3): the overlay is checked against the unchanged
+	// catalog; a refusal leaves no trace. No count limit here: counts are
+	// admission's (decision P3), so a replay never refuses on one.
+	ov, err := s.stage(op)
+	if err != nil {
 		return err
-	}
-	if err = next.validatePrimitive(s, op); err != nil {
-		return err
-	}
-	if err = next.validateCatalog(); err != nil {
-		return err
-	}
-	if len(s.receipts) >= s.config.Limits.Operations {
-		return fsapi.NoSpace
 	}
 	for _, change := range op.Objects {
 		if change.Before == 0 {
@@ -105,8 +96,10 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 			}
 		}
 	}
-	// Close serving before the first fallible physical mutation. A failed apply
-	// leaves original catalog and all evidence intact, requiring clean recovery.
+	// Close serving before the first fallible physical mutation. A failed
+	// apply leaves the catalog unmerged and all evidence intact, requiring
+	// clean recovery. The payload steps read the pre-image (old size, the
+	// reclaimed object), so the overlay is merged after them.
 	s.ready = false
 	for _, change := range op.Objects {
 		if change.Before == 0 {
@@ -125,12 +118,7 @@ func (s *Store) Apply(ctx context.Context, op Operation) error {
 			return err
 		}
 	}
-	s.advanceIndex(next, op, 1)
-	s.objects = next.objects
-	s.entries = next.entries
-	s.pins = next.pins
-	s.retired = next.retired
-	s.receipts[op.Position.Sequence] = Receipt{op.Position.Sequence, op.ID, digest}
+	s.merge(ov, Receipt{op.Position.Sequence, op.ID, digest})
 	s.position = op.Position
 	s.ready = true
 	s.lastApply.Store(time.Now().UnixNano())
@@ -262,6 +250,7 @@ func (s *Store) Read(ctx context.Context, id fsapi.ObjectID, p []byte, offset in
 	return int(amount), nil
 }
 
+// copyCatalog copies the four catalog maps (tests compare whole catalogs).
 func (s *Store) copyCatalog() *Store {
 	n := &Store{config: s.config, objects: make(map[fsapi.ObjectID]Object, len(s.objects)), entries: make(map[entryKey]Entry, len(s.entries)), pins: make(map[fsapi.UUID]Pin, len(s.pins)), retired: make(map[fsapi.ObjectID]Descriptor, len(s.retired))}
 	for k, v := range s.objects {
@@ -279,384 +268,191 @@ func (s *Store) copyCatalog() *Store {
 	return n
 }
 
-func (s *Store) installCatalog(op Operation) error {
-	seenObjects := map[fsapi.ObjectID]bool{}
-	for _, c := range op.Objects {
-		id := c.After.Attr.Object
-		old, exists := s.objects[id]
-		if seenObjects[id] || id.Home != s.config.Volume || !id.Valid() {
-			return fmt.Errorf("%w: duplicate/foreign object edit", fsapi.Invalid)
-		}
-		seenObjects[id] = true
-		if !exists {
-			if c.Before != 0 || c.After.Attr.Revision != 1 || c.After.Descriptor.Creation != op.ID {
-				return fsapi.Stale
-			}
-			if _, used := s.retired[id]; used {
-				return fsapi.Stale
-			}
-		} else {
-			if c.Before != old.Attr.Revision || c.Before == math.MaxUint64 || c.After.Attr.Revision != c.Before+1 || c.After.Descriptor != old.Descriptor {
-				return fsapi.Stale
-			}
-			if c.After.LedgerRevision != old.LedgerRevision {
-				if old.LedgerRevision == math.MaxUint64 || c.After.LedgerRevision != old.LedgerRevision+1 {
-					return fsapi.Stale
-				}
-			} else if !reflect.DeepEqual(c.After.References, old.References) || old.Attr.Kind != fsapi.Directory && c.After.Attr.Nlink != old.Attr.Nlink {
-				return fsapi.Stale
-			}
-			if !reflect.DeepEqual(c.After.Parent, old.Parent) && (c.After.Parent == nil || old.Parent == nil || old.Parent.Revision == math.MaxUint64 || c.After.Parent.Revision != old.Parent.Revision+1) {
-				return fsapi.Stale
-			}
-		}
-		s.objects[id] = cloneObject(c.After)
-	}
-	seenEntries := map[entryKey]bool{}
-	for _, c := range op.Entries {
-		k := entryKey{c.After.Parent, c.After.Name}
-		if seenEntries[k] || c.Before.Parent != k.parent || c.Before.Name != k.name || k.parent.Home != s.config.Volume || !validName(k.name) {
-			return fsapi.Invalid
-		}
-		seenEntries[k] = true
-		old, ok := s.entries[k]
-		if !ok {
-			old = Entry{Parent: k.parent, Name: k.name}
-		}
-		if !reflect.DeepEqual(old, c.Before) || old.Revision == math.MaxUint64 || c.After.Revision != old.Revision+1 {
-			return fsapi.Stale
-		}
-		parent, exists := s.objects[k.parent]
-		if !exists || parent.Attr.Kind != fsapi.Directory {
-			return fsapi.NotDirectory
-		}
-		if _, changed := seenObjects[k.parent]; !changed {
-			return fmt.Errorf("%w: entry edit lacks parent revision", fsapi.Invalid)
-		}
-		s.entries[k] = cloneEntry(c.After)
-	}
-	seenPins := map[fsapi.UUID]bool{}
-	for _, c := range op.Pins {
-		p := c.After
-		old, exists := s.pins[p.ID]
-		if seenPins[p.ID] || !p.ID.Valid() || !p.Object.Valid() || p.Object.Home != s.config.Volume || !p.Generation.Valid() || !p.Incarnation.Valid() {
-			return fsapi.Invalid
-		}
-		seenPins[p.ID] = true
-		if c.Before == nil {
-			if exists || !p.Active {
-				return fsapi.Stale
-			}
-		} else if !exists || old != *c.Before || !old.Active || p.Active || p.ID != old.ID || p.Object != old.Object || p.Generation != old.Generation || p.Incarnation != old.Incarnation {
-			return fsapi.Stale
-		}
-		if _, exists := s.objects[p.Object]; !exists {
-			return fsapi.NotFound
-		}
-		s.pins[p.ID] = p
-	}
-	if op.Kind == Reclaim {
-		o, exists := s.objects[op.Object]
-		if !exists || op.Object == s.config.Root {
-			return fsapi.NotFound
-		}
-		if o.Attr.Revision != op.ExpectedRevision || o.LedgerRevision != op.ExpectedLedgerRevision {
-			return fsapi.Stale
-		}
-		if o.Attr.Nlink != 0 || len(o.References) != 0 {
-			return fsapi.Busy
-		}
-		for _, p := range s.pins {
-			if p.Active && p.Object == op.Object {
-				return fsapi.Busy
-			}
-		}
-		for _, e := range s.entries {
-			if e.Target != nil && (e.Parent == op.Object || *e.Target == op.Object) {
-				return fsapi.Busy
-			}
-		}
-		s.retired[op.Object] = o.Descriptor
-		delete(s.objects, op.Object)
-	}
-	return nil
-}
-
-func (s *Store) validatePrimitive(before *Store, op Operation) error {
-	if op.Kind != Reclaim && (op.ExpectedRevision != 0 || op.ExpectedLedgerRevision != 0) {
-		return fsapi.Invalid
-	}
-	// Reject payload effects disguised as another operation.
-	if op.Kind != Write && op.Kind != Truncate && (len(op.Data) != 0 || op.Offset != 0 || op.Size != 0) {
-		return fsapi.Invalid
-	}
-	if op.Kind != HandlePin && op.Kind != HandleRelease && len(op.Pins) != 0 {
-		return fsapi.Invalid
-	}
-	creations := 0
-	for _, c := range op.Objects {
-		id := c.After.Attr.Object
-		old, exists := before.objects[id]
-		if !exists {
-			creations++
-			if op.Kind != Create && op.Kind != Mkdir && op.Kind != Symlink {
-				return fsapi.Invalid
-			}
-		}
-		if exists && c.After.Attr.Size != old.Attr.Size && (op.Kind != Write && op.Kind != Truncate || id != op.Object) {
-			return fsapi.Invalid
-		}
-		if exists && !bytes.Equal(c.After.Text, old.Text) {
-			return fsapi.Invalid
-		}
-	}
-	switch op.Kind {
-	case Create, Mkdir, Symlink:
-		kind := fsapi.Regular
-		if op.Kind == Mkdir {
-			kind = fsapi.Directory
-		}
-		if op.Kind == Symlink {
-			kind = fsapi.Symlink
-		}
-		o, ok := s.objects[op.Object]
-		if !ok || creations != 1 || o.Attr.Kind != kind || o.Attr.Revision != 1 || o.Attr.Nlink == 0 || kind == fsapi.Regular && o.Attr.Size != 0 || len(op.Entries) != 1 || op.Entries[0].Before.Target != nil || op.Entries[0].After.Target == nil || *op.Entries[0].After.Target != op.Object {
-			return fsapi.Invalid
-		}
-	case Write, Truncate:
-		old, ok := before.objects[op.Object]
-		o, exists := s.objects[op.Object]
-		if !ok || !exists || old.Attr.Kind != fsapi.Regular || len(op.Objects) != 1 || len(op.Entries) != 0 {
-			return fsapi.Invalid
-		}
-		if op.Kind == Write {
-			if len(op.Data) == 0 || int64(len(op.Data)) > s.config.Limits.FileBytes || fsapi.ValidateRange(op.Offset, int64(len(op.Data))) != nil || op.Size != 0 {
-				return fsapi.Invalid
-			}
-			expected := max(old.Attr.Size, op.Offset+int64(len(op.Data)))
-			if o.Attr.Size != expected {
-				return fsapi.Invalid
-			}
-		} else if op.Offset != 0 || len(op.Data) != 0 || op.Size < 0 || o.Attr.Size != op.Size {
-			return fsapi.Invalid
-		}
-	case Setattr:
-		if len(op.Objects) != 1 || len(op.Entries) != 0 {
-			return fsapi.Invalid
-		}
-		c := op.Objects[0]
-		old, ok := before.objects[c.After.Attr.Object]
-		if !ok || c.After.Attr.Object != op.Object || old.Attr.Nlink != c.After.Attr.Nlink || !reflect.DeepEqual(old.References, c.After.References) || !reflect.DeepEqual(old.Parent, c.After.Parent) {
-			return fsapi.Invalid
-		}
-	case Link:
-		o, ok := s.objects[op.Object]
-		if op.Object.Home == s.config.Volume && (!ok || o.Attr.Kind != fsapi.Regular) {
-			return fsapi.Invalid
-		}
-		if len(op.Entries) == 0 && len(op.Participants) > 1 && op.Object.Home == s.config.Volume && len(op.Objects) > 0 {
-			break
-		}
-		if len(op.Entries) != 1 || op.Entries[0].Before.Target != nil || op.Entries[0].After.Target == nil || *op.Entries[0].After.Target != op.Object {
-			return fsapi.Invalid
-		}
-	case Unlink, Rmdir:
-		if o, ok := before.objects[op.Object]; ok {
-			if (op.Kind == Rmdir) != (o.Attr.Kind == fsapi.Directory) {
-				return fsapi.Invalid
-			}
-			if op.Kind == Rmdir {
-				for _, e := range before.entries {
-					if e.Parent == op.Object && e.Target != nil {
-						return fsapi.NotEmpty
-					}
-				}
-			}
-		}
-		if len(op.Entries) == 0 && len(op.Participants) > 1 && op.Object.Home == s.config.Volume && len(op.Objects) > 0 {
-			break
-		}
-		if len(op.Entries) != 1 || op.Entries[0].Before.Target == nil || *op.Entries[0].Before.Target != op.Object || op.Entries[0].After.Target != nil {
-			return fsapi.Invalid
-		}
-	case Rename:
-		if len(op.Entries) == 0 {
-			if len(op.Objects) != 0 && len(op.Participants) < 2 {
-				return fsapi.Invalid
-			}
-			return nil
-		}
-		if len(op.Entries) > 2 || len(op.Entries) != 2 && len(op.Participants) < 2 {
-			return fsapi.Invalid
-		}
-		var removed, added int
-		for _, e := range op.Entries {
-			if e.Before.Target != nil && e.After.Target != nil && *e.Before.Target == op.Object && *e.After.Target == op.Object {
-				return fmt.Errorf("%w: same-object rename must be a no-op", fsapi.Invalid)
-			}
-			if e.Before.Target != nil && *e.Before.Target == op.Object && e.After.Target == nil {
-				removed++
-			}
-			if e.After.Target != nil && *e.After.Target == op.Object {
-				added++
-				if e.Before.Target != nil {
-					if old, ok := before.objects[*e.Before.Target]; ok {
-						if source, found := before.objects[op.Object]; found && (old.Attr.Kind == fsapi.Directory) != (source.Attr.Kind == fsapi.Directory) {
-							return fsapi.Invalid
-						}
-					}
-					if old, ok := before.objects[*e.Before.Target]; ok && old.Attr.Kind == fsapi.Directory {
-						for _, child := range before.entries {
-							if child.Parent == old.Attr.Object && child.Target != nil {
-								return fsapi.NotEmpty
-							}
-						}
-					}
-				}
-			}
-		}
-		if len(op.Participants) > 1 && len(op.Entries) == 1 && removed+added == 1 {
-			break
-		}
-		if removed != 1 || added != 1 {
-			return fsapi.Invalid
-		}
-	case HandlePin, HandleRelease:
-		if len(op.Objects) != 0 || len(op.Entries) != 0 || len(op.Pins) != 1 || op.Pins[0].After.Object != op.Object || op.Pins[0].After.Active != (op.Kind == HandlePin) {
-			return fsapi.Invalid
-		}
-	case Reclaim:
-		if len(op.Objects) != 0 || len(op.Entries) != 0 || len(op.Pins) != 0 {
-			return fsapi.Invalid
-		}
-	}
-	return nil
-}
-
+// validateCatalog is the full structural check of a catalog: every rule for
+// every key. It checks no count: counts are admission's (decision P3), so a
+// load, restore or encode never refuses on one. Structural decode bounds
+// stay with the decoders.
 func (s *Store) validateCatalog() error {
-	l := s.config.Limits
-	if len(s.objects)+len(s.retired) > l.Objects || len(s.entries) > l.Entries || len(s.pins) > l.Pins {
-		return fsapi.NoSpace
-	}
-	root, ok := s.objects[s.config.Root]
-	if !ok || root.Attr.Kind != fsapi.Directory || root.Parent == nil || root.Parent.Object != s.config.Root || root.Parent.EntryRevision != 0 || len(root.References) != 0 || root.Attr.Nlink < 2 {
-		return fsapi.Invalid
+	if err := checkRoot(s, s.config); err != nil {
+		return err
 	}
 	for id, o := range s.objects {
-		if err := validateObject(o, s.config.Volume); err != nil {
+		if err := checkObject(s, s.config, id, o); err != nil {
 			return err
-		}
-		if id != o.Attr.Object {
-			return fsapi.Invalid
-		}
-		if o.Attr.Kind != fsapi.Directory {
-			if o.Attr.Nlink != uint64(len(o.References)) {
-				return fmt.Errorf("%w: home link ledger", fsapi.Invalid)
-			}
-		} else if id != s.config.Root && len(o.References) > 1 {
-			return fsapi.Invalid
-		}
-		for _, r := range o.References {
-			if r.Parent.Home == s.config.Volume {
-				e, ok := s.entries[entryKey{r.Parent, r.Name}]
-				if !ok || e.Target == nil || *e.Target != id || e.Revision != r.Revision {
-					return fmt.Errorf("%w: ledger lacks exact entry", fsapi.Invalid)
-				}
-			}
-		}
-		if o.Attr.Kind == fsapi.Directory {
-			if id != s.config.Root {
-				if len(o.References) == 0 {
-					if o.Attr.Nlink != 0 {
-						return fsapi.Invalid
-					}
-				} else {
-					r := o.References[0]
-					if o.Parent.Object != r.Parent || o.Parent.EntryRevision != r.Revision {
-						return fsapi.Invalid
-					}
-				}
-			}
-			expected := uint64(2)
-			for _, e := range s.entries {
-				if e.Parent == id && e.Target != nil {
-					if o.Attr.Nlink == 0 {
-						return fmt.Errorf("%w: removed directory has live children", fsapi.Invalid)
-					}
-					if child, ok := s.objects[*e.Target]; ok && child.Attr.Kind == fsapi.Directory {
-						expected++
-					}
-				}
-			}
-			if o.Attr.Nlink != 0 && o.Attr.Nlink != expected && !s.hasForeign(id) {
-				return fmt.Errorf("%w: directory link accounting", fsapi.Invalid)
-			}
-			visited := map[fsapi.ObjectID]bool{}
-			cur := id
-			for cur != s.config.Root {
-				if visited[cur] {
-					return fmt.Errorf("%w: directory ancestry cycle", fsapi.Invalid)
-				}
-				visited[cur] = true
-				v, exists := s.objects[cur]
-				if !exists || v.Parent == nil {
-					break
-				}
-				cur = v.Parent.Object
-				if cur.Home != s.config.Volume {
-					break
-				}
-			}
 		}
 	}
 	for _, e := range s.entries {
-		if !validName(e.Name) || e.Revision == 0 {
-			return fsapi.Invalid
-		}
-		if err := s.directory(e.Parent); err != nil {
-			// Reclaimed directories retain their exact name tombstones. Their
-			// permanent descriptor proves parent identity/type without keeping
-			// an otherwise dead directory live. Live entries still need a live
-			// directory and cannot be legitimized by allocation evidence.
-			d, retired := s.retired[e.Parent]
-			if e.Target != nil || !retired || d.Kind != fsapi.Directory {
-				return err
-			}
-		}
-		if e.Target == nil {
-			continue
-		}
-		if !e.Target.Valid() {
-			return fsapi.Invalid
-		}
-		if e.Target.Home == s.config.Volume {
-			o, ok := s.objects[*e.Target]
-			if !ok {
-				return fsapi.Invalid
-			}
-			r := Reference{e.Parent, e.Name, e.Revision}
-			if !slices.Contains(o.References, r) {
-				return fmt.Errorf("%w: entry lacks home reference", fsapi.Invalid)
-			}
+		if err := checkEntry(s, s.config, e); err != nil {
+			return err
 		}
 	}
 	for id, d := range s.retired {
-		if !id.Valid() || id.Home != s.config.Volume || d.Object != id || !d.Creation.Valid() || d.Kind < fsapi.Regular || d.Kind > fsapi.Symlink {
-			return fsapi.Invalid
-		}
-		if _, ok := s.objects[id]; ok {
-			return fsapi.Invalid
+		if err := checkRetired(s, s.config.Volume, id, d); err != nil {
+			return err
 		}
 	}
 	for _, p := range s.pins {
-		if !p.ID.Valid() || !p.Object.Valid() || !p.Generation.Valid() || !p.Incarnation.Valid() {
-			return fsapi.Invalid
+		if err := checkPin(s, p); err != nil {
+			return err
 		}
-		if p.Active {
-			if _, ok := s.objects[p.Object]; !ok {
+	}
+	return nil
+}
+
+func checkRoot(r catalogReader, c Config) error {
+	root, ok := r.object(c.Root)
+	if !ok || root.Attr.Kind != fsapi.Directory || root.Parent == nil || root.Parent.Object != c.Root || root.Parent.EntryRevision != 0 || len(root.References) != 0 || root.Attr.Nlink < 2 {
+		return fsapi.Invalid
+	}
+	return nil
+}
+
+// checkObject runs the rules of one object: its own fields, its link
+// ledger against the names, and for a directory its link count, children
+// and ancestry.
+func checkObject(r catalogReader, c Config, id fsapi.ObjectID, o Object) error {
+	if err := validateObject(o, c.Volume); err != nil {
+		return err
+	}
+	if id != o.Attr.Object {
+		return fsapi.Invalid
+	}
+	if o.Attr.Kind != fsapi.Directory {
+		if o.Attr.Nlink != uint64(len(o.References)) {
+			return fmt.Errorf("%w: home link ledger", fsapi.Invalid)
+		}
+	} else if id != c.Root && len(o.References) > 1 {
+		return fsapi.Invalid
+	}
+	for _, ref := range o.References {
+		if ref.Parent.Home == c.Volume {
+			e, ok := r.entry(entryKey{ref.Parent, ref.Name})
+			if !ok || e.Target == nil || *e.Target != id || e.Revision != ref.Revision {
+				return fmt.Errorf("%w: ledger lacks exact entry", fsapi.Invalid)
+			}
+		}
+	}
+	if o.Attr.Kind != fsapi.Directory {
+		return nil
+	}
+	return checkDirectory(r, c, id, o)
+}
+
+func checkDirectory(r catalogReader, c Config, id fsapi.ObjectID, o Object) error {
+	if id != c.Root {
+		if len(o.References) == 0 {
+			if o.Attr.Nlink != 0 {
+				return fsapi.Invalid
+			}
+		} else {
+			ref := o.References[0]
+			if o.Parent.Object != ref.Parent || o.Parent.EntryRevision != ref.Revision {
 				return fsapi.Invalid
 			}
 		}
+	}
+	expected := uint64(2)
+	foreign := false
+	var err error
+	r.liveChildren(id, func(e Entry) bool {
+		if o.Attr.Nlink == 0 {
+			err = fmt.Errorf("%w: removed directory has live children", fsapi.Invalid)
+			return false
+		}
+		foreign = foreign || e.Target.Home != c.Volume
+		if child, ok := r.object(*e.Target); ok && child.Attr.Kind == fsapi.Directory {
+			expected++
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if o.Attr.Nlink != 0 && o.Attr.Nlink != expected && !foreign {
+		return fmt.Errorf("%w: directory link accounting", fsapi.Invalid)
+	}
+	visited := map[fsapi.ObjectID]bool{}
+	cur := id
+	for cur != c.Root {
+		if visited[cur] {
+			return fmt.Errorf("%w: directory ancestry cycle", fsapi.Invalid)
+		}
+		visited[cur] = true
+		v, exists := r.object(cur)
+		if !exists || v.Parent == nil {
+			break
+		}
+		cur = v.Parent.Object
+		if cur.Home != c.Volume {
+			break
+		}
+	}
+	return nil
+}
+
+// checkEntry runs the rules of one name: its own fields, its parent, and
+// the ledger of its home target.
+func checkEntry(r catalogReader, c Config, e Entry) error {
+	if !validName(e.Name) || e.Revision == 0 {
+		return fsapi.Invalid
+	}
+	if err := isDirectory(r, e.Parent); err != nil {
+		// Reclaimed directories retain their exact name tombstones. Their
+		// permanent descriptor proves parent identity/type without keeping
+		// an otherwise dead directory live. Live entries still need a live
+		// directory and cannot be legitimized by allocation evidence.
+		d, retired := r.retiredAs(e.Parent)
+		if e.Target != nil || !retired || d.Kind != fsapi.Directory {
+			return err
+		}
+	}
+	if e.Target == nil {
+		return nil
+	}
+	if !e.Target.Valid() {
+		return fsapi.Invalid
+	}
+	if e.Target.Home == c.Volume {
+		o, ok := r.object(*e.Target)
+		if !ok {
+			return fsapi.Invalid
+		}
+		if !slices.Contains(o.References, Reference{e.Parent, e.Name, e.Revision}) {
+			return fmt.Errorf("%w: entry lacks home reference", fsapi.Invalid)
+		}
+	}
+	return nil
+}
+
+func checkRetired(r catalogReader, volume fsapi.UUID, id fsapi.ObjectID, d Descriptor) error {
+	if !id.Valid() || id.Home != volume || d.Object != id || !d.Creation.Valid() || d.Kind < fsapi.Regular || d.Kind > fsapi.Symlink {
+		return fsapi.Invalid
+	}
+	if _, ok := r.object(id); ok {
+		return fsapi.Invalid
+	}
+	return nil
+}
+
+func checkPin(r catalogReader, p Pin) error {
+	if !p.ID.Valid() || !p.Object.Valid() || !p.Generation.Valid() || !p.Incarnation.Valid() {
+		return fsapi.Invalid
+	}
+	if p.Active {
+		if _, ok := r.object(p.Object); !ok {
+			return fsapi.Invalid
+		}
+	}
+	return nil
+}
+
+func isDirectory(r catalogReader, id fsapi.ObjectID) error {
+	o, ok := r.object(id)
+	if !ok {
+		return fsapi.NotFound
+	}
+	if o.Attr.Kind != fsapi.Directory {
+		return fsapi.NotDirectory
 	}
 	return nil
 }
@@ -762,22 +558,7 @@ func (s *Store) readable(ctx context.Context) error {
 	return nil
 }
 func (s *Store) directory(id fsapi.ObjectID) error {
-	o, ok := s.objects[id]
-	if !ok {
-		return fsapi.NotFound
-	}
-	if o.Attr.Kind != fsapi.Directory {
-		return fsapi.NotDirectory
-	}
-	return nil
-}
-func (s *Store) hasForeign(id fsapi.ObjectID) bool {
-	for _, e := range s.entries {
-		if e.Parent == id && e.Target != nil && e.Target.Home != s.config.Volume {
-			return true
-		}
-	}
-	return false
+	return isDirectory(s, id)
 }
 func cloneEntry(e Entry) Entry {
 	if e.Target != nil {

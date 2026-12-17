@@ -28,6 +28,11 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		if (c.Operation == fsapi.Create && len(s.handles) >= s.config.Limits.Handles) || s.lookupCount >= uint64(s.config.Limits.Lookups) {
 			return fsapi.Result{}, fsapi.NoSpace
 		}
+		// The new object's first reference needs a pin: refuse before the
+		// commit is journaled, not after.
+		if err := s.pinRoom(); err != nil {
+			return fsapi.Result{}, err
+		}
 		entry, err := p.entry(c.Parent, c.Name)
 		if err != nil {
 			return fsapi.Result{}, err
