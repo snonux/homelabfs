@@ -2,7 +2,7 @@
 
 **History, 9p PoC:** stock Rocky 9 lacks 9p support and the matching-source module build failed. A one-time boot of ELRepo kernel-lt enabled 9p; basic I/O and SQLite WAL passed with cache=mmap. The combined 9p/FUSE path also passes initial functional checks; see [FUSE and benchmark results](PoC-fuse-and-benchmarks.md). See [f3 / Rocky PoC findings](PoC-f3-rocky.md).
 
-HomelabFS is a distributed filesystem for the f3s homelab, primarily on FreeBSD. Its current purpose is to implement and validate local file access, replication and automatic failover using disposable lab and canary volumes. Production workload migration and NFS retirement belong to a separate future project. The default cluster has three nodes, each providing local ZFS storage and running workloads. Additional nodes can be admitted, including a fourth node. This is an initial design, not an implemented or proven protocol.
+HomelabFS is a distributed filesystem for the f3s homelab, primarily on FreeBSD. Its current purpose is to implement and validate local file access, replication and automatic failover using disposable lab and canary volumes. Production workload migration and NFS retirement belong to a separate future project. The default cluster has three nodes, each providing local ZFS storage and running workloads. Additional nodes can be admitted, including a fourth node. The distributed protocol is only partly implemented (off by default, never run on the lab) and is not proven.
 
 
 See [Motivation and goals](Motivation-and-goals.md) for the problem HomelabFS aims to solve.
@@ -15,7 +15,7 @@ See [Motivation and goals](Motivation-and-goals.md) for the problem HomelabFS ai
 - In normal mode, any admitted HomelabFS node may accept reads and writes for any volume regardless of ownership, subject to permissions, validated authority and readiness. All origins must participate in a consistent ordering and commit protocol; ownership does not grant exclusive write access.
 - The originating writer durably journals each successful mutation locally, and the preferred owner retains its complete ordered committed state in memory. The owner can serve committed state before its own disk persistence. Owner-originated writes require a distinct synchronous partner in memory; a node cannot count itself twice. Receipt alone does not permit uncommitted reads.
 - Periodically reconsolidate preferred ownership toward the FreeBSD host with the most original requests for a volume, using a measurement window, hysteresis and a minimum tenure/cooldown. Pod movement does not require immediate ownership movement; non-owners continue accepting reads and writes. Safe handoff and eligibility checks are mandatory. See [the reconsolidation policy](Cluster-and-ownership.md#periodic-ownership-reconsolidation).
-- The [all-origin normal contract](spec/Replication-protocol.md) now selects serial per-closure grants, origin-local durable COMMIT/result fragments, distinct-node memory acceptance, explicit selected/publication phases and complete source coverage. It is unimplemented and unproven pending `dz3` models, successor formats and runtime/platform gates. The 2026-10-30 review is complete; earlier owner-only proofs retain their limited scope. Every test/lab run still needs explicit approval.
+- The [all-origin normal contract](spec/Replication-protocol.md) now selects serial per-closure grants, origin-local durable COMMIT/result fragments, distinct-node memory acceptance, explicit selected/publication phases and complete source coverage. It is partly wired behind the off-by-default `all_origin` switch, has never run on the lab and is unproven beyond the bounded `dz3` models. The 2026-10-30 review is complete; earlier owner-only proofs retain their limited scope. Test and lab runs need no per-run approval since Paul's standing approval of 2026-12-13; the hard rules in [AGENTS.md](../AGENTS.md) still apply.
 - Support both FreeBSD and Linux FUSE from the start, using two platform adapters around shared filesystem and replication code.
 - For f3s, each Rocky bhyve guest mounts HomelabFS over NFS from its own FreeBSD host, with the stock kernel ([plan](NFS-guest-path.md), Paul 2026-12-17). It replaces virtio-9p and the custom kernel, which are frozen. No HomelabFS daemon runs in the guest.
 - History, superseded by the NFS path on 2026-12-17 (the lock scope carries over to one guest's NFS mount): on 2026-10-30 Paul retained 9p and accepted advisory locking limited to cooperating users of the same guest 9p mount and kernel inode/lock domain. Separate mounts (even in one guest), other guests and direct host access have no shared-lock guarantee. HomelabFS must coordinate independent writable clients itself; guest-local flock cannot serialize different hosts. Fence stale clients, including cached access, when required by the authority protocol. This decision changes only application lock scope; [remaining guest-publication gates](Platform-interfaces.md#accepted-9p-lock-scope-2026-10-30) remain open.
@@ -56,7 +56,7 @@ all-origin path and source-aware recovery gates are in [Replication](Replication
 | [Replication transport](spec/Transport.md) | Implemented bounded authenticated sessions and normal-node startup ordering; stream protocol and serving remain external |
 | [Core simulation](spec/Simulation.md) | Implemented controlled seeded network, virtual clocks and crashable core fixtures; distributed protocol remains external |
 | [History oracle](spec/History-oracle.md) | Implemented external serial history checker and bounded seeded real local recovery scenarios; normal replication and distributed acceptance remain pending |
-| [Normal replication protocol](spec/Replication-protocol.md) | All-origin serial grants, local durable choices, ordered owner RAM, distinct memory copies, results and source-survey recovery; unimplemented/unproven |
+| [Normal replication protocol](spec/Replication-protocol.md) | All-origin serial grants, local durable choices, ordered owner RAM, distinct memory copies, results and source-survey recovery; partly wired, off by default, never run on the lab, unproven |
 | [Journal storage](Journal-storage.md) | Dataset layout, checkpoints, retention, and safe cleanup |
 | [Performance](Performance.md) | Bounded concurrency, connection pools, fairness, and measurement |
 | [Recovery](Recovery.md) | Automatic recovery, failures, fencing, and manual escalation |
@@ -67,12 +67,12 @@ all-origin path and source-aware recovery gates are in [Replication](Replication
 | [Kubernetes canaries](Kubernetes-and-migration.md) | Canary PV publication, pod relocation, guest access and future scope |
 | [Filesystem semantics](Filesystem-semantics.md) | POSIX-style behavior, permissions, and f3s applications |
 | [Local filesystem service](spec/Filesystem-service.md) | Implemented local namespace/data service, Unix permissions and local handles/locks; normal commit Protocol and daemon publication remain external |
-| [Restricted FUSE adapter](spec/FUSE-adapter.md) | Implemented disposable direct-I/O and controlled buffered/mmap frontends; [native single-node gate passed](lab/results/20261030-n18/); normal credential/traversal/cache/fencing and 9p remain open |
+| [Restricted FUSE adapter](spec/FUSE-adapter.md) | Implemented disposable direct-I/O and controlled buffered/mmap frontends; [native single-node gate passed](lab/results/20261030-n18/); normal credential/traversal/cache/fencing remain open; the 9p path is frozen |
 | [Local daemon configuration](spec/Configuration.md) | Implemented private node/volume initialization, genesis replay and foreground controlled-client validation; normal publication remains closed |
 | [Local administration](spec/Administration.md) | Private peer-authenticated Unix status socket, control audit and explicit bounded test hook; no recovery authority |
 | [Immutable checkpoints](spec/Checkpoints.md) | Local immutable checkpoint artifacts; distributed acceptance/retention and daemon source-trim integration remain external |
 | [Platform interfaces](Platform-interfaces.md) | Shared core, two FUSE adapters, and the earlier bhyve virtio-9p path |
-| [NFS guest path](NFS-guest-path.md) | Plan: NFS front end in the daemon, stock guest kernel, gate G1-G10; not implemented |
+| [NFS guest path](NFS-guest-path.md) | Plan: NFS front end in the daemon, stock guest kernel, gate G1-G10; first slices (NFS1, NFS2) in `internal/nfsfront`, tested off the lab only |
 | [Security](Security.md) | Proposed WireGuard transport, node identity, authorization, and encryption |
 | [Snapshots and restore](Snapshots-and-restore.md) | External ZFS snapshots and coordinated restore |
 | [Integration tests](Integration-tests.md) | 36 native FreeBSD scenario families, assertions, and rollout gates |
@@ -91,11 +91,11 @@ Suggested development order: validate the selected guest transport and both FUSE
 
 ## Packaging and validation
 
-Distribute validated kernel/module RPMs through `pkgrepo.f3s.buetow.org`, building once per supported target and reusing the same artifacts across nodes. See [Packaging and rollout](Packaging-and-rollout.md) and the [PoC runbook](PoC-runbook.md). This is planned distribution, not a completed cluster rollout.
+Build validated artifacts once per supported target and reuse them across nodes. Since 2026-12-17 the guest uses the stock Rocky kernel, so no guest kernel or module packages are needed; the earlier plan for kernel/module RPMs through `pkgrepo.f3s.buetow.org` is frozen with 9p. See [Packaging and rollout](Packaging-and-rollout.md) and the [PoC runbook](PoC-runbook.md). This is planned distribution, not a completed cluster rollout.
 
 ## Two-stage validation
 
-Every run requires explicit user approval; scripts handle execution, evidence, and cleanup without an LLM control loop. See [Test automation](Test-automation.md).
+Runs need no per-run approval since Paul's standing approval of 2026-12-13; they run only reviewed fills under the hard rules in [AGENTS.md](../AGENTS.md). Scripts handle execution, evidence, and cleanup without an LLM control loop. See [Test automation](Test-automation.md).
 
 1. [Native integration](Integration-tests.md): provision three disposable FreeBSD bhyve VMs, install HomelabFS, and test direct FUSE access with fault injection. Initial placement is three 2 GiB VMs on f3, subject to memory admission and an approved temporary clean shutdown/restoration of its existing Rocky VM. Pausing Rocky does not free its RAM. [Lab lifecycle](FreeBSD-test-lab.md).
 2. After separately authorized deployment to real f3s hosts, [live smoke tests](Live-smoke-tests.md): exercise the actual guest-to-host path from the Rocky VMs using dedicated test volumes and bounded I/O. No routine destructive production fault injection.
@@ -107,11 +107,12 @@ Guest-path (NFS) and Kubernetes lifecycle tests are tracked separately in [Deplo
 Read [Deployment readiness](Deployment-readiness.md) before freezing the volume,
 fencing or deployment design. Representative test patterns feed volume policy; bounded canary
 capacity feeds fixture mapping and acceptance profiles. Guest/host fencing is chosen in
-the takeover spec, not postponed to CSI. All-origin replication implementation
-waits for `dz3` multi-origin models, successor schemas, committed logical-view
-and budget prerequisites, and the real-daemon guest compatibility gate. Old
+the takeover spec, not postponed to CSI. Since 2026-12-17 all-origin code wiring no longer waits
+for a guest gate ([direction](Direction.md), item 4); it stays off by default,
+and use on shared hosts and canaries waits for the NFS guest gate (`b55`). Old
 fixed-owner model success does not satisfy that gate. This is development ordering, not permission to add the guest path to native Stage 1.
 Rollout planning may happen before test execution finishes; publication,
-canary deployment and test exercises retain their own prerequisites and explicit
-approvals. Disruptive exercises use isolated test infrastructure; production
+canary deployment and test exercises retain their own prerequisites (reviewed
+plans and fills, the hard rules in AGENTS.md); per-run approvals ended on
+2026-12-13. Disruptive exercises use isolated test infrastructure; production
 migration and NFS retirement have no execution tasks in this project.

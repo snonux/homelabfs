@@ -56,13 +56,15 @@ datasets and mount/export paths. None may alias `/data/nfs/k3svolumes`, an
 existing workload PV, backing path or replication identity. Use synthetic test
 data only. Cleanup acts on a durable run-owned manifest and checks identities.
 Keep existing NFS, stunnel, CARP, mount monitors and workload mappings unchanged.
-Canary installation on shared hosts needs a separately approved plan that
-accounts for resources, kernel changes and possible effects on existing services.
+Canary installation on shared hosts needs a separately reviewed plan that
+accounts for resources and possible effects on existing services, and waits for
+the NFS guest gate (`b55`). The guest keeps its stock kernel.
 
 ## Canary acceptance
 
 After native FreeBSD gates pass, deploy the selected canary artifacts under a
-separately authorized plan and obtain approval for [Stage 2 smoke tests](Live-smoke-tests.md).
+separately reviewed plan and run the [Stage 2 smoke tests](Live-smoke-tests.md)
+(no per-run approval since 2026-12-13; the hard rules in AGENTS.md apply).
 The baseline is bounded I/O on fresh canary volumes through the real Rocky path.
 Exercise CSI with disposable pods/PVCs when that profile is selected. Record
 versions, data integrity, replication progress, limits and cleanup results.
