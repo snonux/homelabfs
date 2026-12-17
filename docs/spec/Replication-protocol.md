@@ -1759,8 +1759,9 @@ with the prepared manifest) by `TestFormationCommitNeedsThePreparedManifest`.
 #### Authenticated formation (W1, z45)
 
 Task z45 (2026-12-17, observer decision under Paul's standing rule: may
-start before zq3 on zz4's terms, off by default, no lab use, an explicit
-exception to Direction item 1 for this one control message). A fully
+start before zq3 on zz4's terms, off by default, no lab use; this one
+control message was an explicit exception to the 2026-12-14 Direction
+item 1, and the current Direction item 5 names it as its exception). A fully
 authenticated formation now reports SERVING; everything else is refused
 and reports nothing.
 
@@ -1839,6 +1840,20 @@ Nothing else changes: no state, file or goroutine is added, and
 `TestW1DefaultPathUnchanged`, `TestDefaultAdminOperationSetUnchanged` and
 the other default tests pass unchanged. The zq3 path (replication off) never
 reaches the code.
+
+Race run (task 445 rule): `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race
+-count=1 -timeout 60m` over the four changed packages and every package
+that imports them (70 packages), on `fcccfd3` (main merged at 4f33e5d2),
+2026-12-17 12:38:13-13:13:39Z: 63 passed, 6 have no tests, and
+`internal/fsservice` failed once in
+`TestPrivateControlNamespaceReservationAndExistingConflict` (BUSY from
+`Store.Capture` at `private_namespace_test.go:56`). That code is untouched by
+z45: the test captures the store while the service may still use it, and
+`Capture` requires the caller to exclude all store use. It passed 10 of 10
+alone under `-race`, and the whole package passed under `-race` (114.8 s) on
+`adb4a42`, which adds only Markdown (merging main at f34042bf, files no
+`.go` file names). It is a pre-existing, load-dependent flake, recorded and
+not fixed here.
 
 Tests (red first: the two forged probes failed with "forged commit not
 refused: <nil>"):
