@@ -7,7 +7,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -57,35 +56,16 @@ func TestInstallRejectsEncodedDependencyMismatches(t *testing.T) {
 			// Append and read via the real segment/record codecs, so each negative is
 			// a valid encoded INSTALL that must reach Replay's semantic comparisons.
 			f.append(uid(800), install, true)
-			d, j, p := fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{})
-			result, err := f.replay(d, j, p, f.config)
+			p := fresh(t, "sim", vfs.Config{})
+			result, err := f.replay(fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), p, f.config)
 			if !errors.Is(err, wantErr) || result.Store != nil {
 				t.Fatalf("invalid install returned store or wrong error: %+v %v", result, err)
 			}
-			raw, err := readFile(t.Context(), p, "APPLIED", 0, progressSize)
-			if err != nil {
-				t.Fatal(err)
+			// Applying publishes nothing (storage step S4a): the failed replay
+			// leaves no APPLIED and no image, so it cannot advance progress.
+			if got := progressFiles(t, p); len(got) != 0 {
+				t.Fatalf("failed INSTALL replay published %v", got)
 			}
-			applied, err := decodeProgress(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if applied.source != f.selection.Effects[len(f.selection.Effects)-2] {
-				t.Fatal("failed INSTALL advanced applied progress")
-			}
-			imageBytes, err := readFile(t.Context(), p, imageName(applied.workspace, applied.index), 0, maxImageBytes(f.config))
-			if err != nil {
-				t.Fatal(err)
-			}
-			image, err := storage.DecodeImage(imageBytes, f.config.Storage.Limits)
-			if err != nil {
-				t.Fatal(err)
-			}
-			retained, err := storage.Open(t.Context(), d, j, f.config.Storage, image)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.oracle(retained)
 		})
 	}
 }

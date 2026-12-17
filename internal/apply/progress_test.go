@@ -2,7 +2,6 @@ package apply
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"testing"
@@ -17,21 +16,17 @@ func TestReplayRejectsChecksummedProgressSemantics(t *testing.T) {
 		t.Run(test, func(t *testing.T) {
 			f := newFixture(t, "sim")
 			f.create("a", oid(20))
-			f.write(oid(20), 0, []byte("not applied yet"))
+			f.write(oid(20), 0, []byte("applied, then suspended"))
+			// Since storage step S4a only a suspend publishes APPLIED: the
+			// suspended workspace is the earlier attempt whose progress the
+			// next replay must check.
 			failedData, failedJournal, progress := fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{})
-			stop := errors.New("failed attempt before write")
 			config := f.config
-			hits := 0
-			config.Hook = func(_ context.Context, b Boundary) error {
-				if b == BeforeApply {
-					hits++
-					if hits == 3 {
-						return stop
-					}
-				}
-				return nil
+			suspended, err := f.replay(failedData, failedJournal, progress, config)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if _, err := f.replay(failedData, failedJournal, progress, config); !errors.Is(err, stop) {
+			if _, err = suspended.SuspendRestart(t.Context(), f.reader(), 1<<20); err != nil {
 				t.Fatal(err)
 			}
 			raw, err := readFile(t.Context(), progress, "APPLIED", 0, progressSize)
@@ -51,7 +46,6 @@ func TestReplayRejectsChecksummedProgressSemantics(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			config.Hook = nil
 			config.Workspace = uid(1001)
 			switch test {
 			case "source-reference":

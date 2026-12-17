@@ -111,9 +111,10 @@ and with the background check listed in
 `apply.Result.Advance` verifies the complete bounded extended source and exact
 old source bytes/selected prefix, obtains authorization and installs only new
 selected effects into the existing workspace. It preserves source-to-backing
-slot mapping and selected-operation deduplication. Every installed effect uses
-the existing payload/image/APPLIED barriers. Its lifetime progress budget is
-cumulative. A failed Advance is poisoned. Restart always performs full genesis
+slot mapping and selected-operation deduplication. Since storage step S4a an
+installed effect writes no catalog image, APPLIED or durability barrier (the
+journal fsync and `Protect` make an acknowledged write durable); only a frozen
+controlled restart's suspend publishes one image of its cut. A failed Advance is poisoned. Restart always performs full genesis
 replay into fresh data/journal roots, preserving optional prior progress; it
 never reuses possibly changed payloads from an older image.
 
@@ -290,7 +291,7 @@ Lock ranges, pending/completed wait tokens, process identities and retired
 sessions each have a separate bound of `Limits.Locks` (default 4096) per serving
 generation. Retired identities and wait tokens are not reused within that generation.
 Source/apply defaults retain their 4096-frame/64 MiB history and 256 MiB progress
-budgets; backing catalog/receipt/pin limits also apply. Explicit finite settings
+(suspend images only, since S4a) budgets; backing catalog/receipt/pin limits also apply. Explicit finite settings
 can adjust these caps. Statfs reports admitted logical object/data capacity,
 not raw ZFS free space, journal staging space or replicated usage. Unknown
 post-admission resource failures block rather than publishing partial effects.

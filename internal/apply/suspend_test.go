@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"strings"
@@ -35,13 +36,6 @@ func progressFiles(t *testing.T, p storage.Filesystem) []string {
 	return names
 }
 
-// s4aRed reports a check that is red until commit A2 of storage step S4a
-// (no image per effect). A2 turns it into a failure.
-func s4aRed(t *testing.T, format string, args ...any) {
-	t.Helper()
-	t.Skipf("known failure (S4a): "+format, args...)
-}
-
 func images(names []string) int {
 	n := 0
 	for _, name := range names {
@@ -69,7 +63,7 @@ func TestSuspendWritesOneImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := progressFiles(t, progress); len(got) != 0 {
-		s4aRed(t, "replay of %d effects left %d progress files (%d images), want none", len(f.selection.Effects), len(got), images(got))
+		t.Fatalf("replay of %d effects left %d progress files (%d images), want none", len(f.selection.Effects), len(got), images(got))
 	}
 	for i := range 40 {
 		f.write(oid(20), 40+i, []byte{byte(i)})
@@ -135,7 +129,7 @@ func TestSuspendRespectsProgressBudget(t *testing.T) {
 	progress := fresh(t, "sim", vfs.Config{})
 	result, err := f.replay(fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), progress, config)
 	if err != nil {
-		s4aRed(t, "replay under a progress budget smaller than one image: %v", err)
+		t.Fatalf("replay under a progress budget smaller than one image: %v", err)
 	}
 	if _, err = result.SuspendRestart(t.Context(), f.reader(), 1<<20); !errors.Is(err, fsapi.NoSpace) {
 		t.Fatalf("suspend over the progress budget: %v", err)
@@ -148,4 +142,55 @@ func TestSuspendRespectsProgressBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.oracle(result.Store)
+}
+
+// TestSuspendRefusesForeignOrHalfPublishedImage: an image of the cut that
+// differs from the store's, or one whose APPLIED was never written (a
+// suspend stopped between the two), refuses the suspend with Stale and
+// changes nothing; a fresh replay still opens.
+func TestSuspendRefusesForeignOrHalfPublishedImage(t *testing.T) {
+	for _, test := range []string{"other-bytes", "half-published"} {
+		t.Run(test, func(t *testing.T) {
+			f := newFixture(t, "sim")
+			f.create("a", oid(20))
+			f.write(oid(20), 0, []byte("payload"))
+			progress := fresh(t, "sim", vfs.Config{})
+			config := f.config
+			stop := errors.New("stop after the image")
+			armed := test == "half-published"
+			config.Hook = func(_ context.Context, b Boundary) error {
+				if armed && b == ImageDurable {
+					armed = false
+					return stop
+				}
+				return nil
+			}
+			result, err := f.replay(fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), progress, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test == "other-bytes" {
+				name := imageName(config.Workspace, uint64(len(f.selection.Effects)-1))
+				if err = writeFile(t.Context(), progress, name, []byte(`{"not":"this cut"}`)); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err = result.SuspendRestart(t.Context(), f.reader(), 1<<20); !errors.Is(err, stop) {
+				t.Fatalf("first suspend: %v", err)
+			}
+			before := progressFiles(t, progress)
+			if _, err = result.SuspendRestart(t.Context(), f.reader(), 1<<20); !errors.Is(err, fsapi.Stale) {
+				t.Fatalf("suspend over %s image: %v", test, err)
+			}
+			if after := progressFiles(t, progress); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Fatalf("refused suspend changed the progress root: %v -> %v", before, after)
+			}
+			config.Hook = nil
+			config.Workspace = uid(1001)
+			again, err := f.replay(fresh(t, "sim", vfs.Config{}), fresh(t, "sim", vfs.Config{}), progress, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.oracle(again.Store)
+		})
+	}
 }

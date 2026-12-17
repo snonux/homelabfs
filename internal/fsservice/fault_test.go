@@ -91,7 +91,9 @@ func TestUnselectedAllocationReservationsSurviveNewWorkspace(t *testing.T) {
 }
 
 func TestCrashAfterProtectedApplyFailureRebuildsExactBytes(t *testing.T) {
-	for _, boundary := range []apply.Boundary{apply.AfterApply, apply.EffectsDurable, apply.AfterRename} {
+	// Since storage step S4a applying an effect has only the BeforeApply and
+	// AfterApply boundaries; publication boundaries belong to a suspend.
+	for _, boundary := range []apply.Boundary{apply.BeforeApply, apply.AfterApply} {
 		t.Run(string(boundary), func(t *testing.T) {
 			f := setup(t, "sim")
 			f.c.Segment.MaximumBytes = 1 << 20

@@ -126,10 +126,6 @@ func newScalingWith(t *testing.T, configure func(*Config)) *scaling {
 	f.c.Limits.Lookups = 1 << 16
 	f.c.Apply.MaxFrames = 1 << 20
 	f.c.Apply.MaxBytes = 1 << 30
-	// Each commit publishes a whole catalog image against this cumulative
-	// budget (256 MiB by default), which a few hundred files exhaust
-	// (docs/Performance.md, i55). Raised here so cost, not the limit, shows.
-	f.c.Apply.MaxProgressBytes = 1 << 40
 	f.c.Storage.Limits = storage.Limits{Objects: 1 << 16, Entries: 1 << 16, Operations: 1 << 20, Pins: 1 << 16, FileBytes: 1 << 30}
 	wrap := func(r storage.Filesystem) storage.Filesystem { return countingFS{r, s.io} }
 	f.c.Source = wrap(f.c.Source)
@@ -247,11 +243,10 @@ func dataPoint(t *testing.T, total int64) work {
 // the fixing task removes its mark and the bound turns on.
 //
 // The history bound is on since f55 (verified journal tail), file size
-// since g55 (block checksums) and stored data since S2 and S3 together
-// (lazy plan, no payload hash in the export).
-var knownFailures = map[string]string{
-	"files": "new task needed: files",
-}
+// since g55 (block checksums), stored data since S2 and S3 together
+// (lazy plan, no payload hash in the export) and files since S4a A2 (no
+// catalog export and image per applied effect).
+var knownFailures = map[string]string{}
 
 // bounded checks that every counter at the large point is within factor of
 // the small point plus slack (constant per-unit work, e.g. the 4 KiB itself).

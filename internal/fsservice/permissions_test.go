@@ -236,7 +236,8 @@ func TestUnixCreationInheritanceAndSpecialBits(t *testing.T) {
 }
 
 func TestUnixPermissionCrashReplay(t *testing.T) {
-	for _, boundary := range []apply.Boundary{apply.AfterApply, apply.EffectsDurable} {
+	// Applying an effect has only BeforeApply and AfterApply (storage step S4a).
+	for _, boundary := range []apply.Boundary{apply.BeforeApply, apply.AfterApply} {
 		t.Run(string(boundary), func(t *testing.T) {
 			f := unixFixture(t)
 			armed := false

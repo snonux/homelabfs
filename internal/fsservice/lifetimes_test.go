@@ -141,7 +141,8 @@ func TestCrashOrphanRequiresAuthenticExclusionAndRetention(t *testing.T) {
 }
 
 func TestReclaimInterruptedReleaseAndReclaimReplay(t *testing.T) {
-	for _, boundary := range []apply.Boundary{apply.AfterApply, apply.EffectsDurable, apply.AfterRename} {
+	// Applying an effect has only BeforeApply and AfterApply (storage step S4a).
+	for _, boundary := range []apply.Boundary{apply.BeforeApply, apply.AfterApply} {
 		for _, failAt := range []int{1, 2} {
 			t.Run(string(boundary)+string(rune('0'+failAt)), func(t *testing.T) {
 				f := setup(t, "sim")
