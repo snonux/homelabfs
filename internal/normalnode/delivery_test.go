@@ -109,24 +109,30 @@ func (h *heldLog) append(k int) {
 type testReplica struct {
 	mu      sync.Mutex
 	launch  record.Launch
+	disk    *vfs.Simulator
 	rcv     *receiver.Receiver
 	offline atomic.Bool
 }
 
 func newTestReplica(t *testing.T, node record.UUID) *testReplica {
 	t.Helper()
-	disk := newDisk(t, node)
+	return openTestReplica(t, newDisk(t, node), record.Launch{Node: node, Incarnation: id(byte(60 + node[15]))})
+}
+
+// openTestReplica opens launch's receiver on disk, which may hold an
+// earlier lifetime's durable checkpoints and own stream (a restart, R22).
+func openTestReplica(t *testing.T, disk *vfs.Simulator, launch record.Launch) *testReplica {
+	t.Helper()
 	clock := time.Unix(1000, 0)
-	launch := record.Launch{Node: node, Incarnation: id(byte(60 + node[15]))}
 	rcv, err := receiver.Open(context.Background(), receiver.Config{
 		Backend: disk, Self: launch, Authority: deliveryAuthority(), Volume: id(13),
-		Own: openOrigin(t, disk, node), OwnStream: deliveryStream(node), Interval: time.Second,
+		Own: openOrigin(t, disk, launch.Node), OwnStream: deliveryStream(launch.Node), Interval: time.Second,
 		Now: func() time.Time { clock = clock.Add(time.Hour); return clock },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testReplica{launch: launch, rcv: rcv}
+	return &testReplica{launch: launch, disk: disk, rcv: rcv}
 }
 
 var errOffline = errors.New("replica offline")

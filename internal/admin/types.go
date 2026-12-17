@@ -75,12 +75,14 @@ type Request struct {
 }
 
 // Response is a single bounded reply; status is present only on successful
-// status reads and replication lag only on successful lag reads (R21).
+// status reads, replication lag only on successful lag reads (R21) and
+// readiness only on successful readiness reads (R22).
 type Response struct {
 	Version        int             `json:"version"`
 	Error          string          `json:"error,omitempty"`
 	Status         *Status         `json:"status,omitempty"`
 	ReplicationLag *ReplicationLag `json:"replication_lag,omitempty"`
+	Readiness      *Readiness      `json:"readiness,omitempty"`
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -105,6 +107,8 @@ type Event struct {
 // Callbacks must honor context; kernel file synchronization may remain uninterruptible.
 // ReplicationLag, nil by default, admits the Read-level "replication-lag"
 // observation (R21); nil leaves that name unrecognized, denied and audited.
+// Readiness, nil by default, admits the Read-level "readiness" observation
+// (R22) on the same terms.
 type Config struct {
 	SocketPath                   string
 	NodeID, VolumeID, Generation string
@@ -114,4 +118,5 @@ type Config struct {
 	EnableTestHooks              bool
 	ToggleFault                  func(context.Context, string, bool) error
 	ReplicationLag               func(context.Context) (ReplicationLag, error)
+	Readiness                    func(context.Context) (Readiness, error)
 }

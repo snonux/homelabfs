@@ -72,3 +72,25 @@ func TestScopeOf(t *testing.T) {
 		}
 	}
 }
+
+// R22: readiness fails closed. A phase or hold outside the defined sets (a
+// zero Status, a value from a newer writer, a corrupted copy) is never
+// RecoveryReady or ServingReady and never reads as SERVING.
+func TestReadinessUnknownStatusFailsClosed(t *testing.T) {
+	cases := []recovery.Status{
+		{},
+		{Phase: recovery.Serving + 1, RecoveryReady: true},
+		{Phase: 0xff, RecoveryReady: true},
+		{Phase: recovery.Serving, Hold: recovery.Quarantined + 1, RecoveryReady: true},
+		{Phase: recovery.Serving, Hold: 0xff, RecoveryReady: true},
+	}
+	for _, s := range cases {
+		r := s.Readiness()
+		if !r.Alive || r.RecoveryReady || r.ServingReady || r.Admin != "RECOVERING" || r.WaitReason != recovery.ReasonUnknownStatus {
+			t.Errorf("%+v: readiness %+v", s, r)
+		}
+		if admin, _ := recovery.Summarize([]recovery.Status{s}); admin == "SERVING" {
+			t.Errorf("%+v summarized as SERVING", s)
+		}
+	}
+}

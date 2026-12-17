@@ -128,6 +128,10 @@ func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 		if s.config.ReplicationLag != nil {
 			level = Read
 		}
+	case readinessOperation:
+		if s.config.Readiness != nil {
+			level = Read
+		}
 	}
 	authorized := peer.UID == uint32(os.Geteuid()) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
 	if level == Read {
@@ -161,16 +165,19 @@ func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 	return response
 }
 
-// read answers a Read-level operation: status, or replication lag (R21)
-// when its hook is configured. Reads are never audited.
+// read answers a Read-level operation: status, or replication lag (R21) or
+// readiness (R22) when its hook is configured. Reads are never audited.
 func (s *Server) read(ctx context.Context, r Request, authorized bool) Response {
 	response := Response{Version: protocolVersion}
 	if !authorized {
 		response.Error = "permission denied"
 		return response
 	}
-	if r.Operation == lagOperation {
+	switch r.Operation {
+	case lagOperation:
 		return s.lagResponse(ctx, r)
+	case readinessOperation:
+		return s.readinessResponse(ctx, r)
 	}
 	status, err := s.config.Status(ctx)
 	if err != nil {
