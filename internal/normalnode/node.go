@@ -45,7 +45,10 @@ type Node struct {
 	carrier   *SessionCarrier // ReplicationConfig.Carrier, or nil
 	delivery  *asyncDelivery  // ReplicationConfig.Delivery, or nil
 	readiness *ReadinessGate  // ReplicationConfig.Readiness, or nil
+	formation *formationStore // with Readiness only (W1), or nil
 	services  []io.Closer
+
+	formationMu sync.Mutex // serializes the formation steps (W1)
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
@@ -81,6 +84,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	n := &Node{lifetime: lifetime}
 	if err = n.startReplication(cfg.Replication, registry.Cluster()); err != nil {
 		return nil, errors.Join(err, n.Close())
+	}
+	if n.readiness != nil { // W1 first-start formation; touches no file here
+		n.formation = newFormationStore(cfg.ControlDir, registry.Cluster())
 	}
 	if err = n.normalAuthorizer(&cfg.Transport); err != nil {
 		return nil, errors.Join(err, n.Close())
