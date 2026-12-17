@@ -78,6 +78,17 @@ close. The problem is the critical path:
      Its review confirmed the default path is unchanged, its default-path
      tests pass on that commit, and leaving it out would have meant a
      separate untested branch. 7z4, 8z4 and zz4 stay out of that candidate.
+   - **2026-12-17, y45, the W1 remainder (observer decision under Paul's
+     standing rule):** y45 may start before zq3 is complete, on zz4's
+     terms: off by default, no lab use, no production data, and an
+     unchanged default path proven and checked by its own reviewer. It is
+     split into small reviewable tasks, in this order: authenticated
+     formation and its transport first; then half-formed-group recovery;
+     then daemon keys, the transition controller and the restart driver;
+     R07/RC15 go in where they fit. **Explicit exception to item 1:** if
+     authenticated formation's transport needs a new message, that spec
+     and codec work is allowed before zq3. The exception covers only that
+     transport; other new pre-zq3 spec, sim or codec work stays out.
 4. **Measure progress by milestones.** The README's Current status leads with
    the zq3 high-water mark (furthest test passed and released, run and date)
    and the number of distributed-core parts that run in the real daemon. Do
@@ -109,6 +120,21 @@ it); it is also recorded in [Progress-report.md](Progress-report.md)
   companion run (T1-T4 and T6-T11, T5 deferred; its T1-T4 are also T5's
   `resumed` credit); then the T5 run on the same candidate, with T5 as the
   first writer on a fresh volume.
+
+## Limit on 9p work (observer decision, 2026-12-17)
+
+The observer session decided this on 2026-12-17 under Paul's standing rule.
+The 9p path is transitional, so its work is capped:
+- Finish the 9p tasks already started (q45, r45, s45, v45 and x45). File
+  no new 9p speed or exporter work.
+- Then run the two planned runs: the companion run, then the T5 run
+  ([completion rule](#zq3-completion-rule--changed-2026-12-17)).
+- If T5 then fails on speed or another basic limit, start no new round of
+  fixes. Record T5 as a known limit and move the effort to the distributed
+  core.
+- A small harness or fill mistake gets one repeat of the affected run.
+- **Capacity (same decision):** if capacity is short, y45's split tasks
+  (item 3) go before any optional 9p work.
 
 ## How agents apply this
 
