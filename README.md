@@ -21,8 +21,10 @@ It recommends a bbolt index for catalog records and per-block checksums, payload
 in 4 KiB blocks, a checkpoint record in place of the per-commit catalog image,
 checkpoints made in the background so that they do not stall writes, and a
 journal trim one checkpoint behind. `fsapi.Filesystem` and the journal format
-stay as they are. Revision 2 answers review round 1 (blocked, six findings) and
-the observer's decision; it awaits the next review:
+stay as they are. Revision 3 answers review rounds 1 and 2 (both blocked) and
+the observer's decisions: recovery redoes the journal suffix as one interval
+with one commit, and a full volume can still be freed. It awaits review
+round 3:
 [Storage core](docs/design/Storage-core.md).
 
 **Guest path changes from 9p to local NFS (Paul, 2026-12-17; plan only, nothing
