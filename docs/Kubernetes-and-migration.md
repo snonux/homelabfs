@@ -8,7 +8,7 @@ Canary persistent-volume placement and the selected f3s guest access path. The f
 
 The validation use case is disposable Kubernetes test pods mounting dedicated canary persistent volumes on one worker, then being recreated on another worker after failure. Map each independent HomelabFS volume to a managed workload directory and replication group. HomelabFS is all-origin: every admitted host may serve every volume once it is ServingReady. Whether a volume may be published on several workers at once depends on the access mode and on guest cache-domain fencing: by default only read-only publication spans workers, and only while no staged guest mount anywhere, including another view in the same guest, holds the volume RW. Several pods on the same worker share one staged guest mount and its lock domain. Which CSI access modes are offered, including writers on several workers (RWX) independent of the preferred owner, is defined in the [CSI spec](spec/CSI.md#access-modes).
 
-In f3s, worker r0 is colocated with storage host f0, r1 with f1, and r2 with f2. A pod scheduled on r1 must use the HomelabFS copy on f1 over the host-only NFS connection, with Rocky's stock kernel client ([plan](NFS-guest-path.md), not implemented). Publication never moves ownership: f1 originates the pod's operations itself, and the preferred owner A is only a locality choice ([Preferred owner](spec/Preferred-owner.md)). No permanent node pinning is required.
+In f3s, worker r0 is colocated with storage host f0, r1 with f1, and r2 with f2. A pod scheduled on r1 must use the HomelabFS copy on f1 over the host-only NFS connection, with Rocky's stock kernel client ([plan](NFS-guest-path.md); the guest mount is not implemented, the front end's first slices are tested off the lab). Publication never moves ownership: f1 originates the pod's operations itself, and the preferred owner A is only a locality choice ([Preferred owner](spec/Preferred-owner.md)). No permanent node pinning is required.
 
 Desired recovery flow:
 
@@ -56,13 +56,15 @@ datasets and mount/export paths. None may alias `/data/nfs/k3svolumes`, an
 existing workload PV, backing path or replication identity. Use synthetic test
 data only. Cleanup acts on a durable run-owned manifest and checks identities.
 Keep existing NFS, stunnel, CARP, mount monitors and workload mappings unchanged.
-Canary installation on shared hosts needs a separately approved plan that
-accounts for resources, kernel changes and possible effects on existing services.
+Canary installation on shared hosts needs a separately reviewed plan that
+accounts for resources and possible effects on existing services, and waits for
+the NFS guest gate (`b55`). The guest keeps its stock kernel.
 
 ## Canary acceptance
 
 After native FreeBSD gates pass, deploy the selected canary artifacts under a
-separately authorized plan and obtain approval for [Stage 2 smoke tests](Live-smoke-tests.md).
+separately reviewed plan and run the [Stage 2 smoke tests](Live-smoke-tests.md)
+(no per-run approval since 2026-12-13; the hard rules in AGENTS.md apply).
 The baseline is bounded I/O on fresh canary volumes through the real Rocky path.
 Exercise CSI with disposable pods/PVCs when that profile is selected. Record
 versions, data integrity, replication progress, limits and cleanup results.

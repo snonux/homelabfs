@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Generate and check docs/Index.md, the entry point for all Markdown.
+
+  python3 tools/docs/doc_index.py write   # regenerate docs/Index.md
+  python3 tools/docs/doc_index.py check   # fail if it is stale or incomplete
+
+Every live Markdown file has exactly one line in LIVE below (path, one-sentence
+purpose; the size class is computed). History is listed per folder or file
+pattern in HISTORY, not per file. Only files git tracks are considered
+(`git ls-files`); outside a git work tree the script walks the tree instead.
+Skipped either way: any `evidence/`, `vendor/` or `node_modules/` directory,
+any hidden directory (such as `.git/` or the untracked local agent worktrees
+under `.claude/worktrees/`), and docs/Index.md itself.
+
+check fails when: a live file is missing from LIVE, listed twice, or gone; a
+Markdown file is neither live nor under a HISTORY pattern; a file is both; a
+HISTORY pattern matches nothing; docs/Index.md differs from what `write`
+produces (for example a size class changed); docs/Index.md exceeds
+INDEX_MAX_LINES or INDEX_MAX_BYTES. Exit 0 when all pass, 1 otherwise.
+"""
+
+from fnmatch import fnmatchcase
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+INDEX = "docs/Index.md"
+SKIP_DIRS = {".git", "evidence", "vendor", "node_modules"}
+INDEX_MAX_LINES = 200
+INDEX_MAX_BYTES = 24 * 1024
+SMALL, MEDIUM = 150, 600
+
+LIVE = [
+    ("Get started", [
+        ("README.md", "Project pitch, the one status paragraph, architecture sketch and quick start."),
+        ("AGENTS.md", "Agent handoff: scope, hard safety rules, standing approval and the documentation rule."),
+        ("docs/Direction.md", "Current project direction and priorities (Paul's decisions)."),
+        ("docs/Progress-report.md", "Observer's progress report: milestones, estimate and what is next."),
+        ("docs/Motivation-and-goals.md", "Why HomelabFS exists and why other filesystems do not fit."),
+    ]),
+    ("Use: guest access and canaries", [
+        ("docs/NFS-guest-path.md", "Plan for the local NFS guest mount, its gate G1-G10 and its tasks."),
+        ("docs/NFS1-result.md", "Result of NFS1, the first NFSv3 slice in the daemon (task 455)."),
+        ("docs/NFS2-result.md", "Result of NFS2, namespace and attribute operations (task 555)."),
+        ("docs/NFS3-result.md", "Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655)."),
+        ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
+        ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
+        ("docs/Canary-patterns.md", "Five representative synthetic canary workload patterns."),
+        ("docs/Canary-volumes.md", "Synthetic canary volumes, their placement and isolation."),
+        ("docs/Capacity-plan.md", "Bounded canary capacity and resource budgets."),
+        ("docs/Deployment-readiness.md", "Prerequisites before any canary deployment."),
+        ("docs/Deployment-tests.md", "Guest-path and Kubernetes lifecycle compatibility tests."),
+        ("docs/Packaging-and-rollout.md", "Building once and distributing kernel, module and daemon artifacts."),
+        ("docs/Live-smoke-tests.md", "Stage 2: live end-to-end smoke tests from real Rocky guests."),
+    ]),
+    ("Understand: design", [
+        ("docs/Architecture.md", "Architecture overview, agreed direction and design document table."),
+        ("docs/Cluster-and-ownership.md", "Membership, placement, preferred ownership and coordination."),
+        ("docs/Replication.md", "Write path, journals, catch-up and failover continuity."),
+        ("docs/Journal-storage.md", "Journal dataset layout, checkpoints and housekeeping."),
+        ("docs/Performance.md", "Bounded concurrency, connection pools and measurement."),
+        ("docs/Recovery.md", "Failure handling and automatic versus manual recovery."),
+        ("docs/Emergency-mode.md", "Single-node emergency mode, fencing, rejoin and exit."),
+        ("docs/Security.md", "Transport security, admission, authorization and the SEC test map."),
+        ("docs/Snapshots-and-restore.md", "External ZFS snapshots and coordinated restore."),
+        ("docs/design/Storage-core.md", "Storage core design (decided, not implemented): index, block checksums, checkpoints, journal trim."),
+        ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
+        ("docs/adr/0001-fuse-library.md", "ADR: choice of go-fuse v2.9.0 as the FUSE binding."),
+    ]),
+    ("Specs: replication, commit and safety", [
+        ("docs/spec/Replication-protocol.md", "All-origin normal replication, commitment and visibility."),
+        ("docs/spec/Takeover.md", "Ownership, fencing, takeover and closure recovery (safety spec)."),
+        ("docs/spec/Durability.md", "Durability and read-freshness contract (safety spec)."),
+        ("docs/spec/Emergency.md", "Emergency activation, admission and exit protocol."),
+        ("docs/spec/Emergency-format.md", "Emergency-capable on-disk format 2.0 (safety spec)."),
+        ("docs/spec/Normal-format.md", "All-origin normal format 3.0 and its kind registry."),
+        ("docs/spec/Transport.md", "Replication transport 1.0: authenticated bounded sessions."),
+        ("docs/spec/Coordination.md", "etcd and memory backends for ownership allocation and admission."),
+        ("docs/spec/Static-cluster.md", "Static cluster membership and durable node lifetimes."),
+        ("docs/spec/Preferred-owner.md", "Periodic preferred ownership and cooperative handoff."),
+        ("docs/spec/Transactions.md", "Cross-volume transactions."),
+        ("docs/spec/Volumes.md", "Volumes and replication-group boundaries."),
+        ("docs/spec/Public-claims.md", "Ordinary public bindings and the durable claim ledger."),
+        ("docs/spec/Logical-views.md", "Bounded committed owner RAM views."),
+        ("docs/spec/View-barriers.md", "Stopped domains, reserved drains and view installation."),
+        ("docs/spec/Checkpoints.md", "Checkpoints, bootstrap and all-origin reclamation."),
+        ("docs/spec/Versioning.md", "Versioning and rolling-upgrade compatibility."),
+        ("docs/spec/Power-lifecycle.md", "Isolated cluster shutdown, maintenance and cold start."),
+        ("docs/spec/Backup-policy.md", "Disposable canary backup and restore policy."),
+    ]),
+    ("Specs: local core and operations", [
+        ("docs/spec/Filesystem-service.md", "Single-volume filesystem service."),
+        ("docs/spec/Journal-format.md", "Journal records and segments."),
+        ("docs/spec/Journal-segments.md", "Local journal segment implementation."),
+        ("docs/spec/Backing-store.md", "Backing store and stable object identity."),
+        ("docs/spec/Storage-implementation.md", "Local backing-store implementation boundary."),
+        ("docs/spec/Apply-engine.md", "Local apply and crash replay."),
+        ("docs/spec/Local-io.md", "Local I/O and simulated crashes."),
+        ("docs/spec/Handles-and-locks.md", "Handles and local advisory locks."),
+        ("docs/spec/Admission.md", "Bounded admission and owned resources."),
+        ("docs/spec/FUSE-adapter.md", "Restricted local FUSE adapter."),
+        ("docs/spec/Configuration.md", "Local daemon configuration and lifecycle CLI."),
+        ("docs/spec/Administration.md", "Local administrative socket and status."),
+        ("docs/spec/Observability.md", "Metrics, readiness and alerts."),
+        ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
+        ("docs/spec/Kernel-policy.md", "Canary kernel and artifact policy."),
+        ("docs/spec/Acceptance-profiles.md", "Synthetic canary acceptance profiles."),
+        ("docs/spec/Disposable-behavior.md", "Disposable native behavior command."),
+        ("docs/spec/Simulation.md", "Deterministic core simulation and its scenario lists."),
+        ("docs/spec/Transaction-simulation.md", "Deterministic transaction simulation."),
+        ("docs/spec/History-oracle.md", "External history oracle and bounded scenarios."),
+    ]),
+    ("Formal models", [
+        ("spec/tla/README.md", "TLA+ models: what each checks and how to run it."),
+        ("spec/tla/AllOrigin-results.md", "All-origin bounded model verification results (dz3)."),
+        ("spec/tla/OriginTransactions-results.md", "Two-volume transaction composition results (hz3)."),
+        ("spec/tla/Placement-results.md", "Placement transition with a fourth node, results (nr3)."),
+        ("spec/tla/PreferredOwner-results.md", "Preferred-owner policy and handoff results (kz3)."),
+        ("spec/tla/ViewBarrier-results.md", "Stopped-domain barrier check results (qz3)."),
+    ]),
+    ("Build and test", [
+        ("docs/Code-tour.md", "Package tour, build commands and CI."),
+        ("docs/Test-automation.md", "Test stages, approvals, scripted runs and the documentation checks."),
+        ("docs/Linux-fuse-ci.md", "Linux FUSE behavioral CI on disposable runners."),
+        ("docs/Integration-tests.md", "Native integration scenarios, assertions and gates."),
+        ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
+        ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
+        ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
+        ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
+        ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
+        ("docs/FreeBSD-lab-preparation.md", "How the prepared FreeBSD lab on f3 was set up."),
+        ("docs/Prepared-lab-preflight.md", "Prepared lab admission driver."),
+        ("docs/Live-smoke-runner.md", "Stage 2 live smoke runner (hfs-smoke-driver)."),
+        ("docs/Native-fault-runner.md", "Native fault primitives and evidence."),
+        ("docs/Native-single-node.md", "Native single-node behavior driver."),
+        ("docs/Portable-behavior.md", "Portable single-node behavior runner (hfs-behavior)."),
+        ("docs/Private-etcd-and-native-scenarios.md", "Private offline etcd and native R/F scenario definitions."),
+        ("docs/PoC-runbook.md", "Reproducing the Rocky, bhyve and FUSE PoC setup (9p era)."),
+        ("docs/PoC-f3-rocky.md", "f3 and Rocky compatibility findings (9p era)."),
+        ("docs/PoC-fuse-and-benchmarks.md", "Go FUSE plus bhyve 9p initial results (9p era)."),
+        ("tools/lab/native-txn-plan.md", "Native multi-mount transaction lab plan (not executed)."),
+        ("tools/experiments/fuse-library/README.md", "Linux FUSE binding experiment behind ADR 0001."),
+    ]),
+    ("Package and fixture notes", [
+        ("internal/journal/record/README.md", "Journal representation codec package."),
+        ("internal/transactions/README.md", "Persistent transaction ledger package."),
+        ("internal/txconformance/README.md", "Transaction and alias conformance cases (SN25)."),
+        ("internal/journal/emergency/testdata/README.md", "Emergency-format 2.0 golden fixtures (EM02)."),
+        ("internal/journal/emergency/testdata/v21/README.md", "Emergency-format 2.1 golden fixtures (EM03)."),
+        ("internal/journal/emergency/testdata/control/README.md", "Control-object fixtures (EM04)."),
+        ("internal/journal/emergency/testdata/checkpoint/README.md", "Checkpoint, exit and migration fixtures (EM06)."),
+        ("THIRD_PARTY_NOTICES.md", "Third-party dependency licenses."),
+    ]),
+]
+
+# 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
+# history: a new lab doc or a later lab run is live and needs a LIVE line.
+FROZEN_ON = "20261217"
+FROZEN_LAB_DOCS = [
+    "C45-retained-cut-store.md", "Controlled-runtime-integration.md", "D45-1-enospc.md",
+    "D45-recall-timing-plan.md", "Deployed-9p-boundary.md", "Descriptor-execution-window.md",
+    "Exporter-guest-timing.md", "G45-per-op-cost.md", "Guest-lock-probe.md",
+    "Publication-boundary-options.md", "R34-1-release-eagain.md", "R38-3-recall-blocked-domain.md",
+    "R40-1-call-conflict-in-T4.md", "Real-daemon-9p-base-gate.md", "Real-daemon-9p-preparation.md",
+    "Recall-phase-trace.md", "Retained-9p-authorization.md", "Retained-9p-compatibility.md",
+    "Retained-9p-fixtures.md", "Retained-9p-sync.md", "Run-sheet-passes.md", "T5-lab-timing.md",
+    "T5-replan.md", "T5-scale-test.md", "T5-speed-profile.md", "r35-premortem.md",
+    "zq3-plan-summary.md", "zq3-run-plan.md",
+]
+FROZEN_DESIGNS = [
+    "et4-cleanup-reserves.md", "hh4-abandon.md", "s64-fd-attr.md", "vj4-self-conflict.md",
+    "vv4-family-retirement.md", "xf4-view-advance.md",
+]
+
+# (link target relative to the repo, patterns, description). Pattern forms:
+# "dir/" is a folder (recursive); "dated:dir/" is every entry of dir whose
+# name starts with a date YYYYMMDD on or before FROZEN_ON (recursive); any
+# other pattern is a glob matched per path segment.
+HISTORY = [
+    ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
+     "README status entries up to 2026-12-17, moved unchanged."),
+    ("docs/lab/results/", ["dated:docs/lab/results/"],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era); later runs are live."),
+    ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS],
+     "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17)."),
+    ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],
+     "Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4)."),
+    ("docs/spec/", ["docs/spec/Retained-9p-*.md"], "Frozen retained-9p bridge specs (`Retained-9p-*.md`)."),
+    ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
+    ("tools/integration/", ["tools/integration/"], "Frozen 9p guest kernel series, lib9p backend and artifact tooling."),
+    ("tools/lab/retained9p/", ["tools/lab/retained9p/", "tools/lab/directlaunch/"],
+     "Frozen zq3 lab tooling (also `tools/lab/directlaunch/`)."),
+    ("internal/guestbridge/", ["internal/guestbridge/", "internal/viewcontrol/", "internal/controlledruntime/",
+                               "internal/runtimeprep/", "internal/controlledvalidation/"],
+     "Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, "
+     "`runtimeprep`, `controlledvalidation`)."),
+]
+
+
+def skipped(rel):
+    """True for a path under a skipped or hidden directory (for example the
+    untracked local agent worktrees under .claude/worktrees/)."""
+    parts = rel.split("/")[:-1]
+    return any(p in SKIP_DIRS or p.startswith(".") for p in parts)
+
+
+def git_markdown_files(root=ROOT):
+    """Markdown files git tracks under root, or None when root is not the top
+    of a usable git work tree (no git, not a repository, unsafe owner)."""
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        if Path(top).resolve() != Path(root).resolve():
+            return None
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--", "*.md"],
+                             capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    rels = (p.decode() for p in out.split(b"\0") if p)
+    return sorted(r for r in rels
+                  if r.endswith(".md") and r != INDEX and not skipped(r) and (Path(root) / r).is_file())
+
+
+def markdown_files(root=ROOT):
+    """Markdown files to index: those git tracks, or, outside a git work tree,
+    a walk that skips SKIP_DIRS and hidden directories."""
+    tracked = git_markdown_files(root)
+    if tracked is not None:
+        return tracked
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        for name in filenames:
+            if name.endswith(".md"):
+                rel = Path(dirpath, name).relative_to(root).as_posix()
+                if rel != INDEX:
+                    found.append(rel)
+    return sorted(found)
+
+
+def matches(path, pattern):
+    if pattern.startswith("dated:"):
+        folder = pattern[len("dated:"):]
+        if not path.startswith(folder):
+            return False
+        name = path[len(folder):].split("/", 1)[0]
+        return len(name) >= 8 and name[:8].isdigit() and name[:8] <= FROZEN_ON
+    if pattern.endswith("/"):
+        return path.startswith(pattern)
+    a, b = path.split("/"), pattern.split("/")
+    return len(a) == len(b) and all(fnmatchcase(x, y) for x, y in zip(a, b))
+
+
+def size_class(path, root=ROOT):
+    if not (root / path).is_file():
+        return "?"
+    with open(root / path, "rb") as f:
+        n = sum(1 for _ in f)
+    return "S" if n < SMALL else "M" if n < MEDIUM else "L"
+
+
+def link(path):
+    return os.path.relpath(path, "docs") + ("/" if path.endswith("/") else "")
+
+
+def render(root=ROOT):
+    out = [
+        "# Documentation index\n",
+        "\n",
+        "> **What:** the one entry point for all Markdown in the repository except\n",
+        "> `evidence/` and `vendor/`. **When:** before loading any document; pick\n",
+        "> only what the task needs. **Sections:** live documents by audience and\n",
+        "> topic, then history. Size class: S under 150 lines, M under 600, L 600\n",
+        "> or more (read an L document by section, never whole). Generated by\n",
+        "> `python3 tools/docs/doc_index.py write`; do not edit by hand.\n",
+    ]
+    for group, docs in LIVE:
+        out += ["\n", f"## {group}\n", "\n"]
+        for path, purpose in docs:
+            out.append(f"- [{path}]({link(path)}) ({size_class(path, root)}): {purpose}\n")
+    out += ["\n", "## History: do not load unless needed\n", "\n",
+            "Frozen or superseded material, one line per folder. Open a file only when\n",
+            "a task names it.\n", "\n"]
+    files = markdown_files(root)
+    for target, patterns, desc in HISTORY:
+        n = sum(1 for f in files if any(matches(f, p) for p in patterns))
+        out.append(f"- [{target}]({link(target)}) ({n} files): {desc}\n")
+    return "".join(out)
+
+
+def problems(root=ROOT):
+    found = []
+    listed = [p for _, docs in LIVE for p, _ in docs]
+    seen = set()
+    for p in listed:
+        if p in seen:
+            found.append(f"listed twice: {p}")
+        seen.add(p)
+        if not (root / p).is_file():
+            found.append(f"listed but missing: {p}")
+    files = markdown_files(root)
+    patterns = [p for _, ps, _ in HISTORY for p in ps]
+    for f in files:
+        hist = any(matches(f, p) for p in patterns)
+        if f in seen and hist:
+            found.append(f"both live and history: {f}")
+        elif f not in seen and not hist:
+            found.append(f"not in the index: {f} (add it to LIVE in tools/docs/doc_index.py)")
+    for p in patterns:
+        if not any(matches(f, p) for f in files):
+            found.append(f"history pattern matches nothing: {p}")
+    want = render(root)
+    index = root / INDEX
+    have = index.read_text() if index.is_file() else ""
+    if have != want:
+        found.append(f"{INDEX} is stale: run python3 tools/docs/doc_index.py write")
+    lines, size = want.count("\n"), len(want.encode())
+    if lines > INDEX_MAX_LINES or size > INDEX_MAX_BYTES:
+        found.append(f"{INDEX} too large: {lines} lines, {size} bytes "
+                     f"(limits {INDEX_MAX_LINES} lines, {INDEX_MAX_BYTES} bytes)")
+    return found
+
+
+def main(argv):
+    if argv[1:] == ["write"]:
+        (ROOT / INDEX).write_text(render())
+        print(f"wrote {INDEX}")
+        return 0
+    if argv[1:] == ["check"]:
+        found = problems()
+        for p in found:
+            print("FAIL", p)
+        if found:
+            return 1
+        text = (ROOT / INDEX).read_text()
+        live = sum(len(d) for _, d in LIVE)
+        print(f"OK {INDEX}: {live} live docs listed once, every other Markdown file under one of "
+              f"{len(HISTORY)} history entries; {text.count(chr(10))} lines, {len(text.encode())} bytes "
+              f"(limits {INDEX_MAX_LINES}, {INDEX_MAX_BYTES})")
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
