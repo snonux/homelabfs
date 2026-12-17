@@ -253,4 +253,4 @@ Verdict: BLOCKED
 
 ### Addendum: `replication/simtest` under `-race`
 
-Still running when this commit was made (363 s without `-race`). `storage`, `vfs`, `workstats` and `index` were rerun on their own under `-race`: all ok. A follow-up commit records the simtest result.
+`replication/simtest` passed under `-race` in 1,509 s. The whole `-race` run exited 1 only because of the x55 flake in `normalnode`. `storage`, `vfs`, `workstats` and `index` were also rerun on their own under `-race`: all ok.
