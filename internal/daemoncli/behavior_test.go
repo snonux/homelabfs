@@ -85,8 +85,13 @@ func TestBehaviorThreeRootStorageAndReplay(t *testing.T) {
 	file := send(t, local, fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "synthetic", Mode: 0600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
 	send(t, local, fsapi.Command{Operation: fsapi.Write, Handle: file.Handle, Data: []byte("acknowledged three-root replay")})
 	for i, want := range []string{l.JournalRoot, l.DataRoot, l.DataRoot, l.JournalRoot, l.ControlRoot} {
-		if !containsPath(want, local.paths[i]) || nonemptyFiles(t, local.paths[i]) == 0 {
-			t.Fatalf("root %d not actually used at %s", i, local.paths[i])
+		if !containsPath(want, local.paths[i]) {
+			t.Fatalf("root %d not under %s: %s", i, want, local.paths[i])
+		}
+		// Root 4 is the progress root: since storage step S4a applying
+		// effects publishes nothing there (only a frozen 9p suspend does).
+		if used := nonemptyFiles(t, local.paths[i]) != 0; used != (i != 4) {
+			t.Fatalf("root %d used=%t at %s", i, used, local.paths[i])
 		}
 	}
 	for _, forbidden := range []string{filepath.Join(c.VolumeDir, "source"), filepath.Join(filepath.Dir(local.paths[2]), "journal"), filepath.Join(filepath.Dir(local.paths[2]), "progress")} {
