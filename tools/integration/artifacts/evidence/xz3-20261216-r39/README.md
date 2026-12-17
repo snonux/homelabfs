@@ -1,5 +1,15 @@
 # xz3 r39 rebuild (2026-12-16): next zq3 candidate 9cd7f951
 
+**Superseded on 2026-12-17** by the [d45 rebuild](../xz3-20261217-d45/README.md)
+(`88f79061…`, source `80288f37`; task j45). zq3-r39 and zq3-r40 ran this
+candidate ([r39](../../../../../docs/lab/results/20261216-zq3-r39/README.md),
+[r40](../../../../../docs/lab/results/20261216-zq3-r40/README.md)); r40 ran
+the whole planned matrix (T5 deferred). The d45 recall timing diagnostic
+needs c45's OBSERVE `recall_timings`, f45's exporter and guest timing
+records and g45's State hashing cut, so d45 rebuilt all three parts. The
+tooling now refuses this manifest as superseded, and `FD_ATTR` holds
+`88f79061…` instead. The text below is the record as written.
+
 **Candidate manifest
 `9cd7f9511f3c48b450f07751624fc377ffbff3ccb6c2334b3471a9ed4f55b716`**
 (194 files), at `/home/paul/tmp/claude/hfs-xz3-20261216-r39/package`
