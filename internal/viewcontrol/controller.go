@@ -694,13 +694,9 @@ func (c *Controller) rememberKeyed(key string, source fsservice.ControlledViewSo
 	return nil
 }
 
-// sourceFits reports, without side effects, whether remember can retain
-// source: it is retained already or the Sources bound has room.
-func (c *Controller) sourceFits(source fsservice.ControlledViewSource) bool {
-	return c.keyFits(c.keyOf(source))
-}
-
-// keyFits is sourceFits for the cut whose key is key.
+// keyFits reports, without side effects, whether rememberKeyed can retain
+// the cut whose key is key: it is retained already or the Sources bound has
+// room.
 func (c *Controller) keyFits(key string) bool {
 	_, ok := c.state.Sources[key]
 	return ok || len(c.state.Sources) < c.config.Authorization.Enrollment.Bounds.Sources
