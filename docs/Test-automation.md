@@ -15,7 +15,7 @@
 
 Each stage has its own reviewed plan. Finishing integration tests does not start deployment or live smoke tests automatically. Deployment itself follows a separately authorized canary installation plan. Current scope is synthetic data in disposable lab/canary volumes; no production workload migration or NFS retirement is included. Disruptive deployment profiles use isolated test infrastructure, while live shared-host smoke remains non-disruptive.
 
-Read-only planning may inspect versions, available resources, and existing state. It must not provision or start test VMs, stop Rocky, change configuration, install packages, inject faults, create test volumes, or issue workload I/O. Those actions belong to approved execution.
+Read-only planning may inspect versions, available resources, and existing state. It must not provision or start test VMs, stop Rocky, change configuration, install packages, inject faults, create test volumes, or issue workload I/O. Those actions belong to execution, which the standing approval of 2026-12-13 covers; the hard rules in AGENTS.md still bind.
 
 Separately requested offline infrastructure preparation may create stopped VMs without authorizing a test run. The [f3 preparation](FreeBSD-lab-preparation.md) was explicitly requested and leaves the guests stopped. Its script does not authorize booting guests, stopping Rocky, or executing either test stage.
 
@@ -369,6 +369,8 @@ repository root before committing a doc change:
 tracks (`git ls-files`), so untracked local agent worktrees under
 `.claude/worktrees/` do not fail them on a developer machine (task y55).
 Outside a git work tree they walk the tree and skip hidden directories.
+A new doc is seen on the git path only once it is `git add`ed, so a missing
+index line shows up after staging; CI is unaffected.
 
 They run in CI in their own workflow, `.github/workflows/docs.yml`, on every
 push to main and every pull request (added by the orchestrator at the r55

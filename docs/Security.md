@@ -91,7 +91,7 @@ Plan certificate/key rotation and expiry monitoring before deployment. Expired c
 
 ### NFS guest path (2026-12-17)
 
-From the [NFS plan](NFS-guest-path.md); nothing here is implemented or tested:
+From the [NFS plan](NFS-guest-path.md); mostly not implemented. AUTH_SYS parsing (up to 16 groups) is in `internal/nfsfront`, tested off the lab:
 
 - The guest mounts NFSv3 over TCP from the HomelabFS daemon on its own host,
   over a private host-only network with no physical uplink and no encryption.

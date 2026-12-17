@@ -97,7 +97,7 @@ Build validated artifacts once per supported target and reuse them across nodes.
 
 Runs need no per-run approval since Paul's standing approval of 2026-12-13; they run only reviewed fills under the hard rules in [AGENTS.md](../AGENTS.md). Scripts handle execution, evidence, and cleanup without an LLM control loop. See [Test automation](Test-automation.md).
 
-1. [Native integration](Integration-tests.md): provision three disposable FreeBSD bhyve VMs, install HomelabFS, and test direct FUSE access with fault injection. Initial placement is three 2 GiB VMs on f3, subject to memory admission and an approved temporary clean shutdown/restoration of its existing Rocky VM. Pausing Rocky does not free its RAM. [Lab lifecycle](FreeBSD-test-lab.md).
+1. [Native integration](Integration-tests.md): provision three disposable FreeBSD bhyve VMs, install HomelabFS, and test direct FUSE access with fault injection. Initial placement is three 2 GiB VMs on f3, subject to memory admission and a temporary clean shutdown (covered by the standing approval of 2026-12-13; the hard rules in AGENTS.md still bind)/restoration of its existing Rocky VM. Pausing Rocky does not free its RAM. [Lab lifecycle](FreeBSD-test-lab.md).
 2. After separately authorized deployment to real f3s hosts, [live smoke tests](Live-smoke-tests.md): exercise the actual guest-to-host path from the Rocky VMs using dedicated test volumes and bounded I/O. No routine destructive production fault injection.
 
 Guest-path (NFS) and Kubernetes lifecycle tests are tracked separately in [Deployment compatibility](Deployment-tests.md); they are not dependencies of the native FreeBSD integration harness.
