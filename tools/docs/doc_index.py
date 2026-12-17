@@ -6,8 +6,11 @@
 
 Every live Markdown file has exactly one line in LIVE below (path, one-sentence
 purpose; the size class is computed). History is listed per folder or file
-pattern in HISTORY, not per file. Skipped: any `evidence/`, `vendor/`,
-`node_modules/` or `.git/` directory, and docs/Index.md itself.
+pattern in HISTORY, not per file. Only files git tracks are considered
+(`git ls-files`); outside a git work tree the script walks the tree instead.
+Skipped either way: any `evidence/`, `vendor/` or `node_modules/` directory,
+any hidden directory (such as `.git/` or the untracked local agent worktrees
+under `.claude/worktrees/`), and docs/Index.md itself.
 
 check fails when: a live file is missing from LIVE, listed twice, or gone; a
 Markdown file is neither live nor under a HISTORY pattern; a file is both; a
@@ -19,6 +22,7 @@ INDEX_MAX_LINES or INDEX_MAX_BYTES. Exit 0 when all pass, 1 otherwise.
 from fnmatch import fnmatchcase
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -194,10 +198,39 @@ HISTORY = [
 ]
 
 
+def skipped(rel):
+    """True for a path under a skipped or hidden directory (for example the
+    untracked local agent worktrees under .claude/worktrees/)."""
+    parts = rel.split("/")[:-1]
+    return any(p in SKIP_DIRS or p.startswith(".") for p in parts)
+
+
+def git_markdown_files(root=ROOT):
+    """Markdown files git tracks under root, or None when root is not the top
+    of a usable git work tree (no git, not a repository, unsafe owner)."""
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        if Path(top).resolve() != Path(root).resolve():
+            return None
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--", "*.md"],
+                             capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    rels = (p.decode() for p in out.split(b"\0") if p)
+    return sorted(r for r in rels
+                  if r.endswith(".md") and r != INDEX and not skipped(r) and (Path(root) / r).is_file())
+
+
 def markdown_files(root=ROOT):
+    """Markdown files to index: those git tracks, or, outside a git work tree,
+    a walk that skips SKIP_DIRS and hidden directories."""
+    tracked = git_markdown_files(root)
+    if tracked is not None:
+        return tracked
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
         for name in filenames:
             if name.endswith(".md"):
                 rel = Path(dirpath, name).relative_to(root).as_posix()

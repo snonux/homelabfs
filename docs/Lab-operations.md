@@ -35,7 +35,8 @@ Each native VM executes its **own** FUSE process and kernel module, using its **
 The guest path is moving to `Rocky (stock kernel) → NFSv3 over a private
 host-only network → HomelabFS daemon on f3 → ZFS`. Task `a55` (NFS7) prepares
 the lab network, tools and rollback, and task `b55` (NFS8) runs the guest gate
-G1-G10. Nothing on f3 or Rocky changes before NFS1 has ended in "go". The Rocky
+G1-G10. NFS1 ended in "go" off the lab on 2026-12-17; nothing on f3 or Rocky has
+changed for the NFS path yet. The Rocky
 phase still needs the three lab guests stopped first. Giving Rocky a private
 network card probably needs one clean restart on its stock kernel; NFS7 checks
 and plans it. The listener, addresses, port and export path, and how they are
@@ -63,7 +64,7 @@ Use `.12` or `.13` for the others. No private SSH keys are copied to f3 or the g
 
 ## Approved native run
 
-Obtain approval for the run and any Rocky downtime first. From the repository root:
+Paul's standing approval of 2026-12-13 covers the run and a clean Rocky stop; run only a reviewed plan and keep the hard rules in AGENTS.md. From the repository root:
 
 ```sh
 ssh f3 'doas -n vm list; swapinfo -h'
