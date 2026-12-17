@@ -1,8 +1,10 @@
-# Recall timing diagnostic: the plan (task d45, round 1: plan only)
+# Recall timing diagnostic: the plan (task d45, plan only, round 2)
 
 Status: plan, 2026-12-17, cloud container (`uname -n`: `vm`). No lab
 access, no fill, no candidate pin, no fill helper or harness code changed.
-Base: `origin/main` at `dee6023`. The harness change this plan needs is
+Round 1 based on `origin/main` `dee6023`; round 2 merged `origin/main`
+`23553b2` (f45 merged) and plans the OBSERVE cadence around c45's round-2
+timings section (c45 head `75ffbb6`). The harness change this plan needs is
 specified in [The harness change](#the-harness-change-follow-up-task) and
 left to a follow-up task. The plan and that code are reviewed before the
 candidate is pinned.
@@ -11,25 +13,25 @@ Inputs: [T5-lab-timing.md](T5-lab-timing.md) (b45 Part B, r40's recall
 times), [T5-speed-profile.md](T5-speed-profile.md) (b45 Part A),
 [Recall-phase-trace.md](Recall-phase-trace.md) (e45's ranked candidates),
 [T5-replan.md](T5-replan.md) (option D), the
-[r40 record](results/20261216-zq3-r40/README.md), and two branches in
-review, not merged yet:
+[r40 record](results/20261216-zq3-r40/README.md), and:
 
-- c45, `origin/claude/c45-retained-cut-store-v34uls`
-  (`docs/lab/C45-retained-cut-store.md`, "Timing fields"): the daemon's
+- c45, in review, not merged: `origin/claude/c45-retained-cut-store-v34uls`
+  at `75ffbb6` (`docs/lab/C45-retained-cut-store.md`, "Timing fields" and
+  "Two sections and their bounds"): the daemon's
   `controller.recall_timings` OBSERVE section and the per-record `seq`.
-- f45, `origin/claude/f45-exporter-guest-timing-gs5567`
-  (`docs/lab/Exporter-guest-timing.md`): the exporter's
+- f45, **merged on main** (`2f027b7`,
+  [Exporter-guest-timing.md](Exporter-guest-timing.md)): the exporter's
   `forwarder/timing` file and the guest's
   `/sys/kernel/homelabfs/recall_timing_v1`.
 
-Field names below are the ones on those branches at the time of writing.
-If review changes a name, the follow-up task updates this plan in the same
-change as the join tool.
+c45's field names are the ones on its branch at `75ffbb6`. If its review
+changes a name, the follow-up task updates this plan in the same change as
+the join tool.
 
 ## Short answer
 
 - **One diagnostic window, never a T5 run.** On the candidate that carries
-  c45 (and f45, if it is ready), run T1-T4 exactly as r40 did (T5 declared
+  c45 and f45 (f45 is on main), run T1-T4 exactly as r40 did (T5 declared
   `deferred`), then one new diagnostic step, `mapped-dirty-16`: m0 maps a
   4 MiB file and dirties **16 pages** (four batches of `Reservations` 4),
   `msync`, `fsync`, and m1 reads those 64 KiB back. Then Phase 11 and 12.
@@ -41,9 +43,15 @@ change as the join tool.
   release in a plan that defers `mapped-pressure`, and afterwards refuses
   `next`, `lifecycle` and resume credit. `correlate.py` refuses it. The
   record is not a `zq3-rN` record. Each guard has a negative test.
-- **Data, read only when no recall is open.** The OBSERVE section is read
-  only at the sheet's existing case boundaries (baseline, retained,
-  post-release). The exporter and guest files are read right after each
+- **Data, read only when no recall is open.** OBSERVE is read only at the
+  sheet's existing case boundaries (baseline, retained, post-release) plus
+  one before and one after the step. c45's `recall_timings` section is
+  bounded (64 KiB, newest first, about 8 three-domain entries, fewer when
+  the rest of the reply is large), while the records section keeps every
+  recall at the pre-c45 capacity. So each recall's timings are taken from
+  the first quiet read after it, every read logs the section's effective
+  capacity, and every recall that lost its timings is named by `seq`
+  ([OBSERVE cadence](#observe-cadence-and-the-bounded-timings-section)). The exporter and guest files are read right after each
   post-release OBSERVE, and once more in Phase 11 before the guest powers
   off. No OBSERVE is added inside a case, because each OBSERVE runs a probe
   under the lock being measured.
@@ -86,7 +94,7 @@ the 240 s limit just to measure it. At r40's 6.39 s median per recall,
 
 | Item | Plan |
 |---|---|
-| Candidate | The first candidate built with c45. f45 goes into the **same** candidate if its review has passed by the time the candidate is built (f45 recommends this). If not, d45 does not wait: it runs on c45 alone, and the route rules below treat stages C and D as one stage (see [Without f45](#without-f45)). |
+| Candidate | The first candidate built with c45. f45 is merged on main, so the same candidate carries it (a new exporter and a new guest kernel). If f45's parts fail their pre-window checks (native-verify, bhyve build, kernel build, or the Phase 8/9 file reads), d45 does not wait: it runs with what works, and the route rules below treat stages C and D as one stage (see [Without f45](#without-f45)). |
 | Plan | The r40 batch plan shape: T5 `mapped-pressure` in `deferred`, T1-T4 in order, then the diagnostic step `mapped-dirty-16` after T4's release. No lifecycle step. T6, T7, T8 and T9-T11 are **not in scope** and are recorded as "not in scope of this run", never as fail or pass. |
 | Why T1-T4 | They are the "normal recalls" the task asks for (r40: 13 DOMAIN and 2 ALL recalls in T1-T4, plus 2 DOMAIN recalls at bootstrap), they need no new code, and the batch order requires them before anything mapped. |
 | Why 16 pages | Smallest count that gives more than one dirty recall even if the kernel batches differently than modelled: four batches of 4 at the modelled one recall per batch, and still at least 2 dirty recalls if the kernel batches 8. It fits 240 s with room even at 3x r40's per-recall time (4 × 6.4 s × 3 = 77 s, plus admission about 10 s). |
@@ -120,6 +128,90 @@ guest probe that takes `refreshMu`. An OBSERVE during a recall would make
 an ACK's `Prepare` wait (`refresh_wait_us`) and so measure the
 diagnostic, not the recall. The guest read is an SSH session to Rocky,
 which costs guest CPU, so it also stays at quiet points.
+
+### OBSERVE cadence and the bounded timings section
+
+What c45 round 2 gives (branch `75ffbb6`):
+
+- **Records** (`controller.recalls`): every recall's record with the
+  pre-c45 fields plus `seq` (1 for the controller's first recall; `total`
+  is the newest one's seq). Bounded at 32 KiB as before: 20 DOMAIN,
+  13 two-domain or 10 three-domain records.
+- **Timings** (`controller.recall_timings`): one entry per ring record,
+  named by `id` and `seq`, newest first, with `omitted` and `oldest_seq`
+  (0 when empty). Its rows point at the record's phase and ACK rows **by
+  index**, so a timings entry is usable only while its record is also in
+  the same reply. Bound: `min(64 KiB, 124 KiB − the rest of the reply)`.
+  About 7.9 KB per three-domain entry (8 entries); zq3 has two domains,
+  so its entries are smaller, but the plan does not count on that.
+- A completed recall's timings do not change, except that the last ACK's
+  `published_us` and `read_us` are resolved after the ACK is recorded;
+  at a quiet point they are set.
+
+**Planning capacity.** The plan assumes **K = 6 entries** per read (8
+minus a margin for a large lease or admission section). The number that
+matters is how many recalls *start* between two consecutive reads. In
+r40, by start time against the case windows, no interval between the
+sheet's existing reads held more than 4 (T1: 3 in the case body, 3 in the
+release, one of them, 19:37:27, within seconds of the retained OBSERVE
+at one-second resolution, so possibly `perturbed`; T2: 2 and 2, one of
+them ALL; T3 and T4 fewer). So the existing
+case-boundary reads keep up with a margin, and **no OBSERVE is added
+inside a case or a release**: there is no quiet point there, and an
+OBSERVE inside a recall perturbs it.
+
+**The diagnostic step can exceed K.** At the modelled one recall per 4
+pages it starts 4 dirty recalls; at one per page it would start 16, more
+than K and more than the records section's 13 two-domain records. That is
+accepted, not split into several dispatches:
+
+- the dirty-page cost R (section 5) comes from the step's wall time per
+  page and the recall count from the `total` delta, not from held rows;
+- the newest entries are always kept, so the post-step read holds at least
+  K ≥ 2 complete dirty recalls (the minimum of section 2) unless K
+  collapses (below).
+
+**Per read, the join tool logs** the whole reply's size, the records
+section's seq range and `total`, the timings section's bytes, entry count,
+`omitted` and `oldest_seq`, and the effective capacity K_eff (entries
+held). The record prints this table for every read.
+
+**Gap detection, per pair of consecutive reads i−1 and i** (same
+controller: `total(i) ≥ total(i−1)`; a smaller `total` means a new
+controller epoch, which d45 does not expect, and stops the join for that
+interval with a finding):
+
+1. The interval's recalls are the seqs in `(total(i−1), total(i)]`.
+   Their count comes from `total`, so it is exact even if rows are
+   missing.
+2. A seq in that range with no record in read i: **record evicted**
+   (the records ring wrapped). For T1-T4, `correlate.py`'s `new_recalls`
+   gate already refuses that case; for the step it is only `unjoined`.
+3. A seq with a record but no timings entry, and `seq < oldest_seq(i)`:
+   **timings evicted** (the interval exceeded K_eff). Listed by seq as
+   `unjoined`; the record's own phase and ACK `at_us` still count for the
+   phase totals, not for the stage split.
+4. A seq with a record, no timings entry and `seq ≥ oldest_seq(i)`:
+   **timings missing**, a hole the newest-first section should never
+   have. A finding against c45; the interval's timings are `inconsistent`.
+5. Self-checks of each read: `oldest_seq` equals the smallest held entry's
+   seq; held entries have contiguous seqs; `omitted` equals the ring
+   records the section left out (records ring count minus entries held);
+   every held entry's record is in the same reply. A failed self-check
+   marks that read's timings `inconsistent`.
+6. A recall still open at read i−1 is taken from read i only. A recall
+   held in both reads must agree on every field present in the earlier
+   read; a disagreement is `inconsistent`.
+
+Each recall's timings are taken from the **earliest read after its end**
+that holds both its record and its entry.
+
+**If K_eff is small.** If any read has K_eff below 4, or an interval
+loses timings for more than one recall, the record says so. The
+sufficiency rule of section 2 counts only recalls with complete timings,
+so this can only make the run insufficient, never wrong. The next step
+then is a c45 follow-up (for example an OBSERVE that returns the timings
+section alone), not an OBSERVE inside a case.
 
 ### When an OBSERVE did overlap a recall
 
@@ -251,8 +343,8 @@ ratio line (fv4) stays as in r40.
 
 | Source | How a gap shows | Rule |
 |---|---|---|
-| Daemon records | `seq` not contiguous across consecutive OBSERVEs, or `total` minus the records held larger than the ring holds | any gap: the missing recalls are listed as `unjoined`; a gap inside a case window is a finding against the read points |
-| Daemon timings | `oldest_seq` above the first record `seq` since the previous read, `omitted` > 0, or an entry missing for a record | listed `unjoined`. 64 KiB holds 8 three-domain recalls and more DOMAIN ones (c45); T1 had 8 recalls in r40, so the per-case read keeps up. A shortfall shows here, never silently |
+| Daemon records | a seq in `(total(i−1), total(i)]` with no record in read i | `record evicted`, `unjoined` (T1-T4: `correlate.py` already refuses the case) |
+| Daemon timings | a seq with a record but no entry: below `oldest_seq` is `timings evicted`, at or above it is `timings missing`; failed self-checks | evicted: `unjoined`; missing or a failed self-check: `inconsistent` and a finding against c45. Rules in [OBSERVE cadence](#observe-cadence-and-the-bounded-timings-section) |
 | Daemon rows | an ACK row without the transport times (`arrive_us`, `start_us`, `published_us`, `read_us`): a direct `Execute` or a restored cell | `unjoined` for stages that need them |
 | Polls | `polls_dropped` > 0 | stage B unknown for that recall |
 | Exporter | `generation` mismatch (re-read once); `n` gaps in `long_hold`, `order_hold` (newest 32) or `wait_event` (newest 64) | the counters still hold; the events are `unjoined` |
@@ -288,11 +380,12 @@ only ranked.
 
 ### Without f45
 
-If the candidate lacks f45, stage C+D is one joint stage (gate to
+f45 is on main, so this applies only if its parts fail their pre-window
+checks or its files are unreadable in the run. Then, stage C+D is one joint stage (gate to
 `arrive_us`), and candidates 5, 6, 7 and 9 cannot be told apart. They are
 then attributed only by elimination: if C+D's median is at least 0.25 s,
-the outcome is "guest or exporter, unresolved", and the next step is f45
-in a candidate plus one more diagnostic window, **never** a deadline.
+the outcome is "guest or exporter, unresolved", and the next step is
+fixing f45's part plus one more diagnostic window, **never** a deadline.
 
 ### Unexplained remainder
 
@@ -448,7 +541,9 @@ review can check it against this list. Each guard has a negative test.
   `correlate.py` never read it (a test greps both for the version
   string).
 - Tests: fixtures built from c45's and f45's test outputs (their field
-  names); a missing `seq`, an `omitted` > 0, a generation mismatch, a
+  names); a record-evicted seq, a timings-evicted seq, a timings hole
+  above `oldest_seq`, a wrong `omitted`, a `total` that goes down, a
+  recall whose fields change between reads, a generation mismatch, a
   guest `n` gap and an empty θ interval each produce the right class; a
   fixture with known stage times yields the known ranking and route.
 
@@ -474,9 +569,15 @@ review can check it against this list. Each guard has a negative test.
   measured.
 - **θ from the data, NTP only as a cross-check.** The join key does not
   need a clock; only cross-clock stage lengths do.
-- **f45 not required.** If it misses the candidate, d45 still runs; the
-  route rules then forbid a deadline on an unresolved guest-or-exporter
-  stage.
+- **f45 goes into the candidate** (merged on main). If a part of it fails
+  its checks, d45 still runs; the route rules then forbid a deadline on an
+  unresolved guest-or-exporter stage.
+- **Planning capacity K = 6 timings entries per read, no mid-case
+  OBSERVE.** r40's busiest interval between existing reads held 4
+  recalls. The step may overflow K; that loses only its oldest dirty
+  recalls' stage split, not R or the recall count.
+- **Timings come from the earliest quiet read after the recall**, and
+  later reads must agree.
 - **No resume credit from a diagnostic run.** Fail closed.
 - **The record is not a zq3 run record** and states the high-water mark did
   not move.
@@ -486,8 +587,11 @@ review can check it against this list. Each guard has a negative test.
 ## Not done here
 
 - No fill, no candidate pin, no harness or helper code (follow-up task).
-- c45 and f45 are not merged; the field names are taken from their
-  branches as of 2026-12-17 and must be rechecked when they merge.
+- c45 is not merged; its field names are taken from its branch at
+  `75ffbb6` and must be rechecked when it merges.
+- The r40 per-interval counts behind K are from recall start times
+  against the case windows (b45's table and the r40 timeline), at
+  one-second resolution; the first real d45 read replaces them.
 - Whether OBSERVE's `recall_timings` offsets share the records' time base
   is read from c45's note, not from a real reply; the join tool's first
   fixture from a real OBSERVE checks it.
