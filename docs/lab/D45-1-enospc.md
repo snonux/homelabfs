@@ -112,12 +112,44 @@ through the handle to 4 MiB.
 | `TestD45DiagnosticTruncateBudgetIsExact` | empty, 4 MiB + 1 asked; and one 1-byte file present | 0 / 1 | **NoSpace** both (negative) |
 | `TestD45DiagnosticTruncateAfterRetainedT1T4` | (b) T1-T4 retained | 4,199 | **NoSpace** |
 | `TestD45DiagnosticTruncateAfterReleasedT1T4` | (c) T1-T4 released as `guest.py` releases (unlink files, rmdir dirs and leaf), then `Reap` | 4,199 | **NoSpace**: the bytes do not come back |
+| `TestD45ReleasedT1T4ObjectsKeepTheirSizes` | fresh volume, then T1-T4 released: per-object image breakdown | 0, then 4,199 | fresh = root only; after release 18 unlinked objects, 9 sized (see below) |
 | `TestD45DiagnosticTruncateAfterZeroingRelease` | hypothetical release that truncates each payload file to 0 before its unlink | 8 | **NoSpace**: T3's orphan |
+
+### What stays in the image (orchestrator follow-up)
+
+The cloud review of the d45 record reports correctly that every T1-T4 case
+was released. A release unlinks every `PAYLOAD_FILES` entry and rmdirs the
+payload directories and the case leaf (`guest.py` `release_steps`). So "the
+files were still on the volume" is **false for their names**. It is **true
+for their objects and sizes**. `TestD45ReleasedT1T4ObjectsKeepTheirSizes`
+exports the image before and after:
+
+- **(b) A fresh zq3 volume** holds only the root directory, with size 0.
+  `daemoncli` `initializeSource` appends one `VolumeInit` and nothing else.
+  `runtimeprep` writes only host files, and the guest's retention records
+  live outside the tested volume. Every other object after T1-T4 therefore
+  comes from the harness.
+- **(a) After T1-T4's release**, the root lists no entries and has `Nlink`
+  2 and size 0. **18 objects remain**, all with `Nlink` 0:
+  - 6 directories (4 case leaves, `setgid` and `sticky`), each size 0;
+  - 3 empty files (`setgid/created`, `sticky/owned`, `namespace`);
+  - 9 sized regular files: 8, 8, 12, 12, 13, 15, 16, 19 and 4096 bytes,
+    **4,199 bytes in all**. These are the released payloads plus T3's
+    open-unlinked file.
+
+  There are no symlinks. The volume adds no file of its own. Neither the
+  directories nor the case leaf carry any size. The whole charge comes from
+  regular files whose names are gone but whose objects are never reclaimed.
+
+The cause the tests support: the **budget is filled by the unreclaimed
+objects of released files**, not by files still linked on the volume. This
+is the review's reading of `admitPlan`, with one fact added: unlinking does
+not remove the object, and in the controlled runtime nothing else does.
 
 Red/green, honestly: the guess predicts (b) NoSpace and (c) OK. (a) and
 (b) agree with it. For (c), the test was first written to the guess's
 prediction (`want OK`) and failed: `(c) T1-T4 released: 4 MiB ftruncate got
-NO_SPACE`. It now asserts NoSpace and passes. All five tests pass on the
+NO_SPACE`. It now asserts NoSpace and passes. All six tests pass on the
 unchanged product code. They are characterization tests, so there is no
 product fix to turn green.
 

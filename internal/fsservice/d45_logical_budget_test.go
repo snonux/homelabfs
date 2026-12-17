@@ -3,6 +3,7 @@ package fsservice
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -225,4 +226,76 @@ func TestD45DiagnosticTruncateAfterZeroingRelease(t *testing.T) {
 	if code := diagnose(f, 4<<20); code != fsapi.NoSpace {
 		t.Fatalf("zeroing release: 4 MiB ftruncate got %v, want NoSpace", code)
 	}
+}
+
+// d45Object is one object of the exported image, as admitPlan sees it.
+type d45Object struct {
+	kind  fsapi.Kind
+	nlink uint64
+	size  int64
+}
+
+func (f *fixture) imageObjects() (root d45Object, others []d45Object) {
+	f.t.Helper()
+	image, err := f.service.applied.Store.Export(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, o := range image.Objects {
+		v := d45Object{o.Attr.Kind, o.Attr.Nlink, o.Attr.Size}
+		if o.Attr.Object == f.c.Storage.Root {
+			root = v
+		} else {
+			others = append(others, v)
+		}
+	}
+	return root, others
+}
+
+// Orchestrator follow-up (a): after T1-T4's release, which objects are
+// still in the image and which carry size? (b) A fresh zq3 volume is only
+// the root (daemoncli initializeSource appends one VolumeInit), so every
+// other object after T1-T4 is the harness's.
+func TestD45ReleasedT1T4ObjectsKeepTheirSizes(t *testing.T) {
+	f := d45Fixture(t)
+	root, others := f.imageObjects()
+	if root.kind != fsapi.Directory || root.size != 0 || len(others) != 0 {
+		t.Fatalf("(b) fresh volume: root %+v, %d other objects", root, len(others))
+	}
+	runT1T4(f, true, false)
+	root, others = f.imageObjects()
+	if root.size != 0 || root.nlink != 2 {
+		t.Fatalf("root after release: %+v", root)
+	}
+	if r := f.ok(fsapi.Command{Operation: fsapi.Readdir, Object: f.c.Storage.Root, Limit: 32}); len(r.Entries) != 0 {
+		t.Fatalf("released names remain: %+v", r.Entries)
+	}
+	var dirs, zero int
+	var sized []int64
+	var total int64
+	for _, o := range others {
+		switch {
+		case o.kind == fsapi.Symlink:
+			t.Fatalf("T1-T4 create no symlink, found %+v", o)
+		case o.nlink != 0:
+			t.Fatalf("released object still linked: %+v", o)
+		case o.kind == fsapi.Directory:
+			if o.size != 0 {
+				t.Fatalf("unlinked directory with size: %+v", o)
+			}
+			dirs++
+		case o.size == 0:
+			zero++
+		default:
+			sized = append(sized, o.size)
+		}
+		total += o.size
+	}
+	slices.Sort(sized)
+	// 4 case leaves + setgid + sticky; created, owned, namespace are empty.
+	want := []int64{8, 8, 12, 12, 13, 15, 16, 19, 4096}
+	if dirs != 6 || zero != 3 || !slices.Equal(sized, want) || total != d45PayloadBytes {
+		t.Fatalf("(a) released image: %d dirs, %d empty files, sized %v (total %d), want 6, 3, %v (%d)", dirs, zero, sized, total, want, d45PayloadBytes)
+	}
+	t.Logf("(a) after release: %d unlinked objects remain, %d of them sized, %d bytes charged", len(others), len(sized), total)
 }
