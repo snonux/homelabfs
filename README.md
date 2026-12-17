@@ -21,10 +21,11 @@ It recommends a bbolt index for catalog records and per-block checksums, payload
 in 4 KiB blocks, a checkpoint record in place of the per-commit catalog image,
 checkpoints made in the background so that they do not stall writes, and a
 journal trim one checkpoint behind. `fsapi.Filesystem` and the journal format
-stay as they are. Revision 4 answers review rounds 1 to 3 and
+stay as they are. Revision 4b answers review rounds 1 to 4 and
 the observer's decisions: recovery redoes the journal suffix as one interval
-with one commit, and a full volume can still be freed. Round 3 confirmed the recovery argument; it awaits the
-confirmation of its last fixes:
+with one commit, a full volume can still be freed, and a volume that acknowledged
+writes always opens again (acceptance 12). Round 5 confirmed it (2026-12-17); the
+design is decided and step S3 (`g55`) starts:
 [Storage core](docs/design/Storage-core.md).
 
 **Guest path changes from 9p to local NFS (Paul, 2026-12-17; plan only, nothing

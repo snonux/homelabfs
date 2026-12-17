@@ -466,6 +466,18 @@ and the block; read the sequence again; if it changed, skip.
 
 ### 5.3 Checkpoint: nothing of it runs on the worker
 
+Three rules hold for the whole section (round-5 review, N1-N3, added at merge):
+
+- One committer runs at a time, and it finishes a whole checkpoint (C1-C9,
+  T1-T2) before the next starts. The journal peaks of 5.5 rely on this.
+- Frames the service writes on its own (at start, during repair, and the redo
+  commit) come out of the journal reserve, as do freeing commands that fill a
+  limit exactly. Open refuses only above `MaxFrames` and on the
+  (`Segments`+1)th segment, so the reserve, not the limit, must absorb them.
+- "Retained journal" means the segments on disk, including leftover segments
+  that recovery step R2 skips: the segment scan counts them against
+  `Segments`.
+
 **Flusher** (always running, off the worker). It starts a portion when 32 files
 or 1 MiB are unsynced, or after 1 s. For each file in the portion:
 
@@ -713,10 +725,16 @@ intervals plus less than one segment**. Two names are used from here on:
   its hard limit. It is below the soft limit of 192 MiB.
 
 Both hold unless a pin holds more. After a **lost redo commit** the journal
-can reach 296 MiB until the next two commits: intervals `P-1` and `P` below
-`through` (64 MiB), the redo suffix (160 MiB), two served intervals (64 MiB)
-and a segment. That is above the soft limit, so writes are slowed, and below
-the hard limit.
+can reach 328 MiB until the next two commits: intervals `P-1` and `P` below
+`through` (64 MiB), the redo suffix (160 MiB), three served intervals (96 MiB)
+and a segment. The third interval comes from the same overlap as the normal
+peak: the redo commit `P+1` skips C8 and C9, and after C7 of commit `P+2` the
+worker cuts `P+3` and fills `P+4` while that commit's C8, C9 and T2 still run.
+The journal falls to 296 MiB before T2 of `P+3` and to 264 MiB after the T2
+that trims `P-1` and `P` (round-5 review, N1). That is above the soft limit, so
+writes are slowed, and below the 448 MiB hard limit. This assumes one committer
+that finishes a whole checkpoint (C1-C9, T1-T2) before the next starts
+(section 5.3).
 
 What a retained frame may refer to (code S6 changes: `prior()`,
 `operation.go:110`; the "sequence equals index plus one" check,
@@ -1048,7 +1066,7 @@ release and reclaim; the no-op rename leaves the catalog unchanged.
 | (c) files | 6 fsyncs per object per export; plan and budget over all objects; full image per commit | keyed reads; totals; no image; no fsync on the command path except the journal |
 | (d) stored data | every file hashed three times | untouched files are not read |
 | NO_SPACE at file 378 | images never deleted | no images per commit |
-| restart, journal size, memory | replay from genesis; all frames kept | redo of at most three intervals; journal at most 168 MiB with the defaults (296 MiB after a lost redo commit); after an unclean stop the restart also checks the index (D11) |
+| restart, journal size, memory | replay from genesis; all frames kept | redo of at most three intervals; journal at most 168 MiB with the defaults (328 MiB after a lost redo commit, unless a pin holds it); after an unclean stop the restart also checks the index (D11) |
 
 `ReadDir` and the emptiness check become a seek in `ent`. Removed names live in
 `tomb`, so a directory with many removed names stays cheap. A truncate costs in
@@ -1125,7 +1143,7 @@ proportion to the checksum groups it drops, 64 blocks per record.
    (8 bytes each). Restart: at most three intervals of redo (five after a lost redo commit), one commit and
    the freelist load; after an unclean stop also one pass over the index
    records (D11), which grows with `n`. Journal on disk: at most 168 MiB with the defaults (88 MiB while
-   background work keeps up; 296 MiB after a lost redo commit, until the
+   background work keeps up; 328 MiB after a lost redo commit, until the
    next two commits),
    unless a pin holds it.
 6. The existing crash and recovery suites pass: `internal/apply`,
@@ -1386,7 +1404,7 @@ points.
 | Observer, D11 | cost as 1 s per 32 GiB of data, duration logged (R8, D11); check against `955` and `755` named in 8.6c |
 | Observer: a volume that acknowledged writes always opens again | acceptance 12 (8); "No budget refuses an open" (5.4); S4 and S6 rows (9) |
 | R4-B1 (revision 4b) frames and segments not reserved | journal reserve in bytes, frames and segments, with the table of hard limits for growing commands, and the rule for S4 and S5 (5.3 "Short of space"); "No budget refuses an open" (5.4); acceptance 12 names frames and segments; S4 row |
-| R4-B2 journal peak | 5.5: five intervals plus a segment, keeping-up peak 88 MiB, hard-limit peak 168 MiB, 296 MiB after a lost redo commit; 4.1 limits table, 5.3 soft-limit row, sections 7 and 8.5 |
+| R4-B2 journal peak | 5.5: five intervals plus a segment, keeping-up peak 88 MiB, hard-limit peak 168 MiB, 328 MiB after a lost redo commit (corrected at merge from 296, round-5 N1); 4.1 limits table, 5.3 soft-limit row, sections 7 and 8.5 |
 | R4-N1 R5 measures bytes only | R5 also refuses above 40,960 frames; R7 bounds the merged layer (5.4) |
 | R4-N2 `G` and the redo commit | narrowed in 5.4: `G` covers a clean stop and a kill; a lost commit on a full dataset may refuse, fail closed |
 | R4-N3 truncate and the sequence lock | 5.2 (truncate under the odd and even steps, dirty set, F3 and file size); test 8.6a |
