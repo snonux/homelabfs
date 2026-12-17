@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 13:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 14:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -35,12 +35,12 @@ This gives up finished 9p work to avoid more of it.**
 
 ## Overall estimate
 
-About **35-40%** of the whole project, give or take 10 points. This is the
+About **35%** of the whole project, give or take 10 points. This is the
 observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 60-65% | The core held in zq3's tests; the NFS way into the VM starts from zero |
+| 1. One machine, used from a VM | 50-55% | Correct in zq3's tests, but the storage core must be reworked to scale; the NFS way in has a first slice |
 | 2. Replication between machines | 45% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated, not wired into the service |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -79,17 +79,25 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## Current blockers
 
-- **Nothing is stuck.** The first NFS slice ended in "go" and is
-  merged.
-- **Saving gets slower as data grows (a problem in the core, not in NFS).** Paul's
-  rule from 12-17: it must not ([Performance](Performance.md)). The NFS lab gate
-  waits for this.
-  - Earlier saves (`f55`): cause found. Each save checks the whole journal again:
-    5 ms after 10 saves, 64 ms after 160, 312 ms after 1000. Chosen fix: check only
-    the new part per save, and the whole journal at start, after errors, at a
-    takeover and in the background.
-  - File size (`g55`): measured by 455, not fixed yet.
-  - Number of files and total data: `i55` is measuring them.
+- **The storage core does not scale yet. This is now the main obstacle** (agent's
+  measurement `i55`, review pending). One 4 KiB save with sync takes:
+
+  | What grows | Small | Large |
+  |---|---|---|
+  | Earlier saves: 10 / 1000 | 9 ms | 260 ms |
+  | File size: 64 KiB / 4 MiB | 5 ms | 50 ms |
+  | Number of files: 1 / 1000 | 6 ms | 932 ms |
+  | Stored data: 64 KiB / 32 MiB | 10 ms | 369 ms |
+
+  With files created one at a time, the volume was full after 378 files. The common
+  cause: each command handles the whole volume. Paul's rule (12-17) is that saving
+  must not slow down as data grows ([Performance](Performance.md)).
+  - `f55` fixes the part about earlier saves: each save checks only the new journal
+    part, and the whole journal at start, after errors, at a takeover and in the
+    background.
+  - `n55` is one common storage design for the rest (`g55`, `l55`, `m55`, `k55`),
+    before any more code is changed.
+- The first NFS slice ended in "go" and is merged; the next steps are in work.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
 - **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
   to find the cause.
@@ -205,3 +213,5 @@ working mount.
 | 12-17 12:43 | 455: first NFS slice works with a real Linux client, review pending; z45 in work | none | filed the core speed tasks f55 and g55 and the handle cache h55 |
 | 12-17 13:05 | 455's go confirmed by its review, sent back for one weak access test; z45 in work | none | asked to start the speed work (f55, i55) now |
 | 12-17 13:35 | 455 merged; f55 found why saving slows down; i55 in work; z45 done with its tests | none | chose the fix for f55; asked to start the next NFS tasks and z45's review |
+| 12-17 13:56 | i55: saving slows down with history, file size, file count and stored data; 555, 655, 755 and e55 in work; z45 in two reviews | none | asked for one storage design (n55) instead of separate patches |
+| 12-17 14:05 | n55 (storage design) in work on the laptop; 555 pushed; z45's default-path review passed, code review running; i55 sent back for one counter | none | none needed; keeping the laptop awake |
