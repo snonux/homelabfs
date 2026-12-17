@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 const progressSize = 242
@@ -74,6 +75,7 @@ func publish(ctx context.Context, f storage.Filesystem, c Config, source record.
 		return 0, err
 	}
 	p := progressRecord{workspace: c.Workspace, index: index, slots: slots, source: source, prefix: prefix, imageBytes: uint64(len(raw)), imageHash: sha256.Sum256(raw)}
+	workstats.Hashed(len(raw))
 	name := imageName(c.Workspace, index)
 	if err = writeFile(ctx, f, name, raw); err != nil {
 		return 0, err
