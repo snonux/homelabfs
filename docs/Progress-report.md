@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 15:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 15:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -80,7 +80,7 @@ observer's judgement (2026-12-17), not a measurement.
 ## Current blockers
 
 - **The storage core does not scale yet. This is now the main obstacle** (agent's
-  measurement `i55`, review pending). One 4 KiB save with sync takes:
+  measurement `i55`, merged). One 4 KiB save with sync takes:
 
   | What grows | Small | Large |
   |---|---|---|
@@ -92,26 +92,27 @@ observer's judgement (2026-12-17), not a measurement.
   With files created one at a time, the volume was full after 378 files. The common
   cause: each command handles the whole volume. Paul's rule (12-17) is that saving
   must not slow down as data grows ([Performance](Performance.md)).
-  - `f55` fixes the part about earlier saves: each save checks only the new journal
-    part, and the whole journal at start, after errors, at a takeover and in the
-    background.
-  - `n55` is one common storage design for the rest (`g55`, `l55`, `m55`, `k55`): a
-    small index (bbolt), checksums per block, and checkpoints in the background.
-    Calculated, not measured: about 9 KiB written and one disk sync per 4 KiB save.
-    Three reviews, with 6, 4 and 3 blocking points; the first two found possible data
-    losses on paper. The third confirmed the recovery argument; its points are two
-    wrong limits and one timing gap, to be fixed in the document. Step S2 (`l55`) has
-    started; nothing of the new format is built yet.
-- The first two NFS steps are merged: the first slice (`455`) and all file and
-  directory operations (`555`). Safe saving (`655`) is in review, restarts (`755`)
-  were sent back once and are corrected, the volume limit (`e55`) is in work.
-- The "busy" error when unmounting after a restart is gone on the laptop (18 of 20 runs
-  before, 0 of 40 after). Still to test: after a crash, and on Rocky.
+  - Earlier saves (`f55`): fixed on its branch, durability review next. A save after
+    1000 earlier ones takes 3.8 ms instead of 312 ms in the simulator (agent's
+    figures). Each save checks only the new journal part; the whole journal is
+    checked at start, after errors, at a takeover and in the background.
+  - The rest: the storage design (`n55`) is decided and merged after five reviews
+    ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
+    checkpoints in the background. Calculated, not measured: about 9 KiB written and
+    one disk sync per 4 KiB save. Steps S2 (`l55`) and S3 (`g55`) are in work.
+- **A full volume could not be opened again** (found by `e55`, about 500 small saves
+  over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
+  The new storage format has to fix it; only test data is affected.
+- The first two NFS steps are merged (`455`, `555`). Safe saving (`655`) was sent back
+  for a wrong statement in its documentation, the volume limit (`e55`) for its tests.
+  Restarts (`755`) were sent back twice: after "closed", old data could still leave
+  the server on one kind of connection.
+- The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
+  60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
+  probably the directory listing missing in the first slice. Still to test on Rocky.
 - README.md had grown to 180 KB; `r55` and `s55` slim it down, and `v55` then makes the
   large documents loadable in parts.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
-- **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
-  to find the cause.
 - **To settle before the NFS lab gate:** the test setups still limit a volume to
   4 MiB (`e55`).
 - **Known price of NFS:** another guest can briefly read old data, so several
@@ -128,8 +129,8 @@ observer's judgement (2026-12-17), not a measurement.
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
   - zz4 (W1, wiring into the daemon): first slice merged, with an explicit
-    first-start rule. The rest is split into `z45` (in work), `055`, `155`, `255`
-    and `355`.
+    first-start rule. `z45` (confirmed first start) is merged too; `055` and
+    `155` are in work, then `255` and `355`.
 
 **Known gaps:**
 - Since 2026-12-16, kernel, podman and crun updates are held on Rocky and all
@@ -144,8 +145,8 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. The NFS front end complete (`555`, `655`, `755`) and saving no longer slowed by
-   history (`f55`); then the NFS gate on the lab (`b55`).
+1. The NFS front end complete (`555`, `655`, `755`) and saving that no longer
+   slows down as data grows (`f55`, then storage steps S2 to S4); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -228,3 +229,4 @@ working mount.
 | 12-17 14:05 | n55 (storage design) in work on the laptop; 555 pushed; z45's default-path review passed, code review running; i55 sent back for one counter | none | none needed; keeping the laptop awake |
 | 12-17 14:35 | 555 merged; storage design written, blocked by review 1 on six points, revision 2 ready; z45 passed both reviews, last fixes; i55 corrected | none | approved the design's direction; asked that checkpoints never stall saves and that recovery keeps its logs until it is done |
 | 12-17 15:05 | storage design: recovery confirmed, details left; unmount error fixed; 655 in review; 755 corrected; README cleanup started | i55 waited about 35 min for its second review | woke the main agent for i55; decided the design's open points |
+| 12-17 15:35 | merged: storage design n55, measurements i55, first start z45; f55 done (312 ms to 3.8 ms), review next; 755 blocked by a real leak; README cleanup passed its review | none (755 has had two failed reviews, each with a different, narrower point) | corrected the cause of the unmount error; confirmed the design's defaults |
