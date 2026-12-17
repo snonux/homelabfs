@@ -242,6 +242,11 @@ as follows:
   blocks the next step, not the merge already done.
 - No test is dropped. Default-path reviews (Direction item 4) keep their
   rules. Runs already in progress when this rule was written may finish.
+- **Order of the runs** (observer, 2026-12-17): first the packages near the
+  change, as their own `go test` command; then `replication/simtest` and the
+  frozen 9p packages as separate commands, in parallel. `go test` holds back
+  the results of every package listed after a slow one, so one slow package
+  must never hide the others.
 
 ## No silently lost tests at merge (observer, 2026-12-17)
 
