@@ -148,3 +148,82 @@ Verdict: BLOCKED
   the guest page cache, which agrees with docs/NFS-guest-path.md.
 - **No v1/E2 golden or format changed.** No test lost. Red-first evidence is
   in the commit message and NFS5-result.md.
+
+# Review round 2 for task 855
+
+Fixes on `claude/worker-card-task-i7ctnm` (`6ba9074`, `ba9636c`; main
+`2a5d6b6` merged as `5380157`). Checked merged with current `origin/main`
+`94ede19` (merges cleanly). Host `vm`, as root. Only the round-1 blockers
+and the orchestrator's items (a)-(d) were checked.
+
+```text
+Review round 2 for task 855
+Checks run:
+  go build ./...; go vet ./internal/daemoncli: OK
+  go test -count=1 daemoncli nfsfront admin nfsbudget (merged with 94ede19):
+    nfsfront, admin, nfsbudget ok; daemoncli FAIL only in
+    TestBehaviorThreeRootStorageAndReplay ("root 4 not actually used"),
+    which fails the same way on origin/main 94ede19 alone (not this task)
+  go test -race -run NFS ./internal/daemoncli: ok; all 13 NFS tests pass once
+  Mutants:
+    R1 unreservedPorts not gated by testNFSLoopback: KILLED
+       (TestNFSReservedPortsFailClosed)
+    R2 testNFSUnreservedPorts defaults to true: KILLED when the test runs alone
+       ("unreserved ports true"); survives under -run NFS because an earlier
+       test's withTestLoopback cleanup resets it to false. Harmless alone,
+       since R1 is pinned
+    R3 nfsFrontConfig hands the front end struct{fsapi.Filesystem}: KILLED
+       (TestNFSServeFrontEndSeesFinalRefusal)
+    R4 serve path leaks one fd (syscall.Open): KILLED; R5 extra goroutine: KILLED
+  Flakiness of TestNFSKeysAbsentChangeNothing, unmodified, merged tree:
+    -count=40 alone: 2 of 40 FAIL; -count=40 -run ^TestNFS: 5 of 40 FAIL
+    e.g. "goroutines 2 -> 6 (main 6) -> 2, files 7 -> 17 (main 18) -> 7"
+         and "files 7 -> 19 (main 18) -> 7"
+    The differing descriptors (instrumented): a second open of
+    owner/00000000000000000001-open.hfj and the owner/ directory. Both
+    belong to main's asynchronous S3 prefix check (fsservice
+    startPrefixCheck/runPrefixCheck), which is open on one side and not on
+    the other at the moment of measurement. This is timing, not a
+    default-path change.
+  Docs: tools/docs check_doc_size, doc_index check, check_links --live,
+    check_readme_size: all OK
+BLOCKING:
+  1. internal/daemoncli/nfskeys_test.go:584,603,650
+     (TestNFSKeysAbsentChangeNothing) is flaky, about 5% of runs after merging
+     main. The reference (fMain) and the subject (f1) are each one openFDs()
+     snapshot taken while main's asynchronous prefix check may hold a second
+     journal fd and the owner/ directory. stableGoroutines and
+     settledGoroutines settle goroutines only, not files. The comparison
+     len(f1) != len(fMain) then differs by +-1. See it:
+     go test -count=40 -run '^TestNFSKeysAbsentChangeNothing$' ./internal/daemoncli
+     Item (a) asks the test to still pass after merging main. It does
+     not, reliably. Fix: wait for the prefix check to finish (a service
+     observation or hook) before each fd snapshot, or settle the fd list
+     the way stableGoroutines settles goroutines. Keep R4 killed.
+  Round-1 blocker 2 (reserved ports): FIXED. testNFSUnreservedPorts defaults
+  to false and TestNFSReservedPortsFailClosed kills M4/R1. The red first is
+  credible: it fails with the old default when run alone.
+NON-BLOCKING:
+  a. TestNFSReservedPortsFailClosed's at-rest check depends on test order: it
+     only sees the package default when it runs before any withTestLoopback
+     test. Under -run NFS the R2 mutant survives. Consider asserting the
+     default from a fresh process, or snapshotting the values in an init()
+     in the test file.
+  b. (a)'s reference is "main's path inside this binary". Both sides go
+     through the new openLocalWith; only the closure differs. That proves
+     the closure. The move of the openLocalMode body into openLocalWith is
+     shown by review (moved code), not by the test. This is acceptable as
+     stated in the commit's Gaps.
+  c. (c) Docs: verified. NFS-guest-path.md, Configuration.md, nfskeys.go and
+     NFS5-result.md now say a private RFC 1918/ULA address is checked, only
+     255.255.255.255 among broadcasts is refused, and a host-only link (and
+     subnet network/broadcast addresses, in nfskeys.go) is the operator's
+     duty. These statements match the code.
+  d. (d) Verified. runNFSServe builds the front end with nfsFrontConfig, which
+     hands over local.service (*fsservice.Service) itself. The test asserts
+     the nfsfront.FinalRefuser type through that same function. Over RPC,
+     after BlockAdmission, FSSTAT answers NFS3ERR_IO (5) rather than JUKEBOX
+     (10008). It tolerates JUKEBOX for at most 2 s first. A wrapper mutant
+     (R3) is killed.
+Verdict: BLOCKED
+```
