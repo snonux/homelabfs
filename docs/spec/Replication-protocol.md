@@ -1884,7 +1884,12 @@ Race record of review round 3 (tests only, `internal/normalnode` the only
 changed package, as the orchestrator asked): commit `664c6fe3` (after
 merging `origin/main`), `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1
 -timeout 55m ./internal/normalnode`, 2026-12-17 11:42:37-11:42:59Z, cloud
-container `vm`: **pass** (18.7 s).
+container `vm`: **pass** (18.7 s). 664c6fe3 had deleted
+`TestFormationLostMemberDoesNotReachServing` and
+`TestFormationPartlyInitialisedGroupDoesNotReachServing` by mistake;
+`d19ee8af` restores both verbatim from `cf3123a9`. Race record of that
+commit: the same command, 2026-12-17 11:48:52-11:49:14Z, cloud container
+`vm`: **pass** (18.7 s).
 
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
