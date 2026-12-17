@@ -1935,6 +1935,23 @@ once, so the T9-T11 steps and the T9 ARM may follow). `check`, `status`,
 the run state and the `correlate.py` T9/T11 and command outputs repeat
 which run released each case (`resumed`); the state adds each credited
 case's earlier correlation and release stdout digests.
+
+**T5 run fill guard (x45).** A T5 run plan (T1-T4 resumed, only
+mapped-pressure dispatched) must also pin its companion run's record,
+`companion`: `{"path", "sha256"}`. `fill_plan.py batch --companion-record
+PATH` writes that record when it fills the companion plan (T5 deferred,
+nothing resumed, no `diagnostic`; any other plan refuses and nothing is
+written). The record holds the companion plan's digest and run ID, its
+candidate, installed manifest and `probe_sha256`, its `fd_attr` choice and
+`controller.py`'s request limits (every integer constant named like a
+deadline or request limit, `REQUEST_LIMIT_NAME`, so a later T5-only
+deadline is compared too). The T5 plan's fill, `check` and `probe` refuse,
+naming the differing field, when any of these differs from the T5 plan or
+the running controller, when a resumed entry names another run or plan,
+or when the record is missing, unreadable, changed or of a diagnostic plan.
+The record is staged as `inputs/companion-record.json` and its bytes are
+rechecked on every reopen. Other plans may not carry `companion`; plans
+without it keep their bytes and digest.
 `zq3_acceptance_complete` stays false as before. A plan without `resumed`
 keeps its bytes, digest, state and outputs exactly as before.
 

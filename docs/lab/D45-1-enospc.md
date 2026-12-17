@@ -338,10 +338,21 @@ In order:
 1. Land every `guest.py` change either run needs (2c, any T5 deadline),
    then build and admit the candidate.
 2. **Credit and companion run:** T1-T4 released, T5 deferred, T6-T11. This
-   is a non-diagnostic plan.
+   is a non-diagnostic plan. Its fill runs `fill_plan.py batch
+   --companion-record PATH` (x45), which also writes the companion record:
+   the plan digest and run ID, candidate, installed manifest,
+   `probe_sha256` (`guest.py`), the `fd_attr` choice and `controller.py`'s
+   request limits at that fill.
 3. **T5 run:** a fresh volume, T1-T4 `resumed` from run 2, and only T5
    dispatched. Same candidate, installed manifest, `probe_sha256` and
-   `fd_attr` as run 2. T6-T11 are not in scope.
+   `fd_attr` as run 2. T6-T11 are not in scope. The plan pins run 2's
+   record (`companion`: `{path, sha256}`). Its fill, `controller.py check`
+   and `probe` refuse it, naming the field, if any of the recorded values
+   differs from this plan or this controller, if a resumed case comes from
+   another run, or if the record is missing, unreadable or diagnostic. So a
+   voided credit shows at fill, not as a run starting at T1 inside the
+   window (x45; the reopen of a running T5 run rechecks the record's bytes,
+   not the limits again).
 4. The record lists each test with the run that passed it. zq3 counts as
    complete under the observer's rule only if run 2's T1-T4 and T6-T11 and
    run 3's T5 all pass on the same candidate and spec.

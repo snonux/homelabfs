@@ -48,6 +48,12 @@ shape. Afterwards `next` and `lifecycle` refuse, state and status say
 `zq3_counts: false`, and no later run may take resume credit from this one.
 Such a run is never a zq3 run and never T5. Absent `diagnostic`, plan bytes,
 state and outputs are exactly as before.
+
+A T5 run plan (x45: T1-T4 resumed, only T5 dispatched) must pin its
+companion run's record (`companion`, written by fill_plan.py `batch
+--companion-record`). Validation refuses it before any window when the
+probe, candidate, installed manifest, fd_attr choice or this controller's
+request limits differ from that record (see check_companion).
 """
 import argparse
 import base64
@@ -389,7 +395,7 @@ DEFERRAL_REASON_LIMIT = 512  # Characters; a reason is a sentence, not evidence.
 # guest.py expects the option in mountinfo (and refuses it otherwise).
 PLAN_FIELDS = ["version", "run_id", "ssh", "host", "guest", "probe_sha256",
                "candidate_manifest_sha256", "installed_manifest_sha256", "requests", "seconds"]
-OPTIONAL_PLAN_FIELDS = ["deferred", "fd_attr", "resumed", "session", "diagnostic"]
+OPTIONAL_PLAN_FIELDS = ["deferred", "fd_attr", "resumed", "session", "diagnostic", "companion"]
 # h45: the d45 diagnostic step, a separate request kind (guest.py
 # DIAGNOSTICS), disjoint from CASES and DEFERRABLE. A plan opts in with
 # `diagnostic`: {"name", "reason"} (bound into the plan digest); absent, the
@@ -409,6 +415,28 @@ RESUMED_STATE_LIMIT = 512 << 10
 # candidate, installed manifest, guest probe bytes and hfs_fdattr choice, so
 # the credited per-case checks ran against what this run runs.
 SAME_CANDIDATE = ["candidate_manifest_sha256", "installed_manifest_sha256", "probe_sha256"]
+# x45: the T5 run's fill guard. A T5 run plan (T5_RUN_CASES dispatched, every
+# other planned case resumed) must pin the companion run's record
+# (`companion`: {"path", "sha256"}), which fill_plan.py `batch
+# --companion-record` writes when it fills the companion plan (T5 deferred, no
+# resume, no diagnostic). The record names the companion plan's digest and
+# run, its candidate, installed manifest, probe (guest.py) digest, fd_attr
+# choice and this controller's request limits at that fill. Fill, `check` and
+# `probe` refuse the T5 plan when any of them differs from this plan and this
+# controller, when a resumed case is credited from another run, or when the
+# record is missing, unreadable or of a diagnostic plan: the voided credit
+# would otherwise only show inside the window, as a run starting at T1.
+T5_RUN_CASES = ["mapped-pressure"]
+COMPANION_VERSION = "homelabfs-retained9p-companion-record/1"
+COMPANION_FIELDS = ["version", "run_id", "plan_sha256", "candidate_manifest_sha256",
+                    "installed_manifest_sha256", "probe_sha256", "fd_attr", "request_limits", "diagnostic"]
+COMPANION_RECORD_LIMIT = 64 << 10
+COMPANION_INPUT = "companion-record.json"
+# Which module constants are request limits: by name, so a limit added later
+# (s45's T5-only deadline, say T5_REQUEST_SECONDS_MAX) is recorded and
+# compared without editing a list here. Only integer-valued constants (or
+# lists, tuples and dicts of them) count; REQUEST_FIELDS and the like do not.
+REQUEST_LIMIT_NAME = re.compile(r"[A-Z0-9_]*(SECONDS|REQUEST_LIMIT|DEADLINE|DISPATCH_MARGIN|RUN_WINDOW)[A-Z0-9_]*\Z")
 REQUEST_FIELDS = ["version", "run_id", "boot_id", "provider_nonce", "manifest_sha256",
                   "mounts", "case", "seconds"]
 RELEASE_VERSION = "homelabfs-retained9p-release/1"  # Same as guest.py.
@@ -702,17 +730,33 @@ def pinned_sources(plan):
         for kind in ["plan", "state"]:
             sources["resumed-" + item["case"] + "-" + kind + ".json"] = (
                 item[kind]["path"], item[kind]["sha256"], RESUMED_STATE_LIMIT)
+    # x45: a T5 run plan's companion record is staged and rechecked the same way.
+    if "companion" in plan:
+        sources[COMPANION_INPUT] = (plan["companion"]["path"], plan["companion"]["sha256"],
+                                    COMPANION_RECORD_LIMIT)
     return sources
 
 
 def validate(plan):
     """Static plan checks, then one verified read of every pinned input."""
     validate_shape(plan)
-    inputs = {name: verified_bytes(path, expected, bound)
-              for name, (path, expected, bound) in pinned_sources(plan).items()}
+    inputs = {}
+    for name, (path, expected, bound) in pinned_sources(plan).items():
+        if name != COMPANION_INPUT:
+            inputs[name] = verified_bytes(path, expected, bound)
+            continue
+        try:  # x45: fail closed with the reason, before any window opens.
+            inputs[name] = verified_bytes(path, expected, bound)
+        except (OSError, Refused) as failure:
+            raise Refused("T5 run plan: companion record missing, unreadable or changed (" +
+                          str(failure) + "); refused before any window opens") from None
     inputs["probe.py"].decode("utf-8")
     for name in ["host", "guest"]:
         check_pin(inputs[name + "-known_hosts"], plan[name])
+    # x45 first: the companion record names the differing field, which the
+    # more general check_resumed refusal does not.
+    if "companion" in plan:
+        check_companion(plan, inputs[COMPANION_INPUT])
     for item in plan.get("resumed", []):
         check_resumed(plan, item, inputs["resumed-" + item["case"] + "-plan.json"],
                       inputs["resumed-" + item["case"] + "-state.json"])
@@ -779,6 +823,7 @@ def validate_shape(plan):
     validate_targets(plan)
     validate_requests(plan)
     validate_diagnostic(plan)
+    validate_companion(plan)
 
 
 def validate_diagnostic(plan):
@@ -805,6 +850,86 @@ def validate_diagnostic(plan):
     if "resumed" in plan:
         raise Refused("a diagnostic plan may not resume earlier cases")
     return value
+
+
+def is_t5_run(plan):
+    """x45: a T5 run plan resumes every planned case but T5 and dispatches only T5."""
+    return "resumed" in plan and dispatched_cases(plan) == T5_RUN_CASES
+
+
+def validate_companion(plan):
+    """Static x45 shape: `companion` exactly on a T5 run plan, as {path, sha256}."""
+    if not is_t5_run(plan):
+        if "companion" in plan:
+            raise Refused("companion record only on a T5 run plan (T1-T4 resumed, only "
+                          "mapped-pressure dispatched)")
+        return
+    if "companion" not in plan:
+        raise Refused("T5 run plan needs the companion run's record (companion: {path, sha256}, "
+                      "from fill_plan.py batch --companion-record); refused before any window opens")
+    closed(plan["companion"], ["path", "sha256"])
+    if not isinstance(plan["companion"]["path"], str) or not isinstance(plan["companion"]["sha256"], str) or \
+            not HASH.fullmatch(plan["companion"]["sha256"]):
+        raise Refused("companion record needs a path and its exact SHA256")
+
+
+def request_limits():
+    """x45: this controller's request limits, by name (REQUEST_LIMIT_NAME)."""
+    def integral(value):
+        if isinstance(value, (list, tuple)):
+            return all(integral(item) for item in value)
+        if isinstance(value, dict):
+            return all(isinstance(key, str) and integral(item) for key, item in value.items())
+        return type(value) is int
+
+    def plain(value):
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in sorted(value.items())}
+        return value
+    return {name: plain(value) for name, value in sorted(globals().items())
+            if REQUEST_LIMIT_NAME.fullmatch(name) and integral(value)}
+
+
+def companion_record_shape(record):
+    """A companion record's closed shape (x45); refuses a diagnostic one."""
+    closed(record, COMPANION_FIELDS)
+    if record["version"] != COMPANION_VERSION:
+        raise Refused("companion record version is not " + COMPANION_VERSION)
+    if record["diagnostic"] is not False:
+        raise Refused("companion record is of a diagnostic run: its cases are never T5 resume credit")
+    for key in ["plan_sha256", "candidate_manifest_sha256", "installed_manifest_sha256", "probe_sha256"]:
+        if not isinstance(record[key], str) or not HASH.fullmatch(record[key]):
+            raise Refused("companion record " + key + " is not SHA256 hex")
+    if type(record["fd_attr"]) is not bool or not isinstance(record["request_limits"], dict) or \
+            not isinstance(record["run_id"], str):
+        raise Refused("companion record fd_attr/request_limits/run_id malformed")
+    return record
+
+
+def check_companion(plan, raw):
+    """x45: the T5 run plan matches its companion run's record, field by field."""
+    try:
+        record = companion_record_shape(parse(raw))
+    except ValueError:
+        raise Refused("companion record is not JSON") from None
+    for item in plan["resumed"]:
+        if item["run_id"] != record["run_id"] or item["plan"]["sha256"] != record["plan_sha256"]:
+            raise Refused("T5 run plan: resumed " + item["case"] + " is not credited from the companion "
+                          "run " + record["run_id"] + " and plan " + record["plan_sha256"])
+    differ = [key for key in SAME_CANDIDATE if record[key] != plan[key]]
+    if record["fd_attr"] is not ("fd_attr" in plan):
+        differ.append("fd_attr")
+    limits = request_limits()
+    if record["request_limits"] != limits:
+        names = sorted(name for name in set(limits) | set(record["request_limits"])
+                       if limits.get(name) != record["request_limits"].get(name))
+        differ.append("request_limits (" + ", ".join(names) + ")")
+    if differ:
+        raise Refused("T5 run plan differs from the companion run's record in " + ", ".join(differ) +
+                      ": the T1-T4 credit is void; refused before any window opens")
+    return record
 
 
 def validate_targets(plan):

@@ -19,6 +19,12 @@ is error-prone, so this tool writes the final plans from recorded evidence:
   `resumed`, z15) is declared the same way: the `resumed` entries and only
   the remaining requests, or none and a `session` identity object when every
   planned case is resumed; the fill fills the session like a request.
+  With `--companion-record OUT` (x45) the fill of the companion plan (T5
+  deferred, no resume, no diagnostic) also writes that run's record: its
+  plan digest and run, candidate, installed manifest, probe (guest.py)
+  digest, fd_attr choice and controller.py's request limits. The later T5
+  run plan pins it (`companion`); its fill and `controller.py check` refuse
+  the T5 plan when any of these differ, before any window opens.
 * `bootstrap` fills the bootstrap plan's `observer.ssh_sha256` (F1) from the
   Phase 4 fact file `sha256 -r /usr/bin/ssh` printed on f3.
 
@@ -343,18 +349,51 @@ def publish(output, raw, check):
     return digest(raw)
 
 
+def companion_record(plan, plan_sha256):
+    """x45: the companion run's record, from its validated filled plan.
+
+    Only a companion plan has one: T5 mapped-pressure deferred, nothing
+    resumed and no diagnostic (fail closed: any other plan refuses). The
+    probe digest is the plan's, which plan_snapshot verified against guest.py.
+    """
+    require("mapped-pressure" in [item.get("case") for item in plan.get("deferred", [])],
+            "companion record only for a plan that defers T5 mapped-pressure")
+    require("resumed" not in plan, "companion record only for a plan that dispatches T1-T4 itself (no resumed)")
+    require("diagnostic" not in plan, "a diagnostic plan is never a companion run")
+    return {"version": controller.COMPANION_VERSION, "run_id": plan["run_id"], "plan_sha256": plan_sha256,
+            "candidate_manifest_sha256": plan["candidate_manifest_sha256"],
+            "installed_manifest_sha256": plan["installed_manifest_sha256"],
+            "probe_sha256": plan["probe_sha256"], "fd_attr": "fd_attr" in plan,
+            "request_limits": controller.request_limits(), "diagnostic": False}
+
+
 def batch(args):
     template = load_template(args.template, args.template_sha256)
     facts = run_evidence(args.bootstrap_run, args.bootstrap_plan_sha256)
     plan = fill_batch(template, facts)
     raw = filled_bytes(plan)
+    record_output = getattr(args, "companion_record", None)
+    if record_output is not None:
+        # Both outputs are fresh, and the record is refused before the plan
+        # appears when the plan is not a companion plan.
+        controller.check_output_path(record_output)
+        require(not os.path.lexists(record_output), "companion record output exists: never overwritten")
+        companion_record(plan, controller.digest(raw))
     sha256 = publish(args.output, raw, lambda path, expected: controller.plan_snapshot(path, expected))
+    extra = {}
+    if record_output is not None:
+        record = companion_record(plan, sha256)
+        record_raw = (json.dumps(record, indent=1, sort_keys=True) + "\n").encode()
+        extra = {"companion_record": record_output, "companion_record_sha256": publish(
+            record_output, record_raw,
+            lambda path, _: controller.companion_record_shape(controller.load(path)))}
     # The validated plan's planned cases and deferrals, so the operator sees a
     # deferral in the same report that gives the digest to pin.
     return {"output": args.output, "sha256": sha256, **controller.deferral_record(plan),
             "boot_id": facts["boot_id"],
             "provider_nonce": facts["provider_nonce"], "manifest_sha256": facts["manifest_sha256"],
-            "mount_ids": [mount["mount_id"] for mount in facts["mounts"]], "fd_attr": facts["fd_attr"]}
+            "mount_ids": [mount["mount_id"] for mount in facts["mounts"]], "fd_attr": facts["fd_attr"],
+            **extra}
 
 
 def bootstrap_fill(args):
@@ -372,6 +411,8 @@ def arguments(argv):
     filling = sub.add_parser("batch", help="controller batch plan from a READY bootstrap run (F6/F7)")
     filling.add_argument("--bootstrap-run", required=True, help="bootstrap.py run --output directory")
     filling.add_argument("--bootstrap-plan-sha256", required=True)
+    filling.add_argument("--companion-record", help="x45: also write the companion run's record here "
+                         "(companion plan only: T5 deferred, no resumed, no diagnostic)")
     observing = sub.add_parser("bootstrap", help="bootstrap plan observer.ssh_sha256 from the Phase 4 fact (F1)")
     observing.add_argument("--ssh-fact", required=True, help="output of `sha256 -r /usr/bin/ssh` on f3")
     for command in (filling, observing):

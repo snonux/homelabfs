@@ -190,6 +190,39 @@ class BatchTests(BatchCase):
         with self.assertRaisesRegex(controller.Refused, "installed-manifest pin"):
             controller.plan_snapshot(str(template))
 
+    def test_companion_fill_writes_the_companion_record(self):
+        """x45: the companion plan's fill records what the T5 run must match."""
+        def defer(plan):
+            plan["requests"].pop()
+            plan["deferred"] = [{"case": "mapped-pressure", "reason": "x45 companion: T5 runs alone later"}]
+        _, plan_sha256 = self.bootstrap_run()
+        template, template_sha256 = batch_template(self.root, defer)
+        record_path = self.root / "companion-record.json"
+        code, report = self.fill(*self.argv(plan_sha256, template, template_sha256),
+                                 "--companion-record", record_path)
+        self.assertEqual(code, 0, report)
+        record = json.loads(record_path.read_bytes())
+        plan = json.loads(self.out.read_bytes())
+        self.assertEqual(report["companion_record_sha256"], sha(record_path.read_bytes()))
+        self.assertEqual(record, {
+            "version": controller.COMPANION_VERSION, "run_id": "zq3-r1", "plan_sha256": report["sha256"],
+            "candidate_manifest_sha256": plan["candidate_manifest_sha256"],
+            "installed_manifest_sha256": MANIFEST, "probe_sha256": sha(controller.GUEST.read_bytes()),
+            "fd_attr": False, "request_limits": controller.request_limits(), "diagnostic": False})
+
+    def test_companion_record_of_a_plan_running_t5_refuses_and_writes_nothing(self):
+        _, plan_sha256 = self.bootstrap_run()
+        record_path = self.root / "companion-record.json"
+        self.refuses(self.argv(plan_sha256) + ["--companion-record", record_path], "defers T5")
+        self.assertFalse(os.path.lexists(record_path))
+
+    def test_existing_companion_record_is_never_overwritten(self):
+        _, plan_sha256 = self.bootstrap_run()
+        record_path = self.root / "companion-record.json"
+        record_path.write_bytes(b"earlier record\n")
+        self.refuses(self.argv(plan_sha256) + ["--companion-record", record_path], "never overwritten")
+        self.assertEqual(record_path.read_bytes(), b"earlier record\n")
+
     def test_existing_output_is_never_overwritten(self):
         _, plan_sha256 = self.bootstrap_run()
         self.out.write_bytes(b"earlier plan\n")

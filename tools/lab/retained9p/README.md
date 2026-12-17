@@ -367,6 +367,19 @@ command outputs carry `resumed` (which run released each case); a plan
 without the key is unchanged. Procedure:
 [zq3 run plan](../../../docs/lab/zq3-run-plan.md#phase-10-gate-matrix-b-inside-the-window).
 
+**T5 run fill guard (x45).** A T5 run plan (T1-T4 resumed, only
+mapped-pressure dispatched) must pin its companion run's record,
+`companion`: `{"path", "sha256"}`, which `fill_plan.py batch
+--companion-record PATH` writes when it fills the companion plan (T5
+deferred, no `resumed`, no `diagnostic`). The record holds the companion
+plan digest and run ID, candidate, installed manifest, `probe_sha256`,
+`fd_attr` choice and `request_limits()` (every integer constant matching
+`REQUEST_LIMIT_NAME`). The T5 plan's fill, `check` and `probe` refuse it,
+naming the field, when any of these differs from the plan or the running
+controller, when a resumed entry names another run or plan, or when the
+record is missing, unreadable, changed or diagnostic. The record is staged
+as `inputs/companion-record.json`. Tests: `test_companion.py`.
+
 ### Pre-window dispatch rehearsal (task 025)
 
 `rehearsal.py` exercises the dispatch path against the running, stock Rocky
