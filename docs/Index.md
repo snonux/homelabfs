@@ -20,6 +20,7 @@
 - [docs/NFS-guest-path.md](NFS-guest-path.md) (M): Plan for the local NFS guest mount, its gate G1-G10 and its tasks.
 - [docs/NFS1-result.md](NFS1-result.md) (M): Result of NFS1, the first NFSv3 slice in the daemon (task 455).
 - [docs/NFS2-result.md](NFS2-result.md) (M): Result of NFS2, namespace and attribute operations (task 555).
+- [docs/NFS11-result.md](NFS11-result.md) (M): Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3.
 - [docs/NFS3-result.md](NFS3-result.md) (M): Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655).
 - [docs/NFS4-result.md](NFS4-result.md) (M): Result of NFS4, handles, not-serving answers and revocation fencing (task 755).
 - [docs/Kubernetes-and-migration.md](Kubernetes-and-migration.md) (S): Canary volume publication on k3s, pod placement and scope limits.

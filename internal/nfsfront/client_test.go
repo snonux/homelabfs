@@ -22,7 +22,8 @@ type rig struct {
 	vol    *nfsdev.Volume
 	fs     fsapi.Filesystem // what the server calls; defaults to vol.Service
 	wrap   func(fsapi.Filesystem) fsapi.Filesystem
-	auth   *Authority // nil: the server's own fixed authority
+	auth   *Authority                               // nil: the server's own fixed authority
+	open   func(dir string) (*nfsdev.Volume, error) // nil: OpenWithLimits(limits)
 	// recordTimeout, if set, is Config.RecordTimeout (the reply write deadline).
 	recordTimeout time.Duration
 	idleTimeout   time.Duration            // if set, Config.IdleTimeout
@@ -45,7 +46,13 @@ func newRig(t testing.TB, wrap func(fsapi.Filesystem) fsapi.Filesystem) *rig {
 
 func (r *rig) start() {
 	r.t.Helper()
-	v, err := nfsdev.OpenWithLimits(context.Background(), r.dir, r.limits)
+	var v *nfsdev.Volume
+	var err error
+	if r.open != nil {
+		v, err = r.open(r.dir)
+	} else {
+		v, err = nfsdev.OpenWithLimits(context.Background(), r.dir, r.limits)
+	}
 	if err != nil {
 		r.t.Fatal(err)
 	}
