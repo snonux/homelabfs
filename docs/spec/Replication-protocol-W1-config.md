@@ -111,7 +111,19 @@ opened, readiness hook always given, readiness option always set.
 
 ## Race run
 
-Recorded below once the run on the review-round commit has finished.
+Review round 1 (task 445 rule): commit `399e349` (the code commit; the
+next one adds only this record), `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test
+-race -count=1 -timeout 60m` over `internal/daemoncli` and its importers
+(`cmd/homelabfs` (no tests), `internal/controlledruntime`,
+`internal/runtimeprep`), 2026-12-17 16:44:45-17:01:54Z, cloud container
+`vm`: **all pass** (`daemoncli` 13.1 s, `controlledruntime` 1005 s,
+`runtimeprep` 2.1 s). Full suite without `-race` on the same tree:
+16:28:54-16:39:43Z, all pass. The known `internal/normalnode` flake
+(`TestR22ReplicaRestartCatchesUpWithoutGatingServing`, x55) is outside this
+run: normalnode is unchanged and not an importer.
+
+First submission: commit `93bed7e`, the same command and packages,
+15:46:40-16:04:19Z: all pass.
 
 ## Not done
 
