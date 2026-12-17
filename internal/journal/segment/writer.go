@@ -414,3 +414,31 @@ func cloneOpen(open record.SegmentOpen) record.SegmentOpen {
 	open.PreviousSeal = cloneReference(open.PreviousSeal)
 	return open
 }
+
+// Usage reports what a reader of the whole stream will count: frames (every
+// position used so far, structural OPEN and SEAL frames included), their
+// bytes, the number of segments, and the bytes the current segment still
+// takes before a rotation (0 when it is sealed). It changes nothing.
+func (w *Writer) Usage() Usage {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	u := Usage{Frames: int64(w.next) - 1, Bytes: w.bytes, Segments: len(w.segments), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
+	if w.current.Seal == nil {
+		u.Left = int64(w.current.Open.MaximumBytes) - w.state.offset - sealBytes
+	}
+	return u
+}
+
+// Usage is a writer's view of its stream; see Writer.Usage. Rotation is the
+// most a rotation adds: a SEAL and the successor OPEN.
+type Usage struct {
+	Frames, Bytes, Left, SegmentBytes, BytesLimit int64
+	Segments, SegmentsLimit                       int
+}
+
+// RotationBytes bounds the bytes one rotation adds (a SEAL plus an OPEN
+// that cites it); RotationFrames is its frame count.
+const (
+	RotationBytes  = 2*sealBytes + 512
+	RotationFrames = 2
+)

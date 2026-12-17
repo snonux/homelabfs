@@ -68,21 +68,21 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	image, err := s.applied.Store.Export(ctx)
-	if err != nil {
-		return nil, err
-	}
 	// Task 7z4: commands plan against the store's running totals. Open
 	// recounts the whole catalog, compares it with the running totals and
-	// the secondary name order, and with this export's count, and refuses to
-	// serve on any mismatch. The budgets are then checked on the full count.
+	// the secondary name order, and refuses to serve on any mismatch. The
+	// budgets are then checked on the verified totals; no Export at start
+	// (S4a A5).
 	totals, err := verifyCatalogIndex(s.applied.Store, ctx)
 	if err != nil {
 		return nil, err
 	}
-	counted := newPlan(image, c.Clock.Now())
+	counted, err := storePlan(ctx, s.applied.Store, c.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
 	if counted.totals != totals {
-		return nil, fmt.Errorf("%w: running catalog totals differ from the exported catalog", fsapi.IO)
+		return nil, fmt.Errorf("%w: running catalog totals differ from the verified recount", fsapi.IO)
 	}
 	if err = s.admitPlan(counted); err != nil {
 		return nil, err
@@ -393,10 +393,22 @@ func (s *Service) discover(ctx context.Context) error {
 	return nil
 }
 func (s *Service) protect(ctx context.Context, id fsapi.UUID, payloads ...any) error {
+	tier := serviceTier
+	for _, p := range payloads {
+		if _, ok := p.(record.Mutation); ok {
+			tier = growingTier
+		}
+	}
+	return s.protectTier(ctx, tier, id, payloads...)
+}
+
+// protectTier is protect with the journal reserve tier the caller chose
+// (journal_budget.go): a client mutation's plan decides growing or freeing.
+func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UUID, payloads ...any) error {
 	if err := s.checkProtect(ctx, false, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, id, payloads)
+	return s.journalProtected(ctx, tier, id, payloads)
 }
 
 // protectRecovered protects one effect of a plan that was admitted before a
@@ -410,7 +422,7 @@ func (s *Service) protectRecovered(ctx context.Context, id fsapi.UUID, payload a
 	if err := s.checkProtect(ctx, true, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, id, payloads)
+	return s.journalProtected(ctx, serviceTier, id, payloads)
 }
 
 // checkProtect is the controlled profile's source preflight of the effects
@@ -434,9 +446,14 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 
 // journalProtected appends the checked effects, has them protected and
 // applies them; any failure after the first append blocks the service.
-func (s *Service) journalProtected(ctx context.Context, id fsapi.UUID, payloads []any) error {
+func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, payloads []any) error {
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	// The journal reserves refuse before the first append, so a refused
+	// command leaves nothing behind and the service keeps serving.
+	if err := s.admitJournal(ctx, tier, id, payloads); err != nil {
+		return err
+	}
 	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
 	for _, p := range payloads {
 		if m, ok := p.(record.Mutation); ok {

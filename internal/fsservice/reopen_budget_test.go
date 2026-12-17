@@ -26,9 +26,10 @@ import (
 // once by SIGKILL of a child process; reopen with the same settings; every
 // acknowledged byte and name reads back equal to the model; unlink,
 // truncate to smaller, release and reclaim succeed; for the logical budget
-// growth succeeds again. A second reopen after the freeing commands must
-// succeed too. Journal budgets never shrink before S6 (no trim), so there
-// growth stays refused.
+// growth succeeds again. Journal budgets never shrink before S6 (no trim),
+// so there growth stays refused, and the freeing reserve is then used up to
+// its own limit (step 7). A second reopen after the freeing commands must
+// succeed and read back too.
 
 // reopenModel is the acknowledged state: file name -> content. Refusal is
 // how the first refused growing command was answered (NoSpace is right).
@@ -83,8 +84,27 @@ func budgetCases() []budgetCase {
 		}
 		return code
 	}
+	// second creates an empty f0001 first, so the freeing commands can
+	// unlink it and truncate f0000, which is then read back.
+	second := func(f *fixture, m *reopenModel, i int) fsapi.Errno {
+		if i == 0 {
+			return small(f, m, 1)
+		}
+		return fsapi.OK
+	}
 	overwrite := func(f *fixture, m *reopenModel, i int) fsapi.Errno {
+		if c := second(f, m, i); c != fsapi.OK {
+			return c
+		}
 		return write(f, m, i, 0, bytes.Repeat([]byte{byte(i)}, 1024))
+	}
+	// tiny is a small metadata-sized command: one byte written in place,
+	// so the read-back after reopen is two files, not one per frame.
+	tiny := func(f *fixture, m *reopenModel, i int) fsapi.Errno {
+		if c := second(f, m, i); c != fsapi.OK {
+			return c
+		}
+		return write(f, m, i, 0, []byte{byte(i + 1)})
 	}
 	extend := func(f *fixture, m *reopenModel, i int) fsapi.Errno {
 		if i == 0 {
@@ -123,9 +143,9 @@ func budgetCases() []budgetCase {
 	}
 	return []budgetCase{
 		{name: "logical-bytes", configure: func(c *Config) { c.Limits.LogicalBytes = 64 << 10 }, grow: extend},
-		{name: "journal-frames", configure: func(c *Config) { c.Apply.MaxFrames = 200 }, grow: small, journal: true, known: "S4a A5: journal reserves"},
-		{name: "journal-bytes", configure: func(c *Config) { c.Apply.MaxBytes = 96 << 10 }, grow: overwrite, journal: true, known: "S4a A5: journal reserves"},
-		{name: "journal-segments", configure: func(c *Config) { c.Segment.MaximumBytes = 8 << 10; c.Segment.Recovery.Limits.Segments = 8 }, grow: overwrite, journal: true, known: "S4a A5: journal reserves"},
+		{name: "journal-frames", configure: func(c *Config) { c.Apply.MaxFrames = 200 }, grow: tiny, journal: true},
+		{name: "journal-bytes", configure: func(c *Config) { c.Apply.MaxBytes = 96 << 10 }, grow: overwrite, journal: true},
+		{name: "journal-segments", configure: func(c *Config) { c.Segment.MaximumBytes = 8 << 10; c.Segment.Recovery.Limits.Segments = 8 }, grow: overwrite, journal: true},
 		{name: "pins", configure: func(c *Config) { c.Storage.Limits.Pins = 12 }, grow: pinned},
 	}
 }
@@ -307,6 +327,25 @@ func growAgain(f *fixture, m *reopenModel) fsapi.Errno {
 	return code
 }
 
+// exhaustFreeing holds a lookup of f0000 and changes its mode (a freeing
+// command) until one is refused, the end of the freeing reserve, and
+// returns that refusal.
+func exhaustFreeing(f *fixture) fsapi.Errno {
+	l := f.try(fsapi.Command{Operation: fsapi.Lookup, Parent: f.c.Storage.Root, Name: "f0000"})
+	if l.Code != fsapi.OK {
+		return l.Code
+	}
+	code := fsapi.OK
+	for i := 0; i < 4000 && code == fsapi.OK; i++ {
+		mode := uint16(0o600 + i%2)
+		code = f.try(fsapi.Command{Operation: fsapi.Setattr, Object: l.Attr.Object, Attributes: fsapi.Attributes{Mode: &mode}}).Code
+	}
+	if c := f.try(fsapi.Command{Operation: fsapi.Forget, Object: l.Attr.Object, Count: 1}).Code; c != fsapi.OK {
+		return c
+	}
+	return code
+}
+
 const (
 	budgetChildEnv = "HFS_S4_BUDGET_CHILD"
 )
@@ -368,6 +407,12 @@ func TestReopenAfterEveryBudget(t *testing.T) {
 					t.Fatalf("growth after the journal budget filled was accepted (no trim before S6)")
 				case !c.journal && growth != fsapi.OK:
 					red("growth after freeing: %v", growth)
+				}
+				if c.journal {
+					// Step 7: use the freeing reserve to its limit.
+					if code := exhaustFreeing(f); code != fsapi.NoSpace {
+						t.Fatalf("freeing commands up to the reserve's limit ended with %v, want NO_SPACE", code)
+					}
 				}
 				if err := f.service.Close(); err != nil {
 					t.Fatal(err)

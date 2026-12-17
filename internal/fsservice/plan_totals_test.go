@@ -206,7 +206,7 @@ func TestRestartRecountsCatalogTotals(t *testing.T) {
 		return t, err
 	}
 	if err = restart(); !errors.Is(err, fsapi.IO) {
-		t.Fatalf("a recount that differs from the export opened: %v", err)
+		t.Fatalf("a recount that differs from the running totals opened: %v", err)
 	}
 }
 
@@ -228,17 +228,14 @@ func formerAdmitPlan(image storage.Image, p *plan, l storage.Limits, logicalByte
 	for _, e := range p.edits { // every name the plan wrote, independent of newNames
 		entries[nameKey{e.Parent, e.Name}] = true
 	}
-	maxObjects, maxEntries, maxOperations := l.Objects, l.Entries, l.Operations
+	maxObjects, maxEntries := l.Objects, l.Entries
 	if maxObjects == 0 {
 		maxObjects = 4096
 	}
 	if maxEntries == 0 {
 		maxEntries = 16384
 	}
-	if maxOperations == 0 {
-		maxOperations = 16384
-	}
-	if len(objects)+len(image.Retired) > maxObjects || len(entries) > maxEntries || len(image.Receipts) >= maxOperations {
+	if len(objects)+len(image.Retired) > maxObjects || len(entries) > maxEntries {
 		return fsapi.NoSpace
 	}
 	var size int64
