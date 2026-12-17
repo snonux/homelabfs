@@ -29,8 +29,8 @@ import (
 const profile = "homelabfs-nfs1-dev-disposable-v1"
 
 // DefaultLimits returns today's disposable validation budget (as
-// internal/daemoncli): 4 MiB of logical data and 64 KiB per I/O. Budgets for
-// NFS-served volumes are a later task (e55).
+// internal/daemoncli): 4 MiB of logical data and 64 KiB per I/O. The NFS
+// volume budget (task e55) is OpenWithBudget.
 func DefaultLimits() fsservice.Limits {
 	return fsservice.Limits{LogicalBytes: 4 << 20, IOBytes: 64 << 10}
 }
@@ -193,7 +193,12 @@ func Open(ctx context.Context, dir string) (*Volume, error) {
 
 // OpenWithLimits is Open with explicit service limits, for benchmarks that
 // need a larger logical budget than the disposable default.
-func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (_ *Volume, retErr error) {
+func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (*Volume, error) {
+	return open(ctx, dir, func(c *fsservice.Config) error { c.Limits = limits; return nil })
+}
+
+// open opens the volume after configure has adjusted its service config.
+func open(ctx context.Context, dir string, configure func(*fsservice.Config) error) (_ *Volume, retErr error) {
 	m, err := readManifest(dir)
 	if err != nil {
 		return nil, err
@@ -202,7 +207,9 @@ func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (_
 	if err != nil {
 		return nil, err
 	}
-	c.Limits = limits
+	if err := configure(&c); err != nil {
+		return nil, err
+	}
 	v := &Volume{}
 	defer func() {
 		if retErr != nil {

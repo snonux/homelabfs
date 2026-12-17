@@ -3,7 +3,11 @@
 // address. It is not the daemon and has no daemon configuration key (NFS5).
 //
 //	hfs-nfs1-dev init --dir DIR [--root-mode 0755]
-//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation
+//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation [--logical-bytes N]
+//
+// Without --logical-bytes serve keeps the 4 MiB dev budget. With it, the
+// volume is served with that explicit, reviewed NFS volume budget (task e55,
+// internal/nfsbudget: 4-128 MiB in whole MiB, 64 MiB is the default budget).
 //
 // serve prints one JSON ready line on stdout once it listens and stops
 // cleanly on SIGINT or SIGTERM.
@@ -23,6 +27,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
@@ -57,19 +62,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "serve":
 		listen := f.String("listen", "", "loopback address and port, for example 127.0.0.1:20490")
 		disposable := f.Bool("disposable-validation", false, "explicit disposable local validation")
+		logical := f.Int64("logical-bytes", 0, "explicit NFS volume budget in bytes (0: the 4 MiB dev budget)")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *dir == "" || *listen == "" || !*disposable || f.NArg() != 0 {
 			return errors.New("serve requires --dir DIR --listen ADDR:PORT --disposable-validation")
 		}
-		return serve(ctx, *dir, *listen, stdout)
+		var budget *nfsbudget.Budget
+		if *logical != 0 {
+			b, err := nfsbudget.New(*logical)
+			if err != nil {
+				return err
+			}
+			budget = &b
+		}
+		return serve(ctx, *dir, *listen, budget, stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
-func serve(ctx context.Context, dir, listen string, stdout io.Writer) (retErr error) {
+func serve(ctx context.Context, dir, listen string, budget *nfsbudget.Budget, stdout io.Writer) (retErr error) {
 	ap, err := netip.ParseAddrPort(listen)
 	if err != nil {
 		return err
@@ -78,7 +92,13 @@ func serve(ctx context.Context, dir, listen string, stdout io.Writer) (retErr er
 	if !ap.Addr().IsLoopback() || ap.Port() < 1024 {
 		return errors.New("serve listens only on a loopback address and a port of 1024 or above")
 	}
-	v, err := nfsdev.Open(ctx, dir)
+	open := nfsdev.Open
+	if budget != nil {
+		open = func(ctx context.Context, dir string) (*nfsdev.Volume, error) {
+			return nfsdev.OpenWithBudget(ctx, dir, *budget)
+		}
+	}
+	v, err := open(ctx, dir)
 	if err != nil {
 		return err
 	}

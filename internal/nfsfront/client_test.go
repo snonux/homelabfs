@@ -22,6 +22,7 @@ type rig struct {
 	vol    *nfsdev.Volume
 	fs     fsapi.Filesystem // what the server calls; defaults to vol.Service
 	wrap   func(fsapi.Filesystem) fsapi.Filesystem
+	open   func(dir string) (*nfsdev.Volume, error) // nil: OpenWithLimits(limits)
 	srv    *Server
 	addr   string
 	done   chan error
@@ -40,7 +41,13 @@ func newRig(t testing.TB, wrap func(fsapi.Filesystem) fsapi.Filesystem) *rig {
 
 func (r *rig) start() {
 	r.t.Helper()
-	v, err := nfsdev.OpenWithLimits(context.Background(), r.dir, r.limits)
+	var v *nfsdev.Volume
+	var err error
+	if r.open != nil {
+		v, err = r.open(r.dir)
+	} else {
+		v, err = nfsdev.OpenWithLimits(context.Background(), r.dir, r.limits)
+	}
 	if err != nil {
 		r.t.Fatal(err)
 	}
