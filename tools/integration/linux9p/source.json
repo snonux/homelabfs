@@ -75,7 +75,7 @@
     "fs/9p/hfs_completion.inc": "090aebc376ea011a6e9264c798e6dc14fa39e179e82d45434a01a33fbd956364",
     "fs/9p/hfs_controlled.c": "bf69a228a936d61df29a3f95e290cfbc7212f6831ad86be747d000e44935bc5b",
     "fs/9p/hfs_controlled.h": "1b15a9b9e55ce8c08df495fcac3b8eaa4114644797edc22381d07df2d7c0deba",
-    "fs/9p/hfs_controlled_artifacts.c": "9f192e8e829c5a966afaba0c8bebf839070ce98ab954b075b0727cefbdc62e64",
+    "fs/9p/hfs_controlled_artifacts.c": "3c658e38201de062d1bc17b0d04b369e2b9722071e5f631ebaedbf9992139a1d",
     "fs/9p/hfs_controlled_internal.h": "295963e4f57201bc46309a4816aeb847453baca5e64fbf3742d960a8b6a3786b",
     "fs/9p/hfs_controlled_lifetime.inc": "1d8278b83d91070de6f1698b76cb4621648ac0e466361293e5b8bc5777894d44",
     "fs/9p/hfs_crypto.h": "ea8d21f49cd50de1299202d91c6b6d818ca0aae3ab6e5d36c114e3479cf0d42c",
@@ -98,7 +98,7 @@
     "fs/9p/hfs_inode.c": "a4b4f250653b03937c932c6dc8863e8eea2fbc8b78bd94a348cb91836ccd947b",
     "fs/9p/hfs_lease.c": "40224012a187501e6b3a45f4d290aaae38ff8bcd0a35c7e6dac99cb5cc4fc45c",
     "fs/9p/hfs_lease.h": "99afd13913ce19101100e8389cfd5eb77cd28081a5687ed8d0e6fa7633eab2f2",
-    "fs/9p/hfs_mmap.c": "cff4791bf3a28dfebcb181f1e8bc3f750a1f8b3cbb3d7ba105c5bfa5c3eab149",
+    "fs/9p/hfs_mmap.c": "9c6d958957f337377358e244cc68447f0407f955bf52fb2bf1307b4afd17e236",
     "fs/9p/hfs_policy.c": "9a16bbe38bf3bc109a8cb724949e25077b92b441fe91379b3f0aded384ba3df0",
     "fs/9p/hfs_policy.h": "d06677b71f785dc98395aaf37d4a3079a98a41ecb9bb0b567e313149cf4ce7f2",
     "fs/9p/hfs_protocol.c": "cf27bdcc3e7c2e698d471745196b5c55fab431c36ccc5befd88ff5b453688cba",
@@ -106,8 +106,8 @@
     "fs/9p/hfs_received.h": "79fb93d92153a23b3d649836319a018aa235a07d68006b708deede6a2d07ce59",
     "fs/9p/hfs_received.inc": "483f588e92988c1a1f68a46e17c0c5d68bd3f0d25a288fbd416a71aabe523530",
     "fs/9p/hfs_session.c": "6c807b10c5722a5ec5ba74f533a63dade039d188adecdcc2deb84032d7550150",
-    "fs/9p/hfs_view.c": "91296fb40cf428fb806413f311be317034fdd725766595442956b2f797660831",
-    "fs/9p/hfs_view.h": "56617440462bc691b7de7a94b1df1688577fedf94588804346c99b96d77ca298",
+    "fs/9p/hfs_view.c": "6f8779fee83d77ab8b541c7ffae05877cea15d97e647af8cebd693b1b77e9561",
+    "fs/9p/hfs_view.h": "a89e919002f5415c01b00b5691763fab8af1a54856acc012e6fe6c8a2619b925",
     "fs/9p/vfs_super.c": "dd56d86dc97e5eeeaead54e4b065eb830da277ec4a887088a83226e3641d031f",
     "include/linux/mm.h": "f78c60340bbe1e527c7bc3652b952577ca1297828d85684b7e22f28d37ab1bc6",
     "include/linux/page-flags.h": "0c8fe49bf4a959eb8669142462afdbcafd90b35ef95cfe1ea801e7069e80558c",
@@ -140,14 +140,14 @@
       "sha256": "3481c236650bc315a4262c83b0a4fa30743c60ef4cb7b3de2713f19c6afa978a"
     },
     {
-      "bytes": 317297,
+      "bytes": 327266,
       "file": "0004-hfs1-physical-views.patch",
-      "sha256": "0ffcf4f886958766baca640ab804b4d94df8f9bfcfa610fcfdc3617743ab61f4"
+      "sha256": "e9e5e0258566c571eddb4e5ff9290d9383e7928109cd6282d00a62a91bb06e2b"
     },
     {
-      "bytes": 374355,
+      "bytes": 375008,
       "file": "0005-hfs1-controlled-guest-provider.patch",
-      "sha256": "6199bf70d4ec8430d558717abc52a1c8455bbf846fbcfa9b21aad2b06824a228"
+      "sha256": "22ad6f48988eab7eed25e53e0d9b4966c1832f0e1f7d7a4a63eb716645f60173"
     }
   ],
   "project_task": "z25",

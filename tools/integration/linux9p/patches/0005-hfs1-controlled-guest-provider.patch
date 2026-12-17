@@ -3146,7 +3146,7 @@ diff --git a/fs/9p/hfs_controlled_artifacts.c b/fs/9p/hfs_controlled_artifacts.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/9p/hfs_controlled_artifacts.c
-@@ -0,0 +1,713 @@
+@@ -0,0 +1,729 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Transactional signed local provisioning and complete boot-owned inventory. */
 +#include "hfs_controlled_internal.h"
@@ -3807,6 +3807,14 @@ new file mode 100644
 +	.write = hfs_provision_write,
 +	.atomic_write_len = HFS_ADMISSION_MAX,
 +};
++#ifndef HFS_PROVIDER_USERSPACE
++/* f45: read-only recall phase timing (hfs_mmap_timing_show); evidence only,
++ * no authority, key or token bytes. docs/lab/Exporter-guest-timing.md.
++ */
++static const struct kernfs_ops hfs_recall_timing_operations = {
++	.seq_show = hfs_mmap_timing_show,
++};
++#endif
 +static const struct kernfs_ops hfs_bind_operations = {
 +	.open = hfs_artifact_open,
 +	.release = hfs_artifact_release,
@@ -3858,6 +3866,14 @@ new file mode 100644
 +		kernfs_remove(provision);
 +		return PTR_ERR(bind);
 +	}
++#ifndef HFS_PROVIDER_USERSPACE
++	/* f45: optional evidence. A failed create leaves the provider as it
++	 * was before f45; it never fails provider initialization.
++	 */
++	(void)__kernfs_create_file(hfs_admission_root()->sd, "recall_timing_v1",
++		0400, GLOBAL_ROOT_UID, GLOBAL_ROOT_GID, 0,
++		&hfs_recall_timing_operations, NULL, NULL, NULL);
++#endif
 +	return 0;
 +}
 diff --git a/fs/9p/hfs_controlled_internal.h b/fs/9p/hfs_controlled_internal.h

@@ -16,6 +16,15 @@
 #include <limits.h>
 
 typedef pthread_mutex_t spinlock_t;
+/* f45: the timing records' clocks (hfs_view_stop's stop wait, the recall
+ * phase records of hfs_mmap.c). Real clocks: the records are evidence, no
+ * case depends on their values beyond order.
+ */
+#include <time.h>
+static inline uint64_t hfs_compat_clock(clockid_t id)
+{ struct timespec t; assert(!clock_gettime(id, &t)); return (uint64_t)t.tv_sec * 1000000000ULL + (uint64_t)t.tv_nsec; }
+#define ktime_get_ns() hfs_compat_clock(CLOCK_MONOTONIC)
+#define ktime_get_real_ns() hfs_compat_clock(CLOCK_REALTIME)
 struct mutex { pthread_mutex_t native; };
 /* 5f4: a wait queue counts its wake-ups (wake_up_all), so a case can
  * require that a stop wakes a parked waiter (view_wait_wakes below). An

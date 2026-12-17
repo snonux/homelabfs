@@ -171,3 +171,22 @@ static void pr_warn(const char *f,...)
  va_end(args);last_warning[n]=0;warnings++;fputs(last_warning,stderr);
  if(strlen(warning_log)+n<sizeof(warning_log))strcat(warning_log,last_warning);
 }
+/* f45: the recall phase timing records (hfs_mmap.c) and their kernfs text,
+ * printed into one bounded buffer that pt_timing reads back.
+ */
+#define DEFINE_SPINLOCK(name) spinlock_t name = PTHREAD_MUTEX_INITIALIZER
+#define NSEC_PER_USEC 1000ULL
+#define div_u64(a, b) ((uint64_t)(a) / (uint64_t)(b))
+#define kvmalloc(n, g) ((void)(g), malloc(n))
+struct seq_file { char text[65536]; size_t len; };
+static void seq_printf(struct seq_file *m, const char *f, ...)
+{
+ va_list args;
+ va_start(args, f);
+ int n = vsnprintf(m->text + m->len, sizeof(m->text) - m->len, f, args);
+ va_end(args);
+ assert(n >= 0 && (size_t)n < sizeof(m->text) - m->len);
+ m->len += (size_t)n;
+}
+static void seq_putc(struct seq_file *m, char c)
+{ assert(m->len + 1 < sizeof(m->text)); m->text[m->len++] = c; m->text[m->len] = 0; }
