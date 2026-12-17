@@ -23,6 +23,13 @@ specified in [The harness change](#the-harness-change-follow-up-task) and
 left to a follow-up task. The plan and that code are reviewed before the
 candidate is pinned.
 
+h45 (2026-12-17, cloud container `vm`, branch
+`claude/h45-harness-change-fdrr2j` on `origin/main` `e35a8324`) implements
+the harness change. Its review is pending, and so is the d45 fill. Where the
+spec was ambiguous or did not match the code, h45 took the safest default
+and fixed the text below; see [h45: implementation
+decisions](#h45-implementation-decisions).
+
 Inputs: [T5-lab-timing.md](T5-lab-timing.md) (b45 Part B, r40's recall
 times), [T5-speed-profile.md](T5-speed-profile.md) (b45 Part A),
 [Recall-phase-trace.md](Recall-phase-trace.md) (e45's ranked candidates),
@@ -672,7 +679,8 @@ has a pass rule.
 
 ## The harness change (follow-up task)
 
-Not written here. Specified exactly so the follow-up is small and its
+Implemented by h45 (see [h45: implementation
+decisions](#h45-implementation-decisions)). It is specified exactly so the
 review can check it against this list. Each guard has a negative test.
 
 ### `tools/lab/retained9p/guest.py`
@@ -695,8 +703,10 @@ review can check it against this list. Each guard has a negative test.
   never `Retention.retain()`. No retention record, no token, no unlink.
 - The leaf is `diagnostic-mapped-dirty-16`, never a case leaf.
 - `mapped_dirty_small`'s recorded calls carry exactly these labels, in
-  this order (the join tool finds W by the first two `p.call` labels
-  below, so they are part of the interface):
+  this order (the join tool finds W by the `mmap` and
+  `MS_SYNC-diagnostic` labels below, so they are part of the interface): the leaf's own
+  `mkdir-exclusive` and `open-leaf` (from `Probe.directory()`, as for every
+  case; h45 fixed this list, which left them out), then
   `create-exclusive` (`dirty`), `ftruncate`, **`mmap`**,
   **`MS_SYNC-diagnostic`** (`view.flush`), `fsync-diagnostic`, then on
   m1 `open-cross-domain` and one `pread` of 65536 bytes. No other call
@@ -880,12 +890,76 @@ review can check it against this list. Each guard has a negative test.
 - **Branch:** this cloud session may push only
   `claude/d45-recall-timing-plan-ybdarr`, not `d45-recall-timing-plan`.
 
+### h45: implementation decisions
+
+Taken by h45 under the same rule: the safest default, recorded here.
+
+- **Leaf labels.** `mapped_dirty_small` uses `Probe.directory()`, so its
+  first two recorded calls are `mkdir-exclusive` and `open-leaf`. The
+  label list above now includes them, and the test pins the full list.
+  `mmap` and `MS_SYNC-diagnostic` each still occur exactly once.
+- **Read-back mismatch.** A mismatch emits `diagnostic_readback` with
+  `match: false` and the terminal stays a success. It is a finding, not a
+  refusal (item 5 of section 1).
+- **Plan key vs. intent.** The plan's `diagnostic` object goes into the
+  state and `check` output as `diagnostic_plan`, with `zq3_counts: false`
+  as soon as the plan has the key. The state's `diagnostic` entry is the
+  intent (`dispatching-uncertain`, then `completed`). Before any run
+  state exists, `check` prints `diagnostic: {"name", "state": "planned"}`.
+- **No resume into or out of a diagnostic run.** A plan with both
+  `diagnostic` and `resumed` is refused. `check_resumed` also refuses when
+  the earlier plan merely has the key, even with no intent recorded.
+- **Diagnostic terminal check.** `diagnose` accepts only a terminal with
+  action `diagnostic`, the planned name, `zq3: false`,
+  `acceptance: false`, no publication, syscall success, no
+  retention/release event and no `release_token`, and exactly one
+  `diagnostic-observed` event. Anything else is refused and the state stays
+  as recorded.
+- **Join tool, rows.**
+  - Stage A is `max(0, previous read_us − phase start)`. It is 0 for the
+    first ACK of a domain.
+  - A row with no poll, or with `polls_dropped > 0`, has B unknown and is
+    `unjoined`.
+  - DRAINED has no poll of its own: it answers the INSTALL_DRAIN event from
+    a separate guest worker. So it has no stage B. A DRAINED that arrived
+    before the WAIT_DRAINED start (early, BLOCKED) is `unjoined`. The "all
+    rows joined" sufficiency count leaves out DRAINED rows, as section 2
+    keeps them apart.
+  - Class precedence is `fence`, then `inconsistent` (field checks or the
+    read's checks), then `perturbed`.
+- **Join tool, reads.** Entries above the records' `total` count in the
+  timings ring's `omitted`: c45 copies the timings after the history. A
+  failed self-check (oldest_seq, contiguity, `omitted`) makes every seq
+  taken from that read `inconsistent`. Entries above `total` alone make
+  that read `perturbed`.
+- **Join tool, step.**
+  - r is measured from the `open-cross-domain` invoke to the `pread` reply,
+    which errs large (the safe side). a is the `admitted` stamp minus the
+    first stamp.
+  - With θ not accepted, W's mapping is unknown and the step is
+    `inconsistent`, the same as a failed clock-identity check.
+  - P_fixed removes each confirmed fix's stage medians over 4 ACK phases
+    per round.
+  - g45's outside share is `(R − median(end_us − DRAIN duration)) / R`.
+- **Join tool, candidates 12 and 13** (`probe_retries`, journal frames)
+  print `unknown`. They are read from the run record, not from the
+  inputs.
+- **Without f45**, a C+D median ≥ 0.25 s gives route `none` ("unresolved,
+  never a deadline"). This applies before every other route row except
+  insufficiency.
+- **Branch:** this session may push only `claude/h45-harness-change-fdrr2j`,
+  not `h45-d45-harness`.
+
 ## Not done here
 
-- No fill, no candidate pin, no harness or helper code (follow-up task).
+- No fill and no candidate pin. The harness and helper code is h45's, and
+  its review is pending.
+- The join tool's fixtures are built with c45's and f45's field names and
+  text formats (`test_recall_timing_join.py`), not copied from a real
+  OBSERVE reply or a real timing file. The first real d45 read checks
+  them.
 - c45 is merged (`d4bb73b`); its field names were taken at `75ffbb6`, and
-  the reviewer found the code paths unchanged on main. The join tool's
-  fixtures are built from main's c45 tests.
+  the reviewer found the code paths unchanged on main.
 - The r40 per-interval counts behind K are from recall start times
   against the case windows (b45's table and the r40 timeline), at
   one-second resolution; the first real d45 read replaces them.

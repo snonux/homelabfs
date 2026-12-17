@@ -790,6 +790,34 @@ snapshots of temporary directories including a vacuous blocked-m1 probe and
 snapshot order/path binding, argv builder, snapshot deadlines).
 These are local logic tests only, never 9p, runtime or lab evidence.
 
+## d45 recall-timing diagnostic (task h45)
+
+The d45 diagnostic is specified in
+[D45-recall-timing-plan.md](../../../docs/lab/D45-recall-timing-plan.md#the-harness-change-follow-up-task)
+and is never a zq3 pass or T5:
+
+- `guest.py` adds the request kind `homelabfs-retained9p-diagnostic/1`
+  with `diagnostic: "mapped-dirty-16"`.
+- `controller.py diagnose --name mapped-dirty-16` runs it once, and only
+  when the plan's `diagnostic` key names it and defers `mapped-pressure`.
+  Every planned case must be released first, and no lifecycle step may
+  have started.
+- `correlate.py` refuses its output.
+
+[`recall_timing_join.py`](recall_timing_join.py) is the offline join. It
+takes an inputs manifest (pinned by SHA-256) of the saved OBSERVE replies,
+the f45 timing copies, the step's guest log and the OBSERVE windows. It
+writes an exclusive 0600 record (`homelabfs-d45-recall-timing/1`,
+`diagnostic: true`, `acceptance: false`) and a text table:
+
+    python3 -B recall_timing_join.py --inputs inputs.json --inputs-sha256 HEX \
+        --record d45-join.json --table d45-join.txt
+
+Local tests: `test_diagnostic.py` (request shapes, the guest body against
+a temporary directory, every `diagnose` refusal, the correlator refusals)
+and `test_recall_timing_join.py` (the plan's fixture list). These are local
+logic tests only, never lab evidence.
+
 ## Run-only observer key (zq3 G6)
 
 [`observer_key.py`](observer_key.py) runs **on Rocky as root** inside the
