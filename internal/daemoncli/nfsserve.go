@@ -121,13 +121,14 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	}
 }
 
-// nfsFrontConfig is the front end's configuration under nfs-serve. Service
-// is the volume's *fsservice.Service itself, never a wrapper: the front end
-// finds the service's FinalRefusal by type assertion (task 565), so a
-// blocked volume answers a final error, not NFS3ERR_JUKEBOX forever.
+// nfsFrontConfig is the front end's configuration under nfs-serve.
+// FinalRefusal is the volume's *fsservice.Service, passed explicitly (task
+// 765), so a blocked volume answers a final error, not NFS3ERR_JUKEBOX
+// forever, even if Service is ever wrapped; nfsfront.New refuses to start
+// without it.
 func nfsFrontConfig(local *localService, n *nfsSettings, auth *nfsfront.Authority) nfsfront.Config {
 	info := local.service.FrontendInfo()
-	return nfsfront.Config{Enabled: true, Service: local.service, Volume: info.Volume, Root: info.Root, IOBytes: info.IOBytes,
+	return nfsfront.Config{Enabled: true, Service: local.service, FinalRefusal: local.service, Volume: info.Volume, Root: info.Root, IOBytes: info.IOBytes,
 		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth}
 }
 

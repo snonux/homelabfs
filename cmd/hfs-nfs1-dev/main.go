@@ -120,7 +120,7 @@ func serve(ctx context.Context, dir, listen, trace string, signals bool, budget 
 		return err
 	}
 	defer stopSignals()
-	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}, Authority: auth, Trace: traceOut})
+	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, FinalRefusal: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}, Authority: auth, Trace: traceOut})
 	if err != nil {
 		return err
 	}
