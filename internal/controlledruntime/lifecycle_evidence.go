@@ -81,6 +81,12 @@ type admissionEvidence struct {
 	// bytes.
 	ProbeRetries   uint64 `json:"probe_retries,omitempty"`
 	LastProbeRetry string `json:"last_probe_retry,omitempty"`
+	// Probes counts the phase probes this admission ran since it was
+	// constructed (this OBSERVE's own included) and ProbeMicros their total
+	// time in microseconds (task c45, docs/lab/T5-lab-timing.md). Both are
+	// omitted while zero; they are additive diagnostics.
+	Probes      uint64 `json:"probes,omitempty"`
+	ProbeMicros int64  `json:"probe_us,omitempty"`
 }
 
 type domainObservationProof struct {
@@ -195,7 +201,7 @@ func captureAdmission(ctx context.Context, a *Admission) admissionEvidence {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	installed := a.installed
-	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID, ProbeRetries: a.probeRetries, LastProbeRetry: a.lastProbeRetry}
+	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID, ProbeRetries: a.probeRetries, LastProbeRetry: a.lastProbeRetry, Probes: a.probes, ProbeMicros: a.probeTime.Microseconds()}
 	if raw, err := canonicalJSON(installed.Admission); err == nil {
 		e.Physical = hashBytes(raw)
 	}

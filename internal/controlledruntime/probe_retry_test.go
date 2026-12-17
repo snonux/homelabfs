@@ -384,3 +384,22 @@ func TestPhaseProbeRetryNoDeadlineGetsFullTimeout(t *testing.T) {
 		t.Fatalf("no-deadline retry: %d probes, deadline %v, want %v", probes.Load(), retryDeadline, now.Add(phaseProbeTimeout))
 	}
 }
+
+// TestAdmissionEvidenceCountsProbes: the OBSERVE evidence reports how many
+// phase probes the admission ran, its own refresh included, and their
+// total time (task c45); a retried refresh is one probe.
+func TestAdmissionEvidenceCountsProbes(t *testing.T) {
+	r := newSourceRigProtocol(t, guestbridge.ControlledProtocol())
+	a := r.admission
+	first := captureAdmission(t.Context(), a)
+	good := a.installed
+	scriptedProbe(t, a, probeResult{err: probeFailed(guestbridge.GuestProbeSSH)}, probeResult{observed: good})
+	require(t, a.Refresh(t.Context()))
+	goodProbe(a)
+	e := captureAdmission(t.Context(), a)
+	raw, err := json.Marshal(e)
+	require(t, err)
+	if first.Probes == 0 || e.Probes != first.Probes+2 || e.ProbeMicros < first.ProbeMicros || !strings.Contains(string(raw), `"probes":`) {
+		t.Fatalf("probe counts: first %d (%d us), then %s", first.Probes, first.ProbeMicros, raw)
+	}
+}

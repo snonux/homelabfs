@@ -36,7 +36,7 @@ profile, the proposed fix and the restart binding) and Part B
   stored cuts byte for byte.
 - Figures (cloud container, **not a lab time**), `TestT5SpeedProfile`,
   16 pages, same host, same session: see "Before and after" below.
-- (Second commit) Part B's timing fields, with the additions from task e45's trace
+- Part B's timing fields, with the additions from task e45's trace
   ([Recall-phase-trace.md](Recall-phase-trace.md): save
   split, publication and read-out, probes per Prepare, retries, cell
   arrival and guest cell number, both receive times), are added to the
@@ -253,14 +253,82 @@ The existing rule for older layouts (`loadLedger`, schema 1) is the same.
 The refusal is `fsapi.Permission`, before any cut is read, so a pre-c45
 ledger is never half-read as a c45 one.
 
-## Format pins
+## Timing fields (Part B)
 
-One encoding pin changed on purpose: `TestLegacyEnrollmentByteIdentical`
+All are diagnostics: outside the protected ledger, in no reply or receipt,
+read by no decision. All are omitted while zero, so a consumer that does
+not know them sees the old shape.
+
+| Where | Field | Meaning |
+|---|---|---|
+| recall history, accepted ACK | `save_us` | the ACK's own ledger save (the whole `save()` call) |
+| | `save_encode_us` | of that save: encoding the ledger value and working out the cut changes |
+| | `save_write_us` | of that save: bbolt writing the dirty pages and the meta page, with both fdatasyncs (bbolt `TxStats` write time); the rest of `save_us` is building the transaction |
+| | `save_bytes` | of that save: the ledger value plus every cut it put |
+| | `arrive_us` | the transport stored the first chunk of the native cell that carried the accepted ACK (`Transport.Write`, `allocateCell`) |
+| | `accept_us` | the transport accepted the complete cell and queued its job (`acceptCell`) |
+| | `start_us` | the lane worker first began the job (`runJob`, before `beginJob`'s commit) |
+| | `retries` | executions re-run after the first (`WouldBlock` and the other retried classes) |
+| | `cell`, `poll_index` | a mapped (minor 4) cell's guest cell number and VIEW_WAIT repost index |
+| | `recv_us` | `Service.Execute` entered for the execution that accepted the ACK: the "bridge receive time before Prepare" |
+| | `prepare_us` | the verification `Prepare` of that execution |
+| | `probe` | `PROBE` or `REUSE`: whether `refreshFor` probed the guest or reused the observation for the ACK's own admission |
+| | `probes` | guest phase probes that `Prepare` ran (a queued refresh that found a newer observation runs none) |
+| | `refresh_wait_us` | time that `Prepare` waited for the admission's refresh lock (behind another request's probe) |
+| | `probe_at_us`, `probe_us` | the probe's start (offset from the recall start) and duration (the whole `Refresh` call, a wait for an in-flight probe included) |
+| | `published_us` | the transport published the response (`publishResponse`) |
+| | `read_us` | the reader (the exporter) covered the response's last unread byte (`coverLocked`) |
+| recall history, phase | `save_us`, `save_encode_us`, `save_write_us`, `save_bytes` | the advance save that entered the phase, split as for an ACK |
+| recall history, record | `polls`, `polls_dropped` | when each participant's VIEW_POLL first took each event (domain, phase, sequence, `at_us`); at most 32 rows |
+| OBSERVE, admission | `probes`, `probe_us` | phase probes the admission ran since it was constructed (the OBSERVE's own included) and their total time |
+
+How they are carried: `guestbridge.RequestTiming` is created per native
+cell when its first chunk arrives (`allocateCell`), filled by the transport
+(accept, guest cell), the lane worker (start, attempts; it puts the timing
+in the execution's context), `Service.Execute` (receipt; a request without a
+transport gets a fresh timing there), `checkExecution` (Prepare),
+`Producer.refreshFor` (probe decision) and `Admission.refreshSince` (probe
+count, refresh-lock wait), and copied by the controller into the ACK row
+(`recordAck`). Publication and read-out happen after the ACK is recorded:
+the transport stores them atomically in the same `RequestTiming`, which the
+row keeps, and the history resolves them each time it is copied
+(OBSERVE). Every request time is counted back in real time from the
+acceptance, so it is recorded only on the real controller clock (models
+that set `Config.Clock` get the durations and counts only). A BLOCKED
+ACK's row carries the timing of its accepting resend (a new cell). The
+transport times exist only for a transport cell: a direct
+`Service.Execute` has no `arrive_us`, `accept_us`, `start_us`,
+`published_us` or `read_us`. A restored cell (bridge restart) has no
+timing. The arrival and guest cell number are recorded for the cells that
+carried an accepted ACK, the cells the recall latency is made of; other
+native cells are not recorded (no new ring).
+
+`save_write_us` is the bbolt write time, so it does not separate the page
+writes from their fdatasyncs; on the lab disk the fdatasyncs are most of
+it. Splitting them would need instrumenting bbolt.
+
+The guest kernel timestamps of event arrival and ACK send (optional in the
+task) are not added: they need a guest patch and a new kernel build.
+
+**Format pins checked:** no golden file covers the recall history or the
+admission evidence. `tools/lab/retained9p/test_correlate.py` builds a
+history and an admission fixture by hand and reads keys by name; the
+bootstrap gate ignores the history (`bootstrap.py`: "diagnostics; the gate
+ignores it"). `controlledruntime/lifecycle_evidence_test.go` builds rows by
+field name. No pin needed an update for the timing fields. One encoding pin
+did change, for the ledger, not for timing: `TestLegacyEnrollmentByteIdentical`
 pins `legacyLedgerHash`, the hash of a fixed legacy-mode ledger's protected
 encoding. It now hashes `encodeLedger` (the value `save` writes) and its
-value changed: the encoding differs only in `"Sources":{}` →
+value changed on purpose: the encoding differs only in `"Sources":{}` →
 `"Cuts":{}` and `"Schema":2` → `"Schema":4` (checked by re-encoding the
 fixture on main and on this change).
+
+The bound `RecallEvidenceBytes` (32 KiB) is unchanged; since each ACK and
+poll row is larger, OBSERVE may carry fewer records (older ones are counted
+in `omitted`, as before). An ACK row with every field is about 450 bytes,
+so a 3-domain recall (15 ACKs, 15 polls) encodes to about 9 KiB and
+OBSERVE carries the newest three or so; the in-memory ring is bounded at
+about 1.2 MiB (64 records).
 
 ## Before and after
 
@@ -334,6 +402,8 @@ sync), not the syncs.
   meaning ("what `LedgerBytes` bounds").
 - **Optional item 3 of the proposal (cache each cut's `hash(State)`) is not
   done**: it is a CPU optimisation, not needed for the durability change.
+- **Guest kernel timestamps are not added** (optional; needs a guest
+  patch).
 - **Two commits**: the durability change first, the timing fields second,
   so the durability review can read the first alone.
 - **Branch**: this cloud session may push only `claude/` branches, so the

@@ -74,6 +74,15 @@ type cutChanges struct {
 	counted int
 }
 
+// written is the bytes a save of a ledger value of value bytes writes:
+// that value and every cut it puts.
+func (changes cutChanges) written(value int) int {
+	for _, cut := range changes.put {
+		value += len(cut)
+	}
+	return value
+}
+
 // storedCut is what the controller knows of one committed cut value: its
 // reference (with its key it fixes the whole cut) and its length.
 type storedCut struct {

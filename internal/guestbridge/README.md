@@ -354,3 +354,14 @@ blocked-session halt as dh4 exempted GAP_RESOLVE; the lib9p forwarder routes
 it as control work. A guest behind an older forwarder gets the exporter's
 refusal and keeps its claims charged, as before; their trace shows why. No
 guest kernel with this change has been booted yet.
+
+**Request timing (task c45, diagnostics only).** Every native cell carries a
+`RequestTiming` in memory (`request_timing.go`): when its first chunk
+arrived, when the complete cell was accepted, when the worker first started
+it and how many executions ran, the guest cell number and VIEW_WAIT index of
+a mapped cell, `Service.Execute`'s receipt and the Prepare's duration, probe
+decision, probe count and refresh-lock wait, and, set atomically later, when
+the response was published and its last byte read out. It rides in the
+execution's context, so the view controller can copy it into the recall
+history's ACK rows. It is in no reply, receipt or transport ledger, no
+decision reads it, and a restored cell has none.

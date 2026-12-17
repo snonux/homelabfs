@@ -119,8 +119,19 @@ does; nothing is retried) and captures, from the current actual owners:
   `issue_us`, the time the phase's event issue took), every accepted ACK
   (`domain`, `phase`, `sequence`, `at_us`, the `blocked` replies and
   `blocked_us` the same ACK bytes waited for their physical observation, and
-  `check_us`, the accepting validation including the physical Facts check)
-  and `end_us`; `outcome` is `OPEN`, `COMPLETED` or `ABANDONED`. At most 32
+  `check_us`, the accepting validation including the physical Facts check;
+  since task c45 also `save_us`, the ACK's own ledger save, split into
+  `save_encode_us`, `save_write_us` and `save_bytes`, and from the bridge
+  request that carried it `arrive_us`, `accept_us` and `start_us` (transport
+  cell arrival, acceptance, first worker start), `retries`, `cell` and
+  `poll_index` (mapped cells), `recv_us` (receipt), `prepare_us`, `probe`
+  (`PROBE` or `REUSE`), `probes`, `refresh_wait_us`, `probe_at_us`,
+  `probe_us`, `published_us` and `read_us` (response published and read
+  out), each omitted while zero; field meanings in
+  `docs/lab/C45-retained-cut-store.md`), every phase's `save_us` and its
+  split (the advance save that entered it), the
+  `polls` (when each participant's VIEW_POLL first took each event; at most
+  32, `polls_dropped` counts more) and `end_us`; `outcome` is `OPEN`, `COMPLETED` or `ABANDONED`. At most 32
   ACK rows per record (`acks_dropped` counts more). The history is outside
   the protected ledger, so ACK-archive pruning, compaction and retirement
   recycling never drop it; a reopened controller (RESTART) starts it empty;

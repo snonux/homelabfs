@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -52,11 +53,15 @@ type cell struct {
 	// it is dropped when the response is published or the cell is blocked or
 	// released.
 	base []byte
+	// timing is the cell's diagnostic RequestTiming (request_timing.go,
+	// task c45), in memory only: a restored cell has none.
+	timing *RequestTiming
 }
 type job struct {
 	native  Native
 	id      uint64
 	command Command
+	timing  *RequestTiming // diagnostics only; nil for a restored cell
 }
 
 // Transport owns one endpoint-wide native allocator and 80 aggregate credits.
@@ -509,6 +514,7 @@ func (t *Transport) allocateCell(f Frame) (*cell, error) {
 		return nil, fsapi.WouldBlock
 	}
 	c := newCell(f)
+	c.timing = newRequestTiming(time.Now()) // diagnostics only (task c45)
 	c.guestWatermark = t.guestWatermark(f.Session.String())
 	c.reservation = r
 	t.cells[f.Cell] = c
@@ -601,7 +607,8 @@ func (t *Transport) acceptCell(c *cell, f Frame, scope *Context, n Native, w *wr
 	c.command = &command
 	c.native = cloneNative(n)
 	c.jobPhase = "accepted"
-	w.dispatch = &job{id: f.Cell, command: command, native: cloneNative(n)}
+	acceptedTiming(c)
+	w.dispatch = &job{id: f.Cell, command: command, native: cloneNative(n), timing: c.timing}
 	w.queue = queue
 	return &command, nil
 }
@@ -786,6 +793,9 @@ func (t *Transport) coverLocked(c *cell, id, chunk, from, end uint64) error {
 	if err := t.protectLocked(id); err != nil {
 		return err
 	}
+	if c.unread == 0 {
+		c.timing.MarkReadOut() // diagnostics only (task c45)
+	}
 	return t.protectedPoint("read")
 }
 
@@ -942,6 +952,19 @@ func (t *Transport) incomplete(session string) int {
 	}
 	return n
 }
+
+// acceptedTiming records the accept of complete cell c and, for a mapped
+// cell, its guest cell number and poll index (diagnostics only, task c45).
+func acceptedTiming(c *cell) {
+	if c.timing == nil {
+		return
+	}
+	c.timing.Accepted = time.Now()
+	if c.mapping != nil {
+		c.timing.GuestCell, c.timing.PollIndex = c.mapping.GuestCell, c.mapping.PollIndex
+	}
+}
+
 func newCell(f Frame) *cell {
 	f.Data = nil // Body owns the accepted bytes; never retain a borrowed callback slice.
 	return &cell{frame: f, body: make([]byte, int(f.Total)), chunks: make([]bool, (int(f.Total)+ChunkBytes-1)/ChunkBytes), observations: make([]Native, (int(f.Total)+ChunkBytes-1)/ChunkBytes)}

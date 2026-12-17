@@ -191,6 +191,9 @@ type Controller struct {
 	// task c45), keyed by sourceKey; guarded by mu. save writes only the
 	// cuts missing here and deletes the ones Sources lost.
 	stored map[string]storedCut
+	// lastSave is the timing of the last committed save (diagnostics only,
+	// task c45, recall_history.go); guarded by mu.
+	lastSave saveTiming
 }
 
 type ledger struct {
@@ -687,6 +690,7 @@ func (c *Controller) save() (result error) {
 			c.poisoned.Store(true)
 		}
 	}()
+	encoding := time.Now()
 	raw, err := c.rawState()
 	if err != nil {
 		return err
@@ -698,6 +702,7 @@ func (c *Controller) save() (result error) {
 	if changes.counted > c.config.Authorization.Enrollment.Bounds.LedgerBytes {
 		return fsapi.NoSpace
 	}
+	updating, written := time.Now(), writeTime(c.db)
 	if err = c.db.Update(func(tx *bolt.Tx) error {
 		if err := c.apply(tx, changes); err != nil {
 			return err
@@ -706,8 +711,16 @@ func (c *Controller) save() (result error) {
 	}); err != nil {
 		return err
 	}
+	c.lastSave = saveTiming{encode: updating.Sub(encoding), write: writeTime(c.db) - written, bytes: changes.written(len(raw))}
 	c.committed(changes)
 	return c.fail("state-protected")
+}
+
+// writeTime is db's total bbolt commit write time (pages, meta page and
+// their fdatasyncs) so far.
+func writeTime(db *bolt.DB) time.Duration {
+	stats := db.Stats()
+	return stats.TxStats.GetWriteTime()
 }
 
 func (c *Controller) fail(name string) error {
