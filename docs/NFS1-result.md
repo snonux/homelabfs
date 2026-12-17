@@ -1,5 +1,14 @@
 # NFS1 (task 455): first NFSv3 slice in the daemon, result
 
+> **Summary (not normative; the text below decides).** What: the result of
+> NFS1, the first NFSv3 slice in the daemon: GO with a real Linux client
+> (7 of 7 runs), and finding NFS1-F1 (EBUSY on the first umount after a
+> restart; now not reproduced after a clean stop, see NFS3). When: before
+> building on the first slice or rerunning `nfs1-gonogo.sh`. Sections: 1
+> library or own code, 2 what the slice does, 3 evidence (Go, the kernel
+> client, NFS1-F1), 4 the 4 KiB write plus commit measurement, 5 go or
+> no-go.
+
 [NFS guest path](NFS-guest-path.md) · code: `internal/nfsfront`, `cmd/hfs-nfs1-dev`,
 `tools/lab/nfs1-gonogo.sh`
 
@@ -63,7 +72,8 @@ section 4). Also:
   then sees EXIST (noted at `createFile`).
   *Fixed in NFS2 ([result](NFS2-result.md) section 3).*
 - No read deadline per connection (for NFS3 or NFS5): four stalled admitted
-  connections hold every connection slot until they close. Admitted clients
+  connections hold every connection slot until they close. Fixed in NFS3
+  (`655`): idle and per-record deadlines. Admitted clients
   are loopback, from reserved ports only, so only root on the host can do
   this today.
 - Three test functions are still over 50 lines (`TestProtocolRoundTrips`,
@@ -167,8 +177,11 @@ unmount in cleanup is also a `FAIL EXTRA` and never a clean pass.
   leave a stuck mount. The plan's guest mount is `hard` (NFS6 and NFS8).
 - One host (Fedora 45, loopback), one client, one 256 KiB file.
 
-**Finding NFS1-F1 (open, for NFS3 task `655` and gate G8; not fixed in
-455).**
+**Finding NFS1-F1 (for NFS3 task `655` and gate G8; not fixed in 455).**
+NFS3 status: not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s. The main cause was the NFS2 merge, most likely its READDIR, which ended the client's READDIR loop against NOTSUPP after the restart. The rest is consistent with the clean shutdown: 0 of 60 after a clean stop against 2 of 20 after SIGKILL, which stands in for the old abortive close (not a direct old-Close against new-Close comparison). G8 requires a
+first-try umount after a clean stop and allows 15 s of normal umount
+retries only after a kill
+([NFS3 result section 4](NFS3-result.md#4-nfs1-f1-result-clean-shutdown-and-the-g8-rule)).
 
 - The client mount survived the server restart and served the read-back
   afterwards. But the first `umount` after that restart failed with "device is
