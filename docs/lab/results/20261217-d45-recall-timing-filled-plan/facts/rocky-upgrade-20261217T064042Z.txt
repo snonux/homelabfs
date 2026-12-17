@@ -1,0 +1,48 @@
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== timedatectl
+               Local time: Thu 2026-12-17 08:40:47 EET
+           Universal time: Thu 2026-12-17 06:40:47 UTC
+                 RTC time: Thu 2026-12-17 06:40:47
+                Time zone: Europe/Sofia (EET, +0200)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+== timer
+Thu 2026-12-17 08:55:00 EET 14min left    Thu 2026-12-17 07:55:00 EET 45min ago unattended-upgrade-rocky.timer unattended-upgrade-rocky.service
+== stamp
+-rw-------. 1 root root 11 2026-12-17 00:55:24.565316614 +0200 /var/lib/unattended-upgrade/last-daily
+2026-12-17
+== last-upgrade-journal
+Dec 17 01:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 17 02:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 17 02:55:00 rocky unattended-upgrade-rocky[10278]: [2026-12-17T02:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 17 02:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 17 02:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 17 03:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 17 03:55:00 rocky unattended-upgrade-rocky[10388]: [2026-12-17T03:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 17 03:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 17 03:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 17 04:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 17 04:55:00 rocky unattended-upgrade-rocky[10519]: [2026-12-17T04:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 17 04:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 17 04:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 17 05:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 17 05:55:00 rocky unattended-upgrade-rocky[10618]: [2026-12-17T05:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 17 05:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 17 05:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 17 06:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 17 06:55:00 rocky unattended-upgrade-rocky[10717]: [2026-12-17T06:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 17 06:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 17 06:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+Dec 17 07:55:00 rocky systemd[1]: Starting Unattended upgrade (Rocky daily mode)...
+Dec 17 07:55:00 rocky unattended-upgrade-rocky[10959]: [2026-12-17T07:55:00] reboot deferred: standalone rocky requires explicit maintenance approval
+Dec 17 07:55:00 rocky systemd[1]: unattended-upgrade-rocky.service: Deactivated successfully.
+Dec 17 07:55:00 rocky systemd[1]: Finished Unattended upgrade (Rocky daily mode).
+== dnf-history
+ID     | Command line             | Date and time    | Action(s)      | Altered
+-------------------------------------------------------------------------------
+    82 | -y upgrade --exclude=ker | 2026-12-17 00:55 | Upgrade        |   16   
+    81 | -y upgrade --disablerepo | 2026-12-16 00:55 | Upgrade        |    8   
+    80 | -y upgrade --disablerepo | 2026-12-15 00:55 | C, E, I, U     |   18   

@@ -1,0 +1,2 @@
+51584506990494fb1ff685507b998064ff4bab6d784c96c2a5a42b7263d213b1 /usr/local/sbin/unattended-upgrade-freebsd
+-rwxr-xr-x  1 root wheel 7813 Dec 16 10:48 /usr/local/sbin/unattended-upgrade-freebsd
