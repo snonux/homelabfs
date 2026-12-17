@@ -1,5 +1,10 @@
 # Bounded committed owner RAM views
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 `fz3` implements the local component boundary in `internal/logicalview`,
 `storage.Project` and `fsservice.LogicalPlanner`. It supplies no network protocol,
 native FUSE cache algorithm, retained 9p implementation or serving grant. Normal

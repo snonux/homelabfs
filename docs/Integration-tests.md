@@ -8,7 +8,7 @@ Planned fault-injection and application tests. No distributed HomelabFS implemen
 
 ## Scope and two-stage validation
 
-**Stage 1 tests HomelabFS itself:** three disposable FreeBSD bhyve VMs, each running its own real FreeBSD kernel, ZFS storage, and HomelabFS FUSE daemon. Test programs run inside those VMs and access their local FUSE mounts directly. No Rocky guest, 9p export, Kubernetes, or nested virtualization is required for this suite.
+**Stage 1 tests HomelabFS itself:** three disposable FreeBSD bhyve VMs, each running its own real FreeBSD kernel, ZFS storage, and HomelabFS FUSE daemon. Test programs run inside those VMs and access their local FUSE mounts directly. No Rocky guest, NFS guest export, Kubernetes, or nested virtualization is required for this suite.
 
 After Stage 1 passes, deploy the same validated artifacts to the real f3s hosts. **Stage 2 runs bounded live end-to-end smoke tests from the Rocky VMs**, described in [Live smoke tests](Live-smoke-tests.md). A passing Stage 1 run does not establish that the deployed guest transport is configured correctly.
 
@@ -16,7 +16,7 @@ See [Disposable FreeBSD test lab](FreeBSD-test-lab.md) for provisioning, memory 
 
 ## Early compatibility gates
 
-The native FUSE gate covers permissions, locking, mmap, sync, cache invalidation, and mount loss on actual FreeBSD kernels. Run small single-node cases before distributed fault injection. Existing 9p PoCs remain useful deployment evidence; their additional compatibility requirements are separate from this suite, in [Deployment compatibility tests](Deployment-tests.md#early-compatibility-gates).
+The native FUSE gate covers permissions, locking, mmap, sync, cache invalidation, and mount loss on actual FreeBSD kernels. Run small single-node cases before distributed fault injection. Existing 9p PoCs are historical evidence; their additional compatibility requirements are separate from this suite, in [Deployment compatibility tests](Deployment-tests.md#early-compatibility-gates).
 
 ## Test environment and evidence
 
@@ -112,7 +112,7 @@ The [motivation document](Motivation-and-goals.md#lessons-from-the-f3s-blog-seri
 - **R10/P05:** interrupt takeover during active writes and reopen data through the new owner's native FUSE mount. Validate pool health, application integrity, and stale-handle behavior before releasing access.
 - **A02:** exercise representative metrics/log/file-service access patterns with native clients. Verify persisted state, not just process readiness. Actual Prometheus/Grafana/Loki/Tempo deployment checks remain separate.
 
-Kubernetes publication, pod lifecycle, and 9p restart regressions are tracked in the [deployment suite](Deployment-tests.md), not run by the Stage 1 harness.
+Kubernetes publication, pod lifecycle, and guest-path (NFS) restart regressions are tracked in the [deployment suite](Deployment-tests.md), not run by the Stage 1 harness.
 
 
 For local development, `internal/fuseadapter` now has an explicitly admitted

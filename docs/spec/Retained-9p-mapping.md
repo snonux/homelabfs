@@ -1,5 +1,9 @@
 # Retained-9p authenticated original mapping 1.4
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Task `114` implements the host foundation for an explicit controlled-local
 successor. Task `y04` adds the owned C carrier and an inert guest receipt
 verification primitive. A kernel received-response provider (`s04`), restoration

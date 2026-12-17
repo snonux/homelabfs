@@ -113,7 +113,8 @@ commitments. Record durability guarantees and the accepted volatile-partner loss
 window; do not invent a bounded loss guarantee. Calibration runs need approval.
 
 Specify supported canary kernel/daemon artifacts, provenance, signatures/trust,
-pinning, update/revalidation and rollback. Missing 9p blocks publication. Test
+pinning, update/revalidation and rollback. Until 2026-12-17 a missing 9p module blocked
+publication; the NFS path needs only the stock kernel client. Test
 SELinux and credentials on the selected guest versions; no fleet-wide kernel
 rollout is implied. Keep test recovery artifacts independently accessible.
 
@@ -139,8 +140,8 @@ Keep each profile's result separate and make no untested reliability claims.
 | Canary fixture/volume mapping | `gv3` | After `9q3`; before CSI spec `ur3` |
 | Fencing contract and isolated implementation | `eq3`, `lv3` | No production fence authority |
 | Isolated lifecycle spec and harness integration | `hv3`, `mv3` | No production f3sctl/UPS changes |
-| Supported canary kernels | `iv3` | Before guest compatibility `zq3` |
-| All-origin model/schema/service and guest gates | `dz3`, `ez3`, `fz3`, `6r3`, `zq3` | Before new normal replication `4r3`; `fq3` remains old fixed-owner history |
+| Supported canary kernels | `iv3` | Before guest compatibility (`zq3` then, NFS gate `b55` now) |
+| All-origin model/schema/service and guest gates | `dz3`, `ez3`, `fz3`, `6r3` | Before new normal replication `4r3` (the guest gate no longer blocks it, 2026-12-17); `fq3` remains old fixed-owner history |
 | Numeric canary profiles | `jv3` | Before canary alerts `qr3` and acceptance |
 | Canary snapshot/restore policy and tooling | `kv3`, `nv3` | No production backup-policy changes |
 | Isolated deployment exercise scripts and runs | `ov3`, `pv3` | Separate from bounded live smoke; no production fault injection |
@@ -148,6 +149,6 @@ Keep each profile's result separate and make no untested reliability claims.
 
 `yr3` attaches concrete isolated setup dependencies to `pv3` before execution
 and creates separate live canary installation and Stage 2 run tasks. Installation
-still depends on `sr3`, `zq3`, `tr3` and actual CSI implementation where used
+still depends on `sr3`, `b55`, `tr3` and actual CSI implementation where used
 (`vr3` is only task decomposition). Completion of an isolated exercise or live
 smoke task never authorizes production migration or NFS retirement.

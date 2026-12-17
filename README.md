@@ -24,6 +24,16 @@ has run yet. See the [plan and tasks](docs/NFS-guest-path.md).
 
 **NFS1 first slice implemented, kernel-client go/no-go pending (task 455, 2026-12-17, cloud container, NOT a lab run):** `internal/nfsfront` answers NFSv3 and MOUNT v3 over TCP straight over `fsapi.Filesystem`. It uses its own RPC/XDR code, because go-nfs keys handles by path and answers FILE_SYNC without syncing. Handles are stable `ObjectID`s; every WRITE is answered FILE_SYNC only after the service's Write and FileDurability Sync. It is off by default: no existing command imports it, and only the loopback `cmd/hfs-nfs1-dev` serves it. Go tests against a real service cover round trips, FILE_SYNC after commit, the errno map and read-back after restart. The container kernel cannot mount NFS (`No such device`), so `tools/lab/nfs1-gonogo.sh` (bounded soft mount) decides go or no-go on a Linux machine. Core findings: a 4 KiB write plus commit costs 9.7 / 28 / 76 ms at 64 KiB / 1 MiB / 4 MiB, and the cost also grows with journal history. Through NFS it costs about 3 times as much ([result](docs/NFS1-result.md)).
 
+**Documents aligned with the NFS guest path (task c55, NFS9, 2026-12-17, docs
+only):** Kernel policy, Deployment tests, Live smoke tests, Packaging and
+rollout, Canary volumes, Security, Acceptance profiles and Lab operations now
+describe the local NFS mount with the stock Rocky kernel; their 9p text is
+marked *historical (9p)*, and run records are unchanged. Decisions the plan
+leaves open are marked "open, see NFS-guest-path.md". The observer's sweep the same day updated
+the other living documents, both architecture diagrams and the takeover rule for
+NFS clients, and marked 9p designs and component READMEs as history. `docs/spec/CSI.md` is left
+to task ur3.
+
 **Cheaper VIEW_WAIT re-sends in the 9p exporter not implemented (task t45, 2026-12-17, code reading only, no code change):** no small, provably semantics-preserving change exists. Each repost takes a new native number and new bytes, and its protected snapshot is what lets a restart replay them exactly. A longer or adaptive period, or fewer response retries, can turn an EVENT into an EMPTY at the 1000 ms deadline. A cheaper protect changes the ledger's durability or format. The reasons are in [D45-3 section 5](docs/lab/results/20261217-d45-recall-timing/D45-3-exporter-holds.md#t45-why-cheaper-view_wait-re-sends-were-not-implemented). zq3's high-water mark is unchanged.
 
 **d45 diagnostic run [zq3-d45-1](docs/lab/results/20261217-d45-recall-timing/README.md) (2026-12-17; diagnostic, not a zq3 run; the high-water mark stays zq3-r40's):** j45's candidate `88f79061…` ran its first window: 6.1 and 6.2 passed, T1-T4 passed and were released (17 recalls, all COMPLETED, 0 `eagain-exit`), but the one `mapped-dirty-16` step failed in the guest at its 4 MiB `ftruncate` with ENOSPC (D45-1: the fixed 4 MiB `Service.LogicalBytes` budget was exceeded by 4,199 bytes of unlinked objects left by earlier cases; provisionally a harness/plan sizing defect, and it bears on T5's 4 MiB file too) and only 3 of 100 daemon rows joined (D45-2), so the join gave `route: none` (insufficient data; repeat the diagnostic after a reviewed step change, never T5); Rocky restored on stock 741.35.1 after about 26.5 min down.

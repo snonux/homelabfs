@@ -1,5 +1,8 @@
 # Owned lib9p / bhyve backend (`uz3`)
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 This directory maintains a dedicated raw retained-9p backend and an owned patch
 for FreeBSD source revision `aadd58dddcbc78f4d5594827b46b5633552b15ce`.
 `upstream.json` pins the exact original inputs and SHA-256 digests. Nothing here

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1260" viewBox="0 0 1600 1260" role="img" aria-labelledby="title desc">
 <title id="title">HomelabFS architecture</title>
-<desc id="desc">Three FreeBSD hosts each run a Rocky Linux bhyve worker. Pods access their local HomelabFS mount through kernel 9p and virtio-9p. Each host is primary for a different workload. Normal writes require a durable local journal and a synchronous replica memory acknowledgement. A third replica receives all updates asynchronously. etcd coordinates ownership outside the normal I/O path.</desc>
+<desc id="desc">Three FreeBSD hosts each run a Rocky Linux bhyve worker. Pods access HomelabFS through the stock Linux NFS client, over a host-only network, from the HomelabFS daemon on the same host (planned). Each host is primary for a different workload. Normal writes require a durable local journal and a synchronous replica memory acknowledgement. A third replica receives all updates asynchronously. etcd coordinates ownership outside the normal I/O path.</desc>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#334155"/></marker>
 <marker id="bluearrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/></marker>
@@ -21,12 +21,12 @@
 <rect x="70" y="270" width="440" height="143" rx="12" fill="#eef4ff" stroke="#c9d9f2"/>
 <text x="90" y="299" class="label" text-anchor="start">Rocky VM r0 · bhyve · Kubernetes</text>
 <text x="90" y="330" class="body" text-anchor="start">Workload A pod → persistent volume</text>
-<text x="90" y="362" class="body" text-anchor="start">Linux kernel 9p client</text>
-<text x="90" y="392" class="small muted" text-anchor="start">No Linux FUSE daemon in the f3s path</text>
+<text x="90" y="362" class="body" text-anchor="start">Linux NFS client · stock kernel</text>
+<text x="90" y="392" class="small muted" text-anchor="start">No HomelabFS daemon in the guest</text>
 <path d="M290,413 L290,462" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arrow)"/>
-<text x="306" y="445" class="small" text-anchor="start">virtio-9p</text>
+<text x="306" y="445" class="small" text-anchor="start">NFSv3 · host-only</text>
 <rect x="70" y="468" width="440" height="84" rx="12" fill="#e8f5f0" stroke="#b2d7c9"/>
-<text x="290" y="500" class="label" text-anchor="middle">FreeBSD FUSE mount</text>
+<text x="290" y="500" class="label" text-anchor="middle">NFS front end (planned)</text>
 <text x="290" y="531" class="body" text-anchor="middle">HomelabFS daemon · shared Go core</text>
 <path d="M290,552 L290,575" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arrow)"/>
 <rect x="70" y="581" width="440" height="60" rx="12" fill="#f1f5f9" stroke="#cdd8e5"/>
@@ -38,12 +38,12 @@
 <rect x="580" y="270" width="440" height="143" rx="12" fill="#eef4ff" stroke="#c9d9f2"/>
 <text x="600" y="299" class="label" text-anchor="start">Rocky VM r1 · bhyve · Kubernetes</text>
 <text x="600" y="330" class="body" text-anchor="start">Workload B pod → persistent volume</text>
-<text x="600" y="362" class="body" text-anchor="start">Linux kernel 9p client</text>
-<text x="600" y="392" class="small muted" text-anchor="start">No Linux FUSE daemon in the f3s path</text>
+<text x="600" y="362" class="body" text-anchor="start">Linux NFS client · stock kernel</text>
+<text x="600" y="392" class="small muted" text-anchor="start">No HomelabFS daemon in the guest</text>
 <path d="M800,413 L800,462" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arrow)"/>
-<text x="816" y="445" class="small" text-anchor="start">virtio-9p</text>
+<text x="816" y="445" class="small" text-anchor="start">NFSv3 · host-only</text>
 <rect x="580" y="468" width="440" height="84" rx="12" fill="#e8f5f0" stroke="#b2d7c9"/>
-<text x="800" y="500" class="label" text-anchor="middle">FreeBSD FUSE mount</text>
+<text x="800" y="500" class="label" text-anchor="middle">NFS front end (planned)</text>
 <text x="800" y="531" class="body" text-anchor="middle">HomelabFS daemon · shared Go core</text>
 <path d="M800,552 L800,575" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arrow)"/>
 <rect x="580" y="581" width="440" height="60" rx="12" fill="#f1f5f9" stroke="#cdd8e5"/>
@@ -55,20 +55,20 @@
 <rect x="1090" y="270" width="440" height="143" rx="12" fill="#eef4ff" stroke="#c9d9f2"/>
 <text x="1110" y="299" class="label" text-anchor="start">Rocky VM r2 · bhyve · Kubernetes</text>
 <text x="1110" y="330" class="body" text-anchor="start">Workload C pod → persistent volume</text>
-<text x="1110" y="362" class="body" text-anchor="start">Linux kernel 9p client</text>
-<text x="1110" y="392" class="small muted" text-anchor="start">No Linux FUSE daemon in the f3s path</text>
+<text x="1110" y="362" class="body" text-anchor="start">Linux NFS client · stock kernel</text>
+<text x="1110" y="392" class="small muted" text-anchor="start">No HomelabFS daemon in the guest</text>
 <path d="M1310,413 L1310,462" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arrow)"/>
-<text x="1326" y="445" class="small" text-anchor="start">virtio-9p</text>
+<text x="1326" y="445" class="small" text-anchor="start">NFSv3 · host-only</text>
 <rect x="1090" y="468" width="440" height="84" rx="12" fill="#e8f5f0" stroke="#b2d7c9"/>
-<text x="1310" y="500" class="label" text-anchor="middle">FreeBSD FUSE mount</text>
+<text x="1310" y="500" class="label" text-anchor="middle">NFS front end (planned)</text>
 <text x="1310" y="531" class="body" text-anchor="middle">HomelabFS daemon · shared Go core</text>
 <path d="M1310,552 L1310,575" fill="none" stroke="#334155" stroke-width="2.5" marker-end="url(#arrow)"/>
 <rect x="1090" y="581" width="440" height="60" rx="12" fill="#f1f5f9" stroke="#cdd8e5"/>
 <text x="1310" y="606" class="label" text-anchor="middle">Local ZFS · data + durable journal</text>
 <text x="1310" y="629" class="small muted" text-anchor="middle">External tools manage periodic snapshots</text>
 <text x="1310" y="680" class="body" text-anchor="middle">A async  |  B sync  |  C primary</text>
-<text x="50" y="746" class="section" text-anchor="start">Independent ownership per workload directory</text>
-<text x="50" y="774" class="body muted" text-anchor="start">Every host can be a primary and a replica at the same time. Replica assignments above are illustrative.</text>
+<text x="50" y="746" class="section" text-anchor="start">Preferred ownership per volume</text>
+<text x="50" y="774" class="body muted" text-anchor="start">Any ready host may accept writes for any volume; the primary is a preference. Assignments above are illustrative.</text>
 <rect x="50" y="800" width="1500" height="255" rx="12" fill="white" stroke="#cdd8e5"/>
 <text x="75" y="835" class="section" text-anchor="start">Normal write · workload A example</text>
 <rect x="80" y="863" width="400" height="99" rx="12" fill="#e8f5f0" stroke="#cdd8e5"/>
@@ -100,5 +100,5 @@
 <text x="829" y="1138" class="small" text-anchor="start">Emergency: one designated node; explicit activation and fencing.</text>
 <text x="829" y="1163" class="small" text-anchor="start">Other nodes stay excluded; manual admission and replay to recover.</text>
 <text x="829" y="1188" class="small" text-anchor="start">In-memory partner ACK intentionally permits a multi-failure loss gap.</text>
-<text x="50" y="1236" class="small muted" text-anchor="start">Canary path: Pod → kernel 9p → bhyve → HomelabFS → ZFS. Share the HomelabFS mount, never its raw backing directory.</text>
+<text x="50" y="1236" class="small muted" text-anchor="start">Guest path (planned): Pod → Linux NFS client → HomelabFS daemon on the same host → ZFS. Never export the raw backing directory.</text>
 </svg>

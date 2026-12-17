@@ -1,5 +1,9 @@
 # Go FUSE plus bhyve 9p: initial results
 
+> **History since 2026-12-17:** the guest path is now [local NFS](NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Tested on f3 and its standalone Rocky development VM, 2026-10-24. [Reproduction runbook](PoC-runbook.md) · [Kernel findings](PoC-f3-rocky.md) · [Package plan](Packaging-and-rollout.md)
 
 ## Outcome

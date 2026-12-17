@@ -1,5 +1,9 @@
 # et4: cleanup can never be refused for lack of capacity on the guest lane or the host claim window (design)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: **design only, for Paul's approval.** Nothing here is implemented.
 No product code, test, patch or pin changes with this document. No r29 runs
 until this design is implemented and reviewed (Paul, 2026-12-04).

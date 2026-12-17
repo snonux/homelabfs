@@ -1,5 +1,8 @@
 # Durable controlled view controller
 
+> **Frozen since 2026-12-17:** the guest path is now [local NFS](../../docs/NFS-guest-path.md). This code stays
+> unchanged as the way back and is removed after the NFS gate has passed (task `d55`).
+
 `viewcontrol.Controller` implements bridge1.1 `ViewProtocolProvider`, `Views`,
 `controlledvalidation.Admission` and the mandatory native service admission
 boundary for an explicitly signed disposable local profile. It runs actual local

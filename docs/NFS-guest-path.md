@@ -2,7 +2,7 @@
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. Nothing here is implemented or tested yet.
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; its kernel-client go/no-go is pending ([NFS1 result](NFS1-result.md)). Nothing else is implemented yet.
 
 ## Decision (Paul, 2026-12-17)
 
@@ -65,6 +65,27 @@ Given up:
 - All-origin writes stay the HomelabFS core's contract; only the guest's cache
   promise becomes weaker.
 
+### Cache domain rule
+
+The specs ([Takeover](spec/Takeover.md), [Replication](spec/Replication-protocol.md),
+[View barriers](spec/View-barriers.md)) require every client view to be closed or
+fenced before another authority serves. For NFS this means:
+
+- The domain that closes is the **NFS front end** in the daemon. It stops
+  admitting calls, finishes or refuses the ones in flight, and sends no
+  successful reply under the old authority. HomelabFS can prove that itself.
+- The page cache **inside the guest** lies outside the guarantee. It cannot be
+  recalled or proven empty from the host. Reads from it may be old for a time
+  that NFS6 measures.
+- Dirty guest pages reach the daemon later as new WRITE calls. They are accepted
+  only under current authority, and ordered then like any other write. They can
+  overwrite newer data from another guest. That is why only one writing guest at
+  a time is supported.
+- Before another guest takes over as the writer, the old one must have unmounted
+  cleanly or be fenced.
+
+This is weaker than the 9p design. FUSE mounts keep the full contract.
+
 Still required:
 
 - Data acknowledged by `fsync` survives a daemon or host crash.
@@ -88,14 +109,15 @@ Run by NFS8 on f3 and Rocky with the real single-node daemon and stock kernel.
 | G9 | SQLite WAL workload with integrity check, across a restart |
 | G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
 
-The volume budget is sized for the whole gate, because deleted files keep
-counting until a reclaim ([D45-1](lab/D45-1-enospc.md)). Every step is rehearsed
+The volume budget must fit the whole gate, because deleted files keep counting
+until a reclaim ([D45-1](lab/D45-1-enospc.md)). The daemon's test setups still
+pin it to 4 MiB; `e55` adds a reviewed larger budget (default 64 MiB). Every step is rehearsed
 off the lab first with the same settings.
 
 ## Safety limits
 
-`AGENTS.md`'s hard rules are unchanged, including "no production data, PVs,
-consumers or NFS". This plan stays clear of them:
+`AGENTS.md`'s hard rules apply. On 2026-12-17 Paul agreed to word the NFS rule as
+"production NFS". This plan stays clear of it:
 
 - the new export is a lab-only listener in the HomelabFS daemon, on its own
   private network, with a disposable volume and synthetic data;
@@ -115,10 +137,11 @@ consumers or NFS". This plan stays clear of them:
 | `555` NFS2 | All namespace and attribute operations, credentials | `455` |
 | `655` NFS3 | Durability, retries, crash tests | `455` |
 | `755` NFS4 | Stable file handles, not-serving and fencing answers | `455` |
-| `855` NFS5 | Daemon configuration, off by default | `455` |
+| `e55` NFS11 | Volume budget above 4 MiB for NFS-served volumes | `455` |
+| `855` NFS5 | Daemon configuration, off by default | `455`, `e55` |
 | `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755` |
 | `a55` NFS7 | Lab network, tools, rollback | |
-| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55` |
+| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
 

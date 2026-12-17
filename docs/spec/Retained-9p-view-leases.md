@@ -1,5 +1,9 @@
 # Retained-9p bridge 1.1 view leases and controlled local cuts
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 This is the negotiated representation and dispatch foundation for `j04`, not a
 host token engine, Linux MM implementation, public serving grant, or lab
 activation. `k04` must implement the durable controlled controller and prove its

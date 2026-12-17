@@ -32,7 +32,7 @@ Keep these placements distinct:
 
 - **N: native integration on f3.** All FUSE, future daemon and dedicated test
   coordination processes run inside the three 2 GiB guests. No 9p in this matrix.
-- **R: independent Rocky/9p probe on f3.** Host FUSE and host ZFS, one Rocky guest;
+- **R: independent Rocky/9p probe on f3 (history; the guest path is now NFS).** Host FUSE and host ZFS, one Rocky guest;
   all three native guests stopped. This is a transport profile, with no extra
   replicated filesystem or etcd implied.
 - **S: future shared-host canary on f0/f1/f2.** One replica per host, a host daemon

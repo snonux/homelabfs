@@ -4,6 +4,19 @@
 [Capacity](Capacity-plan.md) · [Acceptance profiles](spec/Acceptance-profiles.md) ·
 [Kubernetes publication](Kubernetes-and-migration.md)
 
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet.
+
+For S, the guest reaches the volume over a local NFS mount from its own host's
+HomelabFS daemon instead of a 9p share. The `share_tag` field below is
+*historical (9p)*. The NFS export path and mount fields that replace it are
+open, see [NFS-guest-path.md](NFS-guest-path.md) (NFS5, NFS7). The export must
+not collide with f0's production NFS exports, ports or addresses.
+
 ## Status and boundary
 
 This is the fixture mapping for task `gv3`, prepared on 2026-10-28. It maps
@@ -77,12 +90,12 @@ volumes: # seven entries, one for each label above
       - {id: player-music, subtree: ., access: ro, client: p2-player}
     data_refquota_mib: 12
     journal_refquota_mib: 24
-publication: # S only; N has no Kubernetes objects or 9p shares
+publication: # S only; N has no Kubernetes objects or 9p shares/NFS exports
   pvc: hfs-K-VIEW
   pv: hfs-K-VIEW
   volume_handle: V(label)
   claim_view: [V(label), RELATIVE_SUBTREE, ro-or-rw]
-  share_tag: hfs-FIRST12(K)-FIRST8(V(label))
+  share_tag: hfs-FIRST12(K)-FIRST8(V(label))  # historical (9p); NFS field open
   guest_mount: /var/tmp/hfs-run-K/volumes/V(label)
 ```
 
@@ -192,11 +205,12 @@ nonowner supplies current workload reads. Target names must be resolved to
 actual admitted node identities before execution; this document invents none.
 
 N uses direct FUSE inside the three prepared guests, with clients on each
-closure's owner. No Kubernetes, Rocky or 9p is part of N. The prospective S
+closure's owner. No Kubernetes, Rocky, 9p or NFS is part of N. The prospective S
 placement is A on f0/r0 (sync f1, async f2), B on f1/r1 (sync f2, async f0),
 subject to a later exact export/share/guest path manifest and admission. **S
-remains not admitted** under the conservative RAM budget, and its recorded
-guest kernels lack required 9p support. R is a separate, presently not-admitted
+remains not admitted** under the conservative RAM budget. *Historical (9p):* its recorded
+guest kernels lack required 9p support; the NFS path needs no added module, and
+whether those kernels pass the NFS guest gate is untested. R is a separate, presently not-admitted
 loopback transport profile; never run it alongside the native guests. This
 mapping authorizes no boot, installation, kernel change or allocation.
 
@@ -346,7 +360,7 @@ incomplete, stale or cannot represent a proposed alias, fail closed.
    source and resolved parent directories. Proposed leaves must be absent for
    initial allocation; existing parents must be approved run-container roots.
    Resolve symlinks and mount crossings without following unknown paths for
-   mutation. Reject equal or ancestor/descendant backing roots, bind/nullfs/9p
+   mutation. Reject equal or ancestor/descendant backing roots, bind/nullfs/9p/NFS
    aliases, unexpected mounts, clones or references that could alias production.
    Compare identities as well as normalized path components; string prefixes
    alone cannot establish non-overlap.
@@ -408,4 +422,4 @@ checkpoint and external manifest after a failed guest or controller.
 The final report links each selected pattern/view to passed, failed,
 unsupported/rejected, not admitted or not run evidence, and separately records
 cleanup/restoration failures and retained resources. Native N evidence and any
-later guest/9p evidence remain separate. No result authorizes production changes.
+later guest evidence (NFS, or historical 9p) remain separate. No result authorizes production changes.

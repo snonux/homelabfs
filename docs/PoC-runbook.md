@@ -1,5 +1,9 @@
 # Reproducing the Rocky 9 / bhyve / FUSE PoC
 
+> **History since 2026-12-17:** the guest path is now [local NFS](NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 [Findings](PoC-f3-rocky.md) · [Package distribution plan](Packaging-and-rollout.md)
 
 This procedure uses disposable data on f3 and its standalone Rocky VM. It does not deploy HomelabFS replication. Commands are grouped by machine; run guest administration commands as root and host administration commands with doas. Schedule the VM restart before beginning. Do not apply this to all Kubernetes nodes at once.

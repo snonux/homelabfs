@@ -1,5 +1,10 @@
 # Local daemon configuration and lifecycle
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Task `tq3` implements `cmd/homelabfs` and `internal/daemoncli`. It initializes and
 inspects local disposable volumes and runs a restricted FUSE mount in the
 foreground. It is not normal distributed serving, emergency mode, a replication

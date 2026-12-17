@@ -54,7 +54,8 @@ application-owned parent tree. Neither option changes the one-root/one-group
 rule. Under either option, an unavailable child must fail or remain gated, never
 expose an empty fallback directory or stale passive data.
 
-bhyve virtio-9p shares directories. Under A, plan a share of each required FUSE
+**Since 2026-12-17 guests mount each volume over [local NFS](../NFS-guest-path.md); the
+9p sharing below is history.** bhyve virtio-9p shares directories. Under A, plan a share of each required FUSE
 volume directory, or separately validate whether an exported administrative
 parent traverses child mounts correctly. Parent export traversal is not assumed.
 Under B, a single share of the FUSE root is a possible simplification, but exposes

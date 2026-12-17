@@ -1,5 +1,9 @@
 # Exporter and guest recall timing records (task f45)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: implemented, 2026-12-17, cloud container (`uname -n`: `vm`). No lab
 access. Not yet in a candidate: it needs a new exporter (bhyve) build and a
 new guest kernel. Preparation for d45, which attributes e45's candidates 5-7

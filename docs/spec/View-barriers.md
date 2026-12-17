@@ -1,5 +1,10 @@
 # Stopped domains, reserved drains and view installation
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 Task `qz3`: generic semantic design and bounded model. This is **not implemented**
 and supplies no kernel, deployment, normal-publication or arbitrary-bound proof.
 It refines the positive barrier *interface* assumed in the separate

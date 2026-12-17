@@ -1,14 +1,58 @@
 # Deployment compatibility tests
 
-> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
-> [local NFS](NFS-guest-path.md). Text about 9p below is history until task
-> `c55` has aligned it. Open no zq3 window from this document.
+> **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
+> mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
+> stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
+> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
+> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
+> NFS path is implemented or tested yet. Open no zq3 window from this document.
 
 [Stage 1: native integration](Integration-tests.md) · [Stage 2: live smoke tests](Live-smoke-tests.md)
 
 These checks cover the f3s-specific guest transport and Kubernetes integration. They are separate from the three-FreeBSD-VM native HomelabFS suite. The routine post-deployment live smoke suite is bounded and non-disruptive. Destructive guest, mount, and pod lifecycle tests below require an isolated deployment test environment; do not run them automatically against production workloads.
 
+## NFS guest gate (2026-12-17)
+
+The guest gate G1-G10 of the [NFS plan](NFS-guest-path.md#guest-gate-replaces-zq3)
+replaces zq3 and the early 9p gates below. Task `b55` (NFS8) runs it on f3 and
+Rocky with the real single-node daemon and the stock kernel:
+
+| Gate | Shows |
+|---|---|
+| G1 | Mount, read, write, unmount; stock kernel, no added module |
+| G2 | uid, gid, groups and permission errors |
+| G3 | Data answered by `fsync`/`O_SYNC` survives `kill -9` of the daemon |
+| G4 | Create, rename, link, unlink, large directories |
+| G5 | mmap with `MS_SYNC` on a 4 MiB file within a stated time (the old T5) |
+| G6 | flock and POSIX locks between processes in one guest |
+| G7 | Two pods with SELinux enforcing on one mount |
+| G8 | Daemon restart with open files: I/O waits, then continues or fails clearly |
+| G9 | SQLite WAL workload with integrity check, across a restart |
+| G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
+
+The table is copied from the plan; the plan is authoritative. What the NFS path
+gives up compared with 9p:
+
+- Locks are `nolock`: POSIX and flock locks stay inside one guest, the same scope
+  accepted for 9p on 2026-10-30. There are no locks between hosts.
+- There is no recall of guest caches. A program on another node can briefly read
+  old data; NFS6 measures this and fixes the mount options. Sharing one file for
+  writing between guests, databases included, is not a supported pattern. One
+  writing guest at a time with failover is.
+- More than 16 supplementary groups are not supported (AUTH_SYS).
+
+Still required: data acknowledged by `fsync` survives a daemon or host crash; a
+guest whose host lost authority gets no successful write; the guest never falls
+back to an ordinary directory below the mount point.
+
+Open, see [NFS-guest-path.md](NFS-guest-path.md): the exact mount options and
+cache settings (NFS6), and the remount, workload-restart or VM-restart action
+after a daemon restart beyond what G8 shows.
+
 ## Early compatibility gates
+
+*Historical (9p), frozen 2026-12-17.* Kept as record; the NFS guest gate above
+replaces these gates.
 
 Before implementing extensive replication, validate the selected FreeBSD FUSE → bhyve virtio-9p → Rocky → pod path on the actual supported versions.
 
@@ -20,7 +64,7 @@ Before implementing extensive replication, validate the selected FreeBSD FUSE �
 - Verify cache behavior for data, metadata, permissions, negative lookups, and existing mmap pages through failover and daemon restart.
 - Verify recovery of the 9p share after FUSE restart. A fresh host mount need not repair already-open bhyve file handles automatically. Determine whether remount, workload restart, or VM restart is required and automate the smallest safe action.
 
-The [installed lib9p machine-code investigation](lab/Deployed-9p-boundary.md#installed-code-and-source-binding)
+*Historical (9p).* The [installed lib9p machine-code investigation](lab/Deployed-9p-boundary.md#installed-code-and-source-binding)
 proves lock success without host locks and getlock reporting unlocked. Pinned
 Linux candidate source supports local conflict handling; it is not a live
 exact-target pass. Paul retained 9p on 2026-10-30 with the single-mount advisory
@@ -33,7 +77,7 @@ validate the selected version and its actual daemon barriers.
 
 If a required property fails, stop acceptance of the affected canary profile and revise or repair the selected transport explicitly. Do not hide missing semantics behind a successful mount or filesystem benchmark.
 
-The selected [retained 9p repair design](lab/Retained-9p-compatibility.md)
+*Historical (9p).* The selected [retained 9p repair design](lab/Retained-9p-compatibility.md)
 provides concrete prerequisites: negotiated per-request guest credentials,
 atomic metadata through an exporter-only FUSE control inode and acknowledged
 view-token recalls that stop mapped access and drain dirty data before a
@@ -53,10 +97,10 @@ Preserve these IDs for existing references. They are not part of the 36 native S
 
 | ID | Fault or action | Required result |
 |---|---|---|
-| K01 | Crash only pod, Rocky guest, bhyve process, or FUSE daemon in separate runs | Use the appropriate restart/remount/recovery path; no unnecessary cluster-wide promotion |
+| K01 | Crash only pod, Rocky guest, bhyve process, or HomelabFS daemon (FUSE daemon on the 9p path) in separate runs | Use the appropriate restart/remount/recovery path; no unnecessary cluster-wide promotion |
 | K02 | Delete/recreate pod while old process survives a partition | New volume publication waits for actual fencing; API deletion is not evidence of old process death |
 | K03 | Repeat or interrupt CSI publish/unpublish, including stale requests after promotion | Requests are idempotent and scoped to volume/session/generation; stale unpublish cannot revoke a newer valid mount |
-| K04 | Remove FUSE mount or guest 9p mount; leave ordinary directory underneath | No workload writes to an empty/raw fallback directory; readiness fails clearly |
+| K04 | Remove the guest NFS mount or stop the daemon (9p path: FUSE mount or guest 9p mount); leave ordinary directory underneath | No workload writes to an empty/raw fallback directory; readiness fails clearly |
 | K05 | Pod uses multiple persistent volumes; destinations reach readiness at different times | Start only when all required mounts are ready; no deadlocked ownership transfer; no implied cross-volume transaction guarantee |
 
 Test isolated application instances with synthetic data through the guest mount and canary Kubernetes publication path. Do not attach existing workload PVs or copy production data. A native FreeBSD database test cannot replace application-specific validation in Rocky. Include metrics/log storage and dependency ordering of PV/PVC creation, mount readiness, and workload startup.

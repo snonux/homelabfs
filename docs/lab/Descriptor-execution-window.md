@@ -1,5 +1,9 @@
 # Native descriptor execution prerequisite and temporary qualification window
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 The controlled runtime executes its pinned exporter, mount helper and SSH
 observer through inherited `/dev/fd/N` descriptors. FreeBSD requires an actual
 `fdescfs` mount at `/dev/fd` with **`nodup`** vnode lookup semantics. A default

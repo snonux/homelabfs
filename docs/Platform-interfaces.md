@@ -8,7 +8,7 @@
 
 [Architecture overview](Architecture.md)
 
-Shared implementation boundaries, FreeBSD and Linux FUSE adapters, and the selected bhyve virtio-9p path.
+Shared implementation boundaries, FreeBSD and Linux FUSE adapters, the planned NFS guest path, and the former bhyve virtio-9p path.
 
 ## Shared core with FreeBSD and Linux interfaces
 
@@ -33,7 +33,7 @@ Use explicit Go interfaces for storage, coordination, replication transport, and
 | FreeBSD FUSE adapter | FreeBSD session/mount lifecycle, capability negotiation, native request/reply conversion, credentials, invalidation, and interruption handling |
 | Linux FUSE adapter | Linux session/mount lifecycle and corresponding conversions, capabilities, invalidation, and interruption handling |
 | Backing-storage interface | Local file operations, journal durability, apply/checkpoint operations, and OS-specific syscall behavior; ZFS remains the intended storage substrate |
-| Service dispatch | Shared in-process filesystem calls behind either FUSE adapter; f3s guest access uses the existing virtio-9p stack above the FreeBSD mount |
+| Service dispatch | Shared in-process filesystem calls behind either FUSE adapter; f3s guest access is to use an [NFS front end](NFS-guest-path.md) on the same service |
 | Platform integration | FreeBSD rc and Linux service management, mount permissions, logging, packaging, and Kubernetes CSI lifecycle |
 
 The shared core must not depend on native FUSE structs, syscall flag values, native errno numbers, or OS-specific stat layouts. Define explicit internal types for object IDs, metadata, credentials, open flags, lock owners, durability requests, cancellation, and errors. Translate at the adapters. Journal and network formats must be versioned and platform-independent. Keep semantic decisions shared; platform differences belong at the boundaries.
@@ -91,15 +91,33 @@ This reference does not assert current guest state.
 
 ### f3s deployment consequence
 
-The chosen f3s deployment runs the HomelabFS FUSE frontend and storage daemon on FreeBSD. Rocky guests access that mount through bhyve virtio-9p using their kernel 9p client. No custom guest-to-host HomelabFS RPC protocol or Linux FUSE daemon is needed for this deployment. Validate credential propagation, sync, and fencing across the sharing layer.
+The f3s deployment runs the HomelabFS daemon on FreeBSD. It is to serve NFSv3 itself to
+the Rocky guest on the same host ([plan](NFS-guest-path.md), not implemented). The guest uses
+its stock kernel NFS client and runs no HomelabFS daemon. Validate credentials, sync,
+restarts and fencing in the [guest gate](NFS-guest-path.md#guest-gate-replaces-zq3).
+
+```mermaid
+flowchart LR
+    POD[Rocky Kubernetes pod] --> G[Linux kernel NFSv3 client, stock kernel]
+    G -->|host-only network| N[NFS front end, planned]
+    subgraph HOST[HomelabFS daemon on the same FreeBSD host]
+        N --> S[Filesystem service]
+    end
+    S --> Z[Local ZFS]
+    S --> R[Replica daemons]
+```
+
+The FUSE mount is not part of this path. Never export the raw ZFS backing directory.
 
 The Linux FUSE adapter remains a first-class portability target for other deployments. Share its filesystem contract and replication logic with FreeBSD; Linux storage-backend support requires its own validation. It is not a dependency of the f3s guest access path.
 
 ### bhyve directory sharing without guest FUSE
 
+*History: the 9p path, superseded on 2026-12-17.*
+
 bhyve supports host directory sharing through virtio-9p. A Linux guest with the 9p filesystem and virtio transport drivers can mount that share using its kernel client, without running a Linux FUSE daemon. This is directory sharing through a protocol, not simultaneous direct mounting of the host ZFS pool inside the guest.
 
-Selected f3s path:
+Former f3s path:
 
 ```mermaid
 flowchart LR
@@ -116,6 +134,9 @@ Export the HomelabFS mount, not its raw ZFS backing directory: otherwise writes 
 Prototype permissions/UID mapping, fsync propagation, locking, mmap, caching, file identity, and host-daemon restart behavior through the complete 9p-to-FUSE stack. Confirm loss of HomelabFS cannot expose the underlying mountpoint directory as an accidental writable fallback. Treat these checks as acceptance gates for the selected transport; any failure requires an explicit design revision rather than silently changing the guest access path. Do not assume virtio-9p is virtio-fs; they are different interfaces.
 
 ### Accepted 9p lock scope, 2026-10-30
+
+*History for 9p. The same scope carries over to NFS: with `nolock`, locks hold
+between processes in one guest only.*
 
 Paul accepted the client-side locking tradeoff and retained the selected 9p path:
 “thats fine then, a fair tradeoff. but document it! we can continue to use 9p.”
@@ -139,7 +160,7 @@ Native FreeBSD/Linux FUSE and the shared service retain their scoped lock semant
 contention and lifetimes in this scope. This lock-only concession does not waive
 request-bound UID/GID/groups or process identity, synchronous-open/sync semantics,
 cache/generation recovery, K04, fencing or normal-publication restrictions. Those
-prerequisites remain open; `zq3` is incomplete and `4r3` remains blocked. The
+prerequisites remain open; `zq3` ended incomplete and is superseded. The
 [earlier Linux frontend/RPC recommendation](lab/Publication-boundary-options.md)
 is superseded and is not the selected f3s architecture.
 
@@ -157,7 +178,7 @@ Linux 9p no-cache mode disables mmap, while documented mmap mode includes
 writeback. Exact-version cache behavior and daemon barriers still need proof;
 a successful local lock test would not close those gates.
 
-The two-platform FUSE architecture remains a portability requirement; f3s deploys the FreeBSD adapter and uses virtio-9p in its guests. Passing a ZFS zvol as a virtual disk is a separate block-storage design and does not expose the host's existing HomelabFS directory semantics.
+The two-platform FUSE architecture remains a portability requirement; f3s runs the FreeBSD daemon and reaches its guests over NFS. Passing a ZFS zvol as a virtual disk is a separate block-storage design and does not expose the host's existing HomelabFS directory semantics.
 
 References: [bhyve device and 9p backend documentation](https://github.com/freebsd/freebsd-src/blob/main/usr.sbin/bhyve/bhyve.8), [libvirt bhyve directory sharing](https://www.libvirt.org/drvbhyve.html#virtio-9p-filesystem), [Linux 9p client](https://docs.kernel.org/filesystems/9p.html).
 
@@ -210,4 +231,4 @@ Evaluate a FUSE library for actual FreeBSD support before choosing a language or
 
 References: [FreeBSD filesystem handbook](https://docs.freebsd.org/en/books/handbook/filesystems/), [mount_fusefs manual](https://man.freebsd.org/cgi/man.cgi?query=mount_fusefs&sektion=8).
 
-The [native FreeBSD lab](FreeBSD-test-lab.md) deliberately excludes 9p; [live smoke tests](Live-smoke-tests.md) validate that additional layer after deployment. Both stages require [explicit approval](Test-automation.md) and scripted execution.
+The [native FreeBSD lab](FreeBSD-test-lab.md) deliberately excludes the guest path; [live smoke tests](Live-smoke-tests.md) validate that additional layer after deployment. Both stages require [explicit approval](Test-automation.md) and scripted execution.

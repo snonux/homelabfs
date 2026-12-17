@@ -1,5 +1,9 @@
 # Retained cut store (task c45)
 
+> **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
+> 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+
+
 Status: implemented 2026-12-17 in a cloud container (`uname -n`: `vm`,
 4 CPUs, 15 GiB, root on ext4 mounted `nobarrier`). Two commits: the cut store
 (`internal/viewcontrol`, and the Facts reader in

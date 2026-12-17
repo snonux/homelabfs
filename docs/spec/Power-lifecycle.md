@@ -1,5 +1,10 @@
 # Isolated cluster shutdown, maintenance and cold start
 
+> **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
+> document speaks of a guest 9p mount or cache, the
+> [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
+
+
 All-origin lifecycle contract (`gz3`, 2026-10-31): shutdown and cold boot use
 [Takeover's complete source/issued-frontier recovery](Takeover.md#all-origin-transition-state-machine),
 not a fixed-owner prefix or placement majority. This protocol remains unimplemented

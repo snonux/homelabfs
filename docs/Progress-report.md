@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 12:06Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 12:37Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -80,6 +80,9 @@ observer's judgement (2026-12-17), not a measurement.
 - **None right now.** The biggest open question is whether an NFS front end in
   the daemon works well with the Linux client. The first task (`455`) answers it
   with a small slice and a go/no-go.
+- **To settle before the NFS lab gate:** the test setups still limit a volume to
+  4 MiB (`e55`), and `455` measures whether saving gets slower as files grow in
+  the shared core, as it did with 9p.
 - **Known price of NFS:** another guest can briefly read old data, so several
   guests writing the same file is not supported.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
@@ -186,3 +189,4 @@ working mount.
 | 12-17 11:05 | d45's record and the exporter analysis (p45) merged; no-space error reproduced (n45); zz4 in its second round of corrections | none | T5 goes first on a fresh volume; zq3 completion becomes two runs on one candidate |
 | 12-17 11:35 | s45 in work; n45 and zz4 in review; t45 closed without a change | o45's finished review went unnoticed for almost an hour | asked to start r45 and q45 now and to check open reviews at every wake-up |
 | 12-17 12:06 | stopped all five open 9p tasks cleanly; z45 in work | none | re-planned the guest path to local NFS on Paul's decision; new tasks, obsolete ones closed |
+| 12-17 12:37 | 455 (first NFS version) and z45 in work in the cloud | none | tasks, documents and diagrams aligned with the NFS plan; added a rule for NFS clients during a takeover |
