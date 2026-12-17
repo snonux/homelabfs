@@ -1,5 +1,14 @@
 # Durability and read freshness
 
+> **Summary (not normative; the text below decides).** What: the durability,
+> acknowledgement and read-freshness contract, and how the journal prefix is
+> verified (per-commit read-back, complete verification, background check).
+> When: before changing commit, recovery or journal verification. Sections:
+> Confirmed decisions, Positions and acknowledgement boundary, Successful
+> operation completion, mmap and guest buffering, Read freshness and
+> authority, Journal prefix verification, Performance consequence and
+> validation.
+
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
 > [cache domain rule](../NFS-guest-path.md#cache-domain-rule) applies instead.
@@ -186,8 +195,10 @@ file only the frames appended since the verified tail. Those frames pass the sam
 decode, sequence, segment digest, OPEN/SEAL, filename and stream checks as a
 complete read. They must continue the tail and the applied history, with the
 history digest carried forward from its saved hash state. The commit's own
-durability proof is unchanged: its bytes are synced and read back from disk
-before it is applied or acknowledged. No on-disk format changed. The digest is
+durability proof is unchanged: its bytes are synced and read back from the
+file before it is applied or acknowledged. As before f55, the read-back goes
+through the operating system's cache (page cache or ARC); it proves the frames
+are in the file, not that the media returns them. No on-disk format changed. The digest is
 `SHA-256` over `len ‖ bytes ‖ selected-flag` per frame in source order, which is
 append-only, so carrying its state forward equals recomputing it (property test
 `TestAppendHistoryEqualsReadHistory`).
@@ -202,7 +213,9 @@ mismatch fails closed:
   read-back error or an unexpected tail on an otherwise healthy commit falls
   back to the complete verification at once;
 - whenever the tail segment's file identity or size is not what the tail
-  expects;
+  expects, also right after a rotation (the open segment's SEAL rename keeps
+  its identity; a replaced file does not), where the shape of the closed
+  prefix is checked as well;
 - when the writer or the authority differs from the one the tail was verified
   for (takeover);
 - before a checkpoint relies on the prefix (the restart capture,
@@ -213,12 +226,31 @@ pieces (64 KiB by default), compares it with the SHA-256 pinned when it was
 verified, and fails closed (`journal-prefix-check-failed`) on any difference,
 short file or missing file. It spreads one pass evenly over `PrefixCheck.Pass`
 (default 5 minutes), also on an idle volume, and starts the next pass when the
-period ends. It holds no lock that a commit needs. It does not read while the
-worker runs a command or commands are queued, and catches up afterwards. The
-default is about 3.6 MB/s at the 1 GiB journal ceiling. Damage to old bytes is
-therefore found within two passes (10 minutes by default) on an idle volume. On
-a busy volume it is found within two passes plus the time spent running
-commands. It cannot be turned off.
+period ends. It holds no lock that a commit needs. The
+default is about 3.6 MB/s at the 1 GiB journal ceiling. Any read or open error,
+including a transient one, fails closed (the service stops; a restart verifies
+completely).
+
+While the worker runs a command or commands are queued, the check yields, but
+it still reads one piece per `PrefixCheck.BusyInterval` (default 100 ms): the
+guaranteed share. A load that never pauses therefore cannot starve it. A full
+pass takes at most `max(Pass, pieces × BusyInterval) + BusyInterval`, where
+`pieces` is the verified journal divided by the piece size. By default this is
+5 minutes up to about 190 MiB of journal, and about 27 minutes plus one piece
+at the 1 GiB ceiling. Damage to old bytes is found within two such passes, on
+an idle or a busy volume. It cannot be turned off.
+
+The share's cost under steady load is a fixed rate, not a fraction of
+history: at most one 64 KiB read and SHA-256 per 100 ms (640 KiB/s), on the
+background goroutine, holding no commit lock. Hashing one 64 KiB piece takes
+about 55 µs on the test VM (1.2 GB/s), so the check uses below 0.1 % of one
+core. Per commit it adds 640 KiB divided by the commit rate (about 2 KiB per
+commit at 300 commits per second), however long the journal is. Test
+`TestPrefixCheckUnderSteadyLoad` keeps sixteen writers running so the queue
+never empties. With a 20 ms share and 1 KiB pieces it read 171 pieces in a
+3.5 s pass, 154 bytes per commit over 1136 commits, and found a corrupted old
+segment in 69 ms. Without the share no second pass completed in 30 s and the
+corruption was found only after 7 s, in a gap of the load.
 
 **What is weaker.** Damage to old journal bytes while the process runs (bit rot,
 a truncation, a replaced or reordered segment) is no longer found by the next
@@ -228,11 +260,14 @@ acknowledge on top of the damaged prefix. Restart, takeover and checkpoints
 still verify everything first, so damaged history is never served after a
 restart or captured into a checkpoint. Damage to the tail segment's verified
 bytes is found the same way, because the read-back starts at the verified
-offset.
+offset. When a complete verification rebuilds the tail, it pins only bytes
+it has compared with the applied history: a segment read back must hold
+exactly the frames already applied, or the service blocks.
 
 What still grows with history and has no trim: the verified history kept in
 memory (every frame's bytes, `apply.Result`), the restart time (complete
-verification and replay), and, outside the journal, the catalog image that each
+verification and replay read the journal twice: once in replay and once to
+rebuild the tail), and, outside the journal, the catalog image that each
 commit exports and writes to progress (one receipt per applied slot; see
 [Performance](../Performance.md)).
 

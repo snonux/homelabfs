@@ -13,6 +13,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Cursor is a reusable verified view of one stream for a long-lived reader
@@ -235,6 +236,7 @@ func (c *Cursor) scanFrame(ctx context.Context, window *scanWindow, n segmentNam
 	if err = consume(c.stream, &c.summary, &c.state, frame, data, c.previous); err != nil {
 		return err
 	}
+	workstats.RecordRead(len(data))
 	if first {
 		if c.summary.Open.First != n.first {
 			return corrupt("OPEN differs from filename")

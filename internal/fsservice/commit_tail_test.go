@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -495,15 +496,14 @@ func TestCommitTailDamageFound(t *testing.T) {
 
 // TestPrefixCheckIdleAndUnderLoad: on an idle volume a full pass completes
 // within its period and rereads the whole journal; while commands run or
-// wait the check reads nothing.
+// wait the check reads at most one piece per BusyInterval (the guaranteed
+// share), and passes on.
 func TestPrefixCheckIdleAndUnderLoad(t *testing.T) {
 	const pass = 200 * time.Millisecond
-	x := newTailFixture(t, PrefixCheck{Pass: pass, PieceBytes: 1024})
+	const share = 50 * time.Millisecond
+	x := newTailFixture(t, PrefixCheck{Pass: pass, PieceBytes: 1024, BusyInterval: share})
 	x.commits(1, 40)
-	journal := int64(0)
-	for _, name := range x.segments() {
-		journal += int64(len(x.readFile(path.Join(x.c.Stream.Directory(), name))))
-	}
+	journal := x.journalBytes()
 	tail := &x.service.tail
 	passes, before := tail.passes.Load(), x.src.bytes.Load()
 	if !waitFor(func() bool { return tail.passes.Load() >= passes+2 }, 2*pass+3*time.Second) {
@@ -513,19 +513,134 @@ func TestPrefixCheckIdleAndUnderLoad(t *testing.T) {
 		t.Fatalf("a full pass read %d bytes, journal is %d", read, journal)
 	}
 	tail.busy.Add(1)
-	time.Sleep(pass / 2)
-	quiet, passes := x.src.bytes.Load(), tail.passes.Load()
+	pieces, passes, start := tail.pieces.Load(), tail.passes.Load(), time.Now()
 	time.Sleep(3 * pass)
-	if read := x.src.bytes.Load() - quiet; read != 0 || tail.passes.Load() != passes {
-		t.Fatalf("background check read %d bytes while the service was busy", read)
+	read, elapsed := tail.pieces.Load()-pieces, time.Since(start)
+	if limit := int64(elapsed/share) + 1; read > limit || read == 0 {
+		t.Fatalf("busy for %v: the check read %d pieces, want 1..%d", elapsed, read, limit)
 	}
 	tail.busy.Add(-1)
 	if !waitFor(func() bool { return tail.passes.Load() > passes }, 2*pass+3*time.Second) {
-		t.Fatal("background check did not resume after load")
+		t.Fatal("background check did not pass on after load")
 	}
 	if x.service.State() != Serving {
 		t.Fatal("a healthy journal failed the background check")
 	}
+}
+
+func (x *tailFixture) journalBytes() int64 {
+	journal := int64(0)
+	for _, name := range x.segments() {
+		journal += int64(len(x.readFile(path.Join(x.c.Stream.Directory(), name))))
+	}
+	return journal
+}
+
+// load runs writers that write and sync without pause, so commands are
+// always running or queued, until the returned stop is called; stop returns
+// the number of synced commits.
+func (x *tailFixture) load(writers int) (stop func() int64) {
+	ctx, cancel := context.WithCancel(x.t.Context())
+	var commits atomic.Int64
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 1000 * (w + 1); ctx.Err() == nil; i++ {
+				for _, c := range []fsapi.Command{
+					{Operation: fsapi.Write, Data: content(i)},
+					{Operation: fsapi.Sync, Durability: fsapi.FileDurability},
+				} {
+					c.Mount, c.Handle, c.Generation = x.c.Storage.Volume, x.handle, x.c.Workspace.ID
+					r := fsapi.NewRequest(fsapi.Cred{UID: 1000, GID: 1001})
+					if x.service.Dispatch(ctx, r, c) != nil {
+						return
+					}
+					result, err := r.Completion().Wait(ctx)
+					if err != nil {
+						return
+					}
+					if c.Operation == fsapi.Sync && result.Code == fsapi.OK {
+						commits.Add(1)
+					}
+				}
+			}
+		}()
+	}
+	return func() int64 { cancel(); wg.Wait(); return commits.Load() }
+}
+
+// TestPrefixCheckUnderSteadyLoad (f55 review 1): with sixteen writers that
+// keep the queue from ever emptying, the guaranteed share still completes full
+// passes within max(Pass, pieces*BusyInterval)+BusyInterval, finds a damaged
+// old segment, and reads at most one piece per BusyInterval while commands
+// run or wait, however large the journal: the cost commits see is a fixed
+// rate, not a share of history.
+func TestPrefixCheckUnderSteadyLoad(t *testing.T) {
+	const pass = 200 * time.Millisecond
+	const share = 20 * time.Millisecond
+	const piece = 1024
+	check := PrefixCheck{Pass: pass, PieceBytes: piece, BusyInterval: share}
+	t.Run("passes", func(t *testing.T) {
+		x := newTailFixture(t, check)
+		x.commits(1, 40)
+		tail := &x.service.tail
+		stop := x.load(16)
+		defer stop()
+		// The first pass may have started before the load: time the next.
+		passes := tail.passes.Load()
+		if !waitFor(func() bool { return tail.passes.Load() > passes }, 30*time.Second) {
+			t.Fatal("no pass completed under steady load")
+		}
+		passes, start := tail.passes.Load(), time.Now()
+		pieces, shares := tail.pieces.Load(), tail.shares.Load()
+		if !waitFor(func() bool { return tail.passes.Load() > passes }, 30*time.Second) {
+			t.Fatal("no second pass completed under steady load")
+		}
+		took := time.Since(start)
+		read, shared := tail.pieces.Load()-pieces, tail.shares.Load()-shares
+		commits := stop()
+		journal := x.journalBytes()
+		n := (journal + piece - 1) / piece
+		bound := max(pass, time.Duration(n)*share) + share + time.Second
+		if took > bound {
+			t.Fatalf("a full pass under load took %v, bound %v (%d pieces)", took, bound, n)
+		}
+		if limit := int64(took/share) + 2; shared > limit {
+			t.Fatalf("read %d pieces under load in %v, share bound %d", shared, took, limit)
+		}
+		if shared == 0 {
+			t.Fatal("the check never used its share: the load did not keep the queue busy")
+		}
+		t.Logf("pass under load: %v for %d pieces (%d bytes journal, %d read under load); %d commits, %.0f bytes read per commit",
+			took, read, journal, shared, commits, float64(shared*piece)/float64(max(commits, 1)))
+		if x.service.State() != Serving {
+			t.Fatal("a healthy journal failed the background check")
+		}
+	})
+	t.Run("damage", func(t *testing.T) {
+		x := newTailFixture(t, check)
+		x.commits(1, 40)
+		stop := x.load(16)
+		defer stop()
+		time.Sleep(pass / 2)
+		damage["corrupted"](x)
+		start := time.Now()
+		if !waitFor(func() bool { return x.service.State() == Blocked }, 30*time.Second) {
+			t.Fatal("background check did not find a corrupted old segment under load")
+		}
+		took := time.Since(start)
+		stop()
+		n := (x.journalBytes() + piece - 1) / piece
+		if bound := 2*(max(pass, time.Duration(n)*share)+share) + time.Second; took > bound {
+			t.Fatalf("corrupted segment found under load after %v, bound two passes %v", took, bound)
+		}
+		t.Logf("corrupted segment found under load after %v", took)
+		if s := x.service.Status(); s.WaitReason != "journal-prefix-check-failed" {
+			t.Fatalf("status %+v", s)
+		}
+	})
 }
 
 // TestCommitTailCrashBetweenStages: a crash between append, sync, read-back

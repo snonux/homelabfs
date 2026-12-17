@@ -32,8 +32,9 @@ func (c *Cursor) Valid() bool { return c.valid && len(c.verified) > 0 }
 // rehash the verified prefix: that is the job of the complete verification
 // and of the background check (CheckVerified). It does require the tail
 // itself to be as left: the last verified segment keeps its file identity
-// and does not shrink, and only the writer's own rotation (SEAL publication
-// and a successor OPEN) may follow it. Normally it stats one file; only after
+// (also across the rename its SEAL publishes) and does not shrink, and only
+// the writer's own rotation (SEAL publication and a successor OPEN) may
+// follow it. Normally it stats one file; only after
 // a rotation does it list the directory, comparing the names and sizes of
 // the verified segments. Any difference or error invalidates the cursor and
 // returns an error; the caller then runs the complete verification.
@@ -80,6 +81,11 @@ func (c *Cursor) extend(ctx context.Context, visit func(Entry) error) error {
 		return err
 	}
 	if !c.prefixShape(names) {
+		return ErrTailChanged
+	}
+	// A SEAL publication renames the tail; a rename keeps the file, so its
+	// identity must still be the verified one.
+	if info, err := c.fs.Stat(ctx, dir+"/"+names[last].base); err != nil || info.Identity != c.identity {
 		return ErrTailChanged
 	}
 	return c.scanFrom(ctx, names[last:], last, visit)

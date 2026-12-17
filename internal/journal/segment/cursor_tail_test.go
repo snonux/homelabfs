@@ -91,3 +91,67 @@ func TestCursorExtendRefusesChangedTail(t *testing.T) {
 		t.Fatalf("background check missed a truncation: %v", err)
 	}
 }
+
+// TestCursorExtendAfterRotationChecksPrefixShape (f55 review M9): after a
+// rotation Extend lists the directory; an old sealed segment that shrank or
+// vanished, or a renamed tail that is another file, is refused.
+func TestCursorExtendAfterRotationChecksPrefixShape(t *testing.T) {
+	for _, change := range []string{"truncated", "removed", "tail replaced"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := context.Background()
+			s := testStream(1)
+			sim := simulator(t, vfs.Config{}, s)
+			w := mustWriter(t, sim, s, testOptions(s))
+			mustAppend(t, w, s)
+			if err := w.Seal(ctx); err != nil {
+				t.Fatal(err)
+			}
+			mustAppend(t, w, s)
+			c, log := NewCursor(sim, s, RecoveryOptions{}), &cursorLog{}
+			if err := log.refresh(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			old, _ := c.Verified(0)
+			// Rotate: the verified open tail is sealed and renamed.
+			if err := w.Seal(ctx); err != nil {
+				t.Fatal(err)
+			}
+			mustAppend(t, w, s)
+			switch change {
+			case "truncated":
+				f, err := sim.Open(ctx, old.Name, os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = errors.Join(f.Truncate(ctx, old.Size-1), f.Close()); err != nil {
+					t.Fatal(err)
+				}
+			case "removed":
+				if err := sim.Unlink(ctx, old.Name); err != nil {
+					t.Fatal(err)
+				}
+			case "tail replaced":
+				r, _ := Recover(ctx, sim, s, RecoveryOptions{})
+				name := r.Segments[1].Name
+				raw := make([]byte, r.Segments[1].Size)
+				f, err := sim.Open(ctx, name, os.O_RDONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = f.ReadAt(ctx, raw, 0)
+				_ = f.Close()
+				g, err := sim.Open(ctx, name+".copy", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = g.WriteAt(ctx, raw, 0)
+				if err = errors.Join(err, g.Close(), sim.Rename(ctx, name+".copy", name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.Extend(ctx, func(Entry) error { return nil }); !errors.Is(err, ErrTailChanged) || c.Valid() {
+				t.Fatalf("%s: Extend %v, valid %v; want ErrTailChanged", change, err, c.Valid())
+			}
+		})
+	}
+}

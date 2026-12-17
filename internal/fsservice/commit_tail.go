@@ -46,8 +46,8 @@ import (
 //
 // What is weaker: damage to OLD journal bytes while the service runs is no
 // longer found by the next commit, but by the background check below (within
-// two PrefixCheck.Pass periods on an idle volume) or by the next complete
-// verification. See docs/spec/Durability.md "Journal prefix verification".
+// two passes; a pass takes at most max(Pass, pieces*BusyInterval) +
+// BusyInterval, idle or under load) or by the next complete verification. See docs/spec/Durability.md "Journal prefix verification".
 
 // DefaultPrefixCheckPass is the default target time for one complete
 // background pass over the verified journal. 5 minutes: at the default
@@ -57,6 +57,13 @@ import (
 // 64 KiB reads per pass. Old-byte damage on an idle volume is found within
 // two passes (10 minutes).
 const DefaultPrefixCheckPass = 5 * time.Minute
+
+// DefaultPrefixCheckBusyInterval is the default guaranteed share under
+// load: one 64 KiB piece per 100 ms (640 KiB/s, a fixed rate whatever the
+// journal size), so a steady load cannot starve the check. Under such a load
+// a pass takes at most max(Pass, pieces*BusyInterval) + BusyInterval: about
+// 27 minutes at the 1 GiB journal ceiling, one Pass up to about 190 MiB.
+const DefaultPrefixCheckBusyInterval = 100 * time.Millisecond
 
 // DefaultPrefixCheckPieceBytes bounds one background read.
 const DefaultPrefixCheckPieceBytes = 64 << 10
@@ -71,11 +78,19 @@ type PrefixCheck struct {
 	Pass time.Duration
 	// PieceBytes bounds one read (zero: the default; at most 16 MiB).
 	PieceBytes int
+	// BusyInterval is the guaranteed share under load: while commands run
+	// or wait, the check still reads one piece per BusyInterval once a
+	// piece is due (zero: the default). It bounds both the cost under load
+	// (PieceBytes per BusyInterval) and the pass time under load.
+	BusyInterval time.Duration
 }
 
 func (p *PrefixCheck) normalize() bool {
-	if p.Pass < 0 || p.PieceBytes < 0 || p.PieceBytes > 16<<20 {
+	if p.Pass < 0 || p.PieceBytes < 0 || p.PieceBytes > 16<<20 || p.BusyInterval < 0 {
 		return false
+	}
+	if p.BusyInterval == 0 {
+		p.BusyInterval = DefaultPrefixCheckBusyInterval
 	}
 	if p.Pass == 0 {
 		p.Pass = DefaultPrefixCheckPass
@@ -99,6 +114,8 @@ type commitTail struct {
 	// yields while it is nonzero or commands are queued.
 	busy    atomic.Int32
 	passes  atomic.Uint64
+	pieces  atomic.Int64 // pieces (of at most PieceBytes) the check read
+	shares  atomic.Int64 // of those, pieces read while commands ran or waited
 	failure atomic.Pointer[string]
 	stop    chan struct{}
 	done    chan struct{}
@@ -115,12 +132,12 @@ func (t *commitTail) hit(stage string) error {
 	return t.stage(stage)
 }
 
-// tailBound reports whether the tail may be continued: it is verified, no
-// background failure was seen, and it was verified for this very writer and
-// authority. t.mu is held.
+// tailBound reports whether the tail may be continued: it is verified (a
+// background failure invalidates it) and it was verified for this very
+// writer and authority. t.mu is held.
 func (s *Service) tailBound() bool {
 	t := &s.tail
-	return t.cursor != nil && t.cursor.Valid() && t.failure.Load() == nil && t.writer == s.writer && sameAuthority(t.authority, s.config.Authority)
+	return t.cursor != nil && t.cursor.Valid() && t.writer == s.writer && sameAuthority(t.authority, s.config.Authority)
 }
 
 func sameAuthority(a, b record.Authority) bool { return reflect.DeepEqual(a, b) }
@@ -131,7 +148,22 @@ func (s *Service) rebuildTail(ctx context.Context) error {
 	t := &s.tail
 	t.cursor = segment.NewCursor(s.config.Source, s.config.Stream, s.config.Segment.Recovery)
 	t.writer, t.authority = nil, record.Authority{}
-	if err := t.cursor.Refresh(ctx, func() {}, func(segment.Entry) error { return nil }); err != nil {
+	// Pin only bytes equal to the applied history, which the complete
+	// verification (Replay or Advance) has just compared with the journal:
+	// bytes that changed in between are refused here, not pinned for the
+	// background check to compare against.
+	n := 0
+	err := t.cursor.Refresh(ctx, func() { n = 0 }, func(e segment.Entry) error {
+		if !s.applied.HistoryFrameMatches(n, e.Bytes) {
+			return fmt.Errorf("%w: frame %d differs from the applied history", segment.ErrPrefixChanged, n+1)
+		}
+		n++
+		return nil
+	})
+	if err == nil && n != s.applied.HistoryFrames() {
+		err = fmt.Errorf("%w: %d frames, applied history has %d", segment.ErrPrefixChanged, n, s.applied.HistoryFrames())
+	}
+	if err != nil {
 		t.cursor.Invalidate()
 		return err
 	}
@@ -253,7 +285,7 @@ func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error)
 	t.mu.Lock()
 	n := 0
 	var total int64
-	if t.cursor != nil && t.failure.Load() == nil {
+	if t.cursor != nil {
 		n = t.cursor.VerifiedSegments()
 		for i := range n {
 			v, _ := t.cursor.Verified(i)
@@ -267,6 +299,7 @@ func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error)
 	pieces := max(1, (total+int64(c.PieceBytes)-1)/int64(c.PieceBytes))
 	interval := c.Pass / time.Duration(pieces)
 	k := 0
+	var lastRead time.Time
 	before := func(ctx context.Context) error {
 		if s.stopReason.Load() != nil {
 			return errPrefixCheckStopped
@@ -278,13 +311,30 @@ func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error)
 		if err := sleepUntil(ctx, start.Add(time.Duration(k)*interval)); err != nil {
 			return err
 		}
-		// Yield to commits: never read while the worker runs a command or
-		// commands wait. Time spent here is caught up afterwards.
+		// Yield to commits while the worker runs a command or commands
+		// wait, but read at least one piece per BusyInterval even then (the
+		// guaranteed share): a steady load cannot starve the check, and its
+		// cost under load is a fixed rate, independent of journal size.
+		shared := false
 		for t.busy.Load() > 0 || len(s.queue) > 0 {
-			if err := sleepUntil(ctx, time.Now().Add(time.Millisecond)); err != nil {
+			share := lastRead.Add(c.BusyInterval)
+			if !time.Now().Before(share) {
+				shared = true
+				break
+			}
+			next := time.Now().Add(time.Millisecond)
+			if share.Before(next) {
+				next = share
+			}
+			if err := sleepUntil(ctx, next); err != nil {
 				return err
 			}
 		}
+		if shared {
+			t.shares.Add(1)
+		}
+		lastRead = time.Now()
+		t.pieces.Add(1)
 		return nil
 	}
 	for i := range n {
