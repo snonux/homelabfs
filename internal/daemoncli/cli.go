@@ -59,6 +59,7 @@ type volumeFlags struct {
 	command                          string
 	config                           string
 	validation, selfClient, selfTest bool
+	refuseAll                        bool // nfs-serve only (task 865)
 }
 
 func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writer) error {
@@ -85,6 +86,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		return encodeVolume(output, identity, err)
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if v.command == "nfs-serve" && v.refuseAll {
+		return runNFSRefuseAll(ctx, c, output, logger)
+	}
 	if v.command == "nfs-serve" {
 		return runNFSServe(ctx, c, output, logger)
 	}
@@ -120,6 +124,7 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	f.BoolVar(&v.validation, "disposable-validation", false, "explicit local-only disposable validation; no partner ACK or normal publication")
 	f.BoolVar(&v.selfClient, "self-client", false, "admit only this executable's controlled immutable-credential client")
 	f.BoolVar(&v.selfTest, "self-test", false, "perform bounded built-in synthetic I/O then normally unmount")
+	f.BoolVar(&v.refuseAll, "refuse-all", false, "nfs-serve only: open no volume and answer every volume call NFS3ERR_IO (task 865, hard-mount lab safety)")
 	if err := f.Parse(args[1:]); err != nil {
 		return v, err
 	}
@@ -132,12 +137,14 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 // check refuses the flag combinations each command does not support.
 func (v volumeFlags) check() error {
 	switch {
+	case v.refuseAll && v.command != "nfs-serve":
+		return fmt.Errorf("--refuse-all is only for nfs-serve")
 	case (v.command == "inspect" || v.command == "status" || v.command == "nfs-status") && (v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("%s accepts only --config", v.command)
 	case v.command == "volume-init" && (!v.validation || v.selfClient || v.selfTest):
 		return fmt.Errorf("volume-init requires --disposable-validation; normal volume initialization is not implemented")
 	case v.command == "nfs-serve" && (!v.validation || v.selfClient || v.selfTest):
-		return fmt.Errorf("nfs-serve requires --disposable-validation and takes no --self-client or --self-test (task 855)")
+		return fmt.Errorf("nfs-serve requires --disposable-validation (also with --refuse-all) and takes no --self-client or --self-test (task 855)")
 	case (v.command == "mount" || v.command == "serve") && (!v.validation || !v.selfClient):
 		return fmt.Errorf("normal publication is unsupported: real Protocol and native credential/traversal/cache/mmap admission remain unimplemented; validation requires --disposable-validation --self-client")
 	}

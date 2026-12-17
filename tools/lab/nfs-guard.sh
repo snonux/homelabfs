@@ -36,6 +36,19 @@
 #    normal unmount is still the first try). Without a recorded server
 #    (knfsd runs) the watchdog only reports.
 #
+# Hard mounts (task 865; docs/lab/NFS7-window-plan.md section 5): stopping
+# the server is right only for the soft mounts this guard serves. A hard
+# mount retries a stopped server, and every JUKEBOX answer, without end, so
+# a watchdog for a hard mount must FAIL the server, not stop it: SIGUSR1 to
+# "homelabfs nfs-serve" (it declares "fail_for_good":true in its ready line)
+# blocks the volume for good while the listener stays up, and every volume
+# call then answers NFS3ERR_IO, also while the drill hold (SIGUSR2) has the
+# authority revoked. If the daemon is hung or gone, it is replaced on the
+# same address by "nfs-serve --refuse-all", which opens no volume and
+# answers every volume call NFS3ERR_IO. The hard mount then gets an error
+# reply and unmounts normally. This guard's SIGTERM path is not used for a
+# hard mount; hard mounts are never used on the laptop.
+#
 # Environment:
 #   HFS_NFS_RUN_BASE        base of run directories (default /var/tmp); must
 #                           resolve under /var/tmp or /run

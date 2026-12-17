@@ -103,3 +103,56 @@ func TestTransientUnavailableStillAnswersJukebox(t *testing.T) {
 		t.Fatalf("WRITE while the refusal is transient: %d, want NFS3ERR_JUKEBOX", st)
 	}
 }
+
+// Task 865: a front end that is not serving (its authority revoked, as by
+// nfs-serve's drill hold) answered JUKEBOX before the service was asked, so
+// a volume failed for good still hung a hard mount. The final refusal wins:
+// once the service reports it, every gated procedure answers NFS3ERR_IO,
+// and still nothing reaches the service.
+func TestNotServingFinalRefusalAnswersIO(t *testing.T) {
+	auth := NewAuthority()
+	if err := auth.Grant(1); err != nil {
+		t.Fatal(err)
+	}
+	r := newAuthRig(t, auth, nil)
+	root := r.dial().mnt("/")
+	if err := auth.Revoke(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c := r.dial()
+	if st, _ := c.nfs(procGetattr, fhArgs(root).b); st != nfs3ErrJukebox {
+		t.Fatal("not serving and not blocked: GETATTR answered", st)
+	}
+	r.vol.Service.BlockAdmission("task-865-test")
+	for proc := uint32(procGetattr); proc <= procCommit; proc++ {
+		var d *decoder
+		got := retryLikeKernel(t, "a gated call on a failed, not serving front end", func() uint32 {
+			var st uint32
+			st, d = c.nfs(proc, fhArgs(root).b)
+			return st
+		})
+		if got != nfs3ErrIO {
+			t.Fatalf("procedure %d on a failed, not serving front end: %d, want NFS3ERR_IO", proc, got)
+		}
+		for range failShape[proc] {
+			if d.bool() {
+				t.Fatal("failed: attributes in the reply", proc)
+			}
+		}
+	}
+	c.call(progNFS, procNull, nil, acceptSuccess)
+	c.mnt("/")
+}
+
+// TestNotServingTransientStillJukebox (negative): while not serving, a
+// service whose refusal ends by itself keeps the JUKEBOX answer.
+func TestNotServingTransientStillJukebox(t *testing.T) {
+	auth := NewAuthority()
+	r := newAuthRig(t, auth, func(fs fsapi.Filesystem) fsapi.Filesystem { return spaceBlocked{Filesystem: fs, final: false} })
+	r.vol.Service.BlockAdmission("task-865-test")
+	c := r.dial()
+	root := c.mnt("/")
+	if st, _ := c.nfs(procGetattr, fhArgs(root).b); st != nfs3ErrJukebox {
+		t.Fatal("not serving, transient refusal: GETATTR answered", st)
+	}
+}

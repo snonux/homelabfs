@@ -238,6 +238,18 @@ admission is blocked and both stay until process exit. `nfs-status --config
 FILE` prints the read-only `nfs` admin observation
 ([Administration](Administration.md#nfs-855)).
 
+Hard-mount controls (task `865`, off until used; [NFS7 window
+plan](../lab/NFS7-window-plan.md) section 4): `nfs-serve` catches SIGUSR1
+and SIGUSR2 for its whole lifetime. SIGUSR1 fails the volume for good
+(`BlockAdmission("watchdog")`): every volume call then answers `NFS3ERR_IO`,
+also while the authority is held, and the listener stays up. SIGUSR2 is the
+drill hold: the authority is revoked without stopping, so volume calls
+answer `NFS3ERR_JUKEBOX` until SIGUSR1 or the end. Neither is undone.
+`nfs-serve --refuse-all` (with `--disposable-validation` and the NFS keys)
+opens no volume, takes no lock and makes no admin socket; it answers NULL
+and MOUNT, and every volume procedure `NFS3ERR_IO`. The ready line adds
+`fail_for_good`, `drill_hold` and `refuse_all`.
+
 `inspect` validates the configured node/volume manifests and private root layout
 and prints the volume manifest. It is a metadata inspection, not journal replay,
 source repair, current serving-authority evidence or a mount-identity check.
