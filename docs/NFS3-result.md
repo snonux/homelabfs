@@ -65,6 +65,16 @@ up to 65,536), oldest finished entry first, replies over 4 KiB not kept. The
 cache is in memory: after a restart a retransmission runs again. That is the
 usual NFSv3 limit; EXCLUSIVE CREATE survives it through its stored verifier.
 
+The serving epoch is part of the key (755 review): a reply cached under one
+epoch is never resent to a retry under another, and a retry under a new
+epoch never waits on a call still running under an old one
+(`TestDuplicateCacheKeyedByEpoch`; red first: it did not compile without
+the epoch; with the epoch dropped from the key it fails with "retry under
+epoch 2 got the reply cached under epoch 1"). Gap: 755's `Authority` is not
+on main yet, so every call is keyed under epoch 0 (`servingEpoch`). When
+755 merges, `servingEpoch` becomes the epoch the call was admitted under,
+plus a server-level test: revoke, grant, retry gets a fresh execution.
+
 ## 2. Evidence (Go, cloud container)
 
 Red first (each failed before its change):
@@ -148,6 +158,8 @@ hanging. Other mutants: dropping the arguments from the cache key fails
   per-commit cost findings of NFS1 section 4 (`f55`, `g55`, `i55`) apply.
 - The idle deadline (6 min) is above the Linux client's own idle disconnect
   (5 min). A client that keeps a call half sent for 30 s is disconnected.
+- Duplicate cache and epochs: keyed by epoch, but the epoch is 0 until 755
+  lands (section 1).
 
 ## 4. NFS1-F1: result, clean shutdown and the G8 rule
 

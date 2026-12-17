@@ -47,21 +47,27 @@ var nonIdempotent = map[uint32]bool{
 // change on reconnect), xid, program, version, procedure, credentials and a
 // digest of the arguments. The arguments and credentials make an xid reused
 // by another client on the same address a different call.
+//
+// The serving epoch is part of the key: a reply cached under one epoch never
+// answers a retry under another, and a retry under a new epoch never waits on
+// a call still running under an old one (755 review). Until 755's Authority
+// is on this branch every call is keyed under epoch 0 (servingEpoch).
 type drcKey struct {
+	epoch                 uint64
 	addr                  netip.Addr
 	xid, prog, vers, proc uint32
 	uid, gid              uint32
 	args                  [sha256.Size]byte
 }
 
-func newDRCKey(addr netip.Addr, c *call, args []byte) drcKey {
+func newDRCKey(addr netip.Addr, epoch uint64, c *call, args []byte) drcKey {
 	h := sha256.New()
 	for _, g := range c.cred.Groups {
 		h.Write([]byte{byte(g >> 24), byte(g >> 16), byte(g >> 8), byte(g)})
 	}
 	h.Write([]byte{0})
 	h.Write(args)
-	k := drcKey{addr: addr.Unmap(), xid: c.xid, prog: c.prog, vers: c.vers, proc: c.proc, uid: c.cred.UID, gid: c.cred.GID}
+	k := drcKey{epoch: epoch, addr: addr.Unmap(), xid: c.xid, prog: c.prog, vers: c.vers, proc: c.proc, uid: c.cred.UID, gid: c.cred.GID}
 	h.Sum(k.args[:0])
 	return k
 }
@@ -199,3 +205,9 @@ func (c *Config) defaults() error {
 	}
 	return nil
 }
+
+// servingEpoch is the epoch the duplicate cache keys calls under. Gap: 755's
+// Authority (epochs, revocation) is not on this branch yet; when it lands this
+// returns the epoch the call was admitted under, so cached replies of an
+// older epoch are never resent.
+func (s *Server) servingEpoch() uint64 { return 0 }

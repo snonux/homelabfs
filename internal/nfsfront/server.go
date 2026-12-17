@@ -299,7 +299,7 @@ func (s *Server) answer(peer netip.Addr, msg []byte) ([]byte, string) {
 	if s.drc == nil || c.prog != progNFS || c.vers != versNFS || !nonIdempotent[c.proc] || c.flavor != authSys {
 		return s.dispatch(c), ""
 	}
-	e, dup := s.drc.begin(newDRCKey(peer, c, c.args.b))
+	e, dup := s.drc.begin(newDRCKey(peer, s.servingEpoch(), c, c.args.b))
 	if dup {
 		select {
 		case <-e.done:
