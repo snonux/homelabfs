@@ -16,7 +16,8 @@ import (
 //   - COMMIT: a FileDurability or DirectoryDurability Sync of the object.
 //   - Every namespace or metadata change (CREATE now; MKDIR, REMOVE, RENAME,
 //     LINK, SYMLINK and SETATTR when they arrive): commitDir on the changed
-//     directory, or commitFile on the changed object, before NFS3_OK.
+//     directory, or a FileDurability Sync of the changed object (SETATTR),
+//     before NFS3_OK.
 //
 // fsapi makes directory durability explicit, so a completed Create alone is
 // not enough. A failed commit is answered with an error, never NFS3_OK; the
@@ -25,12 +26,6 @@ import (
 // commitDir covers the namespace changes in dir and everything before them.
 func (s *Server) commitDir(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID) error {
 	_, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Sync, Object: dir, Durability: fsapi.DirectoryDurability})
-	return err
-}
-
-// commitFile covers the data and metadata of a regular file.
-func (s *Server) commitFile(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID) error {
-	_, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Sync, Object: id, Durability: fsapi.FileDurability})
 	return err
 }
 

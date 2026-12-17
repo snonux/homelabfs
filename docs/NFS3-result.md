@@ -26,7 +26,7 @@ Why the CREATE change: `fsapi` says directory durability is explicit
 durability is explicit"). The current service happens to flush its journal
 on every mutation, but the front end must not rely on that. The rule is in
 `internal/nfsfront/durability.go`: every namespace or metadata reply calls
-`commitDir` (or `commitFile`) before `NFS3_OK`. Procedures that NFS2 (`555`)
+`commitDir` (or, for SETATTR, a FileDurability Sync of the object) before `NFS3_OK`. Procedures that NFS2 (`555`)
 adds (MKDIR, REMOVE, RENAME, LINK, SYMLINK, SETATTR) must follow it; the
 duplicate request cache already covers them.
 
