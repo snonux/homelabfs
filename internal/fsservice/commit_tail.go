@@ -374,7 +374,10 @@ func (s *Service) yield(ctx context.Context, lastRead time.Time) (bool, error) {
 
 // checkSegment rechecks verified segment i. A SEAL publication may rename
 // the open segment between the snapshot and the read; the renamed pin is
-// then checked instead. Any other missing file is a failure.
+// then checked instead. The rename happens in a commit's append, and the
+// cursor learns the sealed name only at that commit's advance, so a
+// missing file is decided under sourceCut (read side), after any commit in
+// flight. Any other missing file is a failure.
 func (s *Service) checkSegment(ctx context.Context, i int, before func(context.Context) error) error {
 	t := &s.tail
 	for attempt := 0; ; attempt++ {
@@ -392,12 +395,14 @@ func (s *Service) checkSegment(ctx context.Context, i int, before func(context.C
 		if !errors.Is(err, fs.ErrNotExist) || attempt > 0 {
 			return err
 		}
+		s.sourceCut.RLock()
 		t.mu.Lock()
 		w, ok := segment.VerifiedSegment{}, false
 		if t.cursor != nil {
 			w, ok = t.cursor.Verified(i)
 		}
 		t.mu.Unlock()
+		s.sourceCut.RUnlock()
 		if ok && w.Name == v.Name {
 			return fmt.Errorf("%w: %s missing", segment.ErrPrefixChanged, v.Name)
 		}
