@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -134,6 +135,11 @@ func (n *Node) InstallAuthority() (bool, error) {
 		return false, err
 	case authority.Cluster != n.Cluster():
 		return false, fmt.Errorf("installed authority names another cluster")
+	}
+	// The grant read is bounded by the coordination client's own deadline
+	// (InstallAuthority takes no context); without a floor it is skipped.
+	if err := n.promiseStartup(context.Background(), authority); err != nil {
+		return false, err
 	}
 	return true, n.repl.Install(authority)
 }

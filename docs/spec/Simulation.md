@@ -710,7 +710,14 @@ under the predecessor binding `HistoryBinding` derives from the successor
 attempt's predecessor hashes. The successor writes nothing after activation,
 and a receiver bound to the successor refuses predecessor-epoch streams (run
 4), so "catch-up from current authority" for successor-configuration streams
-and post-activation writes is not exercised; W1 closes it.
+and post-activation writes is not exercised; W1 closes it. **W1 (`zz4`,
+2026-12-17): still deferred**, recorded in
+[Replication-protocol.md "W1 wiring"](Replication-protocol.md#w1-wiring-first-slice):
+no successor writes after activation in the real daemon either (the serve
+path refuses every REQUEST, G-09, on an empty baseline), and a transition's
+install (`transition.InstallLocal`) is not routed through
+`Replication.Install`, so there is no successor-configuration stream to
+catch up from. It moves to the W1 slice that wires the transition install.
 
 **Setup.** The R10 world for one seeded class runs one `SEQUENCER` attempt to
 `SERVING` (A' = B, B' = C) with the full R10 oracle. The former A restarts in

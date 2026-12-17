@@ -12,8 +12,8 @@ package normalnode
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 
@@ -22,8 +22,11 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/origin"
 )
 
-// ReadinessOptions turns on readiness gating (R22). It has no fields yet:
-// the statuses come from the restart driver through Node.Readiness().Report.
+// ReadinessOptions turns on readiness gating (R22). It has no fields yet.
+// A restart driver reports statuses through Replication.ReportReadiness,
+// which refuses a status for any authority but the installed one (W1); the
+// gate's own exported Report does not check that and is for tests only (W1
+// "Not done": narrow it). No daemon path reports a status yet.
 type ReadinessOptions struct{}
 
 // ErrNotServingReady reports that the installed closure is not ServingReady.
@@ -31,22 +34,32 @@ type ReadinessOptions struct{}
 var ErrNotServingReady = fmt.Errorf("%w: closure not ServingReady", ErrNotReady)
 
 // ReadinessGate holds the latest restart or transition status of each
-// closure. It never calls Replication, so Replication may consult it under
-// its own lock.
+// closure, keyed to the authority hash it was reported under (W1, closing
+// R22's stale-status window). It never calls Replication, so Replication may
+// consult it under its own lock.
 type ReadinessGate struct {
 	mu       sync.Mutex
-	statuses map[record.UUID]recovery.Status
+	statuses map[record.UUID]gateEntry
+}
+
+// gateEntry is one closure's status and the authority it describes.
+type gateEntry struct {
+	hash   record.Hash
+	status recovery.Status
 }
 
 // NewReadinessGate returns a gate with no closure known: nothing is ready.
 func NewReadinessGate() *ReadinessGate {
-	return &ReadinessGate{statuses: map[record.UUID]recovery.Status{}}
+	return &ReadinessGate{statuses: map[record.UUID]gateEntry{}}
 }
 
-// Report records s as its closure's current status. A status outside the
-// defined phases and holds is refused and forgets the closure's earlier
-// status, so it reads unknown (never ServingReady) rather than stale.
-func (g *ReadinessGate) Report(s recovery.Status) error {
+// Report records s as its closure's current status under authority hash.
+// A status outside the defined phases and holds is refused and forgets the
+// closure's earlier status, so it reads unknown (never ServingReady) rather
+// than stale. The gate admits only under the hash it was reported with, so a
+// report naming another authority never serves the installed one; drivers
+// report through Replication.ReportReadiness, which also refuses it.
+func (g *ReadinessGate) Report(hash record.Hash, s recovery.Status) error {
 	if !s.Closure.Valid() {
 		return fmt.Errorf("normalnode: readiness for no closure")
 	}
@@ -56,7 +69,7 @@ func (g *ReadinessGate) Report(s recovery.Status) error {
 		delete(g.statuses, s.Closure)
 		return fmt.Errorf("normalnode: closure %v: undefined phase %d or hold %d", s.Closure, s.Phase, s.Hold)
 	}
-	g.statuses[s.Closure] = s
+	g.statuses[s.Closure] = gateEntry{hash: hash, status: s}
 	return nil
 }
 
@@ -72,26 +85,32 @@ func (g *ReadinessGate) Forget(closure record.UUID) {
 func (g *ReadinessGate) Status(closure record.UUID) (recovery.Status, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	s, ok := g.statuses[closure]
+	e, ok := g.statuses[closure]
 	if !ok {
 		return recovery.Status{Closure: closure}, false
 	}
-	return s, true
+	return e.status, true
 }
 
 // Statuses returns every known closure's status in closure UUID order.
 func (g *ReadinessGate) Statuses() []recovery.Status {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	out := slices.Collect(maps.Values(g.statuses))
+	out := make([]recovery.Status, 0, len(g.statuses))
+	for _, e := range g.statuses {
+		out = append(out, e.status)
+	}
 	slices.SortFunc(out, func(a, b recovery.Status) int { return bytes.Compare(a.Closure[:], b.Closure[:]) })
 	return out
 }
 
-// ServingReady reports whether closure is known and ServingReady.
-func (g *ReadinessGate) ServingReady(closure record.UUID) bool {
-	s, ok := g.Status(closure)
-	return ok && s.Readiness().ServingReady
+// ServingReady reports whether closure is known under authority hash and
+// ServingReady.
+func (g *ReadinessGate) ServingReady(closure record.UUID, hash record.Hash) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e, ok := g.statuses[closure]
+	return ok && e.hash == hash && e.status.Readiness().ServingReady
 }
 
 // Stepper is one closure's restart machine (*recovery.Machine).
@@ -99,15 +118,21 @@ type Stepper interface {
 	Step(ctx context.Context) (recovery.Status, error)
 }
 
+// Reporter records one closure status under an authority hash:
+// Replication.ReportReadiness (drivers) or ReadinessGate.Report (tests).
+type Reporter func(record.Hash, recovery.Status) error
+
 // RunRecovery steps m until SERVING, a hold, an error or no progress, as
-// recovery.Machine.Run does, and reports every status to g before the next
-// step, so the gate never runs ahead of the machine. A refused report stops
-// the run with that error (the closure then reads unknown).
-func RunRecovery(ctx context.Context, g *ReadinessGate, m Stepper) (recovery.Status, error) {
+// recovery.Machine.Run does, and reports every status under hash before the
+// next step, so the gate never runs ahead of the machine. A refused report
+// stops the run with that error: through Replication.ReportReadiness that
+// includes every report after an install of another authority, so a driver
+// of the old authority stops at its next step and never restores SERVING.
+func RunRecovery(ctx context.Context, report Reporter, hash record.Hash, m Stepper) (recovery.Status, error) {
 	var before recovery.Status
 	for first := true; ; first = false {
 		s, err := m.Step(ctx)
-		if rerr := g.Report(s); rerr != nil {
+		if rerr := report(hash, s); rerr != nil {
 			return s, rerr
 		}
 		if err != nil || s.Phase == recovery.Serving || s.Hold != recovery.Running || (!first && s == before) {
@@ -133,12 +158,47 @@ func (r *Replication) AttachReadiness(g *ReadinessGate) error {
 }
 
 // servingReadyLocked is the R22 part of readyLocked: without a gate (the
-// default) it admits, as before R22.
+// default) it admits, as before R22. The status must be reported under the
+// installed authority's hash (W1).
 func (r *Replication) servingReadyLocked() error {
-	if r.gate != nil && !r.gate.ServingReady(r.authority.Closure) {
+	if r.gate != nil && !r.gate.ServingReady(r.authority.Closure, r.hash) {
 		return ErrNotServingReady
 	}
 	return nil
+}
+
+// ErrStaleAuthority refuses a readiness report for an authority that is not
+// the installed one (W1).
+var ErrStaleAuthority = errors.New("normalnode: readiness report for an authority that is not installed")
+
+// ReportReadiness records s for the installed closure, only while hash is
+// the installed authority's hash (W1; 8z4 review round 2). It runs under the
+// lock Install holds, so a report from the old authority's driver either
+// lands before the install, which then forgets it, or is refused after it:
+// it can never restore SERVING under the new authority.
+func (r *Replication) ReportReadiness(hash record.Hash, s recovery.Status) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.gate == nil:
+		return errReadinessOff
+	case r.closed || r.authority == nil || r.hash != hash:
+		return ErrStaleAuthority
+	case s.Closure != r.authority.Closure:
+		return fmt.Errorf("%w: closure %v is not the installed closure", ErrStaleAuthority, s.Closure)
+	}
+	return r.gate.Report(hash, s)
+}
+
+// InstalledAuthority returns the installed authority's closure and hash, or false
+// with none: what a restart driver reports under.
+func (r *Replication) InstalledAuthority() (record.UUID, record.Hash, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.authority == nil {
+		return record.UUID{}, record.Hash{}, false
+	}
+	return r.authority.Closure, r.hash, true
 }
 
 // forgetStatusLocked forgets the gate's status of the installed closure and
@@ -146,12 +206,12 @@ func (r *Replication) servingReadyLocked() error {
 // round 1, B1). A status describes a restart under one authority; after A's
 // or B's incarnation, or anything else in the authority, changes it is
 // stale, and Takeover.md (R17) closes every closure gate until the full
-// transition (er3/fr3) reports again. Keying statuses by authority hash
-// would need the hash in every Report; forgetting on change is the smaller
-// rule and fails closed for any change, the first install included (a
-// status reported before any authority was installed names none). A
-// report still in flight from a driver of the old authority can land after
-// the forget; the driver must stop before the install (W1).
+// transition (er3/fr3) reports again. Forgetting fails closed for any
+// change, the first install included (a status reported before any
+// authority was installed names none). Since W1 statuses are also keyed to
+// the authority hash and ReportReadiness refuses any other hash, a report
+// still in flight from a driver of the old authority cannot restore
+// SERVING after the forget.
 func (r *Replication) forgetStatusLocked(closure record.UUID, hash record.Hash) {
 	if r.gate == nil || (r.authority != nil && r.hash == hash) {
 		return
