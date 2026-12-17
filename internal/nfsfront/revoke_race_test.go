@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +17,35 @@ import (
 // served connection ends, at the same moment as a Revoke, repeated. Revoke
 // must return nil (closed), and no byte of an old reply may reach the
 // client after that.
+
+// stressEnv raises the repeats of the end-path tests with Revoke for a
+// review round or a nightly run (task 7z4; NFS4-result.md section 6):
+// HFS_NFS_STRESS=40 runs every end path 40 times. Unset, the defaults stay.
+const stressEnv = "HFS_NFS_STRESS"
+
+// repeats is the number of runs of a race test: def, or the stress count
+// when that is larger. A malformed count fails the test rather than
+// silently running the default.
+func repeats(t *testing.T, def int) int {
+	t.Helper()
+	n, err := parseStress(os.Getenv(stressEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return max(def, n)
+}
+
+// parseStress parses the stress count; empty means none (0).
+func parseStress(v string) (int, error) {
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 1000 {
+		return 0, fmt.Errorf("%s=%q: want a count from 1 to 1000", stressEnv, v)
+	}
+	return n, nil
+}
 
 // closeRec records the Close calls of one accepted connection. It embeds
 // *net.TCPConn, so CloseWrite, SetLinger and SyscallConn still work.
@@ -77,7 +108,7 @@ func (l *recListener) closedOnce(t *testing.T) {
 // socket was closed from up to three places, and a second Close returned
 // before the first had closed it.
 func TestRevokeReturnsOnlyAfterOwnerClose(t *testing.T) {
-	for i := range 20 {
+	for i := range repeats(t, 20) {
 		t.Run(fmt.Sprint(i), func(t *testing.T) { revokeRacesClose(t, i) })
 	}
 }
@@ -127,7 +158,7 @@ func revokeRacesClose(t *testing.T, i int) {
 // byte may arrive after Revoke reported closed (1 in 40 runs leaked on
 // 38126e4).
 func TestRevokeRacesServerClose(t *testing.T) {
-	for i := range 10 {
+	for i := range repeats(t, 10) {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			e := stalledEnv(t, 64<<10, 0)
 			e.endWithRevoke(t, i, func() { e.r.stop() })
@@ -200,12 +231,14 @@ func pipelinedEnd(t *testing.T, e *endEnv) func() {
 }
 
 // TestConnEndEveryPathWithRevoke: every way a connection ends, combined
-// with a Revoke at the same moment, four times each (more under -count).
+// with a Revoke at the same moment, four times each (more under -count, or
+// HFS_NFS_STRESS times).
 // The peer-reset path has no bytes to count; TestConnEndPeerResetWithRevoke
 // covers it.
 func TestConnEndEveryPathWithRevoke(t *testing.T) {
+	n := repeats(t, 4)
 	for _, p := range endPaths() {
-		for i := range 4 {
+		for i := range n {
 			t.Run(fmt.Sprintf("%s/%d", p.name, i), func(t *testing.T) {
 				e := p.env(t)
 				end := p.end(t, e)
@@ -218,7 +251,7 @@ func TestConnEndEveryPathWithRevoke(t *testing.T) {
 // TestConnEndPeerResetWithRevoke: the client resets its socket at the same
 // moment as a Revoke; Revoke reports closed and the domain is quiesced.
 func TestConnEndPeerResetWithRevoke(t *testing.T) {
-	for i := range 4 {
+	for i := range repeats(t, 4) {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			e := stalledEnv(t, 64<<10, 0)
 			if err := e.conn.(*net.TCPConn).SetLinger(0); err != nil {
@@ -308,5 +341,20 @@ func waitDuplicate(t *testing.T, s *Server) {
 	time.Sleep(100 * time.Millisecond)
 	if s.drc.len() == 0 {
 		t.Fatal("the CREATE is not in the duplicate cache")
+	}
+}
+
+// TestStressCountParses: the stress gate accepts a count and refuses
+// anything else, so a typo cannot silently run the defaults.
+func TestStressCountParses(t *testing.T) {
+	for v, want := range map[string]int{"": 0, "1": 1, "40": 40, "1000": 1000} {
+		if n, err := parseStress(v); err != nil || n != want {
+			t.Errorf("%q: %d, %v; want %d", v, n, err, want)
+		}
+	}
+	for _, v := range []string{"0", "-1", "x", "40x", "1001", " 40"} {
+		if _, err := parseStress(v); err == nil {
+			t.Errorf("%q accepted", v)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -240,7 +241,14 @@ func TestConnEndPeerReset(t *testing.T) {
 // sending them after Close returned, so after a later Revoke reported
 // closed. The owner closes normally only once its send queue is empty, and
 // otherwise resets.
+// It runs once, or HFS_NFS_STRESS times.
 func TestConnEndServerCloseThenClientFIN(t *testing.T) {
+	for i := range repeats(t, 1) {
+		t.Run(fmt.Sprint(i), serverCloseThenClientFIN)
+	}
+}
+
+func serverCloseThenClientFIN(t *testing.T) {
 	e := stalledEnv(t, 64<<10, 0)
 	queued := receiveQueue(t, e.conn)
 	stopped := make(chan struct{})

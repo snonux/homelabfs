@@ -6,7 +6,8 @@
 > or changing how `internal/nfsfront` ends connections. Sections: what was
 > built, evidence, kernel-client script, gaps, review round 1, every way a
 > served connection ends, review round 2, review rounds 3 and 4 (one owner
-> per connection, one meaning of "closed").
+> per connection, one meaning of "closed"), round-4 follow-ups (`7z4`:
+> owner check, send-queue test, stress gate, deadline hooks).
 
 [NFS guest path](NFS-guest-path.md) · [NFS1 result](NFS1-result.md) · code:
 `internal/nfsfront` (`authority.go`, `conn.go`, `lifetime.go`), `cmd/hfs-nfs1-dev`
@@ -198,7 +199,10 @@ script fails on it.
 - A call stuck in the service keeps the domain not closed: Revoke returns
   `ErrNotClosed` until it returns (fail closed). NFS5 must retry or fence.
 - The send-queue check exists for Linux and FreeBSD only; elsewhere a clean
-  close always resets.
+  close always resets. `TestSendQueueCountsUnacknowledgedBytes` (section 9)
+  has run on Linux only. It must run once on FreeBSD (a lab guest) before
+  NFS5 relies on the clean close: a wrong `FIONWRITE` value would silently
+  allow a normal close with bytes queued.
 - The wire check reads the client's receive queue with `SIOCINQ` and runs on
   Linux only; elsewhere that test is skipped.
 - A file deleted while a guest has it open is only kept by the client's silly
@@ -233,7 +237,9 @@ connection, Revoke runs, and the client may then receive no more than its
 receive queue held before the path ran (Linux `SIOCINQ`; the tests skip
 elsewhere). Round 4 adds each path *at the same moment as* a Revoke
 (`TestConnEndEveryPathWithRevoke`, subtest names in brackets, 4 repeats each,
-more with `-count`; also run under `-race`).
+more with `-count`; also run under `-race`). For a review round or a
+nightly run, `HFS_NFS_STRESS=40` raises every end-path test with Revoke to
+40 repeats (section 9); unset, the defaults stay.
 
 | Path | Test, then the combined subtest |
 |---|---|
@@ -309,3 +315,46 @@ Mutants of round 4:
 | M16 (`655`): the file Sync's error ignored | killed: `TestExclusiveFileSyncFailureAloneIsIO` |
 | N1: no epoch check before a reply | survives: equivalent except in the instant between Revoke clearing `serving` and signalling; the reset-reason check before every write covers the rest. Kept as defence in depth |
 | N7: clean close even when the authority is lost | survives for the same reason: Revoke signals reset to every bound connection right after it stops serving. Kept |
+
+## 9. Round-4 follow-ups (task `7z4`)
+
+The four follow-ups of the round-4 review (`REVIEW-755.md` on `755-review-1`).
+No server behaviour changed; `server.go` gained a nil test hook
+(`Server.hook`, called at three `hookPoint`s).
+
+1. **Owner check hardened** (`owner_test.go`, `ownerRules`). It now also
+   catches a connection held as `io.Closer` (any interface a
+   `*net.TCPConn` satisfies), `(*served).close` outside `endConn` and
+   `Serve`'s `closeRefused` refusals or used as a value, `endConn` outside
+   `serveConn`'s goroutine (a deferred literal is the same goroutine; a
+   `go` statement or another literal is not), `serveConn` other than as
+   `go s.serveConn` in `Serve`, and `Close`/`Shutdown` from `syscall` or
+   `x/sys/unix` anywhere. Connection closes are allowed only in
+   `served.close` and `served.drain`. `TestOwnerCheckCatchesPlantedCloses`
+   plants the review's files (and listener and file closes, which stay
+   allowed). Red first: 7 of 10 planted closes were not reported.
+2. **Send-queue test** (`sendqueue_test.go`, build tag `linux || freebsd`).
+   A peer with a 4 KiB receive buffer does not read 1 MiB: `unsent` must be
+   above 0 and at most the bytes written; once the peer has read everything
+   (and the sender's FIN), 0. Mutants killed on Linux: `sendQueue` always 0,
+   and the receive queue (`SIOCINQ`) in place of the send queue. Builds with
+   `GOOS=freebsd go test -c`; the FreeBSD run is a gap (section 4).
+3. **Stress gate** `HFS_NFS_STRESS=N` (1 to 1000; a malformed value fails
+   the test). It raises `TestConnEndEveryPathWithRevoke`,
+   `TestConnEndPeerResetWithRevoke`, `TestRevokeRacesServerClose`,
+   `TestRevokeReturnsOnlyAfterOwnerClose` and
+   `TestConnEndServerCloseThenClientFIN` to N repeats (never below their
+   defaults). Run it once per review round:
+   `HFS_NFS_STRESS=40 go test -race -count=1 -timeout 60m -run 'TestConnEndEveryPathWithRevoke|TestRevokeRacesServerClose|TestRevokeReturnsOnlyAfterOwnerClose|TestConnEndPeerResetWithRevoke|TestConnEndServerCloseThenClientFIN' ./internal/nfsfront/`.
+   Cloud run on this change (Linux, `-race`): ok in 217.5 s, i.e. 40
+   repeats of each of the nine end paths plus the four other tests.
+4. **Deadline hooks** (`hook_test.go`). A Revoke whose signal lands just
+   before the owner sets a deadline is overwritten by it; only the
+   end-reason check after the deadline catches it. Each test starts Revoke
+   at one `hookPoint` and waits until the connection is signalled:
+
+| Mutant | Result |
+|---|---|
+| M13: no ending check after the idle deadline (before Peek) | killed: `TestSignalBeforeIdleDeadlineIsSeen` (Revoke `ErrNotClosed` after the 2 s drain) |
+| no ending check after the record deadline (half a record arrived) | killed: `TestSignalBeforeRecordDeadlineIsSeen` (Revoke `ErrNotClosed`) |
+| M4: no reset check after the write deadline | killed: `TestSignalBeforeWriteDeadlineDropsReply` ("a reply left under revoked authority"). Without the check the old epoch's reply still leaves after Revoke has started (before it reports closed), not only a liveness loss |
