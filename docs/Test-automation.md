@@ -225,6 +225,24 @@ transitive importers, test imports included, because that is the larger
 safe set; a changed shared test helper counts as a change to every package
 that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 
+### Frozen 9p packages in storage and NFS work (observer, 2026-12-17)
+
+`internal/controlledruntime` and `internal/viewcontrol` belong to the frozen
+9p path and dominate race time: in `l55`'s race run they took 1,600 s and
+1,121 s, against 258 s for `internal/fsservice`. For storage and NFS work
+(the storage-core steps S2 to S8 and the NFS gates) the rule above changes
+as follows:
+
+- **Fix rounds and reviews** run `-race` on the changed packages and their
+  importers outside the 9p path, and the 9p packages (`controlledruntime`,
+  `viewcontrol`, `guestbridge`, `runtimeprep`, `controlledvalidation`) once
+  **without** `-race`.
+- **Once per storage step** the 9p packages run under `-race`: on the final
+  commit before that step merges, or on main right after it. A failure there
+  blocks the next step, not the merge already done.
+- No test is dropped. Default-path reviews (Direction item 4) keep their
+  rules. Runs already in progress when this rule was written may finish.
+
 ## No silently lost tests at merge (observer, 2026-12-17)
 
 **Rule.** Before each merge, the orchestrator compares the test function
