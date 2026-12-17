@@ -1852,7 +1852,7 @@ stay loaded on f3 until it reboots.
   `mapped-pressure` stays deferred because the recall timing it needs is
   not measured. d45 ([plan](../../D45-recall-timing-plan.md)) measures
   it: j45's candidate writes the exporter's and the guest's timing files
-  (f45) and OBSERVE's `controller.recall_timings` (g45), and one
+  (f45) and OBSERVE's `controller.recall_timings` (c45), and one
   `diagnose --name mapped-dirty-16` after T4's release (h45) gives the
   join a step to time. **It is a diagnostic, not a zq3 run**: it never
   counts as T5, never moves the high-water mark, and T6-T11 are "not in

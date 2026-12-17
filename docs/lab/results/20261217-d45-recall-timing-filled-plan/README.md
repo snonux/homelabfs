@@ -60,8 +60,8 @@ and wrote nothing there. No key file was opened, no
 ## What changed since zq3-r40
 
 Each item is in the sheet's header list "What d45 changes against
-zq3-r40" and in the lines named here (line numbers of this
-`run-sheet.md`).
+zq3-r40" and at the lines named here by block and label (no line
+numbers: they drift whenever the sheet is regenerated).
 
 1. **New candidate parts** (j45). The daemon's digest in the guard argv
    (`guard/guard-argv.json`), the bootstrap plan, Phase 4 step 1a's
@@ -77,10 +77,10 @@ zq3-r40" and in the lines named here (line numbers of this
    enables none of it).
 2. **Pre-window checks (plan section 6).**
    - **6.2**, the exporter file right after READY: Phase 8 block 4b,
-     `xread p8-ready` (line 5111): 32768 bytes, header and end
+     `xread p8-ready`: 32768 bytes, header and end
      generation equal.
-   - **6.1**, the guest file in Phase 9: `gread p9 --first` (line 5188)
-     after `xread p9` (line 5187): `0400 root root`, `records=N` equal in
+   - **6.1**, the guest file in Phase 9: `gread p9 --first`
+     after `xread p9`: `0400 root root`, `records=N` equal in
      header and end line, `failed=0`, N ≥ 10. **The pass rule is
      `sh/d45-timing.py`'s `pass_6_1`.** **A miss is never a stop:** the
      run goes on, the miss is a finding against f45, and the join takes
@@ -90,15 +90,15 @@ zq3-r40" and in the lines named here (line numbers of this
      (glibc 2.34-290.el9_9.2 → .3, golang 1.27.4 → 1.27.5; no kernel,
      python3, podman or crun; `needs-restarting -r` rc 1 for glibc), and
      Phase 12 adds `rpm -q glibc golang` and `needs-restarting -r`
-     (line 6435, `p12-glibc-golang.txt`; expected the two NEVRAs and
+     (Phase 12, `p12-glibc-golang.txt`; expected the two NEVRAs and
      rc 0 after the window's reboots).
 3. **The extra reads.** `session.sh`'s new `xread LABEL` and `gread LABEL
    [--first]`, only at quiet points (no recall open): Phase 8 after READY,
    Phase 9, after each case's post-release OBSERVE (`xread tN`, `gread tN`
-   from line 5915), after the diagnostic's after OBSERVE, and in Phase 11
+   in Phase-10 blocks 3 to 6), after the diagnostic's after OBSERVE, and in Phase 11
    after the runtime's SIGTERM (step 4c, `xread p11-after-sigterm`,
-   `gread p11-last`, line 6272) and after the bhyve child is gone (step
-   6a, `xread p11-final`, line 6279).
+   `gread p11-last`) and after the bhyve child is gone (step
+   6a, `xread p11-final`).
    - `xread`: one f3 session under `timeout -k 5 15`, f3 `date` and the
      f3 CLOCK_REALTIME µs before and after one `dd bs=32k count=1` read,
      the workstation clock before and after the session (`.local`, the
@@ -111,10 +111,10 @@ zq3-r40" and in the lines named here (line numbers of this
      `guest-LABEL-<sha>.txt`). **Phase 11's tar copy is never used**
      (f45: equal generations in a tar copy do not prove an intact copy).
    - Tool timeouts: `xread` at least 60 s, `gread` at least 90 s (rules).
-4. **The diagnostic step** (Phase-10 block 7, line 6100): `gbudget diag`
+4. **The diagnostic step** (Phase-10 block 7): `gbudget diag`
    (h45: 425 s, charged alone, latest start launch + 2875 s, a STOP names
    phase11), `obs $RT obs-diag-before`, `$CTL diagnose --output $OUT
-   --sha256 $B --name mapped-dirty-16` (line 6102), the workstation clock
+   --sha256 $B --name mapped-dirty-16`), the workstation clock
    at its end (`diag-end-local.txt`), the after OBSERVE (`obsfile
    obs-diag-after`), `xread diag`, `gread diag`, the status lines
    (`diagnostic` state `completed`, `zq3_counts` False, `deferred`
@@ -126,21 +126,21 @@ zq3-r40" and in the lines named here (line numbers of this
    `sh/n1-gate.py`'s `FACTS_TOP` (82, "2026-12-17 00:55"); the nightly
    gate says GO on it (`scratch/gate-tests.py`, 31 checks ALL-OK).
    **The T7 pod lines are dropped**: Phase 3's pod manifest, build and
-   preflight (`PM=skip`, line 3689), the rehearsal's pod leg (`p5ok
+   preflight (`PM=skip`, Phase 3), the rehearsal's pod leg (`p5ok
    select` needs five passes), T7 and its waits. `pod_fixture.py` pins
    Python's closure including `libc.so.6`, which #82 replaced; T7 is not
    in scope, so nothing is re-pinned for it. **No pin depends on Rocky's
    Go** (the grep in [Checks](#checks)).
 6. **zq3-r40's lines unchanged otherwise.** **OD-1 fixed:** the Phase 8
-   `L` line now persists `L` into `vars.env` itself (line 5091:
+   `L` line now persists `L` into `vars.env` itself (Phase 8:
    `L=$(…) && printf '%s=%q\n' L "$L" >> $D/vars.env; echo "$L"`). Long
    lines keep the rules' `nohup`-and-poll form (zq3-r40 review B2),
    `diagnose` included.
 7. **The join after the window** (section "After the window: the d45
-   join", line 6532): `bin/d45-join-inputs.py` builds the
-   `homelabfs-d45-recall-timing-inputs/1` manifest from `$E` (line 6551),
+   join"): `bin/d45-join-inputs.py` builds the
+   `homelabfs-d45-recall-timing-inputs/1` manifest from `$E`,
    then h45's `recall_timing_join.py --inputs … --inputs-sha256 …
-   --record $E/d45-join.json --table $E/d45-join.txt` (line 6552). Both
+   --record $E/d45-join.json --table $E/d45-join.txt`. Both
    write new files only (`O_EXCL`, 0600). Offline, workstation only.
 
 Smaller carried changes: the Phase 0 list pins `bin/pending-check.py`,
@@ -398,6 +398,12 @@ results below are `ec0635bc`'s where they differ; the outputs are under
    renamed records.
 
 ## Reviewer checklist
+
+**Fable review GO AFTER C1; C1, N9 and N10 applied; N1-N8 are run-day notes**
+([report](/home/paul/tmp/claude/d45-review/REPORT.md), private; C1: the
+sheet line numbers dropped from this README; N9: `controller.recall_timings`
+credited to c45 in the sheet and `pins.json`; N10: the late chrony fact
+published).
 
 - The sheet runs no T6-T11, `next` after T4 or `lifecycle` line
   (`bin/p10-dryrun-d45.py`'s FORBIDDEN check; grep `--step`, `$CTL next`).

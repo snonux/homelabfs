@@ -189,7 +189,7 @@
    "G45": {
     "generator": "j45's report",
     "value": "true",
-    "what": "whether the candidate carries g45 (OBSERVE controller.recall_timings): true for j45"
+    "what": "whether the candidate carries g45 (the per-op State hashing cut in internal/viewcontrol; OBSERVE's controller.recall_timings is c45's): true for j45"
    },
    "KERNEL-BUILD-ID": {
     "generator": "j45's package (readelf -n linux/vmlinux)",
