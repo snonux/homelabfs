@@ -322,7 +322,7 @@ a host directory, so neither saw it
 
 **Rule.** Every `tools/lab/nfs*.sh` script that mounts NFS on a workstation
 (today nfs1-gonogo, nfs2-namespace, nfs3-f1-diag, nfs4-authority,
-nfs11-budget, nfs-cost; any new one too) sources `tools/lab/nfs-guard.sh` and:
+nfs11-budget, nfs-cost, nfs5-daemon; any new one too) sources `tools/lab/nfs-guard.sh` and:
 
 1. **Mounts in a private mount namespace.** After its preflight the script
    re-runs itself under `unshare --mount --propagation private` (as a normal

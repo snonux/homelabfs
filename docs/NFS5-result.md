@@ -133,7 +133,9 @@ Red first: the new tests failed to build (`undefined: Stats`,
 ## Gaps
 
 - No real kernel client ran against `nfs-serve`; `tools/lab/nfs5-daemon.sh`
-  is that check.
+  is that check. It uses 665's guard but, unlike the other NFS scripts, has
+  no hung-server test (it needs `ip netns`, node-init and volume-init, which
+  the stub server does not provide).
 - 165's send-queue test has not run on FreeBSD yet (planned lab window):
   the clean close's unsent-bytes check is unproven there. It is an open gap
   for the guest gate (`b55`), not for this code.
@@ -162,4 +164,9 @@ network namespace; `HFS_NFS5_NET` changes the prefix), starts `nfs-serve` on
 fsync, reads back with O_DIRECT, checks the 64 MiB statfs total and
 `nfs-status`, unmounts at the first try, remounts, stops the daemon with
 SIGTERM while mounted (exit 0, port closed) and unmounts at the first try.
-It never forces an unmount and removes only what it created.
+It never forces an unmount and removes only what it created. Since review
+round 2 it uses 665's guard (`tools/lab/nfs-guard.sh`): a private mount
+namespace (the test mounts and the `/run/netns` entry exist only there),
+the run directory under `HFS_NFS_RUN_BASE` (default `/var/tmp`), and a
+watchdog that stops this run's daemon after `HFS_NFS_WATCHDOG` seconds
+without progress (default 120).

@@ -476,13 +476,22 @@ func TestNFSServeRefusesOtherPeer(t *testing.T) {
 	}
 }
 
+// nfsSwitchesAtInit holds the test admissions as declared, read during
+// package initialization before any test runs or resets them, so the
+// fail-closed check below does not depend on test order (review 855
+// round 2).
+var nfsSwitchesAtInit = [2]bool{testNFSLoopback, testNFSUnreservedPorts}
+
 // Reserved source ports fail closed (review 855 round 1): at rest neither
 // test admission is set, a valid production key set requires reserved
 // ports, and the unreserved-port switch alone (without the loopback test
 // admission) does not relax it.
 func TestNFSReservedPortsFailClosed(t *testing.T) {
+	if nfsSwitchesAtInit != [2]bool{} {
+		t.Fatalf("test admissions as declared: loopback %v, unreserved ports %v; both must default to false", nfsSwitchesAtInit[0], nfsSwitchesAtInit[1])
+	}
 	if testNFSLoopback || testNFSUnreservedPorts {
-		t.Fatalf("test admissions at rest: loopback %v, unreserved ports %v; both must default to false", testNFSLoopback, testNFSUnreservedPorts)
+		t.Fatalf("test admissions at rest: loopback %v, unreserved ports %v; a test did not reset them", testNFSLoopback, testNFSUnreservedPorts)
 	}
 	c, file := fixtureConfig(t)
 	validNFS(&c)
@@ -571,7 +580,7 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 		t.Fatalf("NFS settings without keys: %+v %v", n, err)
 	}
 
-	g0, f0 := stableGoroutines(), openFDs(t)
+	g0, f0 := stableGoroutines(), stableFDs(t)
 	// Reference: main's default path, measured now.
 	ref, err := openLocalWith(t.Context(), loaded, serviceConfig)
 	if err != nil {
@@ -581,11 +590,11 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gMain, fMain := stableGoroutines(), openFDs(t)
+	gMain, fMain := stableGoroutines(), stableFDs(t)
 	if err := errors.Join(refAdmin.close(), ref.close()); err != nil {
 		t.Fatal(err)
 	}
-	if g, f := settledGoroutines(g0), openFDs(t); g != g0 || !slices.Equal(f, f0) {
+	if g, f := settledGoroutines(g0), stableFDs(t); g != g0 || !slices.Equal(f, f0) {
 		t.Fatalf("main's default path did not return: goroutines %d -> %d, files %d -> %d", g0, g, len(f0), len(f))
 	}
 	if gMain <= g0 || len(fMain) <= len(f0) {
@@ -600,7 +609,7 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g1, f1 := settledGoroutines(gMain), openFDs(t)
+	g1, f1 := settledGoroutines(gMain), stableFDs(t)
 	if tcp := slices.DeleteFunc(slices.Clone(f1), func(s string) bool { return !strings.Contains(s, "socket:") }); len(tcp) != 1 {
 		t.Fatalf("sockets while started (want only the admin socket): %v", tcp)
 	}
@@ -646,10 +655,31 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	if err := errors.Join(administration.close(), local.close()); err != nil {
 		t.Fatal(err)
 	}
-	g2, f2 := settledGoroutines(g0), openFDs(t)
+	g2, f2 := settledGoroutines(g0), stableFDs(t)
 	if g1 != gMain || len(f1) != len(fMain) || g2 != g0 || !slices.Equal(f2, f0) {
 		t.Fatalf("goroutines %d -> %d (main %d) -> %d, files %d -> %d (main %d) -> %d", g0, g1, gMain, g2, len(f0), len(f1), len(fMain), len(f2))
 	}
+}
+
+// stableFDs returns the open-file list once it has not changed for 300 ms
+// (at most 10 s). Main's background prefix check (fsservice
+// startPrefixCheck) opens a journal segment and the owner directory shortly
+// after the service starts and holds them while it paces its reads, so a
+// single snapshot raced with it (review 855 round 2: about 1 in 20 runs).
+// A leaked file stays open and so is still counted.
+func stableFDs(t *testing.T) []string {
+	t.Helper()
+	f, since := openFDs(t), time.Now()
+	for deadline := time.Now().Add(10 * time.Second); time.Since(since) < 300*time.Millisecond; {
+		if time.Now().After(deadline) {
+			t.Fatalf("open files kept changing for 10 s: %v", f)
+		}
+		time.Sleep(10 * time.Millisecond)
+		if g := openFDs(t); !slices.Equal(g, f) {
+			f, since = g, time.Now()
+		}
+	}
+	return f
 }
 
 // stableGoroutines returns the goroutine count once it has not changed for

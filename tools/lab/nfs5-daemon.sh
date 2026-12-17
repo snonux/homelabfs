@@ -20,6 +20,16 @@
 # (G8's rule after a clean stop). It never forces or lazily unmounts and
 # never touches any mount, address or namespace it did not create.
 #
+# Task 665 (tools/lab/nfs-guard.sh): after the first preflight checks the
+# script re-runs itself in a private mount namespace (sudo -n unshare, back
+# to the caller's uid), so the test mounts and the network namespace's
+# /run/netns entry exist only there; the run directory and the mount point
+# are under HFS_NFS_RUN_BASE (default /var/tmp; only /var/tmp or /run),
+# never under /home or TMPDIR. A watchdog stops this run's daemon (SIGTERM,
+# then SIGQUIT for a goroutine dump) after HFS_NFS_WATCHDOG seconds without
+# progress (default 120), so a hung mount fails instead of blocking the
+# host. docs/Test-automation.md, Local NFS runs.
+#
 # Exit status: 0 every step passed (RESULT ALL STEPS PASS), 1 a step failed
 # (RESULT FAIL) or setup failed (RESULT INCOMPLETE). The run directory is
 # removed only on exit 0; on failure it is kept, and so is a mount that did
@@ -37,13 +47,18 @@
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=nfs-guard.sh
+. "$REPO/tools/lab/nfs-guard.sh" # private mount namespace, /var/tmp, watchdog (task 665)
 SUDO=sudo
 [ "$(id -u)" = 0 ] && SUDO=
 RUN= MNT= SERVER_PID= NS= HOSTIF= FAILED=0 STAGE=setup
 NET=${HFS_NFS5_NET:-192.168.251}
 SERVER=$NET.1 CLIENT=$NET.2
 
-say() { printf '%s\n' "$*"; }
+say() {
+	printf '%s\n' "$*"
+	nfs_guard_progress
+}
 pass() { say "PASS $1"; }
 fail() { say "FAIL $1${2:+: $2}"; FAILED=1; }
 die() { fail "$1" "${2:-}"; exit 1; }
@@ -79,11 +94,13 @@ stop_server() {
 		kill -KILL "$SERVER_PID" 2>/dev/null
 		wait "$SERVER_PID" 2>/dev/null
 		SERVER_PID=
+		nfs_guard_server ""
 		return 124
 	fi
 	wait "$SERVER_PID"
 	code=$?
 	SERVER_PID=
+	nfs_guard_server ""
 	return "$code"
 }
 
@@ -118,11 +135,12 @@ cleanup() {
 	fi
 	if [ -n "$RUN" ]; then
 		if [ "$code" = 0 ] && ! is_our_mount; then
-			rm -rf -- "$RUN"
+			rm -rf --one-file-system -- "$RUN"
 		else
 			say "run directory kept for inspection: $RUN"
 		fi
 	fi
+	nfs_guard_watchdog_stop
 	exit "$code"
 }
 trap cleanup EXIT
@@ -158,19 +176,21 @@ refused_mount() {
 # --- preflight --------------------------------------------------------------
 [ "$(uname -s)" = Linux ] || die preflight "Linux only"
 command -v mount.nfs >/dev/null || [ -x /sbin/mount.nfs ] || [ -x /usr/sbin/mount.nfs ] || die preflight "mount.nfs missing (install nfs-common or nfs-utils)"
-for t in findmnt timeout cmp dd stat ip nsenter python3; do command -v "$t" >/dev/null || die preflight "$t missing"; done
+for t in findmnt timeout cmp dd stat python3; do command -v "$t" >/dev/null || die preflight "$t missing"; done
 if [ -n "$SUDO" ]; then
-	$SUDO -n true || die preflight "passwordless sudo (sudo -n) is needed for ip, nsenter, mount and umount"
+	$SUDO -n true || die preflight "passwordless sudo (sudo -n) is needed for unshare, ip, nsenter, mount and umount"
 fi
 case "$NET" in 10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;; *) die preflight "HFS_NFS5_NET must be a private IPv4 prefix" ;; esac
-ip -o addr show | grep -qE "inet ($SERVER|$CLIENT)/" && die preflight "$SERVER or $CLIENT is already assigned on this host; set HFS_NFS5_NET"
 PORT=${HFS_NFS5_PORT:-$((20000 + RANDOM % 10000))}
 case "$PORT" in '' | *[!0-9]*) die preflight "no usable port" ;; esac
 { [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] && [ "$PORT" != 2049 ]; } || die preflight "port $PORT is not 1024-65535 or is 2049"
-RUN=$(mktemp -d "${TMPDIR:-/tmp}/hfs-nfs5.XXXXXX") || die preflight "mktemp"
+nfs_guard_enter "$0" "$@" # from here on in a private mount namespace
+RUN=$(nfs_guard_mktemp hfs-nfs5 2>&1) || { r=$RUN; RUN=; die preflight "run directory: $r"; }
 chmod 0700 "$RUN"
 MNT=$RUN/mnt
 mkdir "$MNT" || die preflight "mkdir $MNT"
+for t in ip nsenter; do command -v "$t" >/dev/null || die preflight "$t missing"; done
+ip -o addr show | grep -qE "inet ($SERVER|$CLIENT)/" && die preflight "$SERVER or $CLIENT is already assigned on this host; set HFS_NFS5_NET"
 pass "preflight (port $PORT, $SERVER <- $CLIENT, run directory $RUN)"
 
 # --- private host-only link --------------------------------------------------
@@ -190,6 +210,7 @@ if [ -z "$BIN" ]; then
 fi
 [ -x "$BIN" ] || die build "$BIN is not executable"
 pass build
+nfs_guard_watchdog_start "$RUN" "--config $RUN/" 120 2>"$RUN/watchdog.err" || die preflight "$(cat "$RUN/watchdog.err")"
 NODE=$("$BIN" node-init --control "$RUN/control" | python3 -c 'import json,sys; print(json.load(sys.stdin)["node_id"])') || die node-init
 VOLUME=$(python3 -c 'import uuid; print(uuid.uuid4())')
 (umask 077 && cat >"$RUN/config.json" <<EOF
@@ -202,6 +223,7 @@ pass volume-init
 start_server() {
 	"$BIN" nfs-serve --config "$RUN/config.json" --disposable-validation >"$RUN/server.out" 2>>"$RUN/server.err" &
 	SERVER_PID=$!
+	nfs_guard_server "$SERVER_PID"
 	wait_line '"listen"' 15
 }
 start_server || die server-start "see $RUN/server.err"
