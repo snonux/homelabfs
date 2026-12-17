@@ -215,6 +215,20 @@ class SplitTests(unittest.TestCase):
                      "docs/Other.md:5: no anchor #rules-1", "code.go:1: cites #two-b"):
             self.assertIn(want, found)
 
+    def test_cite_token_qualifies_generic_names(self):
+        self.assertEqual(sd.cite_token("spec/tla/README.md"), "tla/README.md")
+        self.assertEqual(sd.cite_token("docs/spec/Emergency.md"), "Emergency.md")
+
+    def test_only_linking_docs_are_link_checked(self):
+        # A doc that names Long.md in prose but links elsewhere is not checked.
+        (self.root / "docs/Prose.md").write_text("# P\n\nLong.md is long; [x](Missing.md).\n")
+        git(self.root, "add", ".")
+        linking, naming = sd.citing_files("docs/Long.md")
+        self.assertIn("docs/Other.md", linking)
+        self.assertNotIn("docs/Prose.md", linking)
+        self.assertIn("docs/Prose.md", naming)
+        self.assertEqual(sd.verify("docs/Long.md")[0], [])
+
     def test_missing_part_and_coverage_fail(self):
         (self.root / "docs/Long/02-two.md").unlink()
         (self.root / "docs/Long/03-extra.md").write_text("# x\n")

@@ -276,11 +276,33 @@ def body_after(text, marker):
     return body if sep else None
 
 
-def citing_files(doc):
+def cite_token(doc):
+    """The text that names doc in a citation: its file name, or parent/name
+    for a generic name such as README.md."""
     name = os.path.basename(doc)
-    out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "-I", "-F", name, "--", ".",
-                          ":!vendor", ":!evidence"], capture_output=True, text=True).stdout
-    return [f for f in out.split() if f]
+    if name.upper().startswith(("README", "INDEX")):
+        return f"{os.path.basename(os.path.dirname(doc))}/{name}"
+    return name
+
+
+def citing_files(doc):
+    """(Markdown files with a link that resolves to doc, every tracked file
+    whose text names doc by cite_token); vendor/ and evidence/ excluded."""
+    out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "-I", "-F", os.path.basename(doc),
+                          "--", ".", ":!vendor", ":!evidence"], capture_output=True, text=True).stdout
+    target = (ROOT / doc).resolve()
+    linking, naming = [], []
+    for f in (x for x in out.split() if x):
+        text = (ROOT / f).read_text(errors="replace")
+        if cite_token(doc) in text:
+            naming.append(f)
+        if f.endswith(".md"):
+            base = (ROOT / f).parent
+            if any((base / t.partition("#")[0]).resolve() == target
+                   for _, t in cl.links(text.splitlines())
+                   if t.partition("#")[0] and not cl.SCHEME.match(t) and not t.startswith("/")):
+                linking.append(f)
+    return linking, naming
 
 
 def verify(doc):
@@ -332,14 +354,15 @@ def verify(doc):
     for a in sorted(old - have):
         found.append(f"{doc}: old anchor #{a} no longer resolves")
     cl._cache.clear()
+    linking, naming = citing_files(doc)
     checked = [ROOT / doc] + [ROOT / rel_dir / p[0] for p in cfg["parts"]]
-    checked += [ROOT / f for f in citing_files(doc) if f.endswith(".md")]
+    checked += [ROOT / f for f in linking]
     for f in sorted(set(checked)):
         if f.is_file():
             found += cl.check_file(f, ROOT)
-    cite = re.compile(re.escape(os.path.basename(doc)) + r"#([A-Za-z0-9_\-]+)")
-    for f in citing_files(doc):
-        if f.endswith(".md"):
+    cite = re.compile(re.escape(cite_token(doc)) + r"#([A-Za-z0-9_\-]+)")
+    for f in naming:
+        if f == doc or f.startswith(rel_dir + "/"):
             continue
         for n, line in enumerate((ROOT / f).read_text(errors="replace").splitlines(), 1):
             for a in cite.findall(line):
