@@ -49,8 +49,9 @@ const (
 	// BeforeApply precedes each selected effect (genesis is already formatted).
 	BeforeApply Boundary = "before_apply"
 	// AfterApply follows catalog/payload installation. Applying an effect has
-	// no durability barrier (storage step S4a); the boundaries below are
-	// reached only in SuspendRestart and Resume, which publish one image.
+	// no durability barrier (storage step S4a). The boundaries below are
+	// reached only when one image is published: all of them in
+	// SuspendRestart; Resume publishes its baseline without EffectsDurable.
 	AfterApply Boundary = "after_apply"
 	// EffectsDurable follows SuspendRestart's Export: all payload/name barriers.
 	EffectsDurable Boundary = "effects_durable"

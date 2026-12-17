@@ -24,9 +24,10 @@ acceptable, as is bounded background work such as checkpoints, if it does not
 hold up writes. ZFS itself may slow down on a nearly full pool; that is outside
 this rule.
 
-**Met for the counted write work since storage step S4a A2** (below): all
-four dimensions are flat; the in-memory catalog copy per apply (S4a A3) and
-the rmdir, rename and reclaim scans (S4b) remain. History: task `455` measured, directly on the service, 9.7 ms per 4 KiB
+**Met for the counted write work since storage step S4a** (below): all
+four dimensions are flat, and since S4a A3/A4 so are the in-memory catalog
+work per apply and the reap; the rmdir, rename and reclaim scans in
+`Store.Apply` remain (S4b). History: task `455` measured, directly on the service, 9.7 ms per 4 KiB
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
@@ -131,8 +132,8 @@ before are one sample; times after are the mean of those ten commits:
 | 160 | 347,302 | 1,466 | 64 ms | 1.4 ms |
 | 1000 | 2,141,794 | 1,466 | 312 ms | 3.8 ms |
 
-**Still growing with history, not part of f55:** the remaining time at 1000
-commits is `apply.applyNew`. It exports and encodes the whole catalog image
+**Before S4a, still growing with history, not part of f55:** the remaining time at 1000
+commits was `apply.applyNew`. It exported and encodes the whole catalog image
 twice per applied effect, and writes it to the progress root. The image keeps
 one receipt per applied slot forever (`storage` catalog `Receipts`), so its size,
 the per-commit encode time and the cumulative progress budget
@@ -265,8 +266,8 @@ sizes). Stored data came within its bound (64 KiB -> 16 MiB: visited 8 -> 14,
 syncs 22 -> 40, hashed 49 -> 58 KiB), so `TestWriteWorkBoundedByStoredData`
 lost its known-failure mark and runs; what still grows there is the number of
 files the data sits in (32 MiB is in more files than 4 MiB), which is the
-files dimension. Files (c) still grows with the export after each commit
-(S4).
+files dimension. Before S4a, files (c) still grew with the export after
+each commit (fixed by S4a A2, below).
 
 **Storage step S4a, commit A2 (task m55, 2026-12-17).** Applying an effect
 no longer exports the store and publishes a catalog image (only a frozen 9p
@@ -288,13 +289,34 @@ run each:
 Every counter is now the same at every point of every dimension; the one
 fsync per unit is the journal's. `TestWriteWorkBoundedByFiles` lost its
 known-failure mark, so all four write bounds run without a mark, and the
-whole measurement takes 9.8 s instead of 150 s. What still grows is not
-counted here: the time at 1000 files (3.8 against 1.0 ms) is the in-memory
-copy and check of the whole catalog in every `Store.Apply` (removed by
-local apply, commit A3; `TestApplyLocalMatchesFull` measures it: one write
-Apply allocates 31 KiB beside 16 files and 1.2 MiB beside 2048). Rmdir,
-rename and reclaim still scan every name or pin (`TestApplyWorkBoundedByCatalog`,
-known failures until S4b).
+whole measurement takes 9.8 s instead of 150 s. Before A3, what still grew
+was not counted here: the time at 1000 files (3.8 against 1.0 ms) was the
+in-memory copy and check of the whole catalog in every `Store.Apply`.
+
+**Storage step S4a, commits A3 to A6 (task m55, 2026-12-17).** A3 applies
+each effect to a small overlay, checks only the keys it touches and merges
+it once; the count rules are admission only. A4 reaps and releases without
+a whole-catalog or whole-journal scan (`Store.Orphans`, `PinsOf`, release
+frames kept from discovery). A5 adds the journal reserves, A6 the
+background checksum pass. Same container, one run each, 16 against 2048
+other files (the last row 1 against 1000):
+
+| Measure | Before (A2) | After (A6) |
+|---|---|---|
+| write Apply, `TestApplyLocalMatchesFull` | 31 KiB -> 1.2 MiB allocated, 49 µs -> 1.5 ms | 21.4 -> 21.4 KiB, 28 -> 45 µs |
+| reap, `TestReapWorkBoundedByCatalog` | visited 70 -> 8198, journal records 118 -> 12,310, encoded 96 KiB -> 9.7 MiB | visited 0 -> 0, records 2 -> 2, encoded 6.0 -> 6.0 KiB |
+| rmdir Apply, `TestApplyWorkBoundedByCatalog` | grows | 7.8 KiB allocated, 34 -> 457 µs (known failure, S4b) |
+| rename Apply | grows | 8.2 KiB, 32 -> 386 µs (known failure, S4b) |
+| reclaim Apply | grows | 3.6 KiB, 15 -> 155 µs (known failure, S4b) |
+| 4 KiB write plus commit, `HFS_I55_MEASURE=1`, files | 1.0 -> 3.8 ms | 0.95 -> 1.3 ms |
+
+All `HFS_I55_MEASURE` counters are still the same at every point of every
+dimension; encoded bytes per unit rose from 31.8 to 36.7 KiB because the
+journal reserve (A5) encodes each frame once to size it before admission.
+The rmdir, rename and reclaim rows grow in time only: emptiness and pin
+lookups still scan the names and pins (S4b). `TestManyRestartsManyFiles`
+(800 files, 5 restarts by default; `HFS_MANY_RESTARTS=files,restarts`)
+takes 26 s at 500 x 5 and 202 s at 1500 x 6 on the sim backend.
 
 Reads (new, `TestReadWorkBoundedByStoredData`): one 4 MiB read (four 1 MiB
 READs) of a 4 MiB file costs 4.85 ms with 4 MiB stored and 5.05 ms with
@@ -306,7 +328,8 @@ NFS11-F1 over NFS (`TestNFS11F1Evidence`, nfsbudget default 64 MiB): before
 A2, NOSPC at write 500 and the reopen failed with NO_SPACE; after A2 all
 2,000 one-byte FILE_SYNC writes are acknowledged (14.3 s), the progress
 roots hold 0 images, and the reopen succeeds in 7.0 s (replay of 8,010
-frames; the per-apply catalog copy is most of it, A3).
+frames; the per-apply catalog copy is most of it). After A3 the same reopen
+takes 2.6 s (whole run 12.8 s).
 
 ## Work scheduling and connections
 

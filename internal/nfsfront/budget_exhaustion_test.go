@@ -145,8 +145,9 @@ func TestRemoveReleasesBudget(t *testing.T) {
 // TestNFS11F1Evidence records that NFS11-F1 is fixed (storage step S4a A2):
 // 2,000 one-byte writes are all acknowledged, the progress roots hold no
 // image, the journal verifies to its end, and the volume reopens with the
-// same settings into one new workspace, reading the source journal without
-// changing it. It takes about a minute, so it runs only on request:
+// same settings into one new workspace. The reopen may append its own
+// service frames (pins, releases) to the source journal, but never loses a
+// frame of it. It takes about a minute, so it runs only on request:
 // HFS_NFS11_F1_EVIDENCE=1 go test ./internal/nfsfront -run F1Evidence -v
 func TestNFS11F1Evidence(t *testing.T) {
 	if os.Getenv("HFS_NFS11_F1_EVIDENCE") == "" {

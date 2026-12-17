@@ -7,8 +7,9 @@
 > acknowledged, what a read may return, or journal verification.
 > **Sections:** Confirmed decisions; Positions and acknowledgement boundary;
 > Successful operation completion; mmap and guest buffering; Read freshness
-> and authority; Journal prefix verification; Performance consequence and
-> validation. This summary is not normative; the text below decides.
+> and authority; Journal prefix verification; Known limits of storage step
+> S4a; Performance consequence and validation. This summary is not
+> normative; the text below decides.
 
 > **2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md). Where this
 > document speaks of a guest 9p mount or cache, the
@@ -50,9 +51,13 @@ command is still acknowledged after the same journal fsync; the store is still
 rebuilt from the journal at every start; `data/index.db` is a derived cache
 that is never fsynced and never read across a start. What it adds is
 detection: every read verifies the blocks it returns and refuses a mismatch
-with `IO` and no bytes, and a background pass (`Store.VerifyPass`, not yet
-started by the daemon) rereads committed blocks and blocks the store after a
-confirmed mismatch. A damaged, truncated, stale or missing `index.db` leads to
+with `IO` and no bytes, and a background pass (`Store.RunPass`) rereads
+committed blocks and blocks the store after a confirmed mismatch. Since S4a
+(`m55`, A6) the service starts that pass itself, always on: the first pass
+one period after the start, then one per period (`pass_period_ms`, default
+24 hours). A confirmed mismatch stops serving with `IO` and the reason
+`payload-check-failed` (or `index-check-failed`); only a new service serves
+again. A damaged, truncated, stale or missing `index.db` leads to
 a rebuild or a clear refusal, never to wrong data being served.
 
 ## Positions and acknowledgement boundary
@@ -290,6 +295,37 @@ verification and replay read the journal twice: once in replay and once to
 rebuild the tail). Since S4a (`m55`) no commit writes a catalog image to
 progress any more; only a controlled suspend publishes one (see
 [Performance](../Performance.md)).
+
+## Known limits of storage step S4a (task m55, 2026-12-17)
+
+[Storage step S4a](../design/Storage-core-S4-plan.md) moves the per-commit
+whole-catalog work out of the write path. It changes no acknowledgement
+boundary: a command is still acknowledged after the same journal fsync, and
+every start still rebuilds the store from the journal. What it leaves, and
+what it makes weaker:
+
+- **Pins grow until S6.** `Limits.Pins` bounds only the active pins of the
+  current serving generation, checked before the pin frame is journaled, so
+  a client call gets `NO_SPACE` and no journaled frame is ever refused.
+  Released pins, and pins of earlier generations (no close evidence; only a
+  fenced reclaim ends them), stay recorded and are not limited (plan
+  decisions P3, P15).
+- **Journal reserves.** Growing client commands stop at 7/8 of the journal
+  frame, byte and operation limits (segments: less max(2, n/8)); freeing
+  client commands at 15/16 (segments: less 1); frames the service writes
+  itself (pins, releases, reclaims) at the limit less one segment start.
+  A full volume therefore still serves reads, deletes and a restart
+  (plan decision P16).
+- **Weaker point: no per-commit look at identity files.** Before S4a each
+  commit's `Store.Export` synced and so touched every object's identity and
+  payload file under the data root. Nothing reads those files before a
+  restart, and a restart rebuilds them from the journal; outside changes to
+  payload bytes are found by verify-on-read and the background pass (plan
+  decision P12).
+- **Count rules are admission only.** The object, name, pin and operation
+  counts are checked when a command is admitted, not when an effect is
+  applied, replayed or loaded from an image, so a reopen never fails on a
+  count limit that admission enforced (plan decision P3).
 
 ## Performance consequence and validation
 
