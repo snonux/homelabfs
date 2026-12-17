@@ -15,10 +15,10 @@ has its timings entry in every read after it (no `record evicted`,
 `timings evicted` or `timings missing`; every read's self-check `ok`), and
 all 100 guest rows join. The 97 rows are unjoined because their timings
 entries in `evidence.controller.recall_timings.records[].acks[]` **do not
-contain** `arrive_us`, `accept_us`, `start_us`, `published_us` or
-`read_us` (and no `cell`): the join's check at
-`recall_timing_join.py:362` (`ack_inputs`) finds them absent and returns
-"no transport times" (line 364). The 3 joined rows are the only ones with
+contain** `arrive_us`, `start_us`, `published_us` or `read_us` (the four
+fields the join's check at `recall_timing_join.py:362`, `ack_inputs`,
+reads; it finds them absent and returns "no transport times", line 364).
+They also lack `accept_us` and `cell`, which the check does not read. The 3 joined rows are the only ones with
 those fields, and they are also the only ones with a guest `cell`.
 
 Those 97 entries do have `recv_us`, `prepare_us`, `probe*` and the save
@@ -41,7 +41,9 @@ a `RequestTiming`.** `Transport.nextCell`
 exporter reclaims a fully read, responded cell with its next send whenever
 one exists, so in steady state almost every guest VIEW_ACK is a donor send;
 only an ACK sent when no cell was reclaimable took a fresh numbered cell
-(3 of 100 here). A throwaway test on the o45 branch's base (not committed)
+(3 of 100 here). That steady-state explanation is an inference, consistent
+with the 97/3 split and with hfs9p.c's e64 donor-send comments; the d45
+evidence does not record which cells were donor sends. A throwaway test on the o45 branch's base (not committed)
 confirmed it: a mapped HELLO followed by an admitted mapped donor send
 leaves the donor's cell with `timing == nil`.
 
@@ -59,7 +61,7 @@ Not the cause, ruled out on the real inputs:
 | Field name or unit | the 3 timed rows use the plan's names and microsecond offsets and pass every field check; the 97 simply lack the fields |
 | A filter | none drops rows: 0 fence, 0 perturbed (no OBSERVE window overlaps any recall), 0 inconsistent, no polls dropped |
 | Daemon timings ring | 17 records, 35,672 encoded bytes at the last read, `omitted` 0, `oldest_seq` 1: nothing evicted |
-| Exporter ring (32 KiB, one read) | every copy whole (generation matches), but each keeps only the newest 32 `long_hold`/`order_hold`/`wait_event` events, so most are gone between reads. That limits the C+D split and the exporter session mapping, not the daemon transport times. The mapping also needs daemon `cell` numbers, which the 97 rows lack too |
+| Exporter ring (32 KiB, one read) | every copy whole (generation matches), but each keeps only the newest 32 `long_hold`/`order_hold` and newest 64 `wait_event` events (hfs9p.c `HFS9P_TIMING_RING`, `HFS9P_TIMING_WAIT_RING`), so most are gone between reads. That limits the C+D split and the exporter session mapping, not the daemon transport times. The mapping also needs daemon `cell` numbers, which the 97 rows lack too |
 
 ## Producer change to file (not implemented here)
 
@@ -67,7 +69,10 @@ Producer: the **daemon**, `internal/guestbridge` (not the exporter, not the
 guest). Change: give the donor workspace cell its timing at its first chunk,
 as `allocateCell` does for a numbered cell, i.e. add
 `c.timing = newRequestTiming(time.Now())` in `nextCell`'s donor branch
-(`endpoint.go:494-497`), and keep it across `takeReclaim`. Test: a mapped
+(`endpoint.go:494-497`). Nothing else is needed: `takeReclaim` moves the
+same cell into the table, so its timing stays. The fix also restores the
+donor ACK's `retries` (today `Attempts` stays 0 on the fresh timing, so
+Entry's retry count is invisible for donor ACKs) and its guest `cell`. Test: a mapped
 donor VIEW_ACK through the real transport and worker records `Arrived ≤
 Accepted ≤ Started ≤ Received`, its guest cell, and `published`/`readOut`
 (as `TestMappedCellTimingThroughExecute` does for a numbered cell), and the
