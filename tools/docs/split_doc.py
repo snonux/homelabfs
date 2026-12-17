@@ -40,6 +40,7 @@ ROOT = doc_index.ROOT
 MAX_PART_LINES = 600
 MAX_PART_BYTES = check_doc_size.MAX_BYTES
 BASE = "ef4ac25b7e736f8feae802b6361bb5cfe4447ebf"  # origin/main after stage 1 (t55/y55)
+BASE2 = "3f20c935a7d80c147566c72a696726f235740eb9"  # origin/main at round 2
 KEPT_BEGIN = "<!-- kept text below, unchanged (task v55) -->\n"
 KEPT_END = "<!-- end of kept text -->\n"
 MOVED = "<!-- moved text below, unchanged except rebased links (task v55) -->\n"
@@ -217,6 +218,52 @@ SPLITS = {
             ("06-transport-and-all-origin.md", "Transport incarnation and all-origin commitment (dz3)",
              1754, 2182, "for the transport endpoint incarnation model and the all-origin "
                          "commitment model with its RC06 extension."),
+        ],
+    },
+    # Round 2 (task v55): parts are also held to 48 KiB, so the 54 KB fr3
+    # and 65 KB RC02 sections are cut at ### headings.
+    "docs/spec/Takeover.md": {
+        "rev": BASE2,
+        "dir": "docs/spec/Takeover",
+        "what": "the all-origin ownership, fencing, takeover and closure recovery contract "
+                "(safety spec, unimplemented): recovery unit and transition state machine, "
+                "restart and readiness (R17), promotion and returning owner (fr3), full-cluster "
+                "restart and accept-loss (RC04), the crash-transition controller (RC02), promise "
+                "persistence and domain close (RC01), and the scoped fixed-owner v1 appendix.",
+        "when": "before touching internal/takeover, internal/fence, the transition controller, "
+                "promotion or accept-loss; load only the part that holds your section.",
+        "parts": [
+            ("01-recovery-unit-and-restart.md", "Recovery unit, state machine, R17 restart and exclusion",
+             12, 484, "for the all-origin recovery unit and evidence, the transition state "
+                      "machine, loss and composition boundaries, and R17 restart phases, owner "
+                      "discovery and positive exclusion."),
+            ("02-r17-streams-reconciliation.md", "R17: stream continuation, reconciliation and RC17",
+             485, 913, "for old journal stream continuation and torn tails, ledger persistence, "
+                       "origin-only and replica-only reconciliation and the RC17 decisions."),
+            ("03-fr3-promotion-and-admission.md", "fr3: promotion, partner replacement and admission",
+             914, 1453, "for the prospective pair, losing B, replacement membership, joint "
+                        "node and replica-set admission (nr3, EM21) and returning owners."),
+            ("04-rc14-rc15-rc04-accept-loss.md", "RC14/RC15 decisions; RC04 restart, report and accept-loss",
+             1454, 1907, "for the RC14 and RC15 decisions, full-cluster restart, exclusion after "
+                         "a cold reboot, the recovery evidence report and accept-loss."),
+            ("05-rc04-generations-rc02-entry.md", "RC04 generations and loss record; RC02 entry and record",
+             1908, 2417, "for recovery generations, request identity, the normal3 loss record, "
+                         "R08/R09 steps, RC16, and RC02 entry and controller record layout."),
+            ("06-rc02-steps-and-partner-trigger.md", "RC02: R10 step list, partner trigger and codecs",
+             2418, 2764, "for the R10 transition step list, partner-trigger scoping (RC02b, SN04), "
+                         "the coordination key codec, forwarded report and admin status."),
+            ("07-rc09-rc12-rc01-promise-store.md", "RC09/RC12 decisions; RC01 promise persistence (P1)",
+             2765, 3198, "for the RC09 controller skeleton, RC12 materialize and install, and "
+                         "where a participant persists its promise (RC01 P1)."),
+            ("08-rc01-close-and-notes.md", "RC01 P4-P7, decision summary, RC07 and RC08 notes",
+             3199, 3571, "for promise monotonicity, session rights, the per-domain close "
+                         "handshake, detected versus fence-completed records and RC07/RC08."),
+            ("09-v1-authority-and-fence.md", "v1 appendix: authority, serving and native fence policy",
+             3572, 4001, "for the fixed-owner v1 appendix: authority scope, explicit serving "
+                         "authority and the native-vm-stop-v1 fence policy (SN18, SN19)."),
+            ("10-v1-controller-and-validation.md", "v1 appendix: controller state, promises, rejoin, validation",
+             4002, 4379, "for durable controller state, promise and history selection (SN24), "
+                         "activation and rejoin, all-node reboot and validation obligations."),
         ],
     },
 }

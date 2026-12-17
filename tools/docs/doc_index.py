@@ -177,6 +177,7 @@ SPLITS = {
     "docs/spec/Transactions.md": "docs/spec/Transactions/",
     "docs/spec/Preferred-owner.md": "docs/spec/Preferred-owner/",
     "spec/tla/README.md": "spec/tla/models/",
+    "docs/spec/Takeover.md": "docs/spec/Takeover/",
 }
 
 # 9p and zq3 were frozen on 2026-12-17. Only the files that existed then are
