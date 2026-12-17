@@ -362,33 +362,13 @@ repository root before committing a doc change:
   and needs its own line.
 - `cd tools/docs && python3 -m unittest`: the scripts' own tests.
 
-They are not yet in CI. The agent token that added them may not change
-workflow files, and `.github/workflows/ci.yml` today runs only on
-`workflow_dispatch` and on pushes to the old branch
-`codex/linux-fuse-ci-20261029`, so a step there alone would not guard main.
-To enable them, change the trigger and add the step to the `check` job,
-before `Vet`:
-
-```yaml
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-  pull_request:
-```
-
-```yaml
-      - name: Documentation checks
-        run: |
-          python3 tools/docs/check_readme_size.py
-          python3 tools/docs/check_doc_size.py
-          python3 tools/docs/doc_index.py check
-          (cd tools/docs && python3 -m unittest)
-```
-
-The new trigger also runs the existing jobs (vet, unit tests, both cross
-builds and the Linux FUSE matrix on disposable runners) on every push to
-main and every pull request; none of them starts the lab.
+They run in CI in their own workflow, `.github/workflows/docs.yml`, on every
+push to main and every pull request (added by the orchestrator at the r55
+merge, 2026-12-17; the agent token could not change workflow files). It is
+kept apart from `.github/workflows/ci.yml` on purpose: that workflow still runs
+only on `workflow_dispatch` and on pushes to `codex/linux-fuse-ci-20261029`, so
+the documentation checks add no Go, FUSE or lab job to pushes on main. Moving
+the Go checks onto main is a separate decision.
 
 `tools/docs/status_log.py verify docs/Status-log.md` re-proves the one-off
 move of the old README status entries into `docs/status-log/`.
