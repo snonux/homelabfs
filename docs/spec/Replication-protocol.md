@@ -1875,6 +1875,19 @@ now says that PREPARED is admitted from any admitted launch other than A
 class in the transport codec (the reviewers' surviving M5 there).
 `TestFormationVoteControlKind` is split into the layout test and
 `TestFormationVoteControlKindRefusals`.
+
+Review-round race run: the same command over 72 packages (the changed
+packages and their importers), on `9cbc108` (main merged at 4e81a38),
+2026-12-17 14:31:41-15:12:33Z: 63 passed, 8 have no tests, and
+`internal/normalnode` failed in one test,
+`TestR22ReplicaRestartCatchesUpWithoutGatingServing`. That failure is a data race
+in test-only fixture code that z45 does not touch: the test writes
+`f.replicas` (`r22_replica_sim_test.go:34`) while the delivery goroutine
+reads it in `deliveryFixture.dial` (`delivery_test.go:236`) with no lock.
+It fails 2 of 20 runs under `-race` both on this branch and on unmodified
+origin/main 83a79eb. The rest of `internal/normalnode` passed under `-race`
+with that one test skipped. It is recorded here, not fixed, because the fix
+is outside the review items.
 `TestFormationAuthenticatedVoteNeedsReadiness` now expects the Authorizer's
 refusal on send and on arrival.
 
