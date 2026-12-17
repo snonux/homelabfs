@@ -1546,6 +1546,24 @@ restart. Mutants killed: no ServingReady check, `LocalGate` reads unchecked
 its own `LocalGate`), A keeping B as a dependency, `OwnerOriginReady`
 without B.
 
+Race record (task 445 rule): commit
+`3c2d14f5573eac4d4e13b4d3d7f778dbe6df9f80`,
+`GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1 -p 2 -timeout 55m` over
+32 packages (`internal/admin`, `internal/normalnode`, `internal/recovery`
+and every package that imports any of them, including through tests:
+`cmd/{hfs-controlled-runtime,hfs-lab,hfs-retained9p-operator,hfs-runtime-prep,hfs-smoke-driver,homelabfs}`,
+`internal/admin/emergencyadmin`, `checkpoint/closure`, `controlledruntime`,
+`daemoncli`, `emergency/{activation,admit,exit,gate,local,registry}`,
+`journal/emergency`, `labrunner`, `metrics`,
+`recovery/{evidence,fullrestart,loss,rejoin,selection}`,
+`replication/simtest`, `retained9plab`, `runtimeprep`,
+`snapshot/{barrier,restore}`), 2026-12-17 06:54:16-07:25:59Z, wall 31 min
+43 s, cloud container (4 CPUs): **all pass** (`replication/simtest` 1745 s,
+`controlledruntime` 1002 s, `normalnode` 18.8 s, `admin` 3.2 s, `recovery`
+2.4 s). Lint: `go vet ./...` and staticcheck 2026.1 on the changed packages
+clean; golangci-lint not run (the installed binary is built with go1.25 and
+refuses this go1.26 module).
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
