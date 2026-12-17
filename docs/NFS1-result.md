@@ -168,9 +168,10 @@ unmount in cleanup is also a `FAIL EXTRA` and never a clean pass.
   leave a stuck mount. The plan's guest mount is `hard` (NFS6 and NFS8).
 - One host (Fedora 45, loopback), one client, one 256 KiB file.
 
-**Finding NFS1-F1 (open, for NFS3 task `655` and gate G8; not fixed in
-455).** NFS3 status: client-side; the umount succeeds by itself after about
-3 s. Gate G8 allows 15 s of normal umount retries, under two conditions
+**Finding NFS1-F1 (for NFS3 task `655` and gate G8; not fixed in 455).**
+NFS3 status: not reproduced on 7.3.4 after a clean stop (0 of 60); after a kill 2 of 20, within G8's 15 s. The main cause was the client's READDIR loop against NOTSUPP after the restart, which NFS2's READDIR removed. The clean shutdown removes the rest: 0 of 60 clean against 2 of 20 killed. G8 requires a
+first-try umount after a clean stop and allows 15 s of normal umount
+retries only after a kill
 ([NFS3 result section 4](NFS3-result.md#4-nfs1-f1-result-clean-shutdown-and-the-g8-rule)).
 
 - The client mount survived the server restart and served the read-back

@@ -62,6 +62,11 @@ var commitCases = []commitCase{
 		mustOK(t, st, "CREATE")
 		return func() uint32 { st, _ := c.setattr(fh, sattr{mode: u32(0o600)}, nil); return st }, [][]byte{fh}
 	}},
+	{"SETATTR-dir", fsapi.DirectoryDurability, func(t *testing.T, c *client, root []byte, n string) (func() uint32, [][]byte) {
+		st, d := c.mkdir(root, "d"+n, 0o755)
+		mustOK(t, st, "MKDIR")
+		return func() uint32 { st, _ := c.setattr(d, sattr{mode: u32(0o700)}, nil); return st }, [][]byte{d}
+	}},
 }
 
 // TestNamespaceRepliesOnlyAfterCommit: every NFS2 namespace or metadata

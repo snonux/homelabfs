@@ -231,59 +231,66 @@ func (s *Server) serveConn(conn net.Conn) {
 	s.mu.Unlock()
 	ct.event(TraceEvent{Event: "open"})
 	var why error
-	defer func() {
-		s.mu.Lock()
-		delete(s.conns, conn)
-		closing := s.closed
-		s.mu.Unlock()
-		if closing {
-			closeGracefully(conn)
-		} else {
-			_ = conn.Close()
-		}
-		ev := TraceEvent{Event: "close"}
-		if why != nil {
-			ev.Err = why.Error()
-		}
-		ct.event(ev)
-		<-s.slots
-		s.connWG.Done()
-	}()
+	defer func() { s.endConn(conn, ct, why) }()
 	var peer netip.Addr
 	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 		peer = tcp.AddrPort().Addr()
 	}
 	r := bufio.NewReaderSize(conn, 64<<10)
-	for {
-		_ = conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
-		// After the deadline is set: Close either is seen here or resets
-		// the deadline to now after this point.
-		if s.isClosed() {
-			why = net.ErrClosed
-			return
-		}
-		if _, why = r.Peek(1); why != nil {
-			return
-		}
-		_ = conn.SetReadDeadline(time.Now().Add(s.c.RecordTimeout))
-		var msg []byte
-		if msg, why = readRecord(r); why != nil {
-			return
-		}
-		start := time.Now()
-		call := traceHeader(msg)
-		call.Event = "call"
-		ct.event(call)
-		reply, cache := s.answer(peer, msg)
-		ct.reply(call, reply, cache, start)
-		if reply == nil {
-			continue
-		}
-		_ = conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
-		if why = writeRecord(conn, reply); why != nil {
-			return
-		}
+	for why == nil {
+		why = s.serveRecord(conn, r, peer, ct)
 	}
+}
+
+// serveRecord reads one record, answers it and writes the reply. A non-nil
+// error ends the connection.
+func (s *Server) serveRecord(conn net.Conn, r *bufio.Reader, peer netip.Addr, ct connTrace) error {
+	_ = conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
+	// After the deadline is set: Close either is seen here or resets the
+	// deadline to now after this point.
+	if s.isClosed() {
+		return net.ErrClosed
+	}
+	if _, err := r.Peek(1); err != nil {
+		return err
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(s.c.RecordTimeout))
+	msg, err := readRecord(r)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	call := traceHeader(msg)
+	call.Event = "call"
+	ct.event(call)
+	reply, cache := s.answer(peer, msg)
+	ct.reply(call, reply, cache, start)
+	if reply == nil {
+		return nil
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
+	return writeRecord(conn, reply)
+}
+
+// endConn closes a finished connection (gracefully while the server
+// closes), traces the close and frees its slot.
+func (s *Server) endConn(conn net.Conn, ct connTrace, why error) {
+	s.mu.Lock()
+	delete(s.conns, conn)
+	closing := s.closed
+	s.mu.Unlock()
+	if closing {
+		closeGracefully(conn)
+	} else {
+		_ = conn.Close()
+	}
+	ev := TraceEvent{Event: "close"}
+	if why != nil {
+		ev.Err = why.Error()
+	}
+	ct.event(ev)
+	<-s.slots
+	s.connWG.Done()
 }
 
 // answer returns the reply to one RPC message, and "hit" or "wait" when it

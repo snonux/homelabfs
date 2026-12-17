@@ -16,7 +16,9 @@ import (
 //   - COMMIT: a FileDurability or DirectoryDurability Sync of the object.
 //   - Every namespace change (CREATE, MKDIR, SYMLINK, REMOVE, RMDIR, RENAME
 //     on both directories, LINK): commitDir on the changed directory before
-//     NFS3_OK. SETATTR: commitObject on the changed object.
+//     NFS3_OK. SETATTR: commitObject on the changed object. EXCLUSIVE
+//     CREATE: commitExclusive (the file's verifier, then the directory).
+//     MKNOD is not implemented (NOTSUPP).
 //
 // fsapi makes directory durability explicit, so a completed Create alone is
 // not enough. A failed commit is answered with an error, never NFS3_OK; the
@@ -48,9 +50,11 @@ func (s *Server) commitObject(ctx context.Context, cred fsapi.Cred, id fsapi.Obj
 
 // EXCLUSIVE CREATE (RFC 1813 section 3.3.8) keeps the client's 8-byte
 // verifier in the new file's atime and mtime seconds, as knfsd does. The
-// service journals it with the file, so it survives a restart or a crash,
-// and a retransmission finds the file it created. The client's following
-// SETATTR replaces both times.
+// times are file metadata, so a FileDurability Sync of the new file commits
+// them (fsapi contract: DirectoryDurability covers only namespace changes),
+// then a DirectoryDurability Sync of the parent commits the name. So the
+// verifier survives a restart or a crash, and a retransmission finds the
+// file it created. The client's following SETATTR replaces both times.
 func exclusiveTimes(v [8]byte) (atime, mtime fsapi.Timestamp) {
 	return fsapi.Timestamp{Seconds: int64(binary.BigEndian.Uint32(v[:4]))}, fsapi.Timestamp{Seconds: int64(binary.BigEndian.Uint32(v[4:]))}
 }
@@ -82,11 +86,14 @@ func (s *Server) createExclusive(ctx context.Context, cred fsapi.Cred, dir fsapi
 	attr := res.Attr
 	at, mt := exclusiveTimes(v)
 	set, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Setattr, Object: attr.Object, Attributes: fsapi.Attributes{Atime: &at, Mtime: &mt}})
-	if err == nil && set.Attr != nil {
+	switch {
+	case err != nil:
+	case set.Attr == nil:
+		// Never answer the pre-Setattr attributes as the result.
+		err = fsapi.IO
+	default:
 		attr = set.Attr
-	}
-	if err == nil {
-		err = s.commitDir(ctx, cred, dir)
+		err = s.commitExclusive(ctx, cred, dir, attr.Object)
 	}
 	// A failed drop does not fail the reply (settle); a failed Setattr or
 	// commit does.
@@ -113,8 +120,19 @@ func (s *Server) exclusiveRetry(ctx context.Context, cred fsapi.Cred, dir fsapi.
 	if !holdsVerifier(res.Attr, v) {
 		return nil, nfs3ErrExist
 	}
-	if err := s.commitDir(ctx, cred, dir); err != nil {
+	// The first execution may have answered IO after a failed commit: commit
+	// again before NFS3_OK.
+	if err := s.commitExclusive(ctx, cred, dir, res.Attr.Object); err != nil {
 		return nil, statusOf(err)
 	}
 	return res.Attr, nfs3OK
+}
+
+// commitExclusive commits an exclusive file's verifier (FileDurability of the
+// file), then its name (DirectoryDurability of the parent).
+func (s *Server) commitExclusive(ctx context.Context, cred fsapi.Cred, dir, file fsapi.ObjectID) error {
+	if _, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Sync, Object: file, Durability: fsapi.FileDurability}); err != nil {
+		return err
+	}
+	return s.commitDir(ctx, cred, dir)
 }
