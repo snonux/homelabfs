@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 08:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 08:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -93,7 +93,8 @@ observer's judgement (2026-12-17), not a measurement.
     The missing timings are merged (c45 for the daemon, f45 for the exporter and
     guest). d45 will measure them in a small lab run. Its plan
     and harness change (h45) are merged; the new candidate (j45) is built and in
-    its last checks; the fill is being written.
+    review; two guest test harnesses that f45 had broken are repaired and pass on
+    it. The fill is being completed, then reviewed.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
@@ -104,15 +105,13 @@ observer's judgement (2026-12-17), not a measurement.
     defects in the wiring.
   - 7z4 (merged): an asynchronous delivery loop and a lag report. No daemon
     command starts the loop yet.
-  - 8z4 (R22, review corrections in work): a readiness gate, tested with restarts
+  - 8z4 (R22, second review passed, one more test before the merge): a readiness gate, tested with restarts
     of each of three simulated nodes. The review found that a node could keep an
-    old "ready" status after the owner's authority changed. Open: a fresh start has no defined way to become ready yet;
+    old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
   zz4 (W1, wiring into the daemon) follows. Both may start before zq3 is complete, on the same terms.
 
 **Known gaps:**
-- Two guest test harnesses (controlled, controlled_received) have not compiled on
-  main since f45. Being fixed and run in j45, before the lab run.
 - T11 counts only in its weaker form.
 - The w35 fence has not been exercised on the lab.
 - R40-1: one unexpected recall in T4 with no effect on the test. Most likely
@@ -198,3 +197,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 07:05 | 7z4 merged; 8z4 in work; d45's candidate built, fill being written | none | asked for two broken test harnesses to be fixed before the lab run |
 | 12-17 07:35 | 8z4 in review; d45's fill written, waits for the candidate; j45 repairing two harnesses | none | asked for a safe first-start rule at the start of zz4 |
 | 12-17 08:05 | 8z4 sent back: stale ready status after an authority change; j45 running its repaired harnesses; d45's fill waits for it | none | checked that the long harness run is progressing |
+| 12-17 08:35 | j45's harnesses pass, candidate in review; d45's fill being completed; 8z4 passed its second review | none | none needed |
