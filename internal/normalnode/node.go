@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -38,15 +39,18 @@ type Config struct {
 // have drained. Every fresh lifetime starts RECOVERING; this API exposes no gate
 // that can turn transport reachability into workload serving authority.
 type Node struct {
-	mu        sync.Mutex
-	lifetime  *cluster.Lifetime
-	endpoint  *transport.Endpoint
-	repl      *Replication
-	carrier   *SessionCarrier // ReplicationConfig.Carrier, or nil
-	delivery  *asyncDelivery  // ReplicationConfig.Delivery, or nil
-	readiness *ReadinessGate  // ReplicationConfig.Readiness, or nil
-	formation *formationStore // with Readiness only (W1), or nil
-	services  []io.Closer
+	mu          sync.Mutex
+	lifetime    *cluster.Lifetime
+	endpoint    *transport.Endpoint
+	repl        *Replication
+	carrier     *SessionCarrier      // ReplicationConfig.Carrier, or nil
+	delivery    *asyncDelivery       // ReplicationConfig.Delivery, or nil
+	readiness   *ReadinessGate       // ReplicationConfig.Readiness, or nil
+	formation   *formationStore      // with Readiness only (W1), or nil
+	promises    *promise.Store       // ReplicationConfig.Promises (W1), or nil
+	grants      promise.GrantReader  // the promise startup grant read, or nil
+	transitions []attachedTransition // AttachTransition (W1), guarded by mu
+	services    []io.Closer
 
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
@@ -82,7 +86,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{lifetime: lifetime}
-	if err = n.startReplication(cfg.Replication, registry.Cluster()); err != nil {
+	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
 	if n.readiness != nil { // W1 first-start formation; touches no file here
@@ -117,13 +121,15 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 }
 
 // startReplication builds the replication wiring only when enabled, attaches
-// the readiness gate (R22) and starts the async delivery loop (R21) when
-// configured, and installs the authority from the local installer file when
-// one exists.
-func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error {
+// the readiness gate (R22), binds the promise floor (W1) and starts the
+// async delivery loop (R21) when configured, and installs the authority from
+// the local installer file when one exists. With a promise floor, an
+// authority whose startup floor is not ready is not installed: the node
+// stays unready and InstallAuthority retries (fail closed).
+func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Readiness != nil {
-			return fmt.Errorf("replication role state, carrier, delivery or readiness without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Readiness != nil || c.Promises != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, readiness or promises without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -135,6 +141,9 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 	n.repl = r
 	n.services = append(n.services, r)
 	if err := n.startReadiness(c.Readiness); err != nil {
+		return err
+	}
+	if err := n.startPromises(ctx, controlDir, clusterID, c.Promises); err != nil {
 		return err
 	}
 	if c.AuthorityFile == "" {
@@ -158,6 +167,8 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 		return nil // not installed: unready, serves nothing
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
+	case n.promiseStartup(ctx, authority) != nil:
+		return nil // promise floor not ready: unready, serves nothing
 	}
 	return r.Install(authority)
 }

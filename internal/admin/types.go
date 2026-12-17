@@ -75,14 +75,16 @@ type Request struct {
 }
 
 // Response is a single bounded reply; status is present only on successful
-// status reads, replication lag only on successful lag reads (R21) and
-// readiness only on successful readiness reads (R22).
+// status reads, replication lag only on successful lag reads (R21),
+// readiness only on successful readiness reads (R22) and transitions only on
+// successful transition reads (W1).
 type Response struct {
 	Version        int             `json:"version"`
 	Error          string          `json:"error,omitempty"`
 	Status         *Status         `json:"status,omitempty"`
 	ReplicationLag *ReplicationLag `json:"replication_lag,omitempty"`
 	Readiness      *Readiness      `json:"readiness,omitempty"`
+	Transitions    *Transitions    `json:"transitions,omitempty"`
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -108,7 +110,8 @@ type Event struct {
 // ReplicationLag, nil by default, admits the Read-level "replication-lag"
 // observation (R21); nil leaves that name unrecognized, denied and audited.
 // Readiness, nil by default, admits the Read-level "readiness" observation
-// (R22) on the same terms.
+// (R22) on the same terms, and Transition, nil by default, the Read-level
+// "transition" observation (RC09 Status, W1).
 type Config struct {
 	SocketPath                   string
 	NodeID, VolumeID, Generation string
@@ -119,4 +122,5 @@ type Config struct {
 	ToggleFault                  func(context.Context, string, bool) error
 	ReplicationLag               func(context.Context) (ReplicationLag, error)
 	Readiness                    func(context.Context) (Readiness, error)
+	Transition                   func(context.Context) (Transitions, error)
 }
