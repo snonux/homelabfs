@@ -96,7 +96,7 @@ func TestJukeboxRepliesAreNotCached(t *testing.T) {
 	if st, _ := again.create(root, "f", createGuarded, 0o644); st != nfs3OK {
 		t.Fatal("retransmitted CREATE after JUKEBOX", st)
 	}
-	if ops := g.ops(); len(ops) == 0 || ops[0] != fsapi.Create {
+	if ops := g.changes(); len(ops) == 0 || ops[0] != fsapi.Create {
 		t.Fatal("the retransmission did not run again", ops)
 	}
 }
@@ -135,5 +135,32 @@ func TestDuplicateKeySeparatesEachField(t *testing.T) {
 	groups.cred.Groups = []uint32{11}
 	if newDRCKey(a, 0, groups, args) == k {
 		t.Fatal("other groups alone have the same key")
+	}
+}
+
+// TestExclusiveFileSyncFailureAloneIsIO (655 review round 2, M16): only the
+// new file's FileDurability Sync fails (failSyncOn, the file's id); the
+// directory Sync still succeeds. The id is known only once the file exists,
+// so the first EXCLUSIVE CREATE succeeds and the two retries with the same
+// verifier, each a new call that commits again, must both answer
+// NFS3ERR_IO, never NFS3_OK through the directory Sync alone.
+func TestExclusiveFileSyncFailureAloneIsIO(t *testing.T) {
+	r, g := newRecorderRig(t)
+	c := r.dial()
+	root := c.mnt("/")
+	v := [8]byte{1, 6, 1, 6}
+	st, fh, _ := c.createExclusive(root, "x", v)
+	mustOK(t, st, "EXCLUSIVE CREATE")
+	id, ok := r.srv.decodeHandle(fh)
+	if !ok {
+		t.Fatal("handle of x")
+	}
+	g.mu.Lock()
+	g.failSyncOn = id
+	g.mu.Unlock()
+	for _, which := range []string{"first call", "retry"} {
+		if st, _, _ := c.createExclusive(root, "x", v); st != nfs3ErrIO {
+			t.Fatal("EXCLUSIVE CREATE whose file Sync alone failed,", which, st)
+		}
 	}
 }

@@ -50,8 +50,9 @@ var nonIdempotent = map[uint32]bool{
 //
 // The serving epoch is part of the key: a reply cached under one epoch never
 // answers a retry under another, and a retry under a new epoch never waits on
-// a call still running under an old one (755 review). Until 755's Authority
-// is on this branch every call is keyed under epoch 0 (servingEpoch).
+// a call still running under an old one (755 review). The epoch is the one
+// the call was admitted under (Server.answer); a reply, cached or fresh, is
+// written only while that epoch is still current (Server.reply).
 type drcKey struct {
 	epoch                 uint64
 	addr                  netip.Addr
@@ -205,9 +206,3 @@ func (c *Config) defaults() error {
 	}
 	return nil
 }
-
-// servingEpoch is the epoch the duplicate cache keys calls under. Gap: 755's
-// Authority (epochs, revocation) is not on this branch yet; when it lands this
-// returns the epoch the call was admitted under, so cached replies of an
-// older epoch are never resent.
-func (s *Server) servingEpoch() uint64 { return 0 }

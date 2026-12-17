@@ -143,7 +143,7 @@ off the lab first with the same settings.
 | `455` NFS1 | First slice in the daemon, library or own code, go/no-go | |
 | `555` NFS2 | All namespace and attribute operations, credentials | `455` |
 | `655` NFS3 | Durability, retries, crash tests | `455` |
-| `755` NFS4 | Stable file handles, not-serving and fencing answers | `455` |
+| `755` NFS4 | Stable file handles, not-serving and fencing answers ([result](NFS4-result.md)) | `455` |
 | `e55` NFS11 | Volume budget above 4 MiB for NFS-served volumes | `455` |
 | `855` NFS5 | Daemon configuration, off by default | `455`, `e55` |
 | `f55` | Core: commit cost must not grow with journal history | `455` |

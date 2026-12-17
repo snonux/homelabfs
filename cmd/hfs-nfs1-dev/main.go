@@ -3,11 +3,14 @@
 // address. It is not the daemon and has no daemon configuration key (NFS5).
 //
 //	hfs-nfs1-dev init --dir DIR [--root-mode 0755]
-//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation [--trace FILE]
+//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation [--trace FILE] [--authority-signals]
 //
 // serve prints one JSON ready line on stdout once it listens and stops
 // cleanly on SIGINT or SIGTERM. --trace appends one JSON line per
 // connection, call and reply to FILE (debugging NFS1-F1; off by default).
+// With --authority-signals (NFS4, task 755) SIGUSR1 revokes the serving
+// authority and SIGUSR2 grants the next epoch; each prints one JSON line
+// (see authorityLoop).
 package main
 
 import (
@@ -59,19 +62,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		listen := f.String("listen", "", "loopback address and port, for example 127.0.0.1:20490")
 		disposable := f.Bool("disposable-validation", false, "explicit disposable local validation")
 		trace := f.String("trace", "", "append a JSON line per connection, call and reply to this file")
+		signals := f.Bool("authority-signals", false, "SIGUSR1 revokes and SIGUSR2 grants the serving authority (NFS4 tests)")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *dir == "" || *listen == "" || !*disposable || f.NArg() != 0 {
 			return errors.New("serve requires --dir DIR --listen ADDR:PORT --disposable-validation")
 		}
-		return serve(ctx, *dir, *listen, *trace, stdout)
+		return serve(ctx, *dir, *listen, *trace, *signals, stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
-func serve(ctx context.Context, dir, listen, trace string, stdout io.Writer) (retErr error) {
+func serve(ctx context.Context, dir, listen, trace string, signals bool, stdout io.Writer) (retErr error) {
 	ap, err := netip.ParseAddrPort(listen)
 	if err != nil {
 		return err
@@ -80,21 +84,22 @@ func serve(ctx context.Context, dir, listen, trace string, stdout io.Writer) (re
 	if !ap.Addr().IsLoopback() || ap.Port() < 1024 {
 		return errors.New("serve listens only on a loopback address and a port of 1024 or above")
 	}
-	var traceOut io.Writer
-	if trace != "" {
-		f, err := os.OpenFile(trace, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-		if err != nil {
-			return err
-		}
-		defer func() { retErr = errors.Join(retErr, f.Close()) }()
-		traceOut = f
+	traceOut, closeTrace, err := openTrace(trace)
+	if err != nil {
+		return err
 	}
+	defer func() { retErr = errors.Join(retErr, closeTrace()) }()
 	v, err := nfsdev.Open(ctx, dir)
 	if err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, v.Close()) }()
-	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}, Trace: traceOut})
+	auth, sigs, stopSignals, err := optionalSignals(signals)
+	if err != nil {
+		return err
+	}
+	defer stopSignals()
+	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}, Authority: auth, Trace: traceOut})
 	if err != nil {
 		return err
 	}
@@ -107,10 +112,26 @@ func serve(ctx context.Context, dir, listen, trace string, stdout io.Writer) (re
 	if err := json.NewEncoder(stdout).Encode(map[string]any{"listen": l.Addr().String(), "volume": v.Info.Volume.String(), "generation": v.Info.Generation.String()}); err != nil {
 		return errors.Join(err, s.Close(), <-done)
 	}
+	if auth != nil {
+		go authorityLoop(ctx, auth, sigs, stdout)
+	}
 	select {
 	case <-ctx.Done():
 		return errors.Join(s.Close(), <-done)
 	case err := <-done:
 		return errors.Join(err, s.Close())
 	}
+}
+
+// openTrace opens the --trace file for appending; an empty path traces
+// nothing (nil writer).
+func openTrace(path string) (io.Writer, func() error, error) {
+	if path == "" {
+		return nil, func() error { return nil }, nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, f.Close, nil
 }

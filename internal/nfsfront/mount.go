@@ -4,6 +4,11 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 
 // File handles carry the object identity only, so they stay valid across a
 // daemon restart and across renames. Layout: "HFS" 0x01, Home, Allocation.
+// Home is the object's volume. The allocation is a random 122-bit UUID that
+// the service checks only against live allocations, so it is not reused in
+// practice (a collision is probabilistic, not excluded): it also names the
+// object incarnation, and a deleted object's handle stays stale. No node,
+// server instance, session or credential is in a handle.
 const handleSize = 4 + 16 + 16
 
 var handleMagic = [4]byte{'H', 'F', 'S', 1}
@@ -15,7 +20,8 @@ func encodeHandle(id fsapi.ObjectID) []byte {
 	return append(b, id.Allocation[:]...)
 }
 
-// decodeHandle accepts only this volume's well-formed handles.
+// decodeHandle accepts well-formed handles. A handle of another volume is
+// well formed but stale here; Server.local refuses it before dispatch.
 func (s *Server) decodeHandle(fh []byte) (fsapi.ObjectID, bool) {
 	var id fsapi.ObjectID
 	if len(fh) != handleSize || [4]byte(fh[:4]) != handleMagic {
@@ -23,7 +29,7 @@ func (s *Server) decodeHandle(fh []byte) (fsapi.ObjectID, bool) {
 	}
 	copy(id.Home[:], fh[4:20])
 	copy(id.Allocation[:], fh[20:])
-	return id, id.Valid() && id.Home == s.c.Volume
+	return id, id.Valid()
 }
 
 // MOUNT v3 procedures (RFC 1813 appendix I).

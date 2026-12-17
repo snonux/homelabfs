@@ -48,6 +48,10 @@ type Config struct {
 	// Trace, if set, receives one JSON line per connection, call and reply
 	// (trace.go). For debugging only; nil logs nothing.
 	Trace io.Writer
+	// Authority gates every call that reads or changes the volume (NFS4).
+	// Nil keeps the NFS1 single-node behaviour: the server serves under its
+	// own fixed authority. The daemon wiring (NFS5) passes its own.
+	Authority *Authority
 }
 
 // Connection deadlines used when Config leaves them zero.
@@ -60,6 +64,7 @@ const (
 // filesystem state of its own: file handles carry stable object identities.
 type Server struct {
 	c        Config
+	auth     *Authority
 	verifier [8]byte
 	slots    chan struct{}
 	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
@@ -68,7 +73,7 @@ type Server struct {
 	mu       sync.Mutex
 	closed   bool
 	listener []net.Listener
-	conns    map[net.Conn]bool
+	conns    map[*served]bool
 	wg       sync.WaitGroup // Serve loops
 	connWG   sync.WaitGroup // connections
 	drc      *drc
@@ -95,7 +100,14 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	c.Clients = append([]netip.Addr(nil), c.Clients...)
-	s := &Server{c: c, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{})}
+	auth := c.Authority
+	if auth == nil {
+		auth = NewAuthority()
+		if err := auth.Grant(1); err != nil {
+			return nil, err
+		}
+	}
+	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[*served]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{})}
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -129,27 +141,28 @@ func (s *Server) Serve(l net.Listener) error {
 		}
 		if !s.admit(conn.RemoteAddr()) {
 			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "not admitted"})
-			_ = conn.Close()
+			(&served{conn: conn}).close(closeRefused)
 			continue
 		}
 		select {
 		case s.slots <- struct{}{}:
 		default:
 			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "connection limit"})
-			_ = conn.Close()
+			(&served{conn: conn}).close(closeRefused)
 			continue
 		}
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
-			_ = conn.Close()
+			(&served{conn: conn}).close(closeRefused)
 			<-s.slots
 			return nil
 		}
-		s.conns[conn] = true
+		c := &served{conn: conn}
+		s.conns[c] = true
 		s.connWG.Add(1)
 		s.mu.Unlock()
-		go s.serveConn(conn)
+		go s.serveConn(c)
 	}
 }
 
@@ -171,15 +184,12 @@ func (s *Server) admit(a net.Addr) bool {
 	return false
 }
 
-// closeLinger bounds how long a closing connection waits for the client's
-// own FIN after the server's.
-const closeLinger = 2 * time.Second
-
 // Close shuts down cleanly (task 655, NFS1-F1): every call in progress is
-// answered, then each connection ends with a normal FIN (closeGracefully),
-// then the listeners close. Calls not yet read are not run; the client
-// sends them again after it reconnects. An admitted fsapi request still
-// completes inside the service.
+// answered, then each connection ends with a FIN (served.close, closeClean)
+// while the authority holds, then the listeners close. Calls not yet read
+// are not run; the client sends them again after it reconnects. An
+// admitted fsapi request still completes inside the service. Close only
+// signals the connections; each owner closes its own (conn.go).
 func (s *Server) Close() error {
 	s.mu.Lock()
 	if !s.closed {
@@ -188,7 +198,7 @@ func (s *Server) Close() error {
 	s.closed = true
 	// Wake connections waiting for a call; one in a call finishes it first.
 	for c := range s.conns {
-		_ = c.SetReadDeadline(time.Now())
+		c.signal(endShutdown)
 	}
 	s.mu.Unlock()
 	s.connWG.Wait()
@@ -202,59 +212,51 @@ func (s *Server) Close() error {
 	return err
 }
 
-func (s *Server) isClosed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closed
-}
+// errEnding ends a connection whose end was signalled (Revoke or Close).
+var errEnding = errors.New("nfsfront: connection end signalled")
 
-// closeGracefully sends FIN, discards what the client still sends until its
-// own FIN (or closeLinger), then closes. Closing with unread data would send
-// a reset instead.
-func closeGracefully(conn net.Conn) {
-	if tcp, ok := conn.(*net.TCPConn); ok {
-		_ = tcp.CloseWrite()
-		_ = conn.SetReadDeadline(time.Now().Add(closeLinger))
-		_, _ = io.Copy(io.Discard, conn)
-	}
-	_ = conn.Close()
-}
+// errDropped ends a connection whose reply was dropped because its
+// authority was revoked while the call ran (NFS4 Cache domain rule).
+var errDropped = errors.New("nfsfront: reply dropped, authority revoked")
 
 // serveConn answers calls in order. One connection never runs two calls at
 // once, so a client's requests reach the service in the order sent. A
 // connection that starts no call within IdleTimeout, or does not complete a
-// call or take a reply within RecordTimeout, is closed.
-func (s *Server) serveConn(conn net.Conn) {
+// call or take a reply within RecordTimeout, is closed. This goroutine is
+// the connection's owner (conn.go).
+func (s *Server) serveConn(c *served) {
 	s.mu.Lock()
 	s.nextConn++
-	ct := connTrace{t: s.trace, id: s.nextConn, peer: peerString(conn.RemoteAddr())}
+	ct := connTrace{t: s.trace, id: s.nextConn, peer: peerString(c.conn.RemoteAddr())}
 	s.mu.Unlock()
 	ct.event(TraceEvent{Event: "open"})
 	var why error
-	defer func() { s.endConn(conn, ct, why) }()
+	defer func() { s.endConn(c, ct, why) }()
 	var peer netip.Addr
-	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+	if tcp, ok := c.conn.RemoteAddr().(*net.TCPAddr); ok {
 		peer = tcp.AddrPort().Addr()
 	}
-	r := bufio.NewReaderSize(conn, 64<<10)
+	r := bufio.NewReaderSize(c.conn, 64<<10)
 	for why == nil {
-		why = s.serveRecord(conn, r, peer, ct)
+		why = s.serveRecord(c, r, peer, ct)
 	}
 }
 
 // serveRecord reads one record, answers it and writes the reply. A non-nil
-// error ends the connection.
-func (s *Server) serveRecord(conn net.Conn, r *bufio.Reader, peer netip.Addr, ct connTrace) error {
-	_ = conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
-	// After the deadline is set: Close either is seen here or resets the
-	// deadline to now after this point.
-	if s.isClosed() {
-		return net.ErrClosed
+// error ends the connection. Every deadline is set before the end reason is
+// read, so a signal is never lost (served.signal).
+func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct connTrace) error {
+	_ = c.conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
+	if ending, _ := c.ending(); ending {
+		return errEnding
 	}
 	if _, err := r.Peek(1); err != nil {
 		return err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(s.c.RecordTimeout))
+	_ = c.conn.SetReadDeadline(time.Now().Add(s.c.RecordTimeout))
+	if ending, _ := c.ending(); ending {
+		return errEnding
+	}
 	msg, err := readRecord(r)
 	if err != nil {
 		return err
@@ -263,27 +265,48 @@ func (s *Server) serveRecord(conn net.Conn, r *bufio.Reader, peer netip.Addr, ct
 	call := traceHeader(msg)
 	call.Event = "call"
 	ct.event(call)
-	reply, cache := s.answer(peer, msg)
+	reply, epoch, held, cache := s.answer(c, peer, msg)
+	if held {
+		defer s.auth.done()
+	}
 	ct.reply(call, reply, cache, start)
+	return s.reply(c, reply, epoch, held)
+}
+
+// reply writes one reply, fresh or cached. An admitted call's reply is
+// written only while its epoch is still current; otherwise it is dropped
+// and the connection ends with a reset. The write deadline is RecordTimeout.
+func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
+	if held && !s.auth.current(epoch) {
+		return errDropped
+	}
 	if reply == nil {
 		return nil
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
-	return writeRecord(conn, reply)
+	_ = c.conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
+	if _, reset := c.ending(); reset {
+		return errDropped
+	}
+	return writeRecord(c.conn, reply)
 }
 
-// endConn closes a finished connection (gracefully while the server
-// closes), traces the close and frees its slot.
-func (s *Server) endConn(conn net.Conn, ct connTrace, why error) {
-	s.mu.Lock()
-	delete(s.conns, conn)
-	closing := s.closed
-	s.mu.Unlock()
-	if closing {
-		closeGracefully(conn)
-	} else {
-		_ = conn.Close()
+// endConn closes a finished connection: cleanly while the server closes and
+// the authority still holds, otherwise with a reset (Revoke, a dropped
+// reply, an error, a deadline, a peer end). Only after the socket's Close
+// has returned does the connection leave the registries; then it traces the
+// close and frees its slot.
+func (s *Server) endConn(c *served, ct connTrace, why error) {
+	mode := closeReset
+	if ending, reset := c.ending(); ending && !reset {
+		if _, serving := s.auth.Serving(); serving {
+			mode = closeClean
+		}
 	}
+	c.close(mode)
+	s.auth.unbind(c)
+	s.mu.Lock()
+	delete(s.conns, c)
+	s.mu.Unlock()
 	ev := TraceEvent{Event: "close"}
 	if why != nil {
 		ev.Err = why.Error()
@@ -293,20 +316,34 @@ func (s *Server) endConn(conn net.Conn, ct connTrace, why error) {
 	s.connWG.Done()
 }
 
-// answer returns the reply to one RPC message, and "hit" or "wait" when it
-// came from the duplicate request cache.
-func (s *Server) answer(peer netip.Addr, msg []byte) ([]byte, string) {
+// answer returns the reply to one RPC message and, for an admitted call,
+// the epoch it runs under (held; the caller calls auth.done). Admission
+// comes first, so a call that is not admitted never reaches the duplicate
+// request cache; the cache is keyed by the admitted epoch. cache is "hit"
+// or "wait" when the reply came from the cache.
+func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte, epoch uint64, held bool, cache string) {
 	c, deny, err := parseCall(msg)
 	if deny != nil {
-		return deny, ""
+		return deny, 0, false, ""
 	}
 	if err != nil || c == nil {
-		return nil, ""
+		return nil, 0, false, ""
 	}
+	if c.prog == progNFS && c.vers == versNFS && gated(c) {
+		if epoch, held = s.auth.admit(conn); !held {
+			return jukebox(c), 0, false, ""
+		}
+	}
+	reply, cache = s.cached(peer, epoch, c)
+	return reply, epoch, held, cache
+}
+
+// cached runs c through the duplicate request cache (drc.go) under epoch.
+func (s *Server) cached(peer netip.Addr, epoch uint64, c *call) ([]byte, string) {
 	if s.drc == nil || c.prog != progNFS || c.vers != versNFS || !nonIdempotent[c.proc] || c.flavor != authSys {
 		return s.dispatch(c), ""
 	}
-	e, dup := s.drc.begin(newDRCKey(peer, s.servingEpoch(), c, c.args.b))
+	e, dup := s.drc.begin(newDRCKey(peer, epoch, c, c.args.b))
 	if dup {
 		select {
 		case <-e.done:
@@ -320,10 +357,14 @@ func (s *Server) answer(peer netip.Addr, msg []byte) ([]byte, string) {
 	return reply, ""
 }
 
-// handle answers one RPC message from an unknown peer, through the
-// duplicate request cache; nil means no reply. The fuzz tests use it.
+// handle answers one RPC message from an unknown peer, without a
+// connection, through admission and the duplicate request cache; nil means
+// no reply. The fuzz tests use it.
 func (s *Server) handle(msg []byte) []byte {
-	reply, _ := s.answer(netip.Addr{}, msg)
+	reply, _, held, _ := s.answer(nil, netip.Addr{}, msg)
+	if held {
+		s.auth.done()
+	}
 	return reply
 }
 
@@ -333,7 +374,7 @@ func (s *Server) dispatch(c *call) []byte {
 		if c.vers != versNFS {
 			return mismatch(c.xid, versNFS)
 		}
-		return s.nfs(context.Background(), c)
+		return s.checked(context.Background(), c)
 	case progMount:
 		if c.vers != versMount {
 			return mismatch(c.xid, versMount)

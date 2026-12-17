@@ -93,6 +93,20 @@ func (g *recorder) ops() []fsapi.Operation {
 	return out
 }
 
+// changes is ops without Getattr. NFS4's STALE pre-check (task 755,
+// lifetime.go) reads the handle's attributes before a gated call runs; that
+// read changes nothing, so ordering claims about changes and commits ignore
+// it. The duplicate cache tests keep ops, where any call counts.
+func (g *recorder) changes() []fsapi.Operation {
+	var out []fsapi.Operation
+	for _, op := range g.ops() {
+		if op != fsapi.Getattr {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
 func (g *recorder) syncs() []fsapi.Command {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -135,7 +149,7 @@ func TestCreateAnsweredOnlyAfterDirectoryCommit(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("CREATE never reached its directory commit")
 	}
-	if ops := g.ops(); !slices.Equal(ops, []fsapi.Operation{fsapi.Create, fsapi.Sync}) {
+	if ops := g.changes(); !slices.Equal(ops, []fsapi.Operation{fsapi.Create, fsapi.Sync}) {
 		t.Fatal("operations before the reply", ops)
 	}
 	if s := g.syncs(); s[0].Object != r.vol.Info.Root {
@@ -176,7 +190,7 @@ func TestExclusiveCreateVerifierIsDurable(t *testing.T) {
 	if st != nfs3OK {
 		t.Fatal("EXCLUSIVE CREATE", st)
 	}
-	if ops := g.ops(); !slices.Equal(ops[:4], []fsapi.Operation{fsapi.Create, fsapi.Setattr, fsapi.Sync, fsapi.Sync}) {
+	if ops := g.changes(); !slices.Equal(ops[:4], []fsapi.Operation{fsapi.Create, fsapi.Setattr, fsapi.Sync, fsapi.Sync}) {
 		t.Fatal("the verifier must be stored before the commits", ops)
 	}
 	// The verifier is file metadata: a FileDurability Sync of the new file
