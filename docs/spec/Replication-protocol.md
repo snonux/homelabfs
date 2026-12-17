@@ -1606,6 +1606,13 @@ and every package that imports any of them, including through tests:
 clean; golangci-lint not run (the installed binary is built with go1.25 and
 refuses this go1.26 module).
 
+Race record of review round 1 (task 445 rule): commit
+`f66401071a587f5b0d21619213903169b7fd8020`, the same command and the same 32
+packages, 2026-12-17 07:51:11-08:22:19Z, wall 31 min 8 s, cloud container
+(4 CPUs): **all pass** (`replication/simtest` 1764 s, `controlledruntime`
+1033 s, `normalnode` 19.8 s, `admin` 3.2 s, `recovery` 2.5 s). Staticcheck
+2026.1 on the changed packages clean.
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
