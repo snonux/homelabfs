@@ -1837,6 +1837,13 @@ staticcheck 2026.1 on `normalnode`, `admin` and `recovery/transition`
 clean; golangci-lint not run (the installed binary is built with go1.25 and
 refuses this go1.26 module).
 
+Race record of review round 1 (task 445 rule): commit
+`d68f34a2` (the last code commit), the same command and the same 29
+packages, 2026-12-17 09:48:33-10:19:48Z, wall 31 min 15 s, cloud container
+`vm` (4 CPUs): **all pass** (`replication/simtest` 1752 s,
+`controlledruntime` 986 s, `normalnode` 18.4 s, `daemoncli` 8.4 s, `admin`
+3.2 s). Staticcheck 2026.1 on `normalnode` and `admin` clean.
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
