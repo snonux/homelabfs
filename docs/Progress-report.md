@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 12:43Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 13:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -79,12 +79,14 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## Current blockers
 
-- **Nothing is stuck.** The first NFS slice ended in "go" (agent's result, review
-  pending).
-- **Saving gets slower over time (a problem in the core, not in NFS).** Each save
-  rereads earlier history: about 8 ms on average over 10 saves, 36 ms over 160, for
-  a small file. `f55` fixes this first. Saving also gets slower with file size
-  (`g55`), and NFS currently costs about three times the direct path (`h55`).
+- **Nothing is stuck.** The first NFS slice ended in "go", and the
+  review agrees with the evidence. One weak access test is being corrected.
+- **Saving gets slower as data grows (a problem in the core, not in NFS).** Paul's
+  rule from 12-17: it must not ([Performance](Performance.md)). Each save rereads
+  earlier history (about 8 ms on average over 10 saves, 36 ms over 160, for a small
+  file; `f55`), and larger files cost more (`g55`). `i55` measures file count and
+  total data too. The NFS lab gate waits for all three.
+- **NFS costs about three times the direct path** in the first slice (`h55`).
 - **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
   to find the cause.
 - **To settle before the NFS lab gate:** the test setups still limit a volume to
@@ -197,3 +199,4 @@ working mount.
 | 12-17 12:06 | stopped all five open 9p tasks cleanly; z45 in work | none | re-planned the guest path to local NFS on Paul's decision; new tasks, obsolete ones closed |
 | 12-17 12:37 | 455 (first NFS version) and z45 in work in the cloud | none | tasks, documents and diagrams aligned with the NFS plan; added a rule for NFS clients during a takeover |
 | 12-17 12:43 | 455: first NFS slice works with a real Linux client, review pending; z45 in work | none | filed the core speed tasks f55 and g55 and the handle cache h55 |
+| 12-17 13:05 | 455's go confirmed by its review, sent back for one weak access test; z45 in work | none | asked to start the speed work (f55, i55) now |
