@@ -4998,7 +4998,10 @@ each record a unit and checks the following:
 `inode.inc:47: ... 'hfs_cleanup_reserve_put'`. **Green:** `reclaim` passes
 both with `--sanitize` and without it.
 
-No routine test compiles the harnesses. `test_build.py` is hermetic: it fakes
+No routine test compiles the harnesses (`test_harness_compat.py`, j45,
+checks two known drifts by text: positional `Hfs9pVerifier` initializers
+and `controlled_received`'s f45 clock and timing names; it builds
+nothing). `test_build.py` is hermetic: it fakes
 the kernel tree. Every harness needs a `prepare.py` tree, and many need
 their own budget root, kernel headers or fixtures. So the only thing that
 catches a harness drifting from the kernel source is a sweep over a
@@ -5009,7 +5012,9 @@ prepared tree: `sweep.py`, see [Harness sweep (`ru4`)](#harness-sweep-ru4).
 `sweep.py` runs every directory under `tests/` against one prepared tree and
 prints one line per harness: `PASS`, `FAIL` (exit status or timeout, and the
 log path) or `SKIPPED` with the reason. It exits 1 if any line is `FAIL`,
-otherwise 0. Run it after every guest-patch change:
+otherwise 0. Run it after every guest-patch change, and after any change to
+the lib9p `hfs9p*` sources or headers the consumers link (j45: f45's new
+`Hfs9pVerifier` field broke three consumers unnoticed):
 
 ```sh
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
@@ -7483,3 +7488,41 @@ times the unloaded time. The other two clauses follow from the output
 `inode-register-unbound` line needs the one-shot UNBOUND view). The bound
 is now `HFS_VIEW_ENTER_WAIT_MS/3` (10 s): still far below the 30 s recall
 wait, so it still means "fails at once". No kernel change.
+
+## `controlled` and `controlled_received` compile again after f45 (`j45`)
+
+f45 added `Hfs9pVerifier.protect_timing_cb` (lib9p `hfs9p.h`, now eight
+fields) and the guest's recall timing records (`hfs_mmap.c`:
+`hfs_mmap_timing_start`, `_attempt` and `_done` with their file-static
+ring and histograms; `hfs_view.c`: the stop wait from `ktime_get_ns`). It
+updated `tests/view` and `tests/pressure` only. Found by the d45 candidate's
+suites (task j45).
+
+**Red first**, on main `80288f37` with the candidate's prepared tree:
+`controlled` failed to build, `consumer.c:700: error: missing initializer
+for field 'protect_timing_cb' of 'Hfs9pVerifier'
+[-Werror=missing-field-initializers]`; `controlled_received` and `mapped`
+have the same seven-value initializer. With only those initializers fixed,
+`controlled_received --scenario both` failed all 33 scenarios at their
+userspace build: `hfs_view.c:981` implicit `ktime_get_ns`, and
+`control.inc` implicit `ktime_get_real_ns`, `hfs_mmap_timing_start`,
+`hfs_mmap_timing_attempt` and `hfs_mmap_timing_done`. The new
+`test_harness_compat.py` fails nine subtests on the `80288f37` harness
+files.
+
+**Fix** (test files only, no guest or lib9p source): the eighth value
+(`NULL`) in the three consumers; `controlled_received/compat.h` defines
+`ktime_get_ns`, `ktime_get_real_ns` (real clocks, as `tests/view` does),
+`NSEC_PER_USEC` and `div_u64`; `controlled_received/build.py` copies
+`hfs_mmap.c`'s timing block (from its f45 comment to
+`hfs_timing_show_histogram`, which the harness does not need) into
+`control.inc`; the `controlled/consumer.c` pin in
+`lib9p/owned-inputs.json` moved. None of these files is candidate package
+content. Results are in the d45 evidence README
+(`tools/integration/artifacts/evidence/xz3-20261217-d45/`).
+
+**Prevention:** `test_harness_compat.py` (no kernel tree, no compiler)
+checks every positional `Hfs9pVerifier` initializer against the struct and
+`controlled_received`'s clock names and timing block against the series
+text. It does not build anything; after a change to the guest patches or
+to the lib9p `hfs9p*` sources, run it and then the sweep above.

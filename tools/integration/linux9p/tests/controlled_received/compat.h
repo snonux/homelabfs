@@ -196,6 +196,19 @@ static inline unsigned long primitive_milliseconds(void) {
  return primitive_monotonic_milliseconds()-__atomic_load_n(&primitive_nested_milliseconds,__ATOMIC_RELAXED);
 }
 #define jiffies primitive_milliseconds()
+/* f45: the recall timing records' clocks (hfs_view_stop's stop wait in
+ * hfs_view.c and the recall phase records of hfs_mmap.c). Real clocks, as in
+ * tests/view/compat.h: the records are evidence, and no scenario here reads
+ * their values. Not shifted by primitive_nested_milliseconds: no timing
+ * value is compared with a jiffies deadline.
+ */
+static inline unsigned long long primitive_clock_ns(clockid_t id) {
+ struct timespec t;assert(!clock_gettime(id,&t));return t.tv_sec*1000000000ULL+t.tv_nsec;
+}
+#define ktime_get_ns() primitive_clock_ns(CLOCK_MONOTONIC)
+#define ktime_get_real_ns() primitive_clock_ns(CLOCK_REALTIME)
+#define NSEC_PER_USEC 1000ULL
+#define div_u64(a,b) ((unsigned long long)(a)/(unsigned long long)(b))
 void primitive_sleep(unsigned long,unsigned long);
 #define usleep_range(a,b) primitive_sleep(a,b)
 /* z84: hfs_mmap_settle's bounded poll. A plain sleep, not the host-yielding

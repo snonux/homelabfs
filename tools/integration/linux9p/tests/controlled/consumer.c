@@ -697,7 +697,7 @@ int main(void) {
    assert(!hfs9p_ledger_new(&ledger, ledger_directory, "transport"));
    /* controller_cb serves only the minor-4 terminal 32767 profile; this harness runs minors <= 3, so it stays unused. */
    Hfs9pVerifier verifier = {ledger, fixture_claim_cb, fixture_protect_cb,
-                             primitive_verify, NULL, NULL, NULL};
+                             primitive_verify, NULL, NULL, NULL, NULL};
    assert(!_construct(&backend, fds, &endpoint, verifier));
    int err;
    while (
