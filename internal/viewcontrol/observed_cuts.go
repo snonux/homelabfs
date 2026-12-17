@@ -48,6 +48,16 @@ func cutKey(cut guestbridge.LocalViewCut) string {
 // observe computes the observable digest of source, remembers it under the
 // source's cut and returns it.
 func (c *Controller) observe(source fsservice.ControlledViewSource) (string, bool) {
+	return c.observeCut(source, c.target(guestbridge.Context{}, source).Cut)
+}
+
+// observeHeld is observe for the cut retained under key (heldTarget).
+func (c *Controller) observeHeld(key string, source fsservice.ControlledViewSource) (string, bool) {
+	return c.observeCut(source, c.heldTarget(guestbridge.Context{}, key, source).Cut)
+}
+
+// observeCut is observe with source's context-free cut supplied.
+func (c *Controller) observeCut(source fsservice.ControlledViewSource, cut *guestbridge.LocalViewCut) (string, bool) {
 	sum, ok := source.ObservableDigest()
 	if !ok {
 		return "", false
@@ -55,7 +65,6 @@ func (c *Controller) observe(source fsservice.ControlledViewSource) (string, boo
 	if c.observed == nil {
 		c.observed = map[string]observedCut{}
 	}
-	cut := c.target(guestbridge.Context{}, source).Cut
 	c.observed[cutKey(*cut)] = observedCut{digest: sum, incarnation: cut.JournalIncarnation, position: cut.JournalPosition}
 	for len(c.observed) > observedCutLimit {
 		c.evictOldestObserved(cut.JournalIncarnation)
@@ -108,24 +117,24 @@ func (c *Controller) observedDigest(scope guestbridge.Context, target guestbridg
 	if o, ok := c.observed[cutKey(*cut)]; ok {
 		return o.digest, true
 	}
-	source, ok := c.retainedSource(scope, target)
+	key, source, ok := c.retainedSource(scope, target)
 	if !ok {
 		return "", false
 	}
-	return c.observe(source)
+	return c.observeHeld(key, source)
 }
 
-// retainedSource finds the retained cut whose target for scope is target.
-// The journal position is compared first, so the state hash is computed only
-// for the matching candidates.
-func (c *Controller) retainedSource(scope guestbridge.Context, target guestbridge.ViewTarget) (fsservice.ControlledViewSource, bool) {
-	for _, source := range c.state.Sources {
+// retainedSource finds the retained cut whose target for scope is target,
+// and its key. The journal position is compared first; the state hash comes
+// from the key (heldTarget).
+func (c *Controller) retainedSource(scope guestbridge.Context, target guestbridge.ViewTarget) (string, fsservice.ControlledViewSource, bool) {
+	for key, source := range c.state.Sources {
 		if source.Through.Position.Sequence != target.Cut.JournalPosition {
 			continue
 		}
-		if equal(c.target(scope, source), target) {
-			return source, true
+		if equal(c.heldTarget(scope, key, source), target) {
+			return key, source, true
 		}
 	}
-	return fsservice.ControlledViewSource{}, false
+	return "", fsservice.ControlledViewSource{}, false
 }

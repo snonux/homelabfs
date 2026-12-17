@@ -113,7 +113,7 @@ func (c *Controller) advanceGrantable(scope guestbridge.Context, r request, t ti
 	if c.mismatchRecallScope(scope, r, current) != scope.Session || c.holdsCacheLease(scope.Session) {
 		return false
 	}
-	return c.sourceFits(current) && c.grantFits(c.leaseFor(scope, r, target))
+	return c.keyFits(keyWith(current, target.Cut.StateHash)) && c.grantFits(c.leaseFor(scope, r, target))
 }
 
 // holdsCacheLease reports whether session holds an active PAGE or OBJECT

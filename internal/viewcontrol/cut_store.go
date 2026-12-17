@@ -172,6 +172,9 @@ func (c *Controller) loadCuts(b *bolt.Bucket) (int, error) {
 		if !named || v == nil || json.Unmarshal(v, &source) != nil || int64(len(source.State)) > limit {
 			return fsapi.Stale
 		}
+		// This key binding (also checked in validateLedger) is what lets
+		// heldStateHash (g45) trust a held cut's key instead of re-hashing its
+		// State. Keep both checks: each is the other's defence in depth.
 		if string(k) != sourceKey(source) || refOf(source) != ref {
 			return fsapi.Stale
 		}

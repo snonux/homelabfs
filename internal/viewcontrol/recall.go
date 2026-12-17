@@ -330,6 +330,7 @@ func (c *Controller) events(ctx context.Context, phase string) error {
 	if err != nil {
 		return err
 	}
+	stateHash := c.stateHash(source) // once for every domain's target and the key
 	domains := map[string]domainState{}
 	issued := map[string]json.RawMessage{}
 	for session, domain := range c.state.Domains {
@@ -348,7 +349,7 @@ func (c *Controller) events(ctx context.Context, phase string) error {
 		var target any
 		var manifest any
 		if phase != "RECALL" {
-			target = c.target(domain.Domain.Scope, source)
+			target = c.targetHashed(domain.Domain.Scope, source, stateHash)
 			manifest = manifestHash(recall.Manifests[session])
 		}
 		event := map[string]any{"sequence": domain.Sequence, "recall": recall.ID, "phase": phase, "domain": domain.Domain, "authority_hash": domain.Domain.Scope.AuthorityHash, "closure_hash": recall.Closure, "inventory_hash": recall.Inventory, "old_visibility": source.Visibility.String(), "target": target, "manifest_hash": manifest}
@@ -358,7 +359,7 @@ func (c *Controller) events(ctx context.Context, phase string) error {
 		}
 		domains[session], issued[session] = domain, raw
 	}
-	if err = c.remember(source); err != nil {
+	if err = c.rememberKeyed(keyWith(source, stateHash), source); err != nil {
 		return err
 	}
 	for session, domain := range domains {
