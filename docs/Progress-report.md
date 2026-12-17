@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 13:05Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 13:35Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -16,7 +16,7 @@ This gives up finished 9p work to avoid more of it.**
 - Replaced: the 9p bridge, the custom kernel and the zq3 harness. zq3 is
   superseded, not passed; r40 stays its best result and T5 never passed.
 - New: a first slice of the NFS front end passed with a real Linux client on the
-  laptop (`455`, in review): mount, write, sync, restart, read back. Most file
+  laptop (`455`, merged): mount, write, sync, restart, read back. Most file
   operations, fencing and the lab test are still missing.
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
@@ -25,7 +25,7 @@ This gives up finished 9p work to avoid more of it.**
 
 | Milestone | State |
 |---|---|
-| NFS guest gate (G1-G10) | **None run yet**; the first slice (`455`) works off the lab, in review |
+| NFS guest gate (G1-G10) | **None run yet**; the first slice (`455`, merged) works off the lab |
 | zq3 high-water mark (closed) | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
 | zq3 never reached | T5; stronger proof for T11 |
@@ -79,13 +79,17 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## Current blockers
 
-- **Nothing is stuck.** The first NFS slice ended in "go", and the
-  review agrees with the evidence. One weak access test is being corrected.
+- **Nothing is stuck.** The first NFS slice ended in "go" and is
+  merged.
 - **Saving gets slower as data grows (a problem in the core, not in NFS).** Paul's
-  rule from 12-17: it must not ([Performance](Performance.md)). Each save rereads
-  earlier history (about 8 ms on average over 10 saves, 36 ms over 160, for a small
-  file; `f55`), and larger files cost more (`g55`). `i55` measures file count and
-  total data too. The NFS lab gate waits for all three.
+  rule from 12-17: it must not ([Performance](Performance.md)). The NFS lab gate
+  waits for this.
+  - Earlier saves (`f55`): cause found. Each save checks the whole journal again:
+    5 ms after 10 saves, 64 ms after 160, 312 ms after 1000. Chosen fix: check only
+    the new part per save, and the whole journal at start, after errors, at a
+    takeover and in the background.
+  - File size (`g55`): measured by 455, not fixed yet.
+  - Number of files and total data: `i55` is measuring them.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
 - **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
   to find the cause.
@@ -200,3 +204,4 @@ working mount.
 | 12-17 12:37 | 455 (first NFS version) and z45 in work in the cloud | none | tasks, documents and diagrams aligned with the NFS plan; added a rule for NFS clients during a takeover |
 | 12-17 12:43 | 455: first NFS slice works with a real Linux client, review pending; z45 in work | none | filed the core speed tasks f55 and g55 and the handle cache h55 |
 | 12-17 13:05 | 455's go confirmed by its review, sent back for one weak access test; z45 in work | none | asked to start the speed work (f55, i55) now |
+| 12-17 13:35 | 455 merged; f55 found why saving slows down; i55 in work; z45 done with its tests | none | chose the fix for f55; asked to start the next NFS tasks and z45's review |
