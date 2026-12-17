@@ -4,10 +4,11 @@
 `internal/nfsfront`, `cmd/hfs-nfs1-dev`, `tools/lab/nfs3-f1-diag.sh`
 
 Status, 2026-12-17: implemented and tested in Go in the cloud container
-(no NFS kernel client there). Finding NFS1-F1 is client-side and clears by
-itself after about 3 s, so gate G8 allows a normal umount to be retried for
-up to 15 s after a restart. Two conditions remain before G8 relies on that
-(section 4). Off by default, as in NFS1: no existing command imports
+(no NFS kernel client there). The clean server shutdown REMOVES finding
+NFS1-F1 in the orchestrator's local runs (section 4.6): 18 of 20 runs
+before, 0 of 40 after, no data lost. Gate G8 rule: after a clean stop the
+umount must work at the first try; the 15 s retry allowance is only for a
+killed server, if F1 appears there (section 4.4). Off by default, as in NFS1: no existing command imports
 `nfsfront`; `daemoncli` and `cmd/homelabfs` are unchanged.
 
 ## 1. What changed
@@ -261,26 +262,36 @@ Unread calls are not run; the client sends them again after it reconnects.
 Tests: `TestCloseFinishesInFlightReplyThenFIN` and
 `TestCloseEndsIdleConnectionWithFIN`.
 
-In F1's runs the connection was idle at the restart, so the old server
-already sent a plain FIN. This change is therefore **not expected to remove
-F1**. It removes lost replies and resets for clients that are busy during a
-restart. One round did not settle F1, so per the observer decision the hunt
-stops here.
+When this was written, we assumed the connection was idle at the restart
+(the old server would then already have sent a plain FIN) and **did not
+expect this change to remove F1. That expectation was wrong: it removes F1**
+(section 4.6). The likeliest reading, not proven by a packet capture: the
+client was not idle at the restart (it was still in the READDIR and GETATTR
+loop of section 4.2), so the old shutdown reset a connection with an unread
+call. A reset, unlike a FIN the client answers in order, leaves the sunrpc
+transport in its reconnect back-off, and the mount stayed busy until that
+expired (about 3 s).
 
-### 4.4 Gate G8 rule (observer decision, 2026-12-17)
+### 4.4 Gate G8 rule (observer decisions, 2026-12-17)
 
-After a server restart, gate G8 allows a **normal** umount to be retried
-for up to 15 s:
+After the clean-shutdown result (section 4.6) the rule is:
 
-- a forced or lazy unmount always fails the gate;
-- a wait over 15 s fails the gate;
-- every wait time is recorded.
+- **Clean stop** (SIGTERM, the server's clean shutdown): a normal umount
+  must work **at the first try**. A retry fails the gate.
+- **Killed server** (SIGKILL, no clean shutdown): if F1 appears there, a
+  normal umount may be retried for up to 15 s.
+- In both cases a forced or lazy unmount fails the gate, a wait over 15 s
+  fails it, and every wait time is recorded.
 
-`nfs3-f1-diag.sh` prints each wait with its G8 classification.
-`nfs1-gonogo.sh`'s remount step retries a plain umount for up to 15 s and
-prints the wait.
+`nfs3-f1-diag.sh` prints each umount with its G8 verdict for the stop mode
+(`HFS_NFS3_DIAG_STOP=clean|killed`; "G8: first try", "G8: FAIL, a clean stop
+must unmount at the first try", or within or over 15 s for a killed server).
+`nfs1-gonogo.sh` stops the server cleanly; its remount step still retries a
+plain umount for up to 15 s and prints the wait, so a wait above 0 there is
+a G8 failure under this rule.
 
-G8 relies on this rule only after two conditions hold:
+The 15 s allowance for the killed case is used only after two conditions
+hold:
 
 1. **Hard mount on Rocky.** The same behaviour is seen with a `hard` mount
    on Rocky's 5.14 kernel. This runs on rocky.lan, loopback, disposable,
@@ -290,6 +301,20 @@ G8 relies on this rule only after two conditions hold:
    The script checks this with a fresh mount after each successful umount.
 
 ### 4.5 Runs for the orchestrator
+
+Killed-server variant (observer, 2026-12-17): `HFS_NFS3_DIAG_STOP=killed`
+makes the restart send SIGKILL to the script's own disposable server only:
+by its PID, after checking that `/proc/PID/cmdline` names this run's volume,
+never by name. No clean shutdown runs. It works with the repeat mode and
+with the rocky.lan hard mode. Offline tests: the PID check refuses another
+process and the kill gives exit status 137 against a real `hfs-nfs1-dev`
+(`test_kill_server_kills_only_its_own_server`); the script contains no
+`pkill`, `killall` or process-group kill.
+
+```sh
+HFS_NFS3_DIAG_STOP=killed HFS_NFS3_DIAG_REPEAT=20 tools/lab/nfs3-f1-diag.sh
+HFS_NFS3_DIAG_STOP=killed HFS_NFS3_DIAG_MOUNT=hard HFS_NFS3_DIAG_REPEAT=10 tools/lab/nfs3-f1-diag.sh  # rocky.lan only
+```
 
 On Fedora: loopback, soft mount. Build first and pass `HFS_NFS1_BIN`. Sudo
 is used only for mount and umount.
@@ -332,3 +357,18 @@ Exit codes of a single pass:
 The earlier settings still work: `HFS_NFS3_DIAG_UMOUNT=internal`,
 `HFS_NFS3_DIAG_WAIT=N`, `HFS_NFS3_DIAG_KERNEL=1`, `HFS_NFS3_DIAG_KNFSD=1`,
 and `HFS_NFS1_REMOUNT_BEFORE_RESTART=1` for variant B.
+
+### 4.6 Local result: the clean shutdown removes F1 (orchestrator, 2026-12-17)
+
+Fedora 45, kernel 7.3.4, soft mount, loopback, `nfs3-f1-diag.sh` repeat
+mode:
+
+| Server | F1 | Umount waits | Data |
+|---|---|---|---|
+| control, 0feacfea (before the clean shutdown) | 18 of 20 runs | 2.3-3.4 s | no loss |
+| 55cb737f (clean shutdown) | **0 of 40 runs** | 0.0-0.1 s | no loss |
+
+`nfs1-gonogo.sh` variant A now passes all steps (the remount step used to
+hit F1). Each run proved its I/O reached the server (mountstats counts).
+Not yet run: the killed-server variant (the orchestrator runs 20 locally)
+and the rocky.lan `hard` mode.

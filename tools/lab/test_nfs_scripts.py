@@ -20,6 +20,7 @@ from pathlib import Path
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -156,6 +157,15 @@ class WrongPlaceFails(unittest.TestCase):
         self.assertNotIn('PASS mkdir', p.stdout)
         self.assertNotIn('RESULT ALL STEPS PASS', p.stdout)
 
+    def test_killed_variant_works_with_repeat(self):
+        env = dict(self.env, HFS_NFS3_DIAG_REPEAT='2', HFS_NFS3_DIAG_STOP='killed')
+        cwd = tempfile.mkdtemp(dir=self.tmp)
+        p = subprocess.run(['bash', str(SCRIPTS[1])], cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
+        self.assertIn('=== run 2 of 2', p.stdout)
+        self.assertIn('server stop: killed', p.stdout)
+        self.assertIn('REPEAT SUMMARY: 2 runs:', p.stdout)
+        self.assertEqual(os.listdir(cwd), [])
+
     def test_diag_repeat_counts_every_run(self):
         env = dict(self.env, HFS_NFS3_DIAG_REPEAT='2')
         cwd = tempfile.mkdtemp(dir=self.tmp)
@@ -179,6 +189,75 @@ class RepeatRefusals(unittest.TestCase):
         p = subprocess.run(['bash', str(SCRIPTS[1])], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 1)
         self.assertIn('HFS_NFS3_DIAG_REPEAT must be a positive whole number', p.stdout)
+
+
+class KilledServerVariant(unittest.TestCase):
+    """HFS_NFS3_DIAG_STOP=killed: the restart kills only the script's own
+    server, by PID, with SIGKILL; the G8 allowance applies only there."""
+
+    def test_stop_mode_must_be_clean_or_killed(self):
+        env = dict(os.environ, HFS_NFS3_DIAG_STOP='term')
+        p = subprocess.run(['bash', str(SCRIPTS[1])], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('HFS_NFS3_DIAG_STOP must be clean or killed', p.stdout)
+
+    def test_kill_is_by_own_pid_only(self):
+        text = SCRIPTS[1].read_text()
+        for word in ('pkill', 'killall', 'kill -9 -', 'kill -KILL -'):
+            self.assertNotIn(word, text)
+        kill_lines = [l.strip() for l in text.splitlines() if re.search(r'\bkill -(KILL|9)\b', l)]
+        self.assertTrue(kill_lines)
+        for line in kill_lines:
+            self.assertIn('"$SERVER_PID"', line, line)
+        self.assertIn('/proc/$SERVER_PID/cmdline', text)
+
+    def kill_server_source(self):
+        return dict(functions(SCRIPTS[1].read_text()))['kill_server']
+
+    @unittest.skipUnless(shutil.which('go'), 'needs go')
+    def test_kill_server_kills_only_its_own_server(self):
+        tmp = tempfile.mkdtemp(prefix='hfs-kill-')
+        self.addCleanup(shutil.rmtree, tmp)
+        binp = os.path.join(tmp, 'hfs-nfs1-dev')
+        subprocess.run(['go', 'build', '-o', binp, './cmd/hfs-nfs1-dev'], cwd=REPO, check=True)
+        subprocess.run([binp, 'init', '--dir', tmp + '/volume', '--root-mode', '0755'], check=True, capture_output=True)
+        body = '\n'.join(self.kill_server_source())
+        with socket.socket() as sock:  # a free high port; the server refuses port 0
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        script = f"""
+say() {{ printf '%s\\n' "$*"; }}
+kill_server() {{
+{body}
+}}
+RUN={tmp}
+sleep 300 & other=$!
+SERVER_PID=$other
+kill_server && echo WRONG-KILLED
+kill -0 $other && echo OTHER-ALIVE
+kill $other
+"{binp}" serve --dir "$RUN/volume" --listen 127.0.0.1:{port} --disposable-validation >"$RUN/out" 2>"$RUN/err" &
+SERVER_PID=$!
+for _ in $(seq 1 100); do grep -q listen "$RUN/out" && break; sleep 0.1; done
+pid=$SERVER_PID
+kill_server && echo KILLED
+wait $pid 2>/dev/null; echo "status=$?"
+[ -z "$SERVER_PID" ] && echo CLEARED
+"""
+        p = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=120)
+        out = p.stdout
+        self.assertIn("is not this run's server", out, out + p.stderr)
+        self.assertNotIn('WRONG-KILLED', out)
+        self.assertIn('OTHER-ALIVE', out)
+        self.assertIn('KILLED', out)
+        self.assertIn('server killed with SIGKILL', out)
+        self.assertIn('CLEARED', out)
+        # Killed by SIGKILL (128 + 9), not stopped cleanly.
+        self.assertIn('status=137', out)
+
+    def test_g8_rule_depends_on_stop_mode(self):
+        text = SCRIPTS[1].read_text()
+        self.assertIn('a clean stop must unmount at the first try', text)
 
 
 if __name__ == '__main__':
