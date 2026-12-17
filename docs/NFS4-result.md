@@ -1,5 +1,12 @@
 # NFS4 (task 755): handles, not serving, fencing — result
 
+> **Summary (not normative; the text below decides).** What: the result of
+> NFS4 (stable handles, STALE, JUKEBOX while not serving, the Cache domain
+> rule on revocation). When: before wiring authority into the daemon (NFS5)
+> or changing how `internal/nfsfront` ends connections. Sections: what was
+> built, evidence, kernel-client script, gaps, review round 1, every way a
+> served connection ends, review round 2.
+
 [NFS guest path](NFS-guest-path.md) · [NFS1 result](NFS1-result.md) · code:
 `internal/nfsfront` (`authority.go`, `lifetime.go`), `cmd/hfs-nfs1-dev`
 (`--authority-signals`), `tools/lab/nfs4-authority.sh`
