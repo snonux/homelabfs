@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 08:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 09:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -27,7 +27,7 @@ time since r36. The project's next question is the distributed part.**
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
 | zq3 still missing | T5 (planned as a separate run, too slow so far); stronger proof for T11 |
 | Distributed parts in the default daemon | None |
-| Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21); never on the lab |
+| Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
 | Open tasks | 57 (not a progress measure, per Direction.md) |
 
 ## Overall estimate
@@ -92,9 +92,8 @@ observer's judgement (2026-12-17), not a measurement.
     a single lock in the host's 9p exporter that nobody had looked at before.
     The missing timings are merged (c45 for the daemon, f45 for the exporter and
     guest). d45 will measure them in a small lab run. Its plan
-    and harness change (h45) are merged; the new candidate (j45) is built and in
-    review; two guest test harnesses that f45 had broken are repaired and pass on
-    it. The fill is being completed, then reviewed.
+    and harness change (h45) are merged; the new candidate (j45) is merged and
+    passes both guest test harnesses. The fill is complete and in review.
   Whether T5 gets a longer time limit is decided after d45. No T5 run before that.
 - **zq3 completion needs T1-T11 in one run.** A separate T5 run would not
   complete it. A later full run with T5 is needed, if T5 turns out fast enough.
@@ -105,11 +104,11 @@ observer's judgement (2026-12-17), not a measurement.
     defects in the wiring.
   - 7z4 (merged): an asynchronous delivery loop and a lag report. No daemon
     command starts the loop yet.
-  - 8z4 (R22, second review passed, one more test before the merge): a readiness gate, tested with restarts
+  - 8z4 (R22, merged): a readiness gate, tested with restarts
     of each of three simulated nodes. The review found that a node could keep an
     old "ready" status after the owner's authority changed. That is fixed. Open: a fresh start has no defined way to become ready yet;
     zz4 must settle that first.
-  zz4 (W1, wiring into the daemon) follows. Both may start before zq3 is complete, on the same terms.
+  zz4 (W1, wiring into the daemon) is in work, starting with the first-start rule. Both may start before zq3 is complete, on the same terms.
 
 **Known gaps:**
 - T11 counts only in its weaker form.
@@ -130,8 +129,8 @@ observer's judgement (2026-12-17), not a measurement.
 
 1. The lab's recall time explained (d45) and the remaining write cost cut (g45),
    then T5 passing in its own run.
-2. Readiness and restart of the distributed parts (R22), then their wiring into
-   the daemon (W1). The first joint test of the parts (R20) is done.
+2. The distributed parts wired into the daemon (W1), still off by default. R20,
+   R21 and R22 are done.
 3. Replication running between the three lab guests.
 
 **Warning sign:** more zq3 runs that only repeat T1-T11 without T5 or stronger
@@ -198,3 +197,4 @@ T11 proof, while the distributed work stays parked.
 | 12-17 07:35 | 8z4 in review; d45's fill written, waits for the candidate; j45 repairing two harnesses | none | asked for a safe first-start rule at the start of zz4 |
 | 12-17 08:05 | 8z4 sent back: stale ready status after an authority change; j45 running its repaired harnesses; d45's fill waits for it | none | checked that the long harness run is progressing |
 | 12-17 08:35 | j45's harnesses pass, candidate in review; d45's fill being completed; 8z4 passed its second review | none | none needed |
+| 12-17 09:05 | 8z4 and j45 merged; d45's fill in review; zz4 in work | none | none needed |
