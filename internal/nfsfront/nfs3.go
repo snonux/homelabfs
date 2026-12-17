@@ -119,6 +119,9 @@ func fail(e *encoder, proc, status uint32) {
 // an admitted command until it completes, so the wait is not cancelable.
 func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fsapi.Result, error) {
 	cmd.Mount = s.c.Volume
+	if err := s.local(cmd); err != nil {
+		return fsapi.Result{}, err
+	}
 	r := fsapi.NewRequest(cred)
 	if err := s.c.Service.Dispatch(ctx, r, cmd); err != nil {
 		return fsapi.Result{}, err
@@ -141,7 +144,7 @@ func (s *Server) attr(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID) (
 	if res.Attr == nil {
 		return nil, fsapi.IO
 	}
-	return res.Attr, nil
+	return res.Attr, liveAttr(res.Attr)
 }
 
 // withOpen runs fn with a service open handle and always releases it. NFS is
@@ -151,7 +154,13 @@ func (s *Server) withOpen(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectI
 	if err != nil {
 		return err
 	}
-	ferr := fn(res.Handle, res.Generation)
+	var ferr error = fsapi.IO
+	if res.Attr != nil {
+		ferr = liveAttr(res.Attr)
+	}
+	if ferr == nil {
+		ferr = fn(res.Handle, res.Generation)
+	}
 	_, rerr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
 	if ferr != nil {
 		return ferr

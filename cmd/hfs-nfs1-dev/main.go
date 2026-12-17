@@ -3,10 +3,12 @@
 // address. It is not the daemon and has no daemon configuration key (NFS5).
 //
 //	hfs-nfs1-dev init --dir DIR [--root-mode 0755]
-//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation
+//	hfs-nfs1-dev serve --dir DIR --listen 127.0.0.1:PORT --disposable-validation [--authority-signals]
 //
 // serve prints one JSON ready line on stdout once it listens and stops
-// cleanly on SIGINT or SIGTERM.
+// cleanly on SIGINT or SIGTERM. With --authority-signals (NFS4, task 755)
+// SIGUSR1 revokes the serving authority and SIGUSR2 grants the next epoch;
+// each prints one JSON line (see authorityLoop).
 package main
 
 import (
@@ -57,19 +59,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "serve":
 		listen := f.String("listen", "", "loopback address and port, for example 127.0.0.1:20490")
 		disposable := f.Bool("disposable-validation", false, "explicit disposable local validation")
+		signals := f.Bool("authority-signals", false, "SIGUSR1 revokes and SIGUSR2 grants the serving authority (NFS4 tests)")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *dir == "" || *listen == "" || !*disposable || f.NArg() != 0 {
 			return errors.New("serve requires --dir DIR --listen ADDR:PORT --disposable-validation")
 		}
-		return serve(ctx, *dir, *listen, stdout)
+		return serve(ctx, *dir, *listen, *signals, stdout)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
 
-func serve(ctx context.Context, dir, listen string, stdout io.Writer) (retErr error) {
+func serve(ctx context.Context, dir, listen string, signals bool, stdout io.Writer) (retErr error) {
 	ap, err := netip.ParseAddrPort(listen)
 	if err != nil {
 		return err
@@ -83,7 +86,16 @@ func serve(ctx context.Context, dir, listen string, stdout io.Writer) (retErr er
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, v.Close()) }()
-	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}})
+	var auth *nfsfront.Authority
+	var sigs chan os.Signal
+	if signals {
+		var stop func()
+		if auth, sigs, stop, err = signalAuthority(); err != nil {
+			return err
+		}
+		defer stop()
+	}
+	s, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: v.Service, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{ap.Addr()}, Authority: auth})
 	if err != nil {
 		return err
 	}
@@ -95,6 +107,9 @@ func serve(ctx context.Context, dir, listen string, stdout io.Writer) (retErr er
 	go func() { done <- s.Serve(l) }()
 	if err := json.NewEncoder(stdout).Encode(map[string]any{"listen": l.Addr().String(), "volume": v.Info.Volume.String(), "generation": v.Info.Generation.String()}); err != nil {
 		return errors.Join(err, s.Close(), <-done)
+	}
+	if auth != nil {
+		go authorityLoop(ctx, auth, sigs, stdout)
 	}
 	select {
 	case <-ctx.Done():

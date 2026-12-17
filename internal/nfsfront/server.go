@@ -32,12 +32,17 @@ type Config struct {
 	AllowUnreservedPorts bool
 	// MaxConnections bounds concurrent client connections (default 4).
 	MaxConnections int
+	// Authority gates every call that reads or changes the volume (NFS4).
+	// Nil keeps the NFS1 single-node behaviour: the server serves under its
+	// own fixed authority. The daemon wiring (NFS5) passes its own.
+	Authority *Authority
 }
 
 // Server answers NFSv3 and MOUNT v3 over TCP for one volume. It keeps no
 // filesystem state of its own: file handles carry stable object identities.
 type Server struct {
 	c        Config
+	auth     *Authority
 	verifier [8]byte
 	slots    chan struct{}
 
@@ -63,7 +68,14 @@ func New(c Config) (*Server, error) {
 		return nil, fmt.Errorf("nfsfront: %w: connection limit", fsapi.Invalid)
 	}
 	c.Clients = append([]netip.Addr(nil), c.Clients...)
-	s := &Server{c: c, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool)}
+	auth := c.Authority
+	if auth == nil {
+		auth = NewAuthority()
+		if err := auth.Grant(1); err != nil {
+			return nil, err
+		}
+	}
+	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool)}
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -171,38 +183,49 @@ func (s *Server) serveConn(conn net.Conn) {
 		if err != nil {
 			return
 		}
-		reply := s.handle(msg)
-		if reply == nil {
-			continue
-		}
-		if err := writeRecord(conn, reply); err != nil {
+		if !s.answer(conn, msg) {
 			return
 		}
 	}
 }
 
-// handle answers one RPC message; nil means no reply.
-func (s *Server) handle(msg []byte) []byte {
+// answer handles one message and writes its reply. It reports false when
+// the connection must close: a write failed, or the call's authority was
+// revoked while it ran, so its reply is dropped (NFS4 Cache domain rule).
+func (s *Server) answer(conn net.Conn, msg []byte) bool {
+	reply, epoch, held := s.handle(msg)
+	if held {
+		defer s.auth.done()
+		if !s.auth.current(epoch) {
+			return false
+		}
+	}
+	return reply == nil || writeRecord(conn, reply) == nil
+}
+
+// handle answers one RPC message; nil means no reply. held reports a call
+// admitted by the authority under epoch.
+func (s *Server) handle(msg []byte) (reply []byte, epoch uint64, held bool) {
 	c, deny, err := parseCall(msg)
 	if deny != nil {
-		return deny
+		return deny, 0, false
 	}
 	if err != nil || c == nil {
-		return nil
+		return nil, 0, false
 	}
 	switch c.prog {
 	case progNFS:
 		if c.vers != versNFS {
-			return mismatch(c.xid, versNFS)
+			return mismatch(c.xid, versNFS), 0, false
 		}
-		return s.nfs(context.Background(), c)
+		return s.admitted(context.Background(), c)
 	case progMount:
 		if c.vers != versMount {
-			return mismatch(c.xid, versMount)
+			return mismatch(c.xid, versMount), 0, false
 		}
-		return s.mount(c)
+		return s.mount(c), 0, false
 	default:
-		return accepted(c.xid, acceptProgUnavail).b
+		return accepted(c.xid, acceptProgUnavail).b, 0, false
 	}
 }
 

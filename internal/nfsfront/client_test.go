@@ -22,6 +22,7 @@ type rig struct {
 	vol    *nfsdev.Volume
 	fs     fsapi.Filesystem // what the server calls; defaults to vol.Service
 	wrap   func(fsapi.Filesystem) fsapi.Filesystem
+	auth   *Authority // nil: the server's own fixed authority
 	srv    *Server
 	addr   string
 	done   chan error
@@ -49,7 +50,7 @@ func (r *rig) start() {
 	if r.wrap != nil {
 		r.fs = r.wrap(v.Service)
 	}
-	s, err := New(Config{Enabled: true, Service: r.fs, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true})
+	s, err := New(Config{Enabled: true, Service: r.fs, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth})
 	if err != nil {
 		r.t.Fatal(err)
 	}
