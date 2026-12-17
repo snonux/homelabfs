@@ -1,5 +1,14 @@
 # Representative synthetic canary patterns
 
+> **What:** Five synthetic canary workload patterns (P1-P5) modelled on f3s
+> workloads, with their shared fixture contract. **When:** When designing or
+> checking a canary fixture or acceptance test. **Sections:** Read-only source
+> evidence; Common fixture contract; P1: Shared music reader and artwork
+> writer; P2: Player-like multi-volume reader; P3: Syncthing-like updates with
+> a subtree reader; P4: Aliased writable and read-only video claims; P5:
+> Parent/child namespace and relative symlink access; Evidence and handoff.
+> This summary is not normative; the text below decides.
+
 [Filesystem semantics](Filesystem-semantics.md) · [Kubernetes canaries](Kubernetes-and-migration.md) · [Deployment readiness](Deployment-readiness.md)
 
 These five selected workload shapes inform volume semantics (`9q3`) and later

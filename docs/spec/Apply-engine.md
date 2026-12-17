@@ -1,5 +1,12 @@
 # Local apply and crash replay
 
+> **What:** The local apply engine internal/apply: bounded replay, stable
+> identities and incremental application. **When:** Before changing journal
+> replay or apply. **Sections:** Authoritative input and caller gates; Fresh
+> rebuild and stable identities; Effects and applied progress; Local
+> verification; Incremental service application; Immutable baseline and
+> selected suffix. This summary is not normative; the text below decides.
+
 `internal/apply` implements bounded single-home replay using the typed journal
 codec, verified segment reader and stable-ID backing store. It is a local
 primitive for a trusted recovery/service caller. It supplies no replication,

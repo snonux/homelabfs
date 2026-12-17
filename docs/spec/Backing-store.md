@@ -1,5 +1,14 @@
 # Backing store and stable object identity
 
+> **What:** The backing-store design: stable object identity, private layout,
+> namespace, apply, checkpoints and crash cases. **When:** Before changing
+> internal/storage or its on-disk layout. **Sections:** Alternatives and
+> selection; Identity, allocation and metadata; Dataset and run mapping;
+> Version 1 private layout and encoding; Namespace authority, links and
+> lifetime; Apply and replay; Checkpoint publication and reclamation;
+> Snapshots and restore pairing; and 2 more. This summary is not normative;
+> the text below decides.
+
 Status: design contract for task `bq3`, selected under Paul's delegation of
 routine design choices on 2026-10-28. The local primitive backend now exists for
 disposable lab/canary volumes. Bounded local [genesis replay](Apply-engine.md)

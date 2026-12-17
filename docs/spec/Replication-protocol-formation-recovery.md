@@ -1,13 +1,13 @@
 # Half-formed group recovery (W1, 055)
 
-> **Summary (not normative).** Part of [Replication-protocol.md](Replication-protocol.md)
-> (W1 formation: [First-start formation](Replication-protocol.md#first-start-formation-w1)
-> and [Authenticated formation](Replication-protocol.md#authenticated-formation-w1-z45)).
-> It specifies the operator procedure that re-forms a group left half-formed
-> by a member restart between attesting and committing (task 055, the y45
-> split's Y2). Read it before changing `internal/normalnode/formation*.go`.
-> Sections: problem, format change, procedure, evidence, the precondition
-> (a delegated decision), fail-closed cases, default path, tests and runs.
+> **What:** the operator procedure that re-forms a W1 formation group left
+> half-formed by a member restart between attesting and committing (task 055,
+> Y2); a part of [Replication-protocol.md](Replication-protocol.md), next to
+> its first-start and authenticated formation sections. **When:** before
+> changing `internal/normalnode/formation*.go` or restoring control roots.
+> **Sections:** Problem; Format change; Procedure; Evidence; Precondition (a
+> delegated decision); Fail closed; Default path; Tests and runs. This
+> summary is not normative; the text below decides.
 
 ## Problem
 

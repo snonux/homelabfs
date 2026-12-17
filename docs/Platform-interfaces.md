@@ -1,5 +1,11 @@
 # HomelabFS platform interfaces
 
+> **What:** The shared Go core with its FreeBSD and Linux FUSE adapters, and
+> how volumes are mounted. **When:** When touching an adapter or the mount
+> path; the 9p parts are history. **Sections:** Shared core with FreeBSD and
+> Linux interfaces; Mounting on FreeBSD. This summary is not normative; the
+> text below decides.
+
 > **2026-12-17:** the f3s guest path moves from virtio-9p to a local NFS mount
 > ([plan](NFS-guest-path.md)). The 9p sections below are history; the shared core
 > and the FUSE adapters are unchanged.

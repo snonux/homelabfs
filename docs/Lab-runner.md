@@ -1,5 +1,11 @@
 # Plan-bound lab runner
 
+> **What:** The plan-bound lab runner `hfs-lab`: plan review, approval record,
+> execution, status and recovery. **When:** Before preparing or running a lab
+> plan. **Sections:** Prepare and review a plan; Record approval and execute;
+> Driver boundary; Status and recovery. This summary is not normative; the
+> text below decides.
+
 `cmd/hfs-lab` implements the external approval, execution, recovery and reporting
 control plane described in [Test automation](Test-automation.md). It does not
 implement the native test matrix, deployment, guest provisioning, cloning, or

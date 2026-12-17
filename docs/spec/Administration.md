@@ -1,5 +1,12 @@
 # Local administrative socket and status
 
+> **What:** The local administrative socket, its protocol, status fields,
+> privilege levels and admin codecs. **When:** Before changing internal/admin
+> or `homelabfs status`. **Sections:** Replication lag (R21); Readiness (R22);
+> Transition (W1); Socket and authentication; Bounded protocol and audit;
+> Status semantics; Transition status fields (RC02); Explicit test fault; and
+> 4 more. This summary is not normative; the text below decides.
+
 Task `uq3` implements `internal/admin` and `homelabfs status --config FILE`
 for the disposable CLI profile. This interface does not admit normal publication,
 cluster recovery, emergency activation, membership changes, fencing, host/VM

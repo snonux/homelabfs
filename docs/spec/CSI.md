@@ -1,5 +1,13 @@
 # CSI publication for canary volumes
 
+> **What:** The draft CSI publication model for canary volumes: roles, access
+> modes, publish and restart rules. **When:** Before CSI or Kubernetes
+> publication work; 9p text is history. **Sections:** Model; Roles; Access
+> modes; Guest cache and permission generations; ServingReady at the colocated
+> host; Generation-scoped idempotent publish and unpublish (K03); Multi-volume
+> pods (K05, gv3 P2); RWO exclusivity and the old guest; and 4 more. This
+> summary is not normative; the text below decides.
+
 > **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
 > [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
 > `c55` has aligned it. Open no zq3 window from this document.

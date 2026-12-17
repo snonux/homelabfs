@@ -1,5 +1,12 @@
 # All-origin two-volume transaction composition (`hz3`)
 
+> **What:** The recorded runs of the two-volume transaction composition model
+> (hz3). **When:** When citing or rerunning the transaction composition
+> checks. **Sections:** Finite inputs and semantic correspondence; Fault and
+> transition bounds; Verification and use; Final-source completed checks;
+> Retained incomplete attempts; Preliminary retained checks. This summary is
+> not normative; the text below decides.
+
 Completed local TLC checks on 31 October 2026: eight complete finite safety
 checks (one also checks weak-fair temporal completion), seven expected policy
 counterexamples and eleven reachability witnesses. The protocol and runtime
