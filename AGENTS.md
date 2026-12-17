@@ -41,7 +41,8 @@ Before working on the lab, read `docs/Lab-operations.md` and
   annotations is history, not a gate. The standing approval does not lift the
   hard rules in this file. Those rules are limits, not approvals, and stay
   binding:
-  - no production data, PVs, consumers or NFS;
+  - no production data, PVs, consumers or production NFS (a lab-only NFS export
+    of a disposable HomelabFS volume is allowed; Paul, 2026-12-17);
   - never force-kill Rocky;
   - never run the three guests with Rocky;
   - never touch the received sink or iormesh resources;
