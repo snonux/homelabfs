@@ -355,7 +355,10 @@ repository root before committing a doc change:
 - `check_readme_size.py`: `README.md` at most 150 lines and 12 KiB (12,288
   bytes); both limits apply on their own.
 - `check_doc_size.py`: no live doc over 600 lines, except those listed in
-  `tools/docs/oversized-docs.txt`, which may only shrink.
+  `tools/docs/oversized-docs.txt`, which may only shrink; and every other
+  live doc over 150 lines starts with a summary block (`> **What:** ...
+  **When:** ... **Sections:** ...`, or `**Parts:**` for a split doc) in its
+  first 12 lines (task v55).
 - `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
   and every other file sits under a listed history folder; the index itself
   stays within 200 lines and 24 KiB and matches `doc_index.py write`
@@ -363,7 +366,21 @@ repository root before committing a doc change:
   9p and zq3 material that existed on 2026-12-17 is history; a later lab run
   under `docs/lab/results` or a new `docs/lab` or `docs/design` file is live
   and needs its own line.
+- `check_links.py FILE...` (or `--live`): every relative link and `#anchor`
+  resolves (GitHub heading slugs, duplicates numbered, explicit `<a id>`);
+  run it over every doc a change touches.
 - `cd tools/docs && python3 -m unittest`: the scripts' own tests.
+
+A live doc over 600 lines becomes an index plus parts with
+`split_doc.py split DOC` (task v55): the doc keeps its title, a summary block
+and the text before its first `##` heading; the rest moves unchanged, except
+rebased link targets, into parts under a folder named after it, each under
+600 lines with its own summary block. The index ends with a section map: an
+`<a id>` per old heading, so every old `DOC.md#anchor` link still lands, one
+click from the part. The parts table gives the old line ranges for line
+citations. Each part gets its own indented line under the doc in
+`docs/Index.md` (`SPLITS` in `doc_index.py`). The split's config is in
+`split_doc.py`; remove the doc from `oversized-docs.txt` in the same change.
 
 `check_doc_size.py` and `doc_index.py` consider only Markdown files git
 tracks (`git ls-files`), so untracked local agent worktrees under
@@ -381,6 +398,10 @@ the documentation checks add no Go, FUSE or lab job to pushes on main. Moving
 the Go checks onto main is a separate decision.
 
 `tools/docs/status_log.py verify docs/Status-log.md` re-proves the one-off
-move of the old README status entries into `docs/status-log/`.
+move of the old README status entries into `docs/status-log/`;
+`split_doc.py verify` re-proves every split (byte-identical text, old anchors,
+links of every doc that cites it) and `summary_blocks.py verify` that the v55
+summary blocks were pure insertions. These three need old commits, so they
+are run by hand, not in CI.
 
 CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage is started by hand for one reviewed plan. There are no scheduled unattended runs of these suites.
