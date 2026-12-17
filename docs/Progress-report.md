@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 16:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 17:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -100,15 +100,17 @@ observer's judgement (2026-12-17), not a measurement.
   cause: each command handles the whole volume. Paul's rule (12-17) is that saving
   must not slow down as data grows ([Performance](Performance.md)).
   - Earlier saves (`f55`): fixed on its branch; the review's two points are
-    corrected and in final tests. A save after
+    corrected, short second review running. A save after
     1000 earlier ones takes 3.8 ms instead of 312 ms in the simulator (agent's
     figures). Each save checks only the new journal part; the whole journal is
     checked at start, after errors, at a takeover and in the background.
   - The rest: the storage design (`n55`) is decided and merged after five reviews
     ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
     checkpoints in the background. Calculated, not measured: about 9 KiB written and
-    one disk sync per 4 KiB save. Step S2 (`l55`) is written, in review;
-    S3 (`g55`) is in its tests.
+    one disk sync per 4 KiB save. Step S2 (`l55`) got its missing test and
+    waits for `f55`. S3 (`g55`) is written, durability review running: a save now
+    hashes 4 KiB of file content at any file size (12 MiB before, for a 4 MiB file).
+    The time becomes flat only together with `f55` and step S4.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   The new storage format has to fix it; only test data is affected.
@@ -116,7 +118,7 @@ observer's judgement (2026-12-17), not a measurement.
   (`655`). The volume limit (`e55`) is being corrected.
 - **Restarts (`755`) failed three reviews on one property** (no old data after a
   handover), each time on another way a connection can close. It is now being
-  restructured so that only one place closes a connection; code written, in tests.
+  restructured so that only one place closes a connection; local tests pass, review 4 running.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
@@ -245,3 +247,4 @@ working mount.
 | 12-17 15:35 | merged: storage design n55, measurements i55, first start z45; f55 done (312 ms to 3.8 ms), review next; 755 blocked by a real leak; README cleanup passed its review | none (755 has had two failed reviews, each with a different, narrower point) | corrected the cause of the unmount error; confirmed the design's defaults |
 | 12-17 16:05 | README cleanup merged; 655 passed review; storage step S2 written, S3 and 055/155 in tests; f55 sent back with two points | 755: three failed reviews on one property | had 755 restructured instead of patched again |
 | 12-17 16:35 | 655 merged (third NFS step); docs stage 2 round 1 merged; 755 restructured, in tests; 055 and 155 sent back | long test runs slow down every storage step | shortened the test rule for frozen 9p code; doc size check to count bytes too |
+| 12-17 17:05 | storage step S3 written, file-size test green; f55, g55, 055 and 755 in reviews; doc size check counts bytes | none | asked for one combined speed measurement after the three storage merges; S4 comes next |
