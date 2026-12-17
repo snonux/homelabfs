@@ -1,4 +1,4 @@
-# Recall timing diagnostic: the plan (task d45, plan only, round 3)
+# Recall timing diagnostic: the plan (task d45, plan only, round 4)
 
 Status: plan, 2026-12-17, cloud container (`uname -n`: `vm`). No lab
 access, no fill, no candidate pin, no fill helper or harness code changed.
@@ -8,7 +8,11 @@ timings section (c45 head `75ffbb6`). Round 3 fixes review round 1
 (`origin/claude/review-task-d45-5uxlnz`, `REVIEW-d45.md`, `b57974f`):
 an entry without its record is evicted, not inconsistent; field checks
 that can fail replace the sum check; a `diag` guard-budget step; and the
-review's nine notes. The harness change this plan needs is
+review's nine notes. Round 4 fixes review round 2
+(`origin/claude/d45-review-round-2-tjzalo`, `REVIEW-d45-r2.md`,
+`bd2dc00`), checked against c45 at `75ffbb6`: Rest is defined from the
+code and has no upper bound, and k counts only the recalls that start
+while the pages are being dirtied. The harness change this plan needs is
 specified in [The harness change](#the-harness-change-follow-up-task) and
 left to a follow-up task. The plan and that code are reviewed before the
 candidate is pinned.
@@ -119,8 +123,13 @@ All three sources are read only when no recall is open.
 | Phase 9 | existing OBSERVE seq 3 | read | **first read on a real boot** (pass rule below) |
 | Each of T1-T4: baseline, retained, post-release | existing OBSERVEs, unchanged | read after the post-release OBSERVE | read after the post-release OBSERVE |
 | Diagnostic step | one OBSERVE before and one after (new lines; both at quiet points) | read after the post OBSERVE | read after the post OBSERVE |
-| Phase 11, before the guest powers off | existing final OBSERVE | read (`doas -n cat`, one read of 32768 bytes) | **last read** (the ring is lost at reboot) |
+| Phase 11, after the runtime's SIGTERM and before the guest powers off | existing final OBSERVE (before the SIGTERM, as now) | read (`doas -n cat`, one read of 32768 bytes) | **last read** (the ring survives until reboot, not after it) |
 | Phase 11, after the exporter stopped | none | final read (the file keeps its last write) | gone |
+
+The Phase 11 reads run **after** the runtime's SIGTERM: nothing needs
+them earlier (the guest ring lasts until the reboot, the exporter file
+keeps its last write), and after the SIGTERM they cannot use the guard's
+300 s Phase 11 reserve. Each has its `timeout` (15 s, 45 s).
 
 Each read is saved with the f3 `date` before and after it (exporter, f3
 local) or with `chronyc tracking` output taken in the same SSH session
@@ -219,6 +228,13 @@ interval with a finding):
    `omitted` equals the ring records the section left out (records ring
    count minus entries held). A failed self-check marks that read's
    timings `inconsistent`.
+   These equalities assume a **quiet read**. c45 copies the records and
+   the timings under separate `c.mu` acquisitions, so a recall that
+   starts between the two copies shows as a timings entry whose seq is
+   above the records' `total`, or as an `omitted` off by the recalls
+   that started in between. Such a mismatch, explained by seqs above
+   `total`, is **`perturbed`** (the read was not quiet), not a finding
+   against c45.
 7. A recall still open at read i−1 is taken from read i only. A recall
    held in both reads must agree on every field present in the earlier
    read; a disagreement is `inconsistent`.
@@ -312,12 +328,33 @@ true by construction because "Rest" was the residual). For each ACK row:
    `ack_reply.go`); and `save_encode_us + save_write_us ≤ save_us`.
 4. **Prepare's parts fit Prepare:** `refresh_wait_us ≤ prepare_us`, and
    with `probe` = `PROBE`, `probe_us ≤ prepare_us`.
-5. **Rest is bounded:** `0 ≤ Rest ≤ 50 ms`. Rest holds only the
-   `Exchange` work around `c.ack` (`CheckRequest`, `TryLock`,
-   `fenceBeforeACK`) and `recordAck`, all after `recv_us` of the accepting
-   execution; WouldBlock re-executions happen before that `recv_us` and
-   fall in "entry". 50 ms is the upper end of r40's 48-71 ms gap between
-   two ACKs, which held a whole check, save and `recordAck`.
+5. **Rest ≥ 0**, with no upper bound. Rest is `at_us − (recv_us +
+   prepare_us) − check_us − save_us`. From the code (c45 `75ffbb6`), it
+   holds everything in the accepting execution between `recv_us` and
+   `at_us` that is neither Prepare, `c.ack` nor `c.save`:
+   - **pre-Prepare admission** (`Service.Execute` sets the receive time
+     first, `service_execute.go`; then `admitExecution`):
+     `Authenticate`, the command re-decode, `CheckScope`,
+     `observeCommand`, and for a minor-4 mapped cell
+     `Transport.admitMapping` (`mapping.go`), which waits for `t.mu` and
+     runs `protectLocked` → `ledger.protect`, **a durable transport
+     commit**;
+   - after Prepare: `Execution.Check`, `CheckRequest`, the `TryLock`'d
+     `acknowledge` up to `c.ack`, and `fenceBeforeACK`.
+
+   It does **not** hold `recordAck`, which runs after `at_us` (`at_us` is
+   the time after `c.save`, `ack_reply.go`), nor WouldBlock
+   re-executions, which happen before the accepting execution's `recv_us`
+   and fall in "entry". Rest contains a per-cell transport commit, so a
+   slow commit (e45 candidate 2) makes it large. A large Rest therefore
+   **counts toward candidate 2**, which sums it, and is never a reason to
+   call a row `inconsistent`. Only a negative Rest is.
+   - One legitimate large Rest is not candidate 2: `fenceBeforeACK` that
+     fences and runs `c.progress` (with an advance save). It is not
+     expected in d45. A row whose recall record shows `fenced`, or whose
+     ACK caused the fence, is labelled **`fence`**, listed, and kept out
+     of the ranking, so it is read as a fence and not as a wrong field or
+     a slow commit.
 
 A row failing any check is `inconsistent`. More than 10 % such rows means a
 field does not measure what the plan assumes, and the run stops ranking
@@ -335,11 +372,11 @@ the follow-up checks that on a real OBSERVE fixture):
 | Gate | phase start | `max(A, B)` | the guest's single event worker can start only after both |
 | C+D, guest and exporter | gate | `arrive_us` | guest `queue_us`, `stop_wait_us`, `ack_send_us`, `ack_reply_us`; exporter holds and refusals (f45) |
 | Transfer and lane | `arrive_us` | `start_us` | `accept_us` in between |
-| Entry | `start_us` | `recv_us` | `beginJob`, `admitMapping`, and any re-executions before the accepting one (`retries`) |
+| Entry | `start_us` | `recv_us` | `beginJob` (one transport commit) and every execution before the accepting one (`retries`), each with its own admission |
 | Prepare | `recv_us` | `recv_us + prepare_us` | `probe`, `probes`, `refresh_wait_us`, `probe_us` |
 | Check | | | `check_us` (pre-c45 field) |
 | ACK save | | | `save_us`, `save_encode_us`, `save_write_us`, `save_bytes` |
-| Rest | | ACK `at_us` | `at_us − (recv_us + prepare_us) − check_us − save_us`: Exchange around `c.ack` and `recordAck`; checked ≥ 0 and ≤ 50 ms |
+| Rest | | ACK `at_us` | `at_us − (recv_us + prepare_us) − check_us − save_us`: the accepting execution's pre-Prepare admission (with `admitMapping`'s `t.mu` wait and transport commit), `Execution.Check`, `CheckRequest`, `acknowledge` up to `c.ack`, `fenceBeforeACK`; not `recordAck`. Checked ≥ 0 only; counted in candidate 2 |
 
 Ranking rule: a stage's **share** is its median over the joined non-STOPPED
 rows divided by the median phase interval. Stage X ranks above stage Y
@@ -405,7 +442,7 @@ only ranked.
 | # (e45) | Candidate | Confirms | Excludes | If confirmed | If excluded |
 |---|---|---|---|---|---|
 | 1 | Probe slower in a recall, or two probes per Prepare | `probe_us + refresh_wait_us` median ≥ 0.25 s; or `probes` = 2 in ≥ 25 % of rows; compare `probe_us` with the OBSERVE-only mean (`probe_us` / `probes` delta at quiet points) | p90 of `prepare_us` ≤ 50 ms and `probe` = `REUSE` or `probe_us` ≤ 50 ms | A fix task: a persistent observer channel to the guest, so a fresh observation needs no new SSH session. Never a wider reuse window or a skipped probe (b45). If `probe_us` in a recall is much above the quiet-point mean, first find what loads the guest | Drop it; b45's hypothesis is refuted |
-| 2 | Durability and verification per native cell | `(start_us − arrive_us) + (recv_us − start_us) + save_us + check_us + rest` median ≥ 0.25 s | that sum's p90 ≤ 50 ms | A daemon task: count and time transport commits per cell (not in c45), then cut the per-cell commits | Drop it |
+| 2 | Durability and verification per native cell | `(start_us − arrive_us) + (recv_us − start_us) + save_us + check_us + Rest` median ≥ 0.25 s (Rest carries `admitMapping`'s transport commit; `fence` rows excluded) | that sum's p90 ≤ 50 ms | A daemon task: count and time transport commits per cell (not in c45), then cut the per-cell commits | Drop it |
 | 2a | ACK and advance saves at T5 size (dirty recalls) | `save_us` median in the dirty recalls ≥ 0.1 s, or any save other than the one that first stores a cut with `save_bytes` > 1 MB (c45 then did not take the cuts out of the rewritten value on the lab) | every save except the cut-storing one has `save_bytes` < 1 MB and `save_us` ≤ 50 ms | Back to c45: the lab disk (`save_write_us`) or the encode (`save_encode_us`) says which | c45 works on the lab; record it |
 | 3 | Previous ACK's reply tail | stage A median ≥ 0.25 s, and A > B in the sign test (A gates) | A p90 ≤ 50 ms | A daemon task on `finishMapped`/`ProduceMapped` and the exporter's read-out; `published_us` vs `read_us` says which side | Drop it |
 | 4 | Event delivery (VIEW_WAIT reposts) | stage B median ≥ 0.25 s, and B > A in the sign test | B p90 ≤ 50 ms (the 67 ms repost cadence alone makes this unlikely; then it is minor) | An exporter task on the repost loop (cadence, worker tick), with `wait_event` `polls` and `wait_repost_late` | Drop it |
@@ -429,7 +466,7 @@ fixing f45's part plus one more diagnostic window, **never** a deadline.
 ### Unexplained remainder
 
 If after all confirmed stages more than 0.25 s of the median phase is
-unattributed (the residual "Rest" or a joint stage), the run does not choose
+unattributed (a joint stage such as C+D), the run does not choose
 a route on that part: the next step is a field for that gap, as e45 did,
 not a guess.
 
@@ -437,20 +474,44 @@ not a guess.
 
 Written before the run. Inputs:
 
-- **k**, the completed dirty rounds of the step: the recalls that started
-  inside the step's window, counted from the `total` delta between the
-  OBSERVEs before and after it (exact even when rows were evicted), and
-  checked COMPLETED in the records that are still held.
+- **The dirtying window W** = [end of the step's recorded `mmap` call,
+  end of its recorded `MS_SYNC-diagnostic` call]. `guest.py`'s `emit`
+  stamps every invoke and reply with `monotonic_ns`. The join tool maps
+  guest monotonic time to guest realtime with the guest timing file's
+  header pair (`realtime_us`, `monotonic_us`, read in the same boot),
+  then to f3 time with θ (section 3), and compares each recall's start
+  (`started_utc`) with W in f3 time.
+- **k**, the completed dirty rounds: only the recalls whose start lies in
+  W and whose record is COMPLETED. Cross-check by kind: a dirty round is
+  expected as a `RELEASE` recall (the batch's first lease release starts
+  it, T5-scale-test); a recall in W of another kind (for example
+  `CALL_CONFLICT`) is listed and **excluded** from k.
+- **Recalls outside W are listed and excluded:** before W, the leaf
+  and file create, the `ftruncate` and the `mmap` itself; after W, the
+  `fsync`, m1's cross-domain open and 64 KiB read-back of m0's file, the
+  closes and the process exit's releases. Each is listed with seq, kind,
+  scope, start and duration; the read-back's recall time goes into r
+  (below), never into R.
+- **Boundary uncertainty:** a recall whose start is within the mapping's
+  uncertainty of either end of W (θ's interval width plus 10 ms) is
+  `ambiguous`. It is excluded from k, and R and P are reported both
+  without it (used) and with it. Excluding it gives the smaller k and so
+  the larger P, the safe side for the route.
+- **Completeness:** the `total` delta between the OBSERVEs before and
+  after the step must equal k plus every listed excluded and ambiguous
+  recall. A mismatch makes the step's data `inconsistent`: no route.
 - **R**, the cost per completed dirty round: the time from the end of the
   step's recorded `mmap` call to the end of its recorded `MS_SYNC-diagnostic`
-  call (the page stores between them are not recorded calls; these two
-  are the first and last), divided by k. Per completed round, not per
+  call, that is W's length in guest monotonic time (the page stores
+  between them are not recorded calls; these two are the first and
+  last), divided by k. Per completed round, not per
   page: with `Reservations` 4 the first batch may need no round, so a
   per-page figure would run up to 25 % low.
 - **Rounds for T5** = max(256, 64 × k): the modelled one round per 4 pages,
   or more if the step shows more rounds per page.
 - **P = rounds × R + 64 × r + a**, the projected T5 time, where r is one
-  64 KiB cross-domain `pread` (from the step's read-back) and a the
+  64 KiB cross-domain `pread` (from the step's read-back, including any
+  recall it started) and a the
   admission (r40: up to 9.7 s).
 - **g45**: whether the candidate carries g45 (c45's follow-up on
   per-request copying and hashing of the 4 MiB payload,
@@ -644,12 +705,17 @@ review can check it against this list. Each guard has a negative test.
 - Tests: fixtures built from c45's and f45's test outputs (their field
   names); a record-evicted seq, a timings-evicted seq, a timings hole
   above `oldest_seq`, a wrong `omitted`, a `total` that goes down, a
-  recall whose fields change between reads, a generation mismatch, a
+  recall whose fields change between reads, a timings entry above the
+  records' `total` (`perturbed`), a step fixture with a read-back recall
+  after W, a create recall before W, a non-`RELEASE` recall in W, a
+  recall at W's edge (`ambiguous`, excluded, both R values reported) and
+  a `total` delta that does not add up, a generation mismatch, a
   guest `n` gap, an empty θ interval, a timings entry whose record is
   not in the reply (`unjoined` for that seq only, the rest of the read
   still joined) and each field check (an order violation, a negative
-  stage, `check_us + save_us` over its window, Rest over 50 ms) each
-  produce the right class; a
+  stage, `check_us + save_us` over its window, a negative Rest) each
+  produce the right class; a large positive Rest stays `joined` and
+  counts toward candidate 2; a fenced recall's rows are `fence`; a
   fixture with known stage times yields the known ranking and route.
 
 ### Sheet and records (fill work, listed for the fill review)
@@ -686,11 +752,21 @@ review can check it against this list. Each guard has a negative test.
   later reads must agree.
 - **Review round 1 (round 3 of this plan):** an entry without its record
   is `unjoined` for that seq only; field checks that can fail replace the
-  sum check (Rest ≤ 50 ms); the `diag` guard step charges 425 s; R is per
+  sum check (its Rest ≤ 50 ms bound was dropped in round 4); the `diag` guard step charges 425 s; R is per
   completed dirty round with T5 rounds = max(256, 64 × k); the deadline
   row uses the lower spare, 926 s; g45 is a route input; `diagnose` needs
   an explicit `diagnostic` plan key; the Phase 11 tar copy of the
   exporter file is never used.
+- **Review round 2 (round 4 of this plan):** Rest is defined from the
+  code (pre-Prepare admission with `admitMapping`'s transport commit,
+  `Execution.Check`, `CheckRequest`, `acknowledge` up to `c.ack`,
+  `fenceBeforeACK`; not `recordAck`), checked ≥ 0 only, and counted in
+  candidate 2; `admitMapping` moved out of Entry; fenced rows are
+  `fence`; k counts only `RELEASE` recalls that start in the dirtying
+  window, with the others listed and excluded, edge cases excluded on
+  the safe side, and the `total` delta as the completeness check; a
+  non-quiet read is `perturbed`; Phase 11 reads run after the runtime's
+  SIGTERM.
 - **No resume credit from a diagnostic run.** Fail closed.
 - **The record is not a zq3 run record** and states the high-water mark did
   not move.
