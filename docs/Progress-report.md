@@ -2,7 +2,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 12:37Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 14:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -15,7 +15,9 @@ This gives up finished 9p work to avoid more of it.**
 - Kept: the filesystem core that zq3 tested, and all distributed work.
 - Replaced: the 9p bridge, the custom kernel and the zq3 harness. zq3 is
   superseded, not passed; r40 stays its best result and T5 never passed.
-- New and unproven: the NFS front end. Nothing of it is implemented yet.
+- New: a first slice of the NFS front end passed with a real Linux client on the
+  laptop (`455`, merged): mount, write, sync, restart, read back. Most file
+  operations, fencing and the lab test are still missing.
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
   replicated on the lab.
 
@@ -23,7 +25,7 @@ This gives up finished 9p work to avoid more of it.**
 
 | Milestone | State |
 |---|---|
-| NFS guest gate (G1-G10) | **None run yet**; first step is `455` |
+| NFS guest gate (G1-G10) | **None run yet**; the first slice (`455`, merged) works off the lab |
 | zq3 high-water mark (closed) | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
 | zq3 never reached | T5; stronger proof for T11 |
@@ -33,12 +35,12 @@ This gives up finished 9p work to avoid more of it.**
 
 ## Overall estimate
 
-About **35-40%** of the whole project, give or take 10 points. This is the
+About **35%** of the whole project, give or take 10 points. This is the
 observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 60-65% | The core held in zq3's tests; the NFS way into the VM starts from zero |
+| 1. One machine, used from a VM | 50-55% | Correct in zq3's tests, but the storage core must be reworked to scale; the NFS way in has a first slice |
 | 2. Replication between machines | 45% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated, not wired into the service |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -77,12 +79,30 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## Current blockers
 
-- **None right now.** The biggest open question is whether an NFS front end in
-  the daemon works well with the Linux client. The first task (`455`) answers it
-  with a small slice and a go/no-go.
+- **The storage core does not scale yet. This is now the main obstacle** (agent's
+  measurement `i55`, review pending). One 4 KiB save with sync takes:
+
+  | What grows | Small | Large |
+  |---|---|---|
+  | Earlier saves: 10 / 1000 | 9 ms | 260 ms |
+  | File size: 64 KiB / 4 MiB | 5 ms | 50 ms |
+  | Number of files: 1 / 1000 | 6 ms | 932 ms |
+  | Stored data: 64 KiB / 32 MiB | 10 ms | 369 ms |
+
+  With files created one at a time, the volume was full after 378 files. The common
+  cause: each command handles the whole volume. Paul's rule (12-17) is that saving
+  must not slow down as data grows ([Performance](Performance.md)).
+  - `f55` fixes the part about earlier saves: each save checks only the new journal
+    part, and the whole journal at start, after errors, at a takeover and in the
+    background.
+  - `n55` is one common storage design for the rest (`g55`, `l55`, `m55`, `k55`),
+    before any more code is changed.
+- The first NFS slice ended in "go" and is merged; the next steps are in work.
+- **NFS costs about three times the direct path** in the first slice (`h55`).
+- **Unmounting fails after a server restart** ("busy") in the first slice. `655` has
+  to find the cause.
 - **To settle before the NFS lab gate:** the test setups still limit a volume to
-  4 MiB (`e55`), and `455` measures whether saving gets slower as files grow in
-  the shared core, as it did with 9p.
+  4 MiB (`e55`).
 - **Known price of NFS:** another guest can briefly read old data, so several
   guests writing the same file is not supported.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
@@ -113,8 +133,8 @@ observer's judgement (2026-12-17), not a measurement.
 
 ## What would show real progress next
 
-1. A stock Linux client writes, syncs and reads back through HomelabFS's own NFS
-   front end, also after a restart (`455`); then the NFS gate on the lab (`b55`).
+1. The NFS front end complete (`555`, `655`, `755`) and saving no longer slowed by
+   history (`f55`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
 
@@ -190,3 +210,8 @@ working mount.
 | 12-17 11:35 | s45 in work; n45 and zz4 in review; t45 closed without a change | o45's finished review went unnoticed for almost an hour | asked to start r45 and q45 now and to check open reviews at every wake-up |
 | 12-17 12:06 | stopped all five open 9p tasks cleanly; z45 in work | none | re-planned the guest path to local NFS on Paul's decision; new tasks, obsolete ones closed |
 | 12-17 12:37 | 455 (first NFS version) and z45 in work in the cloud | none | tasks, documents and diagrams aligned with the NFS plan; added a rule for NFS clients during a takeover |
+| 12-17 12:43 | 455: first NFS slice works with a real Linux client, review pending; z45 in work | none | filed the core speed tasks f55 and g55 and the handle cache h55 |
+| 12-17 13:05 | 455's go confirmed by its review, sent back for one weak access test; z45 in work | none | asked to start the speed work (f55, i55) now |
+| 12-17 13:35 | 455 merged; f55 found why saving slows down; i55 in work; z45 done with its tests | none | chose the fix for f55; asked to start the next NFS tasks and z45's review |
+| 12-17 13:56 | i55: saving slows down with history, file size, file count and stored data; 555, 655, 755 and e55 in work; z45 in two reviews | none | asked for one storage design (n55) instead of separate patches |
+| 12-17 14:05 | n55 (storage design) in work on the laptop; 555 pushed; z45's default-path review passed, code review running; i55 sent back for one counter | none | none needed; keeping the laptop awake |

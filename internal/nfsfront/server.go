@@ -1,0 +1,217 @@
+package nfsfront
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+)
+
+// Config selects one served volume and the admitted clients. The zero value
+// is off: New refuses it, and nothing listens or runs.
+type Config struct {
+	// Enabled must be set explicitly; the NFS front end is off by default.
+	Enabled bool
+	// Service is the filesystem the front end calls; it owns all state.
+	Service fsapi.Filesystem
+	// Volume and Root identify the exported volume and its root directory.
+	Volume fsapi.UUID
+	Root   fsapi.ObjectID
+	// IOBytes is the largest READ or WRITE payload the service admits.
+	IOBytes int
+	// Clients lists the only source addresses admitted. It must not be empty.
+	Clients []netip.Addr
+	// AllowUnreservedPorts admits client source ports of 1024 and above. It
+	// is for in-process tests only; kernel clients use reserved ports.
+	AllowUnreservedPorts bool
+	// MaxConnections bounds concurrent client connections (default 4).
+	MaxConnections int
+}
+
+// Server answers NFSv3 and MOUNT v3 over TCP for one volume. It keeps no
+// filesystem state of its own: file handles carry stable object identities.
+type Server struct {
+	c        Config
+	verifier [8]byte
+	slots    chan struct{}
+	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
+	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
+
+	mu       sync.Mutex
+	closed   bool
+	listener []net.Listener
+	conns    map[net.Conn]bool
+	wg       sync.WaitGroup
+}
+
+// New validates c. It starts nothing; Serve starts the work.
+func New(c Config) (*Server, error) {
+	if !c.Enabled {
+		return nil, errors.New("nfsfront: disabled (off by default)")
+	}
+	if c.Service == nil || !c.Volume.Valid() || !c.Root.Valid() || c.Root.Home != c.Volume || c.IOBytes < 4096 || c.IOBytes > 1<<20 || len(c.Clients) == 0 {
+		return nil, fmt.Errorf("nfsfront: %w: configuration", fsapi.Invalid)
+	}
+	if c.MaxConnections == 0 {
+		c.MaxConnections = 4
+	}
+	if c.MaxConnections < 1 || c.MaxConnections > 64 {
+		return nil, fmt.Errorf("nfsfront: %w: connection limit", fsapi.Invalid)
+	}
+	c.Clients = append([]netip.Addr(nil), c.Clients...)
+	s := &Server{c: c, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool)}
+	// The write verifier changes with every server instance (RFC 1813 WRITE).
+	if _, err := rand.Read(s.verifier[:]); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Serve accepts connections on l until Close. It returns nil after Close.
+func (s *Server) Serve(l net.Listener) error {
+	s.mu.Lock()
+	if s.closed {
+		// Close ran first: this listener was never served, so close it here.
+		s.mu.Unlock()
+		_ = l.Close()
+		return nil
+	}
+	s.listener = append(s.listener, l)
+	s.wg.Add(1)
+	s.mu.Unlock()
+	defer s.wg.Done()
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			s.mu.Lock()
+			closed := s.closed
+			s.mu.Unlock()
+			if closed {
+				return nil
+			}
+			return err
+		}
+		if !s.admit(conn.RemoteAddr()) {
+			_ = conn.Close()
+			continue
+		}
+		select {
+		case s.slots <- struct{}{}:
+		default:
+			_ = conn.Close()
+			continue
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			<-s.slots
+			return nil
+		}
+		s.conns[conn] = true
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go s.serveConn(conn)
+	}
+}
+
+func (s *Server) admit(a net.Addr) bool {
+	tcp, ok := a.(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	ap := tcp.AddrPort()
+	if !s.c.AllowUnreservedPorts && ap.Port() >= 1024 {
+		return false
+	}
+	addr := ap.Addr().Unmap()
+	for _, c := range s.c.Clients {
+		if c.Unmap() == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// Close stops accepting, closes every connection and waits for in-flight
+// calls. An admitted fsapi request still completes inside the service.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	var err error
+	for _, l := range s.listener {
+		err = errors.Join(err, l.Close())
+	}
+	for c := range s.conns {
+		_ = c.Close()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+	return err
+}
+
+// serveConn answers calls in order. One connection never runs two calls at
+// once, so a client's requests reach the service in the order sent.
+func (s *Server) serveConn(conn net.Conn) {
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, conn)
+		s.mu.Unlock()
+		_ = conn.Close()
+		<-s.slots
+		s.wg.Done()
+	}()
+	r := bufio.NewReaderSize(conn, 64<<10)
+	for {
+		msg, err := readRecord(r)
+		if err != nil {
+			return
+		}
+		reply := s.handle(msg)
+		if reply == nil {
+			continue
+		}
+		if err := writeRecord(conn, reply); err != nil {
+			return
+		}
+	}
+}
+
+// handle answers one RPC message; nil means no reply.
+func (s *Server) handle(msg []byte) []byte {
+	c, deny, err := parseCall(msg)
+	if deny != nil {
+		return deny
+	}
+	if err != nil || c == nil {
+		return nil
+	}
+	switch c.prog {
+	case progNFS:
+		if c.vers != versNFS {
+			return mismatch(c.xid, versNFS)
+		}
+		return s.nfs(context.Background(), c)
+	case progMount:
+		if c.vers != versMount {
+			return mismatch(c.xid, versMount)
+		}
+		return s.mount(c)
+	default:
+		return accepted(c.xid, acceptProgUnavail).b
+	}
+}
+
+func mismatch(xid, vers uint32) []byte {
+	e := accepted(xid, acceptProgMismatch)
+	e.uint32(vers)
+	e.uint32(vers)
+	return e.b
+}

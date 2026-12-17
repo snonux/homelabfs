@@ -1,0 +1,296 @@
+// Package nfsdev creates and opens disposable local validation volumes for
+// the NFS1 dev entry point and tests. It is not the daemon's volume code
+// (internal/daemoncli stays unchanged) and it never imports existing data:
+// Init refuses an existing directory and Open uses only what Init wrote.
+package nfsdev
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
+	"golang.org/x/sys/unix"
+)
+
+const profile = "homelabfs-nfs1-dev-disposable-v1"
+
+// DefaultLimits returns today's disposable validation budget (as
+// internal/daemoncli): 4 MiB of logical data and 64 KiB per I/O. Budgets for
+// NFS-served volumes are a later task (e55).
+func DefaultLimits() fsservice.Limits {
+	return fsservice.Limits{LogicalBytes: 4 << 20, IOBytes: 64 << 10}
+}
+
+type manifest struct {
+	Profile  string   `json:"profile"`
+	IDs      []string `json:"ids"`
+	OwnerUID uint32   `json:"owner_uid"`
+	OwnerGID uint32   `json:"owner_gid"`
+	RootMode uint16   `json:"root_mode"`
+}
+
+// Volume is one open disposable volume.
+type Volume struct {
+	Service *fsservice.Service
+	Info    fsservice.FrontendInfo
+	roots   []*vfs.OS
+	lock    *os.File
+}
+
+func freshID() (fsapi.UUID, error) {
+	var id fsapi.UUID
+	if _, err := rand.Read(id[:]); err != nil {
+		return id, err
+	}
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return id, nil
+}
+
+func mkPrivate(name string) error {
+	if err := os.Mkdir(name, 0o700); err != nil {
+		return fmt.Errorf("create new private directory %s (existing resources preserved): %w", name, err)
+	}
+	return nil
+}
+
+// Init creates a new disposable volume in dir, which must not exist. The
+// root directory is owned by the calling process with mode rootMode.
+func Init(ctx context.Context, dir string, rootMode uint16) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || rootMode&^0o7777 != 0 {
+		return fmt.Errorf("nfsdev: %w: volume directory or root mode", fsapi.Invalid)
+	}
+	m := manifest{Profile: profile, OwnerUID: uint32(os.Geteuid()), OwnerGID: uint32(os.Getegid()), RootMode: rootMode}
+	for range 9 {
+		id, err := freshID()
+		if err != nil {
+			return err
+		}
+		m.IDs = append(m.IDs, id.String())
+	}
+	c, err := serviceConfig(m)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{dir, filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(dir, "workspaces")} {
+		if err := mkPrivate(name); err != nil {
+			return err
+		}
+	}
+	source, err := vfs.NewOS(ctx, filepath.Join(dir, "source"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	if err := genesis(ctx, source, c, m); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	// The manifest is published last, after the genesis record is durable.
+	f, err := os.OpenFile(filepath.Join(dir, "volume.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(raw)
+	return errors.Join(werr, f.Sync(), f.Close())
+}
+
+func serviceConfig(m manifest) (fsservice.Config, error) {
+	var c fsservice.Config
+	if m.Profile != profile || len(m.IDs) != 9 {
+		return c, fmt.Errorf("nfsdev: volume profile mismatch")
+	}
+	ids := make([]fsapi.UUID, len(m.IDs))
+	for i, raw := range m.IDs {
+		id, err := fsapi.ParseUUID(raw)
+		if err != nil {
+			return c, err
+		}
+		if slices.Contains(ids[:i], id) {
+			return c, fmt.Errorf("nfsdev: reused manifest identity")
+		}
+		ids[i] = id
+	}
+	volume, generation, configuration := ids[0], ids[1], ids[2]
+	policy, err := fsservice.NewUnixPermissions(volume)
+	if err != nil {
+		return c, err
+	}
+	members := slices.Clone(ids[4:7])
+	slices.SortFunc(members, func(a, b fsapi.UUID) int { return bytes.Compare(a[:], b[:]) })
+	c.Stream = segment.Stream{Volume: volume, Generation: generation, Configuration: configuration, Epoch: 1, Kind: 1}
+	c.Authority = record.Authority{Volume: volume, Generation: generation, Configuration: configuration, Epoch: 1, Owner: ids[4], Partner: ids[5], Members: members, CoordinatorTerm: 1, OwnerIncarnation: ids[7], PartnerIncarnation: ids[8]}
+	c.Storage = storage.Config{Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: ids[3]}, OwnerUID: uint32(os.Geteuid())}
+	c.Validation = &fsservice.ValidationProfile{Disposable: true, Name: profile}
+	c.Permissions = policy
+	c.Limits = DefaultLimits()
+	c.Segment.MaximumBytes = 1 << 20
+	return c, nil
+}
+
+func genesis(ctx context.Context, source *vfs.OS, c fsservice.Config, m manifest) error {
+	dir := "."
+	for _, part := range strings.Split(c.Stream.Directory(), "/") {
+		next := path.Join(dir, part)
+		if err := source.Mkdir(ctx, next, 0o700); err != nil {
+			return err
+		}
+		if err := source.SyncDir(ctx, dir); err != nil {
+			return err
+		}
+		dir = next
+	}
+	ids := make([]fsapi.UUID, 4)
+	for i := range ids {
+		id, err := freshID()
+		if err != nil {
+			return err
+		}
+		ids[i] = id
+	}
+	h := record.Header{Volume: c.Stream.Volume, Generation: c.Stream.Generation, Configuration: c.Stream.Configuration, Epoch: 1, Operation: ids[0], Incarnation: c.Authority.OwnerIncarnation, Observed: (fsapi.WallClock{}).Now()}
+	w, err := segment.NewWriter(ctx, source, c.Stream, segment.Options{MaximumBytes: 1 << 20, Structural: func(uint64) record.Header { return h }, NewSegment: func() fsapi.UUID { return ids[1] }})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = w.Close() }()
+	root := c.Storage.Root
+	init := record.VolumeInit{Root: root, Initial: record.Metadata{Revision: 1, Type: 2, UID: m.OwnerUID, GID: m.OwnerGID, Mode: m.RootMode, Nlink: 2}, RootParent: record.ParentState{Revision: 1, Parent: root}, RootLedger: record.LedgerEdit{Object: root, ResultingRevision: 1}, Authority: c.Authority, Authorization: record.Artifact{Kind: 6, ID: ids[2], Length: 1}}
+	ih := h
+	ih.Operation = ids[3]
+	r, err := w.Append(ctx, record.Record{Header: ih, Payload: init})
+	if err != nil {
+		return err
+	}
+	if err := r.Wait(ctx); err != nil {
+		return err
+	}
+	return w.Close()
+}
+
+// Open replays the volume in dir into a fresh workspace and starts serving.
+// One process at a time may open a volume (exclusive flock).
+func Open(ctx context.Context, dir string) (*Volume, error) {
+	return OpenWithLimits(ctx, dir, DefaultLimits())
+}
+
+// OpenWithLimits is Open with explicit service limits, for benchmarks that
+// need a larger logical budget than the disposable default.
+func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (_ *Volume, retErr error) {
+	m, err := readManifest(dir)
+	if err != nil {
+		return nil, err
+	}
+	c, err := serviceConfig(m)
+	if err != nil {
+		return nil, err
+	}
+	c.Limits = limits
+	v := &Volume{}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, v.Close())
+		}
+	}()
+	if err := v.lockVolume(dir); err != nil {
+		return nil, err
+	}
+	workspace, err := freshID()
+	if err != nil {
+		return nil, err
+	}
+	base, err := v.openRoots(ctx, dir, workspace)
+	if err != nil {
+		return nil, err
+	}
+	c.Source, c.Reservations = v.roots[0], v.roots[1]
+	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
+	v.Service, err = fsservice.New(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("nfsdev: replay into workspace %s: %w", base, err)
+	}
+	v.Info = v.Service.FrontendInfo()
+	return v, nil
+}
+
+func readManifest(dir string) (manifest, error) {
+	var m manifest
+	raw, err := os.ReadFile(filepath.Join(dir, "volume.json"))
+	if err != nil {
+		return m, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return m, dec.Decode(&m)
+}
+
+// lockVolume takes the exclusive per-volume lock; v.Close releases it.
+func (v *Volume) lockVolume(dir string) error {
+	fd, err := unix.Open(filepath.Join(dir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	v.lock = os.NewFile(uintptr(fd), "nfsdev volume lock")
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fmt.Errorf("nfsdev: volume in use: %w", err)
+	}
+	return nil
+}
+
+// openRoots creates a fresh workspace and opens the source, reservation and
+// workspace roots in that order; v.Close closes them.
+func (v *Volume) openRoots(ctx context.Context, dir string, workspace fsapi.UUID) (string, error) {
+	base := filepath.Join(dir, "workspaces", workspace.String())
+	paths := []string{filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(base, "data"), filepath.Join(base, "journal"), filepath.Join(base, "progress")}
+	if err := mkPrivate(base); err != nil {
+		return base, err
+	}
+	for _, name := range paths[2:] {
+		if err := mkPrivate(name); err != nil {
+			return base, err
+		}
+	}
+	for _, name := range paths {
+		root, err := vfs.NewOS(ctx, name)
+		if err != nil {
+			return base, err
+		}
+		v.roots = append(v.roots, root)
+	}
+	return base, nil
+}
+
+// Close drains the service and releases the volume.
+func (v *Volume) Close() error {
+	var err error
+	if v.Service != nil {
+		err = v.Service.Close()
+		v.Service = nil
+	}
+	for i := len(v.roots) - 1; i >= 0; i-- {
+		err = errors.Join(err, v.roots[i].Close())
+	}
+	v.roots = nil
+	if v.lock != nil {
+		err = errors.Join(err, v.lock.Close())
+		v.lock = nil
+	}
+	return err
+}

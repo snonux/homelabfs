@@ -2,7 +2,7 @@
 
 [Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
 
-Status: plan, 2026-12-17. Nothing here is implemented or tested yet.
+Status: plan, 2026-12-17. NFS1 (`455`) has a first slice in `internal/nfsfront`, off by default, tested in Go; it ended in **GO** with a real Linux client (7 of 7 runs, go criterion), with one open finding for NFS3 ([NFS1 result](NFS1-result.md)). NFS2 (`555`) added the namespace and attribute procedures, tested in Go and with a real Linux client (23 of 23 steps, [NFS2 result](NFS2-result.md)).
 
 ## Decision (Paul, 2026-12-17)
 
@@ -139,9 +139,17 @@ off the lab first with the same settings.
 | `755` NFS4 | Stable file handles, not-serving and fencing answers | `455` |
 | `e55` NFS11 | Volume budget above 4 MiB for NFS-served volumes | `455` |
 | `855` NFS5 | Daemon configuration, off by default | `455`, `e55` |
-| `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755` |
+| `f55` | Core: commit cost must not grow with journal history | `455` |
+| `i55` | Core: measure write cost against history, file size, file count and stored data; [it must not grow](Performance.md#write-cost-must-not-grow-with-stored-data-paul-2026-12-17) | `455` |
+| `g55` | Core: commit cost must not grow with file size; profile, then design | `f55`, `i55`, `n55` |
+| `n55` | Core: one storage design for `g55`, `l55`, `m55` and `k55` | |
+| `l55` | Core: no hashing or syncing of every file per command | `n55` |
+| `m55` | Core: no full catalog copy per commit | `n55` |
+| `k55` | Core: journal trim; blocks every canary, not this gate | `f55`, `n55` |
+| `h55` NFS12 | Bounded handle cache in the front end | `755` |
+| `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755`, `f55` |
 | `a55` NFS7 | Lab network, tools, rollback | |
-| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55` |
+| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
 

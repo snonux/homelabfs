@@ -1,0 +1,678 @@
+package nfsfront
+
+import (
+	"context"
+	"encoding/binary"
+	"math"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+)
+
+// NFSv3 procedures (RFC 1813 section 3).
+const (
+	procNull        = 0
+	procGetattr     = 1
+	procSetattr     = 2
+	procLookup      = 3
+	procAccess      = 4
+	procReadlink    = 5
+	procRead        = 6
+	procWrite       = 7
+	procCreate      = 8
+	procMkdir       = 9
+	procSymlink     = 10
+	procMknod       = 11
+	procRemove      = 12
+	procRmdir       = 13
+	procRename      = 14
+	procLink        = 15
+	procReaddir     = 16
+	procReaddirplus = 17
+	procFsstat      = 18
+	procFsinfo      = 19
+	procPathconf    = 20
+	procCommit      = 21
+)
+
+// failShape is the number of FALSE attribute discriminants an error reply
+// carries after the status: 1 for post_op_attr, 2 for wcc_data, 3 for LINK
+// and 4 for RENAME. Unimplemented procedures answer NOTSUPP in this shape.
+var failShape = [...]int{
+	procGetattr: 0, procSetattr: 2, procLookup: 1, procAccess: 1, procReadlink: 1,
+	procRead: 1, procWrite: 2, procCreate: 2, procMkdir: 2, procSymlink: 2,
+	procMknod: 2, procRemove: 2, procRmdir: 2, procRename: 4, procLink: 3,
+	procReaddir: 1, procReaddirplus: 1, procFsstat: 1, procFsinfo: 1,
+	procPathconf: 1, procCommit: 2,
+}
+
+const (
+	stableFileSync = 2
+
+	access3Read    = 0x01
+	access3Lookup  = 0x02
+	access3Modify  = 0x04
+	access3Extend  = 0x08
+	access3Delete  = 0x10
+	access3Execute = 0x20
+
+	createUnchecked = 0
+	createGuarded   = 1
+	createExclusive = 2
+
+	fhLimit   = 64
+	nameLimit = 255
+	// nameDecodeLimit admits longer names into decoding so the service
+	// answers NAMETOOLONG instead of the call failing as garbage.
+	nameDecodeLimit = 4096
+)
+
+func (s *Server) nfs(ctx context.Context, c *call) []byte {
+	if c.proc == procNull {
+		return accepted(c.xid, acceptSuccess).b
+	}
+	if c.proc > procCommit {
+		return accepted(c.xid, acceptProcUnavail).b
+	}
+	if c.flavor != authSys {
+		return tooWeak(c.xid)
+	}
+	e := accepted(c.xid, acceptSuccess)
+	var ok bool
+	switch c.proc {
+	case procGetattr:
+		ok = s.getattr(ctx, c, e)
+	case procLookup:
+		ok = s.lookup(ctx, c, e)
+	case procAccess:
+		ok = s.access(ctx, c, e)
+	case procRead:
+		ok = s.read(ctx, c, e)
+	case procWrite:
+		ok = s.write(ctx, c, e)
+	case procCreate:
+		ok = s.create(ctx, c, e)
+	case procCommit:
+		ok = s.commit(ctx, c, e)
+	case procFsstat:
+		ok = s.fsstat(ctx, c, e)
+	case procFsinfo:
+		ok = s.fsinfo(ctx, c, e)
+	case procPathconf:
+		ok = s.pathconf(ctx, c, e)
+	default:
+		var handled bool
+		if handled, ok = s.namespace(ctx, c, e); handled {
+			break
+		}
+		fail(e, c.proc, nfs3ErrNotSupp)
+		return e.b
+	}
+	if !ok {
+		return accepted(c.xid, acceptGarbageArgs).b
+	}
+	return e.b
+}
+
+func fail(e *encoder, proc, status uint32) {
+	e.uint32(status)
+	for range failShape[proc] {
+		e.bool(false)
+	}
+}
+
+// do dispatches one command and waits for its completion. The service owns
+// an admitted command until it completes, so the wait is not cancelable.
+func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fsapi.Result, error) {
+	cmd.Mount = s.c.Volume
+	r := fsapi.NewRequest(cred)
+	if err := s.c.Service.Dispatch(ctx, r, cmd); err != nil {
+		return fsapi.Result{}, err
+	}
+	res, err := r.Completion().Wait(context.WithoutCancel(ctx))
+	if err != nil {
+		return fsapi.Result{}, err
+	}
+	if res.Code != fsapi.OK {
+		return res, res.Code
+	}
+	return res, nil
+}
+
+func (s *Server) attr(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID) (*fsapi.Attr, error) {
+	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Getattr, Object: id})
+	if err != nil {
+		return nil, err
+	}
+	if res.Attr == nil {
+		return nil, fsapi.IO
+	}
+	return res.Attr, nil
+}
+
+// withOpen runs fn with a service open handle and always releases it. NFS is
+// stateless: no handle outlives one call, so a restart loses nothing.
+func (s *Server) withOpen(ctx context.Context, cred fsapi.Cred, id fsapi.ObjectID, access fsapi.AccessMode, fn func(fsapi.OpenHandle, fsapi.UUID) error) error {
+	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Open, Object: id, Flags: fsapi.OpenFlags{Access: access}})
+	if err != nil {
+		return err
+	}
+	ferr := fn(res.Handle, res.Generation)
+	_, rerr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
+	if ferr != nil {
+		return ferr
+	}
+	return rerr
+}
+
+// fileHandle reads an nfs_fh3. ok is false for undecodable arguments; a
+// well-formed but foreign or malformed handle reports bad.
+func (s *Server) fileHandle(d *decoder) (id fsapi.ObjectID, bad bool) {
+	fh := d.opaque(fhLimit)
+	if d.err != nil {
+		return id, false
+	}
+	id, valid := s.decodeHandle(fh)
+	return id, !valid
+}
+
+func (s *Server) getattr(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	a, err := s.attr(ctx, c.cred, id)
+	if err != nil {
+		fail(e, c.proc, objectStatus(err))
+		return true
+	}
+	e.uint32(nfs3OK)
+	s.fattr(e, a)
+	return true
+}
+
+func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
+	dir, bad := s.fileHandle(c.args)
+	name := c.args.opaque(nameDecodeLimit)
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Lookup, Parent: dir, Name: string(name)})
+	if err == nil && res.Attr == nil {
+		err = fsapi.IO
+	}
+	if err != nil {
+		e.uint32(statusOf(err))
+		s.postAttr(ctx, e, c.cred, dir)
+		return true
+	}
+	// The lookup reference is not kept: NFS clients hold no server state.
+	child := res.Attr.Object
+	if _, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Forget, Object: child, Count: 1}); err != nil {
+		e.uint32(statusOf(err))
+		s.postAttr(ctx, e, c.cred, dir)
+		return true
+	}
+	e.uint32(nfs3OK)
+	e.opaque(encodeHandle(child))
+	e.bool(true)
+	s.fattr(e, res.Attr)
+	s.postAttr(ctx, e, c.cred, dir)
+	return true
+}
+
+func (s *Server) access(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	want := c.args.uint32()
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	a, err := s.attr(ctx, c.cred, id)
+	if err != nil {
+		fail(e, c.proc, objectStatus(err))
+		return true
+	}
+	e.uint32(nfs3OK)
+	e.bool(true)
+	s.fattr(e, a)
+	e.uint32(want & accessBits(c.cred, a))
+	return true
+}
+
+// accessBits is advisory (RFC 1813 ACCESS); every later operation is still
+// checked by the service's own permission policy.
+func accessBits(cred fsapi.Cred, a *fsapi.Attr) uint32 {
+	var rwx uint16
+	switch {
+	case cred.UID == 0:
+		rwx = 6
+		if a.Kind == fsapi.Directory || a.Mode&0o111 != 0 {
+			rwx |= 1
+		}
+	case cred.UID == a.UID:
+		rwx = a.Mode >> 6 & 7
+	case cred.GID == a.GID || inGroups(cred.Groups, a.GID):
+		rwx = a.Mode >> 3 & 7
+	default:
+		rwx = a.Mode & 7
+	}
+	var out uint32
+	if rwx&4 != 0 {
+		out |= access3Read
+	}
+	if rwx&2 != 0 {
+		out |= access3Modify | access3Extend
+		if a.Kind == fsapi.Directory {
+			out |= access3Delete
+		}
+	}
+	if rwx&1 != 0 {
+		if a.Kind == fsapi.Directory {
+			out |= access3Lookup
+		} else {
+			out |= access3Execute
+		}
+	}
+	return out
+}
+
+func inGroups(groups []uint32, gid uint32) bool {
+	for _, g := range groups {
+		if g == gid {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) read(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	offset := c.args.uint64()
+	count := c.args.uint32()
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	if offset > math.MaxInt64 {
+		e.uint32(nfs3ErrInval)
+		s.postAttr(ctx, e, c.cred, id)
+		return true
+	}
+	count = min(count, uint32(s.c.IOBytes))
+	var data []byte
+	err := s.withOpen(ctx, c.cred, id, fsapi.ReadOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
+		res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Read, Handle: h, Generation: g, Offset: int64(offset), Size: int64(count)})
+		data = res.Data
+		return err
+	})
+	if err != nil {
+		e.uint32(objectStatus(err))
+		s.postAttr(ctx, e, c.cred, id)
+		return true
+	}
+	a, err := s.attr(ctx, c.cred, id)
+	if err != nil {
+		e.uint32(objectStatus(err))
+		e.bool(false)
+		return true
+	}
+	e.uint32(nfs3OK)
+	e.bool(true)
+	s.fattr(e, a)
+	e.uint32(uint32(len(data)))
+	e.bool(int64(offset)+int64(len(data)) >= a.Size)
+	e.opaque(data)
+	return true
+}
+
+// write answers FILE_SYNC only after the service has completed both the
+// write and a file-durability sync of it. No acknowledged byte exists only
+// in this layer: an error after admission is reported, never hidden.
+func (s *Server) write(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	offset := c.args.uint64()
+	count := c.args.uint32()
+	c.args.uint32() // stable_how: every write is answered FILE_SYNC
+	data := c.args.opaque(s.c.IOBytes)
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	if int(count) < len(data) {
+		data = data[:count]
+	}
+	if offset > math.MaxInt64 || fsapi.ValidateRange(int64(offset), int64(len(data))) != nil {
+		e.uint32(nfs3ErrInval)
+		s.wcc(ctx, e, c.cred, id)
+		return true
+	}
+	var written int64
+	err := s.withOpen(ctx, c.cred, id, fsapi.WriteOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
+		res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Write, Handle: h, Generation: g, Offset: int64(offset), Data: data})
+		if err != nil {
+			return err
+		}
+		written = res.Count
+		_, err = s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Sync, Handle: h, Generation: g, Durability: fsapi.FileDurability})
+		return err
+	})
+	if err != nil {
+		e.uint32(objectStatus(err))
+		s.wcc(ctx, e, c.cred, id)
+		return true
+	}
+	e.uint32(nfs3OK)
+	s.wcc(ctx, e, c.cred, id)
+	e.uint32(uint32(written))
+	e.uint32(stableFileSync)
+	e.fixed(s.verifier[:])
+	return true
+}
+
+// sattr3 is a decoded NFSv3 sattr3. CREATE, MKDIR and SYMLINK honour only
+// mode (the owner comes from the caller's credentials, the group from the
+// service's creation rules); SETATTR maps every field.
+type sattr3 struct {
+	mode, uid, gid *uint32
+	size           *uint64
+	atime, mtime   timeSet
+	invalid        bool
+}
+
+// timeSet is a set_atime or set_mtime: how is DONT_CHANGE (0),
+// SET_TO_SERVER_TIME (1) or SET_TO_CLIENT_TIME (2) with t.
+type timeSet struct {
+	how uint32
+	t   fsapi.Timestamp
+}
+
+func readSattr(d *decoder) sattr3 {
+	var a sattr3
+	for _, p := range []**uint32{&a.mode, &a.uid, &a.gid} {
+		if d.bool() {
+			v := d.uint32()
+			*p = &v
+		}
+	}
+	if d.bool() {
+		v := d.uint64()
+		a.size = &v
+	}
+	for _, ts := range []*timeSet{&a.atime, &a.mtime} {
+		ts.how = d.uint32()
+		switch ts.how {
+		case 0, 1:
+		case 2:
+			ts.t = fsapi.Timestamp{Seconds: int64(d.uint32()), Nanoseconds: d.uint32()}
+			if !ts.t.Valid() {
+				a.invalid = true
+			}
+		default:
+			a.invalid = true
+		}
+	}
+	return a
+}
+
+func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
+	dir, bad := s.fileHandle(c.args)
+	name := c.args.opaque(nameDecodeLimit)
+	how := c.args.uint32()
+	var attrs sattr3
+	var verf [8]byte
+	switch how {
+	case createUnchecked, createGuarded:
+		attrs = readSattr(c.args)
+	default:
+		copy(verf[:], c.args.fixed(8)) // EXCLUSIVE verifier
+	}
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	var attr *fsapi.Attr
+	var status uint32
+	if how == createExclusive {
+		attr, status = s.createExclusive(ctx, c.cred, dir, string(name), verf)
+	} else {
+		attr, status = s.createFile(ctx, c.cred, dir, string(name), how, attrs)
+	}
+	e.uint32(status)
+	if status == nfs3OK {
+		e.bool(true)
+		e.opaque(encodeHandle(attr.Object))
+		e.bool(true)
+		s.fattr(e, attr)
+	}
+	s.wcc(ctx, e, c.cred, dir)
+	return true
+}
+
+// createFile runs one UNCHECKED or GUARDED CREATE and drops the open and
+// lookup references it acquired. A failed drop does not turn the reply into
+// an error, because the file exists (see settle).
+func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, how uint32, attrs sattr3) (*fsapi.Attr, uint32) {
+	if how != createUnchecked && how != createGuarded {
+		return nil, nfs3ErrNotSupp
+	}
+	if attrs.invalid || attrs.size != nil && *attrs.size != 0 {
+		return nil, nfs3ErrInval
+	}
+	mode := uint16(0o600)
+	if attrs.mode != nil {
+		mode = uint16(*attrs.mode & 0o7777)
+	}
+	flags := fsapi.OpenFlags{Access: fsapi.ReadOnly, Create: true, Exclusive: how == createGuarded}
+	if attrs.size != nil {
+		flags.Access, flags.Truncate = fsapi.WriteOnly, true
+	}
+	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Create, Parent: dir, Name: name, Mode: mode, Flags: flags})
+	if err == nil && res.Attr == nil {
+		err = fsapi.IO
+	}
+	if err != nil {
+		return nil, statusOf(err)
+	}
+	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object); st != nfs3OK {
+		return nil, st
+	}
+	return res.Attr, nfs3OK
+}
+
+func (s *Server) commit(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	c.args.uint64()
+	c.args.uint32()
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	a, err := s.attr(ctx, c.cred, id)
+	if err == nil {
+		durability := fsapi.FileDurability
+		if a.Kind == fsapi.Directory {
+			durability = fsapi.DirectoryDurability
+		}
+		_, err = s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Sync, Object: id, Durability: durability})
+	}
+	if err != nil {
+		e.uint32(objectStatus(err))
+		s.wcc(ctx, e, c.cred, id)
+		return true
+	}
+	e.uint32(nfs3OK)
+	s.wcc(ctx, e, c.cred, id)
+	e.fixed(s.verifier[:])
+	return true
+}
+
+func (s *Server) fsstat(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Statfs, Object: id})
+	if err == nil && res.Capacity == nil {
+		err = fsapi.IO
+	}
+	if err != nil {
+		e.uint32(objectStatus(err))
+		s.postAttr(ctx, e, c.cred, id)
+		return true
+	}
+	e.uint32(nfs3OK)
+	s.postAttr(ctx, e, c.cred, id)
+	cp := res.Capacity
+	e.uint64(cp.Bytes)
+	e.uint64(cp.BytesFree)
+	e.uint64(cp.BytesFree)
+	e.uint64(cp.Objects)
+	e.uint64(cp.ObjectsFree)
+	e.uint64(cp.ObjectsFree)
+	e.uint32(0) // invarsec: counters may change at any time
+	return true
+}
+
+func (s *Server) fsinfo(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	a, err := s.attr(ctx, c.cred, id)
+	if err != nil {
+		fail(e, c.proc, objectStatus(err))
+		return true
+	}
+	io := uint32(s.c.IOBytes)
+	e.uint32(nfs3OK)
+	e.bool(true)
+	s.fattr(e, a)
+	e.uint32(io)   // rtmax
+	e.uint32(io)   // rtpref
+	e.uint32(4096) // rtmult
+	e.uint32(io)   // wtmax
+	e.uint32(io)   // wtpref
+	e.uint32(4096) // wtmult
+	e.uint32(io)   // dtpref
+	e.uint64(math.MaxInt64)
+	e.uint32(0) // time_delta: nanosecond timestamps
+	e.uint32(1)
+	e.uint32(0x0008 | 0x0010) // FSF3_HOMOGENEOUS | FSF3_CANSETTIME
+	return true
+}
+
+func (s *Server) pathconf(ctx context.Context, c *call, e *encoder) bool {
+	id, bad := s.fileHandle(c.args)
+	if c.args.err != nil {
+		return false
+	}
+	if bad {
+		fail(e, c.proc, nfs3ErrBadHandle)
+		return true
+	}
+	a, err := s.attr(ctx, c.cred, id)
+	if err != nil {
+		fail(e, c.proc, objectStatus(err))
+		return true
+	}
+	e.uint32(nfs3OK)
+	e.bool(true)
+	s.fattr(e, a)
+	e.uint32(math.MaxUint32) // linkmax: the service reports TooManyLinks itself
+	e.uint32(nameLimit)
+	e.bool(true)  // no_trunc
+	e.bool(true)  // chown_restricted
+	e.bool(false) // case_insensitive
+	e.bool(true)  // case_preserving
+	return true
+}
+
+// postAttr writes post_op_attr; a failed read is reported as absent.
+func (s *Server) postAttr(ctx context.Context, e *encoder, cred fsapi.Cred, id fsapi.ObjectID) {
+	a, err := s.attr(ctx, cred, id)
+	if err != nil {
+		e.bool(false)
+		return
+	}
+	e.bool(true)
+	s.fattr(e, a)
+}
+
+// wcc writes wcc_data without pre-operation attributes, so clients
+// revalidate their caches instead of trusting a guessed before-image.
+func (s *Server) wcc(ctx context.Context, e *encoder, cred fsapi.Cred, id fsapi.ObjectID) {
+	e.bool(false)
+	s.postAttr(ctx, e, cred, id)
+}
+
+const (
+	nf3Reg = 1
+	nf3Dir = 2
+	nf3Lnk = 5
+)
+
+func (s *Server) fattr(e *encoder, a *fsapi.Attr) {
+	switch a.Kind {
+	case fsapi.Directory:
+		e.uint32(nf3Dir)
+	case fsapi.Symlink:
+		e.uint32(nf3Lnk)
+	default:
+		e.uint32(nf3Reg)
+	}
+	e.uint32(uint32(a.Mode))
+	e.uint32(uint32(min(a.Nlink, math.MaxUint32)))
+	e.uint32(a.UID)
+	e.uint32(a.GID)
+	size := uint64(max(a.Size, 0))
+	e.uint64(size)
+	e.uint64(size) // used: logical bytes; physical usage is not exposed
+	e.uint32(0)    // rdev
+	e.uint32(0)
+	e.uint64(binary.BigEndian.Uint64(s.c.Volume[:8]))
+	e.uint64(fileID(a.Object))
+	for _, t := range []fsapi.Timestamp{a.Atime, a.Mtime, a.Ctime} {
+		e.uint32(uint32(min(max(t.Seconds, 0), math.MaxUint32)))
+		e.uint32(t.Nanoseconds)
+	}
+}
+
+// fileID folds the never-reused allocation into the 64-bit NFS fileid.
+func fileID(id fsapi.ObjectID) uint64 {
+	v := binary.BigEndian.Uint64(id.Allocation[:8]) ^ binary.BigEndian.Uint64(id.Allocation[8:])
+	if v == 0 {
+		return 1
+	}
+	return v
+}

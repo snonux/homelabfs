@@ -4,6 +4,23 @@
 
 Design for parallel independent workloads from the start, with bounded resources and configurable connection counts. Add concurrency when measured bottlenecks justify it; do not weaken ordering, durability, or fencing to improve throughput. No distributed HomelabFS performance measurements have been made yet; transport-only PoC measurements are listed below.
 
+## Write cost must not grow with stored data (Paul, 2026-12-17)
+
+Paul: "writes should not be slower the more data is stored".
+
+The work for a write of a given size, including its commit, must not grow with
+journal history, the size of the file, the number of files or the total data on
+the volume. Lookup costs that grow logarithmically (trees, indexes) are
+acceptable, as is bounded background work such as checkpoints, if it does not
+hold up writes. ZFS itself may slow down on a nearly full pool; that is outside
+this rule.
+
+**Not met today.** Task `455` measured, directly on the service, 9.7 ms per 4 KiB
+write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
+10 writes against 35.9 ms over 160. Tasks: `i55` measures all four dimensions and
+keeps a regression test, `f55` fixes history, `g55` fixes file size. Durability
+and recovery checks may not be weakened for this. The NFS guest gate waits for it.
+
 ## Work scheduling and connections
 
 Goroutines and network connections solve different problems. Goroutines overlap independent work and waits; adding them does not create network bandwidth, disk throughput, or independent TCP streams. Multiple logical volume streams can share one framed connection, but a congested stream can delay traffic behind it.
