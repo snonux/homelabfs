@@ -71,6 +71,13 @@ close. The problem is the critical path:
      until each is reassessed. Paul also asked that later design and
      ordering questions be settled by the recommended default without
      asking him; the AGENTS.md hard rules are unchanged.
+   - **2026-12-17, the d45 candidate (observer decision under Paul's
+     "do what you recommend"):** the d45 diagnostic candidate (`j45`,
+     `88f79061`, from `80288f37`) deliberately carries 6z4's off-by-default
+     R20 wiring, an exception to "the pinned candidates do not pick it up".
+     Its review confirmed the default path is unchanged, its default-path
+     tests pass on that commit, and leaving it out would have meant a
+     separate untested branch. 7z4, 8z4 and zz4 stay out of that candidate.
 4. **Measure progress by milestones.** The README's Current status leads with
    the zq3 high-water mark (furthest test passed and released, run and date)
    and the number of distributed-core parts that run in the real daemon. Do
