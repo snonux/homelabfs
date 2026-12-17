@@ -15,36 +15,42 @@ acceptable, as is bounded background work such as checkpoints, if it does not
 hold up writes. ZFS itself may slow down on a nearly full pool; that is outside
 this rule.
 
-**Not met today.** Task `455` measured, directly on the service, 9.7 ms per 4 KiB
+**Not met today** (journal history fixed by `f55`, see below). Task `455` measured, directly on the service, 9.7 ms per 4 KiB
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Tasks: `i55` measures all four dimensions and
 keeps a regression test, `f55` fixes history, `g55` fixes file size. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
-**History: root cause found, fix waits for a design decision (task `f55`,
-2026-12-17).** Every protected mutation (`fsservice.journalProtected`) opens a
-fresh `segment.Reader`. That runs `segment.Recover` over the whole owner
-stream, decoding and validating every frame. `apply.Advance` (`readHistory`)
-then decodes every frame a second time, compares it byte for byte with the
-history already in memory, and recomputes the full-history digest and the
-effect identities. A CPU profile at 1000 commits puts 96 % of the time in
-`journalProtected`: 35 % in `Recover` and 60 % in `Advance`, almost all of it in
-record decode and validation. Counted by `TestCommitRereadBoundedByHistory`
-(opt-in, `HFS_F55_RED=1`; simulator source, one Write plus a FileDurability
-Sync):
+**History: journal reread fixed (task `f55`, 2026-12-17).** Before, every
+protected mutation (`fsservice.journalProtected`) opened a fresh
+`segment.Reader`, which ran `segment.Recover` over the whole owner stream.
+`apply.Advance` then decoded every frame again and compared it with the history
+already in memory. A CPU profile at 1000 commits put 96 % of the time there
+(35 % `Recover`, 60 % `Advance`). Now each commit reads back only the frames it
+appended (verified journal tail). The complete verification moved to open,
+errors, an unexpected tail, takeover and checkpoints, and a paced background
+check rereads old bytes (default one pass per 5 minutes). What this weakens is
+in [Durability](spec/Durability.md#journal-prefix-verification-task-f55-2026-12-17).
 
-| Earlier commits | Source bytes reread | Time (one sample) |
-| --- | --- | --- |
-| 10 | 26,054 | 5.0 ms |
-| 160 | 347,302 | 64 ms |
-| 1000 | 2,141,794 | 312 ms |
+Counted by `TestCommitRereadBoundedByHistory` (simulator source, one Write plus
+a FileDurability Sync, largest of the ten commits ending at each point). Times
+before are one sample; times after are the mean of those ten commits:
 
-The reread is about twice the journal size. It is not redundant: rereading the
-whole prefix is how each commit proves the persisted journal still matches the
-applied history. A fix that keeps write cost bounded must therefore keep a
-verified journal tail in memory and change *when* the prefix is reverified.
-Under the task's rules, that new structure waits for a decision. The options
-and the recommendation are recorded in the f55 task report.
+| Earlier commits | Bytes reread before | Bytes reread after | Time before | Time after |
+| --- | --- | --- | --- | --- |
+| 10 | 26,054 | 1,466-1,752 | 5.0 ms | 1.2-1.4 ms |
+| 160 | 347,302 | 1,466 | 64 ms | 1.4 ms |
+| 1000 | 2,141,794 | 1,466 | 312 ms | 3.8 ms |
+
+**Still growing with history, not part of f55:** the remaining time at 1000
+commits is `apply.applyNew`. It exports and encodes the whole catalog image
+twice per applied effect, and writes it to the progress root. The image keeps
+one receipt per applied slot forever (`storage` catalog `Receipts`), so its size,
+the per-commit encode time and the cumulative progress budget
+(`MaxProgressBytes`, 256 MiB) all grow with history. Fixing that changes the
+image or progress format and needs its own design. Also growing without a trim:
+the verified history kept in memory (every frame's bytes) and the restart time
+(complete verification and replay).
 
 ## Work scheduling and connections
 

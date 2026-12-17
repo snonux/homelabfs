@@ -3,7 +3,6 @@ package fsservice
 import (
 	"context"
 	"io/fs"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,35 +50,37 @@ func (f *fixture) writeCommit(h fsapi.OpenHandle, i int) {
 // TestCommitRereadBoundedByHistory (task f55; Performance.md "Write cost must
 // not grow with stored data"): the journal bytes read back from the source
 // for one write plus commit must not grow with the number of earlier
-// commits. It samples the commit after 10, 160 and 1000 earlier ones.
-//
-// Red on main (about 26 KB, 347 KB and 2.1 MB reread, about three minutes).
-// It stays opt-in (HFS_F55_RED=1) until the f55 design decision (a cached,
-// verified journal tail on the commit path) is taken and implemented; the
-// fix then turns it on by default.
+// commits. It takes the largest reread among the ten commits ending after
+// 10, 160 and 1000 commits, and requires that no commit fell back to the
+// complete verification. Before f55 this read about 26 KB, 347 KB and
+// 2.1 MB (twice the journal) and took about three minutes.
 func TestCommitRereadBoundedByHistory(t *testing.T) {
-	if os.Getenv("HFS_F55_RED") != "1" {
-		t.Skip("f55: red until the commit-path design is decided; set HFS_F55_RED=1 to run")
-	}
 	f := setup(t, "sim")
 	counter := &readCounter{Filesystem: f.c.Source}
 	f.c.Source = counter
 	f.start()
 	h := f.create(f.c.Storage.Root, "history").Handle
+	complete := f.service.tail.complete.Load()
 	samples := map[int]int64{}
 	took := map[int]time.Duration{}
 	for i := 1; i <= 1000; i++ {
 		before, start := counter.bytes.Load(), time.Now()
 		f.writeCommit(h, i)
-		if i == 10 || i == 160 || i == 1000 {
-			samples[i], took[i] = counter.bytes.Load()-before, time.Since(start)
+		for _, n := range []int{10, 160, 1000} {
+			if i > n-10 && i <= n {
+				samples[n] = max(samples[n], counter.bytes.Load()-before)
+				took[n] += time.Since(start)
+			}
 		}
 	}
-	t.Logf("source bytes reread per write+commit: at 10: %d, at 160: %d, at 1000: %d", samples[10], samples[160], samples[1000])
-	t.Logf("time per write+commit (one sample, informational): at 10: %v, at 160: %v, at 1000: %v", took[10], took[160], took[1000])
-	// One commit appends well under 4 KiB of journal; allow reading back a
-	// small fixed multiple of that, independent of history.
-	const bound = 64 << 10
+	t.Logf("largest source bytes reread per write+commit: at 10: %d, at 160: %d, at 1000: %d", samples[10], samples[160], samples[1000])
+	t.Logf("mean time per write+commit over 10 commits (informational): at 10: %v, at 160: %v, at 1000: %v", took[10]/10, took[160]/10, took[1000]/10)
+	if got := f.service.tail.complete.Load(); got != complete {
+		t.Errorf("%d complete verifications on the commit path, want none", got-complete)
+	}
+	// One commit appends well under 4 KiB of journal (a rotation adds one
+	// segment's OPEN); allow reading back a small fixed multiple of that.
+	const bound = 16 << 10
 	for _, n := range []int{10, 160, 1000} {
 		if samples[n] > bound {
 			t.Errorf("commit after %d earlier commits reread %d source bytes, want <= %d (bounded, not growing with history)", n, samples[n], bound)

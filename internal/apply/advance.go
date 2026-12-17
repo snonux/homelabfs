@@ -72,6 +72,15 @@ func (r *Result) advance(ctx context.Context, source entryReader, selection Sele
 		}
 		seen[e.Record.Header.Operation] = sum
 	}
+	return r.applyNew(ctx, h, selection, seen)
+}
+
+// applyNew installs the effects h selects beyond r.selection, in order, and
+// then adopts h and selection. seen holds the effect identity of every
+// operation already selected; it is updated in place and kept for the next
+// AdvanceAppended. Any error poisons r (advance's and AdvanceAppended's
+// deferred block).
+func (r *Result) applyNew(ctx context.Context, h history, selection Selection, seen map[fsapi.UUID][32]byte) (err error) {
 	budget := r.config.MaxProgressBytes
 	if budget == 0 {
 		budget = 256 << 20
@@ -127,6 +136,6 @@ func (r *Result) advance(ctx context.Context, source entryReader, selection Sele
 		r.used += written
 		r.Applied = e.Reference
 	}
-	r.selection, r.history = selection, h
+	r.selection, r.history, r.seen = selection, h, seen
 	return nil
 }

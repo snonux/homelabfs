@@ -174,6 +174,68 @@ Cooperative handoff may retain committed RAM ahead of new-owner backing apply;
 crash recovery first establishes durable complete recovery coverage. Missing
 history/continuity gates the closure rather than selects a stale local disk.
 
+## Journal prefix verification (task f55, 2026-12-17)
+
+Paul's rule "writes should not be slower the more data is stored" made the
+per-commit reread of the whole local journal untenable (2.1 MB reread and about
+312 ms per commit after 1000 commits). The observer decided, on 2026-12-17,
+under Paul's standing rule, to keep a verified journal tail instead.
+
+**Per commit.** The service appends, fsyncs, then reads back from the segment
+file only the frames appended since the verified tail. Those frames pass the same
+decode, sequence, segment digest, OPEN/SEAL, filename and stream checks as a
+complete read. They must continue the tail and the applied history, with the
+history digest carried forward from its saved hash state. The commit's own
+durability proof is unchanged: its bytes are synced and read back from disk
+before it is applied or acknowledged. No on-disk format changed. The digest is
+`SHA-256` over `len ‖ bytes ‖ selected-flag` per frame in source order, which is
+append-only, so carrying its state forward equals recomputing it (property test
+`TestAppendHistoryEqualsReadHistory`).
+
+**Complete verification** (a fresh reader through `Recover` plus `apply.Advance`,
+which compares every frame with the applied history) still runs, and any
+mismatch fails closed:
+
+- at every open or restart, before the first serve;
+- after any append, sync, read-back or apply error: the service blocks and the
+  tail is invalidated, so only a complete verification serves again; a
+  read-back error or an unexpected tail on an otherwise healthy commit falls
+  back to the complete verification at once;
+- whenever the tail segment's file identity or size is not what the tail
+  expects;
+- when the writer or the authority differs from the one the tail was verified
+  for (takeover);
+- before a checkpoint relies on the prefix (the restart capture,
+  `SuspendControlled`); the service has no trim.
+
+**Background check.** A background goroutine rereads every verified segment in
+pieces (64 KiB by default), compares it with the SHA-256 pinned when it was
+verified, and fails closed (`journal-prefix-check-failed`) on any difference,
+short file or missing file. It spreads one pass evenly over `PrefixCheck.Pass`
+(default 5 minutes), also on an idle volume, and starts the next pass when the
+period ends. It holds no lock that a commit needs. It does not read while the
+worker runs a command or commands are queued, and catches up afterwards. The
+default is about 3.6 MB/s at the 1 GiB journal ceiling. Damage to old bytes is
+therefore found within two passes (10 minutes by default) on an idle volume. On
+a busy volume it is found within two passes plus the time spent running
+commands. It cannot be turned off.
+
+**What is weaker.** Damage to old journal bytes while the process runs (bit rot,
+a truncation, a replaced or reordered segment) is no longer found by the next
+commit. It is found by the background check, or by the next complete
+verification, whichever comes first. Until then, commits continue to append and
+acknowledge on top of the damaged prefix. Restart, takeover and checkpoints
+still verify everything first, so damaged history is never served after a
+restart or captured into a checkpoint. Damage to the tail segment's verified
+bytes is found the same way, because the read-back starts at the verified
+offset.
+
+What still grows with history and has no trim: the verified history kept in
+memory (every frame's bytes, `apply.Result`), the restart time (complete
+verification and replay), and, outside the journal, the catalog image that each
+commit exports and writes to progress (one receipt per applied slot; see
+[Performance](../Performance.md)).
+
 ## Performance consequence and validation
 
 With A, an unbatched sequential daemon write waits at least
