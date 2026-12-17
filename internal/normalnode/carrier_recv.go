@@ -164,7 +164,8 @@ func (s *SessionCarrier) current(id fsapi.UUID) (carrierLink, bool) {
 
 // control routes one control body: the session facts drive READY, REQUEST
 // needs the Planner (G-09), READ_REQUEST is served and answered, replies go
-// to Observe and every other body to Replication.Control.
+// to Observe, a FORMATION_VOTE is kept on its session (W1, z45) and every
+// other body goes to Replication.Control.
 func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte) error {
 	c, err := record.DecodeControl(raw)
 	if err != nil {
@@ -185,6 +186,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 			s.observe(c)
 		}
 		return nil
+	case record.FormationVote:
+		return s.repl.formationVote(id, c)
 	}
 	return s.repl.Control(ctx, c)
 }

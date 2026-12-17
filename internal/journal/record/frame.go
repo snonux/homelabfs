@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"hash/crc32"
 	"reflect"
+
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Encode returns owned complete frame bytes for a typed record.
@@ -41,6 +43,7 @@ func Encode(r Record) ([]byte, error) {
 	copy(b[32:], header)
 	b = append(b, p...)
 	b = binary.BigEndian.AppendUint32(b, crc32.Checksum(b, crc32.MakeTable(crc32.Castagnoli)))
+	workstats.Encoded(len(b))
 	return b, nil
 }
 
@@ -144,6 +147,7 @@ func checkReferenceBytes(r Record, data []byte) error {
 	return nil
 }
 func referenceDecoded(r Record, data []byte) FrameRef {
+	workstats.Hashed(len(data))
 	ref := FrameRef{StreamKind: 1, Position: Position{Volume: r.Header.Volume, Generation: r.Header.Generation, Configuration: r.Header.Configuration, Epoch: r.Header.Epoch, Sequence: r.Header.Sequence}, SHA256: sha256.Sum256(data)}
 	switch p := r.Payload.(type) {
 	case Promise:

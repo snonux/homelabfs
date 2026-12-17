@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // Selection is an externally chosen complete committed history. Effects starts
@@ -261,6 +262,7 @@ func readHistory(ctx context.Context, r entryReader, selection Selection, c Conf
 		}
 		_, _ = digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(e.Bytes))))
 		_, _ = digest.Write(e.Bytes)
+		workstats.Hashed(len(e.Bytes))
 		flag := byte(0)
 		if selected < len(selection.Effects) && selection.Effects[selected] == e.Reference {
 			h.selected = append(h.selected, len(h.entries))
@@ -337,5 +339,6 @@ func effectIdentity(r record.Record) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
+	workstats.Hashed(len(raw))
 	return sha256.Sum256(raw), nil
 }

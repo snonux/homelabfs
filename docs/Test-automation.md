@@ -1,14 +1,21 @@
 # Approval and script-driven test execution
 
+> **Summary (not normative; the text below decides).** What: how tests are
+> approved, scripted and checked, from unit tests to lab stages. When: before
+> running or adding a test suite, a lab step or a repository check.
+> Sections: approval boundary, runner contract, failure behavior, offline
+> recall workload model, one `-race` run per change, no lost tests at merge,
+> off-lab rehearsal, guest harness sweep, documentation checks.
+
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
 ## Mandatory approval boundary
 
 **Since 2026-12-13, Stage 1 integration tests and Stage 2 live smoke tests need no per-run approval.** Paul's standing approval covers them ("you never ever need my GOs and approvals to start on the tasks"; see [AGENTS.md](../AGENTS.md)). The hard limits in AGENTS.md still apply: disposable lab and canary volumes only, reviewed fills only, never force-kill Rocky, never run the three guests alongside Rocky. Until 2026-12-13 each run needed Paul's explicit approval, and the earlier records reflect that rule.
 
-Each stage has its own approval. Finishing integration tests does not authorize deployment or live smoke tests automatically. Deployment itself follows a separately authorized canary installation plan. Current scope is synthetic data in disposable lab/canary volumes; no production workload migration or NFS retirement is included. Disruptive deployment profiles use isolated test infrastructure, while live shared-host smoke remains non-disruptive.
+Each stage has its own reviewed plan. Finishing integration tests does not start deployment or live smoke tests automatically. Deployment itself follows a separately authorized canary installation plan. Current scope is synthetic data in disposable lab/canary volumes; no production workload migration or NFS retirement is included. Disruptive deployment profiles use isolated test infrastructure, while live shared-host smoke remains non-disruptive.
 
-Read-only planning may inspect versions, available resources, and existing state. It must not provision or start test VMs, stop Rocky, change configuration, install packages, inject faults, create test volumes, or issue workload I/O. Those actions belong to approved execution.
+Read-only planning may inspect versions, available resources, and existing state. It must not provision or start test VMs, stop Rocky, change configuration, install packages, inject faults, create test volumes, or issue workload I/O. Those actions belong to execution, which the standing approval of 2026-12-13 covers; the hard rules in AGENTS.md still bind.
 
 Separately requested offline infrastructure preparation may create stopped VMs without authorizing a test run. The [f3 preparation](FreeBSD-lab-preparation.md) was explicitly requested and leaves the guests stopped. Its script does not authorize booting guests, stopping Rocky, or executing either test stage.
 
@@ -279,6 +286,9 @@ a host directory, so neither saw it
 
 ## Guest harness sweep
 
+*Historical (9p), frozen 2026-12-17:* the 9p guest harness stays as the way
+back until NFS10 removes it; do not extend it.
+
 The harnesses under `tools/integration/linux9p/tests/` copy kernel source by
 text range, so a guest-patch change can stop one compiling without any
 routine test noticing (zt4). `tools/integration/linux9p/sweep.py` (ru4) runs
@@ -336,4 +346,41 @@ pinned lib9p source or test input must refresh its pin in the same change;
 two pins went stale unnoticed for that reason until the zq3-r30 fill ran
 the suite (task xx4).
 
-CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage requires a manual approval gate tied to the plan. There are no scheduled unattended runs of these suites without explicit per-run approval.
+## Documentation checks
+
+The AGENTS.md documentation rule (tasks r55/s55, 2026-12-17) is checked by
+plain `python3` scripts under `tools/docs/`. Run them by hand from the
+repository root before committing a doc change:
+
+- `check_readme_size.py`: `README.md` at most 150 lines and 12 KiB (12,288
+  bytes); both limits apply on their own.
+- `check_doc_size.py`: no live doc over 600 lines, except those listed in
+  `tools/docs/oversized-docs.txt`, which may only shrink.
+- `doc_index.py check`: `docs/Index.md` lists every live Markdown file once
+  and every other file sits under a listed history folder; the index itself
+  stays within 200 lines and 24 KiB and matches `doc_index.py write`
+  (rerun `write` after adding a doc or when a size class changes). Only the
+  9p and zq3 material that existed on 2026-12-17 is history; a later lab run
+  under `docs/lab/results` or a new `docs/lab` or `docs/design` file is live
+  and needs its own line.
+- `cd tools/docs && python3 -m unittest`: the scripts' own tests.
+
+`check_doc_size.py` and `doc_index.py` consider only Markdown files git
+tracks (`git ls-files`), so untracked local agent worktrees under
+`.claude/worktrees/` do not fail them on a developer machine (task y55).
+Outside a git work tree they walk the tree and skip hidden directories.
+A new doc is seen on the git path only once it is `git add`ed, so a missing
+index line shows up after staging; CI is unaffected.
+
+They run in CI in their own workflow, `.github/workflows/docs.yml`, on every
+push to main and every pull request (added by the orchestrator at the r55
+merge, 2026-12-17; the agent token could not change workflow files). It is
+kept apart from `.github/workflows/ci.yml` on purpose: that workflow still runs
+only on `workflow_dispatch` and on pushes to `codex/linux-fuse-ci-20261029`, so
+the documentation checks add no Go, FUSE or lab job to pushes on main. Moving
+the Go checks onto main is a separate decision.
+
+`tools/docs/status_log.py verify docs/Status-log.md` re-proves the one-off
+move of the old README status entries into `docs/status-log/`.
+
+CI may build artifacts, lint the runner, and prepare test plans. Any job that runs either integration stage or live smoke stage is started by hand for one reviewed plan. There are no scheduled unattended runs of these suites.

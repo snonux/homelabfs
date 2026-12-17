@@ -196,7 +196,7 @@ func validateControlBody(f Frame) error {
 	}
 	class := Live
 	switch c.Payload.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote:
 		class = Control
 	}
 	if f.Class != class {
