@@ -118,6 +118,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
+	s.startPass()
 	return s, nil
 }
 
@@ -205,6 +206,7 @@ func (s *Service) Close() error {
 	s.mu.Unlock()
 	<-s.done
 	s.stopPrefixCheck()
+	s.stopPass()
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	err := s.writer.Close()

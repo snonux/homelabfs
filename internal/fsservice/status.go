@@ -1,6 +1,9 @@
 package fsservice
 
-import "git.buetow.org/homelabfs/internal/fsapi"
+import (
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
+)
 
 // Status is an immutable local observation. Positions retain full journal
 // identities; backing slots are separate redo counters. It confers no authority.
@@ -11,6 +14,9 @@ type Status struct {
 	SourcePosition  fsapi.Position
 	AppliedPosition fsapi.Position
 	BackingSlots    uint64
+	// Pass is the background checksum pass: passes completed, the last
+	// one (start, end, overdue) and the block reason (S4a A6).
+	Pass storage.PassStatus
 }
 
 // Status returns immediately without using the worker queue, storage, or mount.
@@ -24,6 +30,7 @@ func (s *Service) Status() Status {
 		status.State = Blocked
 		status.WaitReason = *reason
 	}
+	status.Pass = s.PassStatus()
 	return status
 }
 

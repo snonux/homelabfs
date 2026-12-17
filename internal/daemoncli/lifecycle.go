@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -65,6 +66,7 @@ func openLocalMode(ctx context.Context, c Config, controlled bool, limits fsserv
 		fc.RequireControlledViews = true
 		fc.Limits = limits
 	}
+	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
 	workspace, err := freshID()
 	if err != nil {
 		return nil, err
