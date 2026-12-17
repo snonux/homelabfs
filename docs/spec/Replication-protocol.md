@@ -869,6 +869,16 @@ lost receipts and replies, barriers, crashes and restarts, B's late receipt,
 and writes or reads of file data through handles (the adapter's fidelity
 gaps). Native `br3` stays downstream; no lab run.
 
+Race record (Test-automation.md, task 445): commit `ed214e4e2092f1fb99cdbfa24e609b4d16caab59`,
+`go test -race -timeout 55m` over `./cmd/hfs-controlled-runtime
+./cmd/hfs-retained9p-operator ./cmd/hfs-runtime-prep ./cmd/homelabfs
+./internal/controlledruntime ./internal/daemoncli ./internal/normalnode
+./internal/retained9plab ./internal/runtimeprep` (normalnode and its
+importers; the sequencer change is a comment only), 4 CPUs, GOMAXPROCS
+unset, `-p` default, under a 6 GiB memory cgroup (peak 2.85 GB, no limit
+hit): pass, wall 1201 s (controlledruntime 1151.8 s, normalnode 13.8 s),
+2026-12-17 04:25-04:45 UTC, cloud container.
+
 ## Claims, unknown results and transaction composition
 
 Protocol retries retain exact operation, grant, source bytes and anchored claim.
