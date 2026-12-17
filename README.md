@@ -2,43 +2,51 @@
 
 <img align="right" src="docs/homelabfs-logo.png" alt="HomelabFS logo: three rose-colored angular paths interlock around a central hexagonal volume, forming a geometric knot that represents replication." width="180" height="180">
 
-**Validation phase — the single-node local core is implemented and was tested from a VM over 9p (zq3, best run r40). The way into the VM now moves to a local NFS mount, which is planned, not implemented. Parts of the distributed protocol exist, switched off by default and never run on the lab.**
+**Validation phase — the single-node local core is implemented and was tested from a VM over 9p (zq3, best run r40). The way into the VM now moves to a local NFS mount, served by the daemon itself; its first slices work off the lab. Parts of the distributed protocol exist, switched off by default and never run on the lab.**
 
-HomelabFS is a planned distributed filesystem for the f3s homelab. This project implements and validates it using disposable lab and canary volumes only. Production workload migration and NFS retirement are possible future steps in a separate project. It will use local ZFS storage on FreeBSD hosts, with replication and workload failover implemented in Go.
+HomelabFS is a planned distributed filesystem for the f3s homelab: local ZFS
+storage on FreeBSD hosts, with replication and workload failover written in
+Go. Each workload owns an independent volume. Any admitted node may accept
+reads and writes for any volume; a preferred owner holds committed changes in
+memory and is periodically moved toward the host with the most requests
+([ownership policy](docs/Cluster-and-ownership.md#periodic-ownership-reconsolidation)).
+This project implements and validates it on disposable lab and canary volumes
+only. Production migration and NFS retirement belong to a separate future
+project. Read [why HomelabFS exists](docs/Motivation-and-goals.md).
 
-Each workload owns an independent directory/persistent volume. In normal mode, any admitted HomelabFS node may accept reads and writes for any volume, regardless of ownership, subject to permissions, current authority and readiness. Writes originating on different hosts must share a consistent order and commit protocol. A preferred owner receives committed changes in memory and can serve them before its own disk persistence. Ownership is a placement preference, not an exclusive right to write.
+## Status
 
-Periodically reconsolidate preferred ownership toward the FreeBSD host receiving the most requests for that volume. Pod relocation need not wait for an ownership move: non-owners remain able to accept reads and writes. See the [ownership reconsolidation policy](docs/Cluster-and-ownership.md#periodic-ownership-reconsolidation). These are design requirements; the distributed protocol is not implemented.
-
-## Current status
-
-The status entries up to 2026-12-17 moved unchanged to the [status log](docs/Status-log.md) (history).
-
-## Why HomelabFS?
-
-The goal is highly available file storage for my home lab, built on FreeBSD and ZFS, with the POSIX-style file access my Kubernetes workloads require. Learning about distributed filesystems and having fun building one are also goals in their own right. Read [why HomelabFS exists and its design goals](docs/Motivation-and-goals.md), including why GlusterFS, Ceph, and S3 object storage do not fit this setup.
+As of 2026-12-17: the guest path moved from 9p to a
+[local NFS mount](docs/NFS-guest-path.md) with the stock Rocky kernel (Paul,
+2026-12-17); 9p, the custom kernel and zq3 are frozen. **NFS guest gate
+(G1-G10): none run on the lab yet**; the first slices of the daemon's NFS
+front end (NFS1, NFS2) pass with a real Linux client off the lab. **zq3,
+closed:** high-water mark T1-T4, T6-T10 and T11 (weaker) in
+[r40](docs/lab/results/20261216-zq3-r40/README.md) (2026-12-16); T5 never
+passed. **Distributed core:** no part runs in the default daemon; behind the
+off-by-default `all_origin` switch, sessions, READY, the session carrier,
+asynchronous delivery (R21) and readiness gating (R22) are wired, and three
+writing nodes work in simulation (R20); none of it has run on the lab. The
+[progress report](docs/Progress-report.md) has the detail and the estimate;
+older status entries are in the [status log](docs/Status-log.md) (history).
 
 ## Architecture
 
-The package tour, build and CI detail moved to the [code tour](docs/Code-tour.md).
-
 ![HomelabFS architecture](docs/HomelabFS-architecture.svg)
 
-[Open the SVG diagram](docs/HomelabFS-architecture.svg).
+The default deployment has three storage nodes and three replicas per volume.
+A normal write is acknowledged once the originating node has journaled it
+durably and a second host holds it in memory (the preferred owner, or the
+owner's partner for an owner-origin write); delivery to the remaining replica
+is asynchronous but mandatory. Normal operation needs two ready replicas;
+emergency mode lets one designated node serve after the others are fenced.
+etcd is planned for ownership and configuration only, off the I/O path. The
+[architecture overview](docs/Architecture.md) has the full design; the
+[code tour](docs/Code-tour.md) maps it to packages.
 
-The default deployment has three storage nodes and three replicas per workload. The cluster can grow beyond three nodes; adding a node does not automatically increase every volume's replica count.
+## Access path
 
-For normal writes, the proposed acknowledgement rule is:
-
-- Persist the originating writer's local journal and transmit the complete ordered operation to the preferred owner in parallel.
-- Require originating-writer durability and the owner's retained in-memory copy, plus the protocol's commit/visibility conditions, before acknowledging the workload. An owner-originated write requires a distinct synchronous partner's retained memory; the owner cannot count itself twice.
-- Deliver every operation to the asynchronous replica, retaining and replaying backlog across disconnects and ownership changes.
-
-An in-memory peer ACK is an intentional durability tradeoff. Losing the originating writer's durable storage together with the required peer's unpersisted memory can lose acknowledged writes. Receipt alone is not commitment. The multi-origin commit, fencing, read-coherence and recovery protocols still need specification and testing.
-
-## Kubernetes and local access
-
-For f3s, Rocky Linux Kubernetes workers run in bhyve VMs on the FreeBSD storage hosts. The selected access path is:
+Rocky Linux Kubernetes workers run in bhyve VMs on the FreeBSD storage hosts:
 
 ```text
 Pod persistent volume
@@ -48,59 +56,43 @@ Pod persistent volume
   → local ZFS and peer replication
 ```
 
-This path is [planned, not implemented](docs/NFS-guest-path.md); it replaced
-virtio-9p on 2026-12-17. The guest never accesses the raw backing directory. Linux
-FUSE remains a separate portability target and is not needed inside Rocky.
+This path is [being built](docs/NFS-guest-path.md); it replaced virtio-9p on
+2026-12-17. The guest never accesses the raw backing directory.
 
-When a pod moves to another worker, its requests may use that host before preferred ownership moves. Periodic request-based reconsolidation can later move the preferred owner through a coordinated handoff. Crash failover is a separate recovery operation: affected I/O must wait for valid authority, fencing, authoritative recovery and required peer readiness. Returning nodes do not automatically reclaim ownership. Automatic failover means workload recovery with the same volume, not zero interruption or process-memory migration.
+## Build quick start
 
-## Operating model
+With Go 1.26.x and [Mage](https://magefile.org) installed:
 
-- **Normal operation:** at least two ready replicas per volume, with no silent downgrade to local-only writes.
-- **Emergency mode:** explicit activation permits one designated node to serve durable local writes. Excluded nodes must be fenced; rejoin and return to normal operation require manual admission and recovery.
-- **Coordination:** etcd is planned for ownership and configuration, outside the normal per-operation I/O path.
-- **Networking:** persistent replication connections over the existing WireGuard mesh are proposed, with an explicit admitted-node list and per-volume authorization.
-- **Storage:** separate data/journal ZFS datasets are recommended, with checkpoint-based journal cleanup. External FreeBSD tools manage periodic snapshots and retention.
-- **Compatibility:** traditional Unix ownership/permissions and POSIX-style behavior for the deployed f3s applications are requirements to validate, not current guarantees.
+```sh
+mage build   # Linux and FreeBSD amd64 daemons under bin/
+mage vet     # static checks; mage lint when golangci-lint is installed
+mage test    # root-module unit tests
+python3 tools/docs/check_readme_size.py   # docs checks, see Test automation
+```
 
-Routine failures should recover automatically when enough valid history and authority remain. Manual intervention is acceptable for emergency operation, ambiguous history, intentional rollback, or unavailable fencing.
+Lab and smoke controllers, the behavior runner and CI are described in the
+[code tour](docs/Code-tour.md) and [test automation](docs/Test-automation.md).
+Lab work follows [AGENTS.md](AGENTS.md) and
+[lab operations](docs/Lab-operations.md).
 
-## Test infrastructure
+## Documentation
 
-Three FreeBSD bhyve guests on f3 have passed the native FUSE/ZFS PoC checks. Each runs FUSE inside the guest. The separate Rocky 9p/FUSE regression also passed. The retained-9p run-sheet campaign (zq3) ended on 2026-12-17, superseded by the [NFS guest gate](docs/NFS-guest-path.md#guest-gate-replaces-zq3). In it, each round rebuilt a pinned candidate (guest kernel, CGO daemon, f3 exporter), runs a bounded case matrix from the guests against the Rocky VM, and records its evidence under [docs/lab/results](docs/lab/results); see the [zq3 run plan](docs/lab/zq3-run-plan.md) and [lab operations, scripts, results, and current state](docs/Lab-operations.md). The tools/lab Python suites run in a cloud container with 0 failures; each skip states its reason (task 245). Future runs follow [AGENTS.md](AGENTS.md): since 2026-12-13 no per-run GO or approval is needed (Paul's standing approval), and its hard safety limits still apply.
+All Markdown is listed in the [documentation index](docs/Index.md), by
+audience and topic, with a size class per document. Load only what a task
+needs.
 
-The [deployment readiness prerequisites](docs/Deployment-readiness.md) cover canary isolation, bounded resource budgets, fencing, kernel support, recovery and test acceptance. They do not authorize production migration or NFS retirement.
-
-## Design documents
-
-Start with the [architecture overview](docs/Architecture.md).
-
-| Document | Topic |
-|---|---|
-| [PoC setup runbook](docs/PoC-runbook.md) | Reproduce the kernel, bhyve, FUSE, and test setup |
-| [FUSE and benchmark results](docs/PoC-fuse-and-benchmarks.md) | Combined-path checks and fio comparison |
-| [Package distribution](docs/Packaging-and-rollout.md) | Build once and serve validated artifacts through pkgrepo |
-| [f3 / Rocky PoC findings](docs/PoC-f3-rocky.md) | Stock-kernel blocker, working ELRepo/9p experiment, and I/O results |
-| [Motivation and goals](docs/Motivation-and-goals.md) | Why the project exists and what it aims to provide |
-| [Cluster and ownership](docs/Cluster-and-ownership.md) | Membership, placement, and coordination |
-| [Replication](docs/Replication.md) | Write path, journals, and failover continuity |
-| [Journal storage](docs/Journal-storage.md) | Dataset layout, checkpoints, and housekeeping |
-| [Performance](docs/Performance.md) | Bounded concurrency, connection pools, and measurement |
-| [Recovery](docs/Recovery.md) | Failure handling and automatic/manual recovery boundaries |
-| [Emergency mode](docs/Emergency-mode.md) | Single-node recovery and controlled rejoin |
-| [Kubernetes canaries](docs/Kubernetes-and-migration.md) | Canary volume publication, placement and scope boundaries |
-| [Filesystem semantics](docs/Filesystem-semantics.md) | File operations, permissions, and workload compatibility |
-| [NFS guest path](docs/NFS-guest-path.md) | Plan for the local NFS mount, the guest gate and its tasks |
-| [Platform interfaces](docs/Platform-interfaces.md) | Shared Go core, FUSE adapters, and the earlier virtio-9p path |
-| [Security](docs/Security.md) | Encryption, admission, and authorization |
-| [Snapshots and restore](docs/Snapshots-and-restore.md) | External snapshots and coordinated restore |
-| [Test approval and automation](docs/Test-automation.md) | Stage approval and unattended script execution; current standing approval in [AGENTS.md](AGENTS.md) |
-| [Disposable FreeBSD lab](docs/FreeBSD-test-lab.md) | Three 2 GiB VMs, memory admission, cleanup, and Rocky restoration |
-| [Live smoke tests](docs/Live-smoke-tests.md) | Stage 2 end-to-end checks from real Rocky guests |
-| [Deployment compatibility](docs/Deployment-tests.md) | Separate 9p and Kubernetes lifecycle checks |
-| [Integration tests](docs/Integration-tests.md) | Failure scenarios and acceptance gates |
-
-Transport PoCs and initial benchmarks are recorded above. The distributed protocol and its fault-injection suite remain to be implemented. Validation has two separately approved, script-driven stages: native HomelabFS FUSE integration in disposable FreeBSD VMs, followed by live end-to-end smoke tests from Rocky after deployment. No distributed fault-test success is claimed.
+- **Get started:** [motivation](docs/Motivation-and-goals.md),
+  [direction](docs/Direction.md), [progress report](docs/Progress-report.md).
+- **Use:** [NFS guest path](docs/NFS-guest-path.md),
+  [Kubernetes canaries](docs/Kubernetes-and-migration.md),
+  [filesystem semantics](docs/Filesystem-semantics.md).
+- **Understand:** [architecture](docs/Architecture.md),
+  [replication](docs/Replication.md), [recovery](docs/Recovery.md),
+  [emergency mode](docs/Emergency-mode.md), [security](docs/Security.md).
+- **Build and test:** [code tour](docs/Code-tour.md),
+  [test automation](docs/Test-automation.md),
+  [lab operations](docs/Lab-operations.md),
+  [integration tests](docs/Integration-tests.md).
 
 ## License
 
