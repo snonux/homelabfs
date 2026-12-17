@@ -62,7 +62,8 @@ section 4). Also:
   although the file exists. An UNCHECKED retry succeeds; a GUARDED retry
   then sees EXIST (noted at `createFile`).
 - No read deadline per connection (for NFS3 or NFS5): four stalled admitted
-  connections hold every connection slot until they close. Admitted clients
+  connections hold every connection slot until they close. Fixed in NFS3
+  (`655`): idle and per-record deadlines. Admitted clients
   are loopback, from reserved ports only, so only root on the host can do
   this today.
 - Three test functions are still over 50 lines (`TestProtocolRoundTrips`,
@@ -167,7 +168,9 @@ unmount in cleanup is also a `FAIL EXTRA` and never a clean pass.
 - One host (Fedora 45, loopback), one client, one 256 KiB file.
 
 **Finding NFS1-F1 (open, for NFS3 task `655` and gate G8; not fixed in
-455).**
+455).** NFS3 status: not explained yet; the diagnostic script
+`tools/lab/nfs3-f1-diag.sh` and the runs for it are in
+[NFS3 result section 4](NFS3-result.md#4-nfs1-f1-status-and-the-local-diagnostic-run).
 
 - The client mount survived the server restart and served the read-back
   afterwards. But the first `umount` after that restart failed with "device is

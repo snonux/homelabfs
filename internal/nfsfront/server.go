@@ -6,9 +6,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -32,7 +34,26 @@ type Config struct {
 	AllowUnreservedPorts bool
 	// MaxConnections bounds concurrent client connections (default 4).
 	MaxConnections int
+	// IdleTimeout closes a connection that starts no call for this long
+	// (default DefaultIdleTimeout). A kernel client reconnects on its own.
+	IdleTimeout time.Duration
+	// RecordTimeout bounds receiving one call once it has started, and
+	// sending one reply (default DefaultRecordTimeout). Together with
+	// IdleTimeout, stalled admitted connections cannot hold every slot.
+	RecordTimeout time.Duration
+	// DuplicateCacheEntries bounds the duplicate request cache (drc.go);
+	// zero means DefaultDuplicateCacheEntries.
+	DuplicateCacheEntries int
+	// Trace, if set, receives one JSON line per connection, call and reply
+	// (trace.go). For debugging only; nil logs nothing.
+	Trace io.Writer
 }
+
+// Connection deadlines used when Config leaves them zero.
+const (
+	DefaultIdleTimeout   = 6 * time.Minute
+	DefaultRecordTimeout = 30 * time.Second
+)
 
 // Server answers NFSv3 and MOUNT v3 over TCP for one volume. It keeps no
 // filesystem state of its own: file handles carry stable object identities.
@@ -46,6 +67,10 @@ type Server struct {
 	listener []net.Listener
 	conns    map[net.Conn]bool
 	wg       sync.WaitGroup
+	drc      *drc
+	trace    *tracer
+	stop     chan struct{} // closed by Close
+	nextConn uint64
 }
 
 // New validates c. It starts nothing; Serve starts the work.
@@ -62,8 +87,11 @@ func New(c Config) (*Server, error) {
 	if c.MaxConnections < 1 || c.MaxConnections > 64 {
 		return nil, fmt.Errorf("nfsfront: %w: connection limit", fsapi.Invalid)
 	}
+	if err := c.defaults(); err != nil {
+		return nil, err
+	}
 	c.Clients = append([]netip.Addr(nil), c.Clients...)
-	s := &Server{c: c, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool)}
+	s := &Server{c: c, slots: make(chan struct{}, c.MaxConnections), conns: make(map[net.Conn]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{})}
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -96,12 +124,14 @@ func (s *Server) Serve(l net.Listener) error {
 			return err
 		}
 		if !s.admit(conn.RemoteAddr()) {
+			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "not admitted"})
 			_ = conn.Close()
 			continue
 		}
 		select {
 		case s.slots <- struct{}{}:
 		default:
+			s.trace.log(TraceEvent{Event: "refused", Peer: peerString(conn.RemoteAddr()), Err: "connection limit"})
 			_ = conn.Close()
 			continue
 		}
@@ -141,6 +171,9 @@ func (s *Server) admit(a net.Addr) bool {
 // calls. An admitted fsapi request still completes inside the service.
 func (s *Server) Close() error {
 	s.mu.Lock()
+	if !s.closed {
+		close(s.stop)
+	}
 	s.closed = true
 	var err error
 	for _, l := range s.listener {
@@ -155,41 +188,88 @@ func (s *Server) Close() error {
 }
 
 // serveConn answers calls in order. One connection never runs two calls at
-// once, so a client's requests reach the service in the order sent.
+// once, so a client's requests reach the service in the order sent. A
+// connection that starts no call within IdleTimeout, or does not complete a
+// call or take a reply within RecordTimeout, is closed.
 func (s *Server) serveConn(conn net.Conn) {
+	s.mu.Lock()
+	s.nextConn++
+	ct := connTrace{t: s.trace, id: s.nextConn, peer: peerString(conn.RemoteAddr())}
+	s.mu.Unlock()
+	ct.event(TraceEvent{Event: "open"})
+	var why error
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
 		_ = conn.Close()
+		ev := TraceEvent{Event: "close"}
+		if why != nil {
+			ev.Err = why.Error()
+		}
+		ct.event(ev)
 		<-s.slots
 		s.wg.Done()
 	}()
+	var peer netip.Addr
+	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		peer = tcp.AddrPort().Addr()
+	}
 	r := bufio.NewReaderSize(conn, 64<<10)
 	for {
-		msg, err := readRecord(r)
-		if err != nil {
+		_ = conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
+		if _, why = r.Peek(1); why != nil {
 			return
 		}
-		reply := s.handle(msg)
+		_ = conn.SetReadDeadline(time.Now().Add(s.c.RecordTimeout))
+		var msg []byte
+		if msg, why = readRecord(r); why != nil {
+			return
+		}
+		start := time.Now()
+		call := traceHeader(msg)
+		call.Event = "call"
+		ct.event(call)
+		reply, cache := s.answer(peer, msg)
+		ct.reply(call, reply, cache, start)
 		if reply == nil {
 			continue
 		}
-		if err := writeRecord(conn, reply); err != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
+		if why = writeRecord(conn, reply); why != nil {
 			return
 		}
 	}
 }
 
-// handle answers one RPC message; nil means no reply.
-func (s *Server) handle(msg []byte) []byte {
+// answer returns the reply to one RPC message, and "hit" or "wait" when it
+// came from the duplicate request cache.
+func (s *Server) answer(peer netip.Addr, msg []byte) ([]byte, string) {
 	c, deny, err := parseCall(msg)
 	if deny != nil {
-		return deny
+		return deny, ""
 	}
 	if err != nil || c == nil {
-		return nil
+		return nil, ""
 	}
+	if s.drc == nil || c.prog != progNFS || c.vers != versNFS || !nonIdempotent[c.proc] || c.flavor != authSys {
+		return s.dispatch(c), ""
+	}
+	e, dup := s.drc.begin(newDRCKey(peer, c, c.args.b))
+	if dup {
+		select {
+		case <-e.done:
+			return e.wait(s.stop), "hit"
+		default:
+			return e.wait(s.stop), "wait"
+		}
+	}
+	reply := s.dispatch(c)
+	s.drc.finish(e, reply)
+	return reply, ""
+}
+
+func (s *Server) dispatch(c *call) []byte {
 	switch c.prog {
 	case progNFS:
 		if c.vers != versNFS {

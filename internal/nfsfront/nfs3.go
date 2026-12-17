@@ -57,6 +57,7 @@ const (
 
 	createUnchecked = 0
 	createGuarded   = 1
+	createExclusive = 2
 
 	fhLimit   = 64
 	nameLimit = 255
@@ -422,11 +423,14 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	name := c.args.opaque(nameDecodeLimit)
 	how := c.args.uint32()
 	var attrs sattr3
+	var verf [8]byte
 	switch how {
 	case createUnchecked, createGuarded:
 		attrs = readSattr(c.args)
+	case createExclusive:
+		copy(verf[:], c.args.fixed(8))
 	default:
-		c.args.fixed(8) // EXCLUSIVE verifier
+		return false
 	}
 	if c.args.err != nil {
 		return false
@@ -435,7 +439,13 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 		fail(e, c.proc, nfs3ErrBadHandle)
 		return true
 	}
-	attr, status := s.createFile(ctx, c.cred, dir, string(name), how, attrs)
+	var attr *fsapi.Attr
+	var status uint32
+	if how == createExclusive {
+		attr, status = s.createExclusive(ctx, c.cred, dir, string(name), verf)
+	} else {
+		attr, status = s.createFile(ctx, c.cred, dir, string(name), how, attrs)
+	}
 	e.uint32(status)
 	if status == nfs3OK {
 		e.bool(true)
@@ -447,9 +457,9 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	return true
 }
 
-// createFile runs one UNCHECKED or GUARDED CREATE and drops the open and
-// lookup references it acquired. EXCLUSIVE needs a stored verifier and a
-// following SETATTR (NFS2), so it answers NOTSUPP.
+// createFile runs one UNCHECKED or GUARDED CREATE, commits the parent
+// directory (durability.go) and drops the open and lookup references it
+// acquired. EXCLUSIVE is createExclusive.
 //
 // Known gap (for NFS2): when Release or Forget fails after a successful
 // Create, the reply is an error although the file exists. An UNCHECKED
@@ -476,9 +486,9 @@ func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.Obje
 	if err != nil {
 		return nil, statusOf(err)
 	}
-	_, err = s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
-	if _, ferr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Forget, Object: res.Attr.Object, Count: 1}); err == nil {
-		err = ferr
+	err = s.commitDir(ctx, cred, dir)
+	if derr := s.drop(ctx, cred, res.Handle, res.Generation, res.Attr.Object); err == nil {
+		err = derr
 	}
 	if err != nil {
 		return nil, statusOf(err)

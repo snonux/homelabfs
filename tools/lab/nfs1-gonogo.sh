@@ -15,6 +15,9 @@
 #      or setup failed before the go steps ran     RESULT INCOMPLETE
 #   2  go criterion passed, an extra step failed   RESULT GO-CRITERION PASS
 #      (for example the EBUSY umount of NFS1-F1, or a forced lazy unmount)
+#   3  go criterion passed, then cleanup failed    RESULT GO-CRITERION PASS
+#      (mount left behind, server killed, or        RESULT CLEANUP FAILED
+#      interrupted after the go steps)
 # The run directory is removed only on exit 0.
 #
 # The test mount is bounded and cannot hang: soft,timeo=30,retrans=2 and a
@@ -97,7 +100,13 @@ cleanup() {
 	fi
 	stop_server
 	local code=1
-	if [ "$GO_DONE" = 1 ] && [ "$FAILED" = 0 ]; then
+	# GO_DONE is checked first: once the go criterion has passed, a FAIL
+	# recorded later (in cleanup or by an interrupt) is not a no-go.
+	if [ "$GO_DONE" = 1 ] && [ "$FAILED" = 1 ]; then
+		say "RESULT GO-CRITERION PASS (mount, write, fsync, read-back, restart, read-back)"
+		say "RESULT CLEANUP FAILED: a step after the go criterion failed (see FAIL lines above; exit 3)"
+		code=3
+	elif [ "$GO_DONE" = 1 ]; then
 		say "RESULT GO-CRITERION PASS (mount, write, fsync, read-back, restart, read-back)"
 		code=0
 		if [ "$EXTRA_FAILED" = 1 ] || [ "$rc" != 0 ]; then
