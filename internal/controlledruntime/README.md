@@ -184,6 +184,17 @@ verified host/key copies during each probe. Each process has a ten-second bound,
 256KiB output bound, and no shell interpolation of configured guest bytes.
 No observation command has been run against a lab guest by this implementation.
 
+With `RuntimeConfig.ObserverChannel` set (off by default, task r45), the
+phase probes go through one persistent authenticated observer channel per
+guest instead of a new SSH command per probe: the same pinned ssh, options,
+known-hosts and identity open one session running `probe/channel.py`, which
+executes the embedded installed probe afresh for every request; each request
+carries a fresh 32-byte nonce and a sequence number that the reply must
+echo. A mismatched, replayed or unsolicited reply, an identity change (a
+reboot included) or a changed pin latches the channel refused and fences;
+a dead or silent session fails with the one-shot probe's classes. Design,
+cost analysis and threat model: `docs/lab/R45-observer-channel.md`.
+
 A failed probe run (task by4, zq3-r31 R31-1) returns a
 `guestbridge.GuestProbeError`. Its text carries the exit status and the last
 non-blank stderr line (only the last 4KiB of stderr is kept; the excerpt is at

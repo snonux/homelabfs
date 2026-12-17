@@ -188,6 +188,9 @@ func admitOperatorEnrollment(ctx context.Context, c RuntimeConfig, supervisor *S
 	if err != nil {
 		return r, err
 	}
+	if c.ObserverChannel {
+		r.admitted.channel = newObserverChannel(handoff.Observer)
+	}
 	r.attestor, err = newKernelAttestor(r.admitted, handoff.Authorization, handoff.Provision, c.Operator, c.Budget.Guest)
 	return r, err
 }

@@ -41,6 +41,11 @@ type RuntimeConfig struct {
 	Capabilities, CapabilityIdentities, CredentialRevisions int
 	Budget                                                  RuntimeBudget
 	BootstrapSeconds                                        int
+	// ObserverChannel carries the guest phase probes over one persistent
+	// authenticated observer channel per guest instead of a new SSH command per
+	// probe (task r45, docs/lab/R45-observer-channel.md). Off by default and
+	// omitted while false, so a configuration without it keeps its bytes.
+	ObserverChannel bool `json:",omitempty"`
 }
 
 // RuntimeEnrollment is external consent plus exact guest provisioning policy.

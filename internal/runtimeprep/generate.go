@@ -143,7 +143,7 @@ func (g *generator) runtimeConfig() controlledruntime.RuntimeConfig {
 		GuestKeys: map[string]ed25519.PublicKey{}, Views: s.Views, Service: s.Service,
 		Providers: s.Providers, Capabilities: s.Capabilities,
 		CapabilityIdentities: s.CapabilityIdentities, CredentialRevisions: s.CredentialRevisions,
-		Budget: s.Budget, BootstrapSeconds: s.BootstrapSeconds,
+		Budget: s.Budget, BootstrapSeconds: s.BootstrapSeconds, ObserverChannel: s.ObserverChannel,
 	}
 	for i, session := range g.ids.sessions {
 		c.Scopes = append(c.Scopes, g.scope(i))

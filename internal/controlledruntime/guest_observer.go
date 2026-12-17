@@ -104,6 +104,11 @@ type Admission struct {
 	// for the lifecycle OBSERVE evidence (diagnostics only, task c45).
 	probes    uint64
 	probeTime time.Duration
+	// channel, when set (RuntimeConfig.ObserverChannel, task r45), carries
+	// every phase probe over one persistent authenticated observer channel
+	// instead of a new SSH command per probe; nil runs the one-shot probe.
+	// Fencing closes it for good.
+	channel *observerChannel
 	// probe is a private test seam for the guest observation; nil (every
 	// runtime constructor) runs the pinned observer's phase probe.
 	probe func(context.Context) (installedObservation, error)
@@ -282,6 +287,9 @@ func (a *Admission) runPhaseProbe(ctx context.Context) (installedObservation, er
 	if a.probe != nil {
 		return a.probe(ctx)
 	}
+	if a.channel != nil {
+		return a.channel.observe(ctx)
+	}
 	return a.observer.observePhase(ctx)
 }
 
@@ -301,22 +309,32 @@ func (a *Admission) commit(observed installedObservation, err error, started tim
 	oldIdentity, newIdentity := a.installed, observed
 	oldIdentity.Admission.Observations, newIdentity.Admission.Observations = nil, nil
 	if err != nil || !sameJSON(newIdentity, oldIdentity) {
-		a.fenced = true
+		a.fence()
 		if err != nil {
 			return err
 		}
 		return fsapi.Stale
 	}
 	if err = a.advance(observed); err != nil {
-		a.fenced = true
+		a.fence()
 		return err
 	}
 	if err = a.native(); err != nil {
-		a.fenced = true
+		a.fence()
 		return err
 	}
 	a.installed, a.refreshed, a.observedAt = observed, a.clock(), started
 	return nil
+}
+
+// fence fences the admission permanently and ends its observer channel, if
+// any; mu is held. commit runs after the probe returned (both under
+// refreshMu), so the channel is idle here.
+func (a *Admission) fence() {
+	a.fenced = true
+	if a.channel != nil {
+		a.channel.close()
+	}
 }
 
 // measuredACK reports whether the installed observation, from a probe that
@@ -449,8 +467,7 @@ func (o GuestObserver) stagePinnedInputs() (string, error) {
 // 4 to 6 s pause as SSH and spent the retry's budget); a probe that pauses
 // longer ends at the bound as TIMEOUT, before the keepalive's 15 s.
 func (o GuestObserver) execProbe(ctx context.Context, ssh *os.File, stage, phaseArgument string) ([]byte, error) {
-	args := []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=5", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
-	args = append(args, "--", "root@"+o.Host, "python3 -I -c '"+strings.ReplaceAll(installedProbe, "'", "'\\''")+"'"+phaseArgument)
+	args := append(sshProbeOptions(stage), "--", "root@"+o.Host, "python3 -I -c '"+strings.ReplaceAll(installedProbe, "'", "'\\''")+"'"+phaseArgument)
 	bounded, cancel := context.WithTimeout(ctx, phaseProbeTimeout)
 	defer cancel()
 	command := exec.CommandContext(bounded, "/dev/fd/3", args...)
@@ -464,6 +481,14 @@ func (o GuestObserver) execProbe(ctx context.Context, ssh *os.File, stage, phase
 		return nil, probeFailure(err, bounded.Err() != nil, stderr.Bytes())
 	}
 	return output.Bytes(), nil
+}
+
+// sshProbeOptions are the pinned ssh options of every observer session, the
+// one-shot probe's and the persistent channel's: no configuration file, batch
+// mode, strict host-key checking against the staged pinned known-hosts copy
+// only, the staged identity only, and no forwarding.
+func sshProbeOptions(stage string) []string {
+	return []string{"-F", "/dev/null", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + filepath.Join(stage, "known_hosts"), "-oIdentitiesOnly=yes", "-oIdentityFile=" + filepath.Join(stage, "identity"), "-oConnectTimeout=5", "-oServerAliveInterval=5", "-oServerAliveCountMax=2", "-oClearAllForwardings=yes"}
 }
 
 type boundedProbeOutput struct{ bytes.Buffer }

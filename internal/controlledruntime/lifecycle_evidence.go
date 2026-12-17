@@ -5,6 +5,7 @@ package controlledruntime
 import (
 	"context"
 	"sort"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/controlledvalidation"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -87,6 +88,15 @@ type admissionEvidence struct {
 	// omitted while zero; they are additive diagnostics.
 	Probes      uint64 `json:"probes,omitempty"`
 	ProbeMicros int64  `json:"probe_us,omitempty"`
+	// With the persistent observer channel (task r45): the sessions it opened,
+	// their total opening time (ssh start, key exchange, authentication,
+	// remote program start) and the guest-measured probe work of all its
+	// replies, so probe_us splits into opening, guest work and the rest
+	// (request transport). All omitted while zero: without the channel the
+	// evidence keeps its bytes.
+	ChannelOpens      uint64 `json:"channel_opens,omitempty"`
+	ChannelOpenMicros int64  `json:"channel_open_us,omitempty"`
+	ChannelWorkMicros int64  `json:"channel_work_us,omitempty"`
 }
 
 type domainObservationProof struct {
@@ -238,6 +248,9 @@ func captureAdmission(ctx context.Context, a *Admission) admissionEvidence {
 	defer a.mu.Unlock()
 	installed := a.installed
 	e := admissionEvidence{RefreshError: evidenceError(refreshErr), Fenced: a.fenced, BootID: installed.BootID, ProviderNonce: installed.Admission.ProviderNonce, KernelBuildID: installed.KernelBuildID, ProbeRetries: a.probeRetries, LastProbeRetry: a.lastProbeRetry, Probes: a.probes, ProbeMicros: a.probeTime.Microseconds()}
+	if c := a.channel; c != nil {
+		e.ChannelOpens, e.ChannelOpenMicros, e.ChannelWorkMicros = c.opens.Load(), time.Duration(c.openTime.Load()).Microseconds(), time.Duration(c.workTime.Load()).Microseconds()
+	}
 	if raw, err := canonicalJSON(installed.Admission); err == nil {
 		e.Physical = hashBytes(raw)
 	}

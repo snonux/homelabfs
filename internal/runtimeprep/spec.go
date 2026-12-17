@@ -67,6 +67,10 @@ type Spec struct {
 	Capabilities, CapabilityIdentities, CredentialRevisions int
 	Budget                                                  controlledruntime.RuntimeBudget
 	BootstrapSeconds                                        int
+	// ObserverChannel enables the runtime's persistent observer channel
+	// (controlledruntime.RuntimeConfig.ObserverChannel, task r45). Off by
+	// default and omitted while false.
+	ObserverChannel bool `json:",omitempty"`
 }
 
 // VolumeLayout names the daemoncli volume configuration file and its three
