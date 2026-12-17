@@ -25,7 +25,8 @@ type rig struct {
 	auth   *Authority // nil: the server's own fixed authority
 	// recordTimeout, if set, is Config.RecordTimeout (the reply write deadline).
 	recordTimeout time.Duration
-	idleTimeout   time.Duration // if set, Config.IdleTimeout
+	idleTimeout   time.Duration            // if set, Config.IdleTimeout
+	hook          func(hookPoint, *served) // if set, Server.hook
 	srv           *Server
 	addr          string
 	done          chan error
@@ -61,6 +62,7 @@ func (r *rig) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	s.hook = r.hook
 	r.srv, r.addr, r.done = s, l.Addr().String(), make(chan error, 1)
 	go func() { r.done <- s.Serve(l) }()
 }

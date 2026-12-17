@@ -80,6 +80,27 @@ type Server struct {
 	trace    *tracer
 	stop     chan struct{} // closed by Close
 	nextConn uint64
+	// hook, set only by tests before Serve, runs at each hookPoint.
+	hook func(hookPoint, *served)
+}
+
+// hookPoint is a place in the owner's loop just before it sets a deadline.
+// A signal that lands there is overwritten by the owner's deadline, so
+// only the end-reason check that follows the deadline catches it (NFS4
+// review round 4, M4 and M13; pinned in hook_test.go).
+type hookPoint int
+
+const (
+	beforeIdleDeadline hookPoint = iota
+	beforeRecordDeadline
+	beforeWriteDeadline
+)
+
+// at runs the test hook, if any, at p.
+func (s *Server) at(p hookPoint, c *served) {
+	if s.hook != nil {
+		s.hook(p, c)
+	}
 }
 
 // New validates c. It starts nothing; Serve starts the work.
@@ -246,6 +267,7 @@ func (s *Server) serveConn(c *served) {
 // error ends the connection. Every deadline is set before the end reason is
 // read, so a signal is never lost (served.signal).
 func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct connTrace) error {
+	s.at(beforeIdleDeadline, c)
 	_ = c.conn.SetReadDeadline(time.Now().Add(s.c.IdleTimeout))
 	if ending, _ := c.ending(); ending {
 		return errEnding
@@ -253,6 +275,7 @@ func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct con
 	if _, err := r.Peek(1); err != nil {
 		return err
 	}
+	s.at(beforeRecordDeadline, c)
 	_ = c.conn.SetReadDeadline(time.Now().Add(s.c.RecordTimeout))
 	if ending, _ := c.ending(); ending {
 		return errEnding
@@ -283,6 +306,7 @@ func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 	if reply == nil {
 		return nil
 	}
+	s.at(beforeWriteDeadline, c)
 	_ = c.conn.SetWriteDeadline(time.Now().Add(s.c.RecordTimeout))
 	if _, reset := c.ending(); reset {
 		return errDropped
