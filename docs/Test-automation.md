@@ -5,7 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
 > recall workload model, one `-race` run per change, no lost tests at merge,
-> off-lab rehearsal, guest harness sweep, documentation checks.
+> off-lab rehearsal, local NFS runs, guest harness sweep, documentation
+> checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -316,6 +317,44 @@ a host directory, so neither saw it
 ([D45-1-enospc.md](lab/D45-1-enospc.md)). The reference rehearsal is
 `internal/fsservice/d45_logical_budget_test.go` (`go test
 ./internal/fsservice/ -run TestD45`).
+
+## Local NFS runs (task 665)
+
+**Rule.** Every `tools/lab/nfs*.sh` script that mounts NFS on a workstation
+(today nfs1-gonogo, nfs2-namespace, nfs3-f1-diag, nfs4-authority,
+nfs11-budget; any new one too) sources `tools/lab/nfs-guard.sh` and:
+
+1. **Mounts in a private mount namespace.** After its preflight the script
+   re-runs itself under `unshare --mount --propagation private` (as a normal
+   user through `sudo -n`, then back to the caller's uid and groups with
+   `setpriv`). The test mount exists only there: no file manager, indexer or
+   shell sees it, and it goes away with the run.
+2. **Puts the mount point under `/var/tmp` or `/run`.** The run directory
+   comes from `HFS_NFS_RUN_BASE` (default `/var/tmp`); a base that resolves
+   anywhere else, such as `/home` or a `TMPDIR` under it, is refused.
+   `TMPDIR` is no longer used for the run directory.
+3. **Runs a no-progress watchdog.** Progress is a line the script prints or
+   a server reply (bytes received on the run's mounts in
+   `/proc/self/mountstats`). After `HFS_NFS_WATCHDOG` seconds without
+   progress (default 120; nfs11-budget 300) it stops the run's own server,
+   checked by PID and command line: SIGTERM with SIGCONT, after
+   `HFS_NFS_WATCHDOG_GRACE` seconds (default 10) SIGQUIT, whose goroutine
+   dump lands in the run's `server*.err`, and SIGKILL only if that fails.
+   The soft mount then answers errors, the blocked step fails, and cleanup
+   unmounts normally. Each signal is printed as a `WATCHDOG` line and kept
+   in the run's `watchdog.log`. A knfsd comparison has no hfs server; there
+   the watchdog only reports.
+
+The normal unmount is still the first try; a forced lazy unmount stays a
+failed step. Why: on 2026-12-17 a hung soft loopback mount under
+`/home/paul/tmp` held the orchestrator and the file manager in state D for
+47 minutes (task 065).
+
+Tests: `tools/lab/test_nfs_guard.py` (run base, namespace, watchdog against
+a SIGSTOPped `hfs-nfs1-dev` and a stub that ignores SIGTERM) and
+`tools/lab/test_nfs_scripts.py` (`GuardWiring` for every `nfs*.sh`;
+`HungServer` runs each script as root against a server that stops answering
+and a mount that blocks until the server is gone).
 
 ## Guest harness sweep
 
