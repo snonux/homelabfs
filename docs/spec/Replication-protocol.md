@@ -1833,10 +1833,16 @@ only; no commit record is written. A restart is never a first start and stays
 RECOVERING until a restart driver exists (unchanged from zz4). A COMMITTED
 vote lost with a closed session is re-sent by a repeated commit on A.
 
-**Default path.** Every step still needs readiness gating; without it a
-vote that arrives on an R11 session is refused (`errReadinessOff`) and
-closes the session, as kind 11 did before z45 (it did not decode then).
-Nothing else changes: no state, file or goroutine is added, and
+**Default path.** Every step still needs readiness gating, and only
+readiness gating (`AttachReadiness`) lets the Authorizer pass votes
+(`AdmitFormationVotes`, review item 8). Without it the Authorizer denies
+every vote in both directions: a node never sends one, and one that arrives
+on an R11 session is denied and the session closes. Replication refuses a
+vote handed to it directly (`errReadinessOff`) as a second guard. The end
+state matches main, where kind 11 did not decode (refused, session closed),
+but the path does not: the frame now decodes and passes the codec and is
+denied by the Authorizer, so the refusal is recorded with another error
+text (review item 6). Nothing else changes: no state, file or goroutine is added, and
 `TestW1DefaultPathUnchanged`, `TestDefaultAdminOperationSetUnchanged` and
 the other default tests pass unchanged. The zq3 path (replication off) never
 reaches the code.
@@ -1851,9 +1857,26 @@ that imports them (70 packages), on `fcccfd3` (main merged at 4f33e5d2),
 z45: the test captures the store while the service may still use it, and
 `Capture` requires the caller to exclude all store use. It passed 10 of 10
 alone under `-race`, and the whole package passed under `-race` (114.8 s) on
-`adb4a42`, which adds only Markdown (merging main at f34042bf, files no
-`.go` file names). It is a pre-existing, load-dependent flake, recorded and
+`adb4a42`, which adds only Markdown (it merges main at f34042bf, whose
+changed files no Go file names). It is a pre-existing, load-dependent flake, recorded and
 not fixed here.
+
+**Review round (non-blocking items, both reviews PASS).** A reports SERVING
+before it sends COMMITTED; a failed send now returns `ErrCommittedNotSent`,
+not a refusal, and a repeated commit on A re-sends
+(`TestFormationAuthenticatedCommittedNotSent`). Votes are read only under the
+installed authority hash, pinned by
+`TestFormationAuthenticatedVotesOnlyUnderInstalledHash` (the reviewers'
+surviving mutant M8). The Authorizer admits votes only after
+`AdmitFormationVotes` (`TestFormationVoteDeniedByDefault`), and its comment
+now says that PREPARED is admitted from any admitted launch other than A
+(membership is the formation code's check).
+`TestFormationVoteControlClass` (`internal/transport`) pins the Control
+class in the transport codec (the reviewers' surviving M5 there).
+`TestFormationVoteControlKind` is split into the layout test and
+`TestFormationVoteControlKindRefusals`.
+`TestFormationAuthenticatedVoteNeedsReadiness` now expects the Authorizer's
+refusal on send and on arrival.
 
 Tests (red first: the two forged probes failed with "forged commit not
 refused: <nil>"):

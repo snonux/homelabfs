@@ -15,8 +15,11 @@ import (
 // forgets it. The vote's origin is never read from its body.
 
 // formationVote keeps one inbound FORMATION_VOTE on session id. Formation
-// needs readiness gating; without it the vote is refused (the session
-// closes, as it did for an unknown control kind before z45). The header must
+// needs readiness gating; without it the Authorizer already denies every
+// vote (AdmitFormationVotes is called only by AttachReadiness), and this is
+// the second guard: the vote is refused and the carrier closes the session.
+// Before z45, kind 11 failed to decode; the end state (refused, session
+// closed) is the same, the path and the recorded error are not. The header must
 // be exactly the session's header reversed: the peer's launch as sender,
 // this launch as receiver, this session and the installed authority. The
 // carrier's Authorizer check binds the same header to the transport frame;

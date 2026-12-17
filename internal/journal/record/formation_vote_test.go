@@ -7,22 +7,28 @@ import (
 	"testing"
 )
 
-// z45: FORMATION_VOTE is control kind 11. Its body after the ControlHeader
-// is Formation:uuid || Manifest:Hash || Phase:u8, in declaration order, and
-// only phases 1 (PREPARED) and 2 (COMMITTED) with a formation UUID and a
-// nonzero manifest hash encode or decode.
-func TestFormationVoteControlKind(t *testing.T) {
+// voteFixture is one valid PREPARED vote and its encoding under f.oa.
+func voteFixture(t *testing.T) (controlFixture, FormationVote, []byte) {
+	t.Helper()
 	f := newControlFixture(t)
 	var manifest Hash
 	for i := range manifest {
 		manifest[i] = 0x5a
 	}
 	vote := FormationVote{Formation: fixtureUUID(0xe0), Manifest: manifest, Phase: FormationPrepared}
-	c := NormalControl{f.oa, vote}
-	b, err := EncodeControl(c)
+	b, err := EncodeControl(NormalControl{f.oa, vote})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f, vote, b
+}
+
+// z45: FORMATION_VOTE is control kind 11. Its body after the ControlHeader
+// is Formation:uuid || Manifest:Hash || Phase:u8, in declaration order; it
+// round-trips, and both phases encode.
+func TestFormationVoteControlKind(t *testing.T) {
+	f, vote, b := voteFixture(t)
+	manifest := vote.Manifest
 	h := f.oa
 	var want []byte
 	want = append(want, h.Authority[:]...)
@@ -58,6 +64,13 @@ func TestFormationVoteControlKind(t *testing.T) {
 	if _, err := EncodeControl(NormalControl{f.ao, commit}); err != nil {
 		t.Fatalf("COMMITTED: %v", err)
 	}
+}
+
+// z45: only phases 1 (PREPARED) and 2 (COMMITTED) with a formation UUID and
+// a nonzero manifest hash encode or decode.
+func TestFormationVoteControlKindRefusals(t *testing.T) {
+	f, vote, b := voteFixture(t)
+	manifest := vote.Manifest
 	for name, bad := range map[string]FormationVote{
 		"phase 0":           {Formation: vote.Formation, Manifest: manifest},
 		"phase 3":           {Formation: vote.Formation, Manifest: manifest, Phase: 3},

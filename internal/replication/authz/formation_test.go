@@ -25,7 +25,7 @@ func voteHeader(t *testing.T, sender, receiver record.Launch, session record.UUI
 // z45: a formation vote needs no READY, but PREPARED goes only to the
 // installed sequencer and COMMITTED only from it, on the negotiated session
 // of the sending launch, under the installed authority, in the Control
-// class.
+// class, and only on a lifetime that admits formation votes.
 func TestFormationVoteRules(t *testing.T) {
 	session := id(0xda)
 	atA := installedFor(t, nodeA)
@@ -34,6 +34,9 @@ func TestFormationVoteRules(t *testing.T) {
 	negotiate(t, atC, nodeA, session)
 	atB := installedFor(t, nodeB)
 	negotiate(t, atB, nodeC, session)
+	for _, a := range []*Authorizer{atA, atB, atC} {
+		a.AdmitFormationVotes()
+	}
 	h := voteHeader(t, nodeC, nodeA, session)
 	if err := atA.Check(ident(nodeC), vote(t, record.FormationPrepared, nodeC, nodeA, session, h), transport.Incoming); err != nil {
 		t.Fatalf("PREPARED to A before READY: %v", err)
@@ -69,5 +72,32 @@ func TestFormationVoteRules(t *testing.T) {
 		if err := c.at.Check(ident(c.peer), c.f, transport.Incoming); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
+	}
+}
+
+// z45 review item 8: without AdmitFormationVotes (formation not configured,
+// the default) every vote is denied, incoming and outgoing, even one that
+// is valid in every other respect.
+func TestFormationVoteDeniedByDefault(t *testing.T) {
+	session := id(0xdc)
+	atA := installedFor(t, nodeA)
+	negotiate(t, atA, nodeC, session)
+	atC := installedFor(t, nodeC)
+	negotiate(t, atC, nodeA, session)
+	prepared := vote(t, record.FormationPrepared, nodeC, nodeA, session, voteHeader(t, nodeC, nodeA, session))
+	committed := vote(t, record.FormationCommitted, nodeA, nodeC, session, voteHeader(t, nodeA, nodeC, session))
+	for name, err := range map[string]error{
+		"PREPARED in at A":   atA.Check(ident(nodeC), prepared, transport.Incoming),
+		"PREPARED out at C":  atC.Check(ident(nodeA), prepared, transport.Outgoing),
+		"COMMITTED in at C":  atC.Check(ident(nodeA), committed, transport.Incoming),
+		"COMMITTED out at A": atA.Check(ident(nodeC), committed, transport.Outgoing),
+	} {
+		if err == nil {
+			t.Fatalf("%s admitted without formation configured", name)
+		}
+	}
+	atA.AdmitFormationVotes()
+	if err := atA.Check(ident(nodeC), prepared, transport.Incoming); err != nil {
+		t.Fatalf("PREPARED in at A once admitted: %v", err)
 	}
 }

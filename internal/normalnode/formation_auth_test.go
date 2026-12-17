@@ -268,9 +268,13 @@ func TestFormationAuthenticatedCommitOnlyFromSequencer(t *testing.T) {
 	g.wantRefused(fB, c, "with a COMMITTED vote from C")
 }
 
-// Without readiness gating a FORMATION_VOTE that arrives over the wire is
-// refused and closes its session, as an unknown control kind did before z45;
-// nothing is kept.
+// Without readiness gating (formation not configured, the default) a
+// FORMATION_VOTE is refused everywhere: the Authorizer denies sending one,
+// one arriving over the wire from a peer that does admit votes is denied
+// by A's Authorizer and closes the session, and Replication refuses one
+// handed to it directly. Nothing is kept. (Before z45, kind 11 did not
+// decode; the end state, a refused vote and a closed session, is the same,
+// the path is not.)
 func TestFormationAuthenticatedVoteNeedsReadiness(t *testing.T) {
 	g := newFormationGroup(t, false)
 	v := record.FormationVote{Formation: id(109), Manifest: sha256.Sum256([]byte("m")), Phase: record.FormationPrepared}
@@ -278,8 +282,67 @@ func TestFormationAuthenticatedVoteNeedsReadiness(t *testing.T) {
 	if err := g.nodes[fA].repl.formationVote(session, record.NormalControl{Header: reversed(header), Payload: v}); !errors.Is(err, errReadinessOff) {
 		t.Fatalf("vote without gating: %v", err)
 	}
+	if err := g.nodes[fC].carrier.controlTo(context.Background(), g.launch(fA), v); err == nil {
+		t.Fatal("C sent a vote without formation configured")
+	}
+	g.nodes[fC].repl.auth.AdmitFormationVotes() // a peer that does admit votes
 	if err := g.nodes[fC].carrier.controlTo(context.Background(), g.launch(fA), v); err != nil {
 		t.Fatal(err)
 	}
 	g.await("A closes C's session", func() bool { _, ok := g.nodes[fA].repl.SessionWith(formationIDs[fC]); return !ok })
+	if votes := g.nodes[fA].repl.formationVotes(g.hash); len(votes) != 0 {
+		t.Fatalf("A kept votes: %v", votes)
+	}
+}
+
+// z45 review item 2: A reports SERVING before it sends COMMITTED. When a
+// send fails (here A's carrier has no session links), the commit returns
+// ErrCommittedNotSent, not a refusal: A serves and B does not yet. A
+// repeated commit on A re-checks and re-sends, and then B can commit.
+func TestFormationAuthenticatedCommittedNotSent(t *testing.T) {
+	g := newFormationGroup(t, true)
+	c := g.prepared(110)
+	g.announce(c.Manifest, fB, fC)
+	carrier := g.nodes[fA].carrier
+	unlinked, err := NewSessionCarrier(CarrierConfig{Replication: g.nodes[fA].repl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unlinked.Close() })
+	g.nodes[fA].carrier = unlinked
+	err = g.nodes[fA].FormationCommit(context.Background(), c)
+	if !errors.Is(err, ErrCommittedNotSent) || errors.Is(err, ErrNotFormable) {
+		t.Fatalf("commit with unsent COMMITTED votes: %v", err)
+	}
+	g.wantServing(fA, "after its commit, though COMMITTED was not sent")
+	g.wantRefused(fB, c, "without A's COMMITTED vote")
+	g.nodes[fA].carrier = carrier
+	if err := g.nodes[fA].FormationCommit(context.Background(), c); err != nil {
+		t.Fatalf("repeated commit on A: %v", err)
+	}
+	g.awaitVote(fB, g.authority.Sequencer, c.Manifest, record.FormationCommitted)
+	if err := g.nodes[fB].FormationCommit(context.Background(), c); err != nil {
+		t.Fatalf("B's commit after A re-sent: %v", err)
+	}
+	g.wantServing(fB, "after A re-sent COMMITTED")
+}
+
+// z45 review item 1 (mutant M8): votes are read only under the installed
+// authority's hash; under any other hash none are returned, so a commit
+// checked against another authority finds no vote.
+func TestFormationAuthenticatedVotesOnlyUnderInstalledHash(t *testing.T) {
+	g := newFormationGroup(t, true)
+	c := g.prepared(111)
+	g.announce(c.Manifest, fB, fC)
+	if votes := g.nodes[fA].repl.formationVotes(g.hash); len(votes) != 2 {
+		t.Fatalf("votes under the installed hash: %v", votes)
+	}
+	other := g.hash
+	other[0] ^= 1
+	if votes := g.nodes[fA].repl.formationVotes(other); len(votes) != 0 {
+		t.Fatalf("votes under another hash: %v", votes)
+	}
+	if err := g.nodes[fA].authenticated(g.authority, other, c.Manifest); !errors.Is(err, ErrNotFormable) {
+		t.Fatalf("votes checked under another hash: %v", err)
+	}
 }

@@ -67,6 +67,13 @@ import (
 // authority, the node's launch or its records.
 var ErrNotFormable = errors.New("normalnode: first-start formation refused")
 
+// ErrCommittedNotSent reports that A's commit succeeded, so A reports
+// SERVING, but a COMMITTED vote did not reach every other member (z45
+// review item 2). It is not a refusal: A's status stands, and the members
+// without the vote stay unready until a repeated commit on A, which
+// re-checks and re-sends, delivers it.
+var ErrCommittedNotSent = errors.New("normalnode: formation committed, COMMITTED vote not sent")
+
 // formationScheme marks every record z45 writes. Every reader checks it: a
 // record of any other scheme, zz4's "unauthenticated-v1" included, refuses.
 const formationScheme = "authenticated-v1"
@@ -229,7 +236,10 @@ func (n *Node) FormationAnnounce(ctx context.Context) error {
 // (A: a PREPARED vote of this manifest from every other member's launch;
 // another member: A's COMMITTED vote). Only then does it report SERVING for
 // the installed closure; A then sends each other member its COMMITTED vote.
-// A refusal reports nothing. It records nothing; a repeated commit re-checks.
+// A refusal (ErrNotFormable and the like) reports nothing. On A, SERVING is
+// reported before the COMMITTED votes are sent: a failed send returns
+// ErrCommittedNotSent while A already serves, and a repeated commit re-checks
+// and re-sends. It records nothing.
 func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
@@ -262,7 +272,10 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 			errs = append(errs, n.sendVote(ctx, member, c.Manifest, record.FormationCommitted))
 		}
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("%w: %w", ErrCommittedNotSent, err)
+	}
+	return nil
 }
 
 // authenticated checks the votes this lifetime holds on its bound sessions

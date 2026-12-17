@@ -13,6 +13,7 @@ import (
 type view struct {
 	auth             *installed
 	session          binding
+	formation        bool // FormationVote admitted (AdmitFormationVotes)
 	sender, receiver record.Launch
 	// senderRoles and receiverRoles are the declared roles (zero before READY).
 	senderRoles, receiverRoles Role
@@ -80,7 +81,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -131,12 +132,18 @@ func (v view) control(f transport.Frame) error {
 	return fmt.Errorf("unknown control body")
 }
 
-// formationVote (W1, z45): PREPARED goes only from a member to the installed
-// sequencer and COMMITTED only from it. The header check above binds the
-// sender to the authenticated session and launch. No READY is needed: a vote
-// is no stream message and grants nothing by itself; the formation code
-// decides what a set of votes proves.
+// formationVote (W1, z45): votes pass only on a lifetime with formation
+// configured (AdmitFormationVotes). PREPARED goes only to the installed
+// sequencer, from any admitted launch other than it (the header check above
+// binds the sender to the authenticated session and launch; whether the
+// sender is a member of the manifest is the formation code's check), and
+// COMMITTED only from the installed sequencer. No READY is needed: a vote is
+// no stream message and grants nothing by itself; the formation code decides
+// what a set of votes proves.
 func (v view) formationVote(p record.FormationVote) error {
+	if !v.formation {
+		return fmt.Errorf("formation votes not admitted on this lifetime")
+	}
 	seq := v.auth.authority.Sequencer
 	if p.Phase == record.FormationPrepared && v.receiver == seq || p.Phase == record.FormationCommitted && v.sender == seq {
 		return nil
