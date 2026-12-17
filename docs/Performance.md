@@ -4,7 +4,7 @@
 > fairness, measurement and the admission component. **When:** Before
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
-> numbers, f55 journal history, S2 lazy plan); Work scheduling and connections; Shared Go
+> numbers, f55 journal history, S2 lazy plan, S4a); Work scheduling and connections; Shared Go
 > core; Disk and fairness; Measurement and tests; Implemented admission
 > component; Initial transport measurements; Canary acceptance profiles. This
 > summary is not normative; the text below decides.
@@ -24,13 +24,15 @@ acceptable, as is bounded background work such as checkpoints, if it does not
 hold up writes. ZFS itself may slow down on a nearly full pool; that is outside
 this rule.
 
-**Not met today** (journal history fixed by `f55`, see below). Task `455` measured, directly on the service, 9.7 ms per 4 KiB
+**Met for the counted write work since storage step S4a A2** (below): all
+four dimensions are flat; the in-memory catalog copy per apply (S4a A3) and
+the rmdir, rename and reclaim scans (S4b) remain. History: task `455` measured, directly on the service, 9.7 ms per 4 KiB
 write in a 64 KiB file and 76 ms in a 4 MiB file, and an average of 7.6 ms over
 10 writes against 35.9 ms over 160. Task `i55` measured all four dimensions
 (below; all four grow) and keeps regression tests; `f55` fixes history, `g55`
 fixed file size (storage step S3, below), S2 (`7z4`, below) took the
 whole-catalog work out of planning, S2 and S3 together bound total data, and
-files needs a new task. Durability
+S4a A2 (`m55`) bound files. Durability
 and recovery checks may not be weakened for this. The NFS guest gate waits for it.
 
 ### Measured per dimension (task i55, 2026-12-17)
@@ -265,6 +267,46 @@ lost its known-failure mark and runs; what still grows there is the number of
 files the data sits in (32 MiB is in more files than 4 MiB), which is the
 files dimension. Files (c) still grows with the export after each commit
 (S4).
+
+**Storage step S4a, commit A2 (task m55, 2026-12-17).** Applying an effect
+no longer exports the store and publishes a catalog image (only a frozen 9p
+controlled suspend does, once per cut). `HFS_I55_MEASURE=1`, per 4 KiB
+write plus commit, before (A1, `8f92647`) and after A2, same container, one
+run each:
+
+| Point | | Hashed (payload) | Encoded | Visited | Written | Syncs | Opens | Time |
+|---|---|---|---|---|---|---|---|---|
+| history 10 / 160 / 1000 | before | 48 / 68 / 180 KiB (4 KiB) | 42 / 82 / 307 KiB | 6 | 14 / 34 / 147 KiB | 16 | 7 | 2.9 / 4.3 / 5.6 ms |
+| | after | 42.7 KiB (4 KiB) | 31.8 KiB | 3 | 8.9 KiB | **1** | 2 | 1.4 / 1.0 / 1.2 ms |
+| file 64 KiB / 1 MiB / 4 MiB | before | 55 / 47 / 47 KiB (4 KiB) | 56 / 40 / 40 KiB | 6 | 21 / 13 / 13 KiB | 16 | 7 | 3.2 / 2.7 / 2.8 ms |
+| | after | 42.7 KiB (4 KiB) | 31.8 KiB | 3 | 8.9 KiB | **1** | 2 | 1.2 / 1.1 / 1.4 ms |
+| files 1 / 100 / 1000 | before | 48 / 231 / 1888 KiB (4 KiB) | 43 / 402 / 3668 KiB | 8 / 206 / 2006 | 15 / 194 / 1827 KiB | 22 / 616 / 6016 | 9 / 207 / 2007 | 2.5 / 17 / 127 ms |
+| | after | 42.7 KiB (4 KiB) | 31.8 KiB | 3 | 8.9 KiB | **1** | 2 | 1.0 / 1.6 / 3.8 ms |
+| stored data 64 KiB / 4 MiB / 32 MiB | before | 49 / 49 / 70 KiB (4 KiB) | 43 / 44 / 77 KiB | 8 / 8 / 22 | 15 / 15 / 32 KiB | 22 / 22 / 64 | 9 / 9 / 23 | 2.2 / 3.9 / 3.7 ms |
+| | after | 42.7 KiB (4 KiB) | 31.8 KiB | 3 | 8.9 KiB | **1** | 2 | 1.3 / 1.1 / 1.9 ms |
+
+Every counter is now the same at every point of every dimension; the one
+fsync per unit is the journal's. `TestWriteWorkBoundedByFiles` lost its
+known-failure mark, so all four write bounds run without a mark, and the
+whole measurement takes 9.8 s instead of 150 s. What still grows is not
+counted here: the time at 1000 files (3.8 against 1.0 ms) is the in-memory
+copy and check of the whole catalog in every `Store.Apply` (removed by
+local apply, commit A3; `TestApplyLocalMatchesFull` measures it: one write
+Apply allocates 31 KiB beside 16 files and 1.2 MiB beside 2048). Rmdir,
+rename and reclaim still scan every name or pin (`TestApplyWorkBoundedByCatalog`,
+known failures until S4b).
+
+Reads (new, `TestReadWorkBoundedByStoredData`): one 4 MiB read (four 1 MiB
+READs) of a 4 MiB file costs 4.85 ms with 4 MiB stored and 5.05 ms with
+64 MiB stored, 4 visited, 16 index records, 4 MiB read, nothing hashed or
+written. The e55 review measured 160 ms and 450 ms per such read before S2
+(10.2 s and 28.8 s for 64).
+
+NFS11-F1 over NFS (`TestNFS11F1Evidence`, nfsbudget default 64 MiB): before
+A2, NOSPC at write 500 and the reopen failed with NO_SPACE; after A2 all
+2,000 one-byte FILE_SYNC writes are acknowledged (14.3 s), the progress
+roots hold 0 images, and the reopen succeeds in 7.0 s (replay of 8,010
+frames; the per-apply catalog copy is most of it, A3).
 
 ## Work scheduling and connections
 

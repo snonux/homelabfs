@@ -2,7 +2,8 @@
 
 > **What:** the result of NFS11 (task e55): the reviewed volume budget for
 > NFS-served volumes (`internal/nfsbudget`, default 64 MiB, at most 128 MiB),
-> its tests, and findings NFS11-F1 (no reopen after about 500 writes),
+> its tests, and findings NFS11-F1 (no reopen after about 500 writes; fixed
+> by storage step S4a),
 > NFS11-F2 (soft-mount timeout) and NFS11-F3 (REMOVE returns no budget).
 > **When:** before changing a volume budget or the journal, replay or progress
 > limits, before G5 or G9, or before running `tools/lab/nfs11-budget.sh`.
@@ -72,8 +73,9 @@ over-budget) and has not run again.
 
 ## Findings
 
-- **NFS11-F1: a serving lifetime ends after about 500 small mutations, and
-  the volume then cannot be reopened.** Every applied operation writes a
+- **NFS11-F1 (fixed by S4a A2, `m55`: 2,000 writes leave 0 images): a serving
+  lifetime ended after about 500 small mutations, and the volume then could
+  not be reopened.** Every applied operation writes a
   full progress image that grows with history, against
   `Apply.MaxProgressBytes` (256 MiB per workspace). Measured: 500 one-byte
   FILE_SYNC writes through NFS, write 500 answers NFS3ERR_NOSPC, with the 4
@@ -111,6 +113,18 @@ over-budget) and has not run again.
   The same run as a non-root user (uid 30033) gave the same counts.
   So the acknowledged data is all in an intact journal; only the replay
   cannot finish within the progress bound.
+
+  **Fixed by storage step S4a, commit A2 (task m55, 2026-12-17).** Applying
+  an effect no longer writes a progress image; only a frozen 9p controlled
+  suspend publishes one. `TestExhaustedVolumeReopens` runs without skip and
+  checks that the progress roots hold 0 images after the 2,000 writes.
+  `TestNFS11F1Evidence` now asserts the fix (cloud container, `vm`): 2,000
+  of 2,000 one-byte FILE_SYNC writes acknowledged in 14.3 s, 0 progress
+  images, the journal verified to its end (8,010 frames, 2,001 commits),
+  the reopen with the same settings succeeded in 7.0 s into one new
+  workspace and left `source/` unchanged. Whether the lab's soft mount
+  (NFS11-F2) now passes is for the orchestrator's rerun of
+  `tools/lab/nfs11-budget.sh`.
 
   **It is also a recovery defect, older than e55.** Acknowledged FILE_SYNC
   writes become unreadable after a restart: the journal bound is checked

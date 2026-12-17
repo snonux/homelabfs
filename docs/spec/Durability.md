@@ -287,8 +287,8 @@ exactly the frames already applied, or the service blocks.
 What still grows with history and has no trim: the verified history kept in
 memory (every frame's bytes, `apply.Result`), the restart time (complete
 verification and replay read the journal twice: once in replay and once to
-rebuild the tail), and, outside the journal, the catalog image that each
-commit exports and writes to progress (one receipt per applied slot; see
+rebuild the tail). Since S4a (`m55`) no commit writes a catalog image to
+progress any more; only a controlled suspend publishes one (see
 [Performance](../Performance.md)).
 
 ## Performance consequence and validation

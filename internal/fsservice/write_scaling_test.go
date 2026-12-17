@@ -111,7 +111,11 @@ type scaling struct {
 
 // newScaling starts a disposable OS-backed volume whose budgets are raised
 // far above the measured points, so only cost, never a limit, is observed.
-func newScaling(t *testing.T) *scaling {
+func newScaling(t *testing.T) *scaling { return newScalingWith(t, nil) }
+
+// newScalingWith is newScaling with a last change to the config before the
+// service starts.
+func newScalingWith(t *testing.T, configure func(*Config)) *scaling {
 	t.Helper()
 	f := setup(t, "os")
 	s := &scaling{fixture: f, io: &ioCounter{}}
@@ -122,10 +126,6 @@ func newScaling(t *testing.T) *scaling {
 	f.c.Limits.Lookups = 1 << 16
 	f.c.Apply.MaxFrames = 1 << 20
 	f.c.Apply.MaxBytes = 1 << 30
-	// Each commit publishes a whole catalog image against this cumulative
-	// budget (256 MiB by default), which a few hundred files exhaust
-	// (docs/Performance.md, i55). Raised here so cost, not the limit, shows.
-	f.c.Apply.MaxProgressBytes = 1 << 40
 	f.c.Storage.Limits = storage.Limits{Objects: 1 << 16, Entries: 1 << 16, Operations: 1 << 20, Pins: 1 << 16, FileBytes: 1 << 30}
 	wrap := func(r storage.Filesystem) storage.Filesystem { return countingFS{r, s.io} }
 	f.c.Source = wrap(f.c.Source)
@@ -133,6 +133,9 @@ func newScaling(t *testing.T) *scaling {
 	f.c.Workspace.Data = wrap(f.c.Workspace.Data)
 	f.c.Workspace.Journal = wrap(f.c.Workspace.Journal)
 	f.c.Workspace.Progress = wrap(f.c.Workspace.Progress)
+	if configure != nil {
+		configure(&f.c)
+	}
 	f.start()
 	return s
 }
@@ -240,11 +243,10 @@ func dataPoint(t *testing.T, total int64) work {
 // the fixing task removes its mark and the bound turns on.
 //
 // The history bound is on since f55 (verified journal tail), file size
-// since g55 (block checksums) and stored data since S2 and S3 together
-// (lazy plan, no payload hash in the export).
-var knownFailures = map[string]string{
-	"files": "new task needed: files",
-}
+// since g55 (block checksums), stored data since S2 and S3 together
+// (lazy plan, no payload hash in the export) and files since S4a A2 (no
+// catalog export and image per applied effect).
+var knownFailures = map[string]string{}
 
 // bounded checks that every counter at the large point is within factor of
 // the small point plus slack (constant per-unit work, e.g. the 4 KiB itself).
@@ -299,6 +301,46 @@ func TestWriteWorkBoundedByFiles(t *testing.T) {
 // TestWriteWorkBoundedByStoredData: (d) 64 KiB vs 16 MiB in other files.
 func TestWriteWorkBoundedByStoredData(t *testing.T) {
 	bounded(t, "data", dataPoint(t, 64<<10), dataPoint(t, 16<<20))
+}
+
+// readPoint measures one 4 MiB read of a 4 MiB file (four 1 MiB READ
+// commands, the most one command carries) when total bytes are stored in
+// all (the file plus others written in 4 MiB files). The e55
+// review measured 10.2 s for 64 such reads at 4 MiB stored and 28.8 s at
+// 63 MiB: a whole-catalog export and plan per READ (removed by S2).
+func readPoint(t *testing.T, total int64) work {
+	const size = 4 << 20
+	s := newScaling(t)
+	s.setTarget(size)
+	for i := int64(0); size+i*size < total; i++ {
+		h := s.file(fmt.Sprintf("data%03d", i), min(size, total-size-i*size))
+		s.ok(fsapi.Command{Operation: fsapi.Release, Handle: h})
+	}
+	read := func() {
+		for off := int64(0); off < size; off += 1 << 20 {
+			r := s.ok(fsapi.Command{Operation: fsapi.Read, Handle: s.target, Offset: off, Size: 1 << 20})
+			if len(r.Data) != 1<<20 {
+				t.Fatalf("read %d bytes at %d, want 1 MiB", len(r.Data), off)
+			}
+		}
+	}
+	read() // warm
+	before, io := workstats.Read(), *s.io.snapshot()
+	start := time.Now()
+	const n = 64
+	for range n {
+		read()
+	}
+	elapsed := time.Since(start)
+	d, now := workstats.Read().Sub(before), s.io.snapshot()
+	return work{d.HashedBytes / n, d.PayloadHashedBytes / n, d.EncodedBytes / n, d.RecordsRead / n, d.RecordBytesRead / n, d.Visited / n, d.IndexRecords / n,
+		(now.read - io.read) / n, (now.written - io.written) / n, (now.syncs - io.syncs) / n, (now.opens - io.opens) / n, elapsed / n}
+}
+
+// TestReadWorkBoundedByStoredData: 64 reads of 4 MiB at 4 vs 64 MiB
+// stored (storage step S4a, plan 1 and 7).
+func TestReadWorkBoundedByStoredData(t *testing.T) {
+	bounded(t, "reads", readPoint(t, 4<<20), readPoint(t, 64<<20))
 }
 
 // TestWriteScalingMeasure prints the full table for docs/Performance.md. It
