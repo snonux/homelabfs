@@ -302,9 +302,11 @@ option fails that condition or is not small:
   an admitted repost under a number the exporter no longer knows. The
   next cell then takes that number with different bytes and is refused,
   so it is pinned or failed back. That changes both recovery and the
-  replies. The snapshot also makes durable unrelated in-memory state that
-  waits for "the next snapshot" (for example a first attempt's
-  `final_sent` mark, `_final_mark`).
+  replies. The snapshot also makes durable in-memory state that waits
+  for the next snapshot. The previous poll's issue commit
+  (`_forward_issued`: `h->high`, `pending = -1`, `issued`,
+  `poll_count`, `polls->acknowledged`) is in memory only until then,
+  and for a waiting entry that next snapshot is the repost's.
 - **Protect the repost more cheaply** (no fsync, a delta record, a
   separate poll journal). Without fsync the protection is not durable,
   which is the failure above. A delta or journal changes the ledger
@@ -331,7 +333,12 @@ option fails that condition or is not small:
   chunks, and they are shared with guest FETCH retries of unready
   replies, so the worker's own retries are only part of that.
 - **Idle worker passes off the mutex.** These are not re-sends, do no
-  native I/O and are not timed. They are outside t45's scope.
+  native I/O and are not timed. They are outside t45's scope. Between
+  reposts, a pass on a waiting entry whose response was already read
+  (`responded`, before `next_poll` and the deadline) also does no native
+  I/O. It still re-parses `response_guest` under the mutex and counts as
+  a timed hold (`stepped`). Skipping it would return the same EAGAIN and
+  save only a JSON parse, so the conclusion stands.
 
 Taking any of these needs a spec change and review (item 3 stays
 recorded scope). Since the 9p path is transitional, t45 leaves the
