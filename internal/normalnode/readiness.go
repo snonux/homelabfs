@@ -141,6 +141,27 @@ func (r *Replication) servingReadyLocked() error {
 	return nil
 }
 
+// forgetStatusLocked forgets the gate's status of the installed closure and
+// of closure unless hash is the authority already installed (8z4 review
+// round 1, B1). A status describes a restart under one authority; after A's
+// or B's incarnation, or anything else in the authority, changes it is
+// stale, and Takeover.md (R17) closes every closure gate until the full
+// transition (er3/fr3) reports again. Keying statuses by authority hash
+// would need the hash in every Report; forgetting on change is the smaller
+// rule and fails closed for any change, the first install included (a
+// status reported before any authority was installed names none). A
+// report still in flight from a driver of the old authority can land after
+// the forget; the driver must stop before the install (W1).
+func (r *Replication) forgetStatusLocked(closure record.UUID, hash record.Hash) {
+	if r.gate == nil || (r.authority != nil && r.hash == hash) {
+		return
+	}
+	if r.authority != nil {
+		r.gate.Forget(r.authority.Closure)
+	}
+	r.gate.Forget(closure)
+}
+
 // OwnerOriginReady reports whether A may complete owner-origin work: serving
 // is admitted and a READY session with B exists. With the readiness gate,
 // A's Ready no longer needs B (remote O+A completions need no B), so this is

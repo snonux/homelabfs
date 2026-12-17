@@ -1498,6 +1498,28 @@ standing rule (fail closed, smallest scope, feature deferred).
   does not run a `Service` (G-07: the non-owner role is thin), so the gate
   sits in `normalnode` (`Replication.Ready`, `LocalGate`) instead. Default:
   no fsservice change.
+- **Per closure, not per volume.** The plan says "per volume"; readiness is
+  kept per closure, as R17 defines it (Alive per process, the other two per
+  closure). A volume belongs to exactly one closure, so a volume's value is
+  its closure's row ([Takeover R17](Takeover.md#restart-phases-and-readiness-mapping-g-05)).
+- **An authority change forgets the status (review round 1, B1).** Any
+  `Install` other than the identical authority (a new A or B incarnation, a
+  new recovery generation, anything else in it), the first install included,
+  forgets the gate's status of the previously installed closure and of the
+  new one before the authority changes. The closure then reads unknown and
+  admits nothing, even with sessions READY under the new authority, until
+  the driver reports again (Takeover.md, R17: all closure gates close when
+  the A incarnation change becomes known; resume only through `er3`).
+  Default taken: forgetting on change rather than keying statuses by
+  authority hash, because it needs no hash in `Report` and fails closed for
+  every change. Re-installing the identical authority keeps the status.
+  Limit: a report still in flight from a driver of the old authority can
+  land after the forget, so the driver must stop before an install (W1).
+  Before the fix, the reviewer's scenario (A restarts, a new authority
+  naming it is installed, C opens a READY session with the new A) left C
+  SERVING and admitted with no new report; red first in
+  `TestNewAuthorityForgetsServingStatus` ("C's closure kept
+  {... Phase:SERVING ...} under the new authority").
 - **Admin observation.** `admin.Config.Readiness` (nil by default; then
   `readiness` is an unrecognized operation, denied and audited as before)
   serves `Node.AdminReadiness` as a Read-level `readiness` operation, in the
@@ -1506,11 +1528,19 @@ standing rule (fail closed, smallest scope, feature deferred).
   installs a restarted replica's new lifetime on the R21 loop (it fails when
   delivery is off); W1 calls it from the installed authority.
 - **Not done (W1 and later).** No daemon command sets `Readiness`, runs a
-  restart driver or gives the admin hook. A first start has no defined path
-  to SERVING yet (the gate keeps it RECOVERING). When A's incarnation
-  changes, a remote node's own status stays SERVING until its driver
-  re-reports; it serves nothing meanwhile only because its session with A is
-  gone (`serving_admitted` false). `LocalGate` is not on a mounted frontend.
+  restart driver or gives the admin hook. `LocalGate` is not on a mounted
+  frontend. When A's incarnation changes, a remote node's own status stays
+  SERVING only until the new authority is installed there: while it runs
+  under the old authority its session with A is gone and it admits nothing
+  (`serving_admitted` false), and the install forgets the status (above).
+  Nothing yet tells a node's driver that A changed before that install.
+- **First start (default taken under Paul's standing rule, observer,
+  2026-12-17).** First-start readiness is undefined with the gate on, and
+  it fails closed: a closure with no reported status stays RECOVERING and
+  serves nothing. W1 (`zz4`) settles it first: the spec's initial formation
+  if one exists, otherwise an explicit, recorded one-time initialisation
+  with every configured member present and proven empty, never inferred
+  from missing or unreadable state.
 
 7r3 acceptance in sim (`TestR22ReadinessAcceptance`, 6 seeds, roles rotated
 over the machines; `internal/normalnode`): three nodes on the R11 role
@@ -1532,7 +1562,13 @@ real origins on B and C) with a gate on each and each frontend behind its
   refuses, and C's remote O+A write and read complete; A's admin row is
   `SERVING`, `serving_admitted` true, `owner_origin_ready` false;
 - A restart: the new A ends in `WAITING(sequencer-transition)`, C cannot
-  negotiate with it, and no node admits a read or a write.
+  negotiate with it, and no node admits a read or a write;
+- new authority (standing in for `er3`'s install, which is not
+  implemented): a new authority naming the new A and B is installed on
+  every node; no status survives, so with every session READY under it
+  nothing is admitted until each node reports SERVING again, and then B
+  and C write and read through the new A (whose committed view starts at
+  an empty baseline, so only new names are read).
 
 `TestR22ReplicaRestartCatchesUpWithoutGatingServing` restarts a replica on
 its crashed disk as a new incarnation: it is ServingReady (admin reason
@@ -1544,7 +1580,13 @@ the R17 phase order through `RunRecovery` with nothing in flight at the
 restart. Mutants killed: no ServingReady check, `LocalGate` reads unchecked
 (also by the concurrent reader alone, whose reads go to a counter behind
 its own `LocalGate`), A keeping B as a dependency, `OwnerOriginReady`
-without B.
+without B; after review round 1 also no forget on an authority change
+(the B1 test, the acceptance's new-authority step and
+`TestReinstallKeepsStatusOnlyForIdenticalAuthority`) and a forget on an
+identical re-install.
+
+The race record below is of the first submission (superseded by review
+round 1's record after it).
 
 Race record (task 445 rule): commit
 `3c2d14f5573eac4d4e13b4d3d7f778dbe6df9f80`,

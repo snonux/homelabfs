@@ -61,6 +61,10 @@ func closureRow(s recovery.Status) admin.ClosureReadiness {
 
 // servingFacts returns the installed closure (nil without an authority),
 // whether serving is admitted now and whether owner-origin work could be.
+// The three facts, and the gate statuses AdminReadiness reads, are taken
+// under separate locks, so one admin row can mix nearby instants (for
+// example serving_admitted from before an install and the closure from
+// after). That is acceptable for an observation, which grants nothing.
 func (r *Replication) servingFacts() (*record.UUID, bool, bool) {
 	r.mu.Lock()
 	var closure *record.UUID

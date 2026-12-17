@@ -115,7 +115,9 @@ func NewReplication(local record.Launch, deps Dependencies) (*Replication, error
 func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 
 // Install installs authority. Every session is closed first: sessions
-// renegotiate under the new authority and never import readiness. A failed
+// renegotiate under the new authority and never import readiness. With a
+// readiness gate, any install other than the identical authority also
+// forgets the closure statuses (forgetStatusLocked). A failed
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
 // Authorizer, whose expectations are cleared too.
@@ -131,6 +133,7 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 	}
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
+	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
 	r.authority, r.reads = nil, nil
 	r.resetRolesLocked(hash)                  // the previous install's roles are released first
 	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it

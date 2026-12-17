@@ -59,7 +59,8 @@ no or an undefined status), `hold` (`""`, `WAITING`, `NEEDS_OPERATOR`,
 ServingReady plus the session gate), `owner_origin_ready` (A could also
 complete owner-origin work: B READY), and the row's `state` and
 `wait_reason` (`RECOVERING`/`SERVING`/`BLOCKED`, unchanged vocabulary). An
-installed closure with no reported status reads `UNKNOWN` /
+installed closure with no reported status, which includes every closure
+right after the install of a changed authority, reads `UNKNOWN` /
 `unknown-status`, never serving. A failing hook answers "readiness
 unavailable" (a node without the gate fails it), and an observation that
 would exceed the 16 KiB frame (roughly 40 closures) is refused rather than

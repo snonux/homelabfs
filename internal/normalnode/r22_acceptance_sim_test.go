@@ -40,7 +40,11 @@ import (
 //     incarnation (fr3 is not implemented), owner-origin completions are
 //     gated at A (OwnerOriginReady), and remote O+A work (C) continues;
 //   - A restart: the new A goes to WAITING(sequencer-transition) and the
-//     old sessions are gone, so no node admits a read or a write.
+//     old sessions are gone, so no node admits a read or a write;
+//   - new authority (standing in for er3's install): every node forgets its
+//     closure status, so with sessions READY under the new authority
+//     nothing is admitted until each node reports SERVING again; then B
+//     and C write and read through the new A.
 //
 // The replica-only restart with catch-up is TestR22ReplicaRestartCatchesUp
 // WithoutGatingServing. Restarts are modeled at the node wiring: the R19
@@ -60,6 +64,7 @@ func runR22(t *testing.T, seed uint64) {
 	x.originRestart()
 	x.partnerRestart()
 	x.sequencerRestart()
+	x.transitionInstall()
 }
 
 // r22 is one run: the role world, each role's gate, local gate and role
@@ -460,6 +465,35 @@ func (x *r22) sequencerRestart() {
 	r, _ := (&Node{repl: w.nodes[roleC].r, readiness: x.gates[roleC]}).AdminReadiness(w.t.Context())
 	if row := r.Closures[0]; !row.ServingReady || row.ServingAdmitted {
 		w.t.Fatalf("seed %d: C's readiness without A: %+v", w.seed, r)
+	}
+}
+
+// transitionInstall installs a new authority naming the new A and B, as
+// er3 would at its end (er3 itself is not implemented; the new A's
+// committed view starts at an empty baseline, so only new names are read).
+// No status survives the install (8z4 review round 1, B1).
+func (x *r22) transitionInstall() {
+	w := x.w
+	w.authority.Sequencer, w.authority.OwnerPartner = w.nodes[roleA].launch, w.nodes[roleB].launch
+	w.authority.RecoveryGeneration = sim.UUID(w.seed, "recovery/after-er3")
+	w.install()
+	clear(x.b.sessions)
+	x.b.connectAll()
+	for i := range roles {
+		if s, known := x.gates[i].Status(x.closure); known {
+			w.t.Fatalf("seed %d: role %d kept %+v across the new authority", w.seed, i, s)
+		}
+		x.refused(i, "new authority")
+	}
+	for _, i := range w.rng.Perm(roles) {
+		x.walk(i, false, func(shown recovery.Status) {
+			if !shown.Readiness().ServingReady {
+				x.refused(i, "after er3 "+shown.Readiness().WaitReason)
+			}
+		})
+	}
+	for _, o := range []int{roleB, roleC} {
+		x.read(o, x.write(o))
 	}
 }
 

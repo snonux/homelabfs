@@ -33,34 +33,57 @@ func TestR22ReplicaRestartCatchesUpWithoutGatingServing(t *testing.T) {
 	restarted := openTestReplica(t, old.disk, record.Launch{Node: id(4), Incarnation: id(77)})
 	f.replicas[id(4)] = restarted // the fixture's Dial now reaches only the new lifetime
 
+	gate, steps := restartReplicaGate(t)
+	closure := steps[0].Closure
+	// The loop still names the old lifetime, which is gone and owed frames.
+	waitObservation(t, n, func(o DeliveryObservation) bool { return !o.Converged && disconnected(o, old.launch) })
+	if !gate.ServingReady(closure) {
+		t.Fatal("catch-up gated serving")
+	}
+	if err := n.SetDeliveryReplicas([]record.Launch{f.replicas[id(3)].launch, restarted.launch}); err != nil {
+		t.Fatal(err)
+	}
+	wantCaughtUp(t, n, restarted.launch)
+	steps[len(steps)-1].Reason = ""
+	if err := gate.Report(steps[len(steps)-1]); err != nil || !gate.ServingReady(closure) {
+		t.Fatalf("caught-up report: %v", err)
+	}
+	if err := (&Node{}).SetDeliveryReplicas(nil); err == nil {
+		t.Fatal("SetDeliveryReplicas without delivery succeeded")
+	}
+}
+
+// restartReplicaGate runs the replica's restart path (ScopeOf: a
+// replica-only restart) to SERVING with the catch-up reason, and wants it
+// ServingReady while still catching up.
+func restartReplicaGate(t *testing.T) (*ReadinessGate, []recovery.Status) {
+	t.Helper()
 	gate := NewReadinessGate()
 	a := deliveryAuthority() // the delivery fixture's authority, with its closure roles named
 	a.Closure, a.Sequencer, a.OwnerPartner = id(12), record.Launch{Node: id(3), Incarnation: id(30)}, record.Launch{Node: id(2), Incarnation: id(20)}
-	closure := a.Closure
 	if scope := recovery.ScopeOf(a, id(4)); scope.Path != recovery.Restart || !scope.Replica {
 		t.Fatalf("replica scope %+v", scope)
 	}
-	steps := restartSteps(closure)
+	steps := restartSteps(a.Closure)
 	steps[len(steps)-1].Reason = "catch-up"
 	if s, err := RunRecovery(t.Context(), gate, &scripted{steps: steps, errAt: -1}); err != nil || s.Phase != recovery.Serving {
 		t.Fatalf("replica restart: %+v %v", s, err)
 	}
-	s, _ := gate.Status(closure)
+	s, _ := gate.Status(a.Closure)
 	if r := s.Readiness(); !r.ServingReady || r.Admin != "SERVING" || r.WaitReason != "catch-up" {
 		t.Fatalf("replica readiness while catching up: %+v", r)
 	}
-	// The loop still names the old lifetime, which is gone and owed frames.
-	waitObservation(t, n, func(o DeliveryObservation) bool { return !o.Converged && disconnected(o, old.launch) })
-	if s, _ := gate.Status(closure); !s.Readiness().ServingReady {
-		t.Fatal("catch-up gated serving")
-	}
+	return gate, steps
+}
 
-	if err := n.SetDeliveryReplicas([]record.Launch{f.replicas[id(3)].launch, restarted.launch}); err != nil {
-		t.Fatal(err)
-	}
+// wantCaughtUp waits until the loop converged and wants every lag entry,
+// also through the admin socket, CURRENT through 9 with the old lifetime
+// of the restarted replica gone.
+func wantCaughtUp(t *testing.T, n *Node, restarted record.Launch) {
+	t.Helper()
 	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.Converged })
 	for _, l := range o.Lag {
-		if l.Replica.Node == id(4) && l.Replica != restarted.launch {
+		if l.Replica.Node == restarted.Node && l.Replica != restarted {
 			t.Fatalf("old lifetime still in the lag vector: %+v", l)
 		}
 		if l.State != delivery.StateCurrent || l.Through != 9 || l.FramesBehind != 0 {
@@ -72,15 +95,8 @@ func TestR22ReplicaRestartCatchesUpWithoutGatingServing(t *testing.T) {
 		t.Fatalf("admin lag: %+v", lag)
 	}
 	for _, e := range lag.Entries {
-		if e.ReplicaNode == id(4).String() && e.ReplicaIncarnation != id(77).String() || e.State != "CURRENT" || e.Through != 9 {
+		if e.ReplicaNode == restarted.Node.String() && e.ReplicaIncarnation != restarted.Incarnation.String() || e.State != "CURRENT" || e.Through != 9 {
 			t.Fatalf("admin lag entry: %+v", e)
 		}
-	}
-	steps[len(steps)-1].Reason = ""
-	if err := gate.Report(steps[len(steps)-1]); err != nil || !gate.ServingReady(closure) {
-		t.Fatalf("caught-up report: %v", err)
-	}
-	if err := (&Node{}).SetDeliveryReplicas(nil); err == nil {
-		t.Fatal("SetDeliveryReplicas without delivery succeeded")
 	}
 }
