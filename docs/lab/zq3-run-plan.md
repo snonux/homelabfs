@@ -18,6 +18,24 @@ may run with a gap substituted by improvised commands.
 Prepared 2026-11-08 from `main` `8d2269f` (task zq3). Nothing in this
 preparation used SSH, the lab, a VM, a mount or a private key.
 
+**zq3 completion rule — CHANGED 2026-12-17 (task v45).** The observer
+session decided this under Paul's standing rule; the full text is in
+[Direction](../Direction.md#zq3-completion-rule--changed-2026-12-17).
+- *Old rule, replaced:* zq3 completes only when T1-T11 pass and are
+  released in one run.
+- *New rule:* zq3 completes when T5 passes in its own run and T1-T4 plus
+  T6-T11 hold in one other run (the companion run), both on the **same
+  candidate and spec**, with each run record naming the other.
+- *Reason:* [D45-1](D45-1-enospc.md) shows that by the spec T5 cannot follow
+  T1-T4 on one 4 MiB volume: unlinked, unpinned objects count against the
+  fixed `LogicalBytes` until an authorized reclaim, which the controlled
+  runtime forbids. So T5 must be the first writer on a fresh volume.
+- zq3-r40 is not the companion run (older candidate). The per-run
+  high-water mark is unchanged; T11 stays marked weaker unless improved.
+- *Order:* r45, q45 and s45 merged; one candidate; the companion run (T5
+  deferred; its T1-T4 also serve as T5's `resumed` credit); then the T5 run
+  on the same candidate, T5 first writer on a fresh volume.
+
 **View-family live mode (task tx4, vv4 S6, 2026-12-11).** The zq3 spec on
 `main` (`internal/runtimeprep/testdata/zq3-spec.json`) now signs
 `Views.LiveFamilies` 92. The NEXT candidate built from `main` after this
@@ -1855,6 +1873,9 @@ f3): [`tools/lab/directlaunch`](../../tools/lab/directlaunch/README.md).
 
 Stop dependent steps on the first failure. Results are pass, fail,
 unsupported, unrun or uncertain; a partial result never completes zq3.
+Completion follows the [changed rule](../Direction.md#zq3-completion-rule--changed-2026-12-17):
+a companion run (T1-T4, T6-T11, T5 deferred) plus a T5 run on the same
+candidate and spec, each naming the other.
 
 Guest charge lines (et4, decision D14): with the et4 guest (prepaid cleanup
 units and a 48-claim window per mount), a grant (`open`, `creat`, a path walk,
@@ -1947,7 +1968,10 @@ every stop condition and failure block applies as written. T6, T7, T9-T11
 and T8 are not controller cases and are never credited: they run in the
 resumed run, in order, after its last planned release. The run record
 lists each test with the run that passed and released it, and states the
-high-water mark across the chain.
+high-water mark across the chain. Under the [changed completion rule](../Direction.md#zq3-completion-rule--changed-2026-12-17)
+(2026-12-17), the T5 run resumes T1-T4 from its companion run on the same
+candidate; the two records name each other, and zq3 completes when the
+companion's T1-T4 and T6-T11 and the T5 run's T5 all pass.
 
 Sheet changes for a resuming fill (the fill's own Phase 0 and Phase 10;
 no [sheet pass](Run-sheet-passes.md) changes): copy the earlier runs'

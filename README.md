@@ -18,6 +18,8 @@ Last updated 2026-12-17.
 
 **d45 diagnostic run [zq3-d45-1](docs/lab/results/20261217-d45-recall-timing/README.md) (2026-12-17; diagnostic, not a zq3 run; the high-water mark stays zq3-r40's):** j45's candidate `88f79061…` ran its first window: 6.1 and 6.2 passed, T1-T4 passed and were released (17 recalls, all COMPLETED, 0 `eagain-exit`), but the one `mapped-dirty-16` step failed in the guest at its 4 MiB `ftruncate` with ENOSPC (D45-1: the fixed 4 MiB `Service.LogicalBytes` budget was exceeded by 4,199 bytes of unlinked objects left by earlier cases; provisionally a harness/plan sizing defect, and it bears on T5's 4 MiB file too) and only 3 of 100 daemon rows joined (D45-2), so the join gave `route: none` (insufficient data; repeat the diagnostic after a reviewed step change, never T5); Rocky restored on stock 741.35.1 after about 26.5 min down.
 **d45 exporter mutex holds analysed offline (task p45, D45-3, 2026-12-17, analysis only, NOT a lab run):** f45's `long_hold` records each timed hold of the endpoint mutex of 20 ms or more, counted per acquisition since the exporter started (10:01:31Z). The "22,866" is the join's count of ring records overwritten between reads, not the number of long holds: there were 23,058 between p9 and diag. All timed holds took 1,230 s of those 1,266 s, so the mutex was 94.6 % or more busy in every window, idle ones included. Only 28 % of hold time is the parts f45 times (snapshot encode 2.3 %, protect 6.4 % of which fsync 2.4 %, FUSE write and read 19.7 %). The untimed rest, 12-14 ms per native I/O, is most likely the repeated endpoint verification (`_verify`, `begin_io_cb`: `fstat`/`fstatfs` plus a runtime round trip before every chunk); this is inferred from the code, not measured. Recalls are only 5-14 % of T1-T4 case time. Their exporter-attributable wall time, min(summed ACK transport, recall time minus probe), is at most 16.9, about 12.1, about 13.0 and 1.3 s (at most about 5 % of case time); the daemon's SSH probe is about 60 % of recall time. Observer decision (2026-12-17, standing default): no exporter redesign now, since the 9p path is transitional; the findings stand as a known limit and the per-I/O authentication rule stays; only cheaper VIEW_WAIT re-sends are filed (low-priority t45), the probe fix is r45. Ranked causes and the recorded fix scope (time the verification first; drop only the duplicate `_verify` in `_native_begin`, which keeps one check per I/O) are in [D45-3-exporter-holds.md](docs/lab/results/20261217-d45-recall-timing/D45-3-exporter-holds.md). zq3's high-water mark is unchanged.
+**zq3 completion rule CHANGED (task v45, 2026-12-17, docs only, NOT a lab run):** the old rule "T1-T11 pass in one run" is replaced, by the observer's decision under Paul's standing rule, because [D45-1](docs/lab/D45-1-enospc.md) shows T5 cannot follow T1-T4 on one 4 MiB volume (unlinked, unpinned objects count against the fixed `LogicalBytes` until an authorized reclaim, which the controlled runtime forbids). zq3 is now complete when T5 passes in its own run **and** T1-T4 plus T6-T11 hold in one other run, both on the same candidate and spec, each record naming the other ([Direction](docs/Direction.md#zq3-completion-rule--changed-2026-12-17)). r40 does not count (older candidate). Order: r45, q45, s45 merged; one candidate; the companion run (T5 deferred, also T5's `resumed` credit); then the T5 run, T5 first writer on a fresh volume. The per-run high-water mark is unchanged and T11 stays weaker. `controller.py`'s `zq3_acceptance_complete` is a constant `false` and encodes neither rule; a cross-run check is proposed in D45-1's Sequencing section, no code changed.
+
 **D45-1 ENOSPC reproduced off-lab (task n45, 2026-12-17, cloud container, tests and docs only, NOT a lab run):** the d45 diagnostic's 4 MiB ftruncate fails because `Service.LogicalBytes` (pinned to exactly 4 MiB) counts every object's size, and **released files keep theirs**. Unlinked objects stay in the image, and the controlled runtime has no reclamation. T1-T4 leave 4,199 bytes, so after their release a 4 MiB truncate is still refused; on an empty volume it fits exactly. T5 after T1-T4 (option D as written) fails the same way. The d45 record's image (21 objects; nine unlinked objects with no active pin, 4,199 bytes) is reproduced exactly. Under the spec (Handles-and-locks: without a verifier, orphan "payloads and pins remain retained"), these objects should count, so this is not a product defect; the plan and harness must adapt. Default recorded: T5 as the first writer on a fresh volume, with T1-T4 credited by `resumed`. No creditable T1-T4 exists today (zq3-d45-1 is a diagnostic run; r40 ran on a superseded candidate). So an extra VM window comes first: a non-diagnostic run of T1-T4 and T6-T11, with T5 deferred, on the exact candidate, installed manifest, `guest.py` and `fd_attr` the T5 run will use. Under the observer's rule (T5 in its own run, plus T1-T4 and T6-T11 in one other run, on the same candidate and spec), that run also serves as zq3's companion run. A d45 retry sizes its file to fit; that `guest.py` change must land before the credit run. No spec change. New rule: every new lab step is rehearsed off-lab at the exact spec with the preceding cases' files present ([D45-1-enospc.md](docs/lab/D45-1-enospc.md), `internal/fsservice/d45_logical_budget_test.go`). zq3's high-water mark is unchanged.
 
 **d45 diagnostic candidate `88f79061…` built and admitted offline (task j45, 2026-12-17; nothing booted):** all three parts rebuilt from `80288f37`: the guest kernel with f45's recall timing records and `recall_timing_v1` (build ID `eb36cc33…`, two builds identical), the exporter with f45's `forwarder/timing` on f3 (`05d73364…`, two clean builds equal, lib9p native-verify rc 0), and the daemon with c45, g45 and, deliberately, 6z4's off-by-default R20 wiring (`6a367461…`, two builds identical; 6z4's default-path tests pass on `80288f37`); `admit.py` and all 26 controls pass, and the retained9p, window and exporter pins now admit it (`9cd7f951…` superseded). Finding, fixed in j45: on `80288f37` the `controlled` and `controlled_received` guest harnesses did not compile after f45 (the linux9p consumers missed `Hfs9pVerifier.protect_timing_cb`, and `controlled_received`'s userspace build lacked f45's clocks and `hfs_mmap_timing_*` block). With the test-only fix (candidate unchanged) `controlled` and `controlled_received --scenario both` pass on the candidate's tree (33 of 33 scenarios, 3,879 s), the other seven short suites pass, and a new hermetic `linux9p/test_harness_compat.py` guards both drifts ([evidence](tools/integration/artifacts/evidence/xz3-20261217-d45/README.md)).
@@ -90,7 +92,8 @@ follows once R20-R22 are reassessed.
   planned step except the deferred T5 ran and held in one run, with T7's
   first pass. The previous mark was r36's T1-T4, T6, T8-T10
   ([r36](docs/lab/results/20261215-zq3-r36/README.md), 2026-12-15); the
-  mark is per run (docs/Direction.md).
+  mark is per run (docs/Direction.md). zq3 completion is judged across
+  two runs on one candidate since 2026-12-17 (CHANGED rule, task v45).
   [r39](docs/lab/results/20261216-zq3-r39/README.md) (2026-12-16) counted
   T11 for the first time, as "K04 (host-exchange, weaker)"; it reached
   T1-T4 and T8-T11 (weaker) in one run but not T6 (unrun after T7 failed
@@ -187,7 +190,10 @@ follows once R20-R22 are reassessed.
   an earlier run released instead of restarting at T1 (z15). Since
   docs/Direction.md (2026-12-14) the high-water mark is per run: it
   counts only the tests that passed and were released in one run, and the
-  record names that run.
+  record names that run. zq3 completion is no longer "T1-T11 in one run":
+  since 2026-12-17 (CHANGED rule, task v45) it needs T5 in its own run plus
+  T1-T4 and T6-T11 in one companion run on the same candidate and spec
+  ([Direction](docs/Direction.md#zq3-completion-rule--changed-2026-12-17)).
   From the next fill `gbudget T7` also charges T9 with T10, so a late T7
   yields to T9-T11 instead of costing them the 3600 s guard (725, PM-4;
   committed `tools/lab/guard-budget.py`, measured budget table in the
@@ -601,9 +607,12 @@ landed off by default the same day; W1 follows.
   T11 in its weaker host-exchange form (K04), all in one run: zq3-r40
   (2026-12-16, candidate `9cd7f951…`, [record](docs/lab/results/20261216-zq3-r40/README.md)).
   T7 passed for the first time there, and T6 passed all ten lock checks
-  at 045's 400 s limit. What remains: T5 is deferred and needs a
-  re-plan (task 645), and T11 has only its weaker basis. zq3 is not
-  complete.
+  at 045's 400 s limit. zq3 is not complete. Under the changed rule
+  (2026-12-17, task v45, [Direction](docs/Direction.md#zq3-completion-rule--changed-2026-12-17))
+  what remains is a companion run (T1-T4 and T6-T11, T5 deferred) and a T5
+  run (T5 first writer on a fresh volume), both on one new candidate and
+  spec; r40 does not count (older candidate). T11 has only its weaker
+  basis.
   History: r36 (candidate `9d4d5af8…`) set the earlier mark T1-T4, T6,
   T8-T10 (T9 as expected, T10 FENCED, T11 vacuous because the FENCED
   RESTART had already blocked m1, w25). r37 stopped at T1 on R37-1 (a

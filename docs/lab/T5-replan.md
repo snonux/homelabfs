@@ -9,10 +9,15 @@ Short answer: **no smaller or staged case proves the same property.** The
 safest option that keeps the property is **a separate, T5-scoped run**
 (option D below). That run executes the unchanged full 4 MiB case on a fresh
 run ID and volume, and T6-T11 are not in its plan. The cost is that T5 then
-passes in a different run from T6-T11. This note does not change the zq3
-completion rule (T1-T11 in one run, the per-run high-water mark of
-[Direction](../Direction.md)). So a T5 pass in a separate run proves T5's
-property but does not complete zq3. The decision is recorded below.
+passes in a different run from T6-T11. This note itself did not change the
+zq3 completion rule (then T1-T11 in one run). **CHANGED 2026-12-17 (task
+v45):** the observer, under Paul's standing rule, replaced that rule after
+[D45-1](D45-1-enospc.md) showed T5 cannot follow T1-T4 on one 4 MiB volume.
+zq3 now completes when T5 passes in its own run and T1-T4 plus T6-T11 hold
+in one other run on the same candidate and spec, the two records naming
+each other ([Direction](../Direction.md#zq3-completion-rule--changed-2026-12-17)).
+So option D's T5 run, paired with such a companion run, completes zq3. The
+per-run high-water mark is unchanged. The decision is recorded below.
 
 ## What T5 proves
 
@@ -187,15 +192,19 @@ run", never as fail or pass.
   failure is T5's finding, and its resources are preserved as usual.
 - Property: **kept in full.** Same case bytes, same spec values, same 4 MiB,
   same cross-domain hash.
-- What it does not give: zq3 completion. The high-water mark is per run, and
-  a union of runs is not a mark (README, Direction). A D pass proves T5's
-  property and measures its real time. A later full T1-T11 run (with T5 at
-  its canonical place after T4) is still needed to complete zq3. In that
-  run T5 comes before T7, T6 and T9: the strongest form of the "blocks
-  T6-T11" risk. So before that run is filled, D's measured T5 time must
-  show that T5 fits ahead of the 145 gates. With T5 added after T4, the
-  `T7early` gate (latest start + 2004 s) must still say GO at the slowest
-  timing basis. If it does not, full-matrix runs keep T5 deferred.
+- Completion (**CHANGED 2026-12-17**, task v45; old text: "What it does
+  not give: zq3 completion ... A later full T1-T11 run ... is still needed
+  to complete zq3"). The high-water mark stays per run, and a union of runs
+  is not a mark (README, Direction). But under the
+  [changed completion rule](../Direction.md#zq3-completion-rule--changed-2026-12-17)
+  a D pass completes zq3 together with a companion run (T1-T4 and T6-T11
+  held, T5 deferred) on the same candidate and spec, the two records naming
+  each other. r40 is not that companion (older candidate). A full T1-T11
+  run with T5 after T4 is no longer needed for completion, and by
+  [D45-1](D45-1-enospc.md) it cannot pass on one 4 MiB volume. If one is
+  ever filled anyway, D's measured T5 time must first show that T5 fits
+  ahead of the 145 gates (`T7early`, latest start + 2004 s, GO at the
+  slowest timing basis); otherwise full-matrix runs keep T5 deferred.
 - This is not "an r41 just to repeat T1-T11" (observer, 2026-12-16): it
   targets the one remaining gap, and T1-T4 run only because the batch order
   requires them.
@@ -215,10 +224,13 @@ run", never as fail or pass.
   canary.
 - A, B and C2 are not adopted. A and B are weaker. C2 keeps the property but
   risks T9-T11 on an unmeasured case. C1 is impossible.
-- zq3's completion rule is **not** relaxed. T5 in a separate run proves T5's
-  property but does not complete zq3. Completion still needs T1-T11 in one
-  run. Until that run, every full-matrix run keeps declaring T5 `deferred`
-  as now.
+- (History, 2026-12-15: "zq3's completion rule is **not** relaxed ...
+  Completion still needs T1-T11 in one run.") **CHANGED 2026-12-17** (task
+  v45, observer under Paul's standing rule, reason [D45-1](D45-1-enospc.md)):
+  zq3 completes when T5 passes in its own run and T1-T4 plus T6-T11 hold in
+  one other run on the same candidate and spec, each record naming the
+  other ([Direction](../Direction.md#zq3-completion-rule--changed-2026-12-17)).
+  Full-matrix runs keep declaring T5 `deferred` as now.
 - Nothing changes in the code, the spec, the fill or the T5 row's
   deferral. The D run needs its own reviewed fill (gate, timeouts, scope)
   before it runs, under the standing rules (reviewed fills only, preserve

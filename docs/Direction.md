@@ -83,6 +83,33 @@ close. The problem is the critical path:
    and the number of distributed-core parts that run in the real daemon. Do
    not use the number of closed tasks as a progress measure.
 
+## zq3 completion rule — CHANGED 2026-12-17
+
+**Changed rule.** The observer session decided this on 2026-12-17 under
+Paul's standing rule (AGENTS.md: take the safest sensible default and record
+it); it is also recorded in [Progress-report.md](Progress-report.md)
+(commit 2848a13) and in [D45-1](lab/D45-1-enospc.md#sequencing-the-credit-run-and-the-t5-run).
+
+- **Old rule (replaced):** zq3 is complete only when T1-T11 all pass and are
+  released in one run.
+- **New rule:** zq3 is complete when T5 passes in its own run **and** T1-T4
+  plus T6-T11 hold in one other run (the companion run). Both runs use the
+  **same candidate and the same spec**, and each run record names the other.
+- **Reason:** [D45-1](lab/D45-1-enospc.md) shows that by the spec T5 cannot
+  follow T1-T4 on one 4 MiB volume. Unlinked, unpinned objects keep counting
+  against the fixed `LogicalBytes` until an authorized reclaim, and the
+  controlled runtime forbids one. So T5 must be the first writer on a fresh
+  volume, and "T1-T11 in one run" can never be met as written.
+- zq3-r40 does not count as the companion run: its candidate is older.
+- The per-run high-water mark (item 4) stays as defined: it counts only what
+  passed and was released in one run and is not a union of runs. Completion
+  is the only thing judged across the two runs. T11 stays marked weaker
+  (host-exchange, K04) unless a run improves it.
+- **Order:** r45, q45 and s45 merged; then one candidate is built; then the
+  companion run (T1-T4 and T6-T11, T5 deferred; its T1-T4 are also T5's
+  `resumed` credit); then the T5 run on the same candidate, with T5 as the
+  first writer on a fresh volume.
+
 ## How agents apply this
 
 - When choosing work, prefer in this order: zq3 run work and the zq3 harness
@@ -91,6 +118,9 @@ close. The problem is the critical path:
 - Every zq3 run record states the new high-water mark (or that it did not
   move) and classifies the stop as a product defect or a harness/procedure
   defect.
+- The companion run's record and the T5 run's record name each other, the
+  shared candidate and the spec, and state whether together they meet the
+  [changed completion rule](#zq3-completion-rule--changed-2026-12-17).
 - Update the high-water line in `README.md` with every run record.
 
 ## Model choice for stuck work (Paul, 2026-12-14)

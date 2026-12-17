@@ -351,3 +351,33 @@ In order:
 A d45 diagnostic retry, if still wanted, is a separate diagnostic run. Its
 cases are never credit. It can run before step 2 or after step 3, but never
 between them if it needs a `guest.py` change.
+
+**Proposal: a cross-run acceptance check (task v45, 2026-12-17; not
+implemented, no code changed).** `controller.py` has no zq3 acceptance
+computation: `zq3_acceptance_complete` is a constant `false` in the fresh
+run state (around line 1578), never set true, and the tests
+(`test_lifecycle_steps.py`, `test_resume.py`, `test_correlate.py`,
+`test_diagnostic.py`, `test_preparation.py`) assert that it stays false. It
+therefore encodes neither the old rule ("T1-T11 in one run") nor the
+[changed rule](../Direction.md#zq3-completion-rule--changed-2026-12-17), and
+nothing in it has to change for the two-run route. A per-run field can never
+become true under the changed rule, because completion needs two runs. If a
+tool verdict is wanted, the smallest change would be:
+1. Keep the per-run `zq3_acceptance_complete` false and document it as
+   "this run alone never completes zq3".
+2. Add a separate, read-only cross-run check (for example a `correlate.py`
+   or `controller.py` subcommand) that takes the companion run's and the T5
+   run's `plan.json` and `state.json` and returns complete only if: both
+   plans pin the same candidate manifest, spec digest, `probe_sha256` and
+   `fd_attr` choice; the companion released T1-T4 (not `resumed`), declared
+   only T5 `deferred`, and records T6-T11 as passed (run record and
+   `correlate.py` outputs; T11's `k04_basis` reported as is,
+   `host-exchange` staying weaker); the T5
+   run credits T1-T4 by `resumed` from exactly the companion's run ID and
+   state digest and released T5 itself; neither is a diagnostic plan; and
+   each record names the other run ID.
+3. Tests: one positive pair, plus negatives for a different candidate or
+   spec, r40 as companion, a diagnostic companion, a missing T6-T11 step,
+   and a T5 run resumed from another run.
+This would need its own task and review; until then the verdict is the
+observer's, from the two run records.
