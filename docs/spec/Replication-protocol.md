@@ -2142,6 +2142,17 @@ too, and a differently cased key), `TestServeAdminSocket`,
 readiness and transition over the socket, formation available),
 `TestServePromisesWithoutCoordination` and `TestServeEtcdGrantClient`.
 
+Race run (task 445 rule): commit `93bed7e` (the code commit; the next one
+adds only this record), `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race
+-count=1 -timeout 60m` over the changed package and its importers
+(`internal/daemoncli`, `cmd/homelabfs` (no tests),
+`internal/controlledruntime`, `internal/runtimeprep`), 2026-12-17
+15:46:40-16:04:19Z, cloud container `vm`: **all pass** (`daemoncli`
+10.2 s, `controlledruntime` 1014 s, `runtimeprep` 2.5 s). The full suite
+without `-race` passed on the same tree, 15:28:38-15:40:13Z. The known
+`internal/normalnode` flake (`TestR22ReplicaRestartCatchesUpWithoutGatingServing`,
+x55) is outside this run: normalnode is unchanged and not an importer.
+
 **Not done.** No daemon path reports a readiness status, attaches a
 transition attempt or runs a restart driver, so the keys enable observation
 and fail-closed gating only. The etcd client was not run against a real
