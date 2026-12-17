@@ -1,5 +1,9 @@
 # Deployment compatibility tests
 
+> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
+> [local NFS](NFS-guest-path.md). Text about 9p below is history until task
+> `c55` has aligned it. Open no zq3 window from this document.
+
 [Stage 1: native integration](Integration-tests.md) · [Stage 2: live smoke tests](Live-smoke-tests.md)
 
 These checks cover the f3s-specific guest transport and Kubernetes integration. They are separate from the three-FreeBSD-VM native HomelabFS suite. The routine post-deployment live smoke suite is bounded and non-disruptive. Destructive guest, mount, and pod lifecycle tests below require an isolated deployment test environment; do not run them automatically against production workloads.

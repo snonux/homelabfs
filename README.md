@@ -2,7 +2,7 @@
 
 <img align="right" src="docs/homelabfs-logo.png" alt="HomelabFS logo: three rose-colored angular paths interlock around a central hexagonal volume, forming a geometric knot that represents replication." width="180" height="180">
 
-**Validation phase — the single-node local core and the retained-9p guest bridge are implemented and under controlled lab acceptance (zq3). The distributed replication, commit and failover protocol is not implemented yet.**
+**Validation phase — the single-node local core is implemented and was tested from a VM over 9p (zq3, best run r40). The way into the VM now moves to a local NFS mount, which is planned, not implemented. Parts of the distributed protocol exist, switched off by default and never run on the lab.**
 
 HomelabFS is a planned distributed filesystem for the f3s homelab. This project implements and validates it using disposable lab and canary volumes only. Production workload migration and NFS retirement are possible future steps in a separate project. It will use local ZFS storage on FreeBSD hosts, with replication and workload failover implemented in Go.
 
@@ -13,6 +13,14 @@ Periodically reconsolidate preferred ownership toward the FreeBSD host receiving
 ## Current status
 
 Last updated 2026-12-17.
+
+**Guest path changes from 9p to local NFS (Paul, 2026-12-17; plan only, nothing
+implemented):** Rocky will mount HomelabFS over NFS from its own FreeBSD host,
+with its stock kernel. The HomelabFS daemon serves NFS itself, because FreeBSD's
+NFS server over FUSE has an open kernel bug. zq3 is superseded, not passed: its
+high-water mark stays r40 (T1-T4, T6-T10, T11 weaker; T5 never passed). 9p work
+and the custom kernel are frozen; the 9p entries below are history. No NFS gate
+has run yet. See the [plan and tasks](docs/NFS-guest-path.md).
 
 **Cheaper VIEW_WAIT re-sends in the 9p exporter not implemented (task t45, 2026-12-17, code reading only, no code change):** no small, provably semantics-preserving change exists. Each repost takes a new native number and new bytes, and its protected snapshot is what lets a restart replay them exactly. A longer or adaptive period, or fewer response retries, can turn an EVENT into an EMPTY at the 1000 ms deadline. A cheaper protect changes the ledger's durability or format. The reasons are in [D45-3 section 5](docs/lab/results/20261217-d45-recall-timing/D45-3-exporter-holds.md#t45-why-cheaper-view_wait-re-sends-were-not-implemented). zq3's high-water mark is unchanged.
 
@@ -855,16 +863,15 @@ For f3s, Rocky Linux Kubernetes workers run in bhyve VMs on the FreeBSD storage 
 
 ```text
 Pod persistent volume
-  → Rocky kernel 9p client
-  → bhyve virtio-9p
-  → FreeBSD HomelabFS FUSE mount
+  → Rocky kernel NFSv3 client (stock kernel)
+  → host-only network
+  → NFS front end in the FreeBSD HomelabFS daemon
   → local ZFS and peer replication
 ```
 
-The guest accesses the HomelabFS mount, never the raw backing directory. Linux FUSE remains a separate portability target around the shared Go core; it is not required inside Rocky for this deployment. The selected 9p/FUSE path is being validated by the
-[zq3 run-sheet campaign](docs/lab/zq3-run-plan.md): guest-kernel locking, mmap,
-caching, permissions and durability semantics are exercised on the real lab, one
-controlled case at a time; it is not yet accepted.
+This path is [planned, not implemented](docs/NFS-guest-path.md); it replaced
+virtio-9p on 2026-12-17. The guest never accesses the raw backing directory. Linux
+FUSE remains a separate portability target and is not needed inside Rocky.
 
 When a pod moves to another worker, its requests may use that host before preferred ownership moves. Periodic request-based reconsolidation can later move the preferred owner through a coordinated handoff. Crash failover is a separate recovery operation: affected I/O must wait for valid authority, fencing, authoritative recovery and required peer readiness. Returning nodes do not automatically reclaim ownership. Automatic failover means workload recovery with the same volume, not zero interruption or process-memory migration.
 
@@ -881,7 +888,7 @@ Routine failures should recover automatically when enough valid history and auth
 
 ## Test infrastructure
 
-Three FreeBSD bhyve guests on f3 have passed the native FUSE/ZFS PoC checks. Each runs FUSE inside the guest. The separate Rocky 9p/FUSE regression also passed. The current acceptance work is the controlled retained-9p run-sheet campaign (zq3): each round rebuilds a pinned candidate (guest kernel, CGO daemon, f3 exporter), runs a bounded case matrix from the guests against the Rocky VM, and records its evidence under [docs/lab/results](docs/lab/results); see the [zq3 run plan](docs/lab/zq3-run-plan.md) and [lab operations, scripts, results, and current state](docs/Lab-operations.md). The tools/lab Python suites run in a cloud container with 0 failures; each skip states its reason (task 245). Future runs follow [AGENTS.md](AGENTS.md): since 2026-12-13 no per-run GO or approval is needed (Paul's standing approval), and its hard safety limits still apply.
+Three FreeBSD bhyve guests on f3 have passed the native FUSE/ZFS PoC checks. Each runs FUSE inside the guest. The separate Rocky 9p/FUSE regression also passed. The retained-9p run-sheet campaign (zq3) ended on 2026-12-17, superseded by the [NFS guest gate](docs/NFS-guest-path.md#guest-gate-replaces-zq3). In it, each round rebuilt a pinned candidate (guest kernel, CGO daemon, f3 exporter), runs a bounded case matrix from the guests against the Rocky VM, and records its evidence under [docs/lab/results](docs/lab/results); see the [zq3 run plan](docs/lab/zq3-run-plan.md) and [lab operations, scripts, results, and current state](docs/Lab-operations.md). The tools/lab Python suites run in a cloud container with 0 failures; each skip states its reason (task 245). Future runs follow [AGENTS.md](AGENTS.md): since 2026-12-13 no per-run GO or approval is needed (Paul's standing approval), and its hard safety limits still apply.
 
 The [deployment readiness prerequisites](docs/Deployment-readiness.md) cover canary isolation, bounded resource budgets, fencing, kernel support, recovery and test acceptance. They do not authorize production migration or NFS retirement.
 
@@ -904,7 +911,8 @@ Start with the [architecture overview](docs/Architecture.md).
 | [Emergency mode](docs/Emergency-mode.md) | Single-node recovery and controlled rejoin |
 | [Kubernetes canaries](docs/Kubernetes-and-migration.md) | Canary volume publication, placement and scope boundaries |
 | [Filesystem semantics](docs/Filesystem-semantics.md) | File operations, permissions, and workload compatibility |
-| [Platform interfaces](docs/Platform-interfaces.md) | Shared Go core, FUSE adapters, and virtio-9p |
+| [NFS guest path](docs/NFS-guest-path.md) | Plan for the local NFS mount, the guest gate and its tasks |
+| [Platform interfaces](docs/Platform-interfaces.md) | Shared Go core, FUSE adapters, and the earlier virtio-9p path |
 | [Security](docs/Security.md) | Encryption, admission, and authorization |
 | [Snapshots and restore](docs/Snapshots-and-restore.md) | External snapshots and coordinated restore |
 | [Test approval and automation](docs/Test-automation.md) | Stage approval and unattended script execution; current standing approval in [AGENTS.md](AGENTS.md) |

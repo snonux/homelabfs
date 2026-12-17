@@ -1,5 +1,9 @@
 # CSI publication for canary volumes
 
+> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
+> [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
+> `c55` has aligned it. Open no zq3 window from this document.
+
 Status: `SN26` (parent `ur3`) draft, 2026-12-13. **Unimplemented. Decision gate
 open:** the owner's choices in [Decisions](#decisions-for-the-owner) are
 unanswered. Each has a recommended default marked "decided 2026-12-13 under the

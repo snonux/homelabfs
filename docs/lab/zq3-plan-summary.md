@@ -1,5 +1,9 @@
 # zq3 run plan in plain language
 
+> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
+> [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
+> `c55` has aligned it. Open no zq3 window from this document.
+
 This is the short version of the [full zq3 run plan](zq3-run-plan.md). It is a
 proposal. Nothing has been done on f3 or Rocky yet, and nothing will be until
 you say yes to a filled-in version of it.

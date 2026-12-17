@@ -1,5 +1,9 @@
 # Recall timing diagnostic: the plan (task d45, plan only, round 5)
 
+> **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
+> [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
+> `c55` has aligned it. Open no zq3 window from this document.
+
 Status: plan, 2026-12-17, cloud container (`uname -n`: `vm`). No lab
 access, no fill, no candidate pin, no fill helper or harness code changed.
 Round 1 based on `origin/main` `dee6023`; round 2 merged `origin/main`

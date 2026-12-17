@@ -1,5 +1,9 @@
 # HomelabFS platform interfaces
 
+> **2026-12-17:** the f3s guest path moves from virtio-9p to a local NFS mount
+> ([plan](NFS-guest-path.md)). The 9p sections below are history; the shared core
+> and the FUSE adapters are unchanged.
+
 **Live PoC:** stock Rocky 9 lacks 9p support and the matching-source module build failed. A one-time boot of ELRepo kernel-lt enabled 9p; basic I/O and SQLite WAL passed with cache=mmap. A minimal Go FUSE loopback now passes the initial 9p/FUSE functional suite; [results and remaining gates](PoC-fuse-and-benchmarks.md) distinguish this from production validation. See [f3 / Rocky PoC findings](PoC-f3-rocky.md).
 
 [Architecture overview](Architecture.md)

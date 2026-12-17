@@ -1,0 +1,137 @@
+# Guest path over local NFS: plan
+
+[Direction](Direction.md) · [Architecture](Architecture.md) · [Platform interfaces](Platform-interfaces.md)
+
+Status: plan, 2026-12-17. Nothing here is implemented or tested yet.
+
+## Decision (Paul, 2026-12-17)
+
+Paul asked to re-plan from virtio-9p "to go to the NFS to local connection",
+which also removes "the complexity of managing our own kernel". A Rocky guest
+mounts HomelabFS over NFS from **its own** FreeBSD host, with the stock Rocky
+kernel. HomelabFS below it stays the same: it still does ordering, replication,
+recovery and fencing. Long term, workloads run natively on FreeBSD, so this path
+is also transitional and should stay small.
+
+The details below are the observer session's choices under Paul's standing rule
+("do what you recommend"). They are not Paul's words.
+
+## Design
+
+```
+pod → Rocky kernel NFSv3 client → host-only network → HomelabFS daemon on the same host
+                                                      (NFS front end → fsapi.Filesystem)
+```
+
+| Choice | Default | Why |
+|---|---|---|
+| Server | NFS front end **inside the HomelabFS daemon** | See the next section |
+| Version | NFSv3 over TCP | Small and mostly stateless; the server restart is simple. NFSv4 is much larger |
+| Writes | Every WRITE is answered `FILE_SYNC`, after the service commit | No acknowledged data exists only in memory of the NFS layer |
+| Locks | `nolock`: POSIX and flock locks stay inside one guest | Same scope Paul accepted for 9p on 2026-10-30. No locks between hosts |
+| Credentials | AUTH_SYS: uid, gid and up to 16 groups from the guest | The guest kernel is trusted. More than 16 groups are not supported |
+| Network | Private host-only network, no physical uplink, no encryption | The traffic never leaves the host |
+| Admission | One listen address, one client address, reserved source ports, filter rules | AUTH_SYS lets any admitted client claim any uid, so pods must not reach the port |
+| Not serving | Answer `NFS3ERR_JUKEBOX`; the client waits and retries | Fits gated I/O during recovery; no stale answer |
+| Guest mount | `hard`, fixed ports, stock `nfs-utils` | No custom kernel; no silent I/O errors on a short outage |
+
+## Why not FreeBSD's own NFS server over the FUSE mount
+
+It would be less code, but it was rejected as the default:
+
+- [FreeBSD bug 283448](https://bugs.freebsd.org/bugzilla/show_bug.cgi?id=283448):
+  a use-after-free in fusefs that is reached through `nfsd`, with a kernel panic
+  reported on a debug kernel. The copy read on 2026-12-17 was still open and
+  named no fix. f3 runs 15.1-RELEASE-p2; whether that has a fix is unknown. A
+  panic on f3 would also take Rocky down.
+- FUSE servers must meet extra conditions to be exported (export flag, no
+  `opendir`, `LOOKUP "."`, 32-bit generations). Our adapter implements `OpenDir`
+  and authenticates each calling process, which does not fit `nfsd` requests.
+
+It is the fallback if NFS1 ends in "no-go". Any trial of it then runs in a
+disposable FreeBSD guest, never on f3 itself.
+
+## What changes compared with 9p
+
+Given up:
+
+- **No recall of guest caches.** The custom kernel dropped cached data before
+  another node changed it. NFS clients normally check when a file is opened. A
+  program on another node can briefly read old data. NFS6 measures this and
+  fixes the mount options.
+- Sharing one file for writing between guests is therefore **not a supported
+  pattern**, databases included. One writing guest at a time with failover is
+  the supported pattern. Read-only users elsewhere may see short delays.
+- All-origin writes stay the HomelabFS core's contract; only the guest's cache
+  promise becomes weaker.
+
+Still required:
+
+- Data acknowledged by `fsync` survives a daemon or host crash.
+- A guest whose host lost authority gets no successful write.
+- The guest never falls back to an ordinary directory below the mount point.
+
+## Guest gate (replaces zq3)
+
+Run by NFS8 on f3 and Rocky with the real single-node daemon and stock kernel.
+
+| Gate | Shows |
+|---|---|
+| G1 | Mount, read, write, unmount; stock kernel, no added module |
+| G2 | uid, gid, groups and permission errors |
+| G3 | Data answered by `fsync`/`O_SYNC` survives `kill -9` of the daemon |
+| G4 | Create, rename, link, unlink, large directories |
+| G5 | mmap with `MS_SYNC` on a 4 MiB file within a stated time (the old T5) |
+| G6 | flock and POSIX locks between processes in one guest |
+| G7 | Two pods with SELinux enforcing on one mount |
+| G8 | Daemon restart with open files: I/O waits, then continues or fails clearly |
+| G9 | SQLite WAL workload with integrity check, across a restart |
+| G10 | Daemon stopped or authority lost: no access to the directory below, no successful write |
+
+The volume budget is sized for the whole gate, because deleted files keep
+counting until a reclaim ([D45-1](lab/D45-1-enospc.md)). Every step is rehearsed
+off the lab first with the same settings.
+
+## Safety limits
+
+`AGENTS.md`'s hard rules are unchanged, including "no production data, PVs,
+consumers or NFS". This plan stays clear of them:
+
+- the new export is a lab-only listener in the HomelabFS daemon, on its own
+  private network, with a disposable volume and synthetic data;
+- f0's production NFS server, its exports, stunnel, CARP, mount monitors, PVs
+  and consumers are not used, changed, mounted or restarted;
+- the port, address and export path must not collide with any of them, and the
+  tools check that before starting;
+- Rocky is never force-killed. No Rocky restart is planned for this path.
+
+## Tasks
+
+| Task | Content | After |
+|---|---|---|
+| `455` NFS1 | First slice in the daemon, library or own code, go/no-go | |
+| `555` NFS2 | All namespace and attribute operations, credentials | `455` |
+| `655` NFS3 | Durability, retries, crash tests | `455` |
+| `755` NFS4 | Stable file handles, not-serving and fencing answers | `455` |
+| `855` NFS5 | Daemon configuration, off by default | `455` |
+| `955` NFS6 | Mount options and guarantees, two clients | `555`, `655`, `755` |
+| `a55` NFS7 | Lab network, tools, rollback | |
+| `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55` |
+| `c55` NFS9 | Align the remaining documents | |
+| `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |
+
+NFS1 stops the route early if it has to: if a Linux client cannot write, fsync,
+restart and read back correctly after the first slice and one correction round,
+report that instead of starting NFS2.
+
+## What happens to the 9p work
+
+- zq3 ends incomplete and superseded, with r40 as its best result: T1-T4 and
+  T6-T10, plus T11 in a weaker form. T5 never passed. It is not recorded as
+  passed.
+- The 9p code stays on `main`, frozen and unchanged, until NFS8 has passed. It is
+  then the way back if NFS fails.
+- Unmerged branches are kept, not merged: q45 `bb0ee1a9`, r45 `0bac3a8a`, s45
+  `605ae73d`, v45 `f02ac8a7`, x45 `22a3701e`.
+- Run records and evidence stay. The filesystem core that zq3 tested (journal,
+  commits, permissions, restarts) is used unchanged.

@@ -6,9 +6,10 @@ canaries, retire NFS, or change production PVs/consumers. Production migration
 and NFS retirement belong to a separate future project. Existing workload
 patterns are compatibility examples, not a migration checklist.
 
-HomelabFS is past the concept phase: the single-node local core and the
-retained-9p guest bridge are implemented and under controlled lab acceptance
-(zq3); the distributed core is not implemented. The Go FUSE code under
+HomelabFS is past the concept phase: the single-node local core is implemented;
+the distributed core is partly wired, off by default, and not proven on the lab.
+On 2026-12-17 Paul moved the guest path from 9p to a local NFS mount: follow
+`docs/NFS-guest-path.md`. The retained-9p bridge and zq3 are frozen. The Go FUSE code under
 `tools/poc/` is a loopback compatibility probe, not a distributed filesystem.
 
 Before working on the lab, read `docs/Lab-operations.md` and
@@ -57,10 +58,10 @@ Before working on the lab, read `docs/Lab-operations.md` and
   The distributed core (replication, commit, fencing, failover) remains
   unimplemented.
 
-Follow `docs/Direction.md` (Paul, 2026-12-14): no new pre-zq3 spec, sim or
-codec work; making one zq3 run finish comes first; the first wiring wave
-(R10, then R11) starts behind off-by-default configuration; measure progress
-by the zq3 high-water mark and by the parts that run in the real daemon.
+Follow `docs/Direction.md` (2026-12-17): the NFS guest path and the distributed
+core are worked on side by side; 9p, the custom kernel and zq3 are frozen; new
+wiring stays off by default; measure progress by the furthest NFS gate passed
+and by the parts that run in the real daemon.
 
 Keep `README.md` current. Whenever progress was made — a task completed, a
 lab run recorded, a capability added, a spec or gate changed — update the
