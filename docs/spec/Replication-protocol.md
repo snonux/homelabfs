@@ -1541,8 +1541,10 @@ its crashed disk as a new incarnation: it is ServingReady (admin reason
 for the new lifetime. The R19 restart machine itself is covered by
 `internal/recovery` (`TestRestartBetweenEveryPhase`); the acceptance drives
 the R17 phase order through `RunRecovery` with nothing in flight at the
-restart. Mutants killed: no ServingReady check, `LocalGate` reads unchecked,
-A keeping B as a dependency, `OwnerOriginReady` without B.
+restart. Mutants killed: no ServingReady check, `LocalGate` reads unchecked
+(also by the concurrent reader alone, whose reads go to a counter behind
+its own `LocalGate`), A keeping B as a dependency, `OwnerOriginReady`
+without B.
 
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and

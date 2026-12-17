@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
@@ -311,7 +312,7 @@ func (x *r22) originRestart() {
 	w := x.w
 	old := w.nodes[roleC].launch
 	x.replace(roleC, x.cfgs[roleC]) // the same journal disk: the stream continues
-	stop, admittedEarly := x.concurrentReader(roleC)
+	stop, admittedEarly, admitted := x.concurrentReader(roleC)
 	x.walk(roleC, true, func(shown recovery.Status) {
 		if shown.Phase == recovery.Installing { // R19 installs the successor at A, then registers it
 			x.expect(w.nodes[roleC].launch)
@@ -326,6 +327,7 @@ func (x *r22) originRestart() {
 		x.refused(roleC, "O restart "+shown.Readiness().WaitReason)
 		x.read(roleB, x.write(roleB)) // remote O+A continue
 	})
+	x.waitAdmitted(admitted) // the reader is live: it is admitted once C serves
 	stop()
 	if n := admittedEarly.Load(); n != 0 {
 		w.t.Fatalf("seed %d: %d reads admitted on C before SERVING", w.seed, n)
@@ -334,6 +336,18 @@ func (x *r22) originRestart() {
 		w.t.Fatalf("seed %d: C's old lifetime still permitted at A", w.seed)
 	}
 	x.read(roleC, x.write(roleC))
+}
+
+// waitAdmitted waits until the concurrent reader was admitted at least
+// once, so a reader that never ran cannot pass.
+func (x *r22) waitAdmitted(admitted *atomic.Int64) {
+	deadline := time.Now().Add(10 * time.Second)
+	for admitted.Load() == 0 {
+		if time.Now().After(deadline) {
+			x.w.t.Fatalf("seed %d: the concurrent reader was never admitted after SERVING", x.w.seed)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // expect installs l as the expected incarnation at A and B.
@@ -345,14 +359,21 @@ func (x *r22) expect(l record.Launch) {
 	}
 }
 
-// concurrentReader keeps reading through role i's LocalGate until stop and
-// counts every read admitted while the gate showed no SERVING both before
-// and after the call (the gate only moves towards SERVING here, so such a
-// read was admitted before ServingReady).
-func (x *r22) concurrentReader(i int) (stop func(), early *atomic.Int64) {
-	early = new(atomic.Int64)
+// concurrentReader keeps reading through a LocalGate of role i's
+// Replication until stop. Its reads go to a counter, not to A, so a call
+// that reaches it was admitted by the gate; it counts every admission while
+// the gate showed no SERVING both before and after the call (the gate only
+// moves towards SERVING here, so such a read was admitted before
+// ServingReady), and every admission in all.
+func (x *r22) concurrentReader(i int) (stop func(), early, admitted *atomic.Int64) {
+	early, admitted = new(atomic.Int64), new(atomic.Int64)
+	reached := new(atomic.Int64)
+	local, err := NewLocalGate(x.w.nodes[i].r, countingReadsTo{reached})
+	if err != nil {
+		x.w.t.Fatal(err)
+	}
 	done, quit := make(chan struct{}), make(chan struct{})
-	local, gate, header := x.local[i], x.gates[i], x.lookup(i, "absent")
+	gate := x.gates[i]
 	go func() {
 		defer close(done)
 		for {
@@ -361,14 +382,26 @@ func (x *r22) concurrentReader(i int) (stop func(), early *atomic.Int64) {
 				return
 			default:
 			}
-			serving := gate.ServingReady(x.closure)
-			if _, err := local.Serve(context.Background(), header); !errors.Is(err, ErrNotReady) && !serving && !gate.ServingReady(x.closure) {
-				early.Add(1)
+			serving, before := gate.ServingReady(x.closure), reached.Load()
+			_, _ = local.Serve(context.Background(), record.NormalControl{})
+			if reached.Load() != before {
+				admitted.Add(1)
+				if !serving && !gate.ServingReady(x.closure) {
+					early.Add(1)
+				}
 			}
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { close(quit); <-done }) }, early
+	return func() { once.Do(func() { close(quit); <-done }) }, early, admitted
+}
+
+// countingReadsTo counts the reads a LocalGate let through.
+type countingReadsTo struct{ n *atomic.Int64 }
+
+func (c countingReadsTo) Serve(context.Context, record.NormalControl) (record.NormalControl, error) {
+	c.n.Add(1)
+	return record.NormalControl{}, nil
 }
 
 // partnerRestart restarts B: it waits for fr3, A refuses its successor,
