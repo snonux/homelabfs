@@ -9,7 +9,7 @@
 
 Kept by the observer session; checked every 30 minutes and committed when it
 changes.
-Last update: 2026-12-17 18:35Z. Sources: README, `docs/Direction.md`, the zq3
+Last update: 2026-12-17 19:05Z. Sources: README, `docs/Direction.md`, the zq3
 run records, task notes and git. Run results are as recorded there, not
 re-verified by the observer.
 
@@ -47,7 +47,7 @@ observer's judgement (2026-12-17), not a measurement.
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; four NFS steps merged; the storage core is being reworked to scale (3 of 6 steps written, none merged); not yet run on the lab over NFS |
+| 1. One machine, used from a VM | 55-60% | Correct in zq3's tests; four NFS steps merged; the storage core is being reworked to scale (3 of 6 steps written, the first merged); not yet run on the lab over NFS |
 | 2. Replication between machines | 45-50% | Most parts exist and work together in simulation; nothing on real machines |
 | 3. Recovery when a machine fails | 30% | Much designed and simulated; first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
@@ -99,19 +99,18 @@ observer's judgement (2026-12-17), not a measurement.
   With files created one at a time, the volume was full after 378 files. The common
   cause: each command handles the whole volume. Paul's rule (12-17) is that saving
   must not slow down as data grows ([Performance](Performance.md)).
-  - Earlier saves (`f55`): fixed on its branch; the second review found
-    the code correct and one test too weak; corrected, final test run. A save after
-    1000 earlier ones takes 3.8 ms instead of 312 ms in the simulator (agent's
-    figures). Each save checks only the new journal part; the whole journal is
-    checked at start, after errors, at a takeover and in the background.
+  - Earlier saves (`f55`): merged. A save after 1000 earlier ones takes 3.8 ms instead
+    of 312 ms in the simulator (agent's figures). Each save checks only the new journal
+    part; the whole journal is checked at start, after errors, at a takeover and in the
+    background.
   - The rest: the storage design (`n55`) is decided and merged after five reviews
     ([design](design/Storage-core.md)): a small index (bbolt), checksums per block,
     checkpoints in the background. Calculated, not measured: about 9 KiB written and
-    one disk sync per 4 KiB save. Step S2 (`l55`) got its missing test and
-    waits for `f55`. S3 (`g55`) is written, its review asks only for
-    two missing tests: a save now
+    one disk sync per 4 KiB save. Step S2 (`l55`) is in its final tests,
+    then a short re-review. S3 (`g55`) is written, its two missing
+    tests are in, it merges after S2: a save now
     hashes 4 KiB of file content at any file size (12 MiB before, for a 4 MiB file).
-    The time becomes flat only together with `f55` and step S4.
+    The time becomes flat only with step S4.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   The new storage format has to fix it; only test data is affected. The journal was
@@ -128,8 +127,6 @@ observer's judgement (2026-12-17), not a measurement.
 - README.md is down from 180 KB to 5 KB, with a size check and `docs/Index.md` as the
   entry point; `v55` has split the first eight large documents.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
-- **To settle before the NFS lab gate:** the test setups still limit a volume to
-  4 MiB (`e55`).
 - **Known price of NFS:** another guest can briefly read old data, so several
   guests writing the same file is not supported.
 - **Distributed work is moving again.** Paul decided on 2026-12-17 that 6z4 (R20)
@@ -163,7 +160,7 @@ observer's judgement (2026-12-17), not a measurement.
 ## What would show real progress next
 
 1. Saving that no longer
-   slows down as data grows (`f55`, then storage steps S2 to S4), and the remaining
+   slows down as data grows (storage steps S2 to S4), and the remaining
    NFS tasks (`855`, `955`, `265`); then the NFS gate on the lab (`b55`).
 2. The rest of W1 wired into the daemon, still off by default.
 3. Replication running between the three lab guests.
@@ -254,3 +251,4 @@ working mount.
 | 12-17 17:35 | 755, 055 and 155 merged; g55's code found correct, two tests missing | the new doc size limit held up finished tasks | doc size no longer blocks code reviews; estimate 35% to 37% |
 | 12-17 18:05 | no merge in this half hour; f55, g55 in final test runs, e55 and 165 in review | three storage steps wait for f55's test run | none needed |
 | 12-17 18:35 | e55 and 165 merged; 855 (daemon settings) started; flaky tests fixed, review next | f55 waited for a slow test package that does not concern it | had f55 merged now and the slow package run afterwards |
+| 12-17 19:05 | f55 merged (first fix for slow saves), x55 merged (two flaky tests); l55 in final tests; 855 in tests | every storage step waited 27 min for one simulation test | that test now runs after merges; S4 to be planned already |
