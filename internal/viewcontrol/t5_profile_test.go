@@ -166,10 +166,10 @@ func (p *t5Probe) observeExecute(_ int, op string, payload []byte, took time.Dur
 		Intent struct{ Opcode string }
 	}
 	if json.Unmarshal(payload, &body) == nil {
-		switch {
-		case op == "VIEW_ACK":
+		switch op {
+		case "VIEW_ACK":
 			key += " " + body.Phase
-		case op == "CALL":
+		case "CALL":
 			key += " " + body.Intent.Opcode
 		}
 	}

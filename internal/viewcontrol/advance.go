@@ -52,7 +52,7 @@ import (
 //  5. the requester holds no active PAGE or OBJECT lease (holdsCacheLease):
 //     those are target-bound cache by definition, and only the recall's STOP
 //     revokes what the guest published under them;
-//  6. the grant fits every bound (sourceFits, grantFits): Sources for the
+//  6. the grant fits every bound (keyFits, grantFits): Sources for the
 //     current cut, and the lease table, control and identity credits and
 //     Revisions for the lease. A grant that would be BLOCKED for capacity
 //     falls back to the recall instead. Before xf4 this request started a
