@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -45,6 +46,8 @@ type Server struct {
 	auth     *Authority
 	verifier [8]byte
 	slots    chan struct{}
+	cookies  cookieTable   // READDIR cookies (NFS2, readdir.go)
+	leaked   atomic.Uint64 // references settle could not drop (namespace.go)
 
 	mu       sync.Mutex
 	closed   bool

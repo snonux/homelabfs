@@ -187,6 +187,7 @@ func (c *client) mnt(path string) []byte {
 type fattr struct {
 	kind, mode, nlink, uid, gid uint32
 	size, fileid                uint64
+	atime, mtime, ctime         [2]uint32
 }
 
 func readFattr(d *decoder) fattr {
@@ -198,8 +199,8 @@ func readFattr(d *decoder) fattr {
 	d.uint32()
 	d.uint64()
 	a.fileid = d.uint64()
-	for range 6 {
-		d.uint32()
+	for _, t := range []*[2]uint32{&a.atime, &a.mtime, &a.ctime} {
+		t[0], t[1] = d.uint32(), d.uint32()
 	}
 	return a
 }

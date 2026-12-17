@@ -15,7 +15,10 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
-func TestProtocolRoundTrips(t *testing.T) {
+// The NFS1 round trip, split by area (455 review): mount and root,
+// create and lookup, data, file system info, and refusals.
+
+func TestMountAndRootAttributes(t *testing.T) {
 	r := newRig(t, nil)
 	c := r.dial()
 	c.call(progNFS, procNull, nil, acceptSuccess)
@@ -29,7 +32,6 @@ func TestProtocolRoundTrips(t *testing.T) {
 	if d := c.call(progMount, mountMnt, e.b, acceptSuccess); d.uint32() != mnt3NoEnt {
 		t.Fatal("MNT of an unknown export")
 	}
-
 	st, d := c.nfs(procFsinfo, fhArgs(root).b)
 	if st != nfs3OK {
 		t.Fatal("FSINFO", st)
@@ -42,6 +44,11 @@ func TestProtocolRoundTrips(t *testing.T) {
 	if a := readFattr(d); st != nfs3OK || a.kind != nf3Dir || a.mode != 0o755 || d.err != nil || len(d.b) != 0 {
 		t.Fatal("GETATTR root", st, a)
 	}
+}
+
+func TestCreateLookupAndAccess(t *testing.T) {
+	c := newRig(t, nil).dial()
+	root := c.mnt("/")
 	if st, _ := c.lookup(root, "missing"); st != nfs3ErrNoEnt {
 		t.Fatal("LOOKUP missing", st)
 	}
@@ -58,16 +65,20 @@ func TestProtocolRoundTrips(t *testing.T) {
 	if st, got := c.lookup(root, "f"); st != nfs3OK || !bytes.Equal(got, fh) {
 		t.Fatal("LOOKUP f", st)
 	}
-
 	a := &encoder{}
 	a.opaque(fh)
 	a.uint32(0x3f)
-	st, d = c.nfs(procAccess, a.b)
+	st, d := c.nfs(procAccess, a.b)
 	postOp(d)
 	if got := d.uint32(); st != nfs3OK || got != access3Read|access3Modify|access3Extend {
 		t.Fatalf("ACCESS %d %#x", st, got)
 	}
+}
 
+func TestWriteReadAndCommit(t *testing.T) {
+	c := newRig(t, nil).dial()
+	root := c.mnt("/")
+	_, fh := c.create(root, "f", createGuarded, 0o644)
 	st, n, committed, verf := c.write(fh, 0, []byte("hello, nfs"), 0)
 	if st != nfs3OK || n != 10 || committed != stableFileSync {
 		t.Fatal("UNSTABLE WRITE must be answered FILE_SYNC", st, n, committed)
@@ -84,8 +95,12 @@ func TestProtocolRoundTrips(t *testing.T) {
 	if st, _ := c.commit(root); st != nfs3OK {
 		t.Fatal("COMMIT directory", st)
 	}
+}
 
-	st, d = c.nfs(procFsstat, fhArgs(root).b)
+func TestFsstatAndPathconf(t *testing.T) {
+	c := newRig(t, nil).dial()
+	root := c.mnt("/")
+	st, d := c.nfs(procFsstat, fhArgs(root).b)
 	postOp(d)
 	if total := d.uint64(); st != nfs3OK || total == 0 {
 		t.Fatal("FSSTAT", st)
@@ -96,14 +111,11 @@ func TestProtocolRoundTrips(t *testing.T) {
 	if st != nfs3OK || d.uint32() != nameLimit {
 		t.Fatal("PATHCONF", st)
 	}
+}
 
-	// Unimplemented procedures answer NOTSUPP in their own error shape.
-	rm := fhArgs(root)
-	rm.opaque([]byte("f"))
-	st, d = c.nfs(procRemove, rm.b)
-	if st != nfs3ErrNotSupp || !slices.Equal(d.b, make([]byte, 8)) {
-		t.Fatal("REMOVE", st, d.b)
-	}
+func TestProtocolRefusals(t *testing.T) {
+	c := newRig(t, nil).dial()
+	root := c.mnt("/")
 	c.call(progNFS, procCommit+1, nil, acceptProcUnavail)
 	if d := c.raw(progNFS, 4, procNull, authSys, nil); d.uint32() != replyAccepted || d.uint32() != authNone || len(d.opaque(400)) != 0 || d.uint32() != acceptProgMismatch {
 		t.Fatal("NFSv4 must be refused")
@@ -111,6 +123,8 @@ func TestProtocolRoundTrips(t *testing.T) {
 	if d := c.raw(progNFS, versNFS, procGetattr, authNone, fhArgs(root).b); d.uint32() != replyDenied || d.uint32() != rejectAuthError || d.uint32() != authTooWeak {
 		t.Fatal("AUTH_NONE GETATTR must be denied")
 	}
+	// Undecodable arguments answer GARBAGE_ARGS.
+	c.call(progNFS, procGetattr, []byte{0, 0}, acceptGarbageArgs)
 }
 
 func TestHandleAndPermissionErrors(t *testing.T) {
@@ -226,14 +240,30 @@ func TestWriteAnsweredFileSyncOnlyAfterCommit(t *testing.T) {
 	g.mu.Lock()
 	g.hold, g.held, g.ops = make(chan struct{}), make(chan struct{}, 1), nil
 	g.mu.Unlock()
-	type reply struct {
-		st, n, committed uint32
-	}
-	got := make(chan reply, 1)
+	got := make(chan writeReply, 1)
 	go func() {
 		st, n, committed, _ := c.write(fh, 0, []byte("durable"), 0)
-		got <- reply{st, n, committed}
+		got <- writeReply{st, n, committed}
 	}()
+	expectHeldAtCommit(t, g, got)
+	g.mu.Lock()
+	close(g.hold)
+	g.hold = nil
+	g.mu.Unlock()
+	if rep := <-got; rep.st != nfs3OK || rep.n != 7 || rep.committed != stableFileSync {
+		t.Fatal("WRITE after commit", rep)
+	}
+	if ops := g.seen(); !slices.Equal(ops[:4], []fsapi.Operation{fsapi.Open, fsapi.Write, fsapi.Sync, fsapi.Release}) {
+		t.Fatal("handle not released", ops)
+	}
+}
+
+type writeReply struct{ st, n, committed uint32 }
+
+// expectHeldAtCommit waits until the WRITE reaches its held Sync and checks
+// that no reply was sent before or while the Sync is held.
+func expectHeldAtCommit(t *testing.T, g *gate, got <-chan writeReply) {
+	t.Helper()
 	select {
 	case <-g.held:
 	case rep := <-got:
@@ -249,18 +279,15 @@ func TestWriteAnsweredFileSyncOnlyAfterCommit(t *testing.T) {
 		t.Fatal("WRITE answered before its commit", rep)
 	case <-time.After(200 * time.Millisecond):
 	}
-	g.mu.Lock()
-	close(g.hold)
-	g.hold = nil
-	g.mu.Unlock()
-	if rep := <-got; rep.st != nfs3OK || rep.n != 7 || rep.committed != stableFileSync {
-		t.Fatal("WRITE after commit", rep)
-	}
-	if ops := g.seen(); !slices.Equal(ops[:4], []fsapi.Operation{fsapi.Open, fsapi.Write, fsapi.Sync, fsapi.Release}) {
-		t.Fatal("handle not released", ops)
-	}
+}
 
-	// A failed commit is never acknowledged as a stable write.
+// A failed commit is never acknowledged as a stable write.
+func TestFailedCommitIsNeverAcknowledged(t *testing.T) {
+	g := &gate{}
+	r := newRig(t, func(fs fsapi.Filesystem) fsapi.Filesystem { g.inner = fs; return g })
+	c := r.dial()
+	root := c.mnt("/")
+	_, fh := c.create(root, "f", createGuarded, 0o644)
 	g.mu.Lock()
 	g.failSync = true
 	g.mu.Unlock()
@@ -315,12 +342,16 @@ func TestReadBackAfterRestart(t *testing.T) {
 	}
 }
 
-func TestAdmission(t *testing.T) {
+func admissionBase(r *rig) Config {
+	return Config{Enabled: true, Service: r.vol.Service, Volume: r.vol.Info.Volume, Root: r.vol.Info.Root, IOBytes: r.vol.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
+}
+
+func TestConfigValidation(t *testing.T) {
 	r := newRig(t, nil)
 	if _, err := New(Config{}); err == nil {
 		t.Fatal("zero configuration accepted")
 	}
-	base := Config{Enabled: true, Service: r.vol.Service, Volume: r.vol.Info.Volume, Root: r.vol.Info.Root, IOBytes: r.vol.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
+	base := admissionBase(r)
 	for name, mutate := range map[string]func(*Config){
 		"disabled":   func(c *Config) { c.Enabled = false },
 		"no clients": func(c *Config) { c.Clients = nil },
@@ -334,6 +365,10 @@ func TestAdmission(t *testing.T) {
 			t.Error(name, "accepted")
 		}
 	}
+}
+
+func TestAdmission(t *testing.T) {
+	base := admissionBase(newRig(t, nil))
 	t.Run("unreserved source port is refused", func(t *testing.T) {
 		if probeNull(t, base, nil) {
 			t.Fatal("unreserved source port admitted")

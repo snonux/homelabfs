@@ -55,7 +55,7 @@ reference beyond one call (tested: lookups equal forgets, opens equal
 releases). A READ whose open happened before another client's unlink releases
 its open and answers STALE, never data of the deleted object. A Linux client
 keeps a file it has open across an unlink by renaming it (silly rename), which
-needs RENAME (NFS2, `555`), not server state.
+needs RENAME (NFS2, `555`, now on main), not server state.
 
 ## 2. Evidence (Go tests, `go test ./internal/nfsfront/ ./cmd/hfs-nfs1-dev/`)
 
@@ -114,7 +114,7 @@ revoked-access steps reported FAIL as they must on tmpfs. A taken port gave
 - Procedures other than GETATTR, READ and WRITE make one more Getattr call to
   check their first handle (deleted or foreign). The hot paths are unchanged.
 - A file deleted while a guest has it open is only kept by the client's silly
-  rename, which needs RENAME (`555`).
+  rename (RENAME from `555`); no kernel-client run has shown it with NFS4 yet.
 - The handle cache of `h55` (NFS12) must keep these rules: a cached open or
   reference must not keep a deleted object answering, and must be dropped on
   Revoke.

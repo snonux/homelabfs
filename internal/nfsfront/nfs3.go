@@ -57,6 +57,7 @@ const (
 
 	createUnchecked = 0
 	createGuarded   = 1
+	createExclusive = 2
 
 	fhLimit   = 64
 	nameLimit = 255
@@ -99,6 +100,10 @@ func (s *Server) nfs(ctx context.Context, c *call) []byte {
 	case procPathconf:
 		ok = s.pathconf(ctx, c, e)
 	default:
+		var handled bool
+		if handled, ok = s.namespace(ctx, c, e); handled {
+			break
+		}
 		fail(e, c.proc, nfs3ErrNotSupp)
 		return e.b
 	}
@@ -390,35 +395,44 @@ func (s *Server) write(ctx context.Context, c *call, e *encoder) bool {
 	return true
 }
 
-// sattr3 is the subset of settable attributes CREATE honours in this slice.
+// sattr3 is a decoded NFSv3 sattr3. CREATE, MKDIR and SYMLINK honour only
+// mode (the owner comes from the caller's credentials, the group from the
+// service's creation rules); SETATTR maps every field.
 type sattr3 struct {
-	mode    *uint32
-	size    *uint64
-	invalid bool
+	mode, uid, gid *uint32
+	size           *uint64
+	atime, mtime   timeSet
+	invalid        bool
+}
+
+// timeSet is a set_atime or set_mtime: how is DONT_CHANGE (0),
+// SET_TO_SERVER_TIME (1) or SET_TO_CLIENT_TIME (2) with t.
+type timeSet struct {
+	how uint32
+	t   fsapi.Timestamp
 }
 
 func readSattr(d *decoder) sattr3 {
 	var a sattr3
-	if d.bool() {
-		v := d.uint32()
-		a.mode = &v
-	}
-	if d.bool() { // uid: the owner comes from the caller's credentials
-		d.uint32()
-	}
-	if d.bool() { // gid: chosen by the service's creation rules
-		d.uint32()
+	for _, p := range []**uint32{&a.mode, &a.uid, &a.gid} {
+		if d.bool() {
+			v := d.uint32()
+			*p = &v
+		}
 	}
 	if d.bool() {
 		v := d.uint64()
 		a.size = &v
 	}
-	for range 2 { // atime, mtime: DONT_CHANGE, SET_TO_SERVER_TIME or client time
-		switch d.uint32() {
+	for _, ts := range []*timeSet{&a.atime, &a.mtime} {
+		ts.how = d.uint32()
+		switch ts.how {
 		case 0, 1:
 		case 2:
-			d.uint32()
-			d.uint32()
+			ts.t = fsapi.Timestamp{Seconds: int64(d.uint32()), Nanoseconds: d.uint32()}
+			if !ts.t.Valid() {
+				a.invalid = true
+			}
 		default:
 			a.invalid = true
 		}
@@ -431,11 +445,12 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	name := c.args.opaque(nameDecodeLimit)
 	how := c.args.uint32()
 	var attrs sattr3
+	var verf [8]byte
 	switch how {
 	case createUnchecked, createGuarded:
 		attrs = readSattr(c.args)
 	default:
-		c.args.fixed(8) // EXCLUSIVE verifier
+		copy(verf[:], c.args.fixed(8)) // EXCLUSIVE verifier
 	}
 	if c.args.err != nil {
 		return false
@@ -444,7 +459,13 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 		fail(e, c.proc, nfs3ErrBadHandle)
 		return true
 	}
-	attr, status := s.createFile(ctx, c.cred, dir, string(name), how, attrs)
+	var attr *fsapi.Attr
+	var status uint32
+	if how == createExclusive {
+		attr, status = s.createExclusive(ctx, c.cred, dir, string(name), verf)
+	} else {
+		attr, status = s.createFile(ctx, c.cred, dir, string(name), how, attrs)
+	}
 	e.uint32(status)
 	if status == nfs3OK {
 		e.bool(true)
@@ -457,12 +478,8 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 }
 
 // createFile runs one UNCHECKED or GUARDED CREATE and drops the open and
-// lookup references it acquired. EXCLUSIVE needs a stored verifier and a
-// following SETATTR (NFS2), so it answers NOTSUPP.
-//
-// Known gap (for NFS2): when Release or Forget fails after a successful
-// Create, the reply is an error although the file exists. An UNCHECKED
-// retry then succeeds; a GUARDED retry sees EXIST.
+// lookup references it acquired. A failed drop does not turn the reply into
+// an error, because the file exists (see settle).
 func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, how uint32, attrs sattr3) (*fsapi.Attr, uint32) {
 	if how != createUnchecked && how != createGuarded {
 		return nil, nfs3ErrNotSupp
@@ -485,12 +502,8 @@ func (s *Server) createFile(ctx context.Context, cred fsapi.Cred, dir fsapi.Obje
 	if err != nil {
 		return nil, statusOf(err)
 	}
-	_, err = s.do(ctx, cred, fsapi.Command{Operation: fsapi.Release, Handle: res.Handle, Generation: res.Generation})
-	if _, ferr := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Forget, Object: res.Attr.Object, Count: 1}); err == nil {
-		err = ferr
-	}
-	if err != nil {
-		return nil, statusOf(err)
+	if st := s.settle(ctx, cred, res.Handle, res.Generation, res.Attr.Object); st != nfs3OK {
+		return nil, st
 	}
 	return res.Attr, nfs3OK
 }
