@@ -40,6 +40,7 @@ LIVE = [
         ("docs/NFS-guest-path.md", "Plan for the local NFS guest mount, its gate G1-G10 and its tasks."),
         ("docs/NFS1-result.md", "Result of NFS1, the first NFSv3 slice in the daemon (task 455)."),
         ("docs/NFS2-result.md", "Result of NFS2, namespace and attribute operations (task 555)."),
+        ("docs/NFS11-result.md", "Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3."),
         ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
         ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
         ("docs/Canary-patterns.md", "Five representative synthetic canary workload patterns."),
