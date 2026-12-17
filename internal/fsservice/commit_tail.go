@@ -271,10 +271,13 @@ func (s *Service) prefixPass(ctx context.Context, start time.Time) (bool, error)
 		if s.stopReason.Load() != nil {
 			return errPrefixCheckStopped
 		}
+		// Piece k is due at (k+1)/pieces of the period: nothing is read
+		// right after the complete verification at open, and the last
+		// piece is read by the end of the period.
+		k++
 		if err := sleepUntil(ctx, start.Add(time.Duration(k)*interval)); err != nil {
 			return err
 		}
-		k++
 		// Yield to commits: never read while the worker runs a command or
 		// commands wait. Time spent here is caught up afterwards.
 		for t.busy.Load() > 0 || len(s.queue) > 0 {
