@@ -1274,6 +1274,19 @@ behind for every pair. Further tests pin the default (no loop, no
 observation, lag unavailable), the start refusals and that a hung dial is cut
 by the pass deadline and does not block `Close`.
 
+Race record (task 445 rule): commit `fc068b71a433b6ddd9ca6d542ac1c97399fdcf27`,
+`GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1 -p 2 -timeout 55m` over
+29 packages (`internal/admin`, `internal/normalnode` and every package that
+imports either, including through tests: `cmd/{hfs-controlled-runtime,hfs-lab,
+hfs-retained9p-operator,hfs-runtime-prep,hfs-smoke-driver,homelabfs}`,
+`internal/admin/emergencyadmin`, `checkpoint/closure`, `controlledruntime`,
+`daemoncli`, `emergency/{activation,admit,exit,gate,local,registry}`,
+`journal/emergency`, `labrunner`, `metrics`, `recovery/{evidence,fullrestart,loss}`,
+`replication/simtest`, `retained9plab`, `runtimeprep`,
+`snapshot/{barrier,restore}`), 2026-12-17 04:13:59-04:41:11Z, wall 27 min 12 s,
+cloud container (4 CPUs): **all pass** (slowest: `replication/simtest` 1501 s,
+`controlledruntime` 875 s).
+
 Reserve bounded credits before grants for origin staging/sync/result fragments,
 A's complete logical overlay, M's accepted graph, retries, reader domains and
 recovery/control reserve. Fairly queue origins/volumes, bound client waits and
