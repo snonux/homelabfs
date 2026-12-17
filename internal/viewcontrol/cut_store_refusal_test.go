@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -81,6 +82,15 @@ func TestCutStoreRefusesDamagedCuts(t *testing.T) {
 			raw, _ := json.Marshal(source)
 			return b.Bucket(cutBucket).Put([]byte(key), raw)
 		},
+		// Same length, so the reference (StateBytes) still matches: only the
+		// key binding (hash of State) refuses it (durability review X2).
+		"state byte flipped": func(t *testing.T, b *bolt.Bucket, cuts map[string][]byte) error {
+			key, source := firstCut(t, cuts)
+			source.State = slices.Clone(source.State)
+			source.State[0] ^= 1
+			raw, _ := json.Marshal(source)
+			return b.Bucket(cutBucket).Put([]byte(key), raw)
+		},
 		"metadata changed": func(t *testing.T, b *bolt.Bucket, cuts map[string][]byte) error {
 			key, source := firstCut(t, cuts)
 			source.Applied.Sequence++
@@ -133,6 +143,42 @@ func TestCutStoreCountsCutsAgainstLedgerBytes(t *testing.T) {
 	if !maps.EqualFunc(after, cuts, func(a, b []byte) bool { return string(a) == string(b) }) {
 		t.Fatal("a refused save changed the stored cuts")
 	}
+}
+
+// TestCutStoreReopenCountsCutsAgainstLedgerBytes (durability review X7)
+// pads a closed ledger's value with an unknown field so that the value alone
+// fits LedgerBytes but the value plus its stored cuts is one byte over: the
+// reopen refuses with NoSpace. (The rig's LedgerBytes is about 190 MB, so
+// the case pads once; every other reopen test is the fitting side.)
+func TestCutStoreReopenCountsCutsAgainstLedgerBytes(t *testing.T) {
+	r := newZQ3Rig(t, 0)
+	newMutator(r, 0).run(2)
+	cuts, value := diskCuts(t, r.controller.db)
+	stored := 0
+	for _, raw := range cuts {
+		stored += len(raw)
+	}
+	limit := r.cc.Authorization.Enrollment.Bounds.LedgerBytes
+	padded := padValue(t, value, limit-stored+1)
+	if len(padded) > limit || len(padded)+stored != limit+1 {
+		t.Fatalf("padded value %d B + cuts %d B against %d", len(padded), stored, limit)
+	}
+	r.rewriteDisk(func(b *bolt.Bucket) error { return b.Put([]byte("state"), padded) })
+	if err := r.reopenErr(padded); !errors.Is(err, fsapi.NoSpace) {
+		t.Fatalf("value %d B + cuts %d B against %d: reopen %v", len(padded), stored, limit, err)
+	}
+}
+
+// padValue adds an unknown string field to the JSON object value so that it
+// encodes to exactly size bytes.
+func padValue(t *testing.T, value []byte, size int) []byte {
+	t.Helper()
+	head, tail := `{"Pad":"`, `",`
+	fill := size - (len(value) - 1) - len(head) - len(tail)
+	if fill < 0 {
+		t.Fatalf("value %d B does not fit %d B", len(value), size)
+	}
+	return []byte(head + strings.Repeat("p", fill) + tail + string(value[1:]))
 }
 
 // TestRestartDigestCoversCuts suspends a controller and checks that
@@ -195,6 +241,50 @@ func TestSuspendRestartComparesStoredCuts(t *testing.T) {
 	}
 }
 
+// TestSuspendRestartRefusesExtraStoredCut stores one more cut on disk than
+// the controller holds, under a key nothing names (durability review X16):
+// SuspendRestart refuses before suspending, so the extra cut is never
+// carried into a restart, and LedgerEvidence no longer Matches (X6).
+func TestSuspendRestartRefusesExtraStoredCut(t *testing.T) {
+	r := newZQ3Rig(t, 0)
+	c := r.controller
+	before, err := c.LedgerEvidence(t.Context())
+	must(t, err)
+	cuts, _ := diskCuts(t, c.db)
+	key, _ := firstCut(t, cuts)
+	must(t, c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(version)).Bucket(cutBucket).Put([]byte(digest("extra")+digest("cut")), cuts[key])
+	}))
+	after, err := c.LedgerEvidence(t.Context())
+	must(t, err)
+	if !before.Matches || after.Matches {
+		t.Fatalf("evidence Matches %v before, %v with an extra stored cut", before.Matches, after.Matches)
+	}
+	if _, err := c.SuspendRestart(t.Context()); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("SuspendRestart accepted an extra stored cut: %v", err)
+	}
+}
+
+// TestLedgerEvidenceMatchesCoversCutLengths changes the length of one
+// stored cut on disk under an open controller (durability review X6):
+// LedgerEvidence's Matches turns false, and Bytes counts the stored cut.
+func TestLedgerEvidenceMatchesCoversCutLengths(t *testing.T) {
+	r := newZQ3Rig(t, 0)
+	c := r.controller
+	before, err := c.LedgerEvidence(t.Context())
+	must(t, err)
+	cuts, _ := diskCuts(t, c.db)
+	key, _ := firstCut(t, cuts)
+	must(t, c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(version)).Bucket(cutBucket).Put([]byte(key), append(slices.Clone(cuts[key]), ' '))
+	}))
+	after, err := c.LedgerEvidence(t.Context())
+	must(t, err)
+	if !before.Matches || after.Matches || after.Bytes != before.Bytes+1 {
+		t.Fatalf("evidence before %+v, after a grown cut %+v", before, after)
+	}
+}
+
 // TestRestartRefusesAlteredStoredCut suspends a controller, alters its
 // stored cut on disk and reopens it with current source restoration, as
 // Restart.Reopen does, with recovery granted for exactly the suspended
@@ -226,8 +316,11 @@ func TestRestartRefusesAlteredStoredCut(t *testing.T) {
 				must(t, reopened.Close())
 				return
 			}
-			if err == nil {
-				t.Fatal("a ledger with an altered cut reopened")
+			// A cut changed alone fails loadCuts (Stale). With its reference
+			// it loads, and the primitive facts' recovery hash (the restart
+			// digest) refuses the different value (Unavailable).
+			if want := map[bool]error{false: fsapi.Stale, true: fsapi.Unavailable}[tc.reference]; !errors.Is(err, want) {
+				t.Fatalf("a ledger with an altered cut reopened: %v, want %v", err, want)
 			}
 			if tc.reference {
 				if err = restart.CheckCut(value); !errors.Is(err, fsapi.Stale) {

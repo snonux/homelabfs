@@ -455,10 +455,17 @@ func (f *Facts) CheckRecovery(ctx context.Context, enrollment viewcontrol.Enroll
 		}
 		return f.restart.controller.CheckCut(raw)
 	}
-	if len(l.Fences) != 0 || len(l.Cuts)+len(l.Domains)+len(l.Leases)+len(l.Reservations)+len(l.Tickets) != 0 || l.Recall != nil {
+	if !l.initialEmpty() {
 		return fsapi.Unavailable
 	}
 	return nil
+}
+
+// initialEmpty reports whether l is an empty initial controller ledger, the
+// only one a crash reopen without a barriered restart may recover: no
+// fences, retained cuts, domains, leases, reservations, tickets or recall.
+func (l factsLedger) initialEmpty() bool {
+	return len(l.Fences) == 0 && len(l.Cuts)+len(l.Domains)+len(l.Leases)+len(l.Reservations)+len(l.Tickets) == 0 && l.Recall == nil
 }
 
 // CheckUnadopted checks the complete universal exclusion set against actual

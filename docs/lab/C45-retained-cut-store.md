@@ -5,9 +5,9 @@ Status: implemented 2026-12-17 in a cloud container (`uname -n`: `vm`,
 (`internal/viewcontrol`, and the Facts reader in
 `internal/controlledruntime`), then the timing fields
 (`internal/guestbridge`, `internal/controlledruntime`, the recall history in
-`internal/viewcontrol`). **No lab use**: a new candidate is needed
-first, and the change needs its own DURABILITY review, separate from the
-normal code review. **Every time in this note is a cloud-container rig
+`internal/viewcontrol`), then the review-round-1 fixes. The separate
+DURABILITY review of the cut store PASSED (2026-12-17); the code review is
+in round 2. **No lab use** until a new candidate is built. **Every time in this note is a cloud-container rig
 time, not a lab time.**
 
 Inputs: b45 Part A ([T5-speed-profile.md](T5-speed-profile.md), the
@@ -238,6 +238,25 @@ killed):
 | M7 schema not bumped | RefusesPreC45Ledger |
 | M8 load ignores unreferenced cuts | RefusesDamagedCuts/unreferenced cut |
 
+**Durability review (PASS) notes, folded in.** The separate durability
+review (`REVIEW-c45.md` on `claude/review-c45-durability-9f3rj3`) found
+all eight conditions met and four mutants that survived only for lack of
+a test; each is now killed:
+
+| Reviewer mutant | Now killed by |
+|---|---|
+| X7 reopen bounds only the value, not value + cuts | `TestCutStoreReopenCountsCutsAgainstLedgerBytes` (value padded to fit alone, value + cuts one byte over: `NoSpace`) |
+| X11 runtime `CheckRecovery` ignores `Cuts` | `TestRecoveryRefusesRetainedCuts` (controlledruntime; the empty-ledger condition is now `factsLedger.initialEmpty`) |
+| X6 `LedgerEvidence.Matches` ignores the cut set | `TestLedgerEvidenceMatchesCoversCutLengths`, `TestSuspendRestartRefusesExtraStoredCut` |
+| X16 `storedCutsMatch` skips the count | `TestSuspendRestartRefusesExtraStoredCut` (an extra stored cut at SUSPEND: `Stale`) |
+
+Also from its notes: `TestRestartRefusesAlteredStoredCut` now requires
+`Stale` for a cut changed alone (`loadCuts`) and `Unavailable` for a cut
+changed with its reference (the recovery hash; `CheckCut` itself is
+asserted separately), and `TestCutStoreRefusesDamagedCuts` gains a
+same-length byte flip of `State`, which only the key binding catches (X2,
+equivalent because `validateLedger` re-checks the key).
+
 ## Schema: refusal, not migration
 
 `LedgerSchema` 2 → 4 and `LedgerSchemaFenced` 3 → 5 (3 was taken by the
@@ -407,9 +426,9 @@ Reading:
   (2301.9 → 40.2 MB); the cut pages are written once, when the cut is
   retained (`wchar` 2317.6 → 433.8 MB, mostly those cuts and the payload
   writes themselves).
-- What `LedgerBytes` counts is unchanged within 0.05% (the added
-  reference fields): 13,081,570 vs 13,079,124 B mean at 4 MiB. Every bound
-  and refusal sees the same size.
+- What `LedgerBytes` counts is never smaller than before: about 0.05%
+  larger from the reference fields (13,081,570 vs 13,079,124 B mean at
+  4 MiB). Every bound and refusal is at least as strict as before c45.
 - The page cost at 4 MiB roughly halves (about 1.9 s → 0.97 s per page)
   and a recall's host time drops about 3x (2.1 s → 0.69 s). The saves are
   no longer the cost: encode plus write is now about 4% of wall. The rest
