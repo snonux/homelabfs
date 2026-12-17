@@ -114,3 +114,52 @@ NON-BLOCKING:
 
 Verdict: BLOCKED
 ```
+
+# Review round 2 for task 665
+
+Fix commit 7826841 on `claude/task-665-homelabfs-uqygjd`, merged into
+`665-review-1`. Host: `vm`. Only the two round-1 blockers were checked.
+
+```text
+Review round 2 for task 665
+Checks run:
+- (cd tools/lab && python3 -m unittest test_nfs_scripts test_nfs_guard),
+  root: 53 tests, OK (1 skipped: RealSudoPath needs HFS_TEST_SUDO_USER).
+  HFS_TEST_SUDO_USER=rv ... RealSudoPath: OK. bash -n nfs*.sh: OK.
+- Blocker 1 (env on sudo argv): the SECRET=TOPSECRET HFS_X=HFSVAL probe
+  was rerun as a non-root sudo user and as root. ps shows no value on any
+  sudo/unshare/setpriv line; the only hits are my own su/sh command lines.
+  Inside the run: SECRET and GH_TOKEN unset, HFS_X kept (allowlist), uid,
+  gid and saved ids are the caller's, capabilities 0, new mount namespace,
+  args 'a b' and '$(id)' passed literally. The allowlist fails closed:
+  names not on it are dropped, and HFS_NFS_GUARD_* from the caller are
+  refused. The hand-over file is 0600 and is checked for owner and mode
+  after setpriv. A preset HFS_NFS_GUARD_HOST_NS=bogus plus
+  HFS_NFS_GUARD_PID=1 still enters a new namespace (the round-1 fail-open
+  is fixed too). Mutant: writing every variable to the hand-over file
+  (allowlist off) -> 1 failure.
+- Blocker 2 (bytes_recv): _nfs_guard_rx on a mountstats sample with
+  bytes_sent 1000 -> 9000 and bytes_recv fixed gives 8400 -> 8400 (no
+  progress); bytes_recv 400 -> 900 gives 8400 -> 8900. Paused server:
+  SIGSTOPped server, a feeder that grows only bytes_sent every 0.5 s,
+  HFS_NFS_WATCHDOG=3: "no progress for 3 s; SIGTERM to server PID",
+  server exited 143 after 4 s. Mutant $6 -> $5: 5 failures.
+- Doc claims: nfs-guard.sh header and docs/Test-automation.md "Local NFS
+  runs" items 1-3 now say what the code does (allowlist through a 0600
+  file, never on a command line; setpriv --init-groups = configured
+  groups; symlink followed and accepted only inside /var/tmp or /run;
+  bytes_recv, not bytes_sent). True against the code and the probes above.
+  The _nfs_guard_gone zombie fix from round 1 (non-blocking) is in too.
+
+BLOCKING: none
+NON-BLOCKING:
+- In this container the loader's `bash -c` printed
+  "nfs-guard: /root/.bashrc: Permission denied" on the non-root path,
+  because it starts with sudo's environment (HOME=/root) before
+  _nfs_guard_load clears it. Harmless here; if it shows on the laptop,
+  start the loader with `bash --norc --noprofile -c` or set HOME on the
+  setpriv line.
+- RealSudoPath is skipped unless HFS_TEST_SUDO_USER is set; the
+  orchestrator's laptop run should set it.
+Verdict: PASS
+```
