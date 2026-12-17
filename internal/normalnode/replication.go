@@ -40,6 +40,9 @@ import (
 //
 // Carrier, nil by default, asks Start to build this lifetime's
 // SessionCarrier as the role state's Carrier (task 435); it needs Roles.
+//
+// Delivery, nil by default, starts the async delivery daemon (R21: the R16
+// sender and its catch-up loop) for one volume; it needs Enabled.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -47,6 +50,7 @@ type ReplicationConfig struct {
 	Reads         ReadSource
 	Roles         *RoleConfig
 	Carrier       *CarrierOptions
+	Delivery      *DeliveryOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

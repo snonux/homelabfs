@@ -4,7 +4,8 @@
 // The all-origin replication wiring (R11; Replication-protocol.md, "Daemon
 // wiring (R11, first slice)") is off by default: only a Config whose
 // Replication.Enabled is set builds the authorizer, loads the installed
-// authority and gates serving behind session READY.
+// authority and gates serving behind session READY. The async delivery
+// daemon (R21) runs only when Replication.Delivery is also set.
 package normalnode
 
 import (
@@ -41,6 +42,7 @@ type Node struct {
 	endpoint *transport.Endpoint
 	repl     *Replication
 	carrier  *SessionCarrier // ReplicationConfig.Carrier, or nil
+	delivery *asyncDelivery  // ReplicationConfig.Delivery, or nil
 	services []io.Closer
 
 	installMu     sync.Mutex // serializes InstallAuthority
@@ -106,12 +108,13 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 	return nil
 }
 
-// startReplication builds the replication wiring only when enabled, and
-// installs the authority from the local installer file when one exists.
+// startReplication builds the replication wiring only when enabled, starts
+// the async delivery loop when configured (R21), and installs the authority
+// from the local installer file when one exists.
 func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil {
-			return fmt.Errorf("replication role state or carrier without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil {
+			return fmt.Errorf("replication role state, carrier or delivery without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -130,6 +133,9 @@ func (n *Node) startReplication(c ReplicationConfig, clusterID fsapi.UUID) error
 		return err
 	}
 	if err := attachConfigured(r, c); err != nil {
+		return err
+	}
+	if err := n.startDelivery(c.Delivery); err != nil {
 		return err
 	}
 	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
