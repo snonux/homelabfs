@@ -31,8 +31,10 @@ const defaultDeliveryInterval = time.Second
 // durable streams this node sends; Dial opens one authenticated session per
 // replica lifetime; Credits supplies the CatchUp admission pool. Interval
 // spaces the passes and PassTimeout bounds each (zero selects one second and
-// the interval). The R15 receiver side is not started here: its ingest is
-// driven by whoever terminates the replica sessions.
+// the interval). The bound holds only for a Dial and Peer that honor ctx
+// (R16 also asks for their own I/O timeouts): Close cancels the pass in
+// flight and waits for it. The R15 receiver side is not started here: its
+// ingest is driven by whoever terminates the replica sessions.
 type DeliveryOptions struct {
 	Volume      record.UUID
 	Replicas    []record.Launch
@@ -46,10 +48,19 @@ type DeliveryOptions struct {
 
 // DeliveryObservation is the last finished pass of the loop. Lag holds one
 // entry per (replica lifetime, held stream) (D6); Converged only when every
-// entry is CURRENT and nothing is owed. Stopped is the local failure that
-// ended the loop, if any; the loop is not restarted (fail closed, R21).
+// entry is CURRENT and nothing is owed. CURRENT and Converged are durable
+// checkpoint facts, not liveness: a replica that went away after reaching
+// CURRENT stays CURRENT until something new is owed. Disconnected lists only
+// the sessions that failed or could not be opened in the last uncut pass.
+// Passes counts finished passes, cut ones included; CutPasses counts passes
+// cut by PassTimeout, and LastPassCut marks that Lag and Disconnected are
+// from an earlier pass. Stopped is the local failure that ended the loop, if
+// any; the loop is not restarted (fail closed, R21) and never reads as
+// converged once stopped.
 type DeliveryObservation struct {
 	Passes       uint64
+	CutPasses    uint64
+	LastPassCut  bool
 	Lag          []delivery.Lag
 	Disconnected []record.Launch
 	Throttled    int
@@ -113,7 +124,7 @@ func (d *asyncDelivery) run(ctx context.Context) {
 		}
 		if err := d.pass(ctx); err != nil {
 			d.mu.Lock()
-			d.obs.Stopped = err
+			d.obs.Stopped, d.obs.Converged = err, false
 			d.mu.Unlock()
 			return
 		}
@@ -123,7 +134,7 @@ func (d *asyncDelivery) run(ctx context.Context) {
 // pass runs one bounded Sender pass and records its report. A pass cut by
 // its own deadline is retried next tick; a peer failure never reaches here
 // (the sender drops the session). Only a local journal read failure, which
-// R16 returns, stops the loop.
+// R16 returns, stops the loop. A pass ended by Close is neither.
 func (d *asyncDelivery) pass(ctx context.Context) error {
 	pctx, cancel := context.WithTimeout(ctx, d.bound)
 	defer cancel()
@@ -137,7 +148,9 @@ func (d *asyncDelivery) pass(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.obs.Passes++
+	d.obs.LastPassCut = err != nil
 	if err != nil {
+		d.obs.CutPasses++
 		d.obs.Converged = false // a cut pass proves nothing
 		return nil
 	}
@@ -187,10 +200,10 @@ func (n *Node) AdminReplicationLag(context.Context) (admin.ReplicationLag, error
 	if !on {
 		return admin.ReplicationLag{}, errDeliveryOff
 	}
-	lag := admin.ReplicationLag{Enabled: true, Passes: o.Passes, Converged: o.Converged,
+	lag := admin.ReplicationLag{Enabled: true, Passes: o.Passes, CutPasses: o.CutPasses, LastPassCut: o.LastPassCut, Converged: o.Converged,
 		Disconnected: []string{}, Throttled: o.Throttled, Released: o.Released, Entries: []admin.LagEntry{}}
 	if o.Stopped != nil {
-		lag.Stopped, lag.Converged = o.Stopped.Error(), false
+		lag.Stopped = o.Stopped.Error() // run already cleared Converged
 	}
 	for _, l := range o.Disconnected {
 		lag.Disconnected = append(lag.Disconnected, l.Node.String())

@@ -3,6 +3,8 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -57,7 +59,7 @@ func newDisk(t *testing.T, origin record.UUID) *vfs.Simulator {
 	return disk
 }
 
-func openOrigin(t *testing.T, disk *vfs.Simulator, origin record.UUID) *segment.OriginSource {
+func openOrigin(t *testing.T, disk segment.Backend, origin record.UUID) *segment.OriginSource {
 	t.Helper()
 	src, err := segment.OpenRollingOriginSource(context.Background(), disk, deliveryStream(origin), segment.OriginLimits{})
 	if err != nil {
@@ -173,14 +175,40 @@ func (p testPeer) progressLocked(ctx context.Context, s record.OriginStream, thr
 
 func (p testPeer) Close() error { return nil }
 
+// faultDisk is the origin's disk with one injectable read fault: a
+// read-only open of the held frame at sequence seq fails with errInjected
+// (failRead) or blocks until its context ends (blockRead). Writes, and reads
+// of every other frame, pass through.
+type faultDisk struct {
+	*vfs.Simulator
+	seq                 atomic.Uint64
+	failRead, blockRead atomic.Bool
+}
+
+var errInjected = errors.New("injected local journal read failure")
+
+func (d *faultDisk) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
+	if flag == os.O_RDONLY && d.seq.Load() != 0 && strings.HasSuffix(name, fmt.Sprintf("/s%020d.hfsn", d.seq.Load())) {
+		switch {
+		case d.failRead.Load():
+			return nil, errInjected
+		case d.blockRead.Load():
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	}
+	return d.Simulator.Open(ctx, name, flag, mode)
+}
+
 type deliveryFixture struct {
+	disk     *faultDisk
 	held     *heldLog
 	replicas map[record.UUID]*testReplica
 }
 
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
-	disk := newDisk(t, id(2))
-	f := &deliveryFixture{held: &heldLog{t: t, src: openOrigin(t, disk, id(2))}, replicas: map[record.UUID]*testReplica{}}
+	disk := &faultDisk{Simulator: newDisk(t, id(2))}
+	f := &deliveryFixture{disk: disk, held: &heldLog{t: t, src: openOrigin(t, disk, id(2))}, replicas: map[record.UUID]*testReplica{}}
 	for _, n := range []record.UUID{id(3), id(4)} {
 		f.replicas[n] = newTestReplica(t, n)
 	}
@@ -367,8 +395,10 @@ func TestDeliveryCatchesUpOfflineReplicaAndAdminLagReturnsToZero(t *testing.T) {
 	}
 }
 
-// While a replica is away, the admin observation names it and reports the
-// lag as nonzero; it never claims convergence.
+// A replica that is away while it is still owed frames is named
+// disconnected and its lag is nonzero, so nothing reads as converged.
+// CURRENT is a checkpoint fact, not liveness: a replica that goes away after
+// reaching CURRENT, with nothing new owed, keeps reading CURRENT.
 func TestAdminLagReportsOfflineReplica(t *testing.T) {
 	f := newDeliveryFixture(t)
 	f.held.append(3)
@@ -387,8 +417,10 @@ func TestAdminLagReportsOfflineReplica(t *testing.T) {
 	}
 }
 
-// A hung peer cannot hold the daemon or its observation: each pass is
-// bounded by PassTimeout, the observation never waits for peer I/O, and
+// A dial that hangs until its context ends is ended by the pass deadline:
+// the sender records the replica disconnected and the pass finishes
+// normally (Pass returns nil, so this is not the cut-pass path; see
+// TestDeliveryCutPassRetries). The observation never waits for it, and
 // Close ends the loop.
 func TestDeliveryPassTimeoutBoundsHungPeer(t *testing.T) {
 	f := newDeliveryFixture(t)
@@ -420,4 +452,134 @@ func TestDeliveryPassTimeoutBoundsHungPeer(t *testing.T) {
 		t.Fatal("close blocked on a hung peer")
 	}
 	close(release)
+}
+
+// convergedNode starts a node over 5 held frames and waits until both
+// replicas are CURRENT.
+func convergedNode(t *testing.T, f *deliveryFixture, opts *DeliveryOptions) *Node {
+	t.Helper()
+	f.held.append(5)
+	n := deliveryStart(t, opts)
+	waitObservation(t, n, func(o DeliveryObservation) bool { return o.Converged })
+	return n
+}
+
+// A local journal read failure (not a context error) stops the loop for
+// good (fail closed): passes stop, Stopped is set, nothing reads as
+// converged, and the admin lag says so.
+func TestDeliveryLocalReadFailureStopsLoop(t *testing.T) {
+	f := newDeliveryFixture(t)
+	n := convergedNode(t, f, f.options(t))
+	f.disk.seq.Store(6)
+	f.disk.failRead.Store(true)
+	f.held.append(1)
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.Stopped != nil })
+	if !errors.Is(o.Stopped, errInjected) || o.Converged {
+		t.Fatalf("stopped loop: %+v", o)
+	}
+	time.Sleep(50 * time.Millisecond) // 50 intervals
+	if later, _ := n.DeliveryObservation(); later.Passes != o.Passes {
+		t.Fatalf("a stopped loop kept passing: %d -> %d", o.Passes, later.Passes)
+	}
+	lag := adminLag(t, n)
+	if !strings.Contains(lag.Stopped, errInjected.Error()) || lag.Converged {
+		t.Fatalf("admin lag of a stopped loop: %+v", lag)
+	}
+}
+
+// A pass cut by its own deadline (here a local read blocked until the pass
+// context ends) is retried: the loop keeps passing, never stops, never
+// reads as converged and reports the cut; once the read unblocks it
+// converges again.
+func TestDeliveryCutPassRetries(t *testing.T) {
+	f := newDeliveryFixture(t)
+	opts := f.options(t)
+	opts.PassTimeout = 10 * time.Millisecond
+	n := convergedNode(t, f, opts)
+	f.disk.seq.Store(6)
+	f.disk.blockRead.Store(true)
+	f.held.append(1)
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return o.CutPasses >= 3 })
+	if o.Stopped != nil || o.Converged || !o.LastPassCut {
+		t.Fatalf("cut passes: %+v", o)
+	}
+	lag := adminLag(t, n)
+	if lag.Stopped != "" || lag.Converged || lag.CutPasses < 3 {
+		t.Fatalf("admin lag after cut passes: %+v", lag)
+	}
+	f.disk.blockRead.Store(false)
+	o = waitObservation(t, n, func(o DeliveryObservation) bool { return o.Converged })
+	if o.LastPassCut || o.Lag[0].Through != 6 {
+		t.Fatalf("not converged after unblocking: %+v", o)
+	}
+}
+
+// The loop does not wait for an installed authority: it runs on an unready
+// node, and the replicas and the transport authorizer enforce authority.
+func TestDeliveryRunsWithoutInstalledAuthority(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.held.append(2)
+	cfg, _ := setup(t)
+	cfg.Replication = ReplicationConfig{Enabled: true, AuthorityFile: filepath.Join(t.TempDir(), "absent"), Delivery: f.options(t)}
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	if !errors.Is(n.Replication().Ready(), ErrNotReady) {
+		t.Fatal("node ready without authority")
+	}
+	waitObservation(t, n, func(o DeliveryObservation) bool { return o.Converged })
+}
+
+// DeliveryObservation hands out copies: changing one never changes the next.
+func TestDeliveryObservationIsACopy(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.replicas[id(4)].offline.Store(true)
+	f.held.append(2)
+	n := deliveryStart(t, f.options(t))
+	o := waitObservation(t, n, func(o DeliveryObservation) bool { return len(o.Lag) == 2 && len(o.Disconnected) > 0 })
+	o.Lag[0].State, o.Disconnected[0] = delivery.StateLost, record.Launch{}
+	again, _ := n.DeliveryObservation()
+	if again.Lag[0].State == delivery.StateLost || again.Disconnected[0] == (record.Launch{}) {
+		t.Fatal("observation aliases the loop's state")
+	}
+}
+
+// Every D6 state has its admin name; an unnamed one reads UNKNOWN, never
+// CURRENT, and causes are named.
+func TestAdminLagEntryNames(t *testing.T) {
+	cases := map[delivery.State]string{
+		delivery.StateUnknown: "UNKNOWN", delivery.StateBehind: "BEHIND", delivery.StateCurrent: "CURRENT",
+		delivery.StateHole: "HOLE", delivery.StateConflict: "CONFLICT", delivery.StateLost: "LOST",
+		delivery.StateUnavailable: "UNAVAILABLE", 0: "UNKNOWN", 99: "UNKNOWN",
+	}
+	for st, want := range cases {
+		if got := adminLagEntry(delivery.Lag{State: st}).State; got != want {
+			t.Fatalf("state %d: %s, want %s", st, got, want)
+		}
+	}
+	e := adminLagEntry(delivery.Lag{State: delivery.StateBehind, Causes: []delivery.Cause{delivery.CauseCheckpointBlocked, 7}})
+	if len(e.Causes) != 2 || e.Causes[0] != "CHECKPOINT_BLOCKED" || e.Causes[1] != "CAUSE_7" {
+		t.Fatalf("causes: %v", e.Causes)
+	}
+}
+
+// Close during a pass blocked in a local read ends the loop without
+// recording a stop: a pass ended by Close is not a local failure.
+func TestDeliveryCloseDuringPassIsNotAStop(t *testing.T) {
+	f := newDeliveryFixture(t)
+	opts := f.options(t)
+	opts.PassTimeout = time.Hour
+	n := convergedNode(t, f, opts)
+	f.disk.seq.Store(6)
+	f.disk.blockRead.Store(true)
+	f.held.append(1)
+	time.Sleep(20 * time.Millisecond) // a pass is now blocked in the read
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := n.DeliveryObservation(); o.Stopped != nil {
+		t.Fatalf("close recorded as a stop: %v", o.Stopped)
+	}
 }

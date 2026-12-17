@@ -1244,10 +1244,21 @@ rule (fail closed, smallest scope, feature deferred).
   loop runs one `Pass` every `Interval` (default 1 s), each under its own
   `PassTimeout` deadline (default the interval), as R16's note asks: a hung
   peer delays only its pass, and `Close` cancels the pass in flight, waits
-  for the loop and ends every session. A pass cut by its deadline is retried
-  on the next tick and never counts as converged. Only a local journal read
-  failure, which R16 returns, stops the loop; it is not restarted (fail
-  closed) and the observation reports it as `Stopped`. Obligations are never
+  for the loop and ends every session. Both hold only for a `Dial` and `Peer`
+  that honor their context; R16 also requires them to have their own I/O
+  timeouts, because `Close` waits for the pass with no further bound. A
+  pass cut by its deadline is retried on the next tick, never counts as
+  converged and is counted (`CutPasses`, `LastPassCut`; its lag entries are
+  then those of an earlier pass). Only a local journal read failure, which
+  R16 returns, stops the loop; it is not restarted (fail closed), the
+  observation reports it as `Stopped` and no longer reads as converged. A
+  pass ended by `Close` is neither cut nor a stop.
+- **Unready nodes.** The loop starts before the installed authority is
+  loaded and runs whether or not the node is READY or has an authority. It
+  sends only durable frames of held streams; authority is enforced by the
+  normal-role transport authorizer of the sessions `Dial` opens and by each
+  R15 receiver (which refuses a forwarder, origin or receiver outside the
+  installed authority). Gating the loop on READY is deferred. Obligations are never
   stored by the loop: each pass recomputes them from the held journals and
   the replicas' durable checkpoints.
 - **Inputs are supplied by the caller.** `Replicas` (the current lifetimes of
@@ -1265,16 +1276,41 @@ rule (fail closed, smallest scope, feature deferred).
   given to `admin.Config.ReplicationLag` (nil by default) it serves the
   Read-level `replication-lag` operation ([Administration](Administration.md#replication-lag-r21)).
   Converged (every entry CURRENT, nothing owed) is the only zero lag.
+  CURRENT and converged are durable checkpoint facts, not liveness: the
+  sender keeps an open session and asks no PROGRESS for a pair that was
+  CURRENT at the present owed tail, so a replica that goes away after
+  reaching CURRENT keeps reading CURRENT until something new is owed to it.
+  `Disconnected` lists only the sessions that failed or could not be opened
+  in the last uncut pass.
+- **admin1.0 framing, not the normal3 observation.** The plan named the
+  normal3 admin observation (`version:3`, one frontier record,
+  [Normal format](Normal-format.md#transport-and-observation-seams)). That
+  object carries one complete `NormalFrontier` and no per-(replica, stream)
+  vector, and the admin1.0 socket accepts no version-3 request. Default
+  (smallest scope): the D6 vector is served as a new admin1.0 Read operation
+  with its own JSON object; the normal3 observation stays representation
+  only. One reply holds roughly 35-40 (replica, stream) entries before the
+  16 KiB admin frame refuses it; paging is deferred until held streams grow
+  past that.
 
 Verification (in-process, not on the lab): a node whose replica is offline
 while its origin appends reports that replica disconnected and the lag
 nonzero; after the replica rejoins, the running loop catches it up and the
 lag read through a real admin socket is CURRENT with zero frames and bytes
 behind for every pair. Further tests pin the default (no loop, no
-observation, lag unavailable), the start refusals and that a hung dial is cut
-by the pass deadline and does not block `Close`.
+observation, lag unavailable) and the start refusals. A held-journal read
+that fails with a non-context error stops the loop (passes stop, `Stopped`
+set, not converged in the observation and the admin reply). A read blocked
+until the pass deadline cuts passes that are retried (not stopped, not
+converged, counted) and converge once it unblocks. `Close` during a blocked
+pass records no stop. A dial that hangs until its context ends is ended by
+the pass deadline as a disconnected replica (the pass itself finishes, so
+this is not the cut-pass path) and does not block `Close`. The loop runs
+without an installed authority, observations are copies, and every state
+and cause has its admin name (an unnamed state reads UNKNOWN).
 
-Race record (task 445 rule): commit `fc068b71a433b6ddd9ca6d542ac1c97399fdcf27`,
+Race record of the first submission (task 445 rule; superseded by review
+round 1's record below): commit `fc068b71a433b6ddd9ca6d542ac1c97399fdcf27`,
 `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1 -p 2 -timeout 55m` over
 29 packages (`internal/admin`, `internal/normalnode` and every package that
 imports either, including through tests: `cmd/{hfs-controlled-runtime,hfs-lab,

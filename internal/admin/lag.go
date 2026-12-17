@@ -13,12 +13,20 @@ const lagOperation = "replication-lag"
 // ReplicationLag is the async delivery observation of one node (R21;
 // Replication-protocol.md D6): one entry per (replica lifetime, held stream),
 // never a scalar maximum. Converged means every entry is CURRENT and nothing
-// is owed; it is the only zero lag. Stopped names the local failure that
-// ended the delivery loop, if any. It is local observation, not distributed
-// readiness evidence, and grants nothing.
+// is owed; it is the only zero lag. CURRENT and Converged are durable
+// checkpoint facts, not liveness: a replica that went away after reaching
+// CURRENT stays CURRENT until something new is owed. Disconnected lists only
+// sessions that failed or could not be opened in the last uncut pass.
+// CutPasses counts passes cut by the pass deadline; LastPassCut marks the
+// entries as from an earlier pass. Stopped names the local failure that ended
+// the delivery loop, if any. It is local observation, not distributed
+// readiness evidence, and grants nothing. One reply holds roughly 35-40
+// entries before the 16 KiB admin frame refuses it.
 type ReplicationLag struct {
 	Enabled      bool       `json:"enabled"`
 	Passes       uint64     `json:"passes"`
+	CutPasses    uint64     `json:"cut_passes"`
+	LastPassCut  bool       `json:"last_pass_cut"`
 	Converged    bool       `json:"converged"`
 	Stopped      string     `json:"stopped,omitempty"`
 	Disconnected []string   `json:"disconnected"`
