@@ -55,6 +55,12 @@ close. The problem is the critical path:
    The later wiring and lab tasks (R20-R22, W1-W10, EW1-EW4) keep their zq3
    dependency until R10 and R11 have landed; then reassess them with Paul,
    starting with R20-R22 because W1 needs them.
+   - **2026-12-17 (Paul, relayed by the observer session):** R20 (`6z4`) and
+     R21 (`7z4`) may start before zq3 is complete. They are off by default,
+     the single-node path that zq3 tests must not change behaviour, and the
+     pinned zq3 and d45 candidates must not pick this work up. R22 (`8z4`),
+     W1 (`zz4`) and everything later keep their zq3 dependency. No lab use
+     is included, and T5/d45 work keeps priority when they compete.
 4. **Measure progress by milestones.** The README's Current status leads with
    the zq3 high-water mark (furthest test passed and released, run and date)
    and the number of distributed-core parts that run in the real daemon. Do
